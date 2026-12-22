@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { DatabaseSync } from "node:sqlite";
-import { ASSISTANT_START_ROWS_MAX, AssistantProposalRecordSchema, AssistantProposalSnapshotSchema, AssistantRowResultSchema, AssistantSessionClaimSchema, AssistantSessionOutcomeSchema,
-  type AssistantProposalRecord, type AssistantProposalSnapshot } from "../../../models/dashboard/assistant.js";
+import { ASSISTANT_START_ROWS_MAX, AssistantProposalMarkSchema, AssistantProposalRecordSchema, AssistantProposalSnapshotSchema, AssistantRowResultSchema,
+  AssistantSessionClaimSchema, AssistantSessionOutcomeSchema, type AssistantProposalRecord, type AssistantProposalSnapshot } from "../../../models/dashboard/assistant.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { assistantM1MessageFromRow, type AssistantM1Attempt, type AssistantM1HistoryRepository } from "./assistant-history.js";
 
@@ -18,7 +18,6 @@ const proposalRowsTrigger = `CREATE TRIGGER assistant_proposal_rows_settle_once 
         OR (OLD.state='claimed' AND NEW.state IN ('applied','refused','unknown') AND NEW.command_id IS OLD.command_id)))
     BEGIN SELECT RAISE(ABORT,'assistant-proposal-row-immutable'); END`;
 
-/** Durable proposal and session-claim schema. */
 export const ASSISTANT_PROPOSAL_STATEMENTS = Object.freeze([
   `CREATE TABLE assistant_proposals (
     id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES assistant_conversations(id) ON DELETE CASCADE,
@@ -63,15 +62,15 @@ interface Ports {
   profileId(): string;
   read<T>(work: () => T): T;
   mutate<T>(table: Table, work: () => Readonly<{ result: T; changes: number }>): T;
-  /** The M1 owner's live accepted-attempt check (retained attempt, epoch, conversation lifetime). */
   readonly accepted: Pick<AssistantM1HistoryRepository, "sending">;
 }
 const ProposalRowSchema = z.strictObject({ id: z.uuid(), conversation_id: z.uuid(), revision: z.number(), rendered_message_id: z.uuid(), rendered_digest: z.string(),
   state: z.string(), answer_message_id: z.string().nullable(), snapshot_json: z.string(), created_at: z.string() });
+const RenderedRowSchema = z.strictObject({ rendered_message_id: z.uuid(), state: AssistantProposalMarkSchema.shape.state, label: z.string().min(1),
+  chain: z.literal([0, 1]), save_decision: z.literal([0, 1]) });
 const ResultRowSchema = z.strictObject({ id: z.uuid(), state: z.string(), command_id: z.string().nullable(), result_json: z.string() });
 const ClaimRowSchema = z.strictObject({ state: z.string(), claim_json: z.string(), outcome_json: z.string() });
 
-/** Prepared durable owner of proposal snapshots, answer and row claims, and session claims; one dispatch per row or claim. */
 export function createAssistantProposalRepository(ports: Ports) {
   const { database } = ports;
   const conflict = (reason: string): never => { throw new Error(`assistant-proposal-${reason}`); };
@@ -83,7 +82,6 @@ export function createAssistantProposalRepository(ports: Ports) {
     const raw = database.prepare("SELECT * FROM assistant_messages WHERE id=?").get(id);
     return raw === undefined ? undefined : assistantM1MessageFromRow(raw);
   };
-  /** The accepted operator message that answered `snapshot`: its own live accepted turn, bound to exactly this proposal. */
   const answeredBy = (snapshot: AssistantProposalSnapshot, answerMessageId: string) => {
     const answer = message(answerMessageId), recording = answer?.payload.recording;
     if (answer?.conversationId !== snapshot.conversationId || recording?.kind !== "accepted-turn") return undefined;
@@ -115,7 +113,6 @@ export function createAssistantProposalRepository(ports: Ports) {
     if (outcome.state !== row.state || claim.acceptedTurn.profileId !== ports.profileId()) conflict("session-claim-invalid");
     return Object.freeze({ claim, outcome });
   };
-  /** The durable session claim port (`AssistantSessionClaims`). */
   const sessions = {
     claim(input: z.input<typeof AssistantSessionClaimSchema>) {
       const claim = AssistantSessionClaimSchema.parse(input);
@@ -161,13 +158,11 @@ export function createAssistantProposalRepository(ports: Ports) {
   };
   return Object.freeze({
     sessions,
-    /** Records a rendered proposal and supersedes the chat's earlier open one. */
     issue(input: AssistantProposalSnapshot): AssistantProposalRecord {
       const snapshot = AssistantProposalSnapshotSchema.parse(input);
       if (snapshot.profileId !== ports.profileId()) conflict("not-owned");
       return ports.mutate("assistant_proposals", () => {
         owned(snapshot.conversationId);
-        // The rendered message is this chat's latest message: the reply of the turn that proposed it.
         const rendered = message(snapshot.renderedMessageId), latest = z.object({ ordinal: z.number().int() })
           .parse(database.prepare("SELECT MAX(ordinal) AS ordinal FROM assistant_messages WHERE conversation_id=?").get(snapshot.conversationId)).ordinal;
         if (rendered?.conversationId !== snapshot.conversationId || rendered.payload.recording.kind !== "reply"
@@ -183,6 +178,16 @@ export function createAssistantProposalRepository(ports: Ports) {
       });
     },
     read: (id: string) => ports.read(() => find(id)),
+    rendered(messageIds: readonly string[]) {
+      return ports.read(() => database.prepare(`SELECT p.rendered_message_id,p.state,json_extract(p.snapshot_json,'$.label') AS label,
+          json_type(p.snapshot_json,'$.chainSteps') IS NOT NULL AS chain,
+          json_extract(p.snapshot_json,'$.rows[0].operation.action') IS 'recheck-write' AS save_decision
+        FROM json_each(?) ids JOIN assistant_proposals p ON p.rendered_message_id=ids.value
+        WHERE json_extract(p.snapshot_json,'$.profileId')=? ORDER BY ids.key`).all(JSON.stringify(messageIds), ports.profileId()).map(raw => {
+        const row = RenderedRowSchema.parse(raw);
+        return { messageId: row.rendered_message_id, state: row.state, label: row.label, chain: row.chain === 1, saveDecision: row.save_decision === 1 };
+      }));
+    },
     answerTurn(id: string) {
       return ports.read(() => {
         const record = find(id);
@@ -203,14 +208,12 @@ export function createAssistantProposalRepository(ports: Ports) {
           return { ...record(proposal), answeredAt: answered_at };
         }));
     },
-    /** The chat's open proposal: the only one the next operator message can answer. */
     open(conversationId: string) {
       return ports.read(() => {
         const raw = database.prepare("SELECT * FROM assistant_proposals WHERE conversation_id=? AND state='open'").get(z.uuid().parse(conversationId));
         return raw === undefined ? undefined : record(raw);
       });
     },
-    /** Moves the exact reviewed open proposal to answered once, by the live accepted attempt right after its rendered reply; false otherwise. */
     claimAnswer(input: Readonly<{ proposalId: string; proposalRevision: number; renderedMessageId: string; renderedDigest: string; attempt: AssistantM1Attempt; now: string }>): boolean {
       const answerMessageId = input.attempt.acceptedTurn.messageId;
       return ports.mutate("assistant_proposals", () => {
@@ -229,14 +232,12 @@ export function createAssistantProposalRepository(ports: Ports) {
         return { result: updated.changes === 1, changes: Number(updated.changes) };
       });
     },
-    /** Any non-yes operator message is a change request: the open proposal can no longer be answered. */
     supersede(conversationId: string): void {
       ports.mutate("assistant_proposals", () => {
         const updated = database.prepare("UPDATE assistant_proposals SET state='superseded' WHERE conversation_id=? AND state='open'").run(z.uuid().parse(conversationId));
         return { result: undefined, changes: Number(updated.changes) };
       });
     },
-    /** Claims one row of an answered proposal for its own command; false when that row was already claimed or settled. */
     claimRow(proposalId: string, rowId: string, commandId: string): boolean {
       return ports.mutate("assistant_proposal_rows", () => {
         if (find(proposalId)?.lifecycle.state !== "answered") conflict("not-answered");
@@ -247,7 +248,6 @@ export function createAssistantProposalRepository(ports: Ports) {
         return { result: updated.changes === 1, changes: Number(updated.changes) };
       });
     },
-    /** Settles a claimed row, or refuses a row before its claim; any other prior state throws. */
     settleRow(proposalId: string, rowId: string, input: Exclude<z.input<typeof AssistantRowResultSchema>, { state: "not-started" | "claimed" }>): void {
       const result = AssistantRowResultSchema.parse(input);
       if (result.state === "not-started" || result.state === "claimed") return conflict("row-settlement-invalid");
@@ -261,11 +261,9 @@ export function createAssistantProposalRepository(ports: Ports) {
         return { result: undefined, changes: 1 };
       });
     },
-    /** Whether `commandId` belongs to a proposal row; the effect hook admits such a command only inside its own claim. */
     hasRowCommand(commandId: string): boolean {
       return ports.read(() => database.prepare("SELECT 1 FROM assistant_proposal_rows WHERE command_id=?").get(z.uuid().parse(commandId)) !== undefined);
     },
-    /** Open proposals waiting on this profile's operator in unexpired chats: the served needs-you count. */
     needsYou(now: string): number {
       return ports.read(() => z.object({ count: z.number().int().nonnegative() }).parse(database.prepare(`SELECT COUNT(*) AS count FROM assistant_proposals p
         JOIN assistant_conversations c ON c.id=p.conversation_id WHERE p.state='open' AND c.profile_id=? AND c.expires_at>?`).get(ports.profileId(), now)).count);
@@ -273,3 +271,4 @@ export function createAssistantProposalRepository(ports: Ports) {
   });
 }
 export type AssistantProposalRepository = ReturnType<typeof createAssistantProposalRepository>;
+export type RenderedAssistantProposal = ReturnType<AssistantProposalRepository["rendered"]>[number];

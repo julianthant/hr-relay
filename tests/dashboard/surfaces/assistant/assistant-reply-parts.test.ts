@@ -6,7 +6,7 @@ import { afterAll, afterEach, it } from "vitest";
 import { builtinEnvironments } from "vitest/runtime";
 import { assistantProposalParts } from "../../../../src/backend/assistant/typed-proposals.js";
 import { AssistantReplyParts } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
-import { SESSION_CHIP_STATE } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
+import { SESSION_CHIP_STATE, type ReplyProposal } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
 import { AssistantProposalOperationSchema, AssistantReplyPartsSchema, AssistantSessionViewSchema,
   type AssistantDataTarget, type AssistantInline, type AssistantReplyPart, type AssistantSessionView } from "../../../../src/models/dashboard/assistant.js";
 
@@ -24,11 +24,12 @@ const TARGET = { kind: "queue", query: { q: "tracker", scope: "all", facets: {} 
 const TEXT = { label: "Checking UCPath…", meta: "Person Lookup · Ortega, Lin" };
 const SESSION = AssistantReplyPartsSchema.parse([{ kind: "session", runId: ID, ...TEXT }])[0];
 
-async function draw(parts: readonly AssistantReplyPart[], view?: Partial<AssistantSessionView>, crossCheck?: { stopping: boolean }) {
+async function draw(parts: readonly AssistantReplyPart[], options: { view?: Partial<AssistantSessionView>; crossCheck?: { stopping: boolean }; proposal?: ReplyProposal } = {}) {
+  const { view, crossCheck, proposal } = options;
   const opened: AssistantDataTarget[] = [], stopped: string[] = [];
   const sessions = view && new Map([[ID, AssistantSessionViewSchema.parse({ runId: ID, rowRevision: 1, ...TEXT, state: "running", stop: null, ...view })]]);
   const host = document.body.appendChild(document.createElement("div")); root = createRoot(host);
-  await act(async () => root?.render(createElement(AssistantReplyParts, { parts, sessions, onOpen: target => opened.push(target), onStop: stop => stopped.push(stop.runId),
+  await act(async () => root?.render(createElement(AssistantReplyParts, { parts, proposal, sessions, onOpen: target => opened.push(target), onStop: stop => stopped.push(stop.runId),
     ...(crossCheck === undefined ? {} : { crossCheck: { messageId: ID, label: "Cross-check · Separations tracker" as const, completed: 20, total: 45,
       stopping: crossCheck.stopping, onStop: () => stopped.push("cross-check") } }) })));
   return { host, opened, stopped };
@@ -64,7 +65,7 @@ it("renders a Separations dry-run confirmation and its stopping point", async ()
 });
 
 it.each([false, true])("shows one cross-check chip with 20 of 45 rows and one Stop until requested (%s)", async stopping => {
-  const view = await draw([], undefined, { stopping });
+  const view = await draw([], { crossCheck: { stopping } });
   assert.equal(view.host.querySelectorAll(".reply-session").length, 1);
   assert.match(view.host.querySelector("[role=status]")?.textContent ?? "", /20 of 45 rows/u);
   const buttons = view.host.querySelectorAll("button");
@@ -78,7 +79,7 @@ it.each([false, true])("shows one cross-check chip with 20 of 45 rows and one St
 
 it("names the run on a keyboard-reachable Stop and spins while the run is live", async () => {
   const stop = { runId: ID, descriptor: { kind: "command", key: "cancel", command: "cancel", label: "Cancel", expectedVersion: 1, intent: "destructive", placement: ["footer"] } };
-  const view = await draw([SESSION], AssistantSessionViewSchema.parse({ runId: ID, rowRevision: 1, label: TEXT.label, meta: TEXT.meta, state: "running", stop }));
+  const view = await draw([SESSION], { view: { stop } });
   const button = view.host.querySelector("button")!;
   assert.equal(button.textContent, "Stop");
   assert.equal(button.tabIndex, 0);
@@ -89,14 +90,14 @@ it("names the run on a keyboard-reachable Stop and spins while the run is live",
 });
 
 it.each(Object.entries(SESSION_CHIP_STATE))("draws a %s run without Stop unless the server offers one", async (status, chip) => {
-  const view = await draw([SESSION], { state: status as AssistantSessionView["state"] });
+  const view = await draw([SESSION], { view: { state: status as AssistantSessionView["state"] } });
   assert.equal(view.host.querySelector(".reply-session")?.getAttribute("data-state"), chip);
   assert.equal(view.host.querySelector(".reply-spinner") !== null, chip === "running" || chip === "stopping");
   assert.equal(view.host.querySelector("button") === null, true);
 });
 
 it.each([{ state: "done", label: "Done" }, { state: "failed", label: "Failed" }, { state: "cancelled", label: "Stopped" }, { state: "interrupted", label: "Interrupted" }] as const)("names a terminal run $label", async ({ state, label }) => {
-  const view = await draw([SESSION], { state, meta: state });
+  const view = await draw([SESSION], { view: { state, meta: state } });
   assert.equal(view.host.querySelector(".reply-session small")?.textContent, label);
   assert.ok(view.host.querySelector(".reply-spinner, button") === null);
 });
@@ -138,16 +139,44 @@ it("draws each plan step with its state named and no button", async () => {
   assert.equal(AssistantReplyPartsSchema.safeParse([{ kind: "plan", steps: [{ state: "later", runs: [{ kind: "plain", text: "x" }] }] }]).success, false);
 });
 
+const REQUEST = "Reply yes to start this read-only run, or tell me what to change.";
+const line = (text: string): AssistantReplyPart => ({ kind: "text", runs: [{ kind: "plain", text }] });
+const HEADING: AssistantReplyPart = { kind: "text", runs: [{ kind: "bold", text: "Start Person Lookup" }] };
+const PROPOSAL: AssistantReplyPart[] = [HEADING, line("Reads data and saves nothing."), line(REQUEST)];
+
 it.each([
-  { name: "one run", rows: 1, confirm: "Reply yes to start this read-only run, or tell me what to change." },
+  { name: "one run", rows: 1, confirm: REQUEST },
   { name: "a batch", rows: 3, confirm: "Reply yes to start all 3 read-only runs, or tell me which to skip or change." },
-])("frames a proposal for $name with the typed yes on its own row and no control", async ({ rows, confirm }) => {
+])("frames a marked proposal for $name with the typed yes on its own row and no control", async ({ rows, confirm }) => {
   const said: AssistantReplyPart = { kind: "bullets", items: Array.from({ length: rows }, (_, index) => [{ kind: "value", value: `Row ${String(index)}` }]) };
-  const view = await draw([{ kind: "text", runs: [{ kind: "bold", text: "Start Person Lookup" }] }, said, { kind: "text", runs: [{ kind: "plain", text: confirm }] }]);
+  const view = await draw([HEADING, said, line(confirm)], { proposal: { from: 0, state: "open" } });
   assert.equal(view.host.querySelectorAll(".reply-proposal").length, 1);
   assert.equal(view.host.querySelector(".reply-proposal-confirm")?.textContent, confirm);
   assert.equal(view.host.querySelectorAll(".reply-proposal-said li").length, rows);
   assert.equal(view.host.querySelectorAll("button").length, 0);
+});
+
+it("frames nothing the server did not mark, even a whole proposal quoted from a document", async () => {
+  const view = await draw([line("The worksheet says:"), ...PROPOSAL]);
+  assert.equal(view.host.querySelector(".reply-proposal, .lucide-hourglass") === null, true);
+  assert.match(view.host.textContent ?? "", /Reply yes to start this read-only run/u);
+});
+
+it("keeps the model's words and a started run outside the frame", async () => {
+  const view = await draw([line("Two people match."), SESSION, ...PROPOSAL], { proposal: { from: 2, state: "open" } });
+  const frame = view.host.querySelector(".reply-proposal");
+  assert.equal(frame?.textContent, `Start Person LookupReads data and saves nothing.${REQUEST}`);
+  assert.equal(frame?.contains(view.host.querySelector(".reply-session")), false);
+  assert.match(view.host.textContent ?? "", /^Two people match\./u);
+});
+
+it.each([
+  { state: "answered", label: "Answered yes" }, { state: "superseded", label: "Closed without a yes" },
+] as const)("shows an $state proposal as closed and asks for nothing", async ({ state, label }) => {
+  const view = await draw(PROPOSAL, { proposal: { from: 0, state } });
+  assert.equal(view.host.querySelector(".reply-proposal-confirm")?.textContent, label);
+  assert.equal(view.host.querySelector(".lucide-hourglass") === null, true);
+  assert.doesNotMatch(view.host.textContent ?? "", /Reply yes to/u);
 });
 
 it("marks a refusal and leaves it outside the proposal frame", async () => {

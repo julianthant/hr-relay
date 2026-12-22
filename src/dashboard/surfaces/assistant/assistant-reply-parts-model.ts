@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { AssistantReplyPart, AssistantSessionView } from "../../../models/dashboard/assistant.js";
+import type { AssistantProposalMark, AssistantReplyPart, AssistantSessionView } from "../../../models/dashboard/assistant.js";
 import type { QueueStatusSchema } from "../../../models/dashboard/projection.js";
 
 export type SessionChipState = "running" | "stopping" | "finished" | "failed";
@@ -23,18 +23,23 @@ export function isRefusal(part: SaidPart): boolean {
   return part.kind === "text" && part.runs[0]?.kind === "failure";
 }
 
-export function splitProposal(block: readonly SaidPart[]): { said: readonly SaidPart[]; confirm: Extract<SaidPart, { kind: "text" }> } | undefined {
-  const confirm = block.at(-1);
-  if (block.length < 2 || confirm?.kind !== "text") return undefined;
-  const [run, ...rest] = confirm.runs;
-  return rest.length === 0 && run?.kind === "plain" && run.text.startsWith("Reply yes to ") ? { said: block.slice(0, -1), confirm } : undefined;
+export type ReplyProposal = Pick<AssistantProposalMark, "from" | "state">;
+
+const isSaid = (part: AssistantReplyPart): part is SaidPart => part.kind === "text" || part.kind === "bullets" || part.kind === "plan";
+
+export function splitProposal(parts: readonly AssistantReplyPart[], proposal: ReplyProposal | undefined):
+{ before: readonly AssistantReplyPart[]; said: readonly SaidPart[]; request?: SaidPart } {
+  if (proposal === undefined) return { before: parts, said: [] };
+  const own = parts.slice(proposal.from), said = own.filter(isSaid), last = said.at(-1);
+  const before = [...parts.slice(0, proposal.from), ...own.filter(part => !isSaid(part))];
+  return said.length > 1 && last?.kind === "text" ? { before, said: said.slice(0, -1), request: last } : { before, said };
 }
 
 export function replyBlocks(parts: readonly AssistantReplyPart[]): ReplyBlock[] {
   const blocks: ReplyBlock[] = [];
   for (const part of parts) {
     const last = blocks.at(-1);
-    if (part.kind !== "text" && part.kind !== "bullets" && part.kind !== "plan") blocks.push(part);
+    if (!isSaid(part)) blocks.push(part);
     else if (Array.isArray(last)) last.push(part);
     else blocks.push([part]);
   }

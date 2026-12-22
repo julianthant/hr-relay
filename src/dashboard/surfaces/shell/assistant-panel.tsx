@@ -31,7 +31,7 @@ function transcriptMessage(message: Message, sessions: Sessions, onOpen: OpenTar
   if (message.role === 'operator') return <div className="hub-message operator">{message.text}<AssistantAttachments files={message.attachments} /></div>;
   if (message.code !== undefined) return message.code === 'ASSISTANT_CANCELLED' ? <AssistantReply><span className="hub-caption">{message.text}</span></AssistantReply> : null;
   if (message.parts === undefined) return <AssistantReply><AssistantText text={message.text} /></AssistantReply>;
-  return <AssistantReplyParts parts={message.parts} sessions={sessions} onOpen={onOpen} onStop={onStop} />;
+  return <AssistantReplyParts parts={message.parts} proposal={message.proposal} sessions={sessions} onOpen={onOpen} onStop={onStop} />;
 }
 
 function queuedMessages({ queue, state }: Served, model: Model, panel: RefObject<HTMLElement | null>) {

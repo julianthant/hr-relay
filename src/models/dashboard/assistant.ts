@@ -97,6 +97,8 @@ export {
   AssistantProposalOperationSchema,
   type AssistantProposalOptions,
   type AssistantProposalRecord,
+  type AssistantProposalMark,
+  AssistantProposalMarkSchema,
   AssistantProposalRecordSchema,
   type AssistantProposalRow,
   type AssistantProposalSnapshot,

@@ -4,7 +4,7 @@ import {
   AssistantAcceptedTurnSchema, AssistantDeliverySchema, AssistantMessageKindSchema,
   AssistantStoredMessageSchema, AssistantTurnQueueSchema,
 } from "./edits.js";
-import { ASSISTANT_START_ROWS_MAX } from "./proposals.js";
+import { ASSISTANT_START_ROWS_MAX, AssistantProposalMarkSchema } from "./proposals.js";
 import { FailureCode, ReplyLabelSchema } from "./vocabulary.js";
 import {
   ASSISTANT_MESSAGES_MAX, AssistantMessageRecordSchema, AssistantConversationViewSchema,
@@ -74,6 +74,7 @@ export const AssistantChainProgressSchema = z.strictObject({
 export const AssistantM1ConversationWireSchema = AssistantM1ConversationViewSchema.extend({
   sessions: z.array(AssistantSessionViewSchema).max(ASSISTANT_MESSAGES_MAX),
   chain: AssistantChainProgressSchema.optional(),
+  proposals: z.array(AssistantProposalMarkSchema).max(ASSISTANT_MESSAGES_MAX).optional(),
   turnQueue: AssistantTurnQueueSchema.optional(),
   crossCheck: z.strictObject({ messageId: z.uuid(), label: z.literal("Cross-check · Separations tracker"), completed: z.number().int().nonnegative(),
     total: z.number().int().min(1).max(200), stopping: z.boolean(),

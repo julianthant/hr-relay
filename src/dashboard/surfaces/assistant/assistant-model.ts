@@ -1,6 +1,8 @@
 import { ERROR_CATALOG } from '../../../models/failures/error-catalog.js';
 import { ASSISTANT_FAILURES, ASSISTANT_MODEL_COMMAND } from '../../../models/dashboard/assistant.js';
-import type { AssistantApprovalMode, AssistantFailureCode, AssistantM1ConversationWire, AssistantReplyPart, AssistantSessionView, AssistantTurnQueue } from "../../../models/dashboard/assistant.js";
+import type {
+  AssistantApprovalMode, AssistantFailureCode, AssistantM1ConversationWire, AssistantProposalMark, AssistantReplyPart, AssistantSessionView, AssistantTurnQueue,
+} from "../../../models/dashboard/assistant.js";
 export type AssistantHistoryState = 'loading' | 'failed' | 'notice' | 'ready';
 export function assistantHistoryState(loading: boolean, notice: string | undefined): AssistantHistoryState {
   if (loading) return 'loading';
@@ -21,6 +23,7 @@ export interface AssistantMessage {
   readonly role: 'operator' | 'assistant';
   readonly text: string;
   readonly parts?: readonly AssistantReplyPart[];
+  readonly proposal?: Pick<AssistantProposalMark, "from" | "state">;
   readonly sources?: readonly AssistantSource[];
   readonly code?: AssistantFailureCode;
   readonly attachments?: readonly { readonly id: string; readonly name: string }[];

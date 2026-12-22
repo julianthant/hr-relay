@@ -1,4 +1,4 @@
-import { ASSISTANT_FAILURES, type AssistantM1ConversationWire } from '../../../models/dashboard/assistant.js';
+import { ASSISTANT_FAILURES, type AssistantM1ConversationWire, type AssistantProposalMark } from '../../../models/dashboard/assistant.js';
 import type { AssistantMessage, AssistantState } from './assistant-model.js';
 import { replyText } from './assistant-reply-parts-model.js';
 
@@ -20,12 +20,13 @@ function importNotice(view: AssistantM1ConversationWire): AssistantMessage[] {
   return view.importNotice === null ? [] : [{ id: `${view.id}-import-notice`, role: 'assistant', text: IMPORT_NOTICES[view.importNotice] }];
 }
 
-function rowMessage(row: Row, explained: ReadonlySet<string>): AssistantMessage {
+function rowMessage(row: Row, explained: ReadonlySet<string>, mark: AssistantProposalMark | undefined): AssistantMessage {
   const text = replyText(row.payload.parts);
   const record = row.payload.recording;
   if (row.kind === 'proposal' && text === ASSISTANT_PROPOSAL_CAPTION) return { id: row.id, role: 'assistant', text: RESTORED_PROPOSAL };
   if (record.kind === 'reply' && explained.has(record.acceptedMessageId)) return { id: `${record.acceptedMessageId}-refused`, role: 'assistant', text, code: 'ASSISTANT_USAGE_LIMIT' };
   return { id: row.id, role: row.role, text, ...(record.kind === 'reply' ? { parts: row.payload.parts } : {}),
+    ...(mark === undefined ? {} : { proposal: { from: mark.from, state: mark.state } }),
     ...(row.attachments.length === 0 ? {} : { attachments: row.attachments }) };
 }
 
@@ -39,10 +40,10 @@ function deliveryMessages(row: Row, view: AssistantM1ConversationWire, explained
 }
 
 export function restoredState(view: AssistantM1ConversationWire): AssistantState | undefined {
-  const explained = quotaExplained(view);
+  const explained = quotaExplained(view), marks = new Map(view.proposals?.map(mark => [mark.messageId, mark]));
   const messages: AssistantMessage[] = view.importTotal === 0 ? importNotice(view) : [];
   for (const row of view.messages) {
-    messages.push(rowMessage(row, explained), ...deliveryMessages(row, view, explained));
+    messages.push(rowMessage(row, explained, marks.get(row.id)), ...deliveryMessages(row, view, explained));
     if (row.ordinal === view.importTotal) messages.push(...importNotice(view));
   }
   if (messages.length === 0 && !view.draft && view.turnQueue === undefined) return undefined;

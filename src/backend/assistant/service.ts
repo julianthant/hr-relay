@@ -102,7 +102,7 @@ export interface AssistantM1ServiceOptions extends Omit<AssistantServiceOptions,
   readonly history: () => AssistantM1HistoryRepository;
   readonly atomic?: <T>(work: () => T) => T;
   readonly debugEvents: NonNullable<AssistantServiceOptions["debugEvents"]>;
-  readonly proposals?: Pick<AssistantTypedProposals, "open" | "supersede" | "issue" | "answer" | "needsYou">;
+  readonly proposals?: Pick<AssistantTypedProposals, "open" | "marks" | "supersede" | "issue" | "answer" | "needsYou">;
   readonly chains?: AssistantChains;
   readonly watchView?: ReturnType<typeof createAssistantRunWatcher>["view"];
   readonly crossCheck?: CrossCheckPorts;
@@ -336,9 +336,9 @@ function conversations(state: ServiceState) {
       })();
       const chainSessions = new Map<string, string>();
       for (const part of chain?.parts ?? []) if (part.kind === "session") { parts.set(part.runId, part); chainSessions.set(part.runId, part.meta); }
-      const turnQueue = history.queueView(id, instant);
+      const turnQueue = history.queueView(id, instant), proposals = options.proposals?.marks(view.messages) ?? [];
       const sessions = await hydrateAssistantSessions({ read: readSession, parts, chainSessions, signal, assertCurrent: options.assertComposition });
-      return { ...view, turnQueue, sessions,
+      return { ...view, turnQueue, sessions, ...(proposals.length === 0 ? {} : { proposals }),
         ...(chain === undefined ? {} : { chain }), ...(crossCheck === undefined ? {} : { crossCheck }) };
     },
     history(input: unknown): AssistantHistoryResult {

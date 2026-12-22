@@ -87,7 +87,11 @@ export async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFa
       tokens.add(token);
       return { person: token };
     } };
-  const options: AssistantM1ServiceOptions = { account: account.service, proposals: { open: id => typed.owner.open(id), supersede: id => typed.owner.supersede(id), issue: (...args) => { if (failIssue) throw new Error("PRIVATE_ISSUE_CANARY"); return typed.owner.issue(...args); }, answer: (...args) => typed.owner.answer(...args), needsYou: () => typed.owner.needsYou() }, history: () => history, atomic: storage.outer, clock: account.clock, actorId: "local-operator",
+  const options: AssistantM1ServiceOptions = { account: account.service, proposals: {
+    open: id => typed.owner.open(id), marks: messages => typed.owner.marks(messages), supersede: id => typed.owner.supersede(id),
+    issue: (...args) => { if (failIssue) throw new Error("PRIVATE_ISSUE_CANARY"); return typed.owner.issue(...args); },
+    answer: (...args) => typed.owner.answer(...args), needsYou: () => typed.owner.needsYou() },
+    history: () => history, atomic: storage.outer, clock: account.clock, actorId: "local-operator",
     owner: () => ({ profileId, epoch: storage.epoch() }), assertComposition() { if (profileId !== storage.profileId()) throw new AssistantToolRefusal("ASSISTANT_CONTEXT_STALE"); },
     selectedModel() {
       const preference = { slug: "gpt-6.1-sol", effort };

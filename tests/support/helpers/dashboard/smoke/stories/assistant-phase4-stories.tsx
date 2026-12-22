@@ -1,4 +1,3 @@
-/** Phase 4 reply frames: failure patterns, cross-checks and PDF batches, in the operator-picked list form. */
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { scene } from "./assistant-reply-parts-stories.js";
 
@@ -50,7 +49,7 @@ const PDF_BATCH = {
     list(...Array.from({ length: 10 }, (_, index) => [
       { kind: "value", value: `scan-${String(index + 1)}.pdf` }, plain(` · ${String(index + 1)} ${index === 0 ? "page" : "pages"}`),
     ])), say(plain("Runs in a hidden browser, screenshots on.")), say(plain("Roster · Synthetic roster · People")),
-    say(plain("Skip OnBase filing.")), say(plain("Runs for real and saves.")), say(plain("Reply yes to start all 10 runs."))]),
+    say(plain("Skip OnBase filing.")), say(plain("Runs for real and saves.")), say(plain("Reply yes to start all 10 runs."))], undefined, { from: 0, state: "open" }),
 };
 const PDF_REFUSED = {
   list: scene("List: the refused PDF is the last bullet", [say(plain("I can start "), bold("2 of the 3 PDFs"), plain(":")),
