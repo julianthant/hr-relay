@@ -3,7 +3,7 @@ import { dsStatusOf } from "../shared/status/status-model.js";
 import { useLayoutEffect, useMemo, type MouseEventHandler, type Ref, type ReactNode } from 'react';
 import { ArrowDownUp } from 'lucide-react';
 import { Button, ButtonLink, FailureNotice, PageBreadcrumbs, SearchInput, Select, TBody, TD, TH, THead, TR, Table } from '../../ds/ui.js';
-import { dsFocus, dsIcon } from '../../ds/theme/tokens.js';
+import { dsFocus, dsIcon, dsText } from '../../ds/theme/tokens.js';
 import { LogPanel } from '../run-detail/log-panel.js';
 import { StatusBadge } from '../shared/status/status.js';
 import { activityDuration, type ActivitySummary } from './activity-view-model.js';
@@ -128,7 +128,7 @@ export function ActivityDrilldown({ report, selection, onSelection, browse, pend
   const title = activityDrilldownTitle(selection, workflowLabel);
   const retryHandler = onRetry && retry;
   return <section aria-label="Analytics runs" className="min-w-0">
-    <h2 ref={heading} onBlur={cancel} tabIndex={-1} className={`mb-1 mt-0 w-fit rounded-sm text-section ${showLogs ? 'sr-only' : dsFocus}`}>{showLogs && openRun ? `${openRun.subject} logs` : title}</h2>
+    <h2 ref={heading} onBlur={cancel} tabIndex={-1} className={`mb-1 mt-0 w-fit rounded-sm ${dsText.pageTitle} ${showLogs ? 'sr-only' : dsFocus}`}>{showLogs && openRun ? `${openRun.subject} logs` : title}</h2>
     {renderRefreshRefusal(refreshReason, retryHandler, attachRetry)}
     {loading && <LoadingRegion label="Loading Analytics runs"><SettingsRowsSkeleton rows={3} presentation="result" /></LoadingRegion>}
     {keepBody && result && <DrilldownBody result={result} onRetry={retryHandler} retryAction={attachRetry} logs={logs}
