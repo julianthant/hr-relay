@@ -9,7 +9,7 @@ import { readStoredRunWorkflow } from "../../../../src/backend/runs/queries/stor
 import { dataOriginViewsOf } from "../../../../src/backend/app/composition/dashboard/run-detail-descriptors.js";
 import { readRunLogs } from "../../../../src/dashboard/state/run-log-adapter.js";
 import { projectRunLogs } from "../../../../src/dashboard/state/run-wiring-adapter.js";
-import { TimelineAppendSchema, TimelineEventRecordSchema } from "../../../../src/models/events/timeline.js";
+import { timelineCheckpointReference, TimelineAppendSchema, TimelineEventRecordSchema } from "../../../../src/models/events/timeline.js";
 import { assertRunTimelineCompatible } from "../../../../src/backend/runs/queries/run-timeline-compatibility.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { FailureRecordSchema } from "../../../../src/models/trust/failure.js";
@@ -20,6 +20,7 @@ import { createNoteTimelineWriter } from "../../../../src/backend/storage/events
 import { openLogDatabases, openTimelineLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { createDashboardStreamHub } from "../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
+import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
 import { redactDiagnosticFields } from "../../../../src/rules/redaction/redaction.js";
 import { HASH_B } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { createLogFoldedProjectionWorld } from "../../../support/helpers/backend/log-folded-world.js";
@@ -105,8 +106,20 @@ it("opens a historical run's timeline from the log database when an earlier scre
   w.writer.emit({ ...firstTask, t: "span.ended", outcome: "done" });
   w.writer.emit({ ...identity, t: "run.requeued", ts: at, spanPath: traceId, attempt: 1, nextAttempt: 2, cause: "recovery" });
   taskEventsOf(w, 81, "active-status", "done");
-  w.authority.put(runRecordOf({ seed: 81, enqueuedAt, attempt: 2, descriptor: personLookupModule.descriptor,
-    lifecycle: { state: "terminal", outcome: "done", endedAt: at } }));
+  const recovered = runRecordOf({ seed: 81, enqueuedAt, attempt: 2, descriptor: personLookupModule.descriptor,
+    lifecycle: { state: "terminal", outcome: "done", endedAt: at } });
+  w.authority.put(recovered);
+  const { claimGeneration } = recovered;
+  const checkpoint = RunCheckpointRecordSchema.parse({ workflowId: workflow, itemId: run.envelope.itemId,
+    nodeId: "searching", attempt: 1, claimGeneration: 1, runId, output: { schemaHash: HASH_B, value: {} },
+    descriptorVersion: recovered.envelope.descriptorVersion, contractFingerprint: recovered.envelope.contractFingerprint,
+    implFingerprint: HASH_B, provenance: [], writtenAt: at });
+  w.authority.putCheckpoint(checkpoint);
+  const replay = TimelineEventRecordSchema.parse({ schemaVersion: 1, cursor: 1, workflow, scope: { kind: "run", runId },
+    eventId: lifecycleCommandId("timeline-checkpoint-replayed", { runId, nodeId: "searching", claimGeneration }),
+    occurredAt: at, recordedAt: at, retentionDate: at.slice(0, 10), source: { kind: "native" },
+    payload: { kind: "checkpoint-replayed", runId, workflow, attempt: 2, claimGeneration, checkpoint: timelineCheckpointReference(checkpoint) } });
+  const authority = { ...w.authority, readReplayEvent: (id: string) => id === replay.eventId ? replay : undefined };
   const content = {
     runId, origin: { kind: "operator-request", requestedBy: "local-operator" },
     configFingerprint: run.envelope.configFingerprint, descriptorFingerprint: run.envelope.contractFingerprint,
@@ -124,7 +137,7 @@ it("opens a historical run's timeline from the log database when an earlier scre
   assert.ok(installationId && profileId);
   const logReader = openTimelineLogReader(w.stateRoot, { installationId, profileId }, 250);
   const { page, highWaterMark, withReadSnapshot, close } = logReader;
-  const { panel, search } = await readRunPanel({ ...deps, timeline: { ...deps.timeline, page, highWaterMark, withReadSnapshot }, captures: {
+  const { panel, search } = await readRunPanel({ ...deps, authority, timeline: { ...deps.timeline, page, highWaterMark, withReadSnapshot }, captures: {
     authority: { listByRun: () => [bundle], get: () => bundle,
       listAttachments: () => bundle.attachments.map(attachment => ({ bundleId: bundle.bundleId, attachment, createdAt: bundle.createdAt })) },
     artifactReader: { verify: async () => { throw new VerifiedArtifactSourceMissingError(); },
