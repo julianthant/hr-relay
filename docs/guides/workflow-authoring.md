@@ -181,8 +181,9 @@ each entry has one owner, references resolve once, and dependencies have no cycl
 entries use the exact shared step object. Omission refusals follow §7.
 
 `compileWorkflow` requires a factory-produced definition and memoizes by definition object. Its
-contract fingerprint covers the kit version, id, version, declared schemas, entry graph and task
-contracts, never source bytes. A code-only change to a read task, including one whose freshness is
+contract fingerprint covers the kit version, id, version, declared schemas, entry graph, task
+contracts, and the execution sequence when it differs from dependency order, never source bytes.
+A code-only change to a read task, including one whose freshness is
 infinite, reuses older checkpoints until you bump the workflow `version` (or `WORKFLOW_KIT_VERSION`
 for a kit semantics change); bump it whenever task semantics change without a schema change. Writes
 always refuse across app builds. `composeWorkflowModule` refuses missing/duplicate stores and mismatched
