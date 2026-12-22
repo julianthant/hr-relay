@@ -44,6 +44,7 @@ const descriptor = defineWorkflowDescriptor({ id: WorkflowIdSchema.parse("separa
   scenarios: ["parked-check/read"], flow: graph });
 
 type Stale = "run" | "worker" | "intent";
+type Earlier = Readonly<{ occurredAt?: string; source?: Readonly<{ kind: string }>; payload?: Readonly<Record<string, unknown>> }>;
 
 function parkedOccurrence(readBack: boolean) {
   const original = WriteIntentRecordSchema.parse(FIXTURE_PARKED_WRITE_INTENT);
@@ -69,14 +70,16 @@ function parkedOccurrence(readBack: boolean) {
   return { run, intent, attempt };
 }
 
-function parkedFixture({ readBack = false, stale }: { readBack?: boolean; stale?: Stale } = {}) {
+function parkedFixture({ readBack = false, stale, earlier, latestAt }: { readBack?: boolean; stale?: Stale; earlier?: Earlier; latestAt?: string } = {}) {
   const { run, intent, attempt } = parkedOccurrence(readBack);
   const { runId, traceId, attempt: runAttempt } = run.envelope;
   const at = intent.updatedAt;
   const event = { schemaVersion: 1, eventId: uuidOf(9801), workflow: descriptor.id, scope: { kind: "run", runId },
-    occurredAt: at, recordedAt: at, retentionDate: at.slice(0, 10), source: { kind: "native" }, cursor: 7,
+    occurredAt: latestAt ?? at, recordedAt: at, retentionDate: at.slice(0, 10), source: { kind: "native" }, cursor: 7,
     payload: { kind: "write-parked", workflow: descriptor.id, runId, attempt: runAttempt, traceId, nodeId: "submit-write",
       writeIntentId: intent.writeIntentId, generation: intent.generation } };
+  const events = earlier === undefined ? [event]
+    : [{ ...event, eventId: uuidOf(9800), cursor: 6, ...earlier, payload: { ...event.payload, ...earlier.payload } }, event];
   const slot = WorkerSlotRecordSchema.parse({ workerId: "separations-worker-1", workflow: descriptor.id, ordinal: 1, poolIndex: 1,
     paused: false, retiredAt: null, createdAt: at, updatedAt: at });
   const worker: WorkerMemberView = { member: workerPoolMember(slot), lifetimeId: uuidOf(9802), version: 3,
@@ -98,7 +101,7 @@ function parkedFixture({ readBack = false, stale }: { readBack?: boolean; stale?
     } },
     workerMembers: () => live.workers,
     authorityIdentity: { installationId: uuidOf(9803), profileId: uuidOf(9804) },
-    timeline: { withReadSnapshot: <T>(read: () => T) => read(), highWaterMark: () => 7, page: () => read("run_evidence", live.evidence ? [event] : []) },
+    timeline: { withReadSnapshot: <T>(read: () => T) => read(), highWaterMark: () => 7, page: () => read("run_evidence", live.evidence ? events : []) },
     descriptors: { resolve: () => descriptor },
     canonical: { descriptors: { resolve: () => descriptor }, database: { authority: {
       runs: { listByWorker: (id: string) => read("runs", live.rows.filter(row => runClaim(row)?.workerId === id)),
@@ -114,7 +117,7 @@ function parkedFixture({ readBack = false, stale }: { readBack?: boolean; stale?
   return { run, runId, deps, live, worker, event, intent, source, history };
 }
 
-function parkedSection(options: { readBack?: boolean; stale?: Stale } = {}) {
+function parkedSection(options: Parameters<typeof parkedFixture>[0] = {}) {
   const { deps, runId, source, history } = parkedFixture(options);
   const tables = new Set<string>();
   const record = (table: string) => { tables.add(table); };
@@ -145,6 +148,27 @@ it("serves the held check with exact worker and occurrence bindings and retains 
   assert.deepEqual(held.checkTarget, payload.check.target);
   assert.equal(held.writeTarget?.occurrenceKeyDigest, payload.check.target.occurrenceKeyDigest);
   assert.equal(held.confirm?.body, "Submits nothing; the write stays parked.");
+});
+
+const EARLIER_PARK = "2026-06-01T08:00:00.000Z";
+
+it("offers every choice after the same save waits a second time", () => {
+  const payload = parkedSection({ earlier: { occurredAt: EARLIER_PARK } });
+  assert.equal(payload.native?.eventId, uuidOf(9801));
+  assert.ok(payload.check?.state === "available");
+  assert.deepEqual(payload.decision?.options.map(option => option.id), ["check-again", "saved", "not-saved"]);
+});
+
+it.each([
+  ["a different node", { earlier: { payload: { nodeId: "other-write" } } }],
+  ["another run", { earlier: { payload: { runId: uuidOf(9810) } } }],
+  ["another attempt", { earlier: { payload: { attempt: 2 } } }],
+  ["another trace", { earlier: { payload: { traceId: "wf-090000-9999" } } }],
+  ["another workflow", { earlier: { payload: { workflow: "person-lookup" } } }],
+  ["an event Relay did not record", { earlier: { source: { kind: "imported" } } }],
+  ["a latest time that is not the recorded one", { earlier: {}, latestAt: EARLIER_PARK }],
+] as const)("refuses a repeated wait with %s", (_name, options) => {
+  assert.throws(() => parkedSection(options), /RUN_LOG_WRITE_NATIVE_IDENTITY_DUPLICATE/u);
 });
 
 it.each(["run", "worker", "intent"] as const)("withdraws the held check when the %s is stale", stale => {

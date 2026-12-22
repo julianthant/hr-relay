@@ -46,7 +46,17 @@ it("keeps the include box on a settled card, checked and not editable, and marks
   expect(discarded).not.toContain("data-settled");
 });
 
-it("marks an unconfirmed card and names each blocking record beside the disabled Approve", () => {
+it.each([[true, ">Selected<"], [false, ">Not selected<"]] as const)("shows selection %s as text while an address repair is unfinished", (selected, text) => {
+  const view: RecordReviewProps = { runId: "synthetic-run", subject: "Synthetic document", readOnly: false, discarded: false, actionsDisabled: true,
+    approval: { selectedCount: 1 }, cards: [{ name: "Example, Avery", pages: [], selectionHeld: true, record: { id: "synthetic-record", page: 1, kind: "emergency-contact", selected, warnings: [], fields: [] } }] };
+  const markup = renderToStaticMarkup(createElement(RecordReview, view));
+  expect(markup).toContain(text);
+  const described = /data-ocr-review-heading="true" aria-describedby="([^"]+)"/u.exec(markup)?.[1];
+  expect(markup).toContain(`Record 1 · <span id="${String(described)}"${text}/span>`);
+  expect(markup).not.toContain('role="checkbox"');
+});
+
+it("marks an unconfirmed card and identifies each blocking record beside the disabled Approve", () => {
   const view: RecordReviewProps = { runId: "synthetic-run", subject: "Synthetic document", readOnly: false, discarded: false, approval: { selectedCount: 0, error: "Resolve the selected records before approval." },
     actions: { onApprove: () => {} },
     cards: [{ name: "Example, Avery", pages: [], record: { id: "synthetic-record", page: 3, kind: "emergency-contact", selected: true, warnings: [],
@@ -54,5 +64,7 @@ it("marks an unconfirmed card and names each blocking record beside the disabled
   const markup = renderToStaticMarkup(createElement(RecordReview, view));
   expect(markup).toContain("Unconfirmed");
   expect(markup).toContain("Identity not confirmed: No UCPath match");
-  expect(markup).toContain("Page 3 · Example, Avery: No UCPath match");
+  expect(markup).toContain(">Record 1</p>");
+  expect(markup).toContain("Record 1 · Page 3: No UCPath match");
+  expect(markup).not.toContain("Page 3 · Example, Avery");
 });

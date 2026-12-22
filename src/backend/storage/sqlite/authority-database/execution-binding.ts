@@ -75,6 +75,8 @@ export function bindCrashRecoveryConnection(session: SessionReader<"database" | 
     transaction: work => session().withAuthorityTransaction(repositories => work({
       listIntents: runId => repositories.writeIntents.listByRun(runId),
       parkRecheck: input => repositories.writeIntents.parkRecheck(input),
+      withdrawAbsence: (input, lock) => repositories.writeIntents.withdrawAbsence(input, lock),
+      getWriteAttempt: id => repositories.writeAttempts.get(id),
       authenticateRetry: run => { authenticateFinishedEmergencyContactFilingRetry(repositories, run); },
       writeRunIds: envelope => AuthenticatedRunContinuation.authenticate(repositories, envelope).writeRunIds(),
       exclusiveLeases: repositories.exclusiveSessionLeases,
