@@ -42,6 +42,7 @@ export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCod
       ...savedHint,
     }, transaction),
     ...notSaved(record === undefined ? undefined : `Not saved, ${record.again}`),
+    ...sending("mark-as-failed", find("fail-read-back"), {}),
   ], { ...(record === undefined ? {} : parkedWriteText(record, false, parked.recordId)),
     ...(staysParked ? { recommend: check === undefined ? null : "check-again" } : {}) });
 }

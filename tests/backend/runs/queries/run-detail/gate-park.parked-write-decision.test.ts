@@ -100,14 +100,16 @@ describe("parkedWriteDecision", () => {
     assert.throws(() => parkedWriteRecordId("kuali/save-separation-finalization", "other:SIM-48216|finalization"), /PARKED_WRITE_KEY_IDENTIFIER_MISSING/u);
   });
 
-  it("never settles from the answer alone, marks a parked write failed, or retries it", () => {
+  it("never settles from the answer alone or retries it, and offers Mark as failed last", () => {
     for (const declared of [TERMINATION, KUALI]) {
-      const decision = parkedWriteDecision(declared, [RECHECK, ABSENT, HELD]);
+      const decision = parkedWriteDecision(declared, [FAIL, RECHECK, ABSENT, HELD]);
       for (const option of decision.options) {
         assert.equal(option.send.via, "action", `${option.id} sends only a served write-resolution descriptor`);
-        assert.ok(option.send.via === "action" && ["check-parked-write", "confirm-write-saved", "resolve-write-absent"].includes(option.send.actionKey), option.id);
+        assert.ok(option.send.via === "action" && ["check-parked-write", "confirm-write-saved", "resolve-write-absent", "fail-read-back"].includes(option.send.actionKey), option.id);
       }
-      assert.ok(decision.options.every(({ id }) => !["retry", "mark-as-failed", "add-note"].includes(id)));
+      assert.ok(decision.options.every(({ id }) => !["retry", "add-note"].includes(id)));
+      const last = decision.options.at(-1);
+      assert.deepEqual([last?.id, last?.recommended], ["mark-as-failed", undefined]);
     }
   });
 

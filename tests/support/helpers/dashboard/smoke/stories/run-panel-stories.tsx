@@ -69,7 +69,7 @@ interface PanelProps {
 }
 
 function PanelStory({ steps, timeline, operator, status, subtitle, toolbar, headerActions, linkedRuns, rerun, navigation, content, trailingContent, timeNote, initialStepId }: PanelProps) {
-  const logPanel = <LogPanel title="Alex Morgan" steps={withInlineCaptures(steps)} timeline={timeline} onDecision={noop} onCancelRun={noop}
+  const logPanel = <LogPanel title="Alex Morgan" steps={withInlineCaptures(steps)} timeline={timeline} onDecision={noop} onCancelRun={saveWaits(steps) ? undefined : noop}
     header={{ status, subtitle, toolbar, linkedRuns, runActions: headerActions, rerun }} body={{ navigation, content, trailingContent, timeNote, initialStepId }} />;
   return <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
     <div className="dashboard-queue-column" />
@@ -80,7 +80,7 @@ function PanelStory({ steps, timeline, operator, status, subtitle, toolbar, head
 }
 
 const panel = (title: string, props: PanelProps, ready = READY): Story => ({ title, ready, render: () => <PanelStory {...props} /> });
-
+const saveWaits = (steps: readonly LogStep[]) => steps.some(({ entries }) => entries.some(entry => entry.kind === "decision" && entry.decision.state === "parked"));
 const reading = logTimelineSample("reading");
 const readingSteps = separationLogs.slice(0, 6);
 

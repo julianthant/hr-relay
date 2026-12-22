@@ -188,7 +188,8 @@ refuses recovery through `STARTUP_CRASH_RECOVERY_REFUSED` or the underlying sour
 
 After recovery, the selected profile resumes eligible runs paused by shutdown through
 the normal Resume lifecycle operation. Operator pauses, sign-out pauses and runs awaiting an operator-authorized
-delegation Resume stay paused. Parked writes and unfinished submission attempts retain their
+delegation Resume stay paused. A run with a parked write resumes here only to complete its recorded
+[Mark as failed](write-safety.md#41-parked-write-resolution). Parked writes and unfinished submission attempts retain their
 intents and evidence. A resumed dry run keeps its dry-run setting.
 An already resumed run stays queued if Relay starts again before a worker claims it.
 
@@ -515,7 +516,8 @@ Confirmed application quit and whole-runtime shutdown first hold new-work admiss
 pause on every nonterminal run except parked UNKNOWN writes. Active callbacks, including an in-flight
 submit, settle before claim release and worker drainage. Queued, gate and delegation holds retain
 their exact state. Shutdown closure proves stopped resources and unchanged browser and credential
-membership while retaining paused runs and their exact parked write intents. A failed profile
+membership while retaining paused runs and their exact parked write intents. A run ended by Mark as failed
+keeps its parked intent, and the proof accepts it only with the recorded command. A failed profile
 activation closes the same way. Credential-copy closure requires settled writes and terminal runs;
 logout closure requires settled writes and accepts paused runs. Settings saves cannot advance
 the runtime generation while update or shutdown admission is held. Startup recovery classifies an
