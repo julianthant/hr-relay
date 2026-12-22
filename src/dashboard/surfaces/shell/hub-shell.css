@@ -30,7 +30,7 @@
 .hub-slot[hidden] { opacity:0;transition-duration:120ms; }
 @starting-style { .hub-slot:not([hidden]) { opacity:0; } }
 .hub-slot .hub-icon:disabled { cursor:default; }
-.hub-slot .hub-chat-row:is(:hover,:focus-within) .hub-icon:disabled { opacity:.45;background:transparent;color:var(--ui-secondary);transform:none; }
+.hub-slot :is(.hub-header-actions,.hub-chat-row:is(:hover,:focus-within)) .hub-icon:disabled { opacity:.45;background:transparent;color:var(--ui-secondary);transform:none; }
 
 .hub-slot-title { font-weight:500; }
 

@@ -290,11 +290,12 @@ when it changes what the operator should do.
   (`ds/primitives/failure-notice.tsx`).
 - A sample dashboard shows one small `ReadOnlyTag` beside the page title: `PageHeading` in Settings,
   the Queue header, and Checks in Start run. Its tooltip says "Sample dashboard" and opens on hover
-  and focus. Add no banner, second sentence or list of what is off. A disabled control keeps its own
-  reason.
+  and focus. It covers every dimmed control on the page: add no banner, second sentence or list of
+  what is off.
 - A dashboard whose environment cannot be read says "Dashboard environment is unavailable." once per
   page, in an info `Banner`: a band above Queue and Logs, a card below the title of General, Account
-  and Keyboard. Both reasons come from `READ_ONLY_REASONS` (`state/dashboard-access-model.ts`).
+  and Keyboard. While the environment is still loading, controls are locked and nothing says why.
+  Every reason comes from `READ_ONLY_REASONS` (`state/dashboard-access-model.ts`).
 - Never give `Banner` or `Notice` a danger tone, and keep their tone a literal
   (`tests/architecture/dashboard/dashboard-consistency.test.ts`).
 - Warnings and one-off results are toasts through `useToasts` or `Notice`: a title and at most one
