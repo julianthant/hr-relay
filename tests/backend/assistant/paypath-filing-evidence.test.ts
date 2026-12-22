@@ -91,6 +91,14 @@ it("returns not-established when a cancelled run still holds a committed write",
     { ...unknown, reason: "not-established" });
 });
 
+it.each([
+  ["employee", { emplId: "10000002" }],
+  ["position", { positionNumber: "40012346" }],
+] as const)("keeps no-exact-recorded-filing when a cancelled run's committed write is for another %s", (_label, wrong) => {
+  const { repositories, run, target } = evidence();
+  assert.deepEqual(readPayPathFiling(repositories, cancelledPayPathRun(run), PayPathFilingTarget.parse({ ...target, ...wrong })), unknown);
+});
+
 it("keeps no-exact-recorded-filing when a cancelled run holds no committed write", () => {
   const { repositories, run, target } = evidence();
   assert.deepEqual(readPayPathFiling({
