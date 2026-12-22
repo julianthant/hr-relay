@@ -121,7 +121,16 @@ function SavedRowsInput({ scope, typeId }: { scope: InputScope; typeId: string }
   const { spreadsheets: { library, worksheetSources }, savedRows: { rowLibrary, workbookRows }, draft: { referenceSelections }, preview, sending } = scope.view;
   const rowChoices = workbookRows.state === "ready" ? workbookRows.choices : [];
   const optional = typeId === scope.view.spreadsheets.workbookCheck?.id;
-  const worksheetName = optional ? scope.view.spreadsheets.checkSheets.flatMap(sheet => sheet.worksheets.filter(worksheet => sheet.pickedSheetIds?.includes(worksheet.sheetId)).map(worksheet => worksheet.sheetName)).join(", ") : worksheetSources.filter(source => referenceSelections[typeId]?.sheetIds.includes(source.sheetId)).map(source => source.sheetName).join(", ");
+  const worksheetName = optional
+    ? scope.view.spreadsheets.checkSheets
+      .flatMap(sheet => sheet.worksheets
+        .filter(worksheet => sheet.pickedSheetIds?.includes(worksheet.sheetId))
+        .map(worksheet => worksheet.sheetName))
+      .join(", ")
+    : worksheetSources
+      .filter(source => referenceSelections[typeId]?.sheetIds.includes(source.sheetId))
+      .map(source => source.sheetName)
+      .join(", ");
   return <>
     <ReferenceControls scope={scope} types={optional ? [] : [typeId]} withCheck />
     {optional && Object.keys(scope.view.draft.checkPicks).length > 1 && <FailureNotice sentence="Choose worksheets from one spreadsheet to start saved rows." />}

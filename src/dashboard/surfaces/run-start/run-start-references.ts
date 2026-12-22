@@ -36,7 +36,14 @@ function checkEntries({ catalog, eligibleSources, checks, selectedRows }: Workbo
   return (checks?.picks ?? []).map(pick => {
     const entry = localEntry(catalog, pick.libraryId);
     if (!entry || entry.version !== pick.version || !eligible(eligibleSources, pick.libraryId, entry.version, pick.sheetId)) throw invalidWorkbook();
-    return WorkbookActiveSelectionSchema.parse({ typeId: checks?.typeId, entry: index + 1, libraryId: entry.libraryId, sheetId: pick.sheetId, expectedVersion: entry.version, ...(row?.sheetId === pick.sheetId ? { selectedRow: { sheetId: row.sheetId, rowId: row.rowId } } : {}) });
+    return WorkbookActiveSelectionSchema.parse({
+      typeId: checks?.typeId,
+      entry: index + 1,
+      libraryId: entry.libraryId,
+      sheetId: pick.sheetId,
+      expectedVersion: entry.version,
+      ...(row?.sheetId === pick.sheetId ? { selectedRow: { sheetId: row.sheetId, rowId: row.rowId } } : {}),
+    });
   });
 }
 
@@ -55,6 +62,10 @@ function requiredEntries(options: WorkbookReferenceOptions, typeId: string, inde
 export function launchWorkbookReferences(options: WorkbookReferenceOptions) {
   const { requiredTypes, selections, submissionCount, selectedRows } = options;
   if (requiredTypes.some(typeId => selections[typeId] === undefined)) throw new Error(MISSING_REFERENCE_TEXT);
-  if (requiredTypes.length > 1 || selectedRows !== undefined && (selectedRows.rows.length !== submissionCount || !requiredTypes.includes(selectedRows.typeId) && selectedRows.typeId !== options.checks?.typeId)) throw invalidWorkbook();
+  if (requiredTypes.length > 1
+    || selectedRows !== undefined && (selectedRows.rows.length !== submissionCount
+      || !requiredTypes.includes(selectedRows.typeId) && selectedRows.typeId !== options.checks?.typeId)) {
+    throw invalidWorkbook();
+  }
   return Array.from({ length: submissionCount }, (_, index) => [...requiredTypes.flatMap(typeId => requiredEntries(options, typeId, index)), ...checkEntries(options, index)]).flat();
 }
