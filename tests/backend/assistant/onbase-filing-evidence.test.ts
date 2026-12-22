@@ -8,6 +8,7 @@ import { ONBASE_EXAMPLE_INPUT, ONBASE_EXAMPLE_PROOF, OnbaseImportOutputSchema, O
 import { OnbaseCommitImport } from "../../../src/models/systems/onbase/upload-import.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import { RunCheckpointRecordSchema, type RunCheckpointRecord } from "../../../src/models/workflow/checkpoint.js";
+import { EidSchema, PositiveIntSchema, TaskIdSchema, WriteAttemptIdSchema } from "../../../src/rules/identity/ids.js";
 import { LedgerEntryPayloadSchema, WriteCommittedSpanOutboxPayloadSchema } from "../../../src/rules/runs/ledger.js";
 import { deriveIdempotencyKeyDigest, deriveWriteBindingProofDigest, deriveWriteAuthorityReason, WriteIntentRecordSchema, type WriteIntentRecord } from "../../../src/rules/write-safety/write-safety.js";
 import { COMMITTED_OUTCOME, LEDGER_PAYLOAD, SUBJECT_PROOF, SPAN_OUTBOX_PAYLOAD, NOW, LATER, HASH_A } from "../../support/fixtures/phase1c-contract-fixtures.js";
@@ -26,7 +27,7 @@ const filingFor = (ucpathId: string) => filingRun({ ...ONBASE_EXAMPLE_INPUT, ucp
 function committed(run: RunRecord, eid = EID) {
   const { runId, itemId, attempt, workflow } = run.envelope;
   const bindingProof = { ...SUBJECT_PROOF, runId, attempt, taskId: OnbaseCommitImport.id };
-  const idempotencyKey = onbaseImportKey({ ...ONBASE_EXAMPLE_INPUT, ucpathId: eid });
+  const idempotencyKey = onbaseImportKey({ ...ONBASE_EXAMPLE_INPUT, ucpathId: EidSchema.parse(eid) });
   const intent = WriteIntentRecordSchema.parse({ writeIntentId: randomUUID(), currentAttemptId: randomUUID(),
     workflowId: workflow, itemId, runId, runAttempt: attempt, taskId: OnbaseCommitImport.id, system: "onbase",
     idempotencyKey, idempotencyKeyDigest: deriveIdempotencyKeyDigest("onbase", idempotencyKey),
@@ -76,11 +77,11 @@ it("counts only a confirmed normal Import with the exact source page", () => {
   assert.equal(evidenceOf(run, [intent], publication, { ...source, output: { ...source.output, value: changedPage } }), "uncertain");
   assert.equal(evidenceOf(run, [intent], publicationFor(run, intent, "recovery-probe"), source), "uncertain");
   assert.equal(evidenceOf(run, [intent], publicationFor(run, intent, "normal-output", "receipt"), source), "failed");
-  assert.equal(evidenceOf(run, [{ ...intent, runAttempt: intent.runAttempt + 1 }], publication, source), "failed");
-  assert.equal(evidenceOf(run, [{ ...intent, currentAttemptId: randomUUID() }], publication, source), "failed");
+  assert.equal(evidenceOf(run, [{ ...intent, runAttempt: PositiveIntSchema.parse(intent.runAttempt + 1) }], publication, source), "failed");
+  assert.equal(evidenceOf(run, [{ ...intent, currentAttemptId: WriteAttemptIdSchema.parse(randomUUID()) }], publication, source), "failed");
   assert.equal(evidenceOf(run, [{ ...intent, completionProof: proof(OTHER) }], publication, source), "failed");
   assert.equal(evidenceOf(run, [{ ...intent, completionProof: { ...proof(EID), value: { documentId: "0" } } }]), "failed");
-  assert.equal(evidenceOf(run, [{ ...intent, taskId: "ucpath/save-contact" }], publication, source), undefined);
+  assert.equal(evidenceOf(run, [{ ...intent, taskId: TaskIdSchema.parse("ucpath/save-contact") }], publication, source), undefined);
   assert.equal(evidenceOf(run, [], publication, source), undefined);
   assert.equal(evidenceOf(RunRecordSchema.parse({ ...run, version: 2, claimGeneration: 1, updatedAt: LATER,
     lifecycle: { state: "terminal", outcome: "done", endedAt: LATER },
@@ -106,7 +107,7 @@ it("does not count an observation of an already-present document or an unresolve
 it("keeps the strongest evidence per employee and ignores dry runs and unrequested employees", () => {
   const pending = filingFor(EID), filed = filingFor(EID), other = filingFor(OTHER), preview = filingFor(EID);
   const intent = committed(filed), publication = publicationFor(filed, intent);
-  const byRun = new Map([[pending.envelope.runId, [committed(pending)]], [filed.envelope.runId, [intent]], [other.envelope.runId, [committed(other, OTHER)]]]);
+  const byRun = new Map<string, WriteIntentRecord[]>([[pending.envelope.runId, [committed(pending)]], [filed.envelope.runId, [intent]], [other.envelope.runId, [committed(other, OTHER)]]]);
   const read = (runs: readonly RunRecord[]) => readRelayFilingEvidence(runs, {
     writeIntents: { listByRun: id => byRun.get(id) ?? [intent], getPublication: id => id === intent.writeIntentId ? publication : undefined },
     runCheckpoints: { get: () => sourceFor(filed, publication) },

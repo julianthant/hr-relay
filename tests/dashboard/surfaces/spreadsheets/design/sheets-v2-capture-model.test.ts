@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, it } from 'vitest';
+import { SavedWorkbookSchema } from '../../../../../src/models/dashboard/editable-workbook.js';
 import { worksheetCapture } from '../../../../../src/dashboard/state/worksheet-capture.js';
 import { worksheetCaptureOf } from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2-capture-model.js';
 import { datasetOf, type Dataset } from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2-dataset-model.js';
@@ -10,7 +11,8 @@ function dataset(count: number): Dataset {
   const sheet = { ...base.sheets[0], name: 'Roster 1', rows: Array.from({ length: count + 1 }, (_, index) => ({ ...row, id: `row-${String(index)}` })) };
   const workbook = { ...base, name: 'Fixture roster', libraryId: 'fixture-library', sheets: [sheet] };
   const at = '2026-12-21T00:00:00.000Z';
-  return { ...datasetOf(sheet), layout: { sheet, authority: { opened: { libraryId: 'fixture-library', version: 3, createdAt: at, savedAt: at, workbook }, intent: undefined } } };
+  const opened = SavedWorkbookSchema.parse({ libraryId: 'fixture-library', version: 3, createdAt: at, savedAt: at, workbook });
+  return { ...datasetOf(sheet), layout: { sheet, authority: { opened, intent: undefined } } };
 }
 
 afterEach(() => { worksheetCapture.publish(undefined); });
