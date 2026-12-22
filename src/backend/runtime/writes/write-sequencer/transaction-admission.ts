@@ -357,11 +357,12 @@ async function admitStaging(
 
 export async function admitTransaction(deps: AdmissionDeps, ports: AdmissionPorts, context: WriteSequencerContext) {
   const input = readAdmission(deps, bindRealTransaction(context));
-  const { commitContract, commitInput, envelope, recheck, savedAnswer, payPathRecheck, replay } = input;
+  const { commitContract, commitInput, envelope, recheck, savedAnswer, absenceOperator, payPathRecheck, replay } = input;
   const identity = derivePermanentWriteKey(ports, input);
   const { system, key, keyDigest, naturalKey } = identity;
   if (recheck !== undefined && (payPathRecheck || recheck.intent.idempotencyKeyDigest !== keyDigest)) {
-    return completed(await ports.recoverOwnIntent({ context, commitContract, commitInput, intent: recheck.intent, recheckKeyDigest: keyDigest, savedAnswer }));
+    return completed(await ports.recoverOwnIntent({ context, commitContract, commitInput, intent: recheck.intent, recheckKeyDigest: keyDigest,
+      savedAnswer, ...(absenceOperator === undefined ? {} : { absenceOperator }) }));
   }
   requireNoDriftedUnresolvedAttempt(deps, input, keyDigest);
   assertOccurrenceConsent(deps, input, identity);
