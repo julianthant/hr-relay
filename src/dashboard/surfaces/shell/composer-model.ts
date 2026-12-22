@@ -64,7 +64,10 @@ function useSettlement(settlementKey: string | undefined, text: string, files: r
   return [draftVersion, submitted] as const;
 }
 
-type ComposerInput = { settlementKey?: string; awaitsReply?: (text: string) => boolean; onSend: (value: ComposerValue) => Promise<boolean>; initialText?: string; draft?: ComposerDraftPort; fullAccessAllowed?: boolean };
+type ComposerInput = {
+  settlementKey?: string; awaitsReply?: (text: string) => boolean; onSend: (value: ComposerValue) => Promise<boolean>;
+  initialText?: string; draft?: ComposerDraftPort; fullAccessAllowed?: boolean;
+};
 
 export function useComposer({ onSend, draft, initialText = '', settlementKey, awaitsReply = () => true, fullAccessAllowed = false }: ComposerInput) {
   const [text, setText] = useState(() => draft?.read().text ?? initialText);
@@ -89,6 +92,8 @@ export function useComposer({ onSend, draft, initialText = '', settlementKey, aw
     try {
       if (await onSend({ text, files, model: ASSISTANT_MODEL, effort, approvalMode })) {
         submitted.current = undefined;
+        const retained = draft?.read();
+        if (retained?.text === text && retained.files === files) draft?.retain({ text: '', files: [] });
         if (version === draftVersion.current) { setText(''); setMenu(null); }
         if (files.length) setFiles(current => current.filter(file => !files.some(sent => sent.id === file.id)));
       }

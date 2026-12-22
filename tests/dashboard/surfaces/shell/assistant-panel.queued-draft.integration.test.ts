@@ -6,6 +6,7 @@ import { afterEach, beforeEach, it, vi } from 'vitest';
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import type { AssistantMessage } from '../../../../src/dashboard/surfaces/assistant/assistant-model.js';
+import type { ComposerDraft, ComposerDraftPort } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
 import { AssistantPanel } from '../../../../src/dashboard/surfaces/shell/assistant-panel.js';
 import { ASSISTANT_MODEL_COMMAND } from '../../../../src/models/dashboard/assistant.js';
 import { resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
@@ -28,12 +29,12 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-async function mountPanel(initialText: string, enqueue: () => Promise<void>) {
+async function mountPanel(initialText: string, enqueue: () => Promise<void>, draft?: ComposerDraftPort) {
   function Harness({ messages }: { messages: readonly AssistantMessage[] }) {
     const served = useAssistantController(client, 'profile', { shellMounted: false });
-    return createElement(AssistantPanel, { conversationPort, initialText, served: {
+    return createElement(AssistantPanel, { conversationPort, initialText, draft, served: {
       ...served, canCompose: true, onAction() {}, state: { ...served.state, messages },
-      queue: { enqueue, editQueued: unexpected, removeQueued: unexpected, stopTurn: unexpected },
+      queue: { displayedRevision: () => 0, enqueue, editQueued: unexpected, removeQueued: unexpected, stopTurn: unexpected },
     } });
   }
   const host = document.body.appendChild(document.createElement('div'));
@@ -72,4 +73,19 @@ it('clears a setup command when its local reply arrives beside a served queue', 
   assert.equal(panel.text(), ASSISTANT_MODEL_COMMAND);
   await panel.show([LOCAL_REPLY, { ...LOCAL_REPLY, id: 'assistant-2' }]);
   assert.equal(panel.text(), '');
+});
+
+it('clears the retained draft when a queued send succeeds after unmount', async () => {
+  const gate = Promise.withResolvers<void>();
+  let retained: ComposerDraft = { text: 'Check again', files: [] };
+  const draft = { read: () => retained, retain: (next: ComposerDraft) => { retained = next; } };
+  const enqueue = vi.fn(() => gate.promise);
+  const panel = await mountPanel('Check again', enqueue, draft);
+  await panel.send();
+  await act(async () => root?.unmount());
+  root = undefined;
+  await act(async () => gate.resolve());
+  const remounted = await mountPanel('Check again', enqueue, draft);
+  assert.equal(remounted.text(), '');
+  assert.equal(enqueue.mock.calls.length, 1);
 });

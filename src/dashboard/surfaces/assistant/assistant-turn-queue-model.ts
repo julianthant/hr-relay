@@ -24,7 +24,7 @@ function queueViewChanged(last: AssistantM1ConversationWire | undefined, view: A
 type QueueTracking = Readonly<{
   pending: Set<string>;
   origins: Map<string, AssistantOrigin>;
-  unresolved: { current: Enqueue | undefined };
+  unresolved: { current: { operation: Enqueue; key: string } | undefined };
 }>;
 
 function restoreQueueView(ctx: ControllerContext, view: AssistantM1ConversationWire, origins: ReadonlyMap<string, AssistantOrigin>): void {
@@ -69,8 +69,7 @@ async function readBackChange(operation: AssistantTurnOperation, reading: Promis
   if (readback === undefined || !readbackSettled(operation, readback)) throw new AssistantTurnDeliveryUnknown();
 }
 
-const sendKey = ({ message, attachments = [] }: Pick<Enqueue['request'], 'message' | 'attachments'>): string =>
-  JSON.stringify([message, attachments]);
+type SendContext = Readonly<{ revision: number | undefined; spreadsheets: readonly string[] }>;
 
 function newEnqueue(ctx: ControllerContext, request: Pick<Enqueue['request'], 'message' | 'approvalMode' | 'attachments' | 'screen' | 'subjectRef'>, revisions: Revisions): Enqueue {
   const { conversationId, state: { turnQueue } } = ctx;
@@ -106,18 +105,19 @@ function finishEnqueue(tracking: QueueTracking, messageId: string, settled: bool
 
 function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: Change, served: ServedQueue) {
   const { pending, origins, unresolved } = tracking;
-  return async (message: string, approvalMode: ApprovalMode, attachments: string[]): Promise<void> => {
+  return async (message: string, approvalMode: ApprovalMode, attachments: string[],
+    { revision: conversation, spreadsheets }: SendContext = { revision: served.displayedRevision(), spreadsheets: [] }): Promise<void> => {
     const { screen, subjectRef, origin } = ctx;
     const request = { message, approvalMode, ...(screen === undefined ? {} : { screen }), ...(subjectRef === undefined ? {} : { subjectRef }), ...(attachments.length === 0 ? {} : { attachments }) };
     const previous = unresolved.current;
-    const sameRequest = previous !== undefined && sendKey(previous.request) === sendKey(request);
-    const conversation = served.displayedRevision();
-    const queue = previous === undefined ? undefined : await resolveUnresolved(previous, sameRequest, served, settled => {
-      finishEnqueue(tracking, previous.request.messageId, settled);
+    const key = JSON.stringify([message, attachments, spreadsheets]);
+    const sameRequest = previous?.key === key;
+    const queue = previous === undefined ? undefined : await resolveUnresolved(previous.operation, sameRequest, served, settled => {
+      finishEnqueue(tracking, previous.operation.request.messageId, settled);
     });
     const submitted = newEnqueue(ctx, request, { conversation, queue });
     const { messageId } = submitted.request;
-    unresolved.current = submitted;
+    unresolved.current = { operation: submitted, key };
     pending.add(messageId);
     origins.set(messageId, origin);
     try {
@@ -133,7 +133,9 @@ function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: 
 export function createTurnQueue(ctx: ControllerContext) {
   const { client, history } = ctx;
   const tracking: QueueTracking = { pending: new Set(), origins: new Map(), unresolved: { current: undefined } };
+  const restoredRevision = history?.revision();
   let shown: AssistantM1ConversationWire | undefined;
+  const displayedRevision = () => shown?.revision ?? restoredRevision;
   const target = (messageId: string) => ({ conversationId: ctx.conversationId, messageId });
   const revised = (messageId: string) => ({ ...target(messageId), expectedQueueRevision: ctx.state.turnQueue?.revision ?? 0 });
   async function refreshQueue(signal: AbortSignal, owner = ctx.binding): Promise<AssistantM1ConversationWire | undefined> {
@@ -161,7 +163,8 @@ export function createTurnQueue(ctx: ControllerContext) {
   }
   return {
     refreshQueue,
-    enqueue: createEnqueue(ctx, tracking, change, { displayedRevision: () => shown?.revision ?? history?.revision(), refresh: () => refreshQueue(new AbortController().signal) }),
+    displayedRevision,
+    enqueue: createEnqueue(ctx, tracking, change, { displayedRevision, refresh: () => refreshQueue(new AbortController().signal) }),
     editQueued: (messageId: string, message: string) => change({ ...revised(messageId), operation: 'edit', message }),
     removeQueued: (messageId: string) => change({ ...revised(messageId), operation: 'remove' }).then(() => {
       tracking.pending.delete(messageId);

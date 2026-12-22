@@ -157,7 +157,7 @@ describe('assistant attachments', () => {
 });
 
 
-it('keeps the composer draft with the received notice until the operator deliberately repeats the send', async () => {
+it.each(['text', 'same spreadsheet', 'different spreadsheet'])('reconciles the composer draft after unknown delivery with %s', async scenario => {
   const server = assistantHistoryServer();
   const sent: AssistantTurnOperation[] = [];
   let failReads = false;
@@ -191,12 +191,28 @@ it('keeps the composer draft with the received notice until the operator deliber
     document.body.append(host);
     root = createRoot(host);
     await act(async () => root?.render(createElement(Harness)));
+    if (scenario !== 'text') await act(async () => composer.setFiles([{ ...file, stage: { state: 'spreadsheet' } }]));
     failReads = true;
     await act(async () => { await composer.send(); });
     expect(model.error).toBe(ASSISTANT_UNKNOWN_NOTICE);
     expect(composer.text).toBe('yes');
     expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ operation: 'enqueue', request: { message: 'yes' } });
+    assert.ok(sent[0]?.operation === 'enqueue');
+    expect(sent[0].request.attachments).toBeUndefined();
     failReads = false;
+    if (scenario === 'different spreadsheet') {
+      await act(async () => composer.setFiles([{ ...file, id: 'other-book', stage: { state: 'spreadsheet' } }]));
+      await act(async () => { await composer.send(); });
+      expect(model.error).toBeNull();
+      expect(composer.text).toBe('');
+      expect(composer.files).toEqual([]);
+      expect(sent).toHaveLength(2);
+      assert.ok(sent[1]?.operation === 'enqueue');
+      expect(sent[1].request.attachments).toBeUndefined();
+      expect(server.repository.queueView(id, server.now())?.items).toHaveLength(2);
+      return;
+    }
     await act(async () => { await composer.send(); });
     expect(model.error).toBe('Your earlier message was received. Send again only if you want to send it a second time.');
     expect(composer.text).toBe('yes');
@@ -206,6 +222,9 @@ it('keeps the composer draft with the received notice until the operator deliber
     expect(model.error).toBeNull();
     expect(composer.text).toBe('');
     expect(sent).toHaveLength(2);
+    assert.ok(sent[1]?.operation === 'enqueue');
+    expect(sent[1].request.attachments).toBeUndefined();
+    expect(composer.files).toEqual([]);
     expect(server.repository.queueView(id, server.now())?.items).toHaveLength(2);
   } finally {
     await act(async () => root?.unmount());

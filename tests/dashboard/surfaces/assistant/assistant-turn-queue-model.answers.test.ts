@@ -1,9 +1,14 @@
+// @vitest-environment jsdom
+import { act, createElement, useSyncExternalStore } from 'react';
+import { createRoot } from 'react-dom/client';
+import { useAssistantPanel, type AssistantFile } from '../../../../src/dashboard/surfaces/shell/assistant-panel-model.js';
+import { useComposer } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
 import assert from 'node:assert/strict';
 import { it } from 'vitest';
 import { isTypedYes } from '../../../../src/backend/assistant/typed-proposals.js';
 import { AssistantHistoryRefusal } from '../../../../src/backend/storage/sqlite/assistant-history.js';
 import type { AssistantQueries } from '../../../../src/dashboard/client/index.js';
-import { createAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
+import { createAssistantController, useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import { historyFor } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-state.js';
 import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
 import { ASSISTANT_UNKNOWN_NOTICE } from '../../../../src/dashboard/surfaces/assistant/assistant-model.js';
@@ -35,31 +40,35 @@ function storeProposal(storage: HistoryStorage, turn: Parameters<HistoryStorage[
   return draft.id;
 }
 
-it('refuses a yes sent before a new proposal was shown and binds it only on the next press', async () => {
-  const server = assistantHistoryServer();
-  const { repository } = server;
-  const sent: Enqueue[] = [];
-  let failReads = false;
-  const client = {
+function answerClient(server: ReturnType<typeof assistantHistoryServer>, sent: Enqueue[], failReads = () => false) {
+  return {
     ...server.client,
     async assistantConversation(id: string) {
-      if (failReads) throw new TypeError('readback unavailable');
-      return { ...await server.client.assistantConversation(id), turnQueue: repository.queueView(id, server.now()) };
+      if (failReads()) throw new TypeError('readback unavailable');
+      return { ...await server.client.assistantConversation(id), turnQueue: server.repository.queueView(id, server.now()) };
     },
     async assistantChangeTurn(operation) {
       assert.ok(operation.operation === 'enqueue');
       sent.push(operation);
       try {
-        repository.changeQueue(operation, server.now(), { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT }, isTypedYes(operation.request.message));
+        server.repository.changeQueue(operation, server.now(), { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT }, isTypedYes(operation.request.message));
       } catch (error) {
         assert.ok(error instanceof AssistantHistoryRefusal);
         return { state: 'refused', code: error.code };
       }
-      if (failReads) throw new TypeError('lost mutation response');
+      if (failReads()) throw new TypeError('lost mutation response');
       return { state: 'updated' };
     },
     async assistantRespond() { throw new Error('unexpected direct send'); },
   } satisfies AssistantQueries;
+}
+
+it('refuses a yes sent before a new proposal was shown and binds it only on the next press', async () => {
+  const server = assistantHistoryServer();
+  const { repository } = server;
+  const sent: Enqueue[] = [];
+  let failReads = false;
+  const client = answerClient(server, sent, () => failReads);
   const history = await createAssistantHistory(client, { getItem: () => null, removeItem() {} }, server.profileId, new AbortController().signal);
   const id = history.chats.selectedId?.();
   assert.ok(id);
@@ -98,6 +107,69 @@ it('refuses a yes sent before a new proposal was shown and binds it only on the 
     assert.equal(head?.mayAnswer, true);
     assert.equal(openProposal(), secondProposal);
   } finally {
+    controller.retire();
+    server.close();
+  }
+});
+
+it.each(['held spreadsheet save', 'history refresh before queue read'])('keeps a stored proposal open across screen changes and refuses yes after %s', async scenario => {
+  Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
+  const server = assistantHistoryServer();
+  const now = server.now();
+  const storage = assistantM1HistoryFixture({ now, acceptedAt: now, profileId: server.profileId }, server.database);
+  const client = answerClient(server, []);
+  const history = await createAssistantHistory(client, { getItem: () => null, removeItem() {} }, server.profileId, new AbortController().signal);
+  const id = history.chats.selectedId?.();
+  assert.ok(id);
+  const first = storeProposal(storage, storage.input(id), 'Start one dry run');
+  await history.refresh(id);
+  const gate = Promise.withResolvers<void>();
+  const ports = { onRegisterSpreadsheet: () => gate.promise };
+  const conversationPort = { initial: () => ({ id, title: 'Chat', files: [] }) };
+  const file: AssistantFile = { id: 'book', name: 'Book.csv', status: 'Attached', stage: { state: 'spreadsheet' },
+    workbook: { name: 'Book.csv', themes: {}, hasFormulas: false, sheets: [] } };
+  const controller = createAssistantController(client, { authority: 'selected', view: 'queue' }, historyFor(history, id));
+  let composer!: ReturnType<typeof useComposer>;
+  let panel!: ReturnType<typeof useAssistantPanel>;
+  function Harness() {
+    const served = useAssistantController(client, server.profileId, { readModels: false, shellMounted: false });
+    const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
+    panel = useAssistantPanel({ conversationPort, ports, served: { ...served, state, queue: controller } });
+    composer = useComposer({ initialText: 'yes', onSend: panel.send });
+    return null;
+  }
+  const root = createRoot(document.createElement('div'));
+  try {
+    await act(async () => root.render(createElement(Harness)));
+    if (scenario === 'held spreadsheet save') await act(async () => controller.refreshQueue(new AbortController().signal));
+    assert.equal(controller.snapshot().messages.at(-1)?.text, 'Start one dry run');
+    await act(async () => controller.bind({ authority: 'selected', view: 'run-logs' }));
+    assert.equal(storage.proposals().open(id)?.snapshot.id, first);
+    assert.equal(controller.snapshot().messages.at(-1)?.text, 'Start one dry run');
+    await act(async () => composer.setFiles([file]));
+    let sending!: Promise<void>;
+    if (scenario === 'held spreadsheet save') await act(async () => { sending = composer.send(); });
+    const second = storeProposal(storage, storage.input(id), 'Start two dry runs');
+    if (scenario === 'held spreadsheet save') {
+      await act(async () => { await controller.refreshQueue(new AbortController().signal); });
+      assert.equal(controller.snapshot().messages.at(-1)?.text, 'Start two dry runs');
+    } else {
+      await history.refresh(id);
+      assert.equal(controller.snapshot().messages.at(-1)?.text, 'Start one dry run');
+      assert.equal(history.revision(id), storage.revision(id));
+      await act(async () => { sending = composer.send(); });
+    }
+    await act(async () => {
+      gate.resolve();
+      await sending;
+    });
+    assert.equal(panel.error, ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_BUSY);
+    assert.equal(composer.text, 'yes');
+    assert.deepEqual(composer.files, [file]);
+    assert.equal(storage.proposals().open(id)?.snapshot.id, second);
+    assert.deepEqual(server.repository.queueView(id, now)?.items, []);
+  } finally {
+    await act(async () => root.unmount());
     controller.retire();
     server.close();
   }

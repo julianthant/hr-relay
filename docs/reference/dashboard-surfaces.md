@@ -566,9 +566,12 @@ answer display a local origin label when the view or the run differs from the cu
 name, the label and its run reference stay in the browser, and reloaded messages without a recorded
 origin show no screen claim. An unknown queued send reads back
 before a later send. Absent sends recover with the read revision and failed readbacks remain unknown.
-When the earlier message is present and the text and attachments match, the notice keeps the draft
-for a deliberate repeat, including after a run or approval mode change. The help tool uses the
-screen identifier to disambiguate close matches. Navigation, sessions and proposals use their separate action checks.
+When the earlier message is present and the text, message attachments and spreadsheet identities
+match, the notice keeps the draft for a deliberate repeat, including after a run or approval mode
+change. Spreadsheets are saved to the library. Reusing uploaded message attachments is refused.
+A typed yes uses the displayed conversation revision captured before spreadsheet registration.
+The help tool uses the screen identifier to disambiguate close matches. Navigation, sessions and
+proposals use their separate action checks.
 
 The operator writes free text. When a served Queue run is selected, the assistant receives it as an opaque run reference and can read it with the read tools. Answers show real names and IDs in place of references; the model never receives them.
 
