@@ -50,7 +50,7 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
   const { tables, search, tagFilter } = useSheetFilter(sheets, openId, catalogSettled);
   const setup = mappingSetup(wiring, repair);
   const bank = tagFilter.groups.tags;
-  const readOnly = access.notice !== undefined;
+  const { readOnly } = access;
   const columnSave = columnSavePresentation(draft?.phase, readOnly, () => {
     focus.hold();
     resetBack();

@@ -794,8 +794,8 @@ their headers without a warning. A blank header row shows an invalid-header mess
 These diagnostics also appear in read-only previews, where the Columns panel shows available field
 labels and mappings as text.
 
-The sample dashboard and an unavailable environment allow library search, tag filtering, workbook reads
-and worksheet selection. Import, library changes, mapping edits and opening SharePoint links require
+The sample dashboard and an environment that is loading or unavailable allow library search, tag filtering,
+workbook reads and worksheet selection. Import, library changes, mapping edits and opening SharePoint links require
 an installed environment. Queued changes check access again before sending. On an installed environment,
 Import stays available while the library list loads, refreshes or fails to load. Field pickers on imports
 and opened workbooks use a current compatibility read to offer the fields served workflows require.

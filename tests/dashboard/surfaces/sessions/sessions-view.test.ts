@@ -124,7 +124,7 @@ describe("Sessions confirmation focus", () => {
 });
 
 
-it("disables Restart on a read-only session card with its sample reason", async () => {
+it("disables Restart on a read-only session card without repeating the reason", async () => {
   const sample = sessionsSample("attention");
   assert.ok(sample.state === "ready");
   const host = document.createElement("div");
