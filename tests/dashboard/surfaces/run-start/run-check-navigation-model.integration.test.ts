@@ -65,11 +65,18 @@ async function mountReview(initial: View, strict = false) {
   return { show, opens: () => opened.mock.calls.length };
 }
 
+async function mountFreshReview(strict = false) {
+  const review = await mountReview({ stage: "Input" }, strict);
+  await review.show({});
+  assert.equal(review.opens(), 1);
+  return review;
+}
+
 const focusedLabel = () => document.activeElement?.textContent;
 
 describe("the return from Account", () => {
   it.each([false, true])("focuses the failed check and does not open Account again, strict = %s", async strict => {
-    const review = await mountReview({}, strict);
+    const review = await mountFreshReview(strict);
     assert.equal(review.opens(), 1);
     await review.show({ hidden: true });
     await review.show({ checking: true });
@@ -81,7 +88,7 @@ describe("the return from Account", () => {
   const owners = [{ change: "person", next: { actorId: "second-operator" } }, { change: "authority epoch", next: { nowIso: "2026-10-21T17:00:00.000Z" } }];
   it.each(owners.flatMap(owner => ["before", "after"].map(timing => ({ ...owner, timing }))))(
     "gives a new $change arriving $timing the dialog returns its own first opening", async ({ next, timing }) => {
-      const review = await mountReview({});
+      const review = await mountFreshReview();
       await review.show({ hidden: true });
       if (timing === "before") await review.show({ ...next, hidden: true });
       else await review.show({ checking: true });
@@ -92,7 +99,7 @@ describe("the return from Account", () => {
     });
 
   it.each(["pointerdown", "keydown"])("leaves focus on Close after a deliberate %s while checks run", async type => {
-    const review = await mountReview({});
+    const review = await mountFreshReview();
     await review.show({ hidden: true });
     await review.show({ checking: true });
     const close = document.querySelector<HTMLElement>(".ds-dialog-close");
@@ -108,7 +115,7 @@ describe("the return from Account", () => {
 });
 
 it.each(["Shift", "Control", "Alt", "Meta"])("still returns focus to the failed check after %s alone", async key => {
-  const review = await mountReview({});
+  const review = await mountFreshReview();
   await review.show({ hidden: true });
   await review.show({ checking: true });
   await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
