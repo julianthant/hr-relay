@@ -1,23 +1,45 @@
-import { useEffect, useRef, useState } from "react";
+import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
+import { readyPeopleSentence } from "../../../models/failures/error-catalog-profile.js";
 import type { PublicProfileState } from "../../../models/profiles/public-profile.js";
-import type { ServedOnboardingPort } from "../../surfaces/shell/onboarding-model.js";
 
-/**
- * The startup screen shows until the session is known. A signed-out answer that is resumable
- * means a person is already signed in: resume here, so the sign-in page never mounts for them.
- */
-export function useStartupGate(session: PublicProfileState | undefined, readFailed: boolean, port: ServedOnboardingPort) {
-  const resumable = session?.state === "signed-out" && session.resumable === true;
-  const [resume, setResume] = useState<"pending" | "refused" | "unavailable">("pending");
-  const started = useRef(false);
-  useEffect(() => {
-    if (!resumable) { started.current = false; setResume("pending"); return; }
-    if (started.current) return;
-    started.current = true;
-    void port.resume().then(result => { if (result.state !== "active") setResume("refused"); }, () => setResume("unavailable"));
-  }, [resumable, port]);
-  return {
-    loading: !readFailed && (session === undefined || resumable && resume === "pending"),
-    unavailable: resume === "unavailable",
-  };
+export const REOPEN_RELAY = "Quit Relay completely, then reopen it.";
+
+export function startupNeedsRestart(code: string | undefined): boolean {
+  return code === "PROFILE_RUNTIME_START_FAILED" || code === "PROFILE_ACCOUNT_DELETION_REFUSED"
+    || code === "PROFILE_STARTUP_CONVERSION_REFUSED" || code === "PROFILE_LOGOUT_INCOMPLETE";
+}
+
+export function startupProblem(code: string, message?: string): string {
+  switch (code) {
+    case "PROFILE_MULTIPLE_PEOPLE": {
+      const count = Number.parseInt(message ?? "", 10);
+      const records = Number.isSafeInteger(count) && count > 1 && message === readyPeopleSentence(count) ? String(count) : "multiple";
+      return `Relay found ${records} local workspace records. Ask support to check which one to open.`;
+    }
+    case "PROFILE_AUTHORITY_UNAVAILABLE":
+      return "The workspace is unavailable. Try reloading Relay. If it still won’t open, contact support.";
+    case "PROFILE_TRANSITION_BLOCKED":
+      return "Relay can’t open the workspace yet. Wait a moment, then reload.";
+    case "PROFILE_SESSION_STALE":
+    case "PROFILE_AUTHORITY_CHANGED":
+      return "Workspace access changed. Reload Relay to reconnect.";
+    case "PROFILE_RUNTIME_START_FAILED":
+      return `The workspace couldn’t start. ${REOPEN_RELAY}`;
+    case "PROFILE_ACCOUNT_DELETION_REFUSED":
+      return `Data erasure did not finish. ${REOPEN_RELAY}`;
+    default:
+      return operatorFailureSentence(code);
+  }
+}
+
+export function startupFailureSentence(profile: PublicProfileState | undefined, failed: boolean, refusal: string | undefined): string | undefined {
+  if ((profile === undefined && failed) || (profile?.state === "error" && profile.code === "DASHBOARD_READ_FAILED")) {
+    return "Relay couldn’t read the workspace status. Reload to check again.";
+  }
+  if (profile?.state === "signed-out" && !profile.logoutIncomplete) {
+    return startupProblem("PROFILE_AUTHORITY_UNAVAILABLE");
+  }
+  if (profile?.state === "error") return startupProblem(profile.code);
+  if (refusal === undefined) return undefined;
+  return startupProblem(refusal, profile?.state === "refused" ? profile.message : undefined);
 }

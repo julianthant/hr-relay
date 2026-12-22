@@ -4,7 +4,7 @@ import { expect, test as base, type Page, type TestInfo } from "@playwright/test
 import { readDashboardBuildStamp } from "../../../../../src/backend/app/composition/dashboard/build-identity.js";
 import { DASHBOARD_BUILD_STAMP_META } from "../../../../../src/models/dashboard/environment.js";
 import { MOCK_DIST_DIR, MOCK_REPO_ROOT } from "../served-fixtures/bundle.js";
-import { scenarioResumeProof, startScenarioServer, type PreviewScenario } from "../served-fixtures/scenario-server.js";
+import { startScenarioServer, type PreviewScenario } from "../served-fixtures/scenario-server.js";
 import { startSeededServer, type SeededServer } from "../served-fixtures/seeded-bff.js";
 import { closeScenario } from "./close-scenario.js";
 import { DashboardPage } from "./dashboard-page.js";
@@ -31,8 +31,6 @@ export function watchPageDiagnostics(page: Page): string[] {
 }
 
 type SmokeScenario = "live-lifecycle" | PreviewScenario;
-
-const RESUME_PROOF_KEY = "relay.profile.resume";
 
 async function saveFailureFrame(page: Page, testInfo: TestInfo): Promise<void> {
   if (testInfo.status === testInfo.expectedStatus || page.isClosed()) return;
@@ -91,8 +89,6 @@ export const test = base.extend<TestFixtures>({
     await saveFailureFrame(page, testInfo);
   }, { auto: true }],
   dashboard: async ({ page, seeded }, use) => {
-    const proof = scenarioResumeProof(seeded);
-    if (proof !== undefined) await page.addInitScript(([key, value]) => { window.localStorage.setItem(key, value); }, [RESUME_PROOF_KEY, proof] as const);
     await use(new DashboardPage(page, seeded));
   },
 });

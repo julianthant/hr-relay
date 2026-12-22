@@ -27,6 +27,10 @@ function scopedDeps(deps: RunDetailQueryDeps, { entity, entities, id }: RunViewI
     authority: {
       ...deps.authority,
       getRun: key => lookup(key)?.run ?? deps.authority.getRun(key),
+      readRunResult: key => {
+        const held = lookup(key);
+        return held === undefined ? deps.authority.readRunResult?.(key) : held.result;
+      },
       listCheckpoints: (workflow, item, run) => run === id && workflow === entity.run.envelope.workflow && item === entity.run.envelope.itemId
         ? entity.checkpoints : deps.authority.listCheckpoints(workflow, item, run),
       getWriteIntent: key => entity.intents.find(intent => intent.writeIntentId === key) ?? deps.authority.getWriteIntent(key),

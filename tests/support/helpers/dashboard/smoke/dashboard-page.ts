@@ -3,7 +3,7 @@ import type { SeededServer } from "../served-fixtures/seeded-bff.js";
 import { CommandResultSchema, type CommandResult } from "../../../../../src/rules/commands/commands.js";
 import { noBannedText, type StateRuleContext } from "./state-rules.js";
 
-export const WORKFLOW_LABELS = ["Person Lookup", "Separations", "I-9 Check", "Onboarding", "Work-Study", "Emergency Contact"] as const;
+export const WORKFLOW_LABELS = ["Person Lookup", "Search Smart HR Transactions", "Separations", "I-9 Check", "Onboarding", "Work-Study", "Emergency Contact"] as const;
 const QUIET_MS = 300;
 export const DATA_PAGE_LABELS = ["Spreadsheets", "Explorer", "Analytics"] as const;
 

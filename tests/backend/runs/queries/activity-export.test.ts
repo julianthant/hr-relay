@@ -39,7 +39,6 @@ describe("the Activity report's CSV export", () => {
     }
 
     assert.ok(rows.indexOf("How this report is counted") < rows.indexOf("Totals"));
-    // The error rate is the tile's own derivation, not a second rounding.
     assert.ok(rows.includes("Error rate %,50"));
   });
 
@@ -76,18 +75,18 @@ describe("the Activity report's CSV export", () => {
     assert.ok(csv.includes("unavailable-workflow,,Unavailable workflow,,"));
   });
 
-  it("states the write ledger's seam in the file, and says so when nothing was filed", () => {
+  it("labels all settlement sources and the empty ledger", () => {
     const filled = lines(activityReportCsv(FILLED));
-    assert.ok(filled.includes("Write ledger — what was actually filed"));
+    assert.ok(filled.includes("Write ledger — recorded settlements"));
     assert.ok(filled.includes(
-      "A separate authority from every total above; confirmed entries survive Archive transfer and remain until explicit owner deletion.",
+      "Totals include Relay-verified and operator-confirmed settlements. Entries survive Archive transfer and remain until explicit owner deletion.",
     ));
     assert.ok(filled.includes("ucpath,4,3,1"));
     assert.ok(filled.includes("kuali,1,1,0"));
 
     const empty = lines(activityReportCsv(EMPTY));
     assert.ok(empty.includes(
-      "No ledger entries. Nothing in this report's reach filed anything into a real HR system.",
+      "No recorded write settlements in this report.",
     ));
   });
 

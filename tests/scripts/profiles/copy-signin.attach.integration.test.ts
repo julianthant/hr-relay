@@ -4,9 +4,9 @@ import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright";
 import { afterEach, expect, it, vi } from "vitest";
-import { copySigninLaunchOptions, handOverCopySignin, resumeKey } from "../../../scripts/profiles/copy-signin.js";
+import { copySigninLaunchOptions, handOverCopySignin } from "../../../scripts/profiles/copy-signin.js";
 
-const origin = "http://relay.test", proof = "resume-proof-sentinel";
+const origin = "http://relay.test", proof = "session-sentinel";
 const roots: string[] = [];
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -20,7 +20,7 @@ function reachable(port: number, host: string): Promise<boolean> {
   });
 }
 
-it.each(["development", "staging"] as const)("hands the %s resume proof only to the window it shares on loopback", async profile => {
+it.each(["development", "staging"] as const)("shares the %s dashboard only on loopback without storing a resume proof", async profile => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "relay-copy-attach-")));
   roots.push(root);
   const registry = join(root, "registry");
@@ -28,12 +28,13 @@ it.each(["development", "staging"] as const)("hands the %s resume proof only to 
   const context = await chromium.launchPersistentContext(join(root, "browser"), copySigninLaunchOptions(true));
   const stdout = vi.spyOn(process.stdout, "write"), stderr = vi.spyOn(process.stderr, "write");
   try {
-    await context.route(`${origin}/**`, route => route.fulfill({ body: "<p>signed in</p>", contentType: "text/html" }));
+    await context.route(`${origin}/**`, route => route.fulfill({ body: "<aside aria-label='Workspace'>Opened</aside>", contentType: "text/html" }));
     const page = context.pages()[0] ?? await context.newPage();
-    await page.goto(`${origin}/api/v1/profile/state`);
-    const endpoint = await handOverCopySignin(context, page, { profile, origin, resumeProof: proof, summary: `${profile}: signed in\n` });
+    await page.goto(origin);
+    await page.evaluate(value => sessionStorage.setItem("session", value), proof);
+    const endpoint = await handOverCopySignin(context, page, { profile, origin, summary: `${profile}: opened\n` });
     const written = (spy: typeof stdout) => spy.mock.calls.map(([chunk]) => String(chunk)).join("");
-    expect(written(stdout)).toBe(`${profile}: signed in\nattach: playwright-cli attach relay-${profile}\n`);
+    expect(written(stdout)).toBe(`${profile}: opened\nattach: playwright-cli attach relay-${profile}\n`);
     for (const text of [written(stdout), written(stderr)]) {
       expect(text).not.toContain(proof);
       expect(text).not.toContain(endpoint);
@@ -47,7 +48,7 @@ it.each(["development", "staging"] as const)("hands the %s resume proof only to 
     const url = new URL(endpoint);
     expect(url.hostname).toBe("127.0.0.1");
     const remote = await chromium.connect(endpoint);
-    expect(await remote.contexts()[0]?.pages()[0]?.evaluate(key => [location.origin, localStorage.getItem(key)], resumeKey)).toEqual([origin, proof]);
+    expect(await remote.contexts()[0]?.pages()[0]?.evaluate(key => [location.origin, localStorage.getItem(key), sessionStorage.getItem("session")], "relay.profile.resume")).toEqual([origin, null, proof]);
     await remote.close();
     const external = Object.values(networkInterfaces()).flat().filter(nic => nic !== undefined)
       .filter(({ family, internal }) => family === "IPv4" && !internal);

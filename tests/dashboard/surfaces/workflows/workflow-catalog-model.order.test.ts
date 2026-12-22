@@ -10,12 +10,14 @@ import { FIXTURE_START_PICKER_BOOTSTRAP } from "../../../support/helpers/dashboa
 
 const LISTED_ORDER = [
   "person-lookup",
+  "ucpath-transaction-lookup",
   "onbase-lookup",
   "separations",
   "i9-check-start",
   "onboarding",
   "work-study",
   "emergency-contact",
+  "oath-signature",
 ] as const;
 
 const served = launchWorkflows(parseWorkflows(FIXTURE_START_PICKER_BOOTSTRAP.workflows));
@@ -29,7 +31,8 @@ describe("workflow order across every list", () => {
     expect(catalog.every(entry => entry.source === "served")).toBe(true);
     expect(catalog.filter(entry => entry.categoryId === "Separations").map(entry => entry.id)).toEqual(["separations", "i9-check-start"]);
     expect(Object.keys(WORKFLOW_SOURCES).filter(id => LISTED_ORDER.some(listed => listed === id))).toEqual([
-      "separations", "onboarding", "person-lookup", "work-study", "emergency-contact", "onbase-lookup", "i9-check-start",
+      "separations", "onboarding", "person-lookup", "ucpath-transaction-lookup",
+      "work-study", "emergency-contact", "oath-signature", "onbase-lookup", "i9-check-start",
     ]);
   });
 

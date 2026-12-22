@@ -18,7 +18,6 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
-import { createProfileVerifiers } from "../../../../src/backend/storage/configuration/verifier-store.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
@@ -95,7 +94,8 @@ for (const boundary of ["before-admission", "before-commit"] as const)
       assert.ok(before);
       const slotWrite = () => db.authority.workerSlots.setPaused({ workerId: member.workerId, paused: true, now: at });
       if (boundary === "before-admission") {
-        f.busy(); assert.equal(f.session.logOut(active.token, { at }).state, "cancelling");
+        f.busy();
+        assert.equal(f.session.settlement.beginErasure(active.token, { at }).state, "cancelling");
         assert.throws(slotWrite, /profile-storage-claim-generation-changed/u);
       } else {
         assert.throws(() => db.withAuthorityTransaction(() => { slotWrite(); f.registry.advanceSession(null); }), /profile-registry-observation-changed/u);
@@ -141,7 +141,7 @@ it("refuses profile effects after logout starts while retaining existing drain c
     const store = createCredentialStore({ admission: child, stateRoot: child.stateRoot,
       });
     f.busy();
-    assert.equal(f.session.logOut(active.token, { at: "2026-09-06T12:01:00.000Z" }).state, "cancelling");
+    assert.equal(f.session.settlement.beginErasure(active.token, { at: "2026-09-06T12:01:00.000Z" }).state, "cancelling");
     assert.throws(() => f.machine.profiles.admitProfile(claim), /profile-storage-claim-unavailable/u);
     child.assertLive();
     assert.throws(() => child.checks.assertCredentialRead(), /profile-storage-claim-generation-changed/u);
@@ -170,7 +170,7 @@ it("rejects restored registry bytes against installation control continuity", as
 it("rejects fabricated pending operations and modified persisted setup fields before profile roots", async () => {
   const f = await fixture();
   try {
-    const operation = f.machine.machine.beginProfileSignUp({ emailKey: "a".repeat(64), firstName: "Alex", lastName: "Rivera",
+    const operation = f.machine.machine.beginProfileSignUp({ firstName: "Alex", lastName: "Rivera",
       createdAt: IsoInstantSchema.parse(f.fields.createdAt), commandFingerprint: "a".repeat(64) });
     const claim = operation.profileId;
     const setup = f.machine.profiles.admitProfile(claim);
@@ -219,7 +219,8 @@ it("binds real pending logout snapshots to the exact native operation and refuse
   const f = await fixture();
   try {
     const active = await finishProfileOnboarding(f.session, f.session.signUp(withFixtureUcpath(f.fields))); assert.ok(active.state === "active"); f.busy();
-    const result = f.session.logOut(active.token, { at: "2026-09-06T12:01:00.000Z" }); assert.ok(result.state === "cancelling" && result.operationId !== undefined);
+    const result = f.session.settlement.beginErasure(active.token, { at: "2026-09-06T12:01:00.000Z" });
+    assert.ok(result.state === "cancelling" && result.operationId !== undefined);
     const operationId = result.operationId;
     assert.throws(() => Reflect.apply(f.machine.profiles.admitProfileSettlement.bind(f.machine), f.machine, [{ operationId }]), /Invalid input: expected string/u);
     const child = f.machine.profiles.admitProfileSettlement(operationId);
@@ -257,11 +258,11 @@ it("publishes ready only through genuine canonical Finish custody and rechecks d
   try {
     const draft = f.session.signUp(withFixtureUcpath(f.fields)); assert.ok(draft.state === "onboarding");
     assert.equal(f.registry.read().profiles.length, 0);
-    assert.equal(createProfileVerifiers(f.machine.stateRoot).identify(f.fields.email), "unknown");
+    assert.equal(existsSync(join(f.machine.stateRoot, "machine", "profile-verifiers.json")), false);
     const ready = await readyProfileOnboarding(f.session, draft);
     assert.ok(ready.state === "onboarding" && ready.step === "ready");
     assert.equal(f.registry.read().profiles.length, 0);
-    assert.equal(createProfileVerifiers(f.machine.stateRoot).identify(f.fields.email), "unknown");
+    assert.equal(existsSync(join(f.machine.stateRoot, "machine", "profile-verifiers.json")), false);
     setup = f.machine.profiles.admitProfile(draft.profileId);
     const path = join(setup.stateRoot, "state.db");
     replaceProfileBinding(path);
@@ -270,7 +271,7 @@ it("publishes ready only through genuine canonical Finish custody and rechecks d
     assert.equal(existsSync(join(f.workspace, ".tracker", "control", "profile-publication.json")), false);
     restoreProfileBinding(path, draft.profileId);
 
-    assert.equal(createProfileVerifiers(f.machine.stateRoot).identify(f.fields.email), "unknown");
+    assert.equal(existsSync(join(f.machine.stateRoot, "machine", "profile-verifiers.json")), false);
     const operationPath = join(f.machine.stateRoot, "machine", "operations", `${draft.operationId}.json`);
     const operation = await interruptProfilePublication(f, draft, operationPath);
     const request = ProtectedSettingsApplyInputSchema.parse({ commandId: operation.commandId, writeId: operation.writeId,
@@ -372,16 +373,18 @@ it.each(["held", "released"] as const)("observes healthy profile evidence across
   if (primary !== undefined) throw primary.error;
 });
 
+function publishPendingReenrolment(f: Awaited<ReturnType<typeof fixture>>, profileId: string) {
+  f.machine.machine.publishProfileOperation({ schemaVersion: 1, kind: "duo-reenrol", operationId: randomUUID(), profileId,
+    createdAt: IsoInstantSchema.parse(f.fields.createdAt), draft: { accountId: randomUUID(), generation: 1, attempts: [] } });
+}
+
 it("refuses actual pending profile operation publication crossing a healthy observation", async () => {
   const f = await fixture();
   try {
     const active = await finishProfileOnboarding(f.session, f.session.signUp(withFixtureUcpath(f.fields))); assert.equal(active.state, "active");
     const profilesPath = join(f.machine.stateRoot, "machine", "profiles.json"); fs.utimesSync(profilesPath, new Date(), new Date());
-    const verifiers = createProfileVerifiers(f.machine.stateRoot);
-    const emailKey = verifiers.emailKeyFor("second@fixture-mail.example.org");
     const observed = changeDuringFirstOpen(profilesPath, () => {
-      f.machine.machine.beginProfileSignUp({ firstName: "Second", lastName: "Fixture", createdAt: IsoInstantSchema.parse(f.fields.createdAt),
-        emailKey, commandFingerprint: "b".repeat(64) });
+      publishPendingReenrolment(f, active.profileId);
     });
     assert.throws(() => f.machine.readProfileRegistry(), /profile-registry-observation-changed/u);
     assert.equal(observed.changed, true);
@@ -394,15 +397,13 @@ it("refuses profile publication crossing the captured operations listing", async
   try {
     const active = await finishProfileOnboarding(f.session, f.session.signUp(withFixtureUcpath(f.fields))); assert.equal(active.state, "active");
     const directory = join(f.machine.stateRoot, "machine", "operations"); fs.utimesSync(join(f.machine.stateRoot, "machine", "profiles.json"), new Date(), new Date());
-    const emailKey = createProfileVerifiers(f.machine.stateRoot).emailKeyFor("second@fixture-mail.example.org");
     const read = fs.readdirSync;
     let changed = false;
     vi.spyOn(fs, "readdirSync").mockImplementation((path, options) => {
       const names = read(path, options);
       if (path === directory && !changed) {
         changed = true;
-        f.machine.machine.beginProfileSignUp({ firstName: "Second", lastName: "Fixture", createdAt: IsoInstantSchema.parse(f.fields.createdAt),
-          emailKey, commandFingerprint: "b".repeat(64) });
+        publishPendingReenrolment(f, active.profileId);
       }
       return names;
     });
@@ -479,7 +480,7 @@ it("keeps runtime reads out of stopped maintenance and permits only its explicit
     try {
       for (const read of [() => f.machine.profiles.admitProfile(admission.profileBinding.profileId),
         () => f.machine.machine.publishProfileRegistry(registry, { ...registry, activeProfileId: null, sessionGeneration: registry.sessionGeneration + 1 }),
-        () => f.machine.machine.beginProfileSignUp({ emailKey: "a".repeat(64), firstName: "Second", lastName: "Fixture",
+        () => f.machine.machine.beginProfileSignUp({ firstName: "Second", lastName: "Fixture",
           createdAt: IsoInstantSchema.parse("2026-10-01T12:00:00.000Z"), commandFingerprint: "a".repeat(64) }),
         () => admission.assertReadable()]) assert.throws(read, /offline-maintenance-busy/u);
       assert.throws(() => store.read(), { code: "CREDENTIAL_UNAVAILABLE" });
@@ -533,13 +534,13 @@ it("binds stopped profile inspection to its selected epoch and exact native oper
 });
 
 it("repairs a stopped ready peer without granting runtime access or touching a pending signup", async () => {
+  const { seedHistoricalProfile } = await import("../../../support/helpers/backend/historical-profile.js");
   const f = await createBoundProfileFixture(), id = f.admission.profileBinding.profileId;
   let operation: ReturnType<RuntimeAdmission["machine"]["acquireOfflineMaintenance"]> | undefined;
   let repair: RuntimeAdmission | undefined;
   try {
     createProfileRegistry(f.machine).advanceSession(null);
-    const draft = f.machine.machine.beginProfileSignUp({ emailKey: "a".repeat(64), firstName: "Pending", lastName: "Peer",
-      createdAt: IsoInstantSchema.parse("2026-10-01T12:00:00.000Z"), commandFingerprint: "b".repeat(64) });
+    const draft = await seedHistoricalProfile(f.machine, { ...PROFILE_FIELDS, firstName: "Pending", lastName: "Peer" }, "pending");
     const pendingPath = join(f.machine.stateRoot, "machine", "operations", `${draft.operationId}.json`);
     const pending = readFileSync(pendingPath), before = readFileSync(f.path);
     assert.throws(() => f.machine.profiles.admitProfile(id), /profile-storage-claim-unavailable/u);
@@ -550,7 +551,7 @@ it("repairs a stopped ready peer without granting runtime access or touching a p
     assert.throws(() => stopped.assertWritable(), /profile-settlement-runtime-refused/u);
     assert.throws(() => stopped.checks.assertCredentialRead(), /profile-settlement-credential-read-refused/u);
     assert.throws(() => f.machine.profiles.admitStoppedProfileRepair(draft.profileId, maintenance), /profile-repair-registration-required/u);
-    assert.throws(() => f.machine.machine.beginProfileSignUp({ emailKey: "c".repeat(64), firstName: "Foreign", lastName: "Peer",
+    assert.throws(() => f.machine.machine.beginProfileSignUp({ firstName: "Foreign", lastName: "Peer",
       createdAt: IsoInstantSchema.parse("2026-10-01T12:00:00.000Z"), commandFingerprint: "d".repeat(64) }), /offline-maintenance-busy/u);
     maintenance.release();
     assert.throws(() => stopped.profiles.assertStoppedStartupRecoveryDatabase(f.path), /offline-maintenance-unissued/u);

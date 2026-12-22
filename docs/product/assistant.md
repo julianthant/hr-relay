@@ -98,8 +98,9 @@ catalog text.
   moment the command is applied.
 - Starts and reruns go through the same planner as the Run dialog, as a dry run where the workflow
   supports one. An outcome that cannot be proved is unknown and is never retried.
-- Account sign-in and protected values stay in Settings. The Assistant reads booleans, numbers and
-  whether a setting is set, and edits an ordinary setting only when I name it and the change.
+- I connect ChatGPT in **Settings → General** and manage university setup in **Settings → Account**.
+  The Assistant reads booleans, numbers and whether a setting is set. It edits an ordinary setting
+  only when I name it and the change. Starts still require the workflow's readiness checks.
 - With Full access on in General settings, a turn can directly start a supported dry run.
 
 ## What it can do per workflow
@@ -109,9 +110,19 @@ catalog text.
 | Person Lookup | Starts an eligible read session. A chat rerun must pass the retained run's eligibility checks. |
 | OnBase Document Lookup | Starts a read-only Emergency Contact document check by employee ID. Presence search uses the employee and document type. Open the run or use its reference with `read_run` to read the typed lookup result. |
 | Check in UCPath | Starts an eligible read session. It has no launcher entry on the dashboard. |
+| Search Smart HR Transactions | Starts a read session with an employee ID and optional exact T-number or filters. The Run dialog uses the same input. The Assistant shows status, dates, the last four digits of each matching transaction number, the rows scanned, the applied filter names and the rows each filter excluded. Those per-filter counts can overlap and are not added. A retained result describes the original search at its observation time. |
 | Separations | Prepares a supported dry run. A chat rerun must pass the retained run's eligibility checks. |
 | Emergency Contact | Prepares a proposal from an eligible attached PDF. A fresh start uses the dashboard's PDF input. After my yes, checks a library worksheet's employees against the Emergency Contact filings Relay recorded when I ask "Check the New Hires roster for Emergency Contact documents filed by Relay". Checks selected or searched rows of an open sheet the same way, or checks OnBase when I ask what is currently on file. |
 | I-9 Check, Onboarding, Work-Study | A fresh start uses the dashboard's own input. |
+
+For Work-Study, the Assistant can check a PayPath filing retained by Relay for a selected retained
+run using the exact employee and position number. This read checks one run and its matching local
+commit record. It reports the retained effective date and leaves live verification unknown.
+Work-Study retains a Smart HR T-number from the post-submit read. An exact T-number query remains
+unverified. A P-number is refused. `not-established` means Relay holds a committed write for the
+requested employee and position that this read cannot confirm: the run did not finish done, or a
+finished run has an operator-confirmed or conflicting commit. This evidence cannot establish
+approval, absence outside Relay, or authority to Save or Submit.
 
 The [generated workflow facts](../../src/backend/assistant/plugins/workflows/facts.json) give the
 live `describe_workflow` tool its input, start, step and rerun information.

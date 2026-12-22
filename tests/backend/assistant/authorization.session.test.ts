@@ -37,6 +37,8 @@ it("starts a transaction-free registered workflow in real mode under the accepte
   assert.equal(entry.outcome.state, "started");
   assert.deepEqual(entry.outcome.state === "started" ? entry.outcome.runIds : [], started.map(run => run.envelope.runId));
   assert.deepEqual(sent.command, entry.claim.command);
+  assert.equal(entry.claim.acceptedTurn.messageId, accepted.messageId);
+  assert.equal(AssistantSessionClaimSchema.safeParse({ ...entry.claim, command: { ...entry.claim.command, source: "dashboard" } }).success, false);
   assert.equal(sent.command.source, "assistant");
   assert.deepEqual(sent.attribution, { kind: "assistant", requestedBy: "local-operator", profileId: s.owner.profileId, conversationId: accepted.conversationId,
     acceptedMessageId: accepted.messageId, binding: { kind: "session", actionId: entry.claim.actionId } });

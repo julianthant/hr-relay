@@ -45,7 +45,9 @@ describe("post-fence park → typed outcome arm → typed operator resolution", 
     const attempts = database.authority.writeAttempts.listByIntent(intent.writeIntentId);
     const target = { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: parked.version,
       writeIntentId: intent.writeIntentId, intentGeneration: intent.generation };
-    world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+    const absent = absentProbeEvidence(WRITE_FIXTURE_NOW);
+    world.probeResults.push(absent);
+    const probesBeforeResume = world.events.filter(event => event === "probe").length;
     const result = kernel.execute(resolutionCommand("resolve-write-absent", target, {}));
     if (mode === "current") {
       assert.ok(result.state === "rejected" && result.code === "policy-refused");
@@ -63,7 +65,8 @@ describe("post-fence park → typed outcome arm → typed operator resolution", 
     const held = parkedIntent(database);
     assert.ok(held.status === "parked" && held.generation === intent.generation && held.currentAttemptId === intent.currentAttemptId);
     assert.deepEqual(database.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
-    assert.equal(world.probeResults.length, 0);
+    assert.deepEqual(world.probeResults, mode === "current" ? [] : [absent]);
+    assert.equal(world.events.filter(event => event === "probe").length - probesBeforeResume, mode === "current" ? 1 : 0);
     harness.enqueue(randomUUID(), 2);
     assert.equal((await harness.resume()).outcomes[0]?.state, "failed");
     assert.deepEqual(parkedIntent(database), held);

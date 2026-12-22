@@ -18,7 +18,7 @@ import * as credentialInventoryOwner from "../../../../../src/backend/app/compos
 import { composeProfileRuntime } from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { prepareApplicationDataWorkspace } from "../../../../../src/backend/app/composition/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
-import { createProfileSession } from "../../../../../src/backend/profiles/profile-session.js";
+import { createProfileSession, createProfileSessionPorts } from "../../../../../src/backend/profiles/profile-session.js";
 import { requireLifecycleApplied } from "../../../../../src/backend/runs/lifecycle/run-record-service.js";
 import * as admissionOwner from "../../../../../src/backend/storage/admission/admission.js";
 import { acquireSharedRuntimeAdmission,type RuntimeAdmission } from "../../../../../src/backend/storage/admission/admission.js";
@@ -36,7 +36,7 @@ import { LogoutOperationSchema,SignUpOperationSchema } from "../../../../../src/
 import { seedRegisteredSignupBrowser } from "../../../../support/helpers/browser/browser-roots.js";
 import { systemClock } from "../../../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
-import { prepareUnenrolledPredecessor, createBoundProfileFixture,syntheticOnboardingDuo, withFixtureUcpath } from "../../../../support/helpers/admission-fixture.js";
+import { prepareUnenrolledPredecessor, createBoundProfileFixture,syntheticOnboardingDuo } from "../../../../support/helpers/admission-fixture.js";
 import { CANONICAL_WORKER_ID,createRunRecordServiceTestWorld } from "../../../../support/helpers/backend/run-record-service-world.js";
 import { assertRuntimeLifetimeHeld,runtimeLifetimeLock } from "../../../../support/helpers/backend/runtime-lifetime.js";
 
@@ -81,14 +81,12 @@ async function assertStartupHeld(workspace: string, lifetime: RuntimeLifetimeLoc
   const machine = acquireEntrypointAdmission(workspace, "shared", lifetime);
   const runtime = composeProfileRuntime({ admission: machine, clock: systemClock, hostFacts });
   try {
-    assert.throws(() => runtime.storage.session.signIn({ ...login, at: systemClock.now().toISOString() }),
+    assert.throws(() => runtime.storage.session.openInstallationPerson({ at: systemClock.now().toISOString() }),
       (error: unknown) => error instanceof Error && "code" in error && error.code === code && cause(error.cause));
   } finally { await runtime.logout.close("shutdown"); machine.release(); }
 }
-function post(port: number) {
-  return fetch(`http://127.0.0.1:${port}/api/v1/profile/sign-in`, { method: "POST", headers: {
-    "content-type": "application/json", origin: `http://127.0.0.1:${port}`,
-  }, body: JSON.stringify(login) });
+function readState(port: number) {
+  return fetch(`http://127.0.0.1:${port}/api/v1/profile/state`);
 }
 function rows(path: string, version: number) {
   return withReadonlyAuthoritySnapshot(path, database => {
@@ -150,7 +148,9 @@ it.each([8, 9, 10, 11, 12, 13] as const)("automatically upgrades registered sche
     application = await composeDashboardApplication({ lifetimeLock: profile.lifetime, admission: machine, isolation: rebuildRuntimeIsolation,
       backendPortOverride: 0, frontendPortOverride: 0, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
     assert.equal(starts, 1);
-    const response = await post(application.port); assert.equal(PublicProfileStateSchema.parse(await response.json()).state, "active"); assert.ok(response.headers.get("x-relay-session"));
+    const response = await readState(application.port);
+    assert.equal(PublicProfileStateSchema.parse(await response.json()).state, "active");
+    assert.ok(response.headers.get("x-relay-session"));
     await application.stop(); application = undefined; machine = undefined;
     await upgradeRegisteredPersonStores(profile.workspace, profile.lifetime, hostFacts);
     assert.equal(starts, 1);
@@ -244,7 +244,7 @@ it("drains startup producers before inventory when the real HTTP listener cannot
     });
     const address = blocker.address(); assert.ok(address !== null && typeof address !== "string");
     sourceClosed = false;
-    const active = runtime.storage.session.signIn({ ...login, at: systemClock.now().toISOString() });
+    const active = runtime.storage.session.openInstallationPerson({ at: systemClock.now().toISOString() });
     assert.ok(active.state === "active");
     const context = runtime.storage.selectedContext(active.token);
     startup = composeDashboardRuntime({ lifetimeLock: controllerLock, admission: f.machine, profile: { runtime, token: active.token }, isolation: rebuildRuntimeIsolation,
@@ -300,7 +300,7 @@ it("keeps current sign-in ordinary with no maintenance authorization", async () 
   const profile = await createBoundProfileFixture({ sharedMachine: true });
   const session = createProfileSession({ admission: profile.machine, machineRoot: profile.machine.stateRoot });
   try {
-    const signed = session.signIn({ ...login, at: systemClock.now().toISOString() });
+    const signed = session.openInstallationPerson({ at: systemClock.now().toISOString() });
     assert.equal(signed.state, "active");
     assert.equal("upgrade" in signed, false);
     assert.equal(readProfileDatabaseBinding(profile.path).schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
@@ -486,8 +486,8 @@ it("upgrades a pending sign-up database before onboarding recovery without publi
     runtime = composeProfileRuntime({ admission: machine, clock: systemClock, hostFacts, onboardingDuo: syntheticOnboardingDuo() });
     await runtime.storage.session.recoverOnboarding();
     assert.equal(existsSync(operationPath), false); assert.equal(existsSync(f.stateRoot), false);
-    const resumed = runtime.storage.session.signUp(withFixtureUcpath({ ...login, firstName: "Fixture", lastName: "Example", createdAt: new Date().toISOString() }));
-    assert.equal(resumed.state, "onboarding");
+    const resumed = runtime.storage.session.openInstallationPerson({ createWorkspace: true, at: systemClock.now().toISOString() });
+    assert.equal(resumed.state, "active");
     assert.notEqual("profileId" in resumed ? resumed.profileId : undefined, profileId);
   } finally { await runtime?.logout.close(); machine?.release(); await f.close(); await lifetime.close(); }
 });
@@ -498,7 +498,7 @@ for (const [phase, move] of [["prepared", false], ["commit-intent", false], ["do
     const f = await createBoundProfileFixture({ lifetime });
     const profileId = f.admission.profileBinding.profileId;
     let source: AuthorityDatabase | undefined, sourceAdmission: RuntimeAdmission | undefined;
-    const session = createProfileSession({ machineRoot: f.machine.stateRoot, admission: f.machine, clock: systemClock,
+    const { session, settlement } = createProfileSessionPorts({ machineRoot: f.machine.stateRoot, admission: f.machine, clock: systemClock,
       activity: { hasUnquiescedWork: () => true }, prepareLogout: () => {
         assert.ok(source); return { source: source.logout.capturePendingLogoutSource(), intentFailed(error) { throw error; } };
       } });
@@ -507,11 +507,13 @@ for (const [phase, move] of [["prepared", false], ["commit-intent", false], ["do
     const target = move ? realpathSync(mkdtempSync(join(tmpdir(), "startup-logout-layout-"))) : undefined;
     const convert = vi.spyOn(AuthorityDatabase.stopped, "convertStartupUpgradeLogout");
     try {
-      const active = session.signIn({ ...login, at: new Date().toISOString() }); assert.ok(active.state === "active");
+      const active = session.openInstallationPerson({ at: new Date().toISOString() });
+      assert.ok(active.state === "active");
       sourceAdmission = f.machine.profiles.admitProfile(profileId);
       source = AuthorityDatabase.open(sourceAdmission, { path: f.path, migrationOwner: "startup-logout-source", busyTimeoutMs: 250 },
         { clock: systemClock, credentials: createCredentialStore({ admission: sourceAdmission, stateRoot: sourceAdmission.stateRoot }) });
-      const pending = session.logOut(active.token, { at: new Date().toISOString() }); assert.ok(pending.state === "cancelling" && pending.operationId);
+      const pending = settlement.beginErasure(active.token, { at: new Date().toISOString() });
+      assert.ok(pending.state === "cancelling" && pending.operationId);
       source.close();
       prepareUnenrolledPredecessor(f.machine, profileId);
       historicalTen(f.path);
@@ -562,9 +564,9 @@ for (const [phase, move] of [["prepared", false], ["commit-intent", false], ["do
       else {
         assert.equal(machine.readProfileRegistry().profiles.find(row => row.profileId === profileId)?.lifecycle, "cancelling");
         runtime = composeProfileRuntime({ admission: machine, clock: systemClock, hostFacts });
-        assert.equal(runtime.storage.session.resumeLogout(pending.operationId).state, "cancelling");
+        assert.equal(runtime.storage.settlement.resumeLogout(pending.operationId).state, "cancelling");
         await runtime.logout.awaitClosurePreparation(profileId);
-        assert.equal(runtime.storage.session.resumeLogout(pending.operationId).state, "signed-out");
+        assert.equal(runtime.storage.settlement.resumeLogout(pending.operationId).state, "signed-out");
       }
       assert.equal(existsSync(operationPath), false);
       assert.equal(machine.readProfileRegistry().profiles.find(row => row.profileId === profileId)?.lifecycle, "ready");

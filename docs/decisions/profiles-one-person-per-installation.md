@@ -1,20 +1,16 @@
 # One person per installation
 
 An installation holds one person, and Relay opens that person at start. The operating system login
-is the only gate to their runs, stored UCPath credentials and Duo key. Relay asks for no email or
-password of its own.
-
-Each operator works under their own operating system user, and Relay keeps its data in that user's
-application data folder. A second password inside Relay protects nothing that login does not.
+guards that workspace and its data. Each operator uses a separate operating system user.
+An empty installation opens a blank workspace on the first eligible state read.
 
 - An installation with more than one ready person refuses to open and names the count. Relay does
   not choose between them.
-- A person startup holds out, for storage, credentials or an unsettled log out, stays closed with
-  that reason.
-- Every request must still name the loopback host and carry no foreign origin. A page with no
-  session credential is served as the installation's only ready person, and a request from another
-  site is refused. With more than one ready person that page is refused, even while one of them is
-  signed in.
-- Log out and account deletion need the credential Relay issued to the page.
+- Unavailable storage, uncertain credential custody or unfinished settlement blocks opening
+  with a specific reason. Keep the recovery evidence.
+- Loopback host and origin checks apply to every request. A new tab receives a session
+  credential for the sole ready workspace. Stale credentials cannot select another person.
+- Erasing local data requires explicit confirmation, the issued credential and the matching
+  workspace and epoch. Only confirmed erasure permits a fresh start. Never repeat a lost request.
 
 [Session contract](../reference/frontend-backend-integration.md).

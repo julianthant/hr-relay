@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { RunDecisionWireSchema } from "../../../src/models/dashboard/run-decision.js";
 import { randomUUID } from "node:crypto";
 import { afterEach, it, vi } from "vitest";
 import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
@@ -120,6 +121,19 @@ it("records the transaction as done outside Relay with no PayPath prepare or wri
   const transaction = projected.steps.find(step => step.title === "Submit work-study transaction");
   assert.ok(transaction);
   assert.match(logPlainText([transaction]), /Done outside Relay/u);
+
+  const hint = "Confirmed by the operator. Relay found one matching record but did not prove that this run made it.";
+  const settledSaveDecision = RunDecisionWireSchema.parse({ type: "write-unknown", title: "Did the hire save in UCPath?",
+    options: [{ id: "saved", label: "Saved in UCPath", hint, send: { via: "command", family: "run", type: "recheck-write" } }],
+    answer: { optionId: "saved", label: "Saved in UCPath", at: "2026-08-03T09:00:00.000Z", actor: { kind: "person", name: "Fixture Operator" } } });
+  const answered = projectRunLogs({
+    detail: { ...detail, settledSaveDecisions: [{ id: detail.runId, order: 1, decision: settledSaveDecision }] },
+    logs: section.payload, sections: [], unavailableEvidence: [],
+  },
+    { artifactUrl: () => "unused" }).steps.flatMap(step => step.entries).flatMap(entry => entry.kind === "decision" ? [entry.decision] : []);
+  const shown = answered.filter(decision => decision.answered !== undefined);
+  assert.equal(shown.length, 1);
+  assert.deepEqual([shown[0]?.title, shown[0]?.message, shown[0]?.answered], [settledSaveDecision.title, hint, settledSaveDecision.answer]);
 });
 
 it("uses the typed PayPath values to plan and file without the automatic position read", async () => {
@@ -224,7 +238,7 @@ for (const submit of ["answer-lost", "nothing-filed", "alert"] as const) {
   });
 }
 
-function requestPayPathRecheck(database: AuthorityDatabase, clock: Clock, parked: RunRecord) {
+function requestPayPathRecheck(database: AuthorityDatabase, clock: Clock, parked: RunRecord, saved = false) {
   assert.ok(parked.lifecycle.state === "parked-write");
   const intent = database.authority.writeIntents.get(parked.lifecycle.writeIntentId);
   assert.ok(intent?.status === "parked");
@@ -242,13 +256,18 @@ function requestPayPathRecheck(database: AuthorityDatabase, clock: Clock, parked
     source: "dashboard", family: "run", type: "recheck-write",
     target: { runId: parked.envelope.runId, expectedVersion: parked.version, writeIntentId: intent.writeIntentId,
       intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest },
-    payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest },
+    payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest, ...(saved ? { operatorConfirmedSaved: true } : {}) },
   });
   assert.equal(result.state, "applied");
 }
 
-it.each(["answer-lost", "nothing-filed", "unrelated-change"] as const)("rechecks a parked PayPath Save in the %s case without clicking again", async scenario => {
-  const f = await workStudyRun({ submit: scenario === "unrelated-change" ? "nothing-filed" : scenario });
+it.each([
+  ["answer-lost", "answer-lost", false, ["read:transactions:10000001"]],
+  ["nothing-filed", "nothing-filed", false, ["read:transactions:10000001"]],
+  ["unrelated-change", "nothing-filed", false, ["read:transactions:10000001"]],
+  ["Saved answer", "answer-lost", true, []],
+] as const)("rechecks a parked PayPath Save in the %s case without clicking again", async (scenario, submit, saved, reads) => {
+  const f = await workStudyRun({ submit });
   const [intent] = f.intents;
   const parked = f.database.authority.runs.get(f.runId);
   assert.ok(intent?.status === "parked" && parked?.lifecycle.state === "parked-write");
@@ -256,10 +275,10 @@ it.each(["answer-lost", "nothing-filed", "unrelated-change"] as const)("rechecks
   const attempt = f.database.authority.writeAttempts.get(intent.currentAttemptId);
   assert.ok(attempt);
   if (scenario === "unrelated-change") f.paypath.rows.push(filed({ submittedAt: "08/03/26 11:00:00.000000AM" }));
-  requestPayPathRecheck(f.database, f.clock, parked);
+  requestPayPathRecheck(f.database, f.clock, parked, saved);
   const before = f.paypath.events.length;
   const report = await f.execution.execute(parked, world.SIGNAL);
-  assert.deepEqual(f.paypath.events.slice(before), ["read:transactions:10000001"], JSON.stringify({
+  assert.deepEqual(f.paypath.events.slice(before), reads, JSON.stringify({
     outcomes: report.outcomes, failures: f.database.authority.failures.listByRun(f.runId),
   }));
   assert.equal(f.commits(), 1);
@@ -267,6 +286,7 @@ it.each(["answer-lost", "nothing-filed", "unrelated-change"] as const)("rechecks
   const after = f.database.authority.writeIntents.get(intent.writeIntentId);
   assert.equal(report.outcomes[0]?.state, "parked-write");
   assert.ok(after?.status === "parked" && after.recheck === undefined);
+  if (saved) assert.match(after.message, /cannot confirm this write from its read/u);
   assert.equal(f.database.authority.runResults.get(f.runId), undefined);
   assert.deepEqual(f.history(f.runId), []);
 });

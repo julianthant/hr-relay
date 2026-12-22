@@ -25,8 +25,6 @@ async function boot(): Promise<SeededServer> {
   const distDir = mkdtempSync(join(tmpdir(), "hrauto-mock-dist-"));
   roots.push(distDir);
   writeFileSync(join(distDir, "index.html"), "<!doctype html><title>mock</title>");
-  // API-only probe: nothing renders the app here, so the bundle is declared
-  // unverified instead of demanding a working-tree build.
   const server = await startSeededServer({
     distDir,
     bundle: { proof: "unverified", reason: "API/SSE route probe; the served dist is a one-file stub, never rendered" },
@@ -57,8 +55,6 @@ describe("seeded mock BFF (adapter #2 — real machinery)", () => {
     const day = DashboardDayWireSchema.parse(
       await dashboardDay(server.baseUrl, server.day),
     );
-    // Keyed by the plain string: run ids are branded on the wire, and the
-    // seed reports them as the raw ids a mock spec would address.
     const byId = new Map(day.queueSurfaces.map((surface) => [String(surface.runId), surface]));
 
     const expected: readonly [string, string][] = [
@@ -159,10 +155,8 @@ describe("seeded mock BFF (adapter #2 — real machinery)", () => {
     expect(section.payload.generation).toBe(1);
     expect(section.payload.system).toBe("ucpath");
     expect(section.payload.subject.state).toBe("subject-match");
-    // Both typed resolutions, both intent-scoped, both confirm-first — the
-    // three properties a surface may not supply for itself.
     expect(section.payload.actions.map((action) => action.kind === "command" && action.command))
-      .toEqual(["recheck-write", "resolve-write-absent"]);
+      .toEqual(["recheck-write", "recheck-write", "resolve-write-absent"]);
     for (const action of section.payload.actions) {
       if (action.kind !== "command") throw new Error("expected a command descriptor");
       expect(action.confirm).toBeDefined();

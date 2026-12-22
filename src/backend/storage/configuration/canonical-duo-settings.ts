@@ -6,7 +6,7 @@ import { withOperationProof } from "./credential-safe-file.js";
 import { readStoredDuoRecord, encode, digest, duoSettingsKeyId } from "./canonical-credential-crypto.js";
 import { PLATFORM_DUO_MIGRATION_OWNER, reenrolStagePath } from "./canonical-credential-paths.js";
 import { publishable, removalRecord, type DuoRecords } from "./canonical-duo-records.js";
-import { CanonicalCredentialError } from "./canonical-credential-errors.js";
+import { CanonicalCredentialError, type CanonicalCredentialRecord } from "./canonical-credential-errors.js";
 
 function platformMigration({ canonical, read, readHead, locked, retireHead, publishDuo, finishDuoRemoval, translate }: DuoRecords) {
   return {
@@ -100,7 +100,7 @@ function duoEnrollment({ canonical, readDuo, locked, publishDuo, assertReenrolAc
     },
     enrollReenrolDuoCredential(input: DuoStoredCredential): Readonly<{ revision: number }> {
       try { return locked(() => {
-        const credential = DuoStoredCredentialSchema.parse(input), { revision, record } = readDuo();
+        const credential = DuoStoredCredentialSchema.parse(input), { revision, record } = readDuo(true);
         if (credential.state !== "pending" || credential.reenrol !== true
           || record.credentials.some(row => row.credentialId === credential.credentialId)) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
         assertReenrolAccount(record, credential.scope.accountId);
@@ -148,14 +148,17 @@ function duoReservations({ canonical, read, readDuo, locked, publishDuo, assertR
 
 function duoDiscard({ canonical, read, readHead, locked, retireHead, publishDuo, assertReenrolAccount, translate }: DuoRecords) {
   return {
-    discardDuoDraft(accountId: string): void {
+    discardDuoDraft(accountId: string, validateProtected?: (record: CanonicalCredentialRecord | undefined) => unknown): void {
       try {
         const owner = z.uuid().parse(accountId);
         locked(() => {
           const frame = read("duo");
-          if (frame === undefined) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
+          if (frame === undefined) {
+            assertReenrolAccount({ credentials: [] }, owner, true);
+            return;
+          }
           const { revision } = frame, { record, platformIds } = readStoredDuoRecord(frame.value), { head, key } = readHead();
-          assertReenrolAccount(record, owner);
+          assertReenrolAccount(record, owner, true);
           if (record.credentials.some(row => row.state === "ready" && !platformIds.includes(row.credentialId)
             && head.retired.includes(row.credentialId))) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
           const draft = [...new Set([...record.credentials.filter(row => row.scope.accountId === owner).map(row => row.credentialId), ...platformIds])];
@@ -164,7 +167,7 @@ function duoDiscard({ canonical, read, readHead, locked, retireHead, publishDuo,
           if (!publishable({ ...head, retired: [...head.retired, ...draft] }, kept)) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
           retireHead(head, key, draft, reenrolStagePath(canonical, owner, "head"));
           publishDuo(revision, kept, reenrolStagePath(canonical, owner, "duo"));
-        }, true);
+        }, validateProtected === undefined ? true : { owner, validateProtected });
       } catch (error) { return translate(error); }
     },
   };

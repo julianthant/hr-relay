@@ -106,13 +106,17 @@ export type DashboardStartup = Reads & ReturnType<typeof historyCommands> & Retu
 function safety(ctx: SupervisedDashboard, artifacts: ReturnType<typeof prepareArtifacts>["artifacts"], artifactReader: ReturnType<typeof createServerVerifiedArtifactReader>) {
   const { admission, database, lifecycle, history, reader, stateRoot, projection, workerMembers, readLanes, logWriter, startupCleanups, requiredClosure, assertCurrent, machineAdmission } = ctx;
   const { intakeParser, intakeProjections, trustReads, runDetailDeps } = composeWriteSafety({ admission, database, lifecycle, history, reader, stateRoot, projection, workerMembers, artifacts, artifactReader, readLanes, waitForRunLogs: logWriter.waitForRunLogs, timeline: openMainThreadTimelineLog(history.authority.timelineEvents, stateRoot, admission.profileBinding, close => startupCleanups.push(requiredClosure(close))),
-    operatorName: () => { assertCurrent(); return readAdmittedProfileIdentity(machineAdmission, admission).displayName; } });
+    operatorName: () => {
+      assertCurrent();
+      const row = machineAdmission.readProfileRegistry().profiles.find(person => person.profileId === admission.profileBinding.profileId);
+      return row?.registration.workspace ? undefined : readAdmittedProfileIdentity(machineAdmission, admission)?.displayName;
+    } });
   return { intakeParser, intakeProjections, trustReads, runDetailDeps };
 }
 
 function dashboardShell(ctx: DashboardServices) {
   const { workbookLibrary, database, readLanes, projection, reports, readActivityDocument, clock, ids, artifacts, descriptors } = ctx;
-  const { assertCurrent, machineAdmission, admission, appVersion, setHash, backfillGapNotifier, debugEvents, stateRoot } = ctx;
+  const { assertCurrent, machineAdmission, admission, appVersion, setHash, backfillGapNotifier, debugEvents, stateRoot, resolved } = ctx;
   const { notificationInbox, notifications, notificationObserver, runDetailDeps, logWriter } = ctx;
   const { settingsBoundary, settingsChanges, preflightAuthority, startupCleanups, requiredClosure } = ctx;
   const shell = composeShell({ workbookCompatibility: workflows => workbookLibrary.compatibility(workflows), database, readLanes, projection, activity: reports, readActivityDocument, clock, ids, artifacts, descriptors,
@@ -120,7 +124,7 @@ function dashboardShell(ctx: DashboardServices) {
       assertCurrent();
       const person = machineAdmission.readProfileRegistry().profiles.find(row => row.profileId === admission.profileBinding.profileId);
       if (person === undefined) throw new Error("PROFILE_AUTHORITY_UNAVAILABLE");
-      return `${person.firstName} ${person.lastName}`;
+      return person.registration.workspace ? resolved.config.actor.label : `${person.firstName} ${person.lastName}`;
     },
     appVersion, descriptorSetHash: setHash, backfillGaps: backfillGapNotifier, readDiagnostics: { writer: debugEvents,
       onLoggingFault: fault => recordStreamLoggingFault({ ...fault, stateRoot, build: appVersion, now: clock.now() }) },

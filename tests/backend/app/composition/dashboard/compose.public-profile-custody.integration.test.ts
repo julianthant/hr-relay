@@ -1,3 +1,4 @@
+import { composeDashboardApplication } from "../../../../support/helpers/backend/public-profile-shell.js";
 import { assertRuntimeLifetimeHeld, runtimeLifetimeLock } from "../../../../support/helpers/backend/runtime-lifetime.js";
 import { createHash } from "node:crypto";
 import { ProfileSessionRefusedError } from "../../../../../src/backend/profiles/profile-errors.js";
@@ -12,7 +13,6 @@ import * as storageCompose from "../../../../../src/backend/storage/maintenance/
 
 vi.mock("../../../../../src/backend/transports/http/http-server.js", { spy: true });
 vi.mock("../../../../../src/backend/app/composition/profile-runtime.js", { spy: true });
-import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { publicProfileShellFixture as fixture, readyPublicSignUp } from "../../../../support/helpers/backend/public-profile-shell.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";

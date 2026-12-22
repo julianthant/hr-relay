@@ -145,7 +145,7 @@ async function executeTask(walk: Walk, node: Extract<RuntimeFlowNode, { kind: "t
 async function executeBranch(walk: Walk, node: Extract<RuntimeFlowNode, { kind: "branch" }>) {
   const { transitionTo, runningLifecycle } = walk.context;
   const { outputs, scopeFor } = walk.state;
-  const { failNode, branchExcluded } = walk;
+  const { failNode, branchExcluded, settleStep } = walk;
   await transitionTo(runningLifecycle(node.id));
   const scope = scopeFor(node.dependsOn);
   const selected = node.choose(scope);
@@ -160,12 +160,13 @@ async function executeBranch(walk: Walk, node: Extract<RuntimeFlowNode, { kind: 
     for (const target of targets) branchExcluded.add(String(target));
   }
   outputs[String(node.id)] = JsonValueSchema.parse({ selected });
+  settleStep(node, { outcome: "done" });
 }
 
 async function executeParallel(walk: Walk, node: Extract<RuntimeFlowNode, { kind: "parallel" }>) {
   const { transitionTo, runningLifecycle } = walk.context;
   const { outputs } = walk.state;
-  const { failNode } = walk;
+  const { failNode, settleStep } = walk;
   await transitionTo(runningLifecycle(node.id));
   if (node.join !== "all") {
     return await failNode(node, undefined, new Error(
@@ -176,6 +177,7 @@ async function executeParallel(walk: Walk, node: Extract<RuntimeFlowNode, { kind
   const branches: Record<string, readonly string[]> = {};
   for (const branch of node.branches) branches[branch.id] = branch.nodes;
   outputs[String(node.id)] = JsonValueSchema.parse({ join: node.join, branches });
+  settleStep(node, { outcome: "done" });
 }
 
 function gateBindingError(nodeId: NodeId, error: unknown): Error {

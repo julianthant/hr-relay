@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+export { controlUpgradeFile } from "./control-files.js";
 import { lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -9,17 +9,10 @@ import { fileStatus, privateFileNumber } from "../../file-identity.js";
 import { privatePathRejects } from "../../private-path.js";
 import { AuthorityBackupManifestSchema, type AuthorityBackupManifest } from "../../sqlite/recovery-contracts.js";
 import { assertNoSymlinkComponents, lstatMaybe } from "../process-root.js";
-import { fail, privateDirectory, readProfileEvidence } from "./control-files.js";
+import { controlUpgradeFile, fail, privateDirectory, readProfileEvidence } from "./control-files.js";
 import { CONTROL_UPGRADE_RECEIPT_MAX_BYTES, ControlUpgradeBackupsSchema, RetainedControlUpgradeEntrySchema, type ControlUpgradeFileSchema, type StoppedControlUpgradeReceipt } from "./control-upgrade-receipt.js";
 import type { InstallationLocator } from "./locator-records.js";
 import { profileRegistryStatWitness } from "./registry-file-witness.js";
-
-export function controlUpgradeFile(path: string, maxBytes = 1_048_576) {
-  assertNoSymlinkComponents(path);
-  const file = readPrivateFile(path, { label: "lock", maxBytes });
-  if (file === undefined) fail("profile-control-upgrade-evidence-missing");
-  return { ...fileIdentityObservation(file.identity, { preserveSafeNumbers: true }), digest: createHash("sha256").update(file.bytes).digest("hex") };
-}
 
 export function controlUpgradeBackupFiles(directory: string, manifest: AuthorityBackupManifest, reason: string) {
   const name = manifest.backupFileName, manifestName = `${name}.manifest.json`;

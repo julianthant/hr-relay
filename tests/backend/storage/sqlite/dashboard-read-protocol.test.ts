@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
 import { z } from "zod";
-import { AuthoritySchemaVersionError } from "../../../../src/backend/storage/sqlite/authority-errors.js";
+import { AuthoritySchemaVersionError, markStoredRunFailure } from "../../../../src/backend/storage/sqlite/authority-errors.js";
 import { StorageDoctorObservationChangedError } from "../../../../src/backend/storage/sqlite/storage-doctor.js";
 import { ReadLaneReadError } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 
@@ -20,4 +20,20 @@ it.each([
   { label: "empty", error: new Error(), code: "ROW_REFUSAL_UNDESCRIBED" },
 ])("selects the closed $label read cause", ({ error, code }) => {
   assert.equal(ReadLaneReadError.causeCode(error), code);
+});
+
+it.each(["run_failures", "gate_results"])("names the run for damaged %s without a workflow column", table => {
+  const runId = "00000000-0000-4000-8000-000000000001";
+  const damaged = markStoredRunFailure(new Error("damaged"), table, { run_id: runId });
+  assert.deepEqual(ReadLaneReadError.failure(damaged, true, id => {
+    assert.equal(id, runId);
+    return "person-lookup";
+  }), {
+    causeCode: "DAILY_RECORDS_RUN_UNREADABLE",
+    message: `Daily records could not read run ${runId} (person-lookup). Open that run's Logs.`,
+  });
+  assert.deepEqual(ReadLaneReadError.failure(damaged, true, () => { throw new Error("damaged run"); }), {
+    causeCode: "DAILY_RECORDS_RUN_UNREADABLE",
+    message: `Daily records could not read run ${runId}. Open that run's Logs.`,
+  });
 });

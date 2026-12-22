@@ -14,11 +14,11 @@ export function multiplePeopleRefusal(profiles: readonly ProfileRegistryRow[]) {
   return length > 1 ? { state: "refused", code: "PROFILE_MULTIPLE_PEOPLE", message: readyPeopleSentence(length) } as const : undefined;
 }
 
-export type ProfileRequestKind = "logout" | "read" | "sign-in" | "duo";
+export type ProfileRequestKind = "logout" | "read" | "duo";
 export const PROFILE_PENDING_REPLIES = Object.freeze({
-  "logout-draining": Object.freeze({ logout: "PROFILE_LOGOUT_BLOCKED", read: "PROFILE_LOGOUT_BLOCKED", "sign-in": "PROFILE_TRANSITION_BLOCKED", duo: "PROFILE_TRANSITION_BLOCKED" }),
-  "logout-held": Object.freeze({ read: "PROFILE_LOGOUT_BLOCKED", "sign-in": "PROFILE_TRANSITION_BLOCKED" }),
-  "logout-resuming": Object.freeze({ "sign-in": "PROFILE_TRANSITION_BLOCKED", duo: "PROFILE_TRANSITION_BLOCKED" }),
+  "logout-draining": Object.freeze({ logout: "PROFILE_LOGOUT_BLOCKED", read: "PROFILE_LOGOUT_BLOCKED", duo: "PROFILE_TRANSITION_BLOCKED" }),
+  "logout-held": Object.freeze({ read: "PROFILE_LOGOUT_BLOCKED" }),
+  "logout-resuming": Object.freeze({ duo: "PROFILE_TRANSITION_BLOCKED" }),
 } as const satisfies Record<string, Partial<Record<ProfileRequestKind, string>>>);
 export type ProfilePendingState = keyof typeof PROFILE_PENDING_REPLIES;
 
@@ -35,33 +35,14 @@ export function profilePendingStep(operation: ProfilePendingOperation, reply: Pu
   if (PROFILE_PENDING_WAITS[operation].has(reply.code)) return "wait";
   return operation === "logout" ? "beside" : "terminal";
 }
-
-export const ProfileLoginRequestSchema = z.strictObject({ email: z.string().min(1).max(254), password: z.string().min(1).max(1024) });
-export const ProfileSignUpRequestSchema = ProfileLoginRequestSchema.extend({
-  firstName: z.string().min(1).max(64), lastName: z.string().min(1).max(64),
-  ucpathUsername: ProtectedValueSchemas.ucpathUserId,
-  ucpathPassword: ProtectedValueSchemas.ucpathPassword,
-});
-export type ProfileLoginRequest = z.infer<typeof ProfileLoginRequestSchema>;
-export type ProfileSignUpRequest = z.infer<typeof ProfileSignUpRequestSchema>;
-export const RELAY_SIGN_IN_FIELD_MAX = 160;
-export const ProfilePasswordChangeRequestSchema = z.strictObject({ currentPassword: ProfileLoginRequestSchema.shape.password,
-  newPassword: z.string().min(1).max(RELAY_SIGN_IN_FIELD_MAX).regex(/^[^\r\n]*$/u) });
-export const ProfileUsernameChangeRequestSchema = z.strictObject({ currentPassword: ProfileLoginRequestSchema.shape.password,
-  newUsername: z.string().min(1).max(RELAY_SIGN_IN_FIELD_MAX) });
-export const ProfileLoginChangeResultSchema = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("changed"), durability: z.literal("unconfirmed").optional(), diagnostics: z.literal("unrecorded").optional() }),
-  z.strictObject({ state: z.literal("unknown"), code: z.literal("PROFILE_LOGIN_CHANGE_UNKNOWN"), diagnostics: z.literal("unrecorded").optional() }),
-  z.strictObject({ state: z.literal("refused"), code: ErrorCatalogCodeSchema }),
-]);
-export const ProfileAccountSchema = z.strictObject({ username: ProfileRegistryRowSchema.shape.relayEmail, ucpathUsername: ProtectedValueSchemas.ucpathUserId.optional(), name: z.string(), initials: ProfileRegistryRowSchema.shape.initials,
-  timekeeper: ProfileRegistryRowSchema.shape.timekeeperName, timekeeperInitials: ProfileRegistryRowSchema.shape.timekeeperInitials,
-  lastSignedInAt: ProfileRegistryRowSchema.shape.lastSignedInAt });
+export const ProfileAccountSchema = z.strictObject({ ucpathUsername: ProtectedValueSchemas.ucpathUserId.optional(),
+  name: z.string().optional(), initials: ProfileRegistryRowSchema.shape.initials,
+  timekeeper: ProfileRegistryRowSchema.shape.timekeeperName, timekeeperInitials: ProfileRegistryRowSchema.shape.timekeeperInitials });
 export type ProfileAccount = z.infer<typeof ProfileAccountSchema>;
-export function profileAccount(row: ProfileRegistryRow, identify: (email: string) => "unknown" | { readonly profileId: string }, ucpathUsername?: string): ProfileAccount {
-  const owner = row.relayEmail === undefined ? "unknown" : identify(row.relayEmail);
-  return ProfileAccountSchema.parse({ ...(owner !== "unknown" && owner.profileId === row.profileId && { username: row.relayEmail }), ...(ucpathUsername !== undefined && { ucpathUsername }), name: `${row.firstName} ${row.lastName}`, initials: row.initials, timekeeper: row.timekeeperName,
-    timekeeperInitials: row.timekeeperInitials, lastSignedInAt: row.lastSignedInAt });
+export function profileAccount(row: ProfileRegistryRow, ucpathUsername?: string): ProfileAccount {
+  return ProfileAccountSchema.parse({ ...(ucpathUsername !== undefined && { ucpathUsername }),
+    name: row.firstName === undefined ? undefined : `${row.firstName} ${row.lastName}`, initials: row.initials, timekeeper: row.timekeeperName,
+    timekeeperInitials: row.timekeeperInitials });
 }
 export const ProfileDetailsChangeRequestSchema = z.strictObject({
   name: z.strictObject({ firstName: z.string().max(64), lastName: z.string().max(64) }).optional(),
@@ -88,7 +69,6 @@ export const DuoKeyChangeResultSchema = z.discriminatedUnion("state", [
 ]);
 export type DuoKeyChangeResult = z.infer<typeof DuoKeyChangeResultSchema>;
 export const ProfileDuoKeyChangeResponseSchema = ProfileDuoKeysScopeSchema.extend({ commandId: z.uuid(), result: DuoKeyChangeResultSchema });
-export function isRelayUsername(value: string): boolean { return /^[^\s@]+@ucsd\.edu$/iu.test(value); }
 export const DeleteProfileAccountRequestSchema = z.strictObject({ confirmed: z.literal(true),
   expectedProfileId: ProfileIdSchema, expectedEpoch: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) });
 export type DeleteProfileAccountRequest = z.infer<typeof DeleteProfileAccountRequestSchema>;
@@ -130,7 +110,7 @@ function refineDuoSetup(value: Readonly<{ step: "duo" | "ready"; methods: Readon
 }
 export const ProfileOnboardingStateSchema = z.strictObject({ state: z.literal(PROFILE_ONBOARDING_STATE), ...DuoSetupFields }).superRefine(refineDuoSetup);
 export type ProfileOnboardingState = z.infer<typeof ProfileOnboardingStateSchema>;
-export const DuoReenrolStateSchema = z.strictObject({ state: z.literal("duo-reenrol"), ...DuoSetupFields }).superRefine(refineDuoSetup);
+export const DuoReenrolStateSchema = z.strictObject({ state: z.literal("duo-reenrol"), cancelOnly: z.literal(true).optional(), ...DuoSetupFields }).superRefine(refineDuoSetup);
 export type DuoReenrolState = z.infer<typeof DuoReenrolStateSchema>;
 export const CompleteProfileOnboardingRequestSchema = z.strictObject({ operationId: z.uuid() });
 export type CompleteProfileOnboardingRequest = z.infer<typeof CompleteProfileOnboardingRequestSchema>;
@@ -168,7 +148,7 @@ export type ProfileBusyCounts = z.infer<typeof ProfileBusyCountsSchema>;
 
 export const PublicProfileStateSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("signed-out"), signUpRequired: z.boolean().optional(),
-    resumable: z.literal(true).optional(), logoutIncomplete: z.literal(true).optional() }),
+    logoutIncomplete: z.literal(true).optional() }),
   z.strictObject({ state: z.literal("error"), code: ErrorCodeSchema, firstRunCheck: ProfileFirstRunCheckSchema.optional(), busyCounts: ProfileBusyCountsSchema.optional() }),
   z.strictObject({ state: z.literal("active"), profileId: ProfileIdSchema, duoState: ProfileRegistryRowSchema.shape.duoState, epoch: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), firstRunCheck: ProfileFirstRunCheckSchema.optional(),
     account: ProfileAccountSchema.optional() }),
