@@ -254,8 +254,9 @@ export with `DAILY_RECORDS_RUN_UNREADABLE` and names the run's ID and workflow s
 can open its Logs.
 A receipt can expose a `verified-submission`,
 a `verified-recovery` (for any write verified by a `recovery-probe`) or an
-`observed-existing` item. For OnBase, an upload carries completion kind `upload-verify`
-from the same run and attempt's Import action.
+`observed-existing` item. A write settled by the operator's Saved answer is `unknown` in Records
+and its exports, because Relay did not verify it independently.
+For OnBase, an upload carries completion kind `upload-verify` from the same run and attempt's Import action.
 OCR records discarded in review or unselected at approval are `rejected`. An unfinished OCR
 record without a final outcome is `unknown` once its workflow has ended. A completed
 OnBase run with missing filing evidence also carries `unknown`.
