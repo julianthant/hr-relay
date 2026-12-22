@@ -11,7 +11,7 @@ import { fsyncPath, replacePrivateFile, writePrivateStage } from "../../private-
 import { lstatMaybe } from "../process-root.js";
 import { privateDirectory } from "./control-files.js";
 
-export { AccountDeletionIntentUnresolvedError, assertAccountDeletionIntentResolved } from "../../maintenance/account-deletion.js";
+export { AccountDeletionIntentUnresolvedError, AccountDeletionRefusedError, assertAccountDeletionIntentResolved } from "../../maintenance/account-deletion.js";
 export { AccountDeletionIntentSchema } from "../../maintenance/interrupted-account-deletion.js";
 export type { AccountDeletionAttempt } from "../../maintenance/interrupted-account-deletion.js";
 

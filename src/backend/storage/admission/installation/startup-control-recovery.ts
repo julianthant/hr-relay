@@ -5,7 +5,6 @@ import { LogoutOperationSchema, ProfileOperationSchema } from "../../../../model
 import { systemClock } from "../../../../rules/time/clock.js";
 import { captureCanonicalCredentialStartupLocks } from "../../configuration/canonical-credential-store.js";
 import { capturePriorPrivateFileLock, fileIdentityObservation, readPrivateFile, removeExactPath } from "../../configuration/credential-safe-file.js";
-import { AccountDeletionRefusedError } from "../../maintenance/account-deletion.js";
 import { accountDeletionRecoveryPermitted, readAccountDeletionNotice, recordInterruptedAccountDeletion,
   type InterruptedAccountDeletion } from "../../maintenance/interrupted-account-deletion.js";
 import { fsyncPath } from "../../private-path.js";
@@ -13,7 +12,7 @@ import type { OfflineMaintenanceOperation, RuntimeLifetimeLock } from "../lifeti
 import { assertNoSymlinkComponents, lstatMaybe } from "../process-root.js";
 import { atomicJson, BROWSER_ROOTS_STAGE, fail, privateDirectory, readProfileEvidence, readStrict } from "./control-files.js";
 import { equalLocator, rawLocator, type InstallationLocator } from "./locator-records.js";
-import { hasAccountDeletionPublicationStage, resumeAccountDeletionIntent } from "./account-deletion-intent.js";
+import { AccountDeletionRefusedError, hasAccountDeletionPublicationStage, resumeAccountDeletionIntent } from "./account-deletion-intent.js";
 import { finishAccountDeletion, recoverAccountDeletionPublication } from "./profile-account-deletion.js";
 import { prepareIncompleteProfileDraft, prepareUnpublishedDraftAbort } from "./profile-draft.js";
 import { assertOnboardingFinishPublicationDocument } from "./profile-onboarding-finish.js";

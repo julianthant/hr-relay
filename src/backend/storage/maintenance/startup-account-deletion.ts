@@ -2,6 +2,7 @@ import { join } from "node:path";
 import type { z } from "zod";
 import type { AccountDeletionNoticeReasonSchema } from "../../../models/profiles/account-deletion-notice.js";
 import { advanceProfileRegistryDocument } from "../../../models/profiles/profile.js";
+import { IsoInstantSchema } from "../../../rules/identity/ids.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { acquireEntrypointAdmission } from "../admission/bootstrap-admission.js";
@@ -68,7 +69,7 @@ async function withdraw(machine: RuntimeAdmission, { interrupted, clock }: Settl
   assertNothingErased(machine, interrupted);
   if (!accountDeletionWithdrawalDecided(interrupted)) {
     writeAccountDeletionNotice(control, { schemaVersion: 1, installationId: intent.installationId, operationId: intent.operationId,
-      profileId: intent.profileId, reason: reasonFor(failure?.error), assistant: intent.assistant ?? "unconfirmed", withdrawnAt: clock.now().toISOString() });
+      profileId: intent.profileId, reason: reasonFor(failure?.error), assistant: intent.assistant ?? "unconfirmed", withdrawnAt: IsoInstantSchema.parse(clock.now().toISOString()) });
   }
   restoreProfile(machine, interrupted);
   await forgetRetiredChatGptCredentials(machine, intent.profileId);

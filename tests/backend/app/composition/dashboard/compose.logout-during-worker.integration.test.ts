@@ -159,7 +159,7 @@ it.each(["busy command", "changed custody", "custody changed during Assistant di
     ...createAccount(input),
     async signOut(prepareBoundary) {
       const commit = await prepareBoundary?.();
-      commit?.();
+      commit?.("confirmed");
       revocations++;
       connected = false;
       return { state: "signed-out", remoteRevocation: "confirmed" };
