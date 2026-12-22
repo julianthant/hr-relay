@@ -13,7 +13,7 @@ import { readOcrSnapshotsAuthority, readOcrReviewAuthority, ocrReviewDescriptor 
 import { lifecycleCommandId, type RelatedRunChange, type RunMutationOutcome } from "../lifecycle/run-record-service.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { conflict, reject } from "./command-refusal.js";
-import { storedInputMatches } from "../workbook-sources.js";
+import { matchesRegisteredWorkflow } from "../workbook-sources.js";
 
 export interface WorkflowDescriptorResolver {
   resolve(workflowId: string): AnyWorkflowDescriptor | undefined;
@@ -65,10 +65,7 @@ export function requireDescriptorMatchesEnvelope(
 
 export function requireStoredRunContract(dependencies: CommandKernelDependencies, request: CommandRequest, run: RunRecord): void {
   const descriptor = requireStoredRunWorkflow(dependencies, request, run);
-  requireDescriptorMatchesEnvelope(request, descriptor, run);
-  if (!storedInputMatches(run, descriptor)) {
-    reject(request, "schema-mismatch", `run ${run.envelope.runId} has a stored input that does not match the registered ${descriptor.id} input schema`);
-  }
+  if (!matchesRegisteredWorkflow(run, descriptor)) reject(request, "schema-mismatch", ERROR_CATALOG.WORKBOOK_RUN_OUTDATED.text);
 }
 
 export function requireRun(

@@ -29,9 +29,10 @@ export function references(run: RunRecord): readonly Readonly<{ value: Reference
   return parsed;
 }
 
-export function storedInputMatches(run: RunRecord, descriptor: AnyWorkflowDescriptor): boolean {
+export function matchesRegisteredWorkflow(run: RunRecord, descriptor: AnyWorkflowDescriptor): boolean {
   const { schemaHash, value } = run.input.parsed;
-  return schemaHash === deriveSchemaHash(descriptor.canonicalInput, "output") && descriptor.canonicalInput.safeParse(value).success;
+  return descriptor.version === run.envelope.descriptorVersion && descriptor.contractFingerprint === run.envelope.contractFingerprint
+    && schemaHash === deriveSchemaHash(descriptor.canonicalInput, "output") && descriptor.canonicalInput.safeParse(value).success;
 }
 
 export function runInputField(run: RunRecord, field: string): unknown {

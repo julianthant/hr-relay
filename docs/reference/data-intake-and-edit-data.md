@@ -491,7 +491,8 @@ with no extra field. `rowSelectionFromVersion` withholds row choices from runs o
 workflow versions. Only the I-9 registrations use it.
 
 Before the first choice, Relay checks that the run's workflow version, contract fingerprint and stored
-input match the registered workflow. On a mismatch the picker is unavailable and the choice is refused.
+input match the registered workflow. On a mismatch the picker is unavailable and the choice is refused. Both use the `WORKBOOK_RUN_OUTDATED`
+text, which tells the operator to cancel the run and start it again.
 
 Candidate projection, operator resolution and execution authentication use the same registration. Resolution checks the retained source digest, workbook type and current
 revision before recording an operator selection. Historical choices retain their recorded evidence.

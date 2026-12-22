@@ -8,7 +8,7 @@ import { projectDecision } from "./decisions/project-decision.js";
 import type { DecisionAnswerer } from "./decisions/decision-answer.js";
 import { NativeRunEventWireSchema, RunWorkbookWritesWireSchema, WorkbookReferenceRowCandidateWireSchema, RunWorkbookReferenceChoiceWireSchema, type RunWorkbookReferenceChoiceWire, type RunWorkbookWritesWire } from "../../models/dashboard/run-detail.js";
 import type { RunRecord } from "../../models/run/record.js";
-import { storedInputMatches } from "./workbook-sources.js";
+import { matchesRegisteredWorkflow } from "./workbook-sources.js";
 import type { AnyWorkflowDescriptor } from "../../workflow-kit/workflow.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../rules/validation/sha256.js";
@@ -43,9 +43,9 @@ export function rowPickDecision(type: "pick-row" | "workbook-row", title: string
     } } }], { title: type === "pick-row" ? "Which row should Relay use?" : "Which row should Relay update?", context: `${candidates.length} rows match this person.` });
 }
 
-function matchesRegisteredWorkflow(run: RunRecord, descriptor: AnyWorkflowDescriptor): boolean {
-  return descriptor.version === run.envelope.descriptorVersion && descriptor.contractFingerprint === run.envelope.contractFingerprint
-    && storedInputMatches(run, descriptor);
+function unavailableChoice(run: RunRecord, gateId: string, answerable: boolean) {
+  const waiting = run.lifecycle.state === "parked-gate" && run.lifecycle.gateId === gateId;
+  return { state: "unavailable" as const, code: waiting && !answerable ? "WORKBOOK_RUN_OUTDATED" as const : "WORKBOOK_ROW_CHOICE_UNAVAILABLE" as const, candidates: [] };
 }
 
 function buildBatchReferenceChoices(repositories: AuthorityRepositories, run: RunRecord, answerable: boolean, answer: DecisionAnswerer | undefined): RunWorkbookReferenceChoiceWire[] {
@@ -77,7 +77,7 @@ function buildBatchReferenceChoices(repositories: AuthorityRepositories, run: Ru
     const native = pendingReferenceNative(repositories, run, data.gateId);
     if (!answerable || run.lifecycle.state !== "parked-gate" || run.lifecycle.gateId !== data.gateId || candidates.length === 0) {
       return RunWorkbookReferenceChoiceWireSchema.parse({ ...base, native,
-        resolution: { state: "unavailable", code: "WORKBOOK_ROW_CHOICE_UNAVAILABLE", candidates: [] } });
+        resolution: unavailableChoice(run, data.gateId, answerable) });
     }
     const target = { runId: run.envelope.runId, expectedVersion: run.version, libraryId: base.libraryId, typeId: base.typeId,
       referenceDigest: anchor.digest, key, workbookVersion: anchor.value.snapshot.version, gateId: data.gateId };
@@ -127,7 +127,7 @@ function buildReferenceChoices(repositories: AuthorityRepositories, run: RunReco
   if (choice !== undefined) return resolvedRoster({ repositories, run, answer, choice, group, base });
   const native = pendingReferenceNative(repositories, run);
   if (!answerable || run.lifecycle.state !== "parked-gate" || run.lifecycle.gateId !== ONBOARDING_ROSTER_GATE_ID) {
-    return [{ ...base, native, resolution: { state: "unavailable", code: "WORKBOOK_ROW_CHOICE_UNAVAILABLE", candidates: [] } }];
+    return [{ ...base, native, resolution: unavailableChoice(run, ONBOARDING_ROSTER_GATE_ID, answerable) }];
   }
   const available = rosterPicks(repositories, onboarding);
   if (available.state === "unavailable") return [{ ...base, native, resolution: { state: "unavailable", code: "WORKBOOK_ROW_CHOICE_UNAVAILABLE", candidates: [] } }];
