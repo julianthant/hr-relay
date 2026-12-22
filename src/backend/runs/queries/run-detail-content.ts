@@ -10,7 +10,8 @@ import { resolveSubjectTitle } from "../projections/run-subject-title.js";
 import { nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
 import type { RunDetailQueryDeps } from "./run-detail-types.js";
 import { readDelegationCancellation } from "../../storage/sqlite/delegation-authority.js";
-import { buildTimelineSteps, replaySourceOf } from "./run-detail-steps.js";
+import { buildTimelineSteps } from "./run-detail-steps.js";
+import { replayPresentation } from "../projections/run-state-presentation.js";
 import type { projectDetailEvents } from "./run-detail-events.js";
 import { TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety-primitives.js";
 import type { DetailFacts } from "./run-detail.js";
@@ -93,19 +94,22 @@ export function detailHeader(facts: DetailFacts, admission: ReturnType<RunDetail
 }
 
 export function detailTimeline(facts: DetailFacts, events: ReturnType<typeof projectDetailEvents>) {
-  const { row, authority, checkpoints, delegationWait, deps: { canonical } } = facts;
-  const { timelineWire, untaken, referenceReviews } = events;
+  const { row, authority, readCheckpoints, delegationWait, deps: { canonical, authority: evidence } } = facts;
+  const { timelineWire, referenceReviews } = events;
+  const readReplayEvent = (id: string, runId: string) => events.nativeById.get(id) ?? evidence.readReplayEvent?.(id, runId);
   return {
     events: timelineWire,
     ...(facts.timeline === undefined || row === undefined ? {} : {
       steps: buildTimelineSteps({
         timeline: facts.timeline, row,
+        attempt: authority.envelope.attempt,
         runTerminal: authority.lifecycle.state === "terminal",
         runCancelled: authority.lifecycle.state === "terminal" && authority.lifecycle.outcome === "cancelled",
-        replaySource: (nodeId) => replaySourceOf(checkpoints, authority, nodeId),
+        replaySource: replayPresentation(authority, { readReplayEvent,
+          readRunResult: runId => evidence.readRunResult?.(runId) }, readCheckpoints),
         wait: delegationWait,
         typed: canonical === undefined ? new Map() : projectTypedSteps(authority, canonical.descriptors.resolve(authority.envelope.workflow)),
-        untaken, referenceReviews,
+        referenceReviews,
       }),
     }),
   };
