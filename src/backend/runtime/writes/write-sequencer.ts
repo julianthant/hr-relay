@@ -165,7 +165,6 @@ async function invokeFencedCommit(execution: CommitExecution, fence: PreparedFen
         ? ownership.signal.reason
         : new Error(`${commitContract.id} was cancelled before its write fence`);
     }
-    refuseRequestedCancellation(deps, context);
     fencedRecord = fenceWrite(deps, {
       context, intentRecord, attemptRecord, refenceExpectedVersion, keyDigest, absence, assertProbeFresh,
     });
