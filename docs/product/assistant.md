@@ -39,13 +39,16 @@ outside the six above is labeled Records, Intake, the Run dialog or another view
 in the browser. Reloaded history without a recorded origin shows no screen claim. Only a fixed
 screen identifier for those six travels with the send; Settings hides the Assistant except in Spreadsheets. Queued turns retain
 the identifier in their existing request metadata. An enqueue whose delivery outcome is unknown is
-verified by readback before any later send. If the earlier message was received and the text and
+verified by readback before any later send. If the earlier message was received and the text,
 attachments and spreadsheet files match, even after a run or approval change, a notice keeps the
 draft and asks the operator to send again only for a deliberate repeat. A deliberate repeat with
 uploaded message attachments is refused with
 "An attached file is no longer available. Attach it again.", because the earlier message holds those
 files. Spreadsheets are saved to the library and never become message attachments, so they
-are exempt from that refusal. A refused repeat keeps the draft and its file list in the composer.
+are exempt from that refusal. A refused or unknown send keeps the draft and its file list.
+A successful queued send clears the unchanged sent draft, even when the chat is reopened before
+the send finishes. Any later edit to the text or files is preserved, including text changed back
+to its original value. Other chats retain their own drafts.
 A yes counts only for a proposal that was on screen when the operator pressed Send. The identifier is advisory help
 context, with no effect on run identity, permissions or actions. Readiness error help uses public
 catalog text.
