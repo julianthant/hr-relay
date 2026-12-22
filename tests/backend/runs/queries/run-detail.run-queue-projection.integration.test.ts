@@ -401,14 +401,13 @@ describe("settled run presentation retains skip reasons and measured timing", ()
     assert.equal(detail().timeline.steps?.find(step => step.key === "crm-dates")?.state, "pending");
   });
 
-  it("credits a running Retry from one checkpoint list and one replay-event read per checkpointed unspanned node", async () => {
+  it("credits a running Retry from one checkpoint list and one replay-event read per unspanned node", async () => {
     const { w, descriptors, runId } = await seedChecklistPhase("running", true);
     const descriptor = descriptors.resolve();
     assert.ok(descriptor);
     const spanned = new Set(["searching", "matching", "cross-verify"]);
-    const checkpointed = new Set<string>(w.authority.listCheckpoints("person-lookup", uuidOf(5001)).map(record => record.nodeId));
     const expected = projectRunTimeline(descriptor).flatMap(category => category.nodes).filter(node =>
-      !spanned.has(node.id) && referenceComparisonForGate(node.id) === undefined && checkpointed.has(node.id));
+      !spanned.has(node.id) && referenceComparisonForGate(node.id) === undefined);
     const checkpoints = vi.spyOn(w.authority, "listCheckpoints");
     const events = vi.spyOn(w.authority, "readReplayEvent");
     const results = vi.spyOn(w.authority, "readRunResult");
@@ -416,8 +415,9 @@ describe("settled run presentation retains skip reasons and measured timing", ()
     assert.equal(pipeline?.find(step => step.id === "crm-dates")?.state, "done");
     assert.deepEqual(checkpoints.mock.calls, [["person-lookup", uuidOf(5001), runId]]);
     assert.equal(results.mock.calls.length, 0);
-    assert.equal(expected.length, 1);
-    assert.equal(events.mock.calls.length, expected.length);
+    assert.ok(expected.some(node => node.id === "crm-dates"));
+    assert.deepEqual(events.mock.calls.map(([id]) => id).sort(), expected.map(({ id: nodeId }) =>
+      lifecycleCommandId("timeline-checkpoint-replayed", { runId, nodeId, claimGeneration: 1 })).sort());
     assert.equal(events.mock.calls.every(([, id]) => id === runId), true);
     assert.equal(events.mock.calls.some(([eventId]) => eventId === lifecycleCommandId("timeline-checkpoint-replayed",
       { runId, nodeId: "crm-dates", claimGeneration: 1 })), true);

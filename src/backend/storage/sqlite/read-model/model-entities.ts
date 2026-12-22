@@ -9,6 +9,7 @@ import { StorageHealthConcernSchema } from "../../../../rules/notifications/noti
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import type { TimelineEventRecord } from "../../../../models/events/timeline.js";
 import { isStoredRecordIntegrityFailure } from "../authority-errors.js";
+import { RunReplayResultError } from "../../../runs/projections/run-state-presentation.js";
 
 const RUN_PAGE = 200;
 type Refresh = (tables: ReadonlySet<string>, intents: ReadonlySet<string>) => boolean;
@@ -49,8 +50,8 @@ function refresh(value: object, tables: ReadonlySet<string>, intents: ReadonlySe
   return changed;
 }
 
-function readResult(authority: AuthorityRepositories, runId: string) {
-  try { return { state: "read" as const, value: authority.runResults.get(runId) }; }
+function holdRead<T>(read: () => T) {
+  try { return { state: "read" as const, value: read() }; }
   catch (error) {
     if (!isStoredRecordIntegrityFailure(error)) throw error;
     return { state: "invalid" as const, error };
@@ -61,7 +62,7 @@ function replayEventsOf(authority: AuthorityRepositories, runId: string) {
   const held = new Map<string, TimelineEventRecord>();
   let after = 0;
   for (;;) {
-    const page = authority.timelineEvents.page({ runId, after, limit: 1000 });
+    const page = authority.timelineEvents.page({ runId, after, limit: 1000, replayOnly: true });
     for (const event of page) if (event.payload.kind === "checkpoint-replayed") held.set(event.eventId, event);
     const last = page.at(-1);
     if (last === undefined || page.length < 1000) return held;
@@ -77,14 +78,19 @@ export function runEvidence(authority: AuthorityRepositories, run: RunRecord, da
   const intents = field(() => authority.writeIntents.listByRun(runId));
   const failures = field(() => authority.failures.listByRun(runId));
   const receipts = field(() => authority.evidenceReceipts.listByRun(runId));
-  const heldResult = run.lifecycle.state === "terminal" ? field(() => readResult(authority, runId)) : () => undefined;
+  const heldResult = run.lifecycle.state === "terminal" ? field(() => holdRead(() => authority.runResults.get(runId))) : () => undefined;
   const result = () => {
     const held = heldResult();
     if (held?.state === "invalid") throw held.error;
     return held?.value;
   };
   const checkpoints = field(() => authority.runCheckpoints.listByItem(workflow, itemId, runId));
-  const replayEvents = field(() => replayEventsOf(authority, runId));
+  const heldReplayEvents = field(() => holdRead(() => replayEventsOf(authority, runId)));
+  const replayEvents = () => {
+    const held = heldReplayEvents();
+    if (held.state === "invalid") throw new RunReplayResultError("run-replay-evidence-invalid", { cause: held.error });
+    return held.value;
+  };
   const edges = field(() => authority.dependencies.listByParentRun(runId));
   return retain({
     run, parent,

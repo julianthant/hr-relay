@@ -59,3 +59,19 @@ it("credits a retained dependency only for its exact completed run", () => {
   assert.throws(() => RunResultRecordSchema.parse(unread));
   assert.deepEqual(replayPresentation(completed, { readRunResult: () => unread }, () => [])("read"), { attempt: 1, claimGeneration: 2 });
 });
+
+it("does not read checkpoints until a replay event authenticates", () => {
+  let reads = 0;
+  const checkpoints = () => {
+    reads++;
+    return [checkpoint];
+  };
+  const missing = replayPresentation(run, { readReplayEvent: () => undefined }, checkpoints);
+  assert.equal(missing("read"), undefined);
+  assert.equal(missing("other"), undefined);
+  assert.equal(reads, 0);
+  const replay = replayPresentation(run, { readReplayEvent: () => event }, checkpoints);
+  assert.deepEqual(replay("read"), { attempt: 1, claimGeneration: 2 });
+  assert.deepEqual(replay("read"), { attempt: 1, claimGeneration: 2 });
+  assert.equal(reads, 1);
+});

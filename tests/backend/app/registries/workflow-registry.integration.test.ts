@@ -156,19 +156,19 @@ describe("workflow definition registry conformance", () => {
           const checks = visible.filter(node => category.referenceCheck?.nodeIds.includes(node.id));
           const start = visible.findIndex(node => node.id === checks[0]?.id);
           const combine = checks.length > 1 && checks.every((node, index) => node.id === visible[start + index]?.id);
-          return visible.map(node => {
-            if (category.referenceCheck?.nodeIds.includes(node.id) !== true) return { label: node.label, nodeId: node.id };
-            if (combine) return { label: category.referenceCheck.label, nodeId: node.id };
+          return visible.flatMap(node => {
+            if (category.referenceCheck?.nodeIds.includes(node.id) !== true) return [{ label: node.label, nodeIds: [node.id] }];
+            if (combine) return node.id === checks[0]?.id
+              ? [{ label: category.referenceCheck.label, nodeIds: checks.map(check => check.id) }] : [];
             const source = referenceStageSource(node.id);
             const named = source === undefined ? undefined : category.nodes.find(item => item.id === source)?.label;
-            return { label: `${category.referenceCheck.label}: ${named ?? category.label}`, nodeId: node.id };
+            return [{ label: `${category.referenceCheck.label}: ${named ?? category.label}`, nodeIds: [node.id] }];
           });
         };
         expect(detail.timeline.steps?.map(step => ({
           key: step.key,
           label: step.label,
-          members: step.members.flatMap(member => [member.nodeId, ...member.additionalNodeIds ?? []]
-            .map(nodeId => ({ label: member.label, nodeId }))),
+          members: step.members.map(member => ({ label: member.label, nodeIds: [member.nodeId, ...member.additionalNodeIds ?? []] })),
         })), id).toEqual(projectRunTimeline(descriptor.timeline).map(({ key, label, nodes, referenceCheck }) => ({
           key,
           label,
