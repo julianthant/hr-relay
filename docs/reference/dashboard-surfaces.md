@@ -671,8 +671,8 @@ five exclusive counts that add up to the record total. Rows explain restricted, 
 unverified identities, older evidence, and identified people whose labels are unavailable. Expand
 a row for attempt and retry evidence or open Logs at the served run partition.
 
-The URL retains the selected view, workflow, month, dates and result for Back from Logs. Opening
-Records and saving its initial dates replace the current history entry. Paging and download authority stay in memory.
+The URL retains the selected view, workflow, month, dates and result for Back from Logs. Records
+saves its initial dates in its own history entry. Paging and download authority stay in memory.
 Changing Records filters invalidates paging and downloads. Settings search leaves them intact. A stale digest
 keeps the previous results marked and disables paging, Logs navigation and exports until the
 operator refreshes. An unreadable run failure displays the short run ID and the workflow label

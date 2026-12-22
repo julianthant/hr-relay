@@ -138,7 +138,7 @@ it("keeps the default Records dates when first opening Logs", async () => {
     await vi.waitFor(() => expect(dailyRecords).toHaveBeenCalled());
     const defaultQuery = dailyRecords.mock.lastCall?.[0];
     expect(defaultQuery).toEqual({ month: "2026-12", from: "2026-12-21", to: "2026-12-21" });
-    expect(window.history.length).toBe(historyLength);
+    expect(window.history.length).toBe(historyLength + 1);
     expect.soft(view()?.dailyRecords).toEqual(defaultQuery);
     await act(async () => {
       monotonic.mockReturnValue(15 * 60_000);
@@ -146,7 +146,7 @@ it("keeps the default Records dates when first opening Logs", async () => {
     });
     await clickButton(host, "Open Logs");
     expect(params().get("run")).toBe(RECORD_RUN);
-    expect(window.history.length).toBe(historyLength + 1);
+    expect(window.history.length).toBe(historyLength + 2);
     expect(view()?.dailyRecords).toEqual(defaultQuery);
     await act(async () => {
       const returned = new Promise<void>(resolve => window.addEventListener("popstate", () => resolve(), { once: true }));
