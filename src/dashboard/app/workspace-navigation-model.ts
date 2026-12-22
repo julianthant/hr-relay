@@ -7,6 +7,7 @@ import { useDashboardNavigation } from "./navigation/navigation-model.js";
 import { routeForCrossDateSearchResult, routeWithoutTakeovers, type AppRouteState } from "./navigation/url-state.js";
 import type { WorkspaceDay } from "./workspace-day-model.js";
 import type { WorkspaceNavigationInput } from "./workspace-input.js";
+import { useRunAside } from "./workspace-run-aside-model.js";
 
 export type WorkspaceNavigation = ReturnType<typeof useWorkspaceNavigation>;
 export type WorkspaceLaunch = ReturnType<typeof useWorkspaceLaunch>;
@@ -17,14 +18,24 @@ function launchRoute(route: AppRouteState, workflowId: string): AppRouteState {
 
 export function useWorkspaceLaunch({ route, setRoute }: WorkspaceNavigationInput, epoch: object, activeWorkflowId: string) {
   const controller = useRunLaunch(route.start, DASHBOARD_MAIN_REGION_ID, epoch, route.settings !== undefined);
-  const { openStart: openServed, rerunInOneClick } = controller;
+  const { open, openStart: openServed, openRerun: openServedRerun, rerunInOneClick } = controller;
+  const aside = useRunAside(open, activeWorkflowId);
+  const { active: setAside, resume } = aside;
   const openStartFor = useCallback((workflowId: string) => {
     if (rerunInOneClick) return;
+    if (setAside) {
+      resume();
+      return;
+    }
     setRoute(current => launchRoute(current, workflowId));
     openServed();
-  }, [openServed, rerunInOneClick, setRoute]);
+  }, [openServed, rerunInOneClick, setRoute, setAside, resume]);
   const openStart = useCallback(() => openStartFor(activeWorkflowId), [openStartFor, activeWorkflowId]);
-  return { controller, openStart, openStartFor };
+  const openRerun = useCallback<typeof openServedRerun>((source, text, inOneClick) => {
+    if (setAside) resume();
+    else openServedRerun(source, text, inOneClick);
+  }, [openServedRerun, setAside, resume]);
+  return { controller: { ...controller, openRerun }, openStart, openStartFor, aside };
 }
 
 export function useWorkspaceNavigation({ route, setRoute, onPopstateRef, nativeHistory }: WorkspaceNavigationInput, { day, served }: WorkspaceDay) {

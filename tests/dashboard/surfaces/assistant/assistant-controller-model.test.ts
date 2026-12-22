@@ -361,3 +361,34 @@ it('captures the current screen on each direct send', async () => {
   assert.deepEqual(requests.map(request => request.screen), ['run-checks', 'run-logs', undefined]);
   c.retire();
 });
+
+it('cancels an in-progress direct answer on screen change so it is never presented for the new screen', async () => {
+  const reply = pending();
+  let signal: AbortSignal | undefined;
+  let calls = 0;
+  const c = createAssistantController(resultClient({ async assistantRespond(_request, abort) {
+    calls++;
+    signal = abort;
+    if (calls === 1) return reply.promise;
+    throw new Error('synthetic transport failure');
+  } }), { authority: 'a', screen: 'run-checks' });
+  c.action({ type: 'edit', value: 'Check again' });
+  c.action({ type: 'send' });
+  assert.equal(c.snapshot().turn.state, 'waiting');
+  c.bind({ authority: 'a', screen: 'run-logs' });
+  assert.equal(signal?.aborted, true);
+  assert.equal(c.snapshot().turn.state, 'unknown');
+  reply.settle({ state: 'answered', text: 'Open Checks.' });
+  await reply.promise;
+  await Promise.resolve();
+  assert.equal(c.snapshot().messages.some(message => message.text === 'Open Checks.'), false);
+  c.action({ type: 'new-chat' });
+  c.action({ type: 'edit', value: 'Check again' });
+  c.action({ type: 'send' });
+  await vi.waitFor(() => assert.equal(c.snapshot().turn.state, 'failed'));
+  c.bind({ authority: 'a', screen: 'queue' });
+  assert.equal(c.snapshot().turn.state, 'cancelled');
+  c.action({ type: 'retry' });
+  assert.equal(calls, 2);
+  c.retire();
+});

@@ -1,0 +1,157 @@
+// @vitest-environment jsdom
+import assert from "node:assert/strict";
+import { act, createElement, useMemo, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, it } from "vitest";
+import { useRunAside } from "../../../src/dashboard/app/workspace-run-aside-model.js";
+import { createDashboardClient } from "../../../src/dashboard/client/index.js";
+import { ToastProvider, TooltipProvider } from "../../../src/dashboard/ds/ui.js";
+import { PersonPreferencesContext } from "../../../src/dashboard/lib/person-preferences.js";
+import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
+import { createPersonPreferences } from "../../../src/dashboard/state/person-preferences-model.js";
+import { RunAssistantContext } from "../../../src/dashboard/surfaces/run-start/run-assistant-model.js";
+import { RunStartDialog } from "../../../src/dashboard/surfaces/run-start/run-start.js";
+import { ChatGptAccountContext, createPreviewChatGptAccountPort } from "../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
+import { AssistantLauncher } from "../../../src/dashboard/surfaces/shell/assistant-launcher.js";
+import { assistantOpen } from "../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
+import { HubShell } from "../../../src/dashboard/surfaces/shell/hub-shell.js";
+import { buildWorkflowCatalog } from "../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
+import { FixtureCommandBinding } from "../../support/helpers/dashboard/command-binding.js";
+import { createFixtureBff } from "../../support/helpers/dashboard/fixture-bff.js";
+import { servedFixtureSources } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
+import { settle } from "../../support/helpers/dashboard/run-start-dialog-controls.js";
+import { dialogFixtures } from "../../support/helpers/dashboard/run-start-dialog-fixtures.js";
+import { MeasurementFreeResizeObserver } from "../../support/helpers/settings-storage-doctor-fixtures.js";
+
+Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
+Reflect.set(globalThis, "ResizeObserver", MeasurementFreeResizeObserver);
+
+let root: Root | undefined;
+afterEach(async () => {
+  assistantOpen.set(false);
+  await act(async () => root?.unmount());
+  root = undefined;
+  document.body.replaceChildren();
+});
+
+async function flush(): Promise<void> {
+  for (let wait = 0; wait < 6; wait += 1) await settle();
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+}
+
+function buttonWithText(scope: ParentNode, text: string): HTMLButtonElement {
+  const found = [...scope.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.trim() === text);
+  assert.ok(found, text);
+  return found;
+}
+
+async function mountModalAssistant() {
+  const fixtures = dialogFixtures();
+  const catalog = buildWorkflowCatalog(fixtures.WORKFLOWS, servedFixtureSources(fixtures.WORKFLOWS));
+  const { app } = createFixtureBff();
+  const baseClient = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
+  const client = { ...baseClient, readPreflight: async () => fixtures.READY };
+  const preview = createPreviewChatGptAccountPort();
+  await preview.signIn({ usePlan: true });
+  const preferences = createPersonPreferences("preview");
+  let latestScreen: "run-checks" | undefined;
+  let launcherFocusCalls = 0;
+
+  function Harness() {
+    const [open, setOpen] = useState(true);
+    const aside = useRunAside(open, fixtures.WORKFLOW_ID);
+    const runAside = useMemo(() => !open ? undefined : { active: aside.active, open: aside.ask, resume: aside.resume }, [open, aside.active, aside.ask, aside.resume]);
+    latestScreen = open && aside.active && aside.checks ? "run-checks" : undefined;
+    return createElement(PersonPreferencesContext.Provider, { value: preferences },
+      createElement(ChatGptAccountContext.Provider, { value: { ...preview, mode: "live" as const } },
+        createElement(DashboardClientProvider, { client },
+          createElement(TooltipProvider, null,
+            createElement(ToastProvider, null,
+              createElement(AssistantLauncher),
+              createElement(HubShell, { settingsOpen: false, screen: latestScreen, runAside }),
+              createElement(FixtureCommandBinding, { actorId: fixtures.ACTOR_ID },
+                createElement(RunAssistantContext.Provider, { value: aside.assistant },
+                  createElement(RunStartDialog, {
+                    open, onOpenChange: setOpen, hidden: aside.active, catalog, panelWorkflowId: aside.panelWorkflowId, actorId: fixtures.ACTOR_ID,
+                    onCloseAutoFocus: event => { event.preventDefault(); launcherFocusCalls += 1; },
+                  }))))))));
+  }
+
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await act(async () => root?.render(createElement(Harness)));
+  await flush();
+
+  const panel = () => document.getElementById("hub-shell-assistant");
+  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"].launch-dialog');
+  const pressShortcut = async () => {
+    await act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "j", metaKey: true, bubbles: true, cancelable: true }));
+    });
+    await flush();
+  };
+  const typeInput = async () => {
+    const input = dialog()?.querySelector<HTMLTextAreaElement>("textarea");
+    assert.ok(input);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(input, fixtures.TYPED);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  return { fixtures, panel, dialog, pressShortcut, typeInput, screen: () => latestScreen, closeCount: () => launcherFocusCalls };
+}
+
+it("reaches Assistant by keyboard shortcut from the Run modal Input stage and restores draft on Escape", async () => {
+  const m = await mountModalAssistant();
+  await m.typeInput();
+  await m.pressShortcut();
+  assert.equal(m.dialog(), null);
+  assert.equal(m.panel()?.hidden, false);
+  assert.equal(m.screen(), undefined);
+  assert.equal(m.panel()?.contains(document.activeElement), true);
+
+  await act(async () => { m.panel()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  await flush();
+  assert.equal(m.panel()?.hidden, true);
+  assert.ok(m.dialog());
+  assert.equal(m.dialog()?.querySelector<HTMLTextAreaElement>("textarea")?.value, m.fixtures.TYPED);
+});
+
+it("keeps Assistant reachable from Checks by button and keyboard, returns focus, and preserves Escape in both", async () => {
+  const m = await mountModalAssistant();
+  await m.typeInput();
+  await act(async () => buttonWithText(document, "Next").click());
+  await flush();
+
+  const ask = document.querySelector<HTMLButtonElement>("[data-ask-assistant]");
+  assert.ok(ask);
+  await act(async () => ask.click());
+  await flush();
+  assert.equal(m.dialog(), null);
+  assert.equal(m.panel()?.hidden, false);
+  assert.equal(m.screen(), "run-checks");
+  assert.equal(m.panel()?.contains(document.activeElement), true);
+  assert.ok(m.panel()?.textContent?.includes("Your run is kept."));
+
+  const panel = m.panel();
+  assert.ok(panel);
+  await act(async () => buttonWithText(panel, "Back to run").click());
+  await flush();
+  assert.equal(panel.hidden, true);
+  assert.ok(m.dialog());
+  assert.equal(document.activeElement, document.querySelector("[data-ask-assistant]"));
+
+  await m.pressShortcut();
+  assert.equal(panel.hidden, false);
+  assert.equal(m.screen(), "run-checks");
+  assert.equal(panel.contains(document.activeElement), true);
+
+  await m.pressShortcut();
+  assert.equal(panel.hidden, true);
+  assert.equal(document.activeElement, document.querySelector("[data-ask-assistant]"));
+
+  await act(async () => { m.dialog()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  await flush();
+  assert.equal(m.dialog(), null);
+  assert.equal(m.closeCount(), 1);
+});

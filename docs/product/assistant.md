@@ -29,10 +29,15 @@ I can ask where to find a setting, what a button or error means, or which workfl
 The Assistant uses help shipped with this build and the current served workflow facts. Its answer
 names the relevant dashboard location or help section. If several topics fit or it needs more
 detail, it asks which screen, workflow or error I mean. The current visible Run Checks, Logs,
-Queue, Spreadsheets, Explorer or Analytics surface can resolve a close match. Only a fixed screen
-identifier travels with the send; Settings hides the Assistant except in Spreadsheets. Queued turns
-retain the identifier in their existing request metadata. The identifier is advisory help context,
-with no effect on run identity, permissions or actions. Readiness error help uses public catalog text.
+Queue, Spreadsheets, Explorer or Analytics surface can resolve a close match. From the Run dialog,
+choosing Ask Assistant in Checks or pressing the Open assistant shortcut sets the dialog aside while
+keeping my run and opens the Assistant; closing the Assistant or choosing Back to run restores the
+dialog and focus. Moving to another screen cancels an in-progress answer so a reply for an earlier
+screen is not presented for the new one. Only a fixed screen identifier travels with the send;
+Settings hides the Assistant except in Spreadsheets. Queued turns retain the identifier in their
+existing request metadata. An enqueue whose delivery outcome is unknown is never resent or repeated
+automatically across a changed screen or request. The identifier is advisory help context, with no
+effect on run identity, permissions or actions. Readiness error help uses public catalog text.
 
 ## The limits
 

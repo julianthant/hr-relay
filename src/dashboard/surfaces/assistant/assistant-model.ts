@@ -1,6 +1,6 @@
 import { ERROR_CATALOG } from '../../../models/failures/error-catalog.js';
 import { ASSISTANT_FAILURES, ASSISTANT_MODEL_COMMAND } from '../../../models/dashboard/assistant.js';
-import type { AssistantApprovalMode, AssistantFailureCode, AssistantM1ConversationWire, AssistantReplyPart, AssistantSessionView, AssistantTurnQueue } from "../../../models/dashboard/assistant.js";
+import type { AssistantApprovalMode, AssistantFailureCode, AssistantM1ConversationWire, AssistantReplyPart, AssistantScreen, AssistantSessionView, AssistantTurnQueue } from "../../../models/dashboard/assistant.js";
 export type AssistantHistoryState = 'loading' | 'failed' | 'notice' | 'ready';
 export function assistantHistoryState(loading: boolean, notice: string | undefined): AssistantHistoryState {
   if (loading) return 'loading';
@@ -29,7 +29,7 @@ export interface AssistantMessage {
 export type AssistantTurn =
   | { readonly state: 'idle' }
   | { readonly state: 'waiting' | 'failed' | 'cancelled' | 'unknown'; readonly requestId: number; readonly prompt: string; readonly staged?: readonly string[]; readonly approvalMode?: AssistantApprovalMode;
-      readonly messageId?: string };
+      readonly messageId?: string; readonly screen?: AssistantScreen };
 
 export interface AssistantState {
   readonly draft: string;
@@ -45,7 +45,7 @@ export interface AssistantState {
 export type AssistantAction =
   | { readonly type: 'edit'; readonly value: string }
   | { readonly type: 'send'; readonly attachments?: readonly { readonly id: string; readonly name: string }[]; readonly staged?: readonly string[];
-      readonly messageId?: string; readonly approvalMode?: AssistantApprovalMode }
+      readonly messageId?: string; readonly approvalMode?: AssistantApprovalMode; readonly screen?: AssistantScreen }
   | { readonly type: 'retry' | 'cancel' | 'new-chat' }
   | { readonly type: 'settle'; readonly requestId: number; readonly message: AssistantMessage }
   | { readonly type: 'fail' | 'uncertain'; readonly requestId: number };
@@ -69,13 +69,14 @@ function sendTurn(state: AssistantState, action: Extract<AssistantAction, { type
   const turn = state.turn;
   if (!state.draft.trim() || turn.state === 'waiting' || turn.state === 'unknown') return state;
   const requestId = state.sequence + 1;
-  const { attachments, staged, messageId, approvalMode } = action;
+  const { attachments, staged, messageId, approvalMode, screen } = action;
   return {
     ...state, sequence: requestId,
     messages: [...state.messages, { id: `operator-${requestId}`, role: 'operator', text: state.draft, ...(attachments?.length ? { attachments } : {}) }],
     turn: {
       state: 'waiting', requestId, prompt: state.draft, ...(staged?.length ? { staged } : {}),
       ...(messageId === undefined ? {} : { messageId }), ...(approvalMode === undefined ? {} : { approvalMode }),
+      ...(screen === undefined ? {} : { screen }),
     },
   };
 }

@@ -1,4 +1,4 @@
-import { useLayoutEffect } from "react";
+import { useContext, useRef } from "react";
 import { Check } from "lucide-react";
 import type { WorkflowStartWire } from "../../../models/dashboard/bootstrap.js";
 import type { InputRunSurface, UploadRunSurface } from "../../../models/workflow/ingress.js";
@@ -9,6 +9,7 @@ import { BareButton, Button, Dialog, DialogBody, DialogContent, DialogFooter, Em
 import { dsFocus, dsIcon } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import "./launch-presentation.css";
+import { RunAssistantContext } from "./run-assistant-model.js";
 import { useRunStartDialog, type RunStartDialogProps } from "./run-start-dialog-model.js";
 import { RunStartFooter } from "./run-start-footer.js";
 import { RunWorkflowPicker } from "./run-start-picker.js";
@@ -71,26 +72,44 @@ function UnavailableWorkflow({ reason, onClose }: { reason: string; onClose: () 
   return <><DialogBody><EmptyState title="Workflow unavailable" description={reason} /></DialogBody><DialogFooter><Button onClick={onClose}>Close</Button></DialogFooter></>;
 }
 
-function useChecksVisibility(onChecksVisible: RunStartDialogProps["onChecksVisible"], state: { drawn: boolean; hidden: boolean; launchRefusal?: string; showChecks: boolean }) {
-  const visible = state.drawn && !state.hidden && !state.launchRefusal && state.showChecks;
-  useLayoutEffect(() => {
-    onChecksVisible?.(visible);
-    return () => onChecksVisible?.(false);
-  }, [visible, onChecksVisible]);
+function focusOpened(event: Event, isRerun: boolean, returning: boolean): void {
+  const dialog = event.currentTarget;
+  if (!(dialog instanceof HTMLElement)) return;
+  const ask = returning ? dialog.querySelector<HTMLElement>("[data-ask-assistant]") : null;
+  if (ask === null && !isRerun) return;
+  event.preventDefault();
+  (ask ?? dialog).focus({ preventScroll: true });
+}
+
+function handleCloseFocus(event: Event, current: { hidden: boolean; focus: (() => void) | undefined; onCloseAutoFocus: ((event: Event) => void) | undefined }): void {
+  if (!current.hidden) {
+    current.onCloseAutoFocus?.(event);
+    return;
+  }
+  event.preventDefault();
+  current.focus?.();
+}
+
+function unavailableReason(catalog: RunStartDialogProps["catalog"], workflowId: string): string | undefined {
+  const launch = catalog.find(entry => entry.id === workflowId)?.launch;
+  return launch?.state === 'unavailable' ? launch.reason : undefined;
 }
 
 export function RunStartDialog(props: RunStartDialogProps) {
   const { catalog, hidden = false, onCloseAutoFocus, rerun } = props;
+  const assistant = useContext(RunAssistantContext);
+  const closeState = useRef({ hidden, focus: assistant?.focus, onCloseAutoFocus });
+  closeState.current = { hidden, focus: assistant?.focus, onCloseAutoFocus };
+  const closeFocus = (event: Event) => handleCloseFocus(event, closeState.current);
   const { lifecycle, checks, fixCheck, submit, gates, dialogView, notice } = useRunStartDialog(props);
   const { isRerun, workflowId, sending, pickerQuery, setPickerQuery, pickWorkflow, drawn, draftKept, closeAndReset, update, setCustomizeSteps, send, authority } = lifecycle;
-  const selectedLaunch = catalog.find(entry => entry.id === workflowId)?.launch;
-  const launchRefusal = selectedLaunch?.state === 'unavailable' ? selectedLaunch.reason : undefined;
-  useChecksVisibility(props.onChecksVisible, { drawn, hidden, launchRefusal, showChecks: dialogView.showChecks });
+  const launchRefusal = unavailableReason(catalog, workflowId);
+  assistant?.reportChecks(props.open && !launchRefusal && dialogView.showChecks);
   return (
     <Dialog open={drawn} onOpenChange={closeAndReset}>
       <DialogContent
-        onOpenAutoFocus={event => { if (isRerun) { event.preventDefault(); (event.currentTarget as HTMLElement).focus({ preventScroll: true }); } }}
-        onCloseAutoFocus={event => { if (hidden) event.preventDefault(); else onCloseAutoFocus?.(event); }}
+        onOpenAutoFocus={event => focusOpened(event, isRerun, assistant?.returning() === true)}
+        onCloseAutoFocus={closeFocus}
         size="lg"
         title={isRerun ? "Rerun" : "Start run"}
         description={dialogDescription(lifecycle, rerun)}

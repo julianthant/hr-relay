@@ -82,7 +82,6 @@ export type RunStartDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   hidden?: boolean;
-  onChecksVisible?: (visible: boolean) => void;
   onFixCheck?: (section: string, target?: string) => void;
   catalog: readonly WorkflowCatalogEntry[];
   panelWorkflowId: string;

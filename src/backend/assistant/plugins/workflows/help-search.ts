@@ -3,7 +3,7 @@ import { z } from "zod";
 import { operatorValueSpans } from "../../references.js";
 import { workflowWords } from "../../workflow-selection.js";
 import { AssistantWorkflowFactSchema, type AssistantWorkflowFact } from "./facts.js";
-import { helpTopics, readinessErrorHelp } from "./help-corpus.js";
+import { codeHelp, codeLabels, helpTopics, readinessErrorHelp } from "./help-corpus.js";
 
 const Match = z.strictObject({
   title: z.string(),
@@ -51,10 +51,28 @@ function rank(query: readonly string[], entry: { match: HelpMatch; terms: string
   return weights.reduce((total, weight) => total + weight, 0) + (exact && query.length > 1 ? 4 : 0);
 }
 
-export function searchHelp(value: string, facts: readonly AssistantWorkflowFact[], screen?: AssistantScreen): z.infer<typeof HelpSearchResult> {
-  const errorHelp = readinessErrorHelp(operatorValueSpans(value).join(" "));
-  if (errorHelp !== undefined) return { status: "found", matches: [{ title: errorHelp.title, source: errorHelp.source, detail: errorHelp.detail, workflowId: null, start: null }], question: null };
-  const query = [...new Set(words(operatorValueSpans(value).join(" ")))];
+type SearchResult = z.infer<typeof HelpSearchResult>;
+const missing = (): SearchResult => ({ status: "missing", matches: [], question: "Which screen, workflow, or error label do you mean?" });
+
+function settled(found: readonly HelpMatch[]): SearchResult {
+  const matches = found.slice(0, 3);
+  if (matches.length === 1) return { status: "found", matches, question: null };
+  return { status: "ambiguous", matches, question: `Do you mean ${matches.map(entry => entry.title).join(" or ")}?` };
+}
+
+function exactHelp(text: string): SearchResult | undefined {
+  const sentence = readinessErrorHelp(text), codes = codeLabels(text);
+  if (sentence === undefined && codes.length === 0) return undefined;
+  const topics = sentence === undefined ? codes.map(codeHelp) : [sentence];
+  const matches = topics.flatMap(topic => topic === undefined ? [] : [{ title: topic.title, source: topic.source, detail: topic.detail, workflowId: null, start: null }]);
+  return matches.length === topics.length ? settled(matches) : missing();
+}
+
+export function searchHelp(value: string, facts: readonly AssistantWorkflowFact[], screen?: AssistantScreen): SearchResult {
+  const text = operatorValueSpans(value).join(" ");
+  const exact = exactHelp(text);
+  if (exact !== undefined) return exact;
+  const query = [...new Set(words(text))];
   const entries = [...facts.map(workflowEntry), ...helpTopics.map(({ terms, ...topic }) => ({
     match: { ...topic, workflowId: null, start: null }, terms, context: "",
   }))];
@@ -62,13 +80,10 @@ export function searchHelp(value: string, facts: readonly AssistantWorkflowFact[
     .filter(entry => entry.score >= Math.max(2, query.length))
     .sort((a, b) => b.score - a.score);
   const best = ranked[0];
-  if (best === undefined) return { status: "missing", matches: [], question: "Which screen, workflow, or error label do you mean?" };
+  if (best === undefined) return missing();
   const nearby = ranked.filter(entry => best.score - entry.score <= 1).map(entry => entry.match);
   const prefixes: Record<AssistantScreen, string> = { "run-checks": "Run dialog → Checks", "run-logs": "Queue → Run → Logs",
-    queue: "Dashboard → Queue", spreadsheets: "Dashboard → Spreadsheets", explorer: "Dashboard → Explorer", analytics: "Dashboard → Analytics" };
+    queue: "Dashboard → Queue", spreadsheets: "Settings → Spreadsheets", explorer: "Settings → Explorer", analytics: "Settings → Analytics" };
   const scoped = screen === undefined ? [] : nearby.filter(entry => entry.source.startsWith(prefixes[screen]));
-  const matches = (scoped.length === 1 ? scoped : nearby).slice(0, 3);
-  if (matches.length === 1) return { status: "found", matches, question: null };
-  const options = matches.map(entry => entry.title);
-  return { status: "ambiguous", matches, question: `Do you mean ${options.join(" or ")}?` };
+  return settled(scoped.length === 1 ? scoped : nearby);
 }

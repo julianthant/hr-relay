@@ -99,8 +99,8 @@ function settleAnswer(ctx: ControllerContext, { requestId, binding }: Outstandin
   if (hasSession(message)) void refreshSessions(ctx);
 }
 
-async function sendTurn(ctx: ControllerContext, request: Outstanding, { prompt: message, staged, approvalMode = 'ask' }: SentTurn): Promise<void> {
-  const { client, history, conversationId, binding: { subjectRef, screen } } = ctx;
+async function sendTurn(ctx: ControllerContext, request: Outstanding, { prompt: message, staged, approvalMode = 'ask', screen }: SentTurn): Promise<void> {
+  const { client, history, conversationId, binding: { subjectRef } } = ctx;
   const { requestId, messageId } = request;
   const envelope = await client.assistantRespond({
     conversationId, expectedRevision: history?.revision() ?? 1, messageId, approvalMode, message,
@@ -160,7 +160,7 @@ export function controllerAction(ctx: ControllerContext, action: AssistantAction
   if (type === 'new-chat') ctx.conversationId = crypto.randomUUID();
   if (type === 'new-chat' || type === 'cancel') abortTurn(ctx);
   const previous = ctx.state;
-  publish(ctx, assistantReducer(previous, action.type === 'send' ? { ...action, messageId: action.messageId ?? crypto.randomUUID() } : action));
+  publish(ctx, assistantReducer(previous, action.type === 'send' ? { ...action, messageId: action.messageId ?? crypto.randomUUID(), screen: ctx.screen } : action));
   const { turn } = ctx.state;
   if (ctx.state !== previous && turn.state === 'waiting' && (type === 'send' || type === 'retry')) void respond(ctx, turn, timer);
 }

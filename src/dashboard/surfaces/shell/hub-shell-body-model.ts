@@ -14,6 +14,7 @@ import type { HubShellProps } from "./hub-shell.js";
 
 export type ShellHistory = ReturnType<typeof useAssistantHistory>;
 export type ChatModel = ReturnType<typeof useHubChats>;
+export type HubRunAside = Readonly<{ active: boolean; open: () => void; resume: () => void }>;
 type EditKind = "rename" | "delete";
 export type EditChat = (kind: EditKind, id: string) => void;
 export type ChatEditor = ReturnType<typeof useChatEditing>[0];
@@ -27,11 +28,11 @@ function keepsNativeKey(event: KeyboardEvent): boolean {
     && target.closest('input, textarea, select, button, [contenteditable]:not([contenteditable="false"])') !== null;
 }
 
-export function useShellPanel(settingsOpen: boolean) {
+export function useShellPanel(settingsOpen: boolean, runAside?: HubRunAside) {
   const panelPosition = useHubPanelPosition(4);
   const { element, reset } = panelPosition;
   const opened = useAssistantOpen();
-  useLogsTop(opened && !settingsOpen);
+  useLogsTop(opened && !settingsOpen && (runAside === undefined || runAside.active));
   const revealed = useContext(FirstScreenRevealedContext);
   const preferences = useShortcutPreferences();
   useEffect(() => {
@@ -40,11 +41,13 @@ export function useShellPanel(settingsOpen: boolean) {
       if (shortcutActionForEvent(event, preferences) !== "assistant") return;
       event.preventDefault();
       panelPosition.reset();
-      assistantOpen.toggle();
+      if (runAside === undefined) assistantOpen.toggle();
+      else if (runAside.active) runAside.resume();
+      else runAside.open();
     };
     document.addEventListener("keydown", toggle);
     return () => document.removeEventListener("keydown", toggle);
-  }, [settingsOpen, panelPosition, revealed, preferences]);
+  }, [settingsOpen, panelPosition, revealed, preferences, runAside]);
   return [opened, element, reset] as const;
 }
 

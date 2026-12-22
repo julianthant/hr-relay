@@ -4,7 +4,7 @@ import type { useAssistantController } from "../assistant/assistant-controller-m
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
 import { ArrowDown, History, Paperclip, Plus, X } from "lucide-react";
 import { AssistantAttachments, AssistantReply, AssistantText, QueuedAssistantMessage } from "./assistant-thread.js";
-import { FailureNotice, Skeleton } from '../../ds/ui.js';
+import { Button, FailureNotice, Skeleton } from '../../ds/ui.js';
 import type { ComposerDraftPort, ComposerValue } from './composer-model.js';
 import { ComposerInput } from './composer-input.js';
 import { useAssistantPanel, type AssistantConversationPort, type AssistantFile, type AssistantPorts } from './assistant-panel-model.js';
@@ -63,6 +63,10 @@ function accountNotice({ accountAvailable, accountAction, accountRetry, accountN
   return <FailureNotice className="mx-3 mb-2" sentence={sentence} action={action} />;
 }
 
+const returnToRun = (onReturn: (() => void) | undefined) => onReturn && <div className="mx-3 mb-2 flex items-center justify-between gap-3">
+  <span role="status" className="hub-caption">Your run is kept.</span><Button size="sm" onClick={onReturn}>Back to run</Button>
+</div>;
+
 const headerAction = (label: string, glyph: ReactNode, onClick: (() => void) | undefined, disabled = !onClick) =>
   <button type="button" className="hub-icon" aria-label={label} onClick={onClick} disabled={disabled}>{glyph}</button>;
 
@@ -70,13 +74,14 @@ type AssistantPanelHistory = { loading?: boolean; notice?: string; modelPreferen
 type AssistantPanelControls = {
   title?: string; headerProps?: HTMLAttributes<HTMLElement>; onClose?: () => void; onChats?: () => void; onNewChat?: () => void; onRename?: () => void;
   onOpenSettings?: (section?: string, target?: string) => void; onOpenTarget?: OpenTarget; onAutomaticTitle?: (title: string) => void;
+  onReturnToRun?: () => void;
 };
 const NO_HISTORY: AssistantPanelHistory = {};
 const NO_CONTROLS: AssistantPanelControls = {};
 
 export function AssistantPanel({ served, conversationPort, draft, onAttachFile, onRegisterSpreadsheet, onSendMessage, initialText,
   history: { loading: historyLoading, notice: historyNotice, modelPreference } = NO_HISTORY,
-  controls: { title, headerProps, onClose, onChats, onNewChat, onRename, onOpenSettings, onOpenTarget, onAutomaticTitle } = NO_CONTROLS }: AssistantPorts & {
+  controls: { title, headerProps, onClose, onChats, onNewChat, onRename, onOpenSettings, onOpenTarget, onAutomaticTitle, onReturnToRun } = NO_CONTROLS }: AssistantPorts & {
   served: Served; conversationPort: AssistantConversationPort; draft?: ComposerDraftPort; onSendMessage?: () => void; initialText?: string;
   history?: AssistantPanelHistory; controls?: AssistantPanelControls;
 }) {
@@ -148,6 +153,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
         {loading ? <TranscriptSkeleton /> : thread()}
       </div>{model.showLatest ? <button type="button" className="hub-scroll-bottom" aria-label="Scroll to latest message" onClick={() => { wasAtLatest.current = true; model.latest(); }}><ArrowDown aria-hidden /></button> : null}</div>
       {!loading && accountNotice(served, onOpenSettings)}
+      {returnToRun(onReturnToRun)}
       {composer()}
     </div>
   </section>;

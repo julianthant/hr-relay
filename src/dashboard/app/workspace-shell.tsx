@@ -53,23 +53,29 @@ export function WorkspaceNavigationRail({ workspace }: { workspace: Workspace })
     searchData={workspace.search} onSearch={searchActions.onSearch} onSearchAction={searchActions.onSearchAction} />;
 }
 
-function screenOf(workspace: Workspace, checksVisible: boolean): AssistantScreen | undefined {
+function screenOf(workspace: Workspace): AssistantScreen | undefined {
   const { takeover, route, dayView, rows, launch } = workspace;
   if (takeover === "settings") return route.settings === "spreadsheets" ? "spreadsheets" : undefined;
   if (takeover === "activity") return "analytics";
   if (takeover === "explore") return "explorer";
   if (takeover !== "none") return undefined;
-  if (launch.controller.open) return checksVisible ? "run-checks" : undefined;
+  if (launch.controller.open) return launch.aside.active && launch.aside.checks ? "run-checks" : undefined;
   if (route.run !== undefined && rows.logRow !== undefined && dayView.valid) return route.section === "review" ? undefined : "run-logs";
   return dayView.valid && route.run === undefined ? "queue" : undefined;
 }
 
-export function WorkspaceAssistant({ workspace, checksVisible }: { workspace: Workspace; checksVisible: boolean }) {
-  const { rows: { selectedRow, activeWorkflowId }, catalog, commandScope, navigation, takeover, route } = workspace;
+export function WorkspaceAssistant({ workspace }: { workspace: Workspace }) {
+  const { rows: { selectedRow, activeWorkflowId }, catalog, commandScope, navigation, takeover, route, launch } = workspace;
+  const { aside } = launch;
+  const runOpen = launch.controller.open;
+  const runAside = useMemo(() => !runOpen ? undefined : {
+    active: aside.active, open: aside.ask, resume: aside.resume,
+  }, [runOpen, aside.active, aside.ask, aside.resume]);
   const subjectRef = selectedRow === undefined || !servesWorkflowRuns(storedRunWorkflowSource(selectedRow, catalog.composition.sources)) ? undefined
     : `run_${selectedRow.runId}_${selectedRow.rowRevision}`;
   return <PanelBoundary resetKey={`${activeWorkflowId}:${workspace.assistantIsOpen}`} sentence="Couldn't open the assistant." className="fixed bottom-2 right-2 z-50">
-    <HubShell subjectRef={subjectRef} screen={screenOf(workspace, checksVisible)} commands={commandScope.binding} authority={commandScope.epoch} onOpenSettings={navigation.openSettings}
+    <HubShell subjectRef={subjectRef} screen={screenOf(workspace)} commands={commandScope.binding} authority={commandScope.epoch} onOpenSettings={navigation.openSettings}
+      runAside={runAside}
       onOpenTarget={workspace.openAssistantTarget} settingsOpen={takeover === "archive" || takeover === "settings" && route.settings !== "spreadsheets"} />
   </PanelBoundary>;
 }
