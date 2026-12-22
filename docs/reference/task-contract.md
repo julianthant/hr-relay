@@ -152,6 +152,8 @@ The reviewed policy has no entries, so that exception is unavailable.
 For a Saved answer without an exact transaction-number verifier, declare `savedRecovery` only when
 the read proves complete and stable membership. Its typed identity and observation schemas identify
 the external record and its subject across retained evidence.
+Declare `savedRecovery.competingWrite` when two unresolved writes can match the same external record.
+It identifies the retained input that Relay checks for a competing write before it accepts Saved.
 
 `defineTask` refuses unknown implementation keys, missing `run`, invalid sessions, a driver on a
 headless task, retry on a write task, and task-owned screenshots outside a browser read.

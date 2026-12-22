@@ -4,6 +4,7 @@ import type { RunRecord } from "../../../models/run/record.js";
 import { retainedRunProtectedBindings, valueFreeProtectedData } from "../../../models/write-safety/protected-input.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { deriveGateResultCheckpointFingerprint } from "../../../models/workflow/gates.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 import { validateNativeLifecycleRequest } from "./native-lifecycle-request.js";
@@ -82,7 +83,7 @@ function authenticateRunGateResume(repositories: AuthorityRepositories, run: Run
 }
 
 export function authenticateRunPriority(repositories: AuthorityRepositories, run: RunRecord,
-  original: RunRecord["envelope"]["priority"], actorId: string): void {
+  original: RunRecord["envelope"]["priority"], actorId: string = LOCAL_OPERATOR_ACTOR_ID): void {
   if (run.envelope.priority === original) return;
   if (original !== "bulk" || run.envelope.priority !== "interactive") throw new Error("delegation-priority-authority-unavailable");
   const proofs = repositories.commands.listRunBumpCommands(run.envelope.runId).filter(source => {
@@ -184,7 +185,6 @@ export function authenticateStartPlanRun(repositories: AuthorityRepositories, ru
 
 export type RootRunProof = ReturnType<typeof authenticateStartPlanRun>;
 
-/** Inside a read snapshot a run is authenticated once; every caller gets its own copy of the proof. */
 export function authenticateRootRun(repositories: AuthorityRepositories, candidate: RunRecord): RootRunProof {
   const roots = repositories.dependencies.snapshotMemo(repositories)?.roots;
   if (roots === undefined) return authenticateRoot(repositories, candidate);

@@ -111,6 +111,15 @@ it("round-trips, removes and refuses a malformed pending shutdown-backup record"
     assert.equal(readPendingShutdownBackup(workspace), undefined); assert.equal(hasPendingShutdownBackup(workspace), false);
     writePendingShutdownBackup(workspace, [A, B]);
     assert.deepEqual([...readPendingShutdownBackup(workspace) ?? []], [A, B]); assert.equal(hasPendingShutdownBackup(workspace), true);
+    addPendingShutdownBackup(workspace, [A], true);
+    assert.equal(hasPendingShutdownBackup(workspace), true);
+    removePendingShutdownBackup(workspace);
+    addPendingShutdownBackup(workspace, [A], true);
+    assert.deepEqual([...readPendingShutdownBackup(workspace) ?? []], [A]);
+    assert.equal(hasPendingShutdownBackup(workspace), false);
+    addPendingShutdownBackup(workspace, [B]);
+    assert.deepEqual([...readPendingShutdownBackup(workspace) ?? []], [A, B]);
+    assert.equal(hasPendingShutdownBackup(workspace), true);
     const file = join(workspace, rebuildRuntimeIsolation.stateRoot, "shutdown-backup.pending.json");
     removePendingShutdownBackup(workspace);
     assert.equal(existsSync(file), false); assert.equal(hasPendingShutdownBackup(workspace), false);
@@ -204,6 +213,51 @@ it("replays a held READY saved person's pending backup once the profile becomes 
     assert.equal(fullInventory.mock.calls.length, 0);
   } finally {
     vi.restoreAllMocks();
+    await lifetime.close();
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+function registryLaunch(readProfileRegistry: () => { profiles: { profileId: string; lifecycle: string; credentialState: string }[] }) {
+  const machine = { machine: { maintenanceOperation: () => ({ consume() {} }) }, readProfileRegistry };
+  const launch = createShutdownBackupLaunch({
+    // @ts-expect-error The unit test substitutes stopped storage.
+    withStoppedMachineStorage: (_workspace, _lifetime, work) => work(machine, []),
+    isStartupProfileHeld: () => true,
+    profileBrowserClosure: { workerDirectory: () => assert.fail("unexpected browser lookup"), probeClosed: () => assert.fail("unexpected browser probe") },
+    startupBuild: () => "b".repeat(64),
+  });
+  // @ts-expect-error The unit test substitutes stopped storage.
+  const note = (workspace: string, lifetime: RuntimeLifetimeLock) => { launch.noteShutdownBackup(workspace, machine, lifetime); };
+  return { note, backup: launch.backupRegisteredPeopleAtCleanShutdown };
+}
+
+it.each(["start", "stop"])("drops only a deleted person from the pending backup at the next %s, never on an unreadable registry", async moment => {
+  const workspace = mkdtempSync(join(tmpdir(), "pending-backup-"));
+  const lifetime = await RuntimeLifetimeLock.acquire(0);
+  try {
+    const control = join(workspace, ".tracker", "control");
+    mkdirSync(control, { recursive: true });
+    writeFileSync(join(control, "installation.json"), "{}");
+    writePendingShutdownBackup(workspace, [A, B]);
+    let people: string[] | undefined;
+    const { note, backup } = registryLaunch(() => {
+      if (people === undefined) throw new Error("registry-unreadable");
+      return { profiles: people.map(profileId => ({ profileId, lifecycle: "ready", credentialState: "saved" })) };
+    });
+    const settle = () => moment === "stop" ? Promise.resolve().then(() => { note(workspace, lifetime); }) : completePendingShutdownBackup({
+      read: () => readPendingShutdownBackup(workspace), backup: due => backup(workspace, lifetime, undefined, due),
+      remove: () => { removePendingShutdownBackup(workspace); }, write: remaining => { writePendingShutdownBackup(workspace, remaining); },
+    });
+    await assert.rejects(settle());
+    assert.deepEqual(readPendingShutdownBackup(workspace), new Set([A, B]));
+    people = [B];
+    await settle();
+    assert.deepEqual(readPendingShutdownBackup(workspace), new Set([B]));
+    people = [];
+    await settle();
+    assert.equal(readPendingShutdownBackup(workspace), undefined);
+  } finally {
     await lifetime.close();
     rmSync(workspace, { recursive: true, force: true });
   }
