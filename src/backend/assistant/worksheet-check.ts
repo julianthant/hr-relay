@@ -12,8 +12,10 @@ import { exportWorksheetCheck } from "./worksheet-check-export.js";
 import { scopedCheckQuestion, type CheckSource, type ScopedCheckDetails } from "./worksheet-check-intent.js";
 import type { CheckMemory, CheckPlan } from "./worksheet-check-plan.js";
 import { renderCheckFollowUp, renderWorksheetCheck } from "./worksheet-check-reply.js";
-import { CHECK_SCOPE_CHANGED, currentCheckScope, namedCheckScope, readCheckScope, type CheckLibrary, type CheckSubject, type CheckSubjects } from "./worksheet-check-scope.js";
+import { CHECK_SCOPE_CHANGED, namedCheckScope, readCheckScope, type CheckLibrary, type CheckSubject, type CheckSubjects } from "./worksheet-check-scope.js";
 
+const PROPOSED_MODEL_TEXT = "Relay asked the operator to confirm a worksheet check. It has not started.";
+const NO_EMPLOYEE_IDS = "None of those rows has a valid Employee ID, so there is nothing to check.";
 const PRESENCE_UNAVAILABLE = "Relay cannot check OnBase for Emergency Contact documents here. To check Relay's own filing records, answer \"filed by Relay\".";
 
 type Presence = Readonly<{
@@ -67,8 +69,8 @@ function sourceCheck({ filings, presence }: WorksheetCheckPorts, source: CheckSo
 }
 
 type Target = Readonly<{ scope: AssistantWorksheetScope; details: ScopedCheckDetails }>;
-function checkTarget(library: CheckLibrary, plan: Extract<CheckPlan, { kind: "named" | "scoped" }>): Target | string {
-  if (plan.kind === "scoped") return plan;
+function checkTarget(library: CheckLibrary, plan: Extract<CheckPlan, { kind: "named" | "scoped" | "confirmed" }>): Target | string {
+  if (plan.kind !== "named") return plan;
   const scope = namedCheckScope(library, plan.intent);
   if (typeof scope === "string") return scope;
   if (plan.scope === undefined || canonicalJsonStringify(plan.scope) !== canonicalJsonStringify(scope)) return CHECK_SCOPE_CHANGED;
@@ -79,25 +81,42 @@ function answerFollowUp(ports: WorksheetCheckPorts, { question, result }: Extrac
   return question === "export" ? exportWorksheetCheck(ports.workbooks(), result) : renderCheckFollowUp(result, question);
 }
 
+const counted = (count: number, one: string, many: string) => `${String(count)} ${count === 1 ? one : many}`;
+const CAPTURED = { sheet: "", selected: "selected ", filtered: "matching " } as const;
+function proposalText(read: CheckSubjects, kind: AssistantWorksheetScope["kind"], source: CheckSource): string {
+  const captured = CAPTURED[kind], rows = counted(read.sourceRows, `${captured}row`, `${captured}rows`);
+  return `Check ${counted(read.subjects.length, "person", "people")} (${rows}) in worksheet ${read.worksheetName} of workbook ${read.workbookName} `
+    + `for Emergency Contact documents ${source === "relay-filing" ? "filed by Relay" : "currently on file in OnBase"}? Reply yes to start.`;
+}
+
+type ProposalReply = Readonly<{ capture: AssistantWorksheetScope | "named" | undefined; retain: CheckChat["retain"] }>;
+function proposeCheck(read: CheckSubjects, { scope, details }: Target, source: CheckSource, reply: ProposalReply) {
+  if (read.subjects.length === 0) return crossCheckNotice(NO_EMPLOYEE_IDS);
+  return { ...crossCheckNotice(proposalText(read, scope.kind, source)), modelText: PROPOSED_MODEL_TEXT,
+    rendered(replyId: string) { reply.retain({ scope, details, pending: true, proposal: { replyId, capture: reply.capture } }); } };
+}
+
+type CheckChat = Readonly<{ worksheet?: AssistantWorksheetScope | undefined; retain(memory: CheckMemory): void }>;
 export function prepareWorksheetCheck(ports: WorksheetCheckPorts | undefined, plan: CheckPlan | undefined, references: AssistantReferenceTable,
-  retain: (memory: CheckMemory) => void) {
+  { worksheet, retain }: CheckChat) {
   if (ports === undefined || plan === undefined) return undefined;
   if (plan.kind === "notice") return crossCheckNotice(plan.text);
   if (plan.kind === "follow-up") return answerFollowUp(ports, plan);
   const target = checkTarget(ports.workbooks(), plan);
   if (typeof target === "string") return crossCheckNotice(target);
-  const { scope, details } = target, entry = currentCheckScope(ports.workbooks(), scope);
-  if (entry === undefined) return crossCheckNotice(CHECK_SCOPE_CHANGED);
+  const { scope, details } = target, current = readCheckScope(ports.workbooks(), scope);
+  if (typeof current === "string") return crossCheckNotice(current);
   const question = scopedCheckQuestion(details);
   if (question !== undefined || details.source === undefined) {
-    retain({ scope, details });
+    retain({ scope, details, pending: true });
     return crossCheckNotice(question ?? CHECK_SCOPE_CHANGED);
   }
   const check = sourceCheck(ports, details.source);
   if (typeof check === "string") {
-    retain({ scope, details });
+    retain({ scope, details, pending: true });
     return crossCheckNotice(check);
   }
+  if (plan.kind !== "confirmed") return proposeCheck(current, target, details.source, { capture: plan.kind === "named" ? "named" : worksheet, retain });
   const workbookRef = references.issue("S", scope.libraryId, "Worksheet check workbook");
   return {
     prompt: `\n\nFor this worksheet check, call start_session once with workflow worksheet-check and entries ["${workbookRef}"]. Relay runs the check locally and provides the reply.`,
@@ -107,7 +126,7 @@ export function prepareWorksheetCheck(ports: WorksheetCheckPorts | undefined, pl
       const read = readCheckScope(ports.workbooks(), scope);
       if (typeof read === "string") return crossCheckNotice(read);
       const outcome = await check(read, turn);
-      retain({ scope, details, result: { outcome, checkedAt: ports.clock.now().toISOString() } });
+      retain({ scope, details, pending: false, result: { outcome, checkedAt: ports.clock.now().toISOString() } });
       return renderWorksheetCheck(outcome);
     },
   };

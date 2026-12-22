@@ -35,7 +35,7 @@ export class AssistantInferenceFenceError extends ChatGptAccountError {
 }
 export type Turn = Readonly<{ reason: AssistantFailureCode; refusalText?: string }> | Readonly<{ uncertain: true }> | Readonly<{ edit(): AssistantReplyPart }>
   | Readonly<{ modelText: string; parts: z.infer<typeof AssistantReplySchema>["parts"]; navigation?: z.infer<typeof AssistantReplySchema>["navigation"];
-      assertCurrent(): void; proposal?: AssistantProposalDraft; include?: AssistantProposalDraft["include"];
+      assertCurrent(): void; rendered?(replyId: string): void; proposal?: AssistantProposalDraft; include?: AssistantProposalDraft["include"];
       chainId?: string; drafts?: Parameters<AssistantChains["issue"]>[1] }>;
 type Accepted = Extract<AssistantM1Acceptance, { state: "accepted" }>;
 export const proposalTurn = (proposal: AssistantProposalDraft, assertCurrent: () => void, sessionParts: readonly AssistantReplyPart[] = []): Turn => ({
@@ -113,8 +113,19 @@ function turnOwner(state: ServiceState, incoming: Incoming) {
   return { ...state, request, signal, controller, queued, conversationId, messageId, approvalMode, history, owner, assertOwner, original };
 }
 
+const latestMessage = ({ history, conversationId, now }: Pick<ReturnType<typeof turnOwner>, "history" | "conversationId" | "now">) =>
+  history.conversation(conversationId, now())?.messages.findLast(message => message.payload.recording.kind !== "run-watch");
+
+function plannedCheck(ctx: ReturnType<typeof turnOwner>) {
+  const { options, checks, conversationId, owner, queued, request } = ctx;
+  if (options.crossCheck === undefined) return undefined;
+  const memory = checks.read(conversationId, owner);
+  const answerable = memory?.proposal !== undefined && queued?.mayAnswer !== false && latestMessage(ctx)?.id === memory.proposal.replyId;
+  return planWorksheetCheck(request, memory, answerable);
+}
+
 function prepareRequest(ctx: ReturnType<typeof turnOwner>, incoming: Incoming) {
-  const { queued, options, assertOwner, history, now, signal, references, conversationId, owner, request, checks } = ctx;
+  const { queued, options, assertOwner, history, now, signal, references, conversationId, owner, request } = ctx;
   const selected = queued === undefined ? options.selectedModel() : { preference: queued.preference };
   const modelCurrent = () => { try { if ('assertCurrent' in selected) selected.assertCurrent(); } catch (error) { if (closure(error)) throw error; throw new AssistantModelChangedError(); } };
   const assertRetained = () => {
@@ -126,7 +137,7 @@ function prepareRequest(ctx: ReturnType<typeof turnOwner>, incoming: Incoming) {
   };
   assertCurrent();
   const table = references.table(conversationId, owner, history.nextOrdinal(conversationId, now()));
-  const check = options.crossCheck === undefined ? undefined : planWorksheetCheck(request, checks.read(conversationId, owner));
+  const check = plannedCheck(ctx);
   const masked = check === undefined ? table.assemble(() => maskOperatorText(request.message, table)) : CHECK_MODEL_TEXT;
   return { ...ctx, check, selected, modelCurrent, assertRetained, assertCurrent, table, masked };
 }
@@ -143,10 +154,10 @@ function answerIntent(ctx: ReturnType<typeof prepareRequest>) {
 }
 
 function bindAnswer(ctx: ReturnType<typeof prepareRequest>) {
-  const { history, conversationId, now, skipped, owner } = ctx;
+  const { conversationId, skipped, owner } = ctx;
   const intent = answerIntent(ctx);
   const { shown, typedYes, includeAnyway } = intent;
-  const latest = typedYes || includeAnyway ? history.conversation(conversationId, now())?.messages.findLast(message => message.payload.recording.kind !== "run-watch") : undefined;
+  const latest = typedYes || includeAnyway ? latestMessage(ctx) : undefined;
   const candidate = skipped.get(conversationId);
   const include = candidate !== undefined && candidate.replyId === latest?.id && candidate.epoch === owner.epoch ? candidate.include : undefined;
   const proposalAnswer = typedYes && shown !== undefined && latest?.id === shown.renderedMessageId

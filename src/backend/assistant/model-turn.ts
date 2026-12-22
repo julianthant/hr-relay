@@ -77,9 +77,9 @@ function workflowChoices(masked: string, facts: AssistantWorkflowFacts, sessionP
 }
 
 function worksheetCheck(ctx: ActiveTurn) {
-  const { check, checks, conversationId, options, owner, table } = ctx;
-  if (check?.kind === "follow-up") ctx.effectful = true;
-  return prepareWorksheetCheck(options.crossCheck, check, table, memory => { checks.retain(conversationId, owner, memory); });
+  const { check, checks, conversationId, options, owner, request: { worksheet }, table } = ctx;
+  if (check?.kind === "follow-up" || check?.kind === "confirmed") ctx.effectful = true;
+  return prepareWorksheetCheck(options.crossCheck, check, table, { worksheet, retain(memory) { checks.retain(conversationId, owner, memory); } });
 }
 
 function modelContext(ctx: ActiveTurn) {

@@ -6,8 +6,8 @@ import { type CheckMemory, planWorksheetCheck } from '../../../src/backend/assis
 const DOCUMENT = 'emergency-contact' as const;
 
 const scope = { kind: 'selected' as const, libraryId: 'fixture-library', sheetId: 'sheet-1', version: 1, rowIds: ['row-1'] };
-const pending: CheckMemory = { scope, details: { document: DOCUMENT, source: undefined } };
-const completed: CheckMemory = { ...pending, details: { document: DOCUMENT, source: 'onbase-presence' }, result: {
+const pending: CheckMemory = { scope, details: { document: DOCUMENT, source: undefined }, pending: true };
+const completed: CheckMemory = { ...pending, details: { document: DOCUMENT, source: 'onbase-presence' }, pending: false, result: {
   checkedAt: '2030-01-01T00:00:00.000Z', outcome: { source: 'onbase-presence', rows: [], invalid: [], worksheet: 1,
     sourceRows: 1, worksheetName: 'Roster sheet', workbookName: 'Roster book', stopped: false, startRefusal: undefined, stopUnconfirmed: 0 },
 } };
@@ -82,16 +82,12 @@ it('requires a capture for this sheet even after an earlier result', () => {
 });
 
 it.each([
-  ['Check the whole sheet for Emergency Contact documents in OnBase', scope],
-  ['Check the selected rows for Emergency Contact documents in OnBase', other],
-  ['Check the matching rows for Emergency Contact documents in OnBase', other],
-  ['Which of these people hired in May have Emergency Contact documents on file?', other],
-  ['Which people in Finance have Emergency Contact documents on file?', other],
-  ['Which people have Emergency Contact documents on file and work in Finance?', other],
-  ['Check all 11 rows for Emergency Contact documents in OnBase', scope],
-  ['Which of these people where Status is Active have an Emergency Contact document filed by Relay?', scope],
-] as const)('asks for a matching capture for %s', (message, worksheet) => {
-  const plan = planWorksheetCheck({ message, worksheet }, undefined);
+  'Which of these people hired in May have Emergency Contact documents on file?',
+  'Which people in Finance have Emergency Contact documents on file?',
+  'Which people have Emergency Contact documents on file and work in Finance?',
+  'Which of these people where Status is Active have an Emergency Contact document filed by Relay?',
+])('asks for a matching capture for %s', message => {
+  const plan = planWorksheetCheck({ message, worksheet: other }, undefined);
   assert.ok(plan?.kind === 'notice');
   assert.match(plan.text, /select|filter|search/iu);
 });
@@ -101,7 +97,7 @@ it.each([
   ['Check the selected rows for Emergency Contact documents in OnBase', scope],
   ['Check the matching rows for Emergency Contact documents in OnBase', { ...scope, kind: 'filtered' }],
   ['Which people in this sheet have Emergency Contact documents on file in OnBase?', other],
-] as const)('accepts the matching capture for %s', (message, worksheet) => {
+] as const)('uses the captured rows for %s', (message, worksheet) => {
   const plan = planWorksheetCheck({ message, worksheet }, undefined);
   assert.deepEqual(plan?.kind === 'scoped' && plan.scope, worksheet);
 });

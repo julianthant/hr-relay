@@ -1002,14 +1002,24 @@ Search this sheet opens the Assistant over the open sheet with focus in the comp
 rows and offers Remove. A later selection or search changes them. A new question uses the current
 capture and needs one. An answer to a pending source question, including the two full answers Relay
 suggests, uses the original capture. A repeat or short follow-up uses the current capture, or the
-earlier one when there is none. A request for whole, selected or matching rows, or for a number of rows,
-must agree with the capture. A check of captured rows starts only when every word is in the allowed
-vocabulary of `src/backend/assistant/worksheet-check-intent.ts`. A check request with any other word
-gets a notice and starts nothing. Any other message goes to the model, including a question about one
-person. A question that names both sources gets the source question.
-The operator can instead name the workbook, its worksheet number and one filter. That request never uses
-the open sheet, and a name that is not in the library gets a notice. The filter reads
-`where <mapped header> is <value>`. Send binds the check to the library, sheet, version and row IDs
+earlier one when there is none. A request gets a proposal for the captured rows only when every word is in
+the vocabulary of `src/backend/assistant/worksheet-check-intent.ts` and it names no other sheet. A message
+that names Emergency Contact documents with a check verb, or with a question about rows or people, gets a
+notice when Relay does not understand it. Other messages go to the model, including
+`Does <name> have ...`. A question that names both sources gets the source question.
+The operator can instead ask `Check the <workbook> for ...` with a worksheet number and one filter. That
+form never uses the open sheet, and a name that is not in the library gets a notice. Words for the rows
+themselves, such as `the employees`, mean the captured rows, and the proposal shows which sheet that is.
+
+No request starts a check. Relay replies locally with the number of people and rows, the worksheet, the workbook
+and the evidence source. Only a plain `yes` starts it, and only while that proposal is the latest reply and
+was visible at Send, as for typed proposals. A yes with other words shows the proposal again. A new request
+replaces it. A yes sent with a different capture, or after the workbook changed, is refused. A yes sent
+without a capture still counts, so changing screens does not cancel it. The pending check sits beside the
+retained result in `src/backend/assistant/worksheet-check-plan.ts` and ends when Relay restarts or the chat is
+cleared. Follow-ups and exports of a finished result start no lookups and need no yes.
+
+The filter reads `where <mapped header> is <value>`. Send binds the check to the library, sheet, version and row IDs
 (`src/backend/assistant/worksheet-check-scope.ts`). If any of them changed, Relay refuses and checks nothing.
 Relay asks which evidence to check when the request does not say: `filed by Relay` reads Relay's own filing records,
 and `currently on file` or `in OnBase` starts OnBase Document Lookup runs. Relay checks each Employee ID once and keeps every

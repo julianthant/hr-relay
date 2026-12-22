@@ -107,6 +107,7 @@ function settle(state: Settlement, outcome: Turn): AssistantM1RespondEnvelope {
   const replyId = randomUUID();
   const reason = recordReply(state, outcome, replyId);
   retainSkipped(ctx, outcome, replyId);
+  if ("parts" in outcome) outcome.rendered?.(replyId);
   const stored = readback();
   if ("uncertain" in outcome) return repeated(stored);
   if (stored.usage.state === "pending") throw new AssistantProtocolError("assistant-settled-usage-missing");

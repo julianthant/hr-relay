@@ -1,44 +1,39 @@
-import type { AssistantWorksheetScope } from "../../models/dashboard/assistant.js";
 import { normalizeCheckText } from "./check-workbook.js";
 
 const vocabulary = (...lines: readonly string[]) => new Set(lines.flatMap(line => line.split(" ")));
 const DOCUMENT_WORDS = "emergency contact contacts document documents form forms file files filing filings";
 const CHECK_WORDS = vocabulary(DOCUMENT_WORDS,
-  "filed uploaded imported upload import by relay we onbase on in from currently right now already still yet ever again",
-  "people people's employees employee person everyone everyone's everybody anyone anybody ones row rows sheet worksheet selected filtered matching captured whole entire",
-  "this these those them they they're their it the a an any all of for with without no that there been",
-  "which who who's whose do does did have has had is are was were check verify confirm whether if need needs lack lacks lacking show list me please yes");
-const SELECTION_WORDS = vocabulary("this these those them they it everyone everybody all of the selected filtered matching captured whole entire",
-  "sheet worksheet row rows people employees employee person in again onbase relay");
+  "filed uploaded imported upload import by relay we onbase on in from to into currently right now already still yet ever again",
+  "people people's employees employee person staff everyone everyone's everybody anyone anybody ones row rows sheet worksheet selected filtered matching captured whole entire",
+  "this these those them they they're their it the a an any all every each of for with without no not that there been and or but",
+  "which who who's whose how many do does did have has had is are was were don't doesn't didn't haven't hasn't hadn't isn't aren't wasn't weren't",
+  "check verify confirm look up whether if need needs missing lack lacks lacking show list me please yes");
+const SELECTION_WORDS = vocabulary("this these those them they it everyone everybody all any every each of the selected filtered matching captured whole entire",
+  "sheet worksheet row rows people employees employee person staff in again onbase relay");
 const ANSWER_WORDS = vocabulary(DOCUMENT_WORDS,
   "filed uploaded imported by relay currently on in onbase right now the ones one those these them they they're it that same are do does have has had been",
   "i mean and please yes check verify confirm if whether again from both an a people employees rows were was");
 const FOLLOW_UP_WORDS = new Set([...ANSWER_WORDS, ...vocabulary("which who whose show list how many me is what about row of not no without missing",
   "valid employee id ids skipped invalid failed failures uncertain unclear unchecked checked found isn't aren't wasn't weren't haven't hasn't don't doesn't result results still")]);
 
-const NAMED_REQUEST = new RegExp([/^(?:please\s+|(?:can|could|would)\s+you\s+)*(?:check|verify|confirm)\s+(?!(?:if|whether)\b)(?:the\s+)?(.+?)/u.source,
-  /\s+for\s+((?:(?:an?|any|all|the|missing)\s+)*emergency[\s-]+contacts?\b.*)$/u.source].join(""), "isu");
+const LEAD_WORDS = [/please|now|also|and|ok|okay|hi|hello|thanks|what about|how about|(?:can|could|would) you/u, /i(?: want| need|'d like| would like) to(?: know)?/u,
+  /(?:find out|see|(?:tell|show) me)(?=\s+(?:which|who|who's|whose|how|if|whether|why|what)\b)/u].map(pattern => pattern.source).join("|");
+const LEAD = new RegExp(`^(?:(?:${LEAD_WORDS})[\\s,.!]+)+`, "iu");
+const NAMED_REQUEST = /^(?:check|verify|confirm)\s+(?!(?:if|whether)\b)(.+?)\s+for\s+((?:(?:an?|any|all|the|missing)\s+)*emergency[\s-]+contacts?\b.*)$/isu;
+const BARE_TITLE = /^(?:people|employees|staff)$/iu;
 const FILTER = /^(.+?)\s+where\s+(.+?)\s+is\s+(.+)$/iu;
 const WORKSHEET = /^(.+?)\s+worksheet\s+(\d{1,3})$/iu;
-const LEAD = /^(?:(?:please|can you|could you|would you|(?:tell|show) me(?= (?:which|who|who's|whose|how many|if|whether)\b)) )+/u;
-const COUNTED = /(?<!sheet )\b(\d{1,3}) (?=(?:selected |filtered |matching )?(?:rows|people|employees)\b)/gu;
-const NEGATIVE = "(?:do|does|did|is|are|was|were|have|has|had)n't";
-const KNOWN_PHRASES = new RegExp([/\bhow many\b/u.source, /\b(?:in)?to (?=onbase\b)/u.source, COUNTED.source, /\b(?:every|each) (?=(?:row|person|employee)\b)/u.source,
-  /\bnot\b(?! (?:(?:in|on|from) )?(?:the|this|these|those|selected|filtered|matching)\b(?! emergency))/u.source,
-  `\\b(?:missing|${NEGATIVE})(?![\\p{L}'])(?! (?:in|on|from) (?:the|this|these|those)\\b)`,
-  /\b(?:and|or|but) (?=(?:(?:not|are|is|also|already) )*(?:currently|on file|in onbase|missing|filed|uploaded|imported)\b)/u.source].join("|"), "gu");
+const COUNTED = /(?<!sheet )\b\d{1,3} (?=(?:selected |filtered |matching )?(?:rows|people|employees|staff)\b)/gu;
+const TITLED_SHEET = new RegExp([/(?<!\b(?:this|that|the|selected|filtered|matching|captured|whole|entire) )\b(?:work)?sheets?\b/u.source,
+  /(?<!\bthis )\b(?:work)?sheet (?:people|employees|staff|emergency)\b/u.source, /\b(?:in|from) (?:people|employees|staff|emergency)\b/u.source].join("|"), "u");
 
-const PEOPLE = "(?:people|persons?|employees?|everyone|everybody|anyone|anybody|ones|rows?|(?:work)?sheets?|they|them|their|(?:these|those)(?! emergency))\\b";
-const HOLDS = `(?:have|has|had|${NEGATIVE}|missing|lack|lacks|lacking|needs?|without)(?![\\p{L}'])`;
-const VERB = `(?:${HOLDS}|(?:is|are|was|were|do|does|did)\\b)`;
-const NAMES_PEOPLE = new RegExp(`\\b${PEOPLE}`, "u");
-const CHECK_COMMAND = /^(?:check|verify|confirm)\b/u;
-const PEOPLE_QUESTION = new RegExp(`^(?:${NEGATIVE}|do|does|did|have|has|is|are|was|were|any|if|whether|show|list)(?![\\p{L}']).*\\b${PEOPLE}`, "u");
-const HOLDER_QUESTION = new RegExp(`^(?:(?:who|who's|which|how many) (?:${HOLDS}|(?<=who(?:'s)? ).*\\b${HOLDS})|whose\\b)`, "u");
-const GROUP_QUESTION = new RegExp(`^(?:which|how many)(?! (?:work)?sheets?\\b)(?: (?!${VERB}|(?:filed|uploaded|imported|failed|files)\\b)\\S+)*? ${PEOPLE}`, "u");
-const COUNT_QUESTION = new RegExp(`^(?:which|how many)(?! (?:work)?sheets?\\b).*\\b${PEOPLE}`, "u");
+const NAMES_PEOPLE = /\b(?:people|persons?|employees?|staff|everyone|everybody|anyone|anybody|ones|rows?|(?:work)?sheets?|they|them|their|(?:these|those)(?! emergency))\b/u;
+const HOLDS = /\b(?:have|has|had|(?:have|has|had|do|does|did)n't|missing|lack|lacks|lacking|needs?|without)\b/u;
+const HAS_VERB = new RegExp(`${HOLDS.source}|\\b(?:is|are|was|were|do|does|did)\\b`, "u");
+const CHECK_COMMAND = /\b(?:check|verify|confirm|look up)\b/u;
+const ASKS_ROWS = /\b(?:show|list|which|how many)\b/u;
+const HELP = /^(?:how(?! many\b)|why|what(?! (?:people|employees|staff)\b)|when|where|explain)\b/u;
 const DOCUMENT_PHRASE = /^(?:(?:yes|the|an|any) )*emergency contacts?\b/u;
-const HAS_VERB = new RegExp(`\\b${VERB}`, "u");
 const STARTS_QUESTION = /^(?:are|do|does|have|has|had|was|were|check|verify|confirm|if|whether)\b/u;
 const OTHER_DOCUMENT = /(?<!\b(?:those|these|the|same|that|this|any) )\b(?:documents?|forms?|letters?|packets?)\b|\b[wi] ?\d+\b/u;
 const OTHER_DOCUMENT_NAMES = /\b(?:letters?|packets?|[wi] ?\d+)\b/gu;
@@ -50,6 +45,7 @@ const ON_FILE = /\bon file\b|\bcurrently\b|\bright now\b/u;
 const FILED_IN_ONBASE = /\b(filed|uploaded|imported) (by relay )?in onbase\b/gu;
 const ONBASE = /(?<!\b(?:in)?to )\bonbase\b/u;
 const UPLOADED = /\b(?:uploaded|upload|filed|imported|import)\b/u;
+const BARE_ONBASE = /^(?:in )?onbase$/u;
 const NAMES_SOURCE = /\bon file\b|\bonbase\b|\bby relay\b|\b(?:uploaded|filed|imported)\b/u;
 const SHORT_SOURCE = /\b(?:relay|currently|both)\b|\bright now\b/u;
 const AGAIN = /^(?:check|verify|confirm)\b.*\bagain\b/u;
@@ -63,12 +59,6 @@ const FOLLOW_UPS = [
   ["not-found", /\b(?:missing|not|without|no)\b|n't\b/u],
   ["found", /\b(?:found|have|has|filed|uploaded|on\s+file)\b/u],
 ] as const;
-const ASKED_SCOPE = {
-  sheet: /\b(?:whole|entire) (?:sheet|worksheet)\b|\ball (?:the )?(?:\d+ )?(?:sheet|worksheet|rows?|people|employees?)\b|\b(?:every|each) (?:row|person|employee)\b/u,
-  selected: /\bselected (?:rows?|people|person|employees?)\b/u,
-  filtered: /\b(?:filtered|matching) (?:rows?|people|person|employees?)\b/u,
-};
-const ONE_ROW = /(?<!\b(?:every|each|any|which|no) )\b(?:row|person|employee)\b/u;
 
 export const UNCLEAR_CHECK = "I started no check because your request includes words I can't apply. I can check Emergency Contact documents for the rows you captured or for a workbook you name. "
   + "Open the sheet, search or select the rows you want, then ask \"Check these rows for Emergency Contact documents currently on file\".";
@@ -83,7 +73,7 @@ type ScopedCheckRequest = Readonly<{ kind: "answer" | "follow-up" | "question"; 
 const plainText = (text: string) => (text.toLowerCase().replaceAll("\u2019", "'").match(/[\p{L}\p{N}][\p{L}\p{N}']*/gu) ?? [])
   .map(word => word.replace(/'+$/u, "")).join(" ");
 const requestText = (text: string) => plainText(text).replace(LEAD, "");
-const remainingWords = (plain: string) => plain.replace(KNOWN_PHRASES, " ").split(" ").filter(word => word !== "");
+const remainingWords = (plain: string) => plain.replace(COUNTED, "").split(" ").filter(word => word !== "");
 const usesOnly = (words: ReadonlySet<string>, plain: string) => remainingWords(plain).every(word => words.has(word));
 
 function namesDocument(plain: string): boolean {
@@ -105,10 +95,10 @@ function checkSource(plain: string, remembered?: CheckSource): CheckSource | und
 }
 
 export function namedCheckIntent(text: string): NamedCheckIntent | "unclear" | undefined {
-  const request = NAMED_REQUEST.exec(text.trim());
+  const request = NAMED_REQUEST.exec(text.trim().replace(LEAD, ""));
   if (request === null) return undefined;
-  const target = request[1], ending = plainText(request[2]);
-  if (!namesDocument(ending) || usesOnly(SELECTION_WORDS, plainText(target))) return undefined;
+  const target = request[1].replace(/^the\s+/iu, ""), ending = plainText(request[2]);
+  if (!namesDocument(ending) || usesOnly(SELECTION_WORDS, plainText(target)) && !BARE_TITLE.test(request[1])) return undefined;
   if (!usesOnly(CHECK_WORDS, ending) || NAMES_PEOPLE.test(ending)) return "unclear";
   const filtered = FILTER.exec(target), sheet = filtered === null ? target : filtered[1], numbered = WORKSHEET.exec(sheet);
   return { title: normalizeCheckText(numbered === null ? sheet : numbered[1]), worksheet: numbered === null ? undefined : Number(numbered[2]),
@@ -116,12 +106,6 @@ export function namedCheckIntent(text: string): NamedCheckIntent | "unclear" | u
 }
 
 export const describesRows = (intent: NamedCheckIntent) => DESCRIBES_ROWS.test(intent.title);
-
-export function mismatchesScope(text: string, { kind, rowIds }: AssistantWorksheetScope): boolean {
-  const plain = requestText(text);
-  if (Object.entries(ASKED_SCOPE).some(([asked, pattern]) => asked !== kind && pattern.test(plain))) return true;
-  return ONE_ROW.test(plain) && rowIds.length !== 1 || [...plain.matchAll(COUNTED)].some(([, count]) => Number(count) !== rowIds.length);
-}
 
 export function checkFollowUp(text: string, source: CheckSource): CheckFollowUp | undefined {
   if (EXPORT.test(text.trim())) return "export";
@@ -140,26 +124,29 @@ function rememberedRequest(plain: string, document: boolean, pending: boolean): 
   return NAMES_SOURCE.test(plain) || AGAIN.test(plain) ? "follow-up" : undefined;
 }
 
-const requestsCheck = (plain: string) => [CHECK_COMMAND, PEOPLE_QUESTION, HOLDER_QUESTION, GROUP_QUESTION].some(pattern => pattern.test(plain));
+function requestsCheck(plain: string): boolean {
+  if (HELP.test(plain)) return false;
+  return CHECK_COMMAND.test(plain) || NAMES_PEOPLE.test(plain) && (HAS_VERB.test(plain) || ASKS_ROWS.test(plain))
+    || /\bwhose\b/u.test(plain) || /\bwho\b/u.test(plain) && HOLDS.test(plain);
+}
 
 function documentQuestion(plain: string): ScopedCheckRequest | "unclear" | undefined {
-  const known = usesOnly(CHECK_WORDS, plain);
-  if (known && (requestsCheck(plain) || COUNT_QUESTION.test(plain) || DOCUMENT_PHRASE.test(plain) && !HAS_VERB.test(plain))) {
-    return { kind: "question", details: { document: "emergency-contact", source: checkSource(plain) } };
-  }
-  return !known && requestsCheck(plain) ? "unclear" : undefined;
+  if (!requestsCheck(plain) && (!DOCUMENT_PHRASE.test(plain) || HAS_VERB.test(plain) || !usesOnly(CHECK_WORDS, plain))) return undefined;
+  if (!usesOnly(CHECK_WORDS, plain) || TITLED_SHEET.test(plain)) return "unclear";
+  return { kind: "question", details: { document: "emergency-contact", source: checkSource(plain) } };
 }
 
 function otherDocumentQuestion(plain: string): ScopedCheckRequest | undefined {
-  if (!OTHER_DOCUMENT.test(plain) || !NAMES_PEOPLE.test(plain) || !requestsCheck(plain)) return undefined;
-  if (!CHECK_COMMAND.test(plain) && !NAMES_SOURCE.test(plain) || !usesOnly(CHECK_WORDS, plain.replace(OTHER_DOCUMENT_NAMES, " "))) return undefined;
+  if (TITLED_SHEET.test(plain) || !OTHER_DOCUMENT.test(plain) || !NAMES_PEOPLE.test(plain) || !requestsCheck(plain)) return undefined;
+  if (!CHECK_COMMAND.test(plain) && !NAMES_SOURCE.test(plain) || !usesOnly(CHECK_WORDS, plain.replace(OTHER_DOCUMENT_NAMES, ""))) return undefined;
   return { kind: "question", details: { document: undefined, source: checkSource(plain) } };
 }
 
 export function scopedCheckRequest(text: string, remembered: Readonly<{ details: ScopedCheckDetails; pending: boolean }> | undefined):
   ScopedCheckRequest | "unclear" | undefined {
   const plain = requestText(text), document = namesDocument(plain);
-  const kind = remembered === undefined ? undefined : rememberedRequest(plain.replace(/^(?:what|how) about /u, ""), document, remembered.pending);
+  if (remembered?.pending === false && BARE_ONBASE.test(plainText(text))) return undefined;
+  const kind = remembered === undefined ? undefined : rememberedRequest(plain, document, remembered.pending);
   if (remembered !== undefined && kind !== undefined) {
     return { kind, details: { document: document ? "emergency-contact" : remembered.details.document, source: checkSource(plain, remembered.details.source) } };
   }

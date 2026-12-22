@@ -77,7 +77,7 @@ export function captureNamedCheck(library: (() => CheckLibrary) | undefined, req
   return { ...named, ...(typeof scope === "string" ? {} : { worksheet: scope }) };
 }
 
-export function currentCheckScope(library: CheckLibrary, scope: AssistantWorksheetScope): WorkbookLibraryEntry | undefined {
+function currentCheckScope(library: CheckLibrary, scope: AssistantWorksheetScope): WorkbookLibraryEntry | undefined {
   const entry = library.catalog().find(candidate => candidate.libraryId === scope.libraryId);
   return entry === undefined || entry.state.removed || entry.version !== scope.version ? undefined : entry;
 }
