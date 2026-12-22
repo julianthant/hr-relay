@@ -290,12 +290,14 @@ it("asks Relay from an open sheet and sends the rows selected there", async () =
   await mounted.send(`Open ${BOOK_NAME}.`);
   await act(async () => assistantOpen.set(false));
   const panel = mounted.host.querySelector<HTMLElement>("#hub-shell-assistant");
-  assert.ok(panel?.hidden, "the Assistant starts closed");
+  assert.ok(panel);
+  const closed = () => panel.hidden;
+  assert.equal(closed(), true);
   const sheet = () => mounted.host.querySelector('section[aria-label="Spreadsheets"]');
   const ask = [...sheet()?.querySelectorAll("button") ?? []].find(node => node.textContent?.trim() === "Ask Relay");
   const captured = () => panel.querySelector("[data-worksheet-scope]")?.textContent;
   await clickElement(ask);
-  assert.equal(panel.hidden, false);
+  assert.equal(closed(), false);
   assert.equal(captured(), `All 2 rows in Sheet 1, ${BOOK_NAME}`);
   assert.ok(document.activeElement === mounted.composer(), "the composer takes keyboard focus");
   assert.equal(mounted.params().get("settings"), "spreadsheets");
@@ -307,7 +309,7 @@ it("asks Relay from an open sheet and sends the rows selected there", async () =
   assert.deepEqual(sent.at(-1), { kind: "selected", libraryId: BOOK, sheetId: "sheet-1", version: 1, rowIds: ["row-2"] });
   assert.equal(sheet()?.querySelector("h1")?.textContent, BOOK_NAME);
   await act(async () => { mounted.composer().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
-  assert.equal(panel.hidden, true);
+  assert.equal(closed(), true);
   assert.ok(document.activeElement === ask, "closing returns focus to Ask Relay");
 });
 
