@@ -14,6 +14,7 @@ import { type RunEvidenceReceipt } from "../../../../src/models/trust/evidence.j
 import { type FailureRecord } from "../../../../src/models/trust/failure.js";
 import { GateResultRecordSchema, type GateResultRecord } from "../../../../src/models/workflow/gates.js";
 import type { RunCheckpointRecord } from "../../../../src/models/workflow/checkpoint.js";
+import type { TimelineEventRecord } from "../../../../src/models/events/timeline.js";
 import type { WriteIntentRecord } from "../../../../src/rules/write-safety/write-safety.js";
 import type { createRunQueueProjection } from "../../../../src/backend/runs/projections/run-queue-projection.js";
 import type { QueueParent } from "../../../../src/models/dashboard/queue-parent.js";
@@ -28,6 +29,7 @@ export interface AuthorityFake {
   getRun(runId: string): RunRecord | undefined;
   readonly results: Map<string, RunResultRecord>;
   readRunResult(runId: string): RunResultRecord | undefined;
+  readReplayEvent(eventId: string, runId: string): TimelineEventRecord | undefined;
   put(record: RunRecord): void;
   putCheckpoint(record: RunCheckpointRecord): void;
   listCheckpoints(workflowId: string, itemId: string): readonly RunCheckpointRecord[];
@@ -114,6 +116,7 @@ export function authorityFake(runStateFacts: AuthorityFake["runStateFacts"]): Au
     records,
     results,
     readRunResult: id => results.get(id),
+    readReplayEvent: () => undefined,
     runStateFacts,
     queueParents: queueParents(records),
     checkpoints,

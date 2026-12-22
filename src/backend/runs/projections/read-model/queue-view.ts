@@ -123,6 +123,10 @@ export function queueModelInputs(model: ModelEntities, reader: Projection["reade
       const entity = runs.get(id);
       return entity === undefined ? authority.readRunResult?.(id) : entity.result;
     },
+    readReplayEvent(eventId, runId) {
+      const entity = runs.get(runId);
+      return entity === undefined ? authority.readReplayEvent?.(eventId, runId) : entity.replayEvents.get(eventId);
+    },
     listCheckpoints(workflow, item, id) {
       const entity = id === undefined ? undefined : runs.get(id);
       if (entity?.run.envelope.workflow === workflow && entity.run.envelope.itemId === item) return entity.checkpoints;

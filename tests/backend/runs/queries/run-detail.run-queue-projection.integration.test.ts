@@ -19,6 +19,8 @@ import { projectRunTimeline } from "../../../../src/workflow-kit/workflow-defini
 import { RunResultRecordSchema, deriveRunResultDigest, deriveTerminalDependencyDigest, deriveCheckpointOutputDigest, deriveCheckpointProvenanceDigest } from "../../../../src/models/run/result.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { checkpointOf, replayCheckpointOf } from "./timeline-evidence-fixture.js";
+import { referenceComparisonForGate } from "../../../../src/models/processing/workbooks/reference-fields.js";
+import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
 
 const {world, runRecordOf, queuedEventOf, appendOther, seedExitRunShape, CLAIM, cleanup } = createLogFoldedProjectionWorld();
 
@@ -262,10 +264,10 @@ async function seedChecklistPhase(phase: "running" | "failed" | "done", replay =
     for (const node of crossCheck.nodes) if (node.id !== "cross-verify") {
       taskEventsOf(w, 1, node.id, { outcome: "skipped", notRunReason: "condition-false" });
     }
-    if (replay) replayCheckpointOf(w, "crm-dates");
-    else checkpointOf(w, { nodeId: "crm-dates", runSeed: 2, attempt: 4, claimGeneration: 2,
+    if (!replay) checkpointOf(w, { nodeId: "crm-dates", runSeed: 2, attempt: 4, claimGeneration: 2,
       descriptor: { descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint } });
   }
+  if (replay) replayCheckpointOf(w, "crm-dates");
   if (phase !== "running") {
     const terminal = runRecordOf({ seed: 1, descriptor, attempt: replay ? 2 : 1, version: 3, lifecycle: {
       state: "terminal", endedAt, outcome: phase,
@@ -318,6 +320,7 @@ describe("settled run presentation retains skip reasons and measured timing", ()
 
   it.each([
     { phase: "running", crm: "active", dates: "pending", replay: false },
+    { phase: "running", crm: "active", dates: "replayed", replay: true },
     { phase: "failed", crm: "failed", dates: "pending", replay: false },
     { phase: "done", crm: "done", dates: "pending", replay: false },
     { phase: "done", crm: "done", dates: "replayed", replay: true },
@@ -344,7 +347,7 @@ describe("settled run presentation retains skip reasons and measured timing", ()
       sections: [], unavailableEvidence: [] }, { artifactUrl: () => "unused" });
     assert.equal(rendered.timeline.find(stage => stage.id === "crm-dates")?.statusLabel, phase === "failed" ? "Not reached" : undefined);
     assertFailedSubsteps(rendered, phase);
-    if (phase === "running") assert.deepEqual(await assistantLogsOf(() => detail, runId)(), { total: 3, steps: [
+    if (phase === "running" && !replay) assert.deepEqual(await assistantLogsOf(() => detail, runId)(), { total: 3, steps: [
       { at: endedAt, label: "searching", stepLabel: "Search for person", state: "done", skipped: null },
       { at: endedAt, label: "matching", stepLabel: "Search for person", state: "skipped", skipped: "branch-not-selected" },
       { at: endedAt, label: "cross-verify", stepLabel: "Cross-check identity", state: "active", skipped: null },
@@ -389,11 +392,50 @@ describe("settled run presentation retains skip reasons and measured timing", ()
     assert.throws(detail, /run-replay-result-identity-mismatch/u);
     w.authority.results.delete(runId);
     reads.mockClear();
-    assert.equal(w.projection.queueSurface(runId)?.pipeline.find(step => step.id === "crm-dates")?.state, "pending");
+    assert.equal(w.projection.queueSurface(runId)?.pipeline.find(step => step.id === "crm-dates")?.state, "done");
     assert.deepEqual(reads.mock.calls, [[runId]]);
     assert.equal(detail().timeline.steps?.find(step => step.key === "crm-dates")?.state, "replayed");
     w.authority.checkpoints.clear();
+    assert.equal(w.projection.queueSurface(runId)?.pipeline.find(step => step.id === "crm-dates")?.state, "pending");
     assert.equal(detail().timeline.steps?.find(step => step.key === "crm-dates")?.state, "pending");
+  });
+
+  it("credits a running Retry from one checkpoint list and one replay-event read per checkpointed unspanned node", async () => {
+    const { w, descriptors, runId } = await seedChecklistPhase("running", true);
+    const descriptor = descriptors.resolve("person-lookup");
+    assert.ok(descriptor);
+    const spanned = new Set(["searching", "matching", "cross-verify"]);
+    const checkpointed = new Set(w.authority.listCheckpoints("person-lookup", uuidOf(5001), runId).map(record => record.nodeId));
+    const expected = projectRunTimeline(descriptor).flatMap(category => category.nodes).filter(node =>
+      !spanned.has(node.id) && referenceComparisonForGate(node.id) === undefined && checkpointed.has(node.id));
+    const checkpoints = vi.spyOn(w.authority, "listCheckpoints");
+    const events = vi.spyOn(w.authority, "readReplayEvent");
+    const results = vi.spyOn(w.authority, "readRunResult");
+    const pipeline = w.projection.queueSurface(runId)?.pipeline;
+    assert.equal(pipeline?.find(step => step.id === "crm-dates")?.state, "done");
+    assert.deepEqual(checkpoints.mock.calls, [["person-lookup", uuidOf(5001), runId]]);
+    assert.equal(results.mock.calls.length, 0);
+    assert.equal(expected.length, 1);
+    assert.equal(events.mock.calls.length, expected.length);
+    assert.equal(events.mock.calls.every(([, id]) => id === runId), true);
+    assert.equal(events.mock.calls.some(([eventId]) => eventId === lifecycleCommandId("timeline-checkpoint-replayed",
+      { runId, nodeId: "crm-dates", claimGeneration: 1 })), true);
+  });
+
+  it("reads each done row retained result once across a day of done runs", async () => {
+    const descriptor = personLookupModule.descriptor;
+    const w = await world({ descriptors: { resolve: () => descriptor } });
+    const seeds = [1, 2, 3, 4, 5, 6, 7, 8];
+    const endedAt = w.clock.now().toISOString();
+    for (const seed of seeds) {
+      queuedEventOf(w, { seed, descriptor });
+      w.authority.put(runRecordOf({ seed, descriptor, version: 3, lifecycle: { state: "terminal", outcome: "done", endedAt } }));
+    }
+    const reads = vi.spyOn(w.authority, "readRunResult");
+    const rows = w.projection.buildDashboardDayWire(DAY).queueSurfaces;
+    assert.equal(rows.filter(row => seeds.some(seed => row.runId === uuidOf(seed))).length, seeds.length);
+    assert.equal(reads.mock.calls.length, seeds.length);
+    assert.deepEqual(reads.mock.calls.map(([id]) => id).sort(), seeds.map(uuidOf).sort());
   });
 
   it("shows cancellation and leaves later work pending when a prior run has a checkpoint", async () => {

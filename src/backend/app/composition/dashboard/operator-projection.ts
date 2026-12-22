@@ -49,6 +49,7 @@ export function operatorAuthority(input: Readonly<{ database: AuthorityDatabase;
         && offeredOcrReview(database.authority, input.reader, ocr, id => descriptors.resolve(id)) !== undefined;
     }),
     readRunResult: runId => database.authority.runResults.get(runId),
+    readReplayEvent: (eventId, runId) => database.authority.timelineEvents.get(eventId, runId),
     listCheckpoints: (workflowId, itemId, runId) => database.authority.runCheckpoints.listByItem(workflowId, itemId, runId),
     listGateResults: runId => database.authority.gateResults.listByRun(runId),
     runStateFacts: database.authority.runStateFacts,

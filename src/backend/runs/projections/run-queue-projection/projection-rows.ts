@@ -24,7 +24,7 @@ import type { QueueProjectionReadDeps } from "./projection-types.js";
 import { RunReplayResultError } from "../run-state-presentation.js";
 
 type RowAuthority = Pick<QueueProjectionReadDeps["authority"], "aggregateMemberRetryAvailable" | "batchMemberRetryAvailable" | "resumeAwaitsRetriedMembers"
-  | "delegationWait" | "getFailure" | "getRunBatch" | "listGateResults" | "readRunResult" | "listWorkerSlots" | "recordMembers"
+  | "delegationWait" | "getFailure" | "getRunBatch" | "listCheckpoints" | "listGateResults" | "readReplayEvent" | "readRunResult" | "listWorkerSlots" | "recordMembers"
   | "startedByAssistant" | "workerMembers" | "workerStartupPending" | "writeInFlight">;
 
 type QueueRowInput = Readonly<{

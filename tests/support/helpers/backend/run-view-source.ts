@@ -45,6 +45,7 @@ export function runViewSource(rows: RunRecord[]) {
         readTable("run_checkpoints");
         return [...checkpoints];
       } },
+      timelineEvents: { page: () => { readTable("run_evidence"); return []; } },
     },
   } as unknown as AuthorityDatabase;
   return { database, readTable, gates, checkpoints, entries };

@@ -7,6 +7,7 @@ import type { ChangeEntry } from "../authority-change-log.js";
 import type { AuthorityDatabase } from "../authority-database.js";
 import { StorageHealthConcernSchema } from "../../../../rules/notifications/notification-triggers.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
+import type { TimelineEventRecord } from "../../../../models/events/timeline.js";
 import { isStoredRecordIntegrityFailure } from "../authority-errors.js";
 
 const RUN_PAGE = 200;
@@ -56,6 +57,18 @@ function readResult(authority: AuthorityRepositories, runId: string) {
   }
 }
 
+function replayEventsOf(authority: AuthorityRepositories, runId: string) {
+  const held = new Map<string, TimelineEventRecord>();
+  let after = 0;
+  for (;;) {
+    const page = authority.timelineEvents.page({ runId, after, limit: 1000 });
+    for (const event of page) if (event.payload.kind === "checkpoint-replayed") held.set(event.eventId, event);
+    const last = page.at(-1);
+    if (last === undefined || page.length < 1000) return held;
+    after = last.cursor;
+  }
+}
+
 export function runEvidence(authority: AuthorityRepositories, run: RunRecord, database?: AuthorityDatabase) {
   const { runId, workflow, itemId, parent } = run.envelope;
   const { field, retain } = fields(database);
@@ -66,6 +79,7 @@ export function runEvidence(authority: AuthorityRepositories, run: RunRecord, da
   const receipts = field(() => authority.evidenceReceipts.listByRun(runId));
   const result = run.lifecycle.state === "terminal" ? field(() => readResult(authority, runId)) : () => undefined;
   const checkpoints = field(() => authority.runCheckpoints.listByItem(workflow, itemId, runId));
+  const replayEvents = field(() => replayEventsOf(authority, runId));
   const edges = field(() => authority.dependencies.listByParentRun(runId));
   return retain({
     run, parent,
@@ -80,6 +94,7 @@ export function runEvidence(authority: AuthorityRepositories, run: RunRecord, da
       return held?.result;
     },
     get checkpoints() { return checkpoints(); },
+    get replayEvents() { return replayEvents(); },
     get edges() { return edges(); },
   });
 }

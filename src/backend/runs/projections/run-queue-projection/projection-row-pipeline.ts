@@ -114,7 +114,7 @@ export function projectQueuePipeline(input: Readonly<{
   state: ReturnType<typeof runStatePresentation>;
   wait: DelegationWaitState | null | undefined;
   descriptors: QueueProjectionReadDeps["descriptors"];
-  authority: Pick<QueueProjectionReadDeps["authority"], "listGateResults" | "readRunResult">;
+  authority: Pick<QueueProjectionReadDeps["authority"], "listGateResults" | "readRunResult" | "readReplayEvent" | "listCheckpoints">;
 }>): Pipeline {
   const { run, state, wait, descriptors } = input;
   if (state.revision === 0) return [];
@@ -132,7 +132,8 @@ export function projectQueuePipeline(input: Readonly<{
     ...Array.from(spanByNode, ([id, span]) => ({ id, label: span.name })),
     ...Array.from(new Set([...openGates, ...resolvedGates]), id => ({ id, label: id })),
   ] : [];
-  const source = replayPresentation(run, input.authority);
+  const source = replayPresentation(run, input.authority, () =>
+    input.authority.listCheckpoints(run.envelope.workflow, run.envelope.itemId, run.envelope.runId));
   const replayed = (id: string) => source(id) !== undefined;
   return projectRunTimeline(descriptor, recorded).map(category =>
     projectCategory({ category, openGates, resolvedGates, spanByNode, measure, replayed, wait, runTerminal }));

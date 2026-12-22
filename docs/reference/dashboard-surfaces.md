@@ -122,10 +122,10 @@ source, and sheet targets show explicit unavailable states.
 Queue rows, worker cards, run summaries, search source rows and notification display use confirmed run state.
 The run-state facts store keeps the admission title and actor, claims and step executions. Queue day
 rebuilds and notification evidence checks read this store alongside lifecycle, checkpoints and gate results.
-Queue replay credit uses the displayed run’s retained terminal dependencies. Logs can also credit
-a native replay event for the displayed run and claim when it matches the referenced checkpoint.
-If a retained result is invalid, Queue shows a warning on that row and withholds its checklist.
-Run Detail refuses to serve the affected checklist.
+Queue and Logs credit a node when a native replay event for the displayed run and claim matches
+its stored checkpoint, or when the displayed run’s retained terminal dependencies record that
+replay. If a retained result is invalid, Queue shows a warning on that row and withholds its
+checklist. Run Detail refuses the run.
 Logs read the timeline independently. A step with passed and skipped substeps completes, and a
 step with only recorded skips is skipped. Logs retain each durable skip and any recorded reason.
 A node without execution evidence remains pending unless a review, authenticated replay, or retained

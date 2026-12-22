@@ -206,6 +206,7 @@ export async function makeWorld(input?: WorldInput): Promise<DashboardWorld> {
     const logs = bindFixtureLogFiles(database, fixture); held.logs = logs;
     const context = { fixture, held, database, clock, authority };
     const timeline = dashboardTimeline(context, logs);
+    authority.readReplayEvent = (eventId, runId) => (input?.timeline ?? timeline).get(eventId, runId);
     const { projection, runReader, runReaderState, changes, scheduledRebuilds } = dashboardProjection(context, timeline, input);
     const writer = dashboardWriter(timeline, clock, projection);
     let closeAttempted = false;
