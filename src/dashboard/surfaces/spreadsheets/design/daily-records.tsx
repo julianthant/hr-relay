@@ -15,7 +15,8 @@ import { useDashboardCommandBinding } from "../../../state/client-context-model.
 import { canExportRecords, failureText } from "./daily-records-read.js";
 import { groupRecordPage, useDailyRecords, useSidewaysScroll, useUnreadableRun, type DailyRecordsViewModel } from "./daily-records-model.js";
 import {
-  coverageLabel, datePresets, datesLabel, evidenceNames, exportGroups, FIRST_RECORD_DATE, groupCount, identityExceptions, outsideCoverage, recordEvidence, recordTitle, isStale, RESULT_STATUS, RESULTS, recordGroups,
+  coverageLabel, datePresets, datesLabel, evidenceNames, exportGroups, FIRST_RECORD_DATE, groupCount, identityExceptions,
+  outsideCoverage, recordEvidence, recordTitle, isStale, RESULT_STATUS, RESULTS, recordGroups,
 } from "./daily-records-presentation.js";
 
 type OpenRun = (runId: string, day: string) => void;
