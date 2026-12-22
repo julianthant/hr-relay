@@ -12,10 +12,18 @@ import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { absentProbeEvidence, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKER_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { parkedSection } from "../../../support/helpers/backend/parked-write-section.js";
 import { crashInput, startAfterCrash } from "../../../support/helpers/backend/startup-crash.js";
+import { reachedHooks } from "../../../support/helpers/backend/reached-hooks.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 
 const { cleanup, roundTrip, parkedIntent, resolutionCommand } = createParkedWriteRoundTripTestWorld();
-afterEach(cleanup);
+const { hook, assertReached } = reachedHooks();
+afterEach(async () => {
+  try {
+    await cleanup();
+  } finally {
+    assertReached();
+  }
+});
 
 type World = Awaited<ReturnType<typeof roundTrip>>;
 const recoveries = ["the next start", "the worker's exit", "a sign-out"] as const;
@@ -72,8 +80,9 @@ const submissions = (h: World) => h.world.events.filter(event => event.startsWit
 
 function storeAbsence(h: World) {
   const { recheck, writeIntentId, generation, currentAttemptId, version, idempotencyKeyDigest, bindingProofDigest, runId, runAttempt } = waitingSave(h);
-  const run = storedRun(h), claim = runClaim(run);
-  assert.ok(recheck);
+  const run = storedRun(h), held = runClaim(run);
+  assert.ok(recheck && held);
+  const claim = { workerId: held.workerId, claimGeneration: held.claimGeneration };
   const resolvedAt = h.clock.now().toISOString();
   h.database.writes.settleResolvedParkedAbsence({ writeIntentId, generation, expectedIntentVersion: version, observedRunVersion: run.version, claim,
     settlement: { state: "operator-confirmed-absent", writeIntentId, generation, operator: LOCAL_OPERATOR_ACTOR_ID, confirmedAt: resolvedAt,
@@ -89,19 +98,14 @@ async function endAfterProvedAbsence(at: typeof recoveries[number], beforeEnd = 
   const original = waitingSave(h);
   answer(h, "resolve-write-absent");
   h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
-  let ended = 0;
-  let refusal: unknown;
-  h.world.onPrepare = () => {
+  h.world.onPrepare = hook("the worker ends before the new save", () => {
     delete h.world.onPrepare;
-    ended += 1;
     assert.equal(parkedIntent(h.database).generation, original.generation);
     beforeEnd(h);
-    try { recover(h, at); } catch (error) { refusal = error; }
-    throw new Error("the worker process ended");
-  };
+    recover(h, at);
+  }, "the worker process ended");
   await h.resume();
-  assert.equal(ended, 1);
-  assert.ifError(refusal);
+  assertReached();
   assert.equal(submissions(h), 0);
   assert.equal(h.database.authority.writeAttempts.listByIntent(original.writeIntentId).length, 1);
   return { h, original };
@@ -192,6 +196,21 @@ describe.each(recoveries)("a crash between the look-up and the new save, recover
     assert.equal(submissions(h), 1);
   });
 
+  it("keeps the save waiting when Stop came before the crash", async () => {
+    const { h, original } = await endAfterProvedAbsence(at, world => {
+      assert.equal(world.kernel.execute({ commandId: randomUUID(), requestedAt: world.clock.now().toISOString(), requestedBy: "local-operator",
+        source: "dashboard", family: "run", type: "cancel",
+        target: { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: storedRun(world).version } }).state, "applied");
+    });
+    assertInterruptedMessage(h);
+    assert.equal(waitingSave(h).currentAttemptId, original.currentAttemptId);
+    assert.deepEqual(parkedSection(h).decision?.options.map(option => option.id), ["saved", "not-saved"]);
+    answer(h, "resolve-write-absent");
+    h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
+    assert.equal((await h.resume()).outcomes[0]?.state, "done");
+    assert.equal(submissions(h), 1);
+  });
+
   it.each([["Saved", true], ["Check again", false]] as const)("asks to answer again after a crash during %s", async (_name, saved) => {
     const h = await roundTrip();
     await h.park();
@@ -200,16 +219,12 @@ describe.each(recoveries)("a crash between the look-up and the new save, recover
       writeIntentId: original.writeIntentId, intentGeneration: original.generation }, {});
     const { occurrenceKeyDigest } = command.payload;
     assert.equal(h.kernel.execute(saved ? command : { ...command, payload: { occurrenceKeyDigest } }).state, "applied");
-    let refusal: unknown, ended = 0;
-    h.world.onProbe = () => {
+    h.world.onProbe = hook("the worker ends during the look-up", () => {
       delete h.world.onProbe;
-      ended += 1;
-      try { recover(h, at); } catch (error) { refusal = error; }
-      throw new Error("the worker process ended");
-    };
+      recover(h, at);
+    }, "the worker process ended");
     await h.resume();
-    assert.equal(ended, 1);
-    assert.ifError(refusal);
+    assertReached();
     assertInterruptedMessage(h);
     assert.equal(waitingSave(h).currentAttemptId, original.currentAttemptId);
     assert.equal(submissions(h), 0);
@@ -238,7 +253,7 @@ describe("withdrawing a proved absence outside crash recovery", () => {
     const closed = await RuntimeLifetimeLock.acquire(0);
     await closed.close();
     const states: string[] = [], errors: unknown[] = [];
-    h.world.onPrepare = () => {
+    h.world.onPrepare = hook("the refused withdrawal", () => {
       assert.throws(() => h.database.withAuthorityTransaction(() => {
         storeAbsence(h);
         states.push(parkedIntent(h.database).status);
@@ -248,7 +263,7 @@ describe("withdrawing a proved absence outside crash recovery", () => {
         states.push(parkedIntent(h.database).status);
         throw new Error("undo the stored absence");
       }), /undo the stored absence/u);
-    };
+    });
     await saveAfterAbsence(h);
     assert.deepEqual(states, ["retryable", "retryable"]);
     assert.equal(errors.length, 2);
@@ -260,11 +275,11 @@ describe("withdrawing a proved absence outside crash recovery", () => {
     await h.park();
     const first = waitingSave(h).generation;
     const errors: unknown[] = [];
-    h.world.onCommitClick = () => {
+    h.world.onCommitClick = hook("the withdrawal after the fence", () => {
       for (const generation of [first, first + 1]) {
         try { withdraw(h, h.profile.lifetime, generation); } catch (error) { errors.push(error); }
       }
-    };
+    });
     await saveAfterAbsence(h);
     assert.equal(errors.length, 2);
     assert.match(String(errors[1]), /withdraw-absence is refused \(not-retryable\)/u);

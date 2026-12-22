@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, it } from "vitest";
+import { WORK_CONTROL_POLL_MS } from "../../../../src/backend/runtime/workers/worker-loop.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/write-safety.js";
 import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
@@ -9,15 +10,24 @@ import { failSourceBoundReadCalls } from "../../../support/fixtures/source-bound
 import { saveAfterReadFixture } from "../../../support/fixtures/write-prerequisite-fixtures.js";
 import { phasedWriteFixture } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { startAfterCrash } from "../../../support/helpers/backend/startup-crash.js";
+import { reachedHooks } from "../../../support/helpers/backend/reached-hooks.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 
 const { cleanup, roundTrip, resolutionCommand } = createParkedWriteRoundTripTestWorld();
-afterEach(cleanup);
+const { hook, assertReached } = reachedHooks();
+afterEach(async () => {
+  try {
+    await cleanup();
+  } finally {
+    assertReached();
+  }
+});
 const OTHER_EID = "10899999";
 const READ_AGE_LIMIT_MS = 30_000;
 const UNREAD = "Relay could not check the earlier results of this run, so nothing was saved again in the target system. Try again.";
 const NOT_STARTED = "Relay found no saved record in the target system, but it could not start the new save. Nothing was saved again. Try again.";
 const UNCONFIRMED = "Relay cannot confirm the earlier results of this run, so nothing was saved again. Finish this record in the target system.";
+const STOPPED = "The run stopped before saving again. Answer again to check it.";
 const INTERRUPTED = "RUN_CRASH_BEFORE_SAVE: Relay was interrupted before a new save started. Answer again to check it.";
 
 function submitAbsence(observedAt = WRITE_FIXTURE_NOW) {
@@ -55,6 +65,11 @@ async function secondSaveWorld(review: Review = false) {
   };
   const control = (type: "cancel" | "pause" | "resume") => assert.equal(command(type, {}, { family: "run" }).state, "applied");
   const stop = () => { control("cancel"); };
+  const assertStopRefused = () => {
+    const before = runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.equal(command("cancel", {}, { family: "run" }).state, "rejected");
+    assert.deepEqual(runs.get(WRITE_FIXTURE_RUN_ID), before);
+  };
   const parked = () => {
     const run = runs.get(WRITE_FIXTURE_RUN_ID);
     assert.ok(run?.lifecycle.state === "parked-write", JSON.stringify(run?.lifecycle));
@@ -62,12 +77,15 @@ async function secondSaveWorld(review: Review = false) {
     assert.ok(intent?.status === "parked");
     return { run, intent };
   };
-  const answer = (type: "resolve-write-absent" | "recheck-write") => {
+  const answer = (type: "resolve-write-absent" | "recheck-write", saved = true) => {
     const { run, intent } = parked();
-    assert.equal(h.kernel.execute(resolutionCommand(type, { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: run.version,
-      writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {})).state, "applied");
+    const request = resolutionCommand(type, { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: run.version,
+      writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {});
+    const { occurrenceKeyDigest } = request.payload;
+    assert.equal(h.kernel.execute(saved ? request : { ...request, payload: { occurrenceKeyDigest } }).state, "applied");
   };
-  return { h, eids, clicks, probes, approve, control, stop, parked, answerSaved: () => answer("recheck-write"), answerNotSaved: () => answer("resolve-write-absent") };
+  return { h, eids, clicks, probes, approve, control, stop, assertStopRefused, parked,
+    answerSaved: () => answer("recheck-write"), checkAgain: () => answer("recheck-write", false), answerNotSaved: () => answer("resolve-write-absent") };
 }
 
 async function parkedSecondSave(review: Exclude<Review, "bound"> = false) {
@@ -85,13 +103,19 @@ async function pausedAfterLookUp() {
   const w = await parkedSecondSave();
   w.answerNotSaved();
   w.h.world.probeResults.push(submitAbsence());
-  w.h.world.onPrepare = () => { w.control("pause"); };
+  w.h.world.onPrepare = hook("Pause before the new save", () => { w.control("pause"); });
   assert.equal((await w.h.resume()).outcomes[0]?.state, "abandoned");
   delete w.h.world.onPrepare;
   const waiting = w.h.database.authority.writeIntents.get(w.original.writeIntentId);
   assert.ok(waiting?.status === "parked" && waiting.recheck !== undefined, `the save is ${String(waiting?.status)}`);
   assert.equal(w.clicks(), 2);
   return w;
+}
+
+function signalStop({ scheduler, clock }: World["h"]) {
+  const polls = scheduler.pending().filter(entry => entry.deadlineMonotonicMs <= clock.monotonicMs() + WORK_CONTROL_POLL_MS);
+  assert.ok(polls.length > 0, "the worker must poll for Stop");
+  for (const poll of polls) poll.fire();
 }
 
 function crashOnce(h: World["h"]) {
@@ -182,18 +206,6 @@ describe("Not saved on a save behind an earlier save", () => {
     assert.equal(clicks(), 2);
   });
 
-  it("keeps the save waiting when Stop arrives during the look-up", async () => {
-    const { h, original, clicks, stop, parked, answerNotSaved } = await parkedSecondSave();
-    answerNotSaved();
-    h.world.probeResults.push(submitAbsence());
-    h.world.onProbe = stop;
-    assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
-    const held = parked().intent;
-    assert.equal(held.recheck, undefined);
-    assert.equal(held.currentAttemptId, original.currentAttemptId);
-    assert.equal(clicks(), 2);
-  });
-
   it("keeps the save waiting when a fresh read changes only the prepared input", async () => {
     const { h, eids, clicks, probes, parked, answerNotSaved } = await parkedSecondSave("prepare-read");
     h.clock.advanceWall(READ_AGE_LIMIT_MS + 1);
@@ -206,33 +218,83 @@ describe("Not saved on a save behind an earlier save", () => {
     assert.equal(clicks(), 2);
   });
 
-  it("submits nothing when Stop arrives between the look-up and the fresh save", async () => {
-    const { h, original, clicks, stop, parked, answerNotSaved } = await parkedSecondSave();
+  it.each([
+    { moment: "before the look-up", signalled: "seen by the run" },
+    { moment: "during the look-up", signalled: "seen by the run" },
+    { moment: "during the look-up", signalled: "signalled by the worker" },
+    { moment: "between the look-up and the fresh save", signalled: "seen by the run" },
+    { moment: "between the look-up and the fresh save", signalled: "signalled by the worker" },
+    { moment: "as the last thing before the fresh save", signalled: "seen by the run" },
+  ] as const)(
+    "submits nothing when Stop arrives $moment, $signalled", async ({ moment, signalled }) => {
+      const { h, original, eids, clicks, probes, stop, parked, answerNotSaved } = await parkedSecondSave();
+      const { runs, writeAttempts, failures } = h.database.authority;
+      const before = probes();
+      let requested = false;
+      const stopOnce = hook(`Stop ${moment}`, () => {
+        if (requested || runs.get(WRITE_FIXTURE_RUN_ID)?.lifecycle.state !== "running") return;
+        requested = true;
+        stop();
+        if (signalled === "signalled by the worker") signalStop(h);
+      });
+      answerNotSaved();
+      h.world.probeResults.push(submitAbsence());
+      if (moment === "before the look-up") Object.defineProperty(eids, "submit", { configurable: true, get: () => {
+        stopOnce();
+        return String(WRITE_FIXTURE_EID);
+      } });
+      if (moment === "during the look-up") h.world.onProbe = stopOnce;
+      if (moment === "between the look-up and the fresh save") h.world.onPrepare = stopOnce;
+      const report = await h.resume(undefined, undefined, moment === "as the last thing before the fresh save" ? async () => { stopOnce(); } : undefined);
+      assert.equal(requested, true);
+      assert.equal(report.outcomes[0]?.state, "parked-write");
+      assert.equal(runs.get(WRITE_FIXTURE_RUN_ID)?.cancelRequested, true);
+      const held = parked().intent;
+      assert.equal(held.message, STOPPED);
+      assert.equal(held.recheck, undefined);
+      assert.equal(held.currentAttemptId, original.currentAttemptId);
+      assert.equal(writeAttempts.listByIntent(original.writeIntentId).length, 1);
+      assert.deepEqual(failures.listByRun(WRITE_FIXTURE_RUN_ID), []);
+      assert.equal(probes() - before, moment === "before the look-up" ? 0 : 1);
+      assert.equal(clicks(), 2);
+      delete h.world.onProbe;
+      delete h.world.onPrepare;
+      Object.defineProperty(eids, "submit", { configurable: true, writable: true, value: String(WRITE_FIXTURE_EID) });
+      h.world.probeResults.length = 0;
+      answerNotSaved();
+      h.world.probeResults.push(submitAbsence());
+      assert.equal((await h.resume()).outcomes[0]?.state, "done");
+      assert.equal(clicks(), 3);
+    });
+
+  it("refuses Stop while the save waits, and while no worker holds the answered run", async () => {
+    const { assertStopRefused, answerNotSaved, clicks } = await parkedSecondSave();
+    assertStopRefused();
     answerNotSaved();
-    h.world.probeResults.push(submitAbsence());
-    h.world.onPrepare = stop;
-    assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
-    const held = parked().intent;
-    assert.equal(held.message, "The run stopped before saving again. Answer again to check it.");
-    assert.equal(held.recheck, undefined);
-    assert.equal(held.currentAttemptId, original.currentAttemptId);
+    assertStopRefused();
     assert.equal(clicks(), 2);
-    delete h.world.onPrepare;
-    answerNotSaved();
+  });
+
+  it.each(["Saved", "Check again"] as const)("refuses Stop while Relay acts on %s", async name => {
+    const { h, clicks, parked, answerSaved, checkAgain, assertStopRefused } = await parkedSecondSave();
+    if (name === "Saved") answerSaved();
+    else checkAgain();
+    h.world.onProbe = hook(`Stop during ${name}`, assertStopRefused);
     h.world.probeResults.push(submitAbsence());
-    assert.equal((await h.resume()).outcomes[0]?.state, "done");
-    assert.equal(clicks(), 3);
+    assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+    assert.equal(parked().run.cancelRequested, undefined);
+    assert.equal(clicks(), 2);
   });
 
   it.each([
-    { problem: "the form cannot be filled", fail: () => { throw new Error("synthetic prepare failure"); } },
-    { problem: "the look-up becomes too old", fail: (h: World["h"]) => { h.clock.advanceMonotonic(30_001); } },
-  ])("keeps the save waiting when $problem after the look-up, and a second Not saved saves once", async ({ fail }) => {
+    { problem: "the form cannot be filled", fail: () => undefined, end: "synthetic prepare failure" },
+    { problem: "the look-up becomes too old", fail: (h: World["h"]) => { h.clock.advanceMonotonic(30_001); }, end: undefined },
+  ])("keeps the save waiting when $problem after the look-up, and a second Not saved saves once", async ({ problem, fail, end }) => {
     const { h, original, clicks, parked, answerNotSaved } = await parkedSecondSave();
     const { writeAttempts, failures } = h.database.authority;
     answerNotSaved();
     h.world.probeResults.push(submitAbsence());
-    h.world.onPrepare = () => { fail(h); };
+    h.world.onPrepare = hook(problem, () => { fail(h); }, end);
     assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
     const held = parked().intent;
     assert.equal(held.message, NOT_STARTED);
@@ -265,10 +327,7 @@ describe("Not saved on a save behind an earlier save", () => {
     answerNotSaved();
     h.world.probeResults.push(submitAbsence());
     const starts = crashOnce(h);
-    h.world.onPrepare = () => {
-      starts.crash();
-      throw new Error("the worker process ended");
-    };
+    h.world.onPrepare = hook("the crash before the new save", starts.crash, "the worker process ended");
     await h.resume();
     assert.deepEqual(starts.refusals, []);
     assert.equal(starts.count(), 1);

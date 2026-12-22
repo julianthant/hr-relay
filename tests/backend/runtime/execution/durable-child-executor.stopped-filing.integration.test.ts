@@ -12,10 +12,18 @@ import { testAdmittedWorker, testWorkerLifetime } from "../../../support/fixture
 import { absentProbeEvidence, WRITE_FIXTURE_EID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { createWriteFixtureWorld, writeFixtureSessions } from "../../../support/fixtures/write-sequencer-fixtures.js";
 import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
+import { reachedHooks } from "../../../support/helpers/backend/reached-hooks.js";
 import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
 
 const world = createRunExecutorTestWorld();
-afterEach(world.cleanup);
+const { hook, assertReached } = reachedHooks();
+afterEach(async () => {
+  try {
+    await world.cleanup();
+  } finally {
+    assertReached();
+  }
+});
 
 async function parkedSave({ descriptor }: Pick<typeof childSaveAndFileBatch, "descriptor">, stopDuringSave: boolean) {
   const driver = createWriteFixtureWorld();
@@ -42,10 +50,8 @@ async function parkedSave({ descriptor }: Pick<typeof childSaveAndFileBatch, "de
   const step = () => execution.step(root, world.SIGNAL);
 
   driver.probeResults.push(absentProbeEvidence(now));
-  driver.afterCommitClickBeforeTaskSettlement = async () => {
-    if (stopDuringSave) stop();
-    throw new Error("Save response lost");
-  };
+  const lose = hook("the lost save response", () => { if (stopDuringSave) stop(); }, "Save response lost");
+  driver.afterCommitClickBeforeTaskSettlement = async () => { lose(); };
   let stepped = await step();
   for (let steps = 1; steps < 3 && stepped.outcome.state === "yielded-delegation"; steps++) stepped = await step();
   assert.equal(stepped.outcome.state, "parked-write");
@@ -53,10 +59,12 @@ async function parkedSave({ descriptor }: Pick<typeof childSaveAndFileBatch, "de
   const { runId } = stepped.run.envelope;
   const member = current(runId);
   assert.ok(member.lifecycle.state === "parked-write");
-  const intent = writeIntents.get(member.lifecycle.writeIntentId);
-  assert.ok(intent?.status === "parked");
+  const original = writeIntents.get(member.lifecycle.writeIntentId);
+  assert.ok(original?.status === "parked");
 
   const answer = (saved: boolean) => {
+    const member = current(runId), intent = writeIntents.get(original.writeIntentId);
+    assert.ok(intent?.status === "parked");
     const payload = { occurrenceKeyDigest: intent.idempotencyKeyDigest };
     const target = { runId, expectedVersion: member.version, writeIntentId: intent.writeIntentId, writeAttemptId: intent.currentAttemptId,
       intentGeneration: intent.generation, bindingProofDigest: intent.bindingProofDigest };
@@ -89,11 +97,21 @@ async function parkedSave({ descriptor }: Pick<typeof childSaveAndFileBatch, "de
   const clicks = () => driver.events.filter(event => event.startsWith("commit-click:")).length;
   const assertNothingFiledAgain = () => {
     assertCancelled(runId);
-    const settled = writeIntents.get(intent.writeIntentId);
+    const settled = writeIntents.get(original.writeIntentId);
     assert.ok(settled?.status === "retryable" && settled.settlement.state === "operator-confirmed-absent");
-    assert.equal(writeAttempts.listByIntent(intent.writeIntentId).length, 1);
+    assert.equal(writeAttempts.listByIntent(original.writeIntentId).length, 1);
     assert.equal(clicks(), 1);
     assert.deepEqual(runs.listChildren(runId), []);
+  };
+  const assertWaitingAfterStop = () => {
+    const member = current(runId), intent = writeIntents.get(original.writeIntentId);
+    assert.ok(member.lifecycle.state === "parked-write", JSON.stringify(member.lifecycle));
+    assert.equal(member.lifecycle.message, "The run stopped before saving again. Answer again to check it.");
+    assert.deepEqual([current().cancelRequested, member.cancelRequested], [true, true]);
+    assert.ok(intent?.status === "parked" && intent.recheck === undefined);
+    assert.equal(intent.currentAttemptId, original.currentAttemptId);
+    assert.equal(notSavedChoice().label, "Not saved");
+    assert.equal(clicks(), 1);
   };
   const settleRoot = (poolIndex?: number) => {
     for (let claims = 0; current().lifecycle.state !== "terminal"; claims++) {
@@ -102,8 +120,8 @@ async function parkedSave({ descriptor }: Pick<typeof childSaveAndFileBatch, "de
     }
     assertCancelled();
   };
-  return { driver, database, clock, path, profile, descriptor, execution, runId, intent, current, stop, step, answer, assertCancelled,
-    notSavedChoice, clicks, assertNothingFiledAgain, settleRoot };
+  return { driver, database, clock, path, profile, descriptor, execution, runId, intent: original, current, stop, step, answer, assertCancelled,
+    notSavedChoice, clicks, assertNothingFiledAgain, assertWaitingAfterStop, settleRoot };
 }
 
 it("keeps the answered member's receipt and finishes the stopped batch without admitting a filing", async () => {
@@ -153,15 +171,40 @@ it.each([["batch that was not stopped", childSaveAndFileBatch, false], ["stopped
 it("saves nothing again when the batch is stopped between the settled absence and the save", async () => {
   const f = await parkedSave(childSaveAndFileBatch, false);
   f.answer(false);
-  f.driver.onPrepare = () => {
+  f.driver.onPrepare = hook("Stop of the batch before the new save", () => {
     assert.equal(f.database.authority.writeIntents.get(f.intent.writeIntentId)?.status, "parked");
     f.stop();
-  };
+  });
 
+  assert.equal((await f.step()).outcome.state, "parked-write");
+  f.assertWaitingAfterStop();
+  f.answer(false);
+  delete f.driver.onPrepare;
   assert.equal((await f.step()).outcome.state, "abandoned");
   f.assertNothingFiledAgain();
   f.settleRoot();
 });
+
+it.each([["the look-up", "onProbe"], ["the new save", "onPrepare"]] as const)(
+  "settles the member as saved when Saved is answered after the batch is stopped at %s", async (_name, moment) => {
+    const f = await parkedSave(childSaveAndFileBatch, false);
+    f.answer(false);
+    f.driver[moment] = hook(`Stop of the batch at ${moment}`, f.stop);
+    assert.equal((await f.step()).outcome.state, "parked-write");
+    f.assertWaitingAfterStop();
+    delete f.driver[moment];
+    f.driver.probeResults.length = 0;
+    f.answer(true);
+
+    assert.equal((await f.step()).outcome.state, "abandoned");
+    f.assertCancelled(f.runId);
+    const { writeIntents, writeAttempts, runs } = f.database.authority;
+    assert.equal(writeIntents.get(f.intent.writeIntentId)?.status, "committed");
+    assert.equal(writeAttempts.listByIntent(f.intent.writeIntentId).length, 1);
+    assert.equal(f.clicks(), 1);
+    assert.deepEqual(runs.listChildren(f.runId), []);
+    f.settleRoot();
+  });
 
 it("cancels the member after a crash between its cancel request and its terminal write", async () => {
   const f = await parkedSave(childSaveAndFileBatch, true);

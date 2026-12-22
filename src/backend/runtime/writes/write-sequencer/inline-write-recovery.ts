@@ -7,7 +7,7 @@ import { canonicalJsonStringify, JsonValueSchema, type JsonValue } from "../../.
 import { isFreshParkedWriteAbsence, savedAnswerFenceRefusal } from "../../../../rules/write-safety/parked-resolution.js";
 import { deriveWriteBindingProofDigest, type WriteAttemptRecord, type WriteAuthorityReason, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { notSavedHoldMessage, savedRecordSystem } from "../../../runs/decisions/decision-catalog.js";
-import { rethrowIfOwnerLost, RunLifecycleRefusedError } from "../../../runs/lifecycle/run-record-service.js";
+import { refuseStoppedRun, rethrowIfOwnerLost, RunLifecycleRefusedError } from "../../../runs/lifecycle/run-record-service.js";
 import type { WriteIntentParkCode } from "../../../storage/sqlite/write-commit-contracts.js";
 import { currentBuildId } from "../../build-id.js";
 import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
@@ -285,6 +285,7 @@ export async function recoverOwnIntent(deps: RecoveryDeps, services: RecoverySer
     probeCompletedAt = deps.clock.monotonicMs();
   } catch (error) {
     rethrowIfOwnerLost(error);
+    if (absenceOperator !== undefined) refuseStoppedRun(deps.authority.authority.runs.get(context.run.envelope.runId));
     const failure = new PostFenceWriteFailure({
       writeIntentId: intent.writeIntentId,
       generation: intent.generation,

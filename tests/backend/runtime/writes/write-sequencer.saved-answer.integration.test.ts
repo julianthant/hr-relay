@@ -22,6 +22,7 @@ import {
 import { prerequisiteWriteFixture } from "../../../support/fixtures/write-prerequisite-fixtures.js";
 import { writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createTypedRecheckWorld, termination, TYPED_RECEIPT } from "../../../support/helpers/backend/typed-recheck-world.js";
+import { reachedHooks } from "../../../support/helpers/backend/reached-hooks.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 
 const { cleanup, roundTrip, parkedIntent, resolutionCommand } = createParkedWriteRoundTripTestWorld();
@@ -29,9 +30,14 @@ const receipt = { transactionId: "T123456", documentNumber: WRITE_FIXTURE_EID };
 const OTHER_EID = "10000002";
 const OTHER_KEY = "write-fixture:other-record";
 const { typedRecheck, answerSaved, cleanup: disposeCompositions } = createTypedRecheckWorld();
+const { hook, assertReached } = reachedHooks();
 afterEach(async () => {
-  await disposeCompositions();
-  await cleanup();
+  try {
+    await disposeCompositions();
+    await cleanup();
+  } finally {
+    assertReached();
+  }
 });
 
 function identifyReceipt(proof: ReturnType<typeof WriteFixtureProofSchema.parse>): SavedRecordIdentity {
@@ -149,7 +155,7 @@ describe("the operator's Saved answer", () => {
       h.world.commitOutput = receipt;
     }
     h.world.events.length = 0;
-    h.world.onProbe = () => {
+    h.world.onProbe = hook("the renewed claim", () => {
       const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
       assert.ok(run);
       const claim = runClaim(run);
@@ -157,7 +163,7 @@ describe("the operator's Saved answer", () => {
       const { workerId, claimGeneration } = claim;
       const renewal = h.database.authority.runs.renewClaim({ runId: run.envelope.runId, claim: { workerId, claimGeneration }, now: h.clock.now().toISOString() });
       assert.equal(renewal.state, "renewed");
-    };
+    });
     h.world.probeResults.push(answer === "Saved" ? { state: "present", proof: receipt } : absentProbeEvidence(WRITE_FIXTURE_NOW));
     assert.equal((await h.resume()).outcomes[0]?.state, "done");
     const settled = parkedIntent(h.database);
@@ -222,15 +228,15 @@ describe("the operator's Saved answer", () => {
 
   it("reads nothing when the original input cannot be confirmed", async () => {
     const { h, request, assertHeld } = await parkedWorld(undefined, true, "checkpoint", owner => {
-      owner.world.afterCommitClickBeforeTaskSettlement = async () => {
+      const lose = hook("the substituted earlier result", () => {
         const original = parkedIntent(owner.database);
         const checkpoints = owner.database.authority.runCheckpoints;
         const earlier = checkpoints.listByItem(original.workflowId, original.itemId).find(({ nodeId }) => nodeId === "eligible");
         assert.ok(earlier);
         assert.equal(checkpoints.insert({ ...earlier, claimGeneration: earlier.claimGeneration + 1,
           output: { ...earlier.output, value: { eid: OTHER_EID } } }).state, "inserted");
-        throw new Error("Save response lost");
-      };
+      }, "Save response lost");
+      owner.world.afterCommitClickBeforeTaskSettlement = async () => { lose(); };
       return owner.park(false);
     });
     request();
@@ -313,10 +319,8 @@ function stopWrite(h: World["h"], commandId: string = randomUUID()): void {
 
 function parkWithStop(stopId: string) {
   return (h: World["h"]) => {
-    h.world.afterCommitClickBeforeTaskSettlement = async () => {
-      stopWrite(h, stopId);
-      throw new Error("Save response lost");
-    };
+    const lose = hook("Stop during the original save", () => { stopWrite(h, stopId); }, "Save response lost");
+    h.world.afterCommitClickBeforeTaskSettlement = async () => { lose(); };
     return h.park(false);
   };
 }
@@ -353,7 +357,8 @@ describe("an unresolved write after a stop", () => {
   it("records the failed read-back after Stop without another probe or click", async () => {
     const h = await roundTrip(writeFixtureSaveDescriptor, undefined, writeFixtureSaveDescriptor);
     const stopId = randomUUID();
-    h.world.afterCommitClickBeforeTaskSettlement = async () => stopWrite(h, stopId);
+    const stop = hook("Stop during the save", () => { stopWrite(h, stopId); });
+    h.world.afterCommitClickBeforeTaskSettlement = async () => { stop(); };
     h.world.verifyResults.push(unknownProbeVerdict(WRITE_FIXTURE_NOW));
     assert.equal((await h.park(false)).outcomes[0]?.state, "parked-write");
     const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
@@ -385,13 +390,14 @@ describe("an unresolved write after a stop", () => {
     assert.equal(h.database.authority.runs.get(original.runId)?.cancelRequested, undefined);
     h.world.events.length = 0;
     h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
-    h.world.onPrepare = () => stopWrite(h);
+    h.world.onPrepare = hook("Stop before the new save", () => { stopWrite(h); });
 
     assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
     const held = parkedIntent(h.database);
     assert.ok(held.status === "parked" && held.recheck === undefined);
     assert.equal(held.currentAttemptId, original.currentAttemptId);
     assert.equal(held.generation, original.generation);
+    assert.equal(h.database.authority.runs.get(original.runId)?.cancelRequested, true);
     assert.equal(h.database.authority.writeAttempts.listByIntent(original.writeIntentId).length, 1);
     assert.equal(h.world.events.some(event => event.startsWith("commit-click:")), false);
   });
@@ -403,7 +409,7 @@ describe("an unresolved write after a stop", () => {
       lifecycle: testRunService(h.database, h.clock), supervisor: { snapshot: () => [], stopAll: async () => [] } });
     let draining: Promise<void> | undefined;
     let cancellation: ReturnType<ReturnType<typeof testRunService>["terminalize"]> | undefined;
-    const signOutDuringValidation = async () => {
+    const signOut = hook("the sign-out during validation", () => {
       const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
       if (draining !== undefined || run?.lifecycle.state !== "validating") return;
       activity.requestCancellation(profileId);
@@ -414,11 +420,11 @@ describe("an unresolved write after a stop", () => {
       cancellation = testRunService(h.database, h.clock).terminalize({ kind: "cancelled", commandId: randomUUID(),
         runId: original.runId, expectedVersion: stopping.version, endedAt: WRITE_FIXTURE_NOW,
         claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration } }, prerequisiteWriteFixture("always-rerun").descriptor);
-    };
+    });
     request();
     h.world.probeResults.push({ state: "present", proof: receipt });
 
-    const report = await h.resume(undefined, signOutDuringValidation);
+    const report = await h.resume(undefined, async () => { signOut(); });
 
     assert.ok(draining);
     await draining;

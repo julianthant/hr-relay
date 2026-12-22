@@ -399,10 +399,22 @@ keeps the save receipt and ends cancelled when it reaches a new delegation. The 
 opens no new OnBase filing. Under a stopped cascade, **Not saved** settles the proved absence in the
 same transaction as the Stop and submits nothing again: the intent stays `retryable` with its evidence
 and the run ends cancelled. Relay checks for the Stop after the read and again inside the fence
-transaction. A Stop on the run itself before the fence keeps the write parked for another answer. An
-`independent` delegation below the stopped run ends the cascade, so its writes may still be filed
-again. The operator's Retry of a finished filing is a new authorization and still files. If sign-out stops a recheck before the read settles,
+transaction. An `independent` delegation below the stopped run ends the cascade, so its writes may
+still be filed again. The operator's Retry of a finished filing is a new authorization and still files. If sign-out stops a recheck before the read settles,
 Relay returns the save to its waiting state for another answer.
+
+Relay refuses Stop on a run while its save is parked, with one exception: a worker holds the run and
+is acting on **Not saved** for exactly that save. Relay then accepts Stop until the new save starts.
+It reads the Stop inside the fence transaction, before it stores the absence, so it submits nothing
+and stores no absence. The save waits again with "The run stopped before saving again. Answer again
+to check it." and the run does not end. Any later answer supersedes that Stop. **Saved**,
+**Check again**, a save without an answer and an answered run that no worker holds refuse Stop.
+
+A Stop of a batch follows the same rule for each member. A member that is acting on **Not saved**
+waits again and needs one more answer before the batch can end. **Not saved** then stores the
+absence, files nothing and ends the member as cancelled. **Saved** settles the save with its receipt,
+and the member opens no new filing. If any member holds a parked save outside this exception, Relay refuses the
+Stop of the batch.
 
 A Retry replacement of a delegated run can wait for an answer too. The answer sets the step where the
 run resumes. Relay accepts that step only when an applied save answer or gate answer for the same run
