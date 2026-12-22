@@ -185,6 +185,9 @@ it("serves the I-9 Lookup search and every Section 2 status without inventing a 
   assert.deepEqual(spec.sessions, [{ system: "i9", when: [{ "skip-lookup": ["run"] }] }]);
   assert.deepEqual(visible(spec.sessions, { "skip-lookup": "skip" }), []);
   assert.deepEqual(blocks(spec, "lookup", "click").map(click => click.target), ["Search Options", "Clear Search Filters & Results", "Search"]);
+  assert.ok(step(spec, "lookup").description.some(line =>
+    /audit finished for the selected profile ID and I-9 record ID/u.test(line.text)
+    && /unverified completion stops the lookup as I-9 audit inconclusive/u.test(line.text)));
   const cards = blocks(spec, "lookup", "card");
   assert.deepEqual(cards[0]?.rows.map(row => [row.label, row.value]), [["Last name", "Morrow"], ["First name", "Bea"]]);
   const decision = blocks(spec, "lookup", "decision")[0]; assert.ok(decision);
@@ -192,6 +195,10 @@ it("serves the I-9 Lookup search and every Section 2 status without inventing a 
   assert.deepEqual(decision.outcomes.filter(outcome => !outcome.stops).map(outcome => [outcome.value, outcome.label]), [
     ["signed", "Signed"], ["unsigned", "Unsigned"], ["historical", "Historical"], ["not-found", "Not found"], ["unable-to-access", "Unable to access"],
   ]);
+  assert.match(decision.outcomes.find(outcome => outcome.value === "signed")?.then ?? "",
+    /completed audit for the exact record that identifies the official who signed Section 2/u);
+  assert.match(decision.outcomes.find(outcome => outcome.value === "unsigned")?.then ?? "",
+    /completed audit for the exact record that establishes Section 2 is unsigned/u);
   for (const status of ["signed", "unsigned", "historical", "not-found", "unable-to-access"]) {
     const selected = walk(spec, {}, { "signer-status": status });
     assert.equal(selected.stop, undefined);
@@ -202,10 +209,12 @@ it("serves the I-9 Lookup search and every Section 2 status without inventing a 
     assert.equal(valueOf(row.value, selected.values), decision.outcomes.find(outcome => outcome.value === status)?.label);
     assert.ok(decision.outcomes.find(outcome => outcome.value === status)?.then.trim());
   }
-  const ambiguous = walk(spec, {}, { "signer-status": "I9_LOOKUP_AMBIGUOUS" });
-  assert.equal(ambiguous.stop?.stops, true);
-  assert.equal(ambiguous.stop?.then, `${operatorFailureSentence("I9_LOOKUP_AMBIGUOUS")} The run stops with a failure card.`);
-  assert.equal(ambiguous.stop?.label, operatorFailureLabel("I9_LOOKUP_AMBIGUOUS"));
+  for (const code of ["I9_LOOKUP_AMBIGUOUS", "I9_AUDIT_INCONCLUSIVE"] as const) {
+    const selected = walk(spec, {}, { "signer-status": code });
+    assert.equal(selected.stop?.stops, true, code);
+    assert.equal(selected.stop?.then, `${operatorFailureSentence(code)} The run stops with a failure card.`, code);
+    assert.equal(selected.stop?.label, operatorFailureLabel(code), code);
+  }
   assert.ok(spec.steps.every(entry => entry.blocks.every(block => ["card", "click", "decision"].includes(block.kind))));
 });
 
