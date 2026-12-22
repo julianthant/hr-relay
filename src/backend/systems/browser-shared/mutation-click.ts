@@ -20,7 +20,7 @@ function guardCommit(control: Element, expiresAt: number) {
       verdict.resolve("expired");
     },
   };
-  const timer = view.setTimeout(commit.expire, Math.max(0, expiresAt - commit.now()));
+  const timer = view.setTimeout(() => commit.expire(), Math.max(0, expiresAt - commit.now()));
   view.addEventListener("click", event => {
     if (!event.composedPath().includes(control)) return;
     if (pending && !(commit.now() < expiresAt)) commit.expire();

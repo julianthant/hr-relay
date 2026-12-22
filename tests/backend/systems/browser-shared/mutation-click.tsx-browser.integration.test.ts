@@ -39,7 +39,7 @@ async function runClickProbe(probe: string) {
     async ready(child, signal) {
       const output = createInterface({ input: child.stdout });
       try {
-        const [result] = await once(output, "line", { signal });
+        const result: unknown = (await once(output, "line", { signal }))[0];
         expect(result).toBe("clicked");
       } finally {
         output.close();
