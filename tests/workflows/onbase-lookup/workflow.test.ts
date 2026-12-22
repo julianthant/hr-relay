@@ -19,8 +19,8 @@ it("exposes a read-only employee lookup and mapped roster intake", () => {
   assert.equal(assistantWorkflowFacts([descriptor]).facts[0]?.start, "live-read");
   assert.equal(descriptor.outcomeProjection?.cases.find(item => item.value === "exact-page-absent")?.label, "No exact page match");
   assert.equal(descriptor.outcomeProjection?.cases.find(item => item.value === "absent")?.label, "No Emergency Contact document of this type");
-  assert.match(descriptor.summary, /document type/u);
-  assert.match(descriptor.summary, /Document Name/u);
+  assert.match(descriptor.summary ?? "", /document type/u);
+  assert.match(descriptor.summary ?? "", /Document Name/u);
   const lookup = descriptor.timeline.find(step => step.key === "lookup");
   assert.match(lookup?.description ?? "", /document type/u);
   assert.match(lookup?.description ?? "", /Document Name/u);

@@ -105,7 +105,7 @@ type RunStartWorkbookRowsOptions = Readonly<{
 }>;
 
 type RowReference = launchDraft.LaunchDraft["referenceSelections"][string];
-type WorksheetSource = ReturnType<typeof useRunStartSpreadsheets>["worksheetSources"][number];
+type WorksheetSource = ReturnType<typeof checkSelectionsOf>[number];
 
 function rowSheetsServed(rowReference: RowReference, version: number, worksheetSources: readonly WorksheetSource[]): boolean {
   return rowReference.sheetIds.length > 0 && rowReference.sheetIds.every(sheetId =>

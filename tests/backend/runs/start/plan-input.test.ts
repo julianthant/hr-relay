@@ -6,11 +6,12 @@ import { createWorkbookReferenceCapture } from "../../../../src/backend/workbook
 import type { WorkbookLibraryRepository } from "../../../../src/backend/workbooks/workbook-library-service.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import type { SavedWorkbook } from "../../../../src/models/dashboard/workbooks.js";
+import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT, NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 
-const NOW_ISO = "2026-11-02T00:00:00.000Z";
+const NOW_ISO = IsoInstantSchema.parse("2026-11-02T00:00:00.000Z");
 const descriptor = workflowModuleOf("onbase-lookup").descriptor;
 
 function unused(): never {
