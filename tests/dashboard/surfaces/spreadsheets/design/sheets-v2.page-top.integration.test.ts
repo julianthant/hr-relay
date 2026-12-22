@@ -134,7 +134,7 @@ it('shows one Read-only tag beside the title of an open spreadsheet', async () =
   await click(host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]'));
   const heading = host.querySelector('[data-sheet] header');
   assert.match(heading?.textContent ?? '', /^Onboarding list\.xlsxRead-only/u);
-  assert.equal(host.querySelectorAll('[aria-label="Read-only: sample dashboard"]').length, 1);
+  assert.equal(host.querySelectorAll('[aria-label="Read-only"]').length, 1);
   assert.doesNotMatch(host.textContent ?? '', /Sample dashboard is read-only/u);
 });
 
