@@ -41,7 +41,10 @@ describe("workflow descriptor registry", () => {
       registeredModule(workStudyWorkflow), i9CheckStartModule, crmDocDownloadModule, emergencyContactModule,
       registeredModule(ucpathCheckWorkflow),
     ]);
-    expect(Object.keys(SERVER_REGISTRY)).toEqual(["person-lookup", "ucpath-transaction-lookup", "separations", "onboarding", "work-study", "i9-check-start", "crm-doc-download", "emergency-contact", "ucpath-check"]);
+    expect(Object.keys(SERVER_REGISTRY)).toEqual([
+      "person-lookup", "ucpath-transaction-lookup", "separations", "onboarding",
+      "work-study", "i9-check-start", "crm-doc-download", "emergency-contact", "ucpath-check",
+    ]);
 
     for (const module of WORKFLOW_MODULES) {
       expect(workflowModuleOf(module.descriptor.id)).toBe(module);

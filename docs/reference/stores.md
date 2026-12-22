@@ -430,7 +430,8 @@ _No tasks registered._
 
 **Kind:** workflow mini-store · **Browser system:** none (sessionless) · **Driver declaration:** none · **Tasks:** 0
 
-The workflow uses the UCPath browser store’s `ucpath/search-transactions` read.
+The workflow binds the UCPath browser store’s `ucpath/search-transactions` read in
+`tasks/search-transactions.ts`. The `steps/search/step.ts` module owns wiring and result projection.
 
 ### Pending contracts (declared by a descriptor, no store implementation)
 

@@ -77,6 +77,7 @@ For a new operator workflow:
 1. Create `src/workflows/<id>/workflow.ts` with one `defineWorkflow` call, workflow-owned `tasks/`
    and `task-registry.ts`, and step definitions under `steps/<step>/step.ts`. Each step owns its group metadata,
    typed wiring functions, result contribution and proof recipe through one `defineStep` call.
+   A standalone workflow can omit a separate proof when it would duplicate the entire workflow.
    `workflow.ts` calls those functions and concatenates their returned tuples. Keep task, gate,
    transaction, delegation and omission wiring in the step module. A module may own related groups
    when their dependencies interleave, as Separations identity and Job Summary do.

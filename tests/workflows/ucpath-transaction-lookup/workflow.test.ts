@@ -8,6 +8,7 @@ import { searchTransactionsTask } from "../../../src/backend/systems/ucpath/task
 import { projectObservedOperatorFields } from "../../../src/backend/runs/queries/run-logs.js";
 import { SpanEventWireSchema } from "../../../src/models/events/span-wire.js";
 import { UcpathSearchTransactions } from "../../../src/models/systems/ucpath/search-transactions.js";
+import { JsonValueSchema } from "../../../src/rules/validation/canonical-json.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { ucpathTransactionLookupWorkflow } from "../../../src/workflows/ucpath-transaction-lookup/workflow.js";
 import { loadRegisteredTaskStores, registryForTaskStores } from "../../../src/backend/app/registries/task-store-loaders.js";
@@ -22,7 +23,7 @@ it("ucpath-transaction-lookup/search — binds operator filters to a read-only S
   assert.ok(parser);
   const [entry] = parseInputRunText(parser, "10000001 T1234567 | status=Pending | action=TER | from=2026-07-01");
   assert.ok(entry);
-  const input = descriptor.input.parse(toRawSubmission(entry));
+  const input = JsonValueSchema.parse(descriptor.input.parse(toRawSubmission(entry)));
   const [read] = descriptorRuntimeNodes(descriptor);
   assert.ok(read?.kind === "task");
   assert.deepEqual(read.bind({ input, outputs: {} }), {
@@ -37,7 +38,7 @@ it("binds an employee-only search without a transaction number", () => {
   assert.ok(descriptor?.surfaces.inputRun);
   const [entry] = parseInputRunText(descriptor.surfaces.inputRun.parser, "10000001");
   assert.ok(entry);
-  const input = descriptor.input.parse(toRawSubmission(entry));
+  const input = JsonValueSchema.parse(descriptor.input.parse(toRawSubmission(entry)));
   const [read] = descriptorRuntimeNodes(descriptor);
   assert.ok(read?.kind === "task");
   assert.deepEqual(read.bind({ input, outputs: {} }), { source: "smart-hr", emplId: "10000001" });
@@ -63,8 +64,8 @@ it("projects the typed terminal result to operator Logs without the employee nam
     input: canonicalInput, outputs: { "search-transactions": result },
   }), result);
   const execution = { workflowId: descriptor.id, runId: "22222222-2222-4222-8222-222222222222",
-    attempt: 1, traceId: "utl-080000-2222", nodeId: "search-transactions", taskId: UcpathSearchTransactions.id };
-  const spanPath = "utl-080000-2222/search-transactions#1.1";
+    attempt: 1, traceId: "ut-080000-2222", nodeId: "search-transactions", taskId: UcpathSearchTransactions.id };
+  const spanPath = "ut-080000-2222/search-transactions#1.1";
   const collector = createTaskProvenanceCollector({ descriptor, canonicalInput, execution,
     observationSpanPath: spanPath, upstreamEvidence: { checkpoints: [] }, clock: manualClock(new Date(at)), onRecord() {} });
   assert.equal(result.state, "matched");
@@ -108,8 +109,8 @@ it("projects each filter's exclusion count to operator Logs", async () => {
     source: "smart-hr", emplId: example.emplId, status: "Pending", from: "2026-07-01",
   });
   const execution = { workflowId: descriptor.id, runId: "22222222-2222-4222-8222-222222222222",
-    attempt: 1, traceId: "utl-080000-2222", nodeId: "search-transactions", taskId: UcpathSearchTransactions.id };
-  const spanPath = "utl-080000-2222/search-transactions#1.1";
+    attempt: 1, traceId: "ut-080000-2222", nodeId: "search-transactions", taskId: UcpathSearchTransactions.id };
+  const spanPath = "ut-080000-2222/search-transactions#1.1";
   const collector = createTaskProvenanceCollector({ descriptor, canonicalInput, execution,
     observationSpanPath: spanPath, upstreamEvidence: { checkpoints: [] }, clock: manualClock(new Date(at)), onRecord() {} });
   const other = { ...row, transactionId: "T12345678", approvalStatus: "Approved" as const, startDate: "06/01/2026" };

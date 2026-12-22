@@ -9,7 +9,7 @@ import { WorkStudyCanonicalInput } from "../../models/workflows/work-study/input
 import { EidSchema } from "../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { workStudyTarget, workStudyUsDate } from "../../rules/work-study/plan.js";
-import { workStudyWorkflow } from "../../workflows/work-study/workflow.js";
+import type { WorkStudyResult } from "../../models/workflows/work-study/result.js";
 import type { AuthorityRepositories } from "../storage/sqlite/authority-repositories.js";
 import { finishedResult, requireLookupRun } from "./ucpath-check-evidence.js";
 
@@ -31,6 +31,11 @@ type Repositories = {
   runResults: Pick<AuthorityRepositories["runResults"], "get">;
   writeIntents: Pick<AuthorityRepositories["writeIntents"], "findByPermanentKey" | "listByRun">;
 };
+type FilingWorkflow = Readonly<{
+  id: string;
+  version: number;
+  result: Readonly<{ schema: z.ZodType<WorkStudyResult | { state: "omitted" }> }>;
+}>;
 type Target = z.output<typeof PayPathFilingTarget>;
 const proofSchema = schemaBoundValueSchema(UcpathWorkStudyTransactionProofSchema,
   deriveSchemaHash(UcpathWorkStudyTransactionProofSchema, "output"));
@@ -64,8 +69,10 @@ function unknownFiling(reason: "no-exact-recorded-filing" | "not-established") {
   return { source: "relay-paypath-filing", liveVerification: "unknown", state: "unknown", reason } as const;
 }
 
-export function readPayPathFiling(repositories: Repositories, run: RunRecord, target: Target): z.output<typeof PayPathFilingResult> {
-  requireLookupRun(run, workStudyWorkflow);
+export function readPayPathFiling(
+  workflow: FilingWorkflow, repositories: Repositories, run: RunRecord, target: Target,
+): z.output<typeof PayPathFilingResult> {
+  requireLookupRun(run, workflow);
   const observed = { source: "relay-paypath-filing", liveVerification: "unknown" } as const;
   if (run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "done") {
     return unknownFiling(holdsCommittedWrite(repositories, run, target) ? "not-established" : "no-exact-recorded-filing");
@@ -73,7 +80,7 @@ export function readPayPathFiling(repositories: Repositories, run: RunRecord, ta
   const { schemaHash, value } = run.input.parsed;
   const input = inputSchema.safeParse({ schemaHash, value });
   if (!input.success || input.data.value.emplId !== target.emplId) return unknownFiling("no-exact-recorded-filing");
-  const result = finishedResult(repositories, run, workStudyWorkflow.result.schema);
+  const result = finishedResult(repositories, run, workflow.result.schema);
   if (result.state !== "saved") return unknownFiling("no-exact-recorded-filing");
   const { plan, receipt } = result;
   if (plan.emplId !== target.emplId || plan.current.positionNumber !== target.positionNumber

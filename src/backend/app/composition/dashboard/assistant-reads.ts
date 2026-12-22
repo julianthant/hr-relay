@@ -16,6 +16,7 @@ import type { RunRecordService } from '../../../runs/lifecycle/run-record-servic
 import type { RunRecord } from '../../../../models/run/record.js';
 import { PersonLookupCanonicalInput, personLookupWorkflow } from '../../../../workflows/person-lookup/workflow.js';
 import { ucpathCheckWorkflow } from '../../../../workflows/ucpath-check/workflow.js';
+import { workStudyWorkflow } from '../../../../workflows/work-study/workflow.js';
 import { directIdentifierDisplay } from '../../../../rules/redaction/redaction.js';
 import { parseCanonicalInputSnapshot } from '../../../../models/workflow/canonical-input.js';
 import { searchPartitionDay } from '../../../../models/dashboard/search-calendar.js';
@@ -81,7 +82,12 @@ export function createAssistantPluginDeps(options: Readonly<{
   facts: () => AssistantWorkflowFacts;
   assertCurrent(): void;
 }>): AssistantPluginDeps {
-  const current = <T>(read: () => T): T => { options.assertCurrent(); const value = read(); options.assertCurrent(); return value; };
+  const current = <T>(read: () => T): T => {
+    options.assertCurrent();
+    const value = read();
+    options.assertCurrent();
+    return value;
+  };
   const { clock } = options;
   const label = (row: RunRecord) => assistantRunLabel(row, () => options.facts().facts.find(fact => fact.id === row.envelope.workflow)?.label ?? row.envelope.workflow);
   return {
@@ -102,7 +108,7 @@ export function createAssistantPluginDeps(options: Readonly<{
     ucpathCheckResult: (runId, expectedVersion) => current(() => options.database.withAuthorityReadSnapshot(() =>
       readUcpathCheckResult(options.database.authority, versionedAssistantRun(options.runs, runId, expectedVersion), ucpathCheckWorkflow))),
     payPathFiling: (runId, expectedVersion, target) => current(() => options.database.withAuthorityReadSnapshot(() =>
-      readPayPathFiling(options.database.authority, versionedAssistantRun(options.runs, runId, expectedVersion), target))),
+      readPayPathFiling(workStudyWorkflow, options.database.authority, versionedAssistantRun(options.runs, runId, expectedVersion), target))),
     smartHrLookupResult: (runId, expectedVersion) => current(() => options.database.withAuthorityReadSnapshot(() =>
       readSmartHrLookupResult(options.database.authority, versionedAssistantRun(options.runs, runId, expectedVersion), ucpathTransactionLookupWorkflow))),
     notifications: actor => current(() => options.notifications().snapshot(actor)),

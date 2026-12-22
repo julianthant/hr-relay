@@ -5,6 +5,7 @@ import { RunRecordSchema } from "../../../src/models/run/record.js";
 import { deriveRunResultDigest, deriveTerminalDependencyDigest, RunResultRecordSchema } from "../../../src/models/run/result.js";
 import { UcpathSearchTransactions } from "../../../src/models/systems/ucpath/search-transactions.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
+import { PositiveIntSchema } from "../../../src/rules/identity/ids.js";
 import { QUEUED_RUN } from "../../support/fixtures/phase1f-run-fixtures.js";
 
 it("reads the retained Smart HR result and exposes only the transaction suffix, status and dates", () => {
@@ -34,7 +35,7 @@ it("reads the retained Smart HR result and exposes only the transaction suffix, 
     rows: [{ transactionLastFour: "4567", approvalStatus: "Pending", startDate: "07/01/2026", submittedAt: "06/30/26 9:12:34.123456AM" }],
   });
   assert.throws(() => readSmartHrLookupResult(repositories, {
-    ...run, envelope: { ...run.envelope, attempt: run.envelope.attempt + 1 },
+    ...run, envelope: { ...run.envelope, attempt: PositiveIntSchema.parse(run.envelope.attempt + 1) },
   }, workflow), /ASSISTANT_READ_UNAVAILABLE/u);
   assert.throws(() => readSmartHrLookupResult(repositories, {
     ...run, input: { ...run.input, parsed: { ...run.input.parsed, value: { source: "smart-hr", emplId: "10000002" } } },

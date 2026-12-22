@@ -99,7 +99,7 @@ export function reuseTask<const Identity extends TaskEntryIdentity, Input>(
 
 export function defineStep<const Spec extends {
   readonly group: WorkflowTimelineGroup;
-  readonly proof: { readonly id: string; readonly order: number };
+  readonly proof?: { readonly id: string; readonly order: number };
 }>(spec: Spec): Readonly<Spec> {
   return Object.freeze(spec);
 }

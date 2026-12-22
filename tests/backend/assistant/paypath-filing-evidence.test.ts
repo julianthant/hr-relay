@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { PayPathFilingTarget, readPayPathFiling } from "../../../src/backend/assistant/paypath-filing-evidence.js";
+import { PayPathFilingTarget, readPayPathFiling as readFiling } from "../../../src/backend/assistant/paypath-filing-evidence.js";
 import { workStudyProofExample } from "../../../src/models/systems/ucpath/match-paypath-work-study.js";
+import { PositiveIntSchema, WorkflowIdSchema } from "../../../src/rules/identity/ids.js";
+import { workStudyWorkflow } from "../../../src/workflows/work-study/workflow.js";
 import { ParkedWriteResolutionBindingSchema } from "../../../src/rules/write-safety/write-safety.js";
 import { cancelledPayPathRun, payPathFilingFixture } from "../../support/fixtures/paypath-filing-evidence.js";
 
+const readPayPathFiling = readFiling.bind(undefined, workStudyWorkflow);
 const unknown = { source: "relay-paypath-filing", liveVerification: "unknown", state: "unknown", reason: "no-exact-recorded-filing" };
 
 function evidence(state: "saved" | "already-filed" = "saved") {
@@ -48,7 +51,7 @@ it("refuses a P-number as a PayPath transaction number", () => {
 
 it("gives missing or wrong-attempt commits no filing authority", () => {
   const { repositories, run, target, intent } = evidence();
-  for (const retained of [undefined, { ...intent, runAttempt: run.envelope.attempt + 1 }]) {
+  for (const retained of [undefined, { ...intent, runAttempt: PositiveIntSchema.parse(run.envelope.attempt + 1) }]) {
     assert.deepEqual(readPayPathFiling({ ...repositories, writeIntents: {
       findByPermanentKey: () => retained, listByRun: () => retained === undefined ? [] : [retained],
     } }, run, target), unknown);
@@ -67,7 +70,7 @@ it("returns unknown when the retained result and local commit identify conflicti
 
 it("refuses a missing or stale terminal result", () => {
   const { repositories, run, target, retained } = evidence();
-  for (const result of [undefined, { ...retained, attempt: retained.attempt + 1 }]) {
+  for (const result of [undefined, { ...retained, attempt: PositiveIntSchema.parse(retained.attempt + 1) }]) {
     assert.throws(() => readPayPathFiling({ ...repositories, runResults: { get: () => result } }, run, target), /ASSISTANT_READ_UNAVAILABLE/u);
   }
 });
@@ -129,7 +132,7 @@ it("returns not-established for an operator-confirmed commit", () => {
 
 it("rejects a rehearsal or a Smart HR lookup run as a PayPath filing source", () => {
   const { repositories, run, target } = evidence();
-  for (const envelope of [{ ...run.envelope, dryRun: true }, { ...run.envelope, workflow: "ucpath-transaction-lookup" }]) {
+  for (const envelope of [{ ...run.envelope, dryRun: true }, { ...run.envelope, workflow: WorkflowIdSchema.parse("ucpath-transaction-lookup") }]) {
     assert.throws(() => readPayPathFiling(repositories, { ...run, envelope }, target), /ASSISTANT_READ_UNAVAILABLE/u);
   }
 });

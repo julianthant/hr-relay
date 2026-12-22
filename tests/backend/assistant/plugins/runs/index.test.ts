@@ -4,6 +4,7 @@ import { it } from "vitest";
 import { runsPlugin } from "../../../../../src/backend/assistant/plugins/runs/index.js";
 import { AssistantToolRefusal } from "../../../../../src/backend/assistant/plugins/plugin.js";
 import type { AssistantPluginDeps } from "../../../../../src/backend/assistant/plugins/registry.js";
+import { AssistantSmartHrLookupResult } from "../../../../../src/backend/assistant/ucpath-check-evidence.js";
 import { createAssistantReferenceTable, maskOperatorText } from "../../../../../src/backend/assistant/references.js";
 import { RunDetailWireSchema, type RunDetailWire } from "../../../../../src/models/dashboard/run-detail.js";
 import { CrossDateSearchPageSchema, CROSS_DATE_SEARCH_ORDER } from "../../../../../src/models/dashboard/search.js";
@@ -222,10 +223,10 @@ it("returns the retained Smart HR lookup without employee IDs, full transaction 
   const fixture = failedRun();
   const detail = RunDetailWireSchema.parse({ ...fixture, header: { ...fixture.header, workflowId: "ucpath-transaction-lookup",
     status: "done" }, outcome: { state: "terminal", result: "verified-done", completedAt: AT } });
-  const lookup = { source: "smart-hr", state: "matched", observedAt: AT,
+  const lookup = AssistantSmartHrLookupResult.parse({ source: "smart-hr", state: "matched", observedAt: AT,
     scannedRowCount: 1, appliedFilters: ["status"], excludedByFilter: [{ filter: "status", excludedCount: 0 }],
     rows: [{ transactionLastFour: "4567", approvalStatus: "Pending", startDate: "07/01/2026",
-      submittedAt: "06/30/26 9:12:34.123456AM" }] } as const;
+      submittedAt: "06/30/26 9:12:34.123456AM" }] });
   const unused = () => { throw new Error("unexpected read"); };
   const deps: AssistantPluginDeps = {
     runDetail: () => detail,
