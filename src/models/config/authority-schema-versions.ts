@@ -1,3 +1,6 @@
+import { z } from "zod";
+
+export const AuthorityUpgradePhaseSchema = z.enum(["baseline", "settled"]);
 export const AUTHORITY_APPLICATION_ID = 1_217_249_861;
 export const LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION = 57;
 export const WORKBOOK_NO_VERSIONS_SCHEMA_VERSION = 59;
