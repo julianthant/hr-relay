@@ -20,7 +20,7 @@ it("loads the committed workflow facts for every served workflow", () => {
   const loaded = loadAssistantWorkflowFacts(resolve(import.meta.dirname, "../../../../.."), served());
   assert.equal(loaded.sha256, assistantWorkflowFacts(served()).sha256);
   assert.deepEqual(loaded.facts.map(({ id }) => id), [
-    "emergency-contact", "i9-check-start", "onboarding", "person-lookup", "separations", "ucpath-check", "ucpath-transaction-lookup", "work-study",
+    "emergency-contact", "i9-check-start", "oath-signature", "onboarding", "person-lookup", "separations", "ucpath-check", "ucpath-transaction-lookup", "work-study",
   ]);
 });
 
