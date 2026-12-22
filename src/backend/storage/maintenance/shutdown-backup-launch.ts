@@ -37,7 +37,7 @@ export function writePendingShutdownBackup(workspace: string, people: readonly s
 }
 
 export function addPendingShutdownBackup(workspace: string, people: readonly string[], stopping?: true): void {
-  writePendingShutdownBackup(workspace, [...new Set([...readPendingShutdownBackup(workspace) ?? [], ...people])], stopping);
+  writePendingShutdownBackup(workspace, [...new Set([...readPendingShutdownBackup(workspace) ?? [], ...people])], hasPendingShutdownBackup(workspace) ? undefined : stopping);
 }
 
 export function hasPendingShutdownBackup(workspace: string): boolean {

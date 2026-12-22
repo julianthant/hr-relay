@@ -87,7 +87,10 @@ it("writes a health record while checkpoints keep rewriting the live database fi
     assert.equal(write.generation, generation + 1);
     assert.deepEqual(database.authority.notificationHealth.get("disk-space"), record);
     assert.equal(requireStoreWitness(storeOwner(admission, admission.profileBinding.profileId), f.path).generation, generation + 1);
-  } finally { peer.close(); await f.close(); }
+  } finally {
+    peer.close();
+    await f.close();
+  }
 });
 
 it("refuses a store whose generation left its witness and names the refusal with the exit code", async () => {
@@ -115,5 +118,9 @@ it("refuses a store whose generation left its witness and names the refusal with
       return true;
     });
     assert.equal(f.database.authority.notificationHealth.get("disk-space"), undefined);
-  } finally { advance(-1); peer.close(); await f.close(); }
+  } finally {
+    advance(-1);
+    peer.close();
+    await f.close();
+  }
 });

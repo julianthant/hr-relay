@@ -18,14 +18,20 @@ beforeEach(async () => {
     try { source.prepare("VACUUM INTO ?").run(path); } finally { source.close(); }
   } finally { await fixture.close(); }
 });
-afterEach(() => { vi.restoreAllMocks(); rmSync(root, { recursive: true, force: true }); });
+afterEach(() => {
+  vi.restoreAllMocks();
+  rmSync(root, { recursive: true, force: true });
+});
 
 function duringRead(change: () => void) {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- Invoke the original method with the connection under inspection.
   const prepare = DatabaseSync.prototype.prepare;
   let changed = false;
   vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (this: DatabaseSync, sql: string) {
-    if (!changed) { changed = true; change(); }
+    if (!changed) {
+      changed = true;
+      change();
+    }
     return prepare.call(this, sql);
   });
 }

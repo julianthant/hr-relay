@@ -13,10 +13,17 @@ const { events, note } = vi.hoisted(() => ({ events: [] as string[], note: { fai
 vi.mock("../../../../../src/backend/app/composition/shutdown-backup.js", async importOriginal => ({
   ...await importOriginal<typeof import("../../../../../src/backend/app/composition/shutdown-backup.js")>(),
   backupNotedPeopleAtCleanShutdown: async () => { events.push("backup"); },
-  noteShutdownBackup: () => { events.push("note"); if (note.failure !== undefined) throw note.failure; },
+  noteShutdownBackup: () => {
+    events.push("note");
+    if (note.failure !== undefined) throw note.failure;
+  },
 }));
 
-afterEach(() => { events.splice(0); note.failure = undefined; vi.restoreAllMocks(); });
+afterEach(() => {
+  events.splice(0);
+  note.failure = undefined;
+  vi.restoreAllMocks();
+});
 
 function applicationStop(clock: ReturnType<typeof manualClock>, detach: DashboardRuntime["detach"]) {
   return composeApplicationStop({

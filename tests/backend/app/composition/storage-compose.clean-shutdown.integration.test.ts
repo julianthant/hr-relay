@@ -55,7 +55,8 @@ it("keeps three verified shutdown backups for a signed-out person and preserves 
 for (const failed of [false, true]) it(`owns one backup through actual application stop (backup failure: ${failed})`, async () => {
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-02T12:00:00.000Z"));
   const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "shutdown-stop-fixture" }, { clock });
-  const generation = database.getMeta().authorityGeneration, { profileId } = f.admission.profileBinding; database.close();
+  const generation = database.getMeta().authorityGeneration, { profileId } = f.admission.profileBinding;
+  database.close();
   const application = await composeDashboardApplication({ lifetimeLock: f.lifetime, admission: f.machine, isolation: rebuildRuntimeIsolation,
     repoRoot: process.cwd(), backendPortOverride: 0, frontendPortOverride: 0, env: {}, clock, preflightRunnerFactory: healthyRuntimePreflightRunners });
   const request = vi.spyOn(AuthorityBackupService.prototype, "request");

@@ -112,9 +112,14 @@ it("round-trips, removes and refuses a malformed pending shutdown-backup record"
     writePendingShutdownBackup(workspace, [A, B]);
     assert.deepEqual([...readPendingShutdownBackup(workspace) ?? []], [A, B]); assert.equal(hasPendingShutdownBackup(workspace), true);
     addPendingShutdownBackup(workspace, [A], true);
-    assert.deepEqual([...readPendingShutdownBackup(workspace) ?? []], [A, B]); assert.equal(hasPendingShutdownBackup(workspace), false);
+    assert.equal(hasPendingShutdownBackup(workspace), true);
+    removePendingShutdownBackup(workspace);
+    addPendingShutdownBackup(workspace, [A], true);
+    assert.deepEqual([...readPendingShutdownBackup(workspace) ?? []], [A]);
+    assert.equal(hasPendingShutdownBackup(workspace), false);
     addPendingShutdownBackup(workspace, [B]);
-    assert.deepEqual([...readPendingShutdownBackup(workspace) ?? []], [A, B]); assert.equal(hasPendingShutdownBackup(workspace), true);
+    assert.deepEqual([...readPendingShutdownBackup(workspace) ?? []], [A, B]);
+    assert.equal(hasPendingShutdownBackup(workspace), true);
     const file = join(workspace, rebuildRuntimeIsolation.stateRoot, "shutdown-backup.pending.json");
     removePendingShutdownBackup(workspace);
     assert.equal(existsSync(file), false); assert.equal(hasPendingShutdownBackup(workspace), false);
