@@ -51,9 +51,9 @@ async function serve(write: Write) {
   } finally { machine.release(); }
 }
 
-function causeTokens(error: unknown): string[] {
-  return serializeTokenedErrorCauses(error).map(({ name, code, reason, token }) =>
-    token ?? reason ?? `cause-${(code === "INTERNAL_FAILURE" ? name : code).toLowerCase().replaceAll("_", "-")}`);
+export function causeTokens(error: unknown): string[] {
+  return serializeTokenedErrorCauses(error).map(({ name, code, reason, token }) => token
+    ?? (reason === "cause-unavailable" ? `cause-${(code === "INTERNAL_FAILURE" ? name : code).toLowerCase().replaceAll("_", "-")}` : reason));
 }
 
 export function runWitnessWriteWorker(write: Write) {

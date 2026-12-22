@@ -23,7 +23,7 @@ shutdown seals the stopped image again under exclusive custody.
 
 Writable admission and lost-store recovery require the exact enrolled person ID. Only initial
 publication or recovery of that verified transition can create the marker. Writable admission
-also checks the current publication and generation. While the dashboard runs, admission reads the
+also checks the current publication and generation. Runtime admission reads the
 generation in one SQLite read, because a checkpoint rewrites the database and WAL files without
 changing what they hold. It still refuses a replaced file. An interrupted transition
 requires an intact source proving the old or new image. If the source is lost mid-transition,

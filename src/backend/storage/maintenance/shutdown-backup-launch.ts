@@ -63,13 +63,24 @@ export function removePendingShutdownBackup(workspace: string): void {
   fsyncPath(dirname(pendingShutdownBackupPath(workspace)));
 }
 
-function settlePendingShutdownBackup(workspace: string, verified: ReadonlySet<string>): void {
+function settlePendingShutdownBackup(workspace: string, settled: ReadonlySet<string>): void {
   const noted = readPendingShutdownBackup(workspace);
   if (noted === undefined) return;
-  const remaining = [...noted].filter(person => !verified.has(person));
+  const remaining = [...noted].filter(person => !settled.has(person));
   if (remaining.length === 0) removePendingShutdownBackup(workspace);
   else writePendingShutdownBackup(workspace, remaining);
 }
+
+function dropUnregisteredPeople(workspace: string, registered: ReadonlySet<string>): void {
+  const record = pendingShutdownBackupRecord(workspace);
+  if (record === undefined) return;
+  const remaining = record.people.filter(person => registered.has(person));
+  if (remaining.length === record.people.length) return;
+  if (remaining.length === 0) removePendingShutdownBackup(workspace);
+  else writePendingShutdownBackup(workspace, remaining, record.stopping);
+}
+
+const registeredPeople = (machine: RuntimeAdmission): ReadonlySet<string> => new Set(machine.readProfileRegistry().profiles.map(profile => profile.profileId));
 
 export class AutomaticShutdownBackupError extends Error {
   readonly code = "STORAGE_AUTOMATIC_BACKUP_FAILED";
@@ -157,7 +168,8 @@ function registeredBackup({ withStoppedMachineStorage, isStartupProfileHeld, pro
         const operation = machine.machine.maintenanceOperation(); operation.consume();
         const ready = shutdownBackupPeople(machine, lifetime).filter(profile => only === undefined || only.has(profile.profileId));
         if (ready.length !== 0) assertMaintenanceCustodyAvailable("backup");
-        const verified = new Set<string>();
+        const registered = registeredPeople(machine);
+        const settled = new Set([...only ?? []].filter(person => !registered.has(person)));
         for (const row of ready) {
           if (hasPendingShutdownBackupRetirement(join(machine.stateRoot, "profiles", row.profileId))) {
             const repair = machine.profiles.admitStoppedProfileRepair(row.profileId, operation); owned.push(repair);
@@ -168,9 +180,9 @@ function registeredBackup({ withStoppedMachineStorage, isStartupProfileHeld, pro
           await AuthorityDatabase.stopped.withUpgradeInspections(() => withReusableReadonlyAuthoritySnapshots(() =>
             backupStoppedPerson({ admission, operation, clock, processLockRoot, browserClosure: profileBrowserClosure,
               receipt: { machine, profileId: row.profileId, build: startupBuild() } })), join(admission.stateRoot, "state.db"));
-          verified.add(row.profileId);
+          settled.add(row.profileId);
         }
-        return verified;
+        return settled;
       });
     } catch (error) {
       if (error instanceof StorageMaintenanceCustodyUnavailableError && error.constructor === StorageMaintenanceCustodyUnavailableError && error.cause === undefined && !hasUnprovedSourceClosure(error)) throw error;
@@ -180,6 +192,7 @@ function registeredBackup({ withStoppedMachineStorage, isStartupProfileHeld, pro
 
   function noteShutdownBackup(workspace: string, machine: RuntimeAdmission, lifetime: RuntimeLifetimeLock): void {
     if (!maintenanceCustodyAvailable()) return;
+    dropUnregisteredPeople(workspace, registeredPeople(machine));
     const people = shutdownBackupPeople(machine, lifetime).map(profile => profile.profileId);
     if (people.length > 0) addPendingShutdownBackup(workspace, people, true);
   }
