@@ -9,6 +9,8 @@ export type PickCell = Readonly<{ value: string; attention?: boolean }>;
 export type PickRow = Readonly<{ id: string; label: string; cells: readonly PickCell[] }>;
 export type PickTyped = Readonly<{ id: string; label: string; placeholder?: string; value: string }>;
 
+const breaksWords = (column: PickColumn) => column.label === "Department" && "[overflow-wrap:anywhere]";
+
 function moveChoice(event: KeyboardEvent<HTMLButtonElement>) {
   const forward = event.key === "ArrowDown" || event.key === "ArrowRight";
   if (!forward && event.key !== "ArrowUp" && event.key !== "ArrowLeft") return;
@@ -46,13 +48,13 @@ export function PickTableView({ title, columns, rows, typed, chosen, onChoose, o
         <THead><TR>
           <TH className="w-9 pr-1 pl-3"><span className="sr-only">Choose</span></TH>
           {columns.map((column, index) => <TH key={column.id} align={index === last ? "right" : "left"}
-            className={cn("text-caption font-normal normal-case", index === last ? "pr-3 pl-1" : "px-1")}>{column.label}</TH>)}
+            className={cn("text-caption font-normal normal-case", index === last ? "pr-3 pl-1" : "px-1", breaksWords(column))}>{column.label}</TH>)}
         </TR></THead>
         <TBody>
           {rows.map(item => row(item.id, item.label, columns.map((column, index) => {
             const cell = item.cells[index];
             return <TD key={column.id} align={index === last ? "right" : "left"}
-              className={cn("tabular-nums", index === last ? "pr-3 pl-1" : "px-1",
+              className={cn("tabular-nums", index === last ? "pr-3 pl-1" : "px-1", breaksWords(column),
                 index === 0 ? "font-medium text-ui-primary" : cell?.attention ? "text-ui-warning" : "text-ui-secondary")}>{cell?.value}</TD>;
           })))}
           {typed && row(typed.id, typed.label, <>

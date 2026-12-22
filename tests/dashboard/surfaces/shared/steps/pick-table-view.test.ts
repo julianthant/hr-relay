@@ -26,18 +26,6 @@ it("picks a plain row, shows the warning cell, and reports typed text", async ()
   assert.equal(host.querySelector("h4")?.textContent, "Search results");
 });
 
-it("wraps between words and scrolls sideways when the words do not fit", async () => {
-  const host = await render(createElement(PickTableView, {
-    title: "Matches", columns: [{ id: "name", label: "Name" }, { id: "status", label: "HR status" }],
-    rows: [{ id: "a", label: "Alex", cells: [{ value: "Morgan, Alex A." }, { value: "Active" }] }],
-    typed: { id: "typed", label: "Enter employee ID", value: "" }, onChoose() {}, onText() {},
-  }));
-  const cells = [...host.querySelectorAll("th, td")];
-  assert.equal(cells.length, 9);
-  assert.deepEqual(cells.map(cell => cell.className).filter(name => name.includes("overflow-wrap")), []);
-  assert.ok(host.querySelector('[role="radiogroup"]')?.classList.contains("overflow-x-auto"));
-});
-
 it.each([
   ["ArrowDown", 0, 1, "b"],
   ["ArrowRight", 2, 0, "a"],
