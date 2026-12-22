@@ -9,9 +9,11 @@ import { applyPublications, ModelReadCancelled, type Publication } from "./model
 import type { ModelFrame, ModelRequest, ViewKey } from "./model-protocol.js";
 import { activeRun, renderView, sourcePosition, type NotificationView, type QueueView, type SourcePosition, type ViewHost } from "./model-views.js";
 import { addActiveViews, discardView, invalidateObservedViews, invalidateRuns, nextViews, trackOpens } from "./model-invalidation.js";
+import { refusalCauseOf, type RefusalCause } from "./refusal-cause.js";
 import type { RunView } from "./run-views.js";
 
 const REBUILD_DEADLINE_MS = 120_000;
+const REBUILD_EXPIRED: RefusalCause = { detail: "rebuild-deadline-exceeded" };
 
 class ModelSourceMovedError extends Error {}
 
@@ -86,7 +88,10 @@ function publishViews(replica: Replica, model: ModelEntities, seq: number): void
   dirty.clear();
   replica.releasing.clear();
   for (const key of retry) dirty.add(key);
-  if (rebuildExpired(replica)) { invalidate(replica, true); return; }
+  if (rebuildExpired(replica)) {
+    invalidate(replica, REBUILD_EXPIRED);
+    return;
+  }
   replica.emit({ state: "live", seq, views, removed: [...removed], ...(failed.length === 0 ? {} : { failed }), acknowledged: replica.acknowledged });
   replica.rebuildStartedAt = undefined;
 }
@@ -167,11 +172,12 @@ function resetScan(replica: Replica): void {
   replica.releasing.clear();
 }
 
-function invalidate(replica: Replica, degraded: boolean): boolean {
+function invalidate(replica: Replica, cause?: RefusalCause): boolean {
+  const degraded = cause !== undefined;
   resetScan(replica);
   replica.degraded = degraded;
   replica.rebuildStartedAt = degraded ? undefined : replica.clock.monotonicMs();
-  replica.emit({ state: degraded ? "degraded" : "rebuilding" });
+  replica.emit(degraded ? { state: "degraded", cause } : { state: "rebuilding" });
   return !degraded;
 }
 
@@ -182,15 +188,16 @@ function rebuildExpired(replica: Replica): boolean {
 function recover(replica: Replica, error: unknown): boolean {
   const expired = rebuildExpired(replica);
   if (error instanceof AuthoritySnapshotChangedError && !expired) return true;
-  if (replica.rebuildStartedAt === undefined) return invalidate(replica, false);
-  if (!(error instanceof ModelSourceMovedError) || expired) return invalidate(replica, true);
+  if (replica.rebuildStartedAt === undefined) return invalidate(replica);
+  if (!(error instanceof ModelSourceMovedError)) return invalidate(replica, refusalCauseOf(error));
+  if (expired) return invalidate(replica, REBUILD_EXPIRED);
   resetScan(replica);
   return true;
 }
 
 function step(replica: Replica): boolean {
   if (replica.degraded) return false;
-  if (rebuildExpired(replica)) return invalidate(replica, true);
+  if (rebuildExpired(replica)) return invalidate(replica, REBUILD_EXPIRED);
   const { entities, cursor, offset } = replica;
   try { return offset !== undefined || entities === undefined || cursor === undefined ? coldLoad(replica) : follow(replica, entities, cursor); }
   catch (error) { return !(error instanceof ModelReadCancelled) && recover(replica, error); }

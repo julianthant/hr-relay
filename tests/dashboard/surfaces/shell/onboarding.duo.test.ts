@@ -38,7 +38,7 @@ async function verifyFinishFocus(step: "ready" | "duo") {
     finish().focus();
     await act(async () => finish().click());
     assert.equal(completed, 2); assert.equal(navigated, 0); assert.equal(finish().disabled, true);
-    assert.equal(document.activeElement === host.querySelector('[role="alert"]'), true);
+    assert.equal(document.activeElement === host.querySelector('[role="alert"] > [tabindex="-1"]'), true);
     await act(async () => finish().click()); assert.equal(completed, 2);
   } finally { await act(async () => root.unmount()); host.remove(); }
 }
