@@ -35,7 +35,7 @@ async function choose(host: HTMLElement, trigger: string, value: string) {
 
 it("shows the served spec: heading, run options, the unlisted-failure line once, the sessions step and numbered steps", async () => {
   const host = await mount();
-  assert.match(host.textContent ?? "", /ExplorerBrowse workflows, their steps and field sources\./u);
+  assert.equal(host.querySelector(".ds-page-heading-copy")?.textContent, "Explorer");
   assert.ok(host.querySelector('[aria-label="Explorer workflow"]'));
   assert.ok(host.querySelector("#run-options"));
   assert.equal((host.textContent ?? "").split(spec.unlistedFailure).length - 1, 1);
