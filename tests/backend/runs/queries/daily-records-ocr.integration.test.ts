@@ -325,6 +325,20 @@ it("treats only an unrecognised older OCR format as older evidence and keeps a s
   assert.equal(daily.rows.every(row => row.runId === cancelled.envelope.runId && row.outcome === "cancelled"), true);
 }, scaledMs(60_000));
 
+it("names the Emergency Contact run when its own start plan no longer matches", async () => {
+  const f = await world.fixture({ coordinator: true, record: true, pageCount: 1 });
+  const host = f.database.authority.runs.get(f.parentRun.envelope.runId);
+  assert.ok(host?.sessionId);
+  const origin = f.database.authority.runSessions.get(host.sessionId)?.origin;
+  assert.ok(origin?.kind === "start-plan");
+  assert.equal(dailyEmergencyContact(f.database, f.clock).rows.length > 0, true);
+  using raw = new DatabaseSync(f.path);
+  assert.equal(Number(raw.prepare("UPDATE run_requests SET payload_json = json_set(payload_json, '$.descriptorVersion', json(?)) WHERE id = ?")
+    .run(String(host.envelope.descriptorVersion + 1), origin.startPlanId).changes), 1);
+  assert.throws(() => dailyEmergencyContact(f.database, f.clock),
+    { message: `Daily records could not read run ${host.envelope.runId} (emergency-contact). Open that run's Logs.` });
+}, scaledMs(60_000));
+
 it("takes discarded OCR facts from the review the Queue presentation used", async () => {
   const f = await world.fixture({ coordinator: true, record: true, pageCount: 2 });
   assert.equal(f.canonical.kernel.execute(f.command("discard-ocr-record", 1, 0)).state, "applied");
