@@ -46,7 +46,7 @@ export function Badge({ className, tone, children, ...props }: DsBadgeProps) {
 
 export function ReadOnlyTag() {
   return <TooltipProvider delayDuration={200}><Tooltip side="bottom" content="Sample dashboard">
-    <span tabIndex={0} role="group" aria-label="Read-only: sample dashboard" className={cn("inline-flex shrink-0", dsRadius.sm, dsFocus)}><Badge>Read-only</Badge></span>
+    <span tabIndex={0} role="group" aria-label="Read-only" className={cn("inline-flex shrink-0", dsRadius.sm, dsFocus)}><Badge data-read-only-tag>Read-only</Badge></span>
   </Tooltip></TooltipProvider>;
 }
 

@@ -94,17 +94,19 @@ function bindingInline(binding: ServerReplyBinding, table: AssistantReferenceTab
 const REPLY_LIST_ITEMS = 20;
 const LAID_OUT_REPLY_BYTES = 60_000;
 function laidOutReply(modelText: string, runs: (text: string) => AssistantInline[]): AssistantReplyPart[] {
-  const inline = (text: string, strong = false) => boldSegments(text).flatMap(segment => runs(segment.text).map((run): AssistantInline =>
-    (strong || segment.bold) && run.kind === "plain" ? { kind: "bold", text: run.text } : run));
-  const item = (line: ReplyLine) => line.flatMap(text => inline(text)).reduce<AssistantInline[]>((joined, run) => {
+  const inline = (text: string, strong = false) => boldSegments(text).flatMap(segment => {
+    const said = runs(segment.text), bold = (strong || segment.bold) && !said.some(run => run.kind === "plain" && /\p{N}/u.test(run.text));
+    return said.map((run): AssistantInline => bold && run.kind === "plain" ? { kind: "bold", text: run.text } : run);
+  });
+  const item = (line: ReplyLine, strong = false) => line.flatMap(text => inline(text, strong)).reduce<AssistantInline[]>((joined, run) => {
     const last = joined.at(-1);
     return last?.kind === "plain" && run.kind === "plain" ? [...joined.slice(0, -1), { kind: "plain", text: last.text + run.text }] : [...joined, run];
   }, []);
   return modelReplyLayout(modelText).flatMap((block): AssistantReplyPart[] => {
-    if (block.kind !== "list") return [{ kind: "text", runs: inline(block.text, block.kind === "heading") }];
+    if (block.kind !== "list") return [{ kind: "text", runs: item([block.text], block.kind === "heading") }];
     const { items, start } = block;
     return Array.from({ length: Math.ceil(items.length / REPLY_LIST_ITEMS) }, (_, page) => ({ kind: "bullets",
-      items: items.slice(page * REPLY_LIST_ITEMS, (page + 1) * REPLY_LIST_ITEMS).map(item), ...(start === undefined ? {} : { start: start + page * REPLY_LIST_ITEMS }) }));
+      items: items.slice(page * REPLY_LIST_ITEMS, (page + 1) * REPLY_LIST_ITEMS).map(line => item(line)), ...(start === undefined ? {} : { start: start + page * REPLY_LIST_ITEMS }) }));
   });
 }
 

@@ -4,7 +4,6 @@ import { afterAll, afterEach, beforeEach, it } from "vitest";
 import { availableSections } from "../../../src/backend/runs/queries/run-detail/availability.js";
 import { readDelegationEvidence } from "../../../src/backend/storage/sqlite/delegation-authority.js";
 import type { AuthorityRepositories } from "../../../src/backend/storage/sqlite/authority-repositories.js";
-import { aggregateMemberRetryAvailable } from "../../../src/backend/runs/queries/run-retry.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
 import { NodeIdSchema, type RunId } from "../../../src/rules/identity/ids.js";
 import { TransactionOutcomeSchema } from "../../../src/rules/write-safety/write-safety-primitives.js";
@@ -260,25 +259,21 @@ it.each([["without a Stop", false], ["under a stopped batch", true]] as const)(
     assertFiledOnce(runId);
   });
 
-it("Not saved on a held Retry replacement without a Stop starts the run, then it and another Retry fail before a second Import", async () => {
+it("Not saved on a held Retry replacement without a Stop keeps the filing waiting while its new Import cannot start", async () => {
   const runId = await parkedFiling(false);
-  const { writeIntentId } = parkedIntent(runId);
-  assert.equal(answer(runId, "Not saved").state, "applied");
+  const original = parkedIntent(runId);
   const { authority } = f.database;
-  const failsBeforeImport = async () => {
-    const { run, outcome } = await f.raw.step(f.parentRun, signal());
-    assert.equal(outcome.state, "failed");
-    assert.deepEqual(authority.failures.listByRun(run.envelope.runId).map(({ code, nodeId, writeState }) => [code, nodeId, writeState]),
-      [["ONBASE_IMPORT_UNPROVED", "import-document", "not-attempted"]]);
+  for (const _answer of ["first", "second"]) {
+    assert.equal(answer(runId, "Not saved").state, "applied");
+    assert.equal((await f.raw.step(f.parentRun, signal())).outcome.state, "parked-write");
+    const held = parkedIntent(runId);
+    assert.equal(held.message, "Relay found no saved record in OnBase, but it could not start the new save. Nothing was saved again. Try again.");
+    assert.equal(held.currentAttemptId, original.currentAttemptId);
+    assert.deepEqual(authority.failures.listByRun(runId), []);
+    assert.equal(authority.writeAttempts.listByIntent(original.writeIntentId).length, 1);
     assert.equal(f.filing.imports(), 1);
-    return run;
-  };
-  assert.equal((await failsBeforeImport()).envelope.runId, runId);
-  assert.equal(authority.writeIntents.get(writeIntentId)?.status, "retryable");
-  assert.equal(authority.writeAttempts.listByIntent(writeIntentId).length, 1);
-  assert.equal(aggregateMemberRetryAvailable(authority, f.canonical.lifecycle, f.current(runId), f.resolve), true);
-  assert.equal(f.canonical.kernel.execute(f.runCommand("retry", f.current(runId))).state, "applied");
-  assert.equal((await failsBeforeImport()).envelope.retryOf, runId);
+  }
+  assert.equal(f.canonical.kernel.execute(f.runCommand("retry", f.current(runId))).state, "rejected");
   assert.deepEqual(saves(f), [1, 1]);
 });
 
