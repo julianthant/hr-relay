@@ -27,6 +27,8 @@ import { prepareStart } from "./proposal-draft.js";
 import { proposalPlugin } from "./proposal-tools.js";
 import { type SkippedStart, attribution, createRowCustody, runRow } from "./proposal-execution.js";
 
+export { assistantProposalMarks };
+
 const TYPED_YES = new Set(["yes", "yes file it", "approve", "go ahead", "do it"]);
 const normalizedAnswer = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[.,!]/gu, " ").replace(/\s+/gu, " ").trim();
 export const isPlainYes = (text: string): boolean => normalizedAnswer(text) === "yes";

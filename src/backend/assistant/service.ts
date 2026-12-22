@@ -28,7 +28,7 @@ import type { AssistantWorkflowFacts } from "./plugins/workflows/facts.js";
 import type { AssistantModelPreference } from "../../models/config/assistant-model-preference.js";
 import type { AssistantChains } from "./chains.js";
 import type { WorksheetCheckPorts } from "./worksheet-check.js";
-import { checkProposalMarks } from "./worksheet-check-plan.js";
+import { servedProposals } from "./worksheet-check-plan.js";
 import { captureNamedCheck } from "./worksheet-check-scope.js";
 import {
   AssistantProtocolError, closure, proposalTurn, noReply, serviceState, admitTurn, type Turn, type ActiveTurn, type ServiceState,
@@ -347,11 +347,9 @@ function conversations(state: ServiceState) {
       })();
       const chainSessions = new Map<string, string>();
       for (const part of chain?.parts ?? []) if (part.kind === "session") { parts.set(part.runId, part); chainSessions.set(part.runId, part.meta); }
-      const turnQueue = history.queueView(id, instant), checked = options.crossCheck === undefined ? []
-        : checkProposalMarks(view, history.replay(id, history.nextOrdinal(id, instant), instant), checks.read(id, options.owner())?.proposal?.replyId);
-      const proposals = [...options.proposals?.marks(view.messages) ?? [], ...checked];
+      const turnQueue = history.queueView(id, instant);
       const sessions = await hydrateAssistantSessions({ read: readSession, parts, chainSessions, signal, assertCurrent: options.assertComposition });
-      return { ...view, turnQueue, sessions, ...(proposals.length === 0 ? {} : { proposals }),
+      return { ...view, turnQueue, sessions, ...servedProposals(options, checks, { id, view, history, instant }),
         ...(chain === undefined ? {} : { chain }), ...(crossCheck === undefined ? {} : { crossCheck }) };
     },
     history(input: unknown): AssistantHistoryResult {

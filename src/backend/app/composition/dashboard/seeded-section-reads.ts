@@ -13,7 +13,7 @@ import { buildLaunchSettings, buildSettingsEditor } from "../../../runs/queries/
 import { createProtectedSettingsRuntimeReader, readSettings, settingsRuntimeStatusOf } from "../../../runtime/settings/settings-runtime.js";
 import { resolveConfigWithProvenance } from "../../config/resolve.js";
 import { createAssistantActivityQuery } from "../../../assistant/activity.js";
-import { assistantProposalMarks } from "../../../assistant/proposal-display.js";
+import { assistantProposalMarks } from "../../../assistant/typed-proposals.js";
 import { initialProtectedStoreRecord, ProtectedSettingsNameSchema } from "../../../../models/config/protected-settings.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { seededCredentialOperationPending } from "../../../storage/configuration/seeded-credential-status.js";

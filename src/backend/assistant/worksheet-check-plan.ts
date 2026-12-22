@@ -58,7 +58,7 @@ function planScope(details: ScopedCheckDetails, worksheet: AssistantWorksheetSco
 
 const saysYes = ([part]: readonly AssistantReplyPart[]) => part?.kind === "text" && part.runs[0]?.kind === "plain" && isPlainYes(part.runs[0].text);
 
-export function checkProposalMarks({ messages }: Pick<AssistantM1ConversationView, "messages">, recorded: ReturnType<AssistantM1HistoryRepository["replay"]>,
+function checkProposalMarks({ messages }: Pick<AssistantM1ConversationView, "messages">, recorded: ReturnType<AssistantM1HistoryRepository["replay"]>,
   openReplyId: string | undefined): AssistantProposalMark[] {
   const proposing = new Set(recorded.flatMap(({ modelText, messageId }, index) =>
     messageId !== undefined && modelText === CHECK_MODEL_TEXT && recorded[index + 1]?.modelText === PROPOSED_MODEL_TEXT ? [messageId] : []));
@@ -72,6 +72,17 @@ export function checkProposalMarks({ messages }: Pick<AssistantM1ConversationVie
 }
 
 type Owner = Readonly<{ profileId: string; epoch: number }>;
+type ProposalSources = Readonly<{ crossCheck?: unknown; owner: () => Owner; proposals?: { marks(messages: AssistantM1ConversationView["messages"]): AssistantProposalMark[] } }>;
+
+export function servedProposals({ crossCheck, owner, proposals }: ProposalSources, checks: Pick<ReturnType<typeof createCheckMemory>, "read">,
+  { id, view, history, instant }: Readonly<{ id: string; view: AssistantM1ConversationView; history: AssistantM1HistoryRepository; instant: string }>): { proposals?: AssistantProposalMark[] } {
+  const marks = proposals?.marks(view.messages) ?? [];
+  if (crossCheck !== undefined) {
+    marks.push(...checkProposalMarks(view, history.replay(id, history.nextOrdinal(id, instant), instant), checks.read(id, owner())?.proposal?.replyId));
+  }
+  return marks.length === 0 ? {} : { proposals: marks };
+}
+
 export function createCheckMemory() {
   const chats = new Map<string, Readonly<{ owner: Owner; memory: CheckMemory }>>();
   const read = (conversationId: string, owner: Owner): CheckMemory | undefined => {
