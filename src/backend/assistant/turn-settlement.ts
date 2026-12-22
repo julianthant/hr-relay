@@ -8,6 +8,7 @@ import {
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { canAnswerProposal } from "./typed-proposals.js";
 import { AssistantHistoryRefusal } from "../storage/sqlite/assistant-history.js";
+import { stoppedCheckReply } from "./worksheet-check-reply.js";
 import { AssistantProtocolError, closure, toolRefusalCode, repeated, type Turn, type ActiveTurn } from "./turn-state.js";
 
 function turnReply(outcome: Turn, id: string, queued: boolean) {
@@ -32,6 +33,9 @@ function settlement(ctx: ActiveTurn, turn: Turn) {
         ...(turn.navigation === undefined ? {} : { navigation: turn.navigation }) });
       if (!reply.success) turn = { reason: reply.error.issues.some(issue => issue.message === "assistant-reply-budget-exceeded") ? "ASSISTANT_LIMIT" : "ASSISTANT_INVALID" };
     } catch (error) { turn = { reason: failure(error, signal) }; }
+  }
+  if ("reason" in turn && ctx.check?.kind === "confirmed") {
+    turn = { ...stoppedCheckReply(ctx.checkStage, turn.reason, turn.refusalText), assertCurrent: assertOwner };
   }
   let observedRevision = attempt.revision;
   let settled = false;

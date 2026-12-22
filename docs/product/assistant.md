@@ -36,7 +36,9 @@ No check starts from my question. Relay first replies with what it understood, s
 OnBase? Reply yes to start." Only a plain yes to that reply, sent while it is the latest reply, starts the
 check. A yes with other words shows the question again. If I ask for something else first, or the rows shown
 or the workbook change, the yes starts nothing and I ask again. Moving to another screen does not cancel it.
-Follow-up answers and exports of a finished result need no yes.
+Follow-up answers and exports of a finished result need no yes. If Relay restarts, the question ends, and a
+yes gets a reply asking me to ask again. If the check fails after my yes, the reply says whether it
+did not start, stopped partway, or may have run some lookups.
 
 A new question uses the rows shown when I send it. While Relay waits for
 my answer about which records to use, a short answer like "filed by Relay" or "Emergency Contact documents

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { it } from 'vitest';
 import type { AssistantWorksheetScope } from '../../../src/models/dashboard/assistant.js';
 import { createCheckMemory, type CheckMemory, type CheckPlan, planWorksheetCheck } from '../../../src/backend/assistant/worksheet-check-plan.js';
+import { stoppedCheckReply } from '../../../src/backend/assistant/worksheet-check-reply.js';
 import { NAMED_CHECKS, NOTICE_CHECKS, OPEN_SHEET_CHECKS, ORDINARY_QUESTIONS } from '../../support/fixtures/worksheet-check-phrasings.js';
 
 const DOCUMENT = 'emergency-contact' as const;
@@ -158,4 +159,14 @@ it('keeps the finished result for follow-ups while a new check waits for a yes',
   const memory = checks.read('chat', owner);
   assert.deepEqual(answer('Export the results', open, memory), { kind: 'follow-up', question: 'export', result: completed.result });
   assert.equal(checks.read('chat', { ...owner, epoch: 2 }), undefined);
+});
+
+it.each([
+  ['waiting', 'ASSISTANT_RESPONSE_FAILED', undefined, 'The check did not start. Ask again to get a new proposal.'],
+  ['waiting', 'ASSISTANT_ACCOUNT_EXPIRED', undefined, 'The check did not start. Ask again to get a new proposal. Reconnect ChatGPT to use the assistant.'],
+  ['waiting', 'ASSISTANT_USAGE_LIMIT', 'Try again at noon.', 'The check did not start. Ask again to get a new proposal. Try again at noon.'],
+  ['checking', 'ASSISTANT_UNAVAILABLE', undefined, 'The check stopped before it finished. Ask again to get a new proposal.'],
+  ['lookups', 'ASSISTANT_CANCELLED', undefined, 'The check stopped before it finished. Some lookups may have run. See Sessions.'],
+] as const)('says what a %s check did after %s with detail %s', (stage, reason, detail, text) => {
+  assert.equal(stoppedCheckReply(stage, reason, detail).modelText, text);
 });

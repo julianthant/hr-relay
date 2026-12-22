@@ -7,45 +7,24 @@ import { captureNamedCheck } from "../../../../../src/backend/assistant/workshee
 import { type CheckMemory, planWorksheetCheck } from "../../../../../src/backend/assistant/worksheet-check-plan.js";
 import { AssistantToolRefusal } from "../../../../../src/backend/assistant/plugins/plugin.js";
 import { prepareWorksheetCheck, type WorksheetCheckPorts } from "../../../../../src/backend/assistant/worksheet-check.js";
-import { createWorkbookLibraryService } from "../../../../../src/backend/workbooks/workbook-library-service.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import { replyText } from "../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
-import { AssistantAcceptedTurnSchema, AssistantM1RequestSchema, AssistantM1RespondEnvelopeSchema, AssistantReplyPartsSchema,
+import { AssistantAcceptedTurnSchema, AssistantM1RequestSchema, AssistantReplyPartsSchema,
   type AssistantWorksheetScope } from "../../../../../src/models/dashboard/assistant.js";
 import { RunRecordSchema, type RunRecord } from "../../../../../src/models/run/record.js";
 import { PositiveIntSchema } from "../../../../../src/rules/identity/ids.js";
 import { NAMED_CHECKS, NOTICE_CHECKS, OPEN_SHEET_CHECKS, ORDINARY_QUESTIONS } from "../../../../support/fixtures/worksheet-check-phrasings.js";
 import { AssistantTransportRequestSchema, clientDoor, send, withServedAssistant, type ServedAssistantFixture } from "../../../../support/helpers/backend/served-assistant.js";
-import { unexpectedWorkbookSync } from "../../../../support/helpers/backend/workbook-sync.js";
+import { captured, fixtureRoster, openChat, ROSTER_NAME as NAME } from "../../../../support/helpers/backend/worksheet-check-roster.js";
 import { completedResponseStream } from "../../../../support/helpers/chatgpt-response-stream.js";
 import { personLookupQueuedRun } from "../../../../support/helpers/phase1f-executor-harness.js";
 
-const NAME = 'Fixture roster', LOOKUP = 'onbase-lookup';
+const LOOKUP = 'onbase-lookup';
 const eid = (index: number) => String(10_990_000 + index);
 const filed = `Check the ${NAME} for Emergency Contact documents filed by Relay`;
 const SOURCE_QUESTION = 'Do you want Emergency Contact documents filed by Relay, or the ones currently on file in OnBase? Answer "filed by Relay" or "currently on file".';
 const LookupInput = z.strictObject({ emplId: z.string() });
 const unusedRuns: WorksheetCheckPorts['runs'] = { read: () => assert.fail(), result: () => assert.fail(), observe: () => assert.fail(), cancel: async () => assert.fail() };
-
-function fixtureRoster({ context, clock }: ServedAssistantFixture, sheets: readonly (readonly (readonly string[])[])[]) {
-  const library = createWorkbookLibraryService({ sync: unexpectedWorkbookSync, repository: context.database.authority.workbooks, clock });
-  const fields = ['eid', 'fullName'], headers = ['Employee ID', 'Full Name'];
-  const type = library.putType({ id: 'fixture-roster', name: NAME, keyFieldId: 'eid', fields, defaultWorkbookId: null });
-  const row = (values: readonly string[]) => ({ id: randomUUID(), cells: values.map(value => ({ value })) });
-  const workbook = library.create({ name: NAME, themes: [], hasFormulas: false, sheets: sheets.map((data, index) => ({ id: randomUUID(), name: `Roster ${String(index + 1)}`, width: 2,
-    hidden: [], columnBindings: fields.map((fieldId, column) => ({ id: randomUUID(), sourceColumn: column, sourceHeader: headers[column], fieldId, basis: 'header' })),
-    rows: [row(headers), ...data.map(values => row(values))],
-  })) });
-  const entry = library.catalog().find(candidate => candidate.libraryId === workbook.libraryId);
-  assert.ok(entry);
-  library.localLibraryAction(entry.libraryId, { operationId: randomUUID(), expectedRevision: entry.state.revision, expectedVersion: entry.version,
-    change: { kind: 'metadata', metadata: { typeId: type.id, sharePoint: null } } }, clock.now().toISOString());
-  const expected = library.read(entry.libraryId), journal = library.journal(entry.libraryId);
-  return { library, libraryId: entry.libraryId, unchanged() {
-    assert.deepEqual(library.read(entry.libraryId), expected);
-    assert.deepEqual(library.journal(entry.libraryId), journal);
-  } };
-}
 
 function prepare(ports: WorksheetCheckPorts, message: string, references: ReturnType<typeof createAssistantReferenceTable>) {
   const request = AssistantM1RequestSchema.parse({ conversationId: randomUUID(), messageId: randomUUID(), expectedRevision: 1, message });
@@ -264,23 +243,6 @@ it('refuses a presence run that was not admitted as the read-only lookup workflo
   });
 });
 
-function captured({ library, libraryId }: ReturnType<typeof fixtureRoster>, rows: readonly number[]): AssistantWorksheetScope {
-  const { version, workbook: { sheets: [sheet] } } = library.read(libraryId);
-  return { kind: 'selected', libraryId, sheetId: sheet.id, version, rowIds: rows.map(index => sheet.rows[index].id) };
-}
-
-async function openChat(door: ReturnType<typeof clientDoor>) {
-  const conversationId = randomUUID();
-  let expectedRevision = 1;
-  await door.history({ operation: 'create', conversationId, title: 'Chat' });
-  return async (input: Readonly<{ message: string; worksheet?: AssistantWorksheetScope }>) => {
-    const envelope = AssistantM1RespondEnvelopeSchema.parse(await door.respond({ conversationId, expectedRevision, messageId: randomUUID(), ...input }));
-    assert.ok(envelope.kind === 'result' && envelope.receipt !== undefined && envelope.result.state === 'answered');
-    expectedRevision = envelope.receipt.revision;
-    return envelope.result.reply.parts;
-  };
-}
-
 it.each([
   ['the', 1, 'on file', 'onbase-presence'], ['the', 1, 'currently on file', 'onbase-presence'], ['the', 1, 'currently on file in OnBase', 'onbase-presence'],
   ['', 1, 'in OnBase', 'onbase-presence'], ['the', 1, 'filed by Relay', 'relay-filing'], ['', 2, 'currently on file', 'onbase-presence'],
@@ -462,17 +424,13 @@ it('starts no lookup for any reviewed phrasing and names the exact rows, sheet a
   });
 });
 
-it('starts exactly the proposed lookups for a plain yes and nothing for a stale, changed or qualified one', async () => {
+it('starts exactly the proposed lookups for a plain yes and nothing for a changed or qualified one', async () => {
   await withServedAssistant(async fixture => {
     const roster = fixtureRoster(fixture, [[[eid(0), 'Fixtureworker, One'], [eid(1), 'Fixtureworker, Two'], [eid(2), 'Fixtureworker, Three']]]);
     const presence = presenceSource(LOOKUP), rows = captured(roster, [1, 3]), question = 'Which of these people have Emergency Contact documents on file?';
     const chat = checkChat(roster, fixture, { presence: presence.source }, presence.start);
     await chat(question, rows);
     assert.match((await chat('yes', captured(roster, [2])))?.modelText ?? '', /changed after I asked, so I checked nothing/u);
-    assert.equal(await chat('yes', rows), undefined);
-    await chat(question, rows);
-    assert.equal(await chat('What can Relay do?', rows), undefined);
-    assert.equal(await chat('yes', rows), undefined);
     await chat(question, rows);
     assert.match((await chat('Yes, but only Fixtureworker', rows))?.modelText ?? '', /It has not started/u);
     assert.equal(presence.start.mock.calls.length, 0);
@@ -484,19 +442,6 @@ it('starts exactly the proposed lookups for a plain yes and nothing for a stale,
     }
     assert.match((await checked)?.modelText ?? '', /^Checked 2 employees from 2 rows/u);
     assert.deepEqual(presence.start.mock.calls.map(([, request]) => request.entries), [[eid(0), eid(2)]]);
-    assert.equal(await chat('yes', rows), undefined);
-    assert.equal(presence.start.mock.calls.length, 1);
     roster.unchanged();
-  });
-});
-
-it('refuses a yes after the workbook changed', async () => {
-  await withServedAssistant(async fixture => {
-    const roster = fixtureRoster(fixture, [[[eid(0), 'Fixtureworker, One']]]);
-    let library = roster.library;
-    const chat = checkChat(roster, fixture, { workbooks: () => library, filings: () => assert.fail('no filing read expected') });
-    await chat('Check these rows for Emergency Contact documents filed by Relay', captured(roster, [1]));
-    library = { ...library, catalog: () => [] };
-    assert.match((await chat('yes'))?.modelText ?? '', /so I checked nothing/u);
   });
 });

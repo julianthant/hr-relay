@@ -143,6 +143,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/backend/dashboard-run-seeds.ts` | run records and timeline events |
 | `helpers/backend/dashboard-evidence-seeds.ts` | failures, receipts and notifications |
 | `helpers/backend/authority-accounting-assistant.ts` | assistant table mutations |
+| `helpers/backend/worksheet-check-roster.ts` | Roster workbook, captured rows and chat used by the Assistant worksheet check suites |
 | `helpers/backend/authority-accounting-mutations.ts` | ordered authority mutation cases |
 | `helpers/backend/authority-accounting-records.ts` | synthetic authority rows |
 | `processes/credential-source-retention-worker.ts` | finite inherited-worker/current and controller/stopped source-close faults; fake keychain before backend imports; parent awaits actual child close |

@@ -18,6 +18,7 @@ import { ASSISTANT_PROVIDER_EFFORTS } from "../../models/config/assistant-model-
 import { ASSISTANT_CHAIN_TOOL } from "./chains.js";
 import { requestedWorkflows, workflowArgument, workflowQuestion } from "./workflow-selection.js";
 import { prepareSeparationsCrossCheck } from "./separations-cross-check.js";
+import type { CheckTurn } from "./check-batch.js";
 import { prepareWorksheetCheck } from "./worksheet-check.js";
 import type { AssistantM1ServiceOptions } from "./service.js";
 import {
@@ -79,8 +80,14 @@ function workflowChoices(masked: string, facts: AssistantWorkflowFacts, sessionP
 function worksheetCheck(ctx: ActiveTurn) {
   const { check, checks, conversationId, options, owner, request: { worksheet }, table } = ctx;
   if (check?.kind === "follow-up" || check?.kind === "confirmed") ctx.effectful = true;
-  return prepareWorksheetCheck(options.crossCheck, check, table, { worksheet, retain(memory) { checks.retain(conversationId, owner, memory); } });
+  return prepareWorksheetCheck(options.crossCheck, check, table, { worksheet, retain(memory) { checks.retain(conversationId, owner, memory); },
+    began() { ctx.checkStage = "checking"; } });
 }
+
+const recordLookups = (ctx: ActiveTurn, start: CheckTurn["start"]): CheckTurn["start"] => start === undefined ? undefined : (...args) => {
+  ctx.checkStage = "lookups";
+  return start(...args);
+};
 
 function modelContext(ctx: ActiveTurn) {
   const { assertCurrent, options, request, table } = ctx;
@@ -192,7 +199,7 @@ function toolAction(tools: Tools, call: Call, { tool, parameters }: ParsedCall) 
   const { acceptance, signal, operatorStop, assertRetained, crossChecks, conversationId, options } = ctx;
   if (crossCheck !== undefined) {
     ctx.effectful = true;
-    const report = crossCheck.execute(parameters, { accepted: acceptance.acceptedTurn, start: reads.sessions?.start, signal,
+    const report = crossCheck.execute(parameters, { accepted: acceptance.acceptedTurn, start: recordLookups(ctx, reads.sessions?.start), signal,
       stopped: () => signal.reason === operatorStop, assertOwner: assertRetained, assertCurrent: assertAuthority,
       progress: read => { if (read === undefined) crossChecks.delete(conversationId); else crossChecks.set(conversationId, read); } });
     return { kind: "report" as const, report };

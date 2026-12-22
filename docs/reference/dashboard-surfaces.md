@@ -1017,7 +1017,12 @@ was visible at Send, as for typed proposals. A yes with other words shows the pr
 replaces it. A yes sent with a different capture, or after the workbook changed, is refused. A yes sent
 without a capture still counts, so changing screens does not cancel it. The pending check sits beside the
 retained result in `src/backend/assistant/worksheet-check-plan.ts` and ends when Relay restarts or the chat is
-cleared. Follow-ups and exports of a finished result start no lookups and need no yes.
+cleared. If the latest reply is a proposal and no check is pending, Relay answers a yes locally and asks for a new request.
+Follow-ups and exports of a finished result start no lookups and need no yes.
+
+When a confirmed check fails, the reply states how far the turn got: it did not start, it stopped before it finished,
+or it stopped after Relay had requested lookups, some of which may have run. The turn records each stage as it is
+reached. An uncertain delivery keeps its own text.
 
 The filter reads `where <mapped header> is <value>`. Send binds the check to the library, sheet, version and row IDs
 (`src/backend/assistant/worksheet-check-scope.ts`). If any of them changed, Relay refuses and checks nothing.

@@ -6,6 +6,8 @@ import { checkFollowUp, namedCheckIntent, scopedCheckRequest, UNCLEAR_CHECK,
 import type { WorksheetCheckOutcome } from "./worksheet-check.js";
 
 export const CHECK_MODEL_TEXT = "The operator asked Relay for a worksheet check. Relay handles the wording and the rows locally.";
+export const PROPOSED_MODEL_TEXT = "Relay asked the operator to confirm a worksheet check. It has not started.";
+export const PROPOSAL_ENDED = "That worksheet check is no longer waiting for a yes, so I checked nothing. Ask again to get a new proposal.";
 const NO_SCOPE = "Open the sheet in Spreadsheets and select or filter the rows first, or name the worksheet in your request. Then ask again.";
 const CAPTURE_CHANGED = "The rows shown in the sheet changed after I asked, so I checked nothing. Ask again to check the rows shown now.";
 
@@ -18,11 +20,13 @@ export type CheckPlan = Readonly<{ kind: "notice"; text: string }>
   | Readonly<{ kind: "scoped" | "confirmed"; scope: AssistantWorksheetScope; details: ScopedCheckDetails }>
   | Readonly<{ kind: "follow-up"; question: CheckFollowUp; result: RetainedCheck }>;
 
+export const answersProposal = (message: string): boolean => isTypedYes(message) || /^\s*yes\b/iu.test(message);
+
 export function planWorksheetCheck({ message, worksheet }: Readonly<{ message: string; worksheet?: AssistantWorksheetScope | undefined }>,
   memory: CheckMemory | undefined, answerable = false): CheckPlan | undefined {
   if (answerable && memory?.proposal !== undefined && isPlainYes(message)) return planAnswer(memory, memory.proposal, worksheet, "confirmed");
   const plan = planRequest(message, worksheet, memory);
-  return plan === undefined && answerable && memory?.proposal !== undefined && (isTypedYes(message) || /^\s*yes\b/iu.test(message))
+  return plan === undefined && answerable && memory?.proposal !== undefined && answersProposal(message)
     ? planAnswer(memory, memory.proposal, worksheet, "scoped") : plan;
 }
 

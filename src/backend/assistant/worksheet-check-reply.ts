@@ -1,5 +1,7 @@
 import { directIdentifierDisplay } from "../../rules/redaction/redaction.js";
-import { ASSISTANT_FAILURES, type AssistantInline, type AssistantReplyPart } from "../../models/dashboard/assistant.js";
+import { ErrorCatalogCodeSchema } from "../../models/failures/error-catalog.js";
+import { ASSISTANT_FAILURES, type AssistantFailureCode, type AssistantInline, type AssistantReplyPart } from "../../models/dashboard/assistant.js";
+import { assistantFailurePart } from "./replies.js";
 import { checkRunLink } from "./separations-cross-check-reply.js";
 import type { CrossCheckReply } from "./separations-cross-check.js";
 import type { WorksheetCheckOutcome, WorksheetCheckRow } from "./worksheet-check.js";
@@ -79,4 +81,18 @@ export function renderCheckFollowUp({ outcome, checkedAt }: RetainedCheck, state
   appendSection(parts, summary, rows.map(rowItem));
   if (state === "not-found" && rows.length > 0) parts.push(sentence("plain", wording.caveat));
   return { modelText: `${lead} ${summary}`, parts };
+}
+
+export type CheckStage = "waiting" | "checking" | "lookups";
+const STOPPED: Readonly<Record<CheckStage, string>> = {
+  waiting: "The check did not start. Ask again to get a new proposal.",
+  checking: "The check stopped before it finished. Ask again to get a new proposal.",
+  lookups: "The check stopped before it finished. Some lookups may have run. See Sessions.",
+};
+const STATED_CAUSES: ReadonlySet<AssistantFailureCode> = new Set(["ASSISTANT_USAGE_LIMIT", "ASSISTANT_PLAN_DISABLED", "ASSISTANT_ACCOUNT_EXPIRED",
+  "ASSISTANT_MODEL_UNAVAILABLE", "CHATGPT_RESOURCE_CLOSURE_UNPROVED"]);
+export function stoppedCheckReply(stage: CheckStage, reason: AssistantFailureCode, detail?: string): CrossCheckReply {
+  const cause = detail ?? (STATED_CAUSES.has(reason) ? ASSISTANT_FAILURES[reason] : undefined);
+  const text = cause === undefined ? STOPPED[stage] : `${STOPPED[stage]} ${cause}`;
+  return { modelText: text, parts: [assistantFailurePart(ErrorCatalogCodeSchema.parse(reason), text)] };
 }
