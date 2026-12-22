@@ -940,7 +940,8 @@ canonical command authorization. `src/backend/assistant/service.ts` runs one too
 - The operator's message goes to ChatGPT after `references.ts` masks it: Employee IDs become `[[E<n>.g<generation>]]`
   references; SSNs, email addresses, phone numbers and runs of 10 or more digits become fixed `[redacted …]` markers
   that no tool resolves; typed `[[`/`]]` brackets are neutralized. Names and dates pass as typed (operator decision D1).
-- The developer prompt states the untrusted-data, reference and confirm-only rules and lists the served workflows.
+- The developer prompt states the untrusted-data, reference and confirm-only rules, directs dashboard help questions
+  to `describe_workflow` and lists the served workflows.
 - Model calls offer the plugin tools from `src/backend/assistant/plugins/` in one strict `relay` namespace.
   A Separations tracker cross-check binds to the named library workbook and offers only `start_session`.
   A response carries at most one call. An unknown tool or malformed arguments end the turn as a typed refusal.
