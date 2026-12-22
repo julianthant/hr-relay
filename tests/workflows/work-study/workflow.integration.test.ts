@@ -238,7 +238,7 @@ for (const submit of ["answer-lost", "nothing-filed", "alert"] as const) {
   });
 }
 
-function requestPayPathRecheck(database: AuthorityDatabase, clock: Clock, parked: RunRecord) {
+function requestPayPathRecheck(database: AuthorityDatabase, clock: Clock, parked: RunRecord, saved = false) {
   assert.ok(parked.lifecycle.state === "parked-write");
   const intent = database.authority.writeIntents.get(parked.lifecycle.writeIntentId);
   assert.ok(intent?.status === "parked");
@@ -256,13 +256,18 @@ function requestPayPathRecheck(database: AuthorityDatabase, clock: Clock, parked
     source: "dashboard", family: "run", type: "recheck-write",
     target: { runId: parked.envelope.runId, expectedVersion: parked.version, writeIntentId: intent.writeIntentId,
       intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest },
-    payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest, operatorConfirmedSaved: true },
+    payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest, ...(saved ? { operatorConfirmedSaved: true } : {}) },
   });
   assert.equal(result.state, "applied");
 }
 
-it.each(["answer-lost", "nothing-filed", "unrelated-change"] as const)("rechecks a parked PayPath Save in the %s case without clicking again", async scenario => {
-  const f = await workStudyRun({ submit: scenario === "unrelated-change" ? "nothing-filed" : scenario });
+it.each([
+  ["answer-lost", "answer-lost", false, ["read:transactions:10000001"]],
+  ["nothing-filed", "nothing-filed", false, ["read:transactions:10000001"]],
+  ["unrelated-change", "nothing-filed", false, ["read:transactions:10000001"]],
+  ["Saved answer", "answer-lost", true, []],
+] as const)("rechecks a parked PayPath Save in the %s case without clicking again", async (scenario, submit, saved, reads) => {
+  const f = await workStudyRun({ submit });
   const [intent] = f.intents;
   const parked = f.database.authority.runs.get(f.runId);
   assert.ok(intent?.status === "parked" && parked?.lifecycle.state === "parked-write");
@@ -270,10 +275,10 @@ it.each(["answer-lost", "nothing-filed", "unrelated-change"] as const)("rechecks
   const attempt = f.database.authority.writeAttempts.get(intent.currentAttemptId);
   assert.ok(attempt);
   if (scenario === "unrelated-change") f.paypath.rows.push(filed({ submittedAt: "08/03/26 11:00:00.000000AM" }));
-  requestPayPathRecheck(f.database, f.clock, parked);
+  requestPayPathRecheck(f.database, f.clock, parked, saved);
   const before = f.paypath.events.length;
   const report = await f.execution.execute(parked, world.SIGNAL);
-  assert.deepEqual(f.paypath.events.slice(before), ["read:transactions:10000001"], JSON.stringify({
+  assert.deepEqual(f.paypath.events.slice(before), reads, JSON.stringify({
     outcomes: report.outcomes, failures: f.database.authority.failures.listByRun(f.runId),
   }));
   assert.equal(f.commits(), 1);
@@ -281,6 +286,7 @@ it.each(["answer-lost", "nothing-filed", "unrelated-change"] as const)("rechecks
   const after = f.database.authority.writeIntents.get(intent.writeIntentId);
   assert.equal(report.outcomes[0]?.state, "parked-write");
   assert.ok(after?.status === "parked" && after.recheck === undefined);
+  if (saved) assert.match(after.message, /cannot confirm this write from its read/u);
   assert.equal(f.database.authority.runResults.get(f.runId), undefined);
   assert.deepEqual(f.history(f.runId), []);
 });
