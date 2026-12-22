@@ -74,7 +74,7 @@ Preview capability does not establish executable registration. An unknown workfl
 rather than picking a default.
 
 `app/workflow-sources.ts` parses `config/dashboard-workflow-sources.json`. Person Lookup,
-Separations, Onboarding, Work-Study, Emergency Contact and I-9 Check are `served`. UCPath Check is `assistant-only`. OCR, I-9 Lookup,
+Search Smart HR Transactions, Separations, Onboarding, Work-Study, Emergency Contact and I-9 Check are `served`. UCPath Check is `assistant-only`. OCR, I-9 Lookup,
 OnBase and CRM Doc Download are `hidden`. Emergency Contact members start OnBase to file each
 person's page. The I-9 Check person child has no source entry. Workflow
 selection determines Queue heading, visible rows, launcher target, and Logs context. Exact run
@@ -971,8 +971,9 @@ run data is not deleted by that notice.
 UI catalog requests show UI catalog removed. Phone/mobile Capture Mode has no route or bundle.
 Diagnostic screenshots, OCR source PDFs, and spreadsheet intake remain distinct supported surfaces.
 
-`kit.html` is the design-system specimen, built alongside the dashboard. In a staging or development
-checkout, `npm run web` serves it at `/kit.html` on the Vite address. It renders actual primitives
+`kit.html` is the design-system specimen. The production build leaves it out, so the dashboard does
+not load components that only the specimen uses. In a staging or development checkout, `npm run web`
+serves it at `/kit.html` on the Vite address. It renders actual primitives
 without app/client/feature imports or registered workflow IDs as specimen values. It is not an
 operator service surface.
 

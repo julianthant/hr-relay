@@ -34,7 +34,7 @@ async function play(page: Page, scene: SignInScene): Promise<void> {
   if (scene.confirm === true || scene.press?.length === 1 && scene.press[0] === "Cancel setup") return;
   await page.locator('[role="dialog"]').waitFor({ state: "hidden" });
   if (scene.noReply) {
-    await page.locator('[role="alert"]:focus').waitFor();
+    await page.locator('[role="alert"] :focus').waitFor();
     return;
   }
   if (pressedInDialog) {

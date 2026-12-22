@@ -7,7 +7,7 @@ import {
   type EvidenceFieldClassification,
 } from "../../../src/models/trust/evidence-classification.js";
 
-const EXPECTED_DIGEST = "27fb37817327be04278b6f663943222d66220e5b3e891d8e750cbbac50c15c2c";
+const EXPECTED_DIGEST = "ae43a295e76a32d05226aed981bb9301907d18b4b4e83a7480b7bc4309bf3a32";
 
 function classificationDigest(rows: readonly EvidenceFieldClassification[]): string {
   const triples = rows.map(({ scope, path, classification }) =>
@@ -16,7 +16,7 @@ function classificationDigest(rows: readonly EvidenceFieldClassification[]): str
 }
 
 it("pins the number of evidence classification rows", () => {
-  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 3756);
+  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 4063);
 });
 
 it("declares each evidence scope and path only once", () => {
@@ -108,4 +108,44 @@ it("scopes approval evidence to the composed workflow", () => {
   assert.deepEqual(classification(scope, "decision"), diagnostic);
   assert.deepEqual(classification(scope, "eid"), identifier);
   assert.deepEqual(classification(scope, "evidenceDigest"), ["direct-identifier", "drop"]);
+});
+
+it("protects Smart HR search identifiers and free-form action text at every evidence boundary", () => {
+  for (const scope of ["workflow-input:ucpath-transaction-lookup", "workflow-input:ucpath-transaction-lookup-search"]) {
+    assert.deepEqual(classification(scope, "emplId"), identifier);
+    assert.deepEqual(classification(scope, "transactionNumber"), identifier);
+    assert.deepEqual(classification(scope, "action"), ["sensitive-hr", "drop"]);
+  }
+  for (const scope of ["task-output:ucpath/search-transactions", "workflow-result:ucpath-transaction-lookup",
+    "workflow-result:ucpath-transaction-lookup-search"]) {
+    assert.deepEqual(classification(scope, "emplId"), identifier);
+    assert.deepEqual(classification(scope, "rows.transactionId"), identifier);
+    assert.deepEqual(classification(scope, "rows.action"), ["sensitive-hr", "drop"]);
+    assert.deepEqual(classification(scope, "rows"), ["sensitive-hr", "count"]);
+    assert.deepEqual(classification(scope, "scannedRowCount"), ["safe-diagnostic", "allow"]);
+    assert.deepEqual(classification(scope, "appliedFilters"), ["safe-diagnostic", "allow"]);
+    assert.deepEqual(classification(scope, "excludedByFilter"), ["safe-diagnostic", "allow"]);
+  }
+});
+
+it("protects signer identities, dates and captured OCR fields", () => {
+  const scope = "workflow-input:oath-signature";
+  assert.deepEqual(classification(scope, "emplId"), ["direct-identifier", "digest"]);
+  assert.deepEqual(classification(scope, "expectedName"), ["direct-identifier", "digest"]);
+  for (const path of ["signatureDate", "record.fields.answers", "record.recordId", "approval.digest"]) {
+    assert.deepEqual(classification(scope, path), ["sensitive-hr", "drop"]);
+  }
+  for (const path of ["signatureDate", "profile.date"]) {
+    assert.deepEqual(classification("write-proof:ucpath/save-oath-signature", path), ["sensitive-hr", "drop"]);
+  }
+  for (const path of ["emplId", "profile.emplId", "profile.displayedName"]) {
+    assert.deepEqual(classification("write-proof:ucpath/save-oath-signature", path), ["direct-identifier", "digest"]);
+  }
+  assert.deepEqual(classification("task-output:ucpath/read-oath-profile", "profile.dates"), ["sensitive-hr", "drop"]);
+  assert.deepEqual(classification("write-proof:ucpath/save-oath-signature", "profile.dateCount"), diagnostic);
+});
+it("drops PeopleSoft alert text for work-study read, stage and commit", () => {
+  for (const id of ["read-paypath-position", "stage-paypath-work-study", "submit-paypath-work-study"]) {
+    assert.deepEqual(classification("task-output:ucpath/" + id, "alertText"), ["direct-identifier", "drop"]);
+  }
 });
