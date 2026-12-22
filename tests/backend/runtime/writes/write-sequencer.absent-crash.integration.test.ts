@@ -56,6 +56,18 @@ function answer(h: World, type: "recheck-write" | "resolve-write-absent") {
     writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {})).state, "applied");
 }
 
+const INTERRUPTED = "Relay was interrupted before a new save started. Answer again to check it.";
+
+function assertInterruptedMessage(h: World) {
+  const { lifecycle } = storedRun(h);
+  assert.ok(lifecycle.state === "parked-write", `the run is ${lifecycle.state}`);
+  assert.equal(lifecycle.message, `RUN_CRASH_BEFORE_SAVE: ${INTERRUPTED}`);
+  assert.equal(waitingSave(h).message, lifecycle.message);
+  const notices = h.database.authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID);
+  assert.equal(notices.filter(note => note.summary === INTERRUPTED).length, 1);
+  assert.equal(notices.filter(note => note.title === "RUN_CRASH_WRITE_UNRESOLVED").length, 0);
+}
+
 const submissions = (h: World) => h.world.events.filter(event => event.startsWith("commit-click:")).length;
 
 function storeAbsence(h: World) {
@@ -126,14 +138,7 @@ describe.each(recoveries)("a proved absence that never reached its new save, rec
 
   it("says that the new save never started", async () => {
     const { h } = await endAfterProvedAbsence(at);
-    const text = "Relay stopped before the new save started. Answer again to check it.";
-    const { lifecycle } = storedRun(h);
-    assert.ok(lifecycle.state === "parked-write", `the run is ${lifecycle.state}`);
-    assert.equal(lifecycle.message, `RUN_CRASH_BEFORE_SAVE: ${text}`);
-    assert.equal(waitingSave(h).message, lifecycle.message);
-    const notices = h.database.authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID);
-    assert.equal(notices.filter(note => note.summary === text).length, 1);
-    assert.equal(notices.filter(note => note.title === "RUN_CRASH_WRITE_UNRESOLVED").length, 0);
+    assertInterruptedMessage(h);
   });
 
   it("saves once after a second Not saved", async () => {
@@ -179,11 +184,35 @@ describe.each(recoveries)("a crash between the look-up and the new save, recover
     assert.equal(intent.generation, original.generation);
     assert.equal(intent.currentAttemptId, original.currentAttemptId);
     assert.equal(intent.recheck, undefined);
+    assertInterruptedMessage(h);
     assert.deepEqual(parkedSection(h).decision?.options.map(option => option.id), ["saved", "not-saved"]);
     answer(h, "resolve-write-absent");
     h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
     assert.equal((await h.resume()).outcomes[0]?.state, "done");
     assert.equal(submissions(h), 1);
+  });
+
+  it.each([["Saved", true], ["Check again", false]] as const)("asks to answer again after a crash during %s", async (_name, saved) => {
+    const h = await roundTrip();
+    await h.park();
+    const original = waitingSave(h);
+    const command = resolutionCommand("recheck-write", { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: storedRun(h).version,
+      writeIntentId: original.writeIntentId, intentGeneration: original.generation }, {});
+    const { occurrenceKeyDigest } = command.payload;
+    assert.equal(h.kernel.execute(saved ? command : { ...command, payload: { occurrenceKeyDigest } }).state, "applied");
+    let refusal: unknown, ended = 0;
+    h.world.onProbe = () => {
+      delete h.world.onProbe;
+      ended += 1;
+      try { recover(h, at); } catch (error) { refusal = error; }
+      throw new Error("the worker process ended");
+    };
+    await h.resume();
+    assert.equal(ended, 1);
+    assert.ifError(refusal);
+    assertInterruptedMessage(h);
+    assert.equal(waitingSave(h).currentAttemptId, original.currentAttemptId);
+    assert.equal(submissions(h), 0);
   });
 });
 

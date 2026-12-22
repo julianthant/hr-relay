@@ -371,7 +371,7 @@
   {"code":"RUNTIME_OFFLINE_OPERATION_UNAVAILABLE","text":"This offline operation is busy, expired or used. Your data is kept.","parameterKeys":[]},
   {"code":"RUNTIME_OLD_BUILD_ARTIFACTS","text":"This installation has leftovers from an older build. Use the clean-start steps.","parameterKeys":[]},
   {"code":"RUN_CONTINUATION_REFUSED","text":"Saved steps could not be verified for recovery, so none were reused.","parameterKeys":[]},
-  {"code":"RUN_CRASH_BEFORE_SAVE","text":"Relay stopped before the new save started. Answer again to check it.","parameterKeys":[]},
+  {"code":"RUN_CRASH_BEFORE_SAVE","text":"Relay was interrupted before a new save started. Answer again to check it.","parameterKeys":[]},
   {"code":"RUN_CRASH_RESOURCES_RELEASED","text":"Resources held by an interrupted worker were released.","parameterKeys":[]},
   {"code":"RUN_CRASH_WRITE_UNRESOLVED","text":"A crash interrupted this run mid-write. The write stays held.","parameterKeys":[]},
   {"code":"RUN_DELEGATION_TARGET_ACTIVE","text":"Another open run for this person blocks this step. Cancel that run, then retry.","parameterKeys":[]},

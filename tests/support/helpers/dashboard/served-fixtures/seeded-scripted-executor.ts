@@ -7,6 +7,7 @@ import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bo
 import { RunDetailWireSchema } from "../../../../../src/models/dashboard/run-detail.js";
 import { StartPlanWireSchema } from "../../../../../src/models/dashboard/start-plan.js";
 import { CommandResultSchema } from "../../../../../src/rules/commands/commands.js";
+import type { OcrSourceService } from "../../../../../src/backend/runs/commands/ocr-source-service.js";
 import type { TestClock } from "../../../../../src/rules/time/clock.js";
 import { appliedRunIds } from "../../../fixtures/operator-command-fixtures.js";
 import { scriptedWorkflow, WORK_STUDY_SCRIPT, type RecordedWrite, type ScriptWorld, type ScriptedWorkflow } from "./scripted-workflows.js";
@@ -45,6 +46,8 @@ export interface ScriptedExecutor {
   submission(script: ScriptedWorkflow, subject: string): Promise<Record<string, unknown>>;
 
   approveOcrReviews(request: SeededRequest, now: string, rootRunId: string): Promise<void>;
+
+  readonly ocrSources: OcrSourceService;
 
   i9Reference(): ScriptedReference;
 
@@ -180,7 +183,7 @@ function ocrCommands({ database, clock }: ExecutorDeps) {
         const eid = script.assertedEid?.(Object.fromEntries(record.fields.answers.map(answer => [answer.path, answer.state === "read" ? answer.raw : undefined])));
         if (eid === undefined) throw new Error(`the script asserts no employee ID for OCR record ${recordId}`);
         const result = CommandResultSchema.parse(await request("/api/v1/commands", { ...operatorCommand(now), family: "ocr-review", type: "correct-ocr-record",
-          target: { runId: ocrRunId, expectedRevision: review.revision }, payload: { recordId, fields: record.fields, assertedEid: eid, contactAddress: script.contactAddress } }));
+          target: { runId: ocrRunId, expectedRevision: review.revision }, payload: { recordId, fields: record.fields, assertedEid: eid } }));
         if (result.state !== "applied") throw new Error(`the scripted OCR correction was ${result.state}: ${JSON.stringify(result)}`);
       }
       const result = CommandResultSchema.parse(await request("/api/v1/commands", ocrApproval(rootRunId, ocrRunId)));
@@ -224,6 +227,7 @@ export function createScriptedExecutor(deps: ExecutorDeps): ScriptedExecutor {
     ...ocrCommands(deps),
     submission: async (script, subject) => script.prepare === undefined ? script.submission(subject) : script.prepare(world, subject),
     documentsDirectory: () => documentsDirectory,
+    ocrSources: storage.sources,
     writes: () => Object.freeze([...recorded]),
     close: async () => {
       const held = driven;
