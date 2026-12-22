@@ -16,7 +16,7 @@ type Snapshot = { value?: DailyRecordsWire; loading: boolean; failure?: RecordsF
 type RecordsOwner = { client: DashboardClient; readOnly: string | undefined };
 type ExportChoice = Pick<DailyRecordsExportRequest, "scope" | "format">;
 
-const laterDay = (day: string, other = day) => other > day ? other : day;
+const recordsDay = (clockDay: string, served?: DailyRecordsWire) => served && served.today > clockDay ? served.today : clockDay;
 
 function recordsFailure(error: unknown): RecordsFailure {
   if (error instanceof DashboardClientError && error.kind === "http") {
@@ -119,7 +119,7 @@ export function useDailyRecords() {
   const owner = useMemo(() => ({ client, authority, readOnly }), [client, authority, readOnly]);
   const catalog = useRef<{ storeOwner: unknown; value: DailyRecordsWire } | undefined>(undefined);
   if (catalog.current?.storeOwner !== owner) catalog.current = undefined;
-  const checkDay = laterDay(clockDay, catalog.current?.value.today);
+  const checkDay = recordsDay(clockDay, catalog.current?.value);
   const future = query.to > checkDay || query.from > checkDay;
   const valid = parsed.success && !future;
   const store = useMemo(() => createRecordsRead(owner, valid ? query : undefined), [owner, query, valid]);
@@ -129,8 +129,8 @@ export function useDailyRecords() {
   }, [saveDefault, store]);
   const snapshot = useSyncExternalStore(subscribe, store.snapshot, store.snapshot);
   if (snapshot.value) catalog.current = { storeOwner: owner, value: snapshot.value };
-  const metadata = catalog.current?.storeOwner === owner ? catalog.current.value : undefined;
-  const today = laterDay(clockDay, metadata?.today);
+  const metadata = catalog.current?.value;
+  const today = recordsDay(clockDay, metadata);
   const page = (offset: number) => {
     if (!snapshot.loading && !snapshot.failure && snapshot.exportFailure?.kind !== "stale" && snapshot.value) {
       setPage(offset, snapshot.value.selectionDigest);
