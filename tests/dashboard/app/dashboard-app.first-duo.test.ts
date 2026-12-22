@@ -295,7 +295,7 @@ it.each(["missing", "foreign", "unreadable", "stale"])("keeps Account open after
     await click("Set up Duo");
     const alert = app.host.querySelector('[data-settings-path="security.duo"] [role="alert"]');
     assert.ok(alert);
-    assert.equal(document.activeElement === alert, true);
+    assert.equal(document.activeElement === alert.firstElementChild, true);
     assert.equal(app.host.querySelector(".hub-duo-setup") === null, true);
     assert.deepEqual(app.calls, outcome === "unreadable" || outcome === "stale" ? [] : [["begin", {}]]);
   } finally {

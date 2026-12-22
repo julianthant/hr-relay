@@ -136,7 +136,7 @@ export function DeleteAccountControl({ presentation }: { presentation: DeleteAcc
       evidence={failed ? <Button variant="secondary" onClick={() => window.location.reload()}>Reload</Button> : undefined} />
     <Dialog open={!readOnly && confirming && presentation.state === "ready"} onOpenChange={setConfirming}>
       <DialogContent title="Erase Relay data" size="sm"
-        description="This permanently erases your local runs, history, settings, saved UCSD credentials and Duo keys."
+        description="This permanently erases your local runs, history, settings, saved UCSD credentials and Duo keys. You can’t undo this."
         onOpenAutoFocus={event => {
           event.preventDefault();
           cancel.current?.focus();
@@ -145,7 +145,7 @@ export function DeleteAccountControl({ presentation }: { presentation: DeleteAcc
           event.preventDefault();
           if (document.activeElement === document.body) (feedback.current ?? trigger.current)?.focus();
         }}>
-        <DialogBody><p>Relay will open a blank dashboard. You can’t undo this. Devices remain registered in Duo.</p></DialogBody>
+        <DialogBody><p>Relay will open a blank dashboard. Devices remain registered in Duo.</p></DialogBody>
         <DialogFooter>
           <Button ref={cancel} variant="secondary" onClick={() => setConfirming(false)}>Cancel</Button>
           <Button variant="danger" onClick={() => { if (!readOnly && presentation.state === "ready") { setConfirming(false); presentation.onConfirm(); } }}>Erase Relay data</Button>
