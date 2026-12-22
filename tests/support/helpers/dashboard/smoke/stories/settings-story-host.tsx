@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, type ContextType, type ReactNode } from "react";
 import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../../../../src/dashboard/state/client-context.js";
-import { useDashboardClient, useDashboardCommandExecutor } from "../../../../../../src/dashboard/state/client-context-model.js";
+import { DashboardAccessContext, useDashboardClient, useDashboardCommandExecutor } from "../../../../../../src/dashboard/state/client-context-model.js";
 import { useToasts } from "../../../../../../src/dashboard/ds/primitives/toast-model.js";
 import { AppearanceSettings } from "../../../../../../src/dashboard/surfaces/settings/general/appearance-settings.js";
 import { ChatGptAccountContext, type ChatGptAccountPort, type ChatGptAccountSnapshot } from "../../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
@@ -82,6 +82,7 @@ export function accountPageStub(stub: AccountStub = {}): AccountPage {
 }
 
 export interface SettingsHostProps {
+  readonly access?: ContextType<typeof DashboardAccessContext>;
   readonly server: SettingsStoryServer;
   readonly section: string;
   readonly searchTarget?: string;
@@ -100,14 +101,14 @@ function RereadOnceLoaded() {
   return null;
 }
 
-export function SettingsHost({ server, section, searchTarget, backToRun, account, chatGpt, deleteAccount, rereadOnceLoaded }: SettingsHostProps) {
+export function SettingsHost({ server, section, searchTarget, backToRun, account, chatGpt, deleteAccount, rereadOnceLoaded, access = "installed" }: SettingsHostProps) {
   const port = useMemo(() => chatGpt === undefined ? undefined : chatGptPort(chatGpt), [chatGpt]);
   const page = useMemo(() => accountPageStub(account), [account]);
-  const settings = <ToastProviderBridge>{save => <SettingsPage
+  const settings = <DashboardAccessContext.Provider value={access}><ToastProviderBridge>{save => <SettingsPage
     navigation={{ section, ...(searchTarget === undefined ? {} : { searchTarget }), ...(backToRun === undefined ? {} : { backToRun }), onSection: noop, onClose: noop }}
     profile={{ actorId: ACTOR, profileName: account?.blank ? "Local operator" : ACCOUNT.name, descriptorFingerprint: "d".repeat(64), accountPage: page,
       deleteAccount: <DeleteAccountControl presentation={deleteAccount ?? { state: "unavailable" }} /> }}
-    save={save} appearance={<AppearanceSettings theme="dark" onToggleTheme={noop} />} />}</ToastProviderBridge>;
+    save={save} appearance={<AppearanceSettings theme="dark" onToggleTheme={noop} />} />}</ToastProviderBridge></DashboardAccessContext.Provider>;
   return <StoryFrame><DashboardClientProvider client={server.client}><StoryCommandBinding rows={server.rows}>
     {port === undefined ? settings : <ChatGptAccountContext.Provider value={port}>{settings}</ChatGptAccountContext.Provider>}
     {rereadOnceLoaded === true && <RereadOnceLoaded />}

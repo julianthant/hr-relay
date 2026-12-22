@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeEach, it } from "vitest";
 import { availableSections } from "../../../src/backend/runs/queries/run-detail/availability.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
+import { TransactionOutcomeSchema } from "../../../src/rules/write-safety/write-safety-primitives.js";
 import { createEmergencyContactRetryWorld } from "../../support/helpers/backend/emergency-contact-retry-world.js";
 
 const world = createEmergencyContactRetryWorld();
@@ -25,6 +26,27 @@ function people(fixture: Fixture) {
 }
 const stop = (fixture: Fixture) => fixture.canonical.kernel.execute({ ...fixture.runCommand("retry", fixture.current()), type: "cancel" });
 const saves = (fixture: Fixture) => [...fixture.persistence.values()].map(value => value.submissions.length);
+function confirmedContact(fixture: Fixture) {
+  const { waiting } = people(fixture);
+  const { authority } = fixture.database;
+  const { workflow, itemId, runId } = waiting.envelope;
+  const checkpoint = authority.runCheckpoints.listByItem(workflow, itemId)
+    .find(row => row.runId === runId && row.nodeId === "contact-preview");
+  assert.ok(checkpoint);
+  const outcome = TransactionOutcomeSchema.parse(checkpoint.output.value);
+  assert.ok(outcome.disposition === "committed");
+  const intents = authority.writeIntents.listByRun(runId);
+  assert.equal(intents.length, 1);
+  const [intent] = intents;
+  assert.ok(intent?.status === "committed");
+  assert.equal(outcome.confirmedAt, intent.confirmedAt);
+  assert.deepEqual(outcome.proof, intent.completionProof);
+  const attempts = authority.writeAttempts.listByIntent(intent.writeIntentId);
+  assert.deepEqual(attempts.map(attempt => attempt.outcome), [
+    { state: "committed", confirmedAt: intent.confirmedAt, completionProof: intent.completionProof },
+  ]);
+  return { checkpoint, intent, attempts };
+}
 const tree = (fixture: Fixture) => {
   const runs: RunRecord[] = [];
   const walk = (run: RunRecord): void => { runs.push(run); for (const child of fixture.database.authority.runs.listChildren(run.envelope.runId)) walk(child); };
@@ -43,7 +65,44 @@ function settle(fixture: Fixture, { claim: { workerId } }: Awaited<ReturnType<Fi
   }
 }
 
+it("an unavailable OnBase open fails before any page exists, then onOpen runs inside the running filing before any page action", async () => {
+  assert.equal(f.filing.failedOpens(), 0);
+  assert.equal(f.filing.pages.length, 0);
+  let opened = false, shaped = 0;
+  f.filing.next.page = { get queue() {
+    shaped += 1;
+    return 0;
+  } };
+  f.filing.next.onOpen = () => {
+    opened = true;
+    assert.equal(people(f).filing.lifecycle.state, "running");
+    assert.equal(f.filing.pages.length, 0);
+    assert.equal(shaped, 0);
+    assert.equal(f.filing.imports(), 0);
+    assert.equal(stop(f).state, "applied");
+  };
+  f.filing.next.unavailable = 1;
+  const failed = await f.raw.step(f.parentRun, signal());
+  assert.equal(failed.run.envelope.workflow, "onbase");
+  assert.equal(failed.outcome.state, "failed");
+  assert.equal(opened, false);
+  assert.equal(shaped, 0);
+  assert.equal(f.filing.failedOpens(), 1);
+  assert.equal(f.filing.pages.length, 0);
+  assert.equal(f.filing.imports(), 0);
+  assert.match(f.database.authority.failures.listByRun(failed.run.envelope.runId)[0]?.summary ?? "", /fixture-onbase-unavailable/u);
+  assert.equal(f.canonical.kernel.execute(f.runCommand("retry", f.current(people(f).filing.envelope.runId))).state, "applied");
+  const stepped = await f.raw.step(f.parentRun, signal());
+  assert.equal(opened, true);
+  assert.ok(shaped > 0);
+  assert.equal(f.filing.pages.length, 1);
+  assert.equal(f.filing.imports(), 0);
+  assert.deepEqual(stepped.outcome, { state: "abandoned", runId: people(f).filing.envelope.runId, reason: "cancelled" });
+});
+
 it("one Stop while the filing has not reached its Import cancels it, then the person and the run settle cancelled with nothing queued", async () => {
+  const contact = confirmedContact(f);
+  assert.deepEqual(saves(f), [1, 1]);
   f.filing.next.onOpen = () => { assert.equal(stop(f).state, "applied"); };
   const stepped = await f.raw.step(f.parentRun, signal());
   assert.deepEqual(stepped.outcome, { state: "abandoned", runId: people(f).filing.envelope.runId, reason: "cancelled" });
@@ -52,11 +111,13 @@ it("one Stop while the filing has not reached its Import cancels it, then the pe
   for (const run of [filing, waiting, f.current()]) assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled", `${run.envelope.workflow} ${JSON.stringify(run.lifecycle)}`);
   assert.deepEqual(tree(f).filter(run => run.lifecycle.state !== "terminal").map(run => run.envelope.workflow), [], "nothing is left queued");
   assert.deepEqual(f.database.authority.writeIntents.listByRun(filing.envelope.runId), []);
+  assert.deepEqual(confirmedContact(f), contact);
   assert.equal(f.filing.imports(), 0);
   assert.deepEqual(saves(f), [1, 1]);
 });
 
 it("one Stop while the Import is fenced lets the Import finish once, then the person and the run settle cancelled", async () => {
+  const contact = confirmedContact(f);
   let stopped: ReturnType<typeof stop> | undefined;
   f.filing.next.page = { get lostClick() { stopped = stop(f); return false; } };
   const stepped = await f.raw.step(f.parentRun, signal());
@@ -65,6 +126,7 @@ it("one Stop while the Import is fenced lets the Import finish once, then the pe
   settle(f, stepped);
   const { waiting, filing } = people(f);
   assert.deepEqual(f.database.authority.writeIntents.listByRun(filing.envelope.runId).map(intent => intent.status), ["committed"], "the Import settles once");
+  assert.deepEqual(confirmedContact(f), contact);
   for (const run of [filing, waiting, f.current()]) assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled", `${run.envelope.workflow} ${JSON.stringify(run.lifecycle)}`);
   assert.deepEqual(tree(f).filter(run => run.lifecycle.state !== "terminal").map(run => run.envelope.workflow), [], "nothing is left queued");
   assert.equal(f.filing.imports(), 1);
@@ -72,6 +134,7 @@ it("one Stop while the Import is fenced lets the Import finish once, then the pe
 });
 
 it("one Stop while the Import is fenced, then an unsure result, parks the filing for Saved / Not saved without another Import", async () => {
+  const contact = confirmedContact(f);
   let stopped: ReturnType<typeof stop> | undefined;
   f.filing.next.page = { get lostClick() { stopped ??= stop(f); return true; } };
   const stepped = await f.raw.step(f.parentRun, signal());
@@ -79,11 +142,20 @@ it("one Stop while the Import is fenced, then an unsure result, parks the filing
   const parked = f.current(stepped.run.envelope.runId);
   assert.equal(parked.envelope.workflow, "onbase");
   assert.equal(parked.lifecycle.state, "parked-write", JSON.stringify(stepped.outcome));
-  assert.deepEqual(f.database.authority.writeIntents.listByRun(parked.envelope.runId).map(intent => intent.status), ["parked"]);
+  const intents = f.database.authority.writeIntents.listByRun(parked.envelope.runId);
+  assert.deepEqual(intents.map(intent => intent.status), ["parked"]);
+  const attempts = intents.flatMap(intent => f.database.authority.writeAttempts.listByIntent(intent.writeIntentId));
+  assert.deepEqual(attempts.map(attempt => attempt.outcome.state), ["parked"]);
   assert.ok(availableSections(true, parked).includes("parked-write"), "the filing serves its Saved / Not saved section");
   assert.equal(stop(f).state, "rejected", "Stop over the parked Import stays refused");
+  const beforeRetry = tree(f).map(run => run.envelope.runId);
+  assert.equal(f.canonical.kernel.execute(f.runCommand("retry", parked)).state, "rejected");
   await assert.rejects(f.raw.step(f.parentRun, signal()), "nothing is left to run while the decision is open");
+  assert.deepEqual(tree(f).map(run => run.envelope.runId), beforeRetry);
   assert.equal(f.current(parked.envelope.runId).lifecycle.state, "parked-write");
+  assert.deepEqual(f.database.authority.writeIntents.listByRun(parked.envelope.runId), intents);
+  assert.deepEqual(intents.flatMap(intent => f.database.authority.writeAttempts.listByIntent(intent.writeIntentId)), attempts);
+  assert.deepEqual(confirmedContact(f), contact);
   assert.equal(f.filing.imports(), 1);
   assert.deepEqual(saves(f), [1, 1]);
 });
