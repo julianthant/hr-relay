@@ -46,7 +46,8 @@ async function acknowledgePause(base: ExecutionBase, failure: RunTerminalAdmissi
 }
 
 async function cancelOrAbandon(base: ExecutionBase, failure: unknown, error: unknown,
-  settleControl: ReturnType<typeof controlSettlement>): Promise<{ state: "handled"; outcome: RunExecutionOutcome } | { state: "unhandled"; failure: unknown }> {
+  control: { settle: ReturnType<typeof controlSettlement>; holdWrite: (() => Promise<RunExecutionOutcome> | undefined) | undefined },
+): Promise<{ state: "handled"; outcome: RunExecutionOutcome } | { state: "unhandled"; failure: unknown }> {
   const { deps, input, claim, descriptor, runId, instant, getRun, checkCancellation, taskStepPending } = base;
   const abandoned = (reason: string) => ({ state: "handled" as const, outcome: RunExecutionOutcomeSchema.parse({ state: "abandoned", runId, reason }) });
   if (failure instanceof RunLifecycleRefusedError && !confirmedOwnerLoss(failure)) {
@@ -54,7 +55,9 @@ async function cancelOrAbandon(base: ExecutionBase, failure: unknown, error: unk
   }
   if (failure instanceof RunCancellationRequestedError) {
     try {
-      await settleControl(() => requireLifecycleApplied(deps.lifecycle.terminalize({
+      const parked = control.holdWrite?.();
+      if (parked !== undefined) return { state: "handled", outcome: await parked };
+      await control.settle(() => requireLifecycleApplied(deps.lifecycle.terminalize({
         kind: "cancelled", commandId: lifecycleCommandId("cancel", { runId, generation: claim.claimGeneration }),
         runId, expectedVersion: getRun().version, claim, endedAt: instant(),
       }, descriptor)));
@@ -63,13 +66,14 @@ async function cancelOrAbandon(base: ExecutionBase, failure: unknown, error: unk
   if (isOwnerLost(failure)) return abandoned(failure.message);
   if (failure instanceof RunAbandonedError) {
     if (failure === error && input.signal.aborted && taskStepPending()
-      && !(failure instanceof RunPauseRequestedError || failure instanceof RunCancellationRequestedError)) await settleControl(() => undefined);
+      && !(failure instanceof RunPauseRequestedError || failure instanceof RunCancellationRequestedError)) await control.settle(() => undefined);
     return abandoned(failure.message);
   }
   return { state: "unhandled", failure };
 }
 
-export async function handleInterruption(base: ExecutionBase, error: unknown): Promise<{ state: "handled"; outcome: RunExecutionOutcome } | { state: "unhandled"; failure: unknown }> {
+export async function handleInterruption(base: ExecutionBase, error: unknown, holdWrite?: () => Promise<RunExecutionOutcome> | undefined):
+  Promise<{ state: "handled"; outcome: RunExecutionOutcome } | { state: "unhandled"; failure: unknown }> {
   const { runId } = base;
   const settleControl = controlSettlement(base);
   const abandoned = (reason: string) => ({ state: "handled" as const, outcome: RunExecutionOutcomeSchema.parse({ state: "abandoned", runId, reason }) });
@@ -81,5 +85,5 @@ export async function handleInterruption(base: ExecutionBase, error: unknown): P
       if (paused !== undefined) return paused;
     } catch (pauseFailure) { failure = pauseFailure; }
   }
-  return cancelOrAbandon(base, failure, error, settleControl);
+  return cancelOrAbandon(base, failure, error, { settle: settleControl, holdWrite });
 }

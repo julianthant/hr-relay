@@ -8,7 +8,7 @@ import * as launchDraft from "./run-launch-draft-model.js";
 import type { CheckSheet, ReferenceWorksheet, RunReferenceSheet } from "./run-start-kit.js";
 import { workflowById } from "./run-start-model.js";
 import type { RunStartWorkflow } from "./run-start.js";
-import { useWorkbookRows } from "./run-workbook-rows-model.js";
+import { uniqueWorkbookRowChoices, useWorkbookRows } from "./run-workbook-rows-model.js";
 
 export function newestWorksheet<T>(worksheets: readonly T[]): T | undefined {
   return worksheets.at(-1);
@@ -105,7 +105,7 @@ type RunStartWorkbookRowsOptions = Readonly<{
 }>;
 
 type RowReference = launchDraft.LaunchDraft["referenceSelections"][string];
-type WorksheetSource = ReturnType<typeof useRunStartSpreadsheets>["worksheetSources"][number];
+type WorksheetSource = ReturnType<typeof checkSelectionsOf>[number];
 
 function rowSheetsServed(rowReference: RowReference, version: number, worksheetSources: readonly WorksheetSource[]): boolean {
   return rowReference.sheetIds.length > 0 && rowReference.sheetIds.every(sheetId =>
@@ -126,16 +126,31 @@ function rowIdentityOf({ workflowId, workflow, inputRun }: RunStartWorkbookRowsO
   return canonicalJsonStringify([actorId, workflowId, workflow?.version ?? null, inputRun, rowReference ?? null, rowLibrary?.state.revision ?? null]);
 }
 
+function useRowSource(options: RunStartWorkbookRowsOptions) {
+  const { draft: { referenceSelections, text, checkPicks }, isRerun, inputRun, spreadsheets: { workbookCheck } } = options;
+  const declared = !isRerun && inputRun.state === "present" ? inputRun.surface.workbookRows : undefined;
+  const optional = declared !== undefined && declared.typeId === workbookCheck?.id;
+  const rowCapability = optional && (text.trim() !== "" || Object.keys(checkPicks).length === 0) ? undefined : declared;
+  const checkReference = useMemo(() => {
+    const picks = Object.entries(checkPicks);
+    return picks.length === 1 ? { libraryId: picks[0][0], sheetIds: picks[0][1].sheetIds } : undefined;
+  }, [checkPicks]);
+  const rowReference = rowCapability === undefined ? undefined : optional ? checkReference : referenceSelections[rowCapability.typeId];
+  return { optional, rowCapability, rowReference };
+}
+
 export function useRunStartWorkbookRows(options: RunStartWorkbookRowsOptions, open: boolean, actorId: string) {
-  const { spreadsheets: { library, workbookReference, worksheetSources }, draft: { referenceSelections }, client, commandBinding, isRerun, inputRun } = options;
-  const rowCapability = !isRerun && inputRun.state === "present" ? inputRun.surface.workbookRows : undefined;
-  const rowReference = rowCapability === undefined ? undefined : referenceSelections[rowCapability.typeId];
+  const { spreadsheets: { library, workbookReference, worksheetSources, workbookCheck, checkSelections }, client, commandBinding } = options;
+  const { optional, rowCapability, rowReference } = useRowSource(options);
   const rowLibrary = localLibraries(library.catalog).find(entry => entry.libraryId === rowReference?.libraryId);
   const rowIdentity = rowIdentityOf(options, actorId, rowReference, rowLibrary);
-  const workbookRows = useWorkbookRows({ client, identity: rowIdentity, authority: commandBinding?.authority.epoch ?? client, enabled: open && rowCapability !== undefined,
-    ready: rowReadReady(library, rowLibrary, rowReference, worksheetSources),
-    libraryId: rowReference?.libraryId ?? "", version: rowLibrary?.version, keyFieldId: workbookReference?.keyFieldId, selectedSheetIds: rowReference?.sheetIds });
-  const rowsToRun = workbookRows.choices.filter(choice => choice.key.state === "available");
+  const rowSources = optional ? checkSelections : worksheetSources;
+  const loadedRows = useWorkbookRows({ client, identity: rowIdentity, authority: commandBinding?.authority.epoch ?? client, enabled: open && rowCapability !== undefined,
+    ready: rowReadReady(library, rowLibrary, rowReference, rowSources),
+    libraryId: rowReference?.libraryId ?? "", version: rowLibrary?.version,
+    keyFieldId: optional ? workbookCheck?.keyFieldId : workbookReference?.keyFieldId, selectedSheetIds: rowReference?.sheetIds });
+  const workbookRows = { ...loadedRows, choices: optional ? uniqueWorkbookRowChoices(loadedRows.choices) : loadedRows.choices };
+  const rowsToRun = (optional && workbookRows.state !== "ready" ? [] : workbookRows.choices).filter(choice => choice.key.state === "available");
   return { rowCapability, rowReference, rowLibrary, rowIdentity, workbookRows, rowsToRun };
 }
 

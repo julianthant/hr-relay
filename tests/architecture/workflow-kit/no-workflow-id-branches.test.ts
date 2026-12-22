@@ -15,6 +15,7 @@ const GENERIC_ROOTS = [
 ] as const;
 const GENERIC_RUN_FILES = new Set([
   "src/backend/runs/lifecycle/support.ts",
+  "src/backend/runs/workbook-references.ts",
 ]);
 
 export interface WorkflowIdSite {

@@ -152,6 +152,8 @@ The reviewed policy has no entries, so that exception is unavailable.
 For a Saved answer without an exact transaction-number verifier, declare `savedRecovery` only when
 the read proves complete and stable membership. Its typed identity and observation schemas identify
 the external record and its subject across retained evidence.
+Declare `savedRecovery.competingWrite` when two unresolved writes can match the same external record.
+It identifies the retained input that Relay checks for a competing write before it accepts Saved.
 
 `defineTask` refuses unknown implementation keys, missing `run`, invalid sessions, a driver on a
 headless task, retry on a write task, and task-owned screenshots outside a browser read.
@@ -572,8 +574,11 @@ An extraction failure is distinct from a blank date.
 
 ### 9.2 OnBase declaration
 
-`src/backend/systems/onbase/task-registry.ts` registers source-page, staging, import, probe and
-verification tasks. Its provider and every session need require exclusivity. The child-only
+`src/backend/systems/onbase/task-registry.ts` registers document lookup, source-page, staging, import, probe and
+verification tasks. The lookup task reads a complete retrieval for the employee and Emergency Contact
+document type and returns only a bounded outcome, match count or diagnostic reason. Presence search
+does not filter Document Name. A supplied page digest also requires Document Name EMERGENCY CONTACT
+INFORMATION and exact byte comparison across the complete result set. Its provider and every session need require exclusivity. The child-only
 workflow reads one content-addressed PDF page, stages Employee Lookup keywords and imports through
 the sequencer with saved-PDF read-back. Dry run stops after staging; negative UNKNOWN recovery
 remains operator-only. Retrieval mapping still requires live acceptance.

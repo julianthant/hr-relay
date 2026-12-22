@@ -111,7 +111,7 @@ it("keeps queue and notification navigation local in a sample with all writes bl
   assert.ok(pause);
   assert.ok(pause.disabled);
   await click(pause);
-  assert.match(document.body.textContent ?? "", /Sample dashboard is read-only/u);
+  assert.equal(document.querySelectorAll('[aria-label="Read-only: sample dashboard"]').length, 1);
   const bell = document.querySelector<HTMLButtonElement>('button[aria-label="Notifications, 1 unread"]');
   assert.ok(bell);
   await click(bell);

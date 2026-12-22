@@ -1,6 +1,6 @@
-import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useId, useRef, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { ArrowUp, ChevronDown, Hand, Paperclip, Mic, Plus, ShieldAlert, Square, X } from 'lucide-react';
+import { ArrowUp, ChevronDown, Hand, Paperclip, Mic, Table, Plus, ShieldAlert, Square, X } from 'lucide-react';
 import { Button, FailureNotice, Skeleton, InputGroup, InputGroupTextarea, InputGroupAddon, InputGroupButton, DropdownMenu, DropdownMenuTrigger,
   DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuItem, DropdownMenuRadioGroup,
   DropdownMenuRadioItem, DropdownMenuSeparator } from '../../ds/ui.js';
@@ -8,6 +8,7 @@ import { ASSISTANT_APPROVALS, ASSISTANT_MODEL, composerEnterAction, useAttachmen
 import { readAssistantAttachment, type AssistantFile, type AssistantPorts } from './assistant-panel-model.js';
 import { useAssistantModelChoice } from './assistant-approval-model.js';
 import './composer-input.css';
+import { worksheetCapture } from '../../state/worksheet-capture.js';
 import { usePersonPreferences } from '../../lib/person-preferences.js';
 import { AssistantApprovalModeSchema, type AssistantModelPreferenceView } from '../../../models/dashboard/assistant.js';
 import { ASSISTANT_EFFORT_LABELS, AssistantModelPreferenceSchema, assistantModelLabel, type AssistantModelPreference } from '../../../models/config/assistant-model-preference.js';
@@ -32,6 +33,15 @@ function attachmentRow({ id, name, stage }: AssistantFile, retry: (() => void) |
     {stage?.state === 'failed' && <><small className="hub-attachment-failure" role="alert">{stage.message}</small>
       {retry && <Button variant="secondary" type="button" disabled={attaching} onClick={retry}>Retry</Button>}</>}
     <button className="hub-icon" type="button" aria-label={`Remove attachment ${name}`} onClick={remove}><X aria-hidden /></button></div>;
+}
+
+export function CapturedRows({ preview }: { preview: boolean }) {
+  const capture = useSyncExternalStore(worksheetCapture.subscribe, worksheetCapture.read, worksheetCapture.read);
+  if (preview || capture === undefined) return null;
+  const { label, refusal } = capture;
+  return <div className="hub-attachment" data-worksheet-scope=""><Table aria-hidden /><span title={label}>{label}</span>
+    {refusal !== undefined && <small className="hub-caption" role="status">{refusal}</small>}
+    <button className="hub-icon" type="button" aria-label={`Remove ${label}`} onClick={worksheetCapture.dismiss}><X aria-hidden /></button></div>;
 }
 
 type ComposerDraftControls = { port?: ComposerDraftPort; initialText?: string; onEdit?: (value: string) => void };
@@ -132,7 +142,7 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, previ
   </InputGroupButton>;
   return <div className="hub-composer-wrap">
     <InputGroup aria-label="Message composer" onSubmit={event => { event.preventDefault(); send(); }}>
-      {files.map(attachment)}
+      <CapturedRows preview={preview} />{files.map(attachment)}
       <label className="hub-sr-only" htmlFor={id}>Message Relay</label>
       <InputGroupTextarea id={id} name="message" autoFocus={autoFocus} ref={textarea} autoComplete="off" rows={1} maxLength={4000} placeholder="Ask Relay" value={text} disabled={disabled}
         onChange={event => setText(event.target.value)} onKeyDown={event => handleEnter(event, sendShortcut, send, setText)} />

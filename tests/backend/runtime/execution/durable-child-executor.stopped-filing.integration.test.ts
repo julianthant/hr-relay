@@ -1,0 +1,187 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { afterEach, it, vi } from "vitest";
+import { reconcileExitedWorker } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
+import { buildGateParkSection } from "../../../../src/backend/runs/queries/run-detail/gate-park.js";
+import type { RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail-types.js";
+import { createWriteSequencer } from "../../../../src/backend/runtime/writes/write-sequencer.js";
+import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { runClaim } from "../../../../src/models/run/record.js";
+import { childPrerequisiteModules, childSaveAndFileBatch, childSaveAndFileOwner } from "../../../support/fixtures/child-execution-write-workflow.js";
+import { testAdmittedWorker, testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_EID } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { createWriteFixtureWorld, writeFixtureSessions } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
+import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
+
+const world = createRunExecutorTestWorld();
+afterEach(world.cleanup);
+
+async function parkedSave({ descriptor }: Pick<typeof childSaveAndFileBatch, "descriptor">, stopDuringSave: boolean) {
+  const driver = createWriteFixtureWorld();
+  const { stores, modules } = childPrerequisiteModules(driver);
+  const h = await world.executorHarness({ descriptor, stores, sessions: writeFixtureSessions(driver) });
+  const { database, clock, path, profile } = h.authority;
+  const sequencer = createWriteSequencer({ lifecycle: h.deps.lifecycle, stores, authority: database, sessions: h.manager,
+    emitter: h.deps.emitter, clock, ids: { uuid: randomUUID }, scheduler: h.scheduler, taskDeadlineMs: 60_000,
+    operator: "local-operator", log: h.deps.log });
+  const descriptors = [descriptor, childSaveAndFileBatch.descriptor, ...modules.map(module => module.descriptor)];
+  const resolve = (id: string) => descriptors.find(candidate => candidate.id === id);
+  const execution = canonicalChildExecution({ ...h.deps, writeSequencer: sequencer }, database, path, resolve);
+  const root = execution.start(descriptor, { emplId: WRITE_FIXTURE_EID, text: "Synthetic filing", mode: "ok" }, { dryRun: false });
+  const { runs, writeIntents, writeAttempts } = database.authority;
+  const now = clock.now().toISOString();
+  const command = { family: "run", source: "dashboard", requestedBy: "local-operator", requestedAt: now } as const;
+  const current = (id = root.envelope.runId) => {
+    const run = runs.get(id);
+    assert.ok(run);
+    return run;
+  };
+  const stop = () => assert.equal(execution.kernel.execute({ ...command, commandId: randomUUID(), type: "cancel",
+    target: { runId: root.envelope.runId, expectedVersion: current().version } }).state, "applied");
+  const step = () => execution.step(root, world.SIGNAL);
+
+  driver.probeResults.push(absentProbeEvidence(now));
+  driver.afterCommitClickBeforeTaskSettlement = async () => {
+    if (stopDuringSave) stop();
+    throw new Error("Save response lost");
+  };
+  let stepped = await step();
+  for (let steps = 1; steps < 3 && stepped.outcome.state === "yielded-delegation"; steps++) stepped = await step();
+  assert.equal(stepped.outcome.state, "parked-write");
+  delete driver.afterCommitClickBeforeTaskSettlement;
+  const { runId } = stepped.run.envelope;
+  const member = current(runId);
+  assert.ok(member.lifecycle.state === "parked-write");
+  const intent = writeIntents.get(member.lifecycle.writeIntentId);
+  assert.ok(intent?.status === "parked");
+
+  const answer = (saved: boolean) => {
+    const payload = { occurrenceKeyDigest: intent.idempotencyKeyDigest };
+    const target = { runId, expectedVersion: member.version, writeIntentId: intent.writeIntentId, writeAttemptId: intent.currentAttemptId,
+      intentGeneration: intent.generation, bindingProofDigest: intent.bindingProofDigest };
+    assert.equal(execution.kernel.execute({ ...command, commandId: randomUUID(), target,
+      ...(saved ? { type: "recheck-write", payload: { ...payload, operatorConfirmedSaved: true } } : { type: "resolve-write-absent", payload }) }).state, "applied");
+    driver.probeResults.push(saved ? { state: "present", proof: { transactionId: "T123456" } } : absentProbeEvidence(now));
+  };
+  const notSavedChoice = () => {
+    const response = buildGateParkSection({ runReader: execution.lifecycle, descriptors: { resolve },
+      authority: { getWriteIntent: (id: string) => writeIntents.get(id) }, timeline: database.authority.timelineEvents,
+      projection: { runFold: () => undefined, runLogSnapshot: () => ({ entries: [] }) },
+      canonical: { reader: execution.lifecycle, database, descriptors: { resolve } } } as unknown as RunDetailQueryDeps, runId, "parked-write");
+    assert.ok(response.section === "parked-write");
+    const option = response.payload.decision?.options.find(({ id }) => id === "not-saved");
+    assert.ok(option);
+    return { label: option.label, confirm: option.confirm?.body };
+  };
+  const claimRoot = (poolIndex = 1) => {
+    const runtime = database.authority.runtimeConfig.get();
+    assert.ok(runtime);
+    const { generation, settingsRevision, settingsFingerprint, configFingerprint } = runtime;
+    const { workerId } = testWorkerLifetime(database, descriptor.id, poolIndex);
+    return execution.lifecycle.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId,
+      runtimeConfig: { generation, settingsRevision, settingsFingerprint, configFingerprint } });
+  };
+  const assertCancelled = (id = root.envelope.runId) => {
+    const { lifecycle } = current(id);
+    assert.ok(lifecycle.state === "terminal" && lifecycle.outcome === "cancelled", JSON.stringify(lifecycle));
+  };
+  const clicks = () => driver.events.filter(event => event.startsWith("commit-click:")).length;
+  const assertNothingFiledAgain = () => {
+    assertCancelled(runId);
+    const settled = writeIntents.get(intent.writeIntentId);
+    assert.ok(settled?.status === "retryable" && settled.settlement.state === "operator-confirmed-absent");
+    assert.equal(writeAttempts.listByIntent(intent.writeIntentId).length, 1);
+    assert.equal(clicks(), 1);
+    assert.deepEqual(runs.listChildren(runId), []);
+  };
+  const settleRoot = (poolIndex?: number) => {
+    for (let claims = 0; current().lifecycle.state !== "terminal"; claims++) {
+      assert.ok(claims < 3, "the stopped root must settle");
+      assert.deepEqual(claimRoot(poolIndex), { state: "refused", refusal: { reason: "none-eligible", cancellationSettled: true } });
+    }
+    assertCancelled();
+  };
+  return { driver, database, clock, path, profile, descriptor, execution, runId, intent, current, stop, step, answer, assertCancelled,
+    notSavedChoice, clicks, assertNothingFiledAgain, settleRoot };
+}
+
+it("keeps the answered member's receipt and finishes the stopped batch without admitting a filing", async () => {
+  const f = await parkedSave(childSaveAndFileBatch, true);
+  assert.equal(f.current(f.runId).cancelRequested, true);
+  f.answer(true);
+
+  assert.equal((await f.step()).outcome.state, "abandoned");
+  f.assertCancelled(f.runId);
+  const { writeIntents, writeAttempts, runs, delegationManifests } = f.database.authority;
+  assert.equal(writeIntents.get(f.intent.writeIntentId)?.status, "committed");
+  assert.deepEqual(writeIntents.getPublication(f.intent.writeIntentId)?.ledger.proof.value, { transactionId: "T123456" });
+  assert.equal(writeAttempts.listByIntent(f.intent.writeIntentId).length, 1);
+  assert.equal(f.clicks(), 1);
+  assert.deepEqual(runs.listChildren(f.runId), []);
+  assert.deepEqual(delegationManifests.listByParentRun(f.runId), []);
+  f.settleRoot();
+});
+
+it.each([["batch", childSaveAndFileBatch], ["cascading grandparent", childSaveAndFileOwner("cascade")]] as const)(
+  "saves nothing again when Not saved is answered under a stopped %s", async (_name, compiled) => {
+    const f = await parkedSave(compiled, true);
+    const choice = f.notSavedChoice();
+    assert.equal(choice.label, "Not saved");
+    assert.match(choice.confirm ?? "", /Files nothing; the batch was stopped\.$/u);
+    f.answer(false);
+
+    assert.equal((await f.step()).outcome.state, "abandoned");
+    f.assertNothingFiledAgain();
+    f.settleRoot();
+  });
+
+it.each([["batch that was not stopped", childSaveAndFileBatch, false], ["stopped grandparent that does not cascade", childSaveAndFileOwner("independent"), true]] as const)(
+  "saves again when Not saved is answered under a %s", async (_name, compiled, stopped) => {
+    const f = await parkedSave(compiled, stopped);
+    const choice = f.notSavedChoice();
+    assert.equal(choice.label, "Not saved, write it again");
+    assert.match(choice.confirm ?? "", /files only if the write is absent\.$/u);
+    f.answer(false);
+
+    assert.equal((await f.step()).outcome.state, "yielded-delegation");
+    assert.equal(f.database.authority.writeIntents.get(f.intent.writeIntentId)?.status, "committed");
+    assert.equal(f.database.authority.writeAttempts.listByIntent(f.intent.writeIntentId).length, 2);
+    assert.equal(f.clicks(), 2);
+  });
+
+it("saves nothing again when the batch is stopped between the settled absence and the save", async () => {
+  const f = await parkedSave(childSaveAndFileBatch, false);
+  f.answer(false);
+  f.driver.onPrepare = () => {
+    assert.equal(f.database.authority.writeIntents.get(f.intent.writeIntentId)?.status, "retryable");
+    f.stop();
+  };
+
+  assert.equal((await f.step()).outcome.state, "abandoned");
+  f.assertNothingFiledAgain();
+  f.settleRoot();
+});
+
+it("cancels the member after a crash between its cancel request and its terminal write", async () => {
+  const f = await parkedSave(childSaveAndFileBatch, true);
+  f.answer(false);
+  const terminalize = vi.spyOn(f.execution.lifecycle, "terminalize").mockImplementation(() => { throw new Error("worker exited"); });
+  try {
+    await assert.rejects(f.step());
+  } finally {
+    terminalize.mockRestore();
+  }
+  const interrupted = f.current(f.runId);
+  assert.equal(interrupted.cancelRequested, true);
+  const claim = runClaim(interrupted);
+  assert.ok(claim);
+
+  testAdmittedWorker(f.database, f.clock, { path: f.path, workflow: f.descriptor.id, poolIndex: 2, browserSystems: ["ucpath"] });
+  const { machine, admission } = f.profile;
+  const lock = machine.lifetime;
+  assert.ok(lock instanceof RuntimeLifetimeLock);
+  reconcileExitedWorker({ machine, admission, database: f.database, clock: f.clock, lifecycle: f.execution.lifecycle, lock, workerId: claim.workerId });
+  f.assertNothingFiledAgain();
+  f.settleRoot(2);
+});

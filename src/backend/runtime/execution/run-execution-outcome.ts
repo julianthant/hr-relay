@@ -1,14 +1,21 @@
 import { z } from "zod";
+import { CommandIdSchema, DelegationManifestIdSchema, RunIdSchema } from "../../../rules/identity/ids.js";
 import { WriteIntentParkCodeSchema } from "../../storage/sqlite/write-commit-contracts.js";
-import { RunLifecycleRefusedError, type RunMutationOutcome } from "../../runs/lifecycle/run-record-service.js";
-import { DelegationPendingSchema } from "./durable-child-executor.js";
+import { RunLifecycleRefusedError } from "../../runs/lifecycle/run-lifecycle-outcome.js";
+import type { RunMutationOutcome } from "../../runs/lifecycle/run-record-service.js";
+
+export const DelegationPendingSchema = z.strictObject({
+  state: z.literal("delegation-pending"),
+  runId: RunIdSchema,
+  manifestId: DelegationManifestIdSchema,
+  admissionCommandId: CommandIdSchema,
+});
 
 export const RunExecutionOutcomeSchema = z.discriminatedUnion("state", [
   DelegationPendingSchema.extend({ state: z.literal("yielded-delegation") }),
   z.strictObject({ state: z.literal("done"), runId: z.string().min(1) }),
   z.strictObject({ state: z.literal("failed"), runId: z.string().min(1), failureId: z.string().min(1) }),
   z.strictObject({ state: z.literal("parked-gate"), runId: z.string().min(1), gateId: z.string().min(1) }),
-  // Post-fence parking is already durable; the interpreter must not overwrite it with ordinary failure.
   z.strictObject({
     state: z.literal("parked-write"),
     runId: z.string().min(1),
@@ -20,7 +27,6 @@ export const RunExecutionOutcomeSchema = z.discriminatedUnion("state", [
 ]);
 export type RunExecutionOutcome = z.infer<typeof RunExecutionOutcomeSchema>;
 
-/** The claim is gone — cancelled, swept, or re-owned. Not a failure to settle. */
 export class RunAbandonedError extends Error {
   constructor(message: string) {
     super(message);
@@ -31,7 +37,6 @@ export class RunAbandonedError extends Error {
 export class RunPauseRequestedError extends RunAbandonedError {}
 export class RunCancellationRequestedError extends RunAbandonedError {}
 
-/** The worker's abort of the current step for a pause or stop request it read from the run. */
 export class RunControlAbortError extends Error {
   constructor() {
     super("worker-run-control-current-work");

@@ -67,6 +67,17 @@ describe("workflow descriptor registry", () => {
     }
   });
 
+  it("runs every child-only workflow only as another workflow's delegated child", () => {
+    const children = CHILD_ONLY_WORKFLOW_MODULES.map(module => module.descriptor);
+    const registry = createWorkflowDescriptorRegistry(DESCRIPTORS, children);
+    const delegated = new Set([...DESCRIPTORS, ...children].flatMap(descriptor => descriptorRuntimeNodes(descriptor)
+      .flatMap(node => node.kind === "child-run" ? [String(node.target.id)] : [])));
+    for (const { id } of children) {
+      expect(registry.resolve(id)).toBeUndefined();
+      expect(delegated).toContain(String(id));
+    }
+  });
+
   it("resolves OnBase only as the Emergency Contact member's child and never lists it", () => {
     const children = CHILD_ONLY_WORKFLOW_MODULES.map(module => module.descriptor);
     const registry = createWorkflowDescriptorRegistry(DESCRIPTORS, children);
@@ -106,6 +117,7 @@ describe("workflow descriptor registry", () => {
       "crm-doc-download",
       "emergency-contact",
       "oath-signature",
+      "onbase-lookup",
       "ucpath-check",
     ]);
     expect(WORKFLOW_MODULES.map(({ descriptor }) => String(descriptor.id))).toEqual([
@@ -118,11 +130,12 @@ describe("workflow descriptor registry", () => {
       "crm-doc-download",
       "emergency-contact",
       "oath-signature",
+      "onbase-lookup",
       "ucpath-check",
     ]);
     expect(Object.keys(SERVER_REGISTRY)).toEqual([
       "person-lookup", "ucpath-transaction-lookup", "separations", "onboarding",
-      "work-study", "i9-check-start", "crm-doc-download", "emergency-contact", "oath-signature", "ucpath-check",
+      "work-study", "i9-check-start", "crm-doc-download", "emergency-contact", "oath-signature", "onbase-lookup", "ucpath-check",
     ]);
     for (const descriptor of STEP_PROOF_DESCRIPTORS) {
       expect(() => workflowModuleOf(descriptor.id)).toThrow(/not registered/u);

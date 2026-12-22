@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { it } from "vitest";
 import { runsPlugin } from "../../../../../src/backend/assistant/plugins/runs/index.js";
 import { AssistantToolRefusal } from "../../../../../src/backend/assistant/plugins/plugin.js";
+import type { OnbaseLookupResultValue } from "../../../../../src/models/systems/onbase/read-documents.js";
 import type { AssistantPluginDeps } from "../../../../../src/backend/assistant/plugins/registry.js";
 import { AssistantSmartHrLookupResult } from "../../../../../src/backend/assistant/ucpath-check-evidence.js";
 import { createAssistantReferenceTable, maskOperatorText } from "../../../../../src/backend/assistant/references.js";
@@ -162,6 +163,45 @@ it("keeps an empty timeline readable without inventing step metadata", async () 
 it("refuses a stale selected run before returning its step names", async () => {
   await assert.rejects(logs(failedRun(), 2).read(5),
     (error: unknown) => error instanceof AssistantToolRefusal && error.code === "ASSISTANT_READ_STALE");
+});
+
+it("reads only the bounded OnBase lookup proof for the selected run revision", async () => {
+  const fixture = failedRun();
+  const detail = RunDetailWireSchema.parse({ ...fixture, header: { ...fixture.header, workflowId: "onbase-lookup",
+    status: "done" }, outcome: { state: "terminal", result: "verified-done", completedAt: AT } });
+  const proof = { state: "unknown", comparisonMode: "exact-page", reason: "retrieval-incomplete" } as const;
+  const privateProof = { ...proof, pageSha256: "a".repeat(64), name: "Private Example", emplId: "10000001" };
+  let result: OnbaseLookupResultValue = proof;
+  const unused = () => { throw new Error("unexpected read"); };
+  const onbaseLookupResult = (id: string, version: number) => {
+    assert.equal(id, detail.runId);
+    assert.equal(version, detail.rowRevision);
+    return result;
+  };
+  const tool = runsPlugin({
+    onbaseLookupResult, runDetail: () => detail,
+    search: () => CrossDateSearchPageSchema.parse({ wireVersion: 1, generatedAt: AT, totalMatches: 0, results: [],
+      snapshot: { authorityGeneration: 1, order: CROSS_DATE_SEARCH_ORDER, token: "signed-snapshot" },
+      coverage: { matched: 0, subjectUnavailable: 0, actorUnavailable: 0, candidateLimit: 10000 }, nextCursor: { state: "absent", reason: "end" } }),
+    ucpathCheckResult: unused, runReferenceLabel: unused, findLookupRuns: unused, notifications: unused, workbooks: unused,
+    attachment: unused, settings: unused, facts: unused,
+  }, id => id).tools.find(candidate => candidate.name === "read_run");
+  assert.ok(tool?.kind === "read");
+  assert.match(tool.description, /Presence mode searched by employee and document type, whatever the document name/u);
+  const references = createAssistantReferenceTable(3);
+  const run = references.issue("R", detail.runId, "selected run", { expand: detail.runId, version: detail.rowRevision });
+  const context = { references, signal: new AbortController().signal, actorId: "local-operator", conversationId: randomUUID(),
+    operatorText: "", assertCurrent() {}, assertRetainedCurrent() {} };
+  const read = () => tool.invoke({ run, payPath: null }, context);
+  const expected = { run, workflow: "onbase-lookup", person: null, status: "done", attempt: 1, version: 3,
+    gate: { state: "absent", label: null, resolution: null, reason: null },
+    outcome: { state: "terminal", result: "verified-done", dryRunPreview: false, completedAt: AT, reason: null },
+    failure: null, ucpathCheck: null, onbaseLookup: proof };
+  assert.deepEqual(await read(), expected);
+  result = { state: "exact-page-absent", comparisonMode: "exact-page" };
+  assert.deepEqual(await read(), { ...expected, onbaseLookup: result });
+  result = privateProof;
+  await assert.rejects(read(), (error: unknown) => error instanceof AssistantToolRefusal && error.code === "ASSISTANT_READ_UNAVAILABLE");
 });
 
 it("passes the exact employee and position to the retained PayPath reader for a current run reference", async () => {
