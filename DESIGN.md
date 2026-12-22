@@ -294,7 +294,7 @@ when it changes what the operator should do.
   what is off.
 - A dashboard whose environment cannot be read says "Dashboard environment is unavailable." once per
   page, in an info `Banner`: a band above Queue and Logs, a card below the title of General, Account
-  and Keyboard. While the environment is still loading, controls are locked and nothing says why.
+  and Keyboard. While the environment is still loading, controls are locked and no notice shows.
   Every reason comes from `READ_ONLY_REASONS` (`state/dashboard-access-model.ts`).
 - Never give `Banner` or `Notice` a danger tone, and keep their tone a literal
   (`tests/architecture/dashboard/dashboard-consistency.test.ts`).

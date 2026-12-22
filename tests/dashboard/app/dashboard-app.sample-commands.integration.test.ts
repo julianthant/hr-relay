@@ -137,7 +137,8 @@ it("leaves queue controls blocked until an installed environment recovers", asyn
     assert.ok(node);
     return node;
   };
-  const sentences = () => document.body.textContent?.match(/Dashboard environment is unavailable\./gu)?.length ?? 0;
+  const count = (node: Element | null) => node?.textContent?.match(/Dashboard environment is unavailable\./gu)?.length ?? 0;
+  const sentences = () => count(document.body) - count(document.querySelector("#hub-shell-assistant[hidden]"));
   assert.ok(pause().disabled);
   assert.equal(sentences(), 0, "loading is not a failure");
   assert.equal(writes.length, 0);
@@ -164,7 +165,8 @@ it("keeps the Assistant locked without a notice while the environment is still l
   await click(launcher);
   const panel = await vi.waitFor(() => {
     const node = document.querySelector("#hub-panel-assistant");
-    assert.ok(node?.querySelector("textarea"));
+    assert.ok(node);
+    assert.ok(node.querySelector("textarea"));
     return node;
   });
   assert.ok(panel.querySelector("textarea")?.disabled);
