@@ -21,7 +21,7 @@ import { readPanel } from "./run-detail-reads.js";
 export { readRunAttemptHistoryBody } from "./run-detail/read-lane.js";
 export { availableSections } from "./run-detail/availability.js";
 export { buildRunSection, readRunSection } from "./run-sections.js";
-export { resolveGateArmAnswer, resolveIdentityGateAnswer } from "./run-detail/gate-park.js";
+export { resolveGateArmAnswer, resolveIdentityGateAnswer, resolveSavedWriteAnswer } from "./run-detail/gate-park.js";
 export type { RunLogScanEntry, RunNoteScanEntry, RunNoteScanCache } from "./run-logs.js";
 export type {
   RunDetailTrustDeps,
@@ -140,7 +140,6 @@ export function buildRunDetail(
   }, authority, id => deps.authority.getRun(id));
 }
 
-export { runLevelDecision } from "./run-detail-content.js";
 
 export async function readRunDetailBody(deps: RunDetailQueryDeps, runId: string, signal?: AbortSignal, tab?: string): Promise<string> {
   const captures = await readRunCaptureAvailability(deps, runId, signal);

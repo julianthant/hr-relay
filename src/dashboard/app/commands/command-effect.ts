@@ -77,7 +77,10 @@ async function verifyRun(client: DashboardClient, day: string, request: RunReque
   switch (request.type) {
     case "resolve-workbook-reference-row": return verifyReferenceRow(client, request, reply);
     case "resolve-workbook-row": return verifyWorkbookRow(client, request, reply);
-    case "recheck-write": case "resolve-write-absent": case "fail-read-back": return verifyWriteDecision(client, request, reply);
+    case "answer-parked-write":
+    case "recheck-write":
+    case "resolve-write-absent":
+    case "fail-read-back": return verifyWriteDecision(client, request, reply);
     case "retry": return verifyRetry(client, request, reply, () => openQueueReadback(client, day));
     case "delete": return verifyDelete(client, request, reply);
     default: return verifyRunRow(client, request, reply, await openQueueReadback(client, day));

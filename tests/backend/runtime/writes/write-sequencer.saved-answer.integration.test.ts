@@ -1,0 +1,299 @@
+import assert from "node:assert/strict";
+import { afterEach, describe, it, vi } from "vitest";
+import * as buildId from "../../../../src/backend/runtime/build-id.js";
+import { runClaim } from "../../../../src/models/run/record.js";
+import { settledSaveDecisions } from "../../../../src/backend/runs/decisions/decision-answer.js";
+import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-lifecycle-outcome.js";
+import { savedObservationSource, type SavedRecordIdentity } from "../../../../src/models/task/write-safety.js";
+import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
+import { observationLeafPaths } from "../../../../src/models/events/data-observation-origin.js";
+import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
+import { FingerprintSchema, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
+import { deriveIdempotencyKeyDigest, WriteIntentRecordSchema } from "../../../../src/rules/write-safety/write-safety.js";
+import { savedAnswerFenceRefusal } from "../../../../src/rules/write-safety/parked-resolution.js";
+import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import {
+  absentProbeEvidence, matchingWriteCommit, WriteFixtureProofSchema, unknownProbeVerdict, WRITE_FIXTURE_EID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import { prerequisiteWriteFixture } from "../../../support/fixtures/write-prerequisite-fixtures.js";
+import { createTypedRecheckWorld, termination, TYPED_RECEIPT } from "../../../support/helpers/backend/typed-recheck-world.js";
+import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
+
+const { cleanup, roundTrip, parkedIntent, resolutionCommand } = createParkedWriteRoundTripTestWorld();
+const receipt = { transactionId: "T123456", documentNumber: WRITE_FIXTURE_EID };
+const OTHER_EID = "10000002";
+const OTHER_KEY = "write-fixture:other-record";
+const { typedRecheck, answerSaved, cleanup: disposeCompositions } = createTypedRecheckWorld();
+afterEach(async () => {
+  await disposeCompositions();
+  await cleanup();
+});
+
+function identifyReceipt(proof: ReturnType<typeof WriteFixtureProofSchema.parse>): SavedRecordIdentity {
+  return ["ucpath", "synthetic-write", proof.documentNumber ?? "", proof.transactionId];
+}
+
+function unattributedCommit(afterRead: () => void = () => undefined, optedIn = true) {
+  const { id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example } = matchingWriteCommit(false);
+  const { completion, idempotency, matchesRetainedProof } = writeSafety;
+  return defineTaskContract({ id, title, effect, input, output, errorCodes, subject, scenarios, example,
+    writeSafety: { completion, idempotency, ...(optedIn ? { savedRecovery: {
+      membership: "complete-and-stable", identify: identifyReceipt, observations: [
+        savedObservationSource(WriteFixtureProofSchema, proof => [identifyReceipt(proof)]),
+      ],
+    } } : {}), matchesRetainedProof: (request, proof) => {
+      afterRead();
+      return matchesRetainedProof?.(request, proof) === true;
+    } } });
+}
+
+async function parkedWorld(afterRead?: () => void, optedIn = true, replay: "checkpoint" | "always-rerun" = "always-rerun",
+  park = (h: Awaited<ReturnType<typeof roundTrip>>) => h.park()) {
+  const commit = unattributedCommit(afterRead, optedIn);
+  const { descriptor } = prerequisiteWriteFixture(replay, () => String(WRITE_FIXTURE_EID), commit);
+  const h = await roundTrip(descriptor, undefined, descriptor, commit);
+  assert.equal((await park(h)).outcomes[0]?.state, "parked-write");
+  const original = parkedIntent(h.database);
+  assert.ok(original.status === "parked");
+  const request = (saved = true) => {
+    const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.ok(run);
+    const command = resolutionCommand("recheck-write", { runId: run.envelope.runId, expectedVersion: run.version,
+      writeIntentId: original.writeIntentId, intentGeneration: original.generation }, {});
+    const plain = { ...command, payload: { occurrenceKeyDigest: original.idempotencyKeyDigest } };
+    assert.equal(h.kernel.execute(saved ? command : plain).state, "applied");
+    h.world.events.length = 0;
+  };
+  const assertHeld = () => {
+    const held = parkedIntent(h.database);
+    assert.ok(held.status === "parked" && held.recheck === undefined);
+    assert.equal(held.generation, original.generation);
+    assert.equal(h.database.authority.writeAttempts.listByIntent(original.writeIntentId).length, 1);
+    assert.equal(h.world.events.some(event => /prepare|stage|fence|commit-click/u.test(event)), false);
+    return held;
+  };
+  return { h, original, request, assertHeld };
+}
+
+type World = Awaited<ReturnType<typeof parkedWorld>>;
+
+function recordObserved({ h, original }: World) {
+  const { completion } = unattributedCommit().writeSafety;
+  assert.equal(h.database.authority.writeIntents.recordObservedPresent(WriteIntentRecordSchema.parse({
+    writeIntentId: "90000000-0000-4000-8000-000000000001", workflowId: original.workflowId, itemId: original.itemId,
+    taskId: original.taskId, system: original.system, idempotencyKey: OTHER_KEY,
+    idempotencyKeyDigest: deriveIdempotencyKeyDigest(original.system, OTHER_KEY), generation: 1, status: "observed-present",
+    observedProof: { schemaHash: deriveSchemaHash(completion.proofSchema, "output"), value: receipt },
+    observedAt: WRITE_FIXTURE_NOW, version: 1, createdAt: WRITE_FIXTURE_NOW, updatedAt: WRITE_FIXTURE_NOW,
+  })).state, "recorded-observed-present");
+}
+
+function requestStop({ h }: World) {
+  const current = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(current);
+  requireLifecycleApplied(testRunService(h.database, h.clock).transition({
+    commandId: "90000000-0000-4000-8000-000000000002", runId: WRITE_FIXTURE_RUN_ID, expectedVersion: current.version,
+    lifecycle: { state: "terminal", outcome: "cancelled", endedAt: h.clock.now().toISOString() },
+  }));
+}
+
+describe("the operator's Saved answer", () => {
+  it("settles one matching record as the operator's confirmation and submits nothing", async () => {
+    const { h, original, request } = await parkedWorld();
+    request();
+    h.world.probeResults.push({ state: "present", proof: receipt });
+
+    assert.equal((await h.resume()).outcomes[0]?.state, "done");
+
+    const settled = parkedIntent(h.database);
+    assert.ok(settled.status === "committed");
+    assert.equal(settled.generation, original.generation);
+    const { authority } = h.database;
+    const publication = authority.writeIntents.getPublication(original.writeIntentId);
+    assert.equal(publication?.ledger.proofSource, "operator-attestation");
+    assert.ok(publication.checkpoint.provenance.every(({ source }) => source === "operator"));
+    const command = authority.commands.get(settled.resolution?.commandId ?? "");
+    assert.ok(command?.type === "recheck-write" && command.payload.operatorConfirmedSaved === true);
+    assert.equal(authority.writeAttempts.listByIntent(original.writeIntentId)[0]?.outcome.state, "parked");
+    assert.equal(h.world.events.some(event => event.startsWith("commit-click")), false);
+  });
+
+  it("keeps a write from an earlier build parked and records why Saved cannot confirm it", async () => {
+    const { h, request, assertHeld } = await parkedWorld();
+    request();
+    const updatedBuild = vi.spyOn(buildId, "currentBuildId").mockReturnValue(FingerprintSchema.parse("b".repeat(64)));
+    try {
+      assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+      const held = assertHeld();
+      assert.deepEqual(h.world.events, []);
+      assert.equal(held.message, "Saved cannot confirm a write parked by an earlier Relay build.");
+    } finally {
+      updatedBuild.mockRestore();
+    }
+  });
+
+  it.each(["Saved", "Not saved"] as const)("settles %s when the worker renews its claim during the read", async answer => {
+    const { h, original, request } = await parkedWorld();
+    if (answer === "Saved") request();
+    else {
+      const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+      assert.ok(run);
+      assert.equal(h.kernel.execute(resolutionCommand("resolve-write-absent", { runId: run.envelope.runId,
+        expectedVersion: run.version, writeIntentId: original.writeIntentId, intentGeneration: original.generation }, {})).state, "applied");
+      delete h.world.commitThrows;
+      h.world.commitOutput = receipt;
+    }
+    h.world.events.length = 0;
+    h.world.onProbe = () => {
+      const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+      assert.ok(run);
+      const claim = runClaim(run);
+      assert.ok(claim);
+      const { workerId, claimGeneration } = claim;
+      const renewal = h.database.authority.runs.renewClaim({ runId: run.envelope.runId, claim: { workerId, claimGeneration }, now: h.clock.now().toISOString() });
+      assert.equal(renewal.state, "renewed");
+    };
+    h.world.probeResults.push(answer === "Saved" ? { state: "present", proof: receipt } : absentProbeEvidence(WRITE_FIXTURE_NOW));
+    assert.equal((await h.resume()).outcomes[0]?.state, "done");
+    const settled = parkedIntent(h.database);
+    assert.equal(settled.status, "committed");
+    assert.equal(settled.generation, answer === "Saved" ? 1 : 2);
+    assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, answer === "Saved" ? 0 : 1);
+  });
+
+  it("refuses an unproved retry settlement without changing the parked intent", async () => {
+    const { h, original } = await parkedWorld();
+    const request = { writeIntentId: original.writeIntentId, generation: original.generation, expectedVersion: original.version, now: WRITE_FIXTURE_NOW };
+    const intents = h.database.authority.writeIntents;
+    for (const state of ["unknown", "safe-to-retry", "operator-confirmed-absent"]) {
+      assert.throws(() => intents.settleRetryable({ ...request, settlement: { state, writeIntentId: original.writeIntentId, generation: original.generation } }));
+      assert.deepEqual(intents.get(original.writeIntentId), original);
+    }
+  });
+
+  it("leaves a contract without Saved opt-in parked before a fresh read", async () => {
+    const { h, request, assertHeld } = await parkedWorld(undefined, false);
+    request();
+    h.world.probeResults.push({ state: "present", proof: receipt });
+    assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+    assert.equal(h.world.probeResults.length, 1);
+    assert.match(assertHeld().message, /cannot confirm this write from its read/u);
+  });
+
+  it.each([
+    [2, "always", false, /fenced again/u],
+    [1, "always", true, /source-bound repeat/u],
+    [1, "on-retry", false, /without a complete pre-write read/u],
+  ] as const)("refuses fence generation %s, policy %s, source-bound %s when absence is unproved", async (generation, probePolicy, sourceBound, reason) => {
+    const { original } = await parkedWorld();
+    const refusal = savedAnswerFenceRefusal({ writeSafety: unattributedCommit().writeSafety,
+      intent: { ...original, generation: PositiveIntSchema.parse(generation) }, probePolicy, sourceBound });
+    assert.ok(refusal !== undefined);
+    assert.match(refusal, reason);
+  });
+
+  it("never settles a match when the command carries no Saved answer", async () => {
+    const { h, request, assertHeld } = await parkedWorld();
+    request(false);
+    h.world.probeResults.push({ state: "present", proof: receipt });
+    assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+    assertHeld();
+  });
+
+  it.each([
+    ["none", () => absentProbeEvidence(WRITE_FIXTURE_NOW)],
+    ["several", () => ({ state: "ambiguous", matches: 2, observedAt: WRITE_FIXTURE_NOW, queryDigest: "a".repeat(64),
+      evidence: ["observation:90000000-0000-4000-8000-000000000003", "observation:90000000-0000-4000-8000-000000000004"] })],
+    ["an unclear read", () => unknownProbeVerdict(WRITE_FIXTURE_NOW)],
+    ["a conflicting record", () => ({ state: "present", proof: { ...receipt, documentNumber: OTHER_EID } })],
+    ["an unreadable record", () => ({ state: "present", proof: {} })],
+  ] as const)("keeps the write parked when Relay finds %s", async (_case, verdict) => {
+    const { h, request, assertHeld } = await parkedWorld();
+    request();
+    h.world.probeResults.push(verdict());
+    assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+    assertHeld();
+  });
+
+  it("reads nothing when the original input cannot be confirmed", async () => {
+    const { h, request, assertHeld } = await parkedWorld(undefined, true, "checkpoint", owner => {
+      owner.world.afterCommitClickBeforeTaskSettlement = async () => {
+        const original = parkedIntent(owner.database);
+        const checkpoints = owner.database.authority.runCheckpoints;
+        const earlier = checkpoints.listByItem(original.workflowId, original.itemId).find(({ nodeId }) => nodeId === "eligible");
+        assert.ok(earlier);
+        assert.equal(checkpoints.insert({ ...earlier, claimGeneration: earlier.claimGeneration + 1,
+          output: { ...earlier.output, value: { eid: OTHER_EID } } }).state, "inserted");
+        throw new Error("Save response lost");
+      };
+      return owner.park(false);
+    });
+    request();
+    h.world.probeResults.push({ state: "present", proof: receipt });
+    assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+    assert.equal(h.world.probeResults.length, 1);
+    assert.equal(assertHeld().message, "Relay could not confirm what the original attempt tried to write, so it did not check. The write stays parked.");
+  });
+
+  it("keeps the write parked when the record already belongs to another write", async () => {
+    const world = await parkedWorld();
+    recordObserved(world);
+    world.request();
+    world.h.world.probeResults.push({ state: "present", proof: receipt });
+    assert.equal((await world.h.resume()).outcomes[0]?.state, "parked-write");
+    assert.equal(world.assertHeld().message, "Relay found a matching record, but it already belongs to another saved write. The write stays parked.");
+  });
+
+  it("keeps the write parked when an earlier step had already read the record", async () => {
+    const { h, original, request, assertHeld } = await parkedWorld();
+    const { runCheckpoints } = h.database.authority;
+    const earlier = runCheckpoints.listByItem(original.workflowId, original.itemId).find(({ nodeId }) => nodeId === "confirmed");
+    assert.ok(earlier);
+    const origin = earlier.observationOrigins?.[0]?.origin;
+    assert.ok(origin);
+    assert.equal(runCheckpoints.insert({ ...earlier, nodeId: "earlier-read",
+      output: { schemaHash: deriveSchemaHash(WriteFixtureProofSchema, "output"), value: receipt },
+      observationOrigins: observationLeafPaths(receipt).map(path => ({
+        path, origin: { ...origin, nodeId: "earlier-read", field: String(path[0]), path: [] },
+      })),
+    }).state, "inserted");
+    request();
+    h.world.probeResults.push({ state: "present", proof: receipt });
+    assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+    assert.equal(assertHeld().message, "Relay found a record indistinguishable from one it read before this write was sent. The write stays parked.");
+  });
+
+  it("refuses a termination's Saved answer without its transaction ID", async () => {
+    const { state, intent, original } = await answerSaved({ operatorConfirmedSaved: true });
+    assert.equal(state, "rejected");
+    assert.deepEqual(intent, original);
+  });
+
+  it("keeps a termination parked when an older command names the exact ID without the Saved answer", async () => {
+    const { h, intent, settled } = await typedRecheck([termination()], { answer: { transactionId: TYPED_RECEIPT.transactionId } });
+    assert.ok("error" in settled);
+    assert.equal(h.database.authority.writeIntents.get(intent.writeIntentId)?.status, "parked");
+  });
+
+  it("parks when Stop lands after the read and before the answer is recorded", async () => {
+    const world: World = await parkedWorld(() => { requestStop(world); });
+    world.request();
+    world.h.world.probeResults.push({ state: "present", proof: receipt });
+    await world.h.resume();
+    assert.notEqual(parkedIntent(world.h.database).status, "committed");
+    assert.equal(world.h.world.events.some(event => event.startsWith("commit-click")), false);
+  });
+
+  it("serves the answer as the operator's confirmation", async () => {
+    const { h, request } = await parkedWorld();
+    request();
+    h.world.probeResults.push({ state: "present", proof: receipt });
+    await h.resume();
+    const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.ok(run);
+    const decision = settledSaveDecisions(h.database.authority, run, () => "Operator")[0]?.decision;
+    assert.ok(decision);
+    assert.deepEqual(decision.answer?.actor, { kind: "person", name: "Operator" });
+    assert.equal(decision.options[0]?.hint, "Confirmed by the operator. Relay found one matching record but did not prove that this run made it.");
+  });
+});

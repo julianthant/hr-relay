@@ -510,7 +510,7 @@ it("rechecks a lost receipt against the approved child without another admission
   const command = { commandId: randomUUID(), family: "run", type: "recheck-write", source: "dashboard", requestedBy: "local-operator",
     requestedAt: f.clock.now().toISOString(), target: { runId: run.envelope.runId, expectedVersion: run.version,
       writeIntentId: intent.writeIntentId, intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId,
-      bindingProofDigest: intent.bindingProofDigest }, payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest } };
+      bindingProofDigest: intent.bindingProofDigest }, payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest, operatorConfirmedSaved: true } };
   assert.equal(f.execution.kernel.execute(command).state, "applied");
   const verifier = f.execution.childRuns.verifyRetainedChild?.bind(f.execution.childRuns);
   assert.ok(verifier);

@@ -121,6 +121,11 @@ export async function tracedStatements(): Promise<Map<string, Set<string>>> {
     const record = (workload: string, work: () => void) => {
       for (const { sql } of traceSqliteStatements(work).statements) addStatement(statements, sql, `traced: ${workload}`);
     };
+    const [run] = fixture.reader.authority.runs.listPage({ offset: 0, limit: 1 });
+    if (run === undefined) throw new Error("The query audit needs a seeded run.");
+    record("write intents by run", () => {
+      fixture.reader.authority.writeIntents.listByRun(run.envelope.runId);
+    });
     for (const [id, read] of Object.entries(STORAGE_READS)) record(`dashboard ${id}`, () => { read.read(fixture); });
     for (const kind of ["heartbeat", "completion"] as const) {
       record(`worker ${kind}`, () => {
