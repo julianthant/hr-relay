@@ -75,11 +75,11 @@ export const helpTopics: readonly Topic[] = [
       "enable the Full access option in the composer, which lets the Assistant start supported dry runs without asking." },
   { title: "Credentials", source: "Settings → Account",
     terms: "credentials protected values account settings sign in duo timekeeper",
-    detail: "Open Settings → Account for Relay sign-in details, UCPath credentials, workflow configuration (timekeeper name and initials) and Duo security keys. " +
+    detail: "Open Settings → Account for your UCSD username and password, workflow configuration (timekeeper name and initials) and Duo security keys. " +
       "The Assistant cannot read or provide protected values." },
   { title: "Settings search", source: "Settings → Search",
     terms: "settings search preference field setting find",
-    detail: "Use Search at the top of the Settings sidebar to jump to a setting, or choose a page under Personal, Data or Help." },
+    detail: "Use Search at the top of the Settings sidebar to jump to a setting, or choose a page under Workspace, Data or Help." },
   { title: "Spreadsheets library", source: "Settings → Spreadsheets",
     terms: "spreadsheet spreadsheets workbook worksheet mapping library import download",
     detail: "Open Settings → Spreadsheets (or choose Spreadsheets in Search) to browse, search, filter and import workbooks, view sheets and edit column mappings." },
