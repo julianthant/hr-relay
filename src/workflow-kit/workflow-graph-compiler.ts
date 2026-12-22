@@ -142,6 +142,13 @@ function emitNode(builder: RuntimeFlowBuilder, entry: Exclude<RuntimeEntry, Para
   });
 }
 
+export class WorkflowExecutionOrderError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "WorkflowExecutionOrderError";
+  }
+}
+
 export function executionEntries(definition: WorkflowDefinition): readonly RuntimeEntry[] {
   const { steps, referenceCheck } = definition;
   const authored = flattenEntries(steps) as readonly RuntimeEntry[];
@@ -149,7 +156,7 @@ export function executionEntries(definition: WorkflowDefinition): readonly Runti
   const generated = steps.find(([group, entries]) => group.key === REFERENCE_CHECK_STEP.key && entries.every(({ id }) => isReferenceStage(id)));
   if (generated === undefined) return authored;
   const stages = Map.groupBy(generated[1] as readonly RuntimeEntry[], entry => referenceStageSource(entry.id));
-  return [
+  const order = [
     ...(stages.get(undefined) ?? []),
     ...(referenceCheck.lookupName === undefined ? [] : stages.get(REFERENCE_LOOKUP_NODE) ?? []),
     ...steps.filter(step => step !== generated).flatMap(([, entries]) => (entries as readonly RuntimeEntry[]).flatMap(entry => {
@@ -157,6 +164,12 @@ export function executionEntries(definition: WorkflowDefinition): readonly Runti
       return [...operation, ...operation.flatMap(node => stages.get(node.id) ?? [])] as readonly RuntimeEntry[];
     })),
   ];
+  if (order.length !== authored.length) {
+    const emitted = new Set(order.map(({ id }) => id));
+    const omitted = authored.find(({ id }) => !emitted.has(id));
+    throw new WorkflowExecutionOrderError(`workflow ${definition.id} omitted generated stage "${omitted?.id ?? "unknown"}"`);
+  }
+  return order;
 }
 
 function assertExecutionOrder(
