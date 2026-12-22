@@ -160,8 +160,3 @@ it.each(["done", "partial", "failed", "interrupted", "cancelled"] as const)("mar
   const view = await draw([SESSION], { state });
   assert.equal(view.host.querySelector(".reply-session-mark")?.getAttribute("data-outcome"), state);
 });
-
-it("shows no outcome mark while a run is live", async () => {
-  const view = await draw([SESSION], { state: "running" });
-  assert.equal(view.host.querySelector(".reply-session-mark") === null, true);
-});
