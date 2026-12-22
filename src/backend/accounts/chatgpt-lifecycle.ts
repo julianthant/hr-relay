@@ -3,7 +3,6 @@ import { type ChatGptAccountState, type ChatGptSignedOut, ChatGptImageMediaTypeS
 import { z } from "zod";
 import { ResponsesModelSchema } from "./chatgpt-responses-decoder.js";
 import type { ChatGptCredentialRecord } from "../storage/configuration/chatgpt-credential-repository.js";
-import { randomUUID } from "node:crypto";
 
 export const AUTH = "https://auth.openai.com", RESOURCE = "https://api.openai.com/v1";
 
@@ -89,10 +88,6 @@ export interface ChatGptAccountAuthority {
   readonly revision: number | null;
   readonly attemptGeneration: number;
   readonly availability: "available" | "signed-out" | "expired" | "pending" | "closed" | "unavailable" | "disabled" | "limit-reached";
-}
-
-export function forgotten(record: ChatGptCredentialRecord): ChatGptCredentialRecord {
-  return { ...record, revision: record.revision + 1, hostId: `urn:uuid:${randomUUID()}`, clientId: null, registration: null, session: null };
 }
 
 function updateAttempt(state: ChatGptLifecycle, event: Extract<ChatGptLifecycleEvent, { attempt: ChatGptAttempt }>): ChatGptLifecycle {

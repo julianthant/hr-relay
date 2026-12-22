@@ -11,6 +11,10 @@ runs, history, settings, credentials and keys. Once Relay confirms erasure, the 
 blank workspace. A refusal, pending result, incomplete closure or unconfirmed erasure keeps the erase control locked.
 I use Reload to check the workspace before continuing, and restart Relay first if closure is incomplete.
 Relay does not repeat the erase request.
+
+If Relay stops before the erasure begins, the next start finishes it. If it cannot, my workspace opens
+unchanged with a notice that says why my account was not deleted and whether the Assistant connection ended.
+The notice stays until I dismiss it. Stopped runs stay stopped until I resume them.
 I keep the original store and any recovery evidence intact until Relay confirms the outcome.
 Removing a local key does not remove the device from Duo.
 

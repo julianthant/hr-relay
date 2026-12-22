@@ -1,3 +1,4 @@
+import type { AccountDeletionCommit } from "../../../../models/profiles/account-deletion-notice.js";
 import { recordDashboardStopFailure } from "../../bootstrap/process-crash.js";
 import { DashboardShutdownCompletedWithErrors } from "../runtime-composition.js";
 import { ProfileOnboardingBrowserFailureCodeSchema } from "../../../../models/profiles/public-profile.js";
@@ -125,7 +126,7 @@ export function composeDashboardShutdown(input: ShutdownInput): DashboardRuntime
     port: server.port,
     notificationStatus: notificationObserver.status,
     noteWriter,
-    async drainForLogout(commit?: () => void): Promise<void> {
+    async drainForLogout(commit?: AccountDeletionCommit): Promise<void> {
       await profile.runtime.logout.drainForLogout(profile.token, commit === undefined ? undefined : { close: input.stopLogWriter, commit });
       if (commit === undefined) await input.stopLogWriter();
     },

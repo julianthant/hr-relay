@@ -132,7 +132,7 @@ for (const outcome of ["refused", "error", "busy", "cancelling", "lost"] as cons
   const message = outcome === "lost" ? "Relay couldn’t confirm data erasure. Reload Relay to check the workspace."
     : outcome === "cancelling" ? "Data erasure is still pending. Reload Relay to check the workspace."
       : outcome === "busy" ? "Wait for Relay to finish the current operation. Reload Relay to check the workspace."
-        : "Data erasure did not finish. Quit Relay completely, then reopen it. Reload is only for checking the workspace after Relay reopens.";
+        : "Relay couldn’t finish deleting the account or confirm what was removed, so the workspace stays closed. Quit Relay completely, then reopen it. Reload is only for checking the workspace after Relay reopens.";
   await vi.waitFor(() => assert.equal(document.activeElement?.textContent, message));
   assert.equal(button("Reload").disabled, false);
   assert.equal(document.querySelector('[aria-label="Duo security keys"] button[aria-label="Retry"]') === null, true);

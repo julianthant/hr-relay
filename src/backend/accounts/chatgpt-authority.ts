@@ -1,8 +1,8 @@
 import type { AccountContext } from "./chatgpt-context.js";
 import type { ChatGptInferenceDiagnostic } from "../../models/events/timeline.js";
 import { randomUUID } from "node:crypto";
-import { ChatGptAccountError, ChatGptResourceClosureUnprovedError, ChatGptDeliveryUncertainError, fault, forgotten, type ChatGptAccountAuthority, nextChatGptLifecycle, PLAN_SCOPES } from "./chatgpt-lifecycle.js";
-import { ChatGptCredentialError, type ChatGptCredentialTransaction, type ChatGptCredentialRecord } from "../storage/configuration/chatgpt-credential-repository.js";
+import { ChatGptAccountError, ChatGptResourceClosureUnprovedError, ChatGptDeliveryUncertainError, fault, type ChatGptAccountAuthority, nextChatGptLifecycle, PLAN_SCOPES } from "./chatgpt-lifecycle.js";
+import { ChatGptCredentialError, forgotten, type ChatGptCredentialTransaction, type ChatGptCredentialRecord } from "../storage/configuration/chatgpt-credential-repository.js";
 import type { RuntimeAdmission } from "../storage/admission/admission.js";
 import { requireRuntimeAdmission } from "../storage/admission/admission-identity.js";
 import type { ChatGptAccountState, ChatGptSignedOut, ChatGptAccountStatus } from "../../models/dashboard/chatgpt-account.js";
@@ -108,7 +108,7 @@ async function revoke(ctx: AccountContext, prepared: Parameters<typeof request>[
   }
 }
 
-export async function disconnect(ctx: AccountContext, prepareBoundary?: () => Promise<() => void>): Promise<ChatGptSignedOut> {
+export async function disconnect(ctx: AccountContext, prepareBoundary?: () => Promise<(remoteRevocation: ChatGptSignedOut["remoteRevocation"]) => void>): Promise<ChatGptSignedOut> {
   active(ctx);
   const attempt = ctx.lifecycle.phase === "signing-in" ? ctx.lifecycle.attempt : undefined, lifetime = Promise.withResolvers<PromiseSettledResult<ChatGptSignedOut>>();
   ctx.lifecycle = nextChatGptLifecycle(ctx.lifecycle, { kind: "sign-out", lifetime: lifetime.promise });
@@ -132,12 +132,12 @@ export async function disconnect(ctx: AccountContext, prepareBoundary?: () => Pr
       const replacement = current === undefined || current.registration === null && current.clientId === null
         ? undefined : { record: forgotten(current), revision: current.revision };
       assertResourceClosure(ctx); assertCurrent();
+      let remoteRevocation: ChatGptSignedOut["remoteRevocation"] = renewable ? "unconfirmed" : "not-needed";
       if (commit !== undefined) {
-        commit();
+        commit(remoteRevocation);
         ctx.rejectedSessionToken = undefined;
         ctx.planFailureToken = undefined;
       }
-      let remoteRevocation: ChatGptSignedOut["remoteRevocation"] = renewable ? "unconfirmed" : "not-needed";
       if (prepared?.kind === "prepared") {
         remoteRevocation = await revoke(ctx, prepared.request, assertCurrent);
         assertCurrent(); assertResourceClosure(ctx);

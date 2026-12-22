@@ -1,10 +1,12 @@
 import { join } from "node:path";
 import { z } from "zod";
+import type { AssistantDisconnect } from "../../../../models/profiles/account-deletion-notice.js";
 import type { ProfileRegistryDocument } from "../../../../models/profiles/profile.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { assertMaintenanceCustodyAvailable } from "../../maintenance/custody-availability.js";
 import { AccountDeletionSchema, assertAccountDeletionRetainedBrowserBackups, AccountDeletionRefusedError, captureAccountDeletion,
   publishAccountDeletion, resumeAccountDeletion } from "../../maintenance/account-deletion.js";
+import { removeAccountDeletionNotice } from "../../maintenance/interrupted-account-deletion.js";
 import { assertCanonicalProfileBinding } from "../../sqlite/profile-local-databases.js";
 import type { OfflineMaintenanceOperation } from "../lifetime-lock.js";
 import { lstatMaybe } from "../process-root.js";
@@ -154,7 +156,7 @@ function assertProfileAccountDeletionArchiveClear({ control, resolvedLocator, as
 }
 
 function prepareProfileAccountDeletion({ control, resolvedLocator: locator, assertHeld, assertCurrentLocator, mutate, readRegistry }: DeletionPorts,
-  profileId: string, confirmedEpoch: number): AccountDeletionAttempt {
+  profileId: string, confirmedEpoch: number, assistant: AssistantDisconnect): AccountDeletionAttempt {
   assertHeld();
   assertMaintenanceCustodyAvailable("account-deletion");
   return mutate(held => {
@@ -162,11 +164,20 @@ function prepareProfileAccountDeletion({ control, resolvedLocator: locator, asse
     assertCurrentLocator();
     assertConfirmation(readRegistry(false), profileId, confirmedEpoch);
     assertAccountDeletionRetainedBackups(control, locator, profileId);
-    return startAccountDeletionIntent(join(control, "account-deletion.json"), { installationId: locator.installationId, profileId, confirmedEpoch },
-      () => {
+    const attempt = startAccountDeletionIntent(join(control, "account-deletion.json"),
+      { installationId: locator.installationId, profileId, confirmedEpoch, assistant }, () => {
         held.assertHeld();
         assertCurrentLocator();
+      }, () => {
+        assertHeld();
+        assertCurrentLocator();
       });
+    try { removeAccountDeletionNotice(control); }
+    catch (error) {
+      attempt.release();
+      throw error;
+    }
+    return attempt;
   });
 }
 

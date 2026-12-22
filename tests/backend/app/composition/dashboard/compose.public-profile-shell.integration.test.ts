@@ -13,7 +13,7 @@ import * as httpServer from "../../../../../src/backend/transports/http/http-ser
 import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery } from "../../../../../src/backend/storage/source-closure.js";
 import * as profileStorage from "../../../../../src/backend/app/composition/profile-runtime.js";
 import * as storageCompose from "../../../../../src/backend/storage/maintenance/startup-person-stores.js";
-import { AccountDeletionIntentSchema } from "../../../../../src/backend/storage/maintenance/account-deletion.js";
+import { AccountDeletionIntentSchema } from "../../../../../src/backend/storage/maintenance/interrupted-account-deletion.js";
 import { openDashboardLogReader } from "../../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import * as debugEvents from "../../../../../src/backend/logs/debug-events.js";
 

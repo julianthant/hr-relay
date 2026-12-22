@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { AccountDeletionCommit } from "../../models/profiles/account-deletion-notice.js";
 import type { CredentialStore } from "../../models/config/credential-store.js";
 import type { HostConfigFacts } from "../../models/config/host-display.js";
 import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
@@ -132,7 +133,7 @@ export interface ProfileRuntimeLogout {
   beginClose(purpose?: "logout" | "shutdown"): void;
   busyCounts(profileId: string): ProfileBusyCounts | undefined;
   logoutHeld(profileId: string): boolean;
-  drainForLogout(token: string, boundary?: { close: () => Promise<void>; commit: () => void }): Promise<void>;
+  drainForLogout(token: string, boundary?: { close: () => Promise<void>; commit: AccountDeletionCommit }): Promise<void>;
   awaitClosurePreparation(profileId: string): Promise<void>;
   close(purpose?: "logout" | "shutdown"): Promise<void>;
 }

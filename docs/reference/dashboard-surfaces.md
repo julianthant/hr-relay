@@ -641,6 +641,8 @@ or read protected Duo keys. Incomplete closure or an erasure refusal requiring r
 operator to quit Relay completely and reopen it. Reload checks the workspace through the ordinary
 startup read.
 The confirmation returns focus to the status or refusal when the erase button is disabled.
+When startup withdraws an unfinished erasure, the workspace shows a notice above every page until the
+operator dismisses it. `app/deletion-notice-model.ts` owns its text.
 A missing served profile keeps the control unavailable.
 
 Shared date controls display `MM/DD/YYYY` and preserve partial input during unrelated renders. The display settings edit `display.screenWidth` and `display.screenHeight`.
@@ -1040,8 +1042,8 @@ trace and other actions. A recorded pause uses the outline Queued style with a P
 remain Pausing until recorded. Logs marks the corresponding timeline boundary. The queue toolbar
 pauses every run in the application lifecycle snapshot, including runs outside the selected day.
 The served pause record identifies its origin as `operator`, `shutdown`, or `sign-out`. Operator
-pauses remain held for Resume. Relay applies the normal Resume lifecycle operation to eligible
-shutdown and sign-out pauses after startup recovery. Pauses from older stores migrate as operator
+and sign-out pauses remain held for Resume. Relay applies the normal Resume lifecycle operation to eligible
+shutdown pauses after startup recovery. Pauses from older stores migrate as operator
 pauses. Parked or unknown writes keep their existing resolution flow.
 A Resume or Retry shows the queued-run worker warning instead of the confirmed toast when that
 result carries worker startup. While a workflow has unpaused queued runs and every one of its workers has stopped, a sticky warning names how the

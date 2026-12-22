@@ -23,7 +23,8 @@ import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admi
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
-import { AccountDeletionIntentSchema, AccountDeletionIntentUnresolvedError, AccountDeletionSchema } from "../../../../src/backend/storage/maintenance/account-deletion.js";
+import { AccountDeletionIntentSchema } from "../../../../src/backend/storage/maintenance/interrupted-account-deletion.js";
+import { AccountDeletionIntentUnresolvedError, AccountDeletionSchema } from "../../../../src/backend/storage/maintenance/account-deletion.js";
 import { fixedLayoutEntries } from "../../../../src/backend/storage/maintenance/fixed-layout.js";
 import { fileStatus } from "../../../../src/backend/storage/file-identity.js";
 import { privatePathRejects } from "../../../../src/backend/storage/private-path.js";
@@ -387,8 +388,7 @@ it.each(["before-drain", "before-plan", "after-plan"] as const)("recovers the er
   if (boundary === "after-plan") assert.equal(AccountDeletionSchema.parse(record).operationId, operationId);
   else {
     const intent = AccountDeletionIntentSchema.parse(record);
-    assert.deepEqual(intent, { schemaVersion: 1, phase: "intent", installationId: before.installationId, operationId: intent.operationId,
-      profileId: active.profileId, confirmedEpoch: active.epoch });
+    assert.deepEqual(intent, { schemaVersion: 1, phase: "intent", installationId: before.installationId, operationId: intent.operationId, profileId: active.profileId, confirmedEpoch: active.epoch, assistant: "not-needed" });
     const registry = f.machine.readProfileRegistry();
     if (boundary === "before-drain") assert.deepEqual(registry, before);
     else assert.deepEqual([intent.operationId, registry.activeProfileId, registry.sessionGeneration], [operationId, null, active.epoch + 1]);

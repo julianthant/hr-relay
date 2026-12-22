@@ -78,9 +78,10 @@ export function eraseHandler(ctx: ProfileContext) {
     sessions.transitioning = true;
     try {
       await closeReenrolment(ctx, active);
-      await active.runtime.drainForLogout(() => {
+      await active.runtime.drainForLogout(assistant => {
         if (sessions.selection !== active) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
-        deletionOwner.attempt = refuseDeletion(() => machine.machine.prepareProfileAccountDeletion(active.profileId, active.epoch));
+        deletionOwner.attempt = refuseDeletion(() => machine.machine.prepareProfileAccountDeletion(active.profileId, active.epoch, assistant));
+        return deletionOwner.attempt.recordAssistant;
       });
       const attempt = deletionOwner.attempt;
       if (attempt === undefined) throw new Error("profile-account-deletion-intent-unproved");

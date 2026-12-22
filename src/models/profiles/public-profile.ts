@@ -1,3 +1,4 @@
+import { PublicAccountDeletionNoticeSchema } from "./account-deletion-notice.js";
 import { z } from "zod";
 import { ProtectedValueSchemas } from "../config/protected-settings.js";
 import { ErrorCatalogCodeSchema } from "../failures/error-catalog.js";
@@ -151,7 +152,7 @@ export const PublicProfileStateSchema = z.discriminatedUnion("state", [
     logoutIncomplete: z.literal(true).optional() }),
   z.strictObject({ state: z.literal("error"), code: ErrorCodeSchema, firstRunCheck: ProfileFirstRunCheckSchema.optional(), busyCounts: ProfileBusyCountsSchema.optional() }),
   z.strictObject({ state: z.literal("active"), profileId: ProfileIdSchema, duoState: ProfileRegistryRowSchema.shape.duoState, epoch: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), firstRunCheck: ProfileFirstRunCheckSchema.optional(),
-    account: ProfileAccountSchema.optional() }),
+    account: ProfileAccountSchema.optional(), deletionNotice: PublicAccountDeletionNoticeSchema.optional() }),
   z.strictObject({ state: z.literal("cancelling"), operationId: z.uuid(), busyCounts: ProfileBusyCountsSchema.optional() }),
   ProfileOnboardingStateSchema,
   z.strictObject({ state: z.literal("refused"), code: ErrorCatalogCodeSchema, firstRunCheck: ProfileFirstRunCheckSchema.optional(), busyCounts: ProfileBusyCountsSchema.optional(),

@@ -1306,11 +1306,27 @@ and browser profiles), and canonical machine credential files, then removes only
 registry and browser rows. External exported files and remote Duo registrations are outside
 local erasure. A retained installation-control or browser-root upgrade backup for the person
 refuses erasure during plan capture and replay, preserving the shared archive. Startup resumes
-only a published plan's exact captured prefix. An intent alone holds with
-`PROFILE_ACCOUNT_DELETION_REFUSED` and blocks opening a workspace. Stopped recovery can retire
+only a published plan's exact captured prefix. Stopped recovery can retire
 an abandoned publication stage only after validating it against the current source and any
 retained intent. Changed or unknown
-members refuse. The command reports deletion only after journal removal. Settings → Account
+members refuse.
+
+An intent without a plan proves that erasure did not begin. Dashboard startup settles the logout,
+then attempts the plan once. When the plan is published, startup finishes the erasure. When that
+attempt fails, the same startup withdraws the deletion. It first verifies the intent, registry row,
+workspace binding, credential head, native key and Duo file. If any of them is missing or changed,
+startup refuses with `PROFILE_ACCOUNT_DELETION_REFUSED`. A withdrawal writes
+`account-deletion-notice.json`, returns the profile row to `ready`, removes the logout operation,
+clears the local Assistant sign-in and removes the intent. The notice records the decision, so a
+later start finishes an interrupted withdrawal and never returns to the deletion. Startup sends no
+provider request. Other entrypoints refuse while the intent exists.
+
+The intent records the Assistant disconnect as `not-needed`, `unconfirmed` or `confirmed`.
+Relay writes `unconfirmed` before it sends a revocation. The workspace shows the notice until the
+operator dismisses it with `POST /api/v1/profile/account/deletion-notice/dismiss`. A new deletion
+uses a new operation and removes the earlier notice.
+
+The command reports deletion only after journal removal. Settings → Account
 issues the typed command once per confirmation.
 
 ### Private onboarding custody

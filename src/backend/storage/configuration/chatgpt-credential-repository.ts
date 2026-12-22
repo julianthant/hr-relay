@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { isAbsolute, resolve } from "node:path";
 import { z } from "zod";
 import { IsoInstantSchema } from "../../../rules/identity/ids.js";
@@ -21,6 +22,11 @@ export const ChatGptCredentialRecordSchema = z.strictObject({
   clientId: ClientIdSchema.nullable(), registration: IdentitySchema.nullable(), session: SessionSchema.nullable(),
 }).refine(record => (record.registration === null || record.clientId !== null) && (record.session === null || record.registration !== null));
 export type ChatGptCredentialRecord = z.infer<typeof ChatGptCredentialRecordSchema>;
+
+
+export function forgotten(record: ChatGptCredentialRecord): ChatGptCredentialRecord {
+  return { ...record, revision: record.revision + 1, hostId: `urn:uuid:${randomUUID()}`, clientId: null, registration: null, session: null };
+}
 
 export class ChatGptCredentialError extends Error {
   constructor(readonly code: Extract<ErrorCatalogCode, `CHATGPT_CREDENTIAL_${string}`>) {

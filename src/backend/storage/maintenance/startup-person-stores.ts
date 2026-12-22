@@ -11,6 +11,8 @@ import type { RuntimeLifetimeLock } from "../admission/lifetime-lock.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../source-closure.js";
 import { AuthorityDatabase } from "../sqlite/authority-database.js";
 import { withReusableReadonlyAuthoritySnapshots } from "../sqlite/readonly-authority-snapshot.js";
+import { permitAccountDeletionRecovery, takeInterruptedAccountDeletion } from "./interrupted-account-deletion.js";
+import { accountDeletionWithdrawalDecided, isAccountDeletionRefusal, settleInterruptedAccountDeletion } from "./startup-account-deletion.js";
 import { recoverRegisteredPersonCrash } from "./startup-person-crash-recovery.js";
 import {
   AutomaticPersonRepairRefusedError, RegisteredPersonUpgradeRefusedError, buildVersion,
@@ -31,6 +33,7 @@ export class RuntimeCustodyUncertainError extends AggregateError {
 }
 bindErrorOrigin(RuntimeCustodyUncertainError, "runtime-custody-uncertain");
 
+export { isAccountDeletionRefusal } from "./startup-account-deletion.js";
 export { AutomaticPersonRepairRefusedError, RegisteredPersonUpgradeRefusedError, buildVersion, isStartupProfileHeld, startupStandingForProfile };
 export { StartupProjectionRepairError } from "./startup-store-restore.js";
 
@@ -141,19 +144,33 @@ async function upgradeSettings(context: StartupRun) {
   }
 }
 
+async function settleLogouts(run: StartupRun, pending: boolean): Promise<void> {
+  const { workspace, lifetime, clock } = run, interrupted = takeInterruptedAccountDeletion(lifetime);
+  let failure: Readonly<{ error: unknown }> | undefined;
+  if (pending && (interrupted === undefined || !accountDeletionWithdrawalDecided(interrupted))) {
+    try { await resumeLogouts(run); }
+    catch (error) {
+      if (interrupted === undefined || hasUnprovedSourceClosure(error)) throw error;
+      failure = { error };
+    }
+  }
+  if (interrupted !== undefined) await settleInterruptedAccountDeletion({ workspace, lifetime, clock, interrupted, ...(failure && { failure }) });
+}
+
 async function prepareRegisteredPersonStores(context: StartupContext): Promise<readonly string[]> {
   const { dependencies, workspace, lifetime } = context;
   lifetime.assertHeld();
   if (!existsSync(join(workspace, ".tracker", "control", "installation.json"))) return [];
+  permitAccountDeletionRecovery(lifetime);
   try {
     await resumePendingAutomaticRestore(dependencies, workspace, lifetime);
     const run = { ...context, standings: startupStandingsFor(lifetime) };
     const pendingLogouts = await prepareStartupUpgrades(run);
-    if (pendingLogouts.length !== 0) await resumeLogouts(run);
+    await settleLogouts(run, pendingLogouts.length !== 0);
     await resumeSessions(run);
     return await upgradeSettings(run);
   } catch (error) {
-    if (error instanceof RegisteredPersonUpgradeRefusedError) throw error;
+    if (error instanceof RegisteredPersonUpgradeRefusedError || isAccountDeletionRefusal(error)) throw error;
     throw new AutomaticPersonRepairRefusedError(error);
   }
 }

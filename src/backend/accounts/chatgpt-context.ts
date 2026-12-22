@@ -2,10 +2,10 @@ import type { z } from "zod";
 import type { DebugEventSchema } from "../../models/events/timeline.js";
 import type { AssistantModelCatalog } from "../../models/dashboard/assistant.js";
 import type { ChatGptAccountStatus } from "../../models/dashboard/chatgpt-account.js";
-import { type ChatGptCredentialRecord, createChatGptCredentialRepository, type ChatGptCredentialTransaction } from "../storage/configuration/chatgpt-credential-repository.js";
+import { type ChatGptCredentialRecord, createChatGptCredentialRepository, type ChatGptCredentialTransaction, forgotten } from "../storage/configuration/chatgpt-credential-repository.js";
 import { hasUnprovedSourceClosure } from "../storage/source-closure.js";
 import type { ChatGptAccountServiceOptions } from "./chatgpt-account-service.js";
-import { forgotten, type ChatGptLifecycle, type ChatGptAccountAuthority } from "./chatgpt-lifecycle.js";
+import { type ChatGptLifecycle, type ChatGptAccountAuthority } from "./chatgpt-lifecycle.js";
 import type { StatusCheck } from "./chatgpt-status.js";
 
 export function createAccountContext(options: ChatGptAccountServiceOptions, resolveTransport: () => {

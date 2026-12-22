@@ -17,6 +17,7 @@ import { credentialKeyCustody } from "../configuration/credential-key-custody.js
 import { noSymlinkAncestry, numericFileIdentity, readPrivateFile, removeExactPath } from "../configuration/credential-safe-file.js";
 import { fsyncPath, privatePathRejects, replacePrivateFile, writePrivateStage } from "../private-path.js";
 import { FixedLayoutEntrySchema, fixedLayoutEntries } from "./fixed-layout.js";
+import { accountDeletionIntentMaxBytes, AccountDeletionIntentSchema } from "./interrupted-account-deletion.js";
 import { proveProfileRootsUnused } from "./process-closure.js";
 
 export class AccountDeletionRefusedError extends Error {
@@ -29,12 +30,6 @@ export class AccountDeletionIntentUnresolvedError extends CatalogedError<"PROFIL
     super("PROFILE_ACCOUNT_DELETION_REFUSED", { disposition: "refused", retryable: false, wireText: "catalog" }, "account-deletion-intent-unresolved");
   }
 }
-export type AccountDeletionAttempt = Readonly<{ operationId: string; release(): void }>;
-export const AccountDeletionIntentSchema = z.strictObject({
-  schemaVersion: z.literal(1), phase: z.literal("intent"), installationId: z.uuid(), operationId: z.uuid(), profileId: z.uuid(),
-  confirmedEpoch: z.number().int().positive().max(Number.MAX_SAFE_INTEGER - 2),
-});
-export const accountDeletionIntentMaxBytes = 1_048_576;
 export function assertAccountDeletionIntentResolved(path: string): void {
   const size = lstatSync(path, { throwIfNoEntry: false })?.size;
   if (size === undefined || size > accountDeletionIntentMaxBytes) return;
@@ -108,6 +103,12 @@ function assertDeletionOwner(document: DeletionPlan["priorDocument"], profileId:
   const rows = document.profiles.filter(row => row.profileId === profileId);
   if (rows.length !== 1 || rows[0]?.lifecycle !== "ready") throw new Error("account-deletion-session-changed");
 }
+export function readAccountDeletionCredentials(location: Location, profileId: string) {
+  const file = read(paths(location, profileId).head), head = CanonicalCredentialHeadSchema.parse(decode(file.bytes));
+  if (credentialHeadStateOf(head, "unread") !== "active" || head.installationId !== location.installationId || head.profileId !== profileId || head.key.installationId !== location.installationId || head.key.profileId !== profileId) throw new Error("account-deletion-credentials-changed");
+  credentialKeyCustody.read(head.key);
+  return { head, headFile: file, duoFile: read(paths(location, profileId).duo) };
+}
 export function captureAccountDeletion(location: Location, document: z.infer<typeof ProfileRegistryDocumentSchema>, profileId: string,
   { epoch, operationId = randomUUID() }: Readonly<{ epoch: number; operationId?: string }>): AccountDeletion {
   assertDeletionOwner(document, profileId);
@@ -116,10 +117,7 @@ export function captureAccountDeletion(location: Location, document: z.infer<typ
   assertMaintenanceCustodyAvailable("account-deletion");
   const priorBrowsers = BrowserRootsSchema.parse(json(files.browsers));
   if (priorBrowsers.installationId !== location.installationId || priorBrowsers.roots.some(root => root.profileId === profileId && (root.launch.state !== "closed" || root.native !== undefined))) throw new Error("account-deletion-browser-closure-unproved");
-  const headFile = read(files.head);
-  const head = CanonicalCredentialHeadSchema.parse(decode(headFile.bytes));
-  if (credentialHeadStateOf(head, "unread") !== "active" || head.installationId !== location.installationId || head.profileId !== profileId || head.key.installationId !== location.installationId || head.key.profileId !== profileId) throw new Error("account-deletion-credentials-changed");
-  credentialKeyCustody.read(head.key);
+  const { head, headFile, duoFile } = readAccountDeletionCredentials(location, profileId);
   const roots = [`profiles/${profileId}`, ...priorBrowsers.roots.filter(root => root.profileId === profileId && root.owner.kind === "signup")
     .map(root => root.directory).filter(path => lstatSync(join(location.stateRoot, path), { throwIfNoEntry: false }) !== undefined)];
   proveProfileRootsUnused(roots.map(path => join(location.stateRoot, path)));
@@ -127,7 +125,7 @@ export function captureAccountDeletion(location: Location, document: z.infer<typ
   return AccountDeletionSchema.parse({ schemaVersion: 1, installationId: location.installationId, operationId, profileId,
     priorDocument: document, document: advanceProfileRegistryDocument(document, { profiles: document.profiles.filter(row => row.profileId !== profileId), sessionGeneration: epoch + 1 }),
     priorBrowsers, browsers: { ...priorBrowsers, revision: priorBrowsers.revision + 1, roots: priorBrowsers.roots.filter(root => root.profileId !== profileId) },
-    head, headFile: witness(headFile), duoFile: witness(read(files.duo)),
+    head, headFile: witness(headFile), duoFile: witness(duoFile),
     roots: roots.map(path => ({ path, entries: fixedLayoutEntries(join(location.stateRoot, path)) })), cursor: 0, credentialCursor: 0, pending: false });
 }
 export function publishAccountDeletion(path: string, plan: AccountDeletion): void {

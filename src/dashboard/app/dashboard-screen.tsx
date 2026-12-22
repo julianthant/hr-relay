@@ -1,7 +1,7 @@
 import { TriangleAlert } from "lucide-react";
-import { useId, useRef } from "react";
+import { useId, useRef, useState } from "react";
 import { operatorFailureSentence } from "../../models/failures/error-catalog.js";
-import { Button, EmptyState } from "../ds/ui.js";
+import { Button, EmptyState, FailureNotice } from "../ds/ui.js";
 import { REOPEN_RELAY, startupNeedsRestart, startupProblem } from "./startup/startup-gate.js";
 import { StartupLoading } from "../surfaces/shell/startup-loading.js";
 import { DeleteAccountControl } from "../surfaces/settings/general/ui-settings-records-general-paths.js";
@@ -10,6 +10,7 @@ import { OnboardingSetup } from "../surfaces/shell/onboarding-setup.js";
 import { Onboarding } from "../surfaces/shell/onboarding.js";
 import { DashboardPageBoundary } from "./dashboard-page-boundary.js";
 import { accountPageOf, dashboardScreen, onboardingStep, type DashboardSession } from "./dashboard-session-model.js";
+import { deletionNoticeText } from "./deletion-notice-model.js";
 import { LoadedApp } from "./loaded-app.js";
 import { ViewNavigationProvider } from "./navigation/view-navigation.js";
 import type { WorkspaceInput } from "./workspace-input.js";
@@ -60,9 +61,21 @@ function DeleteAccount({ publicProfile: { accountDeletion, deleteAccount }, onEr
   return <DeleteAccountControl presentation={{ state: accountDeletion.state, message: `${message} ${readback}` }} />;
 }
 
+function DeletionNotice({ session: { active, client, publicProfile } }: { session: DashboardSession }) {
+  const [failed, setFailed] = useState(false);
+  if (active?.deletionNotice === undefined) return null;
+  const { deletionNotice, ...current } = active, { sentence, detail } = deletionNoticeText(deletionNotice);
+  const dismiss = () => {
+    client.dismissAccountDeletionNotice(deletionNotice.noticeId).then(() => publicProfile.settleProfile(current), () => setFailed(true));
+  };
+  return <div className="px-[var(--ds-space-base)] pt-[var(--ds-space-base)]">
+    <FailureNotice sentence={sentence} detail={failed ? `${detail} Relay couldn’t dismiss this notice. Try again.` : detail} onDismiss={dismiss} />
+  </div>;
+}
+
 function profileOf(session: DashboardSession, onErased: () => void, ownsAccountRoute: () => boolean): WorkspaceInput["profile"] {
   const { active, publicProfile, target } = session;
-  return { target, accountPage: accountPageOf(session, ownsAccountRoute),
+  return { target, accountPage: accountPageOf(session, ownsAccountRoute), deletionNotice: <DeletionNotice session={session} />,
     deleteAccount: active !== undefined ? <DeleteAccount key={`${active.profileId}:${active.epoch}`} publicProfile={publicProfile} onErased={onErased} /> : undefined };
 }
 

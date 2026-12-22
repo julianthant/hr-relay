@@ -1,3 +1,4 @@
+import type { AccountDeletionCommit } from "../../../../models/profiles/account-deletion-notice.js";
 import { type ApplicationUpdateHost } from "../../../runs/lifecycle/application-lifecycle.js";
 import type { ProfileOnboardingDuoProvider } from "../../../profiles/onboarding-duo.js";
 import type { OnboardingDuoProviderOptions } from "../../../runtime/browser/onboarding-duo-provider.js";
@@ -44,7 +45,7 @@ export interface DashboardRuntime {
   readonly port: number;
   readonly noteWriter: NoteTimelineWriter;
   readonly notificationStatus: ReturnType<typeof createTrustNotifications>["observer"]["status"];
-  drainForLogout(commit?: () => void): Promise<void>;
+  drainForLogout(commit?: AccountDeletionCommit): Promise<void>;
   detach(onStopFailure?: (failure: DashboardStopFailure) => void): Promise<void>;
   stop(): Promise<void>;
 }

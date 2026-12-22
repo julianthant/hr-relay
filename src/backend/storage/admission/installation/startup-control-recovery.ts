@@ -1,15 +1,19 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { ProfileOperationSchema } from "../../../../models/profiles/profile.js";
+import { LogoutOperationSchema, ProfileOperationSchema } from "../../../../models/profiles/profile.js";
+import { systemClock } from "../../../../rules/time/clock.js";
 import { captureCanonicalCredentialStartupLocks } from "../../configuration/canonical-credential-store.js";
-import { capturePriorPrivateFileLock, readPrivateFile, removeExactPath } from "../../configuration/credential-safe-file.js";
+import { capturePriorPrivateFileLock, fileIdentityObservation, readPrivateFile, removeExactPath } from "../../configuration/credential-safe-file.js";
+import { AccountDeletionRefusedError } from "../../maintenance/account-deletion.js";
+import { accountDeletionRecoveryPermitted, readAccountDeletionNotice, recordInterruptedAccountDeletion,
+  type InterruptedAccountDeletion } from "../../maintenance/interrupted-account-deletion.js";
 import { fsyncPath } from "../../private-path.js";
 import type { OfflineMaintenanceOperation, RuntimeLifetimeLock } from "../lifetime-lock.js";
 import { assertNoSymlinkComponents, lstatMaybe } from "../process-root.js";
-import { BROWSER_ROOTS_STAGE, fail, privateDirectory, readProfileEvidence, readStrict } from "./control-files.js";
+import { atomicJson, BROWSER_ROOTS_STAGE, fail, privateDirectory, readProfileEvidence, readStrict } from "./control-files.js";
 import { equalLocator, rawLocator, type InstallationLocator } from "./locator-records.js";
-import { hasAccountDeletionPublicationStage } from "./account-deletion-intent.js";
+import { hasAccountDeletionPublicationStage, resumeAccountDeletionIntent } from "./account-deletion-intent.js";
 import { finishAccountDeletion, recoverAccountDeletionPublication } from "./profile-account-deletion.js";
 import { prepareIncompleteProfileDraft, prepareUnpublishedDraftAbort } from "./profile-draft.js";
 import { assertOnboardingFinishPublicationDocument } from "./profile-onboarding-finish.js";
@@ -87,16 +91,48 @@ function captureCurrentControlRemovals(recovery: StartupRecovery, files: Startup
   const marker = lstatMaybe(join(machine, "profile-registry-version.json")) === undefined ? undefined
     : readProfileEvidence(join(machine, "profile-registry-version.json"), z.strictObject({ schemaVersion: z.number().int() }));
   const restoring = restoresAtStartup(options);
+  const interrupted = marker?.schemaVersion === 11 && !restoring && resumeInterruptedDeletion(recovery, files);
   if (hasAccountDeletionPublicationStage(join(control, "account-deletion.json"))) {
     if (marker?.schemaVersion !== 11 || restoring) fail("account-deletion-publication-stage-conflict");
     recoverAccountDeletionPublication(control, files.resolvedLocator, startupDeletionGuard(recovery, files));
   }
   if (marker?.schemaVersion === 10 && restoring) return captureRestoreRemovals(recovery, files);
   if (marker?.schemaVersion !== 11 || lstatMaybe(join(control, "profile-control-upgrade.json"))) return;
-  settleStartupAccountDeletion(recovery, files);
+  if (!interrupted) settleStartupAccountDeletion(recovery, files);
   prepareStartupPublication(recovery, files);
+  if (interrupted) prepareInterruptedLogout(files, interrupted, startupDeletionGuard(recovery, files));
   recordStartupLogouts(recovery, files);
   captureStartupLocks(recovery, files);
+}
+
+function resumeInterruptedDeletion(recovery: StartupRecovery, files: StartupFiles): InterruptedAccountDeletion | undefined {
+  const journal = join(files.control, "account-deletion.json"), { lifetime } = recovery;
+  if (!accountDeletionRecoveryPermitted(lifetime) || !lstatMaybe(journal)) return undefined;
+  try {
+    const interrupted = resumeAccountDeletionIntent(journal, startupDeletionGuard(recovery, files));
+    if (interrupted === undefined) return undefined;
+    if (interrupted.intent.installationId !== files.resolvedLocator.installationId) fail("account-deletion-intent-changed");
+    recordInterruptedAccountDeletion(lifetime, interrupted);
+    return interrupted;
+  } catch (cause) { throw new AccountDeletionRefusedError(cause); }
+}
+
+function prepareInterruptedLogout({ control, machine, resolvedLocator: locator }: StartupFiles, { intent }: InterruptedAccountDeletion, assertHeld: () => void): void {
+  const { document, path, witness } = readProfilePublicationSource(control, locator), publication = join(control, "profile-publication.json");
+  if (document.activeProfileId !== intent.profileId || document.sessionGeneration !== intent.confirmedEpoch || lstatMaybe(publication)
+    || readAccountDeletionNotice(control)?.operationId === intent.operationId || profileOperationInventory(locator.stateRoot).length !== 0) return;
+  const database = lstatMaybe(join(locator.stateRoot, "profiles", intent.profileId, "state.db"));
+  if (database === undefined) throw new AccountDeletionRefusedError(new Error("account-deletion-workspace-missing"));
+  const operation = LogoutOperationSchema.parse({ schemaVersion: 3, kind: "logout", operationId: intent.operationId, profileId: intent.profileId,
+    sessionGeneration: intent.confirmedEpoch, at: systemClock.now().toISOString(), phase: "admitted",
+    source: { database: fileIdentityObservation({ device: database.dev, inode: database.ino }, { preserveSafeNumbers: true }) } });
+  const pending = ProfilePublicationSchema.parse({ kind: "profile", schemaVersion: 1, installationId: locator.installationId, prior: witness, document,
+    operation: { kind: "write", operation } });
+  if (pending.kind !== "profile") fail("profile-registry-publication-conflict");
+  assertHeld();
+  atomicJson(publication, pending);
+  atomicJson(join(machine, "operations", `${operation.operationId}.json`), operation);
+  prepareProfileRegistryPublication({ control, resolvedLocator: locator, path, document, witness, intent: pending })();
 }
 
 function settleStartupAccountDeletion(recovery: StartupRecovery, files: StartupFiles): void {
