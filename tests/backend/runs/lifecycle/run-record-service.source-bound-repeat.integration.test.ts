@@ -184,7 +184,7 @@ describe("source-bound repeat through planner, kernel, service and interpreter",
     assert.equal(h.database.authority.runCheckpoints.listByItem(h.descriptor.id, source.envelope.itemId)
       .filter((row) => row.runId === repeat.envelope.runId).length, 0);
   });
-  it("rechecks repeat proof and rejects an earlier receipt without another click", async () => {
+  it("keeps a Saved repeat parked without reading either an earlier or a fresh receipt", async () => {
     const h = await harness(); const source = await completed(h);
     const warning = h.proposal(source); assert.ok(warning.rerun);
     const repeat = h.start(h.proposal(source, warning.rerun.warningDigest));
@@ -200,16 +200,23 @@ describe("source-bound repeat through planner, kernel, service and interpreter",
           bindingProofDigest: intent.bindingProofDigest }, payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest, operatorConfirmedSaved: true } };
     };
     const clicks = h.world.events.filter(event => event.startsWith("commit-click")).length;
+    const reads = h.world.events.filter(event => event === "probe").length;
     assert.equal(h.kernel.execute(request()).state, "applied");
     h.world.probeResults.push({ state: "present", proof: { transactionId: "T123456" } });
     assert.equal((await h.execute(h.fresh(repeat))).state, "parked-write");
+    assert.equal(h.world.probeResults.length, 1);
     parked = h.fresh(repeat);
     const command = request();
     assert.equal(h.kernel.execute(command).state, "applied");
     assert.equal(h.kernel.execute(command).state, "already-applied");
-    h.world.probeResults.push({ state: "present", proof: { transactionId: "T345678" } });
-    assert.equal((await h.execute(h.fresh(repeat))).state, "done");
+    h.world.probeResults.splice(0, 1, { state: "present", proof: { transactionId: "T345678" } });
+    assert.equal((await h.execute(h.fresh(repeat))).state, "parked-write");
+    assert.equal(h.world.probeResults.length, 1);
+    assert.equal(h.world.events.filter(event => event === "probe").length, reads);
     assert.equal(h.world.events.filter(event => event.startsWith("commit-click")).length, clicks);
+    const [held] = h.database.authority.writeIntents.listByRun(repeat.envelope.runId);
+    assert.ok(held?.status === "parked");
+    assert.match(held.message, /authorized repeat/u);
     assert.deepEqual(h.fresh(source), source);
   });
 
