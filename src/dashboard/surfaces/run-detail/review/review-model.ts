@@ -123,7 +123,8 @@ export function ocrReviewCards(page: ReviewPage, sourcePageUrl: (runId: string, 
     const bindings = record.provenance === undefined ? undefined : operatorPages(record, draft ?? {});
     const sourcePages = bindings === undefined ? ocrRecordSourcePages(revision.seed.review.records, record) : [...new Set(bindings.map(bound => bound.sourcePage))];
     const fields = recordFields(form, record, bindings, draft);
-    const model: ReviewRecordView = { ...recordView(review, record, fields, sourcePages), kind: form.formType, selected: includes[record.recordId] ?? !record.discarded };
+    const model: ReviewRecordView = { ...recordView(review, record, fields, sourcePages),
+      kind: form.formType, selected: includes[record.recordId] ?? !record.discarded };
     const original = initial.find(candidate => candidate.recordId === model.id);
     if (record.provenance === undefined && original === undefined) throw new Error("RUN_REVIEW_SOURCE_UNAVAILABLE");
     const eidPath = eidPathOf(form);
@@ -169,7 +170,8 @@ function submittedAnswers(record: RevisionRecord, values: FieldValues): Record<s
   }));
 }
 
-function extractionCorrection(outcome: Outcome | undefined, answers: Record<string, SubmittedAnswer>, identity: { recordId: string; assertedEid: string | null; contactAddress?: OcrReviewRecord["contactAddress"] }) {
+function extractionCorrection(outcome: Outcome | undefined, answers: Record<string, SubmittedAnswer>,
+  identity: { recordId: string; assertedEid: string | null; contactAddress?: OcrReviewRecord["contactAddress"] }) {
   if (outcome?.state !== "done") throw new Error("RUN_REVIEW_SOURCE_UNAVAILABLE");
   const { record: _record, pageFingerprint: _fingerprint, ...metadata } = outcome.output.extraction;
   const admitted = admitOcrExtraction({ ...metadata, record: { answers } });

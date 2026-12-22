@@ -8,7 +8,7 @@ import type { RunDecisionType } from "../../../../../../src/models/dashboard/run
 import { QueueMemberTargetSchema, type QueueStatusSchema } from "../../../../../../src/models/dashboard/projection.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../../../../src/models/failures/error-catalog.js";
 import { ErrorCodeSchema, IsoInstantSchema, StableRecordIdSchema } from "../../../../../../src/rules/identity/ids.js";
-import { Badge, FailureNotice } from "../../../../../../src/dashboard/ds/ui.js";
+import { Badge, Button, FailureNotice, Notice } from "../../../../../../src/dashboard/ds/ui.js";
 import { LogPanel } from "../../../../../../src/dashboard/surfaces/run-detail/log-panel.js";
 import { LogActionButton, LogHeaderButton } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-action-button.js";
 import type { LinkedRunEntry } from "../../../../../../src/dashboard/surfaces/run-detail/linked-runs-model.js";
@@ -21,11 +21,10 @@ import type { AnsweredKind, LogDecision } from "../../../../../../src/dashboard/
 import type { LogEntry, LogScreenshot, LogStep } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import { claimedLogView } from "../../../../../../src/dashboard/surfaces/run-detail/logs/duo-wait-model.js";
 import { pauseTimeline, type LogTimelineStage } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
-import { RecordReview } from "../../../../../../src/dashboard/surfaces/run-detail/review/review.js";
+import { RecordReview, RunReview } from "../../../../../../src/dashboard/surfaces/run-detail/review/review.js";
 import type { RecordReviewProps } from "../../../../../../src/dashboard/surfaces/run-detail/review/review-record-model.js";
 import { createDashboardClient } from "../../../../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
-import { RunReview } from "../../../../../../src/dashboard/surfaces/run-detail/review/review.js";
 import { ReviewDialog } from "../../../../../../src/dashboard/surfaces/run-detail/review/review-dialog.js";
 import { logTimelineSample, separationLogs } from "../../../../fixtures/dashboard/log-preview/log-fixture.js";
 import { ocrReviewPageFixture } from "../../../../fixtures/dashboard/ocr-review.js";
@@ -244,14 +243,21 @@ const preview = (state: DryRunState): Story => {
 };
 const DRY_RUN = { exercised: preview("exercised"), "not-clicked": preview("not-clicked"), done: preview("done"), unavailable: preview("unavailable"), skipped: preview("skipped") } satisfies Record<DryRunState, Story>;
 
-const reviewStory = (title: string, cards: RecordReviewProps["cards"], { approvalError, settled = false }: { approvalError?: string; settled?: boolean } = {}): Story => ({
+const reviewStory = (title: string, cards: RecordReviewProps["cards"],
+  { approvalError, notice, settled = false }: { approvalError?: string; notice?: string; settled?: boolean } = {}): Story => ({
   title, ready: "section[aria-label='OCR records']",
   render: () => <StoryFrame><ReviewDialog open onOpenChange={noop} subject="Emergency Contact scan">
-    <RecordReview runId="run-1" subject="Alex Morgan" cards={cards} readOnly={settled} discarded={false} approval={{ selectedCount: cards.length, error: approvalError }}
+    {notice && <><Notice tone="warning" title={notice} /><Button variant="secondary" className="self-start" onClick={noop}>Discard local changes</Button></>}
+    <RecordReview runId="run-1" subject="Alex Morgan" cards={cards} readOnly={settled} discarded={false} actionsDisabled={notice !== undefined}
+      approval={{ selectedCount: cards.filter(card => card.approvalError === undefined).length, error: approvalError }}
       actions={settled ? { onEditField: noop, onCommit: noop, onChange: noop } : { onApprove: noop, onDiscard: noop, onEditField: noop, onCommit: noop, onChange: noop }} />
   </ReviewDialog></StoryFrame>,
 });
 const REVIEW = {
+  "employee-address": reviewStory("A contact using the employee address", REVIEW_CARDS["employee-address"]),
+  "separate-address": reviewStory("A contact with a separate address", REVIEW_CARDS["separate-address"]),
+  "address-conflict": reviewStory("A contact address that disagrees with the form", REVIEW_CARDS["address-conflict"]),
+  "address-repair": reviewStory("A contact address repair waiting for a mode", REVIEW_CARDS["address-repair"], { notice: "Record 1: Select the contact address mode." }),
   ready: reviewStory("Records ready to approve", REVIEW_CARDS.ready),
   unconfirmed: reviewStory("A record whose person is not confirmed", REVIEW_CARDS.unconfirmed, { approvalError: "Resolve the selected records before approval." }),
   "needs-review": reviewStory("A record with a field that needs review", REVIEW_CARDS["needs-review"], { approvalError: "Resolve the selected records before approval." }),

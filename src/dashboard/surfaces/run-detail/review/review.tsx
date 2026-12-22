@@ -81,6 +81,14 @@ function ReviewFooter({ cards, approval, disabled, actions, refocus }: {
   </footer>;
 }
 
+function focusStaysInReview(review: HTMLElement, target: EventTarget | null): boolean {
+  if (!(target instanceof Node)) return false;
+  if (review.contains(target)) return true;
+  const listId = target instanceof Element ? target.closest('[role="listbox"]')?.id : undefined;
+  return Boolean(listId && Array.from(review.querySelectorAll('[aria-haspopup="listbox"][aria-controls]'))
+    .some(trigger => trigger.getAttribute("aria-controls") === listId));
+}
+
 export function RecordReview({ runId, subject, cards, readOnly, discarded, approval, disabled, actionsDisabled, focusId, actions = {} }: RecordReviewProps) {
   const { onEditField, onCommit, onChange, onRestore } = actions;
   const records = cards.map(card => card.record);
@@ -90,7 +98,7 @@ export function RecordReview({ runId, subject, cards, readOnly, discarded, appro
   const restore = discarded && !disabled && !actionsDisabled ? onRestore : undefined;
   const flags = { readOnly, settled: readOnly && !discarded, disabled, selectionDisabled: actionsDisabled };
   return <section aria-label="OCR records" onBlurCapture={event => {
-    if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) onCommit?.();
+    if (!focusStaysInReview(event.currentTarget, event.relatedTarget)) onCommit?.();
   }} onKeyDown={event => {
     if (restore === undefined || !isUndoKey(event) || editableTarget(event)) return;
     event.preventDefault();
@@ -104,7 +112,7 @@ export function RecordReview({ runId, subject, cards, readOnly, discarded, appro
     <div ref={focus.body} aria-label="Record review cards" tabIndex={0} className={cn("min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto p-3", dsFocus, fullscreen && "hidden")}>
       {records.length === 0
         ? <div role="status" className="flex h-full items-center justify-center text-body text-ui-muted">No records extracted</div>
-        : cards.slice(0, shown).map(card => <ReviewRecordCard key={card.record.id} runId={runId} subject={subject} card={card} flags={flags}
+        : cards.slice(0, shown).map((card, index) => <ReviewRecordCard key={card.record.id} runId={runId} subject={subject} card={card} position={index + 1} flags={flags}
           onFocus={() => focus.trackFocus(card.record.id)} onFullscreen={() => focus.setFullscreen(card.record.id)}
           onEdit={(key, value) => onEditField?.(card.record.id, key, value)} onChange={onChange} />)}
     </div>

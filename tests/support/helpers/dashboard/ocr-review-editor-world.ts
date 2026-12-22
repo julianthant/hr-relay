@@ -214,7 +214,7 @@ export function editorWorld(unknownOnce = false, delegated = true, hosted?: Host
     show: () => undefined, churn: () => undefined, refreshPaused: false, dayRefreshes: 0, day: FIXTURE_DAY_WIRE.day, open: true, streams: [] };
   const initial = state.page.ocr; assert.ok(initial);
   if (verifiedAddress) initial.revision.records = initial.revision.records.map(record => ({ ...record, contactAddress: { kind: "explicit",
-    fields: { address1: null, address2: "Unit 2", city: null, state: null, postalCode: null, country: "Canada" } } }));
+    fields: { address1: "1 Example Street", address2: "Unit 2", city: null, state: null, postalCode: null, country: "Canada" } } }));
   state.page = editablePage(state, initial);
   const client = worldClient(state), executor = new CommandExecutor(() => state.scope), epoch = { client, bootstrap: FIXTURE_BOOTSTRAP };
   const DayHost = dayHost(state, { client, executor, epoch });

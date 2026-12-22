@@ -409,9 +409,14 @@ warning, but manual provenance remains distinct from verified lookup evidence. I
 bind their section pages. Relationship and boolean controls retain their closed choices.
 Emergency Contact Records includes a reviewed contact address group for manual and extracted records.
 Select Use employee address or Separate contact address, then review all six address fields, including
-Address 2 and country. A missing or contradictory address choice requires explicit selection.
+Address 2 and country. Changing modes fills the street, city, state and postal code from the new
+mode's form section. Address 2 and country start blank. Switching back before saving restores the
+saved address. Enter the country as UCPath displays it, for example United States. A missing or
+contradictory address choice requires explicit selection, and a blank reviewed address blocks approval.
 When repairing a conflicting address, edits stay local until you select the mode and resolve the
-conflicting fields. You can do either first. Saving normalizes spacing and recognized US state
+conflicting fields. You can do either first. The notice identifies the waiting record by the number
+shown on its card. Discard local changes restores that record's last saved choice and lets other
+records' edits save. Saving normalizes spacing and recognized US state
 names. A blank Address 2 stays explicitly blank.
 Approval remains blocked until the selected records have consistent, complete address evidence.
 Review uses the workflow's contact selection rule. Selected records for one employee block approval

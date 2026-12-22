@@ -44,7 +44,10 @@ function renderField(item: ReviewField, card: RecordReviewCard, flags: ReviewCar
     checked={item.value === "true" ? true : item.value === "false" ? false : "indeterminate"} onCheckedChange={value => onEdit(item.key, String(value === true))} />;
   const prior = original?.fields.find(field => field.key === item.key);
   const changed = prior !== undefined && prior.value !== item.value;
-  return <Field className={wide ? "col-span-full" : undefined} label={<span className="inline-flex flex-wrap items-center gap-x-2">{item.label}{changed && original && <span className="text-caption font-normal text-ui-info">Edited</span>}</span>}>
+  return <Field className={wide ? "col-span-full" : undefined} description={item.description}
+    label={<span className="inline-flex flex-wrap items-center gap-x-2">{item.label}
+      {changed && original && <span className="text-caption font-normal text-ui-info">Edited</span>}
+    </span>}>
     {renderControl(item, record, disabled, onEdit)}
   </Field>;
 }
@@ -61,11 +64,12 @@ function renderGroup(group: ReturnType<typeof reviewFieldGroups>[number], card: 
   </section>;
 }
 
-function renderSelection(card: RecordReviewCard, flags: ReviewCardFlags, onChange?: (record: ReviewRecordView) => void) {
+function renderSelection(card: RecordReviewCard, position: number, flags: ReviewCardFlags, onChange?: (record: ReviewRecordView) => void) {
   const { record, name, disposition, approvalError } = card;
   const { readOnly, settled, disabled, selectionDisabled } = flags;
   return <Panel variant="card" role="group" aria-label="Record selection">
     <PanelBody variant="card" className="space-y-2 p-3">
+      <p className="m-0 text-caption text-ui-muted">Record {position}</p>
       <div className="flex flex-wrap items-center gap-2">
         <Checkbox className="min-w-0 flex-1" checked={record.selected} disabled={disabled || selectionDisabled || readOnly || record.unknown}
           label={<>
@@ -84,17 +88,18 @@ function renderSelection(card: RecordReviewCard, flags: ReviewCardFlags, onChang
   </Panel>;
 }
 
-export function ReviewRecordCard({ runId, subject, card, flags, onChange, onEdit, onFocus, onFullscreen }: {
-  runId: string; subject: string; card: RecordReviewCard; flags: ReviewCardFlags;
+export function ReviewRecordCard({ runId, subject, card, position, flags, onChange, onEdit, onFocus, onFullscreen }: {
+  runId: string; subject: string; card: RecordReviewCard; position: number; flags: ReviewCardFlags;
   onChange?: (record: ReviewRecordView) => void; onEdit: EditField; onFocus: () => void; onFullscreen: () => void;
 }) {
   const { record, pages } = card;
   const { readOnly, settled } = flags;
-  return <section aria-label={`Record ${record.id}`} data-review-record-id={record.id} data-settled={settled || undefined} onFocusCapture={onFocus} className="grid min-w-0 grid-cols-[minmax(0,3fr)_minmax(0,2fr)] overflow-hidden rounded-lg border border-ui-stroke bg-ui-panel">
+  return <section aria-label={`Record ${position}`} data-review-record-id={record.id} data-settled={settled || undefined}
+    onFocusCapture={onFocus} className="grid min-w-0 grid-cols-[minmax(0,3fr)_minmax(0,2fr)] overflow-hidden rounded-lg border border-ui-stroke bg-ui-panel">
     <ReviewSourcePreview key={JSON.stringify([runId, pages.map(page => page.identity ?? page.imageUrl)])} recordId={`${runId}:${record.id}`} subject={subject} pages={pages} recordPage={record.page}
       onPageChange={reviewPageChange(record, readOnly, onChange)} onFullscreenChange={onFullscreen} />
     <div data-review-fields className="@container/record min-w-0 space-y-3 bg-ui-table p-3">
-      {renderSelection(card, flags, onChange)}
+      {renderSelection(card, position, flags, onChange)}
       {reviewFieldGroups(record).map(group => <Fragment key={group.fields[0].key}>{renderGroup(group, card, flags, onEdit)}</Fragment>)}
     </div>
   </section>;

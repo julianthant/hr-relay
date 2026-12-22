@@ -3,6 +3,9 @@ import { RunDecisionWireSchema, type CandidateTableWire, type RunDecisionType } 
 import type { LogDecision } from "../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
 import type { LogEntry, LogScreenshot, LogStep } from "../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import type { RecordReviewProps, ReviewField, ReviewRecordView, ReviewSourcePage } from "../../../../src/dashboard/surfaces/run-detail/review/review-record-model.js";
+import { correctedOcrRecord, ocrReviewCards } from "../../../../src/dashboard/surfaces/run-detail/review/review-model.js";
+import { contactSelectionBlockers } from "../../../../src/dashboard/surfaces/run-detail/review/review-contact-address.js";
+import { ocrReviewPageFixture } from "./ocr-review.js";
 import { decisionScenarios, separationLogs } from "./log-preview/log-fixture.js";
 import { logDecisionExamples } from "./log-preview/log-decision-fixture.js";
 
@@ -96,7 +99,27 @@ function reviewCard(name: string, record: Partial<ReviewRecordView>, disposition
     record: { id: `record-${name}`, page: 1, kind: "emergency-contact", fields: FIELDS, selected: true, warnings: [], ...record } satisfies ReviewRecordView };
 }
 
+function reviewAddressCard(mode: "same-as-employee" | "explicit", state?: "conflict" | "repair") {
+  const page = ocrReviewPageFixture();
+  const record = page.ocr?.revision.records[0];
+  if (record === undefined) throw new Error("Missing address story record");
+  const formAddress = mode === "same-as-employee" ? "employee" : "contact";
+  Object.assign(record, correctedOcrRecord(page, record.recordId, {
+    "employee.employeeId": "10800000", [`${formAddress}.address1`]: "1 Example Street",
+    [`${formAddress}.city`]: "Example City", [`${formAddress}.state`]: "CA", [`${formAddress}.postalCode`]: "92093",
+    "contactAddress.kind": mode, "contactAddress.fields.address2": "Unit 2", "contactAddress.fields.country": "United States",
+  }));
+  if (state !== undefined) Object.assign(record, correctedOcrRecord(page, record.recordId, { "contact.address1": "2 Example Street" }));
+  const drafts = state === "repair" ? { [record.recordId]: { "contactAddress.fields.address1": "2 Example Street" } } : {};
+  const [card] = ocrReviewCards(page, () => PAGE.imageUrl, drafts);
+  return { ...card, approvalError: contactSelectionBlockers([record]).get(record.recordId) };
+}
+
 export const REVIEW_CARDS = {
+  "employee-address": [reviewAddressCard("same-as-employee")],
+  "separate-address": [reviewAddressCard("explicit")],
+  "address-conflict": [reviewAddressCard("explicit", "conflict")],
+  "address-repair": [reviewAddressCard("explicit", "repair")],
   ready: [reviewCard("Example, Avery", {})],
   unconfirmed: [reviewCard("Example, Avery", { unconfirmed: "Several UCPath matches", blockers: ["Several UCPath matches"] })],
   "needs-review": [reviewCard("Example, Avery", { blockers: ["Relationship needs review"], fields: FIELDS.map(field => field.key === "relationship" ? { ...field, value: "" } : field) })],

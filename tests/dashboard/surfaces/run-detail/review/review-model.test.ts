@@ -45,7 +45,8 @@ it("keeps source identity stable across revisions and maps drafts without changi
   assert.deepEqual(reviewFieldGroups(original[0].record).map(group => [group.title, group.fields.map(field => field.key)]), [
     ["Employee", ["employee.employeeId", "employee.name", "employee.dateCompleted", "employee.address1", "employee.city", "employee.state", "employee.postalCode", "employee.cellPhone", "employee.homePhone"]],
     ["Emergency Information", ["contact.name", "contact.relationship", "contact.cellPhone", "contact.homePhone", "contact.workPhone", "contact.address1", "contact.city", "contact.state", "contact.postalCode"]],
-    ["Reviewed contact address", ["contactAddress.kind", "contactAddress.fields.address1", "contactAddress.fields.address2", "contactAddress.fields.city", "contactAddress.fields.state", "contactAddress.fields.postalCode", "contactAddress.fields.country"]],
+    ["Reviewed contact address", ["contactAddress.kind", "contactAddress.fields.address1", "contactAddress.fields.address2",
+      "contactAddress.fields.city", "contactAddress.fields.state", "contactAddress.fields.postalCode", "contactAddress.fields.country"]],
   ]);
   assert.equal(original[0].record.fields.find(field => field.key === "employee.dateCompleted")?.label, "Date Completed");
   assert.equal(original[0].record.fields.some(field => field.key.includes("pid")), false);
@@ -66,7 +67,8 @@ it("projects operator-added provenance and original page choices without inventi
   assert.equal(card.original, undefined); assert.ok(card.record.warnings.includes("Operator-added record"));
   assert.equal(new Set(card.record.warnings).size, card.record.warnings.length);
   assert.deepEqual(card.pages.map(page => page.page), [1, 2]);
-  const correction = correctedOcrRecord(page, manual.recordId, { sourcePage: "2", "employee.name": "Example, Manual", "contactAddress.kind": "same-as-employee", "contactAddress.fields.country": "Canada", "contactAddress.fields.address2": "Unit 2" });
+  const correction = correctedOcrRecord(page, manual.recordId, { sourcePage: "2", "employee.name": "Example, Manual",
+    "contactAddress.kind": "same-as-employee", "contactAddress.fields.country": "Canada", "contactAddress.fields.address2": "Unit 2" });
   assert.deepEqual(correction.pages, [{ pageKind: "emergency-contact", sourcePage: 2 }]);
   assert.equal(correction.assertedEid, null);
   assert.deepEqual(correction.contactAddress, { kind: "same-as-employee", fields: { address1: null, address2: "Unit 2", city: null, state: null, postalCode: null, country: "Canada" } });
@@ -105,7 +107,42 @@ it.each(["explicit", "same-as-employee"] as const)("keeps the reviewed %s addres
   assert.equal(fields.find(field => field.key === "contactAddress.fields.country")?.value, "Canada");
   const switched = correctedOcrRecord(page, record.recordId, { "contactAddress.kind": kind === "explicit" ? "same-as-employee" : "explicit" });
   assert.notEqual(switched.contactAddress?.kind, kind);
-  assert.deepEqual(switched.contactAddress?.fields, corrected.contactAddress?.fields);
+  assert.deepEqual(switched.contactAddress?.fields, { address1: null, address2: null, city: null, state: null, postalCode: null, country: null });
+});
+
+it.each([
+  { from: "explicit", to: "same-as-employee", initialAddress: "" },
+  { from: "same-as-employee", to: "explicit", initialAddress: "1 Example Street" },
+])("seeds $to from its own form before and after saving $from", ({ from, to, initialAddress }) => {
+  const page = ocrReviewPageFixture();
+  assert.ok(page.ocr);
+  const [record, other] = page.ocr.revision.records;
+  other.discarded = true;
+  Object.assign(record, correctedOcrRecord(page, record.recordId, { "employee.employeeId": "10800000",
+    "employee.address1": "1 Example Street", "employee.city": "Example City",
+    "employee.state": "CA", "employee.postalCode": "92093" }));
+  const prefix = "contactAddress.fields.";
+  const cardFields = (kind: string) => Object.fromEntries(ocrReviewCards(page, () => "/source", { [record.recordId]: { "contactAddress.kind": kind } })[0]
+    .record.fields.filter(field => field.key.startsWith(prefix)).map(field => [field.key.slice(prefix.length), field.value]));
+  const before = cardFields(to);
+  const addressFrom = correctedOcrRecord(page, record.recordId, { "contactAddress.kind": from,
+    "contactAddress.fields.country": "United States", "contactAddress.fields.address2": "Unit 2" });
+  assert.equal(addressFrom.contactAddress?.fields.address1 ?? "", initialAddress);
+  Object.assign(record, addressFrom);
+  const after = cardFields(to);
+  assert.deepEqual(after, before);
+  const useEmployee = to === "same-as-employee";
+  assert.deepEqual(after, { address1: useEmployee ? "1 Example Street" : "", address2: "", city: useEmployee ? "Example City" : "",
+    state: useEmployee ? "CA" : "", postalCode: useEmployee ? "92093" : "", country: "" });
+  assert.equal(cardFields(from).address1, initialAddress);
+  assert.equal(cardFields(from).address2, "Unit 2");
+  assert.equal(cardFields(from).country, "United States");
+
+  const switched = correctedOcrRecord(page, record.recordId, { "contactAddress.kind": to, "contactAddress.fields.country": "United States" });
+  assert.deepEqual(switched.contactAddress?.fields, { address1: after.address1 || null, address2: null, city: after.city || null,
+    state: after.state || null, postalCode: after.postalCode || null, country: "United States" });
+  Object.assign(record, switched);
+  assert.equal(approvalSummary(page.ocr, {}).selectedCount, useEmployee ? 1 : 0);
 });
 
 it("refuses old and contradictory address evidence until a new consistent explicit choice lands", () => {
@@ -120,7 +157,8 @@ it("refuses old and contradictory address evidence until a new consistent explic
   assert.equal(approvalSummary(page.ocr, {}).selectedCount, 0);
   assert.equal(ocrReviewCards(page, () => "/source")[0].record.fields.find(field => field.key === "contactAddress.kind")?.value, "");
   assert.throws(() => correctedOcrRecord(page, record.recordId, { "contactAddress.fields.address1": "2 Contact Street" }), /RUN_REVIEW_CONTACT_ADDRESS_MODE_REQUIRED/u);
-  Object.assign(record, correctedOcrRecord(page, record.recordId, { "contactAddress.kind": "explicit", "contactAddress.fields.address1": "2 Contact Street" }));
+  Object.assign(record, correctedOcrRecord(page, record.recordId, { "contactAddress.kind": "explicit",
+    "contactAddress.fields.address1": "2 Contact Street", "contactAddress.fields.country": "Canada" }));
   assert.equal(approvalSummary(page.ocr, {}).selectedCount, 1);
 });
 
