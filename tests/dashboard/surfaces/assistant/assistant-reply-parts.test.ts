@@ -7,7 +7,7 @@ import { afterAll, afterEach, it } from "vitest";
 import { builtinEnvironments } from "vitest/runtime";
 import { assistantProposalParts } from "../../../../src/backend/assistant/typed-proposals.js";
 import { AssistantReplyParts } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
-import { SESSION_CHIP_STATE } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
+import { SESSION_CHIP_STATE, type ReplyProposal } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
 import { AssistantProposalOperationSchema, AssistantReplyPartsSchema, AssistantSessionViewSchema,
   type AssistantDataTarget, type AssistantInline, type AssistantReplyPart, type AssistantSessionView } from "../../../../src/models/dashboard/assistant.js";
 
@@ -25,11 +25,11 @@ const TARGET = { kind: "queue", query: { q: "tracker", scope: "all", facets: {} 
 const TEXT = { label: "Checking UCPath…", meta: "Person Lookup · Ortega, Lin" };
 const SESSION = AssistantReplyPartsSchema.parse([{ kind: "session", runId: ID, ...TEXT }])[0];
 
-async function draw(parts: readonly AssistantReplyPart[], view?: Partial<AssistantSessionView>, crossCheck?: { stopping: boolean }) {
+async function draw(parts: readonly AssistantReplyPart[], view?: Partial<AssistantSessionView>, crossCheck?: { stopping: boolean }, proposal?: ReplyProposal) {
   const opened: AssistantDataTarget[] = [], stopped: string[] = [];
   const sessions = view && new Map([[ID, AssistantSessionViewSchema.parse({ runId: ID, rowRevision: 1, ...TEXT, state: "running", stop: null, ...view })]]);
   const host = document.body.appendChild(document.createElement("div")); root = createRoot(host);
-  await act(async () => root?.render(createElement(AssistantReplyParts, { parts, sessions, onOpen: target => opened.push(target), onStop: stop => stopped.push(stop.runId),
+  await act(async () => root?.render(createElement(AssistantReplyParts, { parts, proposal, sessions, onOpen: target => opened.push(target), onStop: stop => stopped.push(stop.runId),
     ...(crossCheck === undefined ? {} : { crossCheck: { messageId: ID, label: "Cross-check · Separations tracker" as const, completed: 20, total: 45,
       stopping: crossCheck.stopping, onStop: () => stopped.push("cross-check") } }) })));
   return { host, opened, stopped };
@@ -137,6 +137,79 @@ it("draws each plan step with its state named and no button", async () => {
   assert.match(view.host.querySelector("li:last-child")!.textContent, /^Waiting for your yes: /);
   assert.equal(view.host.querySelectorAll("button").length, 0);
   assert.equal(AssistantReplyPartsSchema.safeParse([{ kind: "plan", steps: [{ state: "later", runs: [{ kind: "plain", text: "x" }] }] }]).success, false);
+});
+
+const REQUEST = "Reply yes to start this read-only run, or tell me what to change.";
+const line = (text: string): AssistantReplyPart => ({ kind: "text", runs: [{ kind: "plain", text }] });
+const HEADING: AssistantReplyPart = { kind: "text", runs: [{ kind: "bold", text: "Start Person Lookup" }] };
+const PROPOSAL: AssistantReplyPart[] = [HEADING, line("Reads data and saves nothing."), line(REQUEST)];
+
+it.each([
+  { name: "one run", rows: 1, confirm: REQUEST },
+  { name: "a batch", rows: 3, confirm: "Reply yes to start all 3 read-only runs, or tell me which to skip or change." },
+])("frames a marked proposal for $name with the typed yes on its own row and no control", async ({ rows, confirm }) => {
+  const said: AssistantReplyPart = { kind: "bullets", items: Array.from({ length: rows }, (_, index) => [{ kind: "value", value: `Row ${String(index)}` }]) };
+  const view = await draw([HEADING, said, line(confirm)], undefined, undefined, { from: 0, state: "open" });
+  assert.equal(view.host.querySelectorAll(".reply-proposal").length, 1);
+  assert.equal(view.host.querySelector(".reply-proposal-confirm")?.textContent, confirm);
+  assert.equal(view.host.querySelectorAll(".reply-proposal-said li").length, rows);
+  assert.equal(view.host.querySelectorAll("button").length, 0);
+});
+
+it("frames nothing the server did not mark, even a whole proposal quoted from a document", async () => {
+  const view = await draw([line("The worksheet says:"), ...PROPOSAL]);
+  assert.equal(view.host.querySelector(".reply-proposal, .lucide-hourglass") === null, true);
+  assert.match(view.host.textContent ?? "", /Reply yes to start this read-only run/u);
+});
+
+it("keeps the model's words and a started run outside the frame", async () => {
+  const view = await draw([line("Two people match."), SESSION, ...PROPOSAL], undefined, undefined, { from: 2, state: "open" });
+  const frame = view.host.querySelector(".reply-proposal");
+  assert.equal(frame?.textContent, `Start Person LookupReads data and saves nothing.${REQUEST}`);
+  assert.equal(frame?.contains(view.host.querySelector(".reply-session")), false);
+  assert.match(view.host.textContent ?? "", /^Two people match\./u);
+});
+
+it.each([
+  { proposal: { from: 0, state: "answered", answer: { at: AT } }, label: /^You replied yes · \d{1,2}:31 [AP]M$/u },
+  { proposal: { from: 0, state: "superseded" }, label: /^Closed without a yes$/u },
+] as const)("shows an $proposal.state proposal as closed and asks for nothing", async ({ proposal, label }) => {
+  const view = await draw(PROPOSAL, undefined, undefined, proposal);
+  assert.match(view.host.querySelector(".reply-proposal-confirm")?.textContent ?? "", label);
+  assert.equal(view.host.querySelector(".lucide-hourglass") === null, true);
+  assert.doesNotMatch(view.host.textContent ?? "", /Reply yes to/u);
+});
+
+it("gives a proposal saved in one part its waiting row while open and its closed row after", async () => {
+  const saved = line("Check 4 people? Reply yes to start.");
+  const open = await draw([saved], undefined, undefined, { from: 0, state: "open" });
+  assert.equal(open.host.querySelector(".reply-proposal-confirm")?.textContent, "Check 4 people? Reply yes to start.");
+  assert.equal(open.host.querySelectorAll(".lucide-hourglass").length, 1);
+  await act(async () => root?.unmount());
+  const closed = await draw([saved], undefined, undefined, { from: 0, state: "superseded" });
+  assert.equal(closed.host.querySelector(".reply-proposal-confirm")?.textContent, "Closed without a yes");
+});
+
+it("numbers the steps the model numbered", async () => {
+  const view = await draw([{ kind: "bullets", start: 4, items: [[{ kind: "plain", text: "Open Logs" }]] }]);
+  assert.equal(view.host.querySelector("ol.reply-bullets")?.getAttribute("start"), "4");
+});
+
+it("marks a refusal and leaves it outside the proposal frame", async () => {
+  const view = await draw([{ kind: "text", runs: [{ kind: "failure", code: "ASSISTANT_HISTORY_UNAVAILABLE", text: "Failed" }] }, { kind: "text", runs: [{ kind: "plain", text: "Try again." }] }]);
+  assert.equal(view.host.querySelectorAll(".reply-refusal svg").length, 1);
+  assert.equal(view.host.querySelector(".reply-proposal") === null, true);
+});
+
+it.each(["done", "partial", "failed", "interrupted", "cancelled"] as const)("marks a run that ended as %s with its own outcome", async state => {
+  const view = await draw([SESSION], { state });
+  assert.equal(view.host.querySelector(".reply-session-mark")?.getAttribute("data-outcome"), state);
+});
+
+it.each([{ state: "done", label: "Done" }, { state: "partial", label: "Partially done" }, { state: "failed", label: "Failed" },
+  { state: "interrupted", label: "Interrupted" }, { state: "cancelled", label: "Stopped" }] as const)("says $label and the step in words when a planned run ends", async ({ state, label }) => {
+  const view = await draw([SESSION], { state, meta: "Step 2 of 3" });
+  assert.equal(view.host.querySelector(".reply-session small")?.textContent, `${label} · Step 2 of 3`);
 });
 
 it.each(Object.entries(WORKSHEET_SCOPE))('renders the captured %s worksheet in the composer', async (state, story) => {

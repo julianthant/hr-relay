@@ -38,7 +38,7 @@ const INTENT_TONE: Record<ActionIntent, "destructive" | "warning" | "primary" | 
 
 const CANCEL_TREE_KEY = "cancel-tree";
 const CANCEL_TREE_TITLE =
-  "Cancels this group, its delegated review and every member. Final — there is no undo.";
+  "Cancels the group, its review and every member. Can’t be undone.";
 
 const unconfirmedCommand = (action: ActionDescriptorWire): boolean => action.kind === "command" && !action.confirm;
 

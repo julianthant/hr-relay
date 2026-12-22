@@ -33,7 +33,7 @@ export function manifestFacts(session: IntakeSessionWire): IntakeStageFact[] {
 
 export function manifestIdentifierFacts(session: IntakeSessionWire): IntakeStageFact[] {
   const stage = manifestStage(session);
-  if (stage.kind === "reserved") return [{ key: "reserved manifest id", value: stage.manifestId }];
+  if (stage.kind === "reserved") return [{ key: "reserved plan id", value: stage.manifestId }];
   if (stage.kind === "unavailable") return [];
   const manifest = terminalManifest(session);
   return [

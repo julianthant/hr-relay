@@ -111,7 +111,8 @@ function decisionService(account: Account, storage: Storage, scenario: Scenario,
     debugEvents: { emit() {} } });
   const request = (message: string) => ({ conversationId, messageId: randomUUID(), message, expectedRevision: storage.revision(conversationId) });
   const send = (message: ReturnType<typeof request>) => service.respond(message, new AbortController().signal);
-  return { chains, sessions: () => sessions, request, send };
+  const marks = async () => (await service.conversation(conversationId))?.proposals?.map(({ from, state }) => ({ from, state }));
+  return { chains, sessions: () => sessions, request, send, marks };
 }
 
 function scriptDecision(account: Account, scenario: Scenario) {
@@ -203,9 +204,10 @@ async function assertProposal(decision: Decision) {
     assert.equal(fixture.owner.open(conversationId), undefined);
   } else {
     assert.deepEqual(parts, [{ kind: "bullets", items: [[{ kind: "plain", text: "UCPath shows T1234567 saved 10/12. " },
-        { kind: "link", label: "Check in UCPath", target: { kind: "run", runId: checked.run.envelope.runId, day: "2026-10-12", section: "logs" } }],
-      [{ kind: "plain", text: "Reply yes to answer ‘Saved in UCPath’." }]] }]);
+        { kind: "link", label: "Check in UCPath", target: { kind: "run", runId: checked.run.envelope.runId, day: "2026-10-12", section: "logs" } }]] },
+      { kind: "text", runs: [{ kind: "plain", text: "Reply yes to answer ‘Saved in UCPath’." }] }]);
     assert.ok(fixture.owner.open(conversationId));
+    assert.deepEqual(await decision.marks(), [{ from: 0, state: "open" }]);
     await assertAnswer(decision);
   }
   return parts;

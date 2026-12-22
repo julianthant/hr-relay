@@ -31,12 +31,12 @@ describe("rejection review uses the demo's one vocabulary and one eligibility do
       reCoerce: "Save and recheck",
       reason: "Reason",
       exclusionError: "Enter a reason to exclude this row.",
-      exclusionDescription: "Relay saves your reason with the run record.",
+      exclusionDescription: "Saved in the run record.",
       exclusionPlaceholder: "Duplicate line, already filed last week",
       excludeWithReason: "Exclude with this reason",
       corrections: "Corrections",
       exclusions: "Exclusions",
-      reviewDescription: "Rejection history includes corrected and excluded rows.",
+      reviewDescription: "Includes corrected and excluded rows.",
       unresolvedBlocker: "rejection history has not been reviewed",
     });
     assert.equal(rejectionReviewLabel(1), "I have read all 1 rejected row");

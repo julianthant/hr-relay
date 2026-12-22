@@ -22,7 +22,7 @@ export function workbookWriteLogStep(operation: WorkbookWrite): LogStep {
     : resolution.state === "resolved" ? "This captured workbook change was resolved."
     : receipt.state === "applied" ? "The captured workbook change was applied."
     : receipt.state === "refused" ? ERROR_CATALOG.WORKBOOK_INVALID.text
-    : "Choose a matching row. Operator-owned cells remain protected.";
+    : "Choose the matching row. Your own cells are not changed.";
   return { id: native.eventId, time: formatTimeWithSeconds(receipt.at), title: "Workbook change", entries: [{ kind: "decision",
     id: native.eventId, time: formatTimeWithSeconds(receipt.at), decision: { title: resolution.state === "available" ? resolution.decision?.title ?? "Workbook change" : "Workbook change",
       state: resolution.state === "resolved" || receipt.state === "applied" ? "recorded" : receipt.state === "refused" ? "failed" : "review",

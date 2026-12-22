@@ -76,7 +76,7 @@ verified by readback before any later send. If the earlier message was received 
 attachments and spreadsheet files match, even after a run or approval change, a notice keeps the
 draft and asks the operator to send again only for a deliberate repeat. A deliberate repeat with
 uploaded message attachments is refused with
-"An attached file is no longer available. Attach it again.", because the earlier message holds those
+"No longer available. Attach it again.", because the earlier message holds those
 files. Spreadsheets are saved to the library and never become message attachments, so they
 are exempt from that refusal. A refused or unknown send keeps the draft and its file list.
 A successful queued send clears the unchanged sent draft, even when the chat is reopened before

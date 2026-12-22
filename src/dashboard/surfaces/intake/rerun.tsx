@@ -48,8 +48,8 @@ function RerunMembership({
             {abbreviated(row.itemId)} · input {abbreviated(row.inputHash)}
           </span>
           <IdentifierPopover
-            label={`Show full membership evidence for item ${abbreviated(row.itemId)}`}
-            title="Rerun membership evidence"
+            label={`Show full row evidence for item ${abbreviated(row.itemId)}`}
+            title="Rerun row evidence"
             facts={rerunMembershipDetailFacts(row)}
           />
         </div>
@@ -105,7 +105,7 @@ export function PriorImportComparison({ session, busy, onSelect }: { session: In
   const [draft, setDraft] = useState("");
   if (session.state === "enqueued" || session.state === "discarded") return null;
   return <div className="mb-[var(--ds-space-cozy)] flex items-end gap-[var(--ds-space-base)]">
-    <Field label="Earlier import manifest" className="min-w-0 flex-1"><Input value={draft} disabled={busy} onChange={event => setDraft(event.currentTarget.value)} /></Field>
+    <Field label="Earlier plan ID" className="min-w-0 flex-1"><Input value={draft} disabled={busy} onChange={event => setDraft(event.currentTarget.value)} /></Field>
     <Button variant="secondary" disabled={busy || draft.trim() === ""} onClick={() => onSelect(draft.trim())}>Compare import</Button>
   </div>;
 }
@@ -116,7 +116,7 @@ export function RerunStageView({ session }: { session: IntakeSessionWire }) {
     return (
       <EmptyState
         title="No earlier import selected"
-        description="Enter the manifest ID of an earlier import of this workflow."
+        description="Enter the plan ID of an earlier import of this workflow."
       />
     );
   }
@@ -125,10 +125,10 @@ export function RerunStageView({ session }: { session: IntakeSessionWire }) {
       <section className="flex flex-col gap-[var(--ds-space-cozy)]">
         <Notice sticky tone="warning" title="Plan already run" description="Rerunning repeats these rows." />
         <div className="flex min-w-0 items-center gap-[var(--ds-space-tight)]">
-          <MetaLine items={[`manifest ${shortHash(stage.manifestId)}…`, `made ${formatTime(stage.createdAt)}`]} />
+          <MetaLine items={[`plan ${shortHash(stage.manifestId)}…`, `made ${formatTime(stage.createdAt)}`]} />
           <IdentifierPopover
-            label="Show full prior manifest identifier"
-            title="Prior manifest identifier"
+            label="Show full prior plan identifier"
+            title="Prior plan identifier"
             facts={rerunIdentifierFacts(stage)}
           />
         </div>
@@ -138,13 +138,13 @@ export function RerunStageView({ session }: { session: IntakeSessionWire }) {
   return (
     <section className="flex flex-col gap-[var(--ds-space-cozy)]">
       <Banner tone="info" title={`Compared with ${shortHash(stage.manifestId)}…, made ${formatTime(stage.createdAt)}`}>
-        This plan differs from the selected earlier import. The changed file, mapping, schema and membership facts are below.
+        This plan differs from the earlier import.
       </Banner>
       <div className="flex min-w-0 items-center gap-[var(--ds-space-tight)]">
-        <MetaLine items={[`prior manifest ${shortHash(stage.manifestId)}…`, plural(stage.axes.length, "changed axis", "changed axes")]} />
+        <MetaLine items={[`prior plan ${shortHash(stage.manifestId)}…`, plural(stage.axes.length, "change", "changes")]} />
         <IdentifierPopover
-          label="Show full prior manifest and changed-axis hashes"
-          title="Prior manifest and changed axes"
+          label="Show full prior plan and change hashes"
+          title="Prior plan and changes"
           facts={rerunIdentifierFacts(stage)}
         />
       </div>

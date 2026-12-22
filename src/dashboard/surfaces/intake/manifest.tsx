@@ -119,13 +119,13 @@ export function ManifestStageView({ session }: { session: IntakeSessionWire }) {
     return (
       <section className="flex flex-col gap-[var(--ds-space-cozy)]">
         <Banner tone="info" title="No runs started yet">
-          Relay has set aside a plan ID for this session. Nothing runs until you confirm the plan and press Start.
+          Nothing runs until you press Start.
         </Banner>
         <div className="flex min-w-0 items-start gap-[var(--ds-space-snug)]">
           <KeyValueList items={[{ key: "reserved plan id", value: stage.manifestId }]} className="min-w-0 flex-1" />
           <IdentifierPopover
-            label="Show full reserved manifest identifier"
-            title="Reserved manifest identifier"
+            label="Show full reserved plan identifier"
+            title="Reserved plan identifier"
             facts={manifestIdentifierFacts(session)}
           />
         </div>
@@ -134,14 +134,12 @@ export function ManifestStageView({ session }: { session: IntakeSessionWire }) {
   }
   return (
     <section className="flex flex-col gap-[var(--ds-space-cozy)]">
-      <Banner tone="success" title={`${String(stage.rows.filter((row) => row.disposition === "valid").length)} of ${String(stage.rows.length)} source rows will run`}>
-        Each row below shows whether it runs, was rejected or was excluded. A rejected row you corrected counts once, as valid.
-      </Banner>
+      <Banner tone="success" title={`${String(stage.rows.filter((row) => row.disposition === "valid").length)} of ${String(stage.rows.length)} source rows will run`} />
       <div className="flex min-w-0 items-start gap-[var(--ds-space-snug)]">
         <KeyValueList items={stage.facts} className="min-w-0 flex-1" />
         <IdentifierPopover
-          label="Show full manifest identifiers"
-          title="Manifest identifiers"
+          label="Show full plan identifiers"
+          title="Plan identifiers"
           facts={manifestIdentifierFacts(session)}
         />
       </div>

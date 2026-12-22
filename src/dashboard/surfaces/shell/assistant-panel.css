@@ -10,16 +10,12 @@
 #hub-panel-assistant .hub-message.operator{align-self:flex-end;max-width:88%;background:var(--ui-table)}
 #hub-panel-assistant .hub-assistant-line{display:flex;gap:9px;align-items:flex-start}
 
-#hub-panel-assistant .hub-footer-status{color:var(--ui-muted);font-size:11px;flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;line-height:18px}
-#hub-panel-assistant .hub-empty{padding:50px 16px;text-align:center;color:var(--ui-muted)}
-#hub-panel-assistant .hub-empty strong{display:block;color:var(--ui-primary);font-size:var(--ds-text-title);margin-bottom:7px}
 #hub-panel-assistant .hub-thread-wrap{position:relative;display:flex;flex:1;min-height:0}
 #hub-panel-assistant .hub-transcript>*{flex-shrink:0}
 #hub-panel-assistant .hub-scroll-bottom{position:absolute;bottom:12px;left:calc(50% - 16px);padding:0;border:1px solid var(--ui-stroke);border-radius:999px;background:var(--ui-panel);height:32px;width:32px;display:grid;place-items:center;box-shadow:0 2px 6px rgb(0 0 0 / .13)}
 #hub-panel-assistant .hub-scroll-bottom svg{width:16px;height:16px}
 #hub-panel-assistant .hub-sr-only{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
 #hub-panel-assistant .hub-caption{font-size:11px;color:var(--ui-muted)}
-#hub-panel-assistant .hub-caption{font-size:11px}
 #hub-panel-assistant .hub-chat-title>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #hub-panel-assistant>.hub-panel-content{overflow:visible}
 #hub-panel-assistant{transform-origin:bottom right}

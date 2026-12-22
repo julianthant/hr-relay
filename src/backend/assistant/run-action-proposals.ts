@@ -60,7 +60,7 @@ function saveAnswer(run: RunRecord, check: { version?: number } | null, proof: S
   return { ...base, label: "Saved in UCPath", effect: "Relay will check this transaction number and record your answer.", reply: [{ kind: "bullets", items: [[
     { kind: "plain", text: `UCPath shows ${proof.transactionId} saved ${proof.date}. ` },
     assistantSkippedRunLink(proof.checkRun, "Check in UCPath"),
-  ], [{ kind: "plain", text: "Reply yes to answer ‘Saved in UCPath’." }]] }], rows: [{
+  ]] }, { kind: "text", runs: [{ kind: "plain", text: "Reply yes to answer ‘Saved in UCPath’." }] }], rows: [{
     title: "Saved in UCPath", display: { kind: "request" }, operation: { kind: "run-action", runId, expectedVersion,
       action: "recheck-write", check: proof.evidence, reviewed: proof.reviewed },
   }] };
