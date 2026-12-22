@@ -56,7 +56,17 @@ export function replyBlocks(parts: readonly AssistantReplyPart[]): ReplyBlock[] 
 
 type Inline = Extract<AssistantReplyPart, { kind: "text" }>["runs"][number];
 const inlineText = (run: Inline) => run.kind === "value" ? run.value : run.kind === "link" ? run.label : run.text;
+const lineText = (runs: readonly Inline[]) => runs.map(inlineText).join("");
+function partLines(part: AssistantReplyPart): string[] {
+  switch (part.kind) {
+    case "text": return [lineText(part.runs)];
+    case "bullets": return part.items.map((runs, item) => (part.start === undefined ? "" : `${String(part.start + item)}. `) + lineText(runs));
+    case "plan": return part.steps.map(step => lineText(step.runs));
+    case "session": return [part.label];
+    case "answered": return [];
+    default: return part satisfies never;
+  }
+}
 export function replyText(parts: readonly AssistantReplyPart[]): string {
-  return parts.flatMap(part => part.kind === "text" ? [part.runs.map(inlineText).join("")]
-    : part.kind === "bullets" ? part.items.map((runs, item) => (part.start === undefined ? "" : `${String(part.start + item)}. `) + runs.map(inlineText).join("")) : part.kind === "plan" ? part.steps.map(step => step.runs.map(inlineText).join("")) : part.kind === "session" ? [part.label] : []).join("\n");
+  return parts.flatMap(partLines).join("\n");
 }

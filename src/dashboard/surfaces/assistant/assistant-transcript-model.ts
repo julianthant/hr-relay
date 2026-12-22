@@ -26,7 +26,8 @@ function withOrigin(message: AssistantMessage, origin: AssistantOrigin | undefin
   return origin === undefined ? message : { ...message, origin };
 }
 
-function rowMessage(row: Row, explained: ReadonlySet<string>, { mark, framed, origins }: Readonly<{ mark: AssistantProposalMark | undefined; framed: ReadonlySet<string>; origins: OriginMap | undefined }>): AssistantMessage {
+type RowContext = Readonly<{ mark: AssistantProposalMark | undefined; framed: ReadonlySet<string>; origins: OriginMap | undefined }>;
+function rowMessage(row: Row, explained: ReadonlySet<string>, { mark, framed, origins }: RowContext): AssistantMessage {
   const saved: readonly AssistantReplyPart[] = row.payload.parts, text = replyText(saved);
   const onFrame = (part: AssistantReplyPart) => part.kind === 'answered' && part.attribution.kind === 'assistant' && framed.has(part.attribution.acceptedMessageId);
   const parts = saved.filter(part => !onFrame(part));

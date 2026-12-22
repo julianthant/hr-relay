@@ -68,7 +68,8 @@ const PROPOSAL = {
   open: scene("A proposal after the model's own words", [say(plain("One person matches. I can look them up.")), ...PROPOSED], undefined, { proposal: { from: 1, state: "open" } }),
   answered: scene("A proposal the operator said yes to", PROPOSED, undefined, { proposal: { from: 0, state: "answered", answer: { at: AT } } }),
   superseded: scene("A proposal closed by another message", PROPOSED, undefined, { proposal: { from: 0, state: "superseded" } }),
-  "one-part": scene("A saved worksheet check with its request in one sentence", [say(plain("Check 4 people in worksheet New hires? Reply yes to start."))], undefined, { proposal: { from: 0, state: "open" } }),
+  "one-part": scene("A saved worksheet check with its request in one sentence", [
+    say(plain("Check 4 people in worksheet New hires? Reply yes to start."))], undefined, { proposal: { from: 0, state: "open" } }),
   quoted: scene("The same words quoted from a worksheet", [say(plain("The worksheet notes say: Reply yes to start this read-only run."))]),
 } satisfies Record<ReplyProposal["state"] | "one-part" | "quoted", Story>;
 

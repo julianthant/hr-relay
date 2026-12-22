@@ -67,7 +67,7 @@ interface Ports {
 const ProposalRowSchema = z.strictObject({ id: z.uuid(), conversation_id: z.uuid(), revision: z.number(), rendered_message_id: z.uuid(), rendered_digest: z.string(),
   state: z.string(), answer_message_id: z.string().nullable(), snapshot_json: z.string(), created_at: z.string() });
 const RenderedRowSchema = z.strictObject({ rendered_message_id: z.uuid(), state: z.enum(["open", "answered", "superseded"]), label: z.string().min(1),
-  answer_message_id: z.uuid().nullable(), answered_at: z.iso.datetime().nullable(),
+  answer_message_id: z.uuid().nullable(),
   chain: z.literal([0, 1]), save_decision: z.literal([0, 1]) });
 const ResultRowSchema = z.strictObject({ id: z.uuid(), state: z.string(), command_id: z.string().nullable(), result_json: z.string() });
 const ClaimRowSchema = z.strictObject({ state: z.string(), claim_json: z.string(), outcome_json: z.string() });
@@ -180,15 +180,13 @@ export function createAssistantProposalRepository(ports: Ports) {
     },
     read: (id: string) => ports.read(() => find(id)),
     rendered(messageIds: readonly string[]) {
-      return ports.read(() => database.prepare(`SELECT p.rendered_message_id,p.state,json_extract(p.snapshot_json,'$.label') AS label,
+      return ports.read(() => database.prepare(`SELECT p.rendered_message_id,p.state,p.answer_message_id,json_extract(p.snapshot_json,'$.label') AS label,
           json_type(p.snapshot_json,'$.chainSteps') IS NOT NULL AS chain,
-          json_extract(p.snapshot_json,'$.rows[0].operation.action') IS 'recheck-write' AS save_decision,
-          p.answer_message_id,a.created_at AS answered_at
-        FROM json_each(?) ids JOIN assistant_proposals p ON p.rendered_message_id=ids.value LEFT JOIN assistant_messages a ON a.id=p.answer_message_id
+          json_extract(p.snapshot_json,'$.rows[0].operation.action') IS 'recheck-write' AS save_decision
+        FROM json_each(?) ids JOIN assistant_proposals p ON p.rendered_message_id=ids.value
         WHERE json_extract(p.snapshot_json,'$.profileId')=? ORDER BY ids.key`).all(JSON.stringify(messageIds), ports.profileId()).map(raw => {
         const row = RenderedRowSchema.parse(raw);
-        const lifecycle = row.state !== "answered" ? { state: row.state } : row.answer_message_id === null || row.answered_at === null ? conflict("answer-invalid")
-          : { state: row.state, answer: { messageId: row.answer_message_id, at: row.answered_at } };
+        const lifecycle = row.state !== "answered" ? { state: row.state } : { state: row.state, answerMessageId: row.answer_message_id ?? conflict("answer-invalid") };
         return { messageId: row.rendered_message_id, lifecycle, label: row.label, chain: row.chain === 1, saveDecision: row.save_decision === 1 };
       }));
     },
