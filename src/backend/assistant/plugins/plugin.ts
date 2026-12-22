@@ -1,5 +1,7 @@
 import { z } from "zod";
-import type { AssistantScreen, AssistantAcceptedTurn, AssistantFailureCode, AssistantInline, AssistantReplyPart, AssistantProposalOptions, AssistantProposalRow, AssistantToolTier } from "../../../models/dashboard/assistant.js";
+import type {
+  AssistantScreen, AssistantAcceptedTurn, AssistantFailureCode, AssistantInline, AssistantReplyPart, AssistantProposalOptions, AssistantProposalRow, AssistantToolTier,
+} from "../../../models/dashboard/assistant.js";
 import type { JsonValue } from "../../../rules/validation/canonical-json.js";
 import type { AssistantReferenceKind, AssistantReferenceTable } from "../references.js";
 

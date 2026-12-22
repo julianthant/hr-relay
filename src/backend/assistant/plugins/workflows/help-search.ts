@@ -39,13 +39,13 @@ function workflowEntry(fact: AssistantWorkflowFact) {
   };
 }
 
-function rank(query: readonly string[], entry: { match: HelpMatch; terms: string; context: string }) {
+function rank(query: readonly string[], entry: { match: HelpMatch; terms: string; context: string }, minimumMatches: number) {
   const title = new Set(words(entry.match.title));
   const terms = new Set(words(entry.terms));
   const detailWords = words(`${entry.match.detail} ${entry.context}`);
   const detail = new Set(detailWords);
   const weights = query.map(word => title.has(word) ? 4 : terms.has(word) ? 3 : detail.has(word) ? 1 : 0);
-  if (weights.filter(weight => weight > 0).length < Math.ceil(query.length * 0.6)) return 0;
+  if (weights.filter(weight => weight > 0).length < minimumMatches) return 0;
   const phrase = ` ${query.join(" ")} `;
   const exact = [[...title], words(entry.terms), detailWords].some(tokens => ` ${tokens.join(" ")} `.includes(phrase));
   return weights.reduce((total, weight) => total + weight, 0) + (exact && query.length > 1 ? 4 : 0);
@@ -79,7 +79,8 @@ export function searchHelp(value: string, facts: readonly AssistantWorkflowFact[
   const entries = [...facts.map(workflowEntry), ...helpTopics.map(({ terms, ...topic }) => ({
     match: { ...topic, workflowId: null, start: null }, terms, context: "",
   }))];
-  const ranked = query.length === 0 ? [] : entries.map(entry => ({ match: entry.match, score: rank(query, entry) }))
+  const minimumMatches = /^[a-z0-9]+(?:-[a-z0-9]+)+$/iu.test(text.trim()) ? query.length : Math.ceil(query.length * 0.6);
+  const ranked = query.length === 0 ? [] : entries.map(entry => ({ match: entry.match, score: rank(query, entry, minimumMatches) }))
     .filter(entry => entry.score >= Math.max(2, query.length))
     .sort((a, b) => b.score - a.score);
   const best = ranked[0];

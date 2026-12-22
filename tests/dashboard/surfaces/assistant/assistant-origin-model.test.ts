@@ -91,7 +91,10 @@ it('labels a question asked from a view outside the wire screens and never sends
   ] as const;
   for (const { from, to, subjectRef, label } of cases) {
     const c = createAssistantController(resultClient({
-      async assistantRespond(request) { requests.push(request); return { state: 'answered', text: 'Synthetic answer' }; },
+      async assistantRespond(request) {
+        requests.push(request);
+        return { state: 'answered', text: 'Synthetic answer' };
+      },
     }), { authority: 'a', view: from, subjectRef });
     c.action({ type: 'edit', value: 'Is this right?' });
     c.action({ type: 'send' });

@@ -19,7 +19,8 @@ it("offers every plugin's tools in one strict namespace with unique names", () =
   assert.deepEqual(registry.tools.map(tool => tool.name), ["describe_workflow", "find_runs", "read_run", "read_run_logs", "find_people", "list_notifications", "read_spreadsheets", "inspect_attachment", "read_settings", "navigate", "list_today_activity", "report_failure_patterns"]);
   assert.deepEqual(registry.namespace.tools.map(tool => tool.name), registry.tools.map(tool => tool.name));
   for (const tool of registry.tools) assert.ok(tool.description.length > 40, tool.name);
-  const help = registry.tools.find(tool => tool.name === "describe_workflow"); assert.ok(help);
+  const help = registry.tools.find(tool => tool.name === "describe_workflow");
+  assert.ok(help);
   assert.equal(help.parameters.safeParse({ workflow: "help: Check again" }).success, true);
   assert.equal(help.parameters.safeParse({ workflow: "help: Check again", screen: "run-checks" }).success, false);
   const [first] = plugins(); assert.ok(first);

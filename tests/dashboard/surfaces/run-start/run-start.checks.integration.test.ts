@@ -54,11 +54,15 @@ describe("the Run dialog's Checks section", () => {
     const assistant: RunAssistant = {
       ask: () => { asked += 1; },
       focus: undefined,
-      returning: () => { const next = returning; returning = false; return next; },
+      returning: () => {
+        const next = returning;
+        returning = false;
+        return next;
+      },
       report: next => { shown.push(next); },
     };
     const dialog = await h.openDialog(client, undefined, undefined, node => createElement(RunAssistantContext.Provider, { value: assistant }, node));
-    assert.equal(fixButton("Ask Assistant"), undefined, "Input stage has no Ask Assistant button");
+    assert.equal(fixButton("Ask Assistant") === undefined, true, "Input stage has no Ask Assistant button");
     assert.equal(shown.at(-1), "drawn");
     await reachChecks(dialog);
     assert.equal(shown.at(-1), "checks");

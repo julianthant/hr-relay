@@ -1,4 +1,4 @@
-import { createContext, useLayoutEffect } from "react";
+import { createContext, useCallback } from "react";
 
 export type RunDialogShown = "none" | "drawn" | "checks";
 
@@ -11,9 +11,10 @@ export type RunAssistant = Readonly<{
 
 export const RunAssistantContext = createContext<RunAssistant | undefined>(undefined);
 
-export function useRunDialogReport(assistant: RunAssistant | undefined, drawn: boolean, checks: boolean): void {
+export function useRunDialogReportRef(assistant: RunAssistant | undefined, drawn: boolean, checks: boolean) {
   const report = assistant?.report;
   const shown = !drawn ? "none" : checks ? "checks" : "drawn";
-  useLayoutEffect(() => { report?.(shown); }, [report, shown]);
-  useLayoutEffect(() => () => report?.("none"), [report]);
+  return useCallback((node: HTMLDivElement | null) => {
+    report?.(node === null ? "none" : shown);
+  }, [report, shown]);
 }

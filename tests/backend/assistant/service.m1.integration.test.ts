@@ -231,7 +231,10 @@ it("applies a prepared edit once, inside the transaction that settles its turn",
       parameters: z.strictObject({ value: z.literal("after") }), output: AssistantChangeOutput, privacy: [],
       async change() {
         record("prepared");
-        return () => { record("applied"); return { kind: "text", runs: [{ kind: "value", previous: "before", value: "after" }] }; };
+        return () => {
+          record("applied");
+          return { kind: "text", runs: [{ kind: "value", previous: "before", value: "after" }] };
+        };
       },
     });
     w.script.push(call("change_fixture", { value: "after" }));

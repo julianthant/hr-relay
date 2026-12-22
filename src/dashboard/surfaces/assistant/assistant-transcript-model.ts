@@ -31,7 +31,8 @@ function rowMessage(row: Row, explained: ReadonlySet<string>, origins?: OriginMa
   const record = row.payload.recording;
   const origin = record.kind === 'reply' ? origins?.get(record.acceptedMessageId) : origins?.get(row.id);
   if (row.kind === 'proposal' && text === ASSISTANT_PROPOSAL_CAPTION) return withOrigin({ id: row.id, role: 'assistant', text: RESTORED_PROPOSAL }, origin);
-  if (record.kind === 'reply' && explained.has(record.acceptedMessageId)) return withOrigin({ id: `${record.acceptedMessageId}-refused`, role: 'assistant', text, code: 'ASSISTANT_USAGE_LIMIT' }, origin);
+  if (record.kind === 'reply' && explained.has(record.acceptedMessageId))
+    return withOrigin({ id: `${record.acceptedMessageId}-refused`, role: 'assistant', text, code: 'ASSISTANT_USAGE_LIMIT' }, origin);
   return withOrigin({
     id: row.id, role: row.role, text, ...(record.kind === 'reply' ? { parts: row.payload.parts } : {}),
     ...(row.attachments.length === 0 ? {} : { attachments: row.attachments }),
@@ -42,7 +43,8 @@ function deliveryMessages(row: Row, view: AssistantM1ConversationWire, explained
   const messages: AssistantMessage[] = [];
   if (row.kind !== 'turn') return messages;
   const origin = origins?.get(row.id);
-  if (row.delivery === 'refused' && row.code !== null && !explained.has(row.id)) messages.push(withOrigin({ id: `${row.id}-refused`, role: 'assistant', text: ASSISTANT_FAILURES[row.code], code: row.code }, origin));
+  if (row.delivery === 'refused' && row.code !== null && !explained.has(row.id))
+    messages.push(withOrigin({ id: `${row.id}-refused`, role: 'assistant', text: ASSISTANT_FAILURES[row.code], code: row.code }, origin));
   if (row.delivery === 'delivery-unknown') messages.push(withOrigin({ id: `${row.id}-unknown`, role: 'assistant', text: ASSISTANT_UNSAVED_REPLY }, origin));
   if (row.delivery === 'sending' && view.turnQueue === undefined) messages.push(withOrigin({ id: `${row.id}-sending`, role: 'assistant', text: PENDING_REPLY }, origin));
   return messages;

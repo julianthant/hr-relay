@@ -95,6 +95,13 @@ async function resolveUnresolved(
   return { done: false, revisions: { conversation: view.revision, queue: view.turnQueue.revision } };
 }
 
+function finishEnqueue(tracking: QueueTracking, messageId: string, settled: boolean): void {
+  tracking.unresolved.current = undefined;
+  if (settled) return;
+  tracking.pending.delete(messageId);
+  tracking.origins.delete(messageId);
+}
+
 function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: Change, served: ServedQueue) {
   const { pending, origins, unresolved } = tracking;
   return async (message: string, approvalMode: ApprovalMode, attachments: string[]): Promise<void> => {
@@ -105,10 +112,7 @@ function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: 
     let revisions: Revisions = { conversation: served.revision() };
     if (previous !== undefined) {
       const resolved = await resolveUnresolved(previous, sameRequest, served, settled => {
-        unresolved.current = undefined;
-        if (settled) return;
-        pending.delete(previous.request.messageId);
-        origins.delete(previous.request.messageId);
+        finishEnqueue(tracking, previous.request.messageId, settled);
       });
       if (resolved.done) return;
       revisions = resolved.revisions ?? revisions;
@@ -120,13 +124,9 @@ function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: 
     origins.set(messageId, origin);
     try {
       await change(submitted);
-      unresolved.current = undefined;
+      finishEnqueue(tracking, messageId, true);
     } catch (error) {
-      if (!(error instanceof AssistantTurnDeliveryUnknown)) {
-        unresolved.current = undefined;
-        pending.delete(messageId);
-        origins.delete(messageId);
-      }
+      if (!(error instanceof AssistantTurnDeliveryUnknown)) finishEnqueue(tracking, messageId, false);
       throw error;
     }
   };
@@ -142,7 +142,6 @@ export function createTurnQueue(ctx: ControllerContext) {
     if (ctx.retired || client.assistantConversation === undefined || history?.observe === undefined) return undefined;
     const view = await client.assistantConversation(ctx.conversationId, signal);
     if (ctx.retired || signal.aborted || owner !== ctx.binding || view.turnQueue === undefined || !history.observe(view)) return undefined;
-    if (tracking.unresolved.current !== undefined && readbackSettled(tracking.unresolved.current, view)) tracking.unresolved.current = undefined;
     if (ctx.outstanding !== undefined) return view;
     if (queueViewChanged(shown, view)) {
       restoreQueueView(ctx, view, tracking.origins);

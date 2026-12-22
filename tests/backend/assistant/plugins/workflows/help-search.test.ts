@@ -18,7 +18,7 @@ const check = AssistantWorkflowFactSchema.parse({
 });
 const workStudy = AssistantWorkflowFactSchema.parse({
   id: "work-study", label: "Work-Study", summary: "File work-study appointments from the roster.", category: "hire",
-  input: null, start: "dashboard-only", steps: [{ label: "Read roster", description: null }], omittableSteps: [], rerun: "unavailable",
+  input: null, start: "dashboard-input", steps: [{ label: "Read roster", description: null }], omittableSteps: [], rerun: "unavailable",
 });
 
 it.each([
@@ -32,6 +32,7 @@ it.each([
   ["preflight", "Run dialog → Checks"],
   ["unknown write", "Queue → Run → Logs → Decision"],
   ["what is a dry run", "Run dialog → Start → Dry run"],
+  ["dry-run", "Run dialog → Start → Dry run"],
   ["ocr records", "Queue → Run → Logs → More actions → Records"],
   ["search across dates", "Dashboard → Workspace rail → Search"],
   ["sessions console", "Dashboard → Workspace rail → Sessions console"],
@@ -73,6 +74,7 @@ it("asks when a query names two known error codes, refuses unknown uppercase cod
   const snake = searchHelp("work_study roster", [workStudy]);
   assert.equal(snake.status, "found");
   assert.equal(snake.matches[0]?.workflowId, "work-study");
+  assert.equal(searchHelp("work-study", [workStudy]).matches[0]?.workflowId, "work-study");
 });
 
 function topic(title: string) {

@@ -59,7 +59,9 @@ export function useCommandConfirmation({ commandScope: { scope, currentScope }, 
   return { command, rename, setCommand, setRename, confirmDecision, confirmCommand, confirmRename };
 }
 
-function useNavigationAction(served: WorkspaceDay["served"], selectRun: WorkspaceNavigation["selectRun"], { controller: { openRerun, rerunInOneClick }, aside: { active: setAside } }: WorkspaceLaunch, toast: ShowToast) {
+function useNavigationAction(
+  served: WorkspaceDay["served"], selectRun: WorkspaceNavigation["selectRun"],
+  { controller: { openRerun, rerunInOneClick }, aside: { active: setAside } }: WorkspaceLaunch, toast: ShowToast) {
   return useCallback(({ navigate }: NavigationAction, target: ActionTarget): void => {
     if (navigate.kind !== "rerun") {
       if (navigate.runId !== undefined) selectRun(navigate.runId);

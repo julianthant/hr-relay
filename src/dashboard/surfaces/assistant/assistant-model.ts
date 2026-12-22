@@ -1,6 +1,8 @@
 import { ERROR_CATALOG } from '../../../models/failures/error-catalog.js';
 import { ASSISTANT_FAILURES, ASSISTANT_MODEL_COMMAND } from '../../../models/dashboard/assistant.js';
-import type { AssistantApprovalMode, AssistantFailureCode, AssistantM1ConversationWire, AssistantReplyPart, AssistantScreen, AssistantSessionView, AssistantTurnQueue } from '../../../models/dashboard/assistant.js';
+import type {
+  AssistantApprovalMode, AssistantFailureCode, AssistantM1ConversationWire, AssistantReplyPart, AssistantScreen, AssistantSessionView, AssistantTurnQueue,
+} from '../../../models/dashboard/assistant.js';
 import type { AssistantOrigin } from './assistant-origin-model.js';
 
 export type AssistantHistoryState = 'loading' | 'failed' | 'notice' | 'ready';
@@ -91,6 +93,13 @@ function sendTurn(state: AssistantState, action: Extract<AssistantAction, { type
   };
 }
 
+function settleTurn(state: AssistantState, action: Extract<AssistantAction, { type: 'settle' }>): AssistantState {
+  const turn = state.turn;
+  if (!awaitsReply(turn, action.requestId)) return state;
+  const message = action.message.origin !== undefined || turn.origin === undefined ? action.message : { ...action.message, origin: turn.origin };
+  return { ...state, messages: [...state.messages, message], turn: { state: 'idle' } };
+}
+
 export function assistantReducer(state: AssistantState, action: AssistantAction): AssistantState {
   const turn = state.turn;
   switch (action.type) {
@@ -102,11 +111,8 @@ export function assistantReducer(state: AssistantState, action: AssistantAction)
       return sendTurn(state, action);
     case 'retry':
       return retryTurn(state);
-    case 'settle': {
-      if (!awaitsReply(turn, action.requestId)) return state;
-      const message = action.message.origin !== undefined || turn.origin === undefined ? action.message : { ...action.message, origin: turn.origin };
-      return { ...state, messages: [...state.messages, message], turn: { state: 'idle' } };
-    }
+    case 'settle':
+      return settleTurn(state, action);
     case 'uncertain':
       return awaitsReply(turn, action.requestId) ? { ...state, turn: { ...turn, state: 'unknown' } } : state;
     case 'fail':

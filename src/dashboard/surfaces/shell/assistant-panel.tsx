@@ -42,7 +42,8 @@ function transcriptMessage(
   if (message.role === 'operator') {
     return <div className="hub-message operator"><OriginNote label={origin} />{message.text}<AssistantAttachments files={message.attachments} /></div>;
   }
-  if (message.code !== undefined) return message.code === 'ASSISTANT_CANCELLED' ? <AssistantReply><OriginNote label={origin} /><span className="hub-caption">{message.text}</span></AssistantReply> : null;
+  if (message.code !== undefined) return message.code === 'ASSISTANT_CANCELLED'
+    ? <AssistantReply><OriginNote label={origin} /><span className="hub-caption">{message.text}</span></AssistantReply> : null;
   if (message.parts === undefined) return <><OriginNote label={origin} /><AssistantText text={message.text} /></>;
   return <><OriginNote label={origin} /><AssistantReplyParts parts={message.parts} sessions={sessions} onOpen={actions.onOpen} onStop={actions.onStop} /></>;
 }

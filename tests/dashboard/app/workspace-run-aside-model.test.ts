@@ -74,7 +74,10 @@ async function mountModalAssistant() {
                 createElement(RunAssistantContext.Provider, { value: aside.assistant },
                   createElement(RunStartDialog, {
                     open, onOpenChange: setOpen, hidden: aside.active, catalog, panelWorkflowId: aside.panelWorkflowId, actorId: fixtures.ACTOR_ID,
-                    onCloseAutoFocus: event => { event.preventDefault(); launcherFocusCalls += 1; },
+                    onCloseAutoFocus: event => {
+                      event.preventDefault();
+                      launcherFocusCalls += 1;
+                    },
                   }))))))));
   }
 
@@ -106,7 +109,7 @@ it("reaches Assistant by keyboard shortcut from the Run modal Input stage and re
   const m = await mountModalAssistant();
   await m.typeInput();
   await m.pressShortcut();
-  assert.equal(m.dialog(), null);
+  assert.equal(m.dialog() === null, true);
   assert.equal(m.panel()?.hidden, false);
   assert.equal(m.screen(), undefined);
   assert.equal(m.panel()?.contains(document.activeElement), true);
@@ -128,7 +131,7 @@ it("keeps Assistant reachable from Checks by button and keyboard, returns focus,
   assert.ok(ask);
   await act(async () => ask.click());
   await flush();
-  assert.equal(m.dialog(), null);
+  assert.equal(m.dialog() === null, true);
   assert.equal(m.panel()?.hidden, false);
   assert.equal(m.screen(), "run-checks");
   assert.equal(m.panel()?.contains(document.activeElement), true);
@@ -140,7 +143,7 @@ it("keeps Assistant reachable from Checks by button and keyboard, returns focus,
   await flush();
   assert.equal(panel.hidden, true);
   assert.ok(m.dialog());
-  assert.equal(document.activeElement, document.querySelector("[data-ask-assistant]"));
+  assert.equal(document.activeElement === document.querySelector("[data-ask-assistant]"), true);
 
   await m.pressShortcut();
   assert.equal(panel.hidden, false);
@@ -149,11 +152,11 @@ it("keeps Assistant reachable from Checks by button and keyboard, returns focus,
 
   await m.pressShortcut();
   assert.equal(panel.hidden, true);
-  assert.equal(document.activeElement, document.querySelector("[data-ask-assistant]"));
+  assert.equal(document.activeElement === document.querySelector("[data-ask-assistant]"), true);
 
   await act(async () => { m.dialog()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   await flush();
-  assert.equal(m.dialog(), null);
+  assert.equal(m.dialog() === null, true);
   assert.equal(m.closeCount(), 1);
 });
 
@@ -194,7 +197,10 @@ it("resumes a set-aside run with a clear notice when a different Start or Rerun 
   assert.equal(launch.aside.active, false);
   assert.equal(notices.length, 2);
 
-  await act(async () => { launch.aside.assistant.report("none"); launch.controller.setOpen(false); });
+  await act(async () => {
+    launch.aside.assistant.report("none");
+    launch.controller.setOpen(false);
+  });
   await act(async () => launch.controller.openRerun({ runId: "00000000-0000-4000-8000-000000000002", expectedVersion: 1 }, undefined, true));
   assert.equal(launch.controller.open, true);
   assert.equal(launch.controller.rerunInOneClick, true);

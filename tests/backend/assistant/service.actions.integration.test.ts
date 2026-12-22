@@ -265,13 +265,16 @@ it("sends a changed answer to the model and supersedes the proposal so a later y
 });
 
 it.each(["ok", "yes please", "sure, run them"])("runs a proposal for a typed yes and never for the approving reply %s", async reply => {
-  const w = await world(); try {
-    const refused = propose(w); await refused.sent;
+  const w = await world();
+  try {
+    const refused = propose(w);
+    await refused.sent;
     assert.equal(w.typed().submitted.length, 0);
     w.script.push(message("The operator approved, so I started both runs."));
     answered(await w.send(yesIn(w, refused.chat, reply)));
     assert.equal(w.typed().submitted.length, 0);
-    const approved = propose(w); await approved.sent;
+    const approved = propose(w);
+    await approved.sent;
     answered(await w.send(yesIn(w, approved.chat)));
     assert.equal(w.typed().submitted.length, 2);
   } finally { await w.close(); }

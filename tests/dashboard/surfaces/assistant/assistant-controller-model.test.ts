@@ -118,7 +118,12 @@ function preferenceControls() {
   let reads = 0, lostResponse = false, gate: Promise<void> | undefined, answer = 'Done';
   let reader: (signal?: AbortSignal) => Promise<AssistantModelPreferenceView> = async () => view;
   const client = {
-    async assistantRespond(input: AssistantM1Request, signal?: AbortSignal): Promise<AssistantM1RespondEnvelope> { replies.push(input); signals.push(signal); await gate; return scriptedEnvelope(input, { state: 'answered', text: answer }); },
+    async assistantRespond(input: AssistantM1Request, signal?: AbortSignal): Promise<AssistantM1RespondEnvelope> {
+      replies.push(input);
+      signals.push(signal);
+      await gate;
+      return scriptedEnvelope(input, { state: 'answered', text: answer });
+    },
     async assistantModelPreference(signal?: AbortSignal) { reads++; signals.push(signal); return reader(signal); },
     async executeCommand(input: unknown): Promise<CommandResult> {
       const command = AssistantModelPreferenceCommandRequestSchema.parse(input); sent.push(command);
@@ -202,7 +207,8 @@ it('discards a superseded preference read before any command and rejects a forei
   assert.equal(foreign.sent.length, 1); assert.equal(foreign.feedback[0]?.kind, "uncertain");
 });
 it('retains a command whose scope changes after dispatch and never runs returned model text as an operator command', async () => {
-  const f = preferenceControls(), held = Promise.withResolvers<void>(); f.setGate(held.promise);
+  const f = preferenceControls(), held = Promise.withResolvers<void>();
+  f.setGate(held.promise);
   sendControl(f.c, ASSISTANT_MODEL_COMMAND + ' fixture-selected ' + ASSISTANT_DEFAULT_EFFORT);
   await vi.waitFor(() => assert.equal(f.sent.length, 1)); f.changeScope(); f.c.bind({ authority: 'next', commands: f.commands });
   held.resolve(); await vi.waitFor(() => assert.equal(f.executor.retainedAttempts()[0]?.outcome?.kind, "uncertain"));
@@ -224,7 +230,8 @@ it('preserves an in-flight read when only the outer command binding container ch
 });
 
 it('keeps a direct turn running when another day is opened and saves the next choice in the current day scope', async () => {
-  const f = preferenceControls(), held = Promise.withResolvers<void>(); f.setGate(held.promise);
+  const f = preferenceControls(), held = Promise.withResolvers<void>();
+  f.setGate(held.promise);
   sendControl(f.c, 'Why did this stop?');
   const scope = { ...f.scope, dayRequest: {} };
   f.setScope(scope);
@@ -366,13 +373,16 @@ it('captures the current screen on each direct send', async () => {
     requests.push(request);
     return { state: 'answered', text: 'Help' };
   } }), { authority: 'a', view: 'run-checks' });
-  c.action({ type: 'edit', value: 'Check again' }); c.action({ type: 'send' });
+  c.action({ type: 'edit', value: 'Check again' });
+  c.action({ type: 'send' });
   await vi.waitFor(() => assert.equal(c.snapshot().turn.state, 'idle'));
   c.bind({ authority: 'a', view: 'run-logs' });
-  c.action({ type: 'edit', value: 'Check again' }); c.action({ type: 'send' });
+  c.action({ type: 'edit', value: 'Check again' });
+  c.action({ type: 'send' });
   await vi.waitFor(() => assert.equal(c.snapshot().turn.state, 'idle'));
   c.bind({ authority: 'a' });
-  c.action({ type: 'edit', value: 'Check again' }); c.action({ type: 'send' });
+  c.action({ type: 'edit', value: 'Check again' });
+  c.action({ type: 'send' });
   await vi.waitFor(() => assert.equal(c.snapshot().turn.state, 'idle'));
   assert.deepEqual(requests.map(request => request.screen), ['run-checks', 'run-logs', undefined]);
   c.retire();
