@@ -11,6 +11,7 @@ import { OathSignatureCanonicalInput } from "../../src/models/workflows/oath-sig
 import { ONBOARDING_INPUT_EXAMPLE } from "../../src/models/workflows/onboarding/input.js";
 import { WorkStudyCanonicalInput } from "../../src/models/workflows/work-study/input.js";
 import { ucpathCheckWorkflow } from "../../src/workflows/ucpath-check/workflow.js";
+import { ucpathTransactionLookupWorkflow } from "../../src/workflows/ucpath-transaction-lookup/workflow.js";
 import { deriveStableUuid } from "../../src/rules/identity/identifiers.js";
 import { BrowserSystemIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../src/rules/identity/ids.js";
 import { sha256Hex } from "../../src/rules/validation/sha256.js";
@@ -155,6 +156,7 @@ const seedInputs = new Map<string, unknown>([
   }],
   ["oath-signature", canonicalInputSamples(OathSignatureCanonicalInput)[0]],
   [ucpathCheckWorkflow.id, canonicalInputSamples(ucpathCheckWorkflow.canonicalInput)[0]],
+  [ucpathTransactionLookupWorkflow.id, canonicalInputSamples(ucpathTransactionLookupWorkflow.canonicalInput)[0]],
 ]);
 
 function seedInput(workflow: AnyWorkflowDescriptor, raw = seedInputs.get(workflow.id)): RunRecord["input"] {

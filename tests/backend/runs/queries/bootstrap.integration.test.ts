@@ -117,6 +117,7 @@ describe("bootstrap start-surface block", () => {
         "i9-check-start": { documents: [], "roster-reference": [], retention: [], publication: [] },
         "oath-signature": { "crm-witness": ["crm"], employment: ["ucpath"], "reference-check": [], "signature-save": ["ucpath"] },
         "work-study": { "ucpath-auth": ["ucpath"], "reference-check": [], transaction: ["ucpath"] },
+        "ucpath-transaction-lookup": { search: ["ucpath"] },
         "ucpath-check": { "job-row": ["ucpath"], transaction: ["ucpath"], "emergency-contacts": ["ucpath"] },
       };
       for (const descriptor of DESCRIPTORS) {

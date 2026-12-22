@@ -76,9 +76,19 @@ catalog text.
 | --- | --- |
 | Person Lookup | Starts an eligible read session. A chat rerun must pass the retained run's eligibility checks. |
 | Check in UCPath | Starts an eligible read session. It has no launcher entry on the dashboard. |
+| Search Smart HR Transactions | Starts a read session with an employee ID and optional exact T-number or filters. The Run dialog uses the same input. The Assistant shows status, dates, the last four digits of each matching transaction number, the rows scanned, the applied filter names and the rows each filter excluded. Those per-filter counts can overlap and are not added. A retained result describes the original search at its observation time. |
 | Separations | Prepares a supported dry run. A chat rerun must pass the retained run's eligibility checks. |
 | Emergency Contact | Prepares a proposal from an eligible attached PDF. A fresh start uses the dashboard's PDF input. |
 | I-9 Check, Onboarding, Work-Study | A fresh start uses the dashboard's own input. |
+
+For Work-Study, the Assistant can check a PayPath filing retained by Relay for a selected retained
+run using the exact employee and position number. This read checks one run and its matching local
+commit record. It reports the retained effective date and leaves live verification unknown.
+Work-Study retains a Smart HR T-number from the post-submit read. An exact T-number query remains
+unverified. A P-number is refused. `not-established` means Relay holds a committed write for the
+requested employee and position that this read cannot confirm: the run did not finish done, or a
+finished run has an operator-confirmed or conflicting commit. This evidence cannot establish
+approval, absence outside Relay, or authority to Save or Submit.
 
 The [generated workflow facts](../../src/backend/assistant/plugins/workflows/facts.json) give the
 live `describe_workflow` tool its input, start, step and rerun information.

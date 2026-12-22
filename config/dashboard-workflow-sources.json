@@ -3,6 +3,7 @@
   "onboarding": "served",
   "person-lookup": "served",
   "ucpath-check": "assistant-only",
+  "ucpath-transaction-lookup": "served",
   "i9-lookup": "hidden",
   "work-study": "served",
   "ocr": "hidden",

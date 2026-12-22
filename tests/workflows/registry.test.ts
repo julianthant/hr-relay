@@ -98,6 +98,7 @@ describe("workflow descriptor registry", () => {
   it("registers only workflows that can start without a parent", () => {
     expect(DESCRIPTORS.map(({ id }) => String(id))).toEqual([
       "person-lookup",
+      "ucpath-transaction-lookup",
       "separations",
       "onboarding",
       "work-study",
@@ -109,6 +110,7 @@ describe("workflow descriptor registry", () => {
     ]);
     expect(WORKFLOW_MODULES.map(({ descriptor }) => String(descriptor.id))).toEqual([
       "person-lookup",
+      "ucpath-transaction-lookup",
       "separations",
       "onboarding",
       "work-study",
@@ -119,7 +121,8 @@ describe("workflow descriptor registry", () => {
       "ucpath-check",
     ]);
     expect(Object.keys(SERVER_REGISTRY)).toEqual([
-      "person-lookup", "separations", "onboarding", "work-study", "i9-check-start", "crm-doc-download", "emergency-contact", "oath-signature", "ucpath-check",
+      "person-lookup", "ucpath-transaction-lookup", "separations", "onboarding",
+      "work-study", "i9-check-start", "crm-doc-download", "emergency-contact", "oath-signature", "ucpath-check",
     ]);
     for (const descriptor of STEP_PROOF_DESCRIPTORS) {
       expect(() => workflowModuleOf(descriptor.id)).toThrow(/not registered/u);
@@ -127,7 +130,7 @@ describe("workflow descriptor registry", () => {
   });
 
   it("keeps separations steps inside its one timeline", () => {
-    const separations = DESCRIPTORS[1];
+    const separations = workflowModuleOf("separations").descriptor;
     expect(separations?.timeline.map(({ key, label }) => [key, label])).toEqual([
       ["reference-check", "Reference spreadsheets"],
       ["kuali-extraction", "Kuali extraction"],
