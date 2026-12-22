@@ -5,11 +5,13 @@ import { interruptTransition, pendingInterruptOf } from "../../../rules/runs/run
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import { CanonicalCrashRecoveryRequestSchema } from "../../../models/run/worker.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
+import { deriveWriteAuthorityReason } from "../../../rules/write-safety/write-authority-reason.js";
 import { authorizeWorkflowDelegationRefresh, workflowDelegationAccounting } from "../../../workflow-kit/workflow.js";
 import { RuntimeLifetimeLock } from "../../storage/admission/lifetime-lock.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { authenticateDelegationResume, captureDelegationResume } from "../../storage/sqlite/delegation-retry-lineage.js";
 import { captureRunContinuation, RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
+import { canRestoreQueuedWrite } from "../../storage/sqlite/write-answer-authority.js";
 import { ApplicationAdmissionRefusedError, CanonicalAcknowledgePauseRequestSchema, CanonicalPauseRequestSchema, CanonicalWorkerTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
 import { authenticateWorkbookReferenceExecution } from "../workbooks.js";
 import { journalRun, refused, RunLifecycleRefusedError } from "./run-lifecycle-outcome.js";
@@ -94,6 +96,32 @@ export abstract class RunInterrupts extends RunHistory {
       const run = this.dependencies.database.runLifecycle.recoverCrashedRun(request, lock);
       this.recordJournal(repositories, journal.command, journalRun(run), previous.run.lifecycle);
       return { state: "applied", run };
+    });
+  }
+
+  recoverStoppedWrite(run: RunRecord, lock: RuntimeLifetimeLock): boolean {
+    if (!(lock instanceof RuntimeLifetimeLock)) throw new Error("stopped-write-recovery-lock-required");
+    lock.assertHeld();
+    const { runId } = run.envelope;
+    return this.dependencies.database.withAuthorityTransaction(repositories => {
+      const unresolved = repositories.writeIntents.listByRun(runId).filter(intent => intent.status === "parked" || intent.status === "attempting");
+      const [intent] = unresolved;
+      if (unresolved.length !== 1 || intent?.status !== "parked" || intent.recheck === undefined || !canRestoreQueuedWrite(repositories, run, intent)) return false;
+      const { writeIntentId, generation: intentGeneration } = intent;
+      const now = this.dependencies.clock.now().toISOString();
+      const commandId = lifecycleCommandId("recover-stopped-write", { runId, version: run.version });
+      const message = "The earlier stop prevented Relay from checking this save. Answer again to check it.";
+      const lifecycle = { state: "parked-write", writeIntentId, intentGeneration, parkedAt: now, code: "unknown", message } as const;
+      const request = { runId, expectedVersion: run.version, lifecycle };
+      const journal = this.inspectJournal(repositories, "transition", { ...request, commandId }, { kind: "version", expectedVersion: run.version });
+      if (journal.state !== "new") throw new Error("stopped-write-recovery-journal-conflict");
+      repositories.writeIntents.parkRecheck({ writeIntentId, generation: intentGeneration, expectedVersion: intent.version,
+        commandId: intent.recheck.commandId, code: lifecycle.code, message, now,
+        authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "authority-row", "recheck-blocked-by-earlier-stop") });
+      const result = this.#operationPort.transitionRun(repositories, { ...request, now });
+      if (result.state !== "applied") throw new Error("stopped-write-recovery-version-conflict");
+      this.recordJournal(repositories, journal.command, journalRun(result.run), run.lifecycle);
+      return true;
     });
   }
 

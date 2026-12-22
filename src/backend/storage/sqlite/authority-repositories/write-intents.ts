@@ -271,6 +271,7 @@ function createWriteIntentRepository(connection: WriteIntentConnection): WriteRe
     listBySystem: (system: string, settlement: "settled" | "unresolved") => listWriteIntents(connection, settlement === "settled"
       ? "system = ? AND status IN ('committed', 'observed-present')" : "system = ? AND status IN ('attempting', 'parked')", BrowserSystemIdSchema.parse(system)),
     listByRun: (runId: string) => listWriteIntents(connection, "json_extract(payload_json, '$.runId') = ?", RunIdSchema.parse(runId)),
+    listParked: () => listWriteIntents(connection, "status = ?", "parked"),
     countDryRunEvidenceByRun: (runId: string) => countDryRunEvidenceByRun(connection, runId),
   });
 }
