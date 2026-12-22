@@ -86,6 +86,16 @@ describe("parkedWriteDecision", () => {
     assert.deepEqual(parkedWriteDecision(TERMINATION, [ABSENT]).options.map(({ id }) => id), ["not-saved"]);
   });
 
+  it("omits Not saved for hires and I-9 profiles and explains the manual search", () => {
+    for (const taskId of ["ucpath/create-hire", "i9/create-profile"]) {
+      const decision = parkedWriteDecision({ ...KUALI, taskId }, [RECHECK]);
+      assert.deepEqual(decision.options.map(({ id }) => id), ["saved"]);
+      assert.match(decision.context ?? "", /search the target system under the old and new details/iu);
+      assert.equal(decision.options[0]?.recommended, undefined);
+      assert.match(decision.options[0]?.hint ?? "", /may stop before it runs/u);
+    }
+  });
+
   it("keeps a parked write of an unregistered task answerable in the catalog's general wording", () => {
     const decision = parkedWriteDecision({ ...TERMINATION, taskId: "ucpath/terminate-person", acceptsTransactionId: false }, [RECHECK, ABSENT]);
     assert.equal(decision.title, "Did the write save?");

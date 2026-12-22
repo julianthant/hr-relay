@@ -1,8 +1,22 @@
 import type { AnyCommitTaskContract } from "../../models/task/task-contract.js";
-import { WriteAttemptRecordSchema, WriteIntentRecordSchema } from "./write-safety.js";
+import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type WriteIntentRecord } from "./write-safety.js";
 import { CommandAuditRecordSchema, CommandRequestSchema } from "../commands/commands.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../identity/ids.js";
 import { canonicalJsonStringify } from "../validation/canonical-json.js";
+
+const CORRECTION_SENSITIVE_ABSENCE_RETRIES = new Set(["ucpath/create-hire", "i9/create-profile"]);
+
+export function operatorAbsenceRetryRefusal(taskId: string): string | undefined {
+  if (CORRECTION_SENSITIVE_ABSENCE_RETRIES.has(taskId)) {
+    return "Relay can miss this record if the person's details were corrected, so it does not submit it again. Search the target system under the old and new details. If you confirm it did not save, file it there by hand.";
+  }
+  return undefined;
+}
+
+export function queuedOperatorAbsenceRetryRefusal(intent: WriteIntentRecord): string | undefined {
+  return intent.status === "retryable" && intent.settlement.state === "operator-confirmed-absent"
+    ? operatorAbsenceRetryRefusal(intent.taskId) : undefined;
+}
 
 export function authenticateParkedWriteRecheck(intentInput: unknown, attemptInput: unknown, commandInput: unknown, auditInput: unknown) {
   const intent = WriteIntentRecordSchema.parse(intentInput);
