@@ -11,7 +11,6 @@ import {
   WriteRecheckParkRequestSchema, WriteRecheckRequestSchema, WriteRefenceInputSchema,
 } from "../write-commit-contracts.js";
 import type { AuthorityConnection, AuthorityNativeOperations, AuthorityWriteReads, AuthorityWriteRows } from "./connection.js";
-import { readAppliedParkedWriteAudits } from "./command-journal.js";
 
 type WriteIntentConnection = Pick<AuthorityConnection, "parseNativeRow" | "prepare" | "readRecord" | "withAuthorityTransaction"> & Readonly<{
   writeRows: Omit<AuthorityWriteRows, "requireAttempt">;
@@ -233,7 +232,7 @@ function listAttemptsByIntent(connection: WriteIntentConnection, writeIntentId: 
   return Object.freeze(rows.map((row) => connection.parseNativeRow("write_attempts",row,WriteAttemptRecordSchema)));
 }
 
-function createWriteIntentRepository(connection: WriteIntentConnection): WriteRepositories["writeIntents"] {
+function createWriteIntentRepository(connection: WriteIntentConnection, listAppliedAnswers: WriteRepositories["writeIntents"]["listAppliedAnswers"]): WriteRepositories["writeIntents"] {
   return Object.freeze({
     getPublication: (id: string) => { connection.nativeOperations.assertConfirmationPublication(id); return connection.nativeOperations.readConfirmationPublication(id); },
     authenticatedDeletion: connection.nativeOperations.authenticatedPublicationDeletion,
@@ -242,7 +241,7 @@ function createWriteIntentRepository(connection: WriteIntentConnection): WriteRe
     fenceAttempt: (input: unknown) => fenceAttempt(connection, input),
     refenceRetryable: (input: unknown) => refenceRetryable(connection, input),
     requestRecheck: (input: unknown) => requestRecheck(connection, input),
-    listAppliedAnswers: (runId: string) => readAppliedParkedWriteAudits(connection, runId, null),
+    listAppliedAnswers,
     parkRecheck: (input: unknown) => parkRecheck(connection, input),
     parkAttempt: (input: unknown) => parkAttempt(connection, input),
     settleRetryable: (input: unknown) => settleRetryable(connection, input),
@@ -260,9 +259,9 @@ function createWriteIntentRepository(connection: WriteIntentConnection): WriteRe
   });
 }
 
-export function createWriteRepositories(connection: WriteIntentConnection): WriteRepositories {
+export function createWriteRepositories(connection: WriteIntentConnection, listAppliedAnswers: WriteRepositories["writeIntents"]["listAppliedAnswers"]): WriteRepositories {
   return {
-    writeIntents: createWriteIntentRepository(connection),
+    writeIntents: createWriteIntentRepository(connection, listAppliedAnswers),
     writeAttempts: Object.freeze({
       get: (writeAttemptId: string) => connection.readRecord("write_attempts", writeAttemptId, WriteAttemptRecordSchema),
       listByIntent: (writeIntentId: string) => listAttemptsByIntent(connection, writeIntentId),

@@ -4,7 +4,7 @@ import type { AuthorityRepositories, RunRepository } from "../authority-reposito
 import type { AuthorityConnection } from "../authority-repositories/connection.js";
 import { bindNativeOperations } from "../authority-repositories/native-operations.js";
 import { createEvidenceReceiptRepositories } from "../authority-repositories/evidence-receipts.js";
-import { assertCommandIdentity, createCommandJournalRepositories } from "../authority-repositories/command-journal.js";
+import { assertCommandIdentity, createCommandJournalRepositories, readAppliedParkedWriteAudits } from "../authority-repositories/command-journal.js";
 import { createLifecycleJournalRepository } from "../authority-repositories/lifecycle-journal.js";
 import { createRunOutcomeRepositories } from "../authority-repositories/run-outcome-records.js";
 import { createRunQueryRepository } from "../authority-repositories/run-queries.js";
@@ -87,7 +87,7 @@ export function buildAuthorityRepositories(connection: AuthorityConnection,
     ...native.notificationMetadata(),
     settingsCurrent: settings.settingsCurrent,
     runtimeConfig: settings.runtimeConfig,
-    ...createWriteRepositories(connection),
+    ...createWriteRepositories(connection, runId => readAppliedParkedWriteAudits(connection, runId, null)),
     generatedArtifacts: generated,
     artifactOutbox: generated.outbox,
     artifactSinkHeads: generated.heads,
