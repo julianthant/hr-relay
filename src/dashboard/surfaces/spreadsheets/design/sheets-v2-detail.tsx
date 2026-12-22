@@ -56,8 +56,10 @@ export class SheetDetail extends Component<SheetDetailProps, object> {
   override render() {
     const { sheet, onBack, onMenu, children } = this.props;
     return <div ref={this.bindDetail} role="group" aria-label={sheet.name} data-sheet={sheet.id} className="min-w-0">
-      <V2Button look="plain" icon={<ArrowLeft aria-hidden className={dsIcon.sm} />} onClick={onBack} onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}>Back</V2Button>
-      <PageBreadcrumbs items={[{ label: 'Spreadsheets', onClick: onBack }, { label: sheet.name }]} />
+      <div className="mb-3 flex min-w-0 items-center gap-2">
+        <V2Button look="plain" className="-ml-2 shrink-0" icon={<ArrowLeft aria-hidden className={dsIcon.sm} />} onClick={onBack} onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}>Back</V2Button>
+        <PageBreadcrumbs items={[{ label: 'Spreadsheets', onClick: onBack }, { label: sheet.name }]} />
+      </div>
       <PageHeading className="mb-[var(--ds-space-page-heading-content)]" title={sheet.name} description={<span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
         {(sheet.workflow || sheet.tags.length > 0) && <><SheetChips sheet={sheet} /><span aria-hidden>·</span></>}
         {sheet.sharePoint && onMenu

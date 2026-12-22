@@ -403,6 +403,10 @@ hold aligned peer facts, and short chips carry facts that tolerate truncation.
 The workflow rail groups workflows under category headings, each with its own icon, and keeps a heading even over a single workflow of the same name. A row is plain text. Each row's start button is named `Start run: <workflow>`, matching its tooltip. Collapsed, each workflow shows its initials with its full name as accessible name. A short accent line beside the current workflow stays visible when focus moves to another tile.
 The Baton mark appears only in the sign-up and login title: the 24 px accent symbol, then "Relay" at 23 px medium. Larger sign-up headers scale that pair together. The sidebar header is the Relay wordmark alone, at 23 px medium, beside the notifications bell and search. `favicon.svg` and the desktop icon sources come from `surfaces/shell/app-logo.ts`.
 
+### Page top
+
+Start a data page with `PageHeading`: the title, a one-line description and the page's one main action, then any page notice. A page with several views wraps the heading and its view switch in `PageTop`, with the switch last. The toolbar and content follow. A page notice sits below the title, so titles start at the same height on every page. Do not repeat the page title as a section title. When the page is empty, its main action moves into the empty state.
+
 ### Settings and sign-up
 
 Built in `surfaces/settings/` and `surfaces/shell/onboarding.tsx`.

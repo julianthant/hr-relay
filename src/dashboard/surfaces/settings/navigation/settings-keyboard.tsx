@@ -1,7 +1,7 @@
 import { useViewState } from "../../../app/navigation/view-route-model.js";
 import { useState } from 'react';
 import { Pencil, Trash2, Undo2 } from 'lucide-react';
-import { Button, FailureNotice, Dialog, DialogBody, DialogContent, DialogFooter, FormGroup, IconButton, Input, Kbd, PageHeading, ResultRow, SearchInput, Select } from '../../../ds/ui.js';
+import { Banner, Button, FailureNotice, Dialog, DialogBody, DialogContent, DialogFooter, FormGroup, IconButton, Input, Kbd, PageHeading, ResultRow, SearchInput, Select } from '../../../ds/ui.js';
 import { dsIcon } from '../../../ds/theme/tokens.js';
 import { usePersonPreferences } from "../../../lib/person-preferences.js";
 import type { SettingsSaveListener } from "../editor/settings-attempt-model.js";
@@ -38,8 +38,7 @@ export function KeyboardSection({ onSaved }: { onSaved?: SettingsSaveListener })
   };
   const resetAll = async () => { if (await commit(DEFAULT_SHORTCUT_PREFERENCES) === true) onSaved?.({ title: 'Shortcuts reset to defaults' }); };
   return <section className="settings-compact-page settings-keyboard-page">
-    <PageHeading title="Keyboard" description="Shortcuts for moving around and sending in Relay." actions={<Button variant="muted" disabled={readOnly} onClick={() => { void resetAll(); }}>Reset all to defaults</Button>} />
-    {readOnly && <p role="status">{person.readOnlyReason}</p>}
+    <PageHeading title="Keyboard" notice={readOnly && <Banner tone="info" title={person.readOnlyReason} />} description="Shortcuts for moving around and sending in Relay." actions={<Button variant="muted" disabled={readOnly} onClick={() => { void resetAll(); }}>Reset all to defaults</Button>} />
     <SearchInput aria-label="Search shortcuts" placeholder="Search shortcuts" value={query} onChange={event => setQuery(event.target.value)} onClear={() => setQuery('')} />
     {!editing && error && <FailureNotice sentence={error} />}
     <FormGroup label="Keyboard bindings">
