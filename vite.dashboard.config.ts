@@ -56,6 +56,10 @@ return defineConfig({
       });
     },
   }, {
+    name: "hrauto-dashboard-specimen-dev-only",
+    apply: "build",
+    options: options => ({ ...options, input: resolve(import.meta.dirname, "src/dashboard/index.html") }),
+  }, {
     name: "hrauto-dashboard-build-identity",
     apply: "build",
     closeBundle() {
@@ -80,6 +84,7 @@ return defineConfig({
     rolldownOptions: {
       input: {
         index: resolve(import.meta.dirname, "src/dashboard/index.html"),
+        kit: resolve(import.meta.dirname, "src/dashboard/kit.html"),
       },
     },
     manifest: true,

@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { it } from "vitest";
 import { Hono } from "hono";
 import type { DashboardApp } from "../../../../../src/backend/transports/http/routes/api.js";
+import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { createStaticAssetFixture } from "../static-assets.js";
 import { seededHttpServer } from "./seeded-http-server.js";
 
@@ -20,11 +21,11 @@ it("opens, continues and refuses a workspace session the way the installed dashb
     const opened = await fetch(`${baseUrl}${statePath}`);
     const session = opened.headers.get("x-relay-session");
     assert.ok(session);
-    assert.equal((await opened.json()).state, "active");
+    assert.equal(PublicProfileStateSchema.parse(await opened.json()).state, "active");
 
     const continued = await fetch(`${baseUrl}${statePath}`, { headers: { "x-relay-session": session } });
     assert.equal(continued.headers.get("x-relay-session"), null);
-    assert.equal((await continued.json()).state, "active");
+    assert.equal(PublicProfileStateSchema.parse(await continued.json()).state, "active");
 
     const foreign = await fetch(`${baseUrl}${statePath}`, { headers: { "x-relay-session": "active.other" } });
     assert.deepEqual(await foreign.json(), { state: "signed-out", signUpRequired: false });

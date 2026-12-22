@@ -1,4 +1,4 @@
-import { readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { MOCK_DIST_DIR } from "../support/helpers/dashboard/served-fixtures/bundle.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
@@ -16,6 +16,7 @@ function assetBytes(extension: string, exclude?: RegExp): number {
 }
 
 test("the dashboard's scripts and styles stay inside their size budgets", () => {
+  expect(existsSync(join(MOCK_DIST_DIR, "kit.html")), "the build leaves the specimen page out").toBe(false);
   expect(assetBytes(".js", /worker/u), "script bytes loaded by the dashboard").toBeLessThanOrEqual(SCRIPT_BUDGET_BYTES);
   expect(assetBytes(".css"), "stylesheet bytes loaded by the dashboard").toBeLessThanOrEqual(STYLE_BUDGET_BYTES);
 });
