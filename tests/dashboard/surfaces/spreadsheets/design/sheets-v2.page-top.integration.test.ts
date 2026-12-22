@@ -151,6 +151,14 @@ it('keeps the column names of a read-only spreadsheet behind the count', async (
   assert.match(columns(), /Legal name/u);
 });
 
+it('caps a long menu at 280px and scrolls the rest', async () => {
+  await openLibrary();
+  await click(host.querySelector<HTMLElement>('[aria-label="Actions for Onboarding list.xlsx"]'));
+  const menu = document.body.querySelector('[role="menu"]');
+  assert.ok(menu?.classList.contains('max-h-[280px]'));
+  assert.ok(menu.classList.contains('overflow-y-auto'));
+});
+
 it('mentions the tag filter in the no-match text only while one is set', async () => {
   await openLibrary();
   await type(host.querySelector<HTMLInputElement>('input[aria-label="Search spreadsheets"]'), 'zzz');
