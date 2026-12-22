@@ -108,7 +108,9 @@ async function revoke(ctx: AccountContext, prepared: Parameters<typeof request>[
   }
 }
 
-export async function disconnect(ctx: AccountContext, prepareBoundary?: () => Promise<(remoteRevocation: ChatGptSignedOut["remoteRevocation"]) => void>): Promise<ChatGptSignedOut> {
+const hasSignIn = (record: ChatGptCredentialRecord | undefined) => record?.registration != null;
+
+export async function disconnect(ctx: AccountContext, prepareBoundary?: () => Promise<(remoteRevocation: ChatGptSignedOut["remoteRevocation"], signedIn: boolean) => void>): Promise<ChatGptSignedOut> {
   active(ctx);
   const attempt = ctx.lifecycle.phase === "signing-in" ? ctx.lifecycle.attempt : undefined, lifetime = Promise.withResolvers<PromiseSettledResult<ChatGptSignedOut>>();
   ctx.lifecycle = nextChatGptLifecycle(ctx.lifecycle, { kind: "sign-out", lifetime: lifetime.promise });
@@ -134,7 +136,7 @@ export async function disconnect(ctx: AccountContext, prepareBoundary?: () => Pr
       assertResourceClosure(ctx); assertCurrent();
       let remoteRevocation: ChatGptSignedOut["remoteRevocation"] = renewable ? "unconfirmed" : "not-needed";
       if (commit !== undefined) {
-        commit(remoteRevocation);
+        commit(remoteRevocation, hasSignIn(current));
         ctx.rejectedSessionToken = undefined;
         ctx.planFailureToken = undefined;
       }

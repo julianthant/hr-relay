@@ -456,7 +456,7 @@ it("drains two subscribed tabs before revocation and refuses subscription reconn
     release.resolve();
     const result = await logout;
     assert.equal(result.status, 409);
-    assert.deepEqual(await result.json(), { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED" });
+    assert.deepEqual(await result.json(), { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED", deletionRecorded: true });
     assert.equal(AccountDeletionIntentSchema.parse(JSON.parse(readFileSync(journal, "utf8"))).confirmedEpoch, epoch);
     const replay = await fetch(`${base}/api/v1/profile/delete-account`, { method: "POST", headers: { "x-relay-session": credential, origin: base, "content-type": "application/json" },
       body: JSON.stringify({ confirmed: true, expectedProfileId: profileBinding.profileId, expectedEpoch: epoch }) });

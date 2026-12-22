@@ -101,7 +101,7 @@ it.each(["logoutIncomplete", "resumable"])("holds a signed-out deletion reply wi
   const dialog = document.querySelector('[role="dialog"]');
   assert.ok(dialog);
   await act(async () => button("Erase Relay data", dialog).click());
-  const message = flag === "logoutIncomplete" ? "Workspace closure is incomplete. Quit Relay completely, then reopen it. Reload is only for checking the workspace after Relay reopens."
+  const message = flag === "logoutIncomplete" ? "Workspace closure is incomplete. Quit Relay completely, then reopen it."
     : "Relay couldn’t confirm data erasure. Reload Relay to check the workspace.";
   assert.deepEqual(profileReads, [null]);
   assert.equal(document.querySelector('[aria-label="Account"] [role="alert"]')?.textContent, message);
@@ -132,7 +132,7 @@ for (const outcome of ["refused", "error", "busy", "cancelling", "lost"] as cons
   const message = outcome === "lost" ? "Relay couldn’t confirm data erasure. Reload Relay to check the workspace."
     : outcome === "cancelling" ? "Data erasure is still pending. Reload Relay to check the workspace."
       : outcome === "busy" ? "Wait for Relay to finish the current operation. Reload Relay to check the workspace."
-        : "Relay couldn’t finish or confirm the account deletion. Quit Relay completely, then reopen it. Reload is only for checking the workspace after Relay reopens.";
+        : "Relay couldn’t finish or confirm the account deletion. Quit Relay completely, then reopen it.";
   await vi.waitFor(() => assert.equal(document.activeElement?.textContent, message));
   assert.equal(button("Reload").disabled, false);
   assert.equal(document.querySelector('[aria-label="Duo security keys"] button[aria-label="Retry"]') === null, true);
@@ -149,6 +149,23 @@ for (const outcome of ["refused", "error", "busy", "cancelling", "lost"] as cons
   assert.equal(requests.length, 1);
   assert.deepEqual(profileReads, [null]);
   assert.equal(document.querySelector('[aria-label="Duo security keys"] button[aria-label="Retry"]') === null, true);
+});
+
+it.each([
+  { state: "refused", code: "PROFILE_LOGOUT_BLOCKED" },
+  { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED" },
+  { state: "error", code: "RUNTIME_CUSTODY_UNCERTAIN" },
+  { state: "cancelling", operationId: "00000000-0000-4000-8000-000000000002" },
+])("says a recorded deletion finishes at the next start after %o", async reply => {
+  const { requests } = await mount(async () => Response.json({ ...reply, deletionRecorded: true }));
+  await act(async () => button("Erase Relay data").click());
+  const dialog = document.querySelector('[role="dialog"]');
+  assert.ok(dialog);
+  await act(async () => button("Erase Relay data", dialog).click());
+  await vi.waitFor(() => assert.equal(document.querySelector('[aria-label="Account"] [role="alert"]')?.textContent,
+    "Relay finishes the deletion at the next start. Quit Relay completely, then reopen it."));
+  assert.equal(button("Erase Relay data").disabled, true);
+  assert.equal(requests.length, 1);
 });
 
 it.each(["stay", "move"])("preserves keyboard focus on %s when an erase reply arrives later", async movement => {

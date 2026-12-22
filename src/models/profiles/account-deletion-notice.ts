@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const AssistantDisconnectSchema = z.enum(["not-needed", "unconfirmed", "confirmed"]);
+export const AssistantDisconnectSchema = z.enum(["not-needed", "local", "unconfirmed", "confirmed"]);
 export type AssistantDisconnect = z.infer<typeof AssistantDisconnectSchema>;
 
 export const AccountDeletionNoticeReasonSchema = z.enum(["storage-full", "file-unavailable", "work-unfinished", "check-failed"]);

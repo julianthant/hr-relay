@@ -75,14 +75,14 @@ async function interruptPublicationRename(f: Awaited<ReturnType<typeof publicati
   syncBuiltinESMExports();
   try {
     const response = await erase(base, original.confirmation, original.credential);
-    assert.deepEqual(await response.json(), { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED" });
+    assert.deepEqual(await response.json(), { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED", ...(phase === "plan" && { deletionRecorded: true }) });
   } finally {
     spy.mockRestore();
     syncBuiltinESMExports();
   }
 }
 
-it.each(["abandoned", "foreign", "partial"] as const)("handles %s unpublished erase intent bytes at fresh startup", async state => {
+it.each(["abandoned", "partial", "empty", "foreign", "another session", "unexplained"] as const)("handles %s unpublished erase intent bytes at fresh startup", async state => {
   const f = await publicationFixture(), base = await f.open(), original = await openWorkspace(base);
   const before = f.machine.readProfileRegistry(), keys = FakeKeyringEntry.snapshot();
   await interruptPublicationRename(f, base, original, "intent");
@@ -91,10 +91,15 @@ it.each(["abandoned", "foreign", "partial"] as const)("handles %s unpublished er
   const bytes = readFileSync(f.stage);
   const intent = AccountDeletionIntentSchema.parse(JSON.parse(bytes.toString("utf8")));
   assert.deepEqual([intent.installationId, intent.profileId, intent.confirmedEpoch], [before.installationId, original.active.profileId, original.active.epoch]);
-  if (state !== "abandoned") {
-    const altered = state === "partial" ? bytes.subarray(0, bytes.length - 1)
-      : Buffer.from(canonicalJsonStringify({ ...intent, installationId: "00000000-0000-4000-8000-000000000001" }));
-    writeFileSync(f.stage, altered);
+  const written = {
+    abandoned: bytes, partial: bytes.subarray(0, bytes.length - 1), empty: Buffer.alloc(0),
+    foreign: Buffer.from(canonicalJsonStringify({ ...intent, installationId: "00000000-0000-4000-8000-000000000001" })),
+    "another session": Buffer.from(canonicalJsonStringify({ ...intent, confirmedEpoch: intent.confirmedEpoch + 1 })).subarray(0, bytes.length - 1),
+    unexplained: Buffer.from("{\"synthetic\":"),
+  };
+  const altered = written[state];
+  writeFileSync(f.stage, altered);
+  if (state === "foreign" || state === "another session" || state === "unexplained") {
     await assert.rejects(f.restart(), AccountDeletionRefusedError);
     assert.deepEqual(readFileSync(f.stage), altered);
     assert.equal(existsSync(f.journal), false);

@@ -51,14 +51,16 @@ export function BootFailureNotice({ reason, restart = false }: { reason: string;
 function DeleteAccount({ publicProfile: { accountDeletion, deleteAccount }, onErased }: { publicProfile: DashboardSession["publicProfile"]; onErased: () => void }) {
   if (accountDeletion.state === "idle") return <DeleteAccountControl presentation={{ state: "ready", onConfirm: () => { void deleteAccount(onErased); } }} />;
   if (accountDeletion.state === "deleting") return <DeleteAccountControl presentation={{ state: "deleting" }} />;
+  if (accountDeletion.recorded) {
+    return <DeleteAccountControl presentation={{ state: accountDeletion.state, message: `Relay finishes the deletion at the next start. ${REOPEN_RELAY}` }} />;
+  }
   const restart = accountDeletion.state === "refused" ? startupNeedsRestart(accountDeletion.code) : accountDeletion.reason === "incomplete";
   const message = accountDeletion.state === "refused"
     ? accountDeletion.code === "PROFILE_ACCOUNT_DELETION_REFUSED" ? startupProblem(accountDeletion.code) : operatorFailureSentence(accountDeletion.code)
     : accountDeletion.reason === "pending" ? "Data erasure is still pending."
       : accountDeletion.reason === "incomplete" ? `Workspace closure is incomplete. ${REOPEN_RELAY}`
         : "Relay couldn’t confirm data erasure.";
-  const readback = restart ? "Reload is only for checking the workspace after Relay reopens." : "Reload Relay to check the workspace.";
-  return <DeleteAccountControl presentation={{ state: accountDeletion.state, message: `${message} ${readback}` }} />;
+  return <DeleteAccountControl presentation={{ state: accountDeletion.state, message: restart ? message : `${message} Reload Relay to check the workspace.` }} />;
 }
 
 function DeletionNotice({ session: { active, client, publicProfile } }: { session: DashboardSession }) {

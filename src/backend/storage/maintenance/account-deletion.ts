@@ -55,10 +55,18 @@ function json(path: string): unknown { return decode(read(path).bytes); }
 function witness(file: ReturnType<typeof read>) { return { ...numericFileIdentity(file.identity), digest: createHash("sha256").update(file.bytes).digest("hex") }; }
 function write(path: string, value: unknown): void {
   const stage = `${path}.account-deletion.tmp`, bytes = Buffer.from(canonicalJsonStringify(value));
-  if (lstatSync(stage, { throwIfNoEntry: false }) === undefined) writePrivateStage(stage, bytes);
-  else if (!read(stage).bytes.equals(bytes)) throw new Error("account-deletion-stage-changed");
-  else fsyncPath(stage);
+  const prior = lstatSync(stage, { throwIfNoEntry: false }) === undefined ? undefined : readOwnStage(stage, value);
+  if (prior?.bytes.equals(bytes)) fsyncPath(stage);
+  else {
+    if (prior !== undefined) removeExactPath(stage, prior.identity, false, "account-deletion-stage-changed");
+    writePrivateStage(stage, bytes);
+  }
   replacePrivateFile(stage, path); fsyncPath(dirname(path));
+}
+function readOwnStage(stage: string, value: unknown) {
+  const file = read(stage), written = Buffer.from(canonicalJsonStringify(value)).subarray(0, file.bytes.length);
+  if (!file.bytes.equals(written)) throw new Error("account-deletion-stage-changed");
+  return file;
 }
 function paths(location: Location, profileId: string) {
   const machine = join(location.stateRoot, "machine");
@@ -226,7 +234,8 @@ function checkDeletionStage(journal: string, plan: DeletionPlan, total: number) 
   if (!lstatSync(stage, { throwIfNoEntry: false })) return;
   const advance = plan.cursor < total ? { cursor: plan.cursor + 1 } : { credentialCursor: plan.credentialCursor + 1 };
   const next = plan.pending ? { ...plan, ...advance, pending: false } : { ...plan, pending: true };
-  if (plan.credentialCursor === 2 || !read(stage).bytes.equals(Buffer.from(canonicalJsonStringify(next)))) throw new Error("account-deletion-stage-changed");
+  if (plan.credentialCursor === 2) throw new Error("account-deletion-stage-changed");
+  readOwnStage(stage, next);
 }
 function checkDeletionControls(files: ReturnType<typeof paths>, plan: DeletionPlan) {
   const steps: [string, unknown, unknown][] = [[files.browsers, plan.priorBrowsers, plan.browsers], [files.registry, plan.priorDocument, plan.document]];
@@ -237,8 +246,10 @@ function checkDeletionControls(files: ReturnType<typeof paths>, plan: DeletionPl
     const before = same(observed, prior);
     if (!before && (pending || !same(observed, next))) throw new Error("account-deletion-control-changed");
     const stage = path + ".account-deletion.tmp";
-    if (lstatSync(stage, { throwIfNoEntry: false }) && (pending || !before || !read(stage).bytes.equals(Buffer.from(canonicalJsonStringify(next)))))
-      throw new Error("account-deletion-stage-changed");
+    if (lstatSync(stage, { throwIfNoEntry: false })) {
+      if (pending || !before) throw new Error("account-deletion-stage-changed");
+      readOwnStage(stage, next);
+    }
     if (before) pending = true;
   }
 }

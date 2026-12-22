@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { z } from "zod";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { readPrivateFile, removeExactPath, sameDirectory } from "../../configuration/credential-safe-file.js";
-import type { AssistantDisconnect } from "../../../../models/profiles/account-deletion-notice.js";
+import { AssistantDisconnectSchema, type AssistantDisconnect } from "../../../../models/profiles/account-deletion-notice.js";
 import { AccountDeletionSchema } from "../../maintenance/account-deletion.js";
 import { accountDeletionIntentMaxBytes, AccountDeletionIntentSchema, type AccountDeletionAttempt,
   type InterruptedAccountDeletion } from "../../maintenance/interrupted-account-deletion.js";
@@ -50,14 +50,42 @@ function readPublicationStage(path: string) {
   return file;
 }
 
-export function retireAccountDeletionPublicationStage(path: string, validate: (value: unknown) => void, assertHeld: () => void): void {
+function parseStage(bytes: Buffer): unknown {
+  try { return JSON.parse(bytes.toString("utf8")); }
+  catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+}
+
+const unknownOperation = "00000000-0000-0000-0000-000000000000";
+
+export function isCutOffIntent(bytes: Buffer, fields: Pick<Intent, "installationId" | "profileId" | "confirmedEpoch"> & { operationId?: string }): boolean {
+  const written = bytes.toString("latin1");
+  return [undefined, ...AssistantDisconnectSchema.options].some(assistant => {
+    const expected = canonicalJsonStringify({ schemaVersion: 1, phase: "intent", operationId: unknownOperation, ...fields, ...(assistant && { assistant }) });
+    const start = expected.indexOf(unknownOperation);
+    const seen = start < 0 ? written : written.slice(0, start) + written.slice(start, start + unknownOperation.length).replace(/[0-9a-f]/gu, "0")
+      + written.slice(start + unknownOperation.length);
+    return seen.length < expected.length && expected.startsWith(seen);
+  });
+}
+
+function isCutOffPlan(bytes: Buffer, installationId: string): boolean {
+  const head = Buffer.from(`{"browsers":{"installationId":${JSON.stringify(installationId)},`), length = Math.min(bytes.length, head.length);
+  return bytes.subarray(0, length).equals(head.subarray(0, length));
+}
+
+type StageRecovery = Readonly<{ validate(value: unknown): void; isCutOff(bytes: Buffer): boolean }>;
+
+export function retireAccountDeletionPublicationStage(path: string, { validate, isCutOff }: StageRecovery, assertHeld: () => void): void {
   const stage = publicationStage(path);
   assertHeld();
   if (lstatMaybe(progressStage(path))) throw new Error(stageChanged);
   const file = readPublicationStage(stage);
-  const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes));
-  if (!file.bytes.equals(Buffer.from(canonicalJsonStringify(value)))) throw new Error(stageChanged);
-  validate(value);
+  const value = parseStage(file.bytes);
+  if (value === undefined ? !isCutOff(file.bytes) : !file.bytes.equals(Buffer.from(canonicalJsonStringify(value)))) throw new Error(stageChanged);
+  if (value !== undefined) validate(value);
   assertHeld();
   const current = readPublicationStage(stage);
   if (lstatMaybe(progressStage(path)) || !sameDirectory(file.identity, current.identity) || !current.bytes.equals(file.bytes)) throw new Error(stageChanged);
@@ -91,12 +119,10 @@ function removeInterruptedStage(path: string, intent: Intent): void {
   const stage = publicationStage(path);
   if (lstatMaybe(stage) === undefined) return;
   const { bytes, identity } = readPublicationStage(stage);
-  let value: unknown;
-  try { value = JSON.parse(bytes.toString("utf8")); }
-  catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+  const value = parseStage(bytes), { installationId, operationId, profileId, confirmedEpoch } = intent;
   const owned = z.union([AccountDeletionSchema, AccountDeletionIntentSchema]).safeParse(value).data;
-  if (value !== undefined && (owned?.operationId !== intent.operationId || owned.installationId !== intent.installationId
-    || owned.profileId !== intent.profileId)) throw new Error(stageChanged);
+  if (value === undefined ? !isCutOffPlan(bytes, installationId) && !isCutOffIntent(bytes, { installationId, operationId, profileId, confirmedEpoch })
+    : owned?.operationId !== operationId || owned.installationId !== installationId || owned.profileId !== profileId) throw new Error(stageChanged);
   removeExactPath(stage, identity, false, stageChanged);
   fsyncPath(dirname(path));
 }
@@ -109,7 +135,7 @@ export function resumeAccountDeletionIntent(path: string, assertHeld: () => void
   if (!unpublished()) throw new Error(stageChanged);
   removeInterruptedStage(path, intent);
   const attempt = ownIntent(path, intent, assertHeld);
-  return Object.freeze({ intent, attempt, control: dirname(path), unpublished, retire(assertRetire: () => void) {
+  return Object.freeze({ intent, attempt, control: dirname(path), unpublished, discardStage: () => removeInterruptedStage(path, intent), retire(assertRetire: () => void) {
     assertRetire();
     if (!unpublished()) throw new Error("account-deletion-intent-changed");
     removeInterruptedStage(path, intent);

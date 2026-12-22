@@ -23,7 +23,6 @@ export const ChatGptCredentialRecordSchema = z.strictObject({
 }).refine(record => (record.registration === null || record.clientId !== null) && (record.session === null || record.registration !== null));
 export type ChatGptCredentialRecord = z.infer<typeof ChatGptCredentialRecordSchema>;
 
-
 export function forgotten(record: ChatGptCredentialRecord): ChatGptCredentialRecord {
   return { ...record, revision: record.revision + 1, hostId: `urn:uuid:${randomUUID()}`, clientId: null, registration: null, session: null };
 }

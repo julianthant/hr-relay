@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import nativeFs, { existsSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import nativeFs, { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { beforeEach, it, onTestFinished, vi } from "vitest";
@@ -13,12 +14,15 @@ import { ChatGptCredentialRecordSchema, createChatGptCredentialRepository } from
 import { readAccountDeletionNotice } from "../../../../src/backend/storage/maintenance/interrupted-account-deletion.js";
 import { readPendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
+import { AuthorityBackupRequestSchema } from "../../../../src/backend/storage/sqlite/recovery-contracts.js";
 import { PublicProfileStateSchema } from "../../../../src/models/profiles/public-profile.js";
+import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import { healthyRuntimePreflightRunners } from "../../../support/fixtures/preflight-seams.js";
 import { composeDashboardApplication, publicProfileShellFixture } from "../../../support/helpers/backend/public-profile-shell.js";
 import { FakeKeyringEntry } from "../../../support/helpers/credential-keychain-fake.js";
 
 const planning = vi.hoisted(() => ({ failure: undefined as Error | undefined, once: false, attempts: 0 }));
+const logout = vi.hoisted(() => ({ failure: undefined as Error | undefined }));
 vi.mock("../../../../src/backend/storage/maintenance/process-closure.js", async load => ({
   ...await load<typeof import("../../../../src/backend/storage/maintenance/process-closure.js")>(),
   proveProfileRootsUnused() {
@@ -28,9 +32,20 @@ vi.mock("../../../../src/backend/storage/maintenance/process-closure.js", async 
     if (failure !== undefined) throw failure;
   },
 }));
-beforeEach(() => { Object.assign(planning, { failure: undefined, once: false, attempts: 0 }); });
+vi.mock("../../../../src/backend/runs/lifecycle/startup-crash-recovery.js", async load => {
+  const actual = await load<typeof import("../../../../src/backend/runs/lifecycle/startup-crash-recovery.js")>();
+  return { ...actual, reconcileStoppedLogout(...input: Parameters<typeof actual.reconcileStoppedLogout>) {
+    if (logout.failure !== undefined) throw logout.failure;
+    actual.reconcileStoppedLogout(...input);
+  } };
+});
+beforeEach(() => {
+  Object.assign(planning, { failure: undefined, once: false, attempts: 0 });
+  logout.failure = undefined;
+});
 
 const diskFull = () => Object.assign(new Error("synthetic full disk"), { code: "ENOSPC" });
+const databaseFull = () => Object.assign(new Error("synthetic full database"), { code: "ERR_SQLITE_ERROR", errcode: 13 });
 
 type Initialize = (...input: Parameters<typeof initializeRegisteredPersonStores>) => Promise<unknown>;
 
@@ -146,9 +161,12 @@ it("finishes at restart after planning failed once", async () => {
   assert.equal(existsSync(f.journal), false);
 });
 
-it("opens the workspace with a lasting notice when planning keeps failing", async () => {
+it.each([
+  { source: "disk", failure: diskFull },
+  { source: "database", failure: databaseFull },
+])("opens the workspace with a lasting notice when planning keeps failing on a full $source", async ({ failure }) => {
   const f = await deletionFixture(), active = await stopDeletion(f, "intent"), keys = FakeKeyringEntry.snapshot();
-  planning.failure = diskFull();
+  planning.failure = failure();
   planning.attempts = 0;
   await f.restart();
   assert.equal(planning.attempts, 1);
@@ -177,7 +195,7 @@ async function restartAfterKilledStop(f: Fixture, profileId: string) {
   onTestFinished(() => { backup.mockRestore(); });
   await f.restart((root, lifetime, facts) => initializeDashboard(root, () => lifetime, () => Promise.resolve(facts)));
   assert.equal(readPendingShutdownBackup(f.root), undefined);
-  return backup.mock.calls.map(([request]) => request.trigger);
+  return backup.mock.calls.map(([request]) => AuthorityBackupRequestSchema.parse(request).trigger);
 }
 
 it("finishes a requested deletion after a killed stop without a backup of the deleted person", async () => {
@@ -218,7 +236,7 @@ it("stays closed when a withdrawal cannot prove the credentials are intact", asy
   assert.equal(readAccountDeletionNotice(f.control), undefined);
 });
 
-it.each(["unconfirmed", "confirmed"] as const)("reports a %s Assistant disconnect and forgets its local sign-in", async assistant => {
+it.each(["local", "unconfirmed", "confirmed"] as const)("reports a %s Assistant disconnect and forgets its local sign-in", async assistant => {
   const f = await deletionFixture(), { active } = await openWorkspace(await f.open());
   await f.restart();
   const admission = f.machine.profiles.admitProfile(active.profileId);
@@ -228,7 +246,7 @@ it.each(["unconfirmed", "confirmed"] as const)("reports a %s Assistant disconnec
       clientId: "oaiapp_synthetic", registration: { subject: "synthetic", name: "Synthetic", email: "synthetic@example.test" }, session: null }), null);
   });
   admission.release();
-  const attempt = f.machine.machine.prepareProfileAccountDeletion(active.profileId, f.machine.readProfileRegistry().sessionGeneration, "unconfirmed");
+  const attempt = f.machine.machine.prepareProfileAccountDeletion(active.profileId, f.machine.readProfileRegistry().sessionGeneration, assistant === "local" ? "local" : "unconfirmed");
   if (assistant === "confirmed") attempt.recordAssistant(assistant);
   attempt.release();
   planning.failure = diskFull();
@@ -242,4 +260,149 @@ it.each(["unconfirmed", "confirmed"] as const)("reports a %s Assistant disconnec
     const record = createChatGptCredentialRepository({ admission: restored, stateRoot: restored.stateRoot }).read();
     assert.deepEqual([record?.clientId, record?.registration, record?.session], [null, null, null]);
   } finally { restored.release(); }
+});
+
+async function cuttingOff(path: string, occurrence: number, work: () => Promise<void>, crowded?: string) {
+  const write = nativeFs.writeFileSync;
+  let seen = 0;
+  const spy = vi.spyOn(nativeFs, "writeFileSync").mockImplementation((target, data, options) => {
+    if (String(target) === crowded && existsSync(path)) throw diskFull();
+    if (String(target) !== path || ++seen !== occurrence) {
+      write(target, data, options);
+      return;
+    }
+    assert.ok(data instanceof Uint8Array);
+    write(target, data.subarray(0, Math.floor(data.length / 2)), options);
+    throw diskFull();
+  });
+  syncBuiltinESMExports();
+  try { await work(); }
+  finally {
+    spy.mockRestore();
+    syncBuiltinESMExports();
+  }
+  assert.ok(seen >= occurrence);
+}
+
+it("opens with the notice when the disk is full while the plan is written", async () => {
+  const f = await deletionFixture(), active = await stopDeletion(f, "intent"), stage = `${f.journal}.publication.stage`;
+  await cuttingOff(stage, 1, () => f.restart(), join(f.control, "account-deletion-notice.json.stage"));
+  assertWithdrawn(f, active.profileId);
+  assert.equal(existsSync(stage), false);
+  assert.equal(readAccountDeletionNotice(f.control)?.reason, "storage-full");
+  assert.equal((await openWorkspace(await f.open())).active.profileId, active.profileId);
+});
+
+it("refuses a stage beside the request that the deletion did not write", async () => {
+  const f = await deletionFixture();
+  await stopDeletion(f, "intent");
+  const stage = `${f.journal}.publication.stage`, bytes = Buffer.from('{"synthetic":');
+  writeFileSync(stage, bytes, { mode: 0o600 });
+  for (let start = 0; start < 2; start += 1) await assert.rejects(f.restart(), { code: "PROFILE_ACCOUNT_DELETION_REFUSED" });
+  assert.deepEqual(readFileSync(stage), bytes);
+  assert.ok(existsSync(f.journal));
+});
+
+it.each([
+  { file: "account-deletion.json", occurrence: 1 },
+  { file: "account-deletion.json", occurrence: 2 },
+  { file: "browser-roots.json", occurrence: 1 },
+])("finishes the erasure after progress write $occurrence of $file was cut off", async ({ file, occurrence }) => {
+  const f = await deletionFixture(), machine = join(f.machine.stateRoot, "machine");
+  await stopDeletion(f, "plan");
+  const stage = `${join(file === "account-deletion.json" ? f.control : machine, file)}.account-deletion.tmp`;
+  await cuttingOff(stage, occurrence, async () => { await assert.rejects(f.restart()); });
+  assert.ok(existsSync(stage));
+  await f.restart();
+  assert.deepEqual([stage, f.journal].map(path => existsSync(path)), [false, false]);
+  assert.deepEqual(f.machine.readProfileRegistry().profiles, []);
+});
+
+it("refuses erasure progress that the deletion did not write", async () => {
+  const f = await deletionFixture();
+  await stopDeletion(f, "plan");
+  const stage = `${f.journal}.account-deletion.tmp`, bytes = Buffer.from('{"synthetic":');
+  writeFileSync(stage, bytes, { mode: 0o600 });
+  for (let start = 0; start < 2; start += 1) await assert.rejects(f.restart(), { code: "PROFILE_ACCOUNT_DELETION_REFUSED" });
+  assert.deepEqual(readFileSync(stage), bytes);
+  assert.ok(existsSync(f.journal));
+});
+
+type Publication = "logout request" | "sign-out" | "restored person" | "removed logout";
+
+function publicationOf(f: Fixture, text: string): Publication {
+  if (text.includes('"operation":{"kind":"write"')) return "logout request";
+  if (text.includes('"operation":{"kind":"delete"')) return "removed logout";
+  return existsSync(join(f.control, "account-deletion-notice.json")) ? "restored person" : "sign-out";
+}
+
+async function stopAtPublication(f: Fixture, publication: Publication) {
+  const path = join(f.control, "profile-publication.json"), rename = nativeFs.renameSync;
+  let stopped = false;
+  const spy = vi.spyOn(nativeFs, "renameSync").mockImplementation((source, target) => {
+    if (stopped) throw new Error("synthetic stop");
+    rename(source, target);
+    if (String(target) !== path || publicationOf(f, readFileSync(path, "utf8")) !== publication) return;
+    stopped = true;
+    throw new Error("synthetic stop");
+  });
+  syncBuiltinESMExports();
+  try { await assert.rejects(f.restart()); }
+  finally {
+    spy.mockRestore();
+    syncBuiltinESMExports();
+  }
+  assert.ok(stopped && existsSync(path));
+  return path;
+}
+
+it.each(["logout request", "sign-out"] as const)("finishes the deletion after a stop between the %s publication and its file", async publication => {
+  const f = await deletionFixture();
+  await stopDeletion(f, "intent");
+  const path = await stopAtPublication(f, publication);
+  await f.restart();
+  assert.deepEqual([path, f.journal].map(file => existsSync(file)), [false, false]);
+  assert.deepEqual(f.machine.readProfileRegistry().profiles, []);
+});
+
+it.each(["restored person", "removed logout"] as const)("finishes the withdrawal after a stop between the %s publication and its file", async publication => {
+  const f = await deletionFixture(), active = await stopDeletion(f, "intent");
+  logout.failure = diskFull();
+  const path = await stopAtPublication(f, publication);
+  logout.failure = undefined;
+  await f.restart();
+  assert.equal(existsSync(path), false);
+  assertWithdrawn(f, active.profileId);
+  assert.equal(readAccountDeletionNotice(f.control)?.reason, "storage-full");
+});
+
+it.each([
+  ["logout request", "another operation", (text: string) => text.replaceAll(/"operationId":"[^"]+"/gu, `"operationId":"${randomUUID()}"`)],
+  ["sign-out", "another change of the person", (text: string) => text.replace(/"duoState":"[^"]+"/u,
+    value => value.includes("not-set-up") ? '"duoState":"ready"' : '"duoState":"not-set-up"')],
+] as const)("refuses an unapplied %s publication that holds %s", async (publication, _change, alter) => {
+  const f = await deletionFixture();
+  await stopDeletion(f, "intent");
+  const path = await stopAtPublication(f, publication), text = readFileSync(path, "utf8"), altered = alter(text);
+  assert.notEqual(altered, text);
+  writeFileSync(path, altered);
+  for (let start = 0; start < 2; start += 1) await assert.rejects(f.restart());
+  assert.equal(readFileSync(path, "utf8"), altered);
+  assert.ok(existsSync(f.journal));
+});
+
+it("withdraws with the unfinished work as the reason and keeps that work", async () => {
+  const f = await deletionFixture(), { active } = await openWorkspace(await f.open()), operationId = randomUUID();
+  await f.restart();
+  const { sessionGeneration, profiles } = f.machine.readProfileRegistry();
+  assert.equal(profiles.find(row => row.profileId === active.profileId)?.duoState, "not-set-up");
+  f.machine.machine.publishProfileOperation({ schemaVersion: 1, kind: "duo-reenrol", operationId, profileId: active.profileId,
+    first: { operationId, epoch: sessionGeneration, protectedRevision: 1 }, createdAt: IsoInstantSchema.parse("2026-11-05T12:00:00.000Z"),
+    draft: { accountId: randomUUID(), generation: 1, attempts: [] } });
+  f.machine.machine.prepareProfileAccountDeletion(active.profileId, sessionGeneration, "not-needed").release();
+  await f.restart();
+  assert.equal(existsSync(f.journal), false);
+  assert.ok(f.machine.readProfileRegistry().profiles.some(row => row.profileId === active.profileId && row.lifecycle === "ready"));
+  assert.deepEqual(f.machine.machine.readProfileOperations().map(row => row.operationId), [operationId]);
+  assert.equal(readAccountDeletionNotice(f.control)?.reason, "work-unfinished");
 });

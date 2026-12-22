@@ -149,11 +149,11 @@ async function disconnectDrained(machine: RuntimeAdmission, entry: Owned, profil
   const { remoteRevocation } = await entry.context!.account.signOut(async () => {
     const captured = captureDrain(machine, entry, profileId, identity);
     if (boundary !== undefined) await boundary.close();
-    return assistant => {
+    return (revocation, signedIn) => {
       assertDrainIdentity(machine, entry, profileId, identity);
       checkDrainCustody(entry, profileId, captured, false);
       entry.context!.database.logout.capturePendingLogoutSource();
-      settle = boundary?.commit(assistant);
+      settle = boundary?.commit(revocation === "not-needed" && signedIn ? "local" : revocation);
       proof = captured;
     };
   });

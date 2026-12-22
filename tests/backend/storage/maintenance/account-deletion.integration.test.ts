@@ -148,10 +148,11 @@ async function routeFixture(mode: "shared" | "exclusive" = "exclusive", shutdown
   let stopping = false;
   onTestFinished(async () => { if (!stopping) await application.stop(); });
   const base = `http://127.0.0.1:${application.port}`;
-  return { f, base, stop() {
+  const stop = () => {
     stopping = true;
     return application.stop();
-  } };
+  };
+  return { f, base, stop };
 }
 
 it.each(["before-drain", "before-plan", "after-plan"] as const)("recovers the erase handoff boundary %s", async boundary => {
@@ -178,7 +179,7 @@ it.each(["before-drain", "before-plan", "after-plan"] as const)("recovers the er
     const response = await profilePost(base)("delete-account", {
       confirmed: true, expectedProfileId: active.profileId, expectedEpoch: active.epoch,
     }, credential);
-    assert.deepEqual(await response.json(), { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED" });
+    assert.deepEqual(await response.json(), { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED", deletionRecorded: true });
   } finally {
     restoreSync();
     replace.mockRestore();

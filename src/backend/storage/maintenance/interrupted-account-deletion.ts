@@ -22,6 +22,9 @@ export class AccountDeletionIntentUnresolvedError extends CatalogedError<"PROFIL
     super("PROFILE_ACCOUNT_DELETION_REFUSED", { disposition: "refused", retryable: false, wireText: "catalog" }, "account-deletion-intent-unresolved");
   }
 }
+export function accountDeletionRecorded(workspace: string): boolean {
+  return lstatSync(join(workspace, ".tracker", "control", "account-deletion.json"), { throwIfNoEntry: false }) !== undefined;
+}
 export function assertAccountDeletionIntentResolved(path: string): void {
   const size = lstatSync(path, { throwIfNoEntry: false })?.size;
   if (size === undefined || size > accountDeletionIntentMaxBytes) return;
@@ -42,6 +45,7 @@ export type InterruptedAccountDeletion = Readonly<{
   attempt: AccountDeletionAttempt;
   control: string;
   unpublished(): boolean;
+  discardStage(): void;
   retire(assertHeld: () => void): void;
 }>;
 

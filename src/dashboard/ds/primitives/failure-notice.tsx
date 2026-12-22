@@ -13,8 +13,8 @@ export function FailureNotice({ sentence, detail, action, onDismiss, className }
   const line = sentence.split(/(?<=[.!?])\s/u)[0] ?? sentence;
   return <div role="alert" className={cn("flex items-center gap-2.5 rounded-[10px] border border-ui-stroke bg-ui-panel px-3 py-2 text-[12px] leading-[18px] text-ui-secondary", className)}>
     <TriangleAlert aria-hidden width={14} height={14} className="shrink-0 text-ui-muted" />
-    <span className="min-w-0 flex-1">
-      <span className="block truncate" title={sentence}>{line}</span>
+    <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+      <span className="block" title={sentence}>{line}</span>
       {detail !== undefined && <span className="block">{detail}</span>}
     </span>
     {action && <Button ref={action.ref} size="sm" variant="secondary" icon={action.icon} disabled={action.disabled} onClick={action.onClick} className="shrink-0">{action.label}</Button>}

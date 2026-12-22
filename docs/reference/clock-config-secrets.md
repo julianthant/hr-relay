@@ -1312,24 +1312,38 @@ an abandoned publication stage only after validating it against the current sour
 retained intent. Changed or unknown
 members refuse.
 
+A full disk or a stop can cut a file off while Relay writes it. Startup removes a cut-off file only
+when its bytes begin exactly as this deletion writes them:
+
+| File | Startup |
+| --- | --- |
+| Intent stage without an intent | Removes it and opens the workspace |
+| Intent or plan stage beside an intent | Removes it and settles the intent |
+| Erasure progress stage | Writes it again and continues the erasure |
+| Registry publication of this deletion that changed nothing yet | Removes it and repeats the step |
+
+A complete record of another installation, person or operation refuses, and so do unexplained bytes.
+
 An intent without a plan proves that erasure did not begin. Dashboard startup settles the logout,
 then attempts the plan once. When the plan is published, startup finishes the erasure. When that
 attempt fails, the same startup withdraws the deletion. It first verifies the intent, registry row,
 workspace binding, credential head, native key and Duo file. If any of them is missing or changed,
-startup refuses with `PROFILE_ACCOUNT_DELETION_REFUSED`. A withdrawal writes
-`account-deletion-notice.json`, returns the profile row to `ready`, removes the logout operation,
-clears the local Assistant sign-in and removes the intent. The notice records the decision, so a
+startup refuses with `PROFILE_ACCOUNT_DELETION_REFUSED`. A withdrawal
+removes the deletion's own unpublished stage to free its space, writes `account-deletion-notice.json`,
+returns the profile row to `ready`, removes the logout operation, clears the local Assistant sign-in and removes the intent. The notice records the decision, so a
 later start finishes an interrupted withdrawal and never returns to the deletion. Startup sends no
 provider request. Other entrypoints refuse while the intent exists. Startup settles the deletion
 before it makes up a noted quit-time backup, so a deleted person leaves that note and a withdrawn
 deletion gets its backup.
 
-The intent records the Assistant disconnect as `not-needed`, `unconfirmed` or `confirmed`.
+The intent records the Assistant disconnect as `not-needed`, `local`, `unconfirmed` or `confirmed`.
+`local` means that Relay cleared a stored sign-in that had nothing to revoke.
 Relay writes `unconfirmed` before it sends a revocation. The workspace shows the notice until the
 operator dismisses it with `POST /api/v1/profile/account/deletion-notice/dismiss`. A new deletion
 uses a new operation and removes the earlier notice.
 
-The command reports deletion only after journal removal. Settings → Account
+The command reports deletion only after journal removal. When it fails after the intent was recorded,
+its reply carries `deletionRecorded`. Settings → Account
 issues the typed command once per confirmation.
 
 ### Private onboarding custody

@@ -13,7 +13,7 @@ import { assertNoSymlinkComponents, lstatMaybe } from "../process-root.js";
 import { atomicJson, BROWSER_ROOTS_STAGE, fail, privateDirectory, readProfileEvidence, readStrict } from "./control-files.js";
 import { equalLocator, rawLocator, type InstallationLocator } from "./locator-records.js";
 import { AccountDeletionRefusedError, hasAccountDeletionPublicationStage, resumeAccountDeletionIntent } from "./account-deletion-intent.js";
-import { finishAccountDeletion, recoverAccountDeletionPublication } from "./profile-account-deletion.js";
+import { finishAccountDeletion, recoverAccountDeletionPublication, retireUnappliedDeletionPublication } from "./profile-account-deletion.js";
 import { prepareIncompleteProfileDraft, prepareUnpublishedDraftAbort } from "./profile-draft.js";
 import { assertOnboardingFinishPublicationDocument } from "./profile-onboarding-finish.js";
 import {
@@ -98,6 +98,7 @@ function captureCurrentControlRemovals(recovery: StartupRecovery, files: Startup
   if (version === 10 && restoring) return captureRestoreRemovals(recovery, files);
   if (version !== 11 || lstatMaybe(join(control, "profile-control-upgrade.json"))) return;
   if (!interrupted) settleStartupAccountDeletion(recovery, files);
+  if (interrupted) retireUnappliedDeletionPublication(control, files.resolvedLocator, interrupted.intent, startupDeletionGuard(recovery, files));
   prepareStartupPublication(recovery, files);
   if (interrupted) prepareInterruptedLogout(files, interrupted, startupDeletionGuard(recovery, files));
   recordStartupLogouts(recovery, files);

@@ -13,6 +13,8 @@ import { assertCanonicalProfileBinding } from "../sqlite/profile-local-databases
 import { AccountDeletionRefusedError, readAccountDeletionCredentials } from "./account-deletion.js";
 import { AccountDeletionIntentUnresolvedError, readAccountDeletionNotice, writeAccountDeletionNotice, type InterruptedAccountDeletion } from "./interrupted-account-deletion.js";
 
+const SQLITE_FULL = 13;
+
 type Failure = Readonly<{ error: unknown }>;
 type Settlement = Readonly<{ workspace: string; lifetime: RuntimeLifetimeLock; clock: Clock; interrupted: InterruptedAccountDeletion; failure?: Failure }>;
 
@@ -27,10 +29,15 @@ export function accountDeletionWithdrawalDecided({ control, intent }: Interrupte
 
 function reasonFor(error: unknown): z.infer<typeof AccountDeletionNoticeReasonSchema> {
   const codes: unknown[] = [];
-  for (let current = error; current instanceof Error && codes.length < 16; current = current.cause) codes.push(Reflect.get(current, "code"), current.message);
-  if (codes.some(code => code === "ENOSPC" || code === "EDQUOT")) return "storage-full";
+  let databaseFull = false;
+  for (let current = error; current instanceof Error && codes.length < 16; current = current.cause) {
+    const sqlite: unknown = Reflect.get(current, "errcode");
+    databaseFull ||= typeof sqlite === "number" && (sqlite & 0xff) === SQLITE_FULL;
+    codes.push(Reflect.get(current, "code"), current.message);
+  }
+  if (databaseFull || codes.some(code => code === "ENOSPC" || code === "EDQUOT")) return "storage-full";
   if (codes.some(code => code === "EACCES" || code === "EPERM" || code === "EBUSY" || code === "EIO")) return "file-unavailable";
-  if (codes.includes("account-deletion-operation-pending")) return "work-unfinished";
+  if (codes.includes("runtime-control: account-deletion-operation-pending") || codes.includes("account-deletion-unresolved-write")) return "work-unfinished";
   return "check-failed";
 }
 
@@ -67,6 +74,7 @@ function restoreProfile(machine: RuntimeAdmission, interrupted: InterruptedAccou
 async function withdraw(machine: RuntimeAdmission, { interrupted, clock }: Settlement, failure: Failure | undefined): Promise<void> {
   const { intent, control } = interrupted;
   assertNothingErased(machine, interrupted);
+  interrupted.discardStage();
   if (!accountDeletionWithdrawalDecided(interrupted)) {
     writeAccountDeletionNotice(control, { schemaVersion: 1, installationId: intent.installationId, operationId: intent.operationId,
       profileId: intent.profileId, reason: reasonFor(failure?.error), assistant: intent.assistant ?? "unconfirmed", withdrawnAt: IsoInstantSchema.parse(clock.now().toISOString()) });
