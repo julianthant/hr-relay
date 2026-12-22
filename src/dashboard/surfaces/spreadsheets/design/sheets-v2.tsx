@@ -1,6 +1,6 @@
 import { useViewState } from '../../../app/navigation/view-route-model.js';
 import { DailyRecords } from './daily-records.js';
-import { useRef, type ReactNode } from 'react';
+import { useRef, type ComponentProps, type ReactNode } from 'react';
 import { Banner, ConfirmDialog, EmptyState, FailureNotice, PageHeading, PageTop, SearchInput, SegmentedChoice } from '../../../ds/ui.js';
 import type { SpreadsheetDraft } from '../../../state/spreadsheet-draft.js';
 import { TagFilter } from './sheets-v2-tagfilter.js';
@@ -47,11 +47,38 @@ function tableHeading(title: string, tableCount: number): string {
   return tableCount > 1 ? 'Other spreadsheets' : 'All spreadsheets';
 }
 
-function SpreadsheetsTop({ records, notice, views, action }: { records: boolean; notice: ReactNode; views: ReactNode; action: ReactNode }) {
+function SpreadsheetsTop({ records, browsing, notice, views, action }: {
+  records: boolean; browsing: boolean; notice: ReactNode; views: ReactNode; action: ReactNode;
+}) {
+  if (!records && !browsing) return notice ? <div className="mb-3">{notice}</div> : null;
   return <PageTop>
     {records ? <PageHeading {...RECORDS_HEADING} /> : <PageHeading {...REFERENCES_HEADING} actions={action} notice={notice} />}
     {views}
   </PageTop>;
+}
+
+type SheetFilter = ReturnType<typeof useSheetFilter>;
+
+function SheetLibrary({ status, filter, actions }: {
+  status: ComponentProps<typeof SheetCatalogStatus>; filter: SheetFilter; actions: RowActions;
+}) {
+  const { tables, search, tagFilter } = filter;
+  return <div>
+    <SheetCatalogStatus {...status} />
+    {!status.loading && !status.empty && <div className="ds-table-list">
+      <div className="ds-toolbar-row mb-2 flex items-center gap-2">
+        <SearchInput aria-label="Search spreadsheets" placeholder="Search spreadsheets" {...search} className="min-w-0 flex-1" />
+        <TagFilter {...tagFilter} />
+      </div>
+      {tables.length ? tables.map(table => <SheetTable key={table.title} title={table.title}
+        heading={tableHeading(table.title, tables.length)} sheets={table.items} actions={actions} fold={table.fold} />)
+        : <EmptyState title="No spreadsheets match." description="Try another name, or clear the tag filter." />}
+    </div>}
+  </div>;
+}
+
+function libraryAction({ loading, error, empty, importMenu }: ComponentProps<typeof SheetCatalogStatus>): ReactNode {
+  return empty && !loading && !error ? undefined : importMenu;
 }
 
 function References({ onOpenRun, records, views }: { records: boolean; views: ReactNode; onOpenRun?: (runId: string, partitionDay: string) => void }) {
@@ -64,9 +91,9 @@ function References({ onOpenRun, records, views }: { records: boolean; views: Re
   const recovery = useMappingReload(adapter, openId, access.canEdit, toasts);
   const { discard } = recovery;
   const { menu, tags, dialog } = useLibraryActions(adapter, sheets, { setOpenId, access }, toasts);
-  const { tables, search, tagFilter } = useSheetFilter(sheets, openId, catalogSettled);
+  const filter = useSheetFilter(sheets, openId, catalogSettled);
   const setup = mappingSetup(wiring, repair);
-  const bank = tagFilter.groups.tags;
+  const bank = filter.tagFilter.groups.tags;
   const readOnly = access.notice !== undefined;
   const columnSave = columnSavePresentation(draft?.phase, readOnly, () => {
     focus.hold();
@@ -83,15 +110,14 @@ function References({ onOpenRun, records, views }: { records: boolean; views: Re
   };
   const open = sheets.find(sheet => sheet.id === openId);
 
-  const verifiedEmpty = !catalogLoading && !catalogError && sheets.length === 0;
   const notice = access.notice && <Banner tone="info" title={access.notice.title}>{access.notice.description}</Banner>;
   const importMenu = readOnly ? undefined : <ImportMenu {...menuProps} />;
   const browsing = !open && !importDraft;
-  return <section ref={focus.section} onFocus={focus.track} onPointerDownCapture={focus.pointer} tabIndex={-1}
+  const status = { error: catalogError, loading: catalogLoading, empty: sheets.length === 0, retry: () => void adapter.refreshCatalog(), importMenu };
+  return <section ref={focus.section} onFocus={focus.track} onPointerDownCapture={focus.pointer} tabIndex={-1} data-view-return={!browsing}
     aria-label={records ? undefined : "Spreadsheets"} className="hub-sheets-library settings-compact-page min-w-0">
-    {(records || browsing) && <SpreadsheetsTop records={records} notice={notice} views={views} action={!verifiedEmpty && importMenu} />}
+    <SpreadsheetsTop records={records} browsing={browsing} notice={notice} views={views} action={libraryAction(status)} />
     <div hidden={records} inert={records}>
-    {!browsing && notice && <div className="mb-3">{notice}</div>}
     {open ? (<SheetDetail key={open.id} sheet={open} onBack={() => {
       focus.leave();
       recovery.leave();
@@ -110,16 +136,7 @@ function References({ onOpenRun, records, views }: { records: boolean; views: Re
         : <SheetDetailGridSkeleton name={open.name} />}
     </SheetDetail>) : importDraft
     ? <DraftDetail bank={bank} fields={fields} {...importDraft} />
-    : <div ref={element => focus.list(element)}>
-      <div>
-        <SheetCatalogStatus error={catalogError} loading={catalogLoading} empty={sheets.length === 0} retry={() => void adapter.refreshCatalog()} importMenu={importMenu} />
-        {!catalogLoading && sheets.length > 0 && <div className="ds-table-list"><div className="ds-toolbar-row mb-2 flex items-center gap-2"><SearchInput aria-label="Search spreadsheets" placeholder="Search spreadsheets" {...search} className="min-w-0 flex-1" />
-            <TagFilter {...tagFilter} /></div>
-          {tables.length ? tables.map(table => <SheetTable key={table.title} title={table.title}
-            heading={tableHeading(table.title, tables.length)} sheets={table.items} actions={rows} fold={table.fold} />)
-            : <EmptyState title="No spreadsheets match." description="Try another name, or clear the tag filter." />}
-        </div>}</div>
-    </div>}
+    : <div ref={element => focus.list(element)}><SheetLibrary status={status} filter={filter} actions={rows} /></div>}
     {dialog && <SheetDialog {...dialog} />}
     {renderDiscardConfirmation(open, discard, focus.columnSave)}
     {sharePoint && <SharePointImport {...sharePoint} />}
@@ -133,10 +150,8 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
   const root = useRef<HTMLDivElement>(null);
   const views = <SegmentedChoice label="Spreadsheets view" hideLabel value={view} onChange={value => {
       if (value === "records") setRecordsDates(undefined);
+      else root.current?.querySelector<HTMLElement>('[data-view-return="true"]')?.focus();
       setView(value);
-      if (value === "references") setTimeout(() => {
-        if (document.activeElement === document.body) root.current?.querySelector<HTMLElement>('section[aria-label="Spreadsheets"]')?.focus();
-      });
     }}
       options={[{ value: "references", label: "References" }, { value: "records", label: "Records" }]} />;
   return <div ref={root} className="min-w-0">
