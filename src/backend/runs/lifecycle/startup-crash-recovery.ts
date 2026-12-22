@@ -90,6 +90,12 @@ export function reconcileExitedWorker(input: RecoveryInput & { workerId: string 
   reconcileInterruptedRuns(input, input.lock, input.workerId);
 }
 
+function isStalePristineQueue(repositories: AuthorityRepositories, run: RunRecord, clock: Clock): boolean {
+  return run.lifecycle.state === "queued" && run.pause === undefined && run.claimGeneration === 0
+    && searchPartitionDay(new Date(run.envelope.enqueuedAt)) < searchPartitionDay(clock.now())
+    && !hasStartupResume(repositories, run.envelope.runId, run.version);
+}
+
 function reconcileInterruptedRuns(input: RecoveryInput, lock: RuntimeLifetimeLock,
   workerId?: string, stopped = false): void {
   const { machine, admission, database, lifecycle, clock } = input;
@@ -114,8 +120,7 @@ function reconcileInterruptedRuns(input: RecoveryInput, lock: RuntimeLifetimeLoc
             runId: run.envelope.runId, expectedVersion: run.version, claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration },
             now: clock.now().toISOString() }, lock));
           if (result.lifecycle.state === "parked-write") notify("RUN_CRASH_WRITE_UNRESOLVED", { runId: run.envelope.runId, version: run.version }, run.envelope.runId);
-        } else if (workerId === undefined && run.lifecycle.state === "queued" && run.pause === undefined && run.claimGeneration === 0
-          && searchPartitionDay(new Date(run.envelope.enqueuedAt)) < searchPartitionDay(clock.now()) && !hasStartupResume(repositories, run.envelope.runId, run.version)) {
+        } else if (workerId === undefined && isStalePristineQueue(repositories, run, clock)) {
           database.runLifecycle.assertPristineQueuedRun(run.envelope.runId, run.version);
           requireLifecycleApplied(lifecycle.transition({ commandId: lifecycleCommandId("startup-stale-queue", { runId: run.envelope.runId, version: run.version }),
             runId: run.envelope.runId, expectedVersion: run.version,

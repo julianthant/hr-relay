@@ -303,7 +303,7 @@ describe("the operator's Saved answer", () => {
   });
 });
 
-function stopWrite(h: World["h"], commandId = randomUUID()): void {
+function stopWrite(h: World["h"], commandId: string = randomUUID()): void {
   const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
   assert.ok(run);
   const stop = h.kernel.execute({ commandId, requestedAt: WRITE_FIXTURE_NOW, requestedBy: "local-operator", source: "dashboard",
