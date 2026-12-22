@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, it, vi } from "vitest";
 import { readLiveAuthorityMeta } from "../../../../src/backend/storage/sqlite/live-authority-read.js";
+import { hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 
 let root: string, path: string;
@@ -50,6 +51,21 @@ it("refuses a database file replaced during the read", () => {
   copyFileSync(path, `${path}.next`);
   duringRead(() => { renameSync(`${path}.next`, path); });
   assert.throws(() => readLiveAuthorityMeta(path), /live-authority-identity-changed/u);
+});
+
+it("keeps custody of a connection that will not close", () => {
+  const refusal = new Error("synthetic close refusal");
+  const close = vi.spyOn(DatabaseSync.prototype, "close").mockImplementationOnce(() => { throw refusal; });
+  assert.throws(() => readLiveAuthorityMeta(path), (error: unknown) => {
+    assert.ok(error instanceof AggregateError);
+    assert.equal(hasUnprovedSourceClosure(error), true);
+    assert.deepEqual(error.errors, [refusal]);
+    return true;
+  });
+  const [connection] = close.mock.contexts;
+  assert.ok(connection instanceof DatabaseSync);
+  close.mockRestore();
+  connection.close();
 });
 
 it.each([
