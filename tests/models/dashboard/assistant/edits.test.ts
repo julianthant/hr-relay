@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { AssistantM1RequestSchema } from "../../../../src/models/dashboard/assistant/edits.js";
+import { AssistantM1RequestSchema } from "../../../../src/models/dashboard/assistant.js";
 
 it("keeps attachment IDs in send order and refuses client-supplied file details", () => {
   const attachments = ["b0000000-0000-4000-8000-000000000002", "a0000000-0000-4000-8000-000000000001"];
