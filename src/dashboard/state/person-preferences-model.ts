@@ -157,10 +157,10 @@ function clearPreferences(model: PreferencesModel): void {
   model.state = { value: NEUTRAL_PERSON_PREFERENCES, state: "signed-out" };
 }
 
-const OPENING_STATE = { person: "loading", preview: "ready", sample: "ready", unavailable: "failed", "signed-out": "signed-out" } as const;
+const OPENING_STATE = { person: "loading", preview: "ready", sample: "ready", unavailable: "failed", loading: "loading", "signed-out": "signed-out" } as const;
 
 export function createPersonPreferences(mode: keyof typeof OPENING_STATE, preview = NEUTRAL_PERSON_PREFERENCES) {
-  const readOnlyReason = mode === "sample" || mode === "unavailable" ? READ_ONLY_REASONS[mode] : undefined;
+  const readOnlyReason = mode === "sample" || mode === "unavailable" || mode === "loading" ? READ_ONLY_REASONS[mode] : undefined;
   const model: PreferencesModel = { generation: 0, listeners: new Set(), rowWaiters: new Set(),
     state: { value: mode === "preview" ? PersonPreferencesSchema.parse(preview) : NEUTRAL_PERSON_PREFERENCES, state: OPENING_STATE[mode], readOnlyReason } };
   const port: PersonPreferencesPort = {

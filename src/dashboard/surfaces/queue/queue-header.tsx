@@ -97,7 +97,7 @@ export function QueueHeader({ title, tag, ask, startId, onStartRun, dayMark, day
   const changed = nonDefaultOptionCount({ day, today, sort, order, active });
   const reset = () => { if (day !== today) onDay(today); onFilter(["all"]); onSort("attention", "newest"); };
   return <header aria-label="Queue header" className="queue-header">
-    <h2 className="queue-header-title">{title}</h2>
+    <h2 className="queue-header-title" title={title}>{title}</h2>
     {tag}
     <div className="queue-header-actions">
       {ask}

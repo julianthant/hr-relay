@@ -4,6 +4,7 @@ import type { CommandRequest, DashboardCommandRequest } from "../../rules/comman
 import type { CommandOutcome } from "../app/commands/command-executor.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { DashboardClient } from "../client/index.js";
+import { ContactAddressDraftIncomplete } from "../surfaces/run-detail/review/review-contact-address.js";
 import type { LogSelection } from "../surfaces/run-detail/logs/log-selection-model.js";
 import { bindReviewOwner, oweRowRefresh, publishReview, reviewMemory, watchReviewRow, type ReviewCapture, type ReviewMemory } from "./ocr-review-command-state.js";
 import { acceptConfirmedReview, approvalRequest, draftRequest, reviewAttemptState, sendableDraft } from "./review-draft.js";
@@ -106,8 +107,9 @@ function saveReviewDraft(client: DashboardClient, memory: ReviewMemory): void {
   if (sendable === undefined) return;
   let prepared: ReturnType<typeof draftRequest>;
   try { prepared = draftRequest(sendable); }
-  catch {
-    memory.attempt = { state: "refused", text: formatErrorCatalogFailure(createErrorCatalogFailure("OCR_REVIEW_REFUSED", {})).text };
+  catch (error) {
+    memory.attempt = error instanceof ContactAddressDraftIncomplete ? { state: "editing", text: error.prompt }
+      : { state: "refused", text: formatErrorCatalogFailure(createErrorCatalogFailure("OCR_REVIEW_REFUSED", {})).text };
     publishReview(memory);
     return;
   }
@@ -154,7 +156,8 @@ export function useOcrReviewEditor(client: DashboardClient, selection: LogSelect
     if (request !== undefined) void sendReviewCommand({ client, memory, request });
   };
   const uncertain = memory.attempt?.state === "uncertain" ? memory.attempt : undefined, recheck = uncertain?.request;
-  return { ...resource, ...reviewControls(memory, page, facts), ...reviewActions(memory, page, facts, () => scheduleReviewSave(client, memory)),
+  const scheduleSave = () => scheduleReviewSave(client, memory);
+  return { ...resource, ...reviewControls(memory, page, facts, scheduleSave), ...reviewActions(memory, page, facts, scheduleSave),
     approve, flush: () => flushReviewSave(client, memory),
     check: binding?.scope.readOnlyReason !== undefined || recheck === undefined ? undefined : () => {
       void sendReviewCommand({ client, memory, request: recheck, captured: uncertain?.captured, check: true });

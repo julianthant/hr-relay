@@ -11,7 +11,7 @@ import { CanonicalCreateRunRequestSchema } from "../../storage/sqlite/run-store-
 import { runSettingsAvailable, selectNewRunIdentity } from "../settings/run-settings.js";
 import { admitDelegation } from "./delegation-admission.js";
 import { hasStoppedCascadeAncestor } from "./run-claim-admission.js";
-import { journalRun, refused, requireLifecycleApplied } from "./run-lifecycle-outcome.js";
+import { journalRun, refused, refuseStoppedRun, requireLifecycleApplied } from "./run-lifecycle-outcome.js";
 import { approvalBuildId, recordAdmission } from "./run-recovery.js";
 import { RunInterrupts } from "./run-interrupts.js";
 import type { CreateRunRequest, RunMutationOutcome, RunRecordOperationPort, RunQueuedPublication, RunRecoveryOutcome } from "./run-record-service.js";
@@ -57,11 +57,14 @@ export abstract class RunAdmission extends RunInterrupts {
     });
   }
 
-  stopBeforeWrite({ runId, claim }: Readonly<{ runId: string; claim: ChildRunBatchContext["claim"] }>): boolean {
+  stopBeforeWrite({ runId, claim, beforeStop }: Readonly<{ runId: string; claim: ChildRunBatchContext["claim"]; beforeStop?: () => void }>): boolean {
     return this.dependencies.database.withAuthorityTransaction(repositories => {
       const run = repositories.runs.get(runId);
-      if (run === undefined || !hasStoppedCascadeAncestor(repositories, run)) return false;
+      if (run === undefined) return false;
+      refuseStoppedRun(run);
+      if (!hasStoppedCascadeAncestor(repositories, run)) return false;
       this.assertCurrentExecution({ runId, claim });
+      beforeStop?.();
       this.#requestStop("stop-before-write", run);
       return true;
     });

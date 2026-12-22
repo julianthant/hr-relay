@@ -1,0 +1,64 @@
+// @vitest-environment jsdom
+import assert from "node:assert/strict";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, it, vi } from "vitest";
+import type { RecordReviewProps } from "../../../../../src/dashboard/surfaces/run-detail/review/review-record-model.js";
+import { RecordReview } from "../../../../../src/dashboard/surfaces/run-detail/review/review.js";
+import { stubEditorGlobals } from "../../../../support/helpers/dashboard/ocr-review-editor-world.js";
+
+const HEADING = "[data-ocr-review-heading]";
+const CHECKBOX = '[role="checkbox"]';
+const FIELD = 'input[name="contact.name"]';
+let root: Root | undefined;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  stubEditorGlobals();
+});
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  root = undefined;
+  document.body.replaceChildren();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const view = (selectionHeld: boolean): RecordReviewProps => ({ runId: "synthetic-run", subject: "Synthetic document", readOnly: false, discarded: false,
+  approval: { selectedCount: 2 }, cards: ["first", "second"].map(id => ({ name: `Example, ${id}`, pages: [], selectionHeld,
+    record: { id, page: 1, kind: "emergency-contact", selected: true, warnings: [], fields: [{ key: "contact.name", label: "Full Name", value: "Example" }] } })) });
+
+async function show(selectionHeld: boolean) {
+  await act(async () => root?.render(createElement(RecordReview, view(selectionHeld))));
+  await act(async () => vi.advanceTimersByTimeAsync(20));
+}
+
+async function mount(selectionHeld: boolean) {
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await show(selectionHeld);
+  return (selector: string) => {
+    const target = host.querySelector<HTMLElement>(`[data-review-record-id="second"] ${selector}`);
+    assert.ok(target, selector);
+    return target;
+  };
+}
+
+it.each([
+  { change: "starts", from: "heading", selector: HEADING, held: false },
+  { change: "starts", from: "checkbox", selector: CHECKBOX, held: false },
+  { change: "ends", from: "heading", selector: HEADING, held: true },
+])("keeps focus on the record when a repair $change with focus on its $from", async ({ selector, held }) => {
+  const second = await mount(held);
+  await act(async () => second(selector).focus());
+  assert.equal(document.activeElement === second(selector), true);
+  await show(!held);
+  assert.equal(document.activeElement === second(HEADING), true);
+});
+
+it.each([{ change: "starts", held: false }, { change: "ends", held: true }])("leaves focus in a field when a repair $change", async ({ held }) => {
+  const second = await mount(held);
+  await act(async () => second(FIELD).focus());
+  await show(!held);
+  assert.equal(document.activeElement === second(FIELD), true);
+});

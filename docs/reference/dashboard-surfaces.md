@@ -447,6 +447,29 @@ Every current OCR shape omits Notes. Employee IDs must match `^10\d{6}$`; invali
 records, and missing required fields block approval. A valid manually entered ID has no provenance
 warning, but manual provenance remains distinct from verified lookup evidence. I-9 page selections
 bind their section pages. Relationship and boolean controls retain their closed choices.
+Emergency Contact Records includes a reviewed contact address group for manual and extracted records.
+Select Use employee address or Separate contact address, then review all six address fields, including
+Address 2 and country. Changing modes fills the street, city, state and postal code from the new
+mode's form section. Address 2 and country start blank. Switching back before saving restores the
+saved address. If you change the mode while a save is in progress, the address shown for the new mode
+is kept and saved next. Enter the country as UCPath displays it, for example United States. A missing or
+contradictory address choice requires explicit selection. An address with no street, city, state or
+postal code blocks approval.
+When repairing a conflicting address, edits stay local until you select the mode and resolve the
+conflicting fields. You can do either first. The notice identifies the waiting record by the number
+shown on its card. While the notice shows, each card's caption says Selected or Not selected in place
+of its checkbox. The disabled checkbox returns while you type and until the next save attempt. Cards
+keep their place and height.
+Keyboard focus on the record stays there when a repair starts or ends.
+Discard local changes restores that record's last saved choice, moves focus to
+that record and lets other records' edits save. Saving normalizes spacing and recognized US state
+names. A blank Address 2 stays explicitly blank.
+Approval remains blocked until the selected records have consistent, complete address evidence.
+Review uses the workflow's contact selection rule. Selected records for one employee block approval
+if they specify different contact changes, including different address modes with identical address
+fields. The footer identifies blocking records by position and source page. The affected cards stay
+editable. Deselect a conflicting record or save a correction to resolve the conflict. Draft
+corrections keep approval blocked until saved and confirmed.
 
 Selected valid records contribute to the approval count. Delegated OCR requires explicit approval
 before downstream outcomes. Approved inputs become read-only and immutable. Standalone OCR has no
@@ -771,8 +794,8 @@ their headers without a warning. A blank header row shows an invalid-header mess
 These diagnostics also appear in read-only previews, where the Columns panel shows available field
 labels and mappings as text.
 
-The sample dashboard and an unavailable environment allow library search, tag filtering, workbook reads
-and worksheet selection. Import, library changes, mapping edits and opening SharePoint links require
+The sample dashboard and an environment that is loading or unavailable allow library search, tag filtering,
+workbook reads and worksheet selection. Import, library changes, mapping edits and opening SharePoint links require
 an installed environment. Queued changes check access again before sending. On an installed environment,
 Import stays available while the library list loads, refreshes or fails to load. Field pickers on imports
 and opened workbooks use a current compatibility read to offer the fields served workflows require.

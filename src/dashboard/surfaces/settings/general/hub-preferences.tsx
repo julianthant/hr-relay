@@ -7,7 +7,7 @@ import { ChatGptAccountSettings } from "./chatgpt-account.js";
 export function AssistantSettings() {
   const { value, state, change, readOnlyReason } = usePersonPreferences();
   const pageReadOnly = useContext(DashboardAccessContext) !== "installed";
-  return <BodySection title="Assistant" description="ChatGPT sign-in and assistant permissions."><FormGroup label="Assistant">
+  return <BodySection title="Assistant"><FormGroup label="Assistant">
     <ChatGptAccountSettings grouped />
     <div data-settings-path="assistant.fullAccess" className="settings-compact-row">
       {state === "ready" || state === "saving" ? <Switch name="preferences.assistantFullAccess" label="Full access" checked={value.assistantFullAccess} disabled={pageReadOnly || state !== "ready" || readOnlyReason !== undefined}

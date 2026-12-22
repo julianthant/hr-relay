@@ -131,6 +131,20 @@ const damages: readonly (readonly [string, string, Damage])[] = [
     ({ runCheckpoints: { ...runCheckpoints, get: () => undefined } })],
 ];
 
+async function answerNotSavedBehindBranch(formerReads: boolean) {
+  const { h, intent, request } = await branchWorld({ formerReads });
+  request("resolve-write-absent");
+  h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+  assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+  assert.deepEqual(h.world.events.filter(event => !event.startsWith("read:")), []);
+  assert.equal(h.world.probeResults.length, 1);
+  const held = parkedIntent(h.database);
+  assert.ok(held.status === "parked" && held.recheck === undefined);
+  assert.equal(held.currentAttemptId, intent.currentAttemptId);
+  assert.equal(held.generation, intent.generation);
+  return held.message;
+}
+
 describe("a write that depends on a branch step", () => {
   it("rebuilds the input from the recorded arm after the choice changes", async () => {
     const world = await branchWorld();
@@ -174,16 +188,12 @@ describe("a write that depends on a branch step", () => {
   });
 
   it("keeps Not saved behind a branch parked without a check or a submit", async () => {
-    const { h, intent, request } = await branchWorld({ formerReads: false });
-    request("resolve-write-absent");
-    h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
-    assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
-    assert.deepEqual(h.world.events.filter(event => !event.startsWith("read:")), []);
-    assert.equal(h.world.probeResults.length, 1);
-    const held = parkedIntent(h.database);
-    assert.ok(held.status === "parked" && held.recheck === undefined);
-    assert.equal(held.currentAttemptId, intent.currentAttemptId);
-    assert.equal(held.generation, intent.generation);
+    await answerNotSavedBehindBranch(false);
+  });
+
+  it("keeps Not saved behind a branch parked when a step in the other arm has no stored result", async () => {
+    assert.equal(await answerNotSavedBehindBranch(true),
+      "Relay cannot confirm the earlier results of this run, so nothing was saved again. Finish this record in the target system.");
   });
 
   it("settles Saved from the recorded arm and submits nothing again", async () => {

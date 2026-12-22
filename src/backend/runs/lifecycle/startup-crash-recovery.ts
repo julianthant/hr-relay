@@ -22,8 +22,12 @@ export class StartupCrashRecoveryRefusedError extends CatalogedError<"STARTUP_CR
   }
 }
 
-type CleanupCode = "RUN_CRASH_RESOURCES_RELEASED" | "RUN_STALE_QUEUE_CANCELLED" | "RUN_CRASH_WRITE_UNRESOLVED" | "RUN_SIGN_IN_HOLD_CANCELLED"
+type CleanupCode = "RUN_CRASH_RESOURCES_RELEASED" | "RUN_STALE_QUEUE_CANCELLED" | "RUN_CRASH_WRITE_UNRESOLVED" | "RUN_CRASH_BEFORE_SAVE" | "RUN_SIGN_IN_HOLD_CANCELLED"
   | "RUN_STOPPED_WRITE_RECOVERY_UNPROVED";
+
+function parkedCrashCode(lifecycle: Extract<RunRecord["lifecycle"], { state: "parked-write" }>): CleanupCode {
+  return lifecycle.message.startsWith("RUN_CRASH_BEFORE_SAVE:") ? "RUN_CRASH_BEFORE_SAVE" : "RUN_CRASH_WRITE_UNRESOLVED";
+}
 
 export function appendRecoveryNotification(repositories: AuthorityRepositories, code: CleanupCode, identity: unknown, { now, runId }: { now: string; runId?: string | undefined }): void {
   const fingerprint = sha256Hex(canonicalJsonStringify({ code, identity }));
@@ -45,7 +49,7 @@ export function reconcileStoppedLogout(database: AuthorityDatabase, operation: L
     publishQueued: () => { throw new Error("profile-logout-cannot-enqueue"); } });
   for (const request of settlement.requests) {
     const run = requireLifecycleApplied(lifecycle.recoverCrash(request, lifetime));
-    if (run.lifecycle.state === "parked-write") appendRecoveryNotification(database.authority, "RUN_CRASH_WRITE_UNRESOLVED",
+    if (run.lifecycle.state === "parked-write") appendRecoveryNotification(database.authority, parkedCrashCode(run.lifecycle),
       { runId: request.runId, version: request.expectedVersion }, { now: settlement.stoppedAt, runId: request.runId });
   }
   for (const released of database.runLifecycle.releaseHeldSessionLeases(lifetime, settlement.stoppedAt)) {
@@ -119,7 +123,7 @@ function reconcileInterruptedRuns(input: RecoveryInput, lock: RuntimeLifetimeLoc
           const result = requireLifecycleApplied(lifecycle.recoverCrash({ commandId: lifecycleCommandId("startup-crash", { runId: run.envelope.runId, version: run.version, claim }),
             runId: run.envelope.runId, expectedVersion: run.version, claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration },
             now: clock.now().toISOString() }, lock));
-          if (result.lifecycle.state === "parked-write") notify("RUN_CRASH_WRITE_UNRESOLVED", { runId: run.envelope.runId, version: run.version }, run.envelope.runId);
+          if (result.lifecycle.state === "parked-write") notify(parkedCrashCode(result.lifecycle), { runId: run.envelope.runId, version: run.version }, run.envelope.runId);
         } else if (workerId === undefined && isStalePristineQueue(repositories, run, clock)) {
           database.runLifecycle.assertPristineQueuedRun(run.envelope.runId, run.version);
           requireLifecycleApplied(lifecycle.transition({ commandId: lifecycleCommandId("startup-stale-queue", { runId: run.envelope.runId, version: run.version }),
