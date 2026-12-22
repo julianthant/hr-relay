@@ -16,7 +16,7 @@ import type { WorkerCliLaunchSpec, WorkerProcessSpawner, WorkerSpawnRequest } fr
 import { RuntimeLifetimeLock } from "../../../storage/admission/lifetime-lock.js";
 import { type NoteTimelineWriter } from "../../../storage/events/note-timeline-writer.js";
 import type { ShutdownBackup } from "../../../storage/maintenance/shutdown-backup-launch.js";
-import type { ProfileRuntimeActivity, ProfileRuntimeLogout, ProfileRuntimeStorage } from "../../../profiles/profile-runtime.js";
+import type { AccountDeletionCommit, ProfileRuntimeActivity, ProfileRuntimeLogout, ProfileRuntimeStorage } from "../../../profiles/profile-runtime.js";
 import { startDashboardHttpServer,type DashboardHttpListener,type DashboardHttpServer } from "../../../transports/http/http-server.js";
 import { copySigninFixtureWorkspace, runtimeProfile } from "../../config/runtime-isolation.js";
 import { docsDemo, hasDocsDemoMarker } from "../../config/demo-profile.js";
@@ -37,14 +37,14 @@ export function docsDemoRefuses(request: Request): boolean {
   return request.method !== "GET" && request.method !== "HEAD";
 }
 
-export type DashboardStopFailure = Readonly<{ step: "transport-close" | "stream-close" | "loop-monitor-stop" | "worker-stop" | "read-lane-force-terminated"; cause: unknown }>;
+export type DashboardStopFailure = Readonly<{ step: "backup-note" | "transport-close" | "stream-close" | "loop-monitor-stop" | "worker-stop" | "read-lane-force-terminated"; cause: unknown }>;
 
 export interface DashboardRuntime {
   readonly shutdownRequested?: Promise<void>;
   readonly port: number;
   readonly noteWriter: NoteTimelineWriter;
   readonly notificationStatus: ReturnType<typeof createTrustNotifications>["observer"]["status"];
-  drainForLogout(commit?: () => void): Promise<void>;
+  drainForLogout(commit?: AccountDeletionCommit): Promise<void>;
   detach(onStopFailure?: (failure: DashboardStopFailure) => void): Promise<void>;
   stop(): Promise<void>;
 }

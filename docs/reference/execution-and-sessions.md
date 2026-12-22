@@ -170,16 +170,24 @@ startup reconciliation and the separate path for one exited worker.
 
 The `recover-crash` lifecycle operation checks run version, worker and claim generation under
 controller custody. A crashed run with an unresolved submission retains its intent and attempt
-and surfaces as parked with `RUN_CRASH_WRITE_UNRESOLVED`. Other interrupted runs record a
-structured crash failure, or settle an admitted cancellation when write state permits it.
+and surfaces as parked with `RUN_CRASH_WRITE_UNRESOLVED`. A run interrupted while
+Relay worked on an answer to a waiting save, before a new save started, surfaces as parked with
+`RUN_CRASH_BEFORE_SAVE`. Startup refuses a run that holds more than one save neither committed nor
+observed present. Other interrupted runs record a structured crash failure, or settle an admitted
+cancellation when write state permits it.
+
+Startup returns a stopped queued save to waiting for an answer when its intent, attempt and
+command journals prove that the run queued an answer and has not claimed it. An unproved queued
+answer or a cancelled run with an unresolved save raises `RUN_STOPPED_WRITE_RECOVERY_UNPROVED`
+with a link to the affected run.
 
 Startup also releases held session leases and cancels pristine, unpaused, never-claimed queued
 runs from earlier local calendar days. This cancellation records `RUN_STALE_QUEUE_CANCELLED`.
 Recovery mutations and their notification writes use the same authority transaction. Failure
 refuses recovery through `STARTUP_CRASH_RECOVERY_REFUSED` or the underlying source closure error.
 
-After recovery, the selected profile resumes eligible runs paused by shutdown or sign-out through
-the normal Resume lifecycle operation. Operator pauses and runs awaiting an operator-authorized
+After recovery, the selected profile resumes eligible runs paused by shutdown through
+the normal Resume lifecycle operation. Operator pauses, sign-out pauses and runs awaiting an operator-authorized
 delegation Resume stay paused. Parked writes and unfinished submission attempts retain their
 intents and evidence. A resumed dry run keeps its dry-run setting.
 An already resumed run stays queued if Relay starts again before a worker claims it.
@@ -496,7 +504,7 @@ no commit from this or another connection, no open write transaction and no run 
 pending cleanup. Any of those makes the next check read the custody again.
 Closing the supervisor cancels its timers and returns any remaining live-child evidence for the
 structured fault sink. The dashboard closes its database before releasing its process lock and
-runtime admission. After clean resource closure, the held lifetime owns verified person backups and last-three shutdown retention before it can release the listener. Failed closure or backup verification prevents a successful shutdown.
+runtime admission. After clean resource closure, the held lifetime owns verified person backups and last-three shutdown retention before it can release the listener. Failed closure or backup verification prevents a successful shutdown. A stop first notes the people due a backup, so the next start makes up a backup it skipped.
 
 HTTP closure awaits admitted route tasks and response-body cancellation. A known client or shutdown
 cancellation with fulfilled cleanup does not retain uncertain custody. Failed cancellation or local
@@ -740,10 +748,12 @@ records admission before those process effects. The worker card reflects observe
 
 During a run the worker polls the run row every `WORK_CONTROL_POLL_MS` (250 ms). A requested pause
 or a requested cancellation aborts the run's work signal; Stop is the reset's own run Cancel, so it
-arrives as a requested cancellation. Stop is admitted while the claimed run's write is `attempting`
-(a parked write still refuses it). The
+arrives as a requested cancellation. Stop is admitted while the claimed run's write is `attempting`.
+A parked write refuses it, unless the worker holds the run and is acting on
+[**Not saved** for exactly that save](write-safety.md#attempt-attribution). The
 executor settles the abort from the run row: a requested pause is acknowledged and the run requeues
-paused, a requested cancellation terminalizes, and any other abort abandons. The cancelled step has no
+paused, a requested cancellation terminalizes, and any other abort abandons. A run stopped while it acts
+on **Not saved** does not end: its save waits for another answer. The cancelled step has no
 checkpoint, so Resume replays completed checkpoints and runs it again under a new claim generation. A
 transaction step is restartable until its fence. After the fence its write finishes, and the run
 pauses or stops at the next boundary. A failure after the fence never becomes a pause: a settlement

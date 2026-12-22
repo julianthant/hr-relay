@@ -10,6 +10,7 @@ import type { SpanEmitter } from "../../../logs/span-emitter.js";
 import type { WorkerRunLifecyclePort } from "../../../runs/lifecycle/run-record-service.js";
 import type { AuthorityRepositories } from "../../../storage/sqlite/authority-repositories.js";
 import type { AtomicWriteCommitReport, SequencedWriteCommitStep } from "../../../storage/sqlite/write-commit-contracts.js";
+import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
 import type { MonotonicDeadlineScheduler } from "../../scheduling/deadline-scheduler.js";
 
 export type WriteSequencerRepositories = Omit<AuthorityRepositories, "runs"> & {
@@ -57,7 +58,7 @@ export interface WriteSequencerHooks {
 
 export interface WriteSequencerDependencies {
   readonly flushDiagnostics?: () => Promise<void>;
-  readonly lifecycle: Pick<WorkerRunLifecyclePort, "workerTransition">;
+  readonly lifecycle: Pick<WorkerRunLifecyclePort, "workerTransition" | "stopBeforeWrite">;
   readonly stores: TaskStoreRegistry;
   readonly authority: WriteSequencerAuthority;
   readonly sessions: TransactionSessionHost;
@@ -69,4 +70,19 @@ export interface WriteSequencerDependencies {
   readonly operator: unknown;
   readonly log: TaskLogger;
   readonly hooks?: WriteSequencerHooks;
+}
+
+export type ProvedAbsence = Readonly<{
+  intent: Extract<WriteIntentRecord, { status: "parked" }>;
+  settlement: Readonly<Record<string, unknown>>;
+  resolution: Readonly<Record<string, unknown>>;
+}>;
+
+export function settleProvedAbsence(deps: Pick<WriteSequencerDependencies, "authority">, context: WriteSequencerContext, absence: ProvedAbsence): void {
+  const { intent, settlement, resolution } = absence;
+  const run = deps.authority.authority.runs.get(context.run.envelope.runId);
+  if (run === undefined) throw new Error("parked-write-absence-run-missing");
+  const settled = deps.authority.writes.settleResolvedParkedAbsence({ writeIntentId: intent.writeIntentId, generation: intent.generation,
+    expectedIntentVersion: intent.version, observedRunVersion: run.version, claim: context.claim, settlement, resolution });
+  if (settled.status !== "retryable") throw new Error("parked-write-absence-settlement-required");
 }

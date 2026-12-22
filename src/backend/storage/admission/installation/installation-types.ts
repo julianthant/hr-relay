@@ -1,3 +1,4 @@
+import type { AssistantDisconnect } from "../../../../models/profiles/account-deletion-notice.js";
 import type { z } from "zod";
 import type { LogoutOperationSchema, SignUpOperationSchema, ProfileOperation, ProfileRegistryDocument, ProfileSelectionChangeReason } from "../../../../models/profiles/profile.js";
 import type { FlatStartCleanIntent } from "../../maintenance/flat-start-clean.js";
@@ -48,7 +49,7 @@ export type InstallationLease = Readonly<{ retainSourceClosure(error: unknown): 
   prepareFlatStartClean(restore: OfflineMaintenanceOperation, timing: FlatStartCleanIntent["timing"]): void;
   startCleanFlatStore(restore: OfflineMaintenanceOperation, backup: RuntimeAdmission, closure: StoppedBackupClosure): Promise<void>;
   assertProfileAccountDeletionArchiveClear(profileId: string, confirmedEpoch: number): void;
-  prepareProfileAccountDeletion(profileId: string, confirmedEpoch: number): AccountDeletionAttempt;
+  prepareProfileAccountDeletion(profileId: string, confirmedEpoch: number, assistant: AssistantDisconnect): AccountDeletionAttempt;
   deleteProfileAccount(profileId: string, epoch: number, attempt?: AccountDeletionAttempt): void;
   abortUnpublishedProfile(operation: z.infer<typeof SignUpOperationSchema>, head?: z.infer<typeof CanonicalCredentialPublicationSourceSchema.shape.head>): boolean;
   reclassifyIncompleteProfile(profile: RuntimeAdmission): void;

@@ -38,9 +38,10 @@ interface RoundTrip {
   readonly clock: TestClock;
   readonly world: WriteFixtureWorld;
   readonly kernel: CommandKernel;
-  readonly enqueue: (runId?: string, attempt?: number, stepOmissions?: StepOmissions) => void;
+  readonly scheduler: ManualScheduler;
+  readonly enqueue: (runId?: string, attempt?: number, stepOmissions?: StepOmissions, dryRun?: boolean) => void;
   readonly park: (failCommit?: boolean) => Promise<WorkerLoopReport>;
-  readonly resume: (gateSources?: GateSourceRuntime) => Promise<WorkerLoopReport>;
+  readonly resume: (gateSources?: GateSourceRuntime, flushDiagnostics?: () => Promise<void>, beforeFence?: () => Promise<void>) => Promise<WorkerLoopReport>;
   readonly restart: () => { database: AuthorityDatabase; resume: (gateSources?: GateSourceRuntime) => Promise<WorkerLoopReport> };
   readonly spans: RecordingEmitter["events"];
 }
@@ -178,8 +179,9 @@ function prepareWorker({ database, clock, profile, active }: Awaited<ReturnType<
 
 function workerResume({ database, clock, profile, stores, sessions, scheduler, ids, log, emitter }: ReturnType<typeof prepareWorker>,
   executionDescriptor: typeof writeFixtureDescriptor) {
-  return (gateSources?: GateSourceRuntime) => runWorkerLoop({
+  return (gateSources?: GateSourceRuntime, flushDiagnostics?: () => Promise<void>, beforeFence?: () => Promise<void>) => runWorkerLoop({
       ...(gateSources && { gateSources }),
+      ...(flushDiagnostics === undefined ? {} : { flushDiagnostics }),
       ...testWorkerPorts(database, clock, { path: profile.path, descriptor: executionDescriptor, poolIndex: 1 }),
       workflowId: WorkflowIdSchema.parse(WRITE_FIXTURE_WORKFLOW_ID),
       workerId: WorkerIdSchema.parse(WRITE_FIXTURE_WORKER_ID),
@@ -200,6 +202,7 @@ function workerResume({ database, clock, profile, stores, sessions, scheduler, i
       stopSignal: new AbortController().signal,
       exitWhenIdle: true,
       writeSequencerFor: (manager) => createWriteSequencer({
+        ...(beforeFence === undefined ? {} : { flushDiagnostics: beforeFence }),
         lifecycle: testRunLifecycle(database, clock),
         stores,
         authority: database,
@@ -220,9 +223,9 @@ export function createParkedWriteRoundTripTestWorld() {
   async function roundTrip(resolutionDescriptor: AnyWorkflowDescriptor = writeFixtureDescriptor, resolutionHooks?: WriteSequencerHooks, executionDescriptor = writeFixtureDescriptor,
     commit?: Parameters<typeof buildWriteFixtureRegistry>[1]): Promise<RoundTrip> {
     const prepared = prepareWorker(await open(), resolutionDescriptor, resolutionHooks, commit);
-    const { profile, database, clock, active, world, kernel, recorded } = prepared;
-    const enqueue = (runId?: string, attempt = 1, stepOmissions?: StepOmissions) => {
-      const queued = RunRecordSchema.parse(writeFixtureQueuedRun({ runId }));
+    const { profile, database, clock, active, world, kernel, scheduler, recorded } = prepared;
+    const enqueue = (runId?: string, attempt = 1, stepOmissions?: StepOmissions, dryRun = false) => {
+      const queued = RunRecordSchema.parse(writeFixtureQueuedRun({ runId, dryRun }));
       const run = RunRecordSchema.parse({ ...queued, envelope: { ...queued.envelope, attempt,
         ...(stepOmissions === undefined ? {} : { stepOmissions }),
         ...(attempt === 1 ? {} : { traceId: "wf-090000-3333" }), contractFingerprint: executionDescriptor.contractFingerprint,
@@ -243,7 +246,7 @@ export function createParkedWriteRoundTripTestWorld() {
       const successor = reopen(database, clock);
       return { database: successor, resume: workerResume({ ...prepared, database: successor }, executionDescriptor) };
     };
-    return { profile, database, clock, world, kernel, enqueue, park, resume, restart, spans: recorded.events };
+    return { profile, database, clock, world, kernel, scheduler, enqueue, park, resume, restart, spans: recorded.events };
   }
 
   return { roots, openDatabases, cleanup, roundTrip, parkedIntent, ...resolutionCommands(openDatabases) };

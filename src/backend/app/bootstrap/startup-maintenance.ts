@@ -8,7 +8,7 @@ import { systemClock } from "../../../rules/time/clock.js";
 import { FixedLayoutRefusedError } from "../../storage/maintenance/fixed-layout.js";
 import { assertDashboardBuildCurrent } from "../composition/dashboard/build-identity.js";
 import { readPendingShutdownBackup, removePendingShutdownBackup, writePendingShutdownBackup } from "../../storage/maintenance/shutdown-backup-launch.js";
-import { AutomaticPersonRepairRefusedError, RegisteredPersonUpgradeRefusedError } from "../../storage/maintenance/startup-person-stores.js";
+import { AutomaticPersonRepairRefusedError, isAccountDeletionRefusal, RegisteredPersonUpgradeRefusedError } from "../../storage/maintenance/startup-person-stores.js";
 
 export function backendListening(port: number): Promise<boolean> {
   return new Promise(resolve => {
@@ -40,7 +40,7 @@ export async function prepareLayout(repoRoot: string, workspace: string, rootLif
   const { prepareApplicationDataWorkspace } = await import("../composition/startup-person-stores.js");
   try { await prepareApplicationDataWorkspace(repoRoot, workspace, rootLifetime(), { hostFacts: await hostFacts() }); }
   catch (error) {
-    if (error instanceof RegisteredPersonUpgradeRefusedError || error instanceof AutomaticPersonRepairRefusedError) throw error;
+    if (error instanceof RegisteredPersonUpgradeRefusedError || error instanceof AutomaticPersonRepairRefusedError || isAccountDeletionRefusal(error)) throw error;
     throw new FixedLayoutRefusedError(error);
   }
 }

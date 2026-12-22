@@ -14,12 +14,12 @@ import { delegationInvocationCommandId, lifecycleCommandId } from "../../../rule
 import { delegationReadiness, type DelegationManifest, type DelegationReadiness, type DependencyRecord } from "../../../rules/workflow/dependencies.js";
 import { DelegationAdmissionRequestSchema, DelegationInvocationRequestSchema, DelegationScopeEvidenceSchema, DelegationSettlementRequestSchema } from "./delegation-contracts.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
-import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import type { QueueParent } from "../../../models/dashboard/queue-parent.js";
 import { CancellationSourceSchema, CanonicalCreateRunRequestSchema, CanonicalRequeueRequestSchema, CanonicalWorkerTransitionRequestSchema } from "./run-store-contracts.js";
 import { finishedEmergencyContactFilingClaim } from "./emergency-contact-filing-retry.js";
 import { authenticateOperatorSource, childTerminalSettlement, readChildTerminalSettlement, manualRetryEvidence, readAppliedDelegationResume, resolveDelegationRetry } from "./delegation-retry-lineage.js";
 import { invocationJournalForObservation, readCurrentDelegationManifests, retainedDelegationManifestsFrom } from "./delegation-current-manifests.js";
+import { hasWriteAnswerAfterStop } from "./write-answer-authority.js";
 
 type OriginalDelegationMember = { entry: DelegationManifest["children"][number]; original: RunRecord; dependency: DependencyRecord };
 type OriginalDelegationProof = { parent: RunRecord; invocation: z.infer<typeof DelegationInvocationRequestSchema>; children: OriginalDelegationMember[] };
@@ -145,7 +145,7 @@ function authenticateOriginalGroup(repositories: AuthorityRepositories, manifest
       || delegationChildInputFingerprint(child.input.parsed.value) !== planned.canonicalInputFingerprint) throw new Error("delegation-child-binding-mismatch");
     const requested = CanonicalCreateRunRequestSchema.parse(create.request);
     if (manifest.revision !== undefined && requested.recovery !== "restart-from-start") throw new Error("delegation-revision-fresh-read-required");
-    authenticateRunPriority(repositories, child, requested.priority, LOCAL_OPERATOR_ACTOR_ID);
+    authenticateRunPriority(repositories, child, requested.priority);
     const creationFields = ["workflow", "descriptorVersion", "contractFingerprint",
       "configSnapshotId", "configFingerprint", "requestedInstance", "resolvedInstance", "shape", "dryRun", "browserMode",
       "captureBrowserScreenshots", "recovery", "stepOmissions", "sourceBound", "parent", "retryOf"] as const;
@@ -309,9 +309,9 @@ function authenticateHome(repositories: AuthorityRepositories, candidate: RunRec
     const selected = findDelegationGroupForChild(repositories, parent.envelope.runId, member.envelope.runId,
       manifest => groupForProjection(repositories, manifest));
     if (index === 0 && !selected.group.children.some(entry => entry.child.envelope.runId === member.envelope.runId)) throw new Error("delegation-dispatch-membership-unavailable");
-    if (parent.cancelRequested === true && selected.manifest.policy.cascadeCancel !== "independent"
+    if (parent.cancelRequested === true && selected.manifest.policy.cascadeCancel !== "independent" && !hasWriteAnswerAfterStop(repositories, candidate)
       && (member.cancelRequested !== true || runClaim(member) !== undefined
-        && !repositories.writeIntents.listByRun(member.envelope.runId).some(intent => (intent.status === "attempting" || intent.status === "committed" || intent.status === "parked")
+        && !repositories.writeIntents.listByRun(member.envelope.runId).some(intent => (intent.status === "attempting" || intent.status === "committed" || intent.status === "parked" || intent.status === "retryable")
           && intent.runAttempt === member.envelope.attempt))) return false;
   }
   return true;

@@ -45,7 +45,7 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; host.remove(); document.body.innerHTML = ''; vi.unstubAllGlobals(); });
 afterEach(disposeHttpRouteHarness);
-const render = (client?: DashboardClient, access: 'installed' | 'sample' | 'unavailable' = 'installed') => act(async () => {
+const render = (client?: DashboardClient, access: 'installed' | 'sample' | 'unavailable' | 'loading' = 'installed') => act(async () => {
   const view = createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(SheetsV2)));
   const page = createElement(DashboardAccessContext.Provider, { value: access }, view);
   root?.render(client ? createElement(DashboardClientProvider, { client, children: page }) : page);
@@ -202,12 +202,13 @@ it.each([1, 40])('reserves existing mappings outside the workflow until explicit
   let panel = host.querySelector('aside[aria-label="Columns"]');
   assert.ok(panel);
   await click(panel.querySelector('h3 button'));
-  for (const access of ['sample', 'unavailable'] as const) {
+  for (const access of ['sample', 'unavailable', 'loading'] as const) {
     await render(undefined, access);
     assert.match(panel.textContent ?? '', /NotesNotes/u);
     assert.match(panel.textContent ?? '', /roster\.projectCodeProject code/u);
     assert.ok(panel.querySelector('button[data-mapping-field]') === null, `mapping controls should be absent with ${access} access`);
   }
+  assert.doesNotMatch(host.textContent ?? '', /Dashboard environment is unavailable/u);
   assert.equal(wiring.adapter.change.mock.calls.length, 0);
 
   await render();

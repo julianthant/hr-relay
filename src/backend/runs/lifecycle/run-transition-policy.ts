@@ -40,8 +40,12 @@ export function cascadeMembers(repositories: AuthorityRepositories, root: RunRec
   return members;
 }
 
-export function transitionRefusal(request: StateChange, run: RunRecord) {
+export function transitionRefusal(repositories: AuthorityRepositories, request: StateChange, run: RunRecord) {
   const isWriteResolution = "writeResolution" in request;
+  if (request.lifecycle.state === "terminal" && request.lifecycle.outcome === "cancelled"
+    && repositories.writeIntents.listByRun(request.runId).some(intent => intent.status === "parked" || intent.status === "attempting")) {
+    return refused({ reason: "policy-refused" });
+  }
   if (!isWriteResolution && run.lifecycle.state === "parked-write"
     && request.lifecycle.state === "queued") {
     return refused({ reason: "illegal-transition", from: run.lifecycle.state,
@@ -61,7 +65,7 @@ function workerDoorRefusal(request: StateChange, run: RunRecord) {
     && canonicalJsonStringify(run.lifecycle) === canonicalJsonStringify(request.lifecycle)
     ? TERMINAL_SELF_EDGE_REFUSAL
     : runTransitionViolation(run.lifecycle, request.lifecycle);
-  if (violation !== undefined || request.lifecycle.state === "claimed"
+  if (violation !== undefined || request.lifecycle.state === "claimed" || (run.lifecycle.state === "queued" && request.lifecycle.state === "parked-write")
     || (request.lifecycle.state === "terminal" && (request.lifecycle.outcome === "done" || request.lifecycle.outcome === "failed"))) {
     return refused({ reason: "illegal-transition", from: run.lifecycle.state,
       to: request.lifecycle.state, message: violation === undefined ? "transition requires the worker door" : violation });

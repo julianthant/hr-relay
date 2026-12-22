@@ -13,15 +13,16 @@ import { deriveIdempotencyKeyDigest, IdempotencyKeySchema, WriteIntentRecordSche
 import { TaskError } from "../../../../workflow-kit/errors.js";
 import { readRunCheckpoint } from "../../../storage/sqlite/run-continuation.js";
 import { currentBuildId } from "../../build-id.js";
+import { RunCancellationRequestedError } from "../../execution/run-execution-outcome.js";
 import { requestedParkedWriteRecheck, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { decideDurableIntent } from "../../policies/durable-intent.js";
 import type { recoverOwnIntent } from "./inline-write-recovery.js";
 import { validateSettledCheckpoint, type createSettledWriteReuse } from "./settled-write-reuse.js";
 import { parseMatchingProof, type createTransactionProbe } from "./transaction-probe.js";
-import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
+import { settleProvedAbsence, type WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import type { createWriteSettlement } from "./write-settlement.js";
 
-type AdmissionDeps = Pick<WriteSequencerDependencies, "authority" | "clock" | "ids">;
+type AdmissionDeps = Pick<WriteSequencerDependencies, "authority" | "clock" | "ids" | "lifecycle">;
 type AdmissionPorts = Readonly<{
   systemOf: (taskId: string) => BrowserSystemId;
   recoverOwnIntent: (input: Parameters<typeof recoverOwnIntent>[2]) => ReturnType<typeof recoverOwnIntent>;
@@ -230,23 +231,24 @@ function requireNoDriftedUnresolvedAttempt(deps: AdmissionDeps, input: Admission
 }
 
 async function decideExistingWrite(deps: AdmissionDeps, ports: AdmissionPorts, input: Admission, identity: PermanentWriteKey) {
-  const { context, commitContract, commitInput, envelope, recheck, savedAnswer, absenceOperator } = input;
+  const { context, commitContract, commitInput, prepareInput, envelope, recheck, savedAnswer, absenceOperator } = input;
   const { system, key, keyDigest } = identity;
-  let durable = deps.authority.authority.writeIntents.findByPermanentKey(system, key);
+  const durable = deps.authority.authority.writeIntents.findByPermanentKey(system, key);
   const policy = commitContract.writeSafety.idempotency.recoveryAbsence;
   if (durable?.status === "retryable" && policy.kind === "unprovable") throw new Error(policy.reason);
-  let resolvedProbeAt: number | undefined;
   if (recheck !== undefined) {
     if (durable?.status !== "parked" || durable.writeIntentId !== recheck.intent.writeIntentId || durable.version !== recheck.intent.version) {
       throw new Error("parked-write-recheck-intent-changed");
     }
     const recovery = await ports.recoverOwnIntent({
       context, commitContract, commitInput, intent: durable, recheckKeyDigest: keyDigest, savedAnswer,
-      ...(absenceOperator === undefined ? {} : { absenceOperator }),
+      ...(absenceOperator === undefined ? {} : { absenceOperator, prepareInput }),
     });
     if (recovery.disposition !== "retry-after-read") return completed(recovery);
-    durable = recovery.intent;
-    resolvedProbeAt = recovery.probeCompletedAt;
+    const { absence, probeCompletedAt } = recovery;
+    if (deps.lifecycle.stopBeforeWrite({ runId: envelope.runId, claim: context.claim,
+      beforeStop: () => { settleProvedAbsence(deps, context, absence); } })) throw new RunCancellationRequestedError("cancelled");
+    return { state: "ready" as const, durable, resolvedProbeAt: probeCompletedAt, absence, generation: durable.generation + 1, expectedVersion: durable.version + 1 };
   }
   const decision = refuseBlockingIntent(input, identity, decideDurableIntent(durable, { runId: envelope.runId, runAttempt: envelope.attempt }));
   if (decision.kind === "reuse") {
@@ -255,7 +257,7 @@ async function decideExistingWrite(deps: AdmissionDeps, ports: AdmissionPorts, i
   if (decision.kind === "recover-own") {
     return completed(await ports.recoverOwnIntent({ context, commitContract, commitInput, intent: decision.record }));
   }
-  return { state: "ready" as const, durable, resolvedProbeAt, generation: decision.generation, expectedVersion: decision.expectedVersion };
+  return { state: "ready" as const, durable, resolvedProbeAt: undefined, absence: undefined, generation: decision.generation, expectedVersion: decision.expectedVersion };
 }
 
 type ReadyWrite = Exclude<Awaited<ReturnType<typeof decideExistingWrite>>, CompletedAdmission>;
@@ -355,11 +357,12 @@ async function admitStaging(
 
 export async function admitTransaction(deps: AdmissionDeps, ports: AdmissionPorts, context: WriteSequencerContext) {
   const input = readAdmission(deps, bindRealTransaction(context));
-  const { commitContract, commitInput, envelope, recheck, savedAnswer, payPathRecheck, replay } = input;
+  const { commitContract, commitInput, envelope, recheck, savedAnswer, absenceOperator, payPathRecheck, replay } = input;
   const identity = derivePermanentWriteKey(ports, input);
   const { system, key, keyDigest, naturalKey } = identity;
   if (recheck !== undefined && (payPathRecheck || recheck.intent.idempotencyKeyDigest !== keyDigest)) {
-    return completed(await ports.recoverOwnIntent({ context, commitContract, commitInput, intent: recheck.intent, recheckKeyDigest: keyDigest, savedAnswer }));
+    return completed(await ports.recoverOwnIntent({ context, commitContract, commitInput, intent: recheck.intent, recheckKeyDigest: keyDigest,
+      savedAnswer, ...(absenceOperator === undefined ? {} : { absenceOperator }) }));
   }
   requireNoDriftedUnresolvedAttempt(deps, input, keyDigest);
   assertOccurrenceConsent(deps, input, identity);

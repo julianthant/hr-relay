@@ -97,7 +97,7 @@ function References({ onOpenRun, records, views }: { records: boolean; views: Re
   const filter = useSheetFilter(sheets, openId, catalogSettled);
   const setup = mappingSetup(wiring, repair);
   const bank = filter.tagFilter.groups.tags;
-  const readOnly = access.readOnly;
+  const { readOnly } = access;
   const columnSave = columnSavePresentation(draft?.phase, readOnly, () => {
     focus.hold();
     resetBack();

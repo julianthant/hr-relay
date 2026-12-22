@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { AssistantDisconnect } from "../../models/profiles/account-deletion-notice.js";
 import type { ProfileBusyCounts } from "../../models/profiles/public-profile.js";
 import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
 import { runClaim } from "../../models/run/record.js";
@@ -144,20 +145,22 @@ export function checkDrainCustody(entry: Owned, profileId: string, proof: DrainP
 async function disconnectDrained(machine: RuntimeAdmission, entry: Owned, profileId: string, input: { identity: DrainIdentity; boundary: Boundary }): Promise<void> {
   const { identity, boundary } = input;
   let proof: DrainProof | undefined;
-  await entry.context!.account.signOut(async () => {
+  let settle: ((assistant: AssistantDisconnect) => void) | undefined;
+  const { remoteRevocation } = await entry.context!.account.signOut(async () => {
     const captured = captureDrain(machine, entry, profileId, identity);
     if (boundary !== undefined) await boundary.close();
-    return () => {
+    return (revocation, signedIn) => {
       assertDrainIdentity(machine, entry, profileId, identity);
       checkDrainCustody(entry, profileId, captured, false);
       entry.context!.database.logout.capturePendingLogoutSource();
-      boundary?.commit();
+      settle = boundary?.commit(revocation === "not-needed" && signedIn ? "local" : revocation);
       proof = captured;
     };
   });
   if (proof === undefined) throw new Error("profile-logout-disconnect-boundary-unproved");
   await entry.context!.account.close();
   entry.logoutDrain = proof;
+  if (remoteRevocation === "confirmed") settle?.(remoteRevocation);
 }
 
 export async function drainForLogout(state: DrainDependencies, token: string, boundary?: Boundary): Promise<void> {

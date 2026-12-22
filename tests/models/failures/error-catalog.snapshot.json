@@ -315,7 +315,7 @@
   {"code":"PREFLIGHT_SETTINGS_UNAVAILABLE","text":"Settings are unavailable. Reload Settings before checking again.","parameterKeys":[]},
   {"code":"PREFLIGHT_TIMEOUT","text":"A readiness check took too long. Check again.","parameterKeys":[]},
   {"code":"PRIVATE_FILE_LOCK_UNAVAILABLE","text":"Local storage is busy. Wait for the other operation, then try again.","parameterKeys":[]},
-  {"code":"PROFILE_ACCOUNT_DELETION_REFUSED","text":"Data erasure did not finish. Restart Relay to settle it.","parameterKeys":[]},
+  {"code":"PROFILE_ACCOUNT_DELETION_REFUSED","text":"Relay could not finish or confirm the account deletion. Quit Relay completely, then reopen it.","parameterKeys":[]},
   {"code":"PROFILE_ALREADY_SET_UP","text":"Relay is already set up.","parameterKeys":[]},
   {"code":"PROFILE_AUTHORITY_CHANGED","text":"The profile changed. Reload it before continuing.","parameterKeys":[]},
   {"code":"PROFILE_AUTHORITY_UNAVAILABLE","text":"The profile is unavailable.","parameterKeys":[]},
@@ -371,6 +371,7 @@
   {"code":"RUNTIME_OFFLINE_OPERATION_UNAVAILABLE","text":"This offline operation is busy, expired or used. Your data is kept.","parameterKeys":[]},
   {"code":"RUNTIME_OLD_BUILD_ARTIFACTS","text":"This installation has leftovers from an older build. Use the clean-start steps.","parameterKeys":[]},
   {"code":"RUN_CONTINUATION_REFUSED","text":"Saved steps could not be verified for recovery, so none were reused.","parameterKeys":[]},
+  {"code":"RUN_CRASH_BEFORE_SAVE","text":"Relay was interrupted before a new save started. Answer again to check it.","parameterKeys":[]},
   {"code":"RUN_CRASH_RESOURCES_RELEASED","text":"Resources held by an interrupted worker were released.","parameterKeys":[]},
   {"code":"RUN_CRASH_WRITE_UNRESOLVED","text":"A crash interrupted this run mid-write. The write stays held.","parameterKeys":[]},
   {"code":"RUN_DELEGATION_TARGET_ACTIVE","text":"Another open run for this person blocks this step. Cancel that run, then retry.","parameterKeys":[]},
@@ -388,6 +389,9 @@
   {"code":"RUN_START_READINESS_CHANGED","text":"Readiness changed during the check. Review the plan and start again.","parameterKeys":[]},
   {"code":"RUN_START_READINESS_UNAVAILABLE","text":"Readiness could not be checked. Try Start again.","parameterKeys":[]},
   {"code":"RUN_START_RESTART_REQUIRED","text":"Restart Relay before starting this run.","parameterKeys":[]},
+  {"code":"RUN_STOPPED_WRITE_RECOVERY_UNPROVED",
+   "text":"A stopped run still has a save with an unknown result. Relay could not restore the answer controls. The save remains blocked.",
+   "parameterKeys":[]},
   {"code":"SAMPLE_RUN_REFUSED","text":"Sample run: nothing runs.","parameterKeys":[]},
   {"code":"SAVED_EFFECT_MISMATCH","text":"UCPath Save did not match the approved plan. Resolve it by hand.","parameterKeys":[]},
   {"code":"SAVE_REFUSED","text":"Kuali did not confirm saving the termination receipt.","parameterKeys":[]},
@@ -532,5 +536,6 @@
   {"code":"WORKER_TARGET_STALE","text":"The worker changed since this loaded. Refresh and try again.","parameterKeys":[]},
   {"code":"WRITE_BUILD_CHANGED","text":"Relay was updated after approval. Retry the run to approve it again.","parameterKeys":[]},
   {"code":"WRITE_COMMITTED_EFFECT_ABSENT","text":"The earlier Save is gone from UCPath. Check it, then rerun.","parameterKeys":[]},
+  {"code":"WRITE_NOT_STARTED","text":"The new save could not start. Nothing was saved again.","parameterKeys":[]},
   {"code":"WRITE_RECOVERY_ACTIVITY_UNAVAILABLE","text":"The recovery check could not be recorded. The write stays held.","parameterKeys":[]}
 ]

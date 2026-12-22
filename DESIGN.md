@@ -285,16 +285,18 @@ when it changes what the operator should do.
 ### Failures, warnings and toasts
 
 - A failure of a list, page or panel is `FailureNotice`: one strip with a small triangle, the first
-  sentence on one line (it truncates; the full text is its hover title), at most one small
-  secondary button and an optional dismiss X. It has no red fill and no code
+  sentence, which wraps and is never cut off (the full text is its hover title), an optional second
+  line with one short detail, at most one small secondary button and an optional dismiss X. It has no
+  red fill and no code
   (`ds/primitives/failure-notice.tsx`).
 - A sample dashboard shows one small `ReadOnlyTag` beside the page title: `PageHeading` in Settings,
   the Queue header, and Checks in Start run. Its tooltip says "Sample dashboard" and opens on hover
-  and focus. Add no banner, second sentence or list of what is off. A disabled control keeps its own
-  reason.
+  and focus. It covers every dimmed control on the page: add no banner, second sentence or list of
+  what is off.
 - A dashboard whose environment cannot be read says "Dashboard environment is unavailable." once per
   page, in an info `Banner`: a band above Queue and Logs, a card below the title of General, Account,
-  Keyboard and Spreadsheets. Both reasons come from `READ_ONLY_REASONS` (`state/dashboard-access-model.ts`).
+  Keyboard and Spreadsheets. While the environment is still loading, controls are locked and no notice
+  shows. Every reason comes from `READ_ONLY_REASONS` (`state/dashboard-access-model.ts`).
 - Never give `Banner` or `Notice` a danger tone, and keep their tone a literal
   (`tests/architecture/dashboard/dashboard-consistency.test.ts`).
 - Warnings and one-off results are toasts through `useToasts` or `Notice`: a title and at most one
@@ -512,6 +514,8 @@ Review records opens in a dialog over the dashboard. The queue card, notificatio
 - Header: `Review records` and the run name in grey; the standard 28px close. Escape and close keep the edits as a draft.
 - Body keeps the record cards: page viewer left (page label, zoom out, zoom in, full screen as 28px icon buttons), record list and form right. Full screen makes the page viewer fill the dialog body (record column and footer hidden), the icon becomes Minimize with the tooltip "Exit full screen", and the page opens fit to the viewer. Escape leaves full screen first; a second Escape closes the dialog and keeps the draft.
 - Footer: `N selected for approval` left; `Discard` and `Approve records` (primary) right. There is no Add record: new records come from running another session.
+- Approval blockers appear beside Approve records and identify each affected record by position and
+  page. A contact selection blocker also appears on its editable record card.
 - Emergency Contact records show only what the workflow needs. Employee: Employee ID, Employee name, Date completed, Home address, Cell phone, Home phone. Emergency contact: Name, Relationship, Address, Cell phone, Home phone, Work phone.
 - Built by `ReviewDialog` in `surfaces/run-detail/review/review-dialog.tsx` over the ds `Dialog`; no ds change.
 
@@ -583,7 +587,7 @@ Everything in the panel is conversation: sentences and bullets. Links are blue (
 
 #### History
 
-The history icon opens History, with two tabs: Chats (the chat list) and Activity (today's reads, sessions, edits, approvals and refusals as rows, each opening its log).
+The history icon opens History, with two tabs: Chats (the chat list) and Activity (today's reads, sessions, edits, approvals and refusals as rows, each opening its log). Rename and Delete appear on a chat's row on hover or focus. When they or New chat are off, they have the 45% opacity of every disabled icon button and no hover fill.
 
 ### Data screens and notifications
 

@@ -37,6 +37,16 @@ import { bindFixtureLogFiles } from "../storage/captured-logs.js";
 export const CANCEL_ROW_ACTION = { kind: "command", key: "cancel", label: "Cancel run", command: "cancel", expectedVersion: 1,
   intent: "neutral", icon: "cancel", placement: ["row"] } as unknown as ActionDescriptorWire;
 
+function parkedWriteAnswer(database: Awaited<ReturnType<typeof prepareWrite>>["database"], parked: RunRecord, saved: boolean) {
+  assert.ok(parked.lifecycle.state === "parked-write");
+  const intent = database.authority.writeIntents.get(parked.lifecycle.writeIntentId);
+  assert.ok(intent?.status === "parked");
+  return { source: "dashboard", family: "run", type: saved ? "recheck-write" : "resolve-write-absent",
+    target: { runId: parked.envelope.runId, expectedVersion: parked.version, writeIntentId: intent.writeIntentId,
+      intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest },
+    payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest, ...(saved ? { operatorConfirmedSaved: true } : {}) } };
+}
+
 function reviewActions({ database, clock, execution, h, descriptor, resolve }: Awaited<ReturnType<typeof prepareWrite>>) {
   const current = (run: RunRecord) => { const stored = database.authority.runs.get(run.envelope.runId); assert.ok(stored); return stored; };
   const command = (run: RunRecord, request: Readonly<Record<string, unknown>>) => execution.kernel.execute(CommandRequestSchema.parse({ commandId: randomUUID(),
@@ -59,15 +69,8 @@ function reviewActions({ database, clock, execution, h, descriptor, resolve }: A
   };
   const cancel = (run: RunRecord) => command(run, { source: "queue-row", family: "run", type: "cancel", target: { runId: run.envelope.runId, expectedVersion: current(run).version } });
   const retry = (run: RunRecord) => command(run, { source: "queue-row", family: "run", type: "retry", target: { runId: run.envelope.runId, expectedVersion: current(run).version } });
-  const answerSaved = (run: RunRecord) => {
-    const parked = current(run);
-    assert.ok(parked.lifecycle.state === "parked-write");
-    const intent = database.authority.writeIntents.get(parked.lifecycle.writeIntentId);
-    assert.ok(intent?.status === "parked");
-    return command(run, { source: "dashboard", family: "run", type: "recheck-write", target: { runId: run.envelope.runId, expectedVersion: parked.version,
-      writeIntentId: intent.writeIntentId, intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest },
-      payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest, operatorConfirmedSaved: true } });
-  };
+  const answerSaved = (run: RunRecord) => command(run, parkedWriteAnswer(database, current(run), true));
+  const answerNotSaved = (run: RunRecord) => command(run, parkedWriteAnswer(database, current(run), false));
   const events = (run: RunRecord) => {
     using logs = bindFixtureLogFiles(database, h.authority.profile, true);
     return logs.reader.page({ runId: run.envelope.runId });
@@ -80,7 +83,7 @@ function reviewActions({ database, clock, execution, h, descriptor, resolve }: A
   const gateDeps = { runReader: reader, authority: { listGateResults: (runId: string) => database.authority.gateResults.listByRun(runId) },
     projection: { queueSurface: () => ({ actions: [CANCEL_ROW_ACTION] }) },
     canonical: { reader, database, descriptors: { resolve } } } as unknown as RunDetailQueryDeps;
-  return { current, continueAnyway, approveIdentity, cancel, retry, answerSaved, events, checkLines, nodeSpans, gateDeps };
+  return { current, continueAnyway, approveIdentity, cancel, retry, answerSaved, answerNotSaved, events, checkLines, nodeSpans, gateDeps };
 }
 
 async function prepareWrite(world: ReturnType<typeof createRunExecutorTestWorld>, descriptor: AnyWorkflowDescriptor,

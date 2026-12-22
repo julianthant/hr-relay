@@ -7,6 +7,8 @@ import { canonicalJsonStringify } from "../validation/canonical-json.js";
 
 export const SAVED_BUILD_CHANGED_MESSAGE = "Saved cannot confirm a write parked by an earlier Relay build.";
 
+export class ParkedWriteAuditMismatchError extends Error {}
+
 export function authenticateParkedWriteRecheck(intentInput: unknown, attemptInput: unknown, commandInput: unknown, auditInput: unknown) {
   const intent = WriteIntentRecordSchema.parse(intentInput);
   const attempt = WriteAttemptRecordSchema.parse(attemptInput);
@@ -14,7 +16,7 @@ export function authenticateParkedWriteRecheck(intentInput: unknown, attemptInpu
   const audit = CommandAuditRecordSchema.parse(auditInput);
   if (intent.status !== "parked" || intent.recheck === undefined || command.family !== "run"
     || (command.type !== "recheck-write" && command.type !== "resolve-write-absent" && command.type !== "fail-read-back")
-    || attempt.outcome.state !== "parked") throw new Error("parked-write-recheck-authentication-missing");
+    || attempt.outcome.state !== "parked") throw new ParkedWriteAuditMismatchError("parked-write-recheck-authentication-missing");
   const request = intent.recheck;
   const auditMismatch = () =>
     canonicalJsonStringify(audit.writeResolution) !== canonicalJsonStringify(intent)
@@ -32,7 +34,7 @@ export function authenticateParkedWriteRecheck(intentInput: unknown, attemptInpu
       || attempt.generation !== intent.generation || attempt.runId !== intent.runId || attempt.runAttempt !== intent.runAttempt
       || attempt.bindingProofDigest !== intent.bindingProofDigest || attempt.fencedAt !== intent.fencedAt
       || canonicalJsonStringify(attempt.bindingProof) !== canonicalJsonStringify(intent.bindingProof);
-  if (auditMismatch() || targetMismatch() || attemptMismatch()) throw new Error("parked-write-recheck-binding-mismatch");
+  if (auditMismatch() || targetMismatch() || attemptMismatch()) throw new ParkedWriteAuditMismatchError("parked-write-recheck-binding-mismatch");
   authenticateResult(audit, intent.runId, command.commandId, request.expectedRunVersion);
   return { intent, attempt, command, audit };
 }
@@ -54,7 +56,7 @@ function authenticateResult(audit: ReturnType<typeof CommandAuditRecordSchema.pa
     || audit.result.affectedTargets[0].runId !== runId || audit.versionChanges.length !== 1
     || audit.versionChanges[0]?.target.family !== "run" || audit.versionChanges[0].target.runId !== runId
     || Number(audit.versionChanges[0].before) !== version || Number(audit.versionChanges[0].after) !== version + 1) {
-    throw new Error("parked-write-resolution-audit-result-mismatch");
+    throw new ParkedWriteAuditMismatchError("parked-write-resolution-audit-result-mismatch");
   }
 }
 

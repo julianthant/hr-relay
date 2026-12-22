@@ -28,9 +28,9 @@ const events: Record<WriteEventType, WriteEvent> = {
   "resolve-present": { type: "resolve-present", resolution: present },
   "resolve-absent": { type: "resolve-absent", resolution: absent },
   refence: { type: "refence" },
+  "withdraw-absence": { type: "withdraw-absence" },
 };
 
-/** Written by hand from the authority database's guards; it is the specification the table must reproduce. */
 const SETTLED = { refused: "write-settled-present" } as const;
 const OPERATOR = { refused: "operator-resolution-required" } as const;
 const NOT_ATTEMPTING = { refused: "not-attempting" } as const;
@@ -39,28 +39,35 @@ const NOT_RETRYABLE = { refused: "not-retryable" } as const;
 const expected: Record<WriteStateKey, Record<WriteEventType, unknown>> = {
   "observed-present": {
     commit: SETTLED, "settle-safe-to-retry": SETTLED, park: SETTLED, "resolve-present": SETTLED, "resolve-absent": SETTLED, refence: SETTLED,
+    "withdraw-absence": SETTLED,
   },
   "attempting/attempting": {
     commit: { state: "committed/committed" }, "settle-safe-to-retry": { state: "retryable/safe-to-retry" }, park: { state: "parked/parked" },
     "resolve-present": NOT_PARKED, "resolve-absent": NOT_PARKED, refence: NOT_RETRYABLE,
+    "withdraw-absence": NOT_RETRYABLE,
   },
   "committed/committed": {
     commit: SETTLED, "settle-safe-to-retry": SETTLED, park: SETTLED, "resolve-present": SETTLED, "resolve-absent": SETTLED, refence: SETTLED,
+    "withdraw-absence": SETTLED,
   },
   "committed/parked": {
     commit: SETTLED, "settle-safe-to-retry": SETTLED, park: SETTLED, "resolve-present": SETTLED, "resolve-absent": SETTLED, refence: SETTLED,
+    "withdraw-absence": SETTLED,
   },
   "retryable/safe-to-retry": {
     commit: NOT_ATTEMPTING, "settle-safe-to-retry": NOT_ATTEMPTING, park: NOT_ATTEMPTING,
     "resolve-present": NOT_PARKED, "resolve-absent": NOT_PARKED, refence: { state: "attempting/attempting" },
+    "withdraw-absence": NOT_PARKED,
   },
   "retryable/parked": {
     commit: NOT_ATTEMPTING, "settle-safe-to-retry": NOT_ATTEMPTING, park: NOT_ATTEMPTING,
     "resolve-present": NOT_PARKED, "resolve-absent": NOT_PARKED, refence: { state: "attempting/attempting" },
+    "withdraw-absence": { state: "parked/parked" },
   },
   "parked/parked": {
     commit: OPERATOR, "settle-safe-to-retry": OPERATOR, park: OPERATOR,
     "resolve-present": { state: "committed/parked" }, "resolve-absent": { state: "retryable/parked" }, refence: OPERATOR,
+    "withdraw-absence": NOT_RETRYABLE,
   },
 };
 
@@ -81,6 +88,12 @@ describe("write intent and attempt transition table", () => {
       });
     }
   }
+
+  it("settles a parked write without rewriting the attempt that parked", () => {
+    expect(transitionWrite("parked/parked", events["resolve-present"])).toEqual({ state: "committed/parked" });
+    expect(transitionWrite("parked/parked", events["resolve-absent"])).toEqual({ state: "retryable/parked" });
+    expect(WRITE_STATES.filter((state) => state.endsWith("/parked")).sort()).toEqual(["committed/parked", "parked/parked", "retryable/parked"]);
+  });
 
   it("never retries an unknown outcome: no path leaves parked/parked for attempting without a resolution", () => {
     expect(transitionWrite("parked/parked", { type: "refence" })).toEqual(OPERATOR);
