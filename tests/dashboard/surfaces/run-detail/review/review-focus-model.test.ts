@@ -12,7 +12,10 @@ const CHECKBOX = '[role="checkbox"]';
 const FIELD = 'input[name="contact.name"]';
 let root: Root | undefined;
 
-beforeEach(() => { vi.useFakeTimers(); stubEditorGlobals(); });
+beforeEach(() => {
+  vi.useFakeTimers();
+  stubEditorGlobals();
+});
 afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
