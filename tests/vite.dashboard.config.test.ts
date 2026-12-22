@@ -100,15 +100,11 @@ describe("the dashboard dev server's launch-owner middleware", () => {
 
     assert.equal(nexts, 0);
     assert.equal(response.statusCode, 404);
-    // An empty body, and no headers: a dev server somebody started by hand
-    // publishes NOTHING an occupant check could read as ownership.
     assert.deepEqual(response.ended, [""]);
     assert.equal(response.headers.size, 0);
   });
 
   it("refuses to load at all when the environment carries a malformed nonce", async () => {
-    // The nonce is parsed at module load, so a truncated or non-hex value fails
-    // the config itself rather than becoming a value this path would publish.
     await assert.rejects(
       loadOwnerMiddleware({ [DASHBOARD_LAUNCH_NONCE_ENV]: "not-a-nonce" }),
       { name: "ZodError" },
