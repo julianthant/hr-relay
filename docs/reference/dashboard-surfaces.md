@@ -1000,7 +1000,8 @@ canonical command authorization. `src/backend/assistant/service.ts` runs one too
 - The developer prompt states the untrusted-data, reference and confirm-only rules, directs dashboard help questions
   to `describe_workflow` and lists the served workflows.
 - Model calls offer the plugin tools from `src/backend/assistant/plugins/` in one strict `relay` namespace.
-  A Separations tracker cross-check binds to the named library workbook and offers only `start_session`.
+  A Separations tracker cross-check or an Emergency Contact worksheet check binds to the named library workbook and
+  offers only `start_session`.
   A response carries at most one call. An unknown tool or malformed arguments end the turn as a typed refusal.
 - A tool refusal (stale reference, unavailable read, oversized output) returns its catalog code and text to the model.
   If no later call of that tool succeeds, the turn ends `refused` with that code; model prose never replaces it.
@@ -1030,6 +1031,58 @@ UCPath checks at a time. Relay compares EID, name and termination date locally. 
 lists rows missing from UCPath. The workbook stays read-only. One chip shows progress across the batch. Stop requests
 cancellation for active checks, skips later checks and returns the results already available. The command effect hook
 checks the exact assistant attribution. The launcher combines open proposal and run-watch attention counts.
+
+An Emergency Contact worksheet check (`src/backend/assistant/worksheet-check.ts`) reads up to 200 rows and needs a mapped
+Employee ID column. The operator selects cells, searches an open sheet or leaves the whole sheet displayed. Ask Relay beside
+Search this sheet opens the Assistant over the open sheet with focus in the composer, which names those
+rows and offers Remove. A later selection or search changes them. A new question uses the current
+capture and needs one. An answer to a pending source question, including the two full answers Relay
+suggests, uses the original capture. A repeat or short follow-up uses the current capture, or the
+earlier one when there is none. A request gets a proposal for the captured rows only when every word is in
+the vocabulary of `src/backend/assistant/worksheet-check-intent.ts` and it names no other sheet. A message
+that names Emergency Contact documents with a check verb, or with a question about rows or people, gets a
+notice when Relay does not understand it. Other messages go to the model, including
+`Does <name> have ...`. A question that names both sources gets the source question.
+The operator can instead ask `Check the <workbook> for ...` with a worksheet number and one filter. That
+form never uses the open sheet, and a name that is not in the library gets a notice. Words for the rows
+themselves, such as `the employees`, mean the captured rows, and the proposal shows which sheet that is.
+
+No request starts a check. Relay replies locally with the number of people and rows, the worksheet, the workbook
+and the evidence source. Only a plain `yes` starts it, and only while that proposal is the latest reply and
+was visible at Send, as for typed proposals. A yes with other words shows the proposal again. A new request
+replaces it. A yes sent with a different capture, or after the workbook changed, is refused. A yes sent
+without a capture still counts, so changing screens does not cancel it. The pending check sits beside the
+retained result in `src/backend/assistant/worksheet-check-plan.ts` and ends when Relay restarts or the chat is
+cleared. If the latest reply is a proposal and no check is pending, Relay answers a yes locally and asks for a new request.
+Follow-ups and exports of a finished result start no lookups and need no yes.
+
+When a confirmed check fails, the reply states how far the turn got: it did not start, it stopped before it finished,
+or it stopped after Relay had requested lookups, some of which may have run. The turn records each stage as it is
+reached. An uncertain delivery keeps its own text.
+
+The filter reads `where <mapped header> is <value>`. Send binds the check to the library, sheet, version and row IDs
+(`src/backend/assistant/worksheet-check-scope.ts`). If any of them changed, Relay refuses and checks nothing.
+Relay asks which evidence to check when the request does not say: `filed by Relay` reads Relay's own filing records,
+and `currently on file` or `in OnBase` starts OnBase Document Lookup runs. Relay checks each Employee ID once and keeps every
+worksheet row that carries it. The reply counts employees with a document and lists the others by Employee ID and row as
+missing, uncertain, failed or unchecked. Rows without a valid Employee ID are listed as skipped.
+The operator can ask for one group again or export the result. Export saves one line per source row as a workbook in
+Spreadsheets. The result, follow-up replies and exported rows identify the source worksheet and workbook.
+The result stays in memory until Relay restarts or the chat is cleared.
+
+- Relay's filing records (`src/backend/assistant/onbase-filing-evidence.ts`) cover retained OnBase runs across available
+  dates. A normal-output confirmed Import publication must match the run, intent, attempt and selected PDF page.
+  Observation-only, recovery-only and unresolved Imports are uncertain. Invalid evidence fails the check. Earlier or
+  deleted runs may be unavailable. A missing verified upload does not show that OnBase lacks the document. This read starts no run.
+- OnBase presence uses the shared `onbase-lookup` workflow. Relay starts it through `start_session` in Ask mode, which
+  admits only transaction-free reads, in the same waves of 20 with the same progress chip and Stop as the cross-check
+  (`src/backend/assistant/check-batch.ts`). If a person already has an active lookup, admission can
+  refuse the group. That group and later groups remain unchecked. A found document does not show
+  that Relay filed it.
+
+The model receives a fixed sentence in place of the operator's request, the workbook reference and the count summary. The check keeps worksheet
+and workbook names, Employee IDs, row positions, cell values and filter matches out of model
+requests and model text.
 
 `scripts/build/generate-assistant-knowledge.ts` writes and verifies `src/backend/assistant/plugins/workflows/facts.json` against registered definitions admitted by the workflow source policy. The assistant composition checks that file against the definitions at startup.
 

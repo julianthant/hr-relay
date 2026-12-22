@@ -3,7 +3,8 @@ import { Check, ChevronDown, Loader2, LogOut, MoreHorizontal, Pin, Plus, Search,
 import { Button, Chip, IconButton, SearchInput, Tooltip, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../../../ds/ui.js';
 import { dsFocus, dsIcon, dsRadius, dsText } from '../../../ds/theme/tokens.js';
 import { DropdownMenuCheckboxItem } from '../../../ds/primitives/dropdown-menu-selection.js';
-import { type Sheet, addTag, stamp, syncFailureWhy, tagsOf, MAX_TAG_LENGTH } from './sheets-v2-model.js';
+import { askAssistant } from '../../shell/assistant-launcher-model.js';
+import { type Sheet, addTag, searchProps, stamp, syncFailureWhy, tagsOf, MAX_TAG_LENGTH } from './sheets-v2-model.js';
 import { MENU } from './sheets-v2-menu.js';
 
 const VARIANT = { soft: 'secondary', line: 'outline', plain: 'ghost', primary: 'primary', danger: 'danger' } as const;
@@ -17,6 +18,14 @@ const V2Icon = forwardRef<HTMLButtonElement, { label: string; children: ReactNod
 export const Picker = forwardRef<HTMLButtonElement, Omit<ComponentProps<typeof Button>, 'variant' | 'iconAfter'> & { children: ReactNode }>(function Picker({ children, className = '', ...props }, ref) {
   return <Button ref={ref} variant="outline" className={`ds-menu-trigger min-w-0 justify-between ${className}`} iconAfter={<ChevronDown aria-hidden className={`${dsIcon.md} shrink-0 text-ui-muted`} />} {...props}><span className="min-w-0 truncate">{children}</span></Button>;
 });
+
+export function SheetToolbar({ query, onQuery, onCopy, saved }: { query: string; onQuery: (query: string) => void; onCopy?: () => void; saved: boolean }) {
+  return <div className="ds-toolbar-row mb-2 flex items-center gap-2">
+    <SearchInput aria-label="Search this sheet" placeholder="Search this sheet" {...searchProps(query, onQuery)} className="min-w-0 flex-1" />
+    {onCopy && <V2Button onClick={onCopy}>Copy</V2Button>}
+    {saved && <V2Button data-assistant-launcher="" onClick={askAssistant}>Ask Relay</V2Button>}
+  </div>;
+}
 
 export const Grey = ({ children, className = '' }: { children: ReactNode; className?: string }) => <span className={`${dsText.body} text-ui-muted ${className}`}>{children}</span>;
 const WORKFLOW_ICONS: Readonly<Record<string, LucideIcon>> = { 'Person Lookup': Search, Separations: LogOut, Onboarding: UserPlus, 'Emergency Contact': Users };

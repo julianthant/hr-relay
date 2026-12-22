@@ -24,7 +24,7 @@ export const RunWorkbookReferenceChoiceWireSchema = z.strictObject({
   libraryId: z.string().min(1), typeId: z.string().min(1), referenceDigest: FingerprintSchema,
   key: z.string().min(1), reason: WorkbookRowResolutionReasonSchema,
   resolution: z.discriminatedUnion("state", [
-    z.strictObject({ state: z.literal("unavailable"), code: z.literal("WORKBOOK_ROW_CHOICE_UNAVAILABLE"), candidates: z.tuple([]) }),
+    z.strictObject({ state: z.literal("unavailable"), code: z.enum(["WORKBOOK_ROW_CHOICE_UNAVAILABLE", "WORKBOOK_RUN_OUTDATED"]), candidates: z.tuple([]) }),
     z.strictObject({ state: z.literal("available"), target: WorkbookReferenceRowChoiceTargetSchema,
       action: ActionDescriptorWireSchema, candidates: z.array(WorkbookReferenceRowCandidateWireSchema).min(1), decision: RunDecisionWireSchema.optional() }),
     z.strictObject({ state: z.literal("resolved"), workbookVersion: z.number().int().positive(), resolvedAt: IsoInstantSchema,

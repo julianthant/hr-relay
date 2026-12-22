@@ -1,3 +1,4 @@
+import { useWorksheetCapture } from './sheets-v2-capture-model.js';
 import { useEffect, useLayoutEffect, useRef, useState, type UIEvent } from 'react';
 import { cellText } from '../../../../rules/spreadsheets/cell-text.js';
 import type { EditableSheet, EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
@@ -150,6 +151,7 @@ export function useCellSelection(layout: DisplayLayout) {
     setSelection(next);
     if (!next) box = undefined;
   }
+  useWorksheetCapture(layout.dataset, layout.matches, box?.r0, box?.r1);
   const inside = (row: number, column: number) => !!box && row >= box.r0 && row <= box.r1 && column >= box.c0 && column <= box.c1;
   const edge = (row: number, column: number) => !box || !inside(row, column) ? undefined : edgeShadow(box, row, column);
   const pick: CellPick = { inside, edge,

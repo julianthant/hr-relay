@@ -292,7 +292,7 @@ describe("evidence receipt — strictness", () => {
         assert.match(message, /no declared gate decision for /u, message);
         assert.match(message, /second-approval/u, message);
 
-        assert.match(message, /src\/domain\/trust\/gate-decisions\.ts/u, message);
+        assert.match(message, /src\/models\/trust\/gate-decision-entries\.ts/u, message);
         return true;
       },
     );
