@@ -390,6 +390,10 @@ Relay checks for the Stop after the absence settles and again inside the fence t
 again. The operator's Retry of a finished filing is a new authorization and still files. If sign-out stops a recheck before the read settles,
 Relay returns the save to its waiting state for another answer.
 
+A Retry replacement of a delegated run can wait for an answer too. The answer sets the step where the
+run resumes. Relay accepts that step only when an applied save answer or gate answer for the same run
+proves it, and refuses the replacement otherwise.
+
 The hire read does not check the pay rate or compare the transaction action with the hire mode.
 When an exact termination number settles, the receipt still treats it as an independent read-back.
 The earlier-observation checkpoint scan runs inside the settlement transaction, so more retained history can lengthen the write lock.
