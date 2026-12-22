@@ -75,7 +75,7 @@ export function activityRangeValue(range: { from: string; to: string }): string 
   return `${range.from}..${range.to}`;
 }
 
-const ACTIVITY_RANGE_REFUSAL = "From must be on or before To.";
+const ACTIVITY_RANGE_REFUSAL = "Choose a valid date range.";
 
 export interface ActivityDateRange {
   from: string;

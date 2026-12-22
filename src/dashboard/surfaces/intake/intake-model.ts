@@ -41,7 +41,7 @@ export function intakeStatusAnnouncement(pending: string | null, readFailed: boo
   return reloading ? INTAKE_STATUS_COPY.reloading : undefined;
 }
 
-const CHECK_BODY = "May or may not be saved. Check from the original session before repeating it.";
+const CHECK_BODY = "May or may not be saved. Check from the original session before repeating it. If you can’t, ask for help.";
 
 const PROBLEM_TEXT = {
   rejected: ["Relay refused this step", "Nothing was saved. Open Details to read Relay’s reason."],
@@ -91,7 +91,7 @@ function problemFacts(problem: CommandProblem): IntakeProblemView["facts"] {
 export function intakeProblemView(problem: CommandProblem): IntakeProblemView {
   if (problem.kind === "unverified" && problem.checkBlocked) return {
     title: "This dashboard session can’t check the earlier step",
-    body: "Check from the session that sent it before repeating the step.",
+    body: "Check from the session that sent it before repeating the step. If you can’t, ask for help.",
     action: "check",
     facts: [],
   };

@@ -93,11 +93,13 @@ function PanelRedirectChip({
   label,
   status,
   title,
+  name,
   onOpen,
 }: {
   label: string;
   status: ProposedStatus;
-  title: string;
+  title?: string | undefined;
+  name?: string | undefined;
   onOpen: () => void;
 }) {
   return (
@@ -109,7 +111,7 @@ function PanelRedirectChip({
         onOpen();
       }}
       title={title}
-      aria-label={title}
+      aria-label={name ?? title}
       className={cn(linkChip, "min-w-max flex-1 justify-start")}
     >
       <span className="whitespace-nowrap">
@@ -138,7 +140,8 @@ export function ParentBackChip({
 }
 
 export function LinkedRunChip({ view, onOpen }: { view: ReturnType<typeof linkedRunPresentation>; onOpen: () => void }) {
-  return <PanelRedirectChip label={view.link.label} status={view.status} title={view.title} onOpen={onOpen} />;
+  const name = `${view.link.label} · ${statusText(view.status).toLowerCase()}`;
+  return <PanelRedirectChip label={view.link.label} status={view.status} title={view.title} name={name} onOpen={onOpen} />;
 }
 
 export function FactChip({ fact, grow }: { fact: { label: string; value: string }; grow: boolean }) {

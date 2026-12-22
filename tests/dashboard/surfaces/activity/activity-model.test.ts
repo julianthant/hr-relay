@@ -13,7 +13,7 @@ describe("Activity date range model", () => {
   });
 
   it("refuses malformed, impossible, incomplete, and reversed ranges without substitution", () => {
-    assert.match(parseActivityRange("", "2026-02-30").refusal ?? "", /^From must be on or before To\.$/u);
+    assert.match(parseActivityRange("", "2026-02-30").refusal ?? "", /^Choose a valid date range\.$/u);
     for (const value of [
       "2026-09-10..2026-09-08",
       "2026-02-30..2026-03-01",
@@ -22,12 +22,12 @@ describe("Activity date range model", () => {
       "2026-9-08..2026-09-09",
       "+010000-01-01..+010000-01-02",
     ]) {
-      assert.match(parseActivityRange(value, "2026-09-10").refusal ?? "", /^From must be on or before To\.$/u);
+      assert.match(parseActivityRange(value, "2026-09-10").refusal ?? "", /^Choose a valid date range\.$/u);
     }
   });
 
   it("gives the seven-day default only to a navigation entry with no selection", () => {
     assert.deepEqual(parseActivityRange("", "2026-09-10"), { from: "2026-09-04", to: "2026-09-10" });
-    assert.deepEqual(parseActivityRange("..", "2026-09-10"), { from: "", to: "", refusal: "From must be on or before To." });
+    assert.deepEqual(parseActivityRange("..", "2026-09-10"), { from: "", to: "", refusal: "Choose a valid date range." });
   });
 });

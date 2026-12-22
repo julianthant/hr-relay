@@ -140,6 +140,12 @@ it('names the delegated run each linked panel kind waits on', () => {
     kinds.map(kind => `Waiting on ${kind}`));
 });
 
+it('says Waiting on only while the linked run is unfinished', () => {
+  const view = rowPresentation(surfaceWith({ status: 'running', linkedRuns: [{
+    runId: '00000000-0000-4000-8000-000000001430', partitionDay: '2026-08-03', workflowId: base.workflowId, label: 'OCR', panelKind: 'review', status: 'done' }] }));
+  assert.deepEqual(view.linkedRuns.map(link => link.title), [undefined]);
+});
+
 it('withholds the parked note only while a withheld action is still served', () => {
   const note = (key?: string) => rowPresentation(surfaceWith({ status: 'blocked' }), { actions: key === undefined ? []
     : [{ key }] }).parkedNote;

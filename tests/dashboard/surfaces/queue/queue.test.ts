@@ -245,6 +245,7 @@ describe_m2("the row's accessible name carries the age", () => {
       state: { openWells: new Set<string>(), nowIso: NOW }, handlers: { onSelect() {} }, workflowLabelOf: () => "OCR",
     }));
     assert_m2.match(markup, /title="Waiting on OCR"/);
+    assert_m2.match(markup, /aria-label="OCR · [a-z ]+"/);
     assert_m2.doesNotMatch(markup, /starts the review/);
   });
 

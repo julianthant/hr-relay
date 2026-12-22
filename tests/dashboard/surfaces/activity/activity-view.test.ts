@@ -156,7 +156,7 @@ it('a bad range keeps the period control and never echoes the raw value', async 
   await render();
   await act(async () => root?.render(createElement(ActivityReport, { useReport: useActivitySampleReport, today: ACTIVITY_SAMPLE_TODAY, range: 'not-a-range', onRange() {} })));
   assert.doesNotMatch(document.body.textContent, /not-a-range/);
-  assert.match(document.body.textContent, /From must be on or before To\./);
+  assert.match(document.body.textContent, /Choose a valid date range\./);
   assert(['7d', '30d', '90d'].every(value => document.querySelector(`fieldset input[type="radio"][value="${value}"]`)));
 });
 

@@ -9,7 +9,7 @@ const exactVerified = (candidate: FoundUcpathTransaction) => candidate.match ===
 const isAbsent = (found: FoundPresentation | undefined) => found?.complete === true && found.authoritative && found.rows.every(candidate => candidate.match === "different" && candidate.detailVerified);
 const isUncertain = (found: FoundPresentation) => (!found.complete || !found.authoritative || found.rows.some(candidate => candidate.match === "ambiguous" || !candidate.detailVerified));
 const uncertainMessage = (found: FoundPresentation) => !found.complete ? "The list is incomplete. Check again or look up a transaction." : !found.authoritative ? "The list is unverified. Check again." : "These transactions need verification. Check again or look up a transaction.";
-const emptyMessage = (found: FoundPresentation) => found.complete && found.authoritative ? "No matching transactions." : "Not checked yet. This does not mean there are none.";
+const emptyMessage = (found: FoundPresentation) => found.complete && found.authoritative ? "No matching transactions." : "None found so far. This does not mean there are none.";
 const matchLabel = (candidate: FoundUcpathTransaction): ReactNode => exactVerified(candidate) ? <Badge tone="success">Exact</Badge> : candidate.match === "different" ? "Different action" : candidate.detailVerified ? "Possible" : "Detail unverified";
 
 const foundRow = (candidate: FoundUcpathTransaction, checked: boolean, disabled: boolean, onSelect: () => void) => <TR key={candidate.transactionNumber}>

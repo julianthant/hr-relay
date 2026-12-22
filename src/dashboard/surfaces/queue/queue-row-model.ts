@@ -1,4 +1,5 @@
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
+import { isTerminalQueueStatus } from "../../../models/dashboard/projection.js";
 import { dsClip, dsRadius, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { dsStatusOf, type ProposedStatus, type QueueStatus } from "../shared/status/status-model.js";
@@ -58,7 +59,7 @@ export function linkedRunPresentation(link: LinkedRunWire) {
   return {
     link,
     status: dsStatusOf(link.status),
-    title: `Waiting on ${link.label}`,
+    title: isTerminalQueueStatus(link.status) ? undefined : `Waiting on ${link.label}`,
   };
 }
 
