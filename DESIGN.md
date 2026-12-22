@@ -290,11 +290,12 @@ when it changes what the operator should do.
   (`ds/primitives/failure-notice.tsx`).
 - A sample dashboard shows one small `ReadOnlyTag` beside the page title: `PageHeading` in Settings,
   the Queue header, and Checks in Start run. Its tooltip says "Sample dashboard" and opens on hover
-  and focus. Add no banner, second sentence or list of what is off. A disabled control keeps its own
-  reason.
+  and focus. It covers every dimmed control on the page: add no banner, second sentence or list of
+  what is off.
 - A dashboard whose environment cannot be read says "Dashboard environment is unavailable." once per
   page, in an info `Banner`: a band above Queue and Logs, a card below the title of General, Account
-  and Keyboard. Both reasons come from `READ_ONLY_REASONS` (`state/dashboard-access-model.ts`).
+  and Keyboard. While the environment is still loading, controls are locked and no notice shows.
+  Every reason comes from `READ_ONLY_REASONS` (`state/dashboard-access-model.ts`).
 - Never give `Banner` or `Notice` a danger tone, and keep their tone a literal
   (`tests/architecture/dashboard/dashboard-consistency.test.ts`).
 - Warnings and one-off results are toasts through `useToasts` or `Notice`: a title and at most one
@@ -584,7 +585,7 @@ Everything in the panel is conversation: sentences and bullets. Links are blue (
 
 #### History
 
-The history icon opens History, with two tabs: Chats (the chat list) and Activity (today's reads, sessions, edits, approvals and refusals as rows, each opening its log).
+The history icon opens History, with two tabs: Chats (the chat list) and Activity (today's reads, sessions, edits, approvals and refusals as rows, each opening its log). Rename and Delete appear on a chat's row on hover or focus. When they or New chat are off, they have the 45% opacity of every disabled icon button and no hover fill.
 
 ### Data screens and notifications
 

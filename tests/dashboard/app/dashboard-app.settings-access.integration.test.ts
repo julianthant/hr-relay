@@ -115,7 +115,7 @@ async function openSection(section = "Account", target = '[aria-label="Edit time
 }
 
 function assertReadOnlyTag(title: string): void {
-  const tags = settingsContent().querySelectorAll<HTMLElement>('[aria-label="Read-only: sample dashboard"]');
+  const tags = settingsContent().querySelectorAll<HTMLElement>('[aria-label="Read-only"]');
   assert.equal(tags.length, 1, "each page shows one tag");
   const [tag] = tags;
   assert.equal(tag?.textContent, "Read-only");
@@ -123,6 +123,14 @@ function assertReadOnlyTag(title: string): void {
   assert.equal(tag?.previousElementSibling?.textContent, title, "the tag is beside the page title");
   assert.doesNotMatch(settingsContent().textContent ?? "", /Sample dashboard is read-only/u);
   assert.equal(settingsContent().querySelector("#settings-access-notice") === null, true);
+}
+
+function assertAccessNotice(shown: boolean): void {
+  const content = settingsContent();
+  assert.equal(content.querySelectorAll("#settings-access-notice").length, shown ? 1 : 0);
+  assert.equal(content.getAttribute("aria-describedby"), shown ? "settings-access-notice" : null);
+  assert.equal(content.textContent?.match(/Dashboard environment is unavailable\./gu)?.length ?? 0, shown ? 1 : 0);
+  assert.equal(content.querySelectorAll('[aria-label="Read-only"]').length, 0, "only a sample shows the tag");
 }
 
 it("keeps General and Account controls read-only from keyboard navigation in a sample", async () => {
@@ -162,13 +170,17 @@ it("leaves settings locked until environment recovery admits installed actions",
   const machine = () => control('[data-settings-path="preferences.preventSleepWhileRunning"] input');
   assert.ok(machine().matches(":disabled"));
   assert.ok(button("Connect").disabled);
+  assertAccessNotice(false);
+  assert.doesNotMatch(settingsContent().textContent ?? "", /unavailable/iu);
   await openSection();
+  assertAccessNotice(false);
   assert.ok(button("Edit timekeeper name").disabled);
   assert.ok(button("Edit UCSD password").disabled);
   await activate(button("Edit UCSD password"));
   await act(async () => pending.reject(new DashboardClientError({ kind: "network", message: "Synthetic environment failure" })));
   const notice = [...document.querySelectorAll('[role="alert"]')].find(node => node.textContent?.includes("Couldn't read which environment is open."));
   assert.ok(notice);
+  assertAccessNotice(true);
   assert.ok(button("Edit timekeeper name").disabled);
   assert.ok(button("Erase Relay data").disabled);
   assert.ok(document.querySelector('[role="dialog"]') === null, "no account action dialog opens");
@@ -178,6 +190,7 @@ it("leaves settings locked until environment recovery admits installed actions",
   assert.ok(retry);
   await activate(retry);
   await vi.waitFor(() => assert.ok(!button("Edit timekeeper name").disabled));
+  assertAccessNotice(false);
   await vi.waitFor(() => assert.deepEqual(installedHistory, ["create"]));
   assert.deepEqual(effects, ["/api/v1/assistant/history"]);
   await openSection("General", '[data-settings-path="preferences.preventSleepWhileRunning"]');

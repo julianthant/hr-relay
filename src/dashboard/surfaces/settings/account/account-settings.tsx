@@ -73,8 +73,8 @@ export function AccountSettings({ page, ucpath, credentialsNotice, credentialsRe
     return settingsPath === undefined ? row : <div data-settings-path={settingsPath}>{row}</div>;
   };
   return <section className="settings-compact-page settings-account-page">
-    <PageHeading title="Account" description="University connections and workflow settings." />
-    <BodySection title="University access" description="Workflows that use university systems may need both UCSD sign-in and Duo." className="settings-university-access">
+    <PageHeading title="Account" />
+    <BodySection title="University access" className="settings-university-access">
       {credentialsNotice}
       {ucpath}
       <div ref={node => {

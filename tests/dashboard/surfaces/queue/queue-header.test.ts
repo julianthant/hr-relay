@@ -56,6 +56,7 @@ it("keeps the assistant launcher and the keyboard-reachable Start run inside the
   const header = document.querySelector('header[aria-label="Queue header"]');
   assert(header);
   assert.equal(header.querySelector("h2")?.textContent, "Person Lookup");
+  assert.equal(header.querySelector("h2")?.title, "Person Lookup", "a clipped title keeps its full name");
   assert(header.querySelector('button[aria-label="Ask the assistant"]'));
   const start = header.querySelector<HTMLButtonElement>("#test-start-run");
   assert(start);
