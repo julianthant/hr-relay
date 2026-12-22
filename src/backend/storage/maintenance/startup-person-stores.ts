@@ -12,7 +12,7 @@ import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../sourc
 import { AuthorityDatabase } from "../sqlite/authority-database.js";
 import { withReusableReadonlyAuthoritySnapshots } from "../sqlite/readonly-authority-snapshot.js";
 import { permitAccountDeletionRecovery, takeInterruptedAccountDeletion } from "./interrupted-account-deletion.js";
-import { accountDeletionWithdrawalDecided, isAccountDeletionRefusal, settleInterruptedAccountDeletion } from "./startup-account-deletion.js";
+import { accountDeletionWithdrawalDecided, isAccountDeletionRefusal, refuseUnsettledAccountDeletion, settleInterruptedAccountDeletion } from "./startup-account-deletion.js";
 import { recoverRegisteredPersonCrash } from "./startup-person-crash-recovery.js";
 import {
   AutomaticPersonRepairRefusedError, RegisteredPersonUpgradeRefusedError, buildVersion,
@@ -150,7 +150,8 @@ async function settleLogouts(run: StartupRun, pending: boolean): Promise<void> {
   if (pending && (interrupted === undefined || !accountDeletionWithdrawalDecided(interrupted))) {
     try { await resumeLogouts(run); }
     catch (error) {
-      if (interrupted === undefined || hasUnprovedSourceClosure(error)) throw error;
+      if (interrupted === undefined) throw error;
+      if (hasUnprovedSourceClosure(error)) refuseUnsettledAccountDeletion({ workspace, lifetime, clock, interrupted }, error);
       failure = { error };
     }
   }

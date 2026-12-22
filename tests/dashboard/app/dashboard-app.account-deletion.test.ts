@@ -132,7 +132,7 @@ for (const outcome of ["refused", "error", "busy", "cancelling", "lost"] as cons
   const message = outcome === "lost" ? "Relay couldn’t confirm data erasure. Reload Relay to check the workspace."
     : outcome === "cancelling" ? "Data erasure is still pending. Reload Relay to check the workspace."
       : outcome === "busy" ? "Wait for Relay to finish the current operation. Reload Relay to check the workspace."
-        : "Relay couldn’t finish or confirm the account deletion. Quit Relay completely, then reopen it.";
+        : "Account not deleted. Quit Relay completely, then reopen it.";
   await vi.waitFor(() => assert.equal(document.activeElement?.textContent, message));
   assert.equal(button("Reload").disabled, false);
   assert.equal(document.querySelector('[aria-label="Duo security keys"] button[aria-label="Retry"]') === null, true);
@@ -166,6 +166,16 @@ it.each([
     "Relay tries to finish the deletion at the next start. Quit Relay completely, then reopen it."));
   assert.equal(button("Erase Relay data").disabled, true);
   assert.equal(requests.length, 1);
+});
+
+it.each(["PROFILE_ACCOUNT_DELETION_REFUSED", "RUNTIME_CUSTODY_UNCERTAIN"])("does not say that the account was kept after %s when the request is unknown", async code => {
+  await mount(async () => Response.json({ state: "error", code, deletionRecorded: "unknown" }));
+  await act(async () => button("Erase Relay data").click());
+  const dialog = document.querySelector('[role="dialog"]');
+  assert.ok(dialog);
+  await act(async () => button("Erase Relay data", dialog).click());
+  await vi.waitFor(() => assert.equal(document.querySelector('[aria-label="Account"] [role="alert"]')?.textContent,
+    "Relay couldn’t finish or confirm the account deletion. Quit Relay completely, then reopen it."));
 });
 
 it.each(["stay", "move"])("preserves keyboard focus on %s when an erase reply arrives later", async movement => {

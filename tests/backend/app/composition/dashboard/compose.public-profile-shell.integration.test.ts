@@ -14,6 +14,7 @@ import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery } from
 import * as profileStorage from "../../../../../src/backend/app/composition/profile-runtime.js";
 import * as storageCompose from "../../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { AccountDeletionIntentSchema } from "../../../../../src/backend/storage/maintenance/interrupted-account-deletion.js";
+import { profileProcessQuery } from "../../../../../src/backend/storage/maintenance/process-closure.js";
 import { openDashboardLogReader } from "../../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import * as debugEvents from "../../../../../src/backend/logs/debug-events.js";
 
@@ -445,6 +446,7 @@ it("drains two subscribed tabs before revocation and refuses subscription reconn
       const reader = response.body?.getReader(); assert.ok(reader); readers.push(reader);
       assert.equal((await reader.read()).done, false);
     }
+    using _host = vi.spyOn(profileProcessQuery, "supported").mockReturnValue(true);
     logout = fetch(`${base}/api/v1/profile/delete-account`, { method: "POST", headers: { "x-relay-session": credential, origin: base, "content-type": "application/json" },
       body: JSON.stringify({ confirmed: true, expectedProfileId: profileBinding.profileId, expectedEpoch: epoch }) });
     await Promise.race([drained.promise, logout.then(response => { throw new Error(`erase returned before the SSE drain barrier: ${response.status}`); })]);

@@ -17,6 +17,7 @@ import { FakeKeyringEntry } from "../../../support/helpers/credential-keychain-f
 
 vi.mock("../../../../src/backend/storage/maintenance/process-closure.js", async load => ({
   ...await load<typeof import("../../../../src/backend/storage/maintenance/process-closure.js")>(),
+  assertProfileCensusSupported() {},
   proveProfileRootsUnused() {},
 }));
 

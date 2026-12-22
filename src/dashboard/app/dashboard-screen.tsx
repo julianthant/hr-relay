@@ -51,12 +51,15 @@ export function BootFailureNotice({ reason, restart = false }: { reason: string;
 function DeleteAccount({ publicProfile: { accountDeletion, deleteAccount }, onErased }: { publicProfile: DashboardSession["publicProfile"]; onErased: () => void }) {
   if (accountDeletion.state === "idle") return <DeleteAccountControl presentation={{ state: "ready", onConfirm: () => { void deleteAccount(onErased); } }} />;
   if (accountDeletion.state === "deleting") return <DeleteAccountControl presentation={{ state: "deleting" }} />;
-  if (accountDeletion.recorded) {
+  if (accountDeletion.recorded === true) {
     return <DeleteAccountControl presentation={{ state: accountDeletion.state, message: `Relay tries to finish the deletion at the next start. ${REOPEN_RELAY}` }} />;
+  }
+  if (accountDeletion.recorded === "unknown") {
+    return <DeleteAccountControl presentation={{ state: accountDeletion.state, message: startupProblem("PROFILE_ACCOUNT_DELETION_REFUSED") }} />;
   }
   const restart = accountDeletion.state === "refused" ? startupNeedsRestart(accountDeletion.code) : accountDeletion.reason === "incomplete";
   const message = accountDeletion.state === "refused"
-    ? accountDeletion.code === "PROFILE_ACCOUNT_DELETION_REFUSED" ? startupProblem(accountDeletion.code) : operatorFailureSentence(accountDeletion.code)
+    ? accountDeletion.code === "PROFILE_ACCOUNT_DELETION_REFUSED" ? `Account not deleted. ${REOPEN_RELAY}` : operatorFailureSentence(accountDeletion.code)
     : accountDeletion.reason === "pending" ? "Data erasure is still pending."
       : accountDeletion.reason === "incomplete" ? `Workspace closure is incomplete. ${REOPEN_RELAY}`
         : "Relay couldn’t confirm data erasure.";
@@ -72,7 +75,7 @@ function DeletionNotice({ session: { active, client, publicProfile } }: { sessio
   };
   return <div className="flex flex-col gap-2 px-[var(--ds-space-base)] pt-[var(--ds-space-base)]">
     <FailureNotice {...deletionNoticeText(deletionNotice)} onDismiss={dismiss} />
-    {failed && <FailureNotice sentence="Relay couldn’t dismiss the notice. Try again." />}
+    {failed && <FailureNotice sentence="Relay couldn’t dismiss the notice." detail="Try again." />}
   </div>;
 }
 

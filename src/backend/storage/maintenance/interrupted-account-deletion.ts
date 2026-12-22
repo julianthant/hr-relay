@@ -8,6 +8,7 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import type { RuntimeLifetimeLock } from "../admission/lifetime-lock.js";
 import { readPrivateFile, removeExactPath } from "../configuration/credential-safe-file.js";
 import { fsyncPath, replacePrivateFile, writePrivateStage } from "../private-path.js";
+import { assertProfileCensusSupported } from "./process-closure.js";
 
 export type AccountDeletionAttempt = Readonly<{ operationId: string; recordAssistant(result: AssistantDisconnect): void; release(): void }>;
 export const AccountDeletionIntentSchema = z.strictObject({
@@ -21,6 +22,9 @@ export class AccountDeletionIntentUnresolvedError extends CatalogedError<"PROFIL
   constructor() {
     super("PROFILE_ACCOUNT_DELETION_REFUSED", { disposition: "refused", retryable: false, wireText: "catalog" }, "account-deletion-intent-unresolved");
   }
+}
+export function assertAccountDeletionSupported(): void {
+  assertProfileCensusSupported();
 }
 export function accountDeletionRecorded(workspace: string): boolean {
   return lstatSync(join(workspace, ".tracker", "control", "account-deletion.json"), { throwIfNoEntry: false }) !== undefined;

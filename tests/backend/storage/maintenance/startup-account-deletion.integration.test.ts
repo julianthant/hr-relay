@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import nativeFs, { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { beforeEach, it, onTestFinished, vi } from "vitest";
 import { initializeDashboard } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import { DashboardShutdownCompletedWithErrors } from "../../../../src/backend/app/composition/runtime-composition.js";
@@ -11,21 +13,25 @@ import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runt
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { ChatGptCredentialRecordSchema, createChatGptCredentialRepository } from "../../../../src/backend/storage/configuration/chatgpt-credential-repository.js";
-import { readAccountDeletionNotice } from "../../../../src/backend/storage/maintenance/interrupted-account-deletion.js";
+import { AccountDeletionIntentSchema, readAccountDeletionNotice } from "../../../../src/backend/storage/maintenance/interrupted-account-deletion.js";
 import { readPendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { AuthorityBackupRequestSchema } from "../../../../src/backend/storage/sqlite/recovery-contracts.js";
+import { LogoutOperationSchema } from "../../../../src/models/profiles/profile.js";
 import { PublicProfileStateSchema } from "../../../../src/models/profiles/public-profile.js";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
+import { testProcessImport } from "../../../support/compiled-process.js";
 import { healthyRuntimePreflightRunners } from "../../../support/fixtures/preflight-seams.js";
 import { composeDashboardApplication, publicProfileShellFixture } from "../../../support/helpers/backend/public-profile-shell.js";
-import { FakeKeyringEntry } from "../../../support/helpers/credential-keychain-fake.js";
+import { credentialKeychainTestEnvironment, FakeKeyringEntry } from "../../../support/helpers/credential-keychain-fake.js";
+import { startOwnedChild } from "../../../support/helpers/owned-child.js";
+import { scaledMs } from "../../../support/time-scale.js";
 
 const planning = vi.hoisted(() => ({ failure: undefined as Error | undefined, once: false, attempts: 0 }));
 const recording = vi.hoisted(() => ({ failure: undefined as Error | undefined }));
-const logout = vi.hoisted(() => ({ failure: undefined as Error | undefined }));
 vi.mock("../../../../src/backend/storage/maintenance/process-closure.js", async load => ({
   ...await load<typeof import("../../../../src/backend/storage/maintenance/process-closure.js")>(),
+  assertProfileCensusSupported() {},
   proveProfileRootsUnused() {
     planning.attempts += 1;
     const { failure } = planning;
@@ -33,13 +39,6 @@ vi.mock("../../../../src/backend/storage/maintenance/process-closure.js", async 
     if (failure !== undefined) throw failure;
   },
 }));
-vi.mock("../../../../src/backend/runs/lifecycle/startup-crash-recovery.js", async load => {
-  const actual = await load<typeof import("../../../../src/backend/runs/lifecycle/startup-crash-recovery.js")>();
-  return { ...actual, reconcileStoppedLogout(...input: Parameters<typeof actual.reconcileStoppedLogout>) {
-    if (logout.failure !== undefined) throw logout.failure;
-    actual.reconcileStoppedLogout(...input);
-  } };
-});
 vi.mock("../../../../src/backend/storage/maintenance/interrupted-account-deletion.js", async load => {
   const actual = await load<typeof import("../../../../src/backend/storage/maintenance/interrupted-account-deletion.js")>();
   return { ...actual, accountDeletionRecorded(workspace: string) {
@@ -50,7 +49,6 @@ vi.mock("../../../../src/backend/storage/maintenance/interrupted-account-deletio
 beforeEach(() => {
   recording.failure = undefined;
   Object.assign(planning, { failure: undefined, once: false, attempts: 0 });
-  logout.failure = undefined;
 });
 
 const diskFull = () => Object.assign(new Error("synthetic full disk"), { code: "ENOSPC" });
@@ -160,12 +158,12 @@ it.each(["intent", "plan"] as const)("finishes a confirmed deletion that stopped
   assert.notEqual((await openWorkspace(await f.open())).active.profileId, active.profileId);
 });
 
-it("answers with the original refusal when the check for a recorded deletion fails", async () => {
+it("answers with the original refusal and an unknown request when the check for a recorded deletion fails", async () => {
   const f = await deletionFixture(), base = await f.open(), original = await openWorkspace(base);
   recording.failure = new Error("synthetic unreadable control folder");
   await stoppingAfterRename(f.journal, 1, async () => {
     const response = await erase(base, original);
-    assert.deepEqual(await response.json(), { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED" });
+    assert.deepEqual(await response.json(), { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED", deletionRecorded: "unknown" });
   });
   assert.ok(existsSync(f.journal));
 });
@@ -384,11 +382,81 @@ it.each(["logout request", "sign-out"] as const)("finishes the deletion after a 
   assert.deepEqual(f.machine.readProfileRegistry().profiles, []);
 });
 
+const failingStart = `
+  import { existsSync, readFileSync } from "node:fs";
+  import { DatabaseSync } from "node:sqlite";
+  import { initializeRegisteredPersonStores } from "./src/backend/app/composition/startup-person-stores.ts";
+  import { RuntimeLifetimeLock } from "./src/backend/storage/admission/lifetime-lock.ts";
+  const [root, logout, phase, statement] = process.argv.slice(1);
+  const exec = DatabaseSync.prototype.exec;
+  DatabaseSync.prototype.exec = function (sql) {
+    if (sql === statement && existsSync(logout) && JSON.parse(readFileSync(logout, "utf8")).settlement?.phase === phase) {
+      throw Object.assign(new Error("synthetic full disk"), { code: "ENOSPC" });
+    }
+    return exec.call(this, sql);
+  };
+  const lifetime = await RuntimeLifetimeLock.acquire(0);
+  let result = "opened";
+  try { await initializeRegisteredPersonStores(root, lifetime, { primaryDisplay: null }); }
+  catch (error) { result = String(error.code); }
+  console.log(result);
+  setInterval(() => {}, 1_000);
+`;
+
+type LogoutPhase = "prepared" | "commit-intent";
+
+function logoutRecord(f: Fixture) {
+  const { operationId } = AccountDeletionIntentSchema.parse(JSON.parse(readFileSync(f.journal, "utf8")));
+  return join(f.machine.stateRoot, "machine", "operations", `${operationId}.json`);
+}
+
+async function startWithFailingLogout(f: Fixture, record: string, phase: LogoutPhase) {
+  await f.stop();
+  let result: unknown;
+  const { stop } = await startOwnedChild({ command: process.execPath, readyMs: scaledMs(20_000), stopMs: scaledMs(5_000),
+    args: ["--import", testProcessImport(), "--input-type=module", "-e", failingStart, f.root, record, phase, phase === "prepared" ? "BEGIN IMMEDIATE" : "COMMIT"],
+    env: credentialKeychainTestEnvironment(process.env), async ready(child, signal) {
+      [result] = await once(createInterface({ input: child.stdout }), "line", { signal });
+    } });
+  await stop();
+  return result;
+}
+
+async function refuseAtLogout(f: Fixture, phase: LogoutPhase) {
+  const record = logoutRecord(f);
+  assert.equal(await startWithFailingLogout(f, record, phase), "PROFILE_ACCOUNT_DELETION_REFUSED");
+  assert.equal(LogoutOperationSchema.parse(JSON.parse(readFileSync(record, "utf8"))).settlement?.phase, phase);
+  assert.ok(existsSync(f.journal));
+  return record;
+}
+
+it("opens the workspace at the second start while the logout keeps failing", async () => {
+  const f = await deletionFixture(), active = await stopDeletion(f, "intent"), record = await refuseAtLogout(f, "prepared");
+  assert.equal(readAccountDeletionNotice(f.control)?.reason, "storage-full");
+  for (let start = 2; start <= 3; start += 1) {
+    assert.equal(await startWithFailingLogout(f, record, "prepared"), "opened");
+    assert.equal(existsSync(f.journal), false);
+  }
+  await f.restart();
+  assertWithdrawn(f, active.profileId);
+  const { active: opened } = await openWorkspace(await f.open());
+  assert.deepEqual([opened.profileId, opened.deletionNotice?.reason], [active.profileId, "storage-full"]);
+});
+
+it("records no withdrawal when the logout may have been saved", async () => {
+  const f = await deletionFixture();
+  await stopDeletion(f, "intent");
+  await refuseAtLogout(f, "commit-intent");
+  assert.equal(readAccountDeletionNotice(f.control), undefined);
+  await f.restart();
+  assert.deepEqual(f.machine.readProfileRegistry().profiles, []);
+  assert.equal(existsSync(f.journal), false);
+});
+
 it.each(["restored person", "removed logout"] as const)("finishes the withdrawal after a stop between the %s publication and its file", async publication => {
   const f = await deletionFixture(), active = await stopDeletion(f, "intent");
-  logout.failure = diskFull();
+  await refuseAtLogout(f, "prepared");
   const path = await stopAtPublication(f, publication);
-  logout.failure = undefined;
   await f.restart();
   assert.equal(existsSync(path), false);
   assertWithdrawn(f, active.profileId);

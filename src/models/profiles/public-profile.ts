@@ -147,17 +147,19 @@ const ProfileBusyCountsSchema = z.strictObject({ runs: busyCount, writes: busyCo
   .refine(counts => Object.values(counts).some(count => count > 0), "profile-busy-counts-empty");
 export type ProfileBusyCounts = z.infer<typeof ProfileBusyCountsSchema>;
 
+const DeletionRecordedSchema = z.union([z.literal(true), z.literal("unknown")]);
+
 export const PublicProfileStateSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("signed-out"), signUpRequired: z.boolean().optional(),
     logoutIncomplete: z.literal(true).optional() }),
   z.strictObject({ state: z.literal("error"), code: ErrorCodeSchema, firstRunCheck: ProfileFirstRunCheckSchema.optional(), busyCounts: ProfileBusyCountsSchema.optional(),
-    deletionRecorded: z.literal(true).optional() }),
+    deletionRecorded: DeletionRecordedSchema.optional() }),
   z.strictObject({ state: z.literal("active"), profileId: ProfileIdSchema, duoState: ProfileRegistryRowSchema.shape.duoState, epoch: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), firstRunCheck: ProfileFirstRunCheckSchema.optional(),
     account: ProfileAccountSchema.optional(), deletionNotice: PublicAccountDeletionNoticeSchema.optional() }),
   z.strictObject({ state: z.literal("cancelling"), operationId: z.uuid(), busyCounts: ProfileBusyCountsSchema.optional(), deletionRecorded: z.literal(true).optional() }),
   ProfileOnboardingStateSchema,
   z.strictObject({ state: z.literal("refused"), code: ErrorCatalogCodeSchema, firstRunCheck: ProfileFirstRunCheckSchema.optional(), busyCounts: ProfileBusyCountsSchema.optional(),
-    message: z.string().min(1).optional(), deletionRecorded: z.literal(true).optional() }),
+    message: z.string().min(1).optional(), deletionRecorded: DeletionRecordedSchema.optional() }),
 ]).superRefine((value, context) => {
   if (value.state !== "active" || value.firstRunCheck === undefined) return;
   if (value.firstRunCheck.state === "unavailable" || value.firstRunCheck.profileId !== value.profileId || value.firstRunCheck.epoch !== value.epoch) {

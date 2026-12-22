@@ -1332,9 +1332,16 @@ startup refuses with `PROFILE_ACCOUNT_DELETION_REFUSED`. A withdrawal
 removes the deletion's own unpublished stage to free its space, writes `account-deletion-notice.json`,
 returns the profile row to `ready`, removes the logout operation, clears the local Assistant sign-in and removes the intent. The notice records the decision, so a
 later start finishes an interrupted withdrawal and never returns to the deletion. Startup sends no
-provider request. Other entrypoints refuse while the intent exists. Startup settles the deletion
-before it makes up a noted quit-time backup, so a deleted person leaves that note and a withdrawn
-deletion gets its backup.
+provider request. Other entrypoints refuse while the intent exists.
+
+A logout that fails before it is committed can leave its database open, so the same startup cannot
+withdraw. That startup records the decision in the notice and refuses. The next startup skips the
+logout, withdraws and opens the workspace. Startup records the decision only when the logout
+operation is readable, belongs to the intent, has no settlement or a `prepared` one, and no registry
+publication is pending. Otherwise it records nothing and the logout runs again.
+
+Startup settles the deletion before it makes up a noted quit-time backup, so a deleted person leaves
+that note and a withdrawn deletion gets its backup.
 
 The intent records the Assistant disconnect as `not-needed`, `local`, `unconfirmed` or `confirmed`.
 `local` means that Relay cleared a stored sign-in that had nothing to revoke.
@@ -1342,8 +1349,10 @@ Relay writes `unconfirmed` before it sends a revocation. The workspace shows the
 operator dismisses it with `POST /api/v1/profile/account/deletion-notice/dismiss`. A new deletion
 uses a new operation and removes the earlier notice.
 
-The command reports deletion only after journal removal. When it fails after the intent was recorded,
-its reply carries `deletionRecorded`. Settings → Account
+The command checks custody, retained archives and native process support before it stops work or
+records an intent. It then reports deletion only after journal removal. When it fails after the
+intent was recorded, its reply carries `deletionRecorded: true`. When Relay cannot read whether an
+intent exists, the reply carries `"unknown"`. Settings → Account
 issues the typed command once per confirmation.
 
 ### Private onboarding custody

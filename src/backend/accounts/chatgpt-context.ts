@@ -29,12 +29,13 @@ export function createAccountContext(options: ChatGptAccountServiceOptions, reso
       try { return credentialRepository.read(); }
       catch (error) { retainCredentialClosure(error); throw error; }
     },
-    async withLock<T>(operation: (transaction: ChatGptCredentialTransaction) => Promise<T>): Promise<T> {
+    async withLock<T>(operation: (transaction: ChatGptCredentialTransaction, clearedSignIn: boolean) => Promise<T>): Promise<T> {
       try {
         return await credentialRepository.withLock(transaction => {
           const current = transaction.read();
-          if (current !== undefined && current.registration !== null && current.session === null) transaction.replace(forgotten(current), current.revision);
-          return operation(transaction);
+          const lapsed = current !== undefined && current.registration !== null && current.session === null;
+          if (lapsed) transaction.replace(forgotten(current), current.revision);
+          return operation(transaction, lapsed);
         });
       }
       catch (error) { retainCredentialClosure(error); throw error; }

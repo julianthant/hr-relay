@@ -1,19 +1,23 @@
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import type { z } from "zod";
 import type { AccountDeletionNoticeReasonSchema } from "../../../models/profiles/account-deletion-notice.js";
-import { advanceProfileRegistryDocument } from "../../../models/profiles/profile.js";
+import { advanceProfileRegistryDocument, LogoutOperationSchema } from "../../../models/profiles/profile.js";
 import { IsoInstantSchema } from "../../../rules/identity/ids.js";
 import type { Clock } from "../../../rules/time/clock.js";
+import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { acquireEntrypointAdmission } from "../admission/bootstrap-admission.js";
 import type { RuntimeLifetimeLock } from "../admission/lifetime-lock.js";
 import { forgetRetiredChatGptCredentials } from "../configuration/chatgpt-credential-repository.js";
+import { readPrivateFile } from "../configuration/credential-safe-file.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../source-closure.js";
 import { assertCanonicalProfileBinding } from "../sqlite/profile-local-databases.js";
 import { AccountDeletionRefusedError, readAccountDeletionCredentials } from "./account-deletion.js";
 import { AccountDeletionIntentUnresolvedError, readAccountDeletionNotice, writeAccountDeletionNotice, type InterruptedAccountDeletion } from "./interrupted-account-deletion.js";
 
 const SQLITE_FULL = 13;
+const logoutMaxBytes = 1_048_576;
 
 type Failure = Readonly<{ error: unknown }>;
 type Settlement = Readonly<{ workspace: string; lifetime: RuntimeLifetimeLock; clock: Clock; interrupted: InterruptedAccountDeletion; failure?: Failure }>;
@@ -71,16 +75,36 @@ function restoreProfile(machine: RuntimeAdmission, interrupted: InterruptedAccou
   if (pendingLogout(machine, interrupted) !== undefined) machine.machine.publishProfileOperation(interrupted.intent.operationId);
 }
 
+function writeWithdrawalNotice({ intent, control }: InterruptedAccountDeletion, clock: Clock, error: unknown): void {
+  writeAccountDeletionNotice(control, { schemaVersion: 1, installationId: intent.installationId, operationId: intent.operationId,
+    profileId: intent.profileId, reason: reasonFor(error), assistant: intent.assistant ?? "unconfirmed", withdrawnAt: IsoInstantSchema.parse(clock.now().toISOString()) });
+}
+
+function logoutProvedUncommitted(workspace: string, { intent, control }: InterruptedAccountDeletion): boolean {
+  if (lstatSync(join(control, "profile-publication.json"), { throwIfNoEntry: false }) !== undefined) return false;
+  const file = readPrivateFile(join(workspace, rebuildRuntimeIsolation.stateRoot, "machine", "operations", `${intent.operationId}.json`), { label: "lock", maxBytes: logoutMaxBytes });
+  if (file === undefined) return false;
+  const logout = LogoutOperationSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes)));
+  return logout.operationId === intent.operationId && logout.profileId === intent.profileId && logout.sessionGeneration === intent.confirmedEpoch
+    && logout.phase !== "complete" && (logout.settlement === undefined || logout.settlement.phase === "prepared");
+}
+
+export function refuseUnsettledAccountDeletion({ workspace, lifetime, clock, interrupted }: Settlement, error: unknown): never {
+  let cause = error;
+  try {
+    lifetime.assertHeld();
+    if (interrupted.unpublished() && logoutProvedUncommitted(workspace, interrupted)) writeWithdrawalNotice(interrupted, clock, error);
+  } catch (recording) { cause = new AggregateError([error, recording], "account-deletion-withdrawal-unrecorded", { cause: error }); }
+  interrupted.attempt.release();
+  throw new AccountDeletionRefusedError(cause);
+}
+
 async function withdraw(machine: RuntimeAdmission, { interrupted, clock }: Settlement, failure: Failure | undefined): Promise<void> {
-  const { intent, control } = interrupted;
   assertNothingErased(machine, interrupted);
   interrupted.discardStage();
-  if (!accountDeletionWithdrawalDecided(interrupted)) {
-    writeAccountDeletionNotice(control, { schemaVersion: 1, installationId: intent.installationId, operationId: intent.operationId,
-      profileId: intent.profileId, reason: reasonFor(failure?.error), assistant: intent.assistant ?? "unconfirmed", withdrawnAt: IsoInstantSchema.parse(clock.now().toISOString()) });
-  }
+  if (!accountDeletionWithdrawalDecided(interrupted)) writeWithdrawalNotice(interrupted, clock, failure?.error);
   restoreProfile(machine, interrupted);
-  await forgetRetiredChatGptCredentials(machine, intent.profileId);
+  await forgetRetiredChatGptCredentials(machine, interrupted.intent.profileId);
   interrupted.retire(() => {
     machine.assertWritable();
     machine.checks.assertExclusive();

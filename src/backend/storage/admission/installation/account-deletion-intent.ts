@@ -50,10 +50,12 @@ function readPublicationStage(path: string) {
   return file;
 }
 
-function parseStage(bytes: Buffer): unknown {
-  try { return JSON.parse(bytes.toString("utf8")); }
+type StageContent = Readonly<{ state: "complete"; value: unknown } | { state: "cut-off" }>;
+
+function parseStage(bytes: Buffer): StageContent {
+  try { return { state: "complete", value: JSON.parse(bytes.toString("utf8")) as unknown }; }
   catch (error) {
-    if (error instanceof SyntaxError) return undefined;
+    if (error instanceof SyntaxError) return { state: "cut-off" };
     throw error;
   }
 }
@@ -83,9 +85,9 @@ export function retireAccountDeletionPublicationStage(path: string, { validate, 
   assertHeld();
   if (lstatMaybe(progressStage(path))) throw new Error(stageChanged);
   const file = readPublicationStage(stage);
-  const value = parseStage(file.bytes);
-  if (value === undefined ? !isCutOff(file.bytes) : !file.bytes.equals(Buffer.from(canonicalJsonStringify(value)))) throw new Error(stageChanged);
-  if (value !== undefined) validate(value);
+  const content = parseStage(file.bytes);
+  if (content.state === "cut-off" ? !isCutOff(file.bytes) : !file.bytes.equals(Buffer.from(canonicalJsonStringify(content.value)))) throw new Error(stageChanged);
+  if (content.state === "complete") validate(content.value);
   assertHeld();
   const current = readPublicationStage(stage);
   if (lstatMaybe(progressStage(path)) || !sameDirectory(file.identity, current.identity) || !current.bytes.equals(file.bytes)) throw new Error(stageChanged);
@@ -119,9 +121,9 @@ function removeInterruptedStage(path: string, intent: Intent): void {
   const stage = publicationStage(path);
   if (lstatMaybe(stage) === undefined) return;
   const { bytes, identity } = readPublicationStage(stage);
-  const value = parseStage(bytes), { installationId, operationId, profileId, confirmedEpoch } = intent;
-  const owned = z.union([AccountDeletionSchema, AccountDeletionIntentSchema]).safeParse(value).data;
-  if (value === undefined ? !isCutOffPlan(bytes, installationId) && !isCutOffIntent(bytes, { installationId, operationId, profileId, confirmedEpoch })
+  const content = parseStage(bytes), { installationId, operationId, profileId, confirmedEpoch } = intent;
+  const owned = content.state === "complete" ? z.union([AccountDeletionSchema, AccountDeletionIntentSchema]).safeParse(content.value).data : undefined;
+  if (content.state === "cut-off" ? !isCutOffPlan(bytes, installationId) && !isCutOffIntent(bytes, { installationId, operationId, profileId, confirmedEpoch })
     : owned?.operationId !== operationId || owned.installationId !== installationId || owned.profileId !== profileId) throw new Error(stageChanged);
   removeExactPath(stage, identity, false, stageChanged);
   fsyncPath(dirname(path));

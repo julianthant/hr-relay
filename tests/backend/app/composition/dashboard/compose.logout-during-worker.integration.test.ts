@@ -80,6 +80,7 @@ it("drains an owned claimed worker under its admitted epoch before confirmed era
       runtimeConfig: selectRunRuntime(worker.authority) }));
     assert.equal(claimed.lifecycle.state, "claimed");
     const epoch = f.machine.readProfileRegistry().sessionGeneration;
+    using _host = vi.spyOn(closure.profileProcessQuery, "supported").mockReturnValue(true);
     using census = vi.spyOn(closure, "proveProfileRootsUnused").mockImplementation(roots => {
       assert.ok(exited && roots.length > 0);
     });
@@ -136,6 +137,7 @@ it.each(["busy command", "changed custody", "custody changed during Assistant di
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-04T12:00:00.000Z"));
   const actual = (await vi.importActual<typeof profiles>("../../../../../src/backend/app/composition/profile-runtime.js")).composeProfileRuntime;
   const duringDiscovery = obstruction === "custody changed during Assistant discovery";
+  using _host = vi.spyOn(closure.profileProcessQuery, "supported").mockReturnValue(true);
   const discoveryEntered = Promise.withResolvers<void>(), releaseDiscovery = Promise.withResolvers<void>();
   const providerCalls: string[] = [];
   const transport: typeof fetch = async (input, init) => {
