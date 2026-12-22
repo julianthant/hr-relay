@@ -231,7 +231,7 @@ describe("source-bound repeat through planner, kernel, service and interpreter",
     const requestRead = () => h.kernel.execute({ commandId: h.ids.uuid(), requestedAt: now, requestedBy: "local-operator", source: "dashboard",
       family: "run", type: "resolve-write-absent", target: { runId: repeat.envelope.runId, expectedVersion: h.fresh(repeat).version,
         writeIntentId: intent.writeIntentId, intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId,
-        bindingProofDigest: intent.bindingProofDigest }, payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest, operatorConfirmedSaved: true } });
+        bindingProofDigest: intent.bindingProofDigest }, payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest } });
     assert.equal(requestRead().state, "applied");
     h.world.events.length = 0;
     h.world.commitOutput = { transactionId: "T345678" };

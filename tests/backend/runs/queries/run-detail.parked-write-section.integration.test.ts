@@ -180,7 +180,7 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
     assert.equal(payload.decision?.type, "write-unknown");
     assert.doesNotMatch(JSON.stringify(payload.decision), /retry/iu);
     assert.deepEqual(payload.decision?.options.map(({ id, send, recommended, input }) => [id, send, recommended, input]), [
-      ["saved", { via: "action", actionKey: "recheck-write" }, true, undefined],
+      ["saved", { via: "action", actionKey: "confirm-write-saved" }, true, undefined],
       ["not-saved", { via: "action", actionKey: "resolve-write-absent" }, undefined, undefined],
     ]);
     assert.equal(payload.parkedMessage.includes(IDEMPOTENCY_KEY), false);
@@ -316,6 +316,7 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
       assert.equal(action.kind, "command");
       if (action.kind !== "command") throw new Error("unreachable");
       assert.equal(action.expectedVersion, 4);
+      assert.equal(action.confirmsSaved, action.key === "confirm-write-saved" ? true : undefined);
       assert.deepEqual(action.writeTarget, { writeIntentId: INTENT_ID, intentGeneration: 1,
         writeAttemptId: ATTEMPT_ID, occurrenceKeyDigest: publicWriteTarget({ writeIntentId: INTENT_ID, intentGeneration: 1, writeAttemptId: ATTEMPT_ID, occurrenceKeyDigest: IDEMPOTENCY_KEY_DIGEST }).occurrenceKeyDigest,
         bindingProofDigest: parkedIntentOf().bindingProofDigest });
@@ -476,7 +477,7 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
     seed(w, { intent: parkedIntentOf({ taskId: "ucpath/create-termination", idempotencyKey, occurrence }) });
     const payload = parkedSection(w);
     assert.deepEqual(payload.decision?.options.map(({ id, send }) => [id, send]), [
-      ["saved", { via: "action", actionKey: "recheck-write" }],
+      ["saved", { via: "action", actionKey: "confirm-write-saved" }],
       ["not-saved", { via: "action", actionKey: "resolve-write-absent" }],
     ]);
     assert.equal(payload.decision?.context, "Submit did not confirm. Check Smart HR Transactions in UCPath.");
