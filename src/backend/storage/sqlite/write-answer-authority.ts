@@ -42,10 +42,13 @@ function writeAnswerVersion(repositories: AuthorityRepositories, run: RunRecord,
   return { intent, version };
 }
 
-export function hasWriteAnswerAfterStop(repositories: AuthorityRepositories, run: RunRecord): boolean {
-  if (run.envelope.startAt === undefined || run.cancelRequested === true) return false;
-  return repositories.commands.listRunWriteAnswers(run.envelope.runId)
+export function provesWriteAnswer(repositories: AuthorityRepositories, run: RunRecord): boolean {
+  return run.envelope.startAt !== undefined && repositories.commands.listRunWriteAnswers(run.envelope.runId)
     .some(({ commandId }) => writeAnswerVersion(repositories, run, commandId) !== false);
+}
+
+export function hasWriteAnswerAfterStop(repositories: AuthorityRepositories, run: RunRecord): boolean {
+  return run.cancelRequested !== true && provesWriteAnswer(repositories, run);
 }
 
 export function canRestoreQueuedWrite(repositories: AuthorityRepositories, run: RunRecord, intent: Parked): boolean {

@@ -14,7 +14,7 @@ function same(left: unknown, right: unknown): boolean {
   return canonicalJsonStringify(left ?? null) === canonicalJsonStringify(right ?? null);
 }
 
-function authenticateRunGateResume(repositories: AuthorityRepositories, run: RunRecord, actorId: string): void {
+export function authenticateRunGateResume(repositories: AuthorityRepositories, run: RunRecord, actorId: string): void {
   if (run.envelope.startAt === undefined) return;
   const rows = repositories.gateResults.listByRun(run.envelope.runId);
   if (rows.some(gate => gate.runId !== run.envelope.runId || gate.expectedVersion >= run.version)
