@@ -8,17 +8,51 @@ import { appendLocalDebug } from "../../storage/events/local-debug-log.js";
 const buildRoot = new URL("../../../../", import.meta.url);
 const errorTypes = new Set(["TypeError", "RangeError", "ReferenceError", "SyntaxError", "AggregateError", "Error", "UnknownCause"]);
 const systemCodes = new Set(["EPIPE", "ERR_IPC_CHANNEL_CLOSED", "ERR_SQLITE_ERROR", "ERR_INVALID_STATE"]);
-const shutdownErrorTypes = new Set([...errorTypes, "RuntimeCustodyUncertainError", "AuthoritySourceClosureUnprovedError", "WorkerPoolError"]);
+const shutdownErrorTypes = new Set([...errorTypes,
+  "ArtifactReadClosureUnprovedError", "AuthoritySourceClosureUnprovedError", "AuthorityWriterBusyError", "BrowserLaunchUncertainError",
+  "BrowserSessionClosureUnprovedError", "ChatGptDeliveryUncertainError", "ChatGptResourceClosureUnprovedError", "CloseProofDeadline",
+  "CommandBrowserClosureError", "CredentialKeyCustodyError", "CredentialStoreCommitUncertainError", "NativeBrowserClosureUnprovedError",
+  "ProfileBrowserClosureUnprovedError", "ProfileCustodyUnavailableError", "ProfileRestoreBrowserCustodyUnprovedError",
+  "RuntimeCustodyUncertainError", "StorageBackupClosureUnprovedError", "StorageMaintenanceCustodyUnavailableError",
+  "UncertainHostedBrowserLaunch", "UnprovedRetiredTargetError", "WorkerLaunchUncertainError", "WorkerLoginReleaseError",
+  "WorkerPoolError", "WorkerSessionClosureUnprovedError",
+]);
+const fileSystemCodes = [
+  "EACCES", "EBUSY", "EDQUOT", "EEXIST", "EIO", "EISDIR", "EMFILE", "ENFILE",
+  "ENOENT", "ENOMEM", "ENOSPC", "ENOTDIR", "ENOTEMPTY", "EPERM", "EROFS",
+];
+const helperReasons = [
+  "authority-commit-publication-failed", "authority-observed-open-checkpoint-owner-unsupported", "authority-observed-open-read-write-required",
+  "authority-writer-busy", "cause-error", "cause-err-sqlite-error", "cause-range-error", "cause-type-error", "format-newer", "format-unsupported",
+  "observation-changed", "profile-bound-authority-required", "profile-database-binding-mismatch", "profile-database-binding-required",
+  "profile-database-identity-invalid", "profile-database-open-source-changed", "profile-machine-authority-required",
+  "profile-parent-context-unavailable", "profile-runtime-authority-unavailable", "profile-storage-claim-changed",
+  "profile-storage-claim-generation-changed", "profile-storage-claim-unavailable", "profile-storage-claim-unregistered",
+  "profile-storage-root-disappeared", "runtime-admission", "runtime-lifetime-installation-required", "runtime-lifetime-lock-transfer-invalid",
+  "runtime-lifetime-required", "runtime-lifetime-workspace-invalid", "runtime-lifetime-workspace-unproved", "runtime-parent-channel-required",
+  "runtime-parent-disconnected-before-lock", "witness-write-channel-failed", "witness-write-channel-required",
+  "witness-write-owner-mismatch", "witness-write-profile-required",
+  ...fileSystemCodes.map(code => `cause-${code.toLowerCase()}`),
+];
 const shutdownReasons = new Set([
+  ...helperReasons,
   "aggregate-cause", "authority-readonly-source-changed", "authority-source-closure-unproved", "cause-chain-truncated", "custody-unproved",
   "health-observation-stopped", "live-authority-identity-changed", "live-authority-identity-invalid",
   "log-writer-commit-timeout", "log-writer-exited-before-drain", "log-writer-failed",
   "log-writer-shutdown-timeout", "log-writer-startup-timeout", "log-writer-state-version-timeout",
   "profile-work-drain-unproved", "runtime-lifetime-child-close-unproved",
-  "witness-write-admission-exited", "witness-write-admission-release-unproved", "witness-write-exit-code-1",
-  "witness-write-exit-signal-sigkill", "witness-write-exit-signal-sigterm",
+  "witness-write-admission-exited", "witness-write-admission-release-unproved",
   "witness-write-outcome-unknown", "witness-write-startup-timeout",
 ]);
+const numberedReason = /^(?:witness-write-exit-code-\d{1,3}|witness-write-exit-signal-sig[a-z]+|sqlite-errcode-\d{1,4})$/u;
+
+function shutdownReason(reason: string): boolean {
+  return shutdownReasons.has(reason) || numberedReason.test(reason);
+}
+
+function shutdownCode(code: string): boolean {
+  return reportableCode(code) || fileSystemCodes.includes(code) || shutdownReason(code.toLowerCase().replaceAll("_", "-"));
+}
 
 function checkedSourceFrame(line: string): string | undefined {
   const match = /^ {4}at ((src\/[a-zA-Z0-9_./-]+\.[jt]sx?):\d{1,6}:\d{1,6})$/u.exec(line);
@@ -38,12 +72,16 @@ function appendFrames(stack: string, label: string, frames: string[]) {
 }
 
 export function dashboardStopCauses(error: unknown) {
-  return serializeTokenedErrorCauses(error).map(({ name, code, reason, stack, token }) => ({
-    name: shutdownErrorTypes.has(name) ? name : "Error",
-    code: reportableCode(code) ? code : "INTERNAL_FAILURE",
-    origin: shutdownReasons.has(reason) ? reason : token !== undefined && shutdownReasons.has(token) ? token
-      : stack.split("\n").slice(1).map(checkedSourceFrame).find(frame => frame !== undefined) ?? "cause-unavailable",
-  }));
+  try {
+    return serializeTokenedErrorCauses(error).map(({ name, code, reason, stack, token }) => ({
+      name: shutdownErrorTypes.has(name) ? name : "Error",
+      code: shutdownCode(code) ? code : "INTERNAL_FAILURE",
+      origin: shutdownReason(reason) ? reason : token !== undefined && shutdownReason(token) ? token
+        : stack.split("\n").slice(1).map(checkedSourceFrame).find(frame => frame !== undefined) ?? "cause-unavailable",
+    }));
+  } catch {
+    return [{ name: "Error", code: "INTERNAL_FAILURE", origin: "cause-unavailable" }];
+  }
 }
 
 function rejectionDetails(error: unknown): { message: string; stack?: string } {
