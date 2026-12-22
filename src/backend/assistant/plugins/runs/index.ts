@@ -85,15 +85,10 @@ function payPathFilingOf(deps: AssistantPluginDeps, input: z.output<typeof runPa
   return { payPathFiling: deps.payPathFiling(run.target, version, target.data) };
 }
 
-const readRunDescription = "Read run status, attempt, gate, outcome and failure. Check in UCPath also returns job, transaction or emergency contact results. Search Smart HR " +
-  "Transactions returns status and dates with masked transaction numbers, the rows scanned, the applied filter names and the rows each filter excluded, " +
-  "observed at the recorded time. Those per-filter counts can overlap and are not added. It does not return action text or an exact transaction number. A " +
-  "filtered no-match applies only to those filters. An unsupported status with an exact T-number names Check in UCPath for that one transaction. Set " +
-  "payPath to null for a standard run read. For an exact Work-Study run, payPath checks a PayPath filing retained by Relay for the exact employee and " +
-  "position. not-established means Relay holds a committed write for the requested employee and position that this read cannot confirm: the run did not " +
-  "finish done, or a finished run has an operator-confirmed or conflicting commit. Use the supplied person, EID, position and transaction references " +
-  "verbatim. Set transactionNumber to null when omitted. A supplied T-number is reported as unverified. A P-number is refused. This local read cannot " +
-  "establish approval or absence outside Relay, and grants no Save or Submit authority.";
+const readRunDescription = "Read run status, attempt, gate, outcome and failure, plus Check in UCPath and Search Smart HR Transactions results. " +
+  "A filtered no-match covers only those filters; excluded counts can overlap. " +
+  "Set payPath to null except to check an exact Work-Study run for a filing Relay recorded; use references verbatim. " +
+  "not-established means a committed write this read cannot confirm. Nothing here proves approval or absence outside Relay or permits Save or Submit.";
 
 function detailTools(deps: AssistantPluginDeps, workflowLabel: (id: string) => string): AssistantPlugin["tools"] {
   const currentDetail = (token: string, context: AssistantToolContext) => {
