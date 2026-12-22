@@ -6,7 +6,7 @@ import { IsoInstantSchema, WriteIntentIdSchema, type ActorId, type IsoInstant, t
 import { JsonValueSchema, type JsonValue } from "../../../../rules/validation/canonical-json.js";
 import { TransactionOutcomeSchema } from "../../../../rules/write-safety/write-safety.js";
 import { taskImplFingerprint } from "../../../../workflow-kit/fingerprints.js";
-import { lifecycleCommandId, requireLifecycleApplied } from "../../../runs/lifecycle/run-record-service.js";
+import { lifecycleCommandId, refuseStoppedRun, requireLifecycleApplied } from "../../../runs/lifecycle/run-record-service.js";
 import { transactionCheckpointProvenance } from "../../../runs/provenance/task-provenance.js";
 import { WriteParkedError, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { flushSettlementDiagnostics } from "../../execution/settlement-diagnostics.js";
@@ -93,6 +93,7 @@ function recordAlreadyPresent(
   const { context, commitContract, reusedIntentId } = input;
   const envelope = context.run.envelope;
   deps.authority.withAuthorityTransaction((repositories) => {
+    refuseStoppedRun(repositories.runs.get(envelope.runId));
     if (input.recordObservedPresent !== undefined) {
       const recorded = repositories.writeIntents.recordObservedPresent(input.recordObservedPresent);
       if (recorded.state !== "recorded-observed-present") {
@@ -186,7 +187,6 @@ function recordPark(deps: SettlementDeps, input: ParkInput, now: IsoInstant): vo
   });
 }
 
-/** Durably park intent then run so the unresolved click stays blocked. */
 async function parkAfterFence(
   deps: SettlementDeps,
   reportDiagnosticFailure: DiagnosticFailure,

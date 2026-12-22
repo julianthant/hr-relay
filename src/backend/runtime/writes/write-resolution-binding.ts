@@ -16,7 +16,9 @@ import { WriteCommitInputRebuildFailureSchema, WriteCommitInputRebuildError, Unp
 
 export type TransactionRuntimeNode = Extract<RuntimeFlowNode, { kind: "transaction" }>;
 
-export type WriteBindingRepositories = Pick<AuthorityRepositories, "runCheckpoints" | "gateResults" | "runs">;
+export type WriteBindingRepositories = Pick<AuthorityRepositories, "runCheckpoints" | "gateResults"> & {
+  readonly runs: Pick<AuthorityRepositories["runs"], "get">;
+};
 
 export const WriteResolutionArmSchema = z.enum([
   "recovery-probe",

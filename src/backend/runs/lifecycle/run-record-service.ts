@@ -69,7 +69,7 @@ export function runContinuationPort(service: RunRecordService): RunContinuationP
 }
 
 export { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
-export { requireLifecycleApplied, RunLifecycleRefusedError } from "./run-lifecycle-outcome.js";
+export { refuseStoppedRun, requireLifecycleApplied, RunLifecycleRefusedError } from "./run-lifecycle-outcome.js";
 export { hasStartupResume, resumeSystemPausedRuns } from "./system-paused-runs.js";
 export { ownerLostRefusal } from "./run-interrupts.js";
 export function isOwnerLost(error: unknown): error is RunLifecycleRefusedError {

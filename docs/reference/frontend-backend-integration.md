@@ -326,9 +326,11 @@ A pre-dispatch validation failure can say Nothing was sent. A failure after disp
 the backend may have recorded the command. Retain the original request/command identity and check
 that attempt before another submission. Unknown external writes remain parked and offer
 `recheck-write` or `resolve-write-absent` with exact intent identity. Recheck reads the real system;
-the operator does not supply completion proof. They
-never auto-retry. Navigation shortcuts to Review, Resolve, or failure evidence do not execute a
-command. Machine verification is not operator approval.
+the operator does not supply completion proof. A matching record settles
+the write only with declared [attempt attribution](write-safety.md#attempt-attribution), or, when the
+contract declares none, with the exact termination transaction ID the operator entered. Otherwise the
+write stays parked. These commands never auto-retry. Navigation shortcuts to Review, Resolve, or
+failure evidence do not execute a command. Machine verification is not operator approval.
 
 Start uses `start-run` with `workflowId`, `startPlanId`, `expectedVersion`, and matching descriptor,
 config, ingress/canonical schema, and input fingerprints. Omission forms use the declaration's

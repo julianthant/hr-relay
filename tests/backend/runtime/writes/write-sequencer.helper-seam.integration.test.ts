@@ -1,20 +1,15 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
-import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
-import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
-import { lifecycleCommandId, RunLifecycleRefusedError, RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
-import { createWriteResolutionExecutor } from "../../../../src/backend/runtime/writes/write-recovery.js";
-import { createWriteSequencer, type TransactionSessionHost } from "../../../../src/backend/runtime/writes/write-sequencer.js";
-import { createDeterministicUcpathSmartHrWorldDriver } from "../../../../src/backend/systems/ucpath/driver/smart-hr-fake.js";
+import { lifecycleCommandId, RunLifecycleRefusedError } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { createWriteSequencer } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { type WriteSequencerContext } from "../../../../src/backend/runtime/execution/run-execution-write.js";
 import { withBoundRunConfigFingerprint } from "../../../../src/backend/runtime/workers/worker-sessions.js";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { deriveIdempotencyKeyDigest, WriteSafetyAuthorityError } from "../../../../src/rules/write-safety/write-safety.js";
 import { TaskError } from "../../../../src/workflow-kit/errors.js";
-import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
-import { testRunContinuation, testRunLifecycle } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { testRunLifecycle } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import {
   absentProbeEvidence, ambiguousProbeVerdict, unknownProbeVerdict, WRITE_FIXTURE_EID, WRITE_FIXTURE_ITEM_ID,
   WRITE_FIXTURE_KEY, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_WORKFLOW_ID, WriteFixtureCommit,
@@ -28,21 +23,17 @@ import {
 import {
   buildProtectedDocumentWriteFixtureRegistry, ProtectedDocumentFixtureCommit, protectedDocumentFixtureKey,
 } from "../../../support/fixtures/write-sequencer-protected-document-fixtures.js";
-import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker-pool.js";
+import { createTypedRecheckWorld, termination, TYPED_RECEIPT } from "../../../support/helpers/backend/typed-recheck-world.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
 import { duoCeremonyGatesOver } from "../../../support/helpers/duo-ceremony-fixtures.js";
 import { ManualScheduler, recordingEmitter, recordingLogger } from "../../../support/helpers/phase1f-executor-harness.js";
-import { separationsDescriptor } from "../../../support/helpers/registered-workflows.js";
-import {
-  COMPOSITION_EFFECTIVE_DATE, COMPOSITION_EID, COMPOSITION_SCOPE_OUTPUTS, COMPOSITION_UCPATH_NAME, COMPOSITION_WORKER_ID,
-  compositionClaimRunning, compositionContext, compositionHarness, compositionQueuedRun, TERMINATION_NODE, type CompositionHarness,
-} from "../../../support/helpers/separations-composition-fixtures.js";
+import { TERMINATION_NODE } from "../../../support/helpers/separations-composition-fixtures.js";
 import { overlay, staleAuthority } from "./write-sequencer.stale-authority.js";
 
 const { harness, claimRunning, contextFor, intentByKey, cleanup } = createWriteSequencerTestWorld();
-const compositions: CompositionHarness[] = [];
+const { typedRecheck, cleanup: disposeCompositions } = createTypedRecheckWorld();
 afterEach(async () => {
-  for (const composition of compositions.splice(0)) await composition.dispose();
+  await disposeCompositions();
   await cleanup();
 });
 
@@ -202,88 +193,6 @@ describe("idempotency probe verdicts through the sequencer", () => {
     assert.equal(intentByKey(h.database), undefined);
   });
 });
-
-const TYPED_ID = "T002209631";
-const TYPED_RECEIPT = { kind: "ucpath-termination", emplId: COMPOSITION_EID, effectiveDate: COMPOSITION_EFFECTIVE_DATE,
-  transactionId: TYPED_ID, approvalStatus: "Pending", displayedName: COMPOSITION_UCPATH_NAME, source: "ss-smart-hr-detail-read" };
-const termination = (patch: Record<string, unknown> = {}) => ({ transactionId: TYPED_ID, emplId: COMPOSITION_EID, action: "TER",
-  approvalStatus: "Pending" as const, startDate: COMPOSITION_EFFECTIVE_DATE, displayedName: COMPOSITION_UCPATH_NAME, ...patch });
-
-interface ReadLease { readonly access: string; readonly owner: Readonly<{ taskId: string; nodeId: string; attempt: number }> | undefined }
-
-async function typedRecheck(
-  rows: readonly ReturnType<typeof termination>[],
-  options: Readonly<{ ignoreTypedId?: boolean; captureFailure?: Error }> = {},
-) {
-  const h = await compositionHarness({ rows: [] }); compositions.push(h);
-  const { run, claim } = compositionClaimRunning(h.database, h.clock, compositionQueuedRun(), TERMINATION_NODE);
-  h.ucpath.commitPerformed = false;
-  await assert.rejects(h.bound(() => h.sequencer.executeTransaction(compositionContext(run, claim, TERMINATION_NODE))));
-  const parkedRun = h.database.authority.runs.get(run.envelope.runId);
-  const [parked] = h.database.authority.writeIntents.listByRun(run.envelope.runId);
-  assert.ok(parkedRun?.lifecycle.state === "parked-write" && parked?.status === "parked");
-
-  const active = h.database.authority.runtimeConfig.get(); assert.ok(active);
-  const descriptors = { resolve: (id: string) => id === separationsDescriptor.id ? separationsDescriptor : undefined };
-  const kernel = createCommandKernel({
-    lifecycle: new RunRecordService({ database: h.database, clock: h.clock, ids: sequentialIdFactory("e"), publishQueued: () => undefined }),
-    appVersion: "0.1.0", configIdentity: { configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId },
-    intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
-    authority: { withAuthorityTransaction: work => h.database.withAuthorityTransaction(work) }, clock: h.clock, ids: sequentialIdFactory("f"),
-    descriptors, writeResolution: createWriteResolutionExecutor({ continuation: testRunContinuation(h.database, h.clock), descriptors,
-      ids: sequentialIdFactory("g") }),
-    workerRuntime: { pool: unusedWorkerPool() },
-  });
-  assert.equal(kernel.execute({ commandId: "cccccccc-0001-4000-8000-000100000000", requestedAt: h.clock.now().toISOString(),
-    requestedBy: "local-operator", source: "dashboard", family: "run", type: "recheck-write",
-    target: { runId: run.envelope.runId, expectedVersion: parkedRun.version, writeIntentId: parked.writeIntentId,
-      intentGeneration: parked.generation, writeAttemptId: parked.currentAttemptId, bindingProofDigest: parked.bindingProofDigest },
-    payload: { transactionId: TYPED_ID, occurrenceKeyDigest: parked.idempotencyKeyDigest } }).state, "applied");
-
-  const now = h.clock.now().toISOString();
-  const claimed = h.database.authority.runs.claimNext({ workflow: run.envelope.workflow, workerId: COMPOSITION_WORKER_ID, now });
-  assert.ok(claimed.state === "claimed");
-  const recheckClaim = { workerId: COMPOSITION_WORKER_ID, claimGeneration: claimed.run.claimGeneration };
-  const held = { workerId: COMPOSITION_WORKER_ID, claimedAt: now, heartbeatAt: now };
-  const validating = h.database.authority.runs.transition({ runId: run.envelope.runId, expectedVersion: claimed.run.version,
-    claim: recheckClaim, lifecycle: { state: "validating", ...held }, now });
-  assert.ok(validating.state === "applied");
-  const running = h.database.authority.runs.transition({ runId: run.envelope.runId, expectedVersion: validating.run.version,
-    claim: recheckClaim, lifecycle: { state: "running", ...held, currentNodeId: TERMINATION_NODE }, now });
-  assert.ok(running.state === "applied");
-
-  h.ucpath.rows.splice(0, h.ucpath.rows.length, ...rows);
-  h.ucpath.employmentRecords.splice(0, h.ucpath.employmentRecords.length,
-    ...rows.map(row => ({ transactionId: row.transactionId, emplRecord: COMPOSITION_SCOPE_OUTPUTS.employment.emplRecord })));
-  h.ucpath.events.length = 0;
-  const leases: ReadLease[] = [];
-  const closes: string[] = [];
-  let captures = 0;
-  const world = createDeterministicUcpathSmartHrWorldDriver(h.ucpath, () => h.clock.now());
-  const driver = options.ignoreTypedId === true
-    ? { ...world, scanTerminationTransactions: (input: Parameters<typeof world.scanTerminationTransactions>[0]) =>
-      world.scanTerminationTransactions({ ...input, transactionId: rows[0]?.transactionId ?? TYPED_ID }) }
-    : world;
-  const sessions: TransactionSessionHost = {
-    async withDriver(need, _instance, _signal, { operation, screenshotOwner: owner }) {
-      leases.push({ access: need.access, owner: owner === undefined ? undefined
-        : { taskId: owner.taskId, nodeId: owner.nodeId, attempt: owner.attempt } });
-      return await operation(driver, async () => {
-        captures += 1;
-        if (options.captureFailure !== undefined) throw options.captureFailure;
-      });
-    },
-    withTransactionDriver: () => { throw new Error("a typed recheck never opens a transaction lease"); },
-    async closeAll(reason) { closes.push(reason); },
-  };
-  const sequencer = createWriteSequencer({ lifecycle: testRunLifecycle(h.database, h.clock), stores: taskStoreRegistry,
-    authority: h.database, sessions, emitter: recordingEmitter().emitter, clock: h.clock, ids: sequentialIdFactory("b"),
-    scheduler: new ManualScheduler(h.clock), taskDeadlineMs: 60_000, operator: "local-operator", log: recordingLogger().log });
-  const settle = sequencer.executeTransaction(compositionContext(running.run, recheckClaim, TERMINATION_NODE))
-    .then(outcome => ({ outcome }), (error: unknown) => ({ error }));
-  return { h, intent: parked, runId: run.envelope.runId, attempt: running.run.envelope.attempt, leases, closes,
-    captures: () => captures, settled: await settle };
-}
 
 describe("parked-write recheck of a typed transaction ID through the sequencer", () => {
   it("reads the typed ID on a read lease the verifier owns, and settles its exact proof among matching rows", async () => {
@@ -534,7 +443,9 @@ describe("commit and committed settlement through the sequencer", () => {
     h.world.onCommitClick = () => {
       const intent = intentByKey(h.database), current = h.database.authority.runs.get(run.envelope.runId);
       assert.ok(intent?.status === "attempting" && current);
-      clicked = { intent, run: current, runInSettlement: true };
+      const attempt = h.database.authority.writeAttempts.get(intent.currentAttemptId);
+      assert.ok(attempt?.outcome.state === "attempting");
+      clicked = { intent, attempt, run: current, runInSettlement: true };
     };
     await h.execute(contextFor(run, claim));
     assert.ok(clicked && intentByKey(h.database)?.status === "committed");
@@ -562,7 +473,9 @@ describe("commit and committed settlement through the sequencer", () => {
     h.world.onCommitClick = () => {
       const intent = intentByKey(h.database), current = h.database.authority.runs.get(run.envelope.runId);
       assert.ok(intent?.status === "attempting" && current);
-      clicked = { intent, run: current, runInSettlement: false };
+      const attempt = h.database.authority.writeAttempts.get(intent.currentAttemptId);
+      assert.ok(attempt?.outcome.state === "attempting");
+      clicked = { intent, attempt, run: current, runInSettlement: false };
     };
     h.world.afterCommitClickBeforeTaskSettlement = async () => { throw new Error("browser crashed after the click"); };
     await assert.rejects(h.execute(contextFor(run, claim)));
