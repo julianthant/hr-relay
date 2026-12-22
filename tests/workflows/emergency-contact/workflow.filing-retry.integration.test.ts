@@ -155,29 +155,47 @@ describe("registered all-settled filing", () => {
     assert.deepEqual(saves(f), [1, 1]);
   });
 
+  async function parkThenAnswerNotSaved(f: Fixture) {
+    f.filing.next.page.lostClick = true;
+    const { run: { envelope: { runId } }, outcome } = await f.raw.step(f.parentRun, signal());
+    assert.equal(outcome.state, "parked-write");
+    f.filing.next.page = {};
+    const [intent] = f.database.authority.writeIntents.listByRun(runId);
+    assert.ok(intent?.status === "parked");
+    const { writeIntentId, currentAttemptId, generation, bindingProofDigest, idempotencyKeyDigest } = intent;
+    const imports = f.filing.imports();
+    assert.equal(f.canonical.kernel.execute({ commandId: randomUUID(), family: "run", source: "run-detail", type: "resolve-write-absent",
+      requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(), payload: { occurrenceKeyDigest: idempotencyKeyDigest },
+      target: { runId, expectedVersion: f.current(runId).version, writeIntentId, writeAttemptId: currentAttemptId,
+        intentGeneration: generation, bindingProofDigest } }).state, "applied");
+    const stepped = await f.raw.step(f.parentRun, signal());
+    assert.deepEqual(stepped.outcome, { state: "done", runId }, JSON.stringify(f.database.authority.failures.listByRun(runId)));
+    assert.equal(f.filing.imports(), imports + 1);
+    assert.equal(f.database.authority.writeIntents.get(writeIntentId)?.status, "committed");
+    return f.current(runId);
+  }
+
   it("Not saved on a filing that was never retried imports the page once more", async () => {
     const f = await begin(false);
     f.filing.next.unavailable = 0;
-    f.filing.next.page.lostClick = true;
     const [, other] = f.children();
     assert.ok(other);
     assert.equal(f.canonical.kernel.execute(f.runCommand("pause", other)).state, "applied");
     assert.equal((await f.raw.step(f.parentRun, signal())).outcome.state, "yielded-delegation");
-    assert.equal((await f.raw.step(f.parentRun, signal())).outcome.state, "parked-write");
-    f.filing.next.page = {};
-    const { filing } = people(f);
-    const { runId } = filing.envelope;
-    assert.equal(filing.envelope.retryOf, undefined);
-    const [intent] = f.database.authority.writeIntents.listByRun(runId);
-    assert.ok(intent?.status === "parked");
-    const { writeIntentId, currentAttemptId, generation, bindingProofDigest, idempotencyKeyDigest } = intent;
-    assert.equal(f.canonical.kernel.execute({ commandId: randomUUID(), family: "run", source: "run-detail", type: "resolve-write-absent",
-      requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(), payload: { occurrenceKeyDigest: idempotencyKeyDigest },
-      target: { runId, expectedVersion: filing.version, writeIntentId, writeAttemptId: currentAttemptId,
-        intentGeneration: generation, bindingProofDigest } }).state, "applied");
-    const stepped = await f.raw.step(f.parentRun, signal());
-    assert.deepEqual(stepped.outcome, { state: "done", runId }, JSON.stringify(f.database.authority.failures.listByRun(runId)));
+    const filed = await parkThenAnswerNotSaved(f);
+    assert.equal(filed.envelope.retryOf, undefined);
     assert.equal(f.filing.imports(), 2);
+  });
+
+  it("Not saved on a Retry after the batch finished imports the page once more", async () => {
+    const f = await begin(false);
+    assert.equal((await f.raw.execute(f.parentRun, signal())).outcomes.at(-1)?.state, "failed");
+    await settle(f);
+    const { filing } = people(f);
+    assert.equal(retry(f, filing).state, "applied");
+    const filed = await parkThenAnswerNotSaved(f);
+    assert.equal(filed.envelope.retryOf, filing.envelope.runId);
+    assert.deepEqual(saves(f), [1, 1]);
   });
 
   it("records a failed filing in dry-run evidence without a Save, Import or Retry", async () => {

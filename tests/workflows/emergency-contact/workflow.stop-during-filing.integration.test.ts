@@ -188,26 +188,26 @@ it.each([["without a Stop", false], ["under a stopped batch", true]] as const)(
     assertFiledOnce(runId);
   });
 
-it("Not saved on a Retry replacement without a Stop starts the run, fails before a second Import, then Retry reads the page again and files once", async () => {
+it("Not saved on a held Retry replacement without a Stop starts the run, then it and another Retry fail before a second Import", async () => {
   const runId = await parkedFiling(false);
   const { writeIntentId } = parkedIntent(runId);
   assert.equal(answer(runId, "Not saved").state, "applied");
-  const stepped = await f.raw.step(f.parentRun, signal());
-  assert.equal(stepped.run.envelope.runId, runId);
-  assert.equal(stepped.outcome.state, "failed");
   const { authority } = f.database;
-  assert.deepEqual(authority.failures.listByRun(runId).map(({ code, nodeId, writeState }) => [code, nodeId, writeState]),
-    [["ONBASE_IMPORT_UNPROVED", "import-document", "not-attempted"]]);
+  const failsBeforeImport = async () => {
+    const { run, outcome } = await f.raw.step(f.parentRun, signal());
+    assert.equal(outcome.state, "failed");
+    assert.deepEqual(authority.failures.listByRun(run.envelope.runId).map(({ code, nodeId, writeState }) => [code, nodeId, writeState]),
+      [["ONBASE_IMPORT_UNPROVED", "import-document", "not-attempted"]]);
+    assert.equal(f.filing.imports(), 1);
+    return run;
+  };
+  assert.equal((await failsBeforeImport()).envelope.runId, runId);
   assert.equal(authority.writeIntents.get(writeIntentId)?.status, "retryable");
   assert.equal(authority.writeAttempts.listByIntent(writeIntentId).length, 1);
-  assert.equal(f.filing.imports(), 1);
   assert.equal(aggregateMemberRetryAvailable(authority, f.canonical.lifecycle, f.current(runId), f.resolve), true);
   assert.equal(f.canonical.kernel.execute(f.runCommand("retry", f.current(runId))).state, "applied");
-  const retried = await f.raw.step(f.parentRun, signal());
-  assert.equal(retried.run.envelope.retryOf, runId);
-  assert.equal(retried.outcome.state, "done", JSON.stringify(authority.failures.listByRun(retried.run.envelope.runId)));
-  await finish(retried, false);
-  assert.equal(f.filing.imports(), 2);
+  assert.equal((await failsBeforeImport()).envelope.retryOf, runId);
+  assert.deepEqual(saves(f), [1, 1]);
 });
 
 it("Not saved on a filing under a stopped batch imports nothing again, then the person and the run settle cancelled", async () => {
