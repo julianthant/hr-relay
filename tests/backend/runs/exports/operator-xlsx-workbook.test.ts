@@ -302,7 +302,9 @@ describe("operator XLSX workbook", () => {
     const exactHeaders = new Map<string, readonly string[]>([
       ["Summary", ["Metric", "Value", "Unit", "Note"]],
       ["By Day", ["Day", "Runs"]],
-      ["By Workflow", ["Workflow", "Code", "Category", "Runs", "Read back", "Warnings", "Warnings unread", "Failed", "Cancelled", "Partial", "Open", "Registration note", "Needs attention", "Typical time: successful root mean (ms)", "Successful roots measured", "Successful roots unmeasured"]],
+      ["By Workflow", ["Workflow", "Code", "Category", "Runs", "Read back or operator-confirmed", "Warnings", "Warnings unread",
+        "Failed", "Cancelled", "Partial", "Open", "Registration note", "Needs attention",
+        "Typical time: successful root mean (ms)", "Successful roots measured", "Successful roots unmeasured"]],
       ["By Category", ["Category", "Runs", "Registration note"]],
       ["By Status", ["Status", "Runs", "Sampled run identifiers"]],
       ["By Outcome", ["Outcome", "Runs"]],

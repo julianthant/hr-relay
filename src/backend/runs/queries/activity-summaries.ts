@@ -121,7 +121,7 @@ function durationOf({ lifecycle, envelope: { runId, enqueuedAt } }: ActivityRun[
 
 function completionOf(warningCount: number | null, receiptResult: string | undefined): ActivityReportRow["completion"] {
   return warningCount !== null && warningCount > 0 ? "warnings"
-    : warningCount === 0 && receiptResult === "verified-done" ? "readBack" : "warningsUnknown";
+    : warningCount === 0 && (receiptResult === "verified-done" || receiptResult === "operator-confirmed") ? "readBack" : "warningsUnknown";
 }
 
 function summaryRow({ run, localDay, delegationWait }: ActivityRun, context: SummaryContext): ActivityReportRow {

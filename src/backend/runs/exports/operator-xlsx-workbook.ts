@@ -8,6 +8,7 @@ import {
   operatorXlsxSearchCaveats,
 } from "../../../models/dashboard/xlsx-export.js";
 import { activityErrorRatePercent } from "../../../rules/activity/activity-stats.js";
+import { ACTIVITY_CLEAN_COMPLETION_LABEL } from "../../../models/dashboard/activity-totals.js";
 import type {
   OperatorXlsxActivityDocument,
   OperatorXlsxSearchDocument,
@@ -210,7 +211,7 @@ function summarySheet(report: OperatorXlsxActivityDocument["report"]): Sheet<Buf
     sheet: "Summary",
     showGridLines: false,
     stickyRowsCount: 1,
-    columns: [{ width: 30 }, { width: 18 }, { width: 16 }, { width: 72 }],
+    columns: [{ width: 36 }, { width: 18 }, { width: 16 }, { width: 72 }],
     data: [
       headerRow(["Metric", "Value", "Unit", "Note"]),
       [cell("Total runs"), numericCell(report.totalRuns), cell("runs"), cell("")],
@@ -219,7 +220,7 @@ function summarySheet(report: OperatorXlsxActivityDocument["report"]): Sheet<Buf
       [cell("Person identity unavailable rows"),numericCell(report.people.state==="absent"?report.people.unavailableRows:0),cell("rows"),cell("")],
       [cell("Terminal runs"), numericCell(report.terminalRuns), cell("runs"), cell("")],
       [cell("In-flight runs"), numericCell(report.inFlightRuns), cell("runs"), cell("")],
-      [cell("Read back"), numericCell(report.completion.readBack), cell("runs"), cell("")],
+      [cell(ACTIVITY_CLEAN_COMPLETION_LABEL), numericCell(report.completion.readBack), cell("runs"), cell("")],
       [cell("Warnings"), numericCell(report.completion.warnings), cell("runs"), cell("")],
       [cell("Warnings unread"), numericCell(report.completion.warningsUnknown), cell("runs"), cell("")],
       [cell("Error rate"), numericCell(activityErrorRatePercent(report) / 100, "0.0%"), cell("terminal runs"), cell("")],
@@ -251,12 +252,14 @@ function byWorkflowSheet(report: OperatorXlsxActivityDocument["report"]): Sheet<
     showGridLines: false,
     stickyRowsCount: 1,
     columns: [
-      { width: 24 }, { width: 14 }, { width: 18 }, { width: 12 }, { width: 14 },
+      { width: 24 }, { width: 14 }, { width: 18 }, { width: 12 }, { width: 36 },
       { width: 14 }, { width: 16 }, { width: 12 }, { width: 14 }, { width: 12 },
       { width: 12 }, { width: 56 }, { width: 18 }, { width: 56 }, { width: 18 }, { width: 18 },
     ],
     data: [
-      headerRow(["Workflow", "Code", "Category", "Runs", "Read back", "Warnings", "Warnings unread", "Failed", "Cancelled", "Partial", "Open", "Registration note", "Needs attention", "Typical time: successful root mean (ms)", "Successful roots measured", "Successful roots unmeasured"]),
+      headerRow(["Workflow", "Code", "Category", "Runs", ACTIVITY_CLEAN_COMPLETION_LABEL, "Warnings", "Warnings unread",
+        "Failed", "Cancelled", "Partial", "Open", "Registration note", "Needs attention",
+        "Typical time: successful root mean (ms)", "Successful roots measured", "Successful roots unmeasured"]),
       ...report.workflows.map((workflow) => [
         cell(workflow.registration.state === "registered" ? workflow.registration.label : "Unavailable"),
         cell(workflow.registration.state === "registered" ? workflow.registration.code : ""),
@@ -343,7 +346,7 @@ function ledgerSheet(report: OperatorXlsxActivityDocument["report"]): Sheet<Buff
     sheet: "Ledger",
     showGridLines: false,
     stickyRowsCount: 1,
-    columns: [{ width: 24 }, { width: 14 }, { width: 16 }, { width: 14 }],
+    columns: [{ width: 24 }, { width: 50 }, { width: 16 }, { width: 14 }],
     data: [
       headerRow(["System", "Settlements including operator confirmations", "Production", "Test"]),
       ...report.ledger.systems.map((entry) => [

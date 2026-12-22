@@ -1,4 +1,5 @@
 import type { ActivityReportWire } from "../../../models/dashboard/activity.js";
+import { ACTIVITY_CLEAN_COMPLETION_LABEL } from "../../../models/dashboard/activity-totals.js";
 import {
   activityErrorRatePercent,
   activityReportCaveats,
@@ -19,7 +20,7 @@ function reportTotals(report: ActivityReportWire) {
     row(["Runs in range", report.totalRuns]),
     row(["Terminal runs", report.terminalRuns]),
     row(["Still open", report.inFlightRuns]),
-    row(["Read back", report.completion.readBack]),
+    row([ACTIVITY_CLEAN_COMPLETION_LABEL, report.completion.readBack]),
     row(["Warnings", report.completion.warnings]),
     row(["Warnings unread", report.completion.warningsUnknown]),
     row([
@@ -60,7 +61,7 @@ function workflowRows(report: ActivityReportWire) {
     row(["By workflow"]),
     row([
       "Workflow", "Code", "Label", "Category", "Runs",
-      "Read back", "Warnings", "Unread", "Failed", "Cancelled", "Partial", "Open",
+      ACTIVITY_CLEAN_COMPLETION_LABEL, "Warnings", "Unread", "Failed", "Cancelled", "Partial", "Open",
       "Needs attention", "Typical time: successful root mean (ms)", "Successful roots measured", "Successful roots unmeasured",
     ]),
     ...report.workflows.map((workflow) => row([
