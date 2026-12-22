@@ -44,7 +44,7 @@ export function RunReview({ selection, focus }: { selection: LogSelection; focus
     <RecordReview runId={selection.row.runId} subject={selection.row.title} readOnly={resource.readOnly || discarded} discarded={discarded}
       cards={cards.map(card => ({ ...card, approvalError: approval.contactBlockers.get(card.record.id),
         disposition: resource.readOnly ? card.disposition : discarded ? { label: "Discarded", tone: "neutral" } : undefined }))}
-      disabled={resource.disabled} actionsDisabled={resource.actionsDisabled} focusId={focus?.recordId}
+      disabled={resource.disabled} actionsDisabled={resource.actionsDisabled} selectionHeld={resource.repairRecordId !== undefined} focusId={focus?.recordId}
       approval={approval} actions={reviewActions(resource, cards, resource.page?.ocr)} />
   </>;
 }
@@ -93,14 +93,14 @@ function focusStaysInReview(review: HTMLElement, target: EventTarget | null): bo
     .some(trigger => trigger.getAttribute("aria-controls") === listId));
 }
 
-export function RecordReview({ runId, subject, cards, readOnly, discarded, approval, disabled, actionsDisabled, focusId, actions = {} }: RecordReviewProps) {
+export function RecordReview({ runId, subject, cards, readOnly, discarded, approval, disabled, actionsDisabled, selectionHeld, focusId, actions = {} }: RecordReviewProps) {
   const { onEditField, onCommit, onChange, onRestore } = actions;
   const records = cards.map(card => card.record);
   const shown = useProgressiveCount(cards.length, focusId === undefined ? 0 : records.findIndex(record => record.id === focusId));
   const focus = useReviewFocus(runId, cards, focusId);
   const { fullscreen } = focus;
   const restore = discarded && !disabled && !actionsDisabled ? onRestore : undefined;
-  const flags = { readOnly, settled: readOnly && !discarded, disabled, selectionDisabled: actionsDisabled };
+  const flags = { readOnly, settled: readOnly && !discarded, disabled, selectionDisabled: actionsDisabled, selectionHeld };
   return <section aria-label="OCR records" onBlurCapture={event => {
     if (!focusStaysInReview(event.currentTarget, event.relatedTarget)) onCommit?.();
   }} onKeyDown={event => {

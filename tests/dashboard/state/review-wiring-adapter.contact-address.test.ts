@@ -78,7 +78,7 @@ it.each([
   assert.match(host.textContent ?? "", /Record 1: Make Reviewed contact address match the address under Emergency Information or Employee/u);
   assert.equal(button(host, "Approve records").disabled, true);
   assert.ok(button(host, "Discard local changes"));
-
+  assert.equal(host.querySelectorAll('[aria-label="Record selection"] [role="checkbox"]').length, 0);
   await act(async () => changeInput(host, repairPath, repairedAddress));
   await saveEdits();
   assert.equal(world.commands.length, 1);

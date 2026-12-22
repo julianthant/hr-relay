@@ -183,7 +183,7 @@ function ocrCommands({ database, clock }: ExecutorDeps) {
         const eid = script.assertedEid?.(Object.fromEntries(record.fields.answers.map(answer => [answer.path, answer.state === "read" ? answer.raw : undefined])));
         if (eid === undefined) throw new Error(`the script asserts no employee ID for OCR record ${recordId}`);
         const result = CommandResultSchema.parse(await request("/api/v1/commands", { ...operatorCommand(now), family: "ocr-review", type: "correct-ocr-record",
-          target: { runId: ocrRunId, expectedRevision: review.revision }, payload: { recordId, fields: record.fields, assertedEid: eid, contactAddress: script.contactAddress } }));
+          target: { runId: ocrRunId, expectedRevision: review.revision }, payload: { recordId, fields: record.fields, assertedEid: eid } }));
         if (result.state !== "applied") throw new Error(`the scripted OCR correction was ${result.state}: ${JSON.stringify(result)}`);
       }
       const result = CommandResultSchema.parse(await request("/api/v1/commands", ocrApproval(rootRunId, ocrRunId)));

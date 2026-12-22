@@ -85,20 +85,17 @@ const CONTACT_ADDRESS = { "Address 1": "123 Example Street", "Address 2": "Unit 
 
 async function reviewContact(review: Locator, position: number, eid: string) {
   const record = review.getByRole("region", { name: `Record ${String(position)}`, exact: true });
-  const saved = () => expect(review.getByText("Pending", { exact: true }), "the edit is saved").toHaveCount(0);
   const enter = async (input: Locator, value: string) => {
     await input.fill(value);
     await expect(input).toHaveValue(value);
   };
   await enter(record.getByRole("textbox", { name: "Employee ID (EID)", exact: true }), eid);
-  await saved();
   const address = record.getByRole("group", { name: "Reviewed contact address", exact: true });
   const mode = address.getByRole("combobox", { name: "Contact address mode", exact: true });
   await mode.click();
   await review.page().getByRole("option", { name: "Separate contact address", exact: true }).click();
   await expect(mode).toHaveText("Separate contact address");
   for (const [label, value] of Object.entries(CONTACT_ADDRESS)) await enter(address.getByRole("textbox", { name: label, exact: true }), value);
-  await saved();
 }
 
 async function approveContacts({ dashboard, page }: Pick<TraceFixtures, "dashboard" | "page">, people: readonly string[]) {
@@ -109,6 +106,7 @@ async function approveContacts({ dashboard, page }: Pick<TraceFixtures, "dashboa
   await expect(approve, "a contact without an address choice cannot be approved").toBeDisabled();
   for (const [index, eid] of people.entries()) await reviewContact(review, index + 1, eid);
   await expect(review.getByText(`${String(people.length)} selected for approval`, { exact: true })).toBeVisible();
+  await expect(approve, "every reviewed contact is saved and can be approved").toBeEnabled();
   await approve.click();
   await expect(review.getByText("Approved", { exact: true })).toHaveCount(people.length);
   await page.keyboard.press("Escape");

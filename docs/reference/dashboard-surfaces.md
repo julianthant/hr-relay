@@ -445,7 +445,8 @@ contradictory address choice requires explicit selection. An address with no str
 postal code blocks approval.
 When repairing a conflicting address, edits stay local until you select the mode and resolve the
 conflicting fields. You can do either first. The notice identifies the waiting record by the number
-shown on its card. Discard local changes restores that record's last saved choice, moves focus to
+shown on its card. Until then each card shows whether its record is selected, without a checkbox.
+Discard local changes restores that record's last saved choice, moves focus to
 that record and lets other records' edits save. Saving normalizes spacing and recognized US state
 names. A blank Address 2 stays explicitly blank.
 Approval remains blocked until the selected records have consistent, complete address evidence.

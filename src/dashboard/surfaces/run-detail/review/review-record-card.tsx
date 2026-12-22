@@ -6,7 +6,7 @@ import { displayExtractedDate } from "../../../lib/date-format.js";
 import { ReviewSourcePreview } from "./review-source-preview.js";
 import { reviewFieldBlocks, reviewFieldGroups, reviewFieldPresentation, reviewPageChange, REVIEW_RELATIONSHIPS, type RecordReviewCard, type ReviewField, type ReviewRecordView } from "./review-record-model.js";
 
-type ReviewCardFlags = Readonly<{ readOnly: boolean; settled?: boolean; disabled?: boolean; selectionDisabled?: boolean }>;
+type ReviewCardFlags = Readonly<{ readOnly: boolean; settled?: boolean; disabled?: boolean; selectionDisabled?: boolean; selectionHeld?: boolean }>;
 
 type EditField = (key: string, value: string) => void;
 
@@ -66,18 +66,18 @@ function renderGroup(group: ReturnType<typeof reviewFieldGroups>[number], card: 
 
 function renderSelection(card: RecordReviewCard, position: number, flags: ReviewCardFlags, onChange?: (record: ReviewRecordView) => void) {
   const { record, name, disposition, approvalError } = card;
-  const { readOnly, settled, disabled, selectionDisabled } = flags;
+  const { readOnly, settled, disabled, selectionDisabled, selectionHeld } = flags;
+  const heading = <span data-ocr-review-heading {...(settled ? { role: "heading", "aria-level": 3, tabIndex: 0 } : { tabIndex: -1 })}
+    className={cn("inline-block min-w-0 break-words rounded-sm text-body font-medium", dsFocus)}>{name}</span>;
   return <Panel variant="card" role="group" aria-label="Record selection">
     <PanelBody variant="card" className="space-y-2 p-3">
       <p className="m-0 text-caption text-ui-muted">Record {position}</p>
       <div className="flex flex-wrap items-center gap-2">
-        <Checkbox className="min-w-0 flex-1" checked={record.selected} disabled={disabled || selectionDisabled || readOnly || record.unknown}
-          label={<>
-            <span className="sr-only">Include </span>
-            <span data-ocr-review-heading {...(settled ? { role: "heading", "aria-level": 3, tabIndex: 0 } : { tabIndex: -1 })}
-              className={cn("inline-block min-w-0 break-words rounded-sm text-body font-medium", dsFocus)}>{name}</span>
-          </>}
-          onCheckedChange={selected => onChange?.({ ...record, selected: selected === true })} />
+        {selectionHeld
+          ? <div className="min-w-0 flex-1">{heading}<p className="m-0 text-caption text-ui-muted">{record.selected ? "Selected" : "Not selected"}</p></div>
+          : <Checkbox className="min-w-0 flex-1" checked={record.selected} disabled={disabled || selectionDisabled || readOnly || record.unknown}
+            label={<><span className="sr-only">Include </span>{heading}</>}
+            onCheckedChange={selected => onChange?.({ ...record, selected: selected === true })} />}
         {record.unconfirmed !== undefined && <Badge tone="warning">Unconfirmed</Badge>}
         {disposition && <Badge tone={disposition.tone}>{disposition.label}</Badge>}
       </div>

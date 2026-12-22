@@ -46,6 +46,15 @@ it("keeps the include box on a settled card, checked and not editable, and marks
   expect(discarded).not.toContain("data-settled");
 });
 
+it.each([[true, ">Selected<"], [false, ">Not selected<"]] as const)("shows selection %s as text while an address repair is unfinished", (selected, text) => {
+  const view: RecordReviewProps = { runId: "synthetic-run", subject: "Synthetic document", readOnly: false, discarded: false, actionsDisabled: true, selectionHeld: true,
+    approval: { selectedCount: 1 }, cards: [{ name: "Example, Avery", pages: [], record: { id: "synthetic-record", page: 1, kind: "emergency-contact", selected, warnings: [], fields: [] } }] };
+  const markup = renderToStaticMarkup(createElement(RecordReview, view));
+  expect(markup).toContain(text);
+  expect(markup).toContain("data-ocr-review-heading");
+  expect(markup).not.toContain('role="checkbox"');
+});
+
 it("marks an unconfirmed card and identifies each blocking record beside the disabled Approve", () => {
   const view: RecordReviewProps = { runId: "synthetic-run", subject: "Synthetic document", readOnly: false, discarded: false, approval: { selectedCount: 0, error: "Resolve the selected records before approval." },
     actions: { onApprove: () => {} },

@@ -37,6 +37,7 @@ export interface RecordReviewProps {
   readonly approval: Readonly<{ selectedCount: number; error?: string }>;
   readonly disabled?: boolean;
   readonly actionsDisabled?: boolean;
+  readonly selectionHeld?: boolean;
   readonly focusId?: string;
   readonly actions?: RecordReviewActions;
 }

@@ -248,7 +248,7 @@ const reviewStory = (title: string, cards: RecordReviewProps["cards"],
   title, ready: "section[aria-label='OCR records']",
   render: () => <StoryFrame><ReviewDialog open onOpenChange={noop} subject="Emergency Contact scan">
     {notice && <><Notice tone="warning" title={notice} /><Button variant="secondary" className="self-start" onClick={noop}>Discard local changes</Button></>}
-    <RecordReview runId="run-1" subject="Alex Morgan" cards={cards} readOnly={settled} discarded={false} actionsDisabled={notice !== undefined}
+    <RecordReview runId="run-1" subject="Alex Morgan" cards={cards} readOnly={settled} discarded={false} actionsDisabled={notice !== undefined} selectionHeld={notice !== undefined}
       approval={{ selectedCount: cards.filter(card => card.approvalError === undefined).length, error: approvalError }}
       actions={settled ? { onEditField: noop, onCommit: noop, onChange: noop } : { onApprove: noop, onDiscard: noop, onEditField: noop, onCommit: noop, onChange: noop }} />
   </ReviewDialog></StoryFrame>,
