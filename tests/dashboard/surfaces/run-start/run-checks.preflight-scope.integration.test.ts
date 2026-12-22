@@ -42,7 +42,7 @@ afterEach(async () => {
 });
 
 const SAMPLE_REASON = "Synthetic sample reason.";
-const sampleTag = () => document.querySelector('[aria-label="Checks"] [aria-label="Read-only: sample dashboard"]')?.textContent;
+const sampleTag = () => document.querySelector('[aria-label="Checks"] [aria-label="Read-only"]')?.textContent;
 
 interface ChecksHarnessOptions {
   failingCheck?: "config.valid" | "secrets.ucpath-sso" | false;

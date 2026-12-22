@@ -101,7 +101,7 @@ function RunGroups({ editor }: { editor: Editor }) {
 
 export function CompactSettingsSection({ editor, appearance }: { editor: Editor; appearance?: ReactNode }) {
   return <section className="settings-compact-page">
-    <PageHeading title="General" description="Assistant, app, run, and notification preferences." />
+    <PageHeading title="General" />
     <AssistantSettings />
     {editor.editor.state === "failed" && <FailureNotice sentence="Settings unavailable; reopen Settings to try again." />}
     {editor.editor.state === "loaded" ? <CompactSettingsForm editor={editor} appearance={appearance} />

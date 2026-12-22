@@ -104,7 +104,8 @@ export function rebuildCommitInput(
 ): unknown {
   try {
     const attempt = originalAttemptForRebuild(descriptor, run, intent, originalAttempt);
-    const commitInput = rebuildCommitInputWithoutFence(repositories, descriptor, node, { run, attempt, arm });
+    const scope = rebuildScope(repositories, descriptor, node, { run, attempt, arm });
+    const commitInput: unknown = node.commit.uses.input.parse(node.commit.bind(scope));
     const policy = node.commit.uses.writeSafety.idempotency;
     const deriveKey = (rule: typeof policy.key) =>
       IdempotencyKeySchema.parse(Reflect.apply(rule, undefined, [commitInput]));
@@ -131,12 +132,18 @@ export function rebuildCommitInput(
   }
 }
 
-function rebuildCommitInputWithoutFence(
+export function rebuildPrepareInput(repositories: RebuildRepositories, descriptor: AnyWorkflowDescriptor, node: TransactionRuntimeNode,
+  { run, intent }: { run: RunRecord; intent: OriginalAttempt }): unknown {
+  const scope = rebuildScope(repositories, descriptor, node, { run, attempt: intent, arm: "recovery-probe" });
+  return node.prepare.uses.input.parse(node.prepare.bind(scope));
+}
+
+function rebuildScope(
   repositories: RebuildRepositories,
   descriptor: AnyWorkflowDescriptor,
   node: TransactionRuntimeNode,
   { run, attempt, arm }: { run: RunRecord; attempt: OriginalAttempt | undefined; arm: WriteResolutionArm },
-): unknown {
+): RuntimeScope {
   const input = JsonValueSchema.parse(descriptor.canonicalInput.parse(run.input.parsed.value));
   const nodesById = new Map(descriptorRuntimeNodes(descriptor).map(candidate => [String(candidate.id), candidate]));
 
@@ -148,9 +155,7 @@ function rebuildCommitInputWithoutFence(
     const value = dependencyOutput(context, String(dependency), false);
     if (value !== undefined) outputs[String(dependency)] = value;
   }
-  const scope: RuntimeScope = { input, outputs: Object.freeze(outputs), protectedInputBindings: retainedRunProtectedBindings(run) };
-  const commitContract = node.commit.uses;
-  return commitContract.input.parse(node.commit.bind(scope));
+  return { input, outputs: Object.freeze(outputs), protectedInputBindings: retainedRunProtectedBindings(run) };
 }
 
 type OriginalAttempt = Extract<WriteIntentRecord, { status: "attempting" | "parked" }>;
@@ -274,12 +279,14 @@ function childOutput(context: RebuildContext, node: Extract<RuntimeFlowNode, { k
 
 function taskCheckpoint(context: RebuildContext, dependency: Extract<RuntimeFlowNode, { kind: "task" }>, id: string, conditionSource: boolean) {
   const { repositories, run, attempt } = context;
-  if (attempt?.status === "parked" && (context.arm === "operator-confirmed-saved" || dependency.replay === "always-rerun")) {
+  const latest = conditionSource ? originalCheckpoint(repositories, run, id, run.claimGeneration)
+    : readRunCheckpoint(repositories, run.envelope, id, true);
+  const readAgain = dependency.replay === "always-rerun" || latest?.runId === run.envelope.runId && Number(latest.claimGeneration) === Number(run.claimGeneration);
+  if (attempt?.status === "parked" && (context.arm === "operator-confirmed-saved" || readAgain)) {
     const original = context.history(attempt).get(id)?.at(-1);
     return original === undefined ? undefined : repositories.runCheckpoints.get(original.checkpoint);
   }
-  return conditionSource ? originalCheckpoint(repositories, run, id, run.claimGeneration)
-    : readRunCheckpoint(repositories, run.envelope, id, true);
+  return latest;
 }
 
 function taskOutput(context: RebuildContext, dependency: Extract<RuntimeFlowNode, { kind: "task" }>, id: string, conditionSource: boolean): JsonValue | undefined {

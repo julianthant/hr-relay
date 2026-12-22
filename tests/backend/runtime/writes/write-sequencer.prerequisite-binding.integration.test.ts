@@ -10,13 +10,21 @@ import {
   absentProbeEvidence, unknownProbeVerdict, WRITE_FIXTURE_EID, WRITE_FIXTURE_RUN_ID,
 } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { writeFixtureTransactionNode } from "../../../support/fixtures/write-sequencer-descriptors.js";
+import { reachedHooks } from "../../../support/helpers/backend/reached-hooks.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 import { attemptingIntentFixture } from "../../../support/helpers/backend/write-sequencer-intent.js";
 
 const { cleanup, roundTrip, parkedIntent, resolutionCommand } = createParkedWriteRoundTripTestWorld();
 const OTHER_EID = "10000002";
 const receipt = { transactionId: "T123456", documentNumber: WRITE_FIXTURE_EID };
-afterEach(cleanup);
+const { hook, assertReached } = reachedHooks();
+afterEach(async () => {
+  try {
+    await cleanup();
+  } finally {
+    assertReached();
+  }
+});
 
 function substituteCheckpoint(database: AuthorityDatabase) {
   const { runCheckpoints, runs } = database.authority;
@@ -126,7 +134,7 @@ describe("a write keeps the prerequisites of its original attempt", () => {
     const after = parkedIntent(h.database);
     assert.ok(after.status === "parked" && after.recheck === undefined);
     assert.equal(after.parkedCode, "unknown");
-    assert.equal(after.message, "Relay could not confirm what the original attempt tried to write, so it did not check. The write stays parked.");
+    assert.equal(after.message, "Relay cannot confirm the earlier results of this run, so nothing was saved again. Finish this record in the target system.");
     assert.equal(after.generation, intent.generation);
     assert.deepEqual(h.database.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
   });
@@ -151,11 +159,11 @@ describe("a write keeps the prerequisites of its original attempt", () => {
 
   it("rechecks with the original prerequisite when a backdated one was recorded between the fence and the park", async () => {
     const { h, request } = await prerequisiteWorld("checkpoint");
-    h.world.afterCommitClickBeforeTaskSettlement = async () => {
+    const lose = hook("the backdated earlier result", () => {
       h.clock.advanceWall(1);
       substituteCheckpoint(h.database);
-      throw new Error("Save response lost");
-    };
+    }, "Save response lost");
+    h.world.afterCommitClickBeforeTaskSettlement = async () => { lose(); };
     assert.equal((await h.park(false)).outcomes[0]?.state, "parked-write");
     request("recheck-write");
     h.world.probeResults.push(unknownProbeVerdict(h.clock.now().toISOString()));

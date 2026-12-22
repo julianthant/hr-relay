@@ -16,10 +16,10 @@ const PERFORMANCE_LOADING = [{ title: "Navigation", rows: 3 }, { title: "Work", 
 const ACCOUNT_LOADING = [["UCPath sign-in"], ["Workflow configuration", "Used on filed forms."]];
 
 export function SettingsSectionSkeleton({ section, contentOnly = false }: { section: string; contentOnly?: boolean }) {
-  const copy = section === "general" ? { title: "General", description: "Assistant, app, run, and notification preferences." }
+  const copy = section === "general" ? { title: "General" }
     : section === "performance" ? { title: "Performance" }
     : section === "routes" ? { title: "Routes", description: "Production addresses" }
-    : { title: "Account", description: "Sign-in details and protected workflow configuration." };
+    : { title: "Account" };
   return <section className="settings-compact-page" data-settings-loading={section}>
     {!contentOnly && <PageHeading {...copy} />}
     <LoadingRegion label={`Loading ${copy.title.toLowerCase()}`} className="settings-compact-form">

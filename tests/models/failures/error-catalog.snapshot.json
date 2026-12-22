@@ -371,6 +371,7 @@
   {"code":"RUNTIME_OFFLINE_OPERATION_UNAVAILABLE","text":"This offline operation is busy, expired or used. Your data is kept.","parameterKeys":[]},
   {"code":"RUNTIME_OLD_BUILD_ARTIFACTS","text":"This installation has leftovers from an older build. Use the clean-start steps.","parameterKeys":[]},
   {"code":"RUN_CONTINUATION_REFUSED","text":"Saved steps could not be verified for recovery, so none were reused.","parameterKeys":[]},
+  {"code":"RUN_CRASH_BEFORE_SAVE","text":"Relay was interrupted before a new save started. Answer again to check it.","parameterKeys":[]},
   {"code":"RUN_CRASH_RESOURCES_RELEASED","text":"Resources held by an interrupted worker were released.","parameterKeys":[]},
   {"code":"RUN_CRASH_WRITE_UNRESOLVED","text":"A crash interrupted this run mid-write. The write stays held.","parameterKeys":[]},
   {"code":"RUN_DELEGATION_TARGET_ACTIVE","text":"Another open run for this person blocks this step. Cancel that run, then retry.","parameterKeys":[]},
@@ -535,5 +536,6 @@
   {"code":"WORKER_TARGET_STALE","text":"The worker changed since this loaded. Refresh and try again.","parameterKeys":[]},
   {"code":"WRITE_BUILD_CHANGED","text":"Relay was updated after approval. Retry the run to approve it again.","parameterKeys":[]},
   {"code":"WRITE_COMMITTED_EFFECT_ABSENT","text":"The earlier Save is gone from UCPath. Check it, then rerun.","parameterKeys":[]},
+  {"code":"WRITE_NOT_STARTED","text":"The new save could not start. Nothing was saved again.","parameterKeys":[]},
   {"code":"WRITE_RECOVERY_ACTIVITY_UNAVAILABLE","text":"The recovery check could not be recorded. The write stays held.","parameterKeys":[]}
 ]

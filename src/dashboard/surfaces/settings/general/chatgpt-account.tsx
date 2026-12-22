@@ -23,7 +23,7 @@ function accountFailure(account: ChatGptAccountSnapshot, port: ChatGptAccountPor
 }
 
 function accountRow(account: ChatGptAccountSnapshot, port: ChatGptAccountPort, actions: AccountActions, readOnly: boolean) {
-  if (account.state === "loading" && readOnly) return <ResultRow label="ChatGPT" description="Connection changes are unavailable." value={<Button variant="secondary" disabled>Connect</Button>} />;
+  if (account.state === "loading" && readOnly) return <ResultRow label="ChatGPT" value={<Button variant="secondary" disabled>Connect</Button>} />;
   if (account.state === "loading") {
     const control = <Skeleton className="h-[var(--ds-h-body-control)] w-48 rounded-[var(--ds-radius-body-control)]" />;
     return <LoadingRegion label="Loading ChatGPT account">

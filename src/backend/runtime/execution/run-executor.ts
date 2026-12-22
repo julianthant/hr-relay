@@ -3,13 +3,12 @@ import { authenticateDelegationRetryPause, delegationAccountingExecution } from 
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { pendingInterruptOf } from "../../../rules/runs/run-interrupt.js";
-import { SAVED_BUILD_CHANGED_MESSAGE } from "../../../rules/write-safety/parked-resolution.js";
 import { FailureRecordSchema } from "../../../models/trust/failure.js";
 import type { DiagnosticBundle } from "../../../models/trust/diagnostic.js";
 import { serializeErrorCauses } from "../../../models/failures/error-origins.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-import { deriveWriteAuthorityReason, isFailedReadBack } from "../../../rules/write-safety/write-authority-reason.js";
+import { isFailedReadBack } from "../../../rules/write-safety/write-authority-reason.js";
 import { requestedParkedWriteRecheck } from "./run-execution-write.js";
 import { buildEntryValidationFailureRecord, deriveFailureFingerprint } from "./run-failure.js";
 import { buildTerminalAuthorization } from "../../runs/lifecycle/terminal-authorization.js";
@@ -17,6 +16,7 @@ import { lifecycleCommandId, requireLifecycleApplied } from "../../runs/lifecycl
 import type { ClaimedRunInput, RunExecutionContext, RunExecutorDependencies, TaskRuntimeNode } from "./run-execution-contract.js";
 import { RunExecutionOutcomeSchema, RunTerminalAdmissionLostError, type RunExecutionOutcome } from "./run-execution-outcome.js";
 import { prepareRunPlan } from "./run-execution-plan.js";
+import { prerequisiteHold } from "./run-prerequisite-hold.js";
 import { walkRunPlan } from "./run-execution-walk.js";
 import { executionBase, confirmedOwnerLoss, type ExecutionBase } from "./run-claim-control.js";
 import { executionState } from "./run-execution-state.js";
@@ -126,39 +126,6 @@ async function terminalize(base: ExecutionBase, failure: Failure) {
       }), deps.log);
     }
   }
-}
-
-function prerequisiteHold(base: ExecutionBase) {
-  const { deps, runId, initial, nodes, envelope, getRun, requireOriginalClaim, checkCancellation, workerTransition, instant, finishTaskStep } = base;
-  const node = nodes.find(candidate => candidate.id === envelope.startAt);
-  if (node?.kind !== "transaction") return;
-  const request = deps.authority.withAuthorityTransaction?.(repositories => requestedParkedWriteRecheck(repositories, initial, node));
-  if (request === undefined) return;
-  const { intent, command } = request;
-  return (failure?: Failure, cancelled = false) => {
-    if (command.type !== "recheck-write" && !cancelled) return;
-    const outcome = deps.authority.withAuthorityTransaction?.(repositories => {
-      const run = getRun();
-      requireOriginalClaim(run);
-      if (!cancelled) checkCancellation(run);
-      const stored = repositories.writeIntents.get(intent.writeIntentId);
-      if (stored?.status === "committed" || stored?.status === "retryable") return;
-      const current = requestedParkedWriteRecheck(repositories, run, node);
-      if (current === undefined || canonicalJsonStringify(current) !== canonicalJsonStringify(request)) throw new Error("recheck-hold-owner-changed");
-      const now = instant();
-      const savedBuildChanged = command.type === "recheck-write" && command.payload.operatorConfirmedSaved === true && failure?.code === "WRITE_BUILD_CHANGED";
-      const message = cancelled ? "The run stopped before checking the save. Answer again to check it."
-        : savedBuildChanged ? SAVED_BUILD_CHANGED_MESSAGE : "The original evidence could not be verified. Check it before requesting another receipt lookup.";
-      const { writeIntentId, generation } = intent;
-      if (cancelled) finishTaskStep("cancelled");
-      repositories.writeIntents.parkRecheck({ writeIntentId, generation, expectedVersion: intent.version, commandId: request.command.commandId,
-        code: "unknown", message, now, authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "authority-row", "recheck-prerequisite-unproved") });
-      requireLifecycleApplied(workerTransition(run, { state: "parked-write", writeIntentId, intentGeneration: generation,
-        parkedAt: now, code: "unknown", message }));
-      return RunExecutionOutcomeSchema.parse({ state: "parked-write", runId, writeIntentId, intentGeneration: generation, code: "unknown" });
-    });
-    if (outcome !== undefined) return flushSettlementDiagnostics(deps.flushDiagnostics, deps.log).then(() => outcome);
-  };
 }
 
 function readBackFailure(context: RunExecutionContext) {

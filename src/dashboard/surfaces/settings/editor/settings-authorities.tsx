@@ -36,7 +36,7 @@ function CredentialsSection({ editor, profileName, embedded }: { editor: Editor;
   </FormGroup>
   );
   return <Root {...embedded ? {} : { className: "settings-compact-page settings-credentials-page" }}>
-    {!embedded && <PageHeading title="Account" description="Sign-in details and protected workflow configuration." />}
+    {!embedded && <PageHeading title="Account" />}
     {editor.readProblem !== undefined && <Notice sticky tone="warning" title="Current values unavailable" description="Reopen Settings to refresh." />}
     {authority.state === "unknown" && <Notice sticky tone="warning" title="Credentials unavailable" description="Reopen Settings to try again." />}
     <SettingsSaveFeedback save={credentials.save} />

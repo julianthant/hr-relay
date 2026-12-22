@@ -88,7 +88,7 @@ export function authenticateRecheckGate(
 }
 
 type ConfirmedWrite = { nodeId: string; writeIntentId: string; attemptId: string; generation: number; fencedAt: number; parkCursor?: number };
-type Boundary = { confirmed?: readonly ConfirmedWrite[]; fencedAt: number; stop: (id: string, payload: TimelineEventRecord["payload"]) => boolean };
+type Boundary = { confirmed?: readonly ConfirmedWrite[]; refresh?: true; fencedAt: number; stop: (id: string, payload: TimelineEventRecord["payload"]) => boolean };
 
 function approvalBoundary(context: RunExecutionContext, repositories: AuthorityRepositories, gate: GateResultRecord,
   startNode: RuntimeFlowNode): Boundary | undefined {
@@ -115,16 +115,22 @@ function approvalBoundary(context: RunExecutionContext, repositories: AuthorityR
     && event.event.t === "gate.resolved" && event.event.gate === gate.gateId && event.event.attempt === envelope.attempt };
 }
 
+function repeatsBehindSettledWork({ nodes, envelope }: RunExecutionContext, startNode: RuntimeFlowNode) {
+  return envelope.continuation === undefined && nodes.slice(0, nodes.indexOf(startNode))
+    .some(node => node.kind === "transaction" || node.kind === "child-run" || node.kind === "branch");
+}
+
 function checkBoundary(context: RunExecutionContext, repositories: AuthorityRepositories, startNode: RuntimeFlowNode,
   gate?: GateResultRecord): Boundary | undefined {
   const { initial, envelope, descriptor, runId } = context;
   const request = startNode.kind === "transaction" ? requestedParkedWriteRecheck(repositories, initial, startNode) : undefined;
   if (request === undefined && gate !== undefined) return approvalBoundary(context, repositories, gate, startNode);
-  if (request?.command.type !== "recheck-write") return;
+  const refresh = request?.command.type === "resolve-write-absent" && repeatsBehindSettledWork(context, startNode);
+  if (request === undefined || request.command.type !== "recheck-write" && !refresh) return;
   const { intent } = request;
   if (intent.bindingProof.afterPrepareSpanPath !== `${envelope.traceId}/${startNode.id}/prepare`
     || intent.workflowId !== descriptor.id || intent.itemId !== envelope.itemId) throw new RunContinuationRefusedError("recheck-node-owner-mismatch");
-  return { fencedAt: Date.parse(intent.fencedAt), stop: (_, payload) => payload.kind === "write-parked"
+  return { ...(refresh ? { refresh } : {}), fencedAt: Date.parse(intent.fencedAt), stop: (_, payload) => payload.kind === "write-parked"
     && payload.writeIntentId === intent.writeIntentId && payload.generation === intent.generation && payload.nodeId === startNode.id
     && payload.traceId === envelope.traceId && payload.runId === runId && payload.attempt === envelope.attempt && payload.workflow === descriptor.id };
 }
@@ -190,7 +196,8 @@ export function recheckInputs(context: RunExecutionContext, startIndex: number |
     };
     for (let after = 0; ;) {
       const page = repositories.timelineEvents.page({ runId, after, limit: 1000 });
-      if (collect(page)) return { checkpoints, fencedAt, verifyRead, confirmedNodes: boundary.confirmed?.map(row => row.nodeId), active: boundary.confirmed === undefined };
+      if (collect(page)) return { checkpoints, fencedAt, verifyRead, confirmedNodes: boundary.confirmed?.map(row => row.nodeId), active: boundary.confirmed === undefined,
+        refresh: boundary.refresh === true };
       const last = page.at(-1);
       if (last === undefined || page.length < 1000) throw new RunContinuationRefusedError("recheck-park-unavailable");
       after = last.cursor;

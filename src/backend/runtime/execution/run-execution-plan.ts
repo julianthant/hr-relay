@@ -16,6 +16,7 @@ import { planning, type Planning } from "./run-plan-context.js";
 import { rethrowIfOwnerLost } from "../../runs/lifecycle/run-record-service.js";
 import { validateReviewCheckpoint } from "../writes/write-sequencer.js";
 import { prepareTask } from "./run-plan-task.js";
+import { refreshReads } from "./run-plan-refresh.js";
 
 export type RunExecutionPlan = ReturnType<typeof prepareRunPlan>;
 function planGate(p: Planning, node: Extract<RuntimeFlowNode, { kind: "gate" }>, explicit: boolean) {
@@ -100,12 +101,13 @@ function planControl(p: Planning, node: RuntimeFlowNode, explicit: boolean) {
 function planBranch(p: Planning, node: RuntimeFlowNode) {
   const { outputs, scopeFor } = p.state;
   const { problems, reviewSkippedBranches, plan } = p;
+  let selected: string | undefined;
   if (p.retainedContext && node.kind === "branch") {
     if (node.dependsOn.some(id => !Object.hasOwn(outputs, id) && plan.get(id)?.mode !== "skipped-condition")) {
       problems.push(`missing settled context for branch "${node.id}" before resume`);
       return;
     }
-    const selected = node.choose(scopeFor(node.dependsOn));
+    selected = node.choose(scopeFor(node.dependsOn));
     if (!Object.hasOwn(node.cases, selected)) throw new RunContinuationRefusedError("run-gate-resume-branch-unavailable");
     if (p.postWriteReview !== undefined) {
       const original = p.sourceScopeFor(p.context.runId, [node.id], p.boundAt(p.postWriteReview));
@@ -118,7 +120,7 @@ function planBranch(p: Planning, node: RuntimeFlowNode) {
       if (key !== selected) targets.forEach(target => reviewSkippedBranches.add(target));
     }
   }
-  plan.set(String(node.id), { mode: "execute" });
+  plan.set(String(node.id), { mode: "execute", ...(selected === undefined ? {} : { selected }) });
 }
 
 function priorWriteScope(p: Planning, node: Extract<RuntimeFlowNode, { kind: "transaction" }>, write: RunCheckpointRecord) {
@@ -348,11 +350,13 @@ export function prepareRunPlan(
 ) {
   const p = planning(context, state, problems);
   for (const [index, node] of context.nodes.entries()) planNode(p, node, index);
-  finishPlan(p);
   requireReadOnlyRecheck(p);
+  refreshReads(p);
+  finishPlan(p);
   const { startAt, startIndex, retainedTransaction, patchedInserts, plan, continuationAuthority, memberRetry, boundAt, sourceScopeFor, reachesChild, completedOwnDelegation } = p;
   return {
     plan, patchedInserts, continuationAuthority, memberRetry, boundAt, sourceScopeFor, reachesChild,
     startAt, startIndex, completedOwnDelegation, retainedTransaction, recheckCheckpoints: p.recheck?.checkpoints,
+    refresh: p.recheck?.refresh === true,
   };
 }
