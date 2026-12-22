@@ -28,6 +28,7 @@ import type { AssistantWorkflowFacts } from "./plugins/workflows/facts.js";
 import type { AssistantModelPreference } from "../../models/config/assistant-model-preference.js";
 import type { AssistantChains } from "./chains.js";
 import type { WorksheetCheckPorts } from "./worksheet-check.js";
+import { captureNamedCheck } from "./worksheet-check-scope.js";
 import {
   AssistantProtocolError, closure, proposalTurn, noReply, serviceState, admitTurn, type Turn, type ActiveTurn, type ServiceState,
 } from "./turn-state.js";
@@ -198,7 +199,8 @@ function changeQueue(state: ServiceState, history: AssistantM1HistoryRepository,
   const approval = text !== undefined && answerCommand(text);
   const selection = operation.operation === "enqueue" ? options.selectedModel() : undefined;
   selection?.assertCurrent();
-  if (history.changeQueue(operation, now(), selection?.preference, approval)) {
+  const captured = operation.operation === "enqueue" ? { ...operation, request: captureNamedCheck(options.crossCheck?.workbooks, operation.request) } : operation;
+  if (history.changeQueue(captured, now(), selection?.preference, approval)) {
     if (operation.operation === "enqueue" && approval) liveAnswers.set(id, operation.request.messageId);
     if (operation.operation !== "enqueue" && liveAnswers.get(id) === operation.messageId) liveAnswers.delete(id);
   }
@@ -265,6 +267,7 @@ async function respond(state: ServiceState, input: unknown, requestSignal: Abort
   const controller = new AbortController(), signal = AbortSignal.any([requestSignal, controller.signal]);
   const incoming: Parameters<typeof admitTurn>[1] = { request, controller, signal, queued };
   try {
+    if (queued === undefined) incoming.request = captureNamedCheck(state.options.crossCheck?.workbooks, request);
     const result = admitTurn(state, incoming);
     if (result.repeat !== undefined) return result.repeat;
     const { active } = result;
@@ -317,7 +320,7 @@ function attachmentStage(state: ServiceState) {
 }
 
 function conversations(state: ServiceState) {
-  const { options, now, crossChecks, live, liveAnswers, references, skipped } = state;
+  const { options, now, crossChecks, checks, live, liveAnswers, references, skipped } = state;
   return {
     historyView: (): AssistantHistoryWire => {
       const history = options.history().list(now()), watches = options.watchView?.();
@@ -350,7 +353,13 @@ function conversations(state: ServiceState) {
       if (!operation.success) return { state: "refused", code: "ASSISTANT_INVALID" };
       try {
         const result = options.history().apply(operation.data, now());
-        if (result.state === "cleared") { live.get(result.conversationId)?.controller.abort(); liveAnswers.delete(result.conversationId); references.clear(result.conversationId); skipped.delete(result.conversationId); }
+        if (result.state === "cleared") {
+          live.get(result.conversationId)?.controller.abort();
+          liveAnswers.delete(result.conversationId);
+          references.clear(result.conversationId);
+          checks.clear(result.conversationId);
+          skipped.delete(result.conversationId);
+        }
         return result;
       } catch (error) { if (error instanceof AssistantHistoryRefusal) return { state: "refused", code: error.code }; throw error; }
     },

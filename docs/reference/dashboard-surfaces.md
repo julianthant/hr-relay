@@ -996,25 +996,27 @@ lists rows missing from UCPath. The workbook stays read-only. One chip shows pro
 cancellation for active checks, skips later checks and returns the results already available. The command effect hook
 checks the exact assistant attribution. The launcher combines open proposal and run-watch attention counts.
 
-An Emergency Contact worksheet check (`src/backend/assistant/worksheet-check.ts`) reads one worksheet of the named
-library workbook at its current version, up to 200 data rows, and needs a mapped Employee ID column. The operator
-names the worksheet by number when the workbook has several and may add one filter, `where <mapped header> is <value>`.
+An Emergency Contact worksheet check (`src/backend/assistant/worksheet-check.ts`) reads up to 200 rows and needs a mapped
+Employee ID column. The operator selects cells, searches an open sheet or leaves the whole sheet displayed; the composer
+names those rows and offers Remove. The operator can instead name the workbook, its worksheet number and one filter,
+`where <mapped header> is <value>`. Send binds the check to the library, sheet, version and row IDs
+(`src/backend/assistant/worksheet-check-scope.ts`). If any of them changed, Relay refuses and checks nothing.
 Relay asks which evidence to check when the request does not say: `filed by Relay` reads Relay's own filing records,
-and `in OnBase` reads OnBase through a read-only presence source. Relay checks each Employee ID once and keeps every
-worksheet row that carries it. The reply counts filed employees and lists the others by Employee ID and row as
+and `currently on file` or `in OnBase` starts OnBase Document Lookup runs. Relay checks each Employee ID once and keeps every
+worksheet row that carries it. The reply counts employees with a document and lists the others by Employee ID and row as
 missing, uncertain, failed or unchecked. Rows without a valid Employee ID are listed as skipped.
+The operator can ask for one group again or export the result. Export saves one line per source row as a workbook in
+Spreadsheets. The result stays in memory until Relay restarts or the chat is cleared.
 
 - Relay's filing records (`src/backend/assistant/onbase-filing-evidence.ts`) cover retained OnBase runs across available
   dates. A normal-output confirmed Import publication must match the run, intent, attempt and selected PDF page.
   Observation-only, recovery-only and unresolved Imports are uncertain. Invalid evidence fails the check. Earlier or
   deleted runs may be unavailable. A missing verified upload does not show that OnBase lacks the document. This read starts no run.
-- The presence source is a port on the check: a workflow ID, the entry text for one Employee ID, the proof that an
-  admitted run is that workflow for that Employee ID, and a verified result reader. Relay starts it through
-  `start_session` in Ask mode, which admits only transaction-free reads, in the same waves of 20 with the same
-  progress chip and Stop as the cross-check (`src/backend/assistant/check-batch.ts`). The dashboard composition
-  supplies no presence source, so `in OnBase` answers that the check is unavailable and offers the filing records.
+- OnBase presence uses the shared `onbase-lookup` workflow. Relay starts it through `start_session` in Ask mode, which
+  admits only transaction-free reads, in the same waves of 20 with the same progress chip and Stop as the cross-check
+  (`src/backend/assistant/check-batch.ts`). A found document does not show that Relay filed it.
 
-The model receives the workbook reference and the count summary. Employee IDs, row positions, cell values and
+The model receives a fixed sentence in place of the operator's request, the workbook reference and the count summary. Employee IDs, row positions, cell values and
 filter matches stay in the operator's reply.
 
 `scripts/build/generate-assistant-knowledge.ts` writes and verifies `src/backend/assistant/plugins/workflows/facts.json` against registered definitions admitted by the workflow source policy. The assistant composition checks that file against the definitions at startup.

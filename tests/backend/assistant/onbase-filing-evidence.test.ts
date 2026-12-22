@@ -13,7 +13,7 @@ import { deriveIdempotencyKeyDigest, deriveWriteBindingProofDigest, deriveWriteA
 import { COMMITTED_OUTCOME, LEDGER_PAYLOAD, SUBJECT_PROOF, SPAN_OUTBOX_PAYLOAD, NOW, LATER, HASH_A } from "../../support/fixtures/phase1c-contract-fixtures.js";
 import { personLookupQueuedRun } from "../../support/helpers/phase1f-executor-harness.js";
 
-const EID = "10990001", OTHER = "10990002";
+const EID = String(10_990_001), OTHER = String(10_990_002);
 const proof = (ucpathId: string) => ({ schemaHash: deriveSchemaHash(OnbaseSavedDocumentSchema, "output"), value: { ...ONBASE_EXAMPLE_PROOF, ucpathId } });
 
 function filingRun(value: unknown): RunRecord {

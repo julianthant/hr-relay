@@ -77,7 +77,7 @@ catalog text.
 | OnBase Document Lookup | Starts a read-only Emergency Contact document check by employee ID. Presence search uses the employee and document type. Open the run or use its reference with `read_run` to read the typed lookup result. |
 | Check in UCPath | Starts an eligible read session. It has no launcher entry on the dashboard. |
 | Separations | Prepares a supported dry run. A chat rerun must pass the retained run's eligibility checks. |
-| Emergency Contact | Prepares a proposal from an eligible attached PDF. A fresh start uses the dashboard's PDF input. Checks a library worksheet's employees against the Emergency Contact filings Relay recorded when I ask "Check the New Hires roster for Emergency Contact documents filed by Relay". |
+| Emergency Contact | Prepares a proposal from an eligible attached PDF. A fresh start uses the dashboard's PDF input. Checks a library worksheet's employees against the Emergency Contact filings Relay recorded when I ask "Check the New Hires roster for Emergency Contact documents filed by Relay". Checks selected or searched rows of an open sheet the same way, or checks OnBase when I ask what is currently on file. |
 | I-9 Check, Onboarding, Work-Study | A fresh start uses the dashboard's own input. |
 
 The [generated workflow facts](../../src/backend/assistant/plugins/workflows/facts.json) give the

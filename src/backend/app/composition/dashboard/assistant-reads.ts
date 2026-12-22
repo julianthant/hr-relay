@@ -39,7 +39,7 @@ export function versionedAssistantRun(runs: Pick<RunRecordService, 'read'>, runI
 const onbaseLookupResultHash = deriveSchemaHash(OnbaseLookupResult, 'output');
 const OnbaseLookupProof = schemaBoundValueSchema(OnbaseLookupResult, onbaseLookupResultHash);
 
-function readOnbaseLookupResult({ runResults }: Pick<AuthorityDatabase['authority'], 'runResults'>, run: RunRecord) {
+export function readOnbaseLookupResult({ runResults }: Pick<AuthorityDatabase['authority'], 'runResults'>, run: RunRecord) {
   const { envelope, lifecycle, completion } = run;
   const unavailable = () => new AssistantToolRefusal('ASSISTANT_READ_UNAVAILABLE');
   if (envelope.workflow !== onbaseLookupWorkflow.id || envelope.descriptorVersion !== onbaseLookupWorkflow.version

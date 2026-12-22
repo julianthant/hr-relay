@@ -76,6 +76,12 @@ function workflowChoices(masked: string, facts: AssistantWorkflowFacts, sessionP
   return { choices, chosen, ordered, clarification, selectWorkflow, selectChainWorkflow };
 }
 
+function worksheetCheck(ctx: ActiveTurn) {
+  const { check, checks, conversationId, options, owner, table } = ctx;
+  if (check?.kind === "follow-up") ctx.effectful = true;
+  return prepareWorksheetCheck(options.crossCheck, check, table, memory => { checks.retain(conversationId, owner, memory); });
+}
+
 function modelContext(ctx: ActiveTurn) {
   const { assertCurrent, options, request, table } = ctx;
   assertCurrent();
@@ -91,7 +97,7 @@ function modelContext(ctx: ActiveTurn) {
       reason: /^[a-z0-9-]+$/u.test(workflow) ? workflow : "unknown-workflow", code: "ASSISTANT_CONTEXT_UNAVAILABLE" });
     return { early: { reason: "ASSISTANT_CONTEXT_UNAVAILABLE" } as const };
   }
-  const crossCheck = prepareSeparationsCrossCheck(options.crossCheck, request.message, table) ?? prepareWorksheetCheck(options.crossCheck, request.message, table);
+  const crossCheck = prepareSeparationsCrossCheck(options.crossCheck, request.message, table) ?? worksheetCheck(ctx);
   if (crossCheck !== undefined && "parts" in crossCheck) return { early: { ...crossCheck, assertCurrent } };
   const registry = assistantToolRegistry(crossCheck === undefined ? reads.plugins : [{ domain: "sessions",
     tools: reads.plugins.flatMap(plugin => plugin.tools.filter(tool => tool.name === "start_session")) }]);

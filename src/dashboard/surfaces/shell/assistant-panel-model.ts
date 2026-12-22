@@ -65,7 +65,7 @@ async function sendWork({ value, conversation, served, ports, isCurrent, onDispa
   const staged = value.files.filter(file => file.stage?.state === 'staged').map(file => file.id);
   if (served.queue !== undefined && assistantSetupCommand(value.text) === undefined) {
     const spreadsheets = value.files.filter(file => file.workbook !== undefined).map(file => file.id);
-    await served.queue.enqueue(value.text, value.approvalMode, staged, { revision, spreadsheets });
+    await served.queue.enqueue(value.text, value.approvalMode, staged, { revision, spreadsheets, worksheet: value.worksheet });
     onDispatched();
     return next;
   }

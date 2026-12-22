@@ -4,6 +4,7 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { PersonPreferencesContext } from '../../../../src/dashboard/lib/person-preferences.js';
 import { createPersonPreferences } from '../../../../src/dashboard/state/person-preferences-model.js';
+import { worksheetCapture } from '../../../../src/dashboard/state/worksheet-capture.js';
 import { ComposerInput } from '../../../../src/dashboard/surfaces/shell/composer-input.js';
 import { NEUTRAL_PERSON_PREFERENCES } from '../../../../src/models/config/person-preferences.js';
 import { CommandExecutor, type CommandExecutionScope, type CommandOutcome } from '../../../../src/dashboard/app/commands/command-executor.js';
@@ -71,6 +72,24 @@ async function open(trigger: HTMLButtonElement) {
   await act(async () => { trigger.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })); trigger.click(); });
   return document.querySelector<HTMLElement>('[data-menu]');
 }
+
+it('shows the captured rows before Send, sends them and lets the operator remove them', async () => {
+  const scope = { kind: 'selected', libraryId: 'fixture-library', sheetId: 'sheet-1', version: 3, rowIds: ['row-1'] } as const;
+  worksheetCapture.publish({ key: 'rows', label: '1 selected row in Roster 1, Fixture roster', scope: { ...scope, rowIds: [...scope.rowIds] } });
+  try {
+    const sent: unknown[] = [];
+    const host = await mount({ preview: false, initialText: 'Check these rows', onSend: async value => {
+      sent.push(value.worksheet);
+      return false;
+    } });
+    assert.match(host.querySelector('[data-worksheet-scope]')?.textContent ?? '', /1 selected row in Roster 1, Fixture roster/u);
+    await act(async () => button(host, 'Send message')?.click());
+    await act(async () => button(host, 'Remove 1 selected row in Roster 1, Fixture roster')?.click());
+    assert.equal(host.querySelector('[data-worksheet-scope]'), null);
+    await act(async () => button(host, 'Send message')?.click());
+    assert.deepEqual(sent, [scope, undefined]);
+  } finally { await act(async () => { worksheetCapture.publish(undefined); }); }
+});
 
 describe('served composer menus', () => {
   it('opens the approval menu with the one choice Ask before every action and no Full access', async () => {

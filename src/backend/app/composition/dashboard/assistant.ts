@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { AssistantAuthorizationError, createAssistantSessionAuthorization } from '../../../assistant/authorization.js';
 import type { AssistantPlugin } from '../../../assistant/plugins/plugin.js';
 import { sessionsPlugin } from '../../../assistant/plugins/sessions/index.js';
@@ -10,7 +9,6 @@ import type { AssistantReferenceTable } from '../../../assistant/references.js';
 import { type ServerReplyBinding } from '../../../assistant/replies.js';
 import { selectActiveRunSettings } from '../../../runs/settings/run-settings.js';
 import type { CommandRequest, CommandResult } from '../../../../rules/commands/commands.js';
-import { parseCommand } from '../../../../rules/commands/parse-command.js';
 import { readSettings } from '../../../runtime/settings/settings-runtime.js';
 import type { AuthorityDatabase } from '../../../storage/sqlite/authority-database.js';
 import { createAssistantEditApply, type LocalEditCommand } from '../../../assistant/applied-edits.js';
@@ -18,14 +16,10 @@ import { canonicalJsonStringify } from '../../../../rules/validation/canonical-j
 import type { WorkbookLibraryService } from '../../../workbooks/workbook-library-service.js';
 import { ucpathCheckWorkflow } from '../../../../workflows/ucpath-check/workflow.js';
 import { AssistantToolRefusal } from '../../../assistant/plugins/plugin.js';
-import { readCrossCheckResult } from '../../../assistant/ucpath-check-evidence.js';
 import { compareSaveDecision, readSaveDecisionBinding } from '../../../assistant/save-decision-evidence.js';
-import type { CrossCheckPorts } from '../../../assistant/separations-cross-check.js';
-import type { WorksheetCheckPorts } from '../../../assistant/worksheet-check.js';
-import { readRelayFilingEvidence } from '../../../assistant/onbase-filing-evidence.js';
-import { onbaseWorkflow } from '../../../../workflows/onbase/workflow.js';
 
-import { liveAssistantRun, liveWorkflowRuns, versionedAssistantRun, assistantRunLabel } from "./assistant-reads.js";
+import { crossCheckFor, type AssistantCrossCheck } from "./assistant-checks.js";
+import { liveAssistantRun, assistantRunLabel } from "./assistant-reads.js";
 export { createAssistantPluginDeps } from "./assistant-reads.js";
 
 export function assistantSurfaceCoverage(routes: readonly Readonly<{ method: string; path: string }>[]) {
@@ -77,8 +71,7 @@ type AssistantOptions = Readonly<{
   database: Pick<AuthorityDatabase, 'authority' | 'withAuthorityReadSnapshot' | 'withAuthorityTransaction'>;
   starts: Pick<AssistantTypedProposalPorts, 'descriptors' | 'served' | 'plans' | 'runs' | 'guard' | 'rerunValues' | 'attachment' | 'ocrSources' | 'submit'>;
   workbooks?: () => Pick<WorkbookLibraryService, 'compatibility' | 'catalog'>;
-  crossCheck?: Readonly<{ workbooks: CrossCheckPorts['workbooks']; cancel(command: CommandRequest): Promise<CommandResult>;
-    filingRuns?: Parameters<typeof liveWorkflowRuns>[0] }>;
+  crossCheck?: AssistantCrossCheck;
   readPlugins: () => readonly AssistantPlugin[];
   executeEditCommand?(command: LocalEditCommand): CommandResult;
 }>;
@@ -132,38 +125,6 @@ function composeProposals(options: AssistantOptions, common: ReturnType<typeof p
       return { references, names };
     }),
   });
-}
-
-function crossCheckFor(options: AssistantOptions) {
-  const { database, service } = options;
-  const crossCheck = options.crossCheck, observe = options.onRunChange, filingRuns = crossCheck?.filingRuns;
-  const crossCheckPorts: WorksheetCheckPorts | undefined = crossCheck === undefined || observe === undefined ? undefined : {
-    clock: service.clock, workbooks: crossCheck.workbooks,
-    ...(filingRuns === undefined ? {} : { filings: (eids: ReadonlySet<string>) => database.withAuthorityReadSnapshot(() => {
-      service.owner();
-      return readRelayFilingEvidence(liveWorkflowRuns(filingRuns, onbaseWorkflow.id), database.authority, eids);
-    }) }),
-    runs: {
-      observe,
-      read(runId) { service.owner(); return liveAssistantRun(options.starts.runs, runId); },
-      result: (runId, version) => database.withAuthorityReadSnapshot(() => {
-        service.owner();
-        return readCrossCheckResult(database.authority, versionedAssistantRun(options.starts.runs, runId, version), ucpathCheckWorkflow);
-      }),
-      async cancel(run) {
-        service.owner();
-        const runId = run.envelope.runId, current = liveAssistantRun(options.starts.runs, runId);
-        if (current === undefined || current.envelope.workflow !== ucpathCheckWorkflow.id || current.envelope.attempt !== run.envelope.attempt) return false;
-        if (current.lifecycle.state === 'terminal' || current.cancelRequested === true) return true;
-        const result = await crossCheck.cancel(parseCommand({ commandId: randomUUID(), requestedAt: service.clock.now().toISOString(), requestedBy: service.actorId,
-          source: 'dashboard', family: 'run', type: 'cancel', target: { runId, expectedVersion: current.version } }));
-        service.owner();
-        const after = liveAssistantRun(options.starts.runs, runId);
-        return result.state === 'applied' || after?.lifecycle.state === 'terminal' || after?.cancelRequested === true;
-      },
-    },
-  };
-  return crossCheckPorts;
 }
 
 function editCommands(options: AssistantOptions) {

@@ -15,6 +15,7 @@ import { AssistantAuthorizationError } from "./authorization.js";
 import { AssistantToolRefusal, type AssistantProposalDraft } from "./plugins/plugin.js";
 import { assistantProposalParts, isIncludeAnyway, isTypedYes } from "./typed-proposals.js";
 import { isChainRetry, type AssistantChains } from "./chains.js";
+import { CHECK_MODEL_TEXT, createCheckMemory, planWorksheetCheck } from "./worksheet-check-plan.js";
 import type { AssistantM1ServiceOptions } from "./service.js";
 
 export class AssistantModelChangedError extends Error {}
@@ -77,6 +78,7 @@ function failureCode(options: AssistantM1ServiceOptions, error: unknown, signal:
 export function serviceState(options: AssistantM1ServiceOptions) {
   const references = createAssistantReferences(), live = new Map<string, { messageId: string; controller: AbortController }>();
   const crossChecks = new Map<string, () => NonNullable<AssistantM1ConversationWire["crossCheck"]>>();
+  const checks = createCheckMemory();
   const draining = new Set<Promise<void>>();
   const liveAnswers = new Map<string, string>();
   const operatorStop = Symbol('assistant-stop-turn');
@@ -86,7 +88,7 @@ export function serviceState(options: AssistantM1ServiceOptions) {
   const answerCommand = (text: string) => options.proposals !== undefined && (isTypedYes(text) || isIncludeAnyway(text))
     || options.chains !== undefined && isChainRetry(text);
   const failure = (error: unknown, signal: AbortSignal) => failureCode(options, error, signal);
-  return { options, references, live, crossChecks, draining, liveAnswers, operatorStop, atomic, skipped, now,
+  return { options, references, live, crossChecks, checks, draining, liveAnswers, operatorStop, atomic, skipped, now,
     answerCommand, failure, queueClosed: false, staging: false };
 }
 
@@ -112,7 +114,7 @@ function turnOwner(state: ServiceState, incoming: Incoming) {
 }
 
 function prepareRequest(ctx: ReturnType<typeof turnOwner>, incoming: Incoming) {
-  const { queued, options, assertOwner, history, now, signal, references, conversationId, owner, request } = ctx;
+  const { queued, options, assertOwner, history, now, signal, references, conversationId, owner, request, checks } = ctx;
   const selected = queued === undefined ? options.selectedModel() : { preference: queued.preference };
   const modelCurrent = () => { try { if ('assertCurrent' in selected) selected.assertCurrent(); } catch (error) { if (closure(error)) throw error; throw new AssistantModelChangedError(); } };
   const assertRetained = () => {
@@ -124,8 +126,9 @@ function prepareRequest(ctx: ReturnType<typeof turnOwner>, incoming: Incoming) {
   };
   assertCurrent();
   const table = references.table(conversationId, owner, history.nextOrdinal(conversationId, now()));
-  const masked = table.assemble(() => maskOperatorText(request.message, table));
-  return { ...ctx, selected, modelCurrent, assertRetained, assertCurrent, table, masked };
+  const check = options.crossCheck === undefined ? undefined : planWorksheetCheck(request, checks.read(conversationId, owner));
+  const masked = check === undefined ? table.assemble(() => maskOperatorText(request.message, table)) : CHECK_MODEL_TEXT;
+  return { ...ctx, check, selected, modelCurrent, assertRetained, assertCurrent, table, masked };
 }
 
 function answerIntent(ctx: ReturnType<typeof prepareRequest>) {
