@@ -27,7 +27,7 @@ export function RunChecksStage({ checks, onFix, onRecheck }: { checks: RunChecks
         <h3>Checks</h3>
         <div role="status" className={checks.state === "checking" ? STATUS : checks.state === "sample-read-only" ? "basis-full" : "sr-only"}>
           {checks.state === "checking" && <><span aria-hidden><Spinner label="Checking" className={dsIcon.md} /></span><span className="sr-only">Checking</span></>}
-          {checks.state === "sample-read-only" && <Banner tone="info" role="presentation">{checks.message}</Banner>}
+          {checks.state === "sample-read-only" && <Banner tone="info" role="presentation" title={checks.message} />}
           {checks.state === "ready" && (failedCheckSentence(checks) ?? (problems.length === 0 ? "All checks passed" : `${problems.length} ${problems.length === 1 ? "warning" : "warnings"}`))}
         </div>
       </div>
