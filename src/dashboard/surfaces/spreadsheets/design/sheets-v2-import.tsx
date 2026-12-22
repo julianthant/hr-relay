@@ -18,7 +18,7 @@ export function ImportMenu({ onFile, onSharePoint, canEdit }: { canEdit: () => b
   const input = useRef<HTMLInputElement>(null);
   return <>
     <input ref={input} hidden type="file" accept=".xlsx,.csv" aria-label="Spreadsheet file" onChange={event => { const picked = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (picked) onFile(picked); }} />
-    <DropdownMenu><DropdownMenuTrigger render={<V2Button look="primary" icon={<Plus aria-hidden className={dsIcon.md} />}
+    <DropdownMenu><DropdownMenuTrigger render={<V2Button look="primary" className="aria-expanded:bg-[var(--ds-accent)]" icon={<Plus aria-hidden className={dsIcon.md} />}
       iconAfter={<ChevronDown aria-hidden className={dsIcon.md} />}>Import</V2Button>} />
       <DropdownMenuContent align="end" className="w-[260px]">
         <DropdownMenuItem onSelect={() => { if (canEdit()) input.current?.click(); }}><Option icon={Upload} title="From this computer" note=".xlsx or .csv" /></DropdownMenuItem>
