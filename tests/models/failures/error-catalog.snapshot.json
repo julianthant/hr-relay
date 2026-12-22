@@ -379,7 +379,7 @@
   {"code":"RUN_LOGOUT_CANCELLED","text":"This run was cancelled when the profile logged out.","parameterKeys":[]},
   {"code":"RUN_LOG_DISPLAY_VALUE_UNMAPPED","text":"A saved value has no display text. Update the workflow first.","parameterKeys":[]},
   {"code":"RUN_QUEUED_WORKER_UNAVAILABLE","text":"Your run is queued, but its worker did not start. Don’t start it again.","parameterKeys":[]},
-  {"code":"RUN_READ_BACK_FAILED","text":"The run ended after the read-back failed. The write remains unresolved.","parameterKeys":[]},
+  {"code":"RUN_READ_BACK_FAILED","text":"The run was marked as failed. The write remains unresolved.","parameterKeys":[]},
   {"code":"RUN_READ_UNAVAILABLE","text":"This run could not load. Reload the page.","parameterKeys":[]},
   {"code":"RUN_RESUME_AWAITS_RETRIED_MEMBERS","text":"Retried members are still running. Resume when they finish.","parameterKeys":[]},
   {"code":"RUN_SIGN_IN_HOLD_CANCELLED","text":"A member's sign-in failed and no worker was left, so this run never started.","parameterKeys":[]},

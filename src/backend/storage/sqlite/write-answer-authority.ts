@@ -51,6 +51,22 @@ export function hasWriteAnswerAfterStop(repositories: AuthorityRepositories, run
   return run.cancelRequested !== true && provesWriteAnswer(repositories, run);
 }
 
+export function recordedFailure(repositories: AuthorityRepositories, run: RunRecord) {
+  const { state } = run.lifecycle;
+  if ((state !== "queued" && state !== "claimed") || run.claimGeneration === 0 || run.cancelRequested === true) return undefined;
+  const answered = repositories.writeIntents.listByRun(run.envelope.runId)
+    .flatMap(intent => intent.status === "parked" && intent.recheck !== undefined ? [{ ...intent, recheck: intent.recheck }] : []);
+  const [intent] = answered;
+  if (intent === undefined || answered.length !== 1) return undefined;
+  const command = repositories.commands.get(intent.recheck.commandId);
+  if (command?.family !== "run" || command.type !== "fail-read-back") return undefined;
+  const answer = writeAnswerVersion(repositories, run, command.commandId);
+  if (answer === false || canonicalJsonStringify(answer.intent) !== canonicalJsonStringify(intent)) return undefined;
+  const attempt = repositories.writeAttempts.get(intent.currentAttemptId);
+  return attempt?.outcome.state !== "parked" ? undefined
+    : { intent, commandId: command.commandId, reason: attempt.outcome.authorityReason };
+}
+
 export function canRestoreQueuedWrite(repositories: AuthorityRepositories, run: RunRecord, intent: Parked): boolean {
   if (run.lifecycle.state !== "queued" || run.cancelRequested !== true || run.claimGeneration === 0 || run.pause !== undefined
     || run.delegationRefresh?.phase === "waiting" || intent.recheck === undefined || run.version !== intent.recheck.expectedRunVersion + 1) return false;

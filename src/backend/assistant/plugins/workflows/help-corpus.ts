@@ -46,7 +46,8 @@ export const helpTopics: readonly Topic[] = [
       `${EXAMPLE_WRITE.system}?, or reads ${UNKNOWN_WRITE.title} when Relay has no record name. Choose ${CHECK_WRITE_AGAIN}, the Saved choice (Relay ` +
       `verifies first and may ask for a transaction number) or the Not saved choice, which writes it again. Relay cannot confirm some writes, ` +
       `and they stay parked. Their Saved choice reads "${SAVED_STAYS_PARKED_HINT}" If the write saved but its read-back failed, the ` +
-      `title says so and the decision can also offer ${MARK_READ_BACK_FAILED.label}. The decision shows only the choices that apply. An unknown submit is never retried automatically.` },
+      `title says so. ${MARK_READ_BACK_FAILED.label} ends the run and leaves the save unresolved, so finish that record in the ` +
+      `target system. The decision shows only the choices that apply. An unknown submit is never retried automatically.` },
   { title: "Dry run", source: "Run dialog → Start → Dry run",
     terms: "dry run preview simulate mock commit submit finalization",
     detail: "When a served workflow supports dry run, turn on Dry run on the Start stage of Start run to fill and check steps without UCPath submission or Kuali " +

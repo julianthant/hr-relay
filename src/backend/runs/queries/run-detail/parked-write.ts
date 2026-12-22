@@ -162,9 +162,7 @@ export function parkedCheck({ deps, authority, intent, repositories, native, des
 export function parkedPermissions({ absence, readBack, descriptor, repositories, authority, intent, savedStaysParked, batchStopped }: ParkedWrite) {
   const canFileAgain = !readBack || (descriptor !== undefined && repositories !== undefined
     && evaluateWriteResolutionBinding({ arm: "operator-confirmed-absent", descriptor, run: authority, intent, repositories }).state !== "incompatible");
-  const canMarkFailed = readBack && descriptor !== undefined && descriptor.version === authority.envelope.descriptorVersion
-    && descriptor.contractFingerprint === authority.envelope.contractFingerprint;
-  return { canFileAgain: absence === undefined && canFileAgain, canMarkFailed, readBack, savedStaysParked, batchStopped };
+  return { canFileAgain: absence === undefined && canFileAgain, readBack, savedStaysParked, batchStopped };
 }
 
 export function parkedDetail(context: ParkedWrite, check: ReturnType<typeof parkedCheck>,

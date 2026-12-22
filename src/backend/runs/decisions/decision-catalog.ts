@@ -28,13 +28,14 @@ export const SAVED_ANSWER_HINT = "Relay checks for a match and records confirmat
 export const SAVED_STAYS_PARKED_HINT = "Relay cannot confirm this one. It stays parked.";
 export const BATCH_STOPPED_HINT = "Files nothing; the batch was stopped.";
 const checkAgain: DeclaredOption = { id: "check-again", label: "Check again", hint: "Files nothing.", send: { via: "action", command: "check-parked-write" } };
+export const MARK_READ_BACK_FAILED: DeclaredOption = { id: "mark-as-failed", label: "Mark as failed", hint: "Ends the run. The save stays unresolved.",
+  send: { via: "action", command: "fail-read-back" } };
 const parkedWrite: readonly DeclaredOption[] = [
   checkAgain,
   { id: "saved", label: "Saved", hint: SAVED_ANSWER_HINT, send: { via: "action", command: "recheck-write" } },
   { id: "not-saved", label: "Not saved, write it again", send: { via: "action", command: "resolve-write-absent" } },
+  MARK_READ_BACK_FAILED,
 ];
-export const MARK_READ_BACK_FAILED: DeclaredOption = { id: "mark-as-failed", label: "Mark as failed", hint: "Ends the run and files nothing.",
-  send: { via: "action", command: "fail-read-back" } };
 export const withdrawnFileAgainLabel = (system: string): string => `Withdrawn in ${system}, file again`;
 
 export type ParkedWriteRecord = Readonly<{ record: string; system: string; act: "Submit" | "Save" | "Import"; check: string; again: string; savedStaysParked?: true;
@@ -58,11 +59,13 @@ export const PARKED_WRITE_RECORDS: Readonly<Record<string, ParkedWriteRecord>> =
 
 export const savedRecordSystem = (taskId: string): string => PARKED_WRITE_RECORDS[taskId]?.system ?? "the target system";
 
+export const finishByHand = (system: string): string => `Finish this record in ${system}, then choose ${MARK_READ_BACK_FAILED.label}.`;
+
 export function notSavedHoldMessage(taskId: string, unproved: "earlier-read" | "earlier-results" | "new-save"): string {
   const system = savedRecordSystem(taskId);
   if (unproved === "earlier-read") return `Relay could not check the earlier results of this run, so nothing was saved again in ${system}. Try again.`;
   if (unproved === "new-save") return `Relay found no saved record in ${system}, but it could not start the new save. Nothing was saved again. Try again.`;
-  return `Relay cannot confirm the earlier results of this run, so nothing was saved again. Finish this record in ${system}.`;
+  return `Relay cannot confirm the earlier results of this run, so nothing was saved again. ${finishByHand(system)}`;
 }
 
 export const DECISION_CATALOG: Readonly<Record<RunDecisionType, DecisionDeclaration>> = Object.freeze({

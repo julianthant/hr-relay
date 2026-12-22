@@ -34,7 +34,6 @@ export function prerequisiteHold(base: ExecutionBase) {
   if (request === undefined) return;
   const { intent, command } = request;
   return (failure?: Failure, cancelled = false) => {
-    if (command.type === "fail-read-back" && !cancelled) return;
     const outcome = deps.authority.withAuthorityTransaction?.(repositories => {
       const run = getRun();
       requireOriginalClaim(run);

@@ -103,6 +103,13 @@ function listRunCommands(connection: CommandConnection, type: "bump" | "pause" |
     .all(type, RunIdSchema.parse(runId)).map(row => parseCommand(commandFromRow(row)));
 }
 
+function listUnsettledParkedChecks(connection: CommandConnection, runId: string) {
+  return connection.prepare(`SELECT * FROM commands WHERE family='worker-browser'
+          AND json_extract(request_json,'$.type')='check-parked-write' AND json_extract(request_json,'$.target.runId')=?
+          AND NOT EXISTS (SELECT 1 FROM command_audits WHERE command_id=commands.id) ORDER BY id`)
+    .all(RunIdSchema.parse(runId)).map(row => parseCommand(commandFromRow(row)));
+}
+
 function insertCommand(connection: CommandConnection, input: unknown, parentCommandId?: string) {
   const record = parseCommand(input);
   const json = canonicalJsonStringify(record);
@@ -234,6 +241,7 @@ export function createCommandJournalRepositories(connection: CommandConnection):
       listRunBumpCommands: (runId: string) => listRunCommands(connection, "bump", runId),
       listRunPauses: (runId: string) => listRunCommands(connection, "pause", runId),
       listRunWriteAnswers: (runId: string) => WRITE_ANSWERS.flatMap(type => listRunCommands(connection, type, runId)),
+      listUnsettledParkedChecks: (runId: string) => listUnsettledParkedChecks(connection, runId),
       assertIdentity: (input: unknown, parentCommandId?: string) => { assertCommandIdentity(connection, AuthorityCommandRecordSchema.parse(input), parentCommandId); },
       insert: (input: unknown, parentCommandId?: string) => insertCommand(connection, input, parentCommandId),
       get: (commandId: string) => getCommand(connection, commandId),

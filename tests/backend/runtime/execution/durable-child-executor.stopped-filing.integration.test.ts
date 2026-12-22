@@ -194,6 +194,7 @@ it.each([["running", false], ["stopped", true]] as const)(
   "counts a member marked as failed as failed for its %s batch and saves nothing again", async (_name, stopped) => {
     const f = await parkedSave(childSaveAndFileBatch, stopped);
     assert.equal(f.markFailed().state, "applied");
+    assert.deepEqual(f.claimRoot(), { state: "refused", refusal: { reason: "none-eligible", cancellationSettled: true } });
 
     const { lifecycle } = f.current(f.runId);
     assert.ok(lifecycle.state === "terminal" && lifecycle.outcome === "failed", JSON.stringify(lifecycle));

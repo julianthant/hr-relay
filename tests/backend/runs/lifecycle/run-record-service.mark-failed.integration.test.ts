@@ -4,6 +4,9 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, it } from "vitest";
 import { assertShutdownResourcesClosed } from "../../../../src/backend/storage/maintenance/profile-custody.js";
 import { CommandResultSchema, WorkerBrowserCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
+import { WORKER_REQUEST_DEADLINE_MS } from "../../../../src/models/run/worker-control.js";
+import { resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKER_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import {
   unprovableWriteFixture, writeFixtureDescriptor, writeFixtureDescriptorAfterUnrelatedEdit, writeFixtureSaveDescriptor,
@@ -31,7 +34,7 @@ async function lostSave() {
   return { harness, events: [...harness.world.events], ...waitingSave(harness) };
 }
 
-function assertEndedUnresolved({ database, world }: Harness, before: ReturnType<typeof waitingSave>["intent"], events: readonly string[]) {
+function assertEndedUnresolved({ database, world }: Pick<Harness, "database" | "world">, before: ReturnType<typeof waitingSave>["intent"], events: readonly string[]) {
   const ended = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
   assert.ok(ended?.lifecycle.state === "terminal" && ended.lifecycle.outcome === "failed" && ended.lifecycle.failureId !== undefined,
     JSON.stringify(ended?.lifecycle));
@@ -45,6 +48,18 @@ function assertEndedUnresolved({ database, world }: Harness, before: ReturnType<
   assert.equal(database.authority.writeAttempts.listByIntent(before.writeIntentId).length, 1);
   assert.deepEqual(world.events, events);
   return ended;
+}
+
+function startedCheck({ harness, intent, run: { envelope, version } }: Awaited<ReturnType<typeof lostSave>>) {
+  const check = WorkerBrowserCommandRequestSchema.parse({ commandId: randomUUID(), requestedAt: harness.clock.now().toISOString(),
+    requestedBy: "local-operator", source: "run-detail", family: "worker-browser", type: "check-parked-write", target: {
+      workerId: WRITE_FIXTURE_WORKER_ID, lifetimeId: randomUUID(), expectedVersion: 1, installationId: randomUUID(), profileId: randomUUID(),
+      workflowId: envelope.workflow, itemId: envelope.itemId, runId: envelope.runId, runVersion: version, runAttempt: envelope.attempt,
+      traceId: envelope.traceId, nodeId: WRITE_FIXTURE_NODE_ID, writeIntentId: intent.writeIntentId, intentVersion: intent.version,
+      intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest,
+      occurrenceKeyDigest: intent.idempotencyKeyDigest } });
+  harness.database.authority.commands.insert(check);
+  return check;
 }
 
 const CONTRACTS = [
@@ -66,9 +81,8 @@ describe("Mark as failed on a waiting save", () => {
     const result = harness.kernel.execute(resolutionCommand("fail-read-back", target, {}));
 
     assert.equal(result.state, "applied", JSON.stringify(result));
-    assertEndedUnresolved(harness, intent, events);
     assert.deepEqual((await harness.resume()).outcomes, []);
-    assert.deepEqual(harness.world.events, events);
+    assertEndedUnresolved(harness, intent, events);
     const next = randomUUID();
     harness.enqueue(next, 2);
     const later = (await harness.resume()).outcomes[0];
@@ -83,6 +97,7 @@ describe("Mark as failed on a waiting save", () => {
     const { intent, target } = waitingSave(harness);
     const events = [...harness.world.events];
     assert.equal(harness.kernel.execute(resolutionCommand("fail-read-back", target, {})).state, "applied");
+    await harness.resume();
     assertEndedUnresolved(harness, intent, events);
   });
 
@@ -95,7 +110,7 @@ describe("Mark as failed on a waiting save", () => {
     assert.equal(option?.label, "Mark as failed");
     assert.equal(option.recommended, undefined);
     assert.equal(option.confirm?.body,
-      "Ends the run as failed and saves nothing. Relay cannot save this record again. Finish it in the target system.");
+      "Ends the run as failed. Relay cannot save this record again, so finish it in the target system.");
     const action = actions.find(({ key }) => key === "fail-read-back");
     assert.deepEqual(action?.placement, ["review"]);
   });
@@ -115,6 +130,8 @@ describe("Mark as failed on a waiting save", () => {
     assert.equal(harness.kernel.execute(command).state, "applied");
     assert.notEqual(harness.kernel.execute({ ...command, commandId: randomUUID() }).state, "applied");
     assert.equal(harness.kernel.execute(command).state, "already-applied");
+    await harness.resume();
+    assert.equal(harness.kernel.execute(command).state, "already-applied");
     assertEndedUnresolved(harness, intent, events);
   });
 
@@ -132,30 +149,35 @@ describe("Mark as failed on a waiting save", () => {
     assert.equal(second.harness.kernel.execute(resolutionCommand("fail-read-back", second.target, {})).state, "applied");
     const refusal = second.harness.kernel.execute(lateAnswer);
     assert.ok(refusal.state === "conflict" || refusal.state === "rejected", JSON.stringify(refusal));
+    await second.harness.resume();
     assertEndedUnresolved(second.harness, second.intent, second.events);
   });
 
   it("waits for a running check before it ends the run", async () => {
-    const { harness, intent, run, target } = await lostSave();
+    const save = await lostSave();
+    const { harness, run, target } = save;
     const { authority } = harness.database;
-    const now = harness.clock.now().toISOString();
-    const { envelope } = run;
-    const check = WorkerBrowserCommandRequestSchema.parse({ commandId: randomUUID(), requestedAt: now, requestedBy: "local-operator",
-      source: "run-detail", family: "worker-browser", type: "check-parked-write", target: {
-        workerId: WRITE_FIXTURE_WORKER_ID, lifetimeId: randomUUID(), expectedVersion: 1, installationId: randomUUID(), profileId: randomUUID(),
-        workflowId: envelope.workflow, itemId: envelope.itemId, runId: envelope.runId, runVersion: run.version, runAttempt: envelope.attempt,
-        traceId: envelope.traceId, nodeId: WRITE_FIXTURE_NODE_ID, writeIntentId: intent.writeIntentId, intentVersion: intent.version,
-        intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest,
-        occurrenceKeyDigest: intent.idempotencyKeyDigest } });
-    authority.commands.insert(check);
+    const check = startedCheck(save);
     const early = harness.kernel.execute(resolutionCommand("fail-read-back", target, {}));
     assert.ok(early.state === "rejected");
     assert.match(early.message, /check is still running/u);
     assert.deepEqual(authority.runs.get(WRITE_FIXTURE_RUN_ID), run);
 
-    authority.commandAudits.insert({ auditId: randomUUID(), request: check, completedAt: now, versionChanges: [], affectedDependencyIds: [],
+    authority.commandAudits.insert({ auditId: randomUUID(), request: check, completedAt: check.requestedAt, versionChanges: [], affectedDependencyIds: [],
       result: CommandResultSchema.parse({ state: "rejected", commandId: check.commandId, code: "invalid-state", message: "Synthetic check ended" }) });
     assert.equal(harness.kernel.execute(resolutionCommand("fail-read-back", target, {})).state, "applied");
+  });
+
+  it("stops waiting for a check that a crash left open once its time is over", async () => {
+    const save = await lostSave();
+    const { harness, intent, target, events } = save;
+    startedCheck(save);
+    harness.clock.advanceWall(WORKER_REQUEST_DEADLINE_MS - 1);
+    assert.equal(harness.kernel.execute(resolutionCommand("fail-read-back", target, {})).state, "rejected");
+    harness.clock.advanceWall(1);
+    assert.equal(harness.kernel.execute(resolutionCommand("fail-read-back", target, {})).state, "applied");
+    await harness.resume();
+    assertEndedUnresolved(harness, intent, events);
   });
 
   it("lets Relay close only when this exact save was marked as failed", async () => {
@@ -163,6 +185,8 @@ describe("Mark as failed on a waiting save", () => {
     const { custody } = harness.database;
     assert.throws(() => assertShutdownResourcesClosed(custody.readProfileResourceCustody()), /profile-shutdown-custody-unproved/u);
     assert.equal(harness.kernel.execute(resolutionCommand("fail-read-back", target, {})).state, "applied");
+    assert.throws(() => assertShutdownResourcesClosed(custody.readProfileResourceCustody()), /profile-shutdown-custody-unproved/u);
+    await harness.resume();
     const ended = assertEndedUnresolved(harness, intent, events);
     const proof = custody.readProfileResourceCustody();
     assert.doesNotThrow(() => assertShutdownResourcesClosed(proof));
@@ -179,5 +203,118 @@ describe("Mark as failed on a waiting save", () => {
     raw.exec(guard.sql);
     raw.exec("COMMIT");
     assert.throws(() => assertShutdownResourcesClosed(custody.readProfileResourceCustody()), /profile-shutdown-custody-unproved/u);
+  });
+});
+
+async function recordedEnding() {
+  const save = await lostSave();
+  const lateAnswer = resolutionCommand("recheck-write", save.target, {});
+  assert.equal(save.harness.kernel.execute(resolutionCommand("fail-read-back", save.target, {})).state, "applied");
+  return { ...save, lateAnswer };
+}
+
+function queuedRun(database: Harness["database"]) {
+  const run = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(run?.lifecycle.state === "queued", JSON.stringify(run?.lifecycle));
+  return run;
+}
+
+function runCommand({ clock, database, kernel }: Harness, type: "cancel" | "pause" | "resume") {
+  return kernel.execute({ commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
+    family: "run", type, target: { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: queuedRun(database).version } });
+}
+
+function pauseForClose({ clock, database }: Harness) {
+  assert.equal(testRunService(database, clock).pause({ commandId: randomUUID(), runId: WRITE_FIXTURE_RUN_ID,
+    expectedVersion: queuedRun(database).version, origin: "shutdown" }).state, "applied");
+}
+
+describe("an interruption between Mark as failed and the end of the run", () => {
+  it("refuses a stop and still ends the run", async () => {
+    const { harness, intent, events } = await recordedEnding();
+    assert.equal(runCommand(harness, "cancel").state, "rejected");
+    await harness.resume();
+    assertEndedUnresolved(harness, intent, events);
+  });
+
+  it("refuses a second answer and still ends the run", async () => {
+    const { harness, intent, events, lateAnswer } = await recordedEnding();
+    const { version } = queuedRun(harness.database);
+    assert.equal(harness.kernel.execute(lateAnswer).state, "conflict");
+    const current = { ...lateAnswer, commandId: randomUUID(), target: { ...lateAnswer.target, expectedVersion: version } };
+    assert.equal(harness.kernel.execute(current).state, "rejected");
+    await harness.resume();
+    assertEndedUnresolved(harness, intent, events);
+  });
+
+  it("keeps a paused run paused and ends it after Resume", async () => {
+    const { harness, intent, events } = await recordedEnding();
+    assert.equal(runCommand(harness, "pause").state, "applied");
+    assert.deepEqual((await harness.resume()).outcomes, []);
+    const paused = queuedRun(harness.database);
+    assert.equal(paused.pause?.state, "paused");
+    resumeSystemPausedRuns(harness.database, testRunService(harness.database, harness.clock));
+    assert.deepEqual(queuedRun(harness.database), paused);
+    assert.deepEqual(harness.world.events, events);
+    assert.equal(runCommand(harness, "resume").state, "applied");
+    await harness.resume();
+    assertEndedUnresolved(harness, intent, events);
+  });
+
+  it("ends the run once after a crash while the ending is stored", async () => {
+    const { harness, intent, events } = await recordedEnding();
+    const queued = queuedRun(harness.database);
+    {
+      using raw = new DatabaseSync(harness.profile.path);
+      raw.exec("CREATE TRIGGER synthetic_crash BEFORE INSERT ON run_failures BEGIN SELECT RAISE(ABORT, 'synthetic crash'); END");
+    }
+    await assert.rejects(harness.resume());
+    {
+      using raw = new DatabaseSync(harness.profile.path);
+      raw.exec("DROP TRIGGER synthetic_crash");
+    }
+    const restarted = harness.restart();
+    assert.deepEqual(queuedRun(restarted.database), queued);
+    assert.deepEqual(harness.world.events, events);
+    await restarted.resume();
+    assertEndedUnresolved({ ...harness, database: restarted.database }, intent, events);
+    assert.equal(restarted.database.authority.failures.listByRun(WRITE_FIXTURE_RUN_ID).length, 1);
+  });
+
+  it.each([["the same", writeFixtureDescriptor], ["an updated", writeFixtureDescriptorAfterUnrelatedEdit]] as const)(
+    "ends the run after Relay closes and reopens with %s workflow", async (_name, descriptor) => {
+      const { harness, intent, events } = await recordedEnding();
+      pauseForClose(harness);
+      const { database, resume } = harness.restart(descriptor);
+      resumeSystemPausedRuns(database, testRunService(database, harness.clock));
+      assert.equal(queuedRun(database).pause, undefined);
+      assert.deepEqual((await resume()).outcomes, []);
+      assertEndedUnresolved({ ...harness, database }, intent, events);
+    });
+});
+
+describe("a run without a recorded ending", () => {
+  it.each(["recheck-write", "resolve-write-absent"] as const)("stays paused after a reopen while %s waits", async answer => {
+    const { harness, target, events } = await lostSave();
+    assert.equal(harness.kernel.execute(resolutionCommand(answer, target, {})).state, "applied");
+    pauseForClose(harness);
+    const { database } = harness.restart();
+    const paused = queuedRun(database);
+    assert.equal(paused.pause?.state, "paused");
+    resumeSystemPausedRuns(database, testRunService(database, harness.clock));
+    assert.deepEqual(queuedRun(database), paused);
+    assert.deepEqual(harness.world.events, events);
+  });
+
+  it.each(["recheck-write", "resolve-write-absent", undefined] as const)("still needs its own workflow version with answer %s", async answer => {
+    const harness = await roundTrip();
+    if (answer === undefined) harness.enqueue();
+    else {
+      await harness.park();
+      assert.equal(harness.kernel.execute(resolutionCommand(answer, waitingSave(harness).target, {})).state, "applied");
+    }
+    const events = [...harness.world.events];
+    await assert.rejects(harness.restart(writeFixtureDescriptorAfterUnrelatedEdit).resume(), /worker-execution-descriptor-unavailable/u);
+    assert.deepEqual(harness.world.events, events);
   });
 });

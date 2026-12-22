@@ -148,7 +148,7 @@ export const logDecisionExamples = [
             {
               "id": "mark-as-failed",
               "label": "Mark as failed",
-              "hint": "Ends the run and files nothing.",
+              "hint": "Ends the run. The save stays unresolved.",
               "send": {
                 "via": "action",
                 "actionKey": "fail-read-back"

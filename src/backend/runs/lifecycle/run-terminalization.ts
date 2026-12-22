@@ -25,7 +25,7 @@ type TerminalizationPort = Pick<RunRecordOperationPort, "ownerLostRefusal" | "re
 export function terminalize(
   dependencies: TerminalizationDependencies,
   port: TerminalizationPort,
-  { input, descriptor, factoryAuthorization }: { input: unknown; descriptor: AnyWorkflowDescriptor; factoryAuthorization?: object },
+  { input, descriptor, factoryAuthorization }: { input: unknown; descriptor: AnyWorkflowDescriptor | undefined; factoryAuthorization?: object },
 ): RunMutationOutcome {
   const request = CanonicalTerminalizeRequestSchema.parse(input);
   if (request.kind === "cancelled") return terminalizeCancellation(dependencies, port, request);
@@ -86,7 +86,7 @@ function terminalizeFailure(
   dependencies: TerminalizationDependencies,
   port: TerminalizationPort,
   request: z.infer<typeof CanonicalFailureTerminalizeRequestSchema>,
-  descriptor: AnyWorkflowDescriptor,
+  descriptor: AnyWorkflowDescriptor | undefined,
 ): RunMutationOutcome {
   const { authorization } = request.terminal;
   return dependencies.database.withAuthorityTransaction((repositories): RunMutationOutcome => {

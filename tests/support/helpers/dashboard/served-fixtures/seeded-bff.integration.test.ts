@@ -156,7 +156,7 @@ describe("seeded mock BFF (adapter #2 — real machinery)", () => {
     expect(section.payload.system).toBe("ucpath");
     expect(section.payload.subject.state).toBe("subject-match");
     expect(section.payload.actions.map((action) => action.kind === "command" && action.command))
-      .toEqual(["recheck-write", "recheck-write", "resolve-write-absent"]);
+      .toEqual(["recheck-write", "recheck-write", "resolve-write-absent", "fail-read-back"]);
     for (const action of section.payload.actions) {
       if (action.kind !== "command") throw new Error("expected a command descriptor");
       expect(action.confirm).toBeDefined();

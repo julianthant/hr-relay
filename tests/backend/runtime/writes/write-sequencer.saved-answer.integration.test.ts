@@ -364,7 +364,7 @@ describe("an unresolved write after a stop", () => {
     assert.equal(h.kernel.execute(command).state, "applied");
     h.world.events.length = 0;
 
-    assert.equal((await h.resume()).outcomes[0]?.state, "failed");
+    assert.deepEqual((await h.resume()).outcomes, []);
     assert.equal(h.database.authority.failures.listByRun(intent.runId)[0]?.code, "RUN_READ_BACK_FAILED");
     const retained = parkedIntent(h.database);
     assert.ok(retained.status === "parked" && retained.recheck === undefined);

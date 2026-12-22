@@ -3,6 +3,7 @@ import { interruptTransition } from "../../../rules/runs/run-interrupt.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { captureDelegationResume } from "../../storage/sqlite/delegation-retry-lineage.js";
+import { recordedFailure } from "../../storage/sqlite/write-answer-authority.js";
 import { requireLifecycleApplied } from "./run-lifecycle-outcome.js";
 import type { RunRecordService } from "./run-record-service.js";
 
@@ -23,7 +24,8 @@ export function resumeSystemPausedRuns(database: Pick<AuthorityDatabase, "withAu
     for (const run of repositories.runs.listByPauseState("paused")) {
       const { pause, envelope: { runId }, version } = run;
       if (pause?.state !== "paused" || pause.origin === "operator" || interruptTransition(run, { kind: "resume" }).state === "refused") continue;
-      if (repositories.writeIntents.listByRun(runId).some(intent => intent.status === "attempting" || intent.status === "parked")) continue;
+      if (repositories.writeIntents.listByRun(runId).some(intent => intent.status === "attempting" || intent.status === "parked")
+        && recordedFailure(repositories, run) === undefined) continue;
       if (captureDelegationResume(repositories, runId)?.length !== 0) continue;
       requireLifecycleApplied(lifecycle.resumePaused({
         commandId: startupResumeCommandId(runId, version),

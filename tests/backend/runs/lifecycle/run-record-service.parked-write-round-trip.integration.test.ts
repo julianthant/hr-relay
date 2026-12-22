@@ -179,7 +179,7 @@ describe("post-fence park → typed outcome arm → typed operator resolution", 
     const intent = parkedIntent(database);
     const parked = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
     assert.ok(intent.status === "parked" && parked?.lifecycle.state === "parked-write");
-    assert.deepEqual(parkedSection(harness).decision?.options.map(option => option.id), ["saved", "not-saved"]);
+    assert.deepEqual(parkedSection(harness).decision?.options.map(option => option.id), ["saved", "not-saved", "mark-as-failed"]);
     assert.equal(harness.kernel.execute(resolutionCommand("resolve-write-absent", { runId: WRITE_FIXTURE_RUN_ID,
       expectedVersion: parked.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {})).state, "applied");
     world.probeResults.push({ state: "unknown", reason: "Read unavailable", observedAt: WRITE_FIXTURE_NOW });
@@ -189,7 +189,7 @@ describe("post-fence park → typed outcome arm → typed operator resolution", 
     assert.equal(parks.length, 2);
     const section = parkedSection(harness);
     assert.equal(section.native?.eventId, parks[1]?.eventId);
-    assert.deepEqual(section.decision?.options.map(option => option.id), ["saved", "not-saved"]);
+    assert.deepEqual(section.decision?.options.map(option => option.id), ["saved", "not-saved", "mark-as-failed"]);
   });
 
   it("ends a read-back failure without reading or filing and retains the fenced write", async () => {
@@ -205,7 +205,7 @@ describe("post-fence park → typed outcome arm → typed operator resolution", 
     assert.equal(harness.kernel.execute(resolutionCommand("fail-read-back", target, {})).state, "applied");
 
     harness.world.events.length = 0;
-    assert.equal((await harness.resume()).outcomes[0]?.state, "failed");
+    assert.deepEqual((await harness.resume()).outcomes, []);
     assert.deepEqual(harness.world.events, []);
     const ended = harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
     assert.ok(ended?.lifecycle.state === "terminal" && ended.lifecycle.outcome === "failed" && ended.lifecycle.failureId !== undefined);
@@ -248,7 +248,7 @@ describe("post-fence park → typed outcome arm → typed operator resolution", 
     const command = resolutionCommand("fail-read-back", { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: parked.version,
       writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {});
     assert.equal(harness.kernel.execute(command).state, "applied");
-    assert.equal((await harness.resume()).outcomes[0]?.state, "failed");
+    assert.deepEqual((await harness.resume()).outcomes, []);
     const ended = harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
     assert.ok(ended?.lifecycle.state === "terminal" && ended.lifecycle.outcome === "failed" && ended.lifecycle.failureId !== undefined);
     const failureId = ended.lifecycle.failureId;

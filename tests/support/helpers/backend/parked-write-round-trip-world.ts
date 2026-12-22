@@ -41,7 +41,7 @@ interface RoundTrip {
   readonly enqueue: (runId?: string, attempt?: number, stepOmissions?: StepOmissions, dryRun?: boolean) => void;
   readonly park: (failCommit?: boolean) => Promise<WorkerLoopReport>;
   readonly resume: (gateSources?: GateSourceRuntime, flushDiagnostics?: () => Promise<void>) => Promise<WorkerLoopReport>;
-  readonly restart: () => { database: AuthorityDatabase; resume: (gateSources?: GateSourceRuntime) => Promise<WorkerLoopReport> };
+  readonly restart: (updated?: typeof writeFixtureDescriptor) => { database: AuthorityDatabase; resume: (gateSources?: GateSourceRuntime) => Promise<WorkerLoopReport> };
   readonly spans: RecordingEmitter["events"];
 }
 
@@ -240,9 +240,9 @@ export function createParkedWriteRoundTripTestWorld() {
       return resume();
     };
     const resume = workerResume(prepared, executionDescriptor);
-    const restart = () => {
+    const restart = (updated = executionDescriptor) => {
       const successor = reopen(database, clock);
-      return { database: successor, resume: workerResume({ ...prepared, database: successor }, executionDescriptor) };
+      return { database: successor, resume: workerResume({ ...prepared, database: successor }, updated) };
     };
     return { profile, database, clock, world, kernel, enqueue, park, resume, restart, spans: recorded.events };
   }
