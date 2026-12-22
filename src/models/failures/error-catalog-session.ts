@@ -61,6 +61,14 @@ export const SESSION_ERRORS = Object.freeze({
     "I-9 search did not find exactly one employee with this name.",
     EmptyParametersSchema,
   ),
+  I9_AUDIT_INCONCLUSIVE: catalogEntry(
+    "The I-9 audit did not establish whether Section 2 was signed.",
+    EmptyParametersSchema,
+  ),
+  I9_SEARCH_INCOMPLETE_RECORD: catalogEntry(
+    "I-9 search found only records awaiting completion of Section 1 or Section 2.",
+    EmptyParametersSchema,
+  ),
   NEW_KRONOS_SIGN_IN_FAILED: catalogEntry(
     "New Kronos sign-in failed.",
     EmptyParametersSchema,

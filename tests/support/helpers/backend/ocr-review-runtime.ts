@@ -59,7 +59,7 @@ export type ReviewOptions = Readonly<{ actorId?: string; onbaseFiling?: "file" |
   startSteps?: OcrFixtureStartSteps;
   lookupNames?: readonly string[]; employeeIds?: readonly (string | null)[]; recordPages?: readonly number[]; pauseAtLookup?: boolean; holdPages?: boolean; formType?: OcrFormType; sessions?: SessionFactoryHarness;
   failManualPageOnce?: number; stopAfterPageFailure?: boolean; ocrProviderAvailable?: () => boolean;
-  signerLookup?: Readonly<{ firstNames: readonly string[]; failOnce?: string }>;
+  signerLookup?: Readonly<{ firstNames: readonly string[]; failOnce?: string; failureCode?: I9LookupError["code"] }>;
   reviewedPages?: readonly ReviewedPageFacts[]; operatorEvidence?: boolean;
   screenshotCapture?: NonNullable<Parameters<World["executorHarness"]>[0]>["screenshotCapture"];
   member?: WorkflowModule;
@@ -98,7 +98,7 @@ function reviewDrivers(options: ReviewOptions) {
       signerReads.push(input.firstName);
       if (!failedSigner && input.firstName === options.signerLookup?.failOnce) {
         failedSigner = true;
-        throw new I9LookupError();
+        throw new I9LookupError(options.signerLookup?.failureCode);
       }
       return { i9Status: "not-found" as const, signerName: "" as const };
     },

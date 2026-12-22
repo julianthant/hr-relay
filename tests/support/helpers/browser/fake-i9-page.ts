@@ -10,13 +10,14 @@ type Target = "options" | "dialog" | "clear" | "search" | "grid" | "rows" | "row
 type SearchOptions = Readonly<{
   rows?: readonly (readonly string[])[];
   restricted?: boolean;
-  signedRows?: number;
+  signedRows?: number | (() => number);
   summaryRoute?: string;
   missingAudit?: boolean;
   missingResults?: boolean;
   restrictedProbeFails?: boolean;
   routeAfterAudit?: string;
   onGoto?: () => void;
+  onAuditWait?: () => Promise<void>;
 }>;
 
 function searchState(options: SearchOptions = {}) {
@@ -35,7 +36,8 @@ function searchState(options: SearchOptions = {}) {
     }
     if (target === "signed") {
       if (!auditReady) throw new Error("audit was read before it was ready");
-      return options.signedRows ?? 1;
+      actions.push("count:signed");
+      return typeof options.signedRows === "function" ? options.signedRows() : options.signedRows ?? 1;
     }
     return 1;
   };
@@ -53,11 +55,12 @@ function searchState(options: SearchOptions = {}) {
         if (target === "clear") { searched = false; fields.clear(); }
         if (target === "search") searched = true;
     },
-    wait(target: Target, input: { state: string }) {
+    async wait(target: Target, input: { state: string }) {
         actions.push(`wait:${target}:${input.state}`);
         if (target === "header") {
           if (options.missingAudit) throw new Error("audit table never rendered");
           auditReady = true;
+          await options.onAuditWait?.();
           if (options.routeAfterAudit !== undefined) url = options.routeAfterAudit;
         }
         if (target === "settled" && options.missingResults) throw new Error("search results never rendered");

@@ -10,7 +10,7 @@ import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.
 import { resolveDelegationEvidenceOutput } from "../../../models/run/result.js";
 import { lifecycleCommandId, RunLifecycleRefusedError } from "../../runs/lifecycle/run-record-service.js";
 import { WorkerSessionClosureUnprovedError } from "../workers/worker-sessions.js";
-import { DelegationPendingSchema, resolveExecutableChildOutput } from "./durable-child-executor.js";
+import { assertCurrentSignerEvidence, DelegationPendingSchema, resolveExecutableChildOutput } from "./durable-child-executor.js";
 import type { ChildRunRuntimeNode } from "./run-execution-contract.js";
 import { RunAbandonedError, RunExecutionOutcomeSchema } from "./run-execution-outcome.js";
 import type { Walk, Entry } from "./run-walk-state.js";
@@ -41,6 +41,7 @@ function continuedChildEvidence(walk: Walk, node: ChildRunRuntimeNode) {
   const { continuationAuthority, sourceScopeFor } = walk.preparedPlan;
   const sourceEvidence = continuationAuthority?.delegation(String(node.id), String(node.edgeId));
   if (sourceEvidence !== undefined) {
+    assertCurrentSignerEvidence(walk.context.envelope.workflow, sourceEvidence, walk.context.deps.childRuns);
     const admitted = continuationAuthority?.delegationScope(String(node.id), String(node.edgeId)) ?? [];
     const original = node.bind(sourceScopeFor(sourceEvidence.parentRunId, node.dependsOn, (_source, dependency) => {
       const entry = admitted.find(row => row.nodeId === dependency);

@@ -102,7 +102,7 @@ function assertFailures({ database, options, drivers }: Review, result: Result, 
         .map(() => ({ nodeId: "manual-reading", taskId: ReadManualOcrReading.id, code: "INCONSISTENT_INPUTS" })));
   } else {
     assert.deepEqual(failures.filter(failure => !((failedPage && failure.nodeId === "manual-reading" && failure.code === "INCONSISTENT_INPUTS")
-      || (failedSigner && failure.nodeId === "lookup-source" && failure.code === "I9_LOOKUP_FAILED"))), [],
+      || (failedSigner && failure.nodeId === "lookup-source" && failure.code === (options.signerLookup?.failureCode ?? "I9_LOOKUP_FAILED")))), [],
       `OCR fixture execution failed: ${JSON.stringify(failures)}`);
     assert.equal(failures.length, Number(failedPage) + Number(failedSigner));
   }

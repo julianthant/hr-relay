@@ -10,8 +10,8 @@ import { mintMutationCapability } from "../../../../../src/workflow-kit/mutation
 
 type Scenario = "empty" | "rows" | "restricted";
 
-// Search dialog structure recorded by the read-only live probe (onboarding-served-switch-04, update 3006);
-// the closed change-password inputs present on every I-9 page by onboarding-served-switch-05, updates 3477 and 3561.
+const CLOSED_PASSWORDS = '<div id="change-password" class="hidden" style="display:none"><input type="password" id="OldPassword"><input type="password" id="WebPassword"><input type="password" id="ConfirmWebPassword"></div>';
+
 const RESULTS: Record<Scenario, string> = {
   empty: "<h2>No results found. Search again or click Create New Profile to create a new employee.</h2>",
   restricted: "<h2>No results found. Search again or click Create New Profile to create a new employee.</h2>",
@@ -23,7 +23,7 @@ function i9App(scenario: Scenario): string {
   return `<!doctype html><style>.hidden{display:none}</style>
 <table role="grid"><tbody><tr role="row"><td role="gridcell">Dashboard</td></tr></tbody></table>
 <div id="divSearchOptions">Search Options</div>
-<div class="hidden"><input type="password" id="OldPassword"><input type="password" id="WebPassword"><input type="password" id="ConfirmWebPassword"></div>
+${CLOSED_PASSWORDS}
 <div id="dialog" role="dialog" aria-label="Search for Existing Employee" class="hidden">
   <h3>Search Filter</h3>
   <table><tbody><tr><td>
@@ -72,7 +72,65 @@ async function withI9App(scenario: Scenario, check: (page: Page) => Promise<void
 
 const input = { lastName: "Example", firstName: "Person", ssn: "123456789" };
 
+async function assertClosedPasswords(page: Page): Promise<void> {
+  for (const id of ["OldPassword", "WebPassword", "ConfirmWebPassword"]) {
+    const field = page.locator(`#${id}`);
+    assert.equal(await field.count(), 1, id);
+    assert.equal(await field.getAttribute("type"), "password", id);
+    assert.equal(await field.isVisible(), false, id);
+    assert.equal(await field.inputValue(), "", id);
+  }
+}
+
+const record = { profileId: "900001", i9Id: "900002" };
+const summaryRoute = `/form-I9/summary/${record.profileId}/${record.i9Id}`;
+const profileRoute = `/employee/profile/${record.profileId}`;
+const remoteTarget = { ...I9_PROFILE_EXAMPLE, firstName: "Person", lastName: "Example",
+  expectedName: "Person Example", profileId: record.profileId, startDate: "01/01/2030" };
+const profile = `<!doctype html>
+${CLOSED_PASSWORDS}
+<input aria-label="First Name (Given Name)*" value="Person">
+<input aria-label="Last Name (Family Name)*" value="Example">
+<input aria-label="Middle Name" value="">
+<input aria-label="Date of Birth" value="01/14/2000">
+<input aria-label="Employee's Email Address" value="hire@example.test">
+<select aria-label="Worksite *" size="2"><option selected>6-000412 Example Worksite</option></select>
+<label><input type="radio">Remote - Section 1 Only</label>
+<input aria-label="Start Date*">
+<button onclick="this.dataset.clicked = 'true'; document.querySelector('.ErrorMessage').hidden = false">Create I-9</button>
+<div class="ErrorMessage" hidden>Fixture submit error</div>`;
+
+function recordSummary(rows: string): string {
+  return `<!doctype html>
+${CLOSED_PASSWORDS}
+<h1>I-9 Record Summary Information</h1>
+<table><thead><tr><th>Section</th><th>Date</th><th>Audit History Event</th><th>Created By</th></tr></thead>
+<tbody>${rows}</tbody></table>`;
+}
+
 describe("I-9 search dialog as rendered by I-9 Complete", () => {
+  it("uses the recorded search dialog and leaves closed change-password inputs on every I-9 page", async () => {
+    await withI9App("rows", async page => {
+      await assertClosedPasswords(page);
+      const driver = createI9Driver(() => undefined, page);
+      await driver.searchEmployees(input);
+      const dialog = page.getByRole("dialog", { name: "Search for Existing Employee", exact: true });
+      assert.equal(await dialog.isVisible(), true);
+      assert.equal(await dialog.getByRole("heading", { name: "Search Filter", exact: true }).count(), 1);
+      assert.equal(await dialog.getByRole("textbox", { name: "Last Name", exact: true }).inputValue(), input.lastName);
+      assert.equal(await dialog.getByRole("textbox", { name: /First Name/u }).inputValue(), input.firstName);
+      assert.equal(await dialog.getByRole("textbox", { name: "Social Security Number", exact: true }).inputValue(), "123-45-6789");
+      assert.equal(await dialog.getByRole("textbox", { name: "Profile ID", exact: true }).inputValue(), "");
+      assert.equal(await dialog.getByRole("link", { name: "Clear Search Filters & Results", exact: true }).count(), 1);
+      assert.equal(await dialog.getByRole("button", { name: "Search", exact: true }).count(), 1);
+      await assertClosedPasswords(page);
+      await assert.rejects(driver.readRecordSummary(record), { code: "I9_AUDIT_INCONCLUSIVE" });
+      await assertClosedPasswords(page);
+      await page.goto(`${I9_APP_ORIGIN}${profileRoute}`, { waitUntil: "domcontentloaded" });
+      await assertClosedPasswords(page);
+    }, { [summaryRoute]: recordSummary(""), [profileRoute]: profile });
+  });
+
   it("settles a zero-result search on the visible empty-state heading and reports not found", async () => {
     await withI9App("empty", async page => {
       const driver = createI9Driver(() => undefined, page);
@@ -98,37 +156,13 @@ describe("I-9 search dialog as rendered by I-9 Complete", () => {
   });
 });
 
-const record = { profileId: "900001", i9Id: "900002" };
-const summaryRoute = `/form-I9/summary/${record.profileId}/${record.i9Id}`;
-const profileRoute = `/employee/profile/${record.profileId}`;
-const remoteTarget = { ...I9_PROFILE_EXAMPLE, firstName: "Person", lastName: "Example",
-  expectedName: "Person Example", profileId: record.profileId, startDate: "01/01/2030" };
-const profile = `<!doctype html>
-<input aria-label="First Name (Given Name)*" value="Person">
-<input aria-label="Last Name (Family Name)*" value="Example">
-<input aria-label="Middle Name" value="">
-<input aria-label="Date of Birth" value="01/14/2000">
-<input aria-label="Employee's Email Address" value="hire@example.test">
-<select aria-label="Worksite *" size="2"><option selected>6-000412 Example Worksite</option></select>
-<label><input type="radio">Remote - Section 1 Only</label>
-<input aria-label="Start Date*">
-<button onclick="this.dataset.clicked = 'true'; document.querySelector('.ErrorMessage').hidden = false">Create I-9</button>
-<div class="ErrorMessage" hidden>Fixture submit error</div>`;
-
-function recordSummary(rows: string): string {
-  return `<!doctype html>
-<h1>I-9 Record Summary Information</h1>
-<table><thead><tr><th>Section</th><th>Date</th><th>Audit History Event</th><th>Created By</th></tr></thead>
-<tbody>${rows}</tbody></table>`;
-}
-
 describe("I-9 saved record reads", () => {
   it("refuses a preliminary signer when only the audit header and rows are observable", async () => {
     const row = "<tr><td>2</td><td>01/01/2030</td><td>Signed Section 2</td><td>Example Signer</td></tr>";
     await withI9App("rows", async page => {
       const driver = createI9Driver(() => undefined, page);
       await assert.rejects(driver.readRecordSummary(record), error => error instanceof I9LookupError
-        && error.code === "I9_LOOKUP_FAILED" && error.cause instanceof Error
+        && error.code === "I9_AUDIT_INCONCLUSIVE" && error.cause instanceof Error
         && error.cause.message === "i9-audit-completion-unverified");
     }, { [summaryRoute]: recordSummary(row) });
   });
@@ -139,7 +173,8 @@ describe("I-9 saved record reads", () => {
     await withI9App("rows", async page => {
       const driver = createI9Driver(() => undefined, page);
       await assert.rejects(driver.readRecordSummary(record),
-        error => error instanceof I9LookupError && error.code === "I9_LOOKUP_AMBIGUOUS");
+        error => error instanceof I9LookupError && error.code === "I9_AUDIT_INCONCLUSIVE"
+          && error.cause instanceof Error && error.cause.message === "i9-audit-conflicting-rows");
     }, { [summaryRoute]: recordSummary(rows) });
   });
 
@@ -147,8 +182,17 @@ describe("I-9 saved record reads", () => {
     await withI9App("rows", async page => {
       const driver = createI9Driver(() => undefined, page);
       await assert.rejects(driver.readRecordSummary(record), error => error instanceof I9LookupError
-        && error.cause instanceof Error && error.cause.message === "i9-audit-completion-unverified");
+        && error.code === "I9_AUDIT_INCONCLUSIVE" && error.cause instanceof Error && error.cause.message === "i9-audit-completion-unverified");
     }, { [summaryRoute]: recordSummary("") });
+  });
+
+  it("refuses previous record audit content still visible at the requested record URL", async () => {
+    const oldAudit = '<tr data-record="900004"><td>2</td><td>01/01/2030</td><td>Signed Section 2</td><td>Previous Signer</td></tr>';
+    await withI9App("rows", async page => {
+      await assert.rejects(createI9Driver(() => undefined, page).readRecordSummary(record), { code: "I9_AUDIT_INCONCLUSIVE" });
+      assert.equal(new URL(page.url()).pathname, summaryRoute);
+      assert.equal(await page.locator('tr[data-record="900004"]').count(), 1);
+    }, { [summaryRoute]: recordSummary(oldAudit) });
   });
 
   for (const scenario of ["rows", "empty"] as const) {

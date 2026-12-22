@@ -23,7 +23,7 @@ interface ScriptedRun {
 
   advance(delayMs?: number): Promise<ScriptedPosition>;
 
-  fail(): Promise<ScriptedPosition>;
+  fail(error?: Error): Promise<ScriptedPosition>;
 
   parkWrite(): Promise<ScriptedPosition>;
 
@@ -56,7 +56,7 @@ export interface ScriptedExecutor {
   close(): Promise<void>;
 }
 
-type Verdict = "pass" | "fail";
+type Verdict = "pass" | Error;
 interface Driven {
   readonly runId: string;
   readonly script: ScriptedWorkflow;
@@ -92,10 +92,7 @@ function scriptWorld(deps: ExecutorDeps, storage: ReturnType<typeof scriptStorag
       current.release = resolve;
       current.arrive({ at: "step", nodeId: heldNode(current.execId) });
     });
-    if (verdict === "fail") {
-      current.failing = true;
-      throw new Error("the script failed this step");
-    }
+    if (verdict instanceof Error) throw verdict;
   };
   const world: ScriptWorld = { clock, hold, record: write => { recorded.push(write); },
     uploadPdf: async bytes => (await sources.upload({ actorId: "local-operator", fileName: "source.pdf", mediaType: "application/pdf", bytes })).artifact,
@@ -140,7 +137,7 @@ async function observeRun(current: Driven, execute: Runtime["execute"], clock: T
       return position;
     },
     advance: (delayMs = 0) => answer("pass", undefined, () => { if (delayMs > 0) { clock.advanceWall(delayMs); clock.advanceMonotonic(delayMs); } }),
-    fail: () => answer("fail"),
+    fail: error => answer(error ?? new Error("the script failed this step"), undefined, () => { current.failing = error === undefined; }),
     parkWrite: () => answer("pass", script.writeNode, () => { current.loseAnswer = true; }),
     finish: async () => {
       current.releaseAll = true;
@@ -231,7 +228,7 @@ export function createScriptedExecutor(deps: ExecutorDeps): ScriptedExecutor {
       const held = driven;
       if (held !== undefined) {
         held.failing = true;
-        held.release?.("fail");
+        held.release?.(new Error("the script failed this step"));
         await held.ended;
       }
       for (const runtime of runtimes.values()) await (await runtime).close();

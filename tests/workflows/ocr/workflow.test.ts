@@ -18,7 +18,7 @@ import { ReadOcrSourcePages } from "../../../src/models/workflows/ocr/read-sourc
 import { ReadOcrReviewSeed } from "../../../src/models/workflows/ocr/read-review-seed.js";
 import { readOcrSourcePagesTask } from "../../../src/workflows/ocr/tasks/read-source-pages.js";
 import { readOcrReviewSeedTask } from "../../../src/workflows/ocr/tasks/read-review-seed.js";
-import { ocrLookupRequests, ocrLookupItemId, ocrPersonLookupRequests, ocrSignerLookupRequests } from "../../../src/models/workflows/ocr/lookup.js";
+import { isOcrSignerLookupDelegation, ocrLookupRequests, ocrLookupItemId, ocrPersonLookupRequests, ocrSignerLookupRequests } from "../../../src/models/workflows/ocr/lookup.js";
 import { OcrPageOutcomeSchema, bindManualOcrPageReading, accountOcrPages } from "../../../src/models/workflows/ocr/page-accounting.js";
 import { buildOcrReviewSeed, compactOcrReviewSeed } from "../../../src/models/workflows/ocr/review-seed.js";
 import { OCR_FORMS } from "../../../src/models/ocr/form-registry.js";
@@ -102,6 +102,13 @@ async function finishFixture(scope: Parameters<typeof completed.bind>[0], record
 }
 
 describe("child-only OCR document graph", () => {
+  it("identifies only the registered OCR signer lookup origin", () => {
+    const edges = nodes.filter(node => node.kind === "child-run");
+    assert.deepEqual(edges.filter(node => isOcrSignerLookupDelegation(descriptor.id, node.edgeId)).map(node => node.id), ["lookup-signers"]);
+    assert.equal(isOcrSignerLookupDelegation("onboarding", "ocr-signers"), false);
+    assert.equal(isOcrSignerLookupDelegation(descriptor.id, "onboarding-i9-lookup"), false);
+  });
+
   it.each([
     { workflow: "OCR", descriptor: ocrModule.descriptor,
       steps: ["source-pages", "page-readings", "review-records", "identity-lookups", "signer-lookups", "approval"] },

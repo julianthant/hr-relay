@@ -234,6 +234,14 @@ failure shows no write attempt and both actions match the current run revision. 
 review sends no command. Child retries, batch retries and value corrections keep their own controls.
 Deletion clears the deleted run's Logs and Records selection after acknowledgment.
 
+For an Onboarding I-9 lookup failure, Logs show the catalog reason served from verified child
+evidence for the matching parent failure. Missing or mismatched evidence uses the parent failure's
+catalog message. The card shows the served write state alongside either message. The no-change
+footer applies to the failed step. Retry step opens Rerun for the eligible parent attempt through
+the Start plan. After a replacement starts, the earlier attempt remains available in the attempt
+history with its failure evidence. [OCR child Retry](#ocr-records) uses the failed child's own Logs
+and authority.
+
 The served branch uses `useDashboardDay` only when the composition has served data sources.
 Loading has a Queue skeleton; invalid date, failed read, empty workflow catalog, and unavailable
 workflow retain distinct messages. A loaded row does not authorize a command by itself. Served
