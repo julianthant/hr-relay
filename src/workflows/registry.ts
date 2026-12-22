@@ -1,3 +1,4 @@
+import { assertRowSelection } from "../workflow-kit/validation/row-selection.js";
 import { bindWorkflowDelegationTargets, descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../workflow-kit/workflow.js";
 import { registration as crmDocDownload } from "./crm-doc-download/index.js";
 import { registration as emergencyContact } from "./emergency-contact/index.js";
@@ -57,6 +58,7 @@ export function createWorkflowDescriptorRegistry(
     descriptorRuntimeNodes(descriptor).flatMap(node => node.kind === "child-run" ? [String(node.target.id)] : []),
   ]));
   bindWorkflowDelegationTargets([...all.values()]);
+  for (const descriptor of all.values()) assertRowSelection(descriptor);
 
   return Object.freeze({
     descriptors,

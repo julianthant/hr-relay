@@ -118,6 +118,9 @@ it("keeps General and Account controls read-only from keyboard navigation in a s
   const { effects, popup } = await openSettings(async () => ({ ...INSTALLED, scenario: "everyday" }));
   assert.equal(settingsContent().textContent?.match(/Sample dashboard is read-only/gu)?.length, 1);
   assert.equal(settingsContent().getAttribute("aria-describedby"), "settings-access-notice");
+  const heading = settingsContent().querySelector(".ds-page-heading");
+  assert.ok(heading?.querySelector("#settings-access-notice"), "the notice belongs to the page heading");
+  assert.ok(settingsContent().textContent?.trimStart().startsWith("General"), "the title comes before the notice");
   const fullAccess = control('[data-settings-path="assistant.fullAccess"] input');
   assert.ok(fullAccess.matches(":disabled"));
   assert.match(fullAccess.closest(".ds-switch-row")?.textContent ?? "", /Full access/u);

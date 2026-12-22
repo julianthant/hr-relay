@@ -381,7 +381,7 @@ Queue rows and the Logs header use the same plain DRY RUN badge before the statu
 
 Queue rows draw no subtitle. A group's count chip carries its size ("12/12"). A batch with a
 cancelled member uses "1 of 2 done" so the count distinguishes completed people from the full batch.
-Queue group headings (Needs you, Active, Finished today) are a label, a count pill and a hairline rule; under Finished today a separate dashed "Today:" box holds the outcome breakdown. A run card draws its title on the left and truncating, and the labels (test, dry run, warning count, status, member count) on the same line at the right; a long title gives way before the labels wrap. A run with one member keeps the member table like any group or batch. The selected card keeps the card fill and takes the loud border only. The search palette's filters (All, Actions, Runs, Workflows, Spreadsheets) are one row at the bottom, after the results, under a top border. Every page title, Settings and Analytics alike, is the 20px `pageTitle` step with no per-page size. A day with no runs shows one title, "No runs on this day", and the Start run button.
+Queue group headings (Needs you, Active, Finished today) are a label, a count pill and a hairline rule; under Finished today a separate dashed "Today:" box holds the outcome breakdown. A run card draws its title on the left and truncating, and the labels (test, dry run, warning count, status, member count) on the same line at the right; a long title gives way before the labels wrap. A run with one member keeps the member table like any group or batch. A member with an OnBase result shows it under the save status, at the right, so the name keeps half the row. The selected card keeps the card fill and takes the loud border only. The search palette's filters (All, Actions, Runs, Workflows, Spreadsheets) are one row at the bottom, after the results, under a top border. Every page title, Settings and Analytics alike, is the 20px `pageTitle` step with no per-page size. A day with no runs shows one title, "No runs on this day", and the Start run button.
 The queue column is `--ds-w-queue-column` (360px, the smallest width where a running card's footer fits; 336px below 1100px window width, where the footer also drops the run id). A running card's footer has Pause beside Cancel; a batch footer has only the selected person's actions. Queue footers stay on one line. They show time, `#attempt`, trace text, and duration. Context about
 how a run was created belongs in its information disclosure. Clicking anywhere on a member line selects
 that member. Its name remains a keyboard-accessible button without a hover underline. Logs group ordered action entries
@@ -401,6 +401,10 @@ the last item is passive text. Wizard Back changes stages, while dismissal close
 hold aligned peer facts, and short chips carry facts that tolerate truncation.
 The workflow rail groups workflows under category headings, each with its own icon, and keeps a heading even over a single workflow of the same name. A row is plain text. Each row's start button is named `Start run: <workflow>`, matching its tooltip. Collapsed, each workflow shows its initials with its full name as accessible name. A short accent line beside the current workflow stays visible when focus moves to another tile.
 The Baton mark appears only in the setup title: the 24 px accent symbol, then "Relay" at 23 px medium. Larger setup headers scale that pair together. The sidebar header is the Relay wordmark alone, at 23 px medium, beside the notifications bell and search. `favicon.svg` and the desktop icon sources come from `surfaces/shell/app-logo.ts`.
+
+### Page top
+
+Start a data page with `PageHeading`: the title and the page's one main action, then any page notice. Add a one-line description only when the operator needs it to act. The toolbar and content follow. A page notice sits below the title, so titles start at the same height on every page. Do not repeat the page title as a section title. When the page is empty, its main action moves into the empty state.
 
 ### Settings and setup
 
@@ -476,7 +480,7 @@ Every manual choice or input is one `DecisionCard` (`surfaces/run-detail/logs/de
 - When an assistant answer includes check evidence, a blue **Check in UCPath** link sits below the answered line and opens the check run's Logs on its recorded day.
 - Picking one of several records has no card box. The step's own page card that lists them ("Search results") switches to mode Pick:
   - The icon column becomes the selection mark (an empty circle; a checked circle in the info colour when chosen), and the chosen row takes the selected surface.
-  - Columns wrap; no value is cut off (operator decision on #795).
+  - Columns wrap between words. Department takes the spare width. When the words still do not fit, only Department, heading and cells, breaks inside a word, so names and employee IDs stay whole and the HR status stays in view at 1024 px. No value is cut off (operator decision on #795). A table that still does not fit scrolls sideways.
   - A status that needs attention (On leave) takes the warning colour.
   - Under the card comes the question as a step line, then Confirm (primary) and Cancel run, the same buttons as every decision. Confirm stays disabled until a row is chosen.
 - The last row of every pick is a fill row for the operator's own value. There is no "None of these" row: typing a value selects the fill row and clears any picked row, and picking a row clears the typed value. Confirm stays disabled until a typed value is valid. A typed employee ID is asked for only here, when Relay cannot find the person. A typed employee ID is never matched against the rows: Relay looks that ID up in a run that replaces this one, and the operator confirms the person it finds.
@@ -590,7 +594,7 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
   Back and the breadcrumb keep an unconfirmed save or mapping copy pending while returning to the
   library. Reopening in the same dashboard session restores the held draft. Reload saved columns
   checks the earlier write. Later edits stay visible as unsaved when Reload confirms the earlier write.
-- Analytics: Runs is the one chart, stacked bars in the Done, Failed and Needs attention status colours, under five figures that double as its legend. Each Workflows row carries a thin result bar in the same colours; Messages and Proposed actions are small neutral lines. Counts and times in one row come from the same runs.
+- Analytics: Export sits beside the page title because it exports the whole report; the period and workflow filters stay in the toolbar. A failed export says so in a warning `Banner` above the report. Runs is the one chart, stacked bars in the Done, Failed and Needs attention status colours, under five figures that double as its legend. Each Workflows row carries a thin result bar in the same colours; Messages and Proposed actions are small neutral lines. Counts and times in one row come from the same runs.
 - Analytics refresh keeps the active refusal or the loaded Runs and Logs controls mounted during a same-authority reset. Actions that depend on the old result stay blocked until the current read settles.
 - The bell opens Notifications in its own popover and leaves the workflow rail in place. Storage
   notices keep their details in Notifications. Items of the same kind and subject fold into one with a count
@@ -678,6 +682,7 @@ Composition and gallery references are in [the dashboard gallery guide](src/dash
 - Use one row pattern for fixed and editable Run Options, with a fixed value’s reason visible.
 - Derive visible form-group membership and numbering together; a workflow that declares no flags shows no empty flags group.
 - Offer spreadsheet intake from its declared capability and show only reachable launcher stages.
+- In spreadsheet intake, show names, reasons and next steps in plain words. Put fingerprints, layout IDs and reason codes in the info pop-up beside them, never in the text.
 - Move labels and shared file-limit text with an upload control; intake routes always identify a real session.
 - Use `TakeoverFrame` for a full-page replacement and keep nested Settings sections free of duplicate takeover chrome.
 - Preserve arrival focus and restore the launching control or main region when a takeover closes. When access is lost with a run confirmation or rename dialog open, close the dialog and return focus to the launching control or main region.

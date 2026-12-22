@@ -20,7 +20,7 @@ import { isAdmittedUnsettled, replay } from "./command-replay.js";
 import { executeResolveGate } from "./gate-command.js";
 import { executeIntake, type IntakeProjectionResolver } from "./intake-commands.js";
 import { executeNotification, notificationCommandReceipt } from "./notification-commands.js";
-import { pauseApplication, lifecycleRun, editableReview, reviewRefusalText, requireRun, requireStoredRunWorkflow, type WorkflowDescriptorResolver } from "./run-command-context.js";
+import { pauseApplication, lifecycleRun, editableReview, reviewRefusalText, requireRun, requireStoredRunContract, requireStoredRunWorkflow, type WorkflowDescriptorResolver } from "./run-command-context.js";
 import { executeBump, executeCancel, executeDelete, executePauseResume, executeRetry } from "./run-lifecycle-commands.js";
 import { executePresentation } from "./run-rename-command.js";
 import { executeSettings, executeSettingsCommand, type SettingsApplicationExecutor, type SettingsCommitted } from "./settings-command.js";
@@ -89,7 +89,7 @@ function resolveWorkbook(dependencies: CommandKernelDependencies, repositories: 
   switch (request.type) {
     case "resolve-workbook-reference-row": {
       if (dependencies.workbookRows?.resolveReference === undefined) return reject(request, "capability-unavailable", "Workbook reference row choices are unavailable.");
-      requireStoredRunWorkflow(dependencies, request, requireRun(repositories, request, request.target.runId));
+      requireStoredRunContract(dependencies, request, requireRun(repositories, request, request.target.runId));
       const result = dependencies.workbookRows.resolveReference(repositories, request, now);
       if ("state" in result) return applied(request, [{ family: "gate", runId: request.target.runId, gateId: request.target.gateId }, runTarget(request.target.runId)], []);
       return executeResolveGate(dependencies, repositories, {

@@ -35,7 +35,7 @@ function attachmentRow({ id, name, stage }: AssistantFile, retry: (() => void) |
     <button className="hub-icon" type="button" aria-label={`Remove attachment ${name}`} onClick={remove}><X aria-hidden /></button></div>;
 }
 
-function CapturedRows({ preview }: { preview: boolean }) {
+export function CapturedRows({ preview }: { preview: boolean }) {
   const capture = useSyncExternalStore(worksheetCapture.subscribe, worksheetCapture.read, worksheetCapture.read);
   if (preview || capture === undefined) return null;
   const { label, refusal } = capture;

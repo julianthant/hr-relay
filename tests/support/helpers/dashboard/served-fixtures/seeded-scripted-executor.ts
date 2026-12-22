@@ -44,8 +44,6 @@ export interface ScriptedExecutor {
 
   submission(script: ScriptedWorkflow, subject: string): Promise<Record<string, unknown>>;
 
-  ocrApproval(rootRunId: string): Record<string, unknown>;
-
   approveOcrReviews(request: SeededRequest, now: string, rootRunId: string): Promise<void>;
 
   i9Reference(): ScriptedReference;
@@ -152,8 +150,8 @@ async function observeRun(current: Driven, execute: Runtime["execute"], clock: T
 }
 
 function ocrCommands({ database, clock }: ExecutorDeps) {
-  const ocrApproval = (rootRunId: string, ocrRunId?: string): Record<string, unknown> => {
-    const ocr = database.authority.runs.listChildren(rootRunId).find(child => child.envelope.workflow === "ocr" && (ocrRunId === undefined || child.envelope.runId === ocrRunId));
+  const ocrApproval = (rootRunId: string, ocrRunId: string): Record<string, unknown> => {
+    const ocr = database.authority.runs.listChildren(rootRunId).find(child => child.envelope.workflow === "ocr" && child.envelope.runId === ocrRunId);
     const review = ocr === undefined ? undefined : database.authority.ocrReviews.latest(ocr.envelope.runId);
     if (ocr === undefined || review === undefined) throw new Error(`scripted run ${rootRunId} has no OCR review to approve`);
     const commandId = randomUUID();
@@ -182,7 +180,7 @@ function ocrCommands({ database, clock }: ExecutorDeps) {
         const eid = script.assertedEid?.(Object.fromEntries(record.fields.answers.map(answer => [answer.path, answer.state === "read" ? answer.raw : undefined])));
         if (eid === undefined) throw new Error(`the script asserts no employee ID for OCR record ${recordId}`);
         const result = CommandResultSchema.parse(await request("/api/v1/commands", { ...operatorCommand(now), family: "ocr-review", type: "correct-ocr-record",
-          target: { runId: ocrRunId, expectedRevision: review.revision }, payload: { recordId, fields: record.fields, assertedEid: eid } }));
+          target: { runId: ocrRunId, expectedRevision: review.revision }, payload: { recordId, fields: record.fields, assertedEid: eid, contactAddress: script.contactAddress } }));
         if (result.state !== "applied") throw new Error(`the scripted OCR correction was ${result.state}: ${JSON.stringify(result)}`);
       }
       const result = CommandResultSchema.parse(await request("/api/v1/commands", ocrApproval(rootRunId, ocrRunId)));
@@ -190,7 +188,7 @@ function ocrCommands({ database, clock }: ExecutorDeps) {
     }
   };
 
-  return { ocrApproval, approveOcrReviews };
+  return { approveOcrReviews };
 }
 
 export function createScriptedExecutor(deps: ExecutorDeps): ScriptedExecutor {

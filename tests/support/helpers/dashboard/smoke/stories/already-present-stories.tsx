@@ -30,7 +30,7 @@ function members(): QueueSurfaceWire {
       target: { ...link, runId: save, workflowId: "emergency-contact-member", label: LABEL, status: "done" },
       filing: { ...person.filing, current } };
   });
-  return queueStoryRow("done", 60, { surfaceKind: "operation", panelKind: "group", title: "Emergency Contact scan", dryRun: true,
+  return queueStoryRow("done", 60, { surfaceKind: "operation", panelKind: "group", workflowId: "emergency-contact", title: "Emergency Contact scan", dryRun: true,
     memberRunIds: records.flatMap(record => record.childRunIds), memberRollup: { total: PEOPLE.length * 2, terminal: PEOPLE.length * 2, failed: 0 },
     memberPreview: { state: "present", value: PEOPLE[0].title },
     recordMembers: { runIds: records.flatMap(record => record.childRunIds), members: records }, actions: [] });
