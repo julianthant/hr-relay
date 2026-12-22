@@ -3,7 +3,7 @@ import { z } from "zod";
 import { operatorValueSpans } from "../../references.js";
 import { workflowWords } from "../../workflow-selection.js";
 import { AssistantWorkflowFactSchema, type AssistantWorkflowFact } from "./facts.js";
-import { codeHelp, codeLabels, helpTopics, readinessErrorHelp } from "./help-corpus.js";
+import { codeHelp, codeLabels, helpTopics, isUpperCodeLabel, readinessErrorHelp } from "./help-corpus.js";
 
 const Match = z.strictObject({
   title: z.string(),
@@ -60,12 +60,15 @@ function settled(found: readonly HelpMatch[]): SearchResult {
   return { status: "ambiguous", matches, question: `Do you mean ${matches.map(entry => entry.title).join(" or ")}?` };
 }
 
+const topicMatch = ({ title, source, detail }: Omit<HelpMatch, "workflowId" | "start">): HelpMatch => ({ title, source, detail, workflowId: null, start: null });
+
 function exactHelp(text: string): SearchResult | undefined {
-  const sentence = readinessErrorHelp(text), codes = codeLabels(text);
-  if (sentence === undefined && codes.length === 0) return undefined;
-  const topics = sentence === undefined ? codes.map(codeHelp) : [sentence];
-  const matches = topics.flatMap(topic => topic === undefined ? [] : [{ title: topic.title, source: topic.source, detail: topic.detail, workflowId: null, start: null }]);
-  return matches.length === topics.length ? settled(matches) : missing();
+  const sentence = readinessErrorHelp(text);
+  if (sentence !== undefined) return settled([topicMatch(sentence)]);
+  const codes = codeLabels(text).map(token => ({ token, topic: codeHelp(token) })).filter(({ token, topic }) => topic !== undefined || isUpperCodeLabel(token));
+  if (codes.length === 0) return undefined;
+  const topics = new Map(codes.flatMap(({ topic }) => topic === undefined ? [] : [[topic.title, topicMatch(topic)] as const]));
+  return codes.some(({ topic }) => topic === undefined) ? missing() : settled([...topics.values()]);
 }
 
 export function searchHelp(value: string, facts: readonly AssistantWorkflowFact[], screen?: AssistantScreen): SearchResult {

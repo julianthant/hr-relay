@@ -2,17 +2,15 @@ import { z } from "zod";
 import { FingerprintSchema, IsoInstantSchema, PositiveIntSchema } from "../../../rules/identity/ids.js";
 import { ASSISTANT_ATTACHMENTS_PER_SEND, AssistantAttachmentNameSchema } from "./attachments.js";
 import { DisplayText, FailureCode } from "./vocabulary.js";
-
 import { AssistantMessageRoleSchema } from "../primitives.js";
 
-export const AssistantScreenSchema = z.enum(["run-checks", "run-logs", "queue", "spreadsheets", "explorer", "analytics"]);
+const AssistantScreenSchema = z.enum(["run-checks", "run-logs", "queue", "spreadsheets", "explorer", "analytics"]);
 export type AssistantScreen = z.infer<typeof AssistantScreenSchema>;
 
 export const AssistantRequestSchema = z.strictObject({
   conversationId: z.uuid(), expectedRevision: z.number().int().positive(), messageId: z.uuid(),
   screen: AssistantScreenSchema.optional(),
   message: z.string().min(1).max(4000), subjectRef: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/u).optional(),
-
   attachments: z.array(z.uuid()).min(1).max(ASSISTANT_ATTACHMENTS_PER_SEND).refine(ids => new Set(ids).size === ids.length).optional(),
 });
 

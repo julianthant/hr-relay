@@ -1,6 +1,21 @@
+import { NEUTRAL_PERSON_PREFERENCES } from "../../../../models/config/person-preferences.js";
+import { ASSISTANT_MODEL_COMMAND } from "../../../../models/dashboard/assistant.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
+import { DECISION_CATALOG, MARK_READ_BACK_FAILED, PARKED_WRITE_RECORDS } from "../../../runs/decisions/decision-catalog.js";
 
 type Topic = Readonly<{ title: string; source: string; terms: string; detail: string }>;
+
+function sourced<T>(value: T | undefined, name: string): T {
+  if (value === undefined) throw new Error(`Assistant help source is missing: ${name}`);
+  return value;
+}
+
+const { bindings } = NEUTRAL_PERSON_PREFERENCES.shortcuts;
+const SEARCH_KEY = sourced(bindings.search[0], "search shortcut");
+const START_KEY = sourced(bindings.start[0], "start shortcut");
+const UNKNOWN_WRITE = DECISION_CATALOG["write-unknown"];
+const CHECK_WRITE_AGAIN = sourced(UNKNOWN_WRITE.options.find(option => option.id === "check-again"), "check-again option").label;
+const EXAMPLE_WRITE = sourced(PARKED_WRITE_RECORDS["ucpath/create-termination"], "termination write record");
 
 export const helpTopics: readonly Topic[] = [
   { title: "Find a workflow", source: "Dashboard → Workspace rail → Workflows",
@@ -8,7 +23,7 @@ export const helpTopics: readonly Topic[] = [
     detail: "Choose a workflow in the workspace rail to see its queue and Start run control. Settings → Explorer shows workflow steps, run options and field sources." },
   { title: "Search across dates", source: "Dashboard → Workspace rail → Search",
     terms: "global search across days dates find run filter",
-    detail: "Open Search in the workspace rail (or press / by default) to jump to actions, workflows, spreadsheets and retained runs across dates." },
+    detail: `Open Search in the workspace rail (or press ${SEARCH_KEY} by default) to jump to actions, workflows, spreadsheets and retained runs across dates.` },
   { title: "Queue", source: "Dashboard → Queue",
     terms: "queued pending running pause resume cancel delegated rows date filter sort status",
     detail: "Choose a workflow in the workspace rail and use Options in the Queue header to set Date, Sort by, Status or Attention first. Select a row to open its Logs. Row actions depend on the run's current state." },
@@ -17,13 +32,13 @@ export const helpTopics: readonly Topic[] = [
     detail: "Select a run in Queue to open its Logs, timeline, step details, decisions and retained evidence. Use More actions to rerun, copy or download logs, or open OCR Records when served. Missing evidence cannot establish the outcome of a write." },
   { title: "Start or rerun", source: "Dashboard → Queue → Start run or Rerun",
     terms: "start run rerun retry launch preview upload input",
-    detail: "Use Start run in the Queue header (or press r by default) for fresh input, or choose Rerun from an eligible Queue row or a run's Logs More actions menu. The dialog walks through Input, options, Steps when customized, and Checks." },
+    detail: `Use Start run in the Queue header (or press ${START_KEY} by default) for fresh input, or choose Rerun from an eligible Queue row or a run's Logs More actions menu. The dialog walks through Input, options, Steps when customized, and Checks.` },
   { title: "Run checks", source: "Run dialog → Checks",
     terms: "preflight checks checking check again fix ready start failed warning",
-    detail: "Checks appears on the Start stage (and Steps when customizing) of the Start run or Rerun dialog. If results are unavailable, choose Check again. A fixable failure shows a button that opens the matching Settings field, and Ask Assistant opens Assistant while keeping your run. Start run stays disabled until checks finish with no failing check." },
+    detail: `Checks appears on the Start stage of the Start run or Rerun dialog. If results are unavailable, choose Check again. A fixable failure shows a button that opens the matching Settings field, and Ask Assistant opens Assistant while keeping your run. Start run stays disabled until checks finish with no failing check.` },
   { title: "Unknown write", source: "Queue → Run → Logs → Decision",
-    terms: "unknown write unknown submit parked save not saved transaction check again",
-    detail: "If a write is parked or unknown, open its Did the write save? decision in Logs and choose Check again, Saved (which Relay verifies first and may need a transaction number), or Not saved, write it again. An unknown submit is never retried automatically." },
+    terms: "unknown write unknown submit parked save not saved transaction check again read back failed mark as failed",
+    detail: `If a write is parked or unknown, open its decision in Logs. The title names the record and system, such as Did the ${EXAMPLE_WRITE.record} save in ${EXAMPLE_WRITE.system}?, or reads ${UNKNOWN_WRITE.title} when Relay has no record name. Choose ${CHECK_WRITE_AGAIN}, the Saved choice (Relay verifies first and may ask for a transaction number) or the Not saved choice, which writes it again. If the write saved but its read-back failed, the title says so and the decision can also offer ${MARK_READ_BACK_FAILED.label}. The decision shows only the choices that apply. An unknown submit is never retried automatically.` },
   { title: "Dry run", source: "Run dialog → Start → Dry run",
     terms: "dry run preview simulate mock commit submit finalization",
     detail: "When a served workflow supports dry run, turn on Dry run on the Start stage of Start run to fill and check steps without UCPath submission or Kuali finalization. Local run evidence can persist." },
@@ -38,10 +53,10 @@ export const helpTopics: readonly Topic[] = [
     detail: "Open Sessions console (and Add workers) in the workspace rail footer to view and manage browser workers. A read-only run started by the Assistant shows its own Stop control in the chat." },
   { title: "Keyboard shortcuts", source: "Settings → Keyboard",
     terms: "keyboard shortcut shortcuts hotkey keybind open assistant command j change send shortcut",
-    detail: "Open Settings → Keyboard (under Help) to search, edit or reset shortcuts including Search (/), Start run (r), Open assistant (Command-J when unclaimed) and Send shortcut. The Assistant launcher tooltip shows the assigned shortcut." },
+    detail: `Open Settings → Keyboard (under Help) to search, edit or reset shortcuts including Search (${SEARCH_KEY}), Start run (${START_KEY}), Open assistant (Command-J when unclaimed) and Send shortcut. The Assistant launcher tooltip shows the assigned shortcut.` },
   { title: "ChatGPT and model settings", source: "Settings → General → Assistant",
     terms: "settings general chatgpt account openai api key subscription access model effort assistant model",
-    detail: "In Settings → General → Assistant, connect or disconnect your ChatGPT account and choose Assistant access (Subscription, or API key when available on this copy). Use the model picker in the Assistant composer or /model to choose the model and thinking effort." },
+    detail: `In Settings → General → Assistant, connect or disconnect your ChatGPT account and choose Assistant access (Subscription, or API key when available on this copy). Use the model picker in the Assistant composer or ${ASSISTANT_MODEL_COMMAND} to choose the model and thinking effort.` },
   { title: "Action approval", source: "Assistant composer → Approval",
     terms: "full access ask before every action approval permissions consent yes proposal stop",
     detail: "The composer defaults to Ask before every action, where proposals wait for your typed yes. Turn on Full access in Settings → General → Assistant to enable the Full access option in the composer, which lets the Assistant start supported dry runs without asking." },
@@ -56,10 +71,10 @@ export const helpTopics: readonly Topic[] = [
     detail: "Open Settings → Spreadsheets (or choose Spreadsheets in Search) to browse, search, filter and import workbooks, view sheets and edit column mappings." },
   { title: "Explorer", source: "Settings → Explorer",
     terms: "explorer workflow definition review spec options field sources",
-    detail: "Open Settings → Explorer (or choose Explorer in Search) and pick a workflow to browse its run options, workflow steps, decisions and field sources." },
+    detail: "Open Settings → Explorer (or choose Explorer in Search) and pick a workflow to browse its run options, workflow steps, decisions and field sources. Assistant is hidden when Explorer is opened from Settings or Search." },
   { title: "Analytics", source: "Settings → Analytics",
     terms: "analytics activity report typical time breakdown",
-    detail: "Open Settings → Analytics (or choose Analytics in Search) to view run results, typical run time, workflow breakdowns and Assistant usage over a 7d, 30d or 90d period, and open matching runs." },
+    detail: "Open Settings → Analytics (or choose Analytics in Search) to view run results, typical run time, workflow breakdowns and Assistant usage over a 7d, 30d or 90d period, and open matching runs. Assistant is hidden when Analytics is opened from Settings or Search." },
   { title: "Stale Assistant context", source: "Dashboard → Assistant",
     terms: "ASSISTANT_CONTEXT_STALE out of date stale reload",
     detail: ERROR_CATALOG.ASSISTANT_CONTEXT_STALE.text },
@@ -81,11 +96,17 @@ export function readinessErrorHelp(query: string): Topic | undefined {
 }
 
 const CODE_LABEL = /(?<![\p{L}\p{N}_])[\p{L}\p{N}]+(?:_+[\p{L}\p{N}]+)+(?![\p{L}\p{N}_])/gu;
+const UPPER_CODE_LABEL = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/u;
 
 export function codeLabels(query: string): readonly string[] {
-  return [...new Set((query.match(CODE_LABEL) ?? []).map(code => code.toUpperCase()))];
+  return [...new Set(query.match(CODE_LABEL) ?? [])];
+}
+
+export function isUpperCodeLabel(token: string): boolean {
+  return UPPER_CODE_LABEL.test(token);
 }
 
 export function codeHelp(code: string): Topic | undefined {
-  return readinessErrorHelp(code) ?? helpTopics.find(topic => topic.terms.split(" ").includes(code));
+  const upper = code.toUpperCase();
+  return readinessErrorHelp(upper) ?? helpTopics.find(topic => topic.terms.split(" ").includes(upper));
 }

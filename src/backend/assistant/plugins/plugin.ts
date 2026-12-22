@@ -9,15 +9,11 @@ export interface AssistantToolContext {
   readonly screen?: AssistantScreen;
   readonly references: AssistantReferenceTable;
   readonly actorId: string;
-
   readonly conversationId: string;
-
   readonly operatorText: string;
-
   readonly selectWorkflow?: (value: string) => string;
   readonly editReads?: Map<string, string>;
   assertCurrent(): void;
-
   assertRetainedCurrent(): void;
 }
 interface AssistantToolIdentity {
@@ -29,7 +25,6 @@ interface AssistantToolIdentity {
 export interface AssistantReadTool extends AssistantToolIdentity {
   readonly kind: "read";
   readonly output: z.ZodType;
-
   readonly privacy: readonly Readonly<{ path: string; origin: AssistantToolLeafOrigin }>[];
   invoke(argumentsValue: unknown, context: AssistantToolContext): Promise<JsonValue>;
 }
@@ -39,8 +34,11 @@ export interface AssistantSessionTool extends Omit<AssistantReadTool, "kind" | "
   request(argumentsValue: unknown, context: AssistantToolContext): Readonly<{ workflowId: string; entries: readonly string[] }>;
 }
 
-export type AssistantProposalDraft = Readonly<{ label: string; dryRun: boolean; options: AssistantProposalOptions | null; rows: readonly Omit<AssistantProposalRow, "id" | "ordinal">[];
-
+export type AssistantProposalDraft = Readonly<{
+  label: string;
+  dryRun: boolean;
+  options: AssistantProposalOptions | null;
+  rows: readonly Omit<AssistantProposalRow, "id" | "ordinal">[];
   effect: string;
   skipped?: readonly (readonly AssistantInline[])[];
   preview?: readonly (readonly AssistantInline[])[];
