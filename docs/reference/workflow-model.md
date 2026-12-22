@@ -225,8 +225,8 @@ Scenario-path helpers derive potential addresses; they do not prove scenario fil
 
 The workflow-ID boundary (`no-workflow-id-branches`) audits public, child-only and proof ids in
 generic code. Its `ALLOWED_SITES` list admits each known file (or the dashboard mocks folder) for
-named ids with a reason: dry-run targets, the OCR record service, Daily Records identity and batch
-grouping, Separations identity folds and the preview mocks. A new id in any other generic file, a stale entry or a missing reason fails. Explorer derives contract and
+named ids with a reason: dry-run targets, the OCR record service, Separations identity
+folds and the preview mocks. A new id in any other generic file, a stale entry or a missing reason fails. Explorer derives contract and
 implementation directories from the bound store's kind and namespace.
 These references admit no new workflow dispatch or public start.
 
