@@ -229,7 +229,7 @@ function taskCheckpoint(context: RebuildContext, dependency: Extract<RuntimeFlow
   const { repositories, run, attempt } = context;
   const latest = conditionSource ? originalCheckpoint(repositories, run, id, run.claimGeneration)
     : readRunCheckpoint(repositories, run.envelope, id, true);
-  const readAgain = dependency.replay === "always-rerun" || latest?.runId === run.envelope.runId && latest.claimGeneration === run.claimGeneration;
+  const readAgain = dependency.replay === "always-rerun" || latest?.runId === run.envelope.runId && Number(latest.claimGeneration) === Number(run.claimGeneration);
   if (attempt?.status === "parked" && (context.arm === "operator-confirmed-saved" || readAgain)) {
     const original = context.history(attempt).get(id)?.at(-1);
     return original === undefined ? undefined : repositories.runCheckpoints.get(original.checkpoint);

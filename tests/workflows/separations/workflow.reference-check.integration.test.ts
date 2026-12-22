@@ -181,7 +181,7 @@ describe("Separations composition with a reference spreadsheet", () => {
     const missing = () => f.spreadsheet("Badge list", "Issued", ["eid"], [["10000009"]]);
     const renamed = () => f.spreadsheet("Separations roster", "People", ["fullName", "eid"], [[ROW_ONLY_NAME, COMPOSITION_EID]]);
     const parkedAt = (run: RunRecord) => run.lifecycle.state === "parked-gate" ? String(run.lifecycle.gateId) : run.lifecycle.state;
-    return { ...f, commits, begin, writeIntents, holding, missing, renamed, parkedAt, searches, ucpath, kuali };
+    return { ...f, commits, begin, writeIntents, holding, missing, renamed, parkedAt, searches, ucpath, kuali, systemClock: clock };
   }
 
   it("stops before searching UCPath when the Kuali document has no Employee ID", async () => {
@@ -334,6 +334,7 @@ describe("Separations composition with a reference spreadsheet", () => {
       c.kuali.commitFinalizationDoesNotPersist = true;
       c.kuali.readBackThrows = new Error("Synthetic lost Kuali read-back");
     } });
+    c.systemClock.setWall(c.clock.now());
     const started = c.begin([], false, [...OMIT_KRONOS, { step: "pending-termination", facts: {} }]);
     const parked = await c.execute(started);
     assert.ok(parked.lifecycle.state === "parked-write", JSON.stringify(parked.lifecycle));
@@ -362,6 +363,7 @@ describe("Separations composition with a reference spreadsheet", () => {
     c.ucpath.rows.push({ transactionId: "T009000777", emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending", startDate: "06/15/2026",
       displayedName: COMPOSITION_UCPATH_NAME });
     c.ucpath.employmentRecords.push({ transactionId: "T009000777", emplRecord: "0" });
+    c.systemClock.setWall(c.clock.now());
     const started = c.begin([]);
     const parked = await c.execute(started);
     assert.ok(parked.lifecycle.state === "parked-write", JSON.stringify(parked.lifecycle));

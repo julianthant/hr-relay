@@ -187,7 +187,10 @@ function validateRecoveryTarget({ absenceOperator, commitContract, recheckKeyDig
   if (absenceOperator !== undefined && commitContract.writeSafety.idempotency.recoveryAbsence.kind === "unprovable") {
     throw new Error(commitContract.writeSafety.idempotency.recoveryAbsence.reason);
   }
-  if (recheckKeyDigest !== undefined && recheckKeyDigest !== intent.idempotencyKeyDigest) throw new Error("parked-write-recheck-target-drift");
+  if (recheckKeyDigest !== undefined && recheckKeyDigest !== intent.idempotencyKeyDigest) {
+    const drift = new Error("parked-write-recheck-target-drift");
+    throw absenceOperator === undefined ? drift : new OriginalInputUnconfirmedError(drift);
+  }
 }
 
 function requireReadOwner(repositories: RecoveryDeps["authority"]["authority"], { context }: InlineRecoveryInput) {

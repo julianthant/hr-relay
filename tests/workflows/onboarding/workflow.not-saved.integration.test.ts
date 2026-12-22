@@ -31,7 +31,7 @@ function loseRemoteRecord({ i9 }: Harness) {
   };
 }
 
-async function parkedSave(options: { crmEmail?: string }, lose: (h: Harness) => void) {
+async function parkedSave(options: { crmReadFails?: boolean }, lose: (h: Harness) => void) {
   const h = await world.executionFixture(false, Object.assign(options, { match: "unique" as const, selectedRow: true as const }));
   lose(h);
   const root = h.start();
@@ -74,22 +74,22 @@ describe("Not saved on an Onboarding save behind earlier saves", () => {
     assert.equal(h.hire.rows.length, 1);
   });
 
-  it("keeps the hire waiting without a look-up while CRM shows another email, and saves once after it is back", async () => {
-    const options: { crmEmail?: string } = {};
+  it("asks to try again without a look-up while the CRM record cannot be read, and saves the hire once after it can", async () => {
+    const options: { crmReadFails?: boolean } = {};
     const { h, root, run, writeIntentId } = await parkedSave(options, loseHire);
     const before = commits(h);
     const probes = h.hire.events.filter(event => event === "probe:hire").length;
-    options.crmEmail = "changed@example.test";
+    options.crmReadFails = true;
     answerNotSaved(h, run);
     const held = (await h.rawExecution.execute(root, signal())).run;
     assert.ok(held?.lifecycle.state === "parked-write", JSON.stringify(held?.lifecycle));
     assert.equal(held.lifecycle.writeIntentId, writeIntentId);
     const intent = h.database.authority.writeIntents.get(writeIntentId);
     assert.ok(intent?.status === "parked" && intent.recheck === undefined && intent.generation === 1);
-    assert.equal(intent.message, "Relay cannot confirm the earlier results of this run, so nothing was saved again. Finish this record in UCPath.");
+    assert.equal(intent.message, "Relay could not check the earlier results of this run, so nothing was saved again. Try again.");
     assert.deepEqual(commits(h), before);
     assert.equal(h.hire.events.filter(event => event === "probe:hire").length, probes);
-    delete options.crmEmail;
+    delete options.crmReadFails;
     answerNotSaved(h, held);
     const done = await h.rawExecution.execute(root, signal());
     assert.ok(done.run?.lifecycle.state === "terminal" && done.run.lifecycle.outcome === "done", JSON.stringify(done.run?.lifecycle));
