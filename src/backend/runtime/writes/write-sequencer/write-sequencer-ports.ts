@@ -57,7 +57,7 @@ export interface WriteSequencerHooks {
 
 export interface WriteSequencerDependencies {
   readonly flushDiagnostics?: () => Promise<void>;
-  readonly lifecycle: Pick<WorkerRunLifecyclePort, "workerTransition">;
+  readonly lifecycle: Pick<WorkerRunLifecyclePort, "workerTransition" | "stopBeforeWrite">;
   readonly stores: TaskStoreRegistry;
   readonly authority: WriteSequencerAuthority;
   readonly sessions: TransactionSessionHost;

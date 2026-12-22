@@ -129,26 +129,28 @@ async function terminalize(base: ExecutionBase, failure: Failure) {
 }
 
 function prerequisiteHold(base: ExecutionBase) {
-  const { deps, runId, initial, nodes, envelope, getRun, requireOriginalClaim, checkCancellation, workerTransition, instant } = base;
+  const { deps, runId, initial, nodes, envelope, getRun, requireOriginalClaim, checkCancellation, workerTransition, instant, finishTaskStep } = base;
   const node = nodes.find(candidate => candidate.id === envelope.startAt);
   if (node?.kind !== "transaction") return;
   const request = deps.authority.withAuthorityTransaction?.(repositories => requestedParkedWriteRecheck(repositories, initial, node));
-  if (request?.command.type !== "recheck-write") return;
+  if (request === undefined) return;
   const { intent, command } = request;
-  return (failure?: Failure) => {
+  return (failure?: Failure, cancelled = false) => {
+    if (command.type !== "recheck-write" && !cancelled) return;
     const outcome = deps.authority.withAuthorityTransaction?.(repositories => {
       const run = getRun();
       requireOriginalClaim(run);
-      checkCancellation(run);
-      if (run.lifecycle.state !== "validating" && run.lifecycle.state !== "running") return;
+      if (!cancelled) checkCancellation(run);
       const stored = repositories.writeIntents.get(intent.writeIntentId);
-      if (stored?.status === "committed" && stored.resolution?.commandId === request.command.commandId) return;
+      if (stored?.status === "committed" || stored?.status === "retryable") return;
       const current = requestedParkedWriteRecheck(repositories, run, node);
       if (current === undefined || canonicalJsonStringify(current) !== canonicalJsonStringify(request)) throw new Error("recheck-hold-owner-changed");
       const now = instant();
-      const message = command.payload.operatorConfirmedSaved === true && failure?.code === "WRITE_BUILD_CHANGED"
-        ? SAVED_BUILD_CHANGED_MESSAGE : "The original evidence could not be verified. Check it before requesting another receipt lookup.";
+      const savedBuildChanged = command.type === "recheck-write" && command.payload.operatorConfirmedSaved === true && failure?.code === "WRITE_BUILD_CHANGED";
+      const message = cancelled ? "The run stopped before checking the save. Answer again to check it."
+        : savedBuildChanged ? SAVED_BUILD_CHANGED_MESSAGE : "The original evidence could not be verified. Check it before requesting another receipt lookup.";
       const { writeIntentId, generation } = intent;
+      if (cancelled) finishTaskStep("cancelled");
       repositories.writeIntents.parkRecheck({ writeIntentId, generation, expectedVersion: intent.version, commandId: request.command.commandId,
         code: "unknown", message, now, authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "authority-row", "recheck-prerequisite-unproved") });
       requireLifecycleApplied(workerTransition(run, { state: "parked-write", writeIntentId, intentGeneration: generation,
@@ -235,7 +237,7 @@ export async function executeClaimedRun(
   try {
     return await interpret(context, base);
   } catch (error) {
-    const interrupted = await handleInterruption(base, error);
+    const interrupted = await handleInterruption(base, error, () => hold?.(undefined, true));
     if (interrupted.state === "handled") return interrupted.outcome;
     const failure = interrupted.failure;
     if (!(failure instanceof RunContinuationRefusedError)) {
@@ -248,7 +250,7 @@ export async function executeClaimedRun(
         run: getRun(), failureId: deps.ids.uuid(), code: failure.code, problems: [failure.message], occurredAt: instant(),
       }));
     } catch (terminalFailure) {
-      const terminal = await handleInterruption(base, terminalFailure);
+      const terminal = await handleInterruption(base, terminalFailure, () => hold?.(undefined, true));
       if (terminal.state === "handled") return terminal.outcome;
       throw terminal.failure;
     }

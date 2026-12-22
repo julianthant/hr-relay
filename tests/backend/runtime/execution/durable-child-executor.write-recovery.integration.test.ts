@@ -556,3 +556,37 @@ it(`resumes an approved gate at its next node after a completed child with dryRu
   else assert.deepEqual(result.result.value, { transactionId: "T123456" });
 });
 }
+
+it("lets a child answer a parked save while its parent's cascade waits to settle", async () => {
+  const { database, clock, driver, execution, run } = await fixture();
+  const now = clock.now().toISOString();
+  const stopId = randomUUID();
+  driver.probeResults.push(absentProbeEvidence(now));
+  driver.afterCommitClickBeforeTaskSettlement = async () => {
+    const parent = database.authority.runs.get(run.envelope.runId);
+    assert.ok(parent);
+    assert.equal(execution.kernel.execute({ commandId: stopId, family: "run", type: "cancel", source: "dashboard",
+      requestedBy: "local-operator", requestedAt: now, target: { runId: parent.envelope.runId, expectedVersion: parent.version } }).state, "applied");
+    throw new Error("Save response lost");
+  };
+  assert.equal((await execution.step(run, world.SIGNAL)).outcome.state, "yielded-delegation");
+  const parked = await execution.step(run, world.SIGNAL);
+  assert.equal(parked.outcome.state, "parked-write");
+  const child = database.authority.runs.get(parked.run.envelope.runId);
+  assert.ok(child?.lifecycle.state === "parked-write" && child.cancelRequested);
+  assert.equal(database.authority.runs.get(run.envelope.runId)?.cancelRequested, true);
+  const intent = database.authority.writeIntents.get(child.lifecycle.writeIntentId);
+  assert.ok(intent?.status === "parked");
+  assert.equal(execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "recheck-write", source: "dashboard",
+    requestedBy: "local-operator", requestedAt: now, target: { runId: child.envelope.runId, expectedVersion: child.version,
+      writeIntentId: intent.writeIntentId, writeAttemptId: intent.currentAttemptId, intentGeneration: intent.generation, bindingProofDigest: intent.bindingProofDigest },
+    payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest, operatorConfirmedSaved: true } }).state, "applied");
+  driver.probeResults.push({ state: "present", proof: { transactionId: "T123456" } });
+
+  assert.equal((await execution.step(run, world.SIGNAL)).outcome.state, "done");
+  assert.equal(database.authority.writeIntents.get(intent.writeIntentId)?.status, "committed");
+  assert.equal(database.authority.writeAttempts.listByIntent(intent.writeIntentId).length, 1);
+  assert.equal(driver.events.filter(event => event.startsWith("commit-click:")).length, 1);
+  assert.equal(database.authority.dependencies.readiness(run.envelope.runId, "cancel").state, "ready");
+  assert.equal(database.authority.commands.get(stopId)?.type, "cancel");
+});

@@ -10,6 +10,7 @@ import { capturedInstantClock, type Clock } from "../../../rules/time/clock.js";
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
 import { deriveStableUuid, lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
+import { ParkedWriteAuditMismatchError } from "../../../rules/write-safety/parked-resolution.js";
 import { CatalogedError } from "../../../models/failures/cataloged-error.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { runClaim, type RunRecord } from "../../../models/run/record.js";
@@ -21,7 +22,8 @@ export class StartupCrashRecoveryRefusedError extends CatalogedError<"STARTUP_CR
   }
 }
 
-type CleanupCode = "RUN_CRASH_RESOURCES_RELEASED" | "RUN_STALE_QUEUE_CANCELLED" | "RUN_CRASH_WRITE_UNRESOLVED" | "RUN_SIGN_IN_HOLD_CANCELLED";
+type CleanupCode = "RUN_CRASH_RESOURCES_RELEASED" | "RUN_STALE_QUEUE_CANCELLED" | "RUN_CRASH_WRITE_UNRESOLVED" | "RUN_SIGN_IN_HOLD_CANCELLED"
+  | "RUN_STOPPED_WRITE_RECOVERY_UNPROVED";
 
 export function appendRecoveryNotification(repositories: AuthorityRepositories, code: CleanupCode, identity: unknown, { now, runId }: { now: string; runId?: string | undefined }): void {
   const fingerprint = sha256Hex(canonicalJsonStringify({ code, identity }));
@@ -59,6 +61,23 @@ function compareRunId(left: RunRecord, right: RunRecord): number {
   return leftId < rightId ? -1 : leftId > rightId ? 1 : 0;
 }
 
+function restoreStoppedWrites(input: RecoveryInput, repositories: AuthorityRepositories): void {
+  const parked = repositories.writeIntents.listParked();
+  const runIds = new Set(parked.flatMap(intent => intent.status === "parked" ? [intent.runId] : []));
+  for (const runId of runIds) {
+    const run = repositories.runs.get(runId);
+    if (run?.cancelRequested !== true || (run.lifecycle.state !== "queued"
+      && !(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled"))) continue;
+    try {
+      if (input.lifecycle.recoverStoppedWrite(run, input.lock)) continue;
+    } catch (error) {
+      if (!(error instanceof ParkedWriteAuditMismatchError)) throw error;
+    }
+    appendRecoveryNotification(repositories, "RUN_STOPPED_WRITE_RECOVERY_UNPROVED", { runId, version: run.version },
+      { now: input.clock.now().toISOString(), runId });
+  }
+}
+
 export function reconcileStartupCrash(input: RecoveryInput): void {
   reconcileInterruptedRuns(input, input.lock);
 }
@@ -69,6 +88,12 @@ export function reconcileStoppedStartupCrash(input: RecoveryInput): void {
 
 export function reconcileExitedWorker(input: RecoveryInput & { workerId: string }): void {
   reconcileInterruptedRuns(input, input.lock, input.workerId);
+}
+
+function isStalePristineQueue(repositories: AuthorityRepositories, run: RunRecord, clock: Clock): boolean {
+  return run.lifecycle.state === "queued" && run.pause === undefined && run.claimGeneration === 0
+    && searchPartitionDay(new Date(run.envelope.enqueuedAt)) < searchPartitionDay(clock.now())
+    && !hasStartupResume(repositories, run.envelope.runId, run.version);
 }
 
 function reconcileInterruptedRuns(input: RecoveryInput, lock: RuntimeLifetimeLock,
@@ -83,6 +108,7 @@ function reconcileInterruptedRuns(input: RecoveryInput, lock: RuntimeLifetimeLoc
     lock.assertHeld();
     if (machine.lifetime !== lock || admission.lifetime !== lock) throw new Error("crash-recovery-controller-mismatch");
     database.withAuthorityTransaction(repositories => {
+      if (workerId === undefined) restoreStoppedWrites(input, repositories);
       const runs = workerId === undefined
         ? repositories.runs.listNonTerminal().toSorted(compareRunId)
         : repositories.runs.listByWorker(workerId);
@@ -94,8 +120,7 @@ function reconcileInterruptedRuns(input: RecoveryInput, lock: RuntimeLifetimeLoc
             runId: run.envelope.runId, expectedVersion: run.version, claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration },
             now: clock.now().toISOString() }, lock));
           if (result.lifecycle.state === "parked-write") notify("RUN_CRASH_WRITE_UNRESOLVED", { runId: run.envelope.runId, version: run.version }, run.envelope.runId);
-        } else if (workerId === undefined && run.lifecycle.state === "queued" && run.pause === undefined && run.claimGeneration === 0
-          && searchPartitionDay(new Date(run.envelope.enqueuedAt)) < searchPartitionDay(clock.now()) && !hasStartupResume(repositories, run.envelope.runId, run.version)) {
+        } else if (workerId === undefined && isStalePristineQueue(repositories, run, clock)) {
           database.runLifecycle.assertPristineQueuedRun(run.envelope.runId, run.version);
           requireLifecycleApplied(lifecycle.transition({ commandId: lifecycleCommandId("startup-stale-queue", { runId: run.envelope.runId, version: run.version }),
             runId: run.envelope.runId, expectedVersion: run.version,

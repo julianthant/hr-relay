@@ -389,6 +389,18 @@ recovery probe therefore parks for:
 | `kuali/save-separation-finalization` | Exact action document, employee and finalization fields. |
 | `onbase/upload-import` | Complete stable document census, employee, document ID and matching PDF digest. Another unresolved import for the same employee and page keeps the write parked. |
 
+An unreadable OnBase repeat still holds Saved unless its original import identifies a different employee.
+
+An audited answer to a parked save supersedes an earlier Stop on that run. A parent can finish
+cancelling after the answered child settles. A member under a stopped cascade
+keeps the save receipt and ends cancelled when it reaches a new delegation. The stopped batch
+opens no new OnBase filing. Under a stopped cascade, **Not saved** settles the proved absence and
+submits nothing again: the intent stays `retryable` with its evidence and the run ends cancelled.
+Relay checks for the Stop after the absence settles and again inside the fence transaction. An
+`independent` delegation below the stopped run ends the cascade, so its writes may still be filed
+again. The operator's Retry of a finished filing is a new authorization and still files. If sign-out stops a recheck before the read settles,
+Relay returns the save to its waiting state for another answer.
+
 The hire read does not check the pay rate or compare the transaction action with the hire mode.
 When an exact termination number settles, the receipt still treats it as an independent read-back.
 The earlier-observation checkpoint scan runs inside the settlement transaction, so more retained history can lengthen the write lock.

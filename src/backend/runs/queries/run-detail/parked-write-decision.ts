@@ -1,6 +1,6 @@
 import type { ActionDescriptorWire } from "../../../../models/dashboard/actions.js";
 import type { DecisionInputWire, RunDecisionWire } from "../../../../models/dashboard/run-decision.js";
-import { PARKED_WRITE_RECORDS, SAVED_STAYS_PARKED_HINT, withdrawnFileAgainLabel, type ParkedWriteRecord } from "../../decisions/decision-catalog.js";
+import { BATCH_STOPPED_HINT, PARKED_WRITE_RECORDS, SAVED_STAYS_PARKED_HINT, withdrawnFileAgainLabel, type ParkedWriteRecord } from "../../decisions/decision-catalog.js";
 import { projectDecision } from "../../decisions/project-decision.js";
 
 export const READ_BACK_CHECK_KEY = "read-back-check-again";
@@ -11,7 +11,8 @@ function savedChoiceHint(action: ActionDescriptorWire | undefined, record: Parke
   return hasTransactionId ? { hint: "Relay verifies this number first." } : {};
 }
 
-export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCode: string; readBack: boolean; acceptsTransactionId: boolean; recordId?: string; system?: string }>,
+export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCode: string; readBack: boolean; acceptsTransactionId: boolean;
+  recordId?: string; system?: string; batchStopped?: boolean }>,
   actions: readonly ActionDescriptorWire[]): RunDecisionWire {
   const find = (command: string) => actions.find(action => action.kind === "command" && action.command === command);
   const sending = (id: string, action: ActionDescriptorWire | undefined, text: Readonly<{ label?: string; hint?: string }>, input?: DecisionInputWire) => action === undefined ? []
@@ -23,12 +24,14 @@ export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCod
   const savedHint = savedChoiceHint(saved, record, transaction !== undefined);
   const staysParked = savedHint.hint === SAVED_STAYS_PARKED_HINT;
   const check = find("check-parked-write");
+  const notSaved = (label: string | undefined) => sending("not-saved", find("resolve-write-absent"),
+    parked.batchStopped === true ? { label: "Not saved", hint: BATCH_STOPPED_HINT } : label === undefined ? {} : { label });
   if (parked.readBack) {
     const system = record?.system ?? parked.system;
     return projectDecision("read-back-failed", [
       ...sending("check-again", check ?? actions.find(action => action.key === READ_BACK_CHECK_KEY), {}),
       ...sending("saved", saved, staysParked ? { label: "Saved", ...savedHint } : savedHint, transaction),
-      ...sending("not-saved", find("resolve-write-absent"), system === undefined ? {} : { label: withdrawnFileAgainLabel(system) }),
+      ...notSaved(system === undefined ? undefined : withdrawnFileAgainLabel(system)),
       ...sending("mark-as-failed", find("fail-read-back"), {}),
     ], record === undefined ? {} : parkedWriteText(record, true, parked.recordId));
   }
@@ -38,7 +41,7 @@ export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCod
       ...(record === undefined ? {} : { label: `Saved in ${record.system}` }),
       ...savedHint,
     }, transaction),
-    ...sending("not-saved", find("resolve-write-absent"), record === undefined ? {} : { label: `Not saved, ${record.again}` }),
+    ...notSaved(record === undefined ? undefined : `Not saved, ${record.again}`),
   ], { ...(record === undefined ? {} : parkedWriteText(record, false, parked.recordId)),
     ...(staysParked ? { recommend: check === undefined ? null : "check-again" } : {}) });
 }
