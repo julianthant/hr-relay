@@ -239,7 +239,7 @@ it.each([
     assert.ok(search);
     if (moved) {
       search.focus();
-      assert.equal(document.activeElement, search);
+      assert.equal(document.activeElement === search, true);
     }
     await act(async () => pending.resolve(await story.client.editableSettings()));
     const control = () => dom.querySelector(`[data-settings-path="protected.${name}"] button`);

@@ -381,7 +381,7 @@ describe("a refused re-check through the real client", () => {
         return Response.json({ state: "recorded" });
       }
       if (path === "/api/v1/preflight") return Response.json({ state: "unavailable", code: "PREFLIGHT_EVIDENCE_MISSING", reason: "Not checked yet." });
-      if (path === "/api/v1/settings/editable") return Response.json(FIXTURE_LAUNCH_SETTINGS);
+      if (path === "/api/v1/settings/editable" && new URL(url).searchParams.get("view") === "launch") return Response.json(FIXTURE_LAUNCH_SETTINGS);
       if (path === "/api/v1/bootstrap") return Response.json(FIXTURE_BOOTSTRAP);
       if (path === "/api/v1/preflight/rerun") {
         if (typeof rerunBody === "string") return new Response(rerunBody, { status: rerunStatus, headers: { "content-type": "application/json" } });

@@ -81,7 +81,10 @@ function checksHarness(workflowId: string, { failingCheck = "config.valid", befo
   const app: DashboardApp = new Hono();
   app.use("*", async (c, next) => { c.set("requestActorId", ActorIdSchema.parse("local-operator")); await next(); });
   app.get("/api/v1/bootstrap", () => Response.json(FIXTURE_START_PICKER_BOOTSTRAP));
-  app.get("/api/v1/settings/editable", () => Response.json(FIXTURE_LAUNCH_SETTINGS));
+  app.get("/api/v1/settings/editable", c => {
+    assert.equal(c.req.query("view"), "launch");
+    return c.json(FIXTURE_LAUNCH_SETTINGS);
+  });
   registerSettingsPreflightRoutes(app, { preflight: service });
   const requests: string[] = [];
   const reports: unknown[] = [];
