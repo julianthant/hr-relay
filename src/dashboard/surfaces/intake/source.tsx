@@ -52,7 +52,7 @@ function SourceFileLine({ session }: Readonly<{ session: IntakeSessionWire }>) {
           ]}
         />
       </span>
-      <IdentifierPopover label="Show the file fingerprint" title="File fingerprint" facts={[{ key: "SHA-256", value: session.artifact.sha256 }]} />
+      <IdentifierPopover label="Show file details" title="File details" facts={[{ key: "SHA-256", value: session.artifact.sha256 }]} />
       <span className="flex-1" />
       <Badge tone={session.state === "enqueued" ? "success" : "neutral"}>{INTAKE_STATE_LABEL[session.state]}</Badge>
     </div>
