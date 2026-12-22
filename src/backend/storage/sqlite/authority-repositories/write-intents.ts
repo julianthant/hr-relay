@@ -11,6 +11,7 @@ import {
   WriteRecheckParkRequestSchema, WriteRecheckRequestSchema, WriteRefenceInputSchema,
 } from "../write-commit-contracts.js";
 import type { AuthorityConnection, AuthorityNativeOperations, AuthorityWriteReads, AuthorityWriteRows } from "./connection.js";
+import { readAppliedParkedWriteAudits } from "./command-journal.js";
 
 type WriteIntentConnection = Pick<AuthorityConnection, "parseNativeRow" | "prepare" | "readRecord" | "withAuthorityTransaction"> & Readonly<{
   writeRows: Omit<AuthorityWriteRows, "requireAttempt">;
@@ -241,6 +242,7 @@ function createWriteIntentRepository(connection: WriteIntentConnection): WriteRe
     fenceAttempt: (input: unknown) => fenceAttempt(connection, input),
     refenceRetryable: (input: unknown) => refenceRetryable(connection, input),
     requestRecheck: (input: unknown) => requestRecheck(connection, input),
+    listAppliedAnswers: (runId: string) => readAppliedParkedWriteAudits(connection, runId, null),
     parkRecheck: (input: unknown) => parkRecheck(connection, input),
     parkAttempt: (input: unknown) => parkAttempt(connection, input),
     settleRetryable: (input: unknown) => settleRetryable(connection, input),

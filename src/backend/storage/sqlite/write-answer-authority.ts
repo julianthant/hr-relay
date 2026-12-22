@@ -45,13 +45,13 @@ function writeAnswerVersion(repositories: AuthorityRepositories, run: RunRecord,
 
 export function hasWriteAnswerAfterStop(repositories: AuthorityRepositories, run: RunRecord): boolean {
   if (run.envelope.startAt === undefined || run.cancelRequested === true) return false;
-  return repositories.commandAudits.appliedWriteAnswers(run.envelope.runId).some(audit => writeAnswerVersion(repositories, run, audit) !== undefined);
+  return repositories.writeIntents.listAppliedAnswers(run.envelope.runId).some(audit => writeAnswerVersion(repositories, run, audit) !== undefined);
 }
 
 export function canRestoreQueuedWrite(repositories: AuthorityRepositories, run: RunRecord, intent: Parked): boolean {
   if (run.lifecycle.state !== "queued" || run.cancelRequested !== true || run.claimGeneration === 0 || run.pause !== undefined
     || run.delegationRefresh?.phase === "waiting" || intent.recheck === undefined || run.version !== intent.recheck.expectedRunVersion + 1) return false;
-  const audit = repositories.commandAudits.get(intent.recheck.auditId);
+  const audit = repositories.writeIntents.listAppliedAnswers(run.envelope.runId).find(audit => audit.auditId === intent.recheck?.auditId);
   return audit !== undefined && canonicalJsonStringify(audit.writeResolution ?? null) === canonicalJsonStringify(intent)
     && writeAnswerVersion(repositories, run, audit) === run.version;
 }

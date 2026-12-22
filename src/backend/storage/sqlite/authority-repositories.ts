@@ -100,7 +100,6 @@ type CommandAuditRepository = Readonly<{
   findByCommand(commandId: string): z.infer<typeof CommandAuditRecordSchema> | undefined;
   findSettingsHistory(commandId: string): z.infer<typeof CommandAuditRecordSchema> | undefined;
   parkedWriteChecks(runId: string): readonly z.infer<typeof CommandAuditRecordSchema>[];
-  appliedWriteAnswers(runId: string): readonly z.infer<typeof CommandAuditRecordSchema>[];
   parkedWriteSelections(runId: string, writeAttemptId: string): readonly z.infer<typeof CommandAuditRecordSchema>[];
 }>;
 
@@ -176,6 +175,7 @@ type WriteIntentRepository = Readonly<{
   fenceAttempt(input: unknown): PermanentWriteResolution;
   refenceRetryable(input: unknown): PermanentWriteResolution;
   requestRecheck(input: unknown): WriteIntentRecord;
+  listAppliedAnswers(runId: string): readonly z.infer<typeof CommandAuditRecordSchema>[];
   parkRecheck(input: unknown): WriteIntentRecord;
   parkAttempt(input: unknown): z.infer<typeof WriteIntentRecordSchema>;
   settleRetryable(input: unknown): z.infer<typeof WriteIntentRecordSchema>;

@@ -217,7 +217,7 @@ function parkedWriteChecks(connection: CommandConnection, runId: string) {
     .map(row => connection.parseNativeRow("command_audits", row, CommandAuditRecordSchema));
 }
 
-function readAppliedParkedWriteAudits(connection: CommandConnection, runId: string, writeAttemptId: string | null) {
+export function readAppliedParkedWriteAudits(connection: Pick<AuthorityConnection, "prepare" | "parseNativeRow">, runId: string, writeAttemptId: string | null) {
   return connection.prepare(`SELECT * FROM command_audits
           WHERE json_extract(payload_json,'$.request.target.runId')=?
             AND json_extract(payload_json,'$.result.state')='applied' AND (
@@ -252,7 +252,6 @@ export function createCommandJournalRepositories(connection: CommandConnection):
       insert: (input: unknown) => insertAudit(connection, input),
       get: (auditId: string) => connection.readRecord("command_audits", auditId, CommandAuditRecordSchema),
       parkedWriteChecks: (runId: string) => parkedWriteChecks(connection, runId),
-      appliedWriteAnswers: (runId: string) => readAppliedParkedWriteAudits(connection, runId, null),
       parkedWriteSelections: (runId: string, writeAttemptId: string) => readAppliedParkedWriteAudits(connection, runId, WriteAttemptIdSchema.parse(writeAttemptId)),
       findSettingsHistory: (id: string) => readAudit(connection, id, () => "historical settings command has ambiguous audits"),
       findByCommand: (id: string) => findAuditByCommand(connection, id),
