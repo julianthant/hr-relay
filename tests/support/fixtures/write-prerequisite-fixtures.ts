@@ -13,15 +13,48 @@ import {
 
 const Input = z.strictObject({ eid: EidSchema });
 
+const save = { prepare: { uses: WriteFixturePrepare, bind: ({ input }: { input: z.output<typeof Input> }) => ({ eid: input.eid }) },
+  dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 30_000 } as const;
+const definition = {
+  id: WRITE_FIXTURE_WORKFLOW_ID, version: 1, contractFingerprint: WRITE_FIXTURE_FINGERPRINT,
+  code: "wf", label: "Write Fixture", icon: "ShieldCheck", category: "operations",
+  canonicalInput: defineCanonicalInput(Input, Input, [{ eid: WRITE_FIXTURE_EID }]),
+  inputSubject: "eid", surface: { shape: "single" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS,
+  surfaces: {}, details: [], identity: { matchKey: (input: z.output<typeof Input>) => `eid:${input.eid}` },
+  presentation: { title: (input: z.output<typeof Input>) => `Write fixture ${input.eid}` }, scenarios: ["write-fixture/happy"],
+} as const;
+
+const routeSteps = ["route", "current-read", "former-read"];
+
+export function branchWriteFixture(choose: () => "current" | "former", eids: Readonly<Record<"current" | "former", string>>,
+  { formerReads = true, onRead }: { formerReads?: boolean; onRead?: () => void } = {}) {
+  const commit = matchingWriteCommit(false);
+  const read = { dependsOn: [], replay: "checkpoint", bind: ({ input }: { input: z.output<typeof Input> }) => {
+    onRead?.();
+    return { eid: input.eid };
+  } } as const;
+  const routed = flow(Input)
+    .branch("route", { dependsOn: [], choose, cases: { current: ["current-read"], former: ["former-read"] } })
+    .step("current-read", eligibilityRead, read);
+  const write = { ...save, dependsOn: ["route"], commit: { uses: commit,
+    bind: ({ input, outputs: { route } }: { input: z.output<typeof Input>; outputs: { route?: { selected: "current" | "former" } } }) =>
+      ({ eid: route === undefined ? input.eid : EidSchema.parse(eids[route.selected]) }) } } as const;
+  const never = { kind: "not-equals", of: { from: "input", path: "eid" }, value: WRITE_FIXTURE_EID } as const;
+  const descriptor = defineWorkflowDescriptor({ ...definition, timeline: [
+    { key: "route", label: "Route", nodes: routeSteps, manual: { off: "manual", form: { fields: [] }, produces: {},
+      skips: routeSteps, orderOnlyReaders: [WRITE_FIXTURE_NODE_ID] } },
+    { key: WRITE_FIXTURE_NODE_ID, label: "Save", nodes: [WRITE_FIXTURE_NODE_ID] },
+  ], flow: routed
+    .step("former-read", eligibilityRead, { ...read, ...(formerReads ? {} : { when: never }) })
+    .transaction(WRITE_FIXTURE_NODE_ID, write)
+    .build({ schema: commit.output, dependsOn: [WRITE_FIXTURE_NODE_ID], derive: ({ outputs }) => outputs[WRITE_FIXTURE_NODE_ID].output }) });
+  return { commit, descriptor };
+}
+
 export function prerequisiteWriteFixture(replay: "checkpoint" | "always-rerun", readEid = () => String(WRITE_FIXTURE_EID),
   commit = matchingWriteCommit(false)) {
   const descriptor = defineWorkflowDescriptor({
-    id: WRITE_FIXTURE_WORKFLOW_ID, version: 1, contractFingerprint: WRITE_FIXTURE_FINGERPRINT,
-    code: "wf", label: "Write Fixture", icon: "ShieldCheck", category: "operations",
-    canonicalInput: defineCanonicalInput(Input, Input, [{ eid: WRITE_FIXTURE_EID }]),
-    inputSubject: "eid", surface: { shape: "single" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS,
-    surfaces: {}, details: [], identity: { matchKey: input => `eid:${input.eid}` },
-    presentation: { title: input => `Write fixture ${input.eid}` }, scenarios: ["write-fixture/happy"],
+    ...definition,
     timeline: [
       { key: "confirmed", label: "Confirmed", nodes: ["confirmed"] },
       { key: "eligible", label: "Eligible", nodes: ["eligible"], manual: {
@@ -32,12 +65,8 @@ export function prerequisiteWriteFixture(replay: "checkpoint" | "always-rerun", 
     flow: flow(Input)
       .step("confirmed", eligibilityRead, { dependsOn: [], replay: "checkpoint", bind: ({ input }) => ({ eid: input.eid }) })
       .step("eligible", eligibilityRead, { dependsOn: [], replay, bind: () => ({ eid: EidSchema.parse(readEid()) }) })
-      .transaction(WRITE_FIXTURE_NODE_ID, {
-        dependsOn: ["confirmed", "eligible"],
-        prepare: { uses: WriteFixturePrepare, bind: ({ input }) => ({ eid: input.eid }) },
-        commit: { uses: commit, bind: ({ outputs }) => ({ eid: outputs.eligible.eid }) },
-        dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 30_000,
-      })
+      .transaction(WRITE_FIXTURE_NODE_ID, { ...save, dependsOn: ["confirmed", "eligible"],
+        commit: { uses: commit, bind: ({ outputs }) => ({ eid: outputs.eligible.eid }) } })
       .build({ schema: commit.output, dependsOn: [WRITE_FIXTURE_NODE_ID], derive: ({ outputs }) => outputs[WRITE_FIXTURE_NODE_ID].output }),
   });
   return { commit, descriptor };
