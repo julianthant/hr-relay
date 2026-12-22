@@ -39,9 +39,10 @@ outside the six above is labeled Records, Intake, the Run dialog or another view
 in the browser. Reloaded history without a recorded origin shows no screen claim. Only a fixed
 screen identifier for those six travels with the send; Settings hides the Assistant except in Spreadsheets. Queued turns retain
 the identifier in their existing request metadata. An enqueue whose delivery outcome is unknown is
-verified by readback before any later send, never duplicated. The identifier is advisory help
-context, with no effect on run identity, permissions or actions. Readiness error help uses public
-catalog text.
+verified by readback before any later send. If the earlier message was received and the text and
+attachments match, even after a run or approval change, a notice keeps the draft and asks the operator
+to send again only for a deliberate repeat. The identifier is advisory help context, with no effect
+on run identity, permissions or actions. Readiness error help uses public catalog text.
 
 ## The limits
 

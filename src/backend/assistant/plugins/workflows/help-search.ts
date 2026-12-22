@@ -79,7 +79,14 @@ export function searchHelp(value: string, facts: readonly AssistantWorkflowFact[
   const entries = [...facts.map(workflowEntry), ...helpTopics.map(({ terms, ...topic }) => ({
     match: { ...topic, workflowId: null, start: null }, terms, context: "",
   }))];
-  const minimumMatches = /^[a-z0-9]+(?:-[a-z0-9]+)+$/iu.test(text.trim()) ? query.length : Math.ceil(query.length * 0.6);
+  const hyphenated = /^[a-z0-9]+(?:-[a-z0-9]+)+$/iu.test(text.trim());
+  const phrase = `-${text.trim().toLowerCase()}-`;
+  const knownWorkflow = facts.some(({ id }) => phrase.includes(`-${id}-`));
+  const knownTopic = helpTopics.some(({ title }) => {
+    const normalized = workflowWords(title).replaceAll(" ", "-");
+    return normalized.includes("-") && phrase.includes(`-${normalized}-`);
+  });
+  const minimumMatches = hyphenated && !knownWorkflow && !knownTopic ? query.length : Math.ceil(query.length * 0.6);
   const ranked = query.length === 0 ? [] : entries.map(entry => ({ match: entry.match, score: rank(query, entry, minimumMatches) }))
     .filter(entry => entry.score >= Math.max(2, query.length))
     .sort((a, b) => b.score - a.score);

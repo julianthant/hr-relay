@@ -1,12 +1,19 @@
 // @vitest-environment jsdom
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
-import { ASSISTANT_FAILURES, ASSISTANT_MODEL_COMMAND, type AssistantM1Request, type AssistantStageResult } from '../../../../src/models/dashboard/assistant.js';
+import {
+  ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, ASSISTANT_FAILURES, ASSISTANT_MODEL_COMMAND,
+  type AssistantM1Request, type AssistantStageResult, type AssistantTurnOperation,
+} from '../../../../src/models/dashboard/assistant.js';
 
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useAssistantPanel, type AssistantPorts, type AssistantFile } from '../../../../src/dashboard/surfaces/shell/assistant-panel-model.js';
 import { resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
+import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
+import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
+import { ASSISTANT_UNKNOWN_NOTICE } from '../../../../src/dashboard/surfaces/assistant/assistant-model.js';
+import { useComposer } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
 Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 let root: Root | undefined;
 let host: HTMLDivElement;
@@ -146,4 +153,61 @@ describe('assistant attachments', () => {
     await vi.waitFor(() => expect(requests).toHaveLength(1));
     expect(requests[0].attachments).toBeUndefined();
   });
+});
+
+
+it('keeps the composer draft with the received notice until the operator deliberately repeats the send', async () => {
+  const server = assistantHistoryServer();
+  const sent: AssistantTurnOperation[] = [];
+  let failReads = false;
+  const client = resultClient({
+    ...server.client,
+    async assistantConversation(id: string) {
+      if (failReads) throw new TypeError('readback unavailable');
+      return { ...await server.client.assistantConversation(id), turnQueue: server.repository.queueView(id, server.now()) };
+    },
+    async assistantChangeTurn(operation: AssistantTurnOperation) {
+      sent.push(operation);
+      server.repository.changeQueue(operation, server.now(), { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT });
+      if (failReads) throw new TypeError('lost mutation response');
+      return { state: 'updated' as const };
+    },
+    async assistantRespond(): Promise<ScriptedReply> { throw new Error('unexpected direct send'); },
+  });
+  const history = await createAssistantHistory(client, { getItem: () => null, removeItem() {} }, server.profileId, new AbortController().signal);
+  const id = history.chats.selectedId?.();
+  if (id === undefined) throw new Error('missing chat');
+  let composer!: ReturnType<typeof useComposer>;
+  function Harness() {
+    const served = useAssistantController(client, server.profileId, { history, chatId: id, readModels: false, shellMounted: false });
+    model = useAssistantPanel({ conversationPort, ports: {}, served });
+    composer = useComposer({ initialText: 'yes', onSend: model.send });
+    return null;
+  }
+  try {
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root?.render(createElement(Harness)));
+    failReads = true;
+    await act(async () => { await composer.send(); });
+    expect(model.error).toBe(ASSISTANT_UNKNOWN_NOTICE);
+    expect(composer.text).toBe('yes');
+    expect(sent).toHaveLength(1);
+    failReads = false;
+    await act(async () => { await composer.send(); });
+    expect(model.error).toBe('Your earlier message was received. Send again only if you want to send it a second time.');
+    expect(composer.text).toBe('yes');
+    expect(sent).toHaveLength(1);
+    expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
+    await act(async () => { await composer.send(); });
+    expect(model.error).toBeNull();
+    expect(composer.text).toBe('');
+    expect(sent).toHaveLength(2);
+    expect(server.repository.queueView(id, server.now())?.items).toHaveLength(2);
+  } finally {
+    await act(async () => root?.unmount());
+    root = undefined;
+    server.close();
+  }
 });

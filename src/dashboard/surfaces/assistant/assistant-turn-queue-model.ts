@@ -1,7 +1,8 @@
 import type { AssistantM1ConversationWire, AssistantTurnOperation } from '../../../models/dashboard/assistant.js';
 import { ASSISTANT_FAILURES } from '../../../models/dashboard/assistant.js';
 import { ASSISTANT_UNKNOWN_NOTICE } from './assistant-model.js';
-import { subjectRunId, type AssistantOrigin } from './assistant-origin-model.js';
+import { CatalogedError } from '../../../models/failures/cataloged-error.js';
+import type { AssistantOrigin } from './assistant-origin-model.js';
 import { restoredState } from './assistant-transcript-model.js';
 import { announceEdit, announceMissingSource, publish, withChain, type Binding, type ControllerContext } from './assistant-controller-state.js';
 
@@ -68,8 +69,8 @@ async function readBackChange(operation: AssistantTurnOperation, reading: Promis
   if (readback === undefined || !readbackSettled(operation, readback)) throw new AssistantTurnDeliveryUnknown();
 }
 
-const sendKey = ({ message, approvalMode, subjectRef, attachments = [] }: Pick<Enqueue['request'], 'message' | 'approvalMode' | 'subjectRef' | 'attachments'>): string =>
-  JSON.stringify([message, approvalMode, subjectRunId(subjectRef), attachments]);
+const sendKey = ({ message, attachments = [] }: Pick<Enqueue['request'], 'message' | 'attachments'>): string =>
+  JSON.stringify([message, attachments]);
 
 function newEnqueue(ctx: ControllerContext, request: Pick<Enqueue['request'], 'message' | 'approvalMode' | 'attachments' | 'screen' | 'subjectRef'>, revisions: Revisions): Enqueue {
   const { history, conversationId, state: { turnQueue } } = ctx;
@@ -86,13 +87,13 @@ async function resolveUnresolved(
   sameRequest: boolean,
   served: ServedQueue,
   onClear: (settled: boolean) => void,
-): Promise<Readonly<{ done: boolean; revisions?: Revisions }>> {
+): Promise<Revisions> {
   const view = await served.refresh().catch(() => { throw new AssistantTurnDeliveryUnknown(); });
   if (view?.turnQueue === undefined) throw new AssistantTurnDeliveryUnknown();
   const settled = readbackSettled(previous, view);
   onClear(settled);
-  if (settled && sameRequest) return { done: true };
-  return { done: false, revisions: { conversation: view.revision, queue: view.turnQueue.revision } };
+  if (settled && sameRequest) throw new CatalogedError('ASSISTANT_EARLIER_MESSAGE_RECEIVED', { disposition: 'refused', retryable: true, wireText: 'catalog' });
+  return { conversation: view.revision, queue: view.turnQueue.revision };
 }
 
 function finishEnqueue(tracking: QueueTracking, messageId: string, settled: boolean): void {
@@ -111,11 +112,9 @@ function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: 
     const sameRequest = previous !== undefined && sendKey(previous.request) === sendKey(request);
     let revisions: Revisions = { conversation: served.revision() };
     if (previous !== undefined) {
-      const resolved = await resolveUnresolved(previous, sameRequest, served, settled => {
+      revisions = await resolveUnresolved(previous, sameRequest, served, settled => {
         finishEnqueue(tracking, previous.request.messageId, settled);
       });
-      if (resolved.done) return;
-      revisions = resolved.revisions ?? revisions;
     }
     const submitted = newEnqueue(ctx, request, revisions);
     const { messageId } = submitted.request;

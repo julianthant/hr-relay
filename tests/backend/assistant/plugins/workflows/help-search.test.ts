@@ -55,6 +55,21 @@ it.each(["check ucpath", "read job status", "read current job row"])("uses only 
   assert.ok(searchHelp(query, []).matches.every(match => match.workflowId === null && match.start === null));
 });
 
+it.each([
+  ["dry-run-mode", "Dry run"],
+  ["re-run-checks", "Run checks"],
+  ["work-study-workflow", "Work-Study"],
+  ["emergency-contact-form", "Emergency Contact"],
+  ["person-lookup-run", "Person Lookup"],
+  ["ucpath-check-workflow", "Check in UCPath"],
+])("finds the known topic or served workflow in %s", (query, title) => {
+  const facts = [check, workStudy, ...[["emergency-contact", "Emergency Contact"], ["person-lookup", "Person Lookup"]].map(([id, label]) =>
+    AssistantWorkflowFactSchema.parse({ ...check, id, label, summary: null, steps: [] }))];
+  const result = searchHelp(query, facts);
+  assert.equal(result.status, "found");
+  assert.equal(result.matches[0]?.title, title);
+});
+
 it("asks about the context when two actions share a label", () => {
   const result = searchHelp("Check again", []);
   assert.equal(result.status, "ambiguous");
