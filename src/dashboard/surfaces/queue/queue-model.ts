@@ -53,7 +53,7 @@ export const NEEDS_DUO_LABEL = "Needs Duo";
 export function isNeedsDuo(surface: Pick<QueueSurfaceWire, "operatorWait">): boolean {
   return surface.operatorWait.state === "present";
 }
-export const NEEDS_DUO_MEANING = "Relay is waiting for your Duo approval. Approve the sign-in on your phone to continue.";
+export const NEEDS_DUO_MEANING = "Approve the Duo push on your phone.";
 
 export function queueRowTitle(surface: QueueSurfaceWire): string {
   return surface.displayName.state === "present" ? surface.displayName.value : surface.title;

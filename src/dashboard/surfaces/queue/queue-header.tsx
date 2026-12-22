@@ -54,8 +54,6 @@ function SortMenu({ sort, order, onSort }: SortProps) {
       }}>
         {ORDERS.map(entry => <DropdownMenuRadioItem key={entry.key} value={entry.key}>{entry.label}</DropdownMenuRadioItem>)}
       </DropdownMenuRadioGroup>
-      <DropdownMenuSeparator />
-      <p className="queue-options-note">Attention first keeps runs that need you on top.</p>
     </DropdownMenuSubContent>
   </DropdownMenuSub>;
 }

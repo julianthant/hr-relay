@@ -103,7 +103,7 @@ describe("Intake renders each stage through the workspace", () => {
 
   it("manifest shows source row dispositions", async () => {
     const host = await mountWorkspace(FIXTURE_INTAKE_MANIFEST);
-    await openStage(host, "Manifest");
+    await openStage(host, "Plan");
     assert.ok(host.querySelector('table[aria-label="Source row dispositions"]') !== null);
   });
 
@@ -139,7 +139,7 @@ describe("Intake renders each stage through the workspace", () => {
     ["source columns", { ...FIXTURE_INTAKE_MAPPING, columns: FIXTURE_INTAKE_MAPPING.columns.slice(0, 1) }, undefined, /1 column(?!s)/u],
     ["outcome rows", { ...FIXTURE_INTAKE_VALIDATED, rowCount: 1 }, undefined, /of 1 row would run/u],
     ["unresolved rows", withUnresolvedRow(FIXTURE_INTAKE_VALIDATED), undefined, /1 unresolved source row(?!s)/u],
-    ["changed axes", FIXTURE_INTAKE_RERUN, "Rerun diff", /1 changed axis/u],
+    ["changes", FIXTURE_INTAKE_RERUN, "Rerun diff", /1 change(?!s)/u],
   ] as const)("uses the singular for one of the %s", async (_name, session, stage, expected) => {
     const host = await mountWorkspace(session);
     if (stage !== undefined) await openStage(host, stage);

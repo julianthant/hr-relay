@@ -106,7 +106,7 @@ function StageTabs({ session, wiring, tab, setTab, review, onEnqueued }: StagePr
         Review
       </Tab>
       <Tab value="manifest" icon={<CheckCircle2 aria-hidden className={dsIcon.sm} />}>
-        Manifest
+        Plan
       </Tab>
       <Tab value="rerun" icon={<GitCompare aria-hidden className={dsIcon.sm} />}>
         Rerun diff

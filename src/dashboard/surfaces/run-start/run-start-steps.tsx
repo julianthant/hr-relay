@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { RerunValuesSnapshot } from "../../../models/dashboard/rerun-values.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
 import { Badge, Switch } from "../../ds/ui.js";
@@ -6,6 +7,7 @@ import * as launchRows from "./run-launch-draft-rows.js";
 import { StepOmissionFactsForm } from "./run-start-kit.js";
 import { forcedStepOmissions, type StepOmissionFactDraft } from "./run-start-omission-model.js";
 import type { RunStartWorkflow } from "./run-start.js";
+import { LOCK_REASON } from "./run-steps-rows.js";
 import { childStepViews, includedRowCount, lastIncludedSwitch, retainedRowSteps, rowIncluded, sourceBadge, type OpenStepRow, type ManualRows, type SourceBadge, type StepRow, type StepsFailure } from "./run-steps-model.js";
 
 const SOURCE_LABELS: Readonly<Record<SourceBadge, string>> = {
@@ -71,6 +73,12 @@ function stepNote(row: StepRow, { included, retained, omittedNote, oneSubjectOnl
   return row.form?.fields.length === 0 ? "Done outside Relay." : row.note;
 }
 
+function rowDescription(row: StepRow, note: string | undefined): ReactNode {
+  const reason = row.lockReason === undefined ? undefined : LOCK_REASON[row.lockReason];
+  if (reason === undefined || note !== row.note) return note;
+  return <span title={reason}>{note}<span className="sr-only">: {reason}</span></span>;
+}
+
 function rowSwitchDisabled(row: StepRow, facts: RowFacts, { view, sending }: StepsScope): boolean {
   const { rows, selectedStepKeys, manualRows, inputDriven } = view;
   return facts.omittedNote !== undefined || inputDriven(row) || sending || lastIncludedSwitch(row, rows, selectedStepKeys, manualRows) || facts.oneSubjectOnly;
@@ -118,7 +126,7 @@ function StepListRow({ row, scope }: { row: StepRow; scope: StepsScope }) {
   const facts = rowFactsOf(row, scope);
   const check = rowCheck(row, facts, scope);
   const badge = isRerun && snapshot !== null ? sourceBadge(row, snapshot) : undefined;
-  return <RunListRow title={row.label} description={stepNote(row, facts, scope)}
+  return <RunListRow title={row.label} description={rowDescription(row, stepNote(row, facts, scope))}
     {...(check === undefined ? { locked: true } : { check })}
     below={stepOmissionBelow(row, scope)}>
     {badge !== undefined && <Badge tone={badgeTone(badge)} className="launch-step-status" data-status={badge}>{SOURCE_LABELS[badge]}</Badge>}
@@ -137,7 +145,7 @@ export function RunStartSteps(props: Omit<StepsScope, "stepLabels" | "forcedByCh
     <section aria-labelledby="run-start-steps" className="launch-section">
       <div className="launch-section-head">
         <div><h4 id="run-start-steps">Steps</h4><span>{includedRowCount(rows, selectedStepKeys, manualRows, snapshot)} of {rows.length} included</span></div>
-        <p>{isRerun ? "Choose steps. Status shows the earlier result." : "Turn off a step done by hand. Reads take manual values."}</p>
+        <p>{isRerun ? "Status is from the earlier run." : "Turn off steps done by hand."}</p>
       </div>
       <RunList label="Steps">
         {rows.map(row => <StepListRow key={row.key} row={row} scope={scope} />)}

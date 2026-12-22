@@ -11,8 +11,6 @@ import { RunChoice, RunSwitchRow } from "./run-launch-layout.js";
 import { typedInputMode, typedInputDefaults } from "./run-start-typed-draft.js";
 import { inputRunFieldLabel, type RunInputPreview } from "./run-start-input-preview.js";
 
-const INPUT_NOTES: Readonly<Record<string, string>> = { "Lookup mode": "Search by ID or name, or match on details.", crmCheck: "Cross-check each person against CRM.", effectiveDate: "The day the change takes effect." };
-
 type TypedDeclaration = NonNullable<InputRunSurface["typedInput"]>;
 type TypedMode = ReturnType<typeof typedInputMode>;
 type TypedValueChange = ((field: string, value: string | boolean) => void) | undefined;
@@ -39,13 +37,13 @@ function LookupControls({ declaration, mode, values, locked, onValue }: {
   const switches = declaration.controls.filter(control => control.placement === "input" && control.modes.includes(mode?.value ?? "") && !("kind" in control));
   if (declaration.submitsMode === false && switches.length === 0) return null;
   return <RunList title="Lookup">
-    {declaration.submitsMode !== false && <RunListRow title={declaration.modeLabel} description={INPUT_NOTES[declaration.modeLabel]}>
+    {declaration.submitsMode !== false && <RunListRow title={declaration.modeLabel}>
       <RunChoice locked={locked} label={declaration.modeLabel} value={mode?.value ?? ""}
         options={declaration.modes.map(candidate => ({ value: candidate.value, label: candidate.label }))}
         onChange={value => onValue?.(declaration.modeField, value)} />
     </RunListRow>}
     {switches.map(control =>
-      <RunSwitchRow key={control.field} label={control.label} description={INPUT_NOTES[control.field]} locked={locked} checked={values[control.field] === true}
+      <RunSwitchRow key={control.field} label={control.label} locked={locked} checked={values[control.field] === true}
         onChange={value => onValue?.(control.field, value)} />)}
   </RunList>;
 }
@@ -55,7 +53,7 @@ function DateControlRow({ control, errorBase, values, preview, locked, onValue }
 }) {
   const problem = preview.dateProblems?.[control.field];
   const errorId = `${errorBase}-${control.field}`;
-  return <RunListRow title={control.label} description={INPUT_NOTES[control.field]}>
+  return <RunListRow title={control.label}>
     <div className="w-[var(--ds-w-body-control-standard)]"><DateInput className="w-full" disabled={locked} label={{ text: control.label, hidden: true }} required={control.required}
       value={typeof values[control.field] === "string" ? String(values[control.field]) : ""} onChange={next => onValue?.(control.field, next)}
       text={{ entry: true, ...(problem === undefined ? {} : { errorId }) }} />
