@@ -8,6 +8,7 @@ export type LogTimelineSubstep = Readonly<{
   label: string;
   state: LogTimelineState;
   durationLabel?: string;
+  statusLabel?: string;
 }>;
 
 export type LogTimelineStage = Readonly<{

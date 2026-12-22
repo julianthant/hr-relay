@@ -122,7 +122,16 @@ source, and sheet targets show explicit unavailable states.
 Queue rows, worker cards, run summaries, search source rows and notification display use confirmed run state.
 The run-state facts store keeps the admission title and actor, claims and step executions. Queue day
 rebuilds and notification evidence checks read this store alongside lifecycle, checkpoints and gate results.
-Logs read the timeline independently.
+Queue and Logs credit a node when a native replay event for the displayed run and claim matches
+its stored checkpoint, or when the displayed run’s retained terminal dependencies record that
+replay. If a retained result is invalid, Queue shows a warning on that row and withholds its
+checklist. Run Detail refuses the run.
+Logs read the timeline independently. A step with passed and skipped substeps completes, and a
+step with only recorded skips is skipped. Logs retain each durable skip and any recorded reason.
+A node without execution evidence remains pending unless a review, authenticated replay, or retained
+terminal dependency record for the displayed run accounts for it. After a recorded step failure,
+Logs marks later categories and later members of the failed category with no recorded activity
+as Not reached. A parked write carries its separate confirmation state.
 
 The Queue displays selected workflow/day rows with title, status, outcome/warnings, timing,
 identity disclosure, and available actions. The row and its open button announce Needs Duo or
@@ -246,7 +255,7 @@ when a later producer introduces paging.
 
 ## Logs and timeline
 
-When a live timeline is supplied and the workflow version or contract fingerprint differs from the retained run, Run Detail uses the current step names where recorded nodes have a current category. Removed nodes appear under Historical steps. A recorded reference check stays with its current source step when that source still exists. When the source was removed, the check appears under Historical steps in Run Detail and contributes to a Historical steps entry in Queue. Ambiguous recorded node IDs and missing live category keys refuse as `LOGS_IDENTITY_REFUSED`.
+When a live timeline is supplied and the workflow version or contract fingerprint differs from the retained run, Run Detail uses the current step names where recorded nodes have a current category. Removed nodes appear under Historical steps. A recorded reference check stays with its current source step when that source still exists. When the source was removed, the check appears under Historical steps in Run Detail and contributes to a Historical steps entry in Queue. Contiguous generated reference checks fold into one Check reference spreadsheets substep when every check has no not-run reason. A single check, a check that sits apart from the others, or a check in a group with a not-run reason keeps that name plus its source step label, or the owning step label when the check has no source. Ambiguous recorded node IDs and missing live category keys refuse as `LOGS_IDENTITY_REFUSED`.
 
 Notification subject display requires a unique declared category for each recorded node. Incompatibility withholds the subject while retaining the linked run’s registered workflow label. A missing run or workflow descriptor leaves the notification context unavailable. Matching version and fingerprint skip this structural evidence check. Notification subject projection still reads its declared checkpoint. Run Detail skips timeline reads when the fold has no task spans or gates, except that an older run with a live timeline reads it once for structural compatibility. Frozen action evidence and every write, gate-resolution, resume, rerun and checkpoint-replay fingerprint check remain exact.
 

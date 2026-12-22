@@ -64,6 +64,7 @@ export interface RunDetailDescriptorView {
   readonly subjectProjection?: AnyWorkflowDescriptor["subjectProjection"];
   readonly titleProjection?: AnyWorkflowDescriptor["titleProjection"];
 
+  readonly nodes?: readonly Readonly<{ id: string }>[];
   readonly timeline?: readonly Readonly<{
     system?: string;
     key?: string;
@@ -106,6 +107,8 @@ export interface RunDetailQueryDeps {
   readonly authority: {
     delegationWait?(runId: string): import("../../../models/run/summary.js").DelegationWaitState | null;
     getRun(runId: string): RunRecord | undefined;
+    readRunResult?(runId: string): import("../../../models/run/result.js").RunResultRecord | undefined;
+    readReplayEvent?(eventId: string, runId: string): import("../../../models/events/timeline.js").TimelineEventRecord | undefined;
     latestCheckpoint(
       workflowId: string,
       itemId: string,
