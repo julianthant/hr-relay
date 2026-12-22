@@ -4,7 +4,7 @@ import { SavingMark } from "../editor/settings-controls.js";
 import { useContext,useRef,useState,type ReactNode } from "react";
 import type { NativePathField } from "../../../../models/dashboard/native-path-picker.js";
 import type { EditableSettingsLeafWire } from "../../../../models/dashboard/settings-editor.js";
-import {BodySection,Button,DateInput,Dialog,DialogContent,DialogFooter,Field,FormGroup,Input,PageHeading,Select,Switch, Notice, ResultRow, FailureNotice } from "../../../ds/ui.js";
+import {BodySection,Button,DateInput,Dialog,DialogBody,DialogContent,DialogFooter,Field,FormGroup,Input,PageHeading,Select,Switch, Notice, ResultRow, FailureNotice } from "../../../ds/ui.js";
 import { useSettingsFormFocus } from "../editor/settings-autosave-model.js";
 import { settingInput,type SettingsDraftOperation } from "../editor/settings-draft-model.js";
 import type { useEditableSettings } from "../editor/settings-editor-model.js";
@@ -131,12 +131,12 @@ export function DeleteAccountControl({ presentation }: { presentation: DeleteAcc
   const failed = presentation.state === "refused" || presentation.state === "uncertain";
   const note = failed ? presentation.message : deleting ? "Erasing Relay data…" : presentation.state === "unavailable" ? "Not available right now." : undefined;
   return <BodySection title="Local data" description="Erase this workspace and open a blank dashboard."><FormGroup label="Account">
-    <ResultRow label="Runs, history and settings" description={note === undefined ? undefined : <span ref={feedback} tabIndex={-1} role={failed ? "alert" : deleting ? "status" : undefined} aria-atomic="true">{note}</span>}
+    <ResultRow label="Runs, history and settings" description={note === undefined ? undefined : <span role={failed ? "alert" : deleting ? "status" : undefined} aria-atomic="true"><span ref={feedback} tabIndex={-1}>{note}</span></span>}
       value={<Button ref={trigger} variant="danger" disabled={readOnly || presentation.state !== "ready"} onClick={() => setConfirming(true)}>{deleting ? "Erasing…" : "Erase Relay data"}</Button>}
       evidence={failed ? <Button variant="secondary" onClick={() => window.location.reload()}>Reload</Button> : undefined} />
     <Dialog open={!readOnly && confirming && presentation.state === "ready"} onOpenChange={setConfirming}>
       <DialogContent title="Erase Relay data" size="sm"
-        description="This permanently erases your local runs, history, settings, saved UCSD credentials and Duo keys. Relay will open a blank dashboard. You can’t undo this. Devices remain registered in Duo."
+        description="This permanently erases your local runs, history, settings, saved UCSD credentials and Duo keys. You can’t undo this."
         onOpenAutoFocus={event => {
           event.preventDefault();
           cancel.current?.focus();
@@ -145,6 +145,7 @@ export function DeleteAccountControl({ presentation }: { presentation: DeleteAcc
           event.preventDefault();
           if (document.activeElement === document.body) (feedback.current ?? trigger.current)?.focus();
         }}>
+        <DialogBody><p>Relay will open a blank dashboard. Devices remain registered in Duo.</p></DialogBody>
         <DialogFooter>
           <Button ref={cancel} variant="secondary" onClick={() => setConfirming(false)}>Cancel</Button>
           <Button variant="danger" onClick={() => { if (!readOnly && presentation.state === "ready") { setConfirming(false); presentation.onConfirm(); } }}>Erase Relay data</Button>

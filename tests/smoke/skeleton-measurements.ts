@@ -63,7 +63,7 @@ async function startFrames(page: Page, trigger: Awaited<ReturnType<Locator["elem
     const analyticsState = (drillIn: Element | undefined) => ({
       period: find(`${toolbar} [data-analytics-period]`)?.textContent?.trim(),
       reading: findTarget({ selector: `${toolbar} [data-analytics-reading] > *` }) !== undefined,
-      exportLocked: findTarget({ selector: `${toolbar} button:disabled`, text: "Export" }) !== undefined,
+      exportLocked: findTarget({ selector: `${toolbar} button[aria-disabled="true"]`, text: "Export" }) !== undefined,
       drillInLocked: drillIn instanceof HTMLButtonElement && drillIn.disabled,
       bounds: analyticsBoxes(drillIn),
     });
