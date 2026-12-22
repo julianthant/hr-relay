@@ -88,7 +88,12 @@ function rawOathInput(input: unknown) {
   return date === undefined ? canonical : { ...canonical, signatureDate: `${date[1]}/${date[2]}/${date[0]}` };
 }
 
-function oathExecution(h: Awaited<ReturnType<ReturnType<typeof createRunExecutorTestWorld>["executorHarness"]>>, events: string[], options: OathWorldOptions, writeSequencer: ReturnType<typeof createWriteSequencer>) {
+function oathExecution(
+  h: Awaited<ReturnType<ReturnType<typeof createRunExecutorTestWorld>["executorHarness"]>>,
+  events: string[],
+  options: OathWorldOptions,
+  writeSequencer: ReturnType<typeof createWriteSequencer>,
+) {
   const { database, clock, path } = h.authority;
   const taskNotes = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock });
   return canonicalChildExecution({ ...h.deps, taskNotes, writeSequencer, providers: {

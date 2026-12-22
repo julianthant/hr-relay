@@ -40,7 +40,8 @@ const workStudyRows: readonly unknown[] = deepFreeze([
   ...["work-study", "work-study-transaction"].flatMap(id => [
     ...workStudyPlanLeaves(workflowResult(id), "plan."), ...open(workflowResult(id), "state"), ...workStudyProofLeaves(workflowResult(id), "receipt."),
   ]),
-  ...["work-study", "work-study-ucpath-auth", "work-study-transaction", "work-study-reference-check"].flatMap(id => [...person(workflowInput(id), "emplId"), ...open(workflowInput(id), "effectiveDate")]),
+  ...["work-study", "work-study-ucpath-auth", "work-study-transaction", "work-study-reference-check"]
+    .flatMap(id => [...person(workflowInput(id), "emplId"), ...open(workflowInput(id), "effectiveDate")]),
 ]);
 
 function target(scope: EvidenceValueScope, prefix = ""): unknown[] {

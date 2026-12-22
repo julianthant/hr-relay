@@ -16,11 +16,13 @@ export const SIGNATURE_SAVE_STEP = Object.freeze({ ...defineWorkflowStep({ key: 
   review: { pages: [{ id: "person-profile", title: "Person Profile", mode: "Fill form", nodeIds: ["signature-profile", "signature-save"],
     lines: [
       { id: "read-dates", kind: "read", text: "Open the exact employee's Person Profile and read every displayed Oath Signature date.", nodeIds: ["signature-profile"] },
-      { id: "probe-effect", kind: "check", text: "Accept one existing exact date. Stop on duplicate or conflicting dates and require an explicit empty state before adding.", nodeIds: ["signature-save"] },
+      { id: "probe-effect", kind: "check",
+        text: "Accept one existing exact date. Stop on duplicate or conflicting dates and require an explicit empty state before adding.", nodeIds: ["signature-save"] },
       { id: "stage-date", kind: "action", text: "Add the approved date and read it back before Save.", nodeIds: ["signature-save"] },
       { id: "save-date", kind: "click", target: "Save", nodeIds: ["signature-save"] },
     ], fields: [{ id: "employee-id", operatorField: "Employee ID", source: { origin: "UCPath Person Profile", detail: "The employee ID displayed independently of the search field.", chain: [] } },
-    { id: "signature-date", label: "Signature date", example: "11/01/2026", transactionFields: [{ nodeId: "signature-save", kind: "input", fieldPath: "signatureDate" }], source: { origin: "Verified signer plan",
+    { id: "signature-date", label: "Signature date", example: "11/01/2026",
+      transactionFields: [{ nodeId: "signature-save", kind: "input", fieldPath: "signatureDate" }], source: { origin: "Verified signer plan",
       detail: "The supplied date or CRM witness date, bound to the displayed employee and verified employment.", chain: [] } }] }], branchLabels: [] } as const });
 const entries = defineStepEntries(SIGNATURE_SAVE_STEP);
 

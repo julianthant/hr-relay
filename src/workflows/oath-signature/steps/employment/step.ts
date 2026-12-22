@@ -18,7 +18,11 @@ const EMPLOYMENT_STEP = Object.freeze({ ...defineWorkflowStep({ key: "employment
     ] } as const });
 const entries = defineStepEntries(EMPLOYMENT_STEP);
 
-export function buildEmployment(author: WorkflowAuthor<typeof OathSignatureInputSchema>, crm: ReturnType<typeof buildCrmWitness>, downstream: readonly string[] = ["signature-profile", "signature-save"]) {
+export function buildEmployment(
+  author: WorkflowAuthor<typeof OathSignatureInputSchema>,
+  crm: ReturnType<typeof buildCrmWitness>,
+  downstream: readonly string[] = ["signature-profile", "signature-save"],
+) {
   const route = author.branch({ step: EMPLOYMENT_STEP, id: "signer-route", label: "Choose the verified signer path",
     cases: { ready: ["signer-employment", "employment-plan", ...downstream], skipped: ["skipped-signature"] } }, [crm.plan],
   ({ outputs }) => outputs["signature-plan"].state === "ready" ? "ready" : "skipped");

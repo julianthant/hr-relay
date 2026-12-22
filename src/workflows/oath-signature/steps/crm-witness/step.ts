@@ -11,7 +11,8 @@ const CRM_WITNESS_STEP = Object.freeze({ ...defineWorkflowStep({ key: "crm-witne
       { id: "authenticate-signer", kind: "check", text: "For a PDF signer, verify the exact approved OCR record and its parent run.", nodeIds: ["approved-signer"] },
       { id: "verify-crm-identity", kind: "check", text: "Open every plausible CRM record and require one exact displayed employee ID.", nodeIds: ["crm-witness"] },
       { id: "read-witness-date", kind: "read", text: "Read First Day of Service and the transition to Witness Ceremony Oath New Hire Signed.", nodeIds: ["crm-witness"] },
-      { id: "resolve-date", kind: "check", text: "Use the supplied signature date when present, otherwise the verified CRM witness date. Stop on an invalid date or employment conflict.", nodeIds: ["signature-plan"] },
+      { id: "resolve-date", kind: "check",
+        text: "Use the supplied signature date when present, otherwise the verified CRM witness date. Stop on an invalid date or employment conflict.", nodeIds: ["signature-plan"] },
     ], fields: [] }], branchLabels: [] } as const });
 const entries = defineStepEntries(CRM_WITNESS_STEP);
 
