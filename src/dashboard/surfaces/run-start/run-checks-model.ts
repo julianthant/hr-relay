@@ -38,8 +38,7 @@ export function runCheckRows(wire: PreflightReadinessWire, ocrAvailable = true):
     const universityFailure = UNIVERSITY_CHECK_DESCRIPTIONS[result.check];
     if (universityFailure !== undefined) return { check: result.check, title: copy.name, description: universityFailure, verdict: result.status, unverified: true };
     const fix = runCheckFix(result.check);
-    const description = fix === null ? copy.description : result.summary;
-    return { check: result.check, title: copy.name, description, verdict: result.status, ...(fix === null ? {} : { fix }) };
+    return { check: result.check, title: copy.name, description: fix === null ? copy.description : result.summary, verdict: result.status, ...(fix === null ? {} : { fix }) };
   });
   if (!ocrAvailable) rows.unshift({ check: "ocr.extract", title: "OCR page reading", description: ERROR_CATALOG.PROVIDER_UNAVAILABLE.text, verdict: "fail" });
   return { state: "ready", rows: rows.map((row, index) => ({ row, index })).sort((a, b) => RANK[a.row.verdict] - RANK[b.row.verdict] || a.index - b.index).map(({ row }) => row) };
