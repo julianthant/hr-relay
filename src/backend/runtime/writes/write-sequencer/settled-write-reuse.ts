@@ -9,10 +9,10 @@ import { idempotencyKeyDigestReference } from "../../../../rules/redaction/redac
 import { canonicalJsonStringify, JsonValueSchema } from "../../../../rules/validation/canonical-json.js";
 import { TransactionOutcomeSchema, type TransactionOutcome, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { taskImplFingerprint } from "../../../../workflow-kit/fingerprints.js";
+import { refuseStoppedRun } from "../../../runs/lifecycle/run-record-service.js";
 import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { parseMatchingProof, type createTransactionProbe } from "./transaction-probe.js";
 import { TRANSACTION_OUTCOME_SCHEMA_HASH } from "./write-commit.js";
-import { refuseStoppedRun } from "./write-fence.js";
 import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import type { createWriteSettlement } from "./write-settlement.js";
 

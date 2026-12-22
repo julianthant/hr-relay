@@ -6,7 +6,7 @@ import { IsoInstantSchema, WriteIntentIdSchema, type ActorId, type IsoInstant, t
 import { JsonValueSchema, type JsonValue } from "../../../../rules/validation/canonical-json.js";
 import { TransactionOutcomeSchema } from "../../../../rules/write-safety/write-safety.js";
 import { taskImplFingerprint } from "../../../../workflow-kit/fingerprints.js";
-import { lifecycleCommandId, requireLifecycleApplied } from "../../../runs/lifecycle/run-record-service.js";
+import { lifecycleCommandId, refuseStoppedRun, requireLifecycleApplied } from "../../../runs/lifecycle/run-record-service.js";
 import { transactionCheckpointProvenance } from "../../../runs/provenance/task-provenance.js";
 import { WriteParkedError, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { flushSettlementDiagnostics } from "../../execution/settlement-diagnostics.js";
@@ -18,7 +18,6 @@ import {
   type CommitSettlementIdentity,
 } from "./write-commit.js";
 import { authorityExceptionDetail, authorityReason, failureMessage, PostFenceWriteFailure } from "./write-failure.js";
-import { refuseStoppedRun } from "./write-fence.js";
 import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
 
 type SettlementDeps = Pick<WriteSequencerDependencies,
