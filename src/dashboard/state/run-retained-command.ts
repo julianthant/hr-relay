@@ -5,7 +5,7 @@ import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import { runCommandState, type RunCommandAttempt, type RunCommandOwner } from "./run-command-model.js";
 import { commandApplies, matchesDecision, type RunDecisionFacts } from "./run-decision-match.js";
 
-const RUN_DECISION_TYPES: readonly string[] = ["recheck-write", "resolve-write-absent", "fail-read-back", "retry", "resolve-workbook-row", "resolve-workbook-reference-row"];
+const RUN_DECISION_TYPES: readonly string[] = ["answer-parked-write", "recheck-write", "resolve-write-absent", "fail-read-back", "retry", "resolve-workbook-row", "resolve-workbook-reference-row"];
 interface RetainedDecision { readonly attempt: RetainedCommandAttempt; readonly envelope: DashboardCommandRequest }
 
 function decidesRun(envelope: DashboardCommandRequest, { row, corrections }: RunDecisionFacts): boolean {

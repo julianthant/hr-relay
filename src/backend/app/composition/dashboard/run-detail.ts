@@ -47,6 +47,7 @@ export function createOperatorRunDetail(input: Pick<RunDetailQueryDeps, "stateRo
     authority: {
       delegationWait: runId => database.authority.dependencies.waitState(runId),
       getRun: (runId) => database.authority.runs.get(runId),
+      readRunResult: runId => database.authority.runResults.get(runId),
       latestCheckpoint: (workflowId, itemId, nodeId, runId) =>
         database.authority.runCheckpoints.latest(workflowId, itemId, nodeId, runId),
       listCheckpoints: (workflowId, itemId, runId) => database.authority.runCheckpoints.listByItem(workflowId, itemId, runId),

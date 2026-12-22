@@ -131,6 +131,29 @@ it("reopens a later run's receipt with the completion kind of the write it reuse
     assert.throws(() => deriveRunEvidenceReceipt({ ...settledEvidence, checkpoints: wrongPublication,
       readReusedWrite: () => write,
     }), ReceiptWriteCompletionAuthorityUnavailableError);
+
+    const sourceOutcome = TransactionOutcomeSchema.parse({
+      ...TransactionOutcomeSchema.parse(publication.checkpoint.output.value), proofSource: "operator-attestation",
+    });
+    const attestedPublication = {
+      ...publication,
+      ledger: LedgerEntryPayloadSchema.parse({ ...publication.ledger, proofSource: "operator-attestation" }),
+      checkpoint: RunCheckpointRecordSchema.parse({ ...publication.checkpoint,
+        output: { ...publication.checkpoint.output, value: sourceOutcome },
+        provenance: transactionCheckpointProvenance(sourceOutcome, publication.checkpoint.writtenAt) }),
+    };
+    const reused = deriveRunEvidenceReceipt({ ...settledEvidence, checkpoints: laterCheckpoints, writes: [write],
+      readReusedWrite: () => ({ ...write, publication: attestedPublication }),
+    }).receipt;
+    assert.equal(receiptWriteProof(reused).proofSource, "operator-attestation");
+    assert.equal(reused.actions.find(action => action.proved !== undefined)?.writeState, "operator-confirmed");
+    assert.equal(reused.result, "operator-confirmed");
+    assert.deepEqual(ensureRunEvidenceReceipt({
+      getRun: () => settled.run, getResult: () => result, getFailure: () => undefined,
+      listCheckpointsByRun: () => laterCheckpoints, listWritesByRun: () => [write], listGateResultsByRun: () => [],
+      readReusedWrite: () => ({ ...write, publication: attestedPublication }), findReceiptByRun: () => reused,
+      insertReceipt: candidate => ({ state: "existing", record: RunEvidenceReceiptSchema.parse(candidate) }),
+    }, revised, later.envelope.runId), { state: "existing", receipt: reused });
   } finally {
     await world.cleanup();
   }

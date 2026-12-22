@@ -4,7 +4,7 @@ import { Ban, Check, Circle, CircleAlert, Hourglass, X } from "lucide-react";
 import type { AssistantDataTarget, AssistantInline, AssistantM1ConversationWire, AssistantPlanStepState, AssistantReplyPart, AssistantSessionView } from "../../../models/dashboard/assistant.js";
 import { formatTime } from "../../lib/date-format.js";
 import { AssistantReply } from "../shell/assistant-thread.js";
-import { isRefusal, replyBlocks, SESSION_CHIP_STATE, SESSION_STATUS_LABEL, splitProposal, type SaidPart, type SessionStop } from "./assistant-reply-parts-model.js";
+import { isRefusal, replyBlocks, SESSION_CHIP_STATE, SESSION_STATUS_LABEL, splitProposal, type ReplyProposal, type SaidPart, type SessionStop } from "./assistant-reply-parts-model.js";
 import "./assistant-reply-parts.css";
 
 interface ReplyActions {
@@ -44,7 +44,9 @@ function PlanSteps({ part, onOpen }: { part: Extract<AssistantReplyPart, { kind:
   })}</ol>;
 }
 
-function SessionChip({ label, status, state, outcome, stop }: { label: string; status: string; state: string | undefined; outcome?: AssistantSessionView["state"] | undefined; stop?: (() => void) | undefined }) {
+function SessionChip({ label, status, state, outcome, stop }: {
+  label: string; status: string; state: string | undefined; outcome?: AssistantSessionView["state"] | undefined; stop?: (() => void) | undefined;
+}) {
   const id = useId();
   const Mark = outcome && SESSION_MARK[outcome];
   return <div className="reply-session" data-state={state}>
@@ -66,22 +68,29 @@ function Said({ part, onOpen }: { part: SaidPart; onOpen: ReplyActions["onOpen"]
 }
 
 function SaidParts({ parts, onOpen }: { parts: readonly SaidPart[]; onOpen: ReplyActions["onOpen"] }) {
-  const proposal = splitProposal(parts);
-  if (proposal === undefined) return <>{parts.map((part, at) => <Said key={at} part={part} onOpen={onOpen} />)}</>;
-  return <div className="reply-proposal">
-    <div className="reply-proposal-said">{proposal.said.map((part, at) => <Said key={at} part={part} onOpen={onOpen} />)}</div>
-    <div className="reply-proposal-confirm"><Hourglass aria-hidden /><Said part={proposal.confirm} onOpen={onOpen} /></div>
-  </div>;
+  return <>{parts.map((part, at) => <Said key={at} part={part} onOpen={onOpen} />)}</>;
 }
 
-export function AssistantReplyParts({ parts, sessions, crossCheck, onOpen, onStop }: ReplyActions & {
-  parts: readonly AssistantReplyPart[]; sessions?: ReadonlyMap<string, AssistantSessionView>;
+const CLOSED = { answered: { icon: Check, label: "Answered yes" }, superseded: { icon: Ban, label: "Closed without a yes" } } as const;
+
+function Proposal({ said, request, state, onOpen }: { said: readonly SaidPart[]; request: SaidPart | undefined; state: ReplyProposal["state"]; onOpen: ReplyActions["onOpen"] }) {
+  const Icon = state === "open" ? Hourglass : CLOSED[state].icon;
+  const line = state === "open" ? request && <Said part={request} onOpen={onOpen} /> : <p className="reply-text">{CLOSED[state].label}</p>;
+  return <AssistantReply><div className="reply-proposal" data-state={state}>
+    <div className="reply-proposal-said"><SaidParts parts={said} onOpen={onOpen} /></div>
+    {line && <div className="reply-proposal-confirm"><Icon aria-hidden />{line}</div>}
+  </div></AssistantReply>;
+}
+
+export function AssistantReplyParts({ parts, proposal, sessions, crossCheck, onOpen, onStop }: ReplyActions & {
+  parts: readonly AssistantReplyPart[]; proposal?: ReplyProposal | undefined; sessions?: ReadonlyMap<string, AssistantSessionView>;
   crossCheck?: NonNullable<AssistantM1ConversationWire["crossCheck"]> & { onStop: (() => void) | undefined };
 }) {
   const writable = useDashboardReadOnlyReason() === undefined;
+  const { before, said, request } = splitProposal(parts, proposal);
   return <>{crossCheck && <AssistantReply><SessionChip label={crossCheck.label} state={crossCheck.stopping ? "stopping" : "running"}
     status={`${String(crossCheck.completed)} of ${String(crossCheck.total)} rows${crossCheck.stopping ? " · Stopping" : ""}`}
-    stop={crossCheck.stopping ? undefined : crossCheck.onStop} /></AssistantReply>}{replyBlocks(parts).map((block, index) => {
+    stop={crossCheck.stopping ? undefined : crossCheck.onStop} /></AssistantReply>}{replyBlocks(before).map((block, index) => {
     if (Array.isArray(block)) return <AssistantReply key={index}><SaidParts parts={block} onOpen={onOpen} /></AssistantReply>;
     switch (block.kind) {
       case "session": {
@@ -95,5 +104,5 @@ export function AssistantReplyParts({ parts, sessions, crossCheck, onOpen, onSto
         ? <p key={index} className="reply-answered"><Check aria-hidden />You replied yes · {formatTime(block.at)}</p> : null;
       default: return block satisfies never;
     }
-  })}</>;
+  })}{proposal && said.length > 0 && <Proposal said={said} request={request} state={proposal.state} onOpen={onOpen} />}</>;
 }

@@ -18,7 +18,8 @@ import { AssistantTransportRequestSchema, clientDoor, withServedAssistant } from
 import { completedResponseStream } from "../../support/helpers/chatgpt-response-stream.js";
 import { registeredModule, separationsDescriptor } from "../../support/helpers/registered-workflows.js";
 import { COMPOSITION_EID, COMPOSITION_RECEIPT } from "../../support/helpers/separations-composition-fixtures.js";
-import { parkedSaveFixture, retainSelection, seedParkedSave, seedTerminationDependencies } from "./scenarios/save-decision-authority.js";
+import { parkedSaveFixture, retainSelection, seedParkedSave } from "./scenarios/save-decision-authority.js";
+import { seedTerminationDependencies } from "../../support/fixtures/integration/separations-run-fixtures.js";
 
 it("binds only a unique authenticated operator selection on the parked attempt", async () => {
   const clock = manualClock(new Date("2026-10-12T12:00:00.000Z"));
@@ -131,8 +132,7 @@ it.each(["Pending", "Error", "Pushed Back"] as const)("serves the save decision 
     assert.deepEqual(result.result.reply.parts, [{ kind: "bullets", items: [
       [{ kind: "plain", text: `UCPath shows ${COMPOSITION_RECEIPT} saved 10/12. ` },
         { kind: "link", label: "Check in UCPath", target: { kind: "run", runId: check.run.envelope.runId, day: "2026-10-12", section: "logs" } }],
-      [{ kind: "plain", text: "Reply yes to answer ‘Saved in UCPath’." }],
-    ] }]);
+    ] }, { kind: "text", runs: [{ kind: "plain", text: "Reply yes to answer ‘Saved in UCPath’." }] }]);
     const operation = proposal?.snapshot.rows[0]?.operation;
     assert.ok(operation?.kind === "run-action" && operation.action === "recheck-write");
     assert.equal(operation.check.resultDigest, check.proof.resultDigest);

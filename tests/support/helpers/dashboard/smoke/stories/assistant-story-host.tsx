@@ -42,6 +42,7 @@ function Panel({ props }: { props: AssistantHostProps }) {
   const [turnQueue, setTurnQueue] = useState<AssistantTurnQueue>({ revision: 1, activeId: ACTIVE,
     items: props.queue === "queued" ? [{ messageId: QUEUED, message: "Show me the open requests.", attachments: [] }] : [] });
   const queue: NonNullable<typeof served.queue> = {
+    displayedRevision: () => turnQueue.revision,
     async enqueue(message) { setTurnQueue(current => ({ ...current, items: [...current.items, { messageId: crypto.randomUUID(), message, attachments: [] }] })); },
     async editQueued(messageId, message) { setTurnQueue(current => ({ ...current, items: current.items.map(item => item.messageId === messageId ? { ...item, message } : item) })); },
     async removeQueued(messageId) { setTurnQueue(current => ({ ...current, items: current.items.filter(item => item.messageId !== messageId) })); },
@@ -53,7 +54,10 @@ function Panel({ props }: { props: AssistantHostProps }) {
     publishAssistantModelChoice({ preference, models: [{ slug: preference.slug }, { slug: "gpt-6.1-terra" }], choose: () => Promise.resolve() });
     return () => publishAssistantModelChoice(undefined);
   }, [props.modelChoices, preference]);
-  const shown = props.queue === undefined ? served : { ...served, queue, state: { ...served.state, turnQueue,
+  const proposed = props.client?.reply === "proposal" || props.client?.reply === "proposal-many";
+  const state = proposed ? { ...served.state, messages: served.state.messages.map(message =>
+    message.parts === undefined ? message : { ...message, proposal: { from: 0, state: "open" as const } }) } : served.state;
+  const shown = props.queue === undefined ? { ...served, state } : { ...served, queue, state: { ...served.state, turnQueue,
     messages: [{ id: ACTIVE, role: "operator" as const, text: "What changed in the queue today?" }] } };
   return <AssistantPanel served={shown} conversationPort={CONVERSATION} onAttachFile={attached}
     history={{ loading: props.loading ?? false, notice: props.historyNotice, modelPreference: props.modelPreference }} controls={{ title: "New chat", onOpenSettings: noop, onClose: noop }} />;

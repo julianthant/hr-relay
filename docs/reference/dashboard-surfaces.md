@@ -74,8 +74,10 @@ Preview capability does not establish executable registration. An unknown workfl
 rather than picking a default.
 
 `app/workflow-sources.ts` parses `config/dashboard-workflow-sources.json`. Person Lookup,
-Separations, Onboarding, Work-Study, Emergency Contact and I-9 Check are `served`. UCPath Check is `assistant-only`. OCR, I-9 Lookup,
-OnBase and CRM Doc Download are `hidden`. Emergency Contact members start OnBase to file each
+Search Smart HR Transactions, Separations, Onboarding, Work-Study, Emergency Contact, Oath Signature,
+OnBase Document Lookup and I-9 Check are
+`served`. UCPath Check is `assistant-only`. OCR, I-9 Lookup, OnBase import and CRM Doc Download are
+`hidden`. Emergency Contact members start OnBase to file each
 person's page. The I-9 Check person child has no source entry. Workflow
 selection determines Queue heading, visible rows, launcher target, and Logs context. Exact run
 selection may identify its own workflow. Counts come from the producer corresponding to the
@@ -84,6 +86,13 @@ rows rather than a second browser status authority.
 The public catalog includes only registered workflows marked `served`. Explicit fixtures retain
 their mock definitions.
 I-9 Check launches through its served PDF input. Its graph has no transaction dry-run support. Ordinary execution publishes local results and a tracker.
+OnBase Document Lookup accepts one or more employee IDs in Run. With the input empty, pick one
+mapped roster spreadsheet and its worksheets to start one lookup per unique nonblank text employee
+ID. Rows with duplicate IDs are skipped. Entered IDs can also be checked against selected worksheets.
+Presence search matches the employee and Emergency Contact document type. Exact-page comparison also
+requires Document Name EMERGENCY CONTACT INFORMATION and a PDF page digest.
+The lookup step reports the comparison mode, document or exact-page outcome, match count when
+available, and any reason proof is unavailable.
 A catalog label is presentation; backend admission still requires registered capability.
 
 ## Search, dates, and navigation
@@ -122,7 +131,16 @@ source, and sheet targets show explicit unavailable states.
 Queue rows, worker cards, run summaries, search source rows and notification display use confirmed run state.
 The run-state facts store keeps the admission title and actor, claims and step executions. Queue day
 rebuilds and notification evidence checks read this store alongside lifecycle, checkpoints and gate results.
-Logs read the timeline independently.
+Queue and Logs credit a node when a native replay event for the displayed run and claim matches
+its stored checkpoint, or when the displayed run’s retained terminal dependencies record that
+replay. If a retained result is invalid, Queue shows a warning on that row and withholds its
+checklist. Run Detail refuses the run.
+Logs read the timeline independently. A step with passed and skipped substeps completes, and a
+step with only recorded skips is skipped. Logs retain each durable skip and any recorded reason.
+A node without execution evidence remains pending unless a review, authenticated replay, or retained
+terminal dependency record for the displayed run accounts for it. After a recorded step failure,
+Logs marks later categories and later members of the failed category with no recorded activity
+as Not reached. A parked write carries its separate confirmation state.
 
 The Queue displays selected workflow/day rows with title, status, outcome/warnings, timing,
 identity disclosure, and available actions. The row and its open button announce Needs Duo or
@@ -246,7 +264,7 @@ when a later producer introduces paging.
 
 ## Logs and timeline
 
-When a live timeline is supplied and the workflow version or contract fingerprint differs from the retained run, Run Detail uses the current step names where recorded nodes have a current category. Removed nodes appear under Historical steps. A recorded reference check stays with its current source step when that source still exists. When the source was removed, the check appears under Historical steps in Run Detail and contributes to a Historical steps entry in Queue. Ambiguous recorded node IDs and missing live category keys refuse as `LOGS_IDENTITY_REFUSED`.
+When a live timeline is supplied and the workflow version or contract fingerprint differs from the retained run, Run Detail uses the current step names where recorded nodes have a current category. Removed nodes appear under Historical steps. A recorded reference check stays with its current source step when that source still exists. When the source was removed, the check appears under Historical steps in Run Detail and contributes to a Historical steps entry in Queue. Contiguous generated reference checks fold into one Check reference spreadsheets substep when every check has no not-run reason. A single check, a check that sits apart from the others, or a check in a group with a not-run reason keeps that name plus its source step label, or the owning step label when the check has no source. Ambiguous recorded node IDs and missing live category keys refuse as `LOGS_IDENTITY_REFUSED`.
 
 Notification subject display requires a unique declared category for each recorded node. Incompatibility withholds the subject while retaining the linked run’s registered workflow label. A missing run or workflow descriptor leaves the notification context unavailable. Matching version and fingerprint skip this structural evidence check. Notification subject projection still reads its declared checkpoint. Run Detail skips timeline reads when the fold has no task spans or gates, except that an older run with a live timeline reads it once for structural compatibility. Frozen action evidence and every write, gate-resolution, resume, rerun and checkpoint-replay fingerprint check remain exact.
 
@@ -300,11 +318,15 @@ value strip. Continue anyway answers the review. Cancel run uses the served queu
 
 A served parked decision asks `Did the <record> save in <system>?` with the record, system and
 next step declared per write task in the decision catalog. Check again appears only when the held
-`check-parked-write` read is served. Saved sends `recheck-write`: Relay reads the record and settles
-only when the contract's declared attempt attribution confirms it or, when the contract declares none,
-the read returns the exact termination transaction ID the operator entered. When a contract declares
-attribution and the operator names an ID, both must hold. Any other result, including a matching
-record, keeps the write parked. See [attempt attribution](write-safety.md#attempt-attribution). When the server's `acceptsTransactionId`
+`check-parked-write` read is served. Saved sends `answer-parked-write`; the server validates the
+served choice and derives `operatorConfirmedSaved` on `recheck-write`. Relay checks for one matching
+record and records the operator's confirmation when the contract declares complete stable membership.
+A declared attempt attribution must also confirm the write, and a write that takes a transaction ID
+needs the exact ID. Any other result keeps the write parked. Check again never settles a write.
+The Saved choice for an ineligible contract says that Relay cannot confirm it and that it stays parked.
+A write parked by an earlier build also stays parked. Logs shows every answered decision from
+`settledSaveDecisions` in settlement order with who answered, when and the served hint. See
+[attempt attribution](write-safety.md#attempt-attribution). When the server's `acceptsTransactionId`
 (the completion-contract predicate the runtime probe uses) is true, Saved requires the transaction
 number and sends it with the recheck. Not saved composes `resolve-write-absent`. No answer settles a
 write from the operator's statement alone. Every choice uses its served command confirmation and
@@ -353,8 +375,10 @@ real `intake` session route.
 
 `inputRun.workbookRows: {typeId, inputField}` declares saved-row selection in Input. The field must be
 emitted by the surface's parser. For new runs the launcher picks the current source for the spreadsheet and lists saved rows
-from every selected worksheet in workbook order. The Start request attaches each physical row to its owning
-worksheet. `typedInput.initialMode: null` leaves the mode unchosen
+from every selected worksheet in workbook order. A malformed saved row stays visible with its own
+problem, including when two worksheets share a row label, and the remaining valid rows still start.
+The final Start stage repeats the skipped count with each skipped row's label and reason after the plan notices.
+The Start request attaches each physical row to its owning worksheet. `typedInput.initialMode: null` leaves the mode unchosen
 until the operator selects one. Fresh Onboarding uses saved rows and one common **New hire** or **Rehire**
 choice, with no fresh text-entry alternative. [Run reference planning](frontend-backend-integration.md#run-reference-and-output-plans)
 owns entry admission, partial refusals and independent run creation.
@@ -563,6 +587,34 @@ Action admission checks the connected ChatGPT account and the active workspace.
 Chat titles, drafts and settled replies use the profile-scoped history service. Imported browser transcripts display historical text and carry no executable authority. Attached spreadsheets use the typed attachment route and expose structure to the model without sending cell values. Supported spreadsheet actions include import, updating named versions and download. An attached PDF can prepare a supported document workflow proposal for typed confirmation.
 
 The composer provides model, effort and approval controls. The model and effort picker saves through the same preference command as the text setup command. Supported dry runs can start in Full access when the active profile permits it. Run and spreadsheet proposals that require confirmation wait for an explicit typed answer. Started sessions can be opened in Queue and Logs or cancelled with Stop.
+
+Dashboard help uses the existing `describe_workflow` read tool. A served workflow ID returns exact
+facts. An argument beginning with `help:` followed by a space searches the operator help compiled into this build and
+the admitted facts for served workflows. Matches name a dashboard location or help heading.
+An ambiguous or missing match supplies a follow-up question. The search reads only compiled
+operator topics, public readiness error messages and served workflow facts. Every view has a local
+origin. Run Checks, Logs, Queue, Spreadsheets, Explorer and Analytics each have a closed screen
+identifier, and only those six identifiers travel with a send, including queued requests. Records,
+Intake, the Run dialog and "another view" are local names, and a send from them carries no screen
+identifier. From a drawn modal Run dialog, Ask Assistant in Checks or the Open assistant shortcut
+sets the dialog aside while preserving its draft and stage, opens and focuses the Assistant, and
+restores the dialog and focus on Escape, Close, the shortcut or Back to run; starting or rerunning a different run while one is
+set aside resumes the kept dialog with a notice. Changing screens, days or the selected run never
+cancels or aborts an in-progress turn, chain, proposal or queued message. Each question and its
+answer display a local origin label when the view or the run differs from the current one. The view
+name, the label and its run reference stay in the browser, and reloaded messages without a recorded
+origin show no screen claim. An unknown queued send reads back
+before a later send. Absent sends recover with the read revision and failed readbacks remain unknown.
+When the earlier message is present and the text, message attachments and spreadsheet identities
+match, the notice keeps the draft for a deliberate repeat, including after a run or approval mode
+change. Spreadsheets are saved to the library. Reusing uploaded message attachments is refused.
+A refused or unknown send keeps the draft and its file list. A successful queued send clears the
+unchanged sent draft, even when the chat is reopened before the send finishes. Any later edit to
+the text or files is preserved, including text changed back to its original value. Other chats
+retain their own drafts.
+A typed yes uses the displayed conversation revision captured before spreadsheet registration.
+The help tool uses the screen identifier to disambiguate close matches. Navigation, sessions and
+proposals use their separate action checks.
 
 The operator writes free text. When a served Queue run is selected, the assistant receives it as an opaque run reference and can read it with the read tools. Answers show real names and IDs in place of references; the model never receives them.
 
@@ -944,9 +996,11 @@ canonical command authorization. `src/backend/assistant/service.ts` runs one too
 - The operator's message goes to ChatGPT after `references.ts` masks it: Employee IDs become `[[E<n>.g<generation>]]`
   references; SSNs, email addresses, phone numbers and runs of 10 or more digits become fixed `[redacted …]` markers
   that no tool resolves; typed `[[`/`]]` brackets are neutralized. Names and dates pass as typed (operator decision D1).
-- The developer prompt states the untrusted-data, reference and confirm-only rules and lists the served workflows.
+- The developer prompt states the untrusted-data, reference and confirm-only rules, directs dashboard help questions
+  to `describe_workflow` and lists the served workflows.
 - Model calls offer the plugin tools from `src/backend/assistant/plugins/` in one strict `relay` namespace.
-  A Separations tracker cross-check binds to the named library workbook and offers only `start_session`.
+  A Separations tracker cross-check or an Emergency Contact worksheet check binds to the named library workbook and
+  offers only `start_session`.
   A response carries at most one call. An unknown tool or malformed arguments end the turn as a typed refusal.
 - A tool refusal (stale reference, unavailable read, oversized output) returns its catalog code and text to the model.
   If no later call of that tool succeeds, the turn ends `refused` with that code; model prose never replaces it.
@@ -976,6 +1030,58 @@ UCPath checks at a time. Relay compares EID, name and termination date locally. 
 lists rows missing from UCPath. The workbook stays read-only. One chip shows progress across the batch. Stop requests
 cancellation for active checks, skips later checks and returns the results already available. The command effect hook
 checks the exact assistant attribution. The launcher combines open proposal and run-watch attention counts.
+
+An Emergency Contact worksheet check (`src/backend/assistant/worksheet-check.ts`) reads up to 200 rows and needs a mapped
+Employee ID column. The operator selects cells, searches an open sheet or leaves the whole sheet displayed. Ask Relay beside
+Search this sheet opens the Assistant over the open sheet with focus in the composer, which names those
+rows and offers Remove. A later selection or search changes them. A new question uses the current
+capture and needs one. An answer to a pending source question, including the two full answers Relay
+suggests, uses the original capture. A repeat or short follow-up uses the current capture, or the
+earlier one when there is none. A request gets a proposal for the captured rows only when every word is in
+the vocabulary of `src/backend/assistant/worksheet-check-intent.ts` and it names no other sheet. A message
+that names Emergency Contact documents with a check verb, or with a question about rows or people, gets a
+notice when Relay does not understand it. Other messages go to the model, including
+`Does <name> have ...`. A question that names both sources gets the source question.
+The operator can instead ask `Check the <workbook> for ...` with a worksheet number and one filter. That
+form never uses the open sheet, and a name that is not in the library gets a notice. Words for the rows
+themselves, such as `the employees`, mean the captured rows, and the proposal shows which sheet that is.
+
+No request starts a check. Relay replies locally with the number of people and rows, the worksheet, the workbook
+and the evidence source. Only a plain `yes` starts it, and only while that proposal is the latest reply and
+was visible at Send, as for typed proposals. A yes with other words shows the proposal again. A new request
+replaces it. A yes sent with a different capture, or after the workbook changed, is refused. A yes sent
+without a capture still counts, so changing screens does not cancel it. The pending check sits beside the
+retained result in `src/backend/assistant/worksheet-check-plan.ts` and ends when Relay restarts or the chat is
+cleared. If the latest reply is a proposal and no check is pending, Relay answers a yes locally and asks for a new request.
+Follow-ups and exports of a finished result start no lookups and need no yes.
+
+When a confirmed check fails, the reply states how far the turn got: it did not start, it stopped before it finished,
+or it stopped after Relay had requested lookups, some of which may have run. The turn records each stage as it is
+reached. An uncertain delivery keeps its own text.
+
+The filter reads `where <mapped header> is <value>`. Send binds the check to the library, sheet, version and row IDs
+(`src/backend/assistant/worksheet-check-scope.ts`). If any of them changed, Relay refuses and checks nothing.
+Relay asks which evidence to check when the request does not say: `filed by Relay` reads Relay's own filing records,
+and `currently on file` or `in OnBase` starts OnBase Document Lookup runs. Relay checks each Employee ID once and keeps every
+worksheet row that carries it. The reply counts employees with a document and lists the others by Employee ID and row as
+missing, uncertain, failed or unchecked. Rows without a valid Employee ID are listed as skipped.
+The operator can ask for one group again or export the result. Export saves one line per source row as a workbook in
+Spreadsheets. The result, follow-up replies and exported rows identify the source worksheet and workbook.
+The result stays in memory until Relay restarts or the chat is cleared.
+
+- Relay's filing records (`src/backend/assistant/onbase-filing-evidence.ts`) cover retained OnBase runs across available
+  dates. A normal-output confirmed Import publication must match the run, intent, attempt and selected PDF page.
+  Observation-only, recovery-only and unresolved Imports are uncertain. Invalid evidence fails the check. Earlier or
+  deleted runs may be unavailable. A missing verified upload does not show that OnBase lacks the document. This read starts no run.
+- OnBase presence uses the shared `onbase-lookup` workflow. Relay starts it through `start_session` in Ask mode, which
+  admits only transaction-free reads, in the same waves of 20 with the same progress chip and Stop as the cross-check
+  (`src/backend/assistant/check-batch.ts`). If a person already has an active lookup, admission can
+  refuse the group. That group and later groups remain unchecked. A found document does not show
+  that Relay filed it.
+
+The model receives a fixed sentence in place of the operator's request, the workbook reference and the count summary. The check keeps worksheet
+and workbook names, Employee IDs, row positions, cell values and filter matches out of model
+requests and model text.
 
 `scripts/build/generate-assistant-knowledge.ts` writes and verifies `src/backend/assistant/plugins/workflows/facts.json` against registered definitions admitted by the workflow source policy. The assistant composition checks that file against the definitions at startup.
 

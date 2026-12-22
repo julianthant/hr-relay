@@ -89,9 +89,12 @@ function matchesWorkbookRow(facts: RunDecisionFacts, envelope: Extract<Dashboard
 
 function matchesParkedWrite(facts: RunDecisionFacts, envelope: DashboardCommandRequest): boolean {
   const { parked } = facts;
-  const descriptor = parked?.actions.find(action => action.kind === "command" && action.command === envelope.type);
+  const answered = envelope.type === "answer-parked-write";
+  const command = answered ? "recheck-write" : envelope.type;
+  const saved = answered ? true : undefined;
+  const descriptor = parked?.actions.find(action => action.kind === "command" && action.command === command && action.confirmsSaved === saved);
   return descriptor?.kind === "command" && composesTo(facts, envelope, descriptor, { parkedWrite: parked,
-    ...(envelope.type === "recheck-write" ? { transactionId: envelope.payload.transactionId } : {}) });
+    ...(envelope.type === "recheck-write" || envelope.type === "answer-parked-write" ? { transactionId: envelope.payload.transactionId } : {}) });
 }
 
 function matchesRun(facts: RunDecisionFacts, envelope: FamilyRequest<"run">): boolean {
@@ -99,7 +102,10 @@ function matchesRun(facts: RunDecisionFacts, envelope: FamilyRequest<"run">): bo
     case "retry": return matchesRetry(facts, envelope);
     case "resolve-workbook-reference-row": return matchesReferenceRow(facts, envelope);
     case "resolve-workbook-row": return matchesWorkbookRow(facts, envelope);
-    case "recheck-write": case "resolve-write-absent": case "fail-read-back": return matchesParkedWrite(facts, envelope);
+    case "answer-parked-write":
+    case "recheck-write":
+    case "resolve-write-absent":
+    case "fail-read-back": return matchesParkedWrite(facts, envelope);
     default: return false;
   }
 }

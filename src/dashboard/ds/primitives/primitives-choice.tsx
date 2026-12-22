@@ -13,7 +13,7 @@ function ChoiceOptionText({ label, description }: { label: string; description: 
 
 export function ChoicePicker({ label, value, options, onChange, disabled, hideLabel = false, className }: {
   label: string;
-  value: string;
+  value: string | undefined;
   options: readonly { value: string; label: string; description?: string }[];
   onChange: (value: string) => void;
   disabled?: boolean;
@@ -23,15 +23,15 @@ export function ChoicePicker({ label, value, options, onChange, disabled, hideLa
   const id = useId();
   const [open, setOpen] = useState(false);
   const selected = options.find(option => option.value === value);
-  if (!selected) throw new Error("CHOICE_PICKER_VALUE_UNAVAILABLE");
+  if (value !== undefined && selected === undefined) throw new Error("CHOICE_PICKER_VALUE_UNAVAILABLE");
   return <div className={cn("ds-choice-picker flex min-w-0 flex-col gap-[var(--ds-space-tight)]", className)}>
     <label htmlFor={id} data-slot="label" className={cn(dsText.meta, "font-medium text-[color:var(--ds-fg-secondary)]", hideLabel && "sr-only")}>{label}</label>
     <DropdownMenu open={open} onOpenChange={setOpen}>
-      <DropdownMenuTrigger asChild><Button id={id} disabled={disabled} aria-label={`${selected.label} ${label}`} className="ds-menu-trigger w-full justify-between">
-        <span className="min-w-0 flex-1 truncate text-left">{selected.label}</span><ChevronDown aria-hidden data-icon="inline-end" className={cn(dsIcon.md, "shrink-0")} />
+      <DropdownMenuTrigger asChild><Button id={id} disabled={disabled} aria-label={selected === undefined ? label : `${selected.label} ${label}`} className="ds-menu-trigger w-full justify-between">
+        <span className="min-w-0 flex-1 truncate text-left">{selected?.label ?? "Choose an answer"}</span><ChevronDown aria-hidden data-icon="inline-end" className={cn(dsIcon.md, "shrink-0")} />
       </Button></DropdownMenuTrigger>
       <DropdownMenuContent aria-label={label} className="w-[var(--anchor-width)]">
-        <DropdownMenuGroup><DropdownMenuRadioGroup value={value} onValueChange={next => { onChange(next); setOpen(false); }}>
+        <DropdownMenuGroup><DropdownMenuRadioGroup value={value ?? ""} onValueChange={next => { onChange(next); setOpen(false); }}>
           {options.map(option => <DropdownMenuRadioItem key={option.value} value={option.value} aria-label={option.label} aria-description={option.description}>
             <ChoiceOptionText label={option.label} description={option.description} />
           </DropdownMenuRadioItem>)}

@@ -436,6 +436,7 @@ describe("branch + gate dispatch", () => {
     assert.deepEqual(parked, { state: "parked-gate", runId: RUN_ID, gateId: "left-gate" });
     const gateOpened = harness.emitter.events().find((event) => event.t === "gate.opened");
     assert.ok(gateOpened && "gate" in gateOpened && gateOpened.gate === "left-gate");
+    assert.ok(harness.emitter.events().every(event => !event.spanPath.includes("/right-gate#")));
 
     const parkedRun = database.authority.runs.get(RUN_ID);
     assert.ok(parkedRun && parkedRun.lifecycle.state === "parked-gate");
@@ -471,6 +472,8 @@ describe("branch + gate dispatch", () => {
     assert.ok(result);
     assert.deepEqual(result.result.value, { route: "left" });
     assert.equal(database.authority.gateResults.get(`${RUN_ID}:right-gate`), undefined);
+    assert.ok(database.authority.runStateFacts.list(RUN_ID).some(({ fact }) => fact.kind === "step-finished"
+      && fact.execution.includes("/right-gate#") && fact.outcome === "skipped" && fact.notRunReason === "branch-not-selected"));
   });
 
   it("fails loud when choose returns an undeclared case", async () => {

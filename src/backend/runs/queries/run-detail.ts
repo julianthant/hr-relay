@@ -8,7 +8,7 @@ import { childRunControls } from "./emergency-contact-filing-presentation.js";
 import { endedUnfinished, hostedOcrRun, offeredOcrReview } from "./ocr-record-members.js";
 import { RunDetailWireSchema, type RunDetailWire, type RunCaptureAvailabilityWire } from "../../../models/dashboard/run-detail.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
-import type { SubjectCheckpointSource } from "../projections/run-subject-title.js";
+import { checkpointPresentation } from "../projections/run-state-presentation.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { deriveRunStatus, panelKindOf } from "../../../rules/runs/run-status.js";
 import type { RunDetailQueryDeps } from "./run-detail-types.js";
@@ -21,7 +21,7 @@ import { readPanel } from "./run-detail-reads.js";
 export { readRunAttemptHistoryBody } from "./run-detail/read-lane.js";
 export { availableSections } from "./run-detail/availability.js";
 export { buildRunSection, readRunSection } from "./run-sections.js";
-export { resolveGateArmAnswer, resolveIdentityGateAnswer } from "./run-detail/gate-park.js";
+export { resolveGateArmAnswer, resolveIdentityGateAnswer, resolveSavedWriteAnswer } from "./run-detail/gate-park.js";
 export type { RunLogScanEntry, RunNoteScanEntry, RunNoteScanCache } from "./run-logs.js";
 export type {
   RunDetailTrustDeps,
@@ -36,22 +36,7 @@ function checkpointSource(deps: RunDetailQueryDeps, authority: RunRecord, runId:
   let retainedCheckpoints: readonly RunCheckpointRecord[] | undefined;
   const readCheckpoints = () => retainedCheckpoints ??= workflowAvailable
     ? deps.authority.listCheckpoints(authority.envelope.workflow, authority.envelope.itemId, runId) : [];
-  let latestByNode: Map<string, RunCheckpointRecord> | undefined;
-  const checkpoints: SubjectCheckpointSource = {
-    latestCheckpoint: (_workflowId, _itemId, nodeId) => {
-      if (latestByNode === undefined) {
-        latestByNode = new Map();
-        for (const checkpoint of readCheckpoints()) {
-          const latest = latestByNode.get(checkpoint.nodeId);
-          if (latest === undefined || checkpoint.attempt > latest.attempt
-            || checkpoint.attempt === latest.attempt && checkpoint.claimGeneration > latest.claimGeneration) {
-            latestByNode.set(checkpoint.nodeId, checkpoint);
-          }
-        }
-      }
-      return latestByNode.get(nodeId);
-    },
-  };
+  const checkpoints = checkpointPresentation(readCheckpoints);
   return { readCheckpoints, checkpoints };
 }
 
@@ -140,7 +125,6 @@ export function buildRunDetail(
   }, authority, id => deps.authority.getRun(id));
 }
 
-export { runLevelDecision } from "./run-detail-content.js";
 
 export async function readRunDetailBody(deps: RunDetailQueryDeps, runId: string, signal?: AbortSignal, tab?: string): Promise<string> {
   const captures = await readRunCaptureAvailability(deps, runId, signal);

@@ -57,10 +57,10 @@ function saveAnswer(run: RunRecord, check: { version?: number } | null, proof: S
   if (proof?.state === "conflict") return refusal(conflict);
   if (proof?.state !== "saved" || check === null || proof.target.expectedVersion !== expectedVersion
     || (check.version !== undefined && check.version !== proof.evidence.version)) return refusal(noProof);
-  return { ...base, label: "Saved in UCPath", effect: "Relay will verify the original write.", reply: [{ kind: "bullets", items: [[
+  return { ...base, label: "Saved in UCPath", effect: "Relay will check this transaction number and record your answer.", reply: [{ kind: "bullets", items: [[
     { kind: "plain", text: `UCPath shows ${proof.transactionId} saved ${proof.date}. ` },
     assistantSkippedRunLink(proof.checkRun, "Check in UCPath"),
-  ], [{ kind: "plain", text: "Reply yes to answer ‘Saved in UCPath’." }]] }], rows: [{
+  ]] }, { kind: "text", runs: [{ kind: "plain", text: "Reply yes to answer ‘Saved in UCPath’." }] }], rows: [{
     title: "Saved in UCPath", display: { kind: "request" }, operation: { kind: "run-action", runId, expectedVersion,
       action: "recheck-write", check: proof.evidence, reviewed: proof.reviewed },
   }] };
@@ -81,11 +81,11 @@ export function runActionCommand(identity: z.input<typeof CommandEnvelopeSchema>
   };
   const proof = requireProof();
   return { command: parseCommand({ ...identity, family: "run", type: "recheck-write", target: proof.target,
-    payload: { occurrenceKeyDigest: proof.occurrenceKeyDigest, transactionId: proof.transactionId, assistantEvidence: proof.evidence } }), check: requireProof };
+    payload: { occurrenceKeyDigest: proof.occurrenceKeyDigest, transactionId: proof.transactionId, assistantEvidence: proof.evidence, operatorConfirmedSaved: true } }), check: requireProof };
 }
 
 export function saveDecisionAnswerReply(result: z.output<typeof AssistantRowResultSchema> | undefined): { modelText: string; parts: AssistantReplyPart[] } {
-  const text = result?.state === "applied" ? "I sent the answer for verification. It will appear in Logs once Relay verifies the save."
+  const text = result?.state === "applied" ? "I sent your Saved answer. It will appear in Logs once Relay verifies the selected transaction number and records your answer."
     : result?.state === "unknown" ? "I couldn’t confirm the answer was sent. Check the run in Logs."
       : "The save decision could no longer be verified. I left it unanswered.";
   return { modelText: text, parts: [{ kind: "text", runs: [{ kind: "plain", text }] }] };

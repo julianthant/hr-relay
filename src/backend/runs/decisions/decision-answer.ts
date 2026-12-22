@@ -1,8 +1,11 @@
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { DecisionAnswerWireSchema, type DecisionAnswerWire, type RunDecisionWire } from "../../../models/dashboard/run-decision.js";
+import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { RunRecord } from "../../../models/run/record.js";
-import { authenticateParkedWriteResolution } from "../../../rules/write-safety/parked-resolution.js";
+import { confirmsSavedWrite } from "../../../rules/write-safety/parked-resolution.js";
+import { authenticateStoredParkedWriteRecheck } from "../../storage/sqlite/authority-run-evidence.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
+import { PARKED_WRITE_RECORDS } from "./decision-catalog.js";
 import type { RunDetailQueryDeps } from "../queries/run-detail-types.js";
 
 export type DecisionAnswerer = (commandId: string, option: Readonly<{ id: string; label: string }>, at: string) => DecisionAnswerWire;
@@ -20,31 +23,59 @@ export function decisionAnswerer(commands: Pick<AuthorityRepositories["commands"
   };
 }
 
-export function settledAssistantSaveDecision({ writeIntents, writeAttempts, commands, commandAudits }: Readonly<{
-  writeIntents: Pick<AuthorityRepositories["writeIntents"], "listByRun">;
-  writeAttempts: Pick<AuthorityRepositories["writeAttempts"], "get">;
-  commands: Pick<AuthorityRepositories["commands"], "get">;
-  commandAudits: Pick<AuthorityRepositories["commandAudits"], "get">;
-}>, run: RunRecord, operatorName: () => string | undefined): RunDecisionWire | undefined {
-  const intent = writeIntents.listByRun(run.envelope.runId).find(candidate => candidate.status === "committed"
-    && candidate.taskId === "ucpath/create-termination" && candidate.runAttempt === run.envelope.attempt
-    && candidate.resolution?.decision === "present");
-  if (intent?.status !== "committed" || intent.resolution === undefined) return undefined;
-  const resolution = intent.resolution;
+type SavedDecisionReads = Parameters<typeof authenticateStoredParkedWriteRecheck>[0] & Readonly<{
+  writeIntents: Pick<AuthorityRepositories["writeIntents"], "listByRun"> & {
+    getPublication(intentId: string): { timeline: { eventId: string } } | undefined;
+  };
+  timelineEvents: { get(eventId: string, runId: string): { cursor: number } | undefined };
+}>;
+
+function savedDecisionText(taskId: string, exact: boolean) {
+  const record = PARKED_WRITE_RECORDS[taskId];
+  return {
+    title: record === undefined ? "Did the write save?" : `Did the ${record.record} save in ${record.system}?`,
+    option: { id: "saved", label: record === undefined ? "Saved" : `Saved in ${record.system}`,
+      hint: exact ? "The operator answered Saved. Relay verified the selected transaction number."
+        : "Confirmed by the operator. Relay found one matching record but did not prove that this run made it.",
+      send: { via: "command", family: "run", type: "recheck-write" } } as const,
+  };
+}
+
+function answeredWrite(repositories: SavedDecisionReads, intent: Extract<WriteIntentRecord, { status: "committed" }>,
+  operatorName: () => string | undefined) {
+  const { resolution, writeIntentId, taskId } = intent;
+  if (resolution?.decision !== "present") return [];
+  const { writeIntents, commands, timelineEvents } = repositories;
   const command = commands.get(resolution.commandId);
-  if (command?.type !== "recheck-write" || command.source !== "assistant" || command.payload.assistantEvidence === undefined) return undefined;
-  const { audit } = authenticateParkedWriteResolution(intent, writeAttempts.get(intent.currentAttemptId), command, commandAudits.get(resolution.auditId));
-  const requested = audit.writeResolution;
-  if (requested?.status !== "parked") throw new Error("ASSISTANT_SAVE_DECISION_PARK_MISSING");
-  const option = { id: "saved", label: "Saved in UCPath", send: { via: "command", family: "run", type: "recheck-write" } } as const;
-  return { type: requested.parkedCode === "unknown" ? "write-unknown" : "write-parked", title: "Did the termination save in UCPath?",
-    options: [option], answer: decisionAnswerer(commands, operatorName)(command.commandId, option, resolution.resolvedAt) };
+  if (command?.type !== "recheck-write") return [];
+  const exact = command.payload.transactionId !== undefined && taskId === "ucpath/create-termination";
+  if (!confirmsSavedWrite(command) && !exact) return [];
+  const { audit } = authenticateStoredParkedWriteRecheck(repositories, intent, resolution);
+  if (audit.writeResolution?.status !== "parked") throw new Error("SAVE_DECISION_PARK_MISSING");
+  const publication = writeIntents.getPublication(writeIntentId);
+  if (publication === undefined) throw new Error("SAVE_DECISION_PUBLICATION_MISSING");
+  const event = timelineEvents.get(publication.timeline.eventId, intent.runId);
+  if (event === undefined) throw new Error("SAVE_DECISION_ORDER_MISSING");
+  const { title, option } = savedDecisionText(taskId, exact);
+  const decision: RunDecisionWire = {
+    type: audit.writeResolution.parkedCode === "unknown" ? "write-unknown" : "write-parked",
+    title,
+    options: [option],
+    answer: decisionAnswerer(commands, operatorName)(command.commandId, option, resolution.resolvedAt),
+  };
+  return [{ id: publication.timeline.eventId, order: event.cursor, decision }];
+}
+
+export function settledSaveDecisions(repositories: SavedDecisionReads, run: RunRecord, operatorName: () => string | undefined) {
+  return repositories.writeIntents.listByRun(run.envelope.runId)
+    .flatMap(intent => intent.status === "committed" ? answeredWrite(repositories, intent, operatorName) : [])
+    .sort((left, right) => left.order - right.order);
 }
 
 export function runDetailDecisions({ canonical, operatorName }: Pick<RunDetailQueryDeps, "canonical" | "operatorName">,
   run: RunRecord, workflowAvailable: boolean, decision: RunDecisionWire | undefined) {
   const database = canonical?.database;
-  const settledSaveDecision = workflowAvailable && database !== undefined && operatorName !== undefined && run.envelope.workflow === "separations"
-    ? database.withAuthorityReadSnapshot(() => settledAssistantSaveDecision(database.authority, run, operatorName)) : undefined;
-  return { ...(decision === undefined ? {} : { decision }), ...(settledSaveDecision === undefined ? {} : { settledSaveDecision }) };
+  const settled = workflowAvailable && database !== undefined && operatorName !== undefined
+    ? database.withAuthorityReadSnapshot(() => settledSaveDecisions(database.authority, run, operatorName)) : [];
+  return { ...(decision === undefined ? {} : { decision }), ...(settled.length === 0 ? {} : { settledSaveDecisions: settled }) };
 }

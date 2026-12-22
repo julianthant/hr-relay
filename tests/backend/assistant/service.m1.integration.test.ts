@@ -221,6 +221,28 @@ it("rolls back a local edit if the same turn cannot save its reply", async () =>
     assert.equal(w.counts().posts, 1);
   } finally { await w.close(); }
 });
+it("applies a prepared edit once, inside the transaction that settles its turn", async () => {
+  const w = await world();
+  try {
+    const { database } = w.storage, input = w.request(), steps: { step: string; inTransaction: boolean; delivery: unknown }[] = [];
+    const delivery = () => database.prepare("SELECT delivery FROM assistant_messages WHERE id=?").get(input.messageId)?.delivery;
+    const record = (step: string) => { steps.push({ step, inTransaction: database.isTransaction, delivery: delivery() }); };
+    w.offerEdit({ kind: "change", tier: "write-local", name: "change_fixture", description: "Change the test value.",
+      parameters: z.strictObject({ value: z.literal("after") }), output: AssistantChangeOutput, privacy: [],
+      async change() {
+        record("prepared");
+        return () => {
+          record("applied");
+          return { kind: "text", runs: [{ kind: "value", previous: "before", value: "after" }] };
+        };
+      },
+    });
+    w.script.push(call("change_fixture", { value: "after" }));
+    answered(await w.send(input));
+    assert.deepEqual(steps, [{ step: "prepared", inTransaction: false, delivery: "sending" }, { step: "applied", inTransaction: true, delivery: "sending" }]);
+    assert.equal(delivery(), "answered");
+  } finally { await w.close(); }
+});
 for (const fault of ["revision", "foreign", "unknown"] as const) it(`refuses ${fault} binding facts without guessing/downgrading a target`, async () => {
   const w = await world(); try {
     w.script.push(call(), body => {

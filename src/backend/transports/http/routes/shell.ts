@@ -5,6 +5,7 @@ import { sha256Hex } from "../../../../rules/validation/sha256.js";
 import { SectionUnavailableError } from "../../../runs/commands/refusals.js";
 import { registerShellEventRoute, registerShellReadRoutes } from "./shell-reads.js";
 
+import { registerDailyRecordsRoute } from "./daily-records.js";
 import type { DashboardApp } from "./api-types.js";
 import type { ShellRouteDeps } from "./shell-types.js";
 
@@ -19,6 +20,7 @@ export function registerShellRoutes(app: DashboardApp, deps: ShellRouteDeps): vo
     }
   });
   registerShellReadRoutes(app, deps);
+  registerDailyRecordsRoute(app, deps.dailyRecords);
 
   app.post("/api/v1/exports/search", async c=>{
     if(deps.searchMetadataExports===undefined)throw new SectionUnavailableError("search metadata export is unavailable");

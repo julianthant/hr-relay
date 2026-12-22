@@ -527,7 +527,7 @@ describe("selected Analytics population", () => {
     const exported = f.service.exportSelected(range, selected.snapshot.token);
     expect(exported.selection).toEqual(selected);
     const rows: string[][] = parse(exported.csv, { relax_column_count: true, skip_empty_lines: true });
-    expect(rows.find(row => row[0] === "Read back")).toEqual(["Read back", "1"]);
+    expect(rows.find(row => row[0] === "Read back or operator-confirmed")).toEqual(["Read back or operator-confirmed", "1"]);
     expect(rows.find(row => row[0] === "Warnings")).toEqual(["Warnings", "1"]);
     expect(rows.find(row => row[0] === "Warnings unread")).toEqual(["Warnings unread", "2"]);
     expect(rows.find(row => row[0] === "person-lookup")?.slice(4, 8)).toEqual(["4", "1", "1", "2"]);
@@ -535,6 +535,27 @@ describe("selected Analytics population", () => {
       [uuidOf(1), "true", "verified-done", "0"], [uuidOf(2), "false", "done-with-warnings", "1"],
       [uuidOf(3), "Unavailable", "Unavailable", "Unavailable"], [uuidOf(4), "false", "partial", "0"],
     ]);
+  });
+
+  it.each(["operator-confirmed", "partial"] as const)("counts warning-free operator confirmations with %s receipts in the combined completion bucket", async result => {
+    const f = await fixture();
+    f.add(1, { lifecycle: done(1000) });
+    const receipt = RunEvidenceReceiptSchema.parse({ ...cleanReceiptOf({ seed: 1 }),
+      confidence: result === "partial" ? "unknown" : "partial", result, actions: [{
+        id: uuidOf(7001), taskId: "ucpath/submit-write-fixture", kind: "commit", writeState: "operator-confirmed", occurredAt: HISTORY_NOW,
+        proved: { system: "ucpath", idempotencyKeyDigest: "a".repeat(64), completion: "receipt", proofSource: "operator-attestation", recordedAt: HISTORY_NOW,
+          values: [{ key: "record", state: "allowed", classification: "safe-diagnostic", transform: "allow", value: "Synthetic record" }] },
+      }],
+    });
+    f.raw.prepare(`INSERT INTO run_receipts(id,run_id,settlement_version,workflow,attempt,result,confidence,failure_id,payload_json,created_at)
+      VALUES(?,?,(SELECT settlement_version FROM run_results WHERE run_id=?),?,?,?,?,NULL,?,?)`)
+      .run(receipt.receiptId, receipt.runId, receipt.runId, receipt.workflowId, receipt.attempt, receipt.result, receipt.confidence, canonicalJsonStringify(receipt), receipt.generatedAt);
+    f.publish();
+    const selected = f.service.read(range);
+    expect(selected.report.completion).toEqual({ readBack: 1, warnings: 0, warningsUnknown: 0 });
+    expect(selected.report.workflows[0]?.completion).toEqual(selected.report.completion);
+    expect(selected.population[0]).toMatchObject({ readback: false, receiptResult: result, warningCount: 0 });
+    expect(f.service.exportSelected(range, selected.snapshot.token).csv).toContain("Read back or operator-confirmed,1");
   });
 
   it("keeps independently confirmed production and test transactions separate from runs", async () => {

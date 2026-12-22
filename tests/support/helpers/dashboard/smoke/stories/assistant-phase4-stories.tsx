@@ -1,5 +1,5 @@
-/** Phase 4 reply frames: failure patterns, cross-checks and PDF batches, in the operator-picked list form. */
 import { defineSurface, type Story } from "../story-catalogue.js";
+import { WORKSHEET_CHECK, WORKSHEET_SCOPE } from "./worksheet-check-stories.js";
 import { scene } from "./assistant-reply-parts-stories.js";
 
 const ID = "00000000-0000-4000-8000-0000000000c1";
@@ -50,7 +50,7 @@ const PDF_BATCH = {
     list(...Array.from({ length: 10 }, (_, index) => [
       { kind: "value", value: `scan-${String(index + 1)}.pdf` }, plain(` · ${String(index + 1)} ${index === 0 ? "page" : "pages"}`),
     ])), say(plain("Runs in a hidden browser, screenshots on.")), say(plain("Roster · Synthetic roster · People")),
-    say(plain("Skip OnBase filing.")), say(plain("Runs for real and saves.")), say(plain("Reply yes to start all 10 runs."))]),
+    say(plain("Skip OnBase filing.")), say(plain("Runs for real and saves.")), say(plain("Reply yes to start all 10 runs."))], undefined, { proposal: { from: 0, state: "open" } }),
 };
 const PDF_REFUSED = {
   list: scene("List: the refused PDF is the last bullet", [say(plain("I can start "), bold("2 of the 3 PDFs"), plain(":")),
@@ -58,4 +58,5 @@ const PDF_REFUSED = {
 };
 
 export const ASSISTANT_PHASE4_STORIES = defineSurface("assistant-phase4", { pattern: PATTERN, "pattern-none": PATTERN_NONE, "crosscheck-running": CROSSCHECK_RUNNING,
-  "crosscheck-diffs": CROSSCHECK_DIFFS, "crosscheck-clean": CROSSCHECK_CLEAN, "pdf-batch": PDF_BATCH, "pdf-refused": PDF_REFUSED } satisfies Record<string, Record<string, Story>>);
+  "crosscheck-diffs": CROSSCHECK_DIFFS, "crosscheck-clean": CROSSCHECK_CLEAN, "pdf-batch": PDF_BATCH, "pdf-refused": PDF_REFUSED,
+  "worksheet-check": WORKSHEET_CHECK, "worksheet-scope": WORKSHEET_SCOPE } satisfies Record<string, Record<string, Story>>);

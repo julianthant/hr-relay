@@ -1,3 +1,4 @@
+import type { DailyRecordsReader } from "../../../runs/queries/daily-records.js";
 import type { BootstrapQueryDeps } from "../../../runs/queries/bootstrap.js";
 import type { CrossDateSearchQueryService } from "../../../runs/queries/search.js";
 import type { OperatorXlsxExportService } from "../../../runs/exports/operator-xlsx-export-service.js";
@@ -10,6 +11,7 @@ export interface ShellRouteDeps {
   readonly applicationLifecycle?: { snapshot(signal?: AbortSignal): Promise<import("../../../../models/dashboard/application-lifecycle.js").ApplicationLifecycle> };
   readonly debugEvents?: DebugEventEmitter;
   readonly calendar?: { read(query: CalendarQuery, signal?: AbortSignal): CalendarWire | Promise<string> };
+  readonly dailyRecords?: DailyRecordsReader;
   readonly bootstrap: BootstrapQueryDeps;
   readonly search: CrossDateSearchQueryService;
   readonly searchPage?: (query: CrossDateSearchQuery, signal?: AbortSignal) => Promise<string>;

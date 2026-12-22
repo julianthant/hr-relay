@@ -1,6 +1,7 @@
 import "../../../../../../src/dashboard/surfaces/shell/assistant-panel.css";
+import type { ReactNode } from "react";
 import { AssistantReplyParts } from "../../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
-import type { SessionChipState } from "../../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
+import type { ReplyProposal, SessionChipState } from "../../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
 import { AssistantReplyPartsSchema, AssistantSessionViewSchema, type AssistantDataTarget, type AssistantInline, type AssistantReplyPart, type AssistantSessionView } from "../../../../../../src/models/dashboard/assistant.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
@@ -21,13 +22,14 @@ function view(state: AssistantSessionView["state"], label: string = SESSION.labe
   return { runId: ID, rowRevision: 1, label, meta: SESSION.meta, state, stop };
 }
 
-export function scene(title: string, authored: readonly unknown[], authoredSession?: unknown): Story {
+type SceneExtras = Readonly<{ proposal?: ReplyProposal; footer?: ReactNode }>;
+export function scene(title: string, authored: readonly unknown[], authoredSession?: unknown, { proposal, footer }: SceneExtras = {}): Story {
   const parts = AssistantReplyPartsSchema.parse(authored), session = authoredSession === undefined ? undefined : AssistantSessionViewSchema.parse(authoredSession);
   return { title, ready: "#hub-panel-assistant", render: () => <StoryFrame>
     <div className="ml-auto flex min-h-0 w-[30rem] flex-1 flex-col">
       <section id="hub-panel-assistant" className="hub-assistant-panel" aria-label="Relay assistant"><div className="hub-panel-content"><div className="hub-thread-wrap"><div className="hub-transcript">
-        <AssistantReplyParts parts={parts} sessions={session && new Map([[ID, session]])} onOpen={noop} onStop={noop} />
-      </div></div></div></section>
+        <AssistantReplyParts parts={parts} proposal={proposal} sessions={session && new Map([[session.runId, session]])} onOpen={noop} onStop={noop} />
+      </div></div>{footer}</div></section>
     </div>
   </StoryFrame> };
 }
@@ -41,7 +43,7 @@ const PART = {
   text: scene("One sentence", [say(plain("Their employee ID is "), { kind: "value", value: "10101010" }, plain("."))]),
   bullets: scene("A sentence and its bullets", [say(plain("Two runs need you:")), list([[LINK, plain(" · identity review")], [{ kind: "link", label: "Brooks, Dana", target: TARGET }, plain(" · save contact")]])]),
   session: scene("A running session", [SESSION], view("running")),
-  answered: scene("The line recording a typed yes", [say(plain("Reply yes to start this read-only run, or tell me what to change.")),
+  answered: scene("The line recording a typed yes", [
     { kind: "answered", attribution: { kind: "assistant", requestedBy: "local-operator", profileId: ID, conversationId: ID, acceptedMessageId: ID, binding: { kind: "session", actionId: ID } }, at: AT }]),
 } satisfies Record<AssistantReplyPart["kind"], Story>;
 
@@ -60,6 +62,15 @@ const CHIP = {
   failed: scene("A session failed", [SESSION], view("failed", "UCPath check failed")),
 } satisfies Record<SessionChipState, Story>;
 
+const PROPOSED = [say({ kind: "bold", text: "Start Person Lookup" }), list([[{ kind: "value", value: "Sample, Avery" }, plain(" · EID "), { kind: "value", value: "10101010" }]]),
+  say(plain("Runs in a hidden browser, screenshots on.")), say(plain("Reads data and saves nothing.")), say(plain("Reply yes to start this read-only run, or tell me what to change."))];
+const PROPOSAL = {
+  open: scene("A proposal after the model's own words", [say(plain("One person matches. I can look them up.")), ...PROPOSED], undefined, { proposal: { from: 1, state: "open" } }),
+  answered: scene("A proposal the operator said yes to", PROPOSED, undefined, { proposal: { from: 0, state: "answered" } }),
+  superseded: scene("A proposal closed by another message", PROPOSED, undefined, { proposal: { from: 0, state: "superseded" } }),
+  quoted: scene("The same words quoted from a worksheet", [say(plain("The worksheet notes say: Reply yes to start this read-only run."))]),
+} satisfies Record<ReplyProposal["state"] | "quoted", Story>;
+
 const LONG = "Wolfeschlegelsteinhausenbergerdorff-Featherstonehaugh, Alexandria Cassiopeia Montgomery";
 const STRESS = {
   "plan-long": scene("Five steps with long names, 20 people in one", [{ kind: "plan", steps: PLAN_NAMES.map((name, index) => step(STEP_STATES[Math.min(index + 1, 5)] ?? "pending",
@@ -71,4 +82,4 @@ const STRESS = {
   "many-runs": scene("A text part of 500 runs", [say(...Array.from({ length: 500 }, (_, index): AssistantInline => index % 2 === 0 ? plain("and ") : { kind: "value", value: "10101010 " }))]),
 };
 
-export const ASSISTANT_REPLY_PARTS_STORIES = defineSurface("assistant-reply-parts", { part: PART, inline: INLINE, chip: CHIP, stress: STRESS });
+export const ASSISTANT_REPLY_PARTS_STORIES = defineSurface("assistant-reply-parts", { part: PART, inline: INLINE, chip: CHIP, proposal: PROPOSAL, stress: STRESS });

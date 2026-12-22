@@ -21,7 +21,7 @@ import type { AssistantPluginDeps } from "./plugins/registry.js";
 import { assistantFailurePart, assistantSessionPart } from "./replies.js";
 import { saveDecisionAnswerReply, type ReadSaveDecision } from "./run-action-proposals.js";
 import { guardsStart, proposalDuplicates, proposalSubject, type AssistantProposalGuard } from "./proposal-guard.js";
-import { rowRuns, skippedRuns, PDF_START_WORKFLOWS, rosterMissing } from "./proposal-display.js";
+import { assistantProposalMarks, rowRuns, skippedRuns, PDF_START_WORKFLOWS, rosterMissing } from "./proposal-display.js";
 import { refuse, same, type PdfRoster, unreviewedDuplicate, startable } from "./proposal-planning.js";
 import { prepareStart } from "./proposal-draft.js";
 import { proposalPlugin } from "./proposal-tools.js";
@@ -29,9 +29,10 @@ import { type SkippedStart, attribution, createRowCustody, runRow } from "./prop
 
 const TYPED_YES = new Set(["yes", "yes file it", "approve", "go ahead", "do it"]);
 const normalizedAnswer = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[.,!]/gu, " ").replace(/\s+/gu, " ").trim();
+export const isPlainYes = (text: string): boolean => normalizedAnswer(text) === "yes";
 export function isTypedYes(text: string, proposal?: AssistantProposalSnapshot): boolean {
   return proposal?.rows.some(({ operation }) => operation.kind === "run-action" && operation.action === "recheck-write")
-    ? normalizedAnswer(text) === "yes" : TYPED_YES.has(normalizedAnswer(text));
+    ? isPlainYes(text) : TYPED_YES.has(normalizedAnswer(text));
 }
 export const isIncludeAnyway = (text: string): boolean => normalizedAnswer(text) === "include them anyway";
 
@@ -39,7 +40,7 @@ export const AssistantProposalToolOutputSchema = z.strictObject({ status: z.enum
 export const canAnswerProposal = (draft: AssistantProposalDraft): boolean => draft.failure === undefined && draft.rows.length > 0;
 
 export interface AssistantTypedProposalPorts {
-  readonly store: Pick<AssistantProposalRepository, "issue" | "open" | "read" | "claimAnswer" | "supersede" | "claimRow" | "settleRow" | "hasRowCommand" | "needsYou">;
+  readonly store: Pick<AssistantProposalRepository, "issue" | "open" | "read" | "rendered" | "claimAnswer" | "supersede" | "claimRow" | "settleRow" | "hasRowCommand" | "needsYou">;
   readonly chainAnswerTurn?: AssistantProposalRepository["answerTurn"];
   readonly chainStore?: Pick<AssistantChainRepository, "byStep">;
   readonly descriptors: { resolve(workflowId: string): AnyWorkflowDescriptor | undefined };
@@ -299,6 +300,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
   return Object.freeze({
     plugin: proposalPlugin(ports, AssistantProposalToolOutputSchema),
     open: (conversationId: string) => ports.store.open(conversationId),
+    marks: (messages: AssistantM1ConversationView["messages"]) => assistantProposalMarks(ports.store.rendered(messages.map(message => message.id)), messages),
     supersede: (conversationId: string) => { ports.store.supersede(conversationId); },
     issue(draft: AssistantProposalDraft, at: Rendering) {
       if (!canAnswerProposal(draft)) refuse();
