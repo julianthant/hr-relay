@@ -23,6 +23,7 @@ import { startRowsOf } from "../../../src/dashboard/surfaces/run-start/run-steps
 import { onbaseImportKey, ONBASE_EXAMPLE_INPUT, ONBASE_EXAMPLE_PROOF, OnbaseInputSchema, OnbaseTargetSchema } from "../../../src/models/systems/onbase/import-document.js";
 import { OnbaseCommitImport } from "../../../src/models/systems/onbase/upload-import.js";
 import { RunDryRunPreviewResultSchema } from "../../../src/models/run/result.js";
+import { RepeatOccurrenceSchema, repeatOccurrenceKey } from "../../../src/models/run/rerun.js";
 import type { StepOmissions } from "../../../src/models/workflow/step-omission.js";
 import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
 import { deriveIdempotencyKeyDigest, WriteIntentRecordSchema } from "../../../src/rules/write-safety/write-safety.js";
@@ -111,7 +112,7 @@ it("onbase/dry-run — runs the registered child through the real executor and s
 it("onbase/committed — runs one import through the real executor and sequencer with a durable result", () => runOnbase("committed"));
 it("onbase/unknown — parks a lost Import acknowledgement without another click", () => runOnbase("lost-acknowledgement"));
 
-it("refuses to claim a saved PDF that matches another unresolved OnBase import", async () => {
+it.each(["initial write", "authorized repeat"] as const)("refuses to claim a saved PDF that matches another unresolved OnBase %s", async kind => {
   const { database, intents } = await runOnbase("lost-acknowledgement");
   const other = intents[0];
   assert.ok(other?.status === "parked");
@@ -124,13 +125,28 @@ it("refuses to claim a saved PDF that matches another unresolved OnBase import",
   const intent = WriteIntentRecordSchema.parse({ ...other, writeIntentId: "12340000-0000-4000-8000-000000000001",
     idempotencyKey, idempotencyKeyDigest: deriveIdempotencyKeyDigest("onbase", idempotencyKey) });
   assert.ok(intent.status === "parked");
-  assert.throws(() => requireUnclaimedRecord(database.authority, { commitContract: OnbaseCommitImport, intent, proof }),
+  const repositories = kind === "initial write" ? database.authority : {
+    ...database.authority, writeIntents: { ...database.authority.writeIntents, listBySystem: () => [authorizedRepeat(other)] },
+  };
+  assert.throws(() => requireUnclaimedRecord(repositories, { commitContract: OnbaseCommitImport, intent, proof }),
     /Another unresolved OnBase import matches this employee and PDF page/u);
   assert.deepEqual(database.authority.writeIntents.get(other.writeIntentId), other);
-  assert.doesNotThrow(() => requireUnclaimedRecord(database.authority, {
+  assert.doesNotThrow(() => requireUnclaimedRecord(repositories, {
     commitContract: OnbaseCommitImport, intent, proof: { ...proof, pageSha256: "a".repeat(64) },
   }));
 });
+
+function authorizedRepeat(other: Extract<ReturnType<typeof WriteIntentRecordSchema.parse>, { status: "parked" }>) {
+  const occurrence = RepeatOccurrenceSchema.parse({
+    nodeId: "import-document", taskId: other.taskId, system: other.system, businessKeyDigest: other.idempotencyKeyDigest,
+    writeIntentId: "12340000-0000-4000-8000-000000000002", evidenceDigest: "b".repeat(64),
+    confirmationCommandId: "12340000-0000-4000-8000-000000000003",
+    sourceRunId: "12340000-0000-4000-8000-000000000004", sourceVersion: 1, warningDigest: "c".repeat(64),
+    baselineEvidence: [{ writeIntentId: "12340000-0000-4000-8000-000000000002", evidenceDigest: "b".repeat(64) }],
+  });
+  const idempotencyKey = repeatOccurrenceKey(occurrence.businessKeyDigest, occurrence.confirmationCommandId, occurrence.nodeId);
+  return WriteIntentRecordSchema.parse({ ...other, occurrence, idempotencyKey, idempotencyKeyDigest: deriveIdempotencyKeyDigest("onbase", idempotencyKey) });
+}
 
 it("shows a dry run whose page OnBase already holds as done and already filed in Logs", async () => {
   const { run, runId, stored, database, clock, stateRoot, resolve, reader, profile, actions } = await runOnbase("already-filed");

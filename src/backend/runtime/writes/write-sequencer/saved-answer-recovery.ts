@@ -5,7 +5,7 @@ import type { AnyCommitTaskContract } from "../../../../models/task/task-contrac
 import { SavedRecordIdentitySchema, savedObservationSource } from "../../../../models/task/write-safety.js";
 import { deriveSchemaHash, type SchemaBoundCanonicalValue } from "../../../../models/validation/schema-bound-value.js";
 import { canonicalJsonStringify, type JsonValue } from "../../../../rules/validation/canonical-json.js";
-import { probeVerdictSchema, TransactionOutcomeSchema, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
+import { deriveIdempotencyKeyDigest, probeVerdictSchema, TransactionOutcomeSchema, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import type { WriteSequencerRepositories } from "../write-sequencer.js";
 
 type SavedAnswerProof = Readonly<{ commitContract: AnyCommitTaskContract; intent: Extract<WriteIntentRecord, { status: "attempting" | "parked" }>; proof: JsonValue }>;
@@ -46,15 +46,16 @@ function requireDistinctOnbaseImport({ runCheckpoints, writeIntents }: SavedRepo
   const targetSchemaHash = deriveSchemaHash(OnbaseTargetSchema, "output");
   for (const other of writeIntents.listBySystem("onbase", "unresolved")) {
     if (other.status !== "attempting" && other.status !== "parked") throw new Error("onbase-intent-not-unresolved");
-    if (other.writeIntentId === saved.intent.writeIntentId || other.taskId !== OnbaseCommitImport.id
-      || !other.idempotencyKey.startsWith(`onbase:${proof.ucpathId}|emergency-contact|`)) continue;
+    if (other.writeIntentId === saved.intent.writeIntentId || other.taskId !== OnbaseCommitImport.id) continue;
+    if (other.occurrence === undefined && !other.idempotencyKey.startsWith(`onbase:${proof.ucpathId}|emergency-contact|`)) continue;
+    const businessKeyDigest = other.occurrence?.businessKeyDigest ?? other.idempotencyKeyDigest;
     const targets = runCheckpoints.listByRunAttempt(other.workflowId, other.itemId, other.runId, other.runAttempt)
       .filter(row => row.nodeId === "source-page" && row.output.schemaHash === targetSchemaHash
         && Date.parse(row.writtenAt) <= Date.parse(other.fencedAt))
       .map(row => OnbaseTargetSchema.parse(row.output.value))
-      .filter(target => onbaseImportKey(target) === other.idempotencyKey);
-    if (targets.length === 0) throw new SavedAnswerRefusedError("Relay could not identify the PDF page of another unresolved OnBase import for this employee.");
-    if (targets.some(target => target.pageSha256 === proof.pageSha256)) {
+      .filter(target => deriveIdempotencyKeyDigest("onbase", onbaseImportKey(target)) === businessKeyDigest);
+    if (targets.length === 0) throw new SavedAnswerRefusedError("Relay could not identify the PDF page of another unresolved OnBase import.");
+    if (targets.some(target => target.ucpathId === proof.ucpathId && target.pageSha256 === proof.pageSha256)) {
       throw new SavedAnswerRefusedError("Another unresolved OnBase import matches this employee and PDF page.");
     }
   }
