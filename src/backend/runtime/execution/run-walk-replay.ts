@@ -216,7 +216,18 @@ function skipNode(walk: Walk, node: RuntimeFlowNode, entry: Entry) {
   return false;
 }
 
+function requireSameCondition(walk: Walk, node: RuntimeFlowNode, entry: Entry) {
+  const { refresh, startIndex } = walk.preparedPlan;
+  if (!refresh || startIndex === undefined || walk.context.nodes.indexOf(node) >= startIndex) return;
+  if (node.kind !== "task" && (node.kind !== "gate" || node.resolvedBy !== "operator") || node.when === undefined) return;
+  if (!["execute", "replay", "replay-gate", "skipped-condition"].includes(entry.mode)) return;
+  if (evaluateNodeCondition(node.when, walk.state.scopeFor(node.dependsOn)) === (entry.mode === "skipped-condition")) {
+    throw new RunContinuationRefusedError("recheck-condition-changed");
+  }
+}
+
 export function plannedStep(walk: Walk, node: RuntimeFlowNode, entry: Entry) {
+  requireSameCondition(walk, node, entry);
   const { envelope } = walk.context;
   const { skippedReasons, dryRunSteps, previewOnly } = walk.state;
   const { startIndex } = walk.preparedPlan;
