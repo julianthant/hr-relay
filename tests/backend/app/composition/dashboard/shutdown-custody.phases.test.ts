@@ -2,19 +2,21 @@ import assert from "node:assert/strict";
 import { afterEach, it, vi } from "vitest";
 import { composeApplicationStop, composeDashboardShutdown } from "../../../../../src/backend/app/composition/dashboard/shutdown-custody.js";
 import type { DashboardComposeInput, DashboardRuntime } from "../../../../../src/backend/app/composition/dashboard/runtime-contracts.js";
+import { DashboardShutdownCompletedWithErrors } from "../../../../../src/backend/app/composition/runtime-composition.js";
 import { WorkerPoolError } from "../../../../../src/backend/runtime/workers/worker-pool.js";
 import { RuntimeCustodyUncertainError } from "../../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import type { RuntimeAdmission } from "../../../../../src/backend/storage/admission/admission.js";
 import type { DashboardHttpListener } from "../../../../../src/backend/transports/http/http-server.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
 
-const { events } = vi.hoisted(() => ({ events: [] as string[] }));
+const { events, note } = vi.hoisted(() => ({ events: [] as string[], note: { failure: undefined as Error | undefined } }));
 vi.mock("../../../../../src/backend/app/composition/shutdown-backup.js", async importOriginal => ({
   ...await importOriginal<typeof import("../../../../../src/backend/app/composition/shutdown-backup.js")>(),
-  backupRegisteredPeopleAtCleanShutdown: async () => { events.push("backup"); },
+  backupNotedPeopleAtCleanShutdown: async () => { events.push("backup"); },
+  noteShutdownBackup: () => { events.push("note"); if (note.failure !== undefined) throw note.failure; },
 }));
 
-afterEach(() => { events.splice(0); vi.restoreAllMocks(); });
+afterEach(() => { events.splice(0); note.failure = undefined; vi.restoreAllMocks(); });
 
 function applicationStop(clock: ReturnType<typeof manualClock>, detach: DashboardRuntime["detach"]) {
   return composeApplicationStop({
@@ -45,7 +47,7 @@ it("writes one timestamped line per shutdown phase, each before its work", async
   const stop = applicationStop(clock, async () => { events.push("workers.detach"); });
   await stop();
   stdout.mockRestore();
-  assert.deepEqual(events, ["phase:closing transport", "transport.close", "phase:stopping workers", "workers.detach",
+  assert.deepEqual(events, ["note", "phase:closing transport", "transport.close", "phase:stopping workers", "workers.detach",
     "phase:closing store", "store.close", "machine.release", "phase:backing up", "backup", "phase:done"]);
   assert.ok(lines.every(line => line.endsWith("}\n")));
 });
@@ -107,6 +109,18 @@ it("retains custody through application stop when worker exit reconciliation fai
     assert.equal(error.cause.cause, failure);
     return true;
   });
-  assert.deepEqual(events, ["transport.close", "beginClose", "transport.close", "timeline.stop", "notifications.stop", "hub.close",
+  assert.deepEqual(events, ["note", "transport.close", "beginClose", "transport.close", "timeline.stop", "notifications.stop", "hub.close",
     "lanes.close", "workers.stop"]);
+});
+
+it("finishes the stop and its backup, then reports the note it could not write", async () => {
+  note.failure = new Error("backup-note-unwritable");
+  const stop = applicationStop(manualClock(new Date("2026-11-11T09:00:00.000Z")), async () => { events.push("workers.detach"); });
+
+  await assert.rejects(stop(), (error: unknown) => {
+    assert.ok(error instanceof DashboardShutdownCompletedWithErrors);
+    assert.deepEqual(error.errors, [note.failure]);
+    return true;
+  });
+  assert.deepEqual(events, ["note", "transport.close", "workers.detach", "store.close", "machine.release", "backup"]);
 });
