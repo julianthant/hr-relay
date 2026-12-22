@@ -92,6 +92,11 @@ const gateResumeFlow = flow(GateInput)
       return { eid: selected.emplId, name: selected.name };
     },
   })
+  .step("independent-later", SearchPersonOrg, {
+    dependsOn: [],
+    replay: "checkpoint",
+    bind: ({ input }) => ({ kind: "by-eid" as const, emplId: input.emplId }),
+  })
   .build({
     schema: z.strictObject({ hdh: z.boolean(), reReadState: z.string() }),
 
@@ -211,6 +216,8 @@ describe("a gate resume re-executes an always-rerun node without colliding", () 
     const first = claim(h.database, h.now());
     const parked = await executeClaimedRun(h.deps, { ...first, signal: SIGNAL });
     assert.deepEqual(parked, { state: "parked-gate", runId: RUN_ID, gateId: "approval" });
+    assert.ok(h.emitter.events().every(event => !event.spanPath.includes("/after-approval#")
+      && !event.spanPath.includes("/independent-later#")));
 
     const parkedRun = h.database.authority.runs.get(RUN_ID);
     assert.ok(parkedRun && parkedRun.lifecycle.state === "parked-gate");
@@ -234,6 +241,8 @@ describe("a gate resume re-executes an always-rerun node without colliding", () 
 
     const outcome = await executeClaimedRun(h.deps, { ...second, signal: SIGNAL });
     assert.deepEqual(outcome, { state: "done", runId: RUN_ID });
+    assert.equal(h.emitter.events().filter(event => event.t === "span.started" && event.spanPath.includes("/after-approval#")).length, 1);
+    assert.equal(h.emitter.events().filter(event => event.t === "span.started" && event.spanPath.includes("/independent-later#")).length, 1);
 
     const executions = h.database.authority.runCheckpoints.listByAttempt(
       WORKFLOW_ID,

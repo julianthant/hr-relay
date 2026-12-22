@@ -42,17 +42,17 @@ function rethrowWorkerLogError(error: unknown): void {
 
 async function replayCheckpoint(walk: Walk, node: RuntimeFlowNode, entry: Extract<Entry, { mode: "replay" }>) {
   const { deps, claim, envelope, runId, instant, getRun, transitionTo, runningLifecycle, terminalizeAsFailure } = walk.context;
-  const { outputs, checkpointRecords, scopeFor, skippedReasons } = walk.state;
-  const { failNode, resumePendingProjections, excludedByBranch, recordCheckpointReplay } = walk;
+  const { outputs, checkpointRecords, scopeFor } = walk.state;
+  const { failNode, resumePendingProjections, excludedByBranch, recordBranchSkip, recordCheckpointReplay, recordConditionSkip } = walk;
   if (entry.deferred) {
     if (node.kind !== "task") throw new RunContinuationRefusedError("run-continuation-deferred-task-required");
     if (excludedByBranch(node)) {
-      skippedReasons.set(String(node.id), "branch-not-selected");
+      recordBranchSkip(node);
       return;
     }
     const scope = scopeFor(node.dependsOn);
     if (node.when !== undefined && !evaluateNodeCondition(node.when, scope)) {
-      skippedReasons.set(String(node.id), "condition-false");
+      recordConditionSkip(node);
       return;
     }
     const freshness = verifyReplay(walk, node, entry, scope);
@@ -200,10 +200,9 @@ async function storeAssertion(walk: Walk, node: Extract<RuntimeFlowNode, { kind:
 function skipNode(walk: Walk, node: RuntimeFlowNode, entry: Entry) {
   const { envelope, omissionPlan, labelOf } = walk.context;
   const { skippedReasons, dryRunSteps } = walk.state;
-  const { excludedByBranch, settleStep } = walk;
+  const { excludedByBranch, recordBranchSkip, settleStep } = walk;
   if (excludedByBranch(node)) {
-    skippedReasons.set(String(node.id), "branch-not-selected");
-    if (envelope.dryRun) dryRunSteps.set(String(node.id), { nodeId: node.id, state: "not-run", reason: "branch-not-selected" });
+    recordBranchSkip(node);
     return true;
   }
   if (entry.mode === "omitted" || entry.mode === "manual") {
