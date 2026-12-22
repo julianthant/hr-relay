@@ -439,13 +439,13 @@ async function openDates(host: HTMLElement) {
   if (trigger.getAttribute("aria-expanded") !== "true") await act(async () => trigger.click());
 }
 
-async function raiseEndDay(host: HTMLElement) {
-  await openDates(host);
-  const day = document.querySelectorAll<HTMLElement>('[role="group"][aria-label="Dates"] [role="spinbutton"]')[4];
-  assert.ok(day);
-  await act(async () => day.focus());
-  await act(async () => day.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true })));
-}
+const dayCell = (day: number) => {
+  const cell = document.querySelector<HTMLElement>(`[role="button"][aria-label*="December ${day}, 2026"]`);
+  assert.ok(cell);
+  return cell;
+};
+
+const chooseDay = (day: number) => act(async () => dayCell(day).click());
 
 async function withServerDay(clockDay: string, firstServerDay: string, run: (page: {
   host: HTMLElement; reads: () => string[]; server: (day: string, broken?: boolean) => void; press: () => Promise<void>;
@@ -504,30 +504,11 @@ it("reaches the server's day in one press when the clock is behind", () =>
     assert.ok(alertText(host) === undefined);
   }));
 
-it("accepts typed input for the server's new day while the clock is stopped", () =>
-  withServerDay("2026-12-20", "2026-12-20", async ({ host, reads, server }) => {
-    server("2026-12-21");
-    await raiseEndDay(host);
-    assert.deepEqual(reads(), ["2026-12-20..2026-12-20", "2026-12-20..2026-12-21"]);
-    assert.ok(alertText(host) === undefined);
-  }));
-
 it("moves the default day and Today back to the server's day when the clock is ahead", () =>
   withServerDay("2026-12-22", "2026-12-21", async ({ host, reads, press }) => {
     assert.deepEqual(reads(), ["2026-12-22..2026-12-22", "2026-12-21..2026-12-21"]);
     await press();
     assert.deepEqual(reads().slice(2), ["2026-12-21..2026-12-21"]);
-    assert.ok(alertText(host) === undefined);
-  }));
-
-it("leaves a typed future date alone, then reaches the server's day in one press", () =>
-  withServerDay("2026-12-22", "2026-12-21", async ({ host, reads, press }) => {
-    await raiseEndDay(host);
-    assert.deepEqual(reads().slice(2), ["2026-12-21..2026-12-22"]);
-    assert.equal(alertText(host), "Choose dates through today (Pacific).");
-    assert.ok(host.querySelector('[role="alert"] button') === null);
-    await press();
-    assert.deepEqual(reads().slice(3), ["2026-12-21..2026-12-21"]);
     assert.ok(alertText(host) === undefined);
   }));
 
@@ -537,4 +518,34 @@ it("shows the normal failure when the follow-up read fails", () =>
     await press();
     assert.deepEqual(reads(), ["2026-12-20..2026-12-20", "2026-12-20..2026-12-20", "2026-12-21..2026-12-21"]);
     assert.match(alertText(host) ?? "", /^Couldn't load records\./u);
+  }));
+
+it("opens five shortcuts beside one month bounded by the first covered day and today", () =>
+  withServerDay("2026-12-21", "2026-12-21", async ({ host }) => {
+    await openDates(host);
+    const menu = document.querySelector('[role="dialog"]');
+    const shortcuts = [...menu?.querySelectorAll<HTMLButtonElement>("ul button") ?? []];
+    assert.deepEqual(shortcuts.map(shortcut => shortcut.textContent), ["Today", "Yesterday", "Last 7 days", "This month", "Last month"]);
+    assert.deepEqual(shortcuts.filter(shortcut => shortcut.getAttribute("aria-pressed") === "true").map(shortcut => shortcut.textContent), ["Today"]);
+    assert.deepEqual(shortcuts.filter(shortcut => shortcut.disabled).map(shortcut => shortcut.textContent), ["Last month"]);
+    assert.equal(menu?.querySelectorAll('[role="grid"]').length, 1);
+    assert.equal(menu?.querySelectorAll('[role="spinbutton"]').length, 0);
+    assert.doesNotMatch(menu?.textContent ?? "", /Records cover|Pacific/u);
+    assert.deepEqual([1, 21, 22].map(day => dayCell(day).getAttribute("aria-disabled")), [null, null, "true"]);
+  }));
+
+it("reads a range from two days and a single day from one", () =>
+  withServerDay("2026-12-21", "2026-12-21", async ({ host, reads }) => {
+    await openDates(host);
+    await chooseDay(14);
+    await chooseDay(16);
+    await openDates(host);
+    await chooseDay(9);
+    await chooseDay(9);
+    await openDates(host);
+    await chooseDay(11);
+    assert.equal(reads().length, 3);
+    await act(async () => host.querySelector<HTMLElement>('[aria-label^="Dates:"]')?.click());
+    assert.deepEqual(reads().slice(1), ["2026-12-14..2026-12-16", "2026-12-09..2026-12-09", "2026-12-11..2026-12-11"]);
+    assert.equal(host.querySelector('[aria-label^="Dates:"]')?.textContent, "Dec 11, 2026");
   }));

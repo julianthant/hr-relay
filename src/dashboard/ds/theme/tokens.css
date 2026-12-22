@@ -1007,7 +1007,9 @@ body[data-demo-theme="light"] {
   font-size: 14px; font-weight: 400; line-height: 20px; color: var(--ds-menu-fg);
 }
 .ds-menu-item[data-highlighted], .ds-menu-item[data-popup-open], .ds-menu-item[data-open] { background: color-mix(in srgb, var(--ds-fg) 8%, transparent); color: var(--ds-menu-fg); }
-.ds-menu-item[data-disabled], .ds-menu-item[aria-disabled="true"] { pointer-events: none; opacity: 0.5; }
+.ds-date-shortcut { width: 100%; justify-content: flex-start; border: 0; background: transparent; cursor: pointer; }
+.ds-date-shortcut:hover { background: color-mix(in srgb, var(--ds-fg) 8%, transparent); }
+.ds-menu-item[data-disabled], .ds-menu-item[aria-disabled="true"], .ds-date-shortcut:disabled { pointer-events: none; opacity: 0.5; }
 .ds-menu-item:is([data-disabled], [aria-disabled="true"]):has(.ds-menu-copy > span + span) { opacity: 1; --ds-menu-fg: var(--ui-secondary); }
 .ds-menu-item > svg:not(.ds-menu-check) { width: 16px; height: 16px; flex: none; color: var(--ui-muted); }
 .ds-menu-item[data-selected] , .ds-menu-item[data-checked] { padding-right: 34px; }
@@ -1892,9 +1894,6 @@ body[data-demo-theme="light"] {
 /* The calendar button inside a date field is an icon button: rounded square, the row hover fill. */
 .ds-date-picker .date-picker__trigger { border-radius: 6px; }
 .ds-date-picker .date-picker__trigger:hover { background: var(--ds-surface-3); }
-.ds-date-picker--toolbar .date-input-group {
-  height: var(--ds-h-md);
-}
 
 .ds-calendar {
   --accent: var(--ui-info);
@@ -1916,7 +1915,7 @@ body[data-demo-theme="light"] {
 }
 
 /* Codex calendar: 32px day cells, regular 14px month heading, plain chevrons, ring for today, accent fill for the pick. */
-.ds-calendar:not(.ds-range-calendar) {
+.ds-calendar {
   width: 224px;
   max-width: 224px;
 }
@@ -1932,21 +1931,25 @@ body[data-demo-theme="light"] {
 .ds-calendar .range-calendar__nav-button-icon { width: 16px; height: 16px; }
 .ds-calendar .calendar__header-cell,
 .ds-calendar .range-calendar__header-cell { height: 24px; padding: 0; font-size: 11px; line-height: 16px; font-weight: 400; color: var(--ui-muted); }
-.ds-calendar .calendar__cell { width: 32px; height: 32px; aspect-ratio: auto; border-radius: 8px; font-size: 13px; line-height: 20px; font-weight: 400; }
-.ds-calendar .calendar__cell[data-today="true"]:not([data-selected="true"]) { background: transparent; box-shadow: inset 0 0 0 1px var(--ui-stroke-control); color: var(--ui-primary); }
+.ds-calendar .calendar__cell,
+.ds-calendar .range-calendar__cell-button { width: 32px; height: 32px; aspect-ratio: auto; border-radius: 8px; font-size: 13px; line-height: 20px; font-weight: 400; }
+.ds-calendar .range-calendar__cell { height: 32px; margin: 0; border-radius: 8px; }
+.ds-calendar .range-calendar__cell[data-selected="true"]:not([data-outside-month="true"]) { border-radius: 0; background: color-mix(in srgb, var(--ds-fg) 10%, transparent); }
+.ds-calendar .range-calendar__cell[data-selection-start="true"] { border-start-start-radius: 8px !important; border-end-start-radius: 8px !important; }
+.ds-calendar .range-calendar__cell[data-selection-end="true"] { border-start-end-radius: 8px !important; border-end-end-radius: 8px !important; }
+.ds-calendar .range-calendar__cell[data-today="true"][data-disabled="true"] .range-calendar__cell-button { background: transparent; }
+.ds-calendar .calendar__cell[data-today="true"]:not([data-selected="true"]),
+.ds-calendar .range-calendar__cell[data-today="true"]:not([data-selected="true"], [data-disabled="true"]) .range-calendar__cell-button { background: transparent; box-shadow: inset 0 0 0 1px var(--ui-stroke-control); color: var(--ui-primary); }
 .ds-calendar .calendar__cell[data-selected="true"] { font-weight: 500; }
-.ds-calendar .calendar__cell[data-outside-month="true"] { opacity: 0.4; }
+.ds-calendar .calendar__cell[data-outside-month="true"],
+.ds-calendar .range-calendar__cell[data-outside-month="true"] { opacity: 0.4; }
 /* Days that cannot be picked are dimmed, never struck through. */
-.ds-calendar .calendar__cell:is(:disabled, [data-disabled="true"], [data-unavailable="true"]) { text-decoration: none; }
+.ds-calendar :is(.calendar__cell, .range-calendar__cell):is(:disabled, [data-disabled="true"], [data-unavailable="true"]) { text-decoration: none; }
 @media (hover: hover) {
-  .ds-calendar .calendar__cell:hover:not([data-selected="true"]) { background: color-mix(in srgb, var(--ds-fg) 8%, transparent); }
+  .ds-calendar .calendar__cell:hover:not([data-selected="true"]),
+  .ds-calendar .range-calendar__cell:hover:not([data-selected="true"], [data-disabled="true"]) .range-calendar__cell-button { background: color-mix(in srgb, var(--ds-fg) 8%, transparent); }
   .ds-calendar .calendar__nav-button:hover,
   .ds-calendar .range-calendar__nav-button:hover { background: color-mix(in srgb, var(--ds-fg) 8%, transparent); }
-}
-
-.ds-range-calendar {
-  width: 34rem;
-  max-width: none;
 }
 
 .ds-date-picker--inline {

@@ -152,7 +152,8 @@ function recordsScene(state: RecordsState, ready: string, advance?: (page: Page)
         if (query.to > "2026-12-21") throw RECORDS_FUTURE;
         if (state === "long-names") return longNameRecordsFixture(query);
         const population = state === "empty" || (state === "no-match" && query.outcome === "failed") ? state : "records";
-        return dailyRecordsFixture(query, population);
+        const records = dailyRecordsFixture(query, population);
+        return state === "future-date" ? { ...records, today: "2026-12-22" } : records;
       }, exportDailyRecords: async () => {
         throw new Error("Synthetic download refusal");
       } } }} />;
@@ -170,7 +171,7 @@ const RECORDS = {
   "no-match": recordsScene("no-match", 'text="No records match this selection."', then(chooseWorkbook, chooseFailed)),
   "future-date": recordsScene("future-date", 'text="Choose dates through today (Pacific)."', async page => {
     await page.getByRole("button", { name: /^Dates:/ }).click();
-    await page.getByRole("group", { name: "Dates" }).getByRole("spinbutton").nth(4).press("ArrowUp");
+    await page.getByRole("button", { name: /December 22, 2026/ }).dblclick();
   }),
   failed: recordsScene("failed", "text=/Couldn't load records/"),
   unreadable: recordsScene("unreadable", "text=/run [0-9]{8} .*Person Lookup.*Open that run’s Logs/", chooseWorkbook),

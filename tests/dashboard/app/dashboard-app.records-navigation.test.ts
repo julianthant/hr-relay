@@ -37,13 +37,19 @@ async function openDates(host: HTMLElement) {
   if (trigger.getAttribute("aria-expanded") !== "true") await act(async () => trigger.click());
 }
 
-async function pressDateSegment(host: HTMLElement, index: number, key: "ArrowUp" | "ArrowDown") {
-  await openDates(host);
-  const segment = document.querySelectorAll<HTMLElement>('[role="group"][aria-label="Dates"] [role="spinbutton"]')[index];
-  if (!segment) throw new Error("Missing date segment");
-  await act(async () => segment.focus());
-  await act(async () => segment.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+async function chooseDay(label: string) {
+  const day = document.querySelector<HTMLElement>(`[role="button"][aria-label*="${label}, 2026"]`);
+  if (!day) throw new Error(`Missing day ${label}`);
+  await act(async () => day.click());
 }
+
+async function turnMonth(label: "Previous month" | "Next month") {
+  const control = document.querySelector<HTMLElement>(`[role="dialog"] [aria-label="${label}"]`);
+  if (!control) throw new Error(`Missing ${label}`);
+  await act(async () => control.click());
+}
+
+const coveredSinceOctober = (query: DailyRecordsQuery) => ({ ...dailyRecordsFixture(query), coverage: { firstDay: "2026-10-01", lastDay: "2026-12-21" } });
 
 async function editInput(input: HTMLInputElement | null, value: string) {
   if (!input) throw new Error("Missing input");
@@ -238,7 +244,7 @@ it("uses the run footer ID and workflow label on an unreadable first read", asyn
 
 it("keeps a pending download, the second page and a date draft when Settings search changes", async () => {
   const transport = recordsTransport();
-  const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query));
+  const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => coveredSinceOctober(query));
   const download = Promise.withResolvers<{ filename: string; mediaType: string; bytes: ArrayBuffer }>();
   const exportDailyRecords = vi.fn(() => download.promise);
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
@@ -264,7 +270,11 @@ it("keeps a pending download, the second page and a date draft when Settings sea
     expect.soft(host.textContent).toContain("101–101 of 101");
     await act(async () => download.resolve({ filename: "daily-records.xlsx", bytes: new ArrayBuffer(1), mediaType: "application/octet-stream" }));
     expect.soft(click).toHaveBeenCalledTimes(1);
-    await pressDateSegment(host, 0, "ArrowDown");
+    await openDates(host);
+    await turnMonth("Previous month");
+    await chooseDay("October 19");
+    await turnMonth("Next month");
+    await chooseDay("November 21");
     await editInput(search, "date");
     expect(view()?.settingsQuery).toBe("date");
     expect(datesTrigger(host)?.textContent).toBe("Oct 19 – Nov 21, 2026");
@@ -279,7 +289,7 @@ it("keeps a pending download, the second page and a date draft when Settings sea
   }
 });
 
-it.each(["linked", "typed"] as const)("explains a %s future Records date without offering Retry", async input => {
+it.each(["linked", "chosen"] as const)("explains a %s future Records date without offering Retry", async input => {
   const transport = recordsTransport();
   const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => {
     if (query.to > "2026-12-21") throw RECORDS_FUTURE;
@@ -290,11 +300,18 @@ it.each(["linked", "typed"] as const)("explains a %s future Records date without
   vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
   const dailySelection = input === "linked" ? { ...selection, month: "2026-12", from: "2026-12-21", to: "2026-12-22" }
     : { ...selection, month: "2026-12", from: "2026-12-21", to: "2026-12-21" };
+  const monotonic = vi.spyOn(performance, "now").mockReturnValue(0);
   const root = await mountSpreadsheets({ spreadsheetsView: "records", dailyRecords: dailySelection }, { ...transport, dailyRecords }, host);
   try {
-    if (input === "typed") {
+    if (input === "chosen") {
       await vi.waitFor(() => expect(dailyRecords).toHaveBeenCalledTimes(1));
-      await pressDateSegment(host, 4, "ArrowUp");
+      await act(async () => {
+        monotonic.mockReturnValue(15 * 60_000);
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await openDates(host);
+      await chooseDay("December 21");
+      await chooseDay("December 22");
     }
     const alert = () => host.querySelector('[aria-label="Daily records"] [role="alert"]');
     await vi.waitFor(() => expect(alert()?.textContent).toBe("Choose dates through today (Pacific)."));
@@ -305,6 +322,7 @@ it.each(["linked", "typed"] as const)("explains a %s future Records date without
     await vi.waitFor(() => expect(dailyRecords.mock.lastCall?.[0]).toMatchObject({ from: "2026-12-21", to: "2026-12-21" }));
     expect(alert()).toBeNull();
   } finally {
+    monotonic.mockRestore();
     await act(async () => root.unmount());
     host.remove();
     vi.unstubAllGlobals();
@@ -312,16 +330,20 @@ it.each(["linked", "typed"] as const)("explains a %s future Records date without
   }
 });
 
-it.each([["From", 1, "ArrowUp", "from"], ["To", 4, "ArrowDown", "to"]] as const)("keeps a date typed into %s and reads it once", async (_label, index, key, field) => {
+it.each([
+  ["later start", "November 20", "November 21", "from"], ["earlier end", "November 19", "November 20", "to"],
+] as const)("keeps a range chosen with a %s and reads it once", async (_label, first, last, field) => {
   const transport = recordsTransport();
-  const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query));
+  const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => coveredSinceOctober(query));
   const host = document.body.appendChild(document.createElement("div"));
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
   const root = await mountSpreadsheets({ spreadsheetsView: "records", dailyRecords: selection }, { ...transport, dailyRecords }, host);
   try {
     await vi.waitFor(() => expect(dailyRecords).toHaveBeenCalledTimes(1));
-    await pressDateSegment(host, index, key);
+    await openDates(host);
+    await chooseDay(first);
+    await chooseDay(last);
     const changed = { ...selection, [field]: "2026-11-20" };
     await vi.waitFor(() => expect(view()?.dailyRecords).toEqual(changed));
     expect(dailyRecords).toHaveBeenCalledTimes(2);

@@ -64,7 +64,7 @@ export { PathControl, ValueField, LockedValue } from "./primitives/primitives-va
 export { Dropzone } from "./primitives/primitives-form.js";
 
 export { DateInput, DateInput as DatePicker, DateRangeInput } from "./primitives/primitives-date.js";
-export { Calendar, RangeCalendar } from "./primitives/primitives-calendar.js";
+export { Calendar, DateRangeMenu, RangeCalendar } from "./primitives/primitives-calendar.js";
 export { ChoicePicker, SegmentedChoice } from "./primitives/primitives-choice.js";
 export { ToggleGroup, ToggleGroupItem } from "./primitives/base-toggle-group.js";
 

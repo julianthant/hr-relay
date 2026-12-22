@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { evidenceNames, exportGroups, groupCount, recordEvidence } from "../../../../../src/dashboard/surfaces/spreadsheets/design/daily-records-presentation.js";
+import { dateShortcuts, evidenceNames, exportGroups, groupCount, recordEvidence } from "../../../../../src/dashboard/surfaces/spreadsheets/design/daily-records-presentation.js";
 import { failureText } from "../../../../../src/dashboard/surfaces/spreadsheets/design/daily-records-read.js";
 import type { DailyRecord, DailyRecordsQuery } from "../../../../../src/models/dashboard/daily-records.js";
 import { PositiveIntSchema } from "../../../../../src/rules/identity/ids.js";
@@ -53,4 +53,11 @@ it("marks every evidence time as Pacific", () => {
 it("offers a refresh for changed records and no action for a future day", () => {
   expect(failureText({ kind: "stale" }, false)).toEqual({ sentence: "Records changed. Refresh the selection.", action: "Refresh selection" });
   expect(failureText({ kind: "future" }, false)).toEqual({ sentence: "Choose dates through today (Pacific)." });
+});
+
+it("marks the first shortcut that matches and disables one that ends before the first covered day", () => {
+  const shortcuts = dateShortcuts({ from: "2026-12-01", to: "2026-12-07" }, "2026-12-07", "2026-12-01");
+  expect(shortcuts.filter(shortcut => shortcut.active).map(shortcut => shortcut.label)).toEqual(["Last 7 days"]);
+  expect(shortcuts.filter(shortcut => shortcut.disabled).map(shortcut => shortcut.label)).toEqual(["Last month"]);
+  expect(shortcuts.at(-1)).toMatchObject({ from: "2026-11-01", to: "2026-11-30" });
 });

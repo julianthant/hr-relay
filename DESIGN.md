@@ -237,7 +237,7 @@ Compose the primitives exported by `ds/ui.tsx`. Change a shared variant at its o
 | Product bodies | `DsBodyScope`, `PageHeading`, `PageHeader`, `PageBreadcrumbs`, `BodySection`, `TableList`, `TableToolbar`, `FormGroup`, `ResultRow`, `SectionLabel`, `ActionBar`, `ActionBarRow` |
 | State and disclosure | `FailureNotice`, `Banner`, `Refusal`, `EmptyState`, `Disclosure`, `Well`, `MetaLine`, `ChipRow`, `BulletList`, `Collapsible`, `Tabs`, `TabList`, `Tab`, `TabPanel` |
 | Forms | `Field`, `Input`, `PathControl`, `Textarea`, `Select`, `Checkbox`, `RadioGroup`, `Switch`, `SearchInput`, `UnitField`, `SecretField`, `ValueField`, `LockedValue`, `Dropzone`, `InputGroup` |
-| Dates and choices | `Calendar`, `DateInput` (also exported as `DatePicker`), `DateRangeInput`, `RangeCalendar`, `ChoicePicker`, `SegmentedChoice`, `ToggleGroup` |
+| Dates and choices | `Calendar`, `DateInput` (also exported as `DatePicker`), `DateRangeInput`, `DateRangeMenu`, `RangeCalendar`, `ChoicePicker`, `SegmentedChoice`, `ToggleGroup` |
 | Overlays | `Dialog`, `ConfirmDialog`, `Drawer`, `Popover`, `ContextMenu`, `DropdownMenu`, `Tooltip`, `ToastProvider`, `useToasts`, `Notice` |
 | Data | `Table`, `THead`, `TBody`, `TR`, `TH`, `TD`, `ProgressBar`, `TimelineSteps`, `KeyValueList`, `RankedList` |
 
@@ -323,7 +323,7 @@ shows its data with no placeholder frame.
 - A `SegmentedChoice` has no track: the selected option is a soft pill (`--ds-segment-thumb`) and
   nothing slides.
 - Date-only values display as MM/DD/YYYY (`formatCalendarDate`); wire values stay ISO dates. A control that
-  picks a day names it "Dec 21" (`formatMonthDay`), as the queue's Date option does. Records shows its dates on one button: "Today", one day or one range. The button opens typed dates, the calendar and presets (`DateRangeInput` with `variant="toolbar"`).
+  picks a day names it "Dec 21" (`formatMonthDay`), as the queue's Date option does. Records shows its dates on one button: "Today", one day or one range. The button opens `DateRangeMenu`: a plain list of shortcuts with a check on the active one, beside one month at the queue calendar's size. One click on a shortcut selects and closes. Two days make a range; one day, chosen twice or left alone when the menu closes, is a single day. Days without records or after today are disabled, not explained.
 
 ### Time
 

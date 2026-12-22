@@ -23,16 +23,19 @@ export function isStale({ loading, failure, exportFailure }: DailyRecordsViewMod
 
 const shiftDay = (day: string, days: number) => new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 
-export function datePresets(today: string): readonly (Dates & { label: string })[] {
+export function dateShortcuts({ from, to }: Dates, today: string, firstDay: string) {
   const yesterday = shiftDay(today, -1);
   const monthStart = `${today.slice(0, 7)}-01`;
   const lastMonthEnd = shiftDay(monthStart, -1);
-  return [
+  const shortcuts = [
+    { label: "Today", from: today, to: today },
     { label: "Yesterday", from: yesterday, to: yesterday },
     { label: "Last 7 days", from: shiftDay(today, -6), to: today },
     { label: "This month", from: monthStart, to: today },
     { label: "Last month", from: `${lastMonthEnd.slice(0, 7)}-01`, to: lastMonthEnd },
   ];
+  const active = shortcuts.find(shortcut => shortcut.from === from && shortcut.to === to);
+  return shortcuts.map(shortcut => ({ ...shortcut, active: shortcut === active, disabled: shortcut.to < firstDay }));
 }
 
 export function datesLabel(from: string, to: string, today: string): string {

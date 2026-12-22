@@ -1,4 +1,4 @@
-import type { CalendarDate } from "@internationalized/date";
+import { parseDate, type CalendarDate } from "@internationalized/date";
 import { useState, type ReactNode } from "react";
 import { cn } from "../../lib/class-names.js";
 
@@ -11,7 +11,24 @@ export type DateText = { entry?: boolean; dateFormat?: TextDateFormat; valueForm
 export type DateCalendarOptions = {
   triggerLabel?: string; footer?: ReactNode | ((choose: (value: string) => void) => ReactNode); onOpenChange?: (open: boolean) => void;
 };
-export type DateRangeLabels = { from?: string; to?: string; group?: string; summary?: string };
+export type DateRangeLabels = { from?: string; to?: string; group?: string };
+export type DateShortcut = { label: string; active: boolean; disabled: boolean; onSelect: () => void };
+
+export type DateBounds = { min?: string; max?: string };
+
+export function dateValue(value: string | undefined): CalendarDate | null {
+  if (value === undefined || value === "") return null;
+  try { return parseDate(value); } catch { return null; }
+}
+
+function boundValue(bound: "min" | "max", value: string | undefined): CalendarDate | undefined {
+  if (value === undefined) return undefined;
+  try { return parseDate(value); } catch { throw new Error(`DS_DATE_BOUND_INVALID: ${bound}="${value}" is not a calendar date`); }
+}
+
+export function boundValues(range: DateBounds | undefined) {
+  return { minimum: boundValue("min", range?.min), maximum: boundValue("max", range?.max) };
+}
 
 export function useSyncedRange(value: DateRangeValue) {
   const [draft, setDraft] = useState<DateRangeValue>(value);
@@ -42,17 +59,7 @@ export function rangeSelection(start: CalendarDate | null, end: CalendarDate | n
   return start && end && start.compare(end) <= 0 ? { start, end } : null;
 }
 
-export function rangeGroupLabel(labels: DateRangeLabels, label: string): string {
-  return labels.group ?? label;
-}
-
-export function rangeTriggerLabel(labels: DateRangeLabels, label: string): string {
-  return `${rangeGroupLabel(labels, label)}: ${labels.summary ?? ""}`;
-}
-
-export function rangeCommittable(options: { start: CalendarDate | null; end: CalendarDate | null; toolbar: boolean; minimum: CalendarDate | undefined; maximum: CalendarDate | undefined }): boolean {
-  const { start, end, toolbar, minimum, maximum } = options;
-  if (toolbar && (!start || !end)) return false;
+export function rangeCommittable(start: CalendarDate | null, end: CalendarDate | null, minimum: CalendarDate | undefined, maximum: CalendarDate | undefined): boolean {
   if (start && end && start.compare(end) > 0) return false;
   return !outOfBounds(start, minimum, maximum) && !outOfBounds(end, minimum, maximum);
 }

@@ -1,7 +1,7 @@
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, ArrowUpRight, ChevronDown, ChevronRight } from "lucide-react";
 import {
-  Button, ChoicePicker, DateRangeInput, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger, EmptyState,
+  Button, ChoicePicker, DateRangeMenu, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger, EmptyState,
   FailureNotice, IconButton, KeyValueList, Popover, PopoverContent, PopoverTrigger, Spinner, StatusDot,
 } from "../../../ds/ui.js";
 import { dsFocus, dsIcon } from "../../../ds/theme/tokens.js";
@@ -15,7 +15,7 @@ import { useDashboardCommandBinding } from "../../../state/client-context-model.
 import { canExportRecords, failureText } from "./daily-records-read.js";
 import { groupRecordPage, useDailyRecords, useSidewaysScroll, useUnreadableRun, type DailyRecordsViewModel } from "./daily-records-model.js";
 import {
-  coverageLabel, datePresets, datesLabel, evidenceNames, exportGroups, FIRST_RECORD_DATE, groupCount, identityExceptions,
+  coverageLabel, dateShortcuts, datesLabel, evidenceNames, exportGroups, FIRST_RECORD_DATE, groupCount, identityExceptions,
   outsideCoverage, recordEvidence, recordTitle, isStale, RESULT_STATUS, RESULTS, recordGroups,
 } from "./daily-records-presentation.js";
 
@@ -24,20 +24,12 @@ type RecordsValue = NonNullable<DailyRecordsViewModel["snapshot"]["value"]>;
 
 function RecordDates({ model }: { model: DailyRecordsViewModel }) {
   const { query: { from, to }, today, metadata, change, showToday } = model;
+  const firstDay = metadata?.coverage.firstDay ?? FIRST_RECORD_DATE;
   const select = (dates: { from: string; to: string }) => change({ ...dates, month: dates.from.slice(0, 7) });
-  return <DateRangeInput variant="toolbar" label="Choose record dates" labels={{ group: "Dates", from: "From", to: "To", summary: datesLabel(from, to, today) }}
-    range={{ min: FIRST_RECORD_DATE }} value={{ from, to }} onChange={select}
-    renderFooter={close => <div className="flex w-0 min-w-full flex-wrap items-center gap-1 border-t border-ui-stroke px-3 py-2">
-      <Button size="sm" variant="ghost" onClick={() => {
-        close();
-        showToday();
-      }}>Today</Button>
-      {datePresets(today).map(preset => <Button key={preset.label} size="sm" variant="ghost" onClick={() => {
-        close();
-        select(preset);
-      }}>{preset.label}</Button>)}
-      <span className="basis-full px-2 pb-1 text-caption text-ui-muted">{metadata && `${coverageLabel(metadata.coverage)} · `}Pacific time</span>
-    </div>} />;
+  const shortcuts = dateShortcuts({ from, to }, today, firstDay).map(({ label, active, disabled, ...dates }) => (
+    { label, active, disabled, onSelect: label === "Today" ? showToday : () => select(dates) }));
+  return <DateRangeMenu label="Choose record dates" name="Dates" summary={datesLabel(from, to, today)} value={{ from, to }}
+    range={{ min: firstDay, max: today }} shortcuts={shortcuts} onChange={select} />;
 }
 
 function RecordsToolbar({ model }: { model: DailyRecordsViewModel }) {
