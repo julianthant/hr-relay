@@ -101,7 +101,7 @@ function recoverReenrolments(ctx: SessionContext, closed: readonly DuoReenrolOpe
     if (operation.draft.attempts.some(attempt => attempt.providerClosedAt === undefined)) ctx.onboarding.recoverClosed(operation.operationId);
     withProfileLock(ctx.machineRoot, () => {
       const aborted = abortDuoReenrol(ctx, registeredReenrol(ctx, operation.operationId));
-      if (ctx.registry.read().activeProfileId === aborted.profileId) discardDuoReenrol(ctx, aborted);
+      if (ctx.registry.read().activeProfileId === aborted.profileId) discardDuoReenrol(ctx, aborted, true);
     });
   }
 }

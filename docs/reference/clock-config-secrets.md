@@ -1392,8 +1392,12 @@ every session of that profile stale until boot reconciles it under stopped custo
 discarding only its rows. Boot proves every uncommitted draft's setup browser closed, closes its attempts and marks it aborted, so it
 can never be started, shown or committed again. Boot discards the rows and the operation at once for the profile it selects;
 otherwise the next workspace open uses the recorded uncommitted abort for that profile before the ordinary protected
-credential read and before the session is returned. The discard resumes only stages named for its draft account, and
-any other re-enrolment stage for that profile blocks opening. A failed discard blocks opening until the next attempt. An uncommitted draft does not refuse a stopped repair claim on
+credential read and before the session is returned. Both discards hold the credential writer lock, refuse any re-enrolment
+stage not named for the draft account, and authenticate and validate the protected record against the current owner and key
+before they remove or publish anything. A protected record that is missing, damaged, bound to another owner or key, or at
+another revision refuses with `DUO_CREDENTIAL_UNAVAILABLE`; one that still needs conversion refuses with
+`CREDENTIAL_CONVERSION_REQUIRED`. Each refusal keeps the aborted operation, draft rows, stages and credential head for a retry
+once the record is valid. A failed discard blocks opening until the next attempt. An uncommitted draft does not refuse a stopped repair claim on
 its profile; a recorded commit intent does.
 
 Draft Duo publication resumes only its authenticated prior/next intent, including stopped recovery.

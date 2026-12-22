@@ -19,6 +19,7 @@ import { AuthorityWriterBusyError } from "../../../../src/backend/storage/sqlite
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { DuoReenrolOperationSchema } from "../../../../src/models/profiles/profile.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
@@ -244,11 +245,13 @@ async function leftoverDraft(stage: "pending" | "proved", quit: "clean" | "crash
   const operationFile = join(stateRoot, "machine", "operations", `${opened.operationId}.json`);
   return { workspace, lifetime, clock, fields, active, before, duo, operationId: opened.operationId, operationFile,
     operation: () => fs.existsSync(operationFile) ? DuoReenrolOperationSchema.parse(JSON.parse(fs.readFileSync(operationFile, "utf8"))) : undefined,
+    protectedFile: join(stateRoot, "profiles", active.profileId, "credentials", "protected.json"),
+    headFile: join(stateRoot, "machine", "credential-keys", `${active.profileId}.json`),
     recordFile: join(stateRoot, "machine", "duo-credentials", `${active.profileId}.json`) };
 }
 type Leftover = Awaited<ReturnType<typeof leftoverDraft>>;
 
-async function boot(f: Leftover) {
+async function startUnrecovered(f: Leftover) {
   await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, f.clock);
   const machine = acquireEntrypointAdmission(f.workspace, "exclusive", f.lifetime);
   const runtime = composeProfileRuntime({ onboardingDuo: syntheticOnboardingDuo(), admission: machine, clock: f.clock, hostFacts: { primaryDisplay: null } });
@@ -256,8 +259,43 @@ async function boot(f: Leftover) {
   let closed = false;
   const close = async () => { if (closed) return; closed = true; try { await runtime.logout.close("shutdown"); } finally { machine.release(); } };
   cleanups.push(close);
-  await runtime.storage.session.recoverOnboarding();
   return { machine, runtime, selected, close };
+}
+
+async function boot(f: Leftover) {
+  const started = await startUnrecovered(f);
+  await started.runtime.storage.session.recoverOnboarding();
+  return started;
+}
+
+function damagedProtectedRecords(f: Leftover) {
+  const machine = acquireEntrypointAdmission(f.workspace, "exclusive", f.lifetime), owner = machine.profiles.admitProfile(f.active.profileId);
+  registerBoundProfile(owner, machine);
+  const valid = fs.readFileSync(f.protectedFile);
+  const reframed = (change: Readonly<Record<string, string>>) =>
+    Buffer.from(canonicalJsonStringify({ ...z.looseObject({}).parse(JSON.parse(valid.toString("utf8"))), ...change }));
+  const resealed = (change: (document: Record<string, unknown>) => unknown) => {
+    try {
+      rewriteAuthenticatedCredentialFixture(machine.stateRoot, f.active.profileId, value => change(z.looseObject({}).parse(value)));
+      return fs.readFileSync(f.protectedFile);
+    } finally { fs.writeFileSync(f.protectedFile, valid, { mode: 0o600 }); }
+  };
+  try {
+    const Revisioned = z.looseObject({ revision: z.number() });
+    return { valid, damages: [
+      { name: "missing", code: "DUO_CREDENTIAL_UNAVAILABLE" },
+      { name: "malformed", code: "DUO_CREDENTIAL_UNAVAILABLE", bytes: Buffer.from("{}") },
+      { name: "truncated", code: "DUO_CREDENTIAL_UNAVAILABLE", bytes: valid.subarray(0, valid.length - 40) },
+      { name: "another owner", code: "DUO_CREDENTIAL_UNAVAILABLE", bytes: reframed({ profileId: randomUUID() }) },
+      { name: "another key", code: "DUO_CREDENTIAL_UNAVAILABLE", bytes: reframed({ keyId: randomUUID() }) },
+      { name: "unauthenticated", code: "DUO_CREDENTIAL_UNAVAILABLE", bytes: reframed({ tag: randomBytes(16).toString("base64") }) },
+      { name: "another revision", code: "DUO_CREDENTIAL_UNAVAILABLE", bytes: resealed(document => {
+        const record = Revisioned.parse(document.record);
+        return { ...document, record: { ...record, revision: record.revision + 1 } };
+      }) },
+      { name: "older schema", code: "CREDENTIAL_CONVERSION_REQUIRED", bytes: resealed(document => ({ ...document, schemaVersion: 4 })) },
+    ] satisfies readonly Readonly<{ name: string; code: string; bytes?: Buffer }>[] };
+  } finally { unregisterBoundProfile(owner); owner.release(); machine.release(); }
 }
 
 function deselect(f: Leftover) {
@@ -307,6 +345,7 @@ it("boot aborts a deselected person's leftover re-enrolment without holding them
 
 it("a sign-in whose leftover discard fails stays signed out with the draft aborted, and the next sign-in finishes it", async () => {
   const f = await leftoverDraft("proved", "clean");
+  const { valid: protectedBytes, damages } = damagedProtectedRecords(f);
   deselect(f);
   const booted = await boot(f);
   const rename = fs.renameSync;
@@ -329,10 +368,42 @@ it("a sign-in whose leftover discard fails stays signed out with the draft abort
   assert.equal(fs.readFileSync(foreign).equals(retained), true);
   fs.unlinkSync(foreign);
 
-  assert.equal(booted.runtime.storage.session.openInstallationPerson({ at: AT }).state, "active");
+  assert.deepEqual(fs.readFileSync(f.protectedFile), protectedBytes);
+  const evidence = [f.operationFile, f.recordFile, f.headFile, stage], previous = evidence.map(path => fs.readFileSync(path));
+  for (const { name, code, bytes } of damages) {
+    if (bytes === undefined) fs.unlinkSync(f.protectedFile);
+    else fs.writeFileSync(f.protectedFile, bytes, { mode: 0o600 });
+    assert.throws(() => booted.runtime.storage.session.openInstallationPerson({ at: AT }), { code }, name);
+    assert.equal(booted.machine.readProfileRegistry().activeProfileId, null, name);
+    assert.equal(booted.runtime.storage.session.prepareCurrentStorage(f.active.token).state, "refused", name);
+    assert.deepEqual(evidence.map(path => fs.readFileSync(path)), previous, name);
+    assert.deepEqual(fs.existsSync(f.protectedFile) ? fs.readFileSync(f.protectedFile) : undefined, bytes, name);
+    fs.writeFileSync(f.protectedFile, protectedBytes, { mode: 0o600 });
+  }
+
+  const resumed = booted.runtime.storage.session.openInstallationPerson({ at: AT });
+  assert.ok(resumed.state === "active" && resumed.profileId === f.active.profileId);
+  assert.equal(booted.runtime.storage.session.prepareCurrentStorage(resumed.token).state, "available");
+  assert.deepEqual(fs.readFileSync(f.protectedFile), protectedBytes);
   assert.equal(fs.existsSync(stage), false);
   assert.equal(f.operation(), undefined);
   assert.deepEqual(f.duo(booted.machine), f.before);
+});
+
+it("boot keeps the selected person's draft when the protected record is lost before the discard, and the next recovery finishes it", async () => {
+  const f = await leftoverDraft("proved", "clean");
+  const started = await startUnrecovered(f);
+  assert.equal(started.selected, f.active.profileId);
+  const protectedBytes = fs.readFileSync(f.protectedFile), evidence = [f.recordFile, f.headFile], previous = evidence.map(path => fs.readFileSync(path));
+  fs.unlinkSync(f.protectedFile);
+  await assert.rejects(started.runtime.storage.session.recoverOnboarding(), { code: "DUO_CREDENTIAL_UNAVAILABLE" });
+  assert.ok(f.operation()?.abort !== undefined);
+  assert.deepEqual(evidence.map(path => fs.readFileSync(path)), previous);
+  fs.writeFileSync(f.protectedFile, protectedBytes, { mode: 0o600 });
+  await started.runtime.storage.session.recoverOnboarding();
+  assert.equal(f.operation(), undefined);
+  assert.equal(started.runtime.storage.session.openInstallationPerson({ at: AT }).state, "active");
+  assert.deepEqual(f.duo(started.machine), f.before);
 });
 
 it("a sign-in resumes a leftover discard stopped after its head publish on a record that still holds a ready platform row", async () => {

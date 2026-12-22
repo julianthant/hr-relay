@@ -175,6 +175,14 @@ function evaluateReplay(
   return undefined;
 }
 
+export function parseProtectedRecord(frame: CanonicalCredentialRecord | undefined): CredentialDocument {
+  if (frame === undefined) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
+  if (typeof frame.value === "object" && frame.value !== null && Reflect.get(frame.value, "schemaVersion") === 4) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_REQUIRED");
+  const document = authenticateDocument(frame.value);
+  if (frame.revision !== document.record.revision) throw new Error("credential store protected.json disagrees with its authenticated revision");
+  return document;
+}
+
 function credentialAccess(options: CredentialStoreOptions) {
   const admission = requireRuntimeAdmission(options.admission);
   if (options.stateRoot.split(/[/\\]+/u).includes("..")) throw new Error("directory-integrity: raw credential path contains a '..' component");
@@ -188,18 +196,11 @@ function credentialAccess(options: CredentialStoreOptions) {
       "credential commit reached protected.json but completion is uncertain", { cause: error });
     throw error;
   }
-  function parseCurrent(frame: CanonicalCredentialRecord | undefined): CredentialDocument {
-    if (frame === undefined) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
-    if (typeof frame.value === "object" && frame.value !== null && Reflect.get(frame.value, "schemaVersion") === 4) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_REQUIRED");
-    const document = authenticateDocument(frame.value);
-    if (frame.revision !== document.record.revision) throw new Error("credential store protected.json disagrees with its authenticated revision");
-    return document;
-  }
   function readCurrent(): CredentialDocument {
-    try { return parseCurrent(owner.readRecord("protected")); }
+    try { return parseProtectedRecord(owner.readRecord("protected")); }
     catch (error) { translate(error); }
   }
-  return { admission, hooks, owner, ids, readCurrent, parseCurrent, translate };
+  return { admission, hooks, owner, ids, readCurrent, parseCurrent: parseProtectedRecord, translate };
 }
 
 type CredentialAccess = ReturnType<typeof credentialAccess>;
