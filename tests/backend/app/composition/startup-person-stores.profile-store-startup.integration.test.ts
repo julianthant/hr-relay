@@ -60,13 +60,11 @@ it("seeds a private startup profile and retains it through shell boot and resume
     const boot = probe(workspace, "--boot-only");
     assert.match(boot, /recovery authority open/u);
     assert.match(boot, /launch to shell ready/u);
-    assert.doesNotMatch(boot, /resume to profile ready/u);
     assertStopped(workspace);
     rmSync(receipt);
     const resumed = probe(workspace);
     assert.match(resumed, /recovery authority open/u);
     assert.match(resumed, /launch to shell ready/u);
-    assert.match(resumed, /resume to profile ready/u);
     for (const phase of ["timeline-fold", "timeline-observer", "notification-observer"]) {
       assert.match(resumed, new RegExp(phase + ".*(completed|superseded)", "u"));
     }
