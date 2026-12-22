@@ -83,7 +83,7 @@ const OUTCOME = {
 } satisfies Record<Outcome, Story>;
 
 const OPEN = (play = then(loaded, openRow(SHEET))): Pick<Scene, "play"> => ({ play });
-type Detail = "grid" | "opening" | "open-failed" | "mapping-menu" | "mapping-saved" | "mapping-failed" | "worksheets" | "copied" | "back";
+type Detail = "grid" | "sample" | "opening" | "open-failed" | "mapping-menu" | "mapping-saved" | "mapping-failed" | "worksheets" | "copied" | "back";
 const pickColumn = async (page: Page): Promise<void> => {
   await page.getByRole("button", { name: /column, not mapped/ }).first().click();
   await page.getByRole("menuitemradio").first().click();
@@ -91,6 +91,7 @@ const pickColumn = async (page: Page): Promise<void> => {
 const mapped = '[aria-label="Columns"] >> text="1 of 1"';
 const DETAIL = {
   grid: scene("A spreadsheet opened", { ...OPEN(), story: { ready: '[aria-label="Preview"]' } }),
+  sample: scene("A spreadsheet opened in a read-only sample", { sample: true, ...OPEN(), story: { ready: '[aria-label="Preview"]' } }),
   opening: scene("A spreadsheet being opened", { server: { open: "never" }, ...OPEN(), story: { ready: '[aria-label="Opening Onboarding list.xlsx"]', slowFetch: { region: '[aria-label="Opening Onboarding list.xlsx"]' } } }),
   "open-failed": scene("A spreadsheet that could not be opened", { server: { open: "fail" }, ...OPEN(), story: { ready: `text="This spreadsheet couldn't be opened."` } }),
   "mapping-menu": scene("A field's column list open beside the grid", { ...OPEN(then(loaded, openRow("Imported contacts.xlsx"), click(/column, not mapped/))), story: { ready: 'role=menu' } }),
@@ -101,7 +102,7 @@ const DETAIL = {
   back: scene("Back to the library", { ...OPEN(then(loaded, openRow(SHEET), backToLibrary)), story: { ready: 'ul[aria-label="Spreadsheets"]' } }),
 } satisfies Record<Detail, Story>;
 
-type Import = "menu" | "draft" | "draft-tags" | "added" | "sharepoint" | "sharepoint-refused";
+type Import = "menu" | "draft" | "draft-discard" | "draft-tags" | "added" | "sharepoint" | "sharepoint-refused";
 const CSV = "Employee ID,Name\n10000001,\"Sample, Person 1\"\n10000002,\"Sample, Person 2\"\n";
 const pickFile = then(loaded, async page => {
   await page.locator('input[type="file"]').first().setInputFiles({ name: "New hires.csv", mimeType: "text/csv", buffer: Buffer.from(CSV) });
@@ -111,6 +112,7 @@ const LINK = "https://relay-audit-fixture-two-1.sharepoint.com/sites/people/Rost
 const IMPORT = {
   menu: scene("The Import menu", { play: then(loaded, click("Import")), story: { ready: 'role=menu' } }),
   draft: scene("A picked file as a draft page", { play: pickFile, story: { ready: '[aria-label="Preview"]' } }),
+  "draft-discard": scene("The question before an edited draft is discarded", { play: then(pickFile, fill("Name", "December hires"), click("Discard")), story: { ready: 'role=dialog' } }),
   "draft-tags": scene("A draft's tag menu", { play: then(pickFile, click("Add a tag to New hires")), story: { ready: 'role=menu' } }),
   added: scene("A draft added to the library", { play: then(pickFile, async page => { await page.locator('[aria-label="Preview"]').waitFor(); }, click("Add to library")), story: { ready: 'text="Added New hires"' } }),
   sharepoint: scene("A SharePoint workbook added", { play: importSharePoint(LINK), story: { ready: 'text="Added Roster.xlsx"' } }),

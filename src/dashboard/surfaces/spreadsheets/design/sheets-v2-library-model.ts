@@ -133,7 +133,7 @@ export function useSheetImport(adapter: Adapter, toasts: SheetToasts, { notice, 
     });
   };
   return {
-    importDraft: !notice && draft && { draft, adding: draft.adding === true, onChange: (next: typeof draft) => { if (canEdit()) setImportDraft(next); }, onDiscard, onAdd },
+    importDraft: !notice && draft && { draft, adding: draft.adding === true, onChange: (next: typeof draft) => { if (canEdit()) setImportDraft({ ...next, edited: true }); }, onDiscard, onAdd },
     importMenu: { onFile: (file: File) => void onFile(file), canEdit, onSharePoint: () => { if (canEdit()) setSharePoint(true); } },
     sharePoint: !notice && sharePoint && {
       onClose: () => setSharePoint(false),

@@ -405,7 +405,7 @@ The Baton mark appears only in the setup title: the 24 px accent symbol, then "R
 
 ### Page top
 
-Start a data page with `PageHeading`: the title, a one-line description and the page's one main action, then any page notice. A page with several views wraps the heading and its view switch in `PageTop`, with the switch last. The toolbar and content follow. A page notice sits below the title, so titles start at the same height on every page. Do not repeat the page title as a section title. When the page is empty, its main action moves into the empty state.
+Start a data page with `PageHeading`: the title, a one-line description and the page's one main action, then any page notice. A page with several views wraps the heading and its view switch in `PageTop`, with the switch last. The heading row keeps one control height with or without an action. The toolbar and content follow. A page notice sits below the title, so titles start at the same height on every page. Do not repeat the page title as a section title. When the page is empty, its main action moves into the empty state.
 
 ### Settings and setup
 
@@ -589,11 +589,12 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
   plain completion words. An unreadable run alert shows the short ID and the workflow label when
   available, with Retry or Refresh selection after an export. Explain future dates without a Retry
   action. When the selection has no matching records, explain why day and range exports are disabled
-  under the export buttons.
+  under the export buttons. Exports sit beside the totals and above the table, so the keyboard reaches
+  them before the rows.
 - Spreadsheets: in the dark theme a workbook cell fill is drawn as an 18% tint with the normal text colour; the light theme draws it in full.
-- Spreadsheets access: sample and unavailable environments show a read-only notice on the library and the open workbook. Search, tag filters, worksheet selection and preview stay available. Import, edit controls and external links are absent. A failed catalog refresh keeps the last loaded list, search and actions visible beside Retry. Library changes require a fresh list.
+- Spreadsheets access: sample and unavailable environments show a read-only notice below the title of the library and the open workbook. Search, tag filters, worksheet selection and preview stay available. Import, edit controls and external links are absent. A failed catalog refresh keeps the last loaded list, search and actions visible beside Retry. Library changes require a fresh list.
 - Spreadsheets navigation: focus moves to Back on open. Back is the first control, before the breadcrumb. Held Enter cannot activate Back, activate Retry after a failed open or reopen a row. Failed opens announce the failure and focus Retry when focus is still with the workbook transition. Back and the breadcrumb restore the focused row and list position.
-- Spreadsheets import: Import is a menu (From this computer, SharePoint link), never a dialog first. A picked file opens a draft page (name, tags, preview) with Discard and Add to library; the draft is not in the library until added, and Discard drops it. SharePoint import completion and feedback belong to the dialog that submitted the link and end when that dialog is dismissed.
+- Spreadsheets import: Import is a menu (From this computer, SharePoint link), never a dialog first. A picked file opens a draft page (name, tags, preview) with Discard and Add to library; the draft is not in the library until added. The References and Records switch stays above the draft, and the draft survives switching. Discard and the breadcrumb drop an unchanged draft at once and ask first when its name, tags or columns changed. SharePoint import completion and feedback belong to the dialog that submitted the link and end when that dialog is dismissed.
 - Spreadsheets tags and pins: + on the draft page and on every list row opens one tag menu: search the library's tags, check to add, type to create. A list row shows a pin where Download was, filled when pinned; Download lives in ⋯.
 - Spreadsheets mapping: a Columns side panel sits beside the grid. Its top control lists the worksheets with "matched of total" and a search; a fully matched worksheet shows no note. Below it every field shows its column and sample values; picking one marks and scrolls its column. "Use for all N worksheets" copies this worksheet's mapping to worksheets with the same headers.
 - A saved worksheet with missing bindings keeps its preview and worksheet picker. The Columns

@@ -15,7 +15,7 @@ import { datasetOf, mappingOf, matchedCount, type Mapping } from './sheets-v2-da
 import { PinButton, SheetChips, SheetMenu, V2Button, type MenuAction } from './sheets-v2-ui.js';
 
 type SheetDetailProps = {
-  sheet: Sheet; onBack: () => void; onMenu?: (action: MenuAction) => void; children: ReactNode;
+  sheet: Sheet; notice?: ReactNode; onBack: () => void; onMenu?: (action: MenuAction) => void; children: ReactNode;
   focusRef: (element: HTMLElement | null) => void; mappingReadOnly: boolean;
 };
 
@@ -54,14 +54,14 @@ export class SheetDetail extends Component<SheetDetailProps, object> {
   }
 
   override render() {
-    const { sheet, onBack, onMenu, children } = this.props;
+    const { sheet, notice, onBack, onMenu, children } = this.props;
     return <div ref={this.bindDetail} role="group" aria-label={sheet.name} data-sheet={sheet.id} className="min-w-0">
       <div className="mb-3 flex min-w-0 items-center gap-2">
         <V2Button look="plain" className="-ml-2 shrink-0" icon={<ArrowLeft aria-hidden className={dsIcon.sm} />}
           onClick={onBack} onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}>Back</V2Button>
         <PageBreadcrumbs items={[{ label: 'Spreadsheets', onClick: onBack }, { label: sheet.name }]} />
       </div>
-      <PageHeading className="mb-[var(--ds-space-page-heading-content)]" title={sheet.name} description={<span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
+      <PageHeading className="mb-[var(--ds-space-page-heading-content)]" title={sheet.name} notice={notice} description={<span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
         {(sheet.workflow || sheet.tags.length > 0) && <><SheetChips sheet={sheet} /><span aria-hidden>·</span></>}
         {sheet.sharePoint && onMenu
           ? <a href={sheet.sharePoint} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:underline">SharePoint<ExternalLink aria-hidden className={dsIcon.sm} /></a>

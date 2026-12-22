@@ -1150,6 +1150,8 @@ body[data-demo-theme="light"] {
 
 .ds-page-top { display: flex; min-width: 0; flex-direction: column; gap: var(--ds-space-loose); margin-bottom: var(--ds-space-section); }
 
+.ds-page-top > .ds-page-heading { grid-template-rows: minmax(var(--ds-row-control-h), auto); }
+
 .ds-page-heading-title {
   margin: 0;
   font-weight: 400;

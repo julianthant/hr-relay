@@ -47,12 +47,12 @@ function tableHeading(title: string, tableCount: number): string {
   return tableCount > 1 ? 'Other spreadsheets' : 'All spreadsheets';
 }
 
-function SpreadsheetsTop({ records, browsing, notice, views, action }: {
-  records: boolean; browsing: boolean; notice: ReactNode; views: ReactNode; action: ReactNode;
+function SpreadsheetsTop({ records, shown, notice, views, action }: {
+  records: boolean; shown: 'library' | 'draft' | 'sheet'; notice: ReactNode; views: ReactNode; action: ReactNode;
 }) {
-  if (!records && !browsing) return notice ? <div className="mb-3">{notice}</div> : null;
+  if (!records && shown === 'sheet') return null;
   return <PageTop>
-    {records ? <PageHeading {...RECORDS_HEADING} /> : <PageHeading {...REFERENCES_HEADING} actions={action} notice={notice} />}
+    {records ? <PageHeading {...RECORDS_HEADING} /> : shown === 'library' && <PageHeading {...REFERENCES_HEADING} actions={action} notice={notice} />}
     {views}
   </PageTop>;
 }
@@ -72,7 +72,7 @@ function SheetLibrary({ status, filter, actions }: {
       </div>
       {tables.length ? tables.map(table => <SheetTable key={table.title} title={table.title}
         heading={tableHeading(table.title, tables.length)} sheets={table.items} actions={actions} fold={table.fold} />)
-        : <EmptyState title="No spreadsheets match." description="Try another name, or clear the tag filter." />}
+        : <EmptyState title="No spreadsheets match." description={tagFilter.value.length ? "Try another name, or clear the tag filter." : "Try another name."} />}
     </div>}
   </div>;
 }
@@ -112,13 +112,13 @@ function References({ onOpenRun, records, views }: { records: boolean; views: Re
 
   const notice = access.notice && <Banner tone="info" title={access.notice.title}>{access.notice.description}</Banner>;
   const importMenu = readOnly ? undefined : <ImportMenu {...menuProps} />;
-  const browsing = !open && !importDraft;
+  const shown = open ? 'sheet' : importDraft ? 'draft' : 'library';
   const status = { error: catalogError, loading: catalogLoading, empty: sheets.length === 0, retry: () => void adapter.refreshCatalog(), importMenu };
-  return <section ref={focus.section} onFocus={focus.track} onPointerDownCapture={focus.pointer} tabIndex={-1} data-view-return={!browsing}
+  return <section ref={focus.section} onFocus={focus.track} onPointerDownCapture={focus.pointer} tabIndex={-1} data-view-return={shown === 'sheet'}
     aria-label={records ? undefined : "Spreadsheets"} className="hub-sheets-library settings-compact-page min-w-0">
-    <SpreadsheetsTop records={records} browsing={browsing} notice={notice} views={views} action={libraryAction(status)} />
+    <SpreadsheetsTop records={records} shown={shown} notice={notice} views={views} action={libraryAction(status)} />
     <div hidden={records} inert={records}>
-    {open ? (<SheetDetail key={open.id} sheet={open} onBack={() => {
+    {open ? (<SheetDetail key={open.id} sheet={open} notice={notice} onBack={() => {
       focus.leave();
       recovery.leave();
       back();

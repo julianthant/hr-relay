@@ -1,0 +1,128 @@
+// @vitest-environment jsdom
+import assert from 'node:assert/strict';
+import { act, createElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, it, vi } from 'vitest';
+import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
+import { DashboardAccessContext } from '../../../../../src/dashboard/state/client-context-model.js';
+import { DashboardClientProvider } from '../../../../../src/dashboard/state/client-context.js';
+import { createServedClock, ServedClockContext } from '../../../../../src/dashboard/state/served-clock.js';
+import type { EditableWorkbook } from '../../../../../src/rules/spreadsheets/workbook-io.js';
+import { dailyRecordsFixture } from '../../../../support/fixtures/dashboard/daily-records-fixture.js';
+import { sheetsStoryServer } from '../../../../support/fixtures/dashboard/spreadsheets-story-fixtures.js';
+
+const DRAFT: EditableWorkbook = { name: 'file', themes: [], hasFormulas: false, sheets: [{ id: 'people', name: 'People', width: 1, hidden: [],
+  rows: [{ id: 'h', cells: [{ value: 'Email' }] }, { id: 'r', cells: [{ value: 'avery@example.test' }] }] }] };
+vi.mock('../../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-import-client.js', () => ({ importSpreadsheetInWorker: async () => DRAFT }));
+const { SheetsV2 } = await import('../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2.js');
+
+let root: Root | undefined;
+let host: HTMLElement;
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  root = undefined;
+  host.remove();
+  document.body.innerHTML = '';
+  vi.unstubAllGlobals();
+});
+
+const button = (text: string, within: ParentNode = document.body) =>
+  [...within.querySelectorAll<HTMLElement>('button')].find(node => node.textContent?.trim() === text);
+const view = (value: string) => host.querySelector<HTMLInputElement>(`input[type="radio"][value="${value}"]`);
+const draftName = () => host.querySelector<HTMLInputElement>('input[aria-label="Name"]');
+const dialog = () => document.body.querySelector<HTMLElement>('[role="dialog"]');
+
+async function click(element: HTMLElement | null | undefined) {
+  assert.ok(element);
+  await act(async () => element.click());
+}
+
+async function type(input: HTMLInputElement | null, value: string) {
+  assert.ok(input);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+async function openLibrary(access: 'installed' | 'sample' = 'installed') {
+  const { client } = sheetsStoryServer();
+  const page = createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(SheetsV2)));
+  await act(async () => root?.render(createElement(DashboardClientProvider, { client: { ...client, dailyRecords: async query => dailyRecordsFixture(query) },
+    children: createElement(ServedClockContext.Provider, { value: createServedClock('2026-12-21T20:00:00Z') },
+      createElement(DashboardAccessContext.Provider, { value: access }, page)) })));
+  await vi.waitFor(() => assert.ok(host.querySelector('li[aria-label="Onboarding list.xlsx"]')));
+}
+
+async function pickFile() {
+  const input = host.querySelector<HTMLInputElement>('input[type="file"]');
+  assert.ok(input);
+  Object.defineProperty(input, 'files', { configurable: true, value: [{ name: 'New hires.csv', size: 90, arrayBuffer: async () => new ArrayBuffer(1) }] });
+  await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+  await vi.waitFor(() => assert.equal(draftName()?.value, 'New hires'));
+}
+
+it('keeps an edited import draft while the operator looks at Records', async () => {
+  await openLibrary();
+  await pickFile();
+  await type(draftName(), 'December hires');
+  await click(view('records'));
+  await vi.waitFor(() => assert.ok(host.querySelector('[aria-label="Daily record worksheet"]')));
+  await click(view('references'));
+  assert.equal(draftName()?.value, 'December hires');
+  assert.equal(draftName()?.closest('[hidden]') ?? null, null);
+});
+
+it.each(['Discard', 'Spreadsheets'])('asks before %s drops an edited import draft', async exit => {
+  await openLibrary();
+  await pickFile();
+  await type(draftName(), 'December hires');
+  await click(button(exit, host));
+  assert.match(dialog()?.textContent ?? '', /Discard this import\?/u);
+  await click(button('Cancel', dialog() ?? document.body));
+  assert.equal(draftName()?.value, 'December hires');
+  await click(button(exit, host));
+  await click(button('Discard import'));
+  assert.equal(draftName(), null);
+  assert.ok(host.querySelector('li[aria-label="Onboarding list.xlsx"]'));
+});
+
+it('discards an unchanged import draft without a question', async () => {
+  await openLibrary();
+  await pickFile();
+  await click(button('Discard', host));
+  assert.equal(dialog(), null);
+  assert.equal(draftName(), null);
+});
+
+it('puts the read-only notice inside the heading of an open spreadsheet', async () => {
+  await openLibrary('sample');
+  await click(host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]'));
+  const heading = host.querySelector('[data-sheet] header');
+  assert.match(heading?.textContent ?? '', /^Onboarding list\.xlsx.*Sample dashboard is read-only\./u);
+  assert.equal(host.textContent?.match(/Sample dashboard is read-only\./gu)?.length, 1);
+});
+
+it('mentions the tag filter in the no-match text only while one is set', async () => {
+  await openLibrary();
+  await type(host.querySelector<HTMLInputElement>('input[aria-label="Search spreadsheets"]'), 'zzz');
+  assert.match(host.textContent ?? '', /No spreadsheets match\.\s*Try another name\./u);
+  assert.doesNotMatch(host.textContent ?? '', /clear the tag filter/u);
+});
+
+it('offers the record exports before the table rows', async () => {
+  await openLibrary();
+  await click(view('records'));
+  await vi.waitFor(() => assert.ok(host.querySelector('[aria-label="Daily record worksheet"]')));
+  const exports = host.querySelector('[role="group"][aria-label="Export records"]');
+  const table = host.querySelector('[aria-label="Daily record worksheet"]');
+  assert.ok(exports && table);
+  assert.ok(exports.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING);
+});
