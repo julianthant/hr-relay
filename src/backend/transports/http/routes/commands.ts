@@ -30,6 +30,7 @@ export function registerCommandsRoutes(app: DashboardApp, deps: CommandsRouteDep
     bulkAcceptances: deps.bulkCommandAcceptances,
     resolveIdentityGateAnswer: deps.resolveIdentityGateAnswer,
     resolveGateArmAnswer: deps.resolveGateArmAnswer,
+    ...(deps.resolveSavedWriteAnswer === undefined ? {} : { resolveSavedWriteAnswer: deps.resolveSavedWriteAnswer }),
   });
 
   app.post("/api/v1/commands", async (c) => {

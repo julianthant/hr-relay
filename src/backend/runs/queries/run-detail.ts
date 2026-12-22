@@ -21,7 +21,7 @@ import { readPanel } from "./run-detail-reads.js";
 export { readRunAttemptHistoryBody } from "./run-detail/read-lane.js";
 export { availableSections } from "./run-detail/availability.js";
 export { buildRunSection, readRunSection } from "./run-sections.js";
-export { resolveGateArmAnswer, resolveIdentityGateAnswer } from "./run-detail/gate-park.js";
+export { resolveGateArmAnswer, resolveIdentityGateAnswer, resolveSavedWriteAnswer } from "./run-detail/gate-park.js";
 export type { RunLogScanEntry, RunNoteScanEntry, RunNoteScanCache } from "./run-logs.js";
 export type {
   RunDetailTrustDeps,

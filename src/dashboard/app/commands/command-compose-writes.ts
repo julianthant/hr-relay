@@ -1,4 +1,5 @@
-import { parsedCommand, refused, sameServed, type ComposeInput } from "./command-compose.js";
+import { SavedWriteAnswerRequestSchema } from "../../../rules/commands/commands.js";
+import { parsedCommand, ready, refused, sameServed, type ComposeInput } from "./command-compose.js";
 import type { ComposedCommand } from "./command-dispatch.js";
 
 export function composeReferenceRowChoice({ action, target, context, envelope }: ComposeInput): ComposedCommand {
@@ -50,9 +51,15 @@ export function composeWriteDecision(input: ComposeInput): ComposedCommand {
     return refused("The parked write or its served action has changed. Reload before deciding.");
   }
   const { occurrenceKeyDigest, ...writeTarget } = write;
-  return parsedCommand({
-    ...envelope, family: "run", type: action.command,
+  const saved = action.confirmsSaved === true;
+  const request = {
+    ...envelope, family: "run", type: saved ? "answer-parked-write" : action.command,
     target: { runId: target.runId, expectedVersion: action.expectedVersion, ...writeTarget },
-    payload: { occurrenceKeyDigest, ...(action.confirmsSaved === undefined ? {} : { operatorConfirmedSaved: action.confirmsSaved }), ...(context.transactionId === undefined ? {} : { transactionId: context.transactionId.trim() }) },
-  }, "The parked-write answer is invalid. Check the transaction number.");
+    payload: { occurrenceKeyDigest, ...(saved ? { choice: "saved" } : {}),
+      ...(context.transactionId === undefined ? {} : { transactionId: context.transactionId.trim() }) },
+  };
+  const reason = "The parked-write answer is invalid. Check the transaction number.";
+  if (!saved) return parsedCommand(request, reason);
+  const answer = SavedWriteAnswerRequestSchema.safeParse(request);
+  return answer.success ? ready(answer.data) : refused(reason);
 }

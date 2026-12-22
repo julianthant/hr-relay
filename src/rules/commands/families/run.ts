@@ -17,6 +17,15 @@ const WriteRecheckPayloadSchema = z.strictObject({
   occurrenceKeyDigest: FingerprintSchema, transactionId: z.string().regex(/^T\d+$/u).optional(), assistantEvidence: SaveCheckEvidenceSchema.optional(),
   operatorConfirmedSaved: z.literal(true).optional(),
 });
+export const SavedWriteAnswerRequestSchema = z.strictObject({
+  ...CommandEnvelopeFields,
+  family: z.literal("run"),
+  type: z.literal("answer-parked-write"),
+  target: WriteRecheckTargetSchema,
+  payload: WriteRecheckPayloadSchema.pick({ occurrenceKeyDigest: true, transactionId: true }).extend({ choice: z.literal("saved") }),
+});
+export type SavedWriteAnswerRequest = z.infer<typeof SavedWriteAnswerRequestSchema>;
+
 export const WorkbookRowChoiceTargetSchema = RunVersionTargetSchema.extend({ libraryId: z.string().min(1), operationId: z.string().min(1),
   receiptDigest: FingerprintSchema, workbookVersion: PositiveIntSchema });
 export const WorkbookReferenceRowChoiceTargetSchema = RunVersionTargetSchema.extend({

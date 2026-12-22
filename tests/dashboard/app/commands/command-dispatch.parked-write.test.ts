@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { composeCommandRequest, verifyShellCommandEffect } from "../../../../src/dashboard/app/commands/command-dispatch.js";
 import { ParkedWriteDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
-import { CommandRequestSchema, CommandResultSchema } from "../../../../src/rules/commands/commands.js";
+import { CommandRequestSchema, CommandResultSchema, DashboardCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { FIXTURE_PARKED_WRITE } from "../../../support/fixtures/dashboard/run-detail/gates-park.js";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 
@@ -29,14 +29,17 @@ describe("parked-write command composition and projection", () => {
   }
   it("marks only the served Saved action, so Check again never carries the answer", () => {
     const check = descriptor("recheck-write");
-    const payloadOf = (action: typeof check) => {
+    const requestOf = (action: typeof check) => {
       const composed = composeCommandRequest(action, target, { ...context, parkedWrite: { ...parked, actions: [action] } });
       assert.equal(composed.state, "ready"); if (composed.state !== "ready") return undefined;
-      const request = CommandRequestSchema.parse(composed.request);
-      return request.family === "run" && request.type === "recheck-write" ? request.payload.operatorConfirmedSaved : undefined;
+      return DashboardCommandRequestSchema.parse(composed.request);
     };
-    assert.equal(payloadOf({ ...check, confirmsSaved: undefined }), undefined);
-    assert.equal(payloadOf({ ...check, key: "confirm-write-saved", confirmsSaved: true }), true);
+    const plain = requestOf(check);
+    const saved = requestOf({ ...check, key: "confirm-write-saved", confirmsSaved: true });
+    assert.ok(plain?.type === "recheck-write");
+    assert.equal(plain.payload.operatorConfirmedSaved, undefined);
+    assert.ok(saved?.type === "answer-parked-write");
+    assert.deepEqual(saved.payload, { occurrenceKeyDigest: plain.payload.occurrenceKeyDigest, choice: "saved" });
   });
   it("refuses stale version, generation, intent, attempt, binding and occurrence identities", () => {
     const action = descriptor("recheck-write"); assert.ok(action.writeTarget);
