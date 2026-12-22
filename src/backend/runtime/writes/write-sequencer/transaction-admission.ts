@@ -8,6 +8,7 @@ import { hasProtectedTransactionInput, retainedRunProtectedBindings } from "../.
 import { IsoInstantSchema, type BrowserSystemId, type IsoInstant } from "../../../../rules/identity/ids.js";
 import { idempotencyKeyDigestReference } from "../../../../rules/redaction/redaction.js";
 import { JsonValueSchema } from "../../../../rules/validation/canonical-json.js";
+import { SAVED_BUILD_CHANGED_MESSAGE } from "../../../../rules/write-safety/parked-resolution.js";
 import { deriveIdempotencyKeyDigest, IdempotencyKeySchema, WriteIntentRecordSchema, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { TaskError } from "../../../../workflow-kit/errors.js";
 import { readRunCheckpoint } from "../../../storage/sqlite/run-continuation.js";
@@ -105,20 +106,27 @@ function bindRealTransaction(context: WriteSequencerContext) {
 
 type RealTransaction = ReturnType<typeof bindRealTransaction>;
 
+function parkedResolution(deps: AdmissionDeps, { run, node, commitContract }: RealTransaction) {
+  const recheck = requestedParkedWriteRecheck(deps.authority.authority, run, node);
+  return { recheck, savedAnswer: recheck?.savedAnswer,
+    absenceOperator: recheck?.command.type === "resolve-write-absent" ? recheck.command.requestedBy : undefined,
+    payPathRecheck: commitContract.id === "ucpath/submit-paypath-work-study" && recheck?.command.type === "recheck-write" };
+}
+
 function readAdmission(deps: AdmissionDeps, input: RealTransaction) {
-  const { run, node, commitContract, envelope } = input;
+  const { node, commitContract, envelope } = input;
   const storedCheckpoint = readRunCheckpoint(deps.authority.authority, envelope, String(node.id));
   const sourceBound = envelope.continuation !== undefined && storedCheckpoint !== undefined && storedCheckpoint.runId !== envelope.runId
     ? undefined : envelope.sourceBound;
   const replaysCommittedOutcome = storedCheckpoint !== undefined && (sourceBound === undefined || storedCheckpoint.runId === envelope.runId);
-  const recheck = requestedParkedWriteRecheck(deps.authority.authority, run, node);
-  const absenceOperator = recheck?.command.type === "resolve-write-absent" ? recheck.command.requestedBy : undefined;
-  const payPathRecheck = commitContract.id === "ucpath/submit-paypath-work-study" && recheck?.command.type === "recheck-write";
+  const resolution = parkedResolution(deps, input);
+  const { payPathRecheck, absenceOperator, savedAnswer } = resolution;
   if (!payPathRecheck && absenceOperator === undefined && !replaysCommittedOutcome && envelope.buildId !== currentBuildId()) {
     throw new TaskError(commitContract.id, "WRITE_BUILD_CHANGED",
-      "Relay was updated after this run was approved. Retry the run to approve its write under this version.");
+      savedAnswer === true ? SAVED_BUILD_CHANGED_MESSAGE
+        : "Relay was updated after this run was approved. Retry the run to approve its write under this version.");
   }
-  return { ...input, sourceBound, replay: replaysCommittedOutcome ? storedCheckpoint : undefined, recheck, absenceOperator, payPathRecheck };
+  return { ...input, sourceBound, replay: replaysCommittedOutcome ? storedCheckpoint : undefined, ...resolution };
 }
 
 type Admission = ReturnType<typeof readAdmission>;
@@ -222,7 +230,7 @@ function requireNoDriftedUnresolvedAttempt(deps: AdmissionDeps, input: Admission
 }
 
 async function decideExistingWrite(deps: AdmissionDeps, ports: AdmissionPorts, input: Admission, identity: PermanentWriteKey) {
-  const { context, commitContract, commitInput, envelope, recheck, absenceOperator } = input;
+  const { context, commitContract, commitInput, envelope, recheck, savedAnswer, absenceOperator } = input;
   const { system, key, keyDigest } = identity;
   let durable = deps.authority.authority.writeIntents.findByPermanentKey(system, key);
   const policy = commitContract.writeSafety.idempotency.recoveryAbsence;
@@ -233,7 +241,7 @@ async function decideExistingWrite(deps: AdmissionDeps, ports: AdmissionPorts, i
       throw new Error("parked-write-recheck-intent-changed");
     }
     const recovery = await ports.recoverOwnIntent({
-      context, commitContract, commitInput, intent: durable, recheckKeyDigest: keyDigest,
+      context, commitContract, commitInput, intent: durable, recheckKeyDigest: keyDigest, savedAnswer,
       ...(absenceOperator === undefined ? {} : { absenceOperator }),
     });
     if (recovery.disposition !== "retry-after-read") return completed(recovery);
@@ -347,11 +355,11 @@ async function admitStaging(
 
 export async function admitTransaction(deps: AdmissionDeps, ports: AdmissionPorts, context: WriteSequencerContext) {
   const input = readAdmission(deps, bindRealTransaction(context));
-  const { commitContract, commitInput, envelope, recheck, payPathRecheck, replay } = input;
+  const { commitContract, commitInput, envelope, recheck, savedAnswer, payPathRecheck, replay } = input;
   const identity = derivePermanentWriteKey(ports, input);
   const { system, key, keyDigest, naturalKey } = identity;
   if (recheck !== undefined && (payPathRecheck || recheck.intent.idempotencyKeyDigest !== keyDigest)) {
-    return completed(await ports.recoverOwnIntent({ context, commitContract, commitInput, intent: recheck.intent, recheckKeyDigest: keyDigest }));
+    return completed(await ports.recoverOwnIntent({ context, commitContract, commitInput, intent: recheck.intent, recheckKeyDigest: keyDigest, savedAnswer }));
   }
   requireNoDriftedUnresolvedAttempt(deps, input, keyDigest);
   assertOccurrenceConsent(deps, input, identity);

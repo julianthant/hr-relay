@@ -180,6 +180,17 @@ in `src/backend/runtime/browser/browser-session-factory.ts` supplies the bytes. 
 support or failed persistence remains a failure, and combined failures remain an `AggregateError`.
 Diagnostic screenshots do not create a phone upload or remote capture service.
 
+### Saved answers for parked writes
+
+When you answer Saved, Relay can settle an eligible parked write after a fresh read finds exactly
+one record matching the original attempt. History, receipts and notifications identify your
+confirmation. A later run that reuses the receipt keeps that source. Activity ledger totals include
+both Relay-verified and operator-confirmed settlements.
+
+A write parked by an earlier Relay build stays parked after Saved. I-9 profile creation, remote I-9
+record creation, pending termination removal and PayPath also stay parked because their current
+reads cannot confirm a single matching saved record. Relay submits nothing when processing Saved.
+
 ### Verified readback and downloads
 
 `src/backend/runs/queries/diagnostic-bundle.ts` owns `readDiagnosticBundle`,
@@ -277,7 +288,8 @@ The receipt schema enforces these combinations:
 
 | Result | Required evidence |
 | --- | --- |
-| `verified-done` | `verified` confidence, no unresolved mandatory facts or unknown/ambiguous mandatory verification, no warnings, and no failure |
+| `verified-done` | `verified` confidence, independent verification with no operator attestation, no unresolved mandatory facts or unknown/ambiguous mandatory verification, no warnings, and no failure |
+| `operator-confirmed` | `partial` confidence and a write action proved by operator attestation |
 | `done-with-warnings` | At least one warning, no load-bearing warning, and no unresolved mandatory facts or unknown/ambiguous mandatory verification |
 | `failed` | A failure identity |
 | `cancelled`, `partial` | No failure identity |
@@ -381,6 +393,7 @@ The event-to-inbox mapping is:
 | `repeating-failure` | `repeating` | `ping` |
 | `storage-degraded` | `storage` | `ping` |
 | `verified-done` | `verified-done` | `inbox` |
+| `operator-confirmed` | `operator-confirmed` | `inbox` |
 | `backfill-gap` | `backfill-gap` | `ping` |
 
 `src/backend/runs/notifications/inbox.ts` creates or folds the row and records its publication
@@ -414,6 +427,7 @@ gate parks, write parks, repeating failures and qualifying stored receipts.
 
 A verified-done notification requires a non-dry-run terminal `done` run and a
 `verified-done` receipt with `verified` confidence.
+An operator-confirmed notification requires a non-dry-run terminal `done` run whose receipt records a write proved by operator attestation.
 
 Repeating failures group retained live failures by workflow, node or task, and code. The third
 distinct failure crosses the threshold; later distinct failures fold it. The reader does not include

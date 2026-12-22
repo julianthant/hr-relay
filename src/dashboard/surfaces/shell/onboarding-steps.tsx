@@ -27,8 +27,8 @@ export function CancelInterruptedSetup({ port }: { port: ServedOnboardingPort })
       <p>Cancel this unfinished setup before adding your first Duo key from Account.</p>
     </header></main>
     <footer className="setup-footer">
-      {feedback !== undefined && <p role="alert" className="setup-notice" data-tone="failure" tabIndex={-1}
-        ref={notice => notice?.focus()}>{feedback}</p>}
+      {feedback !== undefined && <p role="alert" className="setup-notice" data-tone="failure">
+        <span tabIndex={-1} ref={notice => notice?.focus()}>{feedback}</span></p>}
       <div className="action-row">
         <BusyButton disabled={cancelling || port.reenrolSwitch?.held} busy={cancelling}
           onClick={() => void close.closeReenrol("cancel")}>{cancelling ? "Cancelling…" : "Cancel setup"}</BusyButton>
@@ -37,8 +37,8 @@ export function CancelInterruptedSetup({ port }: { port: ServedOnboardingPort })
   </div>;
 }
 
-function FormError({ children, recovery }: { children: ReactNode; recovery?: RefObject<HTMLParagraphElement | null> | undefined }) {
-  return <p ref={recovery} tabIndex={recovery ? -1 : undefined} className="form-error" role="alert">{children}</p>;
+function FormError({ children, recovery }: { children: ReactNode; recovery?: RefObject<HTMLSpanElement | null> | undefined }) {
+  return <p className="form-error" role="alert">{recovery ? <span ref={recovery} tabIndex={-1}>{children}</span> : children}</p>;
 }
 
 export function InaccessibleOnboarding() {

@@ -2058,6 +2058,16 @@
     {
       "folder": "src/backend/runtime/writes",
       "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "private": ["src/backend/runtime/writes/write-sequencer/saved-answer-recovery.ts"],
+      "privateImporters": [
+        "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts",
+        "src/backend/runtime/writes/write-sequencer/write-settlement.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
       "private": ["src/backend/runtime/writes/write-sequencer/transaction-probe.ts"],
       "privateImporters": [
         "src/backend/runtime/writes/write-runtime.ts",
