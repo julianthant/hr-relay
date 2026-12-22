@@ -2,7 +2,7 @@ import type { PreflightReadinessWire, PreflightSelection } from "../../../../mod
 import { SERVER_REGISTRY } from "../../registries/workflow-registry.js";
 
 export function composeSeededPreflight() {
-  const reason = "Sample dashboard is read-only. Open an installed Relay profile to check readiness and start a run.";
+  const reason = "Sample dashboard is read-only. Open an installed Relay profile to start a run.";
   return {
     read(selection?: PreflightSelection): PreflightReadinessWire {
       if (selection !== undefined && SERVER_REGISTRY[selection.workflowId]?.descriptor === undefined) {

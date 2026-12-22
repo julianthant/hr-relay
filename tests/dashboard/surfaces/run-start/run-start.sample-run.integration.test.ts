@@ -33,7 +33,7 @@ it("refuses a Rerun of a sample run with a toast and closes, never planning", as
   assert.deepEqual(planned, []);
 });
 
-const SAMPLE_REASON = "Sample dashboard is read-only. Open an installed Relay profile to check readiness and start a run.";
+const SAMPLE_REASON = "Sample dashboard is read-only. Open an installed Relay profile to start a run.";
 
 it.each([false, true])("keeps both launch modes blocked in a sample, rerun = %s", async rerun => {
   const planned = vi.fn(async () => h.planResponse("5a000000-0000-4000-8000-000000000001"));
