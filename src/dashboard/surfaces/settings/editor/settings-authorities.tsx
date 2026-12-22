@@ -43,12 +43,12 @@ function CredentialsSection({ editor, profileName, embedded }: { editor: Editor;
   </FormGroup>
   );
   return <Root {...embedded ? {} : { className: "settings-compact-page settings-credentials-page" }}>
-    {!embedded && <PageHeading title="Account" description="Sign-in details and protected workflow configuration." />}
+    {!embedded && <PageHeading title="Account" />}
     {editor.readProblem !== undefined && <Notice sticky tone="warning" title="Current values unavailable" description="Reopen Settings to refresh." />}
     {authority.state === "unknown" && <Notice sticky tone="warning" title="Credentials unavailable" description="Reopen Settings to try again." />}
     <SettingsSaveFeedback save={credentials.save} />
     <Form validationBehavior="aria" className="settings-compact-form" ref={settingsFocus} onSubmit={event => { event.preventDefault(); credentials.submit(); }}>
-      {embedded ? fields : <BodySection title="UCSD sign-in" description="Workflows use this to sign in to university systems.">{fields}</BodySection>}
+      {embedded ? fields : <BodySection title="UCSD sign-in">{fields}</BodySection>}
       {profile !== undefined && <BodySection title="Workflow configuration" description="Names workflows put on the forms they file.">
         <FormGroup label="Workflow configuration">
           {PROFILE_WORKFLOW_FACTS.map(fact => <ResultRow key={fact.key} label={<span data-settings-path={fact.target}>{fact.label}</span>} value={profile[fact.key] ?? "Not set"} />)}
