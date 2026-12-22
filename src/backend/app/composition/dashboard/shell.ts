@@ -1,5 +1,5 @@
 import { ReadLaneReadError } from "../../../storage/sqlite/dashboard-read-protocol.js";
-import { DashboardSnapshotOvertakenError, SectionUnavailableError } from "../../../runs/commands/refusals.js";
+import { DailyRecordsRunUnreadableError, DashboardSnapshotOvertakenError, SectionUnavailableError } from "../../../runs/commands/refusals.js";
 import { defineLaneRead, type DashboardReadLanes, type LaneReadContext, type LaneReadDefinition } from "../../../storage/sqlite/dashboard-read-host.js";
 import { buildSearchMetadataChunks, exportSearchMetadata, SearchMetadataFileSchema } from "../../../runs/exports/search-metadata-export.js";
 import { selectionDownload } from "../../../runs/exports/selection-download.js";
@@ -76,6 +76,9 @@ export const searchDocumentRead = defineLaneRead(import.meta.url, "search-xlsx-s
 
 function rethrowDailyRecordsLaneError(error: unknown): never {
   if (error instanceof ReadLaneReadError && error.code === "DASHBOARD_SNAPSHOT_OVERTAKEN") throw new DashboardSnapshotOvertakenError();
+  if (error instanceof ReadLaneReadError && error.code === "DAILY_RECORDS_RUN_UNREADABLE") {
+    throw new DailyRecordsRunUnreadableError({ message: error.message }, error);
+  }
   if (error instanceof ReadLaneReadError && dailyRecordsRefusalMessages.includes(error.message)) throw new SectionUnavailableError(error.message);
   throw error;
 }

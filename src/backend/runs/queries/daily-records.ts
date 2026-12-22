@@ -57,11 +57,15 @@ export function readDailyRecordsSelection(source: SelectionSource, query: DailyR
   const { selection, selectionDigest, rows } = selected;
   const people = new Set(rows.flatMap(row => row.identityRestricted === true || row.person === null ? [] : [row.person.key]));
   const nextOffset = offset + DAILY_RECORDS_PAGE_SIZE;
+  const restricted = rows.filter(row => row.identityRestricted === true).length;
+  const olderFormat = rows.filter(row => row.identityRestricted !== true && row.unavailableReason === "older-evidence-format").length;
+  const notVerified = rows.filter(row => row.identityRestricted !== true && row.unavailableReason === "identity-not-verified").length;
+  const identified = rows.filter(row => row.identityRestricted !== true && row.person !== null).length;
   return DailyRecordsWireSchema.parse({
     schemaVersion: 1, today: source.today, coverage: source.coverage, selection, selectionDigest, month,
     workflows: worksheets(counts, source.label), offset,
-    totals: { records: rows.length, distinctPeople: people.size,
-      unidentified: rows.filter(row => row.identityRestricted === true || row.person === null).length },
+    totals: { records: rows.length, distinctPeople: people.size, identified,
+      unidentified: rows.length - identified - restricted - olderFormat - notVerified, restricted, olderFormat, notVerified },
     nextOffset: nextOffset < rows.length ? nextOffset : null,
     rows: rows.slice(offset, nextOffset),
   });

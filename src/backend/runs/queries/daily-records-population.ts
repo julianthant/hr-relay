@@ -3,7 +3,7 @@ import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js
 import { WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
-import { SectionUnavailableError } from "../commands/refusals.js";
+import { DailyRecordsRunUnreadableError, DashboardSnapshotOvertakenError, SectionUnavailableError } from "../commands/refusals.js";
 import { dailyOcrRows } from "./daily-records-ocr.js";
 import { dailyRecordRows, type DailyRecordKey } from "./daily-records-evidence.js";
 
@@ -60,8 +60,14 @@ function rowsForRun(database: Database, run: RunRecord, day: string, { keyOf, se
 function appendPage(database: Database, page: ReturnType<Database["dashboard"]["readActivityRuns"]>,
   rows: DailyRecord[], { keyOf, selectedWorkflow }: { keyOf: DailyRecordKey; selectedWorkflow: DateRange["workflow"] }): void {
   for (const { run, localDay } of page) {
-    if (searchPartitionDay(new Date(run.envelope.enqueuedAt)) !== localDay) throw new Error("daily-records-day-mismatch");
-    rows.push(...rowsForRun(database, run, localDay, { keyOf, selectedWorkflow }));
+    try {
+      if (searchPartitionDay(new Date(run.envelope.enqueuedAt)) !== localDay) throw new Error("daily-records-day-mismatch");
+      rows.push(...rowsForRun(database, run, localDay, { keyOf, selectedWorkflow }));
+    } catch (error) {
+      if (error instanceof SectionUnavailableError || error instanceof DashboardSnapshotOvertakenError
+        || error instanceof DailyRecordsRunUnreadableError) throw error;
+      throw new DailyRecordsRunUnreadableError({ runId: run.envelope.runId, workflow: run.envelope.workflow }, error);
+    }
     if (rows.length > DAILY_RECORDS_MAX_ROWS) throw new SectionUnavailableError(dailyRecordsRangeLimit);
   }
 }

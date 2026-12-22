@@ -1,13 +1,12 @@
 import { z } from "zod";
 import { PositiveIntSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
-import { readMonthCounts, seekDay, type IndexedDayReads } from "./run-summaries.js";
+import { readMonthCounts, seekDay, type BatchEdge, type IndexedDayReads } from "./run-summaries.js";
 
 type NavigationConnection = IndexedDayReads & {
   authorityReadSnapshot<T>(read: () => T): T;
   validateSources(): void;
 };
 
-type BatchEdge = Readonly<{ owner: string; member: string; edge: string; group: string }>;
 const RunCount = z.strictObject({ workflowId: WorkflowIdSchema, day: z.iso.date(), records: PositiveIntSchema });
 
 export function readDailyRecordsNavigation(connection: NavigationConnection, { month, today, edges }:

@@ -6,7 +6,9 @@ function identityOf(
   unavailableReason: DailyRecord["unavailableReason"],
 ): DailyRecordsExportRow["identity"] {
   if (restricted === true) return "restricted";
-  if (person === null) return unavailableReason === "older-evidence-format" ? "older evidence format" : "unidentified";
+  if (person === null && unavailableReason === "older-evidence-format") return "older evidence format";
+  if (person === null && unavailableReason === "identity-not-verified") return "identity not verified";
+  if (person === null) return "unidentified";
   return person.label === null ? "label unavailable" : "identified";
 }
 

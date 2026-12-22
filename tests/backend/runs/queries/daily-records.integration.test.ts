@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { expect, it, vi } from "vitest";
 import { createDailyRecordsReader } from "../../../../src/backend/runs/queries/daily-records.js";
+import { DailyRecordsRunUnreadableError } from "../../../../src/backend/runs/commands/refusals.js";
 import type { DashboardApp } from "../../../../src/backend/transports/http/routes/api-types.js";
 import { registerDailyRecordsRoute } from "../../../../src/backend/transports/http/routes/daily-records.js";
 import { failureStatus } from "../../../../src/backend/transports/http/routes/failure-status.js";
@@ -74,5 +75,40 @@ it("opens a selected Pacific day despite 5,001 retained runs on another day of t
     });
     expect(() => reader.read({ month: "2026-08", from: selectedDay, to: selectedDay, workflow })).not.toThrow();
     expect(runs.mock.calls.every(([from, to]) => from === selectedDay && to === selectedDay)).toBe(true);
+  } finally { await f.dispose(); }
+});
+
+async function expectNamedUnreadable(read: () => unknown, run: { envelope: { runId: string; workflow: string } }) {
+  try {
+    await read();
+    throw new Error("daily records read succeeded");
+  } catch (error) {
+    expect(error).toBeInstanceOf(DailyRecordsRunUnreadableError);
+    if (!(error instanceof DailyRecordsRunUnreadableError)) throw error;
+    expect(error.message).toContain(run.envelope.runId);
+    expect(error.message).toContain(run.envelope.workflow);
+    expect(error.message).toContain("Logs");
+    expect(error.message).not.toContain("daily-records-day-mismatch");
+    expect(error.cause).toEqual(expect.objectContaining({ message: "daily-records-day-mismatch" }));
+  }
+}
+
+it("names the run and workflow when a day, range, month or export read cannot project it", async () => {
+  const f = await summaryFixture();
+  try {
+    const selectedDay = "2026-08-03";
+    const run = RunRecordSchema.parse({ ...f.run, envelope: { ...f.run.envelope,
+      runId: id(4260), itemId: id(4260), enqueuedAt: "2026-08-02T19:00:00.000Z" } });
+    vi.spyOn(f.db.dashboard, "readActivityRuns").mockReturnValue([{ run, localDay: selectedDay, topLevel: true, delegationWait: null }]);
+    const reader = createDailyRecordsReader({
+      database: f.db, sourceIdentity: "synthetic-profile", clock: f.clock, personKey: "f".repeat(64), labels: {},
+    });
+    const query = { month: "2026-08", from: selectedDay, to: selectedDay };
+    for (const selection of [query, { ...query, from: "2026-08-01" }, { ...query, from: "2026-08-01", to: "2026-08-31" }]) {
+      await expectNamedUnreadable(() => reader.read(selection), run);
+    }
+    await expectNamedUnreadable(() => reader.readExport?.({
+      selection: { ...query, workflow: run.envelope.workflow, selectionDigest: "a".repeat(64) }, scope: "day", format: "csv",
+    }), run);
   } finally { await f.dispose(); }
 });

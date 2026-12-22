@@ -247,7 +247,7 @@ type NavigationConnection = {
   prepare: DatabaseSync["prepare"];
   runIndex(index: "runs_day_idx"): string;
 };
-type BatchEdge = Readonly<{ owner: string; member: string; edge: string; group: string }>;
+export type BatchEdge = Readonly<{ owner: string; member: string; edge: string; group: string }>;
 export type IndexedDayReads = Pick<NavigationConnection, "prepare" | "runIndex">;
 type MonthCountQuery = { month: string; today: string } & (
   { kind: "roots" } | { kind: "daily-records"; edges: readonly BatchEdge[] }

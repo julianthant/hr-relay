@@ -29,10 +29,14 @@ describe("daily records selection", () => {
     const rows: DailyRecord[] = [row, { ...row, id: "retry", attempt: PositiveIntSchema.parse(2), outcome: "verified-submission" },
       { ...row, id: "second-job", job: "1", document: "Emergency Contact · page 2" }, { ...row, id: "unresolved", person: null, outcome: "unknown" },
       { ...row, id: "restricted", person: null, identityRestricted: true, job: null, document: null },
+      { ...row, id: "older", person: null, unavailableReason: "older-evidence-format" },
+      { ...row, id: "typed", person: null, unavailableReason: "identity-not-verified" },
       { ...row, id: "second-person", person: { key: FingerprintSchema.parse("b".repeat(64)), label: "Sample person" } }];
     const result = readSelection(source, query, rows);
-    expect(result.totals).toEqual({ records: 6, distinctPeople: 2, unidentified: 2 });
-    expect(result.workflows).toEqual([{ workflowId, label: "Separations", days: [{ day: query.from, records: 6 }] }]);
+    expect(result.totals).toEqual({ records: 8, distinctPeople: 2, identified: 4, unidentified: 1, restricted: 1, olderFormat: 1, notVerified: 1 });
+    expect(result.totals.identified + result.totals.unidentified + result.totals.restricted + result.totals.olderFormat + result.totals.notVerified)
+      .toBe(result.totals.records);
+    expect(result.workflows).toEqual([{ workflowId, label: "Separations", days: [{ day: query.from, records: 8 }] }]);
     expect(result.rows.map(({ id }) => id).sort()).toEqual(rows.map(({ id }) => id).sort());
   });
 

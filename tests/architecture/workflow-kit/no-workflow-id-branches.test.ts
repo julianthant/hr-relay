@@ -42,6 +42,19 @@ const ALLOWED_SITES: readonly WorkflowIdSite[] = [
   { path: "src/backend/runs/queries/run-detail.ts", workflowIds: ["ocr"], reason: OCR_SERVICE },
   { path: "src/backend/runs/queries/ocr-record-members.ts", workflowIds: ["ocr", "person-lookup", "i9-lookup"],
     reason: `${OCR_SERVICE} Record members name the lookup child families OCR starts.` },
+  { path: "src/backend/runs/queries/daily-records-subject.ts",
+    workflowIds: ["person-lookup", "i9-check", "onbase", "onbase-import-document", "separations",
+      "emergency-contact-member", "work-study", "onboarding"],
+    reason: "Daily Records selects retained person, job and document facts from each workflow's stored input or result." },
+  { path: "src/backend/runs/queries/daily-records-population.ts",
+    workflowIds: ["emergency-contact", "emergency-contact-member", "i9-check-start", "i9-check", "onbase"],
+    reason: "Daily Records groups batch owners with their member workflows and edges." },
+  { path: "src/backend/runs/queries/daily-records-ocr.ts",
+    workflowIds: ["emergency-contact-member", "emergency-contact"],
+    reason: "Daily Records projects Emergency Contact OCR records and hides members already represented by a child run." },
+  { path: "src/backend/runs/queries/daily-records-evidence.ts",
+    workflowIds: ["onbase", "onbase-import-document"],
+    reason: "Daily Records classifies OnBase upload receipts separately from other write evidence." },
 ];
 
 function inScope(path: string): boolean {

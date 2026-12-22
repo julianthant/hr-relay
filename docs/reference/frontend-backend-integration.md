@@ -238,7 +238,13 @@ has `retryOfRunId` and appears on its own Pacific enqueue day. Rows with a withh
 identity carry `identityRestricted: true` and a null person. An unresolved person
 also has a null person. When older retained evidence cannot supply the person or OCR
 records after an upgrade, the row carries `unavailableReason: "older-evidence-format"`
-with a null person instead of failing the day. A receipt can expose a `verified-submission`,
+with a null person instead of failing the day. A review row whose stored EID was typed
+or corrected without a lookup carries `unavailableReason: "identity-not-verified"` and
+a null person. Totals count `identified`, `unidentified`, `restricted`, `olderFormat`
+and `notVerified` as exclusive buckets that add up to `records`. `distinctPeople` counts
+opaque keys of identified rows. A run that cannot be read fails the day, range,
+month or export and names that run's ID and workflow so the operator can open its Logs.
+A receipt can expose a `verified-submission`,
 a `verified-recovery` (for any write verified by a `recovery-probe`) or an
 `observed-existing` item. For OnBase, an upload carries completion kind `upload-verify`
 from the same run and attempt's Import action.
@@ -263,7 +269,8 @@ every matching row in scope. XLSX uses one worksheet per matching Pacific day, n
 attachment name and `Cache-Control: no-store`. They include workflow identifiers as
 text, outcome, attempt, action facts and timestamps. The Employee column uses the bounded
 label from each visible Records row. Identity indicates when the label is unavailable or the
-subject is unidentified, restricted or in an older evidence format. Job preserves leading zeros. Document uses
+subject is unidentified, restricted, in an older evidence format, or not verified by a lookup.
+Job preserves leading zeros. Document uses
 the same source-page label as the grid, such as “Emergency Contact · page 1”.
 Page numbers refer to the input PDF and can repeat across PDFs. When no approved
 page label is available, Document is blank. Exports omit employee keys, artifact
@@ -272,7 +279,9 @@ spreadsheet formula escape and XLSX text cells use the string type.
 
 An empty visible selection or a read that exceeds the 5,000 source run or row limit
 returns a refusal without an attachment. An overtaken digest or a change during
-collection also refuses the download. Export collection reads the workflow's
+collection also refuses the download. A run that cannot be read fails the day, range,
+month or export and names that run's ID and workflow so the operator can open its Logs.
+Export collection reads the workflow's
 indexed population separately from the monthly worksheet summary.
 
 ## Command outcomes and recovery

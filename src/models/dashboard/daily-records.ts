@@ -9,7 +9,7 @@ const DailyRecordOutcomeSchema = z.enum([
   "pending", "completed", "failed", "cancelled", "rejected", "preview", "observed-existing",
   "verified-submission", "verified-recovery", "unknown",
 ]);
-const DailyRecordUnavailableReasonSchema = z.enum(["older-evidence-format"]);
+const DailyRecordUnavailableReasonSchema = z.enum(["older-evidence-format", "identity-not-verified"]);
 
 export const DailyRecordsSelectionSchema = z.strictObject({
   from: z.iso.date(),
@@ -81,7 +81,7 @@ export const DailyRecordsExportRowsSchema = z.array(DailyRecordSchema.pick({
   day: true, workflowId: true, outcome: true, attempt: true, action: true, queuedAt: true, finishedAt: true,
 }).extend({
   employee: DailyRecordSchema.shape.person.unwrap().shape.label,
-  identity: z.enum(["identified", "label unavailable", "unidentified", "restricted", "older evidence format"]),
+  identity: z.enum(["identified", "label unavailable", "unidentified", "restricted", "older evidence format", "identity not verified"]),
   job: z.string().regex(/^\d{1,16}$/u).nullable(),
   document: DailyRecordSchema.shape.document,
 })).max(DAILY_RECORDS_MAX_ROWS);
@@ -103,7 +103,11 @@ export const DailyRecordsWireSchema = z.strictObject({
   totals: z.strictObject({
     records: z.number().int().nonnegative(),
     distinctPeople: z.number().int().nonnegative(),
+    identified: z.number().int().nonnegative(),
     unidentified: z.number().int().nonnegative(),
+    restricted: z.number().int().nonnegative(),
+    olderFormat: z.number().int().nonnegative(),
+    notVerified: z.number().int().nonnegative(),
   }),
   offset: z.number().int().nonnegative(),
   nextOffset: z.number().int().nonnegative().nullable(),

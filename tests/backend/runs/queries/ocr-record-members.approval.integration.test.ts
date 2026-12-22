@@ -260,8 +260,9 @@ for (const dryRun of [true, false]) {
       assert.equal(before.parentDetail.panelKind, "review");
       const pendingRecords = dailyOcrRows(f.database, f.parentRun, repositories.runs.listChildren(f.parentRun.envelope.runId),
         { day: f.clock.todayLocal(), keyOf });
-      assert.deepEqual(pendingRecords.map(({ outcome, person }) => [outcome, person]),
-        [["pending", verifiedPerson], ["pending", verifiedPerson], ["rejected", verifiedPerson], ["pending", verifiedPerson]]);
+      assert.deepEqual(pendingRecords.map(({ outcome, person, unavailableReason, document }) => [outcome, person, unavailableReason, document]),
+        [["pending", verifiedPerson, undefined, "Emergency Contact · page 1"], ["pending", verifiedPerson, undefined, "Emergency Contact · page 2"],
+          ["rejected", verifiedPerson, undefined, "Emergency Contact · page 3"], ["pending", null, "identity-not-verified", "Emergency Contact · page 3"]]);
     };
     assertPendingReview();
 
@@ -329,8 +330,8 @@ for (const dryRun of [true, false]) {
     const settled = served(f); assertPhase(settled, [terminal, "Not approved", "Not approved", terminal]);
     const records = dailyOcrRows(f.database, settledParent, repositories.runs.listChildren(settledParent.envelope.runId),
       { day: f.clock.todayLocal(), keyOf });
-    assert.deepEqual(records.map(({ outcome, person, link }) => [outcome, person, link.section]),
-      [["rejected", verifiedPerson, "logs"], ["rejected", verifiedPerson, "logs"]]);
+    assert.deepEqual(records.map(({ outcome, person, link, document }) => [outcome, person, link.section, document]),
+      [["rejected", verifiedPerson, "logs", "Emergency Contact · page 2"], ["rejected", verifiedPerson, "logs", "Emergency Contact · page 3"]]);
     const upgradedResolve = (id: string) => {
       const descriptor = f.resolve(id);
       return (id === "emergency-contact" || id === "emergency-contact-member") && descriptor !== undefined
@@ -341,10 +342,7 @@ for (const dryRun of [true, false]) {
       [["rejected", verifiedPerson], ["rejected", verifiedPerson]]);
     const unreadableParent = { ...settledParent, envelope: { ...settledParent.envelope, runId: randomUUID(),
       descriptorVersion: PositiveIntSchema.parse(settledParent.envelope.descriptorVersion + 1) } };
-    assert.deepEqual(dailyOcrRows(f.database, unreadableParent, [f.run], { day: f.clock.todayLocal(), keyOf }).map(
-      ({ outcome, person, unavailableReason, link }) => ({ outcome, person, unavailableReason, link })),
-      [{ outcome: "unknown", person: null, unavailableReason: "older-evidence-format",
-        link: { runId: unreadableParent.envelope.runId, section: "logs" } }]);
+    assert.throws(() => dailyOcrRows(f.database, unreadableParent, [f.run], { day: f.clock.todayLocal(), keyOf }));
     const today = f.clock.todayLocal();
     const daily = createDailyRecordsReader({ database: f.database, clock: f.clock, personKey: "f".repeat(64),
       sourceIdentity: "synthetic-profile", labels: { "emergency-contact": "Emergency Contact" } })
@@ -354,6 +352,8 @@ for (const dryRun of [true, false]) {
     assert.equal(daily.rows.every(row => row.person !== null), true);
     assert.equal(daily.totals.distinctPeople, 1);
     assert.equal(daily.totals.unidentified, 0);
+    assert.equal(daily.totals.identified + daily.totals.unidentified + daily.totals.restricted + daily.totals.olderFormat + daily.totals.notVerified,
+      daily.totals.records);
     assertOtherDay(settled);
     const assertMemberResults = () => {
       assert.equal(persistence.submissions.length, dryRun ? 0 : 1);
@@ -469,8 +469,8 @@ it("links failed OCR page logs from the terminal Emergency Contact row", async (
     assert.ok(failedOwner);
     const failedRecords = dailyOcrRows(f.database, failedOwner, f.database.authority.runs.listChildren(failedOwner.envelope.runId),
       { day: f.clock.todayLocal(), keyOf: eid => FingerprintSchema.parse(eid.padStart(64, "0")) });
-    assert.deepEqual(failedRecords.map(({ outcome, person, link }) => [outcome, person, link.runId, link.section]),
-      [["failed", null, failed.envelope.runId, "logs"]]);
+    assert.deepEqual(failedRecords.map(({ outcome, person, link, document }) => [outcome, person, link.runId, link.section, document]),
+      [["failed", null, failed.envelope.runId, "logs", "Emergency Contact · page 1"]]);
     assert.deepEqual(authorityState(f), before);
   });
 });

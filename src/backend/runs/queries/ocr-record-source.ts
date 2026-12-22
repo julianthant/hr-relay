@@ -17,7 +17,7 @@ import { sha256Hex } from "../../../rules/validation/sha256.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { readDelegationInvocationEvidence, readDelegationScopeEvidence } from "../../storage/sqlite/delegation-authority.js";
 import { readOcrReviewCheckpointSeed } from "../lifecycle/ocr-review-authority.js";
-import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
+import { OcrReviewRefusedError, OcrReviewUnsupportedFormatError } from "../../processing/ocr/review-authority.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 
@@ -70,8 +70,10 @@ function lookupReviewSeed(repositories: AuthorityRepositories, owner: RunRecord,
       !== canonicalJsonStringify(seed.accounting.outcomes)) throw new OcrReviewRefusedError();
     return seed;
   }
-  const full = fullReviewSchemas.get(schemaHash)?.safeParse(value);
-  if (!full?.success || canonicalJsonStringify(full.data.roster) !== canonicalJsonStringify(retainedField(owner.input.parsed.value, "roster"))) {
+  const schema = fullReviewSchemas.get(schemaHash);
+  if (schema === undefined) throw new OcrReviewUnsupportedFormatError();
+  const full = schema.safeParse(value);
+  if (!full.success || canonicalJsonStringify(full.data.roster) !== canonicalJsonStringify(retainedField(owner.input.parsed.value, "roster"))) {
     throw new OcrReviewRefusedError();
   }
   return full.data;
@@ -103,6 +105,7 @@ export function readLookup(repositories: AuthorityRepositories, owner: RunRecord
   { family, assertPublishedCheckpoint }: { family: string; assertPublishedCheckpoint: VerifyPublication }) {
   const source = originalCheckpoint(repositories,group,"build-review");
   const { checkpoint } = source;
+  assertPublishedCheckpoint(repositories, owner, "build-review", checkpoint);
   const seed = lookupReviewSeed(repositories, owner, source);
   if (seed.sourceRunId !== undefined && seed.sourceRunId !== owner.envelope.runId) throw new OcrReviewRefusedError();
   if (group.invocation.target.workflowId !== family) throw new OcrReviewRefusedError();
