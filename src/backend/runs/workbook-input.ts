@@ -1,10 +1,12 @@
+import type { z } from "zod";
 import type { SchemaBoundCanonicalValue } from "../../models/validation/schema-bound-value.js";
 import { WorkbookLibraryError } from "../workbooks/workbook-library-error.js";
 import { OnboardingCanonicalInput, OnboardingCanonicalValueSchema, OnboardingInput } from "../../models/workflows/onboarding/input.js";
 import { bindOnboardingRosterSources } from "../../rules/onboarding/roster.js";
-import { OcrCanonicalInput, OcrInputSchema } from "../../models/workflows/ocr/input.js";
+import { OcrInputSchema } from "../../models/workflows/ocr/input.js";
 import { EmergencyContactCanonicalInput, EmergencyContactInputSchema, emergencyContactOcrInput } from "../../models/workflows/emergency-contact/input.js";
 import { bindOcrRoster } from "../../rules/spreadsheets/ocr-roster.js";
+import { readsRosterSelection } from "../../workflow-kit/validation/row-selection.js";
 
 const onboardingInputBinding = Object.freeze({
   sourceToIngress(source: unknown) {
@@ -23,7 +25,7 @@ const onboardingInputBinding = Object.freeze({
     return { ...input, email, roster: bindOnboardingRosterSources(references, email, capturedAt).roster };
   },
 });
-const ocrInputBinding = Object.freeze({
+const rosterInputBinding = Object.freeze({
   sourceToIngress(source: unknown) {
     if (source === null || typeof source !== "object" || Array.isArray(source)) throw new WorkbookLibraryError("WORKBOOK_INVALID");
     return { ...source, roster: null, rosterChoice: "not-required" };
@@ -45,12 +47,10 @@ interface WorkbookInputBinding {
   assertSubmission(input: unknown): void;
   bind(input: unknown, references: readonly SchemaBoundCanonicalValue[] | undefined, capturedAt: string): unknown;
 }
-const workbookInputBindings: ReadonlyMap<object, WorkbookInputBinding> = new Map<object, WorkbookInputBinding>([
-  [OnboardingCanonicalInput, onboardingInputBinding], [OcrCanonicalInput, ocrInputBinding], [EmergencyContactCanonicalInput, ocrInputBinding],
-]);
 
-export function workbookInputBinding(canonicalInput: object) {
-  return workbookInputBindings.get(canonicalInput);
+export function workbookInputBinding(canonicalInput: z.ZodType): WorkbookInputBinding | undefined {
+  if (canonicalInput === OnboardingCanonicalInput) return onboardingInputBinding;
+  return readsRosterSelection(canonicalInput) ? rosterInputBinding : undefined;
 }
 
 export function workbookStartChildInput(parent: object, child: object, input: unknown) {

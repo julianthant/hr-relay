@@ -18,7 +18,7 @@ type DialogName = "edit-timekeeper-name" | "edit-timekeeper-name-refused"
   | "edit-credential" | "disconnect-chatgpt" | "delete-account" | "discard-changes" | "edit-shortcut" | "edit-shortcut-refused";
 
 type AccountAction = "timekeeper-name-not-saved" | "duo-not-opened" | "duo-key-removed" | "duo-key-not-removed";
-type Notice = "read-only-failed-read" | "restart-required" | "opened-for-check" | "setting-unavailable";
+type Notice = "sample" | "read-only-failed-read" | "restart-required" | "opened-for-check" | "setting-unavailable";
 
 interface Scene {
   readonly host?: Omit<SettingsHostProps, "server" | "section">;
@@ -203,6 +203,7 @@ const DUO_KEYS = {
 } satisfies Record<DuoKeysStory, Story>;
 
 const NOTICE = {
+  sample: scene("Account in a sample", { host: { access: "sample" }, section: "account", story: { ready: '[aria-label="Read-only: sample dashboard"]' } }),
   "read-only-failed-read": scene("General unreadable while the environment is unavailable", { host: { access: "unavailable" }, server: { read: "fail" },
     story: { ready: "#settings-access-notice" } }),
   "restart-required": scene("Restart notice over General", { server: { runtime: "restart-required" }, story: { ready: 'text=/Saved settings apply after Relay restarts/' } }),

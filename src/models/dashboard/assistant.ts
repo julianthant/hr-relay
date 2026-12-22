@@ -113,6 +113,7 @@ export {
 } from "./assistant/proposals.js";
 export {
   ASSISTANT_TURN_QUEUE_MAX,
+  ASSISTANT_WORKSHEET_ROWS_MAX,
   type AssistantAcceptedTurn,
   AssistantAcceptedTurnSchema,
   type AssistantApprovalMode,
@@ -127,5 +128,7 @@ export {
   AssistantTurnOperationSchema,
   type AssistantTurnQueue,
   AssistantTurnQueueSchema,
+  type AssistantWorksheetScope,
+  AssistantWorksheetScopeSchema,
 } from "./assistant/edits.js";
 export { ASSISTANT_FAILURES, type AssistantFailureCode } from "./assistant/vocabulary.js";

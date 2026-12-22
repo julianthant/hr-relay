@@ -13,6 +13,7 @@ import { readOcrSnapshotsAuthority, readOcrReviewAuthority, ocrReviewDescriptor 
 import { lifecycleCommandId, type RelatedRunChange, type RunMutationOutcome } from "../lifecycle/run-record-service.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { conflict, reject } from "./command-refusal.js";
+import { matchesRegisteredWorkflow } from "../workbook-sources.js";
 
 export interface WorkflowDescriptorResolver {
   resolve(workflowId: string): AnyWorkflowDescriptor | undefined;
@@ -33,8 +34,8 @@ export function resolveDescriptorOrReject(dependencies: CommandKernelDependencie
   return requireWorkflowDescriptor(resolver, request, workflowId);
 }
 
-export function requireStoredRunWorkflow(dependencies: CommandKernelDependencies, request: CommandRequest, run: RunRecord): void {
-  requireWorkflowDescriptor(dependencies.readableDescriptors ?? dependencies.descriptors, request, run.envelope.workflow);
+export function requireStoredRunWorkflow(dependencies: CommandKernelDependencies, request: CommandRequest, run: RunRecord): AnyWorkflowDescriptor {
+  return requireWorkflowDescriptor(dependencies.readableDescriptors ?? dependencies.descriptors, request, run.envelope.workflow);
 }
 
 export function requireOcrReviewDescriptor(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories,
@@ -60,6 +61,11 @@ export function requireDescriptorMatchesEnvelope(
       + `v${String(descriptor.version)} (${descriptor.contractFingerprint.slice(0, 12)}…); re-plan instead of acting on a drifted contract`,
     );
   }
+}
+
+export function requireStoredRunContract(dependencies: CommandKernelDependencies, request: CommandRequest, run: RunRecord): void {
+  const descriptor = requireStoredRunWorkflow(dependencies, request, run);
+  if (!matchesRegisteredWorkflow(run, descriptor)) reject(request, "schema-mismatch", ERROR_CATALOG.WORKBOOK_RUN_OUTDATED.text);
 }
 
 export function requireRun(

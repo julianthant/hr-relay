@@ -94,8 +94,8 @@
 .workflow-rail[data-collapsed] .workflow-rail .workflow-rail-start { display: none; }
 
 .queue-header { display: flex; flex-shrink: 0; align-items: center; gap: 8px; height: 44px; padding: 0 12px 0 16px; border: 1px solid var(--ui-stroke); border-radius: var(--ds-radius-lg); background: var(--ui-panel); margin-bottom: var(--ds-space-cozy); }
-.queue-header-title { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 600; }
-.queue-header-actions { display: flex; flex-shrink: 0; align-items: center; gap: 14px; }
+.queue-header-title { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 600; }
+.queue-header-actions { display: flex; flex-shrink: 0; margin-left: auto; align-items: center; gap: 14px; }
 .queue-header-actions button > svg, .queue-header-actions button span > svg { width: 15px; height: 15px; }
 .queue-header-actions button { width: 28px; height: 28px; background: transparent; box-shadow: none; }
 .queue-header-actions button:hover, .queue-header-actions button[data-popup-open], .queue-header-actions button[aria-expanded="true"] { background: var(--ui-hover); }
