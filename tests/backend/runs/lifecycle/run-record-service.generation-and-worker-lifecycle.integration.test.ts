@@ -47,7 +47,7 @@ describe("canonical run-record service", () => {
     const baseKeys = new Set<string | symbol>([
       "constructor", "dependencies", "hooks", "read", "withRunTreeSnapshot", "list", "create", "assertCurrentExecution",
       "delegationRetryExecution", "admitDelegation", "stopBeforeWrite", "createCanonical", "claimNext", "transition", "renewClaim", "pause",
-      "resumePaused", "changePause", "acknowledgePause", "workerTransition", "recoverCrash", "terminalize", "requeue",
+      "resumePaused", "changePause", "acknowledgePause", "workerTransition", "recoverCrash", "recoverStoppedWrite", "terminalize", "requeue",
       "retry", "recover", "continueDelegations", "delete", "clearHistory", "clearHistoryResult", "replayHistoryDeletion",
       "purge", "deleteTree", "runtimeMatches", "inspectJournal", "recordLifecycleEvent", "recordJournal", "replayRun",
       "replayDeletion", "replayPurge",
@@ -291,6 +291,7 @@ describe("canonical run-record service", () => {
       now: NOW,
     }, lifetime)), { state: "refused", refusal: { reason: "lost" } });
     assert.equal(database.authority.lifecycleJournal.getCommand(recoveryCommandId), undefined);
+    assert.equal(measure("recoverStoppedWrite", 0, () => service.recoverStoppedWrite(workerRun, lifetime)), false);
 
     const publicMethods = lifecycleClasses.flatMap(([file, name], index) => {
       const sourceText = readFileSync(join(process.cwd(), "src/backend/runs/lifecycle", file), "utf8");

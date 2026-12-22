@@ -138,7 +138,7 @@ type FenceAttempt = ReturnType<typeof fenceRecords> & Readonly<{
 export function fenceWrite(deps: Pick<WriteSequencerDependencies, "authority" | "lifecycle">, input: FenceAttempt): WriteIntentRecord {
   const { context, intentRecord, attemptRecord, refenceExpectedVersion, keyDigest, assertProbeFresh } = input;
   const resolution = deps.authority.withAuthorityTransaction(({ writeIntents }) => {
-    if (deps.lifecycle.stopBeforeWrite({ runId: intentRecord.runId, claim: context.claim })) return { state: "stop-requested" as const };
+    if (deps.lifecycle.stopBeforeWrite({ runId: context.run.envelope.runId, claim: context.claim })) return { state: "stop-requested" as const };
     const fence = { intent: intentRecord, attempt: attemptRecord, claim: context.claim };
     const result = refenceExpectedVersion === undefined
       ? writeIntents.fenceAttempt(fence)

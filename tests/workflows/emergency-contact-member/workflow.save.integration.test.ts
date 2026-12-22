@@ -23,7 +23,7 @@ import { FingerprintSchema, RunIdSchema } from "../../../src/rules/identity/ids.
 import { GateArmAnswerRequestSchema, type GateArmAnswerRequest } from "../../../src/rules/commands/commands.js";
 import { approvedEmergencyContact,contactEffect } from "../../../src/rules/ucpath/emergency-contact.js";
 import fixture from "../../support/fixtures/ui/ucpath/emergency-contact.fixture.json";
-import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
+import { testRunService, testWorkerLifetime } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { contactSaveMember as compiled, createEmergencyContactSaveWorld } from "../../support/helpers/backend/emergency-contact-save-world.js";
 import { referenceCheckLines } from "../../support/helpers/backend/reference-check-lines.js";
 
@@ -118,6 +118,37 @@ it("shared-page-save — a committed Save with no page to file admits no filing 
   assert.equal(f.database.authority.writeIntents.listByRun(f.run.envelope.runId)[0]?.status, "committed");
   assert.deepEqual(f.children(), []);
   assert.equal(f.filing.imports(), 0);
+});
+it("imports nothing again when Not saved is answered on a filing whose member was stopped", async () => {
+  const f = await memberFixture({ stopDuringFiling: true });
+  const [parked] = f.children(); assert.ok(parked?.lifecycle.state === "parked-write");
+  const { runId } = parked.envelope;
+  const { runs, writeIntents, writeAttempts } = f.database.authority;
+  const [intent] = writeIntents.listByRun(runId); assert.ok(intent?.status === "parked");
+  assert.equal(f.filing.imports(), 1);
+  f.filing.next.page = {};
+  assert.equal(f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "resolve-write-absent", source: "run-detail",
+    requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(),
+    target: { runId, expectedVersion: parked.version, writeIntentId: intent.writeIntentId, writeAttemptId: intent.currentAttemptId,
+      intentGeneration: intent.generation, bindingProofDigest: intent.bindingProofDigest },
+    payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest } }).state, "applied");
+
+  const stepped = await f.execution.step(f.run, world.SIGNAL);
+  assert.deepEqual(stepped.outcome, { state: "abandoned", runId, reason: "cancelled" });
+  assert.equal(writeIntents.get(intent.writeIntentId)?.status, "retryable");
+  assert.equal(writeAttempts.listByIntent(intent.writeIntentId).length, 1);
+  const runtime = f.database.authority.runtimeConfig.get(); assert.ok(runtime);
+  const { generation, settingsRevision, settingsFingerprint, configFingerprint } = runtime;
+  const { workflow } = f.run.envelope;
+  assert.deepEqual(f.execution.lifecycle.claimNext({ commandId: randomUUID(), workflow, workerId: testWorkerLifetime(f.database, workflow, 1).workerId,
+    runtimeConfig: { generation, settingsRevision, settingsFingerprint, configFingerprint } }),
+  { state: "refused", refusal: { reason: "none-eligible", cancellationSettled: true } });
+  for (const id of [runId, f.run.envelope.runId]) {
+    const run = runs.get(id);
+    assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled", JSON.stringify(run?.lifecycle));
+  }
+  assert.equal(f.filing.imports(), 1);
+  assert.equal(f.persistence.submissions.length, 1);
 });
 it("failed-filing-save — a failed OnBase filing leaves the member Done with its one verified Save and filing evidence", async () => {
   const f = await memberFixture({ onbaseUnavailable: true });

@@ -59,6 +59,7 @@ type SaveOptions = {
   failure?: FailurePoint;
   priorWrite?: "attempting" | "parked";
   interrupt?: boolean;
+  stopDuringFiling?: true;
   dryRun?: boolean;
   sourcePage?: number | null;
   onbaseUnavailable?: true;
@@ -214,6 +215,20 @@ function memberExecution({ h, stores, state, filing }: Awaited<ReturnType<typeof
   return { execution, workbooks, reference };
 }
 
+function stopDuringImport({ h: { authority: { database, clock } }, filing }: Awaited<ReturnType<typeof openMember>>,
+  { kernel }: ReturnType<typeof memberExecution>["execution"], runId: string) {
+  let stopped = false;
+  filing.next.page = { get lostClick() {
+    if (!stopped) {
+      stopped = true;
+      const run = database.authority.runs.get(runId); assert.ok(run);
+      assert.equal(kernel.execute({ commandId: randomUUID(), family: "run", type: "cancel", source: "run-detail", requestedBy: "local-operator",
+        requestedAt: clock.now().toISOString(), target: { runId, expectedVersion: run.version } }).state, "applied");
+    }
+    return true;
+  } };
+}
+
 async function memberFixture(world: ReturnType<typeof createRunExecutorTestWorld>, options: SaveOptions = {}) {
   const opened = await openMember(world, options);
   const { h, stores, state, sessions, filing } = opened;
@@ -228,6 +243,7 @@ async function memberFixture(world: ReturnType<typeof createRunExecutorTestWorld
     ...(options.stepOmissions === undefined ? {} : { stepOmissions: options.stepOmissions,
       selectedStepKeys: contactSaveMember.descriptor.timeline.map(step => step.key)
         .filter(key => !options.stepOmissions?.some(omission => omission.step === key)) }) });
+  if (options.stopDuringFiling === true) stopDuringImport(opened, execution, run.envelope.runId);
   const signal = new AbortController();
   let settled = false;
   const running = execution.execute(run, signal.signal).finally(() => { settled = true; });

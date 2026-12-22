@@ -88,33 +88,6 @@ it("one Stop while the Import is fenced, then an unsure result, parks the filing
   assert.deepEqual(saves(f), [1, 1]);
 });
 
-it("Not saved on a filing under a stopped batch imports nothing again, then the person and the run settle cancelled", async () => {
-  let stopped: ReturnType<typeof stop> | undefined;
-  f.filing.next.page = { get lostClick() { stopped ??= stop(f); return true; } };
-  const parkedStep = await f.raw.step(f.parentRun, signal());
-  assert.equal(stopped?.state, "applied");
-  const parked = f.current(parkedStep.run.envelope.runId);
-  const { runId } = parked.envelope;
-  const { writeIntents, writeAttempts } = f.database.authority;
-  const [intent] = writeIntents.listByRun(runId);
-  assert.ok(parked.lifecycle.state === "parked-write" && intent?.status === "parked");
-  f.filing.next.page = {};
-  assert.equal(f.canonical.kernel.execute({ commandId: randomUUID(), family: "run", type: "resolve-write-absent", source: "run-detail",
-    requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(),
-    target: { runId, expectedVersion: parked.version, writeIntentId: intent.writeIntentId, writeAttemptId: intent.currentAttemptId,
-      intentGeneration: intent.generation, bindingProofDigest: intent.bindingProofDigest },
-    payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest } }).state, "applied");
-  const stepped = await f.raw.step(f.parentRun, signal());
-  assert.deepEqual(stepped.outcome, { state: "abandoned", runId, reason: "cancelled" });
-  assert.equal(writeIntents.get(intent.writeIntentId)?.status, "retryable");
-  assert.equal(writeAttempts.listByIntent(intent.writeIntentId).length, 1);
-  settle(f, stepped);
-  const { waiting, filing } = people(f);
-  for (const run of [filing, waiting, f.current()]) assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled", `${run.envelope.workflow} ${JSON.stringify(run.lifecycle)}`);
-  assert.equal(f.filing.imports(), 1);
-  assert.deepEqual(saves(f), [1, 1]);
-});
-
 it("an Import with an unsure result keeps the Saved / Not saved decision; Stop is refused and the Import is not clicked again", async () => {
   f.filing.next.page.lostClick = true;
   const stepped = await f.raw.step(f.parentRun, signal());
