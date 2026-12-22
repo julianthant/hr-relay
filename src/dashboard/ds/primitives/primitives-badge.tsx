@@ -1,8 +1,9 @@
 import { type HTMLAttributes } from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "../../lib/class-names.js";
+import { Tooltip, TooltipProvider } from "./primitives-popover.js";
 import { ShadcnBadge } from "./shadcn-badge.js";
-import { dsClip, dsRadius, dsText } from "../theme/tokens.js";
+import { dsClip, dsFocus, dsRadius, dsText } from "../theme/tokens.js";
 
 const badgeVariants = cva(
   cn(
@@ -41,6 +42,12 @@ export interface DsBadgeProps
 
 export function Badge({ className, tone, children, ...props }: DsBadgeProps) {
   return <ShadcnBadge className={cn(badgeVariants({ tone }), className)} {...props}>{children}</ShadcnBadge>;
+}
+
+export function ReadOnlyTag() {
+  return <TooltipProvider delayDuration={200}><Tooltip side="bottom" content="Sample dashboard">
+    <span tabIndex={0} role="group" aria-label="Read-only: sample dashboard" className={cn("inline-flex shrink-0", dsRadius.sm, dsFocus)}><Badge>Read-only</Badge></span>
+  </Tooltip></TooltipProvider>;
 }
 
 export function CountBadge({
