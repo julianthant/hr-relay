@@ -24,24 +24,6 @@
     "ruling": "https://github.com/julianthant/hr-relay/issues/3078#issuecomment-7671996934"
   },
   {
-    "path": "tests/backend/runs/lifecycle/run-record-service.parked-write.test.ts",
-    "title": "native immutable parked positive settlement > rolls back genuine audit and all proof effects after %s",
-    "line": "expect(f.db.authority.runCheckpoints.get(p.checkpoint.workflowId,p.checkpoint.itemId,p.checkpoint.nodeId,p.checkpoint.attempt,p.checkpoint.claimGeneration)).toBeUndefined();",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7672090111"
-  },
-  {
-    "path": "tests/backend/runs/lifecycle/run-record-service.parked-write.test.ts",
-    "title": "native permanent confirmation publication > retains exact immutable publication and proof after authenticated terminal deletion, with no hidden run",
-    "line": "expect(f.db.authority.runCheckpoints.get(p.checkpoint.workflowId,p.checkpoint.itemId,p.checkpoint.nodeId,p.checkpoint.attempt,p.checkpoint.claimGeneration)).toBeUndefined();",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7672090111"
-  },
-  {
-    "path": "tests/backend/runs/lifecycle/run-record-service.parked-write.test.ts",
-    "title": "native permanent confirmation publication > refuses ordinary confirmation checkpoint substitution before any mutation: %s",
-    "line": "expect(f.db.authority.runCheckpoints.get(checkpoint.workflowId,checkpoint.itemId,checkpoint.nodeId,checkpoint.attempt,checkpoint.claimGeneration)).toBeUndefined();",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3166#issuecomment-7672090111"
-  },
-  {
     "path": "tests/backend/storage/maintenance/upgrade.test.ts",
     "title": "native authority backup > plans a fresh native root without creating authority and initializes only behind stopped admission",
     "line": "await expect(withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission, {stateRoot:root,processLockRoot,plan:true}, clock, operation))).resolves.toMatchObject({state:\"planned\",fromSchemaVersion:0,toSchemaVersion:CURRENT_AUTHORITY_SCHEMA_VERSION});",
