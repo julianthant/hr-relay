@@ -44,8 +44,8 @@ export const RUN_CHECK_FIXES: Readonly<Record<string, RunCheckFix>> = Object.fre
 
 const UCSD_USERNAME_FIX = at('account', 'Add username', 'protected.ucpathUserId');
 
-export function runCheckFix(check: string, summary?: string): RunCheckFix {
-  if (check === 'secrets.ucpath-sso' && summary?.split('; ').includes('ucpathUserId: missing')) return UCSD_USERNAME_FIX;
+export function runCheckFix(check: string, missing?: "username" | "password" | "duo"): RunCheckFix {
+  if (check === 'secrets.ucpath-sso' && missing === "username") return UCSD_USERNAME_FIX;
   const fix = RUN_CHECK_FIXES[check];
   if (fix === undefined) throw new Error(`Run check "${check}" has no Settings mapping`);
   return fix;

@@ -31,7 +31,7 @@ function CredentialsSection({ editor, profileName, embedded }: { editor: Editor;
   const credentials = editor.protectedEditor;
   const Root = embedded ? Fragment : "div";
   const name = profileName.trim() === "" ? undefined : profileName;
-  const profile = { displayName: name, initials: name === undefined ? undefined : profileInitials(name) };
+  const profile = embedded ? undefined : { displayName: name, initials: name === undefined ? undefined : profileInitials(name) };
   const fields = (
   <FormGroup label="UCSD sign-in">
     {authority.rows.filter(row => row.name === "ucpathUserId" || row.name === "ucpathPassword").map(row => {
@@ -49,7 +49,7 @@ function CredentialsSection({ editor, profileName, embedded }: { editor: Editor;
     <SettingsSaveFeedback save={credentials.save} />
     <Form validationBehavior="aria" className="settings-compact-form" ref={settingsFocus} onSubmit={event => { event.preventDefault(); credentials.submit(); }}>
       {embedded ? fields : <BodySection title="UCSD sign-in" description="Workflows use this to sign in to university systems.">{fields}</BodySection>}
-      {!embedded && <BodySection title="Workflow configuration" description="Names workflows put on the forms they file.">
+      {profile !== undefined && <BodySection title="Workflow configuration" description="Names workflows put on the forms they file.">
         <FormGroup label="Workflow configuration">
           {PROFILE_WORKFLOW_FACTS.map(fact => <ResultRow key={fact.key} label={<span data-settings-path={fact.target}>{fact.label}</span>} value={profile[fact.key] ?? "Not set"} />)}
         </FormGroup>

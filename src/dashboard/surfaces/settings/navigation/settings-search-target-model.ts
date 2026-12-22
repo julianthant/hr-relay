@@ -1,5 +1,6 @@
-import { createContext, useContext, useEffect, type RefObject } from "react";
+import { createContext, useContext, useEffect, useRef, type RefObject } from "react";
 import { FirstScreenRevealedContext } from "../../../app/startup/first-screen.js";
+import { DUO_SECURITY_TARGET } from "../preflight/preflight-remedy-model.js";
 
 export const SettingsSearchTargetContext = createContext<{ target?: string; visit: number }>({ visit: 0 });
 
@@ -7,7 +8,7 @@ type SettingsSearchArrival = Readonly<{
   target: string | undefined; visit: number; section: string | undefined; label?: string; hold?: boolean; duoReturnFocus?: RefObject<boolean>;
 }>;
 
-function focusArrival(row: HTMLElement, label: string | undefined, hold: boolean) {
+function focusArrival(row: HTMLElement, destination: HTMLElement, label: string | undefined, hold: boolean) {
   const group = row.closest<HTMLElement>(".ds-form-group");
   if (group !== null) {
     const bounds = row.getBoundingClientRect(), frame = group.getBoundingClientRect(), style = getComputedStyle(group);
@@ -22,7 +23,7 @@ function focusArrival(row: HTMLElement, label: string | undefined, hold: boolean
   row.scrollIntoView({ block: "center", inline: "nearest", behavior: reducedMotion ? "instant" : "smooth" });
   row.setAttribute("tabindex", "-1");
   if (label !== undefined) { row.setAttribute("role", "group"); row.setAttribute("aria-label", label); }
-  row.focus({ preventScroll: true });
+  destination.focus({ preventScroll: true });
   row.classList.remove("settings-search-arrival");
   void row.offsetWidth;
   row.classList.add("settings-search-arrival");
@@ -44,17 +45,29 @@ function focusArrival(row: HTMLElement, label: string | undefined, hold: boolean
   };
 }
 
+function claimDuoReturn(returned: RefObject<string | undefined>, arrival: string, duoReturnFocus: RefObject<boolean> | undefined): boolean {
+  if (duoReturnFocus?.current) {
+    duoReturnFocus.current = false;
+    returned.current = arrival;
+  }
+  return returned.current === arrival;
+}
+
+function focusIsElsewhere(container: HTMLElement): boolean {
+  const active = document.activeElement;
+  return active !== document.body && active !== container.closest(".settings-takeover");
+}
+
 export function useSettingsSearchArrival(content: RefObject<HTMLDivElement | null>, { target, visit, section, label, hold = false, duoReturnFocus }: SettingsSearchArrival): void {
   const revealed = useContext(FirstScreenRevealedContext);
+  const returned = useRef<string | undefined>(undefined);
   useEffect(() => {
     const container = content.current;
     if (!revealed || container === null || target === undefined) return undefined;
-    if (duoReturnFocus?.current) {
-      duoReturnFocus.current = false;
-      const active = document.activeElement;
-      if (active !== document.body && active !== container.closest(".settings-takeover")) return undefined;
-    }
-    let row: HTMLElement | undefined;
+    const duoReturn = claimDuoReturn(returned, JSON.stringify([target, visit, section, label, hold]), duoReturnFocus);
+    if (duoReturn && focusIsElsewhere(container)) return undefined;
+    const focusControl = hold && !duoReturn && (target.startsWith("protected.") || target === DUO_SECURITY_TARGET);
+    let destination: HTMLElement | undefined;
     let restore: (() => void) | undefined;
     let frame = 0;
     const stop = () => {
@@ -64,16 +77,18 @@ export function useSettingsSearchArrival(content: RefObject<HTMLDivElement | nul
       document.removeEventListener("pointerdown", stop, true);
       document.removeEventListener("keydown", stop, true);
     };
-    const moved = (event: FocusEvent) => { if (event.target !== row) stop(); };
+    const moved = (event: FocusEvent) => { if (event.target !== destination) stop(); };
     const arrive = () => {
       const found = [...container.querySelectorAll<HTMLElement>("[data-settings-path]")].find(element => element.dataset.settingsPath === target);
       if (found === undefined || found.getClientRects().length === 0) return;
+      const next = focusControl ? found.querySelector<HTMLElement>("button:enabled, input:enabled") ?? found : found;
+      if (next === destination) return;
       restore?.();
-      row = found;
-      restore = focusArrival(row, label, hold);
+      destination = next;
+      restore = focusArrival(found, next, label, hold);
     };
     const schedule = () => {
-      if (row?.isConnected) return;
+      if (!focusControl && destination?.isConnected) return;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(arrive);
     };
@@ -81,7 +96,7 @@ export function useSettingsSearchArrival(content: RefObject<HTMLDivElement | nul
     document.addEventListener("focusin", moved);
     document.addEventListener("pointerdown", stop, true);
     document.addEventListener("keydown", stop, true);
-    observer.observe(container, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-state", "hidden", "style"] });
+    observer.observe(container, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-state", "hidden", "style", "disabled"] });
     schedule();
     return () => {
       stop();

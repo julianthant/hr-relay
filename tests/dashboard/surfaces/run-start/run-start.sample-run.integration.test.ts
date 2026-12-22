@@ -13,7 +13,7 @@ import { PositiveIntSchema, RunIdSchema } from "../../../../src/rules/identity/i
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 import { RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
 import { RUN_DIALOG_PDF_CATALOG, RUN_DIALOG_RERUN_SOURCE } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
-import { FIXTURE_EDITABLE_SETTINGS } from "../../../support/fixtures/dashboard/fixture-settings.js";
+import { FIXTURE_LAUNCH_SETTINGS } from "../../../support/fixtures/dashboard/fixture-settings.js";
 import { FIXTURE_BOOTSTRAP } from "../../../support/fixtures/dashboard/fixture-bootstrap.js";
 import { WorkflowBootstrapPrimitiveSchema } from "../../../../src/models/dashboard/bootstrap.js";
 import { typed, servedIn, settleAll, settleLong, snapshot, planFor } from "./run-start.dialog-plan.js";
@@ -307,7 +307,7 @@ it("never prepares missing readiness in an unconfirmed environment", async () =>
   const prepare = vi.fn(async () => { throw new Error("unexpected readiness command"); });
   const dialog = await h.openDialog(h.stubClient({
     readPreflight: async () => ({ state: "unavailable", reason: "Synthetic readiness unavailable." }),
-    editableSettings: async () => FIXTURE_EDITABLE_SETTINGS,
+    launchSettings: async () => FIXTURE_LAUNCH_SETTINGS,
     preflightScopes: async () => WorkflowBootstrapPrimitiveSchema.array().parse(FIXTURE_BOOTSTRAP.workflows),
     rerunPreflight: prepare,
   }), undefined, undefined, child => createElement(DashboardAccessContext.Provider, { value: "unavailable" }, child));
