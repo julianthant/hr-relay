@@ -553,15 +553,18 @@ Dashboard help uses the existing `describe_workflow` read tool. A served workflo
 facts. An argument beginning with `help:` followed by a space searches the operator help compiled into this build and
 the admitted facts for served workflows. Matches name a dashboard location or help heading.
 An ambiguous or missing match supplies a follow-up question. The search reads only compiled
-operator topics, public readiness error messages and served workflow facts. A closed optional screen
-identifier from the visible surface travels with each send, including queued requests. From a drawn
-modal Run dialog, Ask Assistant in Checks or the Open assistant shortcut sets the dialog aside while
-preserving its draft and stage, opens and focuses the Assistant, and restores the dialog and focus
-on Escape, Close, the shortcut or Back to run; starting or rerunning a different run while one is
+operator topics, public readiness error messages and served workflow facts. Every view has a local
+origin. Run Checks, Logs, Queue, Spreadsheets, Explorer and Analytics each have a closed screen
+identifier, and only those six identifiers travel with a send, including queued requests. Records,
+Intake, the Run dialog and "another view" are local names, and a send from them carries no screen
+identifier. From a drawn modal Run dialog, Ask Assistant in Checks or the Open assistant shortcut
+sets the dialog aside while preserving its draft and stage, opens and focuses the Assistant, and
+restores the dialog and focus on Escape, Close, the shortcut or Back to run; starting or rerunning a different run while one is
 set aside resumes the kept dialog with a notice. Changing screens, days or the selected run never
-cancels or aborts an in-progress turn, chain, proposal or queued message; instead, each question and
-its answer display a local origin label when their screen or run differs from the current view, and
-reloaded answers without a session origin show no screen claim. An unknown queued send reads back
+cancels or aborts an in-progress turn, chain, proposal or queued message. Each question and its
+answer display a local origin label when the view or the run differs from the current one. The view
+name, the label and its run reference stay in the browser, and reloaded messages without a recorded
+origin show no screen claim. An unknown queued send reads back
 before a later send so absent sends recover cleanly with the read revision while failed readbacks
 remain unknown and no send duplicates. The help tool uses the screen identifier to disambiguate
 close matches. Navigation, sessions and proposals use their separate action checks.
