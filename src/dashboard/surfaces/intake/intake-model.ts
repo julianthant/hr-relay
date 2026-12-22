@@ -156,15 +156,9 @@ export function sourceLabel(session: IntakeSessionWire): string {
 
 export function headerReasonSentence(reason: IntakeSessionWire["headerDiscoveryReason"], settled: number | null): string {
   if (settled === null) {
-    if (reason === "no-rows") return "This sheet has no filled row to read column names from.";
-    if (reason === "ambiguous-candidates") {
-      return "Two rows look equally likely. Pick the row that holds the column names.";
-    }
-    return "Relay could not tell which row holds the column names. Pick one.";
+    return reason === "no-rows" ? "This sheet has no filled rows." : "Pick the row with the column names.";
   }
-  return reason === "preselected"
-    ? "Relay chose this row. Change it if the column names are in another row."
-    : "You chose this row.";
+  return reason === "preselected" ? "Chosen by Relay." : "Chosen by you.";
 }
 
 export function headerCandidateOptionLabel(candidate: ServedHeaderCandidate): string {

@@ -59,7 +59,6 @@ export function MappingGrid({
       <EmptyState
         icon={<Table2 aria-hidden className={dsIcon.lg} />}
         title="Choose the header row first"
-        description="Pick the row above that holds the column names. Then match each column to a field here."
       />
     );
   }

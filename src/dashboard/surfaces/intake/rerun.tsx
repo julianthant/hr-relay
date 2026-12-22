@@ -116,7 +116,7 @@ export function RerunStageView({ session }: { session: IntakeSessionWire }) {
     return (
       <EmptyState
         title="No earlier import selected"
-        description="Enter an earlier manifest identity to compare this plan. The files may differ; the workflow must match."
+        description="Enter the manifest ID of an earlier import of this workflow."
       />
     );
   }

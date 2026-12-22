@@ -17,11 +17,11 @@ describe("Intake stage text", () => {
   });
 
   it("explains why the header row is settled or still needs a choice", () => {
-    assert.equal(headerReasonSentence("preselected", 1), "Relay chose this row. Change it if the column names are in another row.");
-    assert.equal(headerReasonSentence("no-confident-candidate", 0), "You chose this row.");
-    assert.equal(headerReasonSentence("no-rows", null), "This sheet has no filled row to read column names from.");
-    assert.equal(headerReasonSentence("ambiguous-candidates", null), "Two rows look equally likely. Pick the row that holds the column names.");
-    assert.equal(headerReasonSentence("no-confident-candidate", null), "Relay could not tell which row holds the column names. Pick one.");
+    assert.equal(headerReasonSentence("preselected", 1), "Chosen by Relay.");
+    assert.equal(headerReasonSentence("no-confident-candidate", 0), "Chosen by you.");
+    assert.equal(headerReasonSentence("no-rows", null), "This sheet has no filled rows.");
+    assert.equal(headerReasonSentence("ambiguous-candidates", null), "Pick the row with the column names.");
+    assert.equal(headerReasonSentence("no-confident-candidate", null), "Pick the row with the column names.");
   });
 
   it("names columns using the header, a duplicate ordinal, or the blank placeholder", () => {

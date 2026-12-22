@@ -202,7 +202,6 @@ function IntakeSessionWorkspace({
         title="Spreadsheet intake"
         headingLevel={2}
         meta={`For ${workflowLabel}`}
-        subtitle="Choose the header row, match columns to fields, then fix or exclude rejected rows. Only rows that pass become runs."
         actions={
           <span className="flex items-center gap-[var(--ds-space-tight)]">
             <IconButton size="sm" label="Close" icon={<X aria-hidden className={dsIcon.md} />} onClick={onClose} />

@@ -111,7 +111,7 @@ export function ManifestStageView({ session }: { session: IntakeSessionWire }) {
     return (
       <EmptyState
         title="This older session cannot start runs"
-        description="It was created before Relay saved run plans. Upload the file again to start a new session."
+        description="Upload the file again."
       />
     );
   }

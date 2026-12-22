@@ -45,6 +45,8 @@ function RejectRow({ reject, locked, correctionLocked, labelOf, opener, onEdit }
   reject: RowReject; locked: boolean; correctionLocked: boolean; labelOf: LabelOf; opener: Opener; onEdit: (next: Editing) => void;
 }>) {
   const { sourceRow } = reject;
+  const nextStep = REJECT_KIND_NEXT_STEP[reject.kind];
+  const subject = "field" in reject ? labelOf(reject.field) : REJECT_KIND_LABEL[reject.kind];
   const open = (label: string, text: string, field?: string) => (
     <Button ref={opener(editKey({ sourceRow, field }))} size="sm" variant="outline" className={HIT_AREA} disabled={field === undefined ? locked : correctionLocked}
       aria-label={label} onClick={() => onEdit({ sourceRow, field, text: "" })}>
@@ -63,9 +65,11 @@ function RejectRow({ reject, locked, correctionLocked, labelOf, opener, onEdit }
       <TD className="max-w-[420px]">
         <span className="flex items-start gap-[var(--ds-space-tight)]">
           <span className="min-w-0">{reject.reason}</span>
-          <span className="-my-1 flex"><IdentifierPopover label={`Show the reason code for row ${String(sourceRow)}, ${"field" in reject ? labelOf(reject.field) : REJECT_KIND_LABEL[reject.kind]}`} title={`Row ${String(sourceRow)}`} facts={[{ key: "Reason code", value: reject.code }]} /></span>
+          <span className="-my-1 flex">
+            <IdentifierPopover label={`Show the reason code for row ${String(sourceRow)}, ${subject}`} title={`Row ${String(sourceRow)}`} facts={[{ key: "Reason code", value: reject.code }]} />
+          </span>
         </span>
-        <span className={cn(dsText.meta, "block text-[color:var(--ds-fg-secondary)]")}>{REJECT_KIND_NEXT_STEP[reject.kind]}</span>
+        {nextStep !== undefined && <span className={cn(dsText.meta, "block text-[color:var(--ds-fg-secondary)]")}>{nextStep}</span>}
       </TD>
       <TD align="right">
         <span className="flex justify-end gap-[var(--ds-space-tight)]">
@@ -233,11 +237,7 @@ export function ValidationReview(props: ReviewProps) {
       <EmptyState
         icon={<ListChecks aria-hidden className={dsIcon.lg} />}
         title="Rows not checked yet"
-        description={
-          session.bindings.length === 0
-            ? "Match at least one column on Mapping, then press Check rows to see which rows can run."
-            : "A mapping change clears the last check. Press Check rows to check every row against the current mapping."
-        }
+        description={session.bindings.length === 0 ? "Match a column on Mapping first." : undefined}
       />
     );
   }
