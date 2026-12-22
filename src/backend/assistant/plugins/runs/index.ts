@@ -1,3 +1,5 @@
+import { PayPathFilingResult, PayPathFilingTarget } from "../../paypath-filing-evidence.js";
+import { AssistantSmartHrLookupResult } from "../../ucpath-check-evidence.js";
 import { runTimelineOwnerResolver } from "../../../../rules/runs/run-timeline-owner.js";
 import { z } from "zod";
 import { CrossDateSearchStateFacetSchema, type CrossDateSearchResult } from "../../../../models/dashboard/search.js";
@@ -32,7 +34,14 @@ function runRow(result: CrossDateSearchResult, context: AssistantToolContext, wo
 
 const findParameters = z.strictObject({ workflow: WorkflowIdSchema.nullable(), status: CrossDateSearchStateFacetSchema.nullable(), day: z.iso.date().nullable(),
   limit: z.number().int().min(1).max(20) });
-const runParameters = z.strictObject({ run: referenceSchema("R") });
+const runParameters = z.strictObject({
+  run: referenceSchema("R"),
+  payPath: PayPathFilingTarget.omit({ emplId: true }).extend({
+    person: z.union([referenceSchema("P"), referenceSchema("E")]),
+    positionNumber: z.union([PayPathFilingTarget.shape.positionNumber, referenceSchema("E")]),
+    transactionNumber: z.union([PayPathFilingTarget.shape.transactionNumber.unwrap(), referenceSchema("X")]).nullable(),
+  }).nullable(),
+});
 const logsParameters = z.strictObject({ run: referenceSchema("R"), last: z.number().int().min(1).max(40) });
 const ReadRun = z.strictObject({
   run: referenceSchema("R"), person: referenceSchema("P").nullable(), workflow: WorkflowIdSchema, status: QueueStatusSchema,
@@ -42,10 +51,40 @@ const ReadRun = z.strictObject({
     dryRunPreview: z.boolean(), completedAt: z.iso.datetime().nullable(), reason: z.string().nullable() }),
   failure: z.strictObject({ code: ErrorCodeSchema, text: z.string().nullable() }).nullable(),
   ucpathCheck: UcpathCheckResult.nullable(),
+  smartHrLookup: AssistantSmartHrLookupResult.nullable().optional(),
+  payPathFiling: PayPathFilingResult.optional(),
 });
 const Logs = z.strictObject({ total: z.number().int().nonnegative(), steps: z.array(z.strictObject({
   at: z.iso.datetime(), label: z.string(), stepLabel: z.string(), state: RunStepStateSchema,
   skipped: TerminalNotRunReasonSchema.nullable() })) });
+const readRunPrivacy = [
+  ...["gate.label", "gate.reason", "outcome.reason", "failure.text", "smartHrLookup.rows[]"].map(path => ({ path, origin: "repository-authored" as const })),
+  ...["name", "relationship", "phone.number", "otherPhones[].type", "otherPhones[].number", "otherPhones[].extension",
+    "address.fields.address1", "address.fields.address2", "address.fields.city",
+    "address.fields.state", "address.fields.postalCode", "address.fields.country"].map(path => ({
+    path: `ucpathCheck.contacts[].${path}`, origin: "captured-hr-value" as const,
+  }))];
+
+function smartHrLookupOf(deps: AssistantPluginDeps, id: string, detail: ReturnType<AssistantPluginDeps["runDetail"]>) {
+  if (detail.header.workflowId !== "ucpath-transaction-lookup") return {};
+  const result = deps.smartHrLookupResult?.(id, detail.rowRevision);
+  if (result === undefined) throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
+  return { smartHrLookup: result };
+}
+
+function payPathFilingOf(deps: AssistantPluginDeps, input: z.output<typeof runParameters>, version: number, context: AssistantToolContext) {
+  if (input.payPath === null) return {};
+  const run = context.references.resolve(input.run, ["R"]);
+  const { person, positionNumber, transactionNumber } = input.payPath;
+  const target = PayPathFilingTarget.safeParse({
+    emplId: context.references.resolve(person, ["P", "E"]).expand,
+    positionNumber: context.references.expandArgument(positionNumber, ["E"]),
+    ...(transactionNumber === null ? {} : { transactionNumber: context.references.expandArgument(transactionNumber, ["X"]) }),
+  });
+  if (!target.success || deps.payPathFiling === undefined) throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
+  return { payPathFiling: deps.payPathFiling(run.target, version, target.data) };
+}
+
 function detailTools(deps: AssistantPluginDeps, workflowLabel: (id: string) => string): AssistantPlugin["tools"] {
   const currentDetail = (token: string, context: AssistantToolContext) => {
     const entry = context.references.resolve(token, ["R"]), detail = deps.runDetail(entry.target);
@@ -55,28 +94,24 @@ function detailTools(deps: AssistantPluginDeps, workflowLabel: (id: string) => s
   const indexed = (id: string) => deps.search({ q: id, scope: "run", facets: {}, limit: 1 }).results.find(result => result.runId === id);
   return [
     { kind: "read", tier: "read", name: "read_run",
-      description: "Read run status, attempt, gate, outcome and failure. Check in UCPath also returns job, transaction or emergency contact results.",
+      description: "Read run status, attempt, gate, outcome and failure. Check in UCPath also returns job, transaction or emergency contact results. Search Smart HR Transactions returns status and dates with masked transaction numbers, observed at the recorded time and scoped to that run’s original filters. A no-match result only applies to those filters. Set payPath to null for a standard run read. For an exact Work-Study run, payPath checks a PayPath filing retained by Relay for the exact employee and position. Use the supplied person, EID, position and transaction references verbatim. Set transactionNumber to null when omitted. A supplied T-number is reported as unverified. A P-number is refused. This local read cannot establish approval or absence outside Relay, and grants no Save or Submit authority.",
       parameters: runParameters, output: ReadRun,
-      privacy: [{ path: "gate.label", origin: "repository-authored" }, { path: "gate.reason", origin: "repository-authored" },
-        { path: "outcome.reason", origin: "repository-authored" }, { path: "failure.text", origin: "repository-authored" },
-        ...["name", "relationship", "phone.number", "otherPhones[].type", "otherPhones[].number", "otherPhones[].extension",
-          "address.fields.address1", "address.fields.address2", "address.fields.city",
-          "address.fields.state", "address.fields.postalCode", "address.fields.country"].map(path => ({
-          path: `ucpathCheck.contacts[].${path}`, origin: "captured-hr-value" as const,
-        }))],
+      privacy: readRunPrivacy,
       async invoke(value, context) {
-        const { id, detail } = currentDetail(runParameters.parse(value).run, context), result = indexed(id);
+        const input = runParameters.parse(value), { id, detail } = currentDetail(input.run, context), result = indexed(id);
         const ucpathCheck = detail.header.workflowId === "ucpath-check" ? deps.ucpathCheckResult(id, detail.rowRevision) : null;
+        const smartHrLookup = smartHrLookupOf(deps, id, detail);
+        const payPathFiling = payPathFilingOf(deps, input, detail.rowRevision, context);
         context.assertCurrent();
         const { gate, outcome } = detail, failureCode = result?.metadata.failureCode ?? null;
         return JsonValueSchema.parse(ReadRun.parse({
-          run: runParameters.parse(value).run, person: result === undefined ? null : runReferences(result, context, workflowLabel).person,
+          run: input.run, person: result === undefined ? null : runReferences(result, context, workflowLabel).person,
           workflow: detail.header.workflowId, status: detail.header.status, attempt: detail.header.attempt, version: detail.rowRevision,
           gate: { state: gate.state, label: gate.state === "absent" ? null : gate.label, resolution: gate.state === "resolved" ? gate.resolution : null, reason: gate.state === "absent" ? gate.reason : null },
           outcome: { state: outcome.state, result: outcome.state === "terminal" ? outcome.result : null, dryRunPreview: outcome.state === "terminal" && outcome.rehearsal === true,
             completedAt: outcome.state === "terminal" ? outcome.completedAt : null, reason: outcome.state === "absent" ? outcome.reason : null },
           failure: failureCode === null ? null : { code: failureCode, text: operatorFailureSentence(failureCode) },
-          ucpathCheck,
+          ucpathCheck, ...smartHrLookup, ...payPathFiling,
         }));
       } },
     { kind: "read", tier: "read", name: "read_run_logs",

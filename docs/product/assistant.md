@@ -45,9 +45,17 @@ The example uses sample data from `npm run dashboard -- --seeded`.
 | --- | --- |
 | Person Lookup | Starts an eligible read session. A chat rerun must pass the retained run's eligibility checks. |
 | Check in UCPath | Starts an eligible read session. It has no launcher entry on the dashboard. |
+| Search Smart HR Transactions | Starts a read session with an employee ID and optional exact T-number or filters. The Run dialog uses the same input. The Assistant shows status, dates and the last four digits of each matching transaction number. A retained result describes the original search filters at its observation time. |
 | Separations | Prepares a supported dry run. A chat rerun must pass the retained run's eligibility checks. |
 | Emergency Contact | Prepares a proposal from an eligible attached PDF. A fresh start uses the dashboard's PDF input. |
 | I-9 Check, Onboarding, Work-Study | A fresh start uses the dashboard's own input. |
+
+For Work-Study, the Assistant can check a PayPath filing retained by Relay for a selected retained
+run using the exact employee and position number. This read checks one run and its matching local
+commit record. It reports the retained effective date and leaves live verification unknown.
+Work-Study retains a Smart HR T-number from the post-submit read. An exact T-number query remains
+unverified. A P-number is refused. This evidence cannot establish approval, absence outside Relay,
+or authority to Save or Submit.
 
 The [generated workflow facts](../../src/backend/assistant/plugins/workflows/facts.json) give the
 live `describe_workflow` tool its input, start, step and rerun information.
