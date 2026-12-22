@@ -1,5 +1,5 @@
-import { vi } from "vitest";
 // @vitest-environment jsdom
+import { vi } from "vitest";
 import { default as assert_m0,default as assert_m1 } from 'node:assert/strict';
 import { act as act_m0,createElement as createElement_m0,createElement as createElement_m1 } from 'react';
 import { createRoot as createRoot_m0 } from 'react-dom/client';
@@ -78,7 +78,7 @@ describe_m1("frontend presentation producers", () => {
     assert_m1.doesNotMatch(activity, /Sample data/);
     const explorer = renderToStaticMarkup_m1(createElement_m1(TooltipProvider_m1, null, createElement_m1(WorkflowExplorer_m1, { catalog: [] })));
     assert_m1.equal((explorer.match(/data-step-number=/g) ?? []).length, 0);
-    assert_m1.match(explorer, /No workflow is registered to inspect\./);
+    assert_m1.match(explorer, /Explorer.*No workflows to show/su);
     assert_m1.doesNotMatch(explorer, /Registered definition|Back to dashboard/);
     const logs = renderToStaticMarkup_m1(createElement_m1(TooltipProvider_m1, null, createElement_m1(LogSample_m1)));
     assert_m1.match(logs, /Save and Submit/);
