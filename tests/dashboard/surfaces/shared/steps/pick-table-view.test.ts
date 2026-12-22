@@ -34,7 +34,7 @@ it("wraps between words and scrolls sideways when the words do not fit", async (
   }));
   const cells = [...host.querySelectorAll("th, td")];
   assert.equal(cells.length, 9);
-  assert.deepEqual(cells.filter(cell => cell.className.includes("overflow-wrap")), []);
+  assert.deepEqual(cells.map(cell => cell.className).filter(name => name.includes("overflow-wrap")), []);
   assert.ok(host.querySelector('[role="radiogroup"]')?.classList.contains("overflow-x-auto"));
 });
 
