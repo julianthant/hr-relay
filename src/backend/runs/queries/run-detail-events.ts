@@ -98,11 +98,10 @@ function reviewedGates(row: RunFoldRecord | undefined) {
   return new Set([...(row?.openGates ?? []), ...(row?.resolvedGates ?? [])].map(gate => gate.gate));
 }
 
-function taskEvents(input: EventInput, identity: ReturnType<typeof eventIdentity>, timelineEntries: Entry[]) {
-  const { row, nativeRecords, authority } = input;
+function taskEvents(input: EventInput, identity: ReturnType<typeof eventIdentity>, timelineEntries: Entry[], nativeById: ReadonlyMap<string, TimelineEventRecord>) {
+  const { row, authority } = input;
   const { nativeOf, categoryOf, omitUnownedReference } = identity;
   const referenceReviews = reviewedGates(row);
-  const nativeById = new Map(nativeRecords.map(record => [record.eventId, record]));
   for (const span of row?.taskSpans ?? []) {
     const nodeId = nodeIdOfTaskSpanPath(span.spanPath);
     const state = taskStateOf(span.outcome);
@@ -152,7 +151,8 @@ export function projectDetailEvents(input: EventInput) {
     state: "absent",
     reason: "a gate is not a task span; the executor measures no duration for it",
   } as const;
-  const referenceReviews = taskEvents(input, identity, timelineEntries);
+  const nativeById = new Map(nativeRecords.map(record => [record.eventId, record]));
+  const referenceReviews = taskEvents(input, identity, timelineEntries, nativeById);
   const gateNotRun = { state: "absent", reason: "a gate is not a workflow step" } as const;
   for (const record of nativeRecords) {
     if (record.payload.kind !== "span") continue;
@@ -177,5 +177,5 @@ export function projectDetailEvents(input: EventInput) {
     notRun: event.notRun,
     durationMs: event.durationMs,
   }));
-  return { timelineWire, referenceReviews };
+  return { timelineWire, referenceReviews, nativeById };
 }

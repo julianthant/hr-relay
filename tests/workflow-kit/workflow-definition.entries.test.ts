@@ -1,14 +1,13 @@
 import assert from "node:assert/strict";
-import { createSearchWorkflowDefinitionFixtures } from "../support/helpers/search-workflow-definition-fixtures.js";
+import { createSearchWorkflowDefinitionFixtures, parallelReferenceOrderFixture } from "../support/helpers/search-workflow-definition-fixtures.js";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { defineReferenceCheck } from "../../src/workflow-kit/reference-check.js";
 import { SearchPersonOrg } from "../../src/models/systems/ucpath/search-person-org.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../src/models/workflow/presentation.js";
 import { defineWorkflowRole } from "../../src/workflow-kit/validation/module-role.js";
 import { type AnyWorkflowEntry, type WorkflowAuthor, compileWorkflow, defineWorkflow, projectRunTimeline, workflowEntryKinds } from "../../src/workflow-kit/workflow-definition.js";
 import { descriptorRuntimeNodes, workflowTerminalResultExecution } from "../../src/workflow-kit/workflow.js";
-import { PersonLookupCanonicalInput, PersonLookupInput } from "../../src/workflows/person-lookup/workflow.js";
+import { PersonLookupCanonicalInput, PersonLookupInput, personLookupWorkflow } from "../../src/workflows/person-lookup/workflow.js";
 import { personLookupDescriptor } from "../support/helpers/registered-workflows.js";
 import { UcpathDeletePendingTerminations } from "../../src/models/systems/ucpath/delete-pending-terminations.js";
 import { UcpathReadPendingTerminationSet } from "../../src/models/systems/ucpath/read-pending-termination-set.js";
@@ -19,6 +18,10 @@ import { projectStartSteps } from "../../src/backend/runs/start/step-selection.j
 import { CANONICAL_FIELDS } from "../../src/models/fields/registry.js";
 import { CrmReadOnboardingRecord } from "../../src/models/systems/crm/read-onboarding-record.js";
 import { defineCanonicalInput } from "../../src/models/workflow/canonical-input.js";
+import { loadCheckpoint, RunCheckpointRecordSchema } from "../../src/models/workflow/checkpoint.js";
+import { deriveSchemaHash } from "../../src/models/validation/schema-bound-value.js";
+import { workflowContractFingerprint, taskImplFingerprint } from "../../src/workflow-kit/fingerprints.js";
+import { flattenEntries } from "../../src/workflow-kit/workflow-entry-graph.js";
 import { QUEUED_RUN } from "../support/fixtures/phase1f-run-fixtures.js";
 
 const { lookupInput, fixtureWorkflow } = createSearchWorkflowDefinitionFixtures();
@@ -60,21 +63,25 @@ describe("workflow definition entry algebra", () => {
   });
 
   it("places a generated review after the whole parallel operation and before the next step", () => {
-    const definition = fixtureWorkflow("parallel-reference-order", author => {
-      const first = author.task({ id: "first", contract: SearchPersonOrg, replay: "checkpoint" }, [], lookupInput);
-      const second = author.task({ id: "second", contract: SearchPersonOrg, replay: "checkpoint" }, [], lookupInput);
-      const last = author.task({ id: "last", contract: SearchPersonOrg, replay: "checkpoint" }, [], lookupInput);
-      const cohort = author.parallel({ id: "cohort", join: "all", failure: "fail-fast" }, [
-        { id: "left", leaves: [first] }, { id: "right", leaves: [second] },
-      ]);
-      return { steps: [[{ key: "checks", label: "Checks" }, [cohort]], [{ key: "last", label: "Last" }, [last]]],
-        result: author.result(z.strictObject({ value: z.string() }), [], () => ({ value: "done" })) };
-    }, undefined, defineReferenceCheck({ key: "eid", outputs: { first: { eid: "selection.selected.emplId" } } }));
-    const { descriptor } = compileFixtureWorkflow(definition);
+    const { descriptor, legacy } = parallelReferenceOrderFixture();
+    expect(descriptor.contractFingerprint).not.toBe(legacy);
     const order = ["reference-fields-start", "reference-field-review-start", "cohort", "first", "second",
       "reference-fields-first", "reference-field-review-first", "last"];
     expect(descriptorRuntimeNodes(descriptor).map(({ id }) => id)).toEqual(order);
     expect(projectRunTimeline(descriptor).flatMap(step => step.nodes.map(({ id }) => id))).toEqual(order);
+  });
+
+  it("refuses a checkpoint from an incompatible pre-reordering continuation", () => {
+    const { descriptor, legacy } = parallelReferenceOrderFixture();
+    const outputSchemaHash = deriveSchemaHash(SearchPersonOrg.output, "output");
+    const implFingerprint = taskImplFingerprint(SearchPersonOrg);
+    const checkpoint = RunCheckpointRecordSchema.parse({ workflowId: descriptor.id, itemId: QUEUED_RUN.envelope.itemId,
+      runId: QUEUED_RUN.envelope.runId, nodeId: "first", attempt: 1, claimGeneration: 1,
+      descriptorVersion: descriptor.version, contractFingerprint: legacy, implFingerprint,
+      output: { schemaHash: outputSchemaHash, value: SearchPersonOrg.example }, provenance: [], writtenAt: QUEUED_RUN.envelope.enqueuedAt });
+    const expectation = { descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint, implFingerprint, outputSchemaHash };
+    expect(loadCheckpoint(checkpoint, expectation, SearchPersonOrg.output)).toMatchObject({ found: false, reason: "contract-fingerprint-mismatch" });
+    expect(loadCheckpoint(checkpoint, { ...expectation, contractFingerprint: legacy }, SearchPersonOrg.output)).toMatchObject({ found: true });
   });
 
   it("refuses a delegate cohort whose fan-out needs a sibling's result", () => {
@@ -89,6 +96,17 @@ describe("workflow definition entry algebra", () => {
 
   it("compiles every explicit entry kind into its existing node kind with the author's exact policies", () => {
     const compiled = compileFixtureWorkflow(everyEntryKindWorkflow);
+    const definition = everyEntryKindWorkflow;
+    expect(compiled.descriptor.contractFingerprint).toBe(workflowContractFingerprint({ id: definition.id, version: definition.version, input: definition.input,
+      canonicalInput: definition.canonicalInput, result: definition.result.schema, contracts: compiled.contracts, referenceFields: definition.referenceCheck,
+      requiredWorkbookFields: definition.requiredWorkbookFields, workbookReference: definition.workbookReference, workbookCheck: definition.workbookCheck,
+      graph: flattenEntries(definition.steps).map(entry => ({ id: entry.id, kind: entry.kind, dependsOn: entry.references.map(ref => ref.id) })) }));
+    const registered = compileWorkflow(personLookupWorkflow);
+    expect(registered.descriptor.contractFingerprint).toBe(workflowContractFingerprint({ id: personLookupWorkflow.id, version: personLookupWorkflow.version,
+      input: personLookupWorkflow.input, canonicalInput: personLookupWorkflow.canonicalInput, result: personLookupWorkflow.result.schema,
+      contracts: registered.contracts, referenceFields: personLookupWorkflow.referenceCheck, requiredWorkbookFields: personLookupWorkflow.requiredWorkbookFields,
+      workbookReference: personLookupWorkflow.workbookReference, workbookCheck: personLookupWorkflow.workbookCheck,
+      graph: flattenEntries(personLookupWorkflow.steps).map(entry => ({ id: entry.id, kind: entry.kind, dependsOn: entry.references.map(ref => ref.id) })) }));
     expect(workflowEntryKinds(everyEntryKindWorkflow).toSorted())
       .toEqual(["delegate", "gate", "parallel", "task", "transaction"]);
     const nodes = descriptorRuntimeNodes(compiled.descriptor);

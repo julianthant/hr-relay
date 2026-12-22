@@ -1,7 +1,7 @@
 import { createLogFoldedProjectionWorld } from "../../../support/helpers/backend/log-folded-world.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { afterEach, describe, it } from "vitest";
+import { afterEach, describe, it, vi } from "vitest";
 import { buildRunDetail } from "../../../../src/backend/runs/queries/run-detail.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { claimEventOf, DAY, taskEventsOf, traceOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
@@ -16,7 +16,9 @@ import { createRowStore } from "../../../../src/dashboard/client/subscriptions/r
 import { NativeRunEventWireSchema, NoteWireSchema } from "../../../../src/models/dashboard/run-detail.js";
 import { DashboardStreamEnvelopeSchema, StreamRowSchema } from "../../../../src/models/dashboard/subscription.js";
 import { projectRunTimeline } from "../../../../src/workflow-kit/workflow-definition.js";
-import { checkpointOf } from "./timeline-evidence-fixture.js";
+import { RunResultRecordSchema, deriveRunResultDigest, deriveTerminalDependencyDigest, deriveCheckpointOutputDigest, deriveCheckpointProvenanceDigest } from "../../../../src/models/run/result.js";
+import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import { checkpointOf, replayCheckpointOf } from "./timeline-evidence-fixture.js";
 
 const {world, runRecordOf, queuedEventOf, appendOther, seedExitRunShape, CLAIM, cleanup } = createLogFoldedProjectionWorld();
 
@@ -176,8 +178,10 @@ describe("THE run/queue projection", () => {
 
   it("keeps a re-run node's chip on the CURRENT run attempt when the span path repeats", async () => {
 
-    const w = await world();
-    queuedEventOf(w, { seed: 1, attempt: 2 });
+    const descriptor = personLookupModule.descriptor;
+    const descriptors = { resolve: () => descriptor };
+    const w = await world({ descriptors });
+    queuedEventOf(w, { seed: 1, descriptor, attempt: 2 });
     claimEventOf(w, 1);
     const base = {
       workflow: "person-lookup" as const,
@@ -189,6 +193,9 @@ describe("THE run/queue projection", () => {
     const ts = (): string => w.clock.now().toISOString();
     w.writer.emit({ ...base, t: "span.started", kind: "task", attempt: 1, ts: ts(), name: "cross-verify" });
     w.writer.emit({ ...base, t: "span.ended", kind: "task", attempt: 1, ts: ts(), outcome: "cancelled" });
+    const earlier = { ...base, spanPath: `${traceOf(1)}/crm-dates#1`, kind: "task" as const, attempt: 1, ts: ts() };
+    w.writer.emit({ ...earlier, t: "span.started", name: "crm-dates" });
+    w.writer.emit({ ...earlier, t: "span.ended", outcome: "done" });
     w.writer.emit({ ...base, t: "span.started", kind: "task", attempt: 2, ts: ts(), name: "cross-verify" });
     w.writer.emit({ ...base, t: "span.ended", kind: "task", attempt: 2, ts: ts(), outcome: "done" });
 
@@ -196,13 +203,16 @@ describe("THE run/queue projection", () => {
       .find((surface) => surface.runId === uuidOf(1));
     assert.ok(row);
     const step = row.pipeline.find((entry) => entry.id === "cross-verify");
-    assert.equal(step?.state, "done");
+    assert.equal(step?.state, "active");
+    assert.equal(row.pipeline.find(entry => entry.id === "crm-dates")?.state, "pending");
 
-    const detail = buildRunDetail({ runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline, projection: w.projection, authority: w.authority, descriptors: { resolve: () => undefined } }, uuidOf(1));
+    const detail = buildRunDetail({ runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline, projection: w.projection, authority: w.authority, descriptors }, uuidOf(1));
     const crossVerify = detail.timeline.events.filter((event) => event.label === "cross-verify");
     assert.equal(crossVerify.length, 2);
     assert.equal(new Set(detail.timeline.events.map((event) => event.noteId)).size, detail.timeline.events.length);
     assert.deepEqual(crossVerify.map((event) => event.state), ["cancelled", "done"]);
+    assert.equal(detail.timeline.steps?.find(entry => entry.key === "crm-dates")?.state, "pending");
+    assert.ok(detail.timeline.events.some(event => event.native?.nodeId === "crm-dates" && event.state === "done"));
   });
 
   it("folds another SQLite connection's task spans — the run enqueued after boot gets its timeline", async () => {
@@ -235,14 +245,14 @@ describe("THE run/queue projection", () => {
   });
 });
 
-async function seedChecklistPhase(phase: "running" | "failed" | "done") {
+async function seedChecklistPhase(phase: "running" | "failed" | "done", replay = false) {
   const descriptor = personLookupModule.descriptor;
   const descriptors = { resolve: () => descriptor };
   const w = await world({ descriptors });
   const runId = uuidOf(1), endedAt = w.clock.now().toISOString();
-  queuedEventOf(w, { seed: 1, descriptor });
+  queuedEventOf(w, { seed: 1, descriptor, attempt: replay ? 2 : 1 });
   claimEventOf(w, 1);
-  w.authority.put(runRecordOf({ seed: 1, descriptor, version: 2, claimGeneration: 1, lifecycle: { state: "running", ...CLAIM } }));
+  w.authority.put(runRecordOf({ seed: 1, descriptor, attempt: replay ? 2 : 1, version: 2, claimGeneration: 1, lifecycle: { state: "running", ...CLAIM } }));
   taskEventsOf(w, 1, "searching", "done");
   taskEventsOf(w, 1, "matching", { outcome: "skipped", notRunReason: "branch-not-selected" });
   taskEventsOf(w, 1, "cross-verify", phase === "running" ? undefined : phase);
@@ -252,15 +262,39 @@ async function seedChecklistPhase(phase: "running" | "failed" | "done") {
     for (const node of crossCheck.nodes) if (node.id !== "cross-verify") {
       taskEventsOf(w, 1, node.id, { outcome: "skipped", notRunReason: "condition-false" });
     }
-    checkpointOf(w, { nodeId: "crm-dates", runSeed: 2, attempt: 4, claimGeneration: 2 });
+    if (replay) replayCheckpointOf(w, "crm-dates");
+    else checkpointOf(w, { nodeId: "crm-dates", runSeed: 2, attempt: 4, claimGeneration: 2,
+      descriptor: { descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint } });
   }
   if (phase !== "running") {
-    w.authority.put(runRecordOf({ seed: 1, descriptor, version: 3, lifecycle: {
+    const terminal = runRecordOf({ seed: 1, descriptor, attempt: replay ? 2 : 1, version: 3, lifecycle: {
       state: "terminal", endedAt, outcome: phase,
       ...(phase === "failed" ? { failureId: uuidOf(99) } : {}),
-    } }));
+    } });
+    w.authority.put(replay ? withReplayDependency(w, terminal) : terminal);
   }
   return { w, descriptors, runId, endedAt };
+}
+
+function withReplayDependency(w: Awaited<ReturnType<typeof world>>, run: ReturnType<typeof runRecordOf>) {
+  const { envelope, completion } = run;
+  const stored = w.authority.latestCheckpoint("person-lookup", uuidOf(5001), "crm-dates");
+  assert.ok(stored && completion?.kind === "done");
+  const dependencies = [{ state: "resolved" as const, nodeId: stored.nodeId,
+    checkpoint: { runId: stored.runId, workflowId: stored.workflowId, itemId: stored.itemId, attempt: stored.attempt, claimGeneration: stored.claimGeneration },
+    descriptorVersion: stored.descriptorVersion, contractFingerprint: stored.contractFingerprint, implFingerprint: stored.implFingerprint,
+    outputSchemaHash: stored.output.schemaHash, outputDigest: deriveCheckpointOutputDigest(stored.output), provenanceDigest: deriveCheckpointProvenanceDigest(stored.provenance) }];
+  const result = { schemaHash: stored.output.schemaHash, value: {} };
+  const record = RunResultRecordSchema.parse({ runId: envelope.runId, workflowId: envelope.workflow, attempt: envelope.attempt,
+    descriptorVersion: envelope.descriptorVersion, contractFingerprint: envelope.contractFingerprint, configFingerprint: envelope.configFingerprint,
+    configSnapshotId: envelope.configSnapshotId, resultSchemaHash: result.schemaHash, result, resultDigest: deriveRunResultDigest(result),
+    dependencies, dependencyDigest: deriveTerminalDependencyDigest(dependencies), createdAt: completion.authorizedAt });
+  w.authority.results.set(envelope.runId, record);
+  return RunRecordSchema.parse({ ...run, completion: { ...completion, resultDigest: record.resultDigest } });
+}
+
+function assertFailedSubsteps(rendered: ReturnType<typeof projectRunLogs>, phase: string) {
+  if (phase === "failed") assert.equal(rendered.timeline.find(stage => stage.id === "cross-verify")?.substeps.at(-1)?.statusLabel, "Not reached");
 }
 
 describe("settled run presentation retains skip reasons and measured timing", () => {
@@ -283,11 +317,12 @@ describe("settled run presentation retains skip reasons and measured timing", ()
   });
 
   it.each([
-    { phase: "running", crm: "active", dates: "pending" },
-    { phase: "failed", crm: "failed", dates: "pending" },
-    { phase: "done", crm: "done", dates: "replayed" },
-  ] as const)("keeps skips, $phase work, and replay evidence aligned in Queue and Logs", async ({ phase, crm, dates }) => {
-    const { w, descriptors, runId, endedAt } = await seedChecklistPhase(phase);
+    { phase: "running", crm: "active", dates: "pending", replay: false },
+    { phase: "failed", crm: "failed", dates: "pending", replay: false },
+    { phase: "done", crm: "done", dates: "pending", replay: false },
+    { phase: "done", crm: "done", dates: "replayed", replay: true },
+  ] as const)("keeps skips, $phase work, and replay evidence aligned in Queue and Logs (authenticated=$replay)", async ({ phase, crm, dates, replay }) => {
+    const { w, descriptors, runId, endedAt } = await seedChecklistPhase(phase, replay);
     const detail = buildRunDetail({ runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline,
       projection: w.projection, authority: w.authority, descriptors }, runId);
     const pipeline = w.projection.queueSurface(runId)?.pipeline;
@@ -301,13 +336,14 @@ describe("settled run presentation retains skip reasons and measured timing", ()
     assert.equal(pipeline?.find(step => step.id === "cross-verify")?.state, crm);
     assert.equal(crmDates.state, dates);
     assert.equal(pipeline?.find(step => step.id === "crm-dates")?.state, dates === "replayed" ? "done" : dates);
-    assert.deepEqual(crmDates.members[0]?.replayedFrom, dates === "replayed" ? { attempt: 4, claimGeneration: 2 } : undefined);
+    assert.deepEqual(crmDates.members[0]?.replayedFrom, replay ? { attempt: 1, claimGeneration: 2 } : undefined);
     assert.deepEqual(detail.timeline.events.find(event => event.native?.nodeId === "matching")?.notRun,
       { state: "present", reason: "branch-not-selected" });
     assert.equal(detail.timeline.events.some(event => event.native?.nodeId === "crm-dates"), false);
     const rendered = projectRunLogs({ detail, logs: { runId: detail.runId, rows: [], notes: [], nextCursor: { state: "absent", reason: "end-of-page" } },
       sections: [], unavailableEvidence: [] }, { artifactUrl: () => "unused" });
     assert.equal(rendered.timeline.find(stage => stage.id === "crm-dates")?.statusLabel, phase === "failed" ? "Not reached" : undefined);
+    assertFailedSubsteps(rendered, phase);
     if (phase === "running") assert.deepEqual(await assistantLogsOf(() => detail, runId)(), { total: 3, steps: [
       { at: endedAt, label: "searching", stepLabel: "Search for person", state: "done", skipped: null },
       { at: endedAt, label: "matching", stepLabel: "Search for person", state: "skipped", skipped: "branch-not-selected" },
@@ -333,5 +369,51 @@ describe("settled run presentation retains skip reasons and measured timing", ()
       crmDates.notRun.state === "absent" ? crmDates.notRun.reason : "",
       /recorded no reason/,
     );
+  });
+
+  it("keeps the Queue readable when a retained replay result belongs to a different run", async () => {
+    const { w, descriptors, runId } = await seedChecklistPhase("done", true);
+    queuedEventOf(w, { seed: 3 });
+    const result = w.authority.results.get(runId);
+    assert.ok(result);
+    const reads = vi.spyOn(w.authority, "readRunResult");
+    w.authority.results.set(runId, RunResultRecordSchema.parse({ ...result, runId: uuidOf(3) }));
+    const rows = w.projection.buildDashboardDayWire(DAY).queueSurfaces;
+    assert.equal(rows.find(row => row.runId === uuidOf(3))?.status, "queued");
+    const affected = rows.find(row => row.runId === runId);
+    assert.equal(affected?.status, "done");
+    assert.deepEqual(affected?.pipeline, []);
+    assert.deepEqual(affected?.warnings, { state: "present", count: 1, first: "Checklist replay evidence is invalid" });
+    const detail = () => buildRunDetail({ runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline,
+      projection: w.projection, authority: w.authority, descriptors }, runId);
+    assert.throws(detail, /run-replay-result-identity-mismatch/u);
+    w.authority.results.delete(runId);
+    reads.mockClear();
+    assert.equal(w.projection.queueSurface(runId)?.pipeline.find(step => step.id === "crm-dates")?.state, "pending");
+    assert.deepEqual(reads.mock.calls, [[runId]]);
+    assert.equal(detail().timeline.steps?.find(step => step.key === "crm-dates")?.state, "replayed");
+    w.authority.checkpoints.clear();
+    assert.equal(detail().timeline.steps?.find(step => step.key === "crm-dates")?.state, "pending");
+  });
+
+  it("shows cancellation and leaves later work pending when a prior run has a checkpoint", async () => {
+    const descriptor = personLookupModule.descriptor;
+    const descriptors = { resolve: () => descriptor };
+    const w = await world({ descriptors });
+    queuedEventOf(w, { seed: 1, descriptor, attempt: 2 });
+    const runId = uuidOf(1), endedAt = w.clock.now().toISOString();
+    checkpointOf(w, { nodeId: "crm-dates", runSeed: 2, attempt: 1,
+      descriptor: { descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint } });
+    w.authority.put(runRecordOf({ seed: 1, descriptor, attempt: 2, version: 2, lifecycle: { state: "terminal", outcome: "cancelled", endedAt } }));
+    const reads = vi.spyOn(w.authority, "readRunResult");
+    const row = w.projection.queueSurface(runId);
+    assert.equal(row?.status, "cancelled");
+    assert.equal(row.pipeline.find(step => step.id === "crm-dates")?.state, "pending");
+    const detail = buildRunDetail({ runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline,
+      projection: w.projection, authority: w.authority, descriptors }, runId);
+    assert.equal(detail.timeline.steps?.[0]?.state, "cancelled");
+    assert.equal(detail.timeline.steps?.find(step => step.key === "crm-dates")?.state, "pending");
+    assert.deepEqual(detail.cancellation, { title: "Run cancelled", at: endedAt, requestedBy: "unavailable", outcome: "This run was cancelled." });
+    assert.deepEqual(reads.mock.calls, []);
   });
 });

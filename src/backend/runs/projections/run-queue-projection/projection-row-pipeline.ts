@@ -8,7 +8,7 @@ import { projectRunTimeline } from "../../../../workflow-kit/workflow-definition
 import { nodeIdOfTaskSpanPath } from "../../lifecycle/support.js";
 import { hasRunDescriptorDrift } from "../../queries/run-timeline-compatibility.js";
 import { readStoredGateRecords, storedWorkflowView } from "../../queries/stored-run-read.js";
-import { checkpointPresentation, replaySourceOf, type runStatePresentation, type StepPresentation } from "../run-state-presentation.js";
+import { replayPresentation, type runStatePresentation, type StepPresentation } from "../run-state-presentation.js";
 import type { QueueProjectionReadDeps } from "./projection-types.js";
 
 type Pipeline = QueueSurfaceWire["pipeline"];
@@ -114,25 +114,26 @@ export function projectQueuePipeline(input: Readonly<{
   state: ReturnType<typeof runStatePresentation>;
   wait: DelegationWaitState | null | undefined;
   descriptors: QueueProjectionReadDeps["descriptors"];
-  authority: Pick<QueueProjectionReadDeps["authority"], "listGateResults" | "listCheckpoints">;
+  authority: Pick<QueueProjectionReadDeps["authority"], "listGateResults" | "readRunResult">;
 }>): Pipeline {
   const { run, state, wait, descriptors } = input;
   if (state.revision === 0) return [];
-  const { workflow, itemId, runId } = run.envelope;
+  const { workflow, attempt } = run.envelope;
   const runTerminal = run.lifecycle.state === "terminal";
   const openGates = new Set<string>(run.lifecycle.state === "parked-gate" ? [run.lifecycle.gateId] : []);
   const descriptor = descriptors.resolve(workflow);
   const resolvedGates = new Set<string>(readStoredGateRecords(input, run, storedWorkflowView(() => descriptor, workflow)).map(result => result.gateId));
-  const { spanByNode, executionsByNode } = collectSteps(state.steps);
+  const steps = state.steps.filter(span => span.attempt === attempt);
+  const { spanByNode, executionsByNode } = collectSteps(steps);
   const measure = (nodeId: string): Measure => measureExecutions(executionsByNode.get(nodeId) ?? []);
   const resolveOwner = runTimelineOwnerResolver();
-  if (descriptor === undefined) return observedPipeline(state.steps, resolveOwner, measure);
+  if (descriptor === undefined) return observedPipeline(steps, resolveOwner, measure);
   const recorded = hasRunDescriptorDrift(run, descriptor) ? [
     ...Array.from(spanByNode, ([id, span]) => ({ id, label: span.name })),
     ...Array.from(new Set([...openGates, ...resolvedGates]), id => ({ id, label: id })),
   ] : [];
-  const checkpoints = checkpointPresentation(() => input.authority.listCheckpoints(workflow, itemId, runId));
-  const replayed = (id: string) => replaySourceOf(checkpoints, run, id) !== undefined;
+  const source = replayPresentation(run, input.authority);
+  const replayed = (id: string) => source(id) !== undefined;
   return projectRunTimeline(descriptor, recorded).map(category =>
     projectCategory({ category, openGates, resolvedGates, spanByNode, measure, replayed, wait, runTerminal }));
 }

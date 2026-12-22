@@ -7,6 +7,7 @@ import type { ChangeEntry } from "../authority-change-log.js";
 import type { AuthorityDatabase } from "../authority-database.js";
 import { StorageHealthConcernSchema } from "../../../../rules/notifications/notification-triggers.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
+import { isStoredRecordIntegrityFailure } from "../authority-errors.js";
 
 const RUN_PAGE = 200;
 type Refresh = (tables: ReadonlySet<string>, intents: ReadonlySet<string>) => boolean;
@@ -47,6 +48,14 @@ function refresh(value: object, tables: ReadonlySet<string>, intents: ReadonlySe
   return changed;
 }
 
+function readResult(authority: AuthorityRepositories, runId: string) {
+  try { return { state: "read" as const, result: authority.runResults.get(runId) }; }
+  catch (error) {
+    if (!isStoredRecordIntegrityFailure(error)) throw error;
+    return { state: "invalid" as const, error };
+  }
+}
+
 export function runEvidence(authority: AuthorityRepositories, run: RunRecord, database?: AuthorityDatabase) {
   const { runId, workflow, itemId, parent } = run.envelope;
   const { field, retain } = fields(database);
@@ -55,7 +64,7 @@ export function runEvidence(authority: AuthorityRepositories, run: RunRecord, da
   const intents = field(() => authority.writeIntents.listByRun(runId));
   const failures = field(() => authority.failures.listByRun(runId));
   const receipts = field(() => authority.evidenceReceipts.listByRun(runId));
-  const result = run.lifecycle.state === "terminal" ? field(() => authority.runResults.get(runId)) : () => undefined;
+  const result = run.lifecycle.state === "terminal" ? field(() => readResult(authority, runId)) : () => undefined;
   const checkpoints = field(() => authority.runCheckpoints.listByItem(workflow, itemId, runId));
   const edges = field(() => authority.dependencies.listByParentRun(runId));
   return retain({
@@ -65,7 +74,11 @@ export function runEvidence(authority: AuthorityRepositories, run: RunRecord, da
     get intents() { return intents(); },
     get failures() { return failures(); },
     get receipts() { return receipts(); },
-    get result() { return result(); },
+    get result() {
+      const held = result();
+      if (held?.state === "invalid") throw held.error;
+      return held?.result;
+    },
     get checkpoints() { return checkpoints(); },
     get edges() { return edges(); },
   });

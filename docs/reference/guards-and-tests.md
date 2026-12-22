@@ -14,9 +14,10 @@ checks when generation moves between Windows, macOS and Linux.
 
 `compileWorkflow` computes `descriptor.contractFingerprint` in memory from the declared shapes only: the
 workflow-kit version (`WORKFLOW_KIT_VERSION`), id, version, input, canonical input and result schema
-hashes, the entry graph, and each task contract's id, effect and schema hashes. `taskImplFingerprint`
-derives a checkpoint's `implFingerprint` the same way. No file is generated and no source is read, so
-compilation stays browser-safe, and shared code edits never invalidate Retry, Recover or claims.
+hashes, the entry graph, each task contract's id, effect and schema hashes, and the execution sequence
+when it differs from dependency order. `taskImplFingerprint` derives a checkpoint's `implFingerprint`
+the same way. No file is generated and no source is read, so compilation stays browser-safe, and
+shared code edits never invalidate Retry, Recover or claims.
 
 The bundled backend does not hash at startup. `scripts/build/backend.ts` compiles every registered workflow while it
 builds and passes the `{ workflowId: fingerprint }` table to the bundle as the `RELAY_WORKFLOW_FINGERPRINTS` define.

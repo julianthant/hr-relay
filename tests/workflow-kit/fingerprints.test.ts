@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { z } from "zod";
 import { taskId } from "../../src/rules/identity/ids.js";
-import { taskImplFingerprint, workflowContractFingerprint } from "../../src/workflow-kit/fingerprints.js";
+import { taskImplFingerprint, workflowContractFingerprint, WORKFLOW_KIT_VERSION } from "../../src/workflow-kit/fingerprints.js";
 
 const Input = z.strictObject({ eid: z.string() });
 const Output = z.strictObject({ found: z.boolean() });
@@ -16,12 +16,17 @@ describe("contract fingerprints", () => {
   it("are stable for the same declared shapes, whatever object carries them", () => {
     assert.equal(workflowContractFingerprint(base), workflowContractFingerprint({ ...base, contracts: [{ ...read }] }));
     assert.equal(taskImplFingerprint(read), taskImplFingerprint({ ...read, input: z.strictObject({ eid: z.string() }) }));
+    const labeled = { ...read, title: "Read person" };
+    assert.equal(taskImplFingerprint(labeled), taskImplFingerprint(read));
+    assert.equal(workflowContractFingerprint(base), workflowContractFingerprint({ ...base, contracts: [labeled] }));
   });
 
   it("move with the version, a declared schema, the graph or a task contract", () => {
     const original = workflowContractFingerprint(base);
     for (const changed of [
       { ...base, version: 2 },
+      { ...base, kit: WORKFLOW_KIT_VERSION + 1 },
+      { ...base, executionOrder: ["read"] },
       { ...base, input: z.strictObject({ eid: z.string(), name: z.string() }) },
       { ...base, result: z.strictObject({ found: z.boolean(), eid: z.string() }) },
       { ...base, graph: [{ id: "read", kind: "task", dependsOn: [] }, { id: "again", kind: "task", dependsOn: ["read"] }] },

@@ -31,6 +31,7 @@ export * from "./dashboard-evidence-seeds.js";
 type TimelineEmitter = ReturnType<typeof createTimelineEmitter>;
 export interface DashboardWorld {
   readonly database: AuthorityDatabase;
+  persistRunOwner(run: RunRecord): void;
   readonly timeline: TimelineRepository;
   readonly publishLog: ReturnType<typeof bindFixtureLogFiles>["publish"];
   readonly stateRoot: string;
@@ -73,14 +74,8 @@ function synchronizeBatch({ authority, database }: TimelineContext, run: RunReco
   }
 }
 
-function persistOwner({ fixture, held, database, clock }: TimelineContext, run: RunRecord, runId: string, fact?: RunStateFact) {
-  const owner = RunRecordSchema.parse({
-    envelope: run.envelope, input: run.input, lifecycle: { state: "queued" },
-    claimGeneration: 0, version: 1, createdAt: run.envelope.enqueuedAt, updatedAt: run.envelope.enqueuedAt,
-    ...(run.displayName === undefined ? {} : { displayName: run.displayName }),
-    ...(run.runNumber === undefined ? {} : { runNumber: run.runNumber }),
-    ...(run.sessionId === undefined ? {} : { sessionId: run.sessionId }),
-  });
+function persistOwner({ fixture, held, database, clock }: TimelineContext, owner: RunRecord, fact?: RunStateFact) {
+  const runId = owner.envelope.runId;
   const row = runRecordColumns(owner), columns = Object.keys(row), raw = new DatabaseSync(fixture.path);
   held.raws.add(raw);
   let primary: { error: unknown } | undefined, closure: { error: unknown } | undefined;
@@ -113,6 +108,16 @@ function persistOwner({ fixture, held, database, clock }: TimelineContext, run: 
   if (primary !== undefined) throw primary.error;
 }
 
+function queuedOwner(run: RunRecord) {
+  return RunRecordSchema.parse({
+    envelope: run.envelope, input: run.input, lifecycle: { state: "queued" },
+    claimGeneration: 0, version: 1, createdAt: run.envelope.enqueuedAt, updatedAt: run.envelope.enqueuedAt,
+    ...(run.displayName === undefined ? {} : { displayName: run.displayName }),
+    ...(run.runNumber === undefined ? {} : { runNumber: run.runNumber }),
+    ...(run.sessionId === undefined ? {} : { sessionId: run.sessionId }),
+  });
+}
+
 function dashboardTimeline(context: TimelineContext, logs: ReturnType<typeof bindFixtureLogFiles>): TimelineRepository {
   const { authority, database } = context;
   const synchronizeOwner = (runId: string, visiting = new Set<string>(), fact?: RunStateFact): void => {
@@ -122,7 +127,7 @@ function dashboardTimeline(context: TimelineContext, logs: ReturnType<typeof bin
     visiting.add(runId);
     if(run.envelope.parent !== undefined)synchronizeOwner(run.envelope.parent.runId,visiting);
     synchronizeBatch(context, run);
-    persistOwner(context, run, runId, fact);
+    persistOwner(context, queuedOwner(run), fact);
     visiting.delete(runId);
   };
   const timeline: TimelineRepository = Object.freeze({ ...database.authority.timelineEvents, ...logs.reader,
@@ -206,6 +211,7 @@ export async function makeWorld(input?: WorldInput): Promise<DashboardWorld> {
     let closeAttempted = false;
     return {
       database,
+      persistRunOwner: run => persistOwner(context, run),
       timeline,
       publishLog: logs.publish,
       stateRoot,

@@ -281,7 +281,7 @@ export function compileWorkflow<
   const contracts = Object.freeze(flattenEntries(steps).flatMap(({ contracts: owned }) => owned));
   const descriptor = defineWorkflowDescriptor({
     ...presentation,
-    contractFingerprint: precomputed === undefined ? definitionFingerprint(definition, dependencies, contracts) : precomputed.contractFingerprint,
+    contractFingerprint: precomputed === undefined ? definitionFingerprint(definition, order, dependencies, contracts) : precomputed.contractFingerprint,
     flow: compileFlow(definition, order, dependencies),
     ...(usesDefaultTimeline ? {} : { timeline }),
   });

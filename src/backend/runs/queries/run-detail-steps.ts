@@ -50,6 +50,7 @@ export function spanNotRunReason(
 type StepInput = {
   timeline: ReturnType<typeof projectRunTimeline>;
   row: RunFoldRecord;
+  attempt: number;
   runTerminal: boolean;
   runCancelled: boolean;
   replaySource: (nodeId: string) => { attempt: number; claimGeneration?: number } | undefined;
@@ -58,10 +59,11 @@ type StepInput = {
   referenceReviews: ReadonlySet<string>;
 };
 
-function groupSpans(row: RunFoldRecord) {
+function groupSpans(row: RunFoldRecord, attempt: number) {
   type SpanFold = RunFoldRecord["taskSpans"][number];
   const spansByNode = new Map<string, SpanFold[]>();
   for (const span of row.taskSpans) {
+    if (span.attempt !== attempt) continue;
     const nodeId = nodeIdOfTaskSpanPath(span.spanPath);
     if (nodeId === undefined) continue;
     const bucket = spansByNode.get(nodeId);
@@ -81,8 +83,8 @@ type Member = {
   notRunReason?: TimelineNotRunReason;
 };
 
-function memberReader({ row, replaySource }: StepInput) {
-  const spansByNode = groupSpans(row);
+function memberReader({ row, attempt, replaySource }: StepInput) {
+  const spansByNode = groupSpans(row, attempt);
   return (node: Readonly<{ id: string; label: string }>): Member => {
     const executions = spansByNode.get(node.id) ?? [];
     if (executions.length === 0) {

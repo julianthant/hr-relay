@@ -107,6 +107,7 @@ export interface RunDetailQueryDeps {
   readonly authority: {
     delegationWait?(runId: string): import("../../../models/run/summary.js").DelegationWaitState | null;
     getRun(runId: string): RunRecord | undefined;
+    readRunResult?(runId: string): import("../../../models/run/result.js").RunResultRecord | undefined;
     latestCheckpoint(
       workflowId: string,
       itemId: string,

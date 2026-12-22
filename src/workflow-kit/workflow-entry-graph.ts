@@ -5,6 +5,7 @@ import {
   GROUP_OWNER,
   type WorkflowTimelineGroup,
   type AnyWorkflowEntry,
+  type RuntimeEntry,
   type ParallelEntry,
   type WorkflowTimelineTuple,
 } from "./workflow-entries.js";
@@ -167,4 +168,19 @@ export function entryNodeIds(entry: AnyWorkflowEntry): readonly string[] {
   return isParallel(entry)
     ? [entry.id, ...entry.branches.flatMap((branch) => branch.leaves.map((leaf) => leaf.id))]
     : [entry.id];
+}
+
+export function dependencyOrderedIds(entries: readonly RuntimeEntry[]): readonly string[] {
+  const parents = new Map<AnyWorkflowEntry, RuntimeEntry>(entries.flatMap(entry => entry.kind === "parallel"
+    ? entry.branches.flatMap(branch => branch.leaves.map(leaf => [leaf, entry] as const)) : []));
+  const remaining = new Set<AnyWorkflowEntry>(entries);
+  const ordered: string[] = [];
+  while (remaining.size > 0) {
+    const entry = entries.find(candidate => remaining.has(candidate)
+      && [...candidate.references, ...(parents.get(candidate)?.references ?? [])].every(reference => !remaining.has(reference)));
+    if (entry === undefined) throw new Error("workflow dependency cycle");
+    remaining.delete(entry);
+    ordered.push(entry.id);
+  }
+  return ordered;
 }

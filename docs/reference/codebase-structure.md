@@ -328,7 +328,7 @@ Paths in this table are relative to `src/backend/`.
 | `src/workflow-kit/` | Import `workflow-definition.ts` to define or compile a workflow and `task.ts` to declare a task. |
 | `src/workflow-kit/workflow-definition.ts` | `defineWorkflow` and `compileWorkflow`. |
 | `src/workflow-kit/workflow-entries.ts` and `workflow-entry-author.ts` | Private entry contracts and factories for workflow authors and step identities. |
-| `src/workflow-kit/workflow-entry-graph.ts` | Step membership, omission and dependency checks. |
+| `src/workflow-kit/workflow-entry-graph.ts` | Step membership, omission and dependency checks, and dependency ordering for contract identity. |
 | `src/workflow-kit/workflow-reference-stages.ts` | Reference comparisons, review gates and run timeline placement. |
 | `src/workflow-kit/workflow-graph-compiler.ts` | Execution order, flow emission, reference dependencies, timeline and contract fingerprint. |
 | `src/workflow-kit/flow-builder.ts` | Graph construction and target checks behind `flow.ts`. |
@@ -688,7 +688,7 @@ Task contract modules follow each task ID suffix: Emergency Contact uses `models
 `src/backend/storage/sqlite/run-checkpoint-reads.ts` owns checkpoint lookup queries and selects the owning store for item history reads. `copy-history-seed-checkpoints.ts` validates optional copy-seed checkpoints against their run, workflow, item and attempt. The seed refresh replaces checkpoints for seed-member runs and preserves imported checkpoints. `isolated-history-identities.ts` admits a shared checkpoint key only across distinct run owners in an attached archive and native store. Staged refresh requires disjoint keys. `log-database-reconcile.ts` gives imported checkpoint publications a separate identity in the copy's mirrored Logs.
 
 `src/backend/storage/sqlite/run-state-facts.ts` owns confirmed admission, claim and step records.
-`src/backend/runs/projections/run-state-presentation.ts` joins those records for Queue, worker cards and notifications.
+`src/backend/runs/projections/run-state-presentation.ts` joins those records for Queue, worker cards and notifications. It authenticates retained terminal dependency evidence for replay credit. Run Detail also supplies native replay events bound to the displayed run and claim.
 
 `src/backend/storage/sqlite/delegation-refresh.ts` owns same-row read-only parent refresh admission, accepted retry cohorts and their native wakeup evidence. The workflow factory also proves aggregate accounting boundaries for parents with writing children and no own effects. `delegation-retry-authority.ts` authenticates current member accounting, the Retry pause and strict unwritten-member Retry; `delegation-retry-lineage.ts` authenticates envelope-preserving manual Resume and each member's retry lineage. The run service admits descriptor authority and reports synchronous parent version changes through the command audit; dependency reconciliation settles the cohort. The native journal reads Resume separately from continuation issuance. The executor reuses retained upstream evidence and publishes fresh accounting at the current claim generation.
 

@@ -49,7 +49,6 @@ it("keeps checkpoint reads fixed as timeline nodes and checkpoint executions gro
       const request = TimelinePageRequestSchema.parse(input);
       return native.records.filter(record => record.cursor > request.after && record.cursor <= (request.through ?? native.cursor)).slice(0, request.limit);
     } };
-    // The read lane serves run detail inside one authority snapshot; run-state reads join it.
     return w.database.withAuthorityReadSnapshot(() => countSqliteStatements(() => buildRunDetail({ ...deps, timeline }, uuidOf(1))));
   }
   const before = countCheckpointRead();
@@ -72,8 +71,8 @@ it("keeps checkpoint reads fixed as timeline nodes and checkpoint executions gro
   const members = after.value.timeline.steps?.[0]?.members;
   assert.equal(members?.length, 23);
   for (const member of members?.slice(0, 21) ?? []) {
-    assert.equal(member.state, "replayed");
-    assert.deepEqual(member.replayedFrom, { attempt: 3, claimGeneration: 2 });
+    assert.equal(member.state, "pending");
+    assert.equal(member.replayedFrom, undefined);
   }
   assert.equal(members?.[21]?.state, "pending");
   assert.equal(members?.[22]?.state, "pending");

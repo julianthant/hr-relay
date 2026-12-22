@@ -21,9 +21,10 @@ import {
 import { projectQueuePipeline } from "./projection-row-pipeline.js";
 import type { QueueRowRead } from "./projection-row-reads.js";
 import type { QueueProjectionReadDeps } from "./projection-types.js";
+import { RunReplayResultError } from "../run-state-presentation.js";
 
 type RowAuthority = Pick<QueueProjectionReadDeps["authority"], "aggregateMemberRetryAvailable" | "batchMemberRetryAvailable" | "resumeAwaitsRetriedMembers"
-  | "delegationWait" | "getFailure" | "getRunBatch" | "listGateResults" | "listWorkerSlots" | "recordMembers"
+  | "delegationWait" | "getFailure" | "getRunBatch" | "listGateResults" | "readRunResult" | "listWorkerSlots" | "recordMembers"
   | "startedByAssistant" | "workerMembers" | "workerStartupPending" | "writeInFlight">;
 
 type QueueRowInput = Readonly<{
@@ -251,9 +252,23 @@ function rowMessage(input: QueueRowInput, row: PreparedRow): QueueSurfaceWire["l
   return liveMessage(input, row.status);
 }
 
+function rowChecklist({ run, deps }: QueueRowInput, { state, delegationWait, warningVerdict }: PreparedRow) {
+  const warnings = warningSummary(warningVerdict);
+  try {
+    return { warnings, pipeline: projectQueuePipeline({ run, state, wait: delegationWait, descriptors: deps.descriptors, authority: deps.authority }) };
+  } catch (error) {
+    if (!(error instanceof RunReplayResultError)) throw error;
+    return {
+      pipeline: [],
+      warnings: { state: "present" as const, count: warnings.state === "present" ? warnings.count + 1 : 1,
+        first: warnings.state === "present" ? warnings.first : "Checklist replay evidence is invalid" },
+    };
+  }
+}
+
 function rowPresentation(input: QueueRowInput, row: PreparedRow) {
-  const { run, read, deps } = input;
-  const { state, descriptor, receipt, displayName, status, operatorWait, warningVerdict, reviewAvailable, delegationWait } = row;
+  const { run, read } = input;
+  const { descriptor, receipt, displayName, status, operatorWait, reviewAvailable } = row;
   const filingException = status === "done" && row.recordMembers?.members.some(member => member.kind === "record" && member.filing !== undefined
     && ["failed", "retry-queued", "retrying", "review", "verification", "cancelled"].includes(member.filing.state));
   return {
@@ -267,8 +282,7 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
     ...(row.notStarting === undefined ? {} : { notStarting: row.notStarting }),
     ...(status === "cancelled" ? { cancelledBy: cancelledBy(run) } : {}),
     liveMessage: rowMessage(input, row),
-    warnings: warningSummary(warningVerdict),
-    pipeline: projectQueuePipeline({ run, state, wait: delegationWait, descriptors: deps.descriptors, authority: deps.authority }),
+    ...rowChecklist(input, row),
     panelKind: panelKindOf(run.envelope.shape, reviewAvailable),
     availableSections: [
       "logs",

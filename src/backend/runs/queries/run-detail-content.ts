@@ -1,5 +1,5 @@
 import { UNAVAILABLE_WORKFLOW_ID } from "../../../models/dashboard/projection.js";
-import { readStoredRunTitle } from "./stored-run-read.js";
+import { readStoredRunTimeline, readStoredRunTitle } from "./stored-run-read.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import type { RunDecisionWire } from "../../../models/dashboard/run-decision.js";
 import { projectDecision, rowActionOption } from "../decisions/project-decision.js";
@@ -11,7 +11,7 @@ import { nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
 import type { RunDetailQueryDeps } from "./run-detail-types.js";
 import { readDelegationCancellation } from "../../storage/sqlite/delegation-authority.js";
 import { buildTimelineSteps } from "./run-detail-steps.js";
-import { replaySourceOf } from "../projections/run-state-presentation.js";
+import { replayPresentation } from "../projections/run-state-presentation.js";
 import type { projectDetailEvents } from "./run-detail-events.js";
 import type { DetailFacts } from "./run-detail.js";
 
@@ -79,16 +79,23 @@ export function detailHeader(facts: DetailFacts, admission: ReturnType<RunDetail
 }
 
 export function detailTimeline(facts: DetailFacts, events: ReturnType<typeof projectDetailEvents>) {
-  const { row, authority, checkpoints, delegationWait, deps: { canonical } } = facts;
+  const { row, authority, readCheckpoints, delegationWait, deps: { canonical, authority: evidence } } = facts;
   const { timelineWire, referenceReviews } = events;
+  let records = facts.nativeRecords.length === 0 ? undefined : events.nativeById;
+  const readReplayEvent = (id: string) => {
+    records ??= new Map(readStoredRunTimeline(facts.deps, authority).map(record => [record.eventId, record]));
+    return records.get(id);
+  };
   return {
     events: timelineWire,
     ...(facts.timeline === undefined || row === undefined ? {} : {
       steps: buildTimelineSteps({
         timeline: facts.timeline, row,
+        attempt: authority.envelope.attempt,
         runTerminal: authority.lifecycle.state === "terminal",
         runCancelled: authority.lifecycle.state === "terminal" && authority.lifecycle.outcome === "cancelled",
-        replaySource: (nodeId) => replaySourceOf(checkpoints, authority, nodeId),
+        replaySource: replayPresentation(authority, { readReplayEvent,
+          readRunResult: runId => evidence.readRunResult?.(runId) }, readCheckpoints),
         wait: delegationWait,
         typed: canonical === undefined ? new Map() : projectTypedSteps(authority, canonical.descriptors.resolve(authority.envelope.workflow)),
         referenceReviews,

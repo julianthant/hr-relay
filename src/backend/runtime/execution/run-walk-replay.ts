@@ -42,8 +42,8 @@ function rethrowWorkerLogError(error: unknown): void {
 
 async function replayCheckpoint(walk: Walk, node: RuntimeFlowNode, entry: Extract<Entry, { mode: "replay" }>) {
   const { deps, claim, envelope, runId, instant, getRun, transitionTo, runningLifecycle, terminalizeAsFailure } = walk.context;
-  const { outputs, checkpointRecords, scopeFor, skippedReasons } = walk.state;
-  const { failNode, resumePendingProjections, excludedByBranch, recordBranchSkip, recordCheckpointReplay } = walk;
+  const { outputs, checkpointRecords, scopeFor } = walk.state;
+  const { failNode, resumePendingProjections, excludedByBranch, recordBranchSkip, recordCheckpointReplay, recordConditionSkip } = walk;
   if (entry.deferred) {
     if (node.kind !== "task") throw new RunContinuationRefusedError("run-continuation-deferred-task-required");
     if (excludedByBranch(node)) {
@@ -52,7 +52,7 @@ async function replayCheckpoint(walk: Walk, node: RuntimeFlowNode, entry: Extrac
     }
     const scope = scopeFor(node.dependsOn);
     if (node.when !== undefined && !evaluateNodeCondition(node.when, scope)) {
-      skippedReasons.set(String(node.id), "condition-false");
+      recordConditionSkip(node);
       return;
     }
     const freshness = verifyReplay(walk, node, entry, scope);

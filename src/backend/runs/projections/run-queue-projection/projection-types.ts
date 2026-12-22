@@ -18,6 +18,7 @@ import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../../storage/sqlite/authority-repositories.js";
 import type { RunRecordService } from "../../lifecycle/run-record-service.js";
+import type { ReplayEvidenceSource } from "../run-state-presentation.js";
 
 export interface ServedSummaryQueries {
   withSnapshot<T>(read: () => T): T;
@@ -34,7 +35,7 @@ type CheckQueueDaySources = AuthorityDatabase["dashboard"]["checkQueueDaySources
 
 export interface QueueProjectionReadDeps {
   readonly reader: Pick<RunRecordService, "read" | "list" | "withRunTreeSnapshot"> & { readonly summaries?: ServedSummaryQueries; readonly dayRuns?: (day: string) => readonly RunRecord[] };
-  readonly authority: {
+  readonly authority: Pick<ReplayEvidenceSource, "readRunResult"> & {
     batchMemberRetryAvailable?(run: RunRecord): boolean;
     aggregateMemberRetryAvailable?(run: RunRecord): boolean;
     resumeAwaitsRetriedMembers?(runId: string): boolean;

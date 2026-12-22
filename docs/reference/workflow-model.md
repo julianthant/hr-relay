@@ -318,8 +318,9 @@ on later entries, including within a step. Generated start checks precede the fi
 Checks sourced by operation results follow that operation, including all leaves of a parallel
 entry. The resulting node sequence drives execution, continuation planning, and the shared Queue
 and Logs checklist. The declared Start groups still own picks and omission rules. The compiler
-derives the contract fingerprint from the declaration and memoizes one compiled value per
-definition.
+derives the contract fingerprint from the declaration and binds the effective execution sequence
+when it differs from the dependency-ordered sequence. Unchanged execution sequences retain their
+existing contract identity. The compiler memoizes one compiled value per definition.
 
 `CompiledWorkflow` contains `definition`, `descriptor`, `contracts`, and `storeNamespaces`.
 `composeWorkflowModule` drops unused stores, resolves required stores, places browser stores first,
@@ -718,7 +719,7 @@ an observation, and the sequencer's key and proof checks decide the replay. UNKN
 never authorize another submit.
 
 Completed tasks whose dependencies include a transaction wait for its authenticated semantic output
-before replay comparison, correction and hydration. Their current branch and condition still apply.
+before replay comparison, correction and hydration. Their current branch and condition still apply. A deferred replay whose condition evaluates false records a condition-false skip through the ordinary step settlement path.
 An authenticated closed not-run dependency remains absent for optional consumer bindings; it is
 not missing context. Original conditional skips are re-evaluated from the source's declared
 condition and authenticated dependency scope. An absent required gate result still refuses.

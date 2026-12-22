@@ -148,6 +148,10 @@ export function inspectStoredData<T>(inspect: () => T): T {
   }
 }
 
+export function isStoredRecordIntegrityFailure(error: unknown): error is Error {
+  return error instanceof Error && !isSqliteDamage(error) && storedDataFailedValidation(error);
+}
+
 export class CredentialContextRequiredError extends CatalogedError<"CREDENTIAL_CONTEXT_REQUIRED"> {
   constructor() {
     super("CREDENTIAL_CONTEXT_REQUIRED", { disposition: "failed", retryable: false, wireText: "catalog" });

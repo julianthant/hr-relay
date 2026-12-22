@@ -141,10 +141,16 @@ export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardC
   const grouped = groupSteps([...rowSteps(snapshot, client), ...decisionSteps(detail, sections), ...eventSteps(snapshot)], categoryOf);
   const stages = categories.map(category => timelineStage(category, grouped.find(({ nodeId }) => categoryOf(nodeId) === category)?.step));
   const lastReached = stages.findLastIndex(stage => stage.state !== "pending"
-    || stage.stepId !== undefined || stage.substeps.some(step => step.state !== "pending"));
+    || stage.substeps.some(step => step.state !== "pending"));
   const stoppedAtFailure = detail.header.status === "failed" && stages[lastReached]?.state === "failed";
-  const timeline = stages.map((stage, index) => stoppedAtFailure && index > lastReached
-    ? { ...stage, statusLabel: "Not reached" } : stage);
+  const timeline = stages.map((stage, index) => {
+    if (detail.header.status !== "failed") return stage;
+    if (stoppedAtFailure && index > lastReached) return { ...stage, statusLabel: "Not reached" };
+    if (stage.state !== "failed") return stage;
+    const lastMember = stage.substeps.findLastIndex(step => step.state !== "pending");
+    return { ...stage, substeps: stage.substeps.map((step, position) => position > lastMember
+      ? { ...step, statusLabel: "Not reached" } : step) };
+  });
   const recorded = grouped.length > 0 ? grouped.map(placed => namedStep(placed, categoryOf)) : heldSteps(detail.heldBeforeStart);
   const ucpathFindings = ucpathFindingsOf(snapshot);
   return { steps: [...recorded, ...closingSteps(detail, recorded)], timeline, ...(ucpathFindings === undefined ? {} : { ucpathFindings }) };

@@ -1,8 +1,15 @@
+import type { TimelineEventRecord } from "../../../models/events/timeline.js";
+import { timelineCheckpointReference } from "../../../models/events/timeline.js";
+import { RunResultRecordSchema, type RunResultRecord } from "../../../models/run/result.js";
+import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
+import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { SubjectCheckpointSource } from "./run-subject-title.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { assertRunStateFactOwner, type createRunStateFacts, type RunAdmissionFact, type RunStepFact } from "../../storage/sqlite/run-state-facts.js";
 import { nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
+import { isStoredRecordIntegrityFailure } from "../../storage/sqlite/authority-errors.js";
+import { ProjectionDegradedError } from "../commands/refusals.js";
 
 export interface StepPresentation {
   attempt: number;
@@ -47,23 +54,79 @@ export function runStatePresentation(run: RunRecord, source: Pick<ReturnType<typ
   return { admission, steps, revision: rows.length };
 }
 
-export function replaySourceOf(
-  checkpoints: SubjectCheckpointSource,
-  authority: RunRecord,
-  nodeId: string,
-): { attempt: number; claimGeneration?: number } | undefined {
-  const { lifecycle } = authority;
-  if (lifecycle.state !== "terminal" || lifecycle.outcome !== "done") return undefined;
-  const stored = checkpoints.latestCheckpoint(
-    authority.envelope.workflow,
-    authority.envelope.itemId,
-    nodeId, authority.envelope.runId,
-  );
-  if (stored === undefined) return undefined;
-  if (stored.runId === authority.envelope.runId) return undefined;
-  return {
-    attempt: stored.attempt,
-    ...(stored.claimGeneration === undefined ? {} : { claimGeneration: stored.claimGeneration }),
+export interface ReplayEvidenceSource {
+  readReplayEvent?(eventId: string, runId: string): TimelineEventRecord | undefined;
+  readRunResult?(runId: string): RunResultRecord | undefined;
+}
+
+export class RunReplayResultError extends ProjectionDegradedError {}
+
+function readReplayResult(source: ReplayEvidenceSource, runId: string) {
+  try {
+    const raw = source.readRunResult?.(runId);
+    return raw === undefined ? undefined : RunResultRecordSchema.parse(raw);
+  } catch (error) {
+    if (!isStoredRecordIntegrityFailure(error)) throw error;
+    throw new RunReplayResultError("run-replay-result-invalid", { cause: error });
+  }
+}
+
+function retainedDependencies(authority: RunRecord, source: ReplayEvidenceSource) {
+  const { envelope, completion } = authority;
+  if (completion?.kind !== "done") return [];
+  const result = readReplayResult(source, envelope.runId);
+  if (result === undefined) return [];
+  if (result.runId !== envelope.runId || result.workflowId !== envelope.workflow || result.attempt !== envelope.attempt
+    || result.descriptorVersion !== envelope.descriptorVersion || result.contractFingerprint !== envelope.contractFingerprint
+    || result.configFingerprint !== envelope.configFingerprint || result.configSnapshotId !== envelope.configSnapshotId
+    || result.resultDigest !== completion.resultDigest) throw new RunReplayResultError("run-replay-result-identity-mismatch");
+  return result.dependencies;
+}
+
+function replayedDependency(authority: RunRecord, dependency: ReturnType<typeof retainedDependencies>[number]) {
+  if (dependency.state !== "resolved") return undefined;
+  const { envelope, claimGeneration } = authority;
+  const checkpoint = dependency.checkpoint;
+  if (dependency.descriptorVersion !== envelope.descriptorVersion || dependency.contractFingerprint !== envelope.contractFingerprint) return undefined;
+  if (checkpoint.workflowId !== envelope.workflow || checkpoint.itemId !== envelope.itemId || checkpoint.attempt > envelope.attempt) return undefined;
+  if (checkpoint.runId !== envelope.runId || checkpoint.attempt !== envelope.attempt
+    || Number(checkpoint.claimGeneration) !== Number(claimGeneration)) {
+    return { attempt: checkpoint.attempt, claimGeneration: checkpoint.claimGeneration };
+  }
+  return undefined;
+}
+
+function authenticatedReplay(authority: RunRecord, source: ReplayEvidenceSource, nodeId: string) {
+  const { envelope, claimGeneration } = authority;
+  const { runId, workflow, attempt } = envelope;
+  const eventId = lifecycleCommandId("timeline-checkpoint-replayed", { runId, nodeId, claimGeneration });
+  const event = source.readReplayEvent?.(eventId, runId);
+  const payload = event?.payload;
+  if (event?.eventId !== eventId || event.source.kind !== "native" || event.workflow !== workflow
+    || event.scope.kind !== "run" || event.scope.runId !== runId || payload?.kind !== "checkpoint-replayed"
+    || payload.runId !== runId || payload.workflow !== workflow || payload.attempt !== attempt
+    || Number(payload.claimGeneration) !== Number(claimGeneration)) return undefined;
+  return payload.checkpoint;
+}
+
+export function replayPresentation(authority: RunRecord, source: ReplayEvidenceSource, readCheckpoints?: () => readonly RunCheckpointRecord[]) {
+  let dependencies: ReadonlyMap<string, ReturnType<typeof retainedDependencies>[number]> | undefined;
+  let checkpoints: ReadonlyMap<string, readonly RunCheckpointRecord[]> | undefined;
+  return (nodeId: string): { attempt: number; claimGeneration?: number } | undefined => {
+    dependencies ??= new Map(retainedDependencies(authority, source).map(entry => [entry.nodeId, entry]));
+    const dependency = dependencies.get(nodeId);
+    if (dependency !== undefined) return replayedDependency(authority, dependency);
+    if (source.readReplayEvent === undefined || readCheckpoints === undefined) return undefined;
+    checkpoints ??= Map.groupBy(readCheckpoints(), record => record.nodeId);
+    const candidates = checkpoints.get(nodeId)?.filter(record => record.attempt <= authority.envelope.attempt);
+    if (candidates === undefined || candidates.length === 0) return undefined;
+    const reference = authenticatedReplay(authority, source, nodeId);
+    if (reference === undefined || reference.nodeId !== nodeId || reference.workflowId !== authority.envelope.workflow
+      || reference.itemId !== authority.envelope.itemId || reference.attempt > authority.envelope.attempt) return undefined;
+    if (!candidates.some(record => record.descriptorVersion === authority.envelope.descriptorVersion
+      && record.contractFingerprint === authority.envelope.contractFingerprint
+      && canonicalJsonStringify(timelineCheckpointReference(record)) === canonicalJsonStringify(reference))) return undefined;
+    return { attempt: reference.attempt, claimGeneration: reference.claimGeneration };
   };
 }
 

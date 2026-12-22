@@ -13,7 +13,7 @@ import { flow } from "./flow.js";
 import { CompareReferenceFields, REFERENCE_LOOKUP_NODE, referenceComparisonForGate, referenceReviewId } from "../models/processing/workbooks/reference-fields.js";
 import type { TransactionEntry, ParallelEntry, RuntimeEntry, WorkflowTimelineTuple } from "./workflow-entries.js";
 import type { WorkflowDefinition } from "./workflow-definition.js";
-import { flattenEntries, entryNodeIds } from "./workflow-entry-graph.js";
+import { flattenEntries, entryNodeIds, dependencyOrderedIds } from "./workflow-entry-graph.js";
 
 import { REFERENCE_CHECK_STEP, isReferenceStage, referenceStageSource } from "./workflow-reference-stages.js";
 import { workflowContractFingerprint } from "./fingerprints.js";
@@ -268,16 +268,20 @@ export function compileTimeline(steps: readonly WorkflowTimelineTuple[], referen
 
 export function definitionFingerprint<Input extends z.ZodType, Result extends z.ZodType, Completion extends CompletionProgram | undefined>(
   definition: WorkflowDefinition<Input, Result, Completion>,
+  order: readonly RuntimeEntry[],
   dependencies: (entry: RuntimeEntry) => readonly string[],
   contracts: readonly (AnyReadTaskContract | AnyPrepareTaskContract | AnyCommitTaskContract)[],
 ) {
+  const authored = flattenEntries(definition.steps) as readonly RuntimeEntry[];
+  const previous = dependencyOrderedIds(authored);
   return workflowContractFingerprint({
+    ...(order.length === previous.length && order.every((entry, index) => entry.id === previous[index]) ? {} : { executionOrder: order.map(entry => entry.id) }),
     id: String(definition.id),
     version: definition.version,
     input: definition.input,
     canonicalInput: definition.canonicalInput,
     result: definition.result.schema,
-    graph: (flattenEntries(definition.steps) as readonly RuntimeEntry[]).map((entry) => ({ id: entry.id, kind: entry.kind, dependsOn: dependencies(entry) })),
+    graph: authored.map((entry) => ({ id: entry.id, kind: entry.kind, dependsOn: dependencies(entry) })),
     contracts,
     requiredWorkbookFields: definition.requiredWorkbookFields,
     workbookReference: definition.workbookReference,

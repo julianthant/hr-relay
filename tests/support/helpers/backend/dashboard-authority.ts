@@ -7,6 +7,7 @@ import type { AuthorityDatabase } from "../synthetic-database-admission.js";
 import { type RunSessionRecord } from "../../../../src/models/run/session.js";
 import { z } from "zod";
 import { NotificationRecordSchema } from "../../../../src/models/notifications/notifications.js";
+import type { RunResultRecord } from "../../../../src/models/run/result.js";
 import { type RunRecord } from "../../../../src/models/run/record.js";
 import { WorkerPoolRecordSchema, type WorkerPoolRecord } from "../../../../src/models/run/worker-pool.js";
 import { type RunEvidenceReceipt } from "../../../../src/models/trust/evidence.js";
@@ -25,6 +26,8 @@ export interface AuthorityFake {
   readonly records: Map<string, RunRecord>;
   readonly checkpoints: Map<string, RunCheckpointRecord>;
   getRun(runId: string): RunRecord | undefined;
+  readonly results: Map<string, RunResultRecord>;
+  readRunResult(runId: string): RunResultRecord | undefined;
   put(record: RunRecord): void;
   putCheckpoint(record: RunCheckpointRecord): void;
   listCheckpoints(workflowId: string, itemId: string): readonly RunCheckpointRecord[];
@@ -98,6 +101,7 @@ function workerState(records: AuthorityFake["records"]): Pick<AuthorityFake, "wo
 
 export function authorityFake(runStateFacts: AuthorityFake["runStateFacts"]): AuthorityFake {
   const records = new Map<string, RunRecord>();
+  const results = new Map<string, RunResultRecord>();
   const checkpoints = new Map<string, RunCheckpointRecord>();
   const failures = new Map<string, FailureRecord>();
   const receipts = new Map<string, RunEvidenceReceipt>();
@@ -108,6 +112,8 @@ export function authorityFake(runStateFacts: AuthorityFake["runStateFacts"]): Au
     `${workflowId}\u0000${itemId}\u0000${nodeId}`;
   return {
     records,
+    results,
+    readRunResult: id => results.get(id),
     runStateFacts,
     queueParents: queueParents(records),
     checkpoints,
