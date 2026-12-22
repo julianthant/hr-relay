@@ -1,6 +1,6 @@
 import { Bell, CheckCheck, Info, Mail, MailOpen, Trash2, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { EmptyState, IconButton, Popover, PopoverContent, PopoverTrigger, SegmentedChoice, Skeleton, StatusIcon, Tooltip } from "../../ds/ui.js";
+import { Banner, EmptyState, IconButton, Popover, PopoverContent, PopoverTrigger, SegmentedChoice, Skeleton, StatusIcon, Tooltip } from "../../ds/ui.js";
 import { dsFocus, dsIcon } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { useDashboardReadOnlyReason } from "../../state/client-context-model.js";
@@ -76,7 +76,8 @@ function NoticeList({ state, all, items, show, handlers }: Readonly<{
   state: NotificationsState; all: readonly NotificationItem[]; items: readonly NotificationItem[]; show: NotificationsShow; handlers: RowHandlers;
 }>) {
   if (state.state === "loading") return <LoadingRegion label="Loading notifications"><div aria-hidden className="notice-loading">{[0, 1, 2, 3].map(index => <Skeleton key={index} className="h-14" />)}</div></LoadingRegion>;
-  if (state.state === "unavailable") return <p role="alert" className="notice-message">Notifications unavailable. {state.reason}</p>;
+  if (state.state === "unavailable") return <EmptyState className="notice-empty" icon={<Bell aria-hidden className={dsIcon.lg} />}
+    title={<span role="alert">Notifications unavailable</span>} description={state.reason} />;
   const filtered = show === "unread" && all.length > 0;
   if (items.length === 0) return <EmptyState className="notice-empty" icon={<Bell aria-hidden className={dsIcon.lg} />} title={filtered ? "No unread notifications" : "No notifications"}
     description={filtered ? undefined : "Failed runs and runs waiting for you show up here."} />;
@@ -151,12 +152,12 @@ export function NotificationsPopover({ state, view: { open, onOpenChange, show, 
           }} disabled={reason !== undefined || clearable.length === 0} />
         </span>
       </header>
+      {reason !== undefined && <Banner tone="info" shape="band" title={reason} />}
       <div ref={scrollRef} className="notice-popover-scroll" onFocusCapture={event => {
         if (event.target instanceof HTMLElement) focusedRow.current = event.target;
       }}>
         <NoticeList state={state} all={all} items={items} show={show} handlers={rowHandlers} />
       </div>
-      {reason !== undefined && <p role="status" className="notice-status">{reason}</p>}
       {notice !== "" && <p role="status" className="notice-status">{notice}</p>}
       <p role="status" className={openError === undefined ? "sr-only" : "notice-status"}>{openError !== undefined && <span key={openError.revision}>{openError.message}</span>}</p>
     </PopoverContent>

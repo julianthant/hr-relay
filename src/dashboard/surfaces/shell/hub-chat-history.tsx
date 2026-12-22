@@ -1,6 +1,6 @@
 import { useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { History, Pencil, Plus, Trash2, X } from "lucide-react";
-import { Button, Dialog, DialogBody, DialogContent, DialogFooter, EmptyState, Input, SearchInput, SegmentedChoice } from "../../ds/ui.js";
+import { Banner, Button, Dialog, DialogBody, DialogContent, DialogFooter, EmptyState, Input, SearchInput, SegmentedChoice } from "../../ds/ui.js";
 import { useDashboardClient, useDashboardReadOnlyReason } from "../../state/client-context-model.js";
 import { AssistantServedActivity } from "./assistant-thread.js";
 import { chatAge, chatListView } from "./hub-shell-model.js";
@@ -59,7 +59,7 @@ export function ChatHistory({ heading, filter: [tab, setTab, query, setQuery], m
   </div></header>
   <div className="hub-history"><div className="hub-history-bar"><SearchInput aria-label={placeholder} placeholder={placeholder} value={query} onChange={event => setQuery(event.target.value)} />
     <SegmentedChoice hideLabel label="History" value={tab} options={HISTORY_TABS} onChange={setTab} /></div>
-    {reason !== undefined && <p className="hub-caption" role="status">{reason}</p>}
+    {reason !== undefined && <Banner tone="info" shape="band" title={reason} />}
     {tab === "chats" ? <div className="hub-transcript hub-chat-list" onKeyDown={moveChatFocus}>
       {model.error && <p role="alert" className="hub-caption">{model.error}</p>}
       {chatGroups(model, query, reason === undefined ? edit : undefined, onLeave)}

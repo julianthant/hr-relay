@@ -288,6 +288,11 @@ when it changes what the operator should do.
   sentence on one line (it truncates; the full text is its hover title), at most one small
   secondary button and an optional dismiss X. It has no red fill and no code
   (`ds/primitives/failure-notice.tsx`).
+- A read-only dashboard says "Sample dashboard is read-only." or "Dashboard environment is
+  unavailable." from `READ_ONLY_REASONS` (`state/dashboard-access-model.ts`), in an info `Banner`: a
+  band across the workspace, Sessions, Notifications and chat history, a card below a page title. A
+  second sentence says what the operator can still do. Disabled buttons use the first sentence as
+  their tooltip.
 - Never give `Banner` or `Notice` a danger tone, and keep their tone a literal
   (`tests/architecture/dashboard/dashboard-consistency.test.ts`).
 - Warnings and one-off results are toasts through `useToasts` or `Notice`: a title and at most one

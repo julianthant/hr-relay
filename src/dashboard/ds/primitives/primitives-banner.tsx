@@ -44,6 +44,7 @@ export function Banner({
   icon,
   action,
   className,
+  role,
 }: {
   tone?: DsBannerTone;
   shape?: DsBannerShape;
@@ -52,12 +53,13 @@ export function Banner({
   icon?: ReactNode;
   action?: ReactNode;
   className?: string;
+  role?: "presentation";
 }) {
   const spec = BANNER_TONE[tone];
   const Icon = spec.Icon;
   return (
     <HeroAlert.Root
-      role={spec.live}
+      role={role ?? spec.live}
       className={cn(
         "flex w-auto items-start gap-[var(--ds-space-base)] p-[var(--ds-space-cozy)] shadow-none",
         shape === "card" ? cn("border", dsRadius.md) : "rounded-none border-b",

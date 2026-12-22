@@ -138,7 +138,7 @@ it("disables Restart on a read-only session card with its sample reason", async 
   const restart = host.querySelector<HTMLButtonElement>('button[aria-label="Restart"]');
   assert.ok(restart);
   assert.equal(restart.disabled, true);
-  assert.match(host.textContent ?? "", /Sample dashboard is read-only/u);
+  assert.equal(host.querySelector('.session-body > [role="status"]')?.textContent, "Sample dashboard is read-only.");
   await settle(() => restart.click());
   assert.equal(controls, 0);
 });

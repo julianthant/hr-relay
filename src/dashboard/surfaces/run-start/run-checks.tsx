@@ -1,5 +1,5 @@
 import { Check, CircleAlert, TriangleAlert } from "lucide-react";
-import { Button, Spinner } from "../../ds/ui.js";
+import { Banner, Button, Spinner } from "../../ds/ui.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
@@ -25,11 +25,11 @@ export function RunChecksStage({ checks, onFix, onRecheck }: { checks: RunChecks
     <div className="launch-section-head">
       <div className="flex-wrap">
         <h3>Checks</h3>
-        <span role="status" className={checks.state === "checking" ? STATUS : checks.state === "sample-read-only" ? "basis-full text-body text-ui-secondary" : "sr-only"}>
+        <div role="status" className={checks.state === "checking" ? STATUS : checks.state === "sample-read-only" ? "basis-full" : "sr-only"}>
           {checks.state === "checking" && <><span aria-hidden><Spinner label="Checking" className={dsIcon.md} /></span><span className="sr-only">Checking</span></>}
-          {checks.state === "sample-read-only" && checks.message}
+          {checks.state === "sample-read-only" && <Banner tone="info" role="presentation">{checks.message}</Banner>}
           {checks.state === "ready" && (failedCheckSentence(checks) ?? (problems.length === 0 ? "All checks passed" : `${problems.length} ${problems.length === 1 ? "warning" : "warnings"}`))}
-        </span>
+        </div>
       </div>
     </div>
     {checks.state === "unavailable" && <UnavailableChecks message={checks.message} onRecheck={onRecheck} />}
