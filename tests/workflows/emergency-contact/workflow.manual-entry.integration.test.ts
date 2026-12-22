@@ -118,7 +118,8 @@ it("refuses empty approval with a plain sentence and keeps the manual-entry revi
 });
 
 async function assertManualEntryPreview(f: Awaited<ReturnType<typeof world.fixture>>, member: RunRecord, resumed: boolean) {
-  const result = f.database.authority.runResults.get(f.parentRun.envelope.runId); assert.ok(result);
+  const result = f.database.authority.runResults.get(f.parentRun.envelope.runId);
+  assert.ok(result);
   assert.equal(RunDelegatedDryRunPreviewResultSchema.parse(result.result.value).externalCommit, "none");
   assert.deepEqual(f.database.authority.writeIntents.listByRun(member.envelope.runId), []);
   if (resumed) {
@@ -127,15 +128,18 @@ async function assertManualEntryPreview(f: Awaited<ReturnType<typeof world.fixtu
     assert.equal(f.ocrCalls(), 0);
     return;
   }
-  const descriptor = DESCRIPTORS.find(entry => entry.id === "emergency-contact"); assert.ok(descriptor);
+  const descriptor = DESCRIPTORS.find(entry => entry.id === "emergency-contact");
+  assert.ok(descriptor);
   const original = EmergencyContactInputSchema.parse(f.parentRun.input.parsed.value);
   assert.equal(original.fileName, "source.pdf");
-  const source = f.database.authority.runs.get(f.parentRun.envelope.runId); assert.ok(source);
+  const source = f.database.authority.runs.get(f.parentRun.envelope.runId);
+  assert.ok(source);
   const rerun = f.canonical.start(descriptor, { ...original, roster: null, readingId: randomUUID() }, { dryRun: true,
     ...(f.workbookReferences === undefined ? {} : { workbookReferences: f.workbookReferences }),
     rerunSource: { runId: source.envelope.runId, expectedVersion: source.version, intent: "rerun", selectedStepKeys: descriptor.timeline.map(step => step.key) } });
   await f.canonical.execute(rerun, new AbortController().signal);
-  const child = f.database.authority.runs.listChildren(rerun.envelope.runId).find(run => run.envelope.workflow === "ocr"); assert.ok(child);
+  const child = f.database.authority.runs.listChildren(rerun.envelope.runId).find(run => run.envelope.workflow === "ocr");
+  assert.ok(child);
   assert.deepEqual(OcrInputSchema.parse(child.input.parsed.value).document, original.document);
   assert.ok(child.lifecycle.state === "parked-gate" && child.lifecycle.gateId === "approve-records", JSON.stringify(child.lifecycle));
   assert.deepEqual(f.database.authority.runs.get(source.envelope.runId), source);
