@@ -152,9 +152,9 @@ export function activatePerson(ctx: SessionContext, profileId: string): ActivePr
     || (row.registration.onboardingCompletion === undefined && !row.registration.workspace)) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
   try {
     const active = activate(ctx, profileId);
-    storeFor(ctx, profileId).read();
     const leftover = reenrolmentFor(ctx, profileId);
-    if (leftover?.abort !== undefined && leftover.commit === undefined) discardDuoReenrol(ctx, leftover);
+    if (leftover?.abort !== undefined && leftover.commit === undefined) discardDuoReenrol(ctx, leftover, true);
+    storeFor(ctx, profileId).read();
     const token = randomUUID();
     ctx.sessions.set(token, active);
     return { state: "active", token, epoch: active.epoch, profileId };

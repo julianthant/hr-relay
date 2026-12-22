@@ -40,9 +40,9 @@ export function abortDuoReenrol(ctx: SessionContext, operation: DuoReenrolOperat
   return aborted;
 }
 
-export function discardDuoReenrol(ctx: SessionContext, operation: DuoReenrolOperation): void {
+export function discardDuoReenrol(ctx: SessionContext, operation: DuoReenrolOperation, exactStages = false): void {
   const aborted = abortDuoReenrol(ctx, operation);
-  duoStore(ctx, aborted.profileId).discardDraft(aborted.draft.accountId);
+  duoStore(ctx, aborted.profileId).discardDraft(aborted.draft.accountId, exactStages);
   deleteOperation(ctx, aborted.operationId);
 }
 

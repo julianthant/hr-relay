@@ -77,14 +77,14 @@ function bindAuthenticateReadHead({ binding }: CredentialAccessState) {
 
 function bindReadHead({ canonical, operationPath, headPath, assertRead, assertAccess, ownedStages, ancestry, authenticateReadHead, generation }:
   CredentialAccessState & { assertAccess: () => void; authenticateReadHead: ReturnType<typeof bindAuthenticateReadHead> }) {
-  return function readHead(prior?: ReadHeadProof) {
+  return function readHead(prior?: ReadHeadProof, abandonedStages?: ReadonlySet<string>) {
     return withOperationProof(() => {
       assertRead();
       assertAccess();
       if (readPrivateFile(operationPath, { label: "lock", maxBytes: 100 * 1024 * 1024 }) !== undefined) throw new CanonicalCredentialError("CREDENTIAL_BUSY");
       const file = readPrivateFile(headPath, { label: "lock", maxBytes });
       const { head, key } = authenticateReadHead(file, prior);
-      inspectCanonicalNamespace({ paths: canonical, head, key, owned: ownedStages, assertCurrent: assertAccess, ancestry });
+      inspectCanonicalNamespace({ paths: canonical, head, key, owned: ownedStages, assertCurrent: assertAccess, ancestry, ...(abandonedStages === undefined ? {} : { abandonedStages }) });
       if (generation.current !== undefined
         && (head.generation !== generation.current.generation || head.key.keyId !== generation.current.keyId)) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
       generation.current ??= { generation: head.generation, keyId: head.key.keyId };
@@ -94,14 +94,14 @@ function bindReadHead({ canonical, operationPath, headPath, assertRead, assertAc
 }
 
 function bindRead({ paths, ancestry, readHead, translate }: CredentialAccessState & { readHead: ReturnType<typeof bindReadHead>; translate: ReturnType<typeof bindTranslate> }) {
-  return function read(kind: CanonicalCredentialKind): CanonicalCredentialRecord | undefined {
+  return function read(kind: CanonicalCredentialKind, abandonedStages?: ReadonlySet<string>): CanonicalCredentialRecord | undefined {
     return withOperationProof(() => {
-      const proof = readHead();
+      const proof = readHead(undefined, abandonedStages);
       if (!noSymlinkAncestry(dirname(paths[kind]), ancestry)) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
       const file = readPrivateFile(paths[kind], { label: "protected.json", maxBytes });
       if (file === undefined) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
       const record = open(proof.head, proof.key, kind, file.bytes);
-      try { readHead(proof); } catch (error) { translate(error); }
+      try { readHead(proof, abandonedStages); } catch (error) { translate(error); }
       return record;
     });
   };

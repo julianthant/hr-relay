@@ -6,7 +6,7 @@ import { withOperationProof } from "./credential-safe-file.js";
 import { readStoredDuoRecord, encode, digest, duoSettingsKeyId } from "./canonical-credential-crypto.js";
 import { PLATFORM_DUO_MIGRATION_OWNER, reenrolStagePath } from "./canonical-credential-paths.js";
 import { publishable, removalRecord, type DuoRecords } from "./canonical-duo-records.js";
-import { CanonicalCredentialError } from "./canonical-credential-errors.js";
+import { CanonicalCredentialError, type CanonicalCredentialRecord } from "./canonical-credential-errors.js";
 
 function platformMigration({ canonical, read, readHead, locked, retireHead, publishDuo, finishDuoRemoval, translate }: DuoRecords) {
   return {
@@ -148,7 +148,7 @@ function duoReservations({ canonical, read, readDuo, locked, publishDuo, assertR
 
 function duoDiscard({ canonical, read, readHead, locked, retireHead, publishDuo, assertReenrolAccount, translate }: DuoRecords) {
   return {
-    discardDuoDraft(accountId: string): void {
+    discardDuoDraft(accountId: string, validateProtected?: (record: CanonicalCredentialRecord | undefined) => unknown): void {
       try {
         const owner = z.uuid().parse(accountId);
         locked(() => {
@@ -167,7 +167,7 @@ function duoDiscard({ canonical, read, readHead, locked, retireHead, publishDuo,
           if (!publishable({ ...head, retired: [...head.retired, ...draft] }, kept)) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
           retireHead(head, key, draft, reenrolStagePath(canonical, owner, "head"));
           publishDuo(revision, kept, reenrolStagePath(canonical, owner, "duo"));
-        }, true);
+        }, validateProtected === undefined ? true : { owner, validateProtected });
       } catch (error) { return translate(error); }
     },
   };
