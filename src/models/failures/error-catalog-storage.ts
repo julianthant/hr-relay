@@ -89,6 +89,7 @@ export const STORAGE_ERRORS = Object.freeze({
   WORKBOOK_MERGE_INVALID: catalogEntry("These spreadsheets cannot merge that way. Check their types, layouts and keys.", EmptyParametersSchema),
   WORKBOOK_ACTION_RETIRED: catalogEntry("This spreadsheet action was retired.", EmptyParametersSchema),
   WORKBOOK_ROW_CHOICE_UNAVAILABLE: catalogEntry("No matching row is in this run’s worksheets. Review the workbook first.", EmptyParametersSchema),
+  WORKBOOK_RUN_OUTDATED: catalogEntry("This run was started under an earlier version. Cancel it and start it again.", EmptyParametersSchema),
   WORKBOOK_REVISION_UNAVAILABLE: catalogEntry("This saved workbook version cannot be rebuilt.", EmptyParametersSchema),
   WORKBOOK_SYNC_LINK_REQUIRED: catalogEntry("Link a SharePoint workbook before syncing.", EmptyParametersSchema),
   WORKBOOK_SYNC_CONTEXT_CHANGED: catalogEntry("The profile, settings or credentials changed during Sync. Start Sync again.", EmptyParametersSchema),
