@@ -13,6 +13,7 @@ import { deriveIdempotencyKeyDigest, IdempotencyKeySchema, WriteIntentRecordSche
 import { TaskError } from "../../../../workflow-kit/errors.js";
 import { readRunCheckpoint } from "../../../storage/sqlite/run-continuation.js";
 import { currentBuildId } from "../../build-id.js";
+import { RunCancellationRequestedError } from "../../execution/run-execution-outcome.js";
 import { requestedParkedWriteRecheck, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { decideDurableIntent } from "../../policies/durable-intent.js";
 import type { recoverOwnIntent } from "./inline-write-recovery.js";
@@ -21,7 +22,7 @@ import { parseMatchingProof, type createTransactionProbe } from "./transaction-p
 import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import type { createWriteSettlement } from "./write-settlement.js";
 
-type AdmissionDeps = Pick<WriteSequencerDependencies, "authority" | "clock" | "ids">;
+type AdmissionDeps = Pick<WriteSequencerDependencies, "authority" | "clock" | "ids" | "lifecycle">;
 type AdmissionPorts = Readonly<{
   systemOf: (taskId: string) => BrowserSystemId;
   recoverOwnIntent: (input: Parameters<typeof recoverOwnIntent>[2]) => ReturnType<typeof recoverOwnIntent>;
@@ -245,6 +246,7 @@ async function decideExistingWrite(deps: AdmissionDeps, ports: AdmissionPorts, i
       ...(absenceOperator === undefined ? {} : { absenceOperator }),
     });
     if (recovery.disposition !== "retry-after-read") return completed(recovery);
+    if (deps.lifecycle.stopBeforeWrite({ runId: envelope.runId, claim: context.claim })) throw new RunCancellationRequestedError("cancelled");
     durable = recovery.intent;
     resolvedProbeAt = recovery.probeCompletedAt;
   }

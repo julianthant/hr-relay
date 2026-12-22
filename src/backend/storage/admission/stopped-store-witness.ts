@@ -139,12 +139,12 @@ export function bindConversionStoreWitness(store: Store, capturedKey: Buffer, pr
   settle(paths, observed, null);
   return current(store, paths);
 }
-export function requireStoreWitness(store: Store, livePath?: string): StoreWitness {
+export function requireStoreWitness(store: Store, livePath?: string, readMeta = (path: string) => withReadonlyAuthoritySnapshot(path, readMetaRow)): StoreWitness {
   const paths = files(store);
   return withPrivateFileLock(store.control, paths.lock, () => {
     const image = current(store, paths);
     if (livePath) {
-      const meta = withReadonlyAuthoritySnapshot(livePath, readMetaRow);
+      const meta = readMeta(livePath);
       if (meta.authority_generation !== image.generation || meta.schema_version !== image.schemaVersion) throw new StoreWitnessRefused("generation");
     }
     return image;

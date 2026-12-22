@@ -18,6 +18,7 @@ import type { RunDetailQueryDeps } from "../run-detail-types.js";
 import { descriptorRuntimeNodes } from "../../../../workflow-kit/workflow.js";
 import type { ActionDescriptorWire } from "../../../../models/dashboard/actions.js";
 import { parkedWriteRecordId } from "../../decisions/decision-catalog.js";
+import { hasStoppedCascadeAncestor } from "../../lifecycle/run-claim-admission.js";
 
 import type { CommandAuditRecord } from "../../../../rules/commands/commands.js";
 import { parkedWriteDecision } from "./parked-write-decision.js";
@@ -118,7 +119,8 @@ export function readParkedWrite(deps: RunDetailQueryDeps, authority: RunRecord) 
   const absence = contracts.map(contract => contract.idempotency.recoveryAbsence).find(policy => policy.kind === "unprovable");
   const cannotSettle = authority.envelope.buildId !== currentBuildId() || descriptor?.version !== authority.envelope.descriptorVersion
     || descriptor?.contractFingerprint !== authority.envelope.contractFingerprint || savedStaysParked(authority, intent, transactions);
-  return { ...source, ...event, descriptor, workflowAvailable, acceptsTransactionId, absence, savedStaysParked: cannotSettle };
+  const batchStopped = source.repositories !== undefined && hasStoppedCascadeAncestor(source.repositories, authority);
+  return { ...source, ...event, batchStopped, descriptor, workflowAvailable, acceptsTransactionId, absence, savedStaysParked: cannotSettle };
 }
 
 export type ParkedWrite = ReturnType<typeof readParkedWrite>;
@@ -157,12 +159,12 @@ export function parkedCheck({ deps, authority, intent, repositories, native, des
   return check;
 }
 
-export function parkedPermissions({ absence, readBack, descriptor, repositories, authority, intent, savedStaysParked }: ParkedWrite) {
+export function parkedPermissions({ absence, readBack, descriptor, repositories, authority, intent, savedStaysParked, batchStopped }: ParkedWrite) {
   const canFileAgain = !readBack || (descriptor !== undefined && repositories !== undefined
     && evaluateWriteResolutionBinding({ arm: "operator-confirmed-absent", descriptor, run: authority, intent, repositories }).state !== "incompatible");
   const canMarkFailed = readBack && descriptor !== undefined && descriptor.version === authority.envelope.descriptorVersion
     && descriptor.contractFingerprint === authority.envelope.contractFingerprint;
-  return { canFileAgain: absence === undefined && canFileAgain, canMarkFailed, readBack, savedStaysParked };
+  return { canFileAgain: absence === undefined && canFileAgain, canMarkFailed, readBack, savedStaysParked, batchStopped };
 }
 
 export function parkedDetail(context: ParkedWrite, check: ReturnType<typeof parkedCheck>,
@@ -193,7 +195,7 @@ export function parkedDetail(context: ParkedWrite, check: ReturnType<typeof park
     subject: workflowAvailable ? parkedWriteSubject(intent.bindingProof) : { state: "unavailable" },
     proofContract: parkedWriteProofContract(deps, authority, intent),
     actions,
-    decision: parkedWriteDecision({ taskId: intent.taskId, system: intent.system, parkedCode: intent.parkedCode, acceptsTransactionId, readBack,
+    decision: parkedWriteDecision({ taskId: intent.taskId, system: intent.system, parkedCode: intent.parkedCode, acceptsTransactionId, readBack, batchStopped: context.batchStopped,
       ...(!workflowAvailable || hasProtectedTransactionInput(authority) || intent.occurrence !== undefined ? {} : { recordId: parkedWriteRecordId(intent.taskId, intent.idempotencyKey) }) }, actions),
   });
 }

@@ -16,6 +16,7 @@ window.
 3. The sidecar reports its `127.0.0.1` address, and the shell opens one sandboxed window that loads
    the dashboard from it.
 4. On quit, the shell sends a stop request and waits for the sidecar's stop receipt.
+5. If the last quit missed its backup, the window says that Relay is saving it before the dashboard opens.
 
 - The backend needs Node 26, which is newer than the Node inside Electron, so it runs beside the
   shell as a separate process.

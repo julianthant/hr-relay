@@ -95,7 +95,9 @@ function listRunResumes(connection: CommandConnection, runId: string, expectedVe
     .map(row => parseCommand(commandFromRow(row)));
 }
 
-function listRunCommands(connection: CommandConnection, type: "bump" | "pause", runId: string) {
+const WRITE_ANSWERS = ["recheck-write", "resolve-write-absent", "fail-read-back"] as const;
+
+function listRunCommands(connection: CommandConnection, type: "bump" | "pause" | (typeof WRITE_ANSWERS)[number], runId: string) {
   return connection.prepare(`SELECT * FROM commands WHERE family='run'
           AND json_extract(request_json,'$.type')=? AND json_extract(request_json,'$.target.runId')=? ORDER BY id`)
     .all(type, RunIdSchema.parse(runId)).map(row => parseCommand(commandFromRow(row)));
@@ -231,6 +233,7 @@ export function createCommandJournalRepositories(connection: CommandConnection):
       listRunResumes: (runId: string, expectedVersion: number) => listRunResumes(connection, runId, expectedVersion),
       listRunBumpCommands: (runId: string) => listRunCommands(connection, "bump", runId),
       listRunPauses: (runId: string) => listRunCommands(connection, "pause", runId),
+      listRunWriteAnswers: (runId: string) => WRITE_ANSWERS.flatMap(type => listRunCommands(connection, type, runId)),
       assertIdentity: (input: unknown, parentCommandId?: string) => { assertCommandIdentity(connection, AuthorityCommandRecordSchema.parse(input), parentCommandId); },
       insert: (input: unknown, parentCommandId?: string) => insertCommand(connection, input, parentCommandId),
       get: (commandId: string) => getCommand(connection, commandId),
