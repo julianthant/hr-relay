@@ -99,12 +99,14 @@ function bindClearReenrolStages({ canonical, directory, ancestry, paths, read }:
       if (current === undefined || !sameDirectory(current.identity, stage.identity) || !current.bytes.equals(stage.bytes)) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
     }
     for (const [path, stage] of captured) {
-      removeExactPath(path, stage.identity, false, "credential-reenrol-stage-changed"); fsyncPath(dirname(path));
+      removeExactPath(path, stage.identity, false, "credential-reenrol-stage-changed");
+      fsyncPath(dirname(path));
     }
   };
 }
 
-function bindLocked({ epoch, assertRead, assertAccess, assertCurrent, directory, binding, clearReenrolStages, admission }: CredentialAccess & { clearReenrolStages: (discard?: RecordedDiscard) => void }) {
+function bindLocked({ epoch, assertRead, assertAccess, assertCurrent, directory, binding, clearReenrolStages, admission }:
+  CredentialAccess & { clearReenrolStages: (discard?: RecordedDiscard) => void }) {
   return function locked<T>(body: () => T, reenrol: boolean | RecordedDiscard = false): T {
     if (reenrol) { assertRead(); assertAccess(); } else assertCurrent();
     const before = epoch.value;

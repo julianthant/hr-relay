@@ -148,7 +148,10 @@ function discardRecordedDraft(owner: DuoAccess["owner"], accountId: string): voi
   const refused: { hold?: CredentialMaintenanceHold } = {};
   const validateProtected = (record: CanonicalCredentialRecord | undefined): void => {
     try { parseProtectedRecord(record); }
-    catch (error) { if (error instanceof CredentialMaintenanceHold) refused.hold = error; throw error; }
+    catch (error) {
+      if (error instanceof CredentialMaintenanceHold) refused.hold = error;
+      throw error;
+    }
   };
   try { owner.discardDuoDraft(accountId, validateProtected); }
   catch (error) {

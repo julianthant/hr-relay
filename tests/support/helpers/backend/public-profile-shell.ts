@@ -25,9 +25,8 @@ export async function composeDashboardApplication(input: Parameters<typeof compo
     const owner = capture.mock.results.findLast(result => result.type === "return" && result.value.machine === admission);
     if (owner?.type !== "return") throw new Error("missing dashboard fixture owner");
     applications.set(app.port, { ctx: owner.value, draft: session.draft() });
-    return { ...app, async stop() {
-      try { await app.stop(); } finally { applications.delete(app.port); }
-    } };
+    let stopping: Promise<void> | undefined;
+    return { ...app, stop: () => stopping ??= app.stop().finally(() => { applications.delete(app.port); }) };
   } finally { capture.mockRestore(); }
 }
 

@@ -295,7 +295,11 @@ function damagedProtectedRecords(f: Leftover) {
       }) },
       { name: "older schema", code: "CREDENTIAL_CONVERSION_REQUIRED", bytes: resealed(document => ({ ...document, schemaVersion: 4 })) },
     ] satisfies readonly Readonly<{ name: string; code: string; bytes?: Buffer }>[] };
-  } finally { unregisterBoundProfile(owner); owner.release(); machine.release(); }
+  } finally {
+    unregisterBoundProfile(owner);
+    owner.release();
+    machine.release();
+  }
 }
 
 function deselect(f: Leftover) {
@@ -422,7 +426,11 @@ it("a sign-in resumes a leftover discard stopped after its head publish on a rec
         authenticator: { ...ready.authenticator, transport: "internal" } }] };
     }, "duo");
     assert.match(JSON.stringify(readAuthenticatedCredentialFixture(machine.stateRoot, f.active.profileId, "duo")), /"internal"/u);
-  } finally { unregisterBoundProfile(owner); owner.release(); machine.release(); }
+  } finally {
+    unregisterBoundProfile(owner);
+    owner.release();
+    machine.release();
+  }
   deselect(f);
   const booted = await boot(f);
   const rename = fs.renameSync;

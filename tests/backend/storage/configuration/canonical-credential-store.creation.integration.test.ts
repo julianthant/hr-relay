@@ -36,10 +36,10 @@ it.skipIf(process.platform !== "linux")("refuses an adjacent high-ID credential 
   } finally { restore(); await f.close(); }
 });
 
-for (const target of ["credentials", "pepper", "database"] as const) it.skipIf(process.platform !== "linux")(`finishes signup with exact high-ID ${target} witnesses`, async () => {
+for (const target of ["credentials", "seal", "database"] as const) it.skipIf(process.platform !== "linux")(`finishes signup with exact high-ID ${target} witnesses`, async () => {
   const f = await createBoundProfileFixture({ pending: "onboarding" });
   const machine = join(f.machine.stateRoot, "machine"), publicationPath = join(f.workspace, ".tracker", "control", "profile-publication.json");
-  const restore = forceExactFileMetadata(path => target === "pepper" ? path === join(machine, "authority-seal-key")
+  const restore = forceExactFileMetadata(path => target === "seal" ? path === join(machine, "authority-seal-key")
     : target === "database" ? path.startsWith(f.path) : path.startsWith(join(f.stateRoot, "credentials"))
       || path.startsWith(join(machine, "credential-keys")) || path.startsWith(join(machine, "duo-credentials")));
   const rename = fs.renameSync;
@@ -55,8 +55,14 @@ for (const target of ["credentials", "pepper", "database"] as const) it.skipIf(p
   try {
     assert.equal((await f.finish()).state, "active");
     assert.ok(witnessed);
-    const journal = witnessed as { credentials: { head: { inode: number | string }; files: { inode: number | string }[] }; pepper: { inode: number | string }; databases: { file?: { inode: number | string } }[] };
-    const identities = target === "pepper" ? [journal.pepper] : target === "database" ? journal.databases.flatMap(row => row.file === undefined ? [] : [row.file]) : [journal.credentials.head, ...journal.credentials.files];
+    const journal = witnessed as {
+      credentials: { head: { inode: number | string }; files: { inode: number | string }[] };
+      seal: { inode: number | string };
+      databases: { file?: { inode: number | string } }[];
+    };
+    const identities = target === "seal" ? [journal.seal] : target === "database"
+      ? journal.databases.flatMap(row => row.file === undefined ? [] : [row.file])
+      : [journal.credentials.head, ...journal.credentials.files];
     assert.ok(identities.length > 0);
     for (const identity of identities) { assert.equal(typeof identity.inode, "string"); assert.ok(BigInt(identity.inode) > 2n ** 53n); }
     assert.ok(restore.observations.some(observation => observation.source === "descriptor" && observation.inode > 2n ** 53n));
