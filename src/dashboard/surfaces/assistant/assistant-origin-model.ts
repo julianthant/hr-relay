@@ -36,7 +36,7 @@ export function sentScreen(view: AssistantView | undefined): AssistantScreen | u
   return view !== undefined && isScreen(view) ? view : undefined;
 }
 
-export function subjectRunId(subjectRef: string | undefined): string | undefined {
+function subjectRunId(subjectRef: string | undefined): string | undefined {
   if (subjectRef === undefined) return undefined;
   const match = /^run_(.+)_\d+$/u.exec(subjectRef);
   return match?.[1] ?? subjectRef;

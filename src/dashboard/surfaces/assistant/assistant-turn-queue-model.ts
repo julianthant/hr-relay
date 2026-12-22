@@ -73,27 +73,28 @@ const sendKey = ({ message, attachments = [] }: Pick<Enqueue['request'], 'messag
   JSON.stringify([message, attachments]);
 
 function newEnqueue(ctx: ControllerContext, request: Pick<Enqueue['request'], 'message' | 'approvalMode' | 'attachments' | 'screen' | 'subjectRef'>, revisions: Revisions): Enqueue {
-  const { history, conversationId, state: { turnQueue } } = ctx;
-  if (turnQueue === undefined || history === undefined) throw new Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
-  return { operation: 'enqueue', expectedQueueRevision: revisions.queue ?? turnQueue.revision, request: {
-    conversationId, expectedRevision: revisions.conversation ?? history.revision(), messageId: crypto.randomUUID(), ...request,
+  const { conversationId, state: { turnQueue } } = ctx;
+  const { conversation: expectedRevision, queue } = revisions;
+  if (turnQueue === undefined || expectedRevision === undefined) throw new Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
+  return { operation: 'enqueue', expectedQueueRevision: queue ?? turnQueue.revision, request: {
+    conversationId, expectedRevision, messageId: crypto.randomUUID(), ...request,
   } };
 }
 
-type ServedQueue = Readonly<{ revision: () => number | undefined; refresh: () => Promise<AssistantM1ConversationWire | undefined> }>;
+type ServedQueue = Readonly<{ displayedRevision: () => number | undefined; refresh: () => Promise<AssistantM1ConversationWire | undefined> }>;
 
 async function resolveUnresolved(
   previous: Enqueue,
   sameRequest: boolean,
   served: ServedQueue,
   onClear: (settled: boolean) => void,
-): Promise<Revisions> {
+): Promise<number> {
   const view = await served.refresh().catch(() => { throw new AssistantTurnDeliveryUnknown(); });
   if (view?.turnQueue === undefined) throw new AssistantTurnDeliveryUnknown();
   const settled = readbackSettled(previous, view);
   onClear(settled);
   if (settled && sameRequest) throw new CatalogedError('ASSISTANT_EARLIER_MESSAGE_RECEIVED', { disposition: 'refused', retryable: true, wireText: 'catalog' });
-  return { conversation: view.revision, queue: view.turnQueue.revision };
+  return view.turnQueue.revision;
 }
 
 function finishEnqueue(tracking: QueueTracking, messageId: string, settled: boolean): void {
@@ -110,13 +111,11 @@ function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: 
     const request = { message, approvalMode, ...(screen === undefined ? {} : { screen }), ...(subjectRef === undefined ? {} : { subjectRef }), ...(attachments.length === 0 ? {} : { attachments }) };
     const previous = unresolved.current;
     const sameRequest = previous !== undefined && sendKey(previous.request) === sendKey(request);
-    let revisions: Revisions = { conversation: served.revision() };
-    if (previous !== undefined) {
-      revisions = await resolveUnresolved(previous, sameRequest, served, settled => {
-        finishEnqueue(tracking, previous.request.messageId, settled);
-      });
-    }
-    const submitted = newEnqueue(ctx, request, revisions);
+    const conversation = served.displayedRevision();
+    const queue = previous === undefined ? undefined : await resolveUnresolved(previous, sameRequest, served, settled => {
+      finishEnqueue(tracking, previous.request.messageId, settled);
+    });
+    const submitted = newEnqueue(ctx, request, { conversation, queue });
     const { messageId } = submitted.request;
     unresolved.current = submitted;
     pending.add(messageId);
@@ -162,7 +161,7 @@ export function createTurnQueue(ctx: ControllerContext) {
   }
   return {
     refreshQueue,
-    enqueue: createEnqueue(ctx, tracking, change, { revision: () => shown?.revision, refresh: () => refreshQueue(new AbortController().signal) }),
+    enqueue: createEnqueue(ctx, tracking, change, { displayedRevision: () => shown?.revision ?? history?.revision(), refresh: () => refreshQueue(new AbortController().signal) }),
     editQueued: (messageId: string, message: string) => change({ ...revised(messageId), operation: 'edit', message }),
     removeQueued: (messageId: string) => change({ ...revised(messageId), operation: 'remove' }).then(() => {
       tracking.pending.delete(messageId);
