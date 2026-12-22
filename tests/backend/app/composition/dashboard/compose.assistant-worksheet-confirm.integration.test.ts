@@ -36,7 +36,7 @@ function scriptModel({ transport }: ServedAssistantFixture, answerChecks = true)
     } });
     return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } });
   });
-  return { seen, hold(until: Promise<void> | undefined) { held = until; } };
+  return { seen, hold: (until: Promise<void>) => { held = until; } };
 }
 
 const oneRow = (fixture: ServedAssistantFixture) => fixtureRoster(fixture, [[[EID, 'Fixtureworker, One']]]);
@@ -52,7 +52,7 @@ function checkService({ context, clock, transport }: ServedAssistantFixture, por
   let service = create();
   const door: ReturnType<typeof clientDoor> = { history: async operation => service.history(operation),
     respond: request => service.respond(request, new AbortController().signal) };
-  return { door, service: () => service, restart() { service = create(); } };
+  return { door, service: () => service, restart: () => { service = create(); } };
 }
 
 it('starts nothing for a yes that follows an unrelated message or a finished check', async () => {
