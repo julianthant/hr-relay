@@ -23,7 +23,9 @@ shutdown seals the stopped image again under exclusive custody.
 
 Writable admission and lost-store recovery require the exact enrolled person ID. Only initial
 publication or recovery of that verified transition can create the marker. Writable admission
-also checks the current publication and generation. An interrupted transition
+also checks the current publication and generation. While the dashboard runs, admission reads the
+generation in one SQLite read, because a checkpoint rewrites the database and WAL files without
+changing what they hold. It still refuses a replaced file. An interrupted transition
 requires an intact source proving the old or new image. If the source is lost mid-transition,
 Relay holds the person. It cannot infer which writes committed from a stale lock.
 Stopped login conversion reports `initial-enrollment-interrupted` for an authenticated pending first
