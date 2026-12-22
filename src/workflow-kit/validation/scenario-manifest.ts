@@ -22,6 +22,7 @@ export const INTEGRATION_SCENARIO_FILES = [
   "tests/workflows/person-lookup/workflow.scenarios.integration.test.ts",
   "tests/workflows/person-lookup/workflow.reference-check.integration.test.ts",
   "tests/workflows/ucpath-check/workflow.test.ts",
+  "tests/workflows/ucpath-transaction-lookup/workflow.test.ts",
   "tests/workflows/work-study/workflow.reference-check.integration.test.ts",
   "tests/workflows/separations/workflow.reference-check.integration.test.ts",
   "tests/workflows/onboarding/workflow.reference-check.integration.test.ts",
@@ -109,6 +110,7 @@ export const DECLARED_SCENARIO_MANIFEST = deepFreeze(ExecutableScenarioSpecSchem
   { scenarioId: "i9-lookup/ambiguous", file: I9_LOOKUP_FILE },
   { scenarioId: "i9-lookup/read-failed", file: I9_LOOKUP_FILE },
   { scenarioId: "ucpath-check/job-row", file: "tests/workflows/ucpath-check/workflow.test.ts" },
+  { scenarioId: "ucpath-transaction-lookup/search", file: "tests/workflows/ucpath-transaction-lookup/workflow.test.ts" },
   { scenarioId: "ucpath-check/transaction", file: "tests/workflows/ucpath-check/workflow.test.ts" },
   { scenarioId: "ucpath-check/emergency-contacts", file: "tests/workflows/ucpath-check/workflow.test.ts" },
 

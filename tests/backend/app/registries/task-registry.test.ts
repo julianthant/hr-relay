@@ -30,7 +30,6 @@ describe("Person Lookup task implementations", () => {
         "i9/verify-profile",
         "i9/verify-remote-record",
         "kuali/match-separation-finalization",
-
         "kuali/read-separation-document",
         "kuali/save-separation-finalization",
         "kuali/search-separation-action",
@@ -79,6 +78,7 @@ describe("Person Lookup task implementations", () => {
         "ucpath/search-person-match",
         "ucpath/search-person-org",
         "ucpath/search-person-org-assignments",
+        "ucpath/search-transactions",
         "ucpath/stage-emergency-contact",
         "ucpath/stage-hire",
         "ucpath/stage-oath-signature",

@@ -12,11 +12,13 @@ import { registration as onboarding } from "./onboarding/index.js";
 import { registration as personLookup } from "./person-lookup/index.js";
 import { registration as separations } from "./separations/index.js";
 import { registration as ucpathCheck } from "./ucpath-check/index.js";
+import { registration as ucpathTransactionLookup } from "./ucpath-transaction-lookup/index.js";
 import { registration as workStudy } from "./work-study/index.js";
 import { registration as oathSignature } from "./oath-signature/index.js";
 
 export const PUBLIC_WORKFLOWS = Object.freeze([
   personLookup,
+  ucpathTransactionLookup,
   separations,
   onboarding,
   workStudy,

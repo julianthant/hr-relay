@@ -5,6 +5,7 @@ import { CHILD_ONLY_WORKFLOW_MODULES, childWorkflowModuleOf, createWorkflowRegis
 import { WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { composeWorkflowModule } from "../../../../src/workflow-kit/workflow-definition.js";
 import { PersonLookupInput } from "../../../../src/workflows/person-lookup/workflow.js";
+import { ucpathTransactionLookupWorkflow } from "../../../../src/workflows/ucpath-transaction-lookup/workflow.js";
 import { workStudyWorkflow } from "../../../../src/workflows/work-study/workflow.js";
 import { oathSignatureWorkflow } from "../../../../src/workflows/oath-signature/workflow.js";
 import { ucpathCheckWorkflow } from "../../../../src/workflows/ucpath-check/workflow.js";
@@ -36,11 +37,14 @@ describe("workflow descriptor registry", () => {
   });
 
   it("preserves the public module identities and order", () => {
-    expect(WORKFLOW_MODULES).toEqual([personLookupModule, separationsModule, onboardingModule,
+    expect(WORKFLOW_MODULES).toEqual([
+      personLookupModule, registeredModule(ucpathTransactionLookupWorkflow), separationsModule, onboardingModule,
       registeredModule(workStudyWorkflow), i9CheckStartModule, crmDocDownloadModule, emergencyContactModule,
-      registeredModule(oathSignatureWorkflow), registeredModule(ucpathCheckWorkflow)]);
+      registeredModule(oathSignatureWorkflow), registeredModule(ucpathCheckWorkflow),
+    ]);
     expect(Object.keys(SERVER_REGISTRY)).toEqual([
-      "person-lookup", "separations", "onboarding", "work-study", "i9-check-start", "crm-doc-download", "emergency-contact", "oath-signature", "ucpath-check",
+      "person-lookup", "ucpath-transaction-lookup", "separations", "onboarding",
+      "work-study", "i9-check-start", "crm-doc-download", "emergency-contact", "oath-signature", "ucpath-check",
     ]);
 
     for (const module of WORKFLOW_MODULES) {

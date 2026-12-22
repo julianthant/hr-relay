@@ -149,7 +149,7 @@ src/
 ├── workflow-kit/validation/
 ├── workflows/{crm-doc-download,emergency-contact,emergency-contact-member,i9-check,
 │              i9-check-start,i9-lookup,ocr,ocr-page,onbase,onboarding,person-lookup,
-│              oath-signature,separations,ucpath-check,work-study}/
+│              oath-signature,separations,ucpath-check,ucpath-transaction-lookup,work-study}/
 └── cli.ts
 ```
 
@@ -462,6 +462,9 @@ OCR record and native child lineage before contact acquisition, then owns one em
 plan and transaction. Both retain step proofs and schema-owned results.
 The local `ocr.approved-snapshot` and `ocr.review` capabilities are issued by
 `worker/run-resources.ts`; they have no endpoint or configurable provider.
+
+`src/workflows/ucpath-transaction-lookup/workflow.ts` composes the Smart HR lookup.
+Its `steps/search/step.ts` module wires the step, result and retained proof, and `tasks/search-transactions.ts` binds the UCPath store read.
 
 `src/workflows/onboarding/` composes snapshot-bound CRM planning, UCPath identity search, delegated I-9 lookup, complete transaction findings and an operator hire-path gate, protected profile/remote-record creation, hire filing and fresh receipt verification, and run-bound master result cells. Its five retained proofs cover CRM data, UCPath search, I-9 search, the write sequence and the roster reference check.
 Onboarding uses served data under the [dashboard workflow source policy](../../config/dashboard-workflow-sources.json).
@@ -777,7 +780,7 @@ setting a drawn modal Run dialog aside for Assistant and restoring it through `r
 and `dashboard/surfaces/assistant/assistant-origin-model.ts` formats local screen and run origin
 labels when a question or reply differs from the current view.
 
-`app/composition/dashboard/assistant-reads.ts` adapts dashboard queries for Assistant plugins. `dashboard-services.ts` binds those plugins to the Assistant service and supplies the check that the selected profile is still current. `src/backend/storage/sqlite/assistant-history.ts` owns the conversation and message tables, their migration, acceptance and settlement, decision captions, imports, startup settlement and expiry. `dashboard/surfaces/assistant/assistant-history-model.ts` is the browser's async client and cache of the served history: chat list, drafts, restored transcripts without action or verification authority, and the one-time import of the old tab history. Its private `assistant-history-store.ts`, `assistant-history-watch.ts`, `assistant-history-chats.ts`, `assistant-history-convert.ts` and `assistant-transcript-model.ts` hold the cache, the watch events already shown, the chat list, the import and the transcript restore. `assistant-controller-model.ts` composes the chat controller from the private `assistant-controller-factory.ts`, `assistant-controller-state.ts`, `assistant-origin-model.ts`, `assistant-turn-queue-model.ts`, `assistant-respond-model.ts`, `assistant-controller-commands.ts` and `assistant-account-model.ts`.
+`app/composition/dashboard/assistant-reads.ts` adapts dashboard queries for Assistant plugins. `assistant/paypath-filing-evidence.ts` joins a retained Work-Study result to its exact local commit for the Assistant’s run read. `dashboard-services.ts` binds those plugins to the Assistant service and supplies the check that the selected profile is still current. `src/backend/storage/sqlite/assistant-history.ts` owns the conversation and message tables, their migration, acceptance and settlement, decision captions, imports, startup settlement and expiry. `dashboard/surfaces/assistant/assistant-history-model.ts` is the browser's async client and cache of the served history: chat list, drafts, restored transcripts without action or verification authority, and the one-time import of the old tab history. Its private `assistant-history-store.ts`, `assistant-history-watch.ts`, `assistant-history-chats.ts`, `assistant-history-convert.ts` and `assistant-transcript-model.ts` hold the cache, the watch events already shown, the chat list, the import and the transcript restore. `assistant-controller-model.ts` composes the chat controller from the private `assistant-controller-factory.ts`, `assistant-controller-state.ts`, `assistant-origin-model.ts`, `assistant-turn-queue-model.ts`, `assistant-respond-model.ts`, `assistant-controller-commands.ts` and `assistant-account-model.ts`.
 The authority database binds `createAssistantM1HistoryRepository` for structured payloads, accepted-turn accounting, and reply correlation. Dashboard composition binds the service that reads and settles that history.
 
 `src/backend/runs/queries/run-retry.ts` owns read-only Lookup batch-root Retry eligibility. The Queue composition supplies it through the projection authority port. Native commands retain mutation authority.
