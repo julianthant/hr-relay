@@ -78,10 +78,20 @@ it("groups the normal registered Person Lookup helper nodes into walkthrough hea
   const projected = projectRunLogs({ detail, logs: section.payload, sections: [], unavailableEvidence: [] }, { artifactUrl: () => "unused" });
   const headings = [["Search for person", "UCPath"], ["Cross-check identity", "CRM"], ["Read employment status", undefined]];
   assert.deepEqual(projected.steps.map(step => [step.title, step.system]), [...headings, ...headings, ["Read CRM dates", "CRM"]]);
-  assert.deepEqual(headings.map(([label]) => [label, projected.timeline.find(stage => stage.label === label)?.substeps
-    .filter(step => step.label === "Check reference spreadsheets").length]),
-    [["Search for person", 3], ["Cross-check identity", 1], ["Read employment status", 1]]);
-  assert.equal(projected.timeline.find(stage => stage.label === "Read CRM dates")?.substeps.filter(step => step.label === "Check reference spreadsheets").length, 0);
+  assert.deepEqual(projected.timeline.find(stage => stage.label === "Search for person")?.substeps
+    .filter(step => step.label.startsWith("Check reference spreadsheets")).map(step => step.label), [
+    "Check reference spreadsheets: Search for person",
+    "Check reference spreadsheets: Match person",
+    "Check reference spreadsheets: Resolve UCPath identity",
+  ]);
+  assert.deepEqual(["Cross-check identity", "Read employment status"].map(label =>
+    projected.timeline.find(stage => stage.label === label)?.substeps
+      .filter(step => step.label.startsWith("Check reference spreadsheets")).map(step => step.label)), [
+    ["Check reference spreadsheets: Resolve cross-checked identity"],
+    ["Check reference spreadsheets: Read employment status"],
+  ]);
+  assert.equal(projected.timeline.find(stage => stage.label === "Read CRM dates")?.substeps
+    .filter(step => step.label.startsWith("Check reference spreadsheets")).length, 0);
   assert.equal(projected.timeline.find(stage => stage.label === "Read CRM dates")?.state, "skipped");
   assert.match(logPlainText(projected.steps), /CRM Dates · Skipped · Not needed for this run/u);
   assert.doesNotMatch(logPlainText(projected.steps), /Run note|\bdone\b|condition-false|search-identity|crm-identity|crm-only-recovery|workflow:person-lookup/u);

@@ -7,6 +7,7 @@ import { foldCategoryState, taskStateOf, type TaskSpanOutcome } from "../../../r
 import { ProjectionDegradedError } from "../commands/refusals.js";
 import { referenceComparisonForGate } from "../../../models/processing/workbooks/reference-fields.js";
 import type { projectRunTimeline } from "../../../workflow-kit/workflow-definition.js";
+import { referenceStageSource } from "../../../workflow-kit/workflow-reference-stages.js";
 
 export function spanDuration(span: Readonly<{ startedAt?: string; endedAt?: string }>): TimelineDuration {
   if (span.endedAt === undefined) {
@@ -132,6 +133,14 @@ function executedMember(node: Readonly<{ id: string; label: string }>, execution
   };
 }
 
+function separateReferenceCheckLabel(category: StepInput["timeline"][number], member: Member): string {
+  const referenceCheck = category.referenceCheck;
+  if (referenceCheck === undefined || !referenceCheck.nodeIds.includes(member.nodeId)) return member.label;
+  const source = referenceStageSource(member.nodeId);
+  const named = source === undefined ? undefined : category.nodes.find(node => node.id === source)?.label;
+  return `${referenceCheck.label}: ${named ?? category.label}`;
+}
+
 function stepMembers(category: StepInput["timeline"][number], members: Member[]) {
   const referenceCheck = category.referenceCheck;
   const checks = members.filter(member => referenceCheck?.nodeIds.includes(member.nodeId));
@@ -154,7 +163,7 @@ function stepMembers(category: StepInput["timeline"][number], members: Member[])
     return {
       nodeId: member.nodeId,
       categoryKey: category.key,
-      label: referenceCheck?.nodeIds.includes(member.nodeId) ? referenceCheck.label : member.label,
+      label: separateReferenceCheckLabel(category, member),
       state: member.state,
       ...(member.durationMs === undefined ? {} : { durationSec: Math.round(member.durationMs / 1000) }),
       ...(member.replayedFrom === undefined ? {} : { replayedFrom: member.replayedFrom }),

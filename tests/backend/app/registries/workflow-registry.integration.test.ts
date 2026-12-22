@@ -23,6 +23,7 @@ import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { workflowDefinitionRegistry } from "../../../../src/workflow-kit/validation/workflow-module-audit.js";
 import { projectRunTimeline, workflowDefinitionOf, type AnyWorkflowDefinition } from "../../../../src/workflow-kit/workflow-definition.js";
+import { referenceStageSource } from "../../../../src/workflow-kit/workflow-reference-stages.js";
 import { workflowProjections } from "../../../../src/workflow-kit/workflow.js";
 import { personLookupWorkflow } from "../../../../src/workflows/person-lookup/workflow.js";
 import { explorerQueryDeps, readFixtureExplorer } from "../../../support/fixtures/explorer-seams.js";
@@ -154,14 +155,23 @@ describe("workflow definition registry conformance", () => {
           label: step.label,
           members: step.members.flatMap(member => [member.nodeId, ...member.additionalNodeIds ?? []]
             .map(nodeId => ({ label: member.label, nodeId }))),
-        })), id).toEqual(projectRunTimeline(descriptor).map(({ key, label, nodes, referenceCheck }) => ({
-          key,
-          label,
-          members: nodes.flatMap(node => {
-            if (referenceComparisonForGate(node.id) !== undefined) return [];
-            return [{ label: referenceCheck?.nodeIds.includes(node.id) ? referenceCheck.label : node.label, nodeId: node.id }];
-          }),
-        })));
+        })), id).toEqual(projectRunTimeline(descriptor).map(category => {
+          const visible = category.nodes.filter(node => referenceComparisonForGate(node.id) === undefined);
+          const checks = visible.filter(node => category.referenceCheck?.nodeIds.includes(node.id));
+          const start = visible.findIndex(node => node.id === checks[0]?.id);
+          const combine = checks.length > 1 && checks.every((node, index) => node.id === visible[start + index]?.id);
+          return {
+            key: category.key,
+            label: category.label,
+            members: visible.map(node => {
+              if (category.referenceCheck?.nodeIds.includes(node.id) !== true) return { label: node.label, nodeId: node.id };
+              if (combine) return { label: category.referenceCheck.label, nodeId: node.id };
+              const source = referenceStageSource(node.id);
+              const named = source === undefined ? undefined : category.nodes.find(item => item.id === source)?.label;
+              return { label: `${category.referenceCheck.label}: ${named ?? category.label}`, nodeId: node.id };
+            }),
+          };
+        }));
       }
     } finally {
       await world.dispose();
