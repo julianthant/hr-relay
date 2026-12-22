@@ -16,7 +16,8 @@ import { createTimelineEmitter } from "../events/timeline-emitter.js";
 import type { ProfileDatabaseBinding } from "../../../models/profiles/profile.js";
 import { deriveStableUuid } from "../../../rules/identity/stable-uuid.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
-import { CURRENT_AUTHORITY_SCHEMA_VERSION, INTEGRITY_CHECK_NOTICES_DELETE_SQL, OCR_SEARCH_TERMS_COLUMN_SQL, RUN_PAUSE_ORIGIN_BACKFILL_SQL, RUN_SEARCH_ADMISSION_BACKFILL_SQL, RUN_STATE_FACTS_BACKFILL_SELECT } from "./migrations.js";
+import { CURRENT_AUTHORITY_SCHEMA_VERSION, INTEGRITY_CHECK_NOTICES_DELETE_SQL, OCR_SEARCH_TERMS_COLUMN_SQL,
+  RUN_PAUSE_ORIGIN_BACKFILL_SQL, RUN_SEARCH_ADMISSION_BACKFILL_SQL, RUN_STATE_FACTS_BACKFILL_SELECT } from "./migrations.js";
 import { initialFailureColumns, initialNotificationColumns } from "./native-record-row.js";
 import { backupReadOnlyDatabase, openReadOnlyDatabase } from "./readonly-authority-snapshot.js";
 import { runRecordColumns, runRecordFromRow } from "./run-record-row.js";
@@ -397,8 +398,7 @@ export const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, f
     archive.exec(`INSERT INTO run_evidence SELECT ${columns.join(",")} FROM timeline_events
       WHERE ${RUN_EVIDENCE_SQL} ORDER BY cursor`);
   },
-  57: () => undefined,
-  58: () => undefined,
+  57: () => undefined, 58: () => undefined,
   59: archive => archive.exec(RUN_PAUSE_ORIGIN_BACKFILL_SQL),
   60: () => undefined, 61: () => undefined, 62: upgradeArchivedSettings,
 };

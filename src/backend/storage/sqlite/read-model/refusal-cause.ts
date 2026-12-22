@@ -13,13 +13,9 @@ export const RefusalCauseSchema = z.strictObject({ detail: z.string().min(1).max
 export type RefusalCause = z.infer<typeof RefusalCauseSchema>;
 
 export class ModelRefusalError extends Error {
-  readonly detail: string;
-  readonly code: RefusalCause["code"];
-  constructor(cause: RefusalCause) {
+  constructor(readonly refusal: RefusalCause) {
     super("dashboard-read-model-refused");
     this.name = "ModelRefusalError";
-    this.detail = cause.detail;
-    this.code = cause.code;
   }
 }
 
@@ -49,7 +45,7 @@ export function refusalCauseOf(error: unknown): RefusalCause {
 
 export function refusalDetailOf(error: unknown): string | undefined {
   for (const cause of causeChain(error)) {
-    if (cause instanceof ModelRefusalError) return cause.detail;
+    if (cause instanceof ModelRefusalError) return cause.refusal.detail;
     if (cause.name === "TimeoutError" || cause.name === "AbortError") return cause.name;
   }
   return undefined;

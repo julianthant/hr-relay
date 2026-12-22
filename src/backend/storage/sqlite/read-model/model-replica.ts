@@ -88,7 +88,10 @@ function publishViews(replica: Replica, model: ModelEntities, seq: number): void
   dirty.clear();
   replica.releasing.clear();
   for (const key of retry) dirty.add(key);
-  if (rebuildExpired(replica)) { invalidate(replica, REBUILD_EXPIRED); return; }
+  if (rebuildExpired(replica)) {
+    invalidate(replica, REBUILD_EXPIRED);
+    return;
+  }
   replica.emit({ state: "live", seq, views, removed: [...removed], ...(failed.length === 0 ? {} : { failed }), acknowledged: replica.acknowledged });
   replica.rebuildStartedAt = undefined;
 }
