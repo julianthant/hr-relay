@@ -22,6 +22,10 @@ composition loads them. A step definition lives at
 
 Organize workflow-owned tasks under `tasks/` and step definitions under `steps/`. Steps group tasks for the run timeline. Reused system operations stay in their system
 store, and a thin workflow-owned task retains their typed result through declared dependencies.
+Declare steps in prerequisite order. Put a step that supplies a result before each step that
+reads it, including reads by parallel leaves. Reference checks and their reviews appear within
+the owning step at their compiled execution positions. Keep Start selections and omission
+contracts on their declared groups.
 
 `src/workflow-kit/workflow-definition.ts` owns `defineWorkflow` (validation), `compileWorkflow`
 (descriptor, graph, timeline, contracts, namespaces, display and manifest fingerprint), and
@@ -148,7 +152,8 @@ timeline group a `description` and `operatorFields` with fictional examples, and
 ### 4.2 Entries and binds
 
 `steps` receives a `WorkflowAuthor` and composes step-module build results. Return `{ steps, result }`, where `steps` is an ordered array
-of `[group, entries[]]`. Tuple order controls presentation. References control execution.
+of `[group, entries[]]`. List steps and their entries in execution order. References name the upstream values a bind can read.
+The compiler refuses a reference to a later step or substep.
 
 | Author method | Declaration |
 | --- | --- |
@@ -180,8 +185,9 @@ each entry has one owner, references resolve once, and dependencies have no cycl
 entries use the exact shared step object. Omission refusals follow §7.
 
 `compileWorkflow` requires a factory-produced definition and memoizes by definition object. Its
-contract fingerprint covers the kit version, id, version, declared schemas, entry graph and task
-contracts, never source bytes. A code-only change to a read task, including one whose freshness is
+contract fingerprint covers the kit version, id, version, declared schemas, entry graph, task
+contracts, and the execution sequence when it differs from dependency order, never source bytes.
+A code-only change to a read task, including one whose freshness is
 infinite, reuses older checkpoints until you bump the workflow `version` (or `WORKFLOW_KIT_VERSION`
 for a kit semantics change); bump it whenever task semantics change without a schema change. Writes
 always refuse across app builds. `composeWorkflowModule` refuses missing/duplicate stores and mismatched
@@ -302,7 +308,9 @@ Set `capabilities.delegationDisplay` for the workflow's default visibility. Omit
 `policy.visibility` to inherit it; an explicit edge choice wins. With neither setting, it is `inline`.
 
 Put independent delegates in the same parallel step when every fan-out must be admitted together.
-The runtime commits all of them before one claim release and waits for their awaited outcomes.
+The runtime commits all of them before one claim release and waits for their awaited outcomes
+before advancing to the next operation. Reference comparisons sourced by a parallel leaf run
+after the whole operation so a review gate cannot split the cohort.
 Give each delegate its own target schemas, edge, policy and cardinality. A form needing only one
 lookup declares only that delegate. Keep a dependency on another leaf's result sequential; delegate
 cohorts refuse sibling-result dependencies. External task, gate or child prerequisites execute

@@ -183,6 +183,7 @@ export function routeProjection({ database, clock, stateRoot }: Storage) {
     authority: {
       queueParents: envelopes => database.authority.dependencies.parents(envelopes),
       listCheckpoints: (workflowId, itemId) => database.authority.runCheckpoints.listByItem(workflowId, itemId),
+      readReplayEvent: (eventId, runId) => database.authority.timelineEvents.get(eventId, runId),
       listGateResults: runId => database.authority.gateResults.listByRun(runId),
       runStateFacts: database.authority.runStateFacts,
       listWorkerPools: () => database.authority.workerPools.list(),

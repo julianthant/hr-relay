@@ -41,7 +41,9 @@ describe("write sequencer — a write is approved under one build", () => {
     build.id = BUILD_X;
     const { run, claim } = claimRunning(h.database, h.clock, writeFixtureQueuedRun());
     assert.equal(run.envelope.buildId, BUILD_X);
+    const fingerprint = run.envelope.contractFingerprint;
     build.id = BUILD_Y;
+    assert.equal(h.database.authority.runs.get(run.envelope.runId)?.envelope.contractFingerprint, fingerprint);
     await assert.rejects(h.execute(contextFor(run, claim)),
       (error: unknown) => error instanceof TaskError && error.code === "WRITE_BUILD_CHANGED");
     assert.deepEqual(effects(h.world.events), []);
