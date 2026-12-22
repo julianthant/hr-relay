@@ -13,6 +13,8 @@ const records: WorkflowRecordsDeclaration = {
   subject: (run, result, checkpoint) => {
     const parsed = result === undefined ? undefined : ReadRetentionRow.output.safeParse(result.result.value);
     if (parsed?.success === false) return { unavailableReason: "older-evidence-format" };
+    const identity = parsed?.data.identity;
+    if (identity !== undefined && identity.status !== "found") return {};
     const omissions = run.envelope.stepOmissions;
     if (omissions?.some(entry => entry.step === "person-match" && entry.facts.status === "found")) {
       return { unavailableReason: "identity-not-verified" };
@@ -22,7 +24,6 @@ const records: WorkflowRecordsDeclaration = {
       if (match.state === "older-format") return { unavailableReason: "older-evidence-format" };
       if (match.state !== "available" || match.value.identity.status !== "found") return { unavailableReason: "identity-not-verified" };
     }
-    const identity = parsed?.data.identity;
     return identity?.status === "found" ? { eid: identity.eid, name: identity.name } : {};
   },
 };

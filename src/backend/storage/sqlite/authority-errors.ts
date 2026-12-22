@@ -193,3 +193,13 @@ export function namedRead<T>(daily: boolean, id: unknown, workflow: unknown, rea
     throw storedRunFailures.has(named) ? named : error;
   }
 }
+
+export function markedRunRead<T>(run: { runId: string; workflow: string } | undefined, read: () => T): T {
+  try { return read(); }
+  catch (error) {
+    if (run !== undefined && error instanceof Error && storedRunFailure(error) === undefined) {
+      markStoredRunFailure(error, "runs", { id: run.runId, workflow: run.workflow });
+    }
+    throw error;
+  }
+}

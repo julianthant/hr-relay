@@ -51,7 +51,7 @@ export function createDailyRecordsQueries(transport: DashboardTransport): DailyR
     },
     async exportDailyRecords(input: DailyRecordsExportRequest, signal?: AbortSignal) {
       const request = DailyRecordsExportRequestSchema.parse(input);
-      const path = `${PATH}/export`;
+      const path = "/api/v1/records/daily/export";
       const mediaType = request.format === "xlsx" ? OPERATOR_XLSX_MEDIA_TYPE : "text/csv; charset=utf-8";
       const response = await transport.requestBinary(path, {
         method: "POST", body: JSON.stringify(request), signal, headers: { accept: mediaType },
