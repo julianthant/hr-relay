@@ -98,11 +98,24 @@ function proposalStart(parts: readonly AssistantReplyPart[], { label, chain, sav
   return parts.findLastIndex(part => part.kind === "text" && part.runs.some(run => run.kind === "bold" && run.text === label));
 }
 
+type ViewedMessage = AssistantM1ConversationView["messages"][number];
+export function acceptedAnswer(message: ViewedMessage | undefined): { messageId: string; at: string } | undefined {
+  const recording = message?.payload.recording;
+  return recording?.kind === "accepted-turn" ? { messageId: recording.acceptedTurn.messageId, at: recording.acceptedTurn.acceptedAt } : undefined;
+}
+
+function markLifecycle(lifecycle: RenderedAssistantProposal["lifecycle"], messages: readonly ViewedMessage[]) {
+  if (lifecycle.state !== "answered") return lifecycle;
+  const answer = acceptedAnswer(messages.find(message => message.id === lifecycle.answerMessageId));
+  if (answer === undefined) throw new Error(`assistant-proposal-answer-missing:${lifecycle.answerMessageId}`);
+  return { state: lifecycle.state, answer };
+}
+
 export function assistantProposalMarks(rendered: readonly RenderedAssistantProposal[], messages: AssistantM1ConversationView["messages"]): AssistantProposalMark[] {
   return messages.flatMap(message => {
     const proposal = rendered.find(candidate => candidate.messageId === message.id);
     const from = proposal === undefined ? -1 : proposalStart(message.payload.parts, proposal);
-    return proposal === undefined || from < 0 ? [] : [{ messageId: message.id, from, ...proposal.lifecycle }];
+    return proposal === undefined || from < 0 ? [] : [{ messageId: message.id, from, ...markLifecycle(proposal.lifecycle, messages) }];
   });
 }
 export const PDF_START_WORKFLOWS = new Set(["emergency-contact"]);

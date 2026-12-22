@@ -85,5 +85,7 @@ it.each(COPIES)("starts the mark at the part of Relay after model text that copi
   const rendered = [{ messageId, label: LABEL, chain: false, saveDecision: false, lifecycle: { state: "open" as const } }];
   assert.ok(messages.some(message => message.id === copied));
   assert.deepEqual(assistantProposalMarks(rendered, messages), [{ messageId, from: said.length, state: "open" }]);
+  const lost = rendered.map(proposal => ({ ...proposal, lifecycle: { state: "answered" as const, answerMessageId: chat } }));
+  assert.throws(() => assistantProposalMarks(lost, messages), /assistant-proposal-answer-missing/u);
   storage.database.close();
 });

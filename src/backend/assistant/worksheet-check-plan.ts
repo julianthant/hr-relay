@@ -1,6 +1,7 @@
 import { ASSISTANT_CHATS_MAX, type AssistantM1ConversationView, type AssistantProposalMark, type AssistantReplyPart, type AssistantWorksheetScope } from "../../models/dashboard/assistant.js";
 import type { AssistantM1HistoryRepository } from "../storage/sqlite/assistant-history.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
+import { acceptedAnswer } from "./proposal-display.js";
 import { isPlainYes, isTypedYes } from "./typed-proposals.js";
 import { checkFollowUp, namedCheckIntent, scopedCheckRequest, UNCLEAR_CHECK,
   type CheckFollowUp, type NamedCheckIntent, type ScopedCheckDetails } from "./worksheet-check-intent.js";
@@ -68,7 +69,8 @@ function checkProposalMarks({ messages }: Pick<AssistantM1ConversationView, "mes
     const next = said.at(index + 1);
     const mark = { messageId: id, from: 0 };
     if (next === undefined) return [{ ...mark, state: id === openReplyId ? "open" : "superseded" }];
-    return [next.role === "operator" && saysYes(next.payload.parts) ? { ...mark, state: "answered", answer: { messageId: next.id, at: next.createdAt } } : { ...mark, state: "superseded" }];
+    const answer = next.role === "operator" && saysYes(next.payload.parts) ? acceptedAnswer(next) : undefined;
+    return [answer === undefined ? { ...mark, state: "superseded" } : { ...mark, state: "answered", answer }];
   });
 }
 

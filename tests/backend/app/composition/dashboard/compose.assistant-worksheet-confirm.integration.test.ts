@@ -184,8 +184,9 @@ it('marks the proposal open, then closed or answered, and never one Relay did no
     assert.deepEqual(await marks(), [[0, 'superseded'], [0, 'answered']]);
     const view = await service().conversation(conversationId), yes = view?.messages.findLast(message => message.role === 'operator');
     const answered = view?.proposals?.find(mark => mark.state === 'answered');
-    assert.ok(yes);
-    assert.deepEqual(answered?.answer, { messageId: yes.id, at: yes.createdAt });
+    const recording = yes?.payload.recording;
+    if (yes === undefined || recording?.kind !== 'accepted-turn') assert.fail();
+    assert.deepEqual(answered, { messageId: answered?.messageId, from: 0, state: 'answered', answer: { messageId: yes.id, at: recording.acceptedTurn.acceptedAt } });
     await chat({ message: FILED, worksheet });
     restart();
     assert.deepEqual(await marks(), [[0, 'superseded'], [0, 'answered'], [0, 'superseded']]);
