@@ -25,13 +25,29 @@ const searchText = z.string().trim().min(1).max(400).transform((text, ctx) => {
   return query;
 });
 
+const textLookup = z.strictObject({ emplId: searchText }).transform(({ emplId }): unknown => emplId).pipe(UcpathTransactionSearchInput);
+
+function textSubmission(value: unknown) {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    && Object.keys(value).length === 1 && "emplId" in value;
+}
+
+function lookupTextError(issue: z.core.$ZodIssue) {
+  if (issue.code !== "invalid_union" || !textSubmission(issue.input)) return undefined;
+  const textIssues = issue.errors[1] ?? [];
+  return textIssues.find(entry => entry.code === "custom")?.message ?? textIssues[0]?.message;
+}
+
 export const UcpathTransactionLookupInput = z.union([
-  UcpathTransactionSearchInput,
-  z.strictObject({ emplId: searchText }).transform(({ emplId }): unknown => emplId).pipe(UcpathTransactionSearchInput),
-]);
+  UcpathTransactionSearchInput, textLookup,
+], { error: lookupTextError });
 export type UcpathTransactionLookupInput = z.output<typeof UcpathTransactionSearchInput>;
 
 export const ucpathTransactionLookupExample = { emplId: example };
+export const ucpathTransactionLookupReviewExample = {
+  emplId: "10000001", transactionNumber: "T1234567", status: "Pending", action: "TER",
+  from: "2026-07-01", through: "2026-07-31",
+} as const;
 
 export const ucpathTransactionLookupSurface = {
   placeholder: "Employee ID [T-number] | status=Pending | action=TER | from=YYYY-MM-DD | through=YYYY-MM-DD",

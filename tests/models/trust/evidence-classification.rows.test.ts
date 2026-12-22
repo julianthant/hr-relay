@@ -7,7 +7,7 @@ import {
   type EvidenceFieldClassification,
 } from "../../../src/models/trust/evidence-classification.js";
 
-const EXPECTED_DIGEST = "2ac7696e9d0e0115abfbd78e778440aad3a68078e3ddb0b31b6136b1ca333cf1";
+const EXPECTED_DIGEST = "e9edb42a0758107eda074bd1672c507ca83bc66a78c1536a373eaba778fb5674";
 
 function classificationDigest(rows: readonly EvidenceFieldClassification[]): string {
   const triples = rows.map(({ scope, path, classification }) =>
@@ -16,7 +16,7 @@ function classificationDigest(rows: readonly EvidenceFieldClassification[]): str
 }
 
 it("pins the number of evidence classification rows", () => {
-  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 3743);
+  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 3751);
 });
 
 it("declares each evidence scope and path only once", () => {
@@ -120,5 +120,8 @@ it("protects Smart HR search identifiers and free-form action text at every evid
     assert.deepEqual(classification(scope, "rows.transactionId"), identifier);
     assert.deepEqual(classification(scope, "rows.action"), ["sensitive-hr", "drop"]);
     assert.deepEqual(classification(scope, "rows"), ["sensitive-hr", "count"]);
+    assert.deepEqual(classification(scope, "scannedRowCount"), ["safe-diagnostic", "allow"]);
+    assert.deepEqual(classification(scope, "appliedFilters"), ["safe-diagnostic", "allow"]);
+    assert.deepEqual(classification(scope, "excludedByFilter"), ["safe-diagnostic", "allow"]);
   }
 });

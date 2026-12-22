@@ -92,19 +92,39 @@ it("projects the typed terminal result to operator Logs without the employee nam
   assert.ok(fields.some(([label, value]) => label === "Approval status" && value === "Pending"));
   assert.ok(fields.some(([label, value]) => label === "Action" && value === "TER"));
   assert.ok(fields.some(([label, value]) => label === "Transaction number" && value === "T1234567"));
+  assert.ok(fields.some(([label, value]) => label === "Rows scanned" && value === "1"));
   assert.ok(!JSON.stringify(event).includes("Synthetic Person"));
 });
 
 it.each([
-  "10000001 P1234567",
-  "10000001 | status=Pending | status=Approved",
-  "10000001 | from=2026-02-30",
-  "10000001 | from=2026-07-02 | through=2026-07-01",
-  "10000001 | unknown=filter",
-])("refuses unsupported search input %s", text => {
+  ["10000001 P1234567", /UCPath transaction receipt/u],
+  ["10000001 | status=Pending | status=Approved", /Use each of status, action, from, and through at most once with a value/u],
+  ["10000001 | from=2026-02-30", /Invalid|date/u],
+  ["10000001 | from=2026-07-02 | through=2026-07-01", /The end date must be on or after the start date/u],
+  ["10000001 | unknown=filter", /Use each of status, action, from, and through at most once with a value/u],
+] as const)("refuses unsupported search input %s", (text, message) => {
   const descriptor = DESCRIPTORS.find(candidate => candidate.id === "ucpath-transaction-lookup");
   assert.ok(descriptor?.surfaces.inputRun);
   const [entry] = parseInputRunText(descriptor.surfaces.inputRun.parser, text);
   assert.ok(entry);
-  assert.equal(descriptor.input.safeParse(toRawSubmission(entry)).success, false);
+  const parsed = descriptor.input.safeParse(toRawSubmission(entry));
+  assert.equal(parsed.success, false);
+  if (parsed.success) throw new Error("invalid search input required");
+  assert.match(parsed.error.message, message);
+});
+
+it("builds a readable match key from the employee ID and filters", () => {
+  assert.equal(ucpathTransactionLookupWorkflow.identity.matchKey(
+    UcpathSearchTransactions.input.parse({ source: "smart-hr", emplId: "10000001" })), "10000001");
+  assert.equal(ucpathTransactionLookupWorkflow.identity.matchKey(UcpathSearchTransactions.input.parse({
+    source: "smart-hr", emplId: "10000001", transactionNumber: "T1234567", status: "Pending", action: "TER", from: "2026-07-01",
+  })), "10000001 · T1234567 · status Pending · action TER · from 2026-07-01");
+});
+
+it("authors a read-only Explorer review for the Smart HR search step", () => {
+  const [group] = ucpathTransactionLookupWorkflow.steps[0] ?? [];
+  assert.ok(group?.review);
+  assert.equal(group.review.pages[0]?.mode, "Read only");
+  assert.deepEqual(group.review.pages[0]?.fields.map(field => "inputField" in field ? field.inputField : ""),
+    ["emplId", "transactionNumber", "status", "action", "from", "through"]);
 });

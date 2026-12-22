@@ -10,7 +10,8 @@ export const check: readonly unknown[] = deepFreeze([
   ...privateHr(lookupInput, "action"),
   ...[taskOutput("ucpath/search-transactions"), workflowResult("ucpath-transaction-lookup")].flatMap(scope => [
     ...person(scope, "emplId", "rows.transactionId"),
-    ...open(scope, "source", "observedAt", "state", "reason", "rows.approvalStatus", "rows.startDate", "rows.submittedAt"),
+    ...open(scope, "source", "observedAt", "state", "reason", "checkInUcpath", "scannedRowCount",
+      "appliedFilters", "excludedByFilter", "rows.approvalStatus", "rows.startDate", "rows.submittedAt"),
     ...privateHr(scope, "rows.action"),
     ...population(scope, "rows"),
   ]),
