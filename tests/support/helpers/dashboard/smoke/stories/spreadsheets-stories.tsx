@@ -126,6 +126,7 @@ const showRecords = async (page: Page): Promise<void> => {
 };
 
 const chooseWorkbook = async (page: Page): Promise<void> => {
+  await page.getByRole("button", { name: "Today (Pacific)" }).waitFor();
   await page.getByRole("button", { name: "All workflows Workflow workbook" }).press("Enter");
   await page.getByRole("menuitemradio", { name: "Person Lookup" }).press("Enter");
 };
@@ -139,7 +140,7 @@ function recordsScene(state: RecordsState, ready: string, advance?: (page: Page)
         server={{ ...server, client: { ...server.client, dailyRecords: async query => {
         if (state === "loading") return new Promise<never>(() => {});
         if (state === "failed") throw new Error("Synthetic records read refusal");
-        if (state === "unreadable") throw RECORDS_UNREADABLE;
+        if (state === "unreadable" && query.workflow !== undefined) throw RECORDS_UNREADABLE;
         if (state === "stale" && query.offset === 100) throw RECORDS_STALE;
         return dailyRecordsFixture(query, state === "empty" || state === "no-match" ? state : "records");
       }, exportDailyRecords: async () => {
@@ -155,9 +156,9 @@ const RECORDS = {
   loaded: recordsScene("loaded", '[aria-label="Daily record worksheet"]'),
   light: recordsScene("light", '[aria-label="Daily record worksheet"]'),
   empty: recordsScene("empty", 'text="No retained records yet."'),
-  "no-match": recordsScene("no-match", 'text="No records match this selection."'),
+  "no-match": recordsScene("no-match", 'text="Day and range exports require records in the selected dates."', chooseWorkbook),
   failed: recordsScene("failed", "text=/Couldn't load records/"),
-  unreadable: recordsScene("unreadable", "text=/Open that run’s Logs/"),
+  unreadable: recordsScene("unreadable", "text=/run [0-9]{8} .*Person Lookup.*Open that run’s Logs/", chooseWorkbook),
   paged: recordsScene("paged", "text=/101–101 of 101/", click("Next page")),
   stale: recordsScene("stale", 'text="Records changed."', click("Next page")),
   "export-failed": recordsScene("export-failed", "text=/Couldn't download records/", then(

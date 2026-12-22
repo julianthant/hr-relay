@@ -34,7 +34,8 @@ function recordRow(query: DailyRecordsQuery, number: number) {
     job: number >= 97 ? null : { kind: number === 1 ? "employment-record-number" : "position-number", number: number === 1 ? "02" : "001234" },
     document: number >= 97 ? null : "Emergency Contact · page 1", outcome: query.outcome ?? "completed",
     ...(number === 0 ? { retryOfRunId: "00000000-0000-4000-8000-000000000013" } : {}),
-    action: null, queuedAt: "2026-12-21T07:30:00.000Z", finishedAt: null,
+    action: number === 0 ? { system: "ucpath", completion: "save-verify", at: "2026-12-21T07:30:00.000Z" } : null,
+    queuedAt: "2026-12-21T07:30:00.000Z", finishedAt: null,
     link: { runId: RECORD_RUN, section: "logs", ...(number === 0 ? { partitionDay: "2026-12-18" } : {}) },
   };
 }
@@ -43,8 +44,8 @@ export function dailyRecordsFixture(query: DailyRecordsQuery, population: "recor
   const { month, offset = 0, selectionDigest: _digest, ...selection } = query;
   const totals = population !== "records" ? EMPTY_TOTALS
     : query.outcome === "failed" ? { ...EMPTY_TOTALS, records: 1, distinctPeople: 1, identified: 1 } : RECORD_TOTALS;
-  const workflows = population === "empty" ? [] : [{
-    workflowId: RECORD_WORKFLOW, label: "Person Lookup", days: [{ day: query.from, records: 1 }],
+  const workflows = [{ workflowId: RECORD_WORKFLOW, label: "Person Lookup",
+    days: month === "2026-12" && population !== "empty" ? [{ day: "2026-12-21", records: 1 }] : [],
   }];
   return DailyRecordsWireSchema.parse({
     schemaVersion: 1, today: "2026-12-21", month,

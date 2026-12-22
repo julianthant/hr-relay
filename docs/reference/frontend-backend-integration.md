@@ -222,18 +222,21 @@ backend paths are connected to that preview.
 
 `GET /api/v1/records/daily` accepts a worksheet `month` and inclusive Pacific `from` and
 `to` dates spanning up to 31 days. Optional `workflow` and `outcome` filters apply to the
-record selection. Label worksheet day counts as **retained source runs**. The navigation field
+record selection. The navigation field `workflows` includes every declared Records workbook with
+its label each month. Workbooks with no runs that month have empty `days` lists. Label worksheet
+day counts as **retained source runs**. The navigation field
 `workflows[].days[].records` counts indexed runs by their displayed workflow and their own
 Pacific enqueue date, before selection filters. It includes batch owners and eligible members,
 and a run can project zero, one or several selected records. Coverage spans retained run
-history through today. The selected range alone supplies Records and distinct-people totals. Some runs lack retained person or write
+history through today. The selected range supplies the record total and the distinct identified people count. Some runs lack retained person or write
 evidence.
 
 The seeded dashboard serves this read from its sample runs and mounts no export route.
 
 The dashboard client calls the read and the export through
 `src/dashboard/client/queries/daily-records-queries.ts` and refuses a response that does not match
-the requested selection.
+the requested selection. The shared `view` URL state holds the Spreadsheets view and Records
+filters. Personal data, selection digests and pagination stay outside the URL.
 
 The route serves at most 100 rows per page. Omit unused filters and pagination options.
 Reuse the authenticated `selectionDigest` with `nextOffset` to read more pages.
@@ -252,8 +255,8 @@ and `notVerified` as exclusive buckets that add up to `records`. `distinctPeople
 opaque keys of identified rows. The nullable `job` object has `kind` (`position-number` or
 `employment-record-number`) and `number` (a digit string). Both export formats use separate
 `Job kind` and `Job number` columns. Unreadable current evidence fails the day, range, month or
-export with `DAILY_RECORDS_RUN_UNREADABLE` and names the run's ID and workflow so the operator
-can open its Logs.
+export with `DAILY_RECORDS_RUN_UNREADABLE` and names the run's ID and workflow when known. The
+dashboard displays the short ID and workflow label so the operator can find its Logs.
 A receipt can expose a `verified-submission`,
 a `verified-recovery` (for any write verified by a `recovery-probe`) or an
 `observed-existing` item. For OnBase, an upload carries completion kind `upload-verify`
@@ -271,13 +274,14 @@ requires a fresh digest.
 - `scope: "day"` requires equal dates and exports that Pacific day.
 - `scope: "range"` exports the inclusive Pacific date range.
 - `scope: "workbook"` exports every retained matching day through today for the
-  selected workflow and outcome, across months.
+  selected workflow and outcome, across months. An empty visible selection can export a workbook
+  after the server checks its digest. An empty export scope returns `SECTION_UNAVAILABLE`.
 
 Both formats use the Records population under a bounded read snapshot and include
 every matching row in scope. XLSX uses one worksheet per matching Pacific day, named
 `YYYY-MM-DD`. CSV uses one table with a Pacific day column. Downloads use a fixed
 attachment name and `Cache-Control: no-store`. They include workflow identifiers as
-text, outcome, attempt, action facts and timestamps. The Employee column uses the bounded
+text, the shared Result label, attempt, action facts and timestamps. The Employee column uses the bounded
 label from each visible Records row. Identity indicates when the label is unavailable or the
 subject is unidentified, restricted, in an older evidence format, or not verified by a lookup.
 Job preserves leading zeros. Document uses

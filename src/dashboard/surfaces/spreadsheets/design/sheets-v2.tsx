@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useViewState } from '../../../app/navigation/view-route-model.js';
 import { DailyRecords } from './daily-records.js';
 import { ConfirmDialog, SegmentedChoice, FailureNotice, PageHeading, SearchInput } from '../../../ds/ui.js';
 import type { SpreadsheetDraft } from '../../../state/spreadsheet-draft.js';
@@ -109,9 +109,9 @@ function References({ onOpenRun }: { onOpenRun?: (runId: string, partitionDay: s
 }
 
 export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionDay: string) => void }) {
-  const [view, setView] = useState<"references" | "records">("references");
+  const [view, setView] = useViewState("spreadsheetsView", "references");
   return <>
-    <div className="mb-3"><SegmentedChoice label="Spreadsheets view" hideLabel value={view} onChange={setView}
+    <div><SegmentedChoice label="Spreadsheets view" hideLabel value={view} onChange={setView}
       options={[{ value: "references", label: "References" }, { value: "records", label: "Records" }]} /></div>
     <div hidden={view !== "references"} inert={view !== "references"}><References onOpenRun={onOpenRun} /></div>
     {view === "records" && <DailyRecords onOpenRun={onOpenRun} />}

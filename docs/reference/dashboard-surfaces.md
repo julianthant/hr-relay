@@ -663,19 +663,22 @@ Origin-wide browser preferences are never read or adopted.
 ## Spreadsheets
 
 Spreadsheets opens References by default. References lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows a worksheet picker, searchable grid and a Columns panel. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
-Records is a separate read-only view in Spreadsheets. Choose a workflow workbook, a Pacific
-calendar month and a daily worksheet or a range of up to 31 days. Day labels show retained source run
-counts for navigation. Each page groups rows by workflow and opaque person key. The selection totals
-show distinct people separately from the five record counts, which add up to the total number of
-records. Rows explain restricted, unidentified and unverified identities, older evidence, and
-identified people whose labels are unavailable. Jobs show their kind and number. Expand a row for
-attempt and retry evidence or open Logs at the served run partition.
+Records is a separate read-only view in Spreadsheets. Choose a workflow workbook, Pacific calendar
+month and a daily worksheet or range of up to 31 days. The picker includes declared workflow
+workbooks in every month. Day labels show retained source run counts for navigation. Each page
+groups rows by workflow and opaque person key. The selection reports distinct identified people and
+five exclusive counts that add up to the record total. Rows explain restricted, unidentified and
+unverified identities, older evidence, and identified people whose labels are unavailable. Expand
+a row for attempt and retry evidence or open Logs at the served run partition.
 
-Selection changes invalidate paging and downloads. A stale digest keeps the previous results marked
-and disables paging, Logs navigation and exports until the operator refreshes. An unreadable run
-failure names the run and workflow and directs the operator to Logs. Excel and CSV day or range
-exports include every matching page. Workbook exports include all dates for the selected workflow
-and outcome. Exports require an installed dashboard and verify the attachment against the current
+The URL retains the selected view, workflow, month, dates and result for Back from Logs. Paging and
+download authority stay in memory. Selection changes invalidate paging and downloads. A stale digest
+keeps the previous results marked and disables paging, Logs navigation and exports until the
+operator refreshes. An unreadable run failure displays the short run ID and the workflow label
+when available, directs the operator to Logs and offers Retry or Refresh selection after an export.
+Day and range downloads include every matching page and are disabled when the selection is empty.
+Workbook exports include all retained dates for the selected workflow and result, even from an
+empty day. Exports require an installed dashboard and verify the attachment against the current
 selection digest before saving. Switching back to References retains its open workbook, search and
 filters. OCR Records remains in run review.
 

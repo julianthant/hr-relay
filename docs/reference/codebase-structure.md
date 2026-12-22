@@ -265,6 +265,7 @@ Paths in this table are relative to `src/backend/`.
 | `src/dashboard/surfaces/settings/` | Import `settings.tsx` to render the Settings routes backed by served resource and draft models. |
 | `src/dashboard/surfaces/shell/` | Import `hub-shell.tsx` for the loaded dashboard shell and its assistant controls. |
 | `src/dashboard/surfaces/spreadsheets/` | Import `design/sheets-v2.tsx` for the Spreadsheets library. `spreadsheet-editor-model.ts` owns shared editor state and save result matching. `design/` owns the library list, workbook detail, preview grid, Columns panel and mapping focus. Import and worker clients sit beside that design folder. |
+| `src/dashboard/surfaces/spreadsheets/design/` | Owns the References library and the read-only Records worksheet, including their filters, details and controls. |
 | `src/dashboard/assets/` and `src/dashboard/public/` | Bundled assets and static public files. The Logs preview lives under `public/logs-preview/`. |
 | `src/models/` | Browser-safe schemas, contracts, and API shapes. System and workflow task contracts live under `systems/` and `workflows/`; canonical fields and the shared spreadsheet field catalog live under `fields/`. `fields/registry.ts` builds the canonical field table from identity and name fields, contact fields in `fields/contact-fields.ts`, position and organization fields in `fields/position-fields.ts`, and employment fields in `fields/employment-fields.ts`. `fields/field-match.ts` resolves normalized labels and aliases to canonical field IDs. `fields/field-definition.ts` seals entries, `fields/field-coercers.ts` owns shared coercers, and `fields/header.ts` owns header normalization and the SSN schema. `failures/error-origins.ts` owns the closed constructor-bound cause vocabulary and its value-free serializer shared by backend events and browser reports. `failures/error-catalog.ts` owns task-code normalization for durable failures and their served recovery declarations. It is the sole importer of the five private error row fragments for assistant and ChatGPT, profile and Duo, storage and workbooks, runs and workers, and remaining task codes. `failures/cataloged-error.ts` owns `CatalogedError` and `CatalogedAggregateError`, the base classes for errors that carry an error-catalog code. |
 | `src/models/dashboard/` | Import the served wire schema from its resource module, such as `projection.ts` for day projections, `notification-wire.ts` for notification rows and their projections, or `run-detail.ts` for detail. Queue fields, members and surfaces live in `queue-fields.ts`, `queue-members.ts` and `queue-surface.ts`. Worker cards use `worker-card.ts` and notification rows use `notification-row.ts`. |
@@ -438,8 +439,9 @@ In `src/dashboard/surfaces/spreadsheets/design/`, `sheets-v2-access-model.ts` ad
 using dashboard access, `sheets-v2-library-actions.ts` sends pin, tag and menu changes only while the
 catalog is fresh and reports a refusal otherwise, `sheets-v2-filter-model.ts` owns the library search, filters and expanded group,
 and `sheets-v2-focus-model.ts` owns focus and scroll when moving between the library and a workbook.
-`daily-records.tsx` renders read-only workflow worksheets beside References, and
-`daily-records-model.ts` owns their selection, read lifetime and export state. The client reads
+`daily-records.tsx` renders read-only workflow worksheets beside References.
+`daily-records-selection.ts` owns the URL-bound selection and transient paging coordinates, and
+`daily-records-model.ts` owns the read lifetime and export state. The client reads
 and downloads the selected population through `src/dashboard/client/queries/daily-records-queries.ts`.
 `sheets-v2-grid.tsx` renders the preview, handles grid interactions and owns the Columns panel,
 worksheet selector and field pickers.

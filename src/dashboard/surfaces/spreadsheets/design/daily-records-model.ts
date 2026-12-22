@@ -1,22 +1,24 @@
-import { useContext, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { DailyRecordsQuerySchema, type DailyRecord, type DailyRecordsExportRequest, type DailyRecordsQuery, type DailyRecordsWire } from "../../../../models/dashboard/daily-records.js";
-import { PACIFIC_TIME_ZONE } from "../../../../models/dashboard/search-calendar.js";
+import { useMemo, useRef, useSyncExternalStore } from "react";
+import {
+  DAILY_RECORDS_EXPORT_EMPTY, DailyRecordsQuerySchema,
+  type DailyRecord, type DailyRecordsExportRequest, type DailyRecordsQuery, type DailyRecordsWire,
+} from "../../../../models/dashboard/daily-records.js";
 import { RunIdSchema, WorkflowIdSchema } from "../../../../rules/identity/ids.js";
 import { DashboardClientError } from "../../../client/errors.js";
-import { systemClock } from "../../../../rules/time/clock.js";
 import { sameDailyRecordsSelection, type SelectionDownload, type DashboardClient } from "../../../client/index.js";
-import { ServedClockContext } from "../../../state/served-clock.js";
 import { useDashboardClient, useDashboardCommandBinding, useDashboardReadOnlyReason } from "../../../state/client-context-model.js";
-import { formatLocalDay, formatMonthDay } from "../../../lib/date-format.js";
+import { formatMonthDay } from "../../../lib/date-format.js";
+import { useRecordsQuery } from "./daily-records-selection.js";
 import { observeResource } from "../../../state/async-resource.js";
 
-type RecordsFailure = { kind: "stale" } | { kind: "unreadable"; runId: string; workflow?: string } | { kind: "other" };
+type RecordsFailure = { kind: "stale" } | { kind: "unreadable"; runId: string; workflow?: string } | { kind: "empty" } | { kind: "other" };
 type Snapshot = { value?: DailyRecordsWire; loading: boolean; failure?: RecordsFailure; exporting?: boolean; exportFailure?: RecordsFailure };
 type RecordsOwner = { client: DashboardClient; readOnly: string | undefined };
 type ExportChoice = Pick<DailyRecordsExportRequest, "scope" | "format">;
 
 function recordsFailure(error: unknown): RecordsFailure {
   if (error instanceof DashboardClientError && error.kind === "http") {
+    if (error.code === "SECTION_UNAVAILABLE" && error.message === DAILY_RECORDS_EXPORT_EMPTY) return { kind: "empty" };
     if (error.code === "DASHBOARD_SNAPSHOT_OVERTAKEN") return { kind: "stale" };
     if (error.code === "DAILY_RECORDS_RUN_UNREADABLE") {
       const match = /^Daily records could not read run (\S+?)(?: \((\S+)\))?\. Open that run's Logs\.$/u.exec(error.message);
@@ -33,7 +35,11 @@ function saveDownload(result: SelectionDownload) {
   const link = document.createElement("a");
   link.href = url;
   link.download = result.filename;
-  try { link.click(); } finally { URL.revokeObjectURL(url); }
+  try {
+    link.click();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 async function downloadRecords(owner: RecordsOwner, value: DailyRecordsWire, choice: ExportChoice, signal: AbortSignal) {
@@ -43,6 +49,14 @@ async function downloadRecords(owner: RecordsOwner, value: DailyRecordsWire, cho
     ...choice, selection: { ...selection, workflow: selection.workflow, month, selectionDigest },
   }, signal);
   if (!signal.aborted) saveDownload(result);
+}
+
+export function canExportRecords(snapshot: Snapshot, scope: ExportChoice["scope"], readOnly?: string) {
+  const { value } = snapshot;
+  if (readOnly || !value?.selection.workflow || snapshot.loading || snapshot.failure || snapshot.exporting
+    || snapshot.exportFailure?.kind === "stale") return false;
+  if (scope === "workbook") return true;
+  return value.totals.records > 0 && (scope === "range" || value.selection.from === value.selection.to);
 }
 
 function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery | undefined) {
@@ -69,9 +83,7 @@ function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery | undef
   };
   const download = (choice: ExportChoice) => {
     const value = snapshot.value;
-    if (owner.readOnly || !notify || snapshot.loading || snapshot.failure || snapshot.exporting
-      || snapshot.exportFailure?.kind === "stale" || !value?.selection.workflow || !value.totals.records) return;
-    if (choice.scope === "day" && value.selection.from !== value.selection.to) return;
+    if (!notify || !value || !canExportRecords(snapshot, choice.scope, owner.readOnly)) return;
     const request = new AbortController();
     exportController = request;
     const settle = (failure?: RecordsFailure) => {
@@ -96,17 +108,11 @@ function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery | undef
   };
 }
 
-function initialQuery(now: string | Date): DailyRecordsQuery {
-  const today = formatLocalDay(now, PACIFIC_TIME_ZONE);
-  return { month: today.slice(0, 7), from: today, to: today };
-}
-
 export function useDailyRecords() {
   const client = useDashboardClient();
   const authority = useDashboardCommandBinding()?.authority.epoch;
   const readOnly = useDashboardReadOnlyReason();
-  const clock = useContext(ServedClockContext);
-  const [query, setQuery] = useState(() => initialQuery(clock?.current() ?? systemClock.now()));
+  const { query, change, page: setPage, remember } = useRecordsQuery();
   const parsed = DailyRecordsQuerySchema.safeParse(query);
   const valid = parsed.success;
   const owner = useMemo(() => ({ client, authority, readOnly }), [client, authority, readOnly]);
@@ -116,13 +122,10 @@ export function useDailyRecords() {
   if (catalog.current?.storeOwner !== owner) catalog.current = undefined;
   if (snapshot.value) catalog.current = { storeOwner: owner, value: snapshot.value };
   const metadata = catalog.current?.storeOwner === owner ? catalog.current.value : undefined;
-  const change = (patch: Partial<DailyRecordsQuery>) => setQuery(previous => ({
-    ...previous, ...patch, offset: undefined, selectionDigest: undefined,
-  }));
   const page = (offset: number) => {
-    if (!snapshot.loading && !snapshot.failure && snapshot.exportFailure?.kind !== "stale" && snapshot.value) setQuery(previous => ({
-      ...previous, offset, selectionDigest: snapshot.value?.selectionDigest,
-    }));
+    if (!snapshot.loading && !snapshot.failure && snapshot.exportFailure?.kind !== "stale" && snapshot.value) {
+      setPage(offset, snapshot.value.selectionDigest);
+    }
   };
   const retained = metadata && metadata.month === query.month && metadata.selectionDigest === query.selectionDigest
     && sameDailyRecordsSelection(metadata.selection, query);
@@ -131,7 +134,7 @@ export function useDailyRecords() {
     if (query.selectionDigest !== undefined) change({});
     else store.read();
   };
-  return { query, valid, snapshot: presentation, metadata, change, page, retry, download: store.download, readOnly };
+  return { query, valid, snapshot: presentation, metadata, change, page, retry, remember, download: store.download, readOnly };
 }
 
 export type DailyRecordsViewModel = ReturnType<typeof useDailyRecords>;
