@@ -16,6 +16,7 @@ import { AuthorityBackupService, backupLogPaths } from "../../../../src/backend/
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { testProcessImport } from "../../../support/compiled-process.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { persistRegistry } from "../../../support/helpers/backend/historical-profile.js";
 import { credentialKeychainTestEnvironment } from "../../../support/helpers/credential-keychain-fake.js";
 
 const now = "2026-11-02T12:00:00.000Z";
@@ -249,10 +250,12 @@ it.skipIf(process.platform === "win32")("keeps an unsafe backup stage without ho
   const first = await createBoundProfileFixture(), clock = manualClock(new Date(now));
   let restart: RuntimeLifetimeLock | undefined;
   try {
+    const firstId = first.admission.profileBinding.profileId;
     createProfileRegistry(first.machine).advanceSession(null);
     first.admission.release();
     first.machine.release();
     const second = await createBoundProfileFixture({ workspace: first.workspace, lifetime: first.lifetime, email: "second@ucsd.edu" });
+    const secondId = second.admission.profileBinding.profileId;
     await second.closeController();
     await first.closeController();
     const backupRoot = join(second.stateRoot, "backups", "authority");
@@ -266,10 +269,21 @@ it.skipIf(process.platform === "win32")("keeps an unsafe backup stage without ho
     const machine = acquireEntrypointAdmission(first.workspace, "shared", restart);
     const runtime = composeProfileRuntime({ admission: machine, clock, hostFacts });
     try {
-      const signIn = (_email: string) => runtime.storage.session.openInstallationPerson({ at: now });
-      assert.throws(() => signIn("second@ucsd.edu"), { code: "STORAGE_AUTOMATIC_REPAIR_REFUSED" });
-      assert.equal(signIn("fixture@ucsd.edu").state, "active");
-    } finally { await runtime.logout.close("shutdown"); machine.release(); }
+      const open = () => runtime.storage.session.openInstallationPerson({ at: now });
+      const together = open();
+      assert.ok(together.state === "refused" && together.code === "PROFILE_MULTIPLE_PEOPLE");
+      const registered = machine.readProfileRegistry().profiles;
+      const openAlone = (profileId: string) => {
+        persistRegistry(machine, { ...machine.readProfileRegistry(), profiles: registered.filter(row => row.profileId === profileId) });
+        return open();
+      };
+      assert.throws(() => openAlone(secondId), { code: "STORAGE_AUTOMATIC_REPAIR_REFUSED" });
+      const active = openAlone(firstId);
+      assert.ok(active.state === "active" && active.profileId === firstId);
+    } finally {
+      await runtime.logout.close("shutdown");
+      machine.release();
+    }
     assert.equal(lstatSync(unsafe).isSymbolicLink(), true);
     assert.deepEqual(readFileSync(second.path), authority);
   } finally { await restart?.close(); await first.close(); }

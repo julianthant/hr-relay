@@ -91,8 +91,8 @@ it("preserves the selection and refuses each attempt while prior runtime closure
   const session = createProfileSession({ machineRoot: f.machine.stateRoot, admission: f.machine,
     sessionChange: () => closed ? { state: "closed" } : { state: "refused", code: "PROFILE_TRANSITION_BLOCKED", message: "Synthetic closure remains unproved." } });
   try {
-    for (const attempt of [() => session.openInstallationPerson(fields), () => session.openInstallationPerson({ at: fields.at })]) {
-      assert.equal(attempt().state, "refused");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      assert.equal(session.openInstallationPerson({ at: fields.at }).state, "refused");
       assert.deepEqual(f.machine.readProfileRegistry(), before);
     }
     closed = true;

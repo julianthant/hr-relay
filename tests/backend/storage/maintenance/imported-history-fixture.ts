@@ -41,7 +41,7 @@ export function initializeCopyConfig(copy: Awaited<ReturnType<typeof openCurrent
   return { configSnapshotId, fingerprint: resolved.fingerprint };
 }
 
-export async function openCopyDashboard(copy: Awaited<ReturnType<typeof openCurrentWorld>>, at: Clock, _credentials: { email: string; password: string }) {
+export async function openCopyDashboard(copy: Awaited<ReturnType<typeof openCurrentWorld>>, at: Clock) {
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(copy.workspace, name));
   const runtime = composeProfileRuntime({ admission: copy.machine, clock: at, hostFacts: { primaryDisplay: null } });
   cleanups.push(() => runtime.logout.close());
