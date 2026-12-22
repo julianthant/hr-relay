@@ -8,6 +8,8 @@ import { projectDecision } from "./decisions/project-decision.js";
 import type { DecisionAnswerer } from "./decisions/decision-answer.js";
 import { NativeRunEventWireSchema, RunWorkbookWritesWireSchema, WorkbookReferenceRowCandidateWireSchema, RunWorkbookReferenceChoiceWireSchema, type RunWorkbookReferenceChoiceWire, type RunWorkbookWritesWire } from "../../models/dashboard/run-detail.js";
 import type { RunRecord } from "../../models/run/record.js";
+import { storedInputMatches } from "./workbook-sources.js";
+import type { AnyWorkflowDescriptor } from "../../workflow-kit/workflow.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../rules/validation/sha256.js";
 import { WorkbookLibraryError } from "../workbooks/workbook-library-error.js";
@@ -41,7 +43,12 @@ export function rowPickDecision(type: "pick-row" | "workbook-row", title: string
     } } }], { title: type === "pick-row" ? "Which row should Relay use?" : "Which row should Relay update?", context: `${candidates.length} rows match this person.` });
 }
 
-function buildBatchReferenceChoices(repositories: AuthorityRepositories, run: RunRecord, answer: DecisionAnswerer | undefined): RunWorkbookReferenceChoiceWire[] {
+function matchesRegisteredWorkflow(run: RunRecord, descriptor: AnyWorkflowDescriptor): boolean {
+  return descriptor.version === run.envelope.descriptorVersion && descriptor.contractFingerprint === run.envelope.contractFingerprint
+    && storedInputMatches(run, descriptor);
+}
+
+function buildBatchReferenceChoices(repositories: AuthorityRepositories, run: RunRecord, answerable: boolean, answer: DecisionAnswerer | undefined): RunWorkbookReferenceChoiceWire[] {
   const retained = run.lifecycle.state === "terminal";
   const data = batchReferenceRows(repositories, run, retained);
   if (data === undefined) return [];
@@ -68,7 +75,7 @@ function buildBatchReferenceChoices(repositories: AuthorityRepositories, run: Ru
           ...(answer === undefined ? {} : { answer: answer(event.commandId, { id: "confirm", label: picked.label }, event.at) }) } });
     }
     const native = pendingReferenceNative(repositories, run, data.gateId);
-    if (run.lifecycle.state !== "parked-gate" || run.lifecycle.gateId !== data.gateId || candidates.length === 0) {
+    if (!answerable || run.lifecycle.state !== "parked-gate" || run.lifecycle.gateId !== data.gateId || candidates.length === 0) {
       return RunWorkbookReferenceChoiceWireSchema.parse({ ...base, native,
         resolution: { state: "unavailable", code: "WORKBOOK_ROW_CHOICE_UNAVAILABLE", candidates: [] } });
     }
@@ -108,8 +115,8 @@ function rosterPicks(repositories: AuthorityRepositories, { group, binding, refe
   return { state: "current" as const, picks, anchorVersion };
 }
 
-function buildReferenceChoices(repositories: AuthorityRepositories, run: RunRecord, answer: DecisionAnswerer | undefined) {
-  if (isBatchReferenceWorkflow(run.envelope.workflow)) return buildBatchReferenceChoices(repositories, run, answer);
+function buildReferenceChoices(repositories: AuthorityRepositories, run: RunRecord, answerable: boolean, answer: DecisionAnswerer | undefined) {
+  if (isBatchReferenceWorkflow(run.envelope.workflow)) return buildBatchReferenceChoices(repositories, run, answerable, answer);
   if (run.envelope.workflow !== "onboarding") return [];
   const onboarding = onboardingReference(run);
   const { roster, reference, group, binding } = onboarding;
@@ -119,7 +126,7 @@ function buildReferenceChoices(repositories: AuthorityRepositories, run: RunReco
   const choice = authenticateOnboardingRosterExecution(repositories, run);
   if (choice !== undefined) return resolvedRoster({ repositories, run, answer, choice, group, base });
   const native = pendingReferenceNative(repositories, run);
-  if (run.lifecycle.state !== "parked-gate" || run.lifecycle.gateId !== ONBOARDING_ROSTER_GATE_ID) {
+  if (!answerable || run.lifecycle.state !== "parked-gate" || run.lifecycle.gateId !== ONBOARDING_ROSTER_GATE_ID) {
     return [{ ...base, native, resolution: { state: "unavailable", code: "WORKBOOK_ROW_CHOICE_UNAVAILABLE", candidates: [] } }];
   }
   const available = rosterPicks(repositories, onboarding);
@@ -171,9 +178,11 @@ function operationNative(repositories: AuthorityRepositories, run: RunRecord, en
   return native;
 }
 
-export function buildRunWorkbookSection(repositories: AuthorityRepositories, run: RunRecord, answer?: DecisionAnswerer): RunWorkbookWritesWire {
+export function buildRunWorkbookSection(repositories: AuthorityRepositories, run: RunRecord, answer?: DecisionAnswerer,
+  descriptor?: AnyWorkflowDescriptor): RunWorkbookWritesWire {
   const entries = capturedOperations(repositories, run);
-  return RunWorkbookWritesWireSchema.parse({ runId: run.envelope.runId, referenceChoices: buildReferenceChoices(repositories, run, answer), operations: entries.map(entry => {
+  const answerable = descriptor === undefined || matchesRegisteredWorkflow(run, descriptor);
+  return RunWorkbookWritesWireSchema.parse({ runId: run.envelope.runId, referenceChoices: buildReferenceChoices(repositories, run, answerable, answer), operations: entries.map(entry => {
     const native = operationNative(repositories, run, entry);
     const base = { receipt: entry.receipt, native };
     if (entry.receipt.state !== "resolve-required") return { ...base, resolution: { state: "not-required" } };

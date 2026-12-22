@@ -2,6 +2,7 @@ import { buildRunWorkbookSection } from "../../../../src/backend/runs/workbooks.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { ReadOcrResult } from "../../../../src/models/workflows/ocr/read-result.js";
+import { assertMismatchedRunRefusesRowChoices } from "./mismatched-row-choice.js";
 import { rerunAfterWorksheetChoice } from "./worksheet-choice-continuation.js";
 import type { BoundProfileStorageFixture } from "../admission-fixture.js";
 import { createRunExecutorTestWorld } from "./run-executor-world.js";
@@ -54,12 +55,13 @@ function executionSteps({ database, canonical, root, ocrRoot, options }: Review,
 async function resolveWorksheet({ database, clock, canonical, options, root }: Review,
   parentRun: RunRecord, result: Result, signal: AbortSignal) {
   let worksheetContinuation: ReturnType<typeof rerunAfterWorksheetChoice> | undefined;
-  if (options.rosterSheets === "conflicting" || options.rosterSheets === "unusable-name") {
+  if (options.rosterSheets !== undefined && options.rosterSheets !== "agreeing") {
     const parked = result.run;
     assert.ok(parked?.lifecycle.state === "parked-gate" && parked.lifecycle.gateId === "worksheet-row-choice");
     assert.deepEqual(database.authority.runs.listChildren(parked.envelope.runId), []);
-    const choice = buildRunWorkbookSection(database.authority, parked).referenceChoices?.[0];
+    const [choice, ...others] = buildRunWorkbookSection(database.authority, parked).referenceChoices ?? [];
     assert.ok(choice?.resolution.state === "available");
+    if (options.rosterSheets === "two-conflicts") assertMismatchedRunRefusesRowChoices({ database, kernel: canonical.kernel, clock }, root.descriptor, parked);
     assert.deepEqual(choice.resolution.candidates.map(row => row.sheetId), ["people", "archive"]);
     const row = choice.resolution.candidates.find(row => row.sheetId === "archive");
     assert.ok(row?.referenceDigest !== undefined && row.workbookVersion !== undefined);
@@ -78,6 +80,11 @@ async function resolveWorksheet({ database, clock, canonical, options, root }: R
     }
     const applied = canonical.kernel.execute(command);
     assert.equal(applied.state, "applied", JSON.stringify(applied));
+    for (const { resolution } of others) {
+      assert.ok(resolution.state === "available");
+      const next = canonical.kernel.execute({ ...command, commandId: randomUUID(), target: resolution.target, payload: { ...command.payload, rowId: "person-1" } });
+      assert.equal(next.state, "applied", JSON.stringify(next));
+    }
     if (options.rerunAfterRosterChoice === true) {
       worksheetContinuation = rerunAfterWorksheetChoice({ database, clock, canonical }, root.descriptor, parked);
       parentRun = worksheetContinuation.rerun;

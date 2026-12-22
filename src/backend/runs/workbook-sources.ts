@@ -11,6 +11,7 @@ import { EmergencyContactMemberInputSchema } from "../../models/workflows/emerge
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../rules/validation/sha256.js";
 import type { AuthorityRepositories } from "../storage/sqlite/authority-repositories.js";
+import type { AnyWorkflowDescriptor } from "../../workflow-kit/workflow.js";
 import { WorkbookLibraryError } from "../workbooks/workbook-library-error.js";
 
 export type Reference = RunWorkbookReference;
@@ -26,6 +27,11 @@ export function references(run: RunRecord): readonly Readonly<{ value: Reference
   };
   if (new Set(parsed.map(identity)).size !== parsed.length) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
   return parsed;
+}
+
+export function storedInputMatches(run: RunRecord, descriptor: AnyWorkflowDescriptor): boolean {
+  const { schemaHash, value } = run.input.parsed;
+  return schemaHash === deriveSchemaHash(descriptor.canonicalInput, "output") && descriptor.canonicalInput.safeParse(value).success;
 }
 
 export function runInputField(run: RunRecord, field: string): unknown {
