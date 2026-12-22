@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 import {
-  matchingWriteCommit, WRITE_FIXTURE_EID, absentProbeEvidence, ambiguousProbeVerdict, unknownProbeVerdict, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_NODE_ID,
+  WRITE_FIXTURE_FOREIGN_RECEIPT, matchingWriteCommit, WRITE_FIXTURE_EID, absentProbeEvidence, ambiguousProbeVerdict, unknownProbeVerdict, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_NODE_ID,
 } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { oneTimeWriteDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createTrustRunReader } from "../../../../src/backend/runs/trust/canonical-reader.js";
@@ -130,6 +130,20 @@ describe("parked write read-only recheck", () => {
     assert.equal(h.database.authority.writeAttempts.listByIntent(intent.writeIntentId).length, 1);
     assert.equal(h.world.events.some(event => /prepare|stage|fence|commit-click/u.test(event)), false);
     assert.equal(h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID)?.lifecycle.state, "parked-write");
+  });
+
+  it.each(["recheck-write", "resolve-write-absent"] as const)("keeps the write parked when %s finds a record the attempt did not make", async type => {
+    const { h, intent, run } = await parked();
+    const command = resolutionCommand(type, { runId: run.envelope.runId, expectedVersion: run.version,
+      writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {});
+    assert.equal(h.kernel.execute(command).state, "applied");
+    h.world.events.length = 0;
+    h.world.probeResults.push({ state: "present", proof: { transactionId: WRITE_FIXTURE_FOREIGN_RECEIPT } });
+    assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+    const after = h.database.authority.writeIntents.get(intent.writeIntentId);
+    assert.ok(after?.status === "parked" && after.recheck === undefined);
+    assert.equal(after.generation, intent.generation);
+    assert.deepEqual(h.world.events, ["probe"]);
   });
 
   it("refuses a parked continuation without the exact admitted recheck", async () => {

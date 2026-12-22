@@ -166,8 +166,8 @@ describe("real mounted dashboard through the typed mock transport", () => {
       return Promise.reject(new Error("private-transport-sentinel"));
     } });
     const type = async (value: string) => {
-      const label = [...h.host.querySelectorAll("label")].find(candidate => candidate.textContent?.trim() === "UCPath username");
-      assert.ok(label, "missing UCPath username label");
+      const label = [...h.host.querySelectorAll("label")].find(candidate => candidate.textContent?.trim() === "UCSD username");
+      assert.ok(label, "missing UCSD username label");
       const input = document.getElementById(label.htmlFor);
       assert.ok(input instanceof HTMLInputElement);
       await act(async () => {
@@ -196,7 +196,7 @@ describe("real mounted dashboard through the typed mock transport", () => {
     assert.doesNotMatch(document.body.textContent ?? "", /unconfirmed|outcome is uncertain|Command result|private-credential-sentinel|private-transport-sentinel/u);
     assert.equal([...document.querySelectorAll("button")].some(candidate => candidate.textContent === "Retry exact attempt"), false);
     await type("Synthetic credential");
-    await settledToast(/Saved UCPath username/u);
+    await settledToast(/Saved UCSD username/u);
     assert.equal(commands.length, 2, "the read-back freed the lock: the next save reaches Relay");
   });
   it("settles a lost ordinary save and a lost credentials save independently, each with its own result", async () => {
@@ -226,7 +226,7 @@ describe("real mounted dashboard through the typed mock transport", () => {
     await settledToast(/Settings weren't saved/u);
     const credentials = [...h.host.querySelectorAll<HTMLAnchorElement>("a")].find(button => button.textContent?.trim() === "Account");
     assert.ok(credentials); await act(async () => credentials.click()); await settle();
-    await edit("UCPath username", "Synthetic credential");
+    await edit("UCSD username", "Synthetic credential");
     await settledToast(/Credentials weren't saved/u);
     assert.equal(commands.length, 2, "each lost save is read back, never resent");
     assert.notEqual(commands[0]?.commandId, commands[1]?.commandId);

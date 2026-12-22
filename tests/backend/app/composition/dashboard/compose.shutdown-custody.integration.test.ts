@@ -7,7 +7,6 @@ import { it, vi } from "vitest";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { startRebuildRuntime } from "../../../../../src/backend/app/composition/runtime-composition.js";
-import { createProfileVerifiers } from "../../../../../src/backend/storage/configuration/verifier-store.js";
 import * as fileIdentity from "../../../../../src/backend/storage/file-identity.js";
 import { appendLocalDebug, readLocalDebugLog } from "../../../../../src/backend/storage/events/local-debug-log.js";
 import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
@@ -19,7 +18,7 @@ import { manualClock } from "../../../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
 import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 
-it.each(["Pause all and quit", "SIGINT during logout"] as const)("%s closes and backs up the resumed profile even when its custody read is slow", async entry => {
+it.each(["Pause all and quit", "SIGINT during erasure"] as const)("%s closes and backs up the resumed profile even when its custody read is slow", async entry => {
   const f = await createBoundProfileFixture({ sharedMachine: true });
   const clock = manualClock(new Date("2026-11-14T12:00:00Z"));
   for (const file of ["package.json", "package-lock.json"]) copyFileSync(file, join(f.workspace, file));
@@ -52,9 +51,7 @@ it.each(["Pause all and quit", "SIGINT during logout"] as const)("%s closes and 
     const origin = `http://127.0.0.1:${String(app.port)}`;
     const registry = f.machine.readProfileRegistry();
     assert.ok(registry.activeProfileId);
-    const proof = createProfileVerifiers(f.machine.stateRoot).issueResumeProof({ origin, installationId: registry.installationId,
-      profileId: registry.activeProfileId, epoch: registry.sessionGeneration });
-    const resumed = await fetch(`${origin}/api/v1/profile/resume`, { method: "POST", headers: { origin, "content-type": "application/json", "x-relay-resume": proof }, body: "{}" });
+    const resumed = await fetch(origin + "/api/v1/profile/state");
     assert.equal(PublicProfileStateSchema.parse(await resumed.json()).state, "active");
     const credential = resumed.headers.get("x-relay-session"); assert.ok(credential);
     const headers = { origin, "content-type": "application/json", "x-relay-session": credential };
@@ -95,7 +92,8 @@ it.each(["Pause all and quit", "SIGINT during logout"] as const)("%s closes and 
       const interrupt = await signal.promise;
       const registryPath = join(f.machine.stateRoot, "machine", "profiles.json");
       const activeEpoch = f.machine.readProfileRegistry().sessionGeneration;
-      const logout = fetch(`${origin}/api/v1/profile/logout`, { method: "POST", headers, body: "{}" });
+      const logout = fetch(`${origin}/api/v1/profile/delete-account`, { method: "POST", headers,
+        body: JSON.stringify({ confirmed: true, expectedProfileId: registry.activeProfileId, expectedEpoch: activeEpoch }) });
       await Promise.race([enteredDrain.promise, logout.then(response => { throw new Error(`logout returned before drain: ${response.status}`); })]);
       const slow = slowReads();
       const store = opened.at(-1);

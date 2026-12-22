@@ -21,6 +21,7 @@ import { verifyEmergencyContactTask } from "../../../../src/backend/systems/ucpa
 import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/workbook-library-service.js";
 import { OcrApprovalReadResultSchema, OcrApprovalReadRequestSchema } from "../../../../src/models/processing/ocr/approved-snapshot.js";
 import { REFERENCE_CHECK_ID } from "../../../../src/models/processing/workbooks/reference-fields.js";
+import { UcpathProbeEmergencyContact } from "../../../../src/models/systems/ucpath/match-emergency-contact-plan.js";
 import type { UcpathContactPageSnapshot } from "../../../../src/models/ui/ucpath-emergency-contact.js";
 import { UcpathContactPageSnapshotSchema } from "../../../../src/models/ui/ucpath-emergency-contact.js";
 import { deriveSchemaHash, schemaBoundValueSchema } from "../../../../src/models/validation/schema-bound-value.js";
@@ -28,6 +29,7 @@ import type { StepOmissions } from "../../../../src/models/workflow/step-omissio
 import { EMERGENCY_CONTACT_MEMBER_EXAMPLE } from "../../../../src/models/workflows/emergency-contact-member/input.js";
 import { EidSchema, IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import { approvedEmergencyContact,contactEffect,planEmergencyContact } from "../../../../src/rules/ucpath/emergency-contact.js";
+import { defineTask } from "../../../../src/workflow-kit/task.js";
 import { defineBrowserStore,defineServiceStore,defineTaskStoreRegistry,type RegisteredTaskStore } from "../../../../src/workflow-kit/task-registry.js";
 import { emergencyContactMemberStore } from "../../../../src/workflows/emergency-contact-member/task-registry.js";
 import { emergencyContactMemberWorkflow } from "../../../../src/workflows/emergency-contact-member/workflow.js";
@@ -48,7 +50,22 @@ const contact = approvedEmergencyContact(approved.record);
 const desired = contactEffect(contact);
 
 type FailurePoint = "pending" | "save-before" | "save-after" | "partial" | "primary-conflict" | "unreadable" | "mismatch" | "staged-readback" | "stale-readback" | "verifier" | "prepare" | "identity" | "drift" | "capture-before" | "capture-after" | "read" | "probe" | "capture-prepare" | "staged-page-drift" | "timeout" | "lost-page" | "unknown-response" | "foreign-eid" | "foreign-name" | "identity-before-click";
-type SaveOptions = { sequencerAuthority?: (database: WriteSequencerAuthority) => WriteSequencerAuthority; beforeSequencerSpanDelivery?: (event: ExecutorSpanEvent, database: WriteSequencerAuthority) => void; rows?: UcpathContactPageSnapshot["rows"]; failure?: FailurePoint; priorWrite?: "attempting" | "parked"; interrupt?: boolean; dryRun?: boolean; sourcePage?: number | null; onbaseUnavailable?: true; onbaseFiling?: "file" | "skip"; stepOmissions?: StepOmissions; reference?: "missing" | "name-mismatch" };
+type SaveOptions = {
+  contactRead?: (verdict: unknown) => unknown;
+  contactCaptured?: () => void;
+  sequencerAuthority?: (database: WriteSequencerAuthority) => WriteSequencerAuthority;
+  beforeSequencerSpanDelivery?: (event: ExecutorSpanEvent, database: WriteSequencerAuthority) => void;
+  rows?: UcpathContactPageSnapshot["rows"];
+  failure?: FailurePoint;
+  priorWrite?: "attempting" | "parked";
+  interrupt?: boolean;
+  dryRun?: boolean;
+  sourcePage?: number | null;
+  onbaseUnavailable?: true;
+  onbaseFiling?: "file" | "skip";
+  stepOmissions?: StepOmissions;
+  reference?: "missing" | "name-mismatch";
+};
 function contactState(options: SaveOptions) {
   const page = UcpathContactPageSnapshotSchema.parse({ ...fixture.page, rows: options.rows ?? fixture.page.rows, totalRows: (options.rows ?? fixture.page.rows).length });
   const ports: UcpathContactPagePort[] = [], captures: UcpathContactPageSnapshot[] = [];
@@ -119,9 +136,17 @@ function contactDriver(state: ContactState, options: SaveOptions): ReturnType<ty
   };
 }
 
+function contactProbe({ contactRead }: SaveOptions) {
+  if (contactRead === undefined) return probeEmergencyContactTask;
+  return defineTask(ucpathDriver, UcpathProbeEmergencyContact, { sessions: probeEmergencyContactTask.impl.sessions,
+    async run(args) {
+      return UcpathProbeEmergencyContact.output.parse(contactRead(await probeEmergencyContactTask.impl.run(args)));
+    } });
+}
+
 async function openMember(world: ReturnType<typeof createRunExecutorTestWorld>, options: SaveOptions) {
   const browser = defineBrowserStore("ucpath", ucpathDriver, ucpathSession, { readContacts: readEmergencyContactsTask,
-    stageContact: stageEmergencyContactTask, probeContact: probeEmergencyContactTask, verifyContact: verifyEmergencyContactTask, saveContact: saveEmergencyContactTask });
+    stageContact: stageEmergencyContactTask, probeContact: contactProbe(options), verifyContact: verifyEmergencyContactTask, saveContact: saveEmergencyContactTask });
   const service = defineServiceStore("ocr", { readRecord: readApprovedOcrRecordTask });
   const entries: readonly RegisteredTaskStore[] = [...taskStoreRegistry.stores.filter(store => !["ucpath", "ocr", "workflow:emergency-contact-member"].includes(store.namespace)), browser, service, emergencyContactMemberStore];
   const tasks = entries.flatMap(store => Object.values(store.tasks));
@@ -135,6 +160,7 @@ async function openMember(world: ReturnType<typeof createRunExecutorTestWorld>, 
     const port = ports.at(-1); assert.ok(port);
     const snapshot = await port.snapshot(); captures.push(snapshot);
     if (context.trigger.kind !== "task-point") return;
+    options.contactCaptured?.();
     if (options.failure === "identity-before-click" && context.trigger.boundary === "before-submit") state.wrongPerson = true;
     if (options.failure === "staged-page-drift" && context.trigger.boundary === "before-submit") {
       await port.demotePrimary(1, desired);

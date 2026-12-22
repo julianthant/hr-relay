@@ -18,6 +18,11 @@ export const UcpathSaveEmergencyContact = defineTaskContract({
         contacts: contacts.rows.filter(row => row.kind === "contact").map(row => contactEffectIdentity(row.effect)).sort(),
       }),
       proofFromPresentProbe: ({ proof }: { proof: z.output<typeof UcpathContactEffectProofSchema> }) => proof, outputFromProof: (proof: z.output<typeof UcpathContactEffectProofSchema>) => ({ proof }) },
+    currentPresence: {
+      scope: "prior-run", failureCode: "WRITE_COMMITTED_EFFECT_ABSENT", mismatchCode: "SAVED_EFFECT_MISMATCH",
+      matches: (retained: z.output<typeof UcpathContactEffectProofSchema>, observed: z.output<typeof UcpathContactEffectProofSchema>) =>
+        retained.emplId === observed.emplId && contactEffectIdentity(retained.effect) === contactEffectIdentity(observed.effect),
+    },
     idempotency: { probe: { taskId: TaskIdSchema.parse("ucpath/match-emergency-contact-plan"), effect: "read" }, key: emergencyContactIdempotencyKey,
       recoveryAbsence: { kind: "operator-only", reason: "Contact Save has no accepted live saved-effect recovery authority." } },
   }, example: { proof: proofExample },

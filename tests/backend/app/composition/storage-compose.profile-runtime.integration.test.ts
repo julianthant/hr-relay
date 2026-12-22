@@ -1,3 +1,4 @@
+import { composeHistoricalRuntime } from "../../../support/helpers/backend/historical-runtime.js";
 import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/sqlite/offline-restore.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { runtimeLifetimeLock } from "../../../support/helpers/backend/runtime-lifetime.js";
@@ -85,10 +86,11 @@ it("issues a genuine tuple through real profile composition, refuses open-contex
   const processLockRoot = join(workspace, rebuildRuntimeIsolation.processLockRoot);
   mkdirSync(processLockRoot, { recursive: true, mode: 0o700 });
   const fields = { firstName: "Synthetic", lastName: "Middle Operator", email: "profile@ucsd.edu", password: "synthetic-profile-password", createdAt: clock.now().toISOString() };
-  const runtime = composeProfileRuntime({ onboardingDuo: syntheticOnboardingDuo(), admission: machine, clock, hostFacts: { primaryDisplay: null } });
+  const runtime = composeHistoricalRuntime({ onboardingDuo: syntheticOnboardingDuo(), admission: machine, clock, hostFacts: { primaryDisplay: null } });
   try {
 
-    const active = await finishProfileOnboarding(runtime.storage.session, runtime.storage.session.signUp(withFixtureUcpath(fields))); assert.equal(active.state, "active");
+    const active = await finishProfileOnboarding(runtime.storage.session, runtime.historical.signUp(withFixtureUcpath(fields)));
+    assert.equal(active.state, "active");
     if (active.state !== "active") throw new Error("synthetic signup refused");
     const seed = machine.profiles.admitProfile(active.profileId);
     const credentialPath = join(seed.stateRoot, "credentials", "chatgpt-account.json");
@@ -112,7 +114,7 @@ it("issues a genuine tuple through real profile composition, refuses open-contex
     runtime.activity.beginSupervisorConstruction(active.token);
     runtime.activity.bindSupervisor(active.token, { snapshot: () => [], stopAll: async () => [] });
     const epoch = machine.readProfileRegistry().sessionGeneration;
-    const relogin = runtime.storage.session.signIn({ email: fields.email, password: fields.password, at: clock.now().toISOString() });
+    const relogin = runtime.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
     assert.equal(relogin.state, "refused");
     assert.equal(machine.readProfileRegistry().sessionGeneration, epoch);
     context.admission.assertLive();
@@ -120,17 +122,18 @@ it("issues a genuine tuple through real profile composition, refuses open-contex
     assert.equal((await runtime.storage.session.revalidateAuthority(active.token, { ...captured.snapshot })).state, "refused");
     assert.equal(context.database.getMeta().profileId, active.profileId);
     await runtime.logout.drainForLogout(active.token);
-    const logout = runtime.storage.session.logOut(active.token, { at: clock.now().toISOString() });
+    const logout = runtime.storage.settlement.beginErasure(active.token, { at: clock.now().toISOString() });
     assert.equal(logout.state, "cancelling");
-    const operation = runtime.storage.session.logoutOperations()[0]; assert.ok(operation);
+    const operation = runtime.storage.settlement.logoutOperations()[0];
+    assert.ok(operation);
     assert.equal((await runtime.storage.session.readCurrentAuthority(active.token)).state, "refused");
     assert.throws(() => context.protectedSecrets.read());
     await runtime.logout.awaitClosurePreparation(active.profileId);
     assert.throws(() => context.database.getMeta(), /closed/u);
-    assert.equal(runtime.storage.session.resumeLogout(operation.operationId).state, "signed-out");
+    assert.equal(runtime.storage.settlement.resumeLogout(operation.operationId).state, "signed-out");
     assert.throws(() => context.database.getMeta(), /closed/u);
     assert.throws(() => context.admission.assertLive());
-    const next = runtime.storage.session.signIn({ email: fields.email, password: fields.password, at: clock.now().toISOString() });
+    const next = runtime.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
     assert.equal(next.state, "active");
     if (next.state === "active") assert.ok(next.epoch > epoch);
     const readback = machine.profiles.admitProfile(active.profileId);
@@ -149,7 +152,7 @@ for (const dimension of ["account", "settings"] as const) it(`revalidates real c
   const accountFactory = vi.spyOn(accounts, "createChatGptAccountService").mockImplementation(options => ({ ...createAccount(options) }));
   const runtime = composeProfileRuntime({ admission: f.machine, clock, hostFacts: { primaryDisplay: null } });
   try {
-    const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+    const active = runtime.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
     assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("genuine session required");
     const context = runtime.storage.selectedContext(active.token);
     const repository = createChatGptCredentialRepository({ admission: context.admission, stateRoot: context.admission.stateRoot });
@@ -218,7 +221,7 @@ it("refuses old tokens and issued captures after a real composition restart befo
   const first = composeProfileRuntime(input);
   let restarted: ReturnType<typeof composeProfileRuntime> | undefined;
   try {
-    const active = first.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+    const active = first.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
     assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("genuine session required");
     const retained = first.storage.selectedContext(active.token), epoch = f.machine.readProfileRegistry().sessionGeneration;
     await first.logout.close();
@@ -229,7 +232,7 @@ it("refuses old tokens and issued captures after a real composition restart befo
     assert.throws(() => retained.protectedSecrets.read());
     assert.throws(() => retained.settings.read());
     await assert.rejects(retained.accountAuthority.readAuthority());
-    const next = restarted.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+    const next = restarted.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
     assert.equal(next.state, "active"); if (next.state !== "active") throw new Error("genuine reauthentication required");
     assert.ok(next.epoch > active.epoch);
     assert.notEqual(restarted.storage.selectedContext(next.token).admission, retained.admission);

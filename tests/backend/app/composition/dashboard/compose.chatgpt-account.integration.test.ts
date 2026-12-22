@@ -31,7 +31,7 @@ for (const startupFailure of [false, true]) it(`drains a pending HTTP completion
     }, close: async () => { assert.equal(httpClosed, true); assert.equal(requestAborted, true); await actual.close(); accountClosed = true; } };
   });
   const runtime = composeProfileRuntime({ admission: profile.machine, clock, hostFacts: { primaryDisplay: null } });
-  const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+  const active = runtime.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
   assert.equal(active.state, "active");
   const primary = new Error("synthetic post-listen failure");
   try {
@@ -92,7 +92,7 @@ it("retains actual account, database and controller custody when cleanup refuses
     return { ...actualAccount, close: async () => { assert.equal(httpClosed, true); throw primary; } };
   });
   const runtime = composeProfileRuntime({ admission: profile.machine, clock, hostFacts: { primaryDisplay: null } });
-  const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+  const active = runtime.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
   assert.equal(active.state, "active");
   if (active.state !== "active") throw new Error("fixture-profile-sign-in-refused");
   const context = runtime.storage.selectedContext(active.token);

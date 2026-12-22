@@ -1,8 +1,8 @@
+import { composeDashboardApplication } from "../../../../support/helpers/backend/public-profile-shell.js";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { it } from "vitest";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
-import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { FrontendBootstrapWireSchema } from "../../../../../src/models/dashboard/bootstrap.js";
 import { ProfileDetailsChangeResultSchema, PublicProfileStateSchema, type ProfileAccount } from "../../../../../src/models/profiles/public-profile.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";

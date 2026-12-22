@@ -9,11 +9,11 @@ import { ProfileDuoKeysReadSchema } from "../../../../models/profiles/public-pro
 import type { Clock } from "../../../../rules/time/clock.js";
 import type { Fingerprint } from "../../../../rules/identity/ids.js";
 import type { RunDetailQueryDeps } from "../../../runs/queries/run-detail-types.js";
-import { buildSettingsEditor } from "../../../runs/queries/settings-editor.js";
+import { buildLaunchSettings, buildSettingsEditor } from "../../../runs/queries/settings-editor.js";
 import { createProtectedSettingsRuntimeReader, readSettings, settingsRuntimeStatusOf } from "../../../runtime/settings/settings-runtime.js";
 import { resolveConfigWithProvenance } from "../../config/resolve.js";
 import { createAssistantActivityQuery } from "../../../assistant/activity.js";
-import { initialProtectedStoreRecord } from "../../../../models/config/protected-settings.js";
+import { initialProtectedStoreRecord, ProtectedSettingsNameSchema } from "../../../../models/config/protected-settings.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { seededCredentialOperationPending } from "../../../storage/configuration/seeded-credential-status.js";
 import type { DashboardApp } from "../../../transports/http/routes/api.js";
@@ -91,7 +91,12 @@ function settingsEditor(store: SeededStore, clock: Clock) {
       const fingerprint = resolve(record.settings).fingerprint;
       return { record, runtimeStatus: settingsRuntimeStatusOf(record, settingsRuntimeIdentity(record, fingerprint), fingerprint) };
     }) },
-    protectedSettings: createProtectedSettingsRuntimeReader({ read: initialProtectedStoreRecord }), environment, clock, resolve,
+    protectedSettings: createProtectedSettingsRuntimeReader({ read: initialProtectedStoreRecord }),
+    readProtectedPresence: () => {
+      const { entries } = initialProtectedStoreRecord();
+      return ProtectedSettingsNameSchema.options.map(name => ({ name, present: entries[name] !== undefined }));
+    },
+    environment, clock, resolve,
   };
 }
 
@@ -123,5 +128,5 @@ export function mountSeededSectionReads(app: DashboardApp, store: SeededStore, i
   }), 409));
   registerWorkbookReadRoutes(app, { workbooks: { library, workflows: DESCRIPTORS } });
   const editor = settingsEditor(store, input.clock);
-  app.get("/api/v1/settings/editable", c => c.json(buildSettingsEditor(editor)));
+  app.get("/api/v1/settings/editable", c => c.json(c.req.query("view") === "launch" ? buildLaunchSettings(editor) : buildSettingsEditor(editor)));
 }
