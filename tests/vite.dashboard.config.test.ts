@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { readdirSync } from "node:fs";
-import { join } from "node:path";
 import { describe, it, vi } from "vitest";
 import { z } from "zod";
 import { DASHBOARD_BUILD_STAMP_META, DashboardBuildStampSchema } from "../src/models/dashboard/environment.js";
@@ -100,11 +98,15 @@ describe("the dashboard dev server's launch-owner middleware", () => {
 
     assert.equal(nexts, 0);
     assert.equal(response.statusCode, 404);
+    // An empty body, and no headers: a dev server somebody started by hand
+    // publishes NOTHING an occupant check could read as ownership.
     assert.deepEqual(response.ended, [""]);
     assert.equal(response.headers.size, 0);
   });
 
   it("refuses to load at all when the environment carries a malformed nonce", async () => {
+    // The nonce is parsed at module load, so a truncated or non-hex value fails
+    // the config itself rather than becoming a value this path would publish.
     await assert.rejects(
       loadOwnerMiddleware({ [DASHBOARD_LAUNCH_NONCE_ENV]: "not-a-nonce" }),
       { name: "ZodError" },
@@ -187,19 +189,5 @@ describe("the dashboard build stamp", () => {
     const stamp = DashboardBuildStampSchema.parse(JSON.parse(tag.attrs.content));
     assert.equal(stamp.branch, "origin/review");
     assert.match(stamp.commit ?? "", /^[0-9a-f]{7,40}$/u);
-  });
-});
-
-describe("the dashboard's library labels", () => {
-  it.each(["react-aria", "react-stately"])("builds only the English labels of %s", name => {
-    const config = dashboardConfig as { plugins?: readonly { name?: string; load?: (id: string) => string | null }[] };
-    const load = config.plugins?.find(candidate => candidate.name === "hrauto-dashboard-english-library-labels")?.load;
-    assert(load !== undefined, "the library-label plugin is not registered");
-    const folder = join(import.meta.dirname, "../node_modules", name, "dist/private/intl/datepicker");
-    const languages = readdirSync(folder).filter(file => file.endsWith(".mjs"));
-    assert.ok(languages.length > 1);
-    assert.deepEqual(languages.filter(file => load(join(folder, file)) === null), ["en-US.mjs"]);
-    assert.equal(load(join(folder, "fr-FR.mjs")), "export default undefined;");
-    assert.equal(load(join(import.meta.dirname, "../src/dashboard/fr-FR.mjs")), null);
   });
 });

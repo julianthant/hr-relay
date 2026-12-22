@@ -21,7 +21,6 @@ import { SeededLaunchRefusedError } from "./src/models/config/define-runtime-iso
 
 const seededLaunch = seededLaunchFromEnvironment();
 const { backendPort, frontendPort } = seededLaunch ?? rebuildRuntimeIsolation;
-const OTHER_LANGUAGE_LABELS = /[\\/]react-(?:aria|stately)[\\/]dist[\\/]private[\\/]intl[\\/].+[\\/](?!en-US)[a-z]{2}-[A-Z]{2}\.mjs$/u;
 const BACKEND = `http://127.0.0.1:${backendPort}`;
 const ownerNonceInput = process.env[DASHBOARD_LAUNCH_NONCE_ENV];
 const ownerNonce = ownerNonceInput === undefined
@@ -60,10 +59,6 @@ return defineConfig({
     name: "hrauto-dashboard-specimen-dev-only",
     apply: "build",
     options: options => ({ ...options, input: resolve(import.meta.dirname, "src/dashboard/index.html") }),
-  }, {
-    name: "hrauto-dashboard-english-library-labels",
-    apply: "build",
-    load: id => OTHER_LANGUAGE_LABELS.test(id) ? "export default undefined;" : null,
   }, {
     name: "hrauto-dashboard-build-identity",
     apply: "build",
