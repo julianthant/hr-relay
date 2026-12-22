@@ -127,11 +127,11 @@ describe("the manifest block, from the wire and nowhere else", () => {
     );
   });
 
-  it("names a file without enqueue history as predating that field", () => {
+  it("says when the file name was not saved", () => {
     const unnamed: IntakeSessionWire = { ...enqueued, sourceName: undefined };
     const source = manifestFacts(unnamed).find((fact) => fact.key === "source");
     assert.ok(source !== undefined);
-    assert.ok(source.value.startsWith("(this session predates file names) · sha "), source.value);
+    assert.ok(source.value.startsWith("File name not saved · sha "), source.value);
   });
 });
 

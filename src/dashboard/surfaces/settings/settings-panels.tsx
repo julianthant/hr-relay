@@ -3,7 +3,7 @@ import { useMemo, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { EditableSettingsSectionIdSchema } from "../../../models/dashboard/settings-editor.js";
 import type { SettingsExitGuard } from "../../app/navigation/navigation-model.js";
 import { useViewState } from "../../app/navigation/view-route-model.js";
-import { Button, Dialog, DialogContent, DialogFooter, FailureNotice, IconButton, NavRow, Notice, SearchInput, SectionLabel } from "../../ds/ui.js";
+import { Button, Dialog, DialogContent, DialogFooter, FailureNotice, IconButton, NavRow, Notice, PageHeading, SearchInput, SectionLabel } from "../../ds/ui.js";
 import { dsFocus, dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { plural } from "../shared/status/format.js";
@@ -190,9 +190,11 @@ function OpenSectionBody({ page, editor, entry, requestExit }: { page: SettingsP
 export function SettingsBody({ page, editor, resolution, isDataSection, requestExit }: {
   page: SettingsPageProps; editor: Editor; resolution: SettingsSectionResolution; isDataSection: boolean; requestExit: SettingsExitGuard;
 }) {
-  const activeId = resolution.state === "open" ? resolution.entry.id : undefined;
+  const active = resolution.state === "open" ? resolution.entry : undefined;
+  const failed = editor.editor.state === "failed" && !isDataSection && active?.id !== "spreadsheets";
   return <>
-    {editor.editor.state === "failed" && !isDataSection && activeId !== "spreadsheets" && (
+    {failed && active !== undefined && EditableSettingsSectionIdSchema.safeParse(active.id).success && <PageHeading title={active.label} />}
+    {failed && (
       <FailureNotice sentence="Couldn't load settings." action={{ label: "Retry", onClick: editor.reload }} />
     )}
     {resolution.state === "empty" && <Notice tone="warning" title="No settings sections" />}

@@ -1,7 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { auditScopedPlans, type PlanAudit } from "./check-closure-plan-audit.js";
 
-/** Change kinds whose closure reaches every row of a kind, so the reader takes the whole-store route for them. */
 const WHOLE_ROUTE = ["j", "k"];
 
 describe("scoped check plan", () => {
@@ -10,6 +9,7 @@ describe("scoped check plan", () => {
 
   it("runs every change kind through the capture triggers", () => {
     expect(audit.routes.size).toBeGreaterThan(40);
+    expect(audit.routes.get("workbook_run_versions")).toBe("scoped");
   });
 
   it("takes the whole-store route only for a profile change and a completed search rebuild", () => {

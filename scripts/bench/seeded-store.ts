@@ -18,6 +18,7 @@ import { planCopySeed } from "../profiles/seed-copy.js";
 import { runReadBenchOnClone, withBenchClone } from "./profile-clone.js";
 import { bindSeededWorkspace } from "./seeded-store-binding.js";
 import { SeededStoreSizeSchema, seededSizeFromOptions, type SeededStoreSize, type SeededValues } from "./seeded-store-options.js";
+import { seededDuoProvider, seedReadyDuo } from "./seeded-store-duo.js";
 import { insertNativeRuns, nativeRunCounts } from "./seeded-store-native.js";
 
 const DAY_MS = 86_400_000;
@@ -107,12 +108,13 @@ type ComposeProfileRuntime = typeof import("../../src/backend/app/composition/pr
 type StoreAdmission = ReturnType<typeof import("./bench-store.js").benchAdmission>;
 
 async function selectSeededProfile(compose: ComposeProfileRuntime, admission: StoreAdmission, checkpoint: boolean): Promise<void> {
-  const owner = compose({ admission, clock: systemClock, hostFacts: { primaryDisplay: null } });
+  const owner = compose({ admission, clock: systemClock, hostFacts: { primaryDisplay: null }, onboardingDuo: seededDuoProvider });
   try {
     const selected = owner.storage.session.openInstallationPerson({ at: systemClock.now().toISOString() });
     assert(selected.state === "active", "seeded-store-workspace-failed");
     const context = owner.storage.selectedContext(selected.token);
     if (checkpoint) {
+      await seedReadyDuo(owner.storage, selected.token);
       const { seedOcrReview } = await import("./seeded-store-ocr.js");
       await seedOcrReview(context);
     }

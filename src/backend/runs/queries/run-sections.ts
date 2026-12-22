@@ -62,7 +62,8 @@ function projectSection(deps: RunDetailQueryDeps, runId: string, section: RunDet
           throw new SectionUnavailableError(registered ? "Workbook reference authority is unavailable." : UNAVAILABLE_WORKFLOW_LABEL);
         }
         return buildRunWorkbookSection(canonical.database.authority, run,
-          deps.operatorName === undefined ? undefined : decisionAnswerer(canonical.database.authority.commands, deps.operatorName));
+          deps.operatorName === undefined ? undefined : decisionAnswerer(canonical.database.authority.commands, deps.operatorName),
+          canonical.descriptors.resolve(run.envelope.workflow));
       }) };
     }
     case "context-data":
