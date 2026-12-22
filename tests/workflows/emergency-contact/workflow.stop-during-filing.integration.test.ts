@@ -210,6 +210,43 @@ it("Not saved on a held Retry replacement without a Stop starts the run, then it
   assert.deepEqual(saves(f), [1, 1]);
 });
 
+it("Not saved on a held Retry replacement reads the page again once the clock has moved, then imports once more", async () => {
+  const runId = await parkedFiling(false);
+  assert.equal(answer(runId, "Not saved").state, "applied");
+  f.clock.advanceWall(1);
+  const stepped = await f.raw.step(f.parentRun, signal());
+  assert.deepEqual(stepped.outcome, { state: "done", runId }, JSON.stringify(f.database.authority.failures.listByRun(runId)));
+  await finish(stepped, false);
+  assert.equal(f.filing.imports(), 2);
+});
+
+it("a held Retry replacement that failed without its page finishes on another Retry once the clock has moved", async () => {
+  const runId = await parkedFiling(false);
+  assert.equal(answer(runId, "Not saved").state, "applied");
+  assert.equal((await f.raw.step(f.parentRun, signal())).outcome.state, "failed");
+  assert.equal(f.filing.imports(), 1);
+  assert.equal(f.canonical.kernel.execute(f.runCommand("retry", f.current(runId))).state, "applied");
+  f.clock.advanceWall(1);
+  const stepped = await f.raw.step(f.parentRun, signal());
+  assert.equal(stepped.outcome.state, "done", JSON.stringify(f.database.authority.failures.listByRun(stepped.run.envelope.runId)));
+  assert.equal(stepped.run.envelope.retryOf, runId);
+  await finish(stepped, false);
+  assert.equal(f.filing.imports(), 2);
+});
+
+it.each([["at the same instant fails without its page", 0], ["one millisecond later imports once", 1]] as const)(
+  "an unanswered held Retry %s", async (_name, elapsed) => {
+    f.filing.next.page = { noMatch: true };
+    const failed = await f.raw.step(f.parentRun, signal());
+    assert.equal(failed.outcome.state, "failed");
+    f.filing.next.page = {};
+    assert.equal(f.canonical.kernel.execute(f.runCommand("retry", f.current(failed.run.envelope.runId))).state, "applied");
+    f.clock.advanceWall(elapsed);
+    const stepped = await f.raw.step(f.parentRun, signal());
+    assert.equal(stepped.outcome.state, elapsed === 0 ? "failed" : "done", JSON.stringify(f.database.authority.failures.listByRun(stepped.run.envelope.runId)));
+    assert.equal(f.filing.imports(), elapsed);
+  });
+
 it("Not saved on a filing under a stopped batch imports nothing again, then the person and the run settle cancelled", async () => {
   const runId = await parkedFiling(true);
   const { writeIntentId } = parkedIntent(runId);
