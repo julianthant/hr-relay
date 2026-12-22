@@ -64,6 +64,7 @@ export interface RunDetailDescriptorView {
   readonly subjectProjection?: AnyWorkflowDescriptor["subjectProjection"];
   readonly titleProjection?: AnyWorkflowDescriptor["titleProjection"];
 
+  readonly nodes?: readonly Readonly<{ id: string }>[];
   readonly timeline?: readonly Readonly<{
     system?: string;
     key?: string;
@@ -88,7 +89,7 @@ export type CanonicalRunReader = Pick<RunRecordService, "read" | "list" | "withR
 export interface RunDetailQueryDeps {
   readonly authorityIdentity?: Readonly<{ installationId: string; profileId: string }>;
   readonly workerMembers?: () => readonly import("../../runtime/workers/worker-pool.js").WorkerMemberView[];
-  readonly operatorName?: () => string;
+  readonly operatorName?: () => string | undefined;
   readonly itemAttemptHistory?: Readonly<{
     read(runId: string, request: ItemAttemptHistoryRequest): ServedRunProjection<ItemAttemptHistoryResponse>;
   }>;
@@ -106,6 +107,7 @@ export interface RunDetailQueryDeps {
   readonly authority: {
     delegationWait?(runId: string): import("../../../models/run/summary.js").DelegationWaitState | null;
     getRun(runId: string): RunRecord | undefined;
+    readRunResult?(runId: string): import("../../../models/run/result.js").RunResultRecord | undefined;
     latestCheckpoint(
       workflowId: string,
       itemId: string,

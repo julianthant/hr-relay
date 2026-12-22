@@ -6,8 +6,10 @@ import { createModelReplica } from "../../../../../src/backend/storage/sqlite/re
 import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
 import { IsoInstantSchema } from "../../../../../src/rules/identity/ids.js";
 import { NOW, UUID_1 } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
-import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
+import { AT, runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { runViewSource } from "../../../../support/helpers/backend/run-view-source.js";
+import { runEvidence } from "../../../../../src/backend/storage/sqlite/read-model/model-entities.js";
+import { authorityIntegrityError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
 
 function publishingWorld() {
   const runs = [41, 42, 43, 44, 45, 46].map(seed => runRecordOf({ seed }));
@@ -53,6 +55,28 @@ function publishingWorld() {
   step();
   return { live, commit, rendered, step, keys, ids: runs.map(({ envelope }) => envelope.runId), model: host.readModel };
 }
+
+it("holds one corrupt terminal result without re-reading it or refusing other run entities", () => {
+  const runs = [51, 52].map(seed => runRecordOf({ seed, lifecycle: { state: "terminal", outcome: "done", endedAt: AT.toISOString() } }));
+  const { database, readTable } = runViewSource(runs);
+  const [corrupt, other] = runs;
+  expect(corrupt && other).toBeDefined();
+  if (corrupt === undefined || other === undefined) throw new Error("missing run fixture");
+  const failure = authorityIntegrityError("terminal-result-completion-mismatch");
+  const reads: string[] = [];
+  Object.assign(database.authority.runResults, { get(id: string) {
+    reads.push(id);
+    readTable("run_results");
+    if (id === corrupt.envelope.runId) throw failure;
+    return undefined;
+  } });
+  const first = runEvidence(database.authority, corrupt, database);
+  const second = runEvidence(database.authority, other, database);
+  expect(() => first.result).toThrow(failure.message);
+  expect(() => first.result).toThrow(failure.message);
+  expect(second.result).toBeUndefined();
+  expect(reads).toEqual([corrupt.envelope.runId, other.envelope.runId]);
+});
 
 it("publishes a newly opened run in one attempt while notifications keep publishing", async () => {
   const { live, commit, rendered, step, keys: [key = "run-panel:missing"], ids: [id], model } = publishingWorld();

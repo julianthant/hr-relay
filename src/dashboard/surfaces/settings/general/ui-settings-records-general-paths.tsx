@@ -125,15 +125,30 @@ export function DeleteAccountControl({ presentation }: { presentation: DeleteAcc
   const readOnly = useContext(DashboardAccessContext) !== "installed";
   if (readOnly && confirming) setConfirming(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const feedback = useRef<HTMLSpanElement>(null);
   const deleting = presentation.state === "deleting";
   const failed = presentation.state === "refused" || presentation.state === "uncertain";
-  const note = failed ? presentation.message : deleting ? "Deleting your account…" : presentation.state === "unavailable" ? "Not available right now." : undefined;
-  return <BodySection title="Delete Account" description="Permanently erase your runs, history, and settings."><FormGroup label="Account">
-    <ResultRow label="Delete account" description={note === undefined ? undefined : <span role={failed ? "alert" : deleting ? "status" : undefined}>{note}</span>}
-      value={<Button ref={trigger} variant="danger" disabled={readOnly || presentation.state !== "ready"} onClick={() => setConfirming(true)}>{deleting ? "Deleting…" : "Delete"}</Button>} />
+  const note = failed ? presentation.message : deleting ? "Erasing Relay data…" : presentation.state === "unavailable" ? "Not available right now." : undefined;
+  return <BodySection title="Local data" description="Erase this workspace and open a blank dashboard."><FormGroup label="Account">
+    <ResultRow label="Runs, history and settings" description={note === undefined ? undefined : <span ref={feedback} tabIndex={-1} role={failed ? "alert" : deleting ? "status" : undefined} aria-atomic="true">{note}</span>}
+      value={<Button ref={trigger} variant="danger" disabled={readOnly || presentation.state !== "ready"} onClick={() => setConfirming(true)}>{deleting ? "Erasing…" : "Erase Relay data"}</Button>}
+      evidence={failed ? <Button variant="secondary" onClick={() => window.location.reload()}>Reload</Button> : undefined} />
     <Dialog open={!readOnly && confirming && presentation.state === "ready"} onOpenChange={setConfirming}>
-      <DialogContent onCloseAutoFocus={event => { event.preventDefault(); trigger.current?.focus(); }} title="Delete Account" description="This erases your runs, history and settings. It can’t be undone." size="sm">
-        <DialogFooter><Button variant="secondary" autoFocus onClick={() => setConfirming(false)}>Cancel</Button><Button variant="danger" onClick={() => { if (presentation.state === "ready") { setConfirming(false); presentation.onConfirm(); } }}>Delete account</Button></DialogFooter>
+      <DialogContent title="Erase Relay data" size="sm"
+        description="This permanently erases your local runs, history, settings, saved UCSD credentials and Duo keys. Relay will open a blank dashboard. You can’t undo this. Devices remain registered in Duo."
+        onOpenAutoFocus={event => {
+          event.preventDefault();
+          cancel.current?.focus();
+        }}
+        onCloseAutoFocus={event => {
+          event.preventDefault();
+          if (document.activeElement === document.body) (feedback.current ?? trigger.current)?.focus();
+        }}>
+        <DialogFooter>
+          <Button ref={cancel} variant="secondary" onClick={() => setConfirming(false)}>Cancel</Button>
+          <Button variant="danger" onClick={() => { if (!readOnly && presentation.state === "ready") { setConfirming(false); presentation.onConfirm(); } }}>Erase Relay data</Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   </FormGroup></BodySection>;

@@ -38,7 +38,7 @@ describe("real runtime: dashboard shutdown drains children before parent kernel 
 
       const profileRuntime = composeProfileRuntime({ admission: profile.machine, clock: systemClock, hostFacts: { primaryDisplay: null } });
       cleanups.push(async () => { await profileRuntime.logout.close(); await profile.close(); });
-      const active = profileRuntime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: systemClock.now().toISOString() });
+      const active = profileRuntime.storage.session.openInstallationPerson({ at: systemClock.now().toISOString() });
       assert.equal(active.state, "active");
       if (active.state !== "active") throw new Error("fixture-profile-sign-in-refused");
       const context = profileRuntime.storage.selectedContext(active.token);

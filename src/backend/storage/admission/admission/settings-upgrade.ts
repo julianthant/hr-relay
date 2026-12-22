@@ -59,7 +59,7 @@ function evidenceSchemaMac(self: RuntimeAdmission, statement: Omit<z.infer<typeo
   if (root === undefined) throw new Error("evidence-schema-conversion-installation-required");
   for (let parent = recordOf(root).profileParent; parent !== undefined; parent = recordOf(root).profileParent) root = parent;
   if (recordOf(root).scope !== "installation") throw new Error("evidence-schema-conversion-machine-required");
-  const pepper = readPrivateFile(join(recordOf(root).stateRoot, "machine", "profile-pepper"), { label: "lock", maxBytes: 32 });
+  const pepper = readPrivateFile(join(recordOf(root).stateRoot, "machine", "authority-seal-key"), { label: "lock", maxBytes: 32 });
   if (pepper === undefined || pepper.bytes.length !== 32) throw new Error("evidence-schema-conversion-key-required");
   return createHmac("sha256", pepper.bytes).update(`relay:evidence-schema-conversion-seal:v1\0${canonicalJsonStringify(statement)}`).digest();
 }

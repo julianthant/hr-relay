@@ -14,6 +14,7 @@ import { registration as separations } from "./separations/index.js";
 import { registration as ucpathCheck } from "./ucpath-check/index.js";
 import { registration as ucpathTransactionLookup } from "./ucpath-transaction-lookup/index.js";
 import { registration as workStudy } from "./work-study/index.js";
+import { registration as oathSignature } from "./oath-signature/index.js";
 
 export const PUBLIC_WORKFLOWS = Object.freeze([
   personLookup,
@@ -24,6 +25,7 @@ export const PUBLIC_WORKFLOWS = Object.freeze([
   i9CheckStart,
   crmDocDownload,
   emergencyContact,
+  oathSignature,
 ] as const);
 
 export const ASSISTANT_ONLY_WORKFLOWS = Object.freeze([ucpathCheck] as const);

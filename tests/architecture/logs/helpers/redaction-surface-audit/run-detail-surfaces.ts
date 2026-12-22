@@ -3,6 +3,8 @@ import { RunPanelBatchIdsSchema, RunPanelBatchSchema } from "../../../../../src/
 import type { LeafOrigin, RedactionSurface, SurfaceLeafOrigin } from "./surface-contract.js";
 
 const OCR_REVIEW_ORIGINS: readonly Readonly<{ path: string; origin: LeafOrigin }>[] = [
+  ...["approvedSnapshots[].records[]", "revision.records[]"].flatMap(prefix => ["address1", "address2", "city", "state", "postalCode", "country"].map(field =>
+    ({ path: `${prefix}.contactAddress.fields.${field}`, origin: "captured-hr-value" as const }))),
   { path: "approvedSnapshots[].records[].fields.answers[].raw", origin: "captured-hr-value" },
   { path: "approvedSnapshots[].records[].fields.answers[].reason", origin: "captured-hr-value" },
   { path: "approvedSnapshots[].records[].fields.answers[].value", origin: "captured-hr-value" },
@@ -101,7 +103,7 @@ export const runDetailCatalog: {
       ...([
         ["wire/run-detail", "decision."], ["wire/run-detail", "gate.decision."], ["wire/run-detail-section", "payload.decision."],
         ["wire/run-detail-section", "payload.value.decision."], ["wire/run-detail-section", "payload.referenceChoices[].resolution.decision."],
-        ["wire/run-detail-section", "payload.operations[].resolution.decision."], ["wire/run-detail", "settledSaveDecision."],
+        ["wire/run-detail-section", "payload.operations[].resolution.decision."], ["wire/run-detail", "settledSaveDecisions[].decision."],
       ] as const).flatMap(([surface, prefix]) => DECISION_LEAF_ORIGINS.map(([path, origin]) => ({ surface, path: `${prefix}${path}`, origin }))),
       ...([
         ["wire/run-detail", "gate.answer."], ["wire/run-detail-section", "payload.referenceChoices[].resolution.answer."],

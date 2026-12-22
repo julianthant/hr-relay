@@ -8,14 +8,13 @@ export const remote = `https://github.com/${repository}.git`;
 const api = `repos/${repository}`;
 const shaSchema = z.string().regex(/^[0-9a-f]{40}$/u);
 const tagPattern = /^v\d{4}\.\d{2}\.\d{2}(?:\.[1-9]\d*)?$/u;
-const releaseTagOrder = new Intl.Collator("en", { numeric: true });
 const branchSchema = z.object({ ref: z.string(), sha: shaSchema, repo: z.object({ full_name: z.string() }).nullable() });
 const pullSchema = z.object({
   head: branchSchema, base: branchSchema, state: z.enum(["open", "closed"]), draft: z.boolean(),
   merged: z.boolean(), merge_commit_sha: shaSchema.nullable(), mergeable_state: z.string(),
 });
 type Run = (program: string, args: string[]) => string;
-export type PublishedReleaseTarget = ProductionReleaseTarget & { previous?: ProductionReleaseTarget };
+export type PublishedReleaseTarget = ProductionReleaseTarget & { approvedTree: string; tree: string };
 
 type Pull = z.infer<typeof pullSchema>;
 interface Promotion {
@@ -23,9 +22,10 @@ interface Promotion {
   run: Run;
   report: (message: string) => void;
   approvedHead?: string;
+  approvedTree?: string;
+  tree?: string;
   tag?: string;
   commit?: string;
-  previous: ProductionReleaseTarget | undefined;
 }
 
 function gh({ run }: Promotion, ...args: string[]) {
@@ -108,39 +108,39 @@ function pickTag(promotion: Promotion, target: string | null) {
   ]) };
 }
 
+function mergeTree(promotion: Promotion, commit: string, approvedHead: string) {
+  const { parents, commit: details } = read(promotion, `commits/${commit}`, z.object({
+    sha: z.literal(commit), parents: z.array(z.object({ sha: shaSchema })), commit: z.object({ tree: z.object({ sha: shaSchema }) }),
+  }));
+  if (parents.length !== 2 || parents[1].sha !== approvedHead) throw new Error("The merge commit does not contain the approved staging head as its second parent.");
+  return details.tree.sha;
+}
+
+function requireApprovedTree(tree: string, approvedTree: string) {
+  if (tree !== approvedTree) {
+    throw new Error("GitHub main was merged, but its tree differs from the approved staging tree. Keep production stopped and prepare an approved forward fix.");
+  }
+}
+
 function confirm(promotion: Promotion, commit: string, approvedHead: string) {
   const merged = pull(promotion);
   if (!merged.merged || merged.merge_commit_sha !== commit || commit !== main(promotion)) {
     throw new Error("GitHub did not confirm the promotion as the main tip.");
   }
-  const parents = read(promotion, `commits/${commit}`, z.object({ parents: z.array(z.object({ sha: shaSchema })) })).parents;
-  if (parents.length !== 2 || parents[1].sha !== approvedHead) throw new Error("The merge commit does not contain the approved staging head as its second parent.");
-}
-
-function previousRelease(plan: ReturnType<typeof pickTag>, tag: string) {
-  let previous: ProductionReleaseTarget | undefined;
-  for (const release of plan.existing) {
-    const priorCommit = plan.currentTags.get(release.tag);
-    if (priorCommit !== undefined && !release.draft && tagPattern.test(release.tag)
-      && releaseTagOrder.compare(release.tag, tag) < 0
-      && (previous === undefined || releaseTagOrder.compare(release.tag, previous.tag) > 0)) {
-      previous = { tag: release.tag, commit: priorCommit };
-    }
-  }
-  return previous;
+  return mergeTree(promotion, commit, approvedHead);
 }
 
 function publish(promotion: Promotion) {
-  const { approvedHead, report } = promotion;
+  const { approvedHead, approvedTree, report } = promotion;
+  if (approvedHead === undefined || approvedTree === undefined) throw new Error("Verify the approved staging tree before publishing.");
   const pr = pull(promotion);
   if (pr.head.sha !== approvedHead) throw new Error("The staging head changed after approval. Review the updated promotion.");
   verify(promotion, pr);
   const commit = merge(promotion, pr);
-  promotion.commit = commit;
-  confirm(promotion, commit, approvedHead);
+  const tree = confirm(promotion, commit, approvedHead);
+  requireApprovedTree(tree, approvedTree);
   const plan = pickTag(promotion, commit);
   const { tag } = plan;
-  promotion.tag = tag;
   const existing = plan.existing.find(release => release.tag === tag);
   if (existing?.draft) throw new Error("The promotion tag has a draft release. Resolve it before continuing.");
   if (existing === undefined) {
@@ -148,16 +148,24 @@ function publish(promotion: Promotion) {
     report(gh(promotion, "release", "create", tag, "--repo", repository, "--generate-notes", ...target));
   }
   if (tags(promotion).get(tag) !== commit) throw new Error("The published tag does not point to the promotion merge commit.");
-  promotion.previous = previousRelease(plan, tag);
+  promotion.commit = commit;
+  promotion.tag = tag;
+  promotion.tree = tree;
   report(`Published ${tag} at ${commit}.`);
 }
 
 function verifyPromotion(promotion: Promotion) {
   const pr = pull(promotion);
   verify(promotion, pr);
+  const approvedTree = read(promotion, `commits/${pr.head.sha}`, z.object({
+    sha: z.literal(pr.head.sha), commit: z.object({ tree: z.object({ sha: shaSchema }) }),
+  })).commit.tree.sha;
+  if (pr.merged) requireApprovedTree(mergeTree(promotion, shaSchema.parse(pr.merge_commit_sha), pr.head.sha), approvedTree);
   promotion.approvedHead = pr.head.sha;
+  promotion.approvedTree = approvedTree;
   const { report } = promotion;
   report(`Release tag ${pickTag(promotion, pr.merged ? pr.merge_commit_sha : null).tag}`);
+  return approvedTree;
 }
 
 function syncStaging(promotion: Promotion) {
@@ -170,13 +178,13 @@ function syncStaging(promotion: Promotion) {
     "--title", `Release: Sync main into staging after ${tag}`, "--body", `Sync the merge commit for release ${tag} back into staging.`));
 }
 
-function target({ tag, commit, previous }: Promotion): PublishedReleaseTarget {
-  if (tag === undefined || commit === undefined) throw new Error("Publish the release before deploying.");
-  return previous === undefined ? { tag, commit } : { tag, commit, previous };
+function target({ tag, commit, approvedTree, tree }: Promotion): PublishedReleaseTarget {
+  if (tag === undefined || commit === undefined || approvedTree === undefined || tree === undefined) throw new Error("Publish the release before deploying.");
+  return { tag, commit, approvedTree, tree };
 }
 
 export function githubRelease(number: string, run: Run, report: (message: string) => void) {
-  const promotion: Promotion = { number, run, report, previous: undefined };
+  const promotion: Promotion = { number, run, report };
   return {
     verifyPromotion: () => verifyPromotion(promotion),
     publish: () => publish(promotion),

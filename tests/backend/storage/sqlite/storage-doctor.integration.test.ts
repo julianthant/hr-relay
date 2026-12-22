@@ -10,7 +10,7 @@ import { afterAll,afterEach,describe,it,vi } from "vitest";
 import { createCredentialDoctorFixtures } from "../../../support/helpers/credential-doctor-fixtures.js";
 
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
-import { createProfileSession } from "../../../../src/backend/profiles/profile-session.js";
+import { createProfileSessionPorts } from "../../../../src/backend/profiles/profile-session.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { reconcileStoppedLogout } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
@@ -97,7 +97,7 @@ it("captures a stopped logout inspection snapshot above 512 MiB", async () => {
   const f = await diagnosticProfiles.create();
   growAuthority(f.path, 513);
   const now = "2026-10-21T12:00:00.000Z";
-  const session = createProfileSession({ machineRoot: f.machine.stateRoot, admission: f.machine,
+  const { session, settlement } = createProfileSessionPorts({ machineRoot: f.machine.stateRoot, admission: f.machine,
     activity: { hasUnquiescedWork: () => true },
     prepareLogout(_profileId, owner) {
       const database = AuthorityDatabase.open(owner, { path: f.path, busyTimeoutMs: 250, migrationOwner: "logout-size-fixture" });
@@ -105,9 +105,9 @@ it("captures a stopped logout inspection snapshot above 512 MiB", async () => {
       finally { database.close(); }
     } });
   try {
-    const active = session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: now });
+    const active = session.openInstallationPerson({ at: now });
     assert.ok(active.state === "active");
-    const result = session.logOut(active.token, { at: now });
+    const result = settlement.beginErasure(active.token, { at: now });
     assert.ok(result.state === "cancelling" && result.operationId !== undefined);
     const operationPath = join(f.machine.stateRoot, "machine", "operations", `${result.operationId}.json`);
     const operation = LogoutOperationSchema.parse(JSON.parse(fs.readFileSync(operationPath, "utf8")));
@@ -125,7 +125,7 @@ it("settles logout and signs out with a 513 MiB database", async () => {
   const profileId = f.admission.profileBinding.profileId;
   let source: AuthorityDatabase | undefined;
   let completed: { profileId: string; epoch: number } | undefined;
-  const session = createProfileSession({ machineRoot: f.machine.stateRoot, admission: f.machine,
+  const { session, settlement } = createProfileSessionPorts({ machineRoot: f.machine.stateRoot, admission: f.machine,
     activity: { hasUnquiescedWork: () => false },
     prepareLogout(_profileId, owner) {
       source = AuthorityDatabase.open(owner, { path: f.path, busyTimeoutMs: 250, migrationOwner: "logout-size-completion-fixture" });
@@ -135,9 +135,9 @@ it("settles logout and signs out with a 513 MiB database", async () => {
     completedLogout: () => completed });
   try {
     growAuthority(f.path, 513);
-    const active = session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: "2026-10-21T12:00:00.000Z" });
+    const active = session.openInstallationPerson({ at: "2026-10-21T12:00:00.000Z" });
     assert.equal(active.state, "active");
-    const result = session.logOut(active.token, { at: "2026-10-21T12:01:00.000Z" });
+    const result = settlement.beginErasure(active.token, { at: "2026-10-21T12:01:00.000Z" });
     assert.ok(result.state === "cancelling" && result.operationId !== undefined);
     const path = join(f.machine.stateRoot, "machine", "operations", `${result.operationId}.json`);
     const readOperation = () => LogoutOperationSchema.parse(JSON.parse(fs.readFileSync(path, "utf8")));
@@ -150,7 +150,7 @@ it("settles logout and signs out with a 513 MiB database", async () => {
     } finally { stopped.dispose(); }
     completed = { profileId: active.profileId, epoch: operation.sessionGeneration + 1 };
     assert.equal(fs.existsSync(path), false);
-    assert.deepEqual(session.resumeLogout(operation.operationId), { state: "signed-out" });
+    assert.deepEqual(settlement.resumeLogout(operation.operationId), { state: "signed-out" });
   } finally { source?.close(); session.close(); await f.close(); }
 });
 

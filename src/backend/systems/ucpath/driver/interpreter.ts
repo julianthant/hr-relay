@@ -1,4 +1,5 @@
 import { createUcpathHireOperations } from "./hire-operation.js";
+import { createUcpathOathOperations } from "./oath-operation.js";
 import { createUcpathPayPathOperations } from "./paypath-operation.js";
 import { searchPersonMatchOnPage } from "./person-match-operation.js";
 import { createUcpathContactOperations } from "./contact-page.js";
@@ -147,6 +148,7 @@ export function createUcpathPersonOrgDriver(
   const paypath = createUcpathPayPathOperations(assertCurrent, page, clock);
   return {
     ...hire,
+    ...createUcpathOathOperations({ assertCurrent, page, clock }),
     ...paypath,
     ...createUcpathContactOperations(assertCurrent, page, clock),
     system: "ucpath",

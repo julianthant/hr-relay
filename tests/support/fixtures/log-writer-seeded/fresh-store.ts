@@ -21,7 +21,7 @@ async function exercise(workspace: string, lock: Awaited<ReturnType<typeof acqui
   try {
     const owner = composeProfileRuntime({ admission, clock: systemClock, hostFacts: { primaryDisplay: null } });
     try {
-      const selected = owner.storage.session.resumeSignedInProfile({ at: systemClock.now().toISOString() });
+      const selected = owner.storage.session.openInstallationPerson({ at: systemClock.now().toISOString() });
       assert.equal(selected.state, "active");
       const { database } = owner.storage.selectedContext(selected.token);
       assertSeededNativeCounts(database, SeededStoreSizeSchema.parse({ runs: 913, pausedRuns: 20, mix: "unfinished" }));

@@ -57,6 +57,8 @@ export function resolveWriteCommandTarget(request: CommandRequest, repositories:
   return parseCommand(request.family === "worker-browser"
     ? { ...request, target: { ...request.target, occurrenceKeyDigest: intent.idempotencyKeyDigest } }
     : { ...request, payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest,
-      ...(request.family === "run" && request.type === "recheck-write" && request.payload.transactionId !== undefined
-        ? { transactionId: request.payload.transactionId } : {}) } });
+      ...(request.family === "run" && request.type === "recheck-write" ? {
+        ...(request.payload.transactionId === undefined ? {} : { transactionId: request.payload.transactionId }),
+        ...(request.payload.operatorConfirmedSaved === undefined ? {} : { operatorConfirmedSaved: request.payload.operatorConfirmedSaved }),
+      } : {}) } });
 }

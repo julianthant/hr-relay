@@ -7,6 +7,7 @@ import type { JsonValue } from "../../../rules/validation/canonical-json.js";
 import { withBrowserActionNotes } from "../../systems/browser-shared/action-notes.js";
 import { TaskIdSchema, type TaskId } from "../../../rules/identity/ids.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
+import type { TerminalNotRunReason } from "../../../models/run/result.js";
 import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
 import { buildNodeFailureRecord, type FailureEvidenceCause } from "./run-failure.js";
 import { taskSpanPath } from "../../logs/span-emitter.js";
@@ -101,7 +102,7 @@ function stepRecording(context: RunExecutionContext, state: RunExecutionState) {
 
   const CONDITION_SKIP = { outcome: "skipped", notRunReason: "condition-false" } as const;
   const settleStep = (node: RuntimeFlowNode, end: Readonly<{ outcome: "done" }>
-    | { outcome: "skipped"; notRunReason: "condition-false" | "required-evidence-unavailable" | "step-omitted" | "operator-asserted" },
+    | { outcome: "skipped"; notRunReason: TerminalNotRunReason },
     spanPath = taskSpanPath(envelope.traceId, node.id, 1, claim.claimGeneration),
     { name = runtimeNodeLabel(node), checkpoint }: { name?: string; checkpoint?: RunCheckpointRecord } = {}): void => {
     const at = instant();
@@ -129,7 +130,12 @@ function stepRecording(context: RunExecutionContext, state: RunExecutionState) {
     if (envelope.dryRun) dryRunSteps.set(String(node.id), { nodeId: node.id, state: "not-run", reason: "condition-false" });
     settleStep(node, CONDITION_SKIP);
   };
-  return { recordCheckpointReplay, CONDITION_SKIP, settleStep, stepFinished, recordConditionSkip };
+  const recordBranchSkip = (node: RuntimeFlowNode): void => {
+    skippedReasons.set(String(node.id), "branch-not-selected");
+    if (envelope.dryRun) dryRunSteps.set(String(node.id), { nodeId: node.id, state: "not-run", reason: "branch-not-selected" });
+    settleStep(node, { outcome: "skipped", notRunReason: "branch-not-selected" });
+  };
+  return { recordCheckpointReplay, CONDITION_SKIP, settleStep, stepFinished, recordConditionSkip, recordBranchSkip };
 }
 
 export function createWalk(context: RunExecutionContext, state: RunExecutionState, preparedPlan: RunExecutionPlan) {

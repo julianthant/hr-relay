@@ -20,6 +20,7 @@ export const NotificationTriggerSchema = z.enum([
   "repeating",
   "storage",
   "verified-done",
+  "operator-confirmed",
   "backfill-gap",
   "command",
 ]);
@@ -51,7 +52,7 @@ export const NotificationRecordSchema = z.strictObject({
   createdAt: IsoInstantSchema,
   updatedAt: IsoInstantSchema,
 }).superRefine((notification, context) => {
-  const expectedChannel = notification.trigger === "verified-done" ? "inbox" : "ping";
+  const expectedChannel = notification.trigger === "verified-done" || notification.trigger === "operator-confirmed" ? "inbox" : "ping";
   if (notification.channel !== expectedChannel) {
     context.addIssue({ code: "custom", path: ["channel"], message: `${notification.trigger} notifications require ${expectedChannel}` });
   }
