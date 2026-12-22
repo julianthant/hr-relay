@@ -28,6 +28,11 @@ export function references(run: RunRecord): readonly Readonly<{ value: Reference
   return parsed;
 }
 
+export function runInputField(run: RunRecord, field: string): unknown {
+  const input = run.input.parsed.value;
+  return input !== null && typeof input === "object" ? Reflect.get(input, field) : undefined;
+}
+
 export function referencesFor(run: RunRecord, typeId: string) {
   const found = references(run).filter(reference => reference.value.request.typeId === typeId);
   if (found.length === 0 || found.some(reference => "mode" in reference.value.request)) throw new WorkbookLibraryError("WORKBOOK_INVALID");

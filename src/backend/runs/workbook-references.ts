@@ -6,13 +6,12 @@ import { decodeWorkbookReference, ReadWorkbookReference, WorkbookReferenceReadSc
 import { WORKSHEET_ROW_CHOICE_GATE, WorksheetRowChoiceSchema } from "../../models/processing/workbooks/reference-choice.js";
 import type { RunRecord } from "../../models/run/record.js";
 import { deriveSchemaHash, type SchemaBoundCanonicalValue } from "../../models/validation/schema-bound-value.js";
-import { parseCanonicalInputSnapshot } from "../../models/workflow/canonical-input.js";
 import { GATE_DECISIONS } from "../../models/trust/gate-decisions.js";
-import { EmergencyContactInputSchema } from "../../models/workflows/emergency-contact/input.js";
-import { I9_CHECK_REFERENCE, I9CheckStartCanonicalInput } from "../../models/workflows/i9-check/start.js";
+import { I9_CHECK_REFERENCE } from "../../models/workflows/i9-check/start.js";
 import { OcrCanonicalInputSchema } from "../../models/workflows/ocr/input.js";
 import { OCR_ROSTER_TYPE_ID } from "../../models/workflows/ocr/roster.js";
 import { parseI9RetentionRosterRow, resolveI9WorksheetRows } from "../../rules/i9-check/batch.js";
+import { DateOnlySchema } from "../../rules/identity/ids.js";
 import { bindOcrRoster, ocrRosterNameUsable } from "../../rules/spreadsheets/ocr-roster.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../rules/validation/sha256.js";
@@ -21,9 +20,7 @@ import { WorkbookLibraryError } from "../workbooks/workbook-library-error.js";
 import { readRetainedWorkbookReference } from "../workbooks/carried-run-references.js";
 import { referenceCheckpoint } from "./workbook-reference-checkpoint.js";
 import { crmReferenceRows } from "./workbook-crm-rows.js";
-import { references, referencesFor, worksheetCandidate, type Reference } from "./workbook-sources.js";
-
-const rosterSchemas = Object.freeze({ "ocr-roster": OcrCanonicalInputSchema, "emergency-contact-roster": EmergencyContactInputSchema });
+import { references, referencesFor, runInputField, worksheetCandidate, type Reference } from "./workbook-sources.js";
 
 function rowSelectionFor(workflow: string) {
   return GATE_DECISIONS.find(declaration => declaration.workflowId === workflow && declaration.rowSelection !== undefined);
@@ -92,7 +89,6 @@ function assertCurrentI9Evidence(repositories: AuthorityRepositories, sources: R
 }
 
 function i9ReferenceRows(repositories: AuthorityRepositories, run: RunRecord, retained: boolean): BatchRows | undefined {
-  if (run.envelope.descriptorVersion < 2) return undefined;
   const checkpoint = referenceCheckpoint(repositories, run, retained, { nodeId: "read-reference", contract: ReadWorkbookReference });
   if (checkpoint === undefined) return undefined;
   const historical = checkpoint.output.schemaHash === HISTORICAL_WORKBOOK_SCHEMA_HASHES.readOutput;
@@ -109,7 +105,7 @@ function i9ReferenceRows(repositories: AuthorityRepositories, run: RunRecord, re
   return worksheetBatchRows({ typeId: I9_CHECK_REFERENCE.typeId, sources, pending, sourceAttempt: checkpoint.attempt,
     checkpointDigest: sha256Hex(canonicalJsonStringify(checkpoint)),
     choiceRefusal: (key, candidate) => {
-      const { asOf } = parseCanonicalInputSnapshot(I9CheckStartCanonicalInput, run.input.parsed);
+      const asOf = DateOnlySchema.parse(runInputField(run, "asOf"));
       const cells = Object.fromEntries(candidate.values.map(({ fieldId, value }) => [fieldId, value]));
       try {
         return parseI9RetentionRosterRow(cells, asOf).eid === key ? undefined : invalidRetentionChoice;
@@ -122,19 +118,22 @@ function i9ReferenceRows(repositories: AuthorityRepositories, run: RunRecord, re
 
 export function batchReferenceRows(repositories: AuthorityRepositories, run: RunRecord, retained: boolean): BatchRows | undefined {
   const declaration = rowSelectionFor(run.envelope.workflow);
-  if (declaration?.rowSelection === undefined) return undefined;
+  if (declaration?.rowSelection === undefined || run.envelope.descriptorVersion < (declaration.rowSelectionFromVersion ?? 1)) return undefined;
   const selection = declaration.rowSelection;
   const rows = selection === "crm-documents" ? crmReferenceRows(repositories, run, retained)
     : selection === "i9-retention" ? i9ReferenceRows(repositories, run, retained)
-      : ocrReferenceRows(run, rosterSchemas[selection]);
+      : rosterReferenceRows(run);
   if (rows !== undefined && rows.gateId !== declaration.gateId) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
   return rows;
 }
 
-function ocrReferenceRows(run: RunRecord, schema: typeof EmergencyContactInputSchema | typeof OcrCanonicalInputSchema): BatchRows | undefined {
+function rosterReferenceRows(run: RunRecord): BatchRows | undefined {
   const canonical = run.input.parsed.value;
   if (canonical === null || typeof canonical !== "object" || !Object.hasOwn(canonical, "rosterChoice")) return undefined;
-  const input = schema.parse(canonical);
+  const input = {
+    roster: OcrCanonicalInputSchema.shape.roster.parse(runInputField(run, "roster")),
+    rosterChoice: OcrCanonicalInputSchema.shape.rosterChoice.parse(runInputField(run, "rosterChoice")),
+  };
   if (input.rosterChoice === "not-required") return undefined;
   if (input.roster === null) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
   const sources = references(run).filter(reference => reference.value.request.typeId === OCR_ROSTER_TYPE_ID);

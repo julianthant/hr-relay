@@ -39,7 +39,7 @@ export const GateResolutionPolicySchema = z.union([
   z.strictObject({ source: z.literal("workbook-reference"), boundNodeId: NodeIdSchema, boundOutputPath: EvidenceLeafPathSchema }),
 ]);
 
-const BatchRowSelectionSchema = z.enum(["crm-documents", "i9-retention", "ocr-roster", "emergency-contact-roster"]);
+const BatchRowSelectionSchema = z.enum(["crm-documents", "i9-retention", "roster"]);
 
 function validRowSelection({ rowSelection, gateId, resolution, boundEvidencePath }: {
   rowSelection?: z.infer<typeof BatchRowSelectionSchema> | undefined; gateId: string; boundEvidencePath?: string | undefined;
@@ -64,6 +64,7 @@ export const GateDecisionDeclarationSchema = z.strictObject({
   arms: z.array(GateDecisionArmSchema).min(1),
   boundEvidencePath: EvidenceLeafPathSchema.optional(),
   rowSelection: BatchRowSelectionSchema.optional(),
+  rowSelectionFromVersion: z.number().int().positive().optional(),
 }).superRefine((declaration, context) => {
   if (declaration.resolution.source === "workbook-reference" && declaration.boundEvidencePath === undefined) {
     context.addIssue({ code: "custom", path: ["boundEvidencePath"], message: "workbook reference resolution requires a bound result digest" });
@@ -74,6 +75,9 @@ export const GateDecisionDeclarationSchema = z.strictObject({
   }
   if (batch && !validRowSelection(declaration)) {
     context.addIssue({ code: "custom", path: ["resolution"], message: "row selection must bind its declared gate and captured evidence" });
+  }
+  if (declaration.rowSelectionFromVersion !== undefined && declaration.rowSelection === undefined) {
+    context.addIssue({ code: "custom", path: ["rowSelectionFromVersion"], message: "a first version applies only to a row selection" });
   }
   const values = declaration.arms.map((arm) => arm.value);
   if (new Set(values).size !== values.length) {
@@ -124,7 +128,7 @@ export function gateDecisionFor(workflowId: string, gateId: string): GateDecisio
   if (declaration === undefined) {
     throw new Error(
       `no declared gate decision for ${workflowId}/${gateId}; add it to `
-      + "src/domain/trust/gate-decisions.ts — a receipt never guesses what a human decided",
+      + "src/models/trust/gate-decision-entries.ts — a receipt never guesses what a human decided",
     );
   }
   return declaration;
