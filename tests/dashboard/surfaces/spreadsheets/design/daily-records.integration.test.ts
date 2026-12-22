@@ -433,61 +433,93 @@ function typeDate(input: HTMLInputElement | undefined, value: string) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-it.each(["typed", "today"] as const)("reads the server's new day when the dashboard clock stopped a day behind, %s", async action => {
+async function withServerDay(clockDay: string, firstServerDay: string, run: (page: {
+  host: HTMLElement; reads: () => string[]; server: (day: string, broken?: boolean) => void; press: () => Promise<void>;
+}) => Promise<void>) {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   const { client } = sheetsStoryServer();
-  let serverDay = "2026-12-20";
+  let serverDay = firstServerDay;
+  let failing = false;
   const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => {
     if (query.to > serverDay) throw RECORDS_FUTURE;
+    if (failing && query.to === serverDay) throw new Error("read failed");
     return { ...dailyRecordsFixture(query), today: serverDay };
   });
-  const clock = createServedClock("2026-12-20T20:00:00Z");
-  const press = () => act(async () => [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === "Today (Pacific)")?.click());
+  const clock = createServedClock(`${clockDay}T20:00:00Z`);
   setupRecordsDom();
   try {
     await act(async () => root.render(createElement(DashboardClientProvider, { client: { ...client, dailyRecords },
       children: createElement(ServedClockContext.Provider, { value: clock }, createElement(TooltipProvider, null, createElement(DailyRecords))),
     })));
-    serverDay = "2026-12-21";
-    if (action === "typed") {
-      await act(async () => typeDate(host.querySelectorAll<HTMLInputElement>('input[type="date"]')[1], "2026-12-21"));
-      assert.equal(dailyRecords.mock.calls.length, 2);
-    } else {
-      await press();
-      assert.equal(dailyRecords.mock.calls.length, 2);
-      await press();
-      assert.equal(dailyRecords.mock.calls.length, 3);
-      assert.equal(dailyRecords.mock.lastCall?.[0].from, "2026-12-21");
-    }
-    assert.equal(dailyRecords.mock.lastCall?.[0].to, "2026-12-21");
-    assert.ok(host.querySelector('[role="alert"]') === null);
+    await run({
+      host,
+      reads: () => dailyRecords.mock.calls.map(([query]) => `${query.from}..${query.to}`),
+      server: (day, broken = false) => {
+        serverDay = day;
+        failing = broken;
+      },
+      press: () => act(async () => [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === "Today (Pacific)")?.click()),
+    });
   } finally {
     await act(async () => root.unmount());
     host.remove();
     vi.unstubAllGlobals();
   }
-});
+}
 
-it("shows the plain date message without Retry when the dashboard clock is ahead of the server", async () => {
-  const host = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(host);
-  const { client } = sheetsStoryServer();
-  const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => {
-    if (query.to > "2026-12-21") throw RECORDS_FUTURE;
-    return dailyRecordsFixture(query);
-  });
-  const clock = createServedClock("2026-12-22T20:00:00Z");
-  setupRecordsDom();
-  try {
-    await act(async () => root.render(createElement(DashboardClientProvider, { client: { ...client, dailyRecords },
-      children: createElement(ServedClockContext.Provider, { value: clock }, createElement(TooltipProvider, null, createElement(DailyRecords))),
-    })));
-    await vi.waitFor(() => assert.equal(host.querySelector('[role="alert"]')?.textContent, "Choose dates through today (Pacific)."));
+const alertText = (host: HTMLElement) => host.querySelector('[role="alert"]')?.textContent;
+
+it.each(["2026-12-20", "2026-12-19"])("reaches the server's day in one press when the clock stopped on %s", clockDay =>
+  withServerDay(clockDay, clockDay, async ({ host, reads, server, press }) => {
+    server("2026-12-21");
+    await press();
+    assert.deepEqual(reads(), [`${clockDay}..${clockDay}`, `${clockDay}..${clockDay}`, "2026-12-21..2026-12-21"]);
+    await press();
+    assert.deepEqual(reads().slice(3), ["2026-12-21..2026-12-21"]);
+    assert.ok(alertText(host) === undefined);
+  }));
+
+it("reaches the server's day in one press when the clock is behind", () =>
+  withServerDay("2026-12-20", "2026-12-21", async ({ host, reads, press }) => {
+    await press();
+    assert.deepEqual(reads(), ["2026-12-20..2026-12-20", "2026-12-21..2026-12-21"]);
+    assert.ok(alertText(host) === undefined);
+  }));
+
+it("accepts typed input for the server's new day while the clock is stopped", () =>
+  withServerDay("2026-12-20", "2026-12-20", async ({ host, reads, server }) => {
+    server("2026-12-21");
+    await act(async () => typeDate(host.querySelectorAll<HTMLInputElement>('input[type="date"]')[1], "2026-12-21"));
+    assert.deepEqual(reads(), ["2026-12-20..2026-12-20", "2026-12-20..2026-12-21"]);
+    assert.ok(alertText(host) === undefined);
+  }));
+
+it("moves the default day and Today back to the server's day when the clock is ahead", () =>
+  withServerDay("2026-12-22", "2026-12-21", async ({ host, reads, press }) => {
+    assert.deepEqual(reads(), ["2026-12-22..2026-12-22", "2026-12-21..2026-12-21"]);
+    await press();
+    assert.deepEqual(reads().slice(2), ["2026-12-21..2026-12-21"]);
+    assert.ok(alertText(host) === undefined);
+    assert.deepEqual([...host.querySelectorAll<HTMLInputElement>('input[type="date"], input[type="month"]')].map(input => input.max),
+      ["9999-12", "9999-12-31", "9999-12-31"]);
+  }));
+
+it("leaves a typed future date alone, then reaches the server's day in one press", () =>
+  withServerDay("2026-12-22", "2026-12-21", async ({ host, reads, press }) => {
+    await act(async () => typeDate(host.querySelectorAll<HTMLInputElement>('input[type="date"]')[1], "2026-12-23"));
+    assert.deepEqual(reads().slice(2), ["2026-12-21..2026-12-23"]);
+    assert.equal(alertText(host), "Choose dates through today (Pacific).");
     assert.ok(host.querySelector('[role="alert"] button') === null);
-  } finally {
-    await act(async () => root.unmount());
-    host.remove();
-    vi.unstubAllGlobals();
-  }
-});
+    await press();
+    assert.deepEqual(reads().slice(3), ["2026-12-21..2026-12-21"]);
+    assert.ok(alertText(host) === undefined);
+  }));
+
+it("shows the normal failure when the follow-up read fails", () =>
+  withServerDay("2026-12-20", "2026-12-20", async ({ host, reads, server, press }) => {
+    server("2026-12-21", true);
+    await press();
+    assert.deepEqual(reads(), ["2026-12-20..2026-12-20", "2026-12-20..2026-12-20", "2026-12-21..2026-12-21"]);
+    assert.match(alertText(host) ?? "", /^Couldn't load records\./u);
+  }));

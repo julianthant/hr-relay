@@ -487,6 +487,7 @@ and `sheets-v2-focus-model.ts` owns focus and scroll when moving between the lib
 `daily-records.tsx` renders read-only workflow worksheets beside References.
 `daily-records-selection.ts` owns the URL-bound selection and transient paging coordinates, and
 `daily-records-read.ts` owns the read lifetime and export state.
+`daily-records-today.ts` owns which day Today selects and its one follow-up read.
 `daily-records-model.ts` owns the view model. The client reads
 and downloads the selected population through `src/dashboard/client/queries/daily-records-queries.ts`.
 `sheets-v2-grid.tsx` renders the preview, handles grid interactions and owns the Columns panel,

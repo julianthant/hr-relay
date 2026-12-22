@@ -8,7 +8,7 @@ import type { SelectionDownload, DashboardClient } from "../../../client/index.j
 import { observeResource } from "../../../state/async-resource.js";
 
 type RecordsFailure = { kind: "future" } | { kind: "stale" } | { kind: "unreadable"; runId: string; workflow?: string } | { kind: "empty" } | { kind: "other" };
-type Snapshot = { value?: DailyRecordsWire; loading: boolean; failure?: RecordsFailure; exporting?: boolean; exportFailure?: RecordsFailure };
+export type Snapshot = { value?: DailyRecordsWire; loading: boolean; failure?: RecordsFailure; exporting?: boolean; exportFailure?: RecordsFailure };
 type RecordsOwner = { client: DashboardClient; readOnly: string | undefined };
 type ExportChoice = Pick<DailyRecordsExportRequest, "scope" | "format">;
 
@@ -58,7 +58,13 @@ export function canExportRecords(snapshot: Snapshot, scope: ExportChoice["scope"
   return value.totals.records > 0 && (scope === "range" || value.selection.from === value.selection.to);
 }
 
-export function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery | undefined) {
+function observeRecords(load: () => Promise<DailyRecordsWire>, kept: () => DailyRecordsWire | undefined,
+  settle: (next: Snapshot) => void) {
+  return observeResource(load, value => settle({ loading: false, value }),
+    error => settle({ loading: false, failure: recordsFailure(error), value: kept() }));
+}
+
+export function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery | undefined, settled: (result: Snapshot) => void) {
   let snapshot: Snapshot = { loading: query !== undefined };
   let notify: (() => void) | undefined;
   let cancelRead: (() => void) | undefined;
@@ -76,9 +82,10 @@ export function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery 
     const request = new AbortController();
     controller = request;
     publish({ value: snapshot.value, loading: true });
-    cancelRead = observeResource(() => owner.client.dailyRecords(query, request.signal),
-      value => publish({ loading: false, value }),
-      error => publish({ loading: false, failure: recordsFailure(error), value: snapshot.value }));
+    cancelRead = observeRecords(() => owner.client.dailyRecords(query, request.signal), () => snapshot.value, next => {
+      publish(next);
+      settled(next);
+    });
   };
   const download = (choice: ExportChoice) => {
     const value = snapshot.value;

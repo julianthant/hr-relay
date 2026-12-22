@@ -3,22 +3,23 @@ import { DailyRecordsQuerySchema, type DailyRecord, type DailyRecordsWire } from
 import { sameDailyRecordsSelection } from "../../../client/index.js";
 import { useDashboardClient, useDashboardCommandBinding, useDashboardReadOnlyReason } from "../../../state/client-context-model.js";
 import { formatMonthDay } from "../../../lib/date-format.js";
-import { createRecordsRead } from "./daily-records-read.js";
+import { createRecordsRead, type Snapshot } from "./daily-records-read.js";
 import { useRecordsQuery } from "./daily-records-selection.js";
-
-const recordsDay = (clockDay: string, served?: DailyRecordsWire) => served && served.today > clockDay ? served.today : clockDay;
+import { useRecordsToday } from "./daily-records-today.js";
 
 export function useDailyRecords() {
   const client = useDashboardClient();
   const authority = useDashboardCommandBinding()?.authority.epoch;
   const readOnly = useDashboardReadOnlyReason();
-  const { query, today: clockDay, change, page: setPage, saveDefault } = useRecordsQuery();
+  const { query, today: clockDay, opened, change, page: setPage, saveDefault } = useRecordsQuery();
   const parsed = DailyRecordsQuerySchema.safeParse(query);
   const owner = useMemo(() => ({ client, authority, readOnly }), [client, authority, readOnly]);
   const catalog = useRef<{ storeOwner: unknown; value: DailyRecordsWire } | undefined>(undefined);
   if (catalog.current?.storeOwner !== owner) catalog.current = undefined;
   const valid = parsed.success;
-  const store = useMemo(() => createRecordsRead(owner, valid ? query : undefined), [owner, query, valid]);
+  const onSettled = useRef<(result: Snapshot) => void>(undefined);
+  const store = useMemo(() => createRecordsRead(owner, valid ? query : undefined, result => onSettled.current?.(result)),
+    [owner, query, valid]);
   const subscribe = useCallback((listener: () => void) => {
     saveDefault();
     return store.subscribe(listener);
@@ -26,7 +27,10 @@ export function useDailyRecords() {
   const snapshot = useSyncExternalStore(subscribe, store.snapshot, store.snapshot);
   if (snapshot.value) catalog.current = { storeOwner: owner, value: snapshot.value };
   const metadata = catalog.current?.value;
-  const today = recordsDay(clockDay, metadata);
+  const { today, settled, showToday, forget } = useRecordsToday({
+    clockDay, served: metadata, opened, query, select: day => change({ month: day.slice(0, 7), from: day, to: day }),
+  });
+  onSettled.current = settled;
   const page = (offset: number) => {
     if (!snapshot.loading && !snapshot.failure && snapshot.exportFailure?.kind !== "stale" && snapshot.value) {
       setPage(offset, snapshot.value.selectionDigest);
@@ -39,12 +43,11 @@ export function useDailyRecords() {
     if (query.selectionDigest !== undefined) change({});
     else store.read();
   };
-  const showToday = () => {
-    const selected = query.from === today && query.to === today && query.offset === undefined && query.selectionDigest === undefined;
-    if (selected) store.read();
-    else change({ month: today.slice(0, 7), from: today, to: today });
+  const edit = (patch: Parameters<typeof change>[0]) => {
+    forget();
+    change(patch);
   };
-  return { query, today, valid, snapshot: presentation, metadata, change, page, retry, showToday, download: store.download, readOnly };
+  return { query, today, valid, snapshot: presentation, metadata, change: edit, page, retry, showToday: () => showToday(store.read), download: store.download, readOnly };
 }
 
 export type DailyRecordsViewModel = ReturnType<typeof useDailyRecords>;

@@ -13,6 +13,7 @@ export function useRecordsQuery() {
   const today = useClockView(clock, systemClock.now().toISOString(), pacificDay);
   const [selection, setSaved] = useViewState("dailyRecords", undefined, "replace");
   const [initial] = useState<NonNullable<typeof selection>>(() => ({ month: today.slice(0, 7), from: today, to: today }));
+  const [opened] = useState(() => selection === undefined ? initial.from : undefined);
   const { month, from, to, workflow, outcome } = selection ?? initial;
   const saved = useMemo(() => ({ month, from, to, workflow, outcome }), [month, from, to, workflow, outcome]);
   const saveDefault = useCallback(() => setSaved(current => current ?? initial), [initial, setSaved]);
@@ -31,5 +32,5 @@ export function useRecordsQuery() {
   };
   const page = (offset: number, selectionDigest: DailyRecordsQuery["selectionDigest"]) =>
     setLocal({ saved, query: { ...saved, offset, selectionDigest } });
-  return { query, today, change, page, saveDefault };
+  return { query, today, opened, change, page, saveDefault };
 }

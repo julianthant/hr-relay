@@ -735,9 +735,13 @@ a row for attempt and retry evidence or open Logs at the served run partition.
 
 The URL retains the selected view, workflow, month, dates and result for Back from Logs. Records
 saves its initial dates in its own history entry, and opening Records from References starts
-from today again. The server decides whether a date is in the future, and a refused date shows that message
-without Retry. Today is the later of the dashboard clock's Pacific day and the last day the server
-reported, and reads again when it is already selected.
+from today again. The server decides whether a date is in the future, and a refused date shows
+"Choose dates through today (Pacific)." without Retry. Today (Pacific) reads the later of the
+dashboard clock's Pacific day and the last day the server reported. When the answer or refusal shows
+that the server is on another day, Records selects that day once and reads it, and prefers the
+server's day until the clock's day changes. A refused default day is corrected the same way. A refusal
+that names no day falls back to the last known server day, otherwise the day before the refused one.
+Typed and linked dates are never changed.
 Paging and download authority stay in memory. A pending download disables paging.
 Changing Records filters invalidates paging and downloads. Settings search leaves them intact. A stale digest
 keeps the previous results marked and disables paging, Logs navigation and exports until the
