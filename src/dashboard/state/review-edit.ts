@@ -28,6 +28,22 @@ export function reviewFacts(
   return { fresh: served && reviewFresh({ page, runRevision, confirmed: memory.confirmed }), dirty, held: state === "uncertain" || state === "conflict", conflict, blocked: state !== undefined && state !== "refused" };
 }
 
+function waitingRepairRecord({ attempt, draft }: ReviewMemory): string | undefined {
+  return attempt?.state === "editing" ? Object.keys(draft?.fields ?? {})[0] : undefined;
+}
+
+function updateReviewField(memory: ReviewMemory, review: NonNullable<ReviewPage["ocr"]>, { recordId, key, value }: {
+  recordId: string; key: string; value: string;
+}): void {
+  const { draft, attempt } = memory;
+  const waitingId = waitingRepairRecord(memory);
+  const record = key === "contactAddress.kind" ? review.revision.records.find(candidate => candidate.recordId === recordId) : undefined;
+  const fields = editContactAddressDraft(record, draft?.fields[recordId] ?? {}, key, value);
+  memory.draft = { revision: draft?.revision ?? review.revision.revision, includes: draft?.includes ?? {},
+    fields: { ...draft?.fields, [recordId]: { ...fields, [key]: value } } };
+  if (attempt?.state === "refused" || waitingId === recordId) memory.attempt = undefined;
+}
+
 export function reviewActions(memory: ReviewMemory, page: ReviewPage | undefined, facts: ReturnType<typeof reviewFacts>, scheduleSave: () => void) {
   const { fresh, dirty, held, conflict, blocked } = facts, review = page?.ocr;
   const schedule = () => {
@@ -36,12 +52,7 @@ export function reviewActions(memory: ReviewMemory, page: ReviewPage | undefined
   };
   const edit = (recordId: string, key: string, value: string) => {
     if (!fresh || conflict || held || review === undefined) return;
-    const { draft, attempt } = memory;
-    const record = key === "contactAddress.kind" ? review.revision.records.find(candidate => candidate.recordId === recordId) : undefined;
-    const fields = editContactAddressDraft(record, draft?.fields[recordId] ?? {}, key, value);
-    memory.draft = { revision: draft?.revision ?? review.revision.revision, includes: draft?.includes ?? {},
-      fields: { ...draft?.fields, [recordId]: { ...fields, [key]: value } } };
-    if (attempt?.state === "refused" || attempt?.state === "editing" && Object.keys(draft?.fields ?? {})[0] === recordId) memory.attempt = undefined;
+    updateReviewField(memory, review, { recordId, key, value });
     schedule();
   };
   const include = (records: readonly { id: string; selected: boolean }[], discardReview = false) => {
@@ -93,12 +104,16 @@ function discardRepair(memory: ReviewMemory, recordId: string, scheduleSave: () 
   publishReview(memory);
 }
 
+function reviewRecovery(memory: ReviewMemory, page: ReviewPage | undefined, facts: ReturnType<typeof reviewFacts>, scheduleSave: () => void) {
+  const waitingId = facts.conflict ? undefined : waitingRepairRecord(memory);
+  const position = (page?.ocr?.revision.records.findIndex(record => record.recordId === waitingId) ?? -1) + 1;
+  return { feedback: reviewFeedback(memory, facts, position),
+    reload: waitingId === undefined ? reviewReload(memory, facts.conflict) : () => discardRepair(memory, waitingId, scheduleSave) };
+}
+
 export function reviewControls(memory: ReviewMemory, page: ReviewPage | undefined, facts: ReturnType<typeof reviewFacts>, scheduleSave: () => void) {
   const { fresh, dirty, held, conflict, blocked } = facts, { draft } = memory;
-  const waitingId = !conflict && memory.attempt?.state === "editing" ? Object.keys(draft?.fields ?? {})[0] : undefined;
-  const position = (page?.ocr?.revision.records.findIndex(record => record.recordId === waitingId) ?? -1) + 1;
   return { drafts: draft?.fields ?? {}, includes: draft?.includes ?? {},
     readOnly: page?.ocr?.editing?.state !== "available" || memory.confirmed?.approved === true, disabled: !fresh || conflict || held,
-    actionsDisabled: !fresh || dirty || blocked, feedback: reviewFeedback(memory, facts, position),
-    reload: waitingId === undefined ? reviewReload(memory, conflict) : () => discardRepair(memory, waitingId, scheduleSave) };
+    actionsDisabled: !fresh || dirty || blocked, ...reviewRecovery(memory, page, facts, scheduleSave) };
 }
