@@ -40,9 +40,9 @@ function rowsForRun(database: Database, run: RunRecord, day: string, { keyOf, se
   const workflow = batchWorkflow(database, run);
   if (workflow === undefined || selectedWorkflow !== undefined && workflow !== selectedWorkflow) return [];
   const { runId, shape } = run.envelope;
-  if (shape === "operation" || workflow === "i9-check-start" && run.envelope.parent === undefined) {
+  if (shape === "operation" || (workflow === "emergency-contact" || workflow === "i9-check-start") && run.envelope.parent === undefined) {
     const children = database.authority.runs.listChildren(runId);
-    const unresolved = dailyOcrRows(database, run, children, day);
+    const unresolved = dailyOcrRows(database, run, children, { day, keyOf });
     if (unresolved.length > 0 || children.some(child => isDailyRecordsBatchMember(child, run))) return unresolved;
   }
   const terminal = run.lifecycle.state === "terminal";

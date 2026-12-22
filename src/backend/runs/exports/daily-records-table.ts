@@ -1,16 +1,20 @@
 import { DailyRecordSchema, type DailyRecord, type DailyRecordsExportRow } from "../../../models/dashboard/daily-records.js";
 
-function identityOf(person: DailyRecord["person"], restricted: DailyRecord["identityRestricted"]): DailyRecordsExportRow["identity"] {
+function identityOf(
+  person: DailyRecord["person"],
+  restricted: DailyRecord["identityRestricted"],
+  unavailableReason: DailyRecord["unavailableReason"],
+): DailyRecordsExportRow["identity"] {
   if (restricted === true) return "restricted";
-  if (person === null) return "unidentified";
+  if (person === null) return unavailableReason === "older-evidence-format" ? "older evidence format" : "unidentified";
   return person.label === null ? "label unavailable" : "identified";
 }
 
 export function dailyRecordsExportRows(rows: readonly DailyRecord[]): DailyRecordsExportRow[] {
-  return rows.map(({ day, workflowId, outcome, attempt, action, queuedAt, finishedAt, person, identityRestricted, job, document }) => ({
+  return rows.map(({ day, workflowId, outcome, attempt, action, queuedAt, finishedAt, person, identityRestricted, unavailableReason, job, document }) => ({
     day, workflowId, outcome, attempt, action, queuedAt, finishedAt,
     employee: identityRestricted === true ? null : person?.label ?? null,
-    identity: identityOf(person, identityRestricted),
+    identity: identityOf(person, identityRestricted, unavailableReason),
     job: identityRestricted !== true && job !== null && /^\d{1,16}$/u.test(job) ? job : null,
     document: identityRestricted !== true && DailyRecordSchema.shape.document.safeParse(document).success ? document : null,
   }));

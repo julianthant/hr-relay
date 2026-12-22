@@ -236,12 +236,14 @@ The profile admission applies to every read. The response includes opaque keys f
 resolved people and links to retained Logs. Treat row `id` as opaque. A cross-run retry
 has `retryOfRunId` and appears on its own Pacific enqueue day. Rows with a withheld
 identity carry `identityRestricted: true` and a null person. An unresolved person
-also has a null person. A receipt can expose a verified submission or an
-observed existing item. For OnBase, an upload is a `verified-submission` from the
-same run and attempt's Import action. A recovery probe that verifies a saved item
-is `verified-recovery`. Its action also has completion kind `upload-verify`.
-OCR records excluded from approval are `rejected`. An unfinished OCR record
-without a final outcome is `unknown` once its workflow has ended. A completed
+also has a null person. When older retained evidence cannot supply the person or OCR
+records after an upgrade, the row carries `unavailableReason: "older-evidence-format"`
+with a null person instead of failing the day. A receipt can expose a `verified-submission`,
+a `verified-recovery` (for any write verified by a `recovery-probe`) or an
+`observed-existing` item. For OnBase, an upload carries completion kind `upload-verify`
+from the same run and attempt's Import action.
+OCR records discarded in review or unselected at approval are `rejected`. An unfinished OCR
+record without a final outcome is `unknown` once its workflow has ended. A completed
 OnBase run with missing filing evidence also carries `unknown`.
 
 `POST /api/v1/records/daily/export` accepts same-origin loopback JSON under the active
@@ -261,7 +263,7 @@ every matching row in scope. XLSX uses one worksheet per matching Pacific day, n
 attachment name and `Cache-Control: no-store`. They include workflow identifiers as
 text, outcome, attempt, action facts and timestamps. The Employee column uses the bounded
 label from each visible Records row. Identity indicates when the label is unavailable or the
-subject is unidentified or restricted. Job preserves leading zeros. Document uses
+subject is unidentified, restricted or in an older evidence format. Job preserves leading zeros. Document uses
 the same source-page label as the grid, such as “Emergency Contact · page 1”.
 Page numbers refer to the input PDF and can repeat across PDFs. When no approved
 page label is available, Document is blank. Exports omit employee keys, artifact

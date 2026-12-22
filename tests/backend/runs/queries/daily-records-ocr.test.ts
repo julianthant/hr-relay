@@ -30,16 +30,17 @@ function memberOf(
 }
 
 it.each([
-  { label: "excluded from approval", member: memberOf("cancelled", "Not approved", "review"), lifecycle: done, expected: "rejected" },
-  { label: "failed member", member: memberOf("failed", "Failed", "logs"), lifecycle: done, expected: "failed" },
-  { label: "cancelled member", member: memberOf("cancelled", "Skipped", "logs"), lifecycle: done, expected: "cancelled" },
-  { label: "terminal cancelled owner", member: memberOf("awaiting-approval", "Needs review"), lifecycle: cancelled, expected: "cancelled" },
-  { label: "terminal failed owner", member: memberOf("awaiting-approval", "Needs review"), lifecycle: failed, expected: "failed" },
-  { label: "terminal done owner with unfinished record", member: memberOf("done", "Verified", "review"), lifecycle: done, expected: "unknown" },
-  { label: "terminal interrupted owner", member: memberOf("running", "Looking up"), lifecycle: interrupted, expected: "unknown" },
-  { label: "in-review verified lookup while active", member: memberOf("done", "Verified", "review"), lifecycle: running, expected: "pending" },
-  { label: "non-review done record without child run", member: memberOf("done", "Saved", "logs"), lifecycle: running, expected: "unknown" },
-  { label: "blocked member while active", member: memberOf("blocked", "Blocked", "logs"), lifecycle: running, expected: "unknown" },
-])("maps $label to $expected without showing incomplete OCR work as complete", ({ member, lifecycle, expected }) => {
-  expect(unresolvedOcrOutcome(member, lifecycle)).toBe(expected);
+  { label: "stored discarded or unselected record regardless of label", member: memberOf("cancelled", "Skipped", "review"), lifecycle: done, rejected: true, expected: "rejected" },
+  { label: "display text Not approved without stored rejection", member: memberOf("cancelled", "Not approved", "logs"), lifecycle: done, rejected: false, expected: "cancelled" },
+  { label: "failed member", member: memberOf("failed", "Failed", "logs"), lifecycle: done, rejected: false, expected: "failed" },
+  { label: "cancelled member", member: memberOf("cancelled", "Skipped", "logs"), lifecycle: done, rejected: false, expected: "cancelled" },
+  { label: "terminal cancelled owner", member: memberOf("awaiting-approval", "Needs review"), lifecycle: cancelled, rejected: false, expected: "cancelled" },
+  { label: "terminal failed owner", member: memberOf("awaiting-approval", "Needs review"), lifecycle: failed, rejected: false, expected: "failed" },
+  { label: "terminal done owner with unfinished record", member: memberOf("done", "Verified", "review"), lifecycle: done, rejected: false, expected: "unknown" },
+  { label: "terminal interrupted owner", member: memberOf("running", "Looking up"), lifecycle: interrupted, rejected: false, expected: "unknown" },
+  { label: "in-review verified lookup while active", member: memberOf("done", "Verified", "review"), lifecycle: running, rejected: false, expected: "pending" },
+  { label: "non-review done record without child run", member: memberOf("done", "Saved", "logs"), lifecycle: running, rejected: false, expected: "unknown" },
+  { label: "blocked member while active", member: memberOf("blocked", "Blocked", "logs"), lifecycle: running, rejected: false, expected: "unknown" },
+])("maps $label to $expected from stored state without showing incomplete OCR work as complete", ({ member, lifecycle, rejected, expected }) => {
+  expect(unresolvedOcrOutcome(member, lifecycle, rejected)).toBe(expected);
 });

@@ -95,7 +95,7 @@ function actionFact(action: Action, preview: boolean, workflow: RunRecord["envel
     return { ...base, outcome: "observed-existing" };
   }
   if (isVerifiedCommit(action, preview)) {
-    return { ...base, outcome: upload && proof?.proofSource === "recovery-probe" ? "verified-recovery" : "verified-submission" };
+    return { ...base, outcome: proof?.proofSource === "recovery-probe" ? "verified-recovery" : "verified-submission" };
   }
   return { ...base, outcome: "unknown" };
 }
@@ -116,13 +116,12 @@ export function dailyRecordRows(run: RunRecord, evidence: Evidence): DailyRecord
   const outcome = lifecycle === "completed" && receipt?.result === "partial" ? "unknown" : lifecycle;
   const actions = recordActions(receipt, outcome, run);
   const subject = dailyRecordSubject(run, admittedResult(run, evidence.result), evidence.checkpoints);
-  const resolvedImport = !isOnbaseImport(run.envelope.workflow) || actions.some(({ outcome }) =>
-    outcome === "observed-existing" || outcome === "verified-submission" || outcome === "verified-recovery");
   const base = { workflowId: evidence.workflow, day: evidence.day, runId, itemId, attempt,
     parentRunId: parent?.runId ?? null, ...(retryOf === undefined ? {} : { retryOfRunId: retryOf }),
     queuedAt: enqueuedAt, finishedAt: run.lifecycle.state === "terminal" ? run.lifecycle.endedAt : null,
-    person: subject.eid === undefined || !resolvedImport ? null : { key: evidence.keyOf(subject.eid), label: subject.name ?? null },
+    person: subject.eid === undefined ? null : { key: evidence.keyOf(subject.eid), label: subject.name ?? null },
     ...(subject.protectedSubject ? { identityRestricted: true as const } : {}),
+    ...(subject.unavailableReason === undefined ? {} : { unavailableReason: subject.unavailableReason }),
     job: subject.job, document: subject.document, link: { section: "logs" as const, runId } };
   return actions.map(({ suffix, ...action }) => ({
     ...base, ...action, id: deriveStableUuid("daily-record", `${runId}:${String(attempt)}:${suffix}`),

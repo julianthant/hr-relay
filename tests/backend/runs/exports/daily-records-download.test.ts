@@ -22,11 +22,12 @@ it("exports authorized display fields and preserves spreadsheet text", async () 
     { ...row, person: null },
     { ...row, person: { key: personKey, label: null } },
     { ...row, person: null, identityRestricted: true, job: "777000", document: "Emergency Contact · page 9" },
+    { ...row, person: null, unavailableReason: "older-evidence-format" },
   ]);
   expect(rows.map(({ employee, identity, job, document }) => [employee, identity, job, document])).toEqual([
     [" \t=1+2", "identified", "00123456", "Emergency Contact · page 1"], ["Example, Fern", "identified", "0002", null],
     [null, "unidentified", "00123456", "Emergency Contact · page 1"], [null, "label unavailable", "00123456", "Emergency Contact · page 1"],
-    [null, "restricted", null, null],
+    [null, "restricted", null, null], [null, "older evidence format", "00123456", "Emergency Contact · page 1"],
   ]);
   const request = DailyRecordsExportRequestSchema.parse({
     selection: { month: "2026-08", from: row.day, to: row.day, workflow: row.workflowId, selectionDigest: "a".repeat(64) },
@@ -36,6 +37,7 @@ it("exports authorized display fields and preserves spreadsheet text", async () 
   expect(csv.headers.get("content-disposition")).toBe('attachment; filename="daily-records.csv"');
   const contents = await csv.text();
   expect(contents).toContain("2026-08-03,'007e2,pending,1,' \t=1+2,identified,'00123456,Emergency Contact · page 1");
+  expect(contents).toContain("older evidence format");
   for (const privateValue of [runId, row.id, personKey, artifact, "777000", "Emergency Contact · page 9"]) {
     expect(contents).not.toContain(privateValue);
     expect(JSON.stringify(rows)).not.toContain(privateValue);

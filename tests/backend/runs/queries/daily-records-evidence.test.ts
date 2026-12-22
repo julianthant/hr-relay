@@ -1,9 +1,18 @@
 import { expect, it, vi } from "vitest";
-import { FingerprintSchema, PositiveIntSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
+import { z } from "zod";
+import { FingerprintSchema, ItemIdSchema, PositiveIntSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import { RunEvidenceReceiptSchema } from "../../../../src/models/trust/evidence.js";
+import { evidenceLeaves, redactEvidenceLeaf } from "../../../../src/models/trust/evidence-classification.js";
+import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
+import { ONBASE_EXAMPLE_INPUT } from "../../../../src/models/systems/onbase/import-document.js";
+import { workStudyProofExample } from "../../../../src/models/systems/ucpath/match-paypath-work-study.js";
+import { UcpathSubmitPayPathWorkStudy } from "../../../../src/models/systems/ucpath/submit-paypath-work-study.js";
+import { WorkStudyReadTransactionPlan } from "../../../../src/models/workflows/work-study/read-transaction-plan.js";
 import { dailyRecordRows } from "../../../../src/backend/runs/queries/daily-records-evidence.js";
 import { dailyRecordsExportRows } from "../../../../src/backend/runs/exports/daily-records-table.js";
 import { dailyRecordsCheckpointFixture, dailyRecordsEvidenceFixture } from "../../../support/fixtures/daily-records-evidence.js";
+import { cleanReceiptOf, runRecordOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 
 it.each([false, true])("projects classified OnBase evidence without document identifiers (transformed: %s)", transformed => {
   const { run, evidence } = dailyRecordsEvidenceFixture(false, transformed);
@@ -33,11 +42,49 @@ it.each([false, true])("projects classified OnBase evidence without document ide
   }
 });
 
-it("keeps a preview and a successful run without write evidence out of verified submissions", () => {
+it("keeps OnBase input identity and referenceName on failed, pending and unknown rows while withholding protected subjects", () => {
   const { run, evidence } = dailyRecordsEvidenceFixture(true);
   expect(dailyRecordRows(run, evidence).map(row => row.outcome)).toEqual(["unknown", "observed-existing", "unknown", "unknown", "preview"]);
+  const namedInput = { ...ONBASE_EXAMPLE_INPUT, referenceName: "Example, Fern" };
   const live = dailyRecordsEvidenceFixture(false);
-  expect(dailyRecordRows(live.run, { ...live.evidence, receipt: undefined })).toMatchObject([{ outcome: "unknown", person: null }]);
+  const withName = (lifecycle: Parameters<typeof runRecordOf>[0]["lifecycle"]) => {
+    const base = runRecordOf({ seed: 81, workflow: "onbase", dryRun: false, enqueuedAt: "2026-08-03T15:00:00Z", lifecycle });
+    return RunRecordSchema.parse({ ...base, input: { ...base.input, raw: namedInput, parsed: { ...base.input.parsed, value: namedInput } } });
+  };
+  const expectedPerson = { key: FingerprintSchema.parse("f".repeat(64)), label: "Example, Fern" };
+  expect(dailyRecordRows(withName({ state: "terminal", outcome: "done", endedAt: "2026-08-03T16:00:00Z" }),
+    { ...live.evidence, receipt: undefined })).toMatchObject([{ outcome: "unknown", person: expectedPerson }]);
+  expect(dailyRecordRows(withName({ state: "terminal", outcome: "failed", endedAt: "2026-08-03T16:00:00Z", failureId: uuidOf(8298) }),
+    { ...live.evidence, receipt: undefined })).toMatchObject([{ outcome: "failed", person: expectedPerson }]);
+  const queuedNamed = withName({ state: "queued" });
+  expect(dailyRecordRows(queuedNamed, { ...live.evidence, receipt: undefined }))
+    .toMatchObject([{ outcome: "pending", person: expectedPerson }]);
+  const restrictedInput = { ...namedInput, emplId: namedInput.ucpathId };
+  const restricted = RunRecordSchema.parse({ ...queuedNamed, input: { ...queuedNamed.input, raw: restrictedInput, parsed: {
+    ...queuedNamed.input.parsed, value: restrictedInput,
+    protectedBindings: [{ kind: "test-data-local", inputPath: "emplId", name: "workStudyCanaryEid", sourceId: uuidOf(8299) }],
+  } } });
+  expect(dailyRecordRows(restricted, { ...live.evidence, receipt: undefined })).toMatchObject([
+    { outcome: "pending", identityRestricted: true, person: null, job: null, document: null },
+  ]);
+});
+
+it("gives verified-recovery to every write whose proof source is recovery-probe", () => {
+  const endedAt = "2026-08-03T16:00:00Z";
+  const run = runRecordOf({ seed: 86, workflow: "work-study", dryRun: false, enqueuedAt: "2026-08-03T15:00:00Z",
+    lifecycle: { state: "terminal", outcome: "done", endedAt } });
+  const { workflow, traceId, contractFingerprint, configFingerprint } = run.envelope;
+  const taskId = UcpathSubmitPayPathWorkStudy.id;
+  const values = evidenceLeaves(workStudyProofExample).map(leaf => redactEvidenceLeaf({ kind: "write-proof", taskId }, leaf));
+  const receipt = RunEvidenceReceiptSchema.parse({ ...cleanReceiptOf({ seed: 86, workflow }),
+    traceId, descriptorFingerprint: contractFingerprint, configFingerprint, actions: [{
+      id: uuidOf(8601), taskId, kind: "commit", writeState: "verified", proofRef: uuidOf(8602),
+      occurredAt: endedAt, proved: { system: "ucpath", idempotencyKeyDigest: "b".repeat(64), completion: "save-verify",
+        proofSource: "recovery-probe", recordedAt: endedAt, values },
+    }] });
+  expect(dailyRecordRows(run, { workflow, day: "2026-08-03", keyOf: () => FingerprintSchema.parse("f".repeat(64)),
+    receipt, result: undefined, failure: undefined, checkpoints: { listByRunAttempt: () => [] } }))
+    .toMatchObject([{ outcome: "verified-recovery", action: { system: "ucpath", completion: "save-verify", at: endedAt } }]);
 });
 
 it("refuses mismatched OnBase evidence without exposing raw identifiers or digests", () => {
@@ -48,26 +95,72 @@ it("refuses mismatched OnBase evidence without exposing raw identifiers or diges
     .toThrow(/^daily-records-receipt-fingerprint-mismatch$/u);
 });
 
-it("recovers each attempt from its own bound checkpoint and links a retry without borrowing identity", () => {
+it("handles absent, corrupt and older-schema checkpoints distinctly across attempts", () => {
   const { prior, retry, checkpoint, evidence } = dailyRecordsCheckpointFixture();
-  const listByRunAttempt = vi.fn(() => [checkpoint]);
+  const listByRunAttempt = vi.fn((_workflow: string, _itemId: string, runId: string, attempt: number) =>
+    runId === prior.envelope.runId && attempt === prior.envelope.attempt ? [checkpoint] : []);
   const checkpoints = { listByRunAttempt };
   expect(dailyRecordRows(prior, { ...evidence, checkpoints })).toMatchObject([{ day: "2026-08-03", person: { label: "Sampleworker, Casefixture" } }]);
   expect(dailyRecordRows(retry, { ...evidence, day: "2026-08-04", checkpoints })).toMatchObject([
     { day: "2026-08-04", attempt: 2, retryOfRunId: prior.envelope.runId, outcome: "pending", person: null },
   ]);
+  expect(dailyRecordRows(retry, { ...evidence, day: "2026-08-04", checkpoints })[0]?.unavailableReason).toBeUndefined();
   expect(listByRunAttempt.mock.calls).toEqual([
     ["separations", prior.envelope.itemId, prior.envelope.runId, 1],
     ["separations", prior.envelope.itemId, retry.envelope.runId, 2],
+    ["separations", prior.envelope.itemId, retry.envelope.runId, 2],
   ]);
   for (const wrong of [{ runId: RunIdSchema.parse("00000000-0000-4000-8000-000000000009") },
-    { attempt: retry.envelope.attempt }, { claimGeneration: PositiveIntSchema.parse(2) },
+    { itemId: ItemIdSchema.parse("00000000-0000-4000-8000-000000000008") }, { workflowId: "work-study" },
+    { attempt: retry.envelope.attempt },
     { descriptorVersion: PositiveIntSchema.parse(prior.envelope.descriptorVersion + 1) },
-    { contractFingerprint: FingerprintSchema.parse("9".repeat(64)) },
-    { output: { ...checkpoint.output, schemaHash: FingerprintSchema.parse("7".repeat(64)) } }]) {
-    expect(dailyRecordRows(prior, { ...evidence, checkpoints: { listByRunAttempt: () => [{ ...checkpoint, ...wrong }] } }))
-      .toMatchObject([{ person: null }]);
+    { contractFingerprint: FingerprintSchema.parse("9".repeat(64)) }]) {
+    expect(() => dailyRecordRows(prior, { ...evidence, checkpoints: { listByRunAttempt: () => [{ ...checkpoint, ...wrong }] } }))
+      .toThrow(/^daily-records-checkpoint-identity-mismatch$/u);
   }
+  const laterGeneration = dailyRecordRows(prior, { ...evidence, checkpoints: { listByRunAttempt: () => [{
+    ...checkpoint, claimGeneration: PositiveIntSchema.parse(prior.claimGeneration + 1),
+  }] } });
+  expect(laterGeneration).toMatchObject([{ person: null }]);
+  expect(laterGeneration[0]?.unavailableReason).toBeUndefined();
+  const olderSchema = { ...checkpoint, output: { ...checkpoint.output, schemaHash: FingerprintSchema.parse("7".repeat(64)) } };
+  expect(dailyRecordRows(prior, { ...evidence, checkpoints: { listByRunAttempt: () => [olderSchema] } }))
+    .toMatchObject([{ person: null, unavailableReason: "older-evidence-format" }]);
+  const withOperatorEid = RunRecordSchema.parse({ ...prior, input: { ...prior.input, parsed: { ...prior.input.parsed,
+    value: { ...z.record(z.string(), z.unknown()).parse(prior.input.parsed.value), operatorEmployeeId: "10800000" } } } });
+  const recovered = dailyRecordRows(withOperatorEid, { ...evidence, checkpoints: { listByRunAttempt: () => [olderSchema] } });
+  expect(recovered).toMatchObject([{ person: { key: FingerprintSchema.parse("f".repeat(64)), label: null } }]);
+  expect(recovered[0]?.unavailableReason).toBeUndefined();
+  expect(() => dailyRecordRows(prior, { ...evidence, checkpoints: { listByRunAttempt: () => [{
+    ...checkpoint, output: { ...checkpoint.output, value: {} },
+  }] } })).toThrow(/^daily-records-checkpoint-output-unreadable$/u);
+});
+
+it("uses work-study canonical input emplId before the plan exists and honours protected bindings", () => {
+  const input = { emplId: "10000001", effectiveDate: "2026-08-03" };
+  const seed = runRecordOf({ seed: 87, workflow: "work-study", enqueuedAt: "2026-08-03T15:00:00Z" });
+  const run = RunRecordSchema.parse({ ...seed, input: { ...seed.input, raw: input, parsed: { ...seed.input.parsed, value: input } } });
+  const keyOf = vi.fn(() => FingerprintSchema.parse("e".repeat(64)));
+  const baseEvidence = { workflow: run.envelope.workflow, day: "2026-08-03", keyOf, receipt: undefined, result: undefined, failure: undefined };
+  expect(dailyRecordRows(run, { ...baseEvidence, checkpoints: { listByRunAttempt: () => [] } }))
+    .toMatchObject([{ outcome: "pending", person: { key: "e".repeat(64), label: null } }]);
+  expect(keyOf).toHaveBeenCalledWith("10000001");
+  const claimed = RunRecordSchema.parse({ ...runRecordOf({ seed: 88, workflow: "work-study", enqueuedAt: "2026-08-03T15:00:00Z",
+    lifecycle: { state: "terminal", outcome: "done", endedAt: "2026-08-03T16:00:00Z" } }),
+    input: { ...run.input, raw: input, parsed: { ...run.input.parsed, value: input } } });
+  const olderPlan = RunCheckpointRecordSchema.parse({
+    workflowId: claimed.envelope.workflow, itemId: claimed.envelope.itemId, runId: claimed.envelope.runId, attempt: claimed.envelope.attempt,
+    descriptorVersion: claimed.envelope.descriptorVersion, contractFingerprint: claimed.envelope.contractFingerprint,
+    nodeId: "transaction-plan", implFingerprint: "c".repeat(64), claimGeneration: claimed.claimGeneration, provenance: [],
+    writtenAt: "2026-08-03T15:05:00Z", output: { schemaHash: FingerprintSchema.parse("6".repeat(64)), value: WorkStudyReadTransactionPlan.example },
+  });
+  const olderRows = dailyRecordRows(claimed, { ...baseEvidence, checkpoints: { listByRunAttempt: () => [olderPlan] } });
+  expect(olderRows).toMatchObject([{ person: { key: "e".repeat(64), label: null } }]);
+  expect(olderRows[0]?.unavailableReason).toBeUndefined();
+  const protectedRun = RunRecordSchema.parse({ ...run, input: { ...run.input, parsed: { ...run.input.parsed,
+    protectedBindings: [{ kind: "test-data-local", inputPath: "emplId", name: "workStudyCanaryEid", sourceId: uuidOf(8701) }] } } });
+  expect(dailyRecordRows(protectedRun, { ...baseEvidence, checkpoints: { listByRunAttempt: () => [] } }))
+    .toMatchObject([{ identityRestricted: true, person: null, job: null, document: null }]);
 });
 
 it("withholds the person before reading any protected checkpoint", () => {
