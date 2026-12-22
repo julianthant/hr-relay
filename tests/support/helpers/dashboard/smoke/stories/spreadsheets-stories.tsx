@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 import { sheetsStoryServer, type SheetsStoryServerOptions } from "../../../../fixtures/dashboard/spreadsheets-story-fixtures.js";
 import { withKnownBreaks } from "../known-breaks.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
-import { dailyRecordsFixture, RECORDS_STALE, RECORDS_UNREADABLE } from "../../../../fixtures/dashboard/daily-records-fixture.js";
+import { dailyRecordsFixture, RECORDS_FUTURE, RECORDS_STALE, RECORDS_UNREADABLE } from "../../../../fixtures/dashboard/daily-records-fixture.js";
 import { SpreadsheetsHost } from "./spreadsheets-story-host.js";
 
 interface Scene {
@@ -147,6 +147,7 @@ function recordsScene(state: RecordsState, ready: string, advance?: (page: Page)
         if (state === "failed") throw new Error("Synthetic records read refusal");
         if (state === "unreadable" && query.workflow !== undefined) throw RECORDS_UNREADABLE;
         if (state === "stale" && query.offset === 100) throw RECORDS_STALE;
+        if (query.to > "2026-12-21") throw RECORDS_FUTURE;
         const population = state === "empty" || (state === "no-match" && query.outcome === "failed") ? state : "records";
         return dailyRecordsFixture(query, population);
       }, exportDailyRecords: async () => {
