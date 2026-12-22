@@ -229,7 +229,7 @@ function taskCheckpoint(context: RebuildContext, dependency: Extract<RuntimeFlow
   const { repositories, run, attempt } = context;
   if (attempt?.status === "parked" && (context.arm === "operator-confirmed-saved" || dependency.replay === "always-rerun")) {
     const original = context.history(attempt).get(id)?.at(-1);
-    return original === undefined ? undefined : repositories.runCheckpoints.get({ ...original.checkpoint, runId: run.envelope.runId });
+    return original === undefined ? undefined : repositories.runCheckpoints.get(original.checkpoint);
   }
   return conditionSource ? originalCheckpoint(repositories, run, id, run.claimGeneration)
     : readRunCheckpoint(repositories, run.envelope, id, true);

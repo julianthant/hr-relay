@@ -20,6 +20,13 @@ export function prerequisiteWriteFixture(replay: "checkpoint" | "always-rerun", 
     inputSubject: "eid", surface: { shape: "single" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS,
     surfaces: {}, details: [], identity: { matchKey: input => `eid:${input.eid}` },
     presentation: { title: input => `Write fixture ${input.eid}` }, scenarios: ["write-fixture/happy"],
+    timeline: [
+      { key: "confirmed", label: "Confirmed", nodes: ["confirmed"] },
+      { key: "eligible", label: "Eligible", nodes: ["eligible"], manual: {
+        off: "manual", form: { fields: [] }, produces: { eligible: () => ({ eid: WRITE_FIXTURE_EID }) },
+      } },
+      { key: WRITE_FIXTURE_NODE_ID, label: "Save", nodes: [WRITE_FIXTURE_NODE_ID] },
+    ],
     flow: flow(Input)
       .step("confirmed", eligibilityRead, { dependsOn: [], replay: "checkpoint", bind: ({ input }) => ({ eid: input.eid }) })
       .step("eligible", eligibilityRead, { dependsOn: [], replay, bind: () => ({ eid: EidSchema.parse(readEid()) }) })
