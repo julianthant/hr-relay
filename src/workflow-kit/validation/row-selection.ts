@@ -6,11 +6,12 @@ import { findGateDecision, type GateDecisionDeclaration } from "../../models/tru
 import type { RuntimeFlowNode } from "../../models/workflow/graph.js";
 import type { NodeConditionSpec } from "../../models/workflow/node-condition.js";
 import { CrmDocumentPeopleSchema } from "../../models/workflows/crm-doc-download/input.js";
+import { CRM_DOCUMENT_ROSTER_FIELDS } from "../../models/workflows/crm-doc-download/documents.js";
 import { CRM_DOCUMENT_ROW_CHOICE_GATE_ID, CrmDocumentRowChoiceSchema, ReadCrmDocumentRows } from "../../models/workflows/crm-doc-download/read-document-rows.js";
 import { ReadI9CheckReferenceConflicts } from "../../models/workflows/i9-check-start/read-reference-conflicts.js";
 import { I9_CHECK_REFERENCE } from "../../models/workflows/i9-check/start.js";
 import { OcrCanonicalInputSchema } from "../../models/workflows/ocr/input.js";
-import { OCR_ROSTER_TYPE_ID } from "../../models/workflows/ocr/roster.js";
+import { OCR_ROSTER_FIELDS, OCR_ROSTER_TYPE_ID } from "../../models/workflows/ocr/roster.js";
 import { ONBOARDING_ROSTER_TYPE_ID } from "../../models/workflows/onboarding/roster.js";
 import { DateOnlySchema } from "../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
@@ -18,7 +19,7 @@ import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../workflow.
 
 type RowSelectionRequirement = Readonly<{
   input: Readonly<Record<string, z.ZodType>>;
-  reference: Readonly<{ id: string; mode: "all" | "keys" }>;
+  reference: Readonly<{ id: string; mode: "all" | "keys"; keyFieldId: string; fields: readonly string[] }>;
   tasks: Readonly<Record<string, AnyTaskContract>>;
   result: z.ZodType;
   when: NodeConditionSpec;
@@ -27,16 +28,16 @@ type RowSelectionRequirement = Readonly<{
 const { roster, rosterChoice } = OcrCanonicalInputSchema.shape;
 const requirements: Readonly<Record<NonNullable<GateDecisionDeclaration["rowSelection"]>, RowSelectionRequirement>> = {
   roster: {
-    input: { roster, rosterChoice }, reference: { id: OCR_ROSTER_TYPE_ID, mode: "all" }, tasks: {}, result: WorksheetRowChoiceSchema,
+    input: { roster, rosterChoice }, reference: { id: OCR_ROSTER_TYPE_ID, mode: "all", keyFieldId: "eid", fields: OCR_ROSTER_FIELDS }, tasks: {}, result: WorksheetRowChoiceSchema,
     when: { kind: "equals", of: { from: "input", path: "rosterChoice" }, value: "required" },
   },
   "i9-retention": {
-    input: { asOf: DateOnlySchema }, reference: { id: I9_CHECK_REFERENCE.typeId, mode: "keys" },
+    input: { asOf: DateOnlySchema }, reference: { id: I9_CHECK_REFERENCE.typeId, mode: "keys", keyFieldId: "eid", fields: I9_CHECK_REFERENCE.fields },
     tasks: { "read-reference": ReadWorkbookReference, "read-reference-conflicts": ReadI9CheckReferenceConflicts }, result: WorksheetRowChoiceSchema,
     when: { kind: "is-true", of: { from: "node", nodeId: "read-reference-conflicts", path: "needsChoice" } },
   },
   "crm-documents": {
-    input: { people: CrmDocumentPeopleSchema }, reference: { id: ONBOARDING_ROSTER_TYPE_ID, mode: "keys" },
+    input: { people: CrmDocumentPeopleSchema }, reference: { id: ONBOARDING_ROSTER_TYPE_ID, mode: "keys", keyFieldId: "email", fields: CRM_DOCUMENT_ROSTER_FIELDS },
     tasks: { "document-rows": ReadCrmDocumentRows }, result: CrmDocumentRowChoiceSchema,
     when: { kind: "equals", of: { from: "node", nodeId: "document-rows", path: "state" }, value: "resolve-required" },
   },
@@ -52,10 +53,21 @@ function inputIssue(canonicalInput: z.ZodType, input: RowSelectionRequirement["i
   return undefined;
 }
 
+function fieldIssue(declared: readonly string[], keyFieldId: string, reference: RowSelectionRequirement["reference"]): string | undefined {
+  const missing = reference.fields.find(field => !declared.includes(field));
+  if (missing !== undefined) return `its workbook fields are missing "${missing}"`;
+  const extra = declared.find(field => !reference.fields.includes(field));
+  if (extra !== undefined) return `its workbook fields include "${extra}", which the row picker does not read`;
+  if (declared.some((field, index) => field !== reference.fields[index])) return `its workbook fields must be in the order ${reference.fields.join(", ")}`;
+  return keyFieldId === reference.keyFieldId ? undefined : `its workbook key field must be "${reference.keyFieldId}", not "${keyFieldId}"`;
+}
+
 function sourceIssue(descriptor: AnyWorkflowDescriptor, { reference, tasks }: RowSelectionRequirement): string | undefined {
   if (descriptor.workbookReference?.id !== reference.id || descriptor.workbookReference.mode !== reference.mode) {
     return `it must declare the "${reference.id}" workbook reference in "${reference.mode}" mode`;
   }
+  const fields = fieldIssue(descriptor.requiredWorkbookFields, descriptor.workbookReference.keyFieldId, reference);
+  if (fields !== undefined) return fields;
   const nodes = descriptorRuntimeNodes(descriptor);
   const missing = Object.entries(tasks).find(([id, contract]) =>
     !nodes.some(node => node.kind === "task" && String(node.id) === id && String(node.uses.id) === String(contract.id)));
@@ -73,6 +85,10 @@ export function readsRosterSelection(canonicalInput: z.ZodType): boolean {
 }
 
 export function assertRowSelection(descriptor: AnyWorkflowDescriptor): void {
+  if (descriptor.workbookReference?.id === OCR_ROSTER_TYPE_ID && readsRosterSelection(descriptor.canonicalInput)
+    && !descriptorRuntimeNodes(descriptor).some(node => node.kind === "gate" && node.id === WORKSHEET_ROW_CHOICE_GATE)) {
+    throw new Error(`workflow ${descriptor.id} captures an employee roster but has no "${WORKSHEET_ROW_CHOICE_GATE}" gate for conflicting rows`);
+  }
   for (const node of descriptorRuntimeNodes(descriptor)) {
     if (node.kind !== "gate" || !rowGates.has(node.id)) continue;
     const declaration = findGateDecision(descriptor.id, node.id);
