@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { rebuildCommitInput, WriteCommitInputRebuildError } from "../../../../src/backend/runtime/writes/write-resolution-binding.js";
-import { timelineCheckpointReference, type TimelineEventRecord } from "../../../../src/models/events/timeline.js";
+import { timelineCheckpointReference, TimelineCheckpointReferenceSchema, type TimelineEventRecord } from "../../../../src/models/events/timeline.js";
 import { FingerprintSchema, IsoInstantSchema, PositiveIntSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { WRITE_FIXTURE_EID, WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { branchWriteFixture } from "../../../support/fixtures/write-prerequisite-fixtures.js";
@@ -62,7 +62,7 @@ function withSecondArm(world: BranchWorld) {
   assert.ok(taken);
   const second = runCheckpoints.insert({ ...taken, nodeId: "former-read" });
   assert.equal(second.state, "inserted");
-  const checkpoint = timelineCheckpointReference(second.record);
+  const checkpoint = TimelineCheckpointReferenceSchema.parse(timelineCheckpointReference(second.record));
   return editedHistory((event, payload) => [event, { ...event, payload: { ...payload, checkpoint } }])(world);
 }
 
