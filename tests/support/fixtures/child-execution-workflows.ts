@@ -200,3 +200,20 @@ export const childRevisedMembershipModules = { root: childRevisedMembershipRoot,
 export const childRevisedExpiringModules = { root: childRevisedExpiringRoot,
   modules: [composeWorkflowModule(plan1ExpiringLeaf,plan1ExpiringStores.stores),
     composeWorkflowModule(childRevisedExpiringRoot,plan1ExpiringStores.stores)] };
+
+const childRetriedGateLeaf = compileWorkflow(defineWorkflow({ ...common, id: "fixture-child-retried-gate-leaf", code: "fgl",
+  steps: ({ task, gate, result }) => {
+    const read = task({ id: "read", contract: plan1Contract, replay: "checkpoint" }, [], ({ input }) => input);
+    const review = gate({ id: "review", label: "Review", result: z.strictObject({ approved: z.boolean() }) }, [read]);
+    return { steps: [[{ key: "read", label: "Read" }, [read]], [{ key: "review", label: "Review" }, [review]]],
+      result: result(Plan1Output, [read, review], ({ outputs }) => outputs.read) };
+  } }));
+const childRetriedGateRoot = compileWorkflow(defineWorkflow({ ...common, id: "fixture-child-retried-gate-root", code: "fgr",
+  steps: ({ delegate, result }) => {
+    const child = delegate({ id: "child", target: { id: childRetriedGateLeaf.descriptor.id, input: Plan1Input, result: Plan1Output },
+      edgeId: "child", cardinality: "one", await: "terminal", join: "one", policy: { ...policy, onChildFailed: "block-parent" } }, [],
+    { bind: ({ input }) => input, deriveChildItemId: (_input, identity) => identity.canonicalItemId });
+    return { steps: [[{ key: "child", label: "Child" }, [child]]], result: result(Plan1Input, [], ({ input }) => input) };
+  } }));
+export const childRetriedGateModules = { root: childRetriedGateRoot, leaf: childRetriedGateLeaf,
+  modules: [composeWorkflowModule(childRetriedGateLeaf, plan1Stores.stores), composeWorkflowModule(childRetriedGateRoot, plan1Stores.stores)] };
