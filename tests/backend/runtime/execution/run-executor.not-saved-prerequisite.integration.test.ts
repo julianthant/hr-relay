@@ -265,7 +265,10 @@ describe("Not saved on a save behind an earlier save", () => {
     answerNotSaved();
     h.world.probeResults.push(submitAbsence());
     const starts = crashOnce(h);
-    h.world.onPrepare = () => { starts.crash(); throw new Error("the worker process ended"); };
+    h.world.onPrepare = () => {
+      starts.crash();
+      throw new Error("the worker process ended");
+    };
     await h.resume();
     assert.deepEqual(starts.refusals, []);
     assert.equal(starts.count(), 1);
@@ -296,7 +299,10 @@ describe("Not saved on a save behind an earlier save", () => {
     assertOneWaitingSave();
     answerNotSaved();
     const starts = crashOnce(h);
-    Object.defineProperty(eids, "submit", { get: () => { starts.crash(); return OTHER_EID; } });
+    Object.defineProperty(eids, "submit", { get: () => {
+      starts.crash();
+      return OTHER_EID;
+    } });
     await h.resume();
     assert.deepEqual(starts.refusals, []);
     assert.equal(starts.count(), 1);

@@ -15,10 +15,9 @@ import { isFreshOccurrenceProof } from "../../gates/repeat-proof.js";
 import type { RuntimeProbeVerdict } from "../idempotency-probe.js";
 import { rebuildCommitInput, rebuildPrepareInput } from "../write-resolution-binding.js";
 import { SavedAnswerRefusedError } from "./saved-answer-recovery.js";
-import type { ProvedAbsence } from "./write-fence.js";
 import { proofFromPresentProbe, type createTransactionProbe } from "./transaction-probe.js";
 import { authorityReason, PostFenceWriteFailure } from "./write-failure.js";
-import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
+import type { ProvedAbsence, WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import type { createWriteSettlement } from "./write-settlement.js";
 
 type RecoveryDeps = Pick<WriteSequencerDependencies, "authority" | "clock">;
