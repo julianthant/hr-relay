@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { ReviewEscape } from "./review-escape.js";
 import type { RecordReviewCard } from "./review-record-model.js";
 
@@ -11,6 +11,14 @@ function focusRecord(body: HTMLElement | null, id: string | undefined, selector:
 
 export function refocusRecord(review: HTMLElement | null, id: string | undefined): void {
   requestAnimationFrame(() => focusRecord(review, id, HEADING, true));
+}
+
+export function useHeadingFocusOnSwap() {
+  const held = useRef(false);
+  return useCallback((content: HTMLElement) => {
+    if (held.current) content.querySelector<HTMLElement>(HEADING)?.focus({ preventScroll: true });
+    return () => { held.current = content.contains(document.activeElement); };
+  }, []);
 }
 
 export function useReviewFocus(runId: string, cards: readonly RecordReviewCard[], requestedFocus: string | undefined) {

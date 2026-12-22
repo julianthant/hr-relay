@@ -3,6 +3,7 @@ import { Badge, Checkbox, Field, Input, Panel, PanelBody, Select, Textarea } fro
 import { dsFocus } from "../../../ds/theme/tokens.js";
 import { cn } from "../../../lib/class-names.js";
 import { displayExtractedDate } from "../../../lib/date-format.js";
+import { useHeadingFocusOnSwap } from "./review-focus-model.js";
 import { ReviewSourcePreview } from "./review-source-preview.js";
 import { reviewFieldBlocks, reviewFieldGroups, reviewFieldPresentation, reviewPageChange, REVIEW_RELATIONSHIPS, type RecordReviewCard, type ReviewField, type ReviewRecordView } from "./review-record-model.js";
 
@@ -64,7 +65,10 @@ function renderGroup(group: ReturnType<typeof reviewFieldGroups>[number], card: 
   </section>;
 }
 
-function renderSelection(card: RecordReviewCard, position: number, flags: ReviewCardFlags, onChange?: (record: ReviewRecordView) => void) {
+function RecordSelection({ card, position, flags, onChange }: {
+  card: RecordReviewCard; position: number; flags: ReviewCardFlags; onChange?: (record: ReviewRecordView) => void;
+}) {
+  const content = useHeadingFocusOnSwap();
   const { record, name, disposition, approvalError } = card;
   const { readOnly, settled, disabled, selectionDisabled, selectionHeld } = flags;
   const heading = <span data-ocr-review-heading {...(settled ? { role: "heading", "aria-level": 3, tabIndex: 0 } : { tabIndex: -1 })}
@@ -73,11 +77,11 @@ function renderSelection(card: RecordReviewCard, position: number, flags: Review
     <PanelBody variant="card" className="space-y-2 p-3">
       <p className="m-0 text-caption text-ui-muted">Record {position}</p>
       <div className="flex flex-wrap items-center gap-2">
-        {selectionHeld
-          ? <div className="min-w-0 flex-1">{heading}<p className="m-0 text-caption text-ui-muted">{record.selected ? "Selected" : "Not selected"}</p></div>
-          : <Checkbox className="min-w-0 flex-1" checked={record.selected} disabled={disabled || selectionDisabled || readOnly || record.unknown}
+        <div key={String(selectionHeld)} ref={content} className="min-w-0 flex-1">{selectionHeld
+          ? <>{heading}<p className="m-0 text-caption text-ui-muted">{record.selected ? "Selected" : "Not selected"}</p></>
+          : <Checkbox checked={record.selected} disabled={disabled || selectionDisabled || readOnly || record.unknown}
             label={<><span className="sr-only">Include </span>{heading}</>}
-            onCheckedChange={selected => onChange?.({ ...record, selected: selected === true })} />}
+            onCheckedChange={selected => onChange?.({ ...record, selected: selected === true })} />}</div>
         {record.unconfirmed !== undefined && <Badge tone="warning">Unconfirmed</Badge>}
         {disposition && <Badge tone={disposition.tone}>{disposition.label}</Badge>}
       </div>
@@ -99,7 +103,7 @@ export function ReviewRecordCard({ runId, subject, card, position, flags, onChan
     <ReviewSourcePreview key={JSON.stringify([runId, pages.map(page => page.identity ?? page.imageUrl)])} recordId={`${runId}:${record.id}`} subject={subject} pages={pages} recordPage={record.page}
       onPageChange={reviewPageChange(record, readOnly, onChange)} onFullscreenChange={onFullscreen} />
     <div data-review-fields className="@container/record min-w-0 space-y-3 bg-ui-table p-3">
-      {renderSelection(card, position, flags, onChange)}
+      <RecordSelection card={card} position={position} flags={flags} onChange={onChange} />
       {reviewFieldGroups(record).map(group => <Fragment key={group.fields[0].key}>{renderGroup(group, card, flags, onEdit)}</Fragment>)}
     </div>
   </section>;
