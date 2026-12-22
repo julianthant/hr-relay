@@ -10,7 +10,7 @@ import { additionalMappedFields } from './sheets-v2-library-model.js';
 import { mappingPickerFinalFocus, useClearedMappingFocus } from './sheets-v2-focus-model.js';
 import { matchedCount, PREVIEW_GUTTER_WIDTH, PREVIEW_ROW_HEIGHT, samplesOf, useCellSelection, useGridScroll, type Cell, type CellPick, type Dataset, type Mapping, type previewWindow } from './sheets-v2-dataset-model.js';
 import { MENU } from './sheets-v2-menu.js';
-import { Grey, Picker, V2Button } from './sheets-v2-ui.js';
+import { Grey, Picker, SheetToolbar, V2Button } from './sheets-v2-ui.js';
 type Patch = Record<string, string | null>;
 const esc = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 const MAX_SCROLL_WIDTH_PX = 16_000_000;
@@ -143,10 +143,7 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
     event.preventDefault();
     void copyCells();
   }}>
-    <div className="ds-toolbar-row mb-2 flex items-center gap-2">
-      <SearchInput aria-label="Search this sheet" placeholder="Search this sheet" {...searchProps(query, updateQuery)} className="min-w-0 flex-1" />
-      {onMap && box && <V2Button onClick={() => void copyCells()}>Copy</V2Button>}
-    </div>
+    <SheetToolbar query={query} onQuery={updateQuery} onCopy={onMap && box ? () => void copyCells() : undefined} saved={saved} />
     {headerReview?.invalid && <p role="status" className="mb-2 ds-text-body text-[color:var(--warning)]">{headerReview.invalid}</p>}
     <div className="grid grid-cols-[minmax(0,1fr)_304px] items-start gap-3">
       <div ref={wrap} {...gridViewportProps(windowed, saved, Boolean(onMap), onScroll)}>

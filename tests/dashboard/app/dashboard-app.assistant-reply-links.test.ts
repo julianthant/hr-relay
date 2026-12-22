@@ -11,7 +11,9 @@ import { DashboardClientProvider } from "../../../src/dashboard/state/client-con
 import { createPersonPreferences } from "../../../src/dashboard/state/person-preferences-model.js";
 import { assistantOpen } from "../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import { newEditableWorkbook } from "../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js";
-import { AssistantHistoryOperationSchema, AssistantM1RequestSchema, type AssistantDataTargetSchema, type AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
+import {
+  AssistantHistoryOperationSchema, AssistantM1RequestSchema, type AssistantDataTargetSchema, type AssistantReplyPart, type AssistantWorksheetScope,
+} from "../../../src/models/dashboard/assistant.js";
 import { CrossDateSearchPageSchema } from "../../../src/models/dashboard/search.js";
 import { projectWorkbookCompatibility } from "../../../src/models/dashboard/workbook-library.js";
 import { encodeSavedWorkbook } from "../../../src/models/dashboard/workbooks.js";
@@ -57,7 +59,7 @@ const PARTS: AssistantReplyPart[] = [
 ];
 
 type Navigation = z.input<typeof AssistantDataTargetSchema>;
-type NavigationReply = Navigation | ((message: string) => Navigation);
+type NavigationReply = Navigation | ((message: string, worksheet?: AssistantWorksheetScope) => Navigation);
 type HistoryServer = ReturnType<typeof assistantHistoryServer>;
 
 async function assistantResponse(server: HistoryServer, request: { path: string; get: boolean; init: RequestInit | undefined; navigation: NavigationReply | undefined }): Promise<Response | undefined> {
@@ -78,14 +80,14 @@ async function assistantResponse(server: HistoryServer, request: { path: string;
   const revision = server.repository.settle(accepted, { delivery: "answered", usage, reply: { id: randomUUID(), kind: "answer", parts, modelText: "Opened." } }, server.now());
   assert.ok(revision);
   return json({ kind: "result", result: { state: "answered", reply: { parts, acceptedTurn: accepted.acceptedTurn, usage,
-    navigation: typeof navigation === "function" ? navigation(input.message) : navigation } },
+    navigation: typeof navigation === "function" ? navigation(input.message, input.worksheet) : navigation } },
     receipt: { conversationId: CHAT, messageId: input.messageId, ordinal: accepted.ordinal, revision, delivery: "answered" } });
 }
 
 function workbookCatalogResponse(path: string, get: boolean): Response | undefined {
   if (!get) return undefined;
   if (path === "/api/v1/workbooks/catalog") return json(BOOKS.map(([libraryId, name]) => ({ libraryId, version: 1, name, updatedAt: WORKBOOK_DATE,
-    rowCount: 1, worksheets: [{ id: "sheet-1", name: "Sheet 1" }], metadata: { typeId: "tracker", sharePoint: null }, type: WORKBOOK_TYPE,
+    rowCount: 2, worksheets: [{ id: "sheet-1", name: "Sheet 1" }], metadata: { typeId: "tracker", sharePoint: null }, type: WORKBOOK_TYPE,
     state: { libraryId, revision: 1, removed: false, pinned: false, tags: [], origin: { kind: "local" } } })));
   if (path === "/api/v1/workbooks/compatibility") return json(compatibility);
   if (path === "/api/v1/workbooks/types") return json([WORKBOOK_TYPE]);
@@ -95,9 +97,10 @@ function workbookCatalogResponse(path: string, get: boolean): Response | undefin
 
 function libraryWorkbook(libraryId: string, name: string) {
   const document = newEditableWorkbook();
-  const sheet = document.sheets[0];
+  const sheet = document.sheets[0], [header, row] = sheet.rows;
   return encodeSavedWorkbook({ libraryId, version: 1, createdAt: WORKBOOK_DATE, savedAt: WORKBOOK_DATE, workbook: { ...document, libraryId, name, sheets: [{
-    ...sheet, columnBindings: sheet.columnBindings?.map(binding => binding.fieldId === "roster.notes" ? { ...binding, fieldId: null, basis: "unmapped" } : binding) }] } });
+    ...sheet, rows: [header, row, { ...row, id: "row-2" }],
+    columnBindings: sheet.columnBindings?.map(binding => binding.fieldId === "roster.notes" ? { ...binding, fieldId: null, basis: "unmapped" } : binding) }] } });
 }
 
 async function workbookFileResponse(path: string, get: boolean, beforeSave: ((libraryId: string) => Promise<void> | undefined) | undefined): Promise<Response | undefined> {
@@ -276,6 +279,36 @@ it("keeps the edited import draft when the assistant opens Analytics and the ope
   assert.equal(mounted.params().get("settings"), "spreadsheets");
   assert.equal(draftName()?.value, "April edits");
   assert.match(sheets()?.textContent ?? "", /Jordan Lee/u);
+});
+
+it("asks Relay from an open sheet and sends the rows selected there", async () => {
+  const sent: (AssistantWorksheetScope | undefined)[] = [];
+  const mounted = await mount((_message, worksheet) => {
+    sent.push(worksheet);
+    return { kind: "workbook", libraryId: BOOK };
+  }, SPREADSHEETS);
+  await mounted.send(`Open ${BOOK_NAME}.`);
+  await act(async () => assistantOpen.set(false));
+  const panel = mounted.host.querySelector<HTMLElement>("#hub-shell-assistant");
+  assert.ok(panel?.hidden, "the Assistant starts closed");
+  const sheet = () => mounted.host.querySelector('section[aria-label="Spreadsheets"]');
+  const ask = [...sheet()?.querySelectorAll("button") ?? []].find(node => node.textContent?.trim() === "Ask Relay");
+  const captured = () => panel.querySelector("[data-worksheet-scope]")?.textContent;
+  await clickElement(ask);
+  assert.equal(panel.hidden, false);
+  assert.equal(captured(), `All 2 rows in Sheet 1, ${BOOK_NAME}`);
+  assert.ok(document.activeElement === mounted.composer(), "the composer takes keyboard focus");
+  assert.equal(mounted.params().get("settings"), "spreadsheets");
+  assert.equal(sheet()?.querySelector("h1")?.textContent, BOOK_NAME);
+  const cells = sheet()?.querySelectorAll<HTMLElement>(".sv2-grid tbody tr:last-child td");
+  await act(async () => { cells?.[1]?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); });
+  assert.equal(captured(), `1 selected row in Sheet 1, ${BOOK_NAME}`);
+  await mounted.send("Check these rows.");
+  assert.deepEqual(sent.at(-1), { kind: "selected", libraryId: BOOK, sheetId: "sheet-1", version: 1, rowIds: ["row-2"] });
+  assert.equal(sheet()?.querySelector("h1")?.textContent, BOOK_NAME);
+  await act(async () => { mounted.composer().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+  assert.equal(panel.hidden, true);
+  assert.ok(document.activeElement === ask, "closing returns focus to Ask Relay");
 });
 
 it.each([false, true])("keeps each workbook's dirty columns until its own Back warning (late save: %s)", async late => {

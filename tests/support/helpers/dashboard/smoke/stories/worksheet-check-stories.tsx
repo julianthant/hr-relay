@@ -40,5 +40,5 @@ function captured(title: string, capture: WorksheetCapture): Story {
 
 export const WORKSHEET_SCOPE = {
   selected: captured("Captured rows before Send", { key: "selected", label: "12 selected rows in Roster 1, New hires" }),
-  "over-limit": captured("Too many rows to check", { key: "over-limit", label: "350 total rows in Roster 1, New hires", refusal: "A check reads up to 200 rows. Select fewer." }),
+  "over-limit": captured("Too many rows to check", { key: "over-limit", label: "All 350 rows in Roster 1, New hires", refusal: "A check reads up to 200 rows. Select fewer." }),
 } satisfies Record<string, Story>;

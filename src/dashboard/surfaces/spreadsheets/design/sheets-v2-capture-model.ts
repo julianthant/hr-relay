@@ -1,10 +1,13 @@
 import { useMemo, useSyncExternalStore } from 'react';
-import { ASSISTANT_WORKSHEET_ROWS_MAX, AssistantWorksheetScopeSchema } from '../../../../models/dashboard/assistant.js';
+import { ASSISTANT_WORKSHEET_ROWS_MAX, AssistantWorksheetScopeSchema, type AssistantWorksheetScope } from '../../../../models/dashboard/assistant.js';
 import { spreadsheetHeaderRow } from '../../../../rules/spreadsheets/column-mapping.js';
 import { worksheetCapture, type WorksheetCapture } from '../../../state/worksheet-capture.js';
 import type { Dataset } from './sheets-v2-dataset-model.js';
 
-const KIND_LABEL = { selected: 'selected', filtered: 'matching', sheet: 'total' } as const;
+function rowsLabel(kind: AssistantWorksheetScope['kind'], count: number): string {
+  if (kind === 'sheet') return count === 1 ? '1 row' : `All ${String(count)} rows`;
+  return `${String(count)} ${kind === 'selected' ? 'selected' : 'matching'} ${count === 1 ? 'row' : 'rows'}`;
+}
 
 export function worksheetCaptureOf(dataset: Dataset, matches: readonly number[] | undefined, first?: number, last?: number): WorksheetCapture | undefined {
   const sheet = dataset.layout?.sheet, opened = dataset.layout?.authority?.opened;
@@ -16,7 +19,7 @@ export function worksheetCaptureOf(dataset: Dataset, matches: readonly number[] 
   const header = spreadsheetHeaderRow(sheet), rowIds = rows.map(index => sheet.rows[index + header].id);
   const { libraryId, version } = opened;
   const key = JSON.stringify([kind, libraryId, sheet.id, rowIds]);
-  const label = `${String(rows.length)} ${KIND_LABEL[kind]} ${rows.length === 1 ? 'row' : 'rows'} in ${sheet.name}, ${opened.workbook.name}`;
+  const label = `${rowsLabel(kind, rows.length)} in ${sheet.name}, ${opened.workbook.name}`;
   if (rows.length > ASSISTANT_WORKSHEET_ROWS_MAX) return { key, label, refusal: `A check reads up to ${String(ASSISTANT_WORKSHEET_ROWS_MAX)} rows. Select fewer.` };
   const scope = AssistantWorksheetScopeSchema.safeParse({ kind, libraryId, sheetId: sheet.id, version, rowIds });
   return scope.success ? { key, label, scope: scope.data } : { key, label, refusal: "These rows can't be checked." };

@@ -16,7 +16,7 @@ function dataset(count: number): Dataset {
 afterEach(() => { worksheetCapture.publish(undefined); });
 
 it.each([
-  ['sheet', undefined, undefined, undefined, '4 total rows', ['row-1', 'row-2', 'row-3', 'row-4']],
+  ['sheet', undefined, undefined, undefined, 'All 4 rows', ['row-1', 'row-2', 'row-3', 'row-4']],
   ['filtered', [0, 3], undefined, undefined, '2 matching rows', ['row-1', 'row-4']],
   ['selected', [0, 2, 3], 1, 2, '2 selected rows', ['row-3', 'row-4']],
 ] as const)('captures the %s rows with their saved version', (kind, matches, first, last, count, rowIds) => {
