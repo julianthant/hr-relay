@@ -1,12 +1,115 @@
 import assert from "node:assert/strict";
-import { fstatSync, lstatSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
+import { createHmac, randomUUID } from "node:crypto";
+import { existsSync, fstatSync, lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
-import { commitWithStoreWitness, requireStoreWitness, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
-import { darwinWitness } from "../../../../src/backend/storage/private-path.js";
+import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
+import { assertConversionStoreWitness, assertReadableStore, bindConversionStoreWitness, commitWithStoreWitness, requireStoreWitness, StoreWitnessRefused, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
+import * as privatePath from "../../../../src/backend/storage/private-path.js";
 import { readMetaRow } from "../../../../src/backend/storage/sqlite/authority-connection.js";
+import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+
+function witnessFiles(store: ReturnType<typeof storeOwner>) {
+  const machine = join(store.stateRoot, "machine"), name = `stopped-store-${store.binding.profileId}`;
+  return { pin: join(store.control, name + ".pin"), enrolled: join(store.control, name + ".enrolled"),
+    witness: join(machine, name + ".json"), seal: join(machine, "authority-seal-key") };
+}
+
+function evidenceBytes(paths: readonly string[]) {
+  return paths.map(path => existsSync(path) ? readFileSync(path) : undefined);
+}
+
+function witnessRefusal(message: string, cause?: string | Error) {
+  return (error: unknown) => {
+    assert.ok(error instanceof StoreWitnessRefused);
+    assert.equal(error.name, "StoreWitnessRefused");
+    assert.equal(error.code, "STORAGE_STOPPED_STORE_WITNESS_REFUSED");
+    assert.equal(error.message, `stopped-store-witness-${message}`);
+    if (typeof cause === "string") {
+      assert.ok(error.cause instanceof StoreWitnessRefused);
+      assert.equal(error.cause.message, `stopped-store-witness-${cause}`);
+    } else assert.equal(error.cause, cause);
+    return true;
+  };
+}
+
+it.each([
+  ["pin", "missing", [true, false, false]],
+  ["enrolled", "missing", [true, true, false]],
+  ["witness", "stale", [true, true, true]],
+] as const)("refuses initial enrollment interrupted after publishing %s", async (point, detail, present) => {
+  const fixture = await createBoundProfileFixture({ sharedMachine: true });
+  try {
+    const store = storeOwner(fixture.admission, fixture.admission.profileBinding.profileId);
+    const files = witnessFiles(store), evidence = [files.pin, files.enrolled, files.witness];
+    const key = readFileSync(files.seal), stop = new Error("synthetic enrollment stop");
+    evidence.forEach(path => unlinkSync(path));
+    const replace = privatePath.replacePrivateFile, write = privatePath.writePrivateStage;
+    const stops = [vi.spyOn(privatePath, "replacePrivateFile").mockImplementation((stage, path) => {
+      replace(stage, path);
+      if (path === files[point]) throw stop;
+    }), vi.spyOn(privatePath, "writePrivateStage").mockImplementation((path, bytes, sync) => {
+      write(path, bytes, sync);
+      if (path === files[point]) throw stop;
+    })];
+    try {
+      assert.throws(() => bindConversionStoreWitness(store, key, null, () => {}),
+        point === "enrolled" ? witnessRefusal("enrollment", stop) : error => error === stop);
+    } finally { stops.forEach(mock => mock.mockRestore()); }
+    assert.deepEqual(evidence.map(path => existsSync(path)), present);
+    const watched = [...evidence, files.seal, fixture.path], before = evidenceBytes(watched);
+    assert.throws(() => assertConversionStoreWitness(store, key, true), witnessRefusal(`${detail}-initial-enrollment-interrupted`, detail));
+    assert.throws(() => assertConversionStoreWitness(store, key), witnessRefusal(detail));
+    assert.throws(() => assertReadableStore(store), witnessRefusal(detail));
+    assert.throws(() => requireStoreWitness(store, fixture.path), witnessRefusal(detail));
+    assert.deepEqual(evidenceBytes(watched), before);
+  } finally { await fixture.close(); }
+});
+
+it.each([
+  ["forged pin", "invalid"], ["foreign installation", "missing"], ["foreign person", "missing"],
+  ["foreign database", "missing"], ["missing pin", "missing"], ["non-null current", "missing"],
+  ["upgrade pin", "missing"], ["replacement pin", "missing"], ["different witness", "stale"],
+  ["different enrollment marker", "missing"],
+] as const)("preserves the original conversion refusal for %s", async (fault, detail) => {
+  const fixture = await createBoundProfileFixture({ sharedMachine: true });
+  try {
+    const store = storeOwner(fixture.admission, fixture.admission.profileBinding.profileId);
+    const image = requireStoreWitness(store, fixture.path), files = witnessFiles(store), key = readFileSync(files.seal);
+    const pending = { ...image, publication: randomUUID(),
+      installationId: fault === "foreign installation" ? randomUUID() : image.installationId,
+      profileId: fault === "foreign person" ? randomUUID() : image.profileId,
+      sourceDatabaseIdentity: fault === "foreign database" ? "f".repeat(64) : image.sourceDatabaseIdentity };
+    const value = { current: fault === "non-null current" ? image : null, pending,
+      ...(fault === "replacement pin" ? { replaced: image } : {}),
+      ...(fault === "upgrade pin" ? { upgrade: { schemaVersion: image.schemaVersion, generation: image.generation, fingerprint: image.fences } } : {}) };
+    const mac = createHmac("sha256", key).update("relay:stopped-store:pin:v1\0").update(canonicalJsonStringify(value)).digest("hex");
+    if (fault === "missing pin") unlinkSync(files.pin);
+    else writeFileSync(files.pin, canonicalJsonStringify({ value, mac: fault === "forged pin" ? "0".repeat(64) : mac }));
+    if (fault !== "different witness") unlinkSync(files.witness);
+    if (fault === "different enrollment marker") writeFileSync(files.enrolled, randomUUID());
+    const watched = [files.pin, files.enrolled, files.witness, files.seal, fixture.path], before = evidenceBytes(watched);
+    assert.throws(() => assertConversionStoreWitness(store, key, true), witnessRefusal(detail, fault === "forged pin" ? "signature" : undefined));
+    assert.deepEqual(evidenceBytes(watched), before);
+  } finally { await fixture.close(); }
+});
+
+it("refuses restore custody asserted by an unissued admission", async () => {
+  const fixture = await createBoundProfileFixture();
+  const { admission } = fixture;
+  try {
+    const { profileBinding } = admission;
+    const impostor: unknown = Object.create(RuntimeAdmission.prototype, {
+      profileBinding: { value: profileBinding },
+      readInstallationContext: { value: () => admission.readInstallationContext() },
+      restore: { value: { hasCapturedAuthorityRestore: () => true } },
+    });
+    assert.ok(impostor instanceof RuntimeAdmission);
+    assert.throws(() => storeOwner(impostor, profileBinding.profileId), /runtime-admission: missing or released admission/u);
+  } finally { await fixture.close(); }
+});
 
 it.each([false, true])("commits SQLite before witness settlement and only acknowledges a settled write (failure %s)", async fail => {
   const fixture = await createBoundProfileFixture({ sharedMachine: true });
@@ -60,13 +163,13 @@ it.skipIf(process.platform === "win32").each([
     const device = lstatSync(store.control, { bigint: true }).dev;
     const events: string[] = [];
     vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
-    vi.spyOn(darwinWitness, "volume").mockImplementation(file => {
+    vi.spyOn(privatePath.darwinWitness, "volume").mockImplementation(file => {
       if (otherMachine && file.startsWith(machine)) return device + 1n;
       if (scenario === "WAL mismatch" && file === path + "-wal") return device + 3n;
       if (otherDatabase && (file === path || file === path + "-wal")) return device + 2n;
       return lstatSync(file, { bigint: true }).dev;
     });
-    vi.spyOn(darwinWitness, "fcntl").mockImplementation((fd, command) => {
+    vi.spyOn(privatePath.darwinWitness, "fcntl").mockImplementation((fd, command) => {
       const stat = fstatSync(fd);
       const target = stat.ino === lstatSync(store.control).ino ? "control"
         : stat.ino === lstatSync(machine).ino ? "machine"

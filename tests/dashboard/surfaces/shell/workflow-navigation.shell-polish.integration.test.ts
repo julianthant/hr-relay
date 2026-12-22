@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
+import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
+import { Onboarding } from "../../../../src/dashboard/surfaces/shell/onboarding.js";
+import { createServedOnboardingPort } from "../../../../src/dashboard/surfaces/shell/onboarding-model.js";
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it } from "vitest";
 import { TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
-import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
-import { Onboarding } from "../../../../src/dashboard/surfaces/shell/onboarding.js";
-import { createServedOnboardingPort } from "../../../../src/dashboard/surfaces/shell/onboarding-model.js";
 import { workflowInitials, workflowNavigationGroups } from "../../../../src/dashboard/surfaces/shell/workflow-rail-model.js";
 import { WorkflowNavigation } from "../../../../src/dashboard/surfaces/shell/workflow-navigation.js";
 import { SessionsView } from "../../../../src/dashboard/surfaces/sessions/sessions-view.js";
@@ -61,13 +61,13 @@ it("names every rail start button Start run: <workflow>, matching its tooltip", 
   for (const button of buttons) assert.equal(button.title, button.getAttribute("aria-label"));
 });
 
-it("offers the details step from the deep-link page that asks for the details", async () => {
-  let step = "";
-  const host = await mount(createElement(Onboarding, { step: "ready", port: createServedOnboardingPort(createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async () => { throw new Error("not called"); } }), () => {}), onStep: next => { step = next; }, onDashboard() {} }));
-  assert.equal(host.querySelector("h1")?.textContent, "Start with your details");
-  const button = host.querySelector<HTMLButtonElement>("main button"); assert.ok(button);
-  assert.equal(button.textContent, "Start with your details");
-  await act(async () => button.click()); assert.equal(step, "signup");
+it("offers Reload when a saved setup stage has no server draft", async () => {
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async () => { throw new Error("not called"); } });
+  const host = await mount(createElement(Onboarding, { step: "ready", port: createServedOnboardingPort(client, () => {}),
+    onCancelled: () => assert.fail("cannot cancel without a draft"), onDashboard: () => assert.fail("cannot finish without a draft") }));
+  assert.equal(host.querySelector("h1")?.textContent, "Recovery unavailable");
+  assert.equal(host.querySelector("main button")?.textContent, "Reload");
+  assert.equal(host.querySelector("form") === null, true);
 });
 
 it("keeps three worker cards in one row that scrolls sideways from the keyboard", async () => {

@@ -14,7 +14,8 @@ import { JournalSchema } from "./authority-restore-evidence.js";
 import { atomicJson, fail, privateDirectory, readStrict } from "./control-files.js";
 import type { InstallationMode } from "./installation-types.js";
 import { InstallationSchema, LocatorSchema, RuntimeLocatorSchema, type InstallationLocator } from "./locator-records.js";
-import { profileRegistryWitness } from "./profile-registry-evidence.js";
+import { StoppedRegistryV5Schema } from "../../stopped-login-formats.js";
+import { profileRegistryWitness, stoppedPublicationSource } from "./profile-registry-evidence.js";
 import { assertKnownDefaults, assertNoDefaultWitness, checkMarker, defaultEmpty, fixedLockRoot, installMarker, preflightPair, type RuntimePair } from "./root-ownership.js";
 
 export type ExistingAuthorityEvidence = Readonly<{ kind: "verified-existing"; pair: RuntimePair; authorityGeneration: number; databaseIdentity: string }>;
@@ -44,39 +45,83 @@ export function prepareInstallationControl(control: string, workspace: string, m
 }
 
 export function flatStartCleanPepper(control: string, locator: InstallationLocator, intent: FlatStartCleanIntent) {
-  const stage = join(control, `.flat-start-clean-${intent.operationId}.pepper`), target = join(locator.stateRoot, "machine", "profile-pepper");
-  noSymlinkAncestry(dirname(stage), new Map()); noSymlinkAncestry(dirname(target), new Map());
-  const prepared = readPrivateFile(stage, { label: "lock", maxBytes: 32 }), published = readPrivateFile(target, { label: "lock", maxBytes: 32 });
-  const pepper = prepared ?? published;
-  if (pepper?.bytes.length !== 32 || backupHash(pepper.bytes) !== intent.pepperDigest || prepared !== undefined && published !== undefined
-    || intent.phase === "erasing" && prepared === undefined) fail("flat-start-clean-pepper-changed");
-  return { stage, target };
+  const stage = join(control, `.flat-start-clean-${intent.operationId}.pepper`), machine = join(locator.stateRoot, "machine");
+  noSymlinkAncestry(control, new Map());
+  noSymlinkAncestry(machine, new Map());
+  const prior = join(machine, "profile-pepper"), seal = join(machine, "authority-seal-key");
+  const present = [stage, prior, seal].filter(path => lstatMaybe(path));
+  const [path] = present;
+  if (present.length !== 1 || !path || (intent.phase === "erasing" && path !== stage)
+    || (intent.phase === "complete" && path === stage)) fail("flat-start-clean-pepper-changed");
+  const pepper = readPrivateFile(path, { label: "lock", maxBytes: 32 });
+  if (pepper?.bytes.length !== 32 || backupHash(pepper.bytes) !== intent.pepperDigest) fail("flat-start-clean-pepper-changed");
+  return stage;
 }
 
-export function initializeMachineRegistry(control: string, locator: InstallationLocator, flat?: FlatStartCleanIntent): void {
-  const directory = join(locator.stateRoot, "machine");
-  if (!lstatMaybe(directory)) { createPrivateDirectory(directory, { mode: 0o700 }); fsyncPath(locator.stateRoot); }
+function registryPlan(directory: string, installationId: string, flat?: FlatStartCleanIntent) {
+  const marker = join(directory, "profile-registry-version.json");
+  const prior = flat !== undefined && !!lstatMaybe(marker)
+    && z.strictObject({ schemaVersion: z.literal(10) }).safeParse(readStrict(marker, z.unknown())).success;
+  const empty = { installationId, revision: 0, profiles: [], activeProfileId: null, sessionGeneration: 0 };
+  const document = prior ? StoppedRegistryV5Schema.parse({ schemaVersion: 5, ...empty }) : ProfileRegistryDocumentSchema.parse({ schemaVersion: 6, ...empty });
+  const entries: [string, unknown][] = [
+    ["browser-roots.json", BrowserRootsSchema.parse({ schemaVersion: 3, installationId, revision: 0, nextHandle: 1, nextGeneration: 1, roots: [] })],
+    ["profile-registry-version.json", { schemaVersion: prior ? 10 : 11 }],
+    ["profiles.json", document],
+  ];
+  if (prior) entries.push(["profile-verifiers.json", { schemaVersion: 1, profiles: [] }]);
+  return { entries, document, key: prior ? "profile-pepper" : "authority-seal-key" };
+}
+
+function assertRegistryPrefix(directory: string, witness: string, names: readonly string[], complete: boolean) {
+  if (readdirSync(directory).some(name => !names.includes(name))) fail("profile-machine-initialization-membership-refused");
+  const order = [...names.map(name => join(directory, name)), witness];
+  const missing = order.findIndex(path => !lstatMaybe(path));
+  if (missing >= 0 && (complete || order.slice(missing).some(path => lstatMaybe(path)))) fail("profile-machine-initialization-changed");
+}
+
+function admitMachineDirectory(directory: string, witness: string, stateRoot: string, flat: FlatStartCleanIntent | undefined): void {
+  if (!lstatMaybe(directory)) {
+    if (lstatMaybe(witness) || flat?.phase === "complete") fail("profile-machine-initialization-changed");
+    createPrivateDirectory(directory, { mode: 0o700 });
+    fsyncPath(stateRoot);
+  }
   privateDirectory(directory);
-  const allowed = ["browser-roots.json", "profile-registry-version.json", "profiles.json", "profile-verifiers.json", "profile-pepper"];
-  if (readdirSync(directory).some(name => !allowed.includes(name))) fail("profile-machine-initialization-membership-refused");
-  const publish = (path: string, value: unknown) => {
-    if (!lstatMaybe(path)) atomicJson(path, value);
-    else if (canonicalJsonStringify(readStrict(path, z.unknown())) !== canonicalJsonStringify(value)) fail("profile-machine-initialization-changed");
-  };
-  const document = ProfileRegistryDocumentSchema.parse({ schemaVersion: 5, installationId: locator.installationId, revision: 0, profiles: [], activeProfileId: null, sessionGeneration: 0 });
-  publish(join(directory, "browser-roots.json"), BrowserRootsSchema.parse({ schemaVersion: 3, installationId: locator.installationId, revision: 0, nextHandle: 1, nextGeneration: 1, roots: [] }));
-  publish(join(directory, "profile-registry-version.json"), { schemaVersion: 10 });
-  publish(join(directory, "profiles.json"), document);
-  publish(join(directory, "profile-verifiers.json"), { schemaVersion: 1, profiles: [] });
-  const pepperPath = join(directory, "profile-pepper");
-  if (flat !== undefined) {
-    const { stage, target } = flatStartCleanPepper(control, locator, flat);
-    if (!lstatMaybe(target)) { renameSync(stage, target); fsyncPath(control); fsyncPath(directory); }
-  } else if (!lstatMaybe(pepperPath)) writeFileSync(pepperPath, randomBytes(32), { mode: 0o600, flag: "wx" });
+}
+
+function publishExact(path: string, value: unknown): void {
+  if (!lstatMaybe(path)) atomicJson(path, value);
+  if (canonicalJsonStringify(readStrict(path, z.unknown())) !== canonicalJsonStringify(value)) fail("profile-machine-initialization-changed");
+}
+
+function installMachinePepper(control: string, pepperPath: string, stage: string | undefined, flat: FlatStartCleanIntent | undefined): void {
+  if (!lstatMaybe(pepperPath)) {
+    if (stage) {
+      renameSync(stage, pepperPath);
+      fsyncPath(control);
+    } else writeFileSync(pepperPath, randomBytes(32), { mode: 0o600, flag: "wx" });
+  }
   const pepper = readPrivateFile(pepperPath, { label: "lock", maxBytes: 32 });
-  if (pepper?.bytes.length !== 32) fail("profile-machine-pepper-invalid");
+  if (pepper?.bytes.length !== 32 || (flat && backupHash(pepper.bytes) !== flat.pepperDigest)) fail("profile-machine-pepper-invalid");
+}
+
+export function initializeMachineRegistry(control: string, locator: InstallationLocator, flat?: FlatStartCleanIntent) {
+  const directory = join(locator.stateRoot, "machine"), witness = join(control, "profile-registry.json");
+  admitMachineDirectory(directory, witness, locator.stateRoot, flat);
+  const { entries, document, key } = registryPlan(directory, locator.installationId, flat);
+  assertRegistryPrefix(directory, witness, [...entries.map(([name]) => name), key], flat?.phase === "complete");
+  const stage = flat && flatStartCleanPepper(control, locator, flat);
+  for (const [name, value] of entries) publishExact(join(directory, name), value);
+  const pepperPath = join(directory, key);
+  installMachinePepper(control, pepperPath, stage, flat);
   fsyncPath(pepperPath); fsyncPath(directory);
-  publish(join(control, "profile-registry.json"), profileRegistryWitness(locator.installationId, join(directory, "profiles.json"), document));
+  const expected = profileRegistryWitness(locator.installationId, join(directory, "profiles.json"), document);
+  publishExact(witness, expected);
+  if (document.schemaVersion === 6) return document;
+  const observed = stoppedPublicationSource(control, locator);
+  if (canonicalJsonStringify(observed.document) !== canonicalJsonStringify(document)
+    || canonicalJsonStringify(observed.witness) !== canonicalJsonStringify(expected)) fail("profile-machine-initialization-changed");
+  return observed.document;
 }
 
 export function adoptInstallation(control: string, workspace: string, { defaultPair, verifyExisting: verifier,

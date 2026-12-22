@@ -128,7 +128,7 @@
   "tests/scripts/profiles/headless-copy-signin.test.ts": 2,
   "tests/scripts/profiles/profile-copy.integration.test.ts": 1,
   "tests/scripts/profiles/seed-copy.test.ts": 1,
-  "tests/scripts/release/production.test.ts": 3,
+  "tests/scripts/release/production.test.ts": 2,
   "tests/scripts/seeds/node-child.ts": 1,
   "tests/scripts/seeds/scenarios.integration.test.ts": 1,
   "tests/scripts/test/affected-tests.test.ts": 1,

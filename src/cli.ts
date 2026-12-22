@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { applicationDataWorkspace, rebuildRuntimeIsolation } from "./backend/app/config/runtime-isolation.js";
+import { rebuildRuntimeIsolation } from "./backend/app/config/runtime-isolation.js";
 import {
   registerDashboardComposer,
   registerExplainComposer,
@@ -20,9 +20,7 @@ import { composeStorageCommand } from "./backend/transports/cli/storage-command.
 import { productionWorkerLaunch } from "./backend/app/composition/dashboard/worker-process.js";
 import type { RuntimeAdmission } from "./backend/storage/admission/admission.js";
 import { RuntimeLifetimeLock } from "./backend/storage/admission/lifetime-lock.js";
-import { acquireEntrypointAdmission } from "./backend/storage/admission/bootstrap-admission.js";
 import type { RuntimeLifetime } from "./backend/app/bootstrap/secure-env-bootstrap.js";
-import { PERSON_LOOKUP_CANARY } from "./models/config/test-data.js";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -32,13 +30,6 @@ function composeCliTestData(admission: RuntimeAdmission, isolation: typeof rebui
       parseDryRunScenarioManifest(await loadDryRunScenarioManifest(workflow)))),
   };
   return composeTestDataCommand(admission, isolation, args, { repoRoot, dependencies });
-}
-
-export async function checkPersonLookupCanaryUnderReleaseLock(lifetime: RuntimeLifetimeLock, checkout: string) {
-  const admission = acquireEntrypointAdmission(applicationDataWorkspace(), "shared", lifetime);
-  const { testSubject, workflowId } = PERSON_LOOKUP_CANARY;
-  try { return await composeCliTestData(admission, rebuildRuntimeIsolation, ["check", "--json", "--subject", testSubject, "--workflow", workflowId], checkout); }
-  finally { admission.release(); }
 }
 
 export async function runCli(admission: RuntimeAdmission, acceptDashboardAdmission: (() => void) | undefined, lifetime: RuntimeLifetime): Promise<void> {

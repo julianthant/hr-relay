@@ -12,7 +12,7 @@ import { commandFromRow, insertNativeCommand, settleNativeCommand } from "../../
 import { nativeOrdinaryRecordFromRow } from "../../../../src/backend/storage/sqlite/native-record-row.js";
 import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapshot.js";
 import { AUTHORITY_TABLE_REGISTRY } from "../../../../src/models/config/authority.js";
-import { createHistoricalIncompleteProfileFixture, convertHistoricalIncompleteProfileFixture } from "../../../support/fixtures/storage/historical-incomplete-profile-fixture.js";
+import { createCurrentIncompleteProfileFixture } from "../../../support/fixtures/storage/historical-incomplete-profile-fixture.js";
 import { COMMAND_FIXTURES } from "../../../support/fixtures/phase1c-command-fixtures.js";
 import { CONFIG_SNAPSHOT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 
@@ -34,7 +34,7 @@ import { runRecordColumns } from "../../../../src/backend/storage/sqlite/run-rec
 
 import { createRunSearchIndex } from "../../../../src/backend/storage/sqlite/run-search-index.js";
 
-type Fixture = Awaited<ReturnType<typeof createHistoricalIncompleteProfileFixture>>;
+type Fixture = Awaited<ReturnType<typeof createCurrentIncompleteProfileFixture>>;
 function initialize(database: DatabaseSync, repeat = true) {
   const repositories = createSettingsActivationRepositories({ database,
     mutate(work) {
@@ -70,7 +70,7 @@ async function reclassify(f: Fixture): Promise<void> {
   finally { machine.release(); }
 }
 for (const repeat of [false, true]) it(`prepares production settings initialization with repeat activation ${repeat} without changing authority`, async () => {
-  const f = await createHistoricalIncompleteProfileFixture();
+  const f = await createCurrentIncompleteProfileFixture();
   try {
     const database = new DatabaseSync(f.databasePath);
     try { initialize(database, repeat); } finally { database.close(); }
@@ -84,12 +84,11 @@ for (const repeat of [false, true]) it(`prepares production settings initializat
 });
 
 it("keeps initialization counts visible and uses the same eligibility for stopped withdrawal", async () => {
-  const f = await createHistoricalIncompleteProfileFixture();
+  const f = await createCurrentIncompleteProfileFixture();
   try {
     const database = new DatabaseSync(f.databasePath);
     try { initialize(database); } finally { database.close(); }
     const before = readFileSync(f.databasePath);
-    await convertHistoricalIncompleteProfileFixture(f);
     const sidecars = [join(f.profileRoot, "timeline.db"), join(f.profileRoot, "dashboard.db")];
     const sidecarBytes = sidecars.map(path => readFileSync(path));
     const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
@@ -122,7 +121,7 @@ it("keeps initialization counts visible and uses the same eligibility for stoppe
 for (const problem of ["operator-command", "operator-audit", "extra-audit", "command-parent", "command-unfinished", "command-outcome", "saved-settings", "missing-settings",
   "advanced-snapshot", "unbound-snapshot", "intermediate-startup", "snapshot-fingerprint", "snapshot-native-column", "snapshot-schema", "initial-snapshot-binding", "active-snapshot-time", "active-generation"] as const) {
   it(`refuses initialization inventory with ${problem} without rewriting authority`, async () => {
-    const f = await createHistoricalIncompleteProfileFixture();
+    const f = await createCurrentIncompleteProfileFixture();
     try {
       const database = new DatabaseSync(f.databasePath);
       try {
@@ -191,7 +190,7 @@ for (const problem of ["operator-command", "operator-audit", "extra-audit", "com
 
 for (const activity of ["business", "deleted-history", "artifact-reference", "workbook-history", "unknown-write", "diagnostic"] as const) {
   it(`refuses valid ${activity} alongside initialization at the activity guard`, async () => {
-    const f = await createHistoricalIncompleteProfileFixture();
+    const f = await createCurrentIncompleteProfileFixture();
     try {
       const database = new DatabaseSync(f.databasePath);
       try {
@@ -246,7 +245,7 @@ for (const activity of ["business", "deleted-history", "artifact-reference", "wo
 
 for (const initialized of [false, true]) for (const change of ['renamed', 'fields', 'key', 'default', 'extra'] as const) {
   it(`refuses ${change} workbook type activity with initialization ${initialized} without changing custody`, async () => {
-    const f = await createHistoricalIncompleteProfileFixture();
+    const f = await createCurrentIncompleteProfileFixture();
     try {
       const database = new DatabaseSync(f.databasePath);
       try {

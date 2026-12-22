@@ -190,5 +190,23 @@
     "title": "selected Analytics population > keeps summary, workflow, population and export readback counts bound to verified receipts",
     "line": "expect(rows.find(row => row[0] === \"Read back\")).toEqual([\"Read back\", \"1\"]);",
     "ruling": "https://github.com/julianthant/hr-relay/issues/3563#issuecomment-7942100636"
+  },
+  {
+    "path": "tests/scripts/bench/speed-profile-store.test.ts",
+    "title": "isolates each log push and preserves target history for %s",
+    "line": "expect(store.signin?.email).toBe(directory);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3381#issuecomment-7903615105"
+  },
+  {
+    "path": "tests/scripts/release/production-smoke.test.ts",
+    "title": "production dashboard smoke > refuses blocked lookup test data before startup or the checkout browser probe",
+    "line": "expect(input.waitForSignedOut).not.toHaveBeenCalled();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3381#issuecomment-7903615105"
+  },
+  {
+    "path": "tests/scripts/release/production-smoke.test.ts",
+    "title": "production dashboard smoke > passes when the release checkout's own install probes the owned dashboard",
+    "line": "expect(input.assertListener).toHaveBeenCalledExactlyOnceWith(\"4321\");",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3381#issuecomment-7903615688"
   }
 ]
