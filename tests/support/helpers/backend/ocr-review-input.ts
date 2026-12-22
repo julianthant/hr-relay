@@ -1,3 +1,4 @@
+import { OnbaseImportInputSchema } from "../../../../src/models/workflows/onbase-import/input.js";
 import { REFERENCE_CHECK_ID } from "../../../../src/models/processing/workbooks/reference-fields.js";
 import { EmergencyContactInputSchema } from "../../../../src/models/workflows/emergency-contact/input.js";
 import assert from "node:assert/strict";
@@ -109,8 +110,13 @@ export async function startReview(context: Review) {
               rows: [{ id: "header", cells: check.fields.map(value => ({ value })) }, ...check.rows.map((cells, index) => ({ id: `row-${String(index)}`, cells: cells.map(value => ({ value })) }))] }] });
             return { entry: 1, typeId: REFERENCE_CHECK_ID, libraryId: extra.libraryId, sheetId: "sheet", expectedVersion: workbooks.read(extra.libraryId).version };
           })];
-  const submission = coordinator === undefined ? request : EmergencyContactInputSchema.parse({ document: request.document, ...(options.fileName === undefined ? {} : { fileName: options.fileName }), readingId: request.readingId, roster: request.roster, reading: request.reading,
-    ...(options.extractWithOcr === undefined ? {} : { extractWithOcr: options.extractWithOcr }), onbaseFiling: options.onbaseFiling ?? "file" });
+  const pdf = { document: request.document, readingId: request.readingId, reading: request.reading,
+    ...(options.fileName === undefined ? {} : { fileName: options.fileName }),
+    ...(options.extractWithOcr === undefined ? {} : { extractWithOcr: options.extractWithOcr }) };
+  const submission = root.descriptor.id === "onbase-import" ? OnbaseImportInputSchema.parse(pdf)
+    : coordinator === undefined ? request : EmergencyContactInputSchema.parse({
+      ...pdf, roster: request.roster, onbaseFiling: options.onbaseFiling ?? "file",
+    });
   const parentRun = canonical.start(root.descriptor, submission, { dryRun: options.dryRun ?? false,
     ...(workbookReferences === undefined ? {} : { workbookReferences }), ...options.startSteps });
   return { ...uploaded, parentRun, workbookReferences };
@@ -118,7 +124,7 @@ export async function startReview(context: Review) {
 
 type Readings = Awaited<ReturnType<typeof uploadReview>>["readings"];
 
-export function reviewCommands({ database, clock }: Review, run: RunRecord, readings: Readings) {
+export function reviewCommands({ database, clock }: Pick<Review, "database" | "clock">, run: RunRecord, readings: Readings) {
   const command = (type: "correct-ocr-record" | "discard-ocr-record" | "restore-ocr-record", expectedRevision: number, recordIndex = 0) => {
     const review = database.authority.ocrReviews.latest(run.envelope.runId); assert.ok(review);
     const record = review.records[recordIndex], correctedRecord = readings[recordIndex]?.corrected; assert.ok(record && correctedRecord);

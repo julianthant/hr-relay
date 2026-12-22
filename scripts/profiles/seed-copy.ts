@@ -4,6 +4,7 @@ import { NotificationRecordSchema, NotificationTriggerSchema } from "../../src/m
 import { RunRecordSchema, type RunRecord } from "../../src/models/run/record.js";
 import { RunSessionRecordSchema } from "../../src/models/run/session.js";
 import { deriveSchemaHash } from "../../src/models/validation/schema-bound-value.js";
+import { OnbaseImportCanonicalInput } from "../../src/models/workflows/onbase-import/input.js";
 import { canonicalInputSamples } from "../../src/models/workflow/canonical-input.js";
 import { I9_CHECK_START_EXAMPLE } from "../../src/models/workflows/i9-check/start.js";
 import { OCR_INPUT_EXAMPLE } from "../../src/models/workflows/ocr/input.js";
@@ -146,6 +147,7 @@ const seedInputs = new Map<string, unknown>([
   ["separations", { documentNumber: "4510", timekeeperName: "Synthetic Timekeeper", timekeeperInitials: "ST" }],
   ["onboarding", ONBOARDING_INPUT_EXAMPLE],
   ["work-study", canonicalInputSamples(WorkStudyCanonicalInput)[0]],
+  ["onbase-import", canonicalInputSamples(OnbaseImportCanonicalInput)[0]],
   ["i9-check-start", I9_CHECK_START_EXAMPLE],
   ["crm-doc-download", { people: "fixture@example.test" }],
   ["emergency-contact", {

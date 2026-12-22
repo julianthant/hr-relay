@@ -8,8 +8,6 @@ import { workflowNavigationGroups } from "../../../../src/dashboard/surfaces/she
 import { buildWorkflowCatalog, servedLaunchWorkflows } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
 import { FIXTURE_START_PICKER_BOOTSTRAP } from "../../../support/helpers/dashboard/mock-world/fixture-start.js";
 
-/** Every served workflow: category groups as the rail shows them (Lookup, Separations, Onboarding, Work-Study, then categories the rail does not name),
- * inside each group the order `config/dashboard-workflow-sources.json` declares. */
 const LISTED_ORDER = [
   "person-lookup",
   "separations",
@@ -17,6 +15,7 @@ const LISTED_ORDER = [
   "onboarding",
   "work-study",
   "emergency-contact",
+  "onbase-import",
 ] as const;
 
 const served = launchWorkflows(parseWorkflows(FIXTURE_START_PICKER_BOOTSTRAP.workflows));
@@ -29,7 +28,7 @@ describe("workflow order across every list", () => {
     expect(catalog.map(entry => entry.id)).toEqual(LISTED_ORDER);
     expect(catalog.every(entry => entry.source === "served")).toBe(true);
     expect(catalog.filter(entry => entry.categoryId === "Separations").map(entry => entry.id)).toEqual(["separations", "i9-check-start"]);
-    expect(Object.keys(WORKFLOW_SOURCES).filter(id => LISTED_ORDER.some(listed => listed === id))).toEqual(["separations", "onboarding", "person-lookup", "work-study", "emergency-contact", "i9-check-start"]);
+    expect(Object.keys(WORKFLOW_SOURCES).filter(id => LISTED_ORDER.some(listed => listed === id))).toEqual(["separations", "onboarding", "person-lookup", "work-study", "emergency-contact", "onbase-import", "i9-check-start"]);
   });
 
   it("keeps hidden workflows out of every list", () => {

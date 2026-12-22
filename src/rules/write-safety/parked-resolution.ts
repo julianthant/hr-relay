@@ -1,3 +1,4 @@
+import type { RunRecord } from "../../models/run/record.js";
 import type { AnyCommitTaskContract } from "../../models/task/task-contract.js";
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type AbsentEvidence, type ParkedWriteResolutionBinding, type WriteIntentRecord } from "./write-safety.js";
 import { CommandAuditRecordSchema } from "../commands/commands.js";
@@ -126,4 +127,8 @@ export function authenticateAuditedParkedWriteResolution(attempt: unknown, comma
 
 export function acceptsRecheckTransactionId(completion: AnyCommitTaskContract["writeSafety"]["completion"]): boolean {
   return completion.kind !== "receipt" && completion.verify.taskId === "ucpath/verify-termination";
+}
+
+export function approvedOnbaseFilingNeedsReadBack({ workflow, parent }: RunRecord["envelope"]): boolean {
+  return workflow === "onbase" && parent?.edgeId === "approved-records";
 }

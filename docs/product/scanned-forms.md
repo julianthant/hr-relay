@@ -23,6 +23,17 @@ time:
   blocks the record until I fix it in Review.
 - The ChatGPT connection is OAuth with PKCE and a loopback callback, owned by
   [`src/backend/accounts/`](../../src/backend/accounts). Tokens stay in the local credential store.
-- Emergency Contact can also run with reading turned off, and I type the records in Review.
+- Emergency Contact and OnBase Import can run with OCR turned off. I enter records in Review.
+
+## File approved pages in OnBase
+
+I choose OnBase Import under Documents, attach one or more Emergency Contact PDFs and start a run.
+Each PDF starts its own run and keeps its original page numbers. In Logs, I open that run’s OCR
+review, confirm the employee and page, and approve the records I want to file. The shared
+Emergency Contact OCR form requires the employee’s name, the contact’s name and the contact’s
+relationship to the employee. OnBase Import uses UCPath and CRM for identity lookups.
+
+A dry run prepares the approved pages and stops before Import. Each page gets its own result.
+When OnBase cannot confirm a filing, that page stays on hold pending proof of the saved PDF.
 
 The [data intake reference](../reference/data-intake-and-edit-data.md) has the review contract.

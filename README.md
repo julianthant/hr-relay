@@ -29,6 +29,7 @@ clicking and typing the way I would, while the dashboard shows every step as it 
 | Person Lookup | Finds an employee and reports whether they are active | Running |
 | Separations | Processes a separation request end to end across Kuali, Kronos and UCPath | Running |
 | Emergency Contact | Reads scanned forms, waits for my review, then updates each record | In review |
+| OnBase Import | Reviews scanned emergency-contact forms and files approved pages in OnBase | In review |
 | Onboarding | Pulls a new hire's record, finds them in UCPath and starts their I-9 | In review |
 | I-9 Check | Checks a scanned I-9 packet against UCPath | In review |
 | Work-Study | Plans and files one employee's work-study pay transaction | In review |
