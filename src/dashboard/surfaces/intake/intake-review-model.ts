@@ -19,9 +19,9 @@ export const INTAKE_REVIEW_COPY = Object.freeze({
   cancel: "Cancel",
   reCoerce: "Save and recheck",
   reason: "Reason",
-  exclusionError: "An exclusion without a reason is a row that vanished. Say why.",
+  exclusionError: "Enter a reason to exclude this row.",
   exclusionDescription: "Relay saves your reason with the time, so the run record shows this row was skipped on purpose.",
-  exclusionPlaceholder: "duplicate export line — already filed last week",
+  exclusionPlaceholder: "Duplicate line, already filed last week",
   excludeWithReason: "Exclude with this reason",
   corrections: "Corrections",
   exclusions: "Exclusions",
@@ -106,19 +106,19 @@ export function correctionText(correction: IntakeRowCorrection, fieldLabel: stri
 export function rejectRawText(reject: RowReject): string | undefined {
   if (reject.kind !== "cell-coercion" && reject.kind !== "field-schema") return undefined;
   const raw = reject.raw;
-  if (raw.state === "redacted") return `raw: withheld (${raw.classification})`;
-  if (raw.state === "transformed") return `raw: ${String(raw.value)} (${raw.transform})`;
-  if (typeof raw.value === "object" && raw.value !== null) return "raw: (a structured value)";
-  return `raw: ${String(raw.value) || "(empty)"}`;
+  if (raw.state === "redacted") return `In the file: hidden (${raw.classification})`;
+  if (raw.state === "transformed") return `In the file: ${String(raw.value)} (${raw.transform})`;
+  if (typeof raw.value === "object" && raw.value !== null) return "In the file: a value with several parts";
+  return `In the file: ${String(raw.value) || "empty"}`;
 }
 
 export const REJECT_KIND_LABEL: Record<RowReject["kind"], string> = {
-  "unmapped-required": "unmapped field",
-  "cell-coercion": "cell could not be read",
-  "field-schema": "value out of shape",
-  "workflow-schema": "row rejected by the workflow",
-  "duplicate-identity": "duplicate person",
-  "cross-field": "fields disagree",
+  "unmapped-required": "No matched column",
+  "cell-coercion": "Cell could not be read",
+  "field-schema": "Value not accepted",
+  "workflow-schema": "Row rejected by the workflow",
+  "duplicate-identity": "Duplicate person",
+  "cross-field": "Fields disagree",
 };
 
 export const REJECT_KIND_NEXT_STEP: Record<RowReject["kind"], string> = {

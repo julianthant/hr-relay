@@ -677,6 +677,7 @@ Composition and gallery references are in [the dashboard gallery guide](src/dash
 - Use one row pattern for fixed and editable Run Options, with a fixed value’s reason visible.
 - Derive visible form-group membership and numbering together; a workflow that declares no flags shows no empty flags group.
 - Offer spreadsheet intake from its declared capability and show only reachable launcher stages.
+- In spreadsheet intake, show names, reasons and next steps in plain words. Put fingerprints, layout IDs and reason codes in the info pop-up beside them, never in the text.
 - Move labels and shared file-limit text with an upload control; intake routes always identify a real session.
 - Use `TakeoverFrame` for a full-page replacement and keep nested Settings sections free of duplicate takeover chrome.
 - Preserve arrival focus and restore the launching control or main region when a takeover closes. When access is lost with a run confirmation or rename dialog open, close the dialog and return focus to the launching control or main region.

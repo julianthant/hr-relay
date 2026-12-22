@@ -118,12 +118,11 @@ export function MappingGrid({
 
 function TargetCell({ target }: { target: IntakeTarget }) {
   return (
-    <span className="flex flex-col gap-[var(--ds-space-hair)]">
+    <span className="flex flex-col">
       <span className="flex items-baseline gap-[var(--ds-space-snug)]">
         <span className={cn(dsText.ui, "font-medium text-[color:var(--ds-fg)]")}>{target.label}</span>
-        {target.required && <Badge tone="warning">required</Badge>}
+        {target.required && <Badge tone="warning">Required</Badge>}
       </span>
-      <MetaLine items={[target.targetFieldId, `canonical ${target.canonicalFieldId}`]} />
     </span>
   );
 }
@@ -153,14 +152,14 @@ function BoundColumnCell({
             onPick(next);
           }}
         >
-          <option value="">— not matched —</option>
+          <option value="">Not matched</option>
           {columns.map((column) => (
             <option key={column.sourceColumnId} value={column.sourceColumnId}>
               {columnLabel(column)}
             </option>
           ))}
         </Select>
-      ) : <LockedValue value={bound === undefined ? "— not matched —" : columnLabel(bound)} reason={locked} />}
+      ) : <LockedValue value={bound === undefined ? "Not matched" : columnLabel(bound)} reason={locked} />}
       {bound !== undefined && bound.samples.length > 0 && (
         <span className={cn(dsText.meta, dsText.nums, "text-[color:var(--ds-fg-muted)]")}>
           {bound.samples.slice(0, 3).join(" · ")}
@@ -187,7 +186,7 @@ function SuggestionCell({
 }) {
   const [pressed, setPressed] = useState<string>();
   if (proposals.length === 0) {
-    return <span className={cn(dsText.meta, "text-[color:var(--ds-fg-faint)]")}>no suggestion</span>;
+    return <span className={cn(dsText.meta, "text-[color:var(--ds-fg-faint)]")}>No suggestion</span>;
   }
   return (
     <span className="flex flex-col gap-[var(--ds-space-tight)]">
@@ -223,7 +222,7 @@ function SuggestionCell({
             <MetaLine
               items={[
                 suggestionProposalText(proposal),
-                proposal.ambiguous ? "another column scores the same — check both" : undefined,
+                proposal.ambiguous ? "Another column fits equally well. Check both." : undefined,
               ]}
             />
           </span>

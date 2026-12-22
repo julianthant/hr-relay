@@ -1,7 +1,7 @@
 import { Play } from "lucide-react";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
-import { Banner, Button, CountBadge, Disclosure, KeyValueList, MetaLine, Switch } from "../../ds/ui.js";
-import { dsFocus, dsIcon, dsText } from "../../ds/theme/tokens.js";
+import { Banner, Button, Disclosure, KeyValueList, MetaLine, Switch } from "../../ds/ui.js";
+import { dsFocus, dsIcon, dsRadius, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { plural, shortHash } from "../shared/status/format.js";
 import {
@@ -27,12 +27,14 @@ function ProblemBanner({ problem, recovery }: Readonly<{ problem: CommandProblem
     : <Button size="sm" variant="secondary" disabled={recovery.busy} onClick={run}>{label}</Button>;
   return (
     <div data-intake-problem="" className="flex flex-col gap-[var(--ds-space-tight)]">
-      <Banner tone="warning" title={view.title} action={action}>{view.body}</Banner>
-      {view.facts.length > 0 && (
-        <Disclosure summary={INTAKE_STATUS_COPY.details}>
-          <KeyValueList items={view.facts} />
-        </Disclosure>
-      )}
+      <Banner tone="warning" title={view.title} action={action}>
+        {view.body}
+        {view.facts.length > 0 && (
+          <Disclosure summary={INTAKE_STATUS_COPY.details}>
+            <KeyValueList items={view.facts} />
+          </Disclosure>
+        )}
+      </Banner>
     </div>
   );
 }
@@ -54,16 +56,16 @@ export function IntakeCommandStatus({ problem, pending, reloading, readFailed, c
         announcement === undefined && problem === null && onCheck === undefined && "sr-only",
       )}
     >
-      <span role="status" className={cn(dsText.meta, "text-[color:var(--ds-fg-muted)]")}>
-        {announcement !== undefined && <span key={announcement} ref={holdStatusFocus}>{announcement}</span>}
-      </span>
-      {readFailed && (
-        <div>
+      <div className={cn(readFailed && cn(dsRadius.md, "flex items-center gap-[var(--ds-space-base)] border border-[color:var(--ds-border)] p-[var(--ds-space-cozy)]"))}>
+        <span role="status" className={cn(dsText.meta, "min-w-0 flex-1 text-[color:var(--ds-fg-muted)]")}>
+          {announcement !== undefined && <span key={announcement} ref={holdStatusFocus}>{announcement}</span>}
+        </span>
+        {readFailed && (
           <Button size="sm" variant="secondary" disabled={pending !== null} onClick={onReload}>
             {INTAKE_STATUS_COPY.retry}
           </Button>
-        </div>
-      )}
+        )}
+      </div>
       <ProblemBanner problem={problem} recovery={{ busy: statusPending !== null || reloading, waiting, onCheck, onReload }} />
     </div>
   );
@@ -79,9 +81,8 @@ function OutcomeSummary({ session, blockers, rejectedRows }: Readonly<{ session:
     <span className="flex min-w-0 flex-col gap-[var(--ds-space-hair)]">
       {validation.state === "validated" ? (
         <span className="flex items-center gap-[var(--ds-space-snug)]">
-          <CountBadge value={validation.validRows} tone={validation.validRows > 0 ? "success" : "warning"} />
-          <span className={cn(dsText.body, "text-[color:var(--ds-fg)]")}>
-            {`of ${plural(session.rowCount, "row")} would run`}
+          <span className={cn(dsText.body, "font-medium text-[color:var(--ds-fg)]")}>
+            {`${String(validation.validRows)} of ${plural(session.rowCount, "row")} would run`}
           </span>
           <MetaLine
             items={[
@@ -93,7 +94,7 @@ function OutcomeSummary({ session, blockers, rejectedRows }: Readonly<{ session:
         </span>
       ) : (
         <span className={cn(dsText.body, "text-[color:var(--ds-fg-secondary)]")}>
-          {`Not ready — ${blockers.join(" and ")}.`}
+          {`Not ready: ${blockers.join(" and ")}.`}
         </span>
       )}
       {validation.state === "validated" && blockers.length > 0 && (

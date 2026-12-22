@@ -201,7 +201,7 @@ function IntakeSessionWorkspace({
       <PanelHeader
         title="Spreadsheet intake"
         headingLevel={2}
-        meta={`mapping onto ${workflowLabel}`}
+        meta={`For ${workflowLabel}`}
         subtitle="Choose the header row, match columns to fields, then fix or exclude rejected rows. Only rows that pass become runs."
         actions={
           <span className="flex items-center gap-[var(--ds-space-tight)]">
