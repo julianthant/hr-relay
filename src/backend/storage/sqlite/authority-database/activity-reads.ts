@@ -1,4 +1,3 @@
-import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import type { PredecessorRunRecord, RunRecord } from "../../../../models/run/record.js";
 import { RunResultRecordSchema, terminalEvidenceResult } from "../../../../models/run/result.js";
@@ -8,7 +7,6 @@ import { CommandAuditRecordSchema } from "../../../../rules/commands/commands.js
 import { lifecycleCommandId } from "../../../../rules/identity/identifiers.js";
 import { DuoCeremonyLeaseRecordSchema, type DuoCeremonyLeaseRecord } from "../../../../rules/sessions/duo-ceremony-lease.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
-import type { DelegationManifest } from "../../../../rules/workflow/dependencies.js";
 import { authenticateParkedWriteRecheck } from "../../../../rules/write-safety/parked-resolution.js";
 import { isFailedReadBack } from "../../../../rules/write-safety/write-authority-reason.js";
 import { WriteIntentRecordSchema, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
@@ -20,6 +18,7 @@ import { CURRENT_RUN_SETTLEMENT_SQL, type readRunSettlementRow } from "../run-se
 import { runStateFactFromRow } from "../run-state-facts.js";
 import type { createRunSummaries } from "../run-summaries.js";
 import type { ArtifactOutboxStorageRecord } from "../storage-records.js";
+import type { ActivityRunPageConnection } from "./activity-run-pages.js";
 
 export type ApplicationActivity = Readonly<{
   runs: PredecessorRunRecord[];
@@ -28,26 +27,17 @@ export type ApplicationActivity = Readonly<{
   pendingArtifacts: readonly ArtifactOutboxStorageRecord[];
 }>;
 
-export type ActivityReadState = { runPage: boolean };
-export type ActivityReadConnection = Readonly<{
-  state: ActivityReadState;
-  prepare: DatabaseSync["prepare"];
+export type ActivityReadState = ActivityRunPageConnection["state"];
+export type ActivityReadConnection = ActivityRunPageConnection & Readonly<{
   assertOpen(): void;
   readSnapshot<T>(read: () => T): T;
-  authorityReadSnapshot<T>(read: () => T): T;
-  validateSources(): void;
   parseNativeRow<Schema extends z.ZodType>(table: NativeOrdinaryTable, row: unknown, schema: Schema): z.infer<Schema>;
   listPendingArtifacts: AuthorityRepositories["artifactOutbox"]["listPending"];
   readFailure: AuthorityRepositories["failures"]["get"];
   readWriteAttempt: AuthorityRepositories["writeAttempts"]["get"];
   readCommand: AuthorityRepositories["commands"]["get"];
   readRunResult: AuthorityRepositories["runResults"]["get"];
-  readRun: AuthorityRepositories["runs"]["get"];
-  readParents: AuthorityRepositories["dependencies"]["parents"];
-  retainedManifests(runId: string): readonly DelegationManifest[];
-  waitState(run: RunRecord): ReturnType<AuthorityRepositories["dependencies"]["waitState"]>;
   workflows: ReturnType<typeof createRunSummaries>["workflows"];
-  runIndex(index: "runs_day_idx" | "runs_workflow_day_idx"): string;
   assertSearchReady(): void;
   failurePage(through: string, after?: Parameters<typeof readNativeFailurePatternPage>[3]): ReturnType<typeof readNativeFailurePatternPage>;
   readSettlement(id: string): ReturnType<typeof readRunSettlementRow>;

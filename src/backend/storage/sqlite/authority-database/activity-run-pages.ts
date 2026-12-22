@@ -1,22 +1,40 @@
+import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { isQueueTopLevel } from "../../../../models/dashboard/queue-parent.js";
+import type { RunRecord } from "../../../../models/run/record.js";
+import { RunIdSchema, WorkflowIdSchema } from "../../../../rules/identity/ids.js";
 import type { DelegationManifest } from "../../../../rules/workflow/dependencies.js";
 import { DailyRecordsRunUnreadableError } from "../../../runs/commands/refusals.js";
+import type { AuthorityRepositories } from "../authority-repositories.js";
 import { runRecordFromRow } from "../run-record-row.js";
 import { dailyRecordsGroupSql } from "../run-summaries.js";
-import type { ActivityReadConnection } from "./activity-reads.js";
 
 export type ActivityPage = Readonly<{ workflow: string; limit: number; after?: readonly [string, string]; dailyGroup?: { workflow: string | null; edges: string } }>;
 
-function namedRead<T>(daily: boolean, runId: string, workflow: string, read: () => T): T {
+export type ActivityRunPageConnection = Readonly<{
+  state: { runPage: boolean };
+  prepare: DatabaseSync["prepare"];
+  authorityReadSnapshot<T>(read: () => T): T;
+  validateSources(): void;
+  readRun: AuthorityRepositories["runs"]["get"];
+  readParents: AuthorityRepositories["dependencies"]["parents"];
+  retainedManifests(runId: string): readonly DelegationManifest[];
+  waitState(run: RunRecord): ReturnType<AuthorityRepositories["dependencies"]["waitState"]>;
+  runIndex(index: "runs_day_idx" | "runs_workflow_day_idx"): string;
+}>;
+
+function namedRead<T>(daily: boolean, id: unknown, workflowId: unknown, read: () => T): T {
   try { return read(); }
   catch (error) {
     if (!daily) throw error;
-    throw new DailyRecordsRunUnreadableError({ runId, workflow }, error);
+    const runId = RunIdSchema.safeParse(id);
+    const workflow = WorkflowIdSchema.safeParse(workflowId);
+    if (!runId.success || !workflow.success) throw error;
+    throw new DailyRecordsRunUnreadableError({ runId: runId.data, workflow: workflow.data }, error);
   }
 }
 
-function readActivityPageRows(connection: Pick<ActivityReadConnection, "prepare" | "runIndex">, from: string, to: string, page?: ActivityPage) {
+function readActivityPageRows(connection: Pick<ActivityRunPageConnection, "prepare" | "runIndex">, from: string, to: string, page?: ActivityPage) {
   const { after, dailyGroup } = page ?? {};
   const group = dailyGroup === undefined ? "" : `AND (${dailyRecordsGroupSql}) ${dailyGroup.workflow === null ? "<>''" : "IN (?, '!')"}`;
   const groupArgs = dailyGroup === undefined ? [] : [dailyGroup.edges, ...(dailyGroup.workflow === null ? [] : [dailyGroup.workflow])];
@@ -26,12 +44,16 @@ function readActivityPageRows(connection: Pick<ActivityReadConnection, "prepare"
     : connection.prepare(`SELECT r.* FROM runs AS r ${connection.runIndex("runs_workflow_day_idx")}
             WHERE workflow=? AND local_day<=? AND ${after === undefined ? "local_day>=?" : "(local_day,id)>(?,?)"}
             ${group} ORDER BY local_day,id LIMIT ?`).all(page.workflow, to, ...after ?? [from], ...groupArgs, page.limit))
-    .map(row => namedRead(dailyGroup !== undefined, String(row.id), String(row.workflow),
+    .map(row => namedRead(dailyGroup !== undefined, row.id, row.workflow,
       () => ({ run: runRecordFromRow(row), localDay: z.iso.date().parse(row.local_day) })));
 }
 
+function admitsActivityChild(manifest: DelegationManifest, { runId, itemId }: RunRecord["envelope"]): boolean {
+  return manifest.children.some(child => child.childRunId === runId && child.childItemId === itemId);
+}
+
 function unresolvedActivityParents(
-  connection: Pick<ActivityReadConnection, "readRun" | "retainedManifests">,
+  connection: Pick<ActivityRunPageConnection, "readRun" | "retainedManifests">,
   runs: ReturnType<typeof readActivityPageRows>, daily: boolean,
 ) {
   const bindings = new Map<string, { traceId: string; manifests: readonly DelegationManifest[] }>();
@@ -47,13 +69,13 @@ function unresolvedActivityParents(
     }
     if (binding.traceId !== parent.tracePrefix) throw new Error("activity-run-parent-trace-mismatch");
     const edge = binding.manifests.filter(manifest => manifest.edgeId === parent.edgeId);
-    const admitted = edge.some(manifest => manifest.children.some(child => child.childRunId === envelope.runId && child.childItemId === envelope.itemId));
+    const admitted = edge.some(manifest => admitsActivityChild(manifest, envelope));
     return admitted && edge.every(manifest => manifest.policy.visibility !== "linked") ? [] : [envelope];
   }));
 }
 
 export function readActivityRuns(
-  connection: Pick<ActivityReadConnection, "state" | "authorityReadSnapshot" | "validateSources" | "prepare" | "runIndex" | "readRun" | "retainedManifests" | "readParents" | "waitState">,
+  connection: ActivityRunPageConnection,
   from: string, to: string, page?: ActivityPage,
 ) {
   return connection.authorityReadSnapshot(() => {

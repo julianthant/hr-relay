@@ -1198,12 +1198,21 @@
     {
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
-      "private": ["src/backend/storage/sqlite/authority-database/activity-reads.ts", "src/backend/storage/sqlite/authority-database/activity-run-pages.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/activity-reads.ts"],
       "privateImporters": [
         "src/backend/storage/sqlite/authority-database/dashboard-binding.ts",
-        "src/backend/storage/sqlite/authority-database/activity-run-pages.ts",
         "src/backend/storage/sqlite/authority-database/profile-custody.ts",
         "src/backend/storage/sqlite/authority-database/session.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/activity-run-pages.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database/activity-reads.ts",
+        "src/backend/storage/sqlite/authority-database/dashboard-binding.ts"
       ],
       "frozenImports": []
     },
