@@ -116,6 +116,7 @@ describe("bootstrap start-surface block", () => {
         "emergency-contact-member": { "contact-plan": ["ucpath"], "reference-check": [], "contact-preview": ["ucpath"] },
         "i9-check-start": { documents: [], "roster-reference": [], retention: [], publication: [] },
         "work-study": { "ucpath-auth": ["ucpath"], "reference-check": [], transaction: ["ucpath"] },
+        "onbase-lookup": { "reference-check": [], lookup: ["onbase"] },
         "ucpath-check": { "job-row": ["ucpath"], transaction: ["ucpath"], "emergency-contacts": ["ucpath"] },
       };
       for (const descriptor of DESCRIPTORS) {
@@ -131,7 +132,10 @@ describe("bootstrap start-surface block", () => {
               fixAction: { kind: "import-workbook", workflowId: descriptor.id } },
           spreadsheetIntake: INTAKE_PROJECTIONS[String(descriptor.id)] !== undefined, requiredWorkbookFields: [...descriptor.requiredWorkbookFields],
           ...(descriptor.workbookReference === undefined ? {} : { workbookReference: descriptor.workbookReference }),
-          ...(["person-lookup", "separations", "onboarding", "work-study", "i9-check-start", "emergency-contact", "emergency-contact-member"].includes(String(descriptor.id)) ? { workbookCheck: { id: "reference-check", keyFieldId: String(descriptor.id) === "onboarding" ? "email" : "eid" } } : {}),
+          ...(["person-lookup", "separations", "onboarding", "work-study", "i9-check-start", "emergency-contact",
+            "emergency-contact-member", "onbase-lookup"].includes(String(descriptor.id))
+            ? { workbookCheck: { id: "reference-check", keyFieldId: String(descriptor.id) === "onboarding" ? "email" : "eid" } }
+            : {}),
           steps: projectStartSteps(descriptor).map((step) => ({
             key: step.key,
             label: step.label,

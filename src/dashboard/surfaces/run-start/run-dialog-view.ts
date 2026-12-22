@@ -6,7 +6,7 @@ import type { AuthorityCheck, LaunchGates, RunDialogEvent, RunDialogState } from
 import type { LaunchFinalCommand } from "./run-launch-recovery.js";
 import { continueRefusal, startRefusal } from "./run-dialog-refusals.js";
 import { shownRepeatWarning } from "./run-dialog-state.js";
-import { planRefusalNotice, type BrowserMode, type StartPriority } from "./run-start-model.js";
+import { planRefusalNotice, submittedPreviewEntries, type BrowserMode, type StartPriority } from "./run-start-model.js";
 import type { RunStartInputView } from "./run-start-input.js";
 import type { runStartGates } from "./run-start-gates.js";
 import type { RunStartStepsView } from "./run-start-steps.js";
@@ -96,7 +96,7 @@ export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerpr
   const onLastStage = gates.next === null;
   const stages = visibleStages(currentStage, display);
   const plan = view.shown?.plan ?? null;
-  const planRefusal = onLastStage && plan !== null ? planRefusalNotice(plan.refused, input.preview.entries, isRerun) : null;
+  const planRefusal = onLastStage && plan !== null ? planRefusalNotice(plan.refused, submittedPreviewEntries(input.preview), isRerun) : null;
   const reasons: Reasons = [blockedReason, stepsBlockedReason, optionsBlockedReason, planRefusal?.sentence.replace(/\. .*$/u, ".") ?? null];
   const hint = stageHint(currentStage, onLastStage, reasons, input.spreadsheets.compatibilityMissing || nothingEntered(input));
   const { primary } = runDialogControls(view, gates, fingerprint);

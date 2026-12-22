@@ -74,8 +74,9 @@ Preview capability does not establish executable registration. An unknown workfl
 rather than picking a default.
 
 `app/workflow-sources.ts` parses `config/dashboard-workflow-sources.json`. Person Lookup,
-Separations, Onboarding, Work-Study, Emergency Contact and I-9 Check are `served`. UCPath Check is `assistant-only`. OCR, I-9 Lookup,
-OnBase and CRM Doc Download are `hidden`. Emergency Contact members start OnBase to file each
+Separations, Onboarding, Work-Study, Emergency Contact, OnBase Document Lookup and I-9 Check are
+`served`. UCPath Check is `assistant-only`. OCR, I-9 Lookup, OnBase import and CRM Doc Download are
+`hidden`. Emergency Contact members start OnBase to file each
 person's page. The I-9 Check person child has no source entry. Workflow
 selection determines Queue heading, visible rows, launcher target, and Logs context. Exact run
 selection may identify its own workflow. Counts come from the producer corresponding to the
@@ -84,6 +85,13 @@ rows rather than a second browser status authority.
 The public catalog includes only registered workflows marked `served`. Explicit fixtures retain
 their mock definitions.
 I-9 Check launches through its served PDF input. Its graph has no transaction dry-run support. Ordinary execution publishes local results and a tracker.
+OnBase Document Lookup accepts one or more employee IDs in Run. With the input empty, pick one
+mapped roster spreadsheet and its worksheets to start one lookup per unique nonblank text employee
+ID. Rows with duplicate IDs are skipped. Entered IDs can also be checked against selected worksheets.
+Presence search matches the employee and Emergency Contact document type. Exact-page comparison also
+requires Document Name EMERGENCY CONTACT INFORMATION and a PDF page digest.
+The lookup step reports the comparison mode, document or exact-page outcome, match count when
+available, and any reason proof is unavailable.
 A catalog label is presentation; backend admission still requires registered capability.
 
 ## Search, dates, and navigation
@@ -338,8 +346,10 @@ real `intake` session route.
 
 `inputRun.workbookRows: {typeId, inputField}` declares saved-row selection in Input. The field must be
 emitted by the surface's parser. For new runs the launcher picks the current source for the spreadsheet and lists saved rows
-from every selected worksheet in workbook order. The Start request attaches each physical row to its owning
-worksheet. `typedInput.initialMode: null` leaves the mode unchosen
+from every selected worksheet in workbook order. A malformed saved row stays visible with its own
+problem, including when two worksheets share a row label, and the remaining valid rows still start.
+The final Start stage repeats the skipped count with each skipped row's label and reason after the plan notices.
+The Start request attaches each physical row to its owning worksheet. `typedInput.initialMode: null` leaves the mode unchosen
 until the operator selects one. Fresh Onboarding uses saved rows and one common **New hire** or **Rehire**
 choice, with no fresh text-entry alternative. [Run reference planning](frontend-backend-integration.md#run-reference-and-output-plans)
 owns entry admission, partial refusals and independent run creation.

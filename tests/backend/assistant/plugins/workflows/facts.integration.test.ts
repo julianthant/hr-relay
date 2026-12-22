@@ -25,6 +25,7 @@ it.each([
   ["emergency-contact", "dashboard-upload", "unavailable"],
   ["onboarding", "dashboard-input", "unavailable"],
   ["work-study", "dashboard-input", "unavailable"],
+  ["onbase-lookup", "live-read", "check-run"],
   ["person-lookup", "live-read", "check-run"],
   ["separations", "dry-run", "check-run"],
 ])("describes %s summary, fresh-start and rerun capability for chat", async (workflow, start, rerun) => {
@@ -39,6 +40,12 @@ it.each([
     operatorText: "", assertCurrent() {}, assertRetainedCurrent() {},
   }));
   assert.deepEqual(result, { summary: descriptor.summary ?? null, start, rerun });
+});
+
+it("publishes only employee ID input for OnBase lookup and excludes the import", () => {
+  const { facts } = loadAssistantWorkflowFacts(resolve(import.meta.dirname, "../../../../.."), served());
+  assert.deepEqual(facts.find(entry => entry.id === "onbase-lookup")?.input?.fields, ["emplId"]);
+  assert.equal(facts.some(entry => entry.id === "onbase"), false);
 });
 
 it("names the served workflow whose committed facts are stale", () => {

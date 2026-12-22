@@ -3,10 +3,12 @@ import { z } from "zod";
 import { CrossDateSearchStateFacetSchema, type CrossDateSearchResult } from "../../../../models/dashboard/search.js";
 import { QueueStatusSchema } from "../../../../models/dashboard/projection.js";
 import { operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
+import { OnbaseLookupResult } from "../../../../models/systems/onbase/read-documents.js";
 import { UcpathCheckResult } from "../../../../models/workflows/ucpath-check/input.js";
 import { ErrorCodeSchema, WorkflowIdSchema } from "../../../../rules/identity/ids.js";
 import { JsonValueSchema } from "../../../../rules/validation/canonical-json.js";
 import { AssistantToolRefusal, referenceSchema, type AssistantPlugin, type AssistantToolContext } from "../plugin.js";
+import type { RunDetailWire } from "../../../../models/dashboard/run-detail.js";
 import type { AssistantPluginDeps } from "../registry.js";
 import { RunStepStateSchema } from "../../../../models/dashboard/primitives.js";
 import { OperatorGateResolutionSchema } from "../../../../models/workflow/gates.js";
@@ -42,10 +44,32 @@ const ReadRun = z.strictObject({
     dryRunPreview: z.boolean(), completedAt: z.iso.datetime().nullable(), reason: z.string().nullable() }),
   failure: z.strictObject({ code: ErrorCodeSchema, text: z.string().nullable() }).nullable(),
   ucpathCheck: UcpathCheckResult.nullable(),
+  onbaseLookup: OnbaseLookupResult.optional(),
 });
 const Logs = z.strictObject({ total: z.number().int().nonnegative(), steps: z.array(z.strictObject({
   at: z.iso.datetime(), label: z.string(), stepLabel: z.string(), state: RunStepStateSchema,
   skipped: TerminalNotRunReasonSchema.nullable() })) });
+function runStatus({ gate, outcome }: RunDetailWire, privateSubject: boolean) {
+  return {
+    gate: { state: gate.state, label: gate.state === "absent" ? null : gate.label,
+      resolution: gate.state === "resolved" ? gate.resolution : null, reason: !privateSubject && gate.state === "absent" ? gate.reason : null },
+    outcome: { state: outcome.state, result: outcome.state === "terminal" ? outcome.result : null,
+      dryRunPreview: outcome.state === "terminal" && outcome.rehearsal === true,
+      completedAt: outcome.state === "terminal" ? outcome.completedAt : null, reason: !privateSubject && outcome.state === "absent" ? outcome.reason : null },
+  };
+}
+
+const OnbaseReadResult = OnbaseLookupResult.nullable();
+function lookupProof(deps: AssistantPluginDeps, id: string, revision: number) {
+  const proof = OnbaseReadResult.safeParse(deps.onbaseLookupResult?.(id, revision));
+  if (!proof.success) throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
+  return proof.data === null ? {} : { onbaseLookup: proof.data };
+}
+
+const readRunDescription = "Read run status, attempt, gate, outcome and failure. Check in UCPath also returns job, transaction or emergency contact results. " +
+  "OnBase Document Lookup returns the comparison mode, document or exact-page state, match count or unavailable reason when settled. " +
+  "Presence mode searched by employee and document type, whatever the document name.";
+
 function detailTools(deps: AssistantPluginDeps, workflowLabel: (id: string) => string): AssistantPlugin["tools"] {
   const currentDetail = (token: string, context: AssistantToolContext) => {
     const entry = context.references.resolve(token, ["R"]), detail = deps.runDetail(entry.target);
@@ -55,7 +79,7 @@ function detailTools(deps: AssistantPluginDeps, workflowLabel: (id: string) => s
   const indexed = (id: string) => deps.search({ q: id, scope: "run", facets: {}, limit: 1 }).results.find(result => result.runId === id);
   return [
     { kind: "read", tier: "read", name: "read_run",
-      description: "Read run status, attempt, gate, outcome and failure. Check in UCPath also returns job, transaction or emergency contact results.",
+      description: readRunDescription,
       parameters: runParameters, output: ReadRun,
       privacy: [{ path: "gate.label", origin: "repository-authored" }, { path: "gate.reason", origin: "repository-authored" },
         { path: "outcome.reason", origin: "repository-authored" }, { path: "failure.text", origin: "repository-authored" },
@@ -67,16 +91,16 @@ function detailTools(deps: AssistantPluginDeps, workflowLabel: (id: string) => s
       async invoke(value, context) {
         const { id, detail } = currentDetail(runParameters.parse(value).run, context), result = indexed(id);
         const ucpathCheck = detail.header.workflowId === "ucpath-check" ? deps.ucpathCheckResult(id, detail.rowRevision) : null;
+        const isOnbaseLookup = detail.header.workflowId === "onbase-lookup";
+        const proof = isOnbaseLookup ? lookupProof(deps, id, detail.rowRevision) : {};
         context.assertCurrent();
-        const { gate, outcome } = detail, failureCode = result?.metadata.failureCode ?? null;
+        const failureCode = result?.metadata.failureCode ?? null;
         return JsonValueSchema.parse(ReadRun.parse({
-          run: runParameters.parse(value).run, person: result === undefined ? null : runReferences(result, context, workflowLabel).person,
+          run: runParameters.parse(value).run, person: isOnbaseLookup || result === undefined ? null : runReferences(result, context, workflowLabel).person,
           workflow: detail.header.workflowId, status: detail.header.status, attempt: detail.header.attempt, version: detail.rowRevision,
-          gate: { state: gate.state, label: gate.state === "absent" ? null : gate.label, resolution: gate.state === "resolved" ? gate.resolution : null, reason: gate.state === "absent" ? gate.reason : null },
-          outcome: { state: outcome.state, result: outcome.state === "terminal" ? outcome.result : null, dryRunPreview: outcome.state === "terminal" && outcome.rehearsal === true,
-            completedAt: outcome.state === "terminal" ? outcome.completedAt : null, reason: outcome.state === "absent" ? outcome.reason : null },
+          ...runStatus(detail, isOnbaseLookup),
           failure: failureCode === null ? null : { code: failureCode, text: operatorFailureSentence(failureCode) },
-          ucpathCheck,
+          ucpathCheck, ...proof,
         }));
       } },
     { kind: "read", tier: "read", name: "read_run_logs",

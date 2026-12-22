@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
-import { Banner, Button, DialogBody, KeyValueList, MetaLine } from "../../ds/ui.js";
+import { Banner, Button, DialogBody, KeyValueList, MetaLine, Table, TBody, TD, TH, THead, TR } from "../../ds/ui.js";
 import { SYSTEM_NAME } from "../shared/status/system-chip-model.js";
 import type { RunCheckRow } from "./run-checks-model.js";
 import { RunChecksStage } from "./run-checks.js";
@@ -11,6 +11,7 @@ import * as launchOptions from "./run-launch-draft-options.js";
 import { RetryNotice, RunChoice, RunOptionsLayout, RunSwitchRow } from "./run-launch-layout.js";
 import { RunStartInput } from "./run-start-input.js";
 import { workflowById } from "./run-start-model.js";
+import { workbookRowLookupText, workbookRowsRunCount } from "./run-workbook-rows-model.js";
 import { typedDateControls, typedInputMode, usDateText } from "./run-start-typed-draft.js";
 import { pdfRunSelectValue, pdfRunSwitchValue } from "./run-start-pdfs.js";
 import { RunStartSteps } from "./run-start-steps.js";
@@ -134,6 +135,21 @@ function omittedText(steps: readonly string[]): string {
   return steps.length === 0 ? "no steps" : steps.join(", ");
 }
 
+function SkippedWorkbookRows({ view }: { view: RunDialogView }) {
+  const { savedRows: { workbookRows }, preview } = view.input;
+  if (workbookRows.state !== "ready") return null;
+  const rows = workbookRows.choices;
+  const skipped = rows.length - workbookRowsRunCount(rows, preview);
+  if (skipped === 0) return null;
+  const skippedRows = rows.filter(choice => workbookRowLookupText(choice, preview).startsWith("Skipped:"));
+  return <section aria-label="Skipped spreadsheet rows" className="launch-section">
+    <p role="status">{`${skipped} skipped`}</p>
+    <Table label="Skipped spreadsheet rows"><THead><TR><TH>Source row</TH><TH>Lookup key</TH></TR></THead><TBody>{skippedRows.map(choice => <TR key={JSON.stringify([choice.sheetId, choice.rowId])}>
+      <TD>{choice.sourceLabel}</TD>
+      <TD className="break-all">{workbookRowLookupText(choice, preview)}</TD></TR>)}</TBody></Table>
+  </section>;
+}
+
 function PlanSection({ view }: { view: RunDialogView }) {
   const { expiredPlan, omissionMismatch, sentOmittedSteps, planOmittedSteps } = view;
   return <section id="run-start-plan" aria-label="Plan" className="flex flex-col gap-[var(--ds-space-cozy)]">
@@ -160,6 +176,7 @@ export function RunStartSections({ view, actions, reportRef }: { view: RunDialog
         {showChecks && <RunChecksStage checks={checks} onFix={fixCheck} onRecheck={recheck} />}
         {onLastStage && lastStageFacts.length > 0 && <KeyValueList items={lastStageFacts} />}
         {onLastStage && plan !== null && <PlanSection view={view} />}
+        {onLastStage && <SkippedWorkbookRows view={view} />}
       </div>
     </DialogBody>
   );

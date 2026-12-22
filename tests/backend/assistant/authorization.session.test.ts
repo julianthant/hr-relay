@@ -65,6 +65,24 @@ it("starts an exact UCPath read from opaque input references and refuses malform
   assert.equal(s.plans[0]?.dryRun, false);
 });
 
+it("admits one OnBase read from an opaque employee ID and refuses the hidden import", async () => {
+  const s = sessionAuthorizationFixture(), references = createAssistantReferenceTable(1);
+  const [tool] = sessionsPlugin().tools;
+  assert.ok(tool?.kind === "session");
+  const masked = maskOperatorText("10000001", references);
+  assert.equal(masked, "[[E1.g1]]");
+  const context = { references, signal: new AbortController().signal, actorId: "local-operator", conversationId: "fixture",
+    operatorText: masked, assertCurrent() {}, assertRetainedCurrent() {} };
+  const request = tool.request({ workflow: "onbase-lookup", entries: [masked] }, context);
+  assert.deepEqual(request, { workflowId: "onbase-lookup", entries: ["10000001"] });
+  const accepted = turn(s.owner);
+  await assert.rejects(s.start(accepted, "onbase", request.entries), refused);
+  assert.equal(s.plans.length, 0);
+  assert.equal((await s.start(accepted, request.workflowId, request.entries)).length, 1);
+  assert.equal(s.plans[0]?.workflowId, "onbase-lookup");
+  assert.equal(s.plans[0]?.dryRun, false);
+});
+
 it("keeps saving workflows proposed in ask mode, even as a dry run, and outside full access unless Settings allows it", async () => {
   const ask = sessionAuthorizationFixture();
   await assert.rejects(ask.start(turn(ask.owner), "separations", ["4502"]), refused);
