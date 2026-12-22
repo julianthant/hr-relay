@@ -1,4 +1,6 @@
+import { z } from "zod";
 import type { RunRecord } from "../../models/run/record.js";
+import { UcpathSearchTransactions } from "../../models/systems/ucpath/search-transactions.js";
 import { SearchPersonOrgOutputSchema } from "../../models/systems/ucpath/search-person-org.js";
 import { deriveSchemaHash, schemaBoundValueSchema } from "../../models/validation/schema-bound-value.js";
 import { UcpathCheckResult } from "../../models/workflows/ucpath-check/input.js";
@@ -8,30 +10,61 @@ import type { AuthorityRepositories } from "../storage/sqlite/authority-reposito
 import { AssistantToolRefusal } from "./plugins/plugin.js";
 import type { CrossCheckResult } from "./separations-cross-check.js";
 
-const resultSchemaHash = deriveSchemaHash(UcpathCheckResult, "output");
+const smartHrResult = UcpathSearchTransactions.output;
+const [match, noMatch, filteredNoMatch, unknown] = smartHrResult.options;
+export const AssistantSmartHrLookupResult = z.discriminatedUnion("state", [
+  match.omit({ emplId: true }).extend({ rows: match.shape.rows.element.omit({ transactionId: true, action: true })
+    .extend({ transactionLastFour: z.string().regex(/^\d{4}$/u) }).array().min(1).max(299) }),
+  noMatch.omit({ emplId: true, rows: true }),
+  filteredNoMatch.omit({ emplId: true, rows: true }),
+  unknown.omit({ emplId: true }),
+]);
 const searchProof = schemaBoundValueSchema(SearchPersonOrgOutputSchema, deriveSchemaHash(SearchPersonOrgOutputSchema, "output"));
 const unavailable = () => new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
+type LookupResults = { runResults: Pick<AuthorityRepositories["runResults"], "get"> };
 type UcpathCheckIdentity = Readonly<{ id: string; version: number }>;
 
-function finishedResult(repositories: Pick<AuthorityRepositories, "runResults">, run: RunRecord) {
+export function finishedResult<Schema extends z.ZodType>(repositories: LookupResults, run: RunRecord, schema: Schema): z.output<Schema> {
   const { envelope, completion } = run;
   const result = repositories.runResults.get(envelope.runId);
   if (result === undefined || completion?.kind !== "done" || completion.resultDigest !== result.resultDigest
     || result.runId !== envelope.runId || result.workflowId !== envelope.workflow || result.attempt !== envelope.attempt
     || result.descriptorVersion !== envelope.descriptorVersion || result.contractFingerprint !== envelope.contractFingerprint
     || result.configFingerprint !== envelope.configFingerprint || result.configSnapshotId !== envelope.configSnapshotId
-    || result.resultSchemaHash !== resultSchemaHash || result.result.protectedBindings !== undefined) throw unavailable();
-  const parsed = UcpathCheckResult.safeParse(result.result.value);
+    || result.resultSchemaHash !== deriveSchemaHash(schema, "output") || result.result.protectedBindings !== undefined) throw unavailable();
+  const parsed = schema.safeParse(result.result.value);
   if (!parsed.success) throw unavailable();
   return parsed.data;
 }
 
-export function readUcpathCheckResult(repositories: Pick<AuthorityRepositories, "runResults">, run: RunRecord, workflow: UcpathCheckIdentity) {
-  const { envelope, lifecycle } = run;
+export function requireLookupRun(run: RunRecord, workflow: UcpathCheckIdentity) {
+  const { envelope } = run;
   if (envelope.workflow !== workflow.id || envelope.dryRun || envelope.parent !== undefined || envelope.descriptorVersion !== workflow.version
     || hasProtectedSubject(run.input.parsed.protectedBindings)) throw unavailable();
-  if (lifecycle.state !== "terminal" || lifecycle.outcome !== "done") return null;
-  return finishedResult(repositories, run);
+}
+
+export function readUcpathCheckResult(repositories: LookupResults, run: RunRecord, workflow: UcpathCheckIdentity) {
+  requireLookupRun(run, workflow);
+  if (run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "done") return null;
+  return finishedResult(repositories, run, UcpathCheckResult);
+}
+
+export function readSmartHrLookupResult(repositories: LookupResults, run: RunRecord, workflow: UcpathCheckIdentity) {
+  requireLookupRun(run, workflow);
+  if (run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "done") return null;
+  const { emplId, ...result } = finishedResult(repositories, run, smartHrResult);
+  if (emplId !== UcpathSearchTransactions.input.safeParse(run.input.parsed.value).data?.emplId) throw unavailable();
+  if (result.state === "matched") {
+    return AssistantSmartHrLookupResult.parse({
+      ...result, rows: result.rows.map(({ transactionId, submittedAt, startDate, approvalStatus }) =>
+        ({ transactionLastFour: transactionId.slice(-4), submittedAt, startDate, approvalStatus })),
+    });
+  }
+  if (result.state === "no-match" || result.state === "filtered-no-match") {
+    const { source, state, observedAt, scannedRowCount, appliedFilters, excludedByFilter } = result;
+    return AssistantSmartHrLookupResult.parse({ source, state, observedAt, scannedRowCount, appliedFilters, excludedByFilter });
+  }
+  return AssistantSmartHrLookupResult.parse(result);
 }
 
 function searchCandidate(repositories: Pick<AuthorityRepositories, "runCheckpoints">, run: RunRecord) {

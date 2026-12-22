@@ -1,7 +1,7 @@
 import { NEUTRAL_PERSON_PREFERENCES } from "../../../../models/config/person-preferences.js";
 import { ASSISTANT_MODEL_COMMAND } from "../../../../models/dashboard/assistant.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
-import { DECISION_CATALOG, MARK_READ_BACK_FAILED, PARKED_WRITE_RECORDS } from "../../../runs/decisions/decision-catalog.js";
+import { DECISION_CATALOG, MARK_READ_BACK_FAILED, PARKED_WRITE_RECORDS, SAVED_STAYS_PARKED_HINT } from "../../../runs/decisions/decision-catalog.js";
 
 type Topic = Readonly<{ title: string; source: string; terms: string; detail: string }>;
 
@@ -44,7 +44,8 @@ export const helpTopics: readonly Topic[] = [
     terms: "unknown write unknown submit parked save not saved transaction check again read back failed mark as failed",
     detail: `If a write is parked or unknown, open its decision in Logs. The title names the record and system, such as Did the ${EXAMPLE_WRITE.record} save in ` +
       `${EXAMPLE_WRITE.system}?, or reads ${UNKNOWN_WRITE.title} when Relay has no record name. Choose ${CHECK_WRITE_AGAIN}, the Saved choice (Relay ` +
-      `verifies first and may ask for a transaction number) or the Not saved choice, which writes it again. If the write saved but its read-back failed, the ` +
+      `verifies first and may ask for a transaction number) or the Not saved choice, which writes it again. Relay cannot confirm some writes, ` +
+      `and they stay parked. Their Saved choice reads "${SAVED_STAYS_PARKED_HINT}" If the write saved but its read-back failed, the ` +
       `title says so and the decision can also offer ${MARK_READ_BACK_FAILED.label}. The decision shows only the choices that apply. An unknown submit is never retried automatically.` },
   { title: "Dry run", source: "Run dialog → Start → Dry run",
     terms: "dry run preview simulate mock commit submit finalization",

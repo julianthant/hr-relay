@@ -254,7 +254,7 @@ it.each([
         assert.deepEqual(z.object({ ucpathCheck: UcpathCheckResult }).parse(JSON.parse(last.output)).ucpathCheck, expected);
       }
       const output = turns === 1 ? [{ type: 'function_call', namespace: 'relay', name: 'read_run', call_id: 'read_job_row',
-        arguments: JSON.stringify({ run: token }), status: 'completed' }]
+        arguments: JSON.stringify({ run: token, payPath: null }), status: 'completed' }]
         : [{ type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'Job row read.' }] }];
       return new Response(completedResponseStream(output, request.model, `resp_${String(turns)}`), { headers: { 'Content-Type': 'text/event-stream' } });
     });

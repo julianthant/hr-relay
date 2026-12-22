@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
@@ -171,6 +172,49 @@ function displayIdentity(row: QueueSurfaceWire) {
     linkedRuns: row.linkedRuns.map(({ status: _status, ...link }) => link) };
 }
 
+it.each(["correct", "deselect"] as const)("rejects conflicting contact approval without locking the review, then allows %s", async resolution => {
+  const employee = UcpathCandidateSchema.parse({ emplId: "10800000", name: "Example, Avery", department: "Housing Dining Hospitality",
+    jobTitle: "Fixture employee", employeeStatus: "active", hdh: true, hrStatus: "Active",
+    startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "" });
+  const sessions = sessionFactoryHarness({
+    ucpath: () => createDeterministicUcpathPersonOrgDriver({ results: [employee],
+      selection: { status: "resolved", selected: employee, candidateEids: [employee.emplId] } }),
+    crm: () => ({ ...healthyCrmDriver(), async searchOnboardingRecords() { return []; } }),
+  });
+  const f = await world.fixture({ coordinator: true, dryRun: true, record: true, pageCount: 2, sessions,
+    reviewedPages: ["Example, Robin", "Example, Morgan"].map(contactName => ({
+      employeeName: employee.name, contactName, correctedContactName: contactName,
+    })) });
+  const repositories = f.database.authority;
+  const runId = f.run.envelope.runId;
+  const initial = repositories.ocrReviews.latest(runId);
+  assert.ok(initial);
+  assert.deepEqual(initial.records.map(record => record.assertedEid), [employee.emplId, employee.emplId]);
+  assert.equal(f.canonical.kernel.execute(f.command("correct-ocr-record", 1, 0)).state, "applied");
+  assert.equal(f.canonical.kernel.execute(f.command("correct-ocr-record", 2, 1)).state, "applied");
+  const review = repositories.ocrReviews.latest(runId);
+  assert.ok(review);
+  const before = repositories.runs.get(runId);
+  const result = f.canonical.kernel.execute(f.approval());
+  assert.ok(result.state === "rejected");
+  assert.equal(result.message, ERROR_CATALOG.CONTACT_APPROVED_PLAN_CONFLICT.text);
+  assert.deepEqual(repositories.ocrReviews.snapshots(runId), []);
+  assert.equal(repositories.gateResults.get(`${runId}:approve-records`), undefined);
+  assert.deepEqual(repositories.ocrReviews.latest(runId), review);
+  assert.deepEqual(repositories.runs.get(runId), before);
+  const [first, second] = review.records;
+  assert.ok(first && second);
+  if (resolution === "correct") {
+    const correction = f.command("correct-ocr-record", 3, 1);
+    assert.equal(f.canonical.kernel.execute(CommandRequestSchema.parse({ ...correction,
+      payload: { recordId: second.recordId, fields: first.fields, assertedEid: first.assertedEid, contactAddress: first.contactAddress },
+    })).state, "applied");
+  }
+  const selected = resolution === "correct" ? [first.recordId, second.recordId] : [first.recordId];
+  assert.equal(f.canonical.kernel.execute(f.approval(selected)).state, "applied");
+  assert.deepEqual(repositories.ocrReviews.snapshots(runId).map(snapshot => snapshot.selectedRecordIds), [selected]);
+});
+
 for (const dryRun of [true, false]) {
   it(`keeps mixed OCR approval identities and exclusions through native ${dryRun ? "Preview" : "Save"}, full-day reads and restart`, async () => {
     const employee = UcpathCandidateSchema.parse({ emplId: "10800000", name: "Example, Avery", department: "Housing Dining Hospitality",
@@ -215,8 +259,9 @@ for (const dryRun of [true, false]) {
       ["pending", verifiedPerson], ["pending", verifiedPerson], ["rejected", verifiedPerson], ["rejected", null],
     ]);
     const correction = CommandRequestSchema.parse({ ...f.command("correct-ocr-record", 4),
-      payload: correctedOcrRecord(createdReview, manual.recordId, { "employee.name": employee.name,
-        "employee.employeeId": employee.emplId, "contact.name": "Released Contact", "contact.relationship": "Spouse", sourcePage: "3" }) });
+      payload: { ...correctedOcrRecord(createdReview, manual.recordId, { "employee.name": employee.name,
+        "employee.employeeId": employee.emplId, "contact.name": "Released Contact", "contact.relationship": "Spouse", sourcePage: "3" }),
+        contactAddress: { kind: "explicit", fields: { address1: null, address2: null, city: null, state: null, postalCode: null, country: "United States" } } } });
     assert.equal(f.canonical.kernel.execute(correction).state, "applied");
     assert.equal(f.canonical.kernel.execute(CommandRequestSchema.parse({ ...f.command("restore-ocr-record", 5),
       payload: { recordId: manual.recordId } })).state, "applied");

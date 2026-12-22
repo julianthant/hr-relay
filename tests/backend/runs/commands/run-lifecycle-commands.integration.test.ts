@@ -345,15 +345,15 @@ function approveOcrReview(
   ocrRun: RunRecord,
   readings: readonly { readonly corrected: ReturnType<typeof bindManualOcrPageReading>["extraction"]["record"] }[],
 ) {
-  const { context, clock, kernel } = env;
-  const { database } = context;
+  const { context: { database }, clock, kernel } = env;
   for (const [index, person] of PEOPLE.entries()) {
     const review = database.authority.ocrReviews.latest(ocrRun.envelope.runId); assert.ok(review);
     const record = review.records[index], fields = readings[index]?.corrected;
     assert.ok(record && fields);
     assert.equal(kernel.execute({ commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
       family: "ocr-review", type: "correct-ocr-record", target: { runId: ocrRun.envelope.runId, expectedRevision: index + 1 },
-      payload: { recordId: record.recordId, fields, assertedEid: person.emplId } }).state, "applied");
+      payload: { recordId: record.recordId, fields, assertedEid: person.emplId, contactAddress: { kind: "explicit",
+        fields: { address1: null, address2: null, city: null, state: null, postalCode: null, country: "United States" } } } }).state, "applied");
   }
   const review = database.authority.ocrReviews.latest(ocrRun.envelope.runId); assert.ok(review);
   const currentOcr = database.authority.runs.get(ocrRun.envelope.runId); assert.ok(currentOcr);
