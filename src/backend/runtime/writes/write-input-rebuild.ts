@@ -207,7 +207,36 @@ function dependencyOutput(context: RebuildContext, id: string, conditionSource: 
   if (dependency.kind === "child-run" && context.arm === "operator-confirmed-saved" && context.attempt?.status === "parked") {
     return childOutput(context, dependency);
   }
+  if (dependency.kind === "branch" && context.attempt !== undefined) {
+    return branchOutput(context, context.attempt, dependency);
+  }
   throw new WriteCommitInputRebuildError("missing-evidence", `unsupported-dependency:${dependency.kind}:${id}`);
+}
+
+function branchOutput(context: RebuildContext, attempt: OriginalAttempt, node: Extract<RuntimeFlowNode, { kind: "branch" }>): JsonValue {
+  const arms = Object.entries(node.cases).filter(([, targets]) => targets.some(target => ranBeforeFence(context, attempt, target)));
+  const [taken] = arms;
+  if (taken === undefined || arms.length !== 1) {
+    throw new WriteCommitInputRebuildError("missing-evidence", `original-attempt-branch:${node.id}:${arms.length}`);
+  }
+  return { selected: taken[0] };
+}
+
+function ranBeforeFence(context: RebuildContext, attempt: OriginalAttempt, target: string): boolean {
+  const { node, repositories, run: { envelope } } = context;
+  if (target === node.id) {
+    return attempt.runId === envelope.runId && attempt.runAttempt === envelope.attempt
+      && attempt.bindingProof.afterPrepareSpanPath === `${envelope.traceId}/${node.id}/prepare`;
+  }
+  const original = context.history(attempt).get(target)?.at(-1);
+  if (original === undefined) return false;
+  const checkpoint = repositories.runCheckpoints.get(original.checkpoint);
+  if (checkpoint === undefined || checkpoint.contractFingerprint !== envelope.contractFingerprint
+    || checkpoint.descriptorVersion !== envelope.descriptorVersion) {
+    throw new WriteCommitInputRebuildError("missing-evidence", `original-attempt-branch-checkpoint:${target}`);
+  }
+  requireAttemptCheckpoint(context, checkpoint);
+  return true;
 }
 
 function childOutput(context: RebuildContext, node: Extract<RuntimeFlowNode, { kind: "child-run" }>): JsonValue {

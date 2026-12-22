@@ -1,0 +1,153 @@
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "vitest";
+import { rebuildCommitInput, WriteCommitInputRebuildError } from "../../../../src/backend/runtime/writes/write-resolution-binding.js";
+import { timelineCheckpointReference, type TimelineEventRecord } from "../../../../src/models/events/timeline.js";
+import { FingerprintSchema, IsoInstantSchema, PositiveIntSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
+import { WRITE_FIXTURE_EID, WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { branchWriteFixture } from "../../../support/fixtures/write-prerequisite-fixtures.js";
+import { phasedWriteFixture, writeFixtureTransactionNode } from "../../../support/fixtures/write-sequencer-descriptors.js";
+import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
+import type { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
+
+const { cleanup, roundTrip, parkedIntent, resolutionCommand } = createParkedWriteRoundTripTestWorld();
+const OTHER_EID = "10000002";
+const receipt = { transactionId: "T123456", documentNumber: WRITE_FIXTURE_EID };
+afterEach(cleanup);
+
+async function branchWorld() {
+  const route: { arm: "current" | "former" } = { arm: "current" };
+  const { commit, descriptor } = branchWriteFixture(() => route.arm, { current: WRITE_FIXTURE_EID, former: OTHER_EID });
+  const h = await roundTrip(descriptor, undefined, descriptor, commit);
+  assert.equal((await h.park()).outcomes[0]?.state, "parked-write");
+  const intent = parkedIntent(h.database);
+  const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(run?.lifecycle.state === "parked-write" && intent.status === "parked");
+  const request = () => {
+    const command = resolutionCommand("recheck-write", { runId: run.envelope.runId, expectedVersion: run.version,
+      writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {});
+    assert.equal(h.kernel.execute(command).state, "applied");
+    h.world.events.length = 0;
+  };
+  return { h, route, descriptor, run, intent, request };
+}
+
+type BranchWorld = Awaited<ReturnType<typeof branchWorld>>;
+
+function rebuild({ h, descriptor, run, intent }: BranchWorld, repositories: Partial<AuthorityDatabase["authority"]> = {}, originalAttempt = true) {
+  return rebuildCommitInput({ ...h.database.authority, ...repositories }, descriptor, writeFixtureTransactionNode(descriptor), { run, intent, originalAttempt });
+}
+
+function refusedAs(category: WriteCommitInputRebuildError["failure"]["category"], detail: string) {
+  return (error: unknown) => {
+    assert.ok(error instanceof WriteCommitInputRebuildError);
+    assert.deepEqual(error.failure, new WriteCommitInputRebuildError(category, detail).failure);
+    return true;
+  };
+}
+
+type Damage = (world: BranchWorld) => Partial<AuthorityDatabase["authority"]>;
+
+type RecordedCheckpoint = TimelineEventRecord & { payload: Extract<TimelineEventRecord["payload"], { kind: "checkpoint-recorded" }> };
+
+function isRecordedCheckpoint(event: TimelineEventRecord): event is RecordedCheckpoint {
+  return event.payload.kind === "checkpoint-recorded";
+}
+
+function editedHistory(edit: (event: RecordedCheckpoint, intent: BranchWorld["intent"]) => readonly TimelineEventRecord[]): Damage {
+  return ({ h: { database: { authority: { timelineEvents } } }, intent }) => ({ timelineEvents: { ...timelineEvents,
+    page: input => timelineEvents.page(input).flatMap(event => isRecordedCheckpoint(event) ? edit(event, intent) : [event]) } });
+}
+
+function withSecondArm(world: BranchWorld) {
+  const { h: { database: { authority: { runCheckpoints } } }, run: { envelope: { workflow, itemId, attempt } } } = world;
+  const taken = runCheckpoints.listByAttempt(workflow, itemId, "current-read", attempt).at(-1);
+  assert.ok(taken);
+  const second = runCheckpoints.insert({ ...taken, nodeId: "former-read" });
+  assert.equal(second.state, "inserted");
+  const checkpoint = timelineCheckpointReference(second.record);
+  return editedHistory(event => [event, { ...event, payload: { ...event.payload, checkpoint } }])(world);
+}
+
+const NO_ARM = "original-attempt-branch:route:0";
+const UNPROVED_ARM = "original-attempt-branch-checkpoint:current-read";
+const damages: readonly (readonly [string, string, Damage])[] = [
+  ["no arm is recorded", NO_ARM, editedHistory(() => [])],
+  ["two arms are recorded", "original-attempt-branch:route:2", withSecondArm],
+  ["the arm was recorded by another run", NO_ARM, editedHistory(event =>
+    [{ ...event, payload: { ...event.payload, runId: RunIdSchema.parse("cccccccc-9999-4000-8000-999900000000") } }])],
+  ["the arm was recorded in another attempt", NO_ARM, editedHistory(event =>
+    [{ ...event, payload: { ...event.payload, attempt: PositiveIntSchema.parse(event.payload.attempt + 1) } }])],
+  ["the arm was recorded after the fence", NO_ARM, editedHistory((event, intent) =>
+    [{ ...event, recordedAt: IsoInstantSchema.parse(new Date(Date.parse(intent.fencedAt) + 1).toISOString()) }])],
+  ["the arm belongs to another contract", UNPROVED_ARM, ({ h: { database: { authority: { runCheckpoints } } } }) => ({ runCheckpoints: { ...runCheckpoints,
+    get: key => {
+      const record = runCheckpoints.get(key);
+      return record && { ...record, contractFingerprint: FingerprintSchema.parse("f".repeat(64)) };
+    } } })],
+  ["the arm checkpoint is missing", UNPROVED_ARM, ({ h: { database: { authority: { runCheckpoints } } } }) =>
+    ({ runCheckpoints: { ...runCheckpoints, get: () => undefined } })],
+];
+
+describe("a write that depends on a branch step", () => {
+  it("rebuilds the input from the recorded arm after the choice changes", async () => {
+    const world = await branchWorld();
+    world.route.arm = "former";
+    assert.deepEqual(rebuild(world), { eid: WRITE_FIXTURE_EID });
+  });
+
+  it.each(damages)("refuses the rebuild when %s", async (_title, detail, damage) => {
+    const world = await branchWorld();
+    const repositories = damage(world);
+    assert.throws(() => rebuild(world, repositories), refusedAs("missing-evidence", detail));
+  });
+
+  it("refuses a branch step without the original attempt", async () => {
+    const world = await branchWorld();
+    assert.throws(() => rebuild(world, {}, false), refusedAs("missing-evidence", "unsupported-dependency:branch:route"));
+  });
+
+  it("settles Saved from the recorded arm and submits nothing again", async () => {
+    const { h, request } = await branchWorld();
+    request();
+    h.world.probeResults.push({ state: "present", proof: receipt });
+    const resumed = (await h.resume()).outcomes[0];
+    const settled = parkedIntent(h.database);
+    assert.equal(resumed?.state, "done", settled.status === "parked" ? settled.message : "Expected the run to finish.");
+    assert.equal(settled.status, "committed");
+    assert.deepEqual(h.world.events, ["probe"]);
+  });
+
+  it("parks Saved without a check when the branch now chooses the other arm", async () => {
+    const { h, route, intent, request } = await branchWorld();
+    route.arm = "former";
+    request();
+    h.world.probeResults.push({ state: "present", proof: receipt });
+    assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+    assert.deepEqual(h.world.events.filter(event => !event.startsWith("read:")), []);
+    assert.equal(h.world.probeResults.length, 1);
+    const held = parkedIntent(h.database);
+    assert.ok(held.status === "parked" && held.recheck === undefined);
+    assert.equal(held.currentAttemptId, intent.currentAttemptId);
+    assert.equal(held.generation, intent.generation);
+  });
+
+  it("takes the fenced save as proof of its own arm only for the same input and node", async () => {
+    let eid = String(WRITE_FIXTURE_EID);
+    const { descriptor, commit } = phasedWriteFixture(true, () => eid);
+    const h = await roundTrip(descriptor, undefined, descriptor, commit);
+    h.world.afterCommitClickBeforeTaskSettlement = async () => { throw new Error("lost draft"); };
+    await h.park(false);
+    const { authority } = h.database;
+    const run = authority.runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.ok(run?.lifecycle.state === "parked-write");
+    const intent = authority.writeIntents.get(run.lifecycle.writeIntentId);
+    assert.ok(intent?.status === "parked");
+    const rebuildDraft = (original = intent) =>
+      rebuildCommitInput(authority, descriptor, writeFixtureTransactionNode(descriptor), { run, intent: original, originalAttempt: true });
+    assert.deepEqual(rebuildDraft(), { eid: WRITE_FIXTURE_EID });
+    const bindingProof = { ...intent.bindingProof, afterPrepareSpanPath: `${run.envelope.traceId}/other/prepare` };
+    assert.throws(() => rebuildDraft({ ...intent, bindingProof }), refusedAs("missing-evidence", "original-attempt-branch:select:0"));
+    eid = OTHER_EID;
+    assert.throws(() => rebuildDraft(), refusedAs("key-drift", "permanent-key-binding-moved"));
+  });
+});

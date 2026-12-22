@@ -352,6 +352,9 @@ operator as the source of the confirmation. Its rules are:
 - The read uses the commit input rebuilt from the original attempt. If the input cannot be rebuilt or
   differs, the write parks without a read. A delegated result must come from the run's authenticated
   delegation and must have settled before the fence.
+  A branch dependency takes the arm that the original attempt ran, proved by the fenced write itself or by
+  a checkpoint recorded in that arm before the fence for the same run, attempt and contract. No proved arm,
+  or more than one, parks the write.
 - No match, several matches, or a partial, capped, conflicting or unreadable result parks.
 - The first fence for an always-probed contract establishes that the pre-write read found absence.
   The pre-write reader refuses ambiguous and unknown results and admission records a present result
