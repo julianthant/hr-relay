@@ -15,7 +15,8 @@ export function SettingsSectionSkeleton({ section, contentOnly = false }: { sect
         {section === "general" ? <>
           {[...contentOnly ? [] : [{ title: "Assistant", rows: 4, singleLine: [] as number[] }], { title: "App", rows: 4, singleLine: [0, 1, 2, 3] },
             ...GENERAL_RUN_GROUPS.map(group => ({ title: group.title, rows: group.rows.length, singleLine: group.rows.map((_, row) => row) })),
-          ].map(group => <BodySection key={group.title} title={group.title}><FormGroup label={`${group.title} loading`}><SettingsRowsSkeleton rows={group.rows} singleLine={group.singleLine} /></FormGroup></BodySection>)}
+          ].map(group => <BodySection key={group.title} title={group.title}><FormGroup label={`${group.title} loading`}>
+            <SettingsRowsSkeleton rows={group.rows} singleLine={group.singleLine} /></FormGroup></BodySection>)}
         </> : section === "performance" ? <>
           {[{ title: "Navigation", description: "Time allowed for pages to load and respond.", rows: 3 }, { title: "Work", description: "Time allowed for each workflow step.", rows: 3 }, { title: "Sign-in & Duo", description: "Time allowed for sign-in and Duo approval.", rows: 4 }, { title: "Additional limits", description: "Scheduling, retry, OCR, and recovery limits.", rows: 4 }].map(group => <BodySection key={group.title} title={group.title} description={group.description}><FormGroup label={`${group.title} loading`}><SettingsRowsSkeleton rows={group.rows} presentation={group.title === "Additional limits" ? "disclosure" : "field"} /></FormGroup></BodySection>)}
         </> : section === "routes" ? <>
