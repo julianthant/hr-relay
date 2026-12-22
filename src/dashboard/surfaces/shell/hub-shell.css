@@ -6,7 +6,6 @@
 .hub-slot[hidden] { display:none; }
 .hub-slot-header,#hub-panel-assistant>.hub-panel-header { display:flex;flex:none;padding:10px 12px 10px 16px;min-height:52px;align-items:center;gap:8px;border:0;background:transparent; }
 .hub-slot-title { min-width:0;flex:1;display:flex;overflow:hidden;font-size:14px;line-height:20px;color:var(--ui-primary); }
-/* The history heading takes focus from script only; it is not a control. */
 .hub-slot-title:focus-visible { outline:none; }
 .hub-chat-title { display:inline-flex;width:fit-content;max-width:100%;font-weight:500;color:var(--ui-primary);padding:0 4px;margin-left:-4px;min-height:28px;line-height:20px;border:0;background:transparent;border-radius:8px;text-align:left; }
 .hub-chat-title > span { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
@@ -30,7 +29,8 @@
 .hub-slot { transition:opacity 200ms var(--hub-ease),transform 200ms var(--hub-ease),display 200ms allow-discrete; }
 .hub-slot[hidden] { opacity:0;transition-duration:120ms; }
 @starting-style { .hub-slot:not([hidden]) { opacity:0; } }
-.hub-slot .hub-icon:disabled { opacity:1;cursor:default; }
+.hub-slot .hub-icon:disabled { cursor:default; }
+.hub-slot .hub-chat-row:is(:hover,:focus-within) .hub-icon:disabled { opacity:.45;background:transparent;color:var(--ui-secondary);transform:none; }
 
 .hub-slot-title { font-weight:500; }
 
