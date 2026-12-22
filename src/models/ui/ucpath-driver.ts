@@ -1,8 +1,10 @@
+import type { z } from "zod";
+import type { EidSchema } from "../../rules/identity/ids.js";
+import type { CompensationTarget, CompensationSourceSchema, CompensationStagedSchema, CompensationProbeReadSchema } from "./ucpath-compensation.js";
 import type { UcpathHireDriver } from "./ucpath-hire.js";
 import type { UcpathPayPathDriver, UcpathPayPathObservations } from "./ucpath-paypath.js";
 import type { UcpathExactTransactionInput, UcpathExactTransactionRead } from "../systems/ucpath/read-exact-transaction.js";
-/** The ONE `ucpath` driver surface every task in the store binds; a sibling task family EXTENDS it rather than minting a second declaration. */
-import type { SystemDriver } from "./driver.js";
+import type { MutationCapability, SystemDriver } from "./driver.js";
 import type { UcpathContactObservations, UcpathEmergencyContactDriver } from "./ucpath-emergency-contact.js";
 import type {
   UcpathPersonOrgDriver,
@@ -18,7 +20,6 @@ import type {
   UcpathSmartHrTerminationDriver,
 } from "./ucpath-smart-hr-termination.js";
 
-/** The joined navigation surface; `read` has to accept BOTH families' observations because the kernel calls it with whichever observation the running contract declared. */
 type UcpathNavigationDriver = SystemDriver<
   "ucpath",
   UcpathPersonOrgScreens | UcpathSmartHrScreens,
@@ -27,6 +28,14 @@ type UcpathNavigationDriver = SystemDriver<
   UcpathPersonOrgObservations & UcpathSmartHrObservations & UcpathContactObservations & UcpathPayPathObservations & { "ucpath.hire.displayed-name": string }
 >;
 
+interface UcpathCompensationDriver {
+  readCompensationSource(input: Readonly<{ emplId: z.output<typeof EidSchema> }>, capture: () => Promise<void>): Promise<z.output<typeof CompensationSourceSchema>>;
+  stageCompensation(input: CompensationTarget, capture: () => Promise<void>): Promise<z.output<typeof CompensationStagedSchema>>;
+  probeCompensation(input: CompensationTarget): Promise<z.output<typeof CompensationProbeReadSchema>>;
+  submitCompensation(input: CompensationTarget, capability: MutationCapability): Promise<void>;
+  readCompensationReceipt(input: CompensationTarget): Promise<z.output<typeof CompensationProbeReadSchema>>;
+}
+
 export type UcpathStoreDriver =
   & UcpathNavigationDriver
   & Pick<UcpathPersonOrgDriver, "searchPersonOrg" | "searchPersonMatch" | "readJobSummary">
@@ -34,4 +43,5 @@ export type UcpathStoreDriver =
   & { readExactTransaction(input: UcpathExactTransactionInput): Promise<UcpathExactTransactionRead> }
   & UcpathEmergencyContactDriver
   & UcpathHireDriver
-  & UcpathPayPathDriver;
+  & UcpathPayPathDriver
+  & UcpathCompensationDriver;

@@ -20,7 +20,7 @@ describe("shared run catalog", () => {
     expect(launchWorkflows([required!]).map(entry => entry.workflowId)).toEqual([String(required!.id)]);
   });
   it("keeps hidden children and removed workflows out of the picker and catalog", () => {
-    const visible = ["emergency-contact", "i9-check-start", "onboarding", "person-lookup", "separations", "work-study"];
+    const visible = ["comp-update", "emergency-contact", "i9-check-start", "onboarding", "person-lookup", "separations", "work-study"];
     expect(ids().sort()).toEqual(visible);
     expect(catalog.map(flow => flow.id).sort()).toEqual(visible);
     expect(ids()).not.toContain("i9-lookup"); expect(ids()).not.toContain("sharepoint-download");
@@ -41,7 +41,8 @@ describe("shared run catalog", () => {
   });
   it("matches categories, multiple words and served short codes", () => {
     expect(runPickerGroups(catalog, "  ONBOARDING  ").map(group => group.label)).toEqual(["Onboarding"]);
-    expect(ids("work study")).toEqual(["work-study"]);
+    expect(ids("work study")).toEqual(["work-study", "comp-update"]);
+    expect(ids("compensation update")).toEqual(["comp-update"]);
     expect(runPickerGroups(buildWorkflowCatalog([{ ...served[0], code: "zz" }], servedFixtureSources([served[0]])), "zz")[0].entries[0].entry.id).toBe(served[0].workflowId);
   });
   it("shares sidebar category order and retains subordinate proving harnesses", () => {

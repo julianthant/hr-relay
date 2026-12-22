@@ -17,7 +17,6 @@ describe("Person Lookup task implementations", () => {
         "crm/search-document-records",
         "crm/search-onboarding-records",
         "crm/verify-onboarding-record",
-        // The extraction service store lands before any descriptor consumes it.
         "extraction/extract-pdf-pages",
         "extraction/extract-spreadsheet",
         "i9/create-profile",
@@ -29,8 +28,6 @@ describe("Person Lookup task implementations", () => {
         "i9/stage-remote-record",
         "i9/verify-profile",
         "i9/verify-remote-record",
-        // Separations chunk 5's finalization family shares the SAME driver
-        // declaration as the separation form read.
         "kuali/match-separation-finalization",
 
         "kuali/read-separation-document",
@@ -39,6 +36,7 @@ describe("Person Lookup task implementations", () => {
         "kuali/stage-separation-finalization",
         "kuali/verify-separation-finalization",
 
+        "new-kronos/read-compensation-work-history",
         "new-kronos/read-separation-timecard",
         "new-kronos/search-employee",
 
@@ -60,11 +58,13 @@ describe("Person Lookup task implementations", () => {
         "ucpath/create-hire",
         "ucpath/create-termination",
         "ucpath/delete-pending-terminations",
+        "ucpath/match-compensation",
         "ucpath/match-emergency-contact-plan",
         "ucpath/match-existing-termination",
         "ucpath/match-hire",
         "ucpath/match-paypath-work-study",
         "ucpath/match-pending-terminations",
+        "ucpath/read-compensation-eligibility",
         "ucpath/read-contacts-with-other-phones",
         "ucpath/read-emergency-contacts",
         "ucpath/read-exact-transaction",
@@ -78,12 +78,15 @@ describe("Person Lookup task implementations", () => {
         "ucpath/search-person-match",
         "ucpath/search-person-org",
         "ucpath/search-person-org-assignments",
+        "ucpath/stage-compensation",
         "ucpath/stage-emergency-contact",
         "ucpath/stage-hire",
         "ucpath/stage-paypath-work-study",
         "ucpath/stage-pending-termination-sweep",
         "ucpath/stage-termination",
+        "ucpath/submit-compensation",
         "ucpath/submit-paypath-work-study",
+        "ucpath/verify-compensation",
         "ucpath/verify-emergency-contact-plan",
         "ucpath/verify-hire",
         "ucpath/verify-paypath-work-study",
@@ -94,6 +97,8 @@ describe("Person Lookup task implementations", () => {
         "workbooks/read-reference-fields",
         "workbooks/read-result",
         "workbooks/read-worksheet-row-choice",
+        "workflow:comp-update/read-outcome",
+        "workflow:comp-update/read-transaction-plan",
         "workflow:crm-doc-download/read-document-rows",
         "workflow:crm-doc-download/read-worksheet-archives",
         "workflow:emergency-contact-member/read-approved-contact",

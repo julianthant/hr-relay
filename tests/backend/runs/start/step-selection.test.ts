@@ -361,6 +361,7 @@ describe("served start rows", () => {
     "emergency-contact": [["ocr-source-pages", "switch", null], ["read-emergency-contact", "switch", null], ["ocr-group-records", "switch", null],
       ["match-extracted-people", "switch", null], ["ocr-signer-lookups", "switch", null], ["review-extracted-records", "switch", null],
       ["read-existing-contacts", "switch", null], ["fill-emergency-contact", "switch", null], ["file-to-onbase", "switch", null]],
+    "comp-update": [["eligibility", "locked", null], ["work-history", "locked", null], ["transaction", "locked", "form-action"]],
     "ucpath-check": [["job-row", "locked", null], ["transaction", "locked", null], ["emergency-contacts", "locked", null]],
   };
 

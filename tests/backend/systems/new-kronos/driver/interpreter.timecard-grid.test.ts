@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { EidSchema } from "../../../../../src/rules/identity/ids.js";
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
 import type { Page } from "playwright";
@@ -201,5 +202,36 @@ it("requires the no-results sentinel to remain visible for consecutive polls", a
     assert.equal(polls, 30);
   } finally {
     vi.useRealTimers();
+  }
+});
+
+it("reads the exact compensation subject and worked date before capturing", async () => {
+  const trace: string[] = [];
+  mountGrid();
+  try {
+    const [pinned, body] = document.querySelectorAll(".ui-grid-viewport");
+    assert.ok(pinned && body);
+    Object.defineProperties(pinned, { clientHeight: { value: 60 }, scrollHeight: { value: 60 } });
+    Object.defineProperties(body, { clientHeight: { value: 60 }, scrollHeight: { value: 60 } });
+    const cells = body.querySelectorAll("[role=gridcell]");
+    cells[1].textContent = "8:00 AM";
+    cells[7].textContent = "8:00";
+    const page = timecardPage((read, position) => {
+      const observed: unknown = runInNewContext(`(${read.toString()})(position)`, { document, window, position, HTMLElement, Event });
+      return Promise.resolve(observed);
+    }, { trace });
+    const driver = createNewKronosTimecardDriver(() => undefined, page, manualClock(new Date("2026-08-27T18:00:00.000Z")));
+    const input = { emplId: EidSchema.parse(EMPLOYEE_ID), expectedName: DISPLAY_NAME, rangeStart: "06/01/2026", rangeEnd: "06/01/2026" };
+    const read = await driver.readCompensationWorkHistory(input, () => {
+      trace.push("capture");
+      return Promise.resolve();
+    });
+    assert.deepEqual(trace, ["open timecard", "close search", "read employee", "apply range", "read employee", "capture"]);
+    assert.equal(read.lastDateWorked, input.rangeStart);
+    assert.equal(read.lastClockInDate, input.rangeStart);
+    assert.equal(read.complete, true);
+  } finally {
+    document.body.replaceChildren();
+    vi.unstubAllGlobals();
   }
 });

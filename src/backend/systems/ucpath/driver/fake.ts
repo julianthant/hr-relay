@@ -1,3 +1,4 @@
+import { refuseCompensationOperations } from "./compensation-fake.js";
 import { refuseHireOperations } from "./hire-fake.js";
 import { refusePayPathOperations } from "./paypath-fake.js";
 import { EidSchema } from "../../../../rules/identity/ids.js";
@@ -80,6 +81,7 @@ export function createDeterministicUcpathPersonOrgDriver(
   return {
     ...refuseHireOperations(),
     ...refusePayPathOperations(),
+    ...refuseCompensationOperations(),
     ...deterministicContactOperations(contactPage, contactSave),
     ...refuseUnimplementedSmartHrHalf("the Person Org fixture"),
     system: "ucpath",

@@ -1,3 +1,4 @@
+import { refuseCompensationOperations } from "./compensation-fake.js";
 import { refuseHireOperations } from "./hire-fake.js";
 import { refusePayPathOperations } from "./paypath-fake.js";
 import { UcpathTransactionFindingsSchema } from "../../../../models/ui/ucpath-transaction-findings.js";
@@ -91,6 +92,7 @@ function fixtureBase(half: string, fixture: { readonly findings?: UcpathTransact
   return {
     ...refuseHireOperations(),
     ...refusePayPathOperations(),
+    ...refuseCompensationOperations(),
     ...refuseUnimplementedPersonOrgHalf(half),
     system: "ucpath",
     readExactTransaction: () => refuse(half, "readExactTransaction"),

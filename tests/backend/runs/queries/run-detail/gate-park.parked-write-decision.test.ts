@@ -97,6 +97,13 @@ describe("parkedWriteDecision", () => {
     }
   });
 
+  it("names the compensation transaction without offering an absence answer", () => {
+    const decision = parkedWriteDecision({ taskId: "ucpath/submit-compensation", parkedCode: "unknown", readBack: false, acceptsTransactionId: false }, [RECHECK, HELD]);
+    assert.equal(decision.title, "Did the compensation transaction save in UCPath?");
+    assert.equal(decision.context, "Submit did not confirm. Check the employee's PayPath transaction in UCPath.");
+    assert.deepEqual(decision.options.map(({ id }) => id), ["check-again", "saved"]);
+  });
+
   it("omits an answer whose command is not served", () => {
     assert.deepEqual(parkedWriteDecision(TERMINATION, [ABSENT]).options.map(({ id }) => id), ["not-saved"]);
   });

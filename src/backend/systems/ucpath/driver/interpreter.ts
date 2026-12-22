@@ -1,3 +1,4 @@
+import { createCompensationOperations } from "./compensation-operation.js";
 import { createUcpathHireOperations } from "./hire-operation.js";
 import { createUcpathPayPathOperations } from "./paypath-operation.js";
 import { searchPersonMatchOnPage } from "./person-match-operation.js";
@@ -148,6 +149,7 @@ export function createUcpathPersonOrgDriver(
   return {
     ...hire,
     ...paypath,
+    ...createCompensationOperations(assertCurrent, page, clock),
     ...createUcpathContactOperations(assertCurrent, page, clock),
     system: "ucpath",
     searchPersonMatch: async (input) => {
