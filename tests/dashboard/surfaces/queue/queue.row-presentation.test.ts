@@ -132,17 +132,12 @@ it('renders the projected header chips on the row', () => {
   assert.equal(host.querySelector('[title="Check the record"]')?.className, view.chips.warning?.className);
 });
 
-it('pins the explanation of each linked panel kind', () => {
-  const explanations = {
-    run: 'Opening it shows the logs, recorded values, screenshots and operator decisions.',
-    review: "Opening it shows the run's logs and review status.",
-    group: 'Opening it lists the people it holds, attention first, and you can open any one of them from there.',
-    member: 'Opening it walks the set — previous, next, and a checked mark so you keep your place in it.',
-  };
-  const view = rowPresentation(surfaceWith({ status: 'running', linkedRuns: Object.keys(explanations).map((panelKind, index) => ({
+it('names the delegated run each linked panel kind waits on', () => {
+  const kinds = ['run', 'review', 'group', 'member'];
+  const view = rowPresentation(surfaceWith({ status: 'running', linkedRuns: kinds.map((panelKind, index) => ({
     runId: `00000000-0000-4000-8000-00000000142${index}`, partitionDay: '2026-08-03', workflowId: base.workflowId, label: panelKind, panelKind, status: 'running' })) }));
   assert.deepEqual(view.linkedRuns.map(link => link.title),
-    Object.entries(explanations).map(([kind, text]) => `${kind} — this run delegated to it and is waiting on it. ${text}`));
+    kinds.map(kind => `Waiting on ${kind}`));
 });
 
 it('withholds the parked note only while a withheld action is still served', () => {

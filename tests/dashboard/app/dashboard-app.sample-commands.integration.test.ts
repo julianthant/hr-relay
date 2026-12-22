@@ -257,7 +257,7 @@ it.each([
     const help = button("What a name does");
     assert.ok(dialog.contains(help));
     await click(help);
-    assert.match(dialog.textContent ?? "", /It appears on the queue row and in the Run Panel/u);
+    assert.match(dialog.textContent ?? "", /Only changes the name shown in Relay\./u);
     await fillName(field, "Abandoned rename");
   }
   const staleSubmit = button(submit);

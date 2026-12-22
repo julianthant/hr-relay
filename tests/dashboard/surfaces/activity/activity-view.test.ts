@@ -156,7 +156,7 @@ it('a bad range keeps the period control and never echoes the raw value', async 
   await render();
   await act(async () => root?.render(createElement(ActivityReport, { useReport: useActivitySampleReport, today: ACTIVITY_SAMPLE_TODAY, range: 'not-a-range', onRange() {} })));
   assert.doesNotMatch(document.body.textContent, /not-a-range/);
-  assert.match(document.body.textContent, /That date range is not valid/);
+  assert.match(document.body.textContent, /From must be on or before To\./);
   assert(['7d', '30d', '90d'].every(value => document.querySelector(`fieldset input[type="radio"][value="${value}"]`)));
 });
 
@@ -224,7 +224,7 @@ it('a held empty report names its own period until the chosen period arrives', a
   const next = { from: '2026-09-01', to: '2026-09-07' };
   const empty = activitySample(ACTIVITY_SAMPLE_RANGE, 'empty');
   await act(async () => root?.render(createElement(ActivityView, { data: empty, period: samplePeriod(ACTIVITY_SAMPLE_RANGE) })));
-  assert.match(document.body.textContent, /No runs in this periodPick another period/);
+  assert.equal(document.querySelector('[class*="min-h-[60vh]"]')?.textContent, 'No runs in this period');
   await act(async () => root?.render(createElement(ActivityView, { data: empty, period: samplePeriod(next), blocked: true })));
   assert.match(document.body.textContent, new RegExp(`No runs in this period.*${analyticsPeriodLabel(ACTIVITY_SAMPLE_RANGE)}`));
   await act(async () => root?.render(createElement(ActivityView, { data: activitySample(next, 'empty'), period: samplePeriod(next) })));

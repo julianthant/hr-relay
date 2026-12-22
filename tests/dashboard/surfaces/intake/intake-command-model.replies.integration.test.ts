@@ -114,9 +114,9 @@ describe("Intake keeps keyboard focus on a useful place", () => {
     const receiptUrl = `http://intake.test/api/v1/intake/${FIXTURE_INTAKE_MAPPING.intakeSessionId}/commands/${sent[0].commandId}`;
     for (const count of [1, 2]) {
       await press(buttonIn(holder, "Check what happened"));
-      assert.match(holder.textContent ?? "", /Check from the original dashboard session/u);
-      assert.match(holder.textContent ?? "", /Checking never repeats the step/u);
-      assert.match(holder.textContent ?? "", /keep the step on hold and ask for help verifying it/u);
+      assert.match(holder.textContent ?? "", /May or may not be saved\./u);
+      assert.match(holder.textContent ?? "", /Check from the original session/u);
+      assert.match(holder.textContent ?? "", /before repeating it\./u);
       assert.doesNotMatch(holder.textContent ?? "", /Nothing was saved|Relay refused this step/u);
       assert.equal(validate.disabled, true);
       assert.equal(buttonIn(holder, "Check what happened").disabled, false);
@@ -127,7 +127,7 @@ describe("Intake keeps keyboard focus on a useful place", () => {
     await press(buttonIn(holder, "Check what happened"));
     assert.match(holder.textContent ?? "", /Relay refused this step/u);
     assert.match(holder.textContent ?? "", /Nothing was saved/u);
-    assert.doesNotMatch(holder.textContent ?? "", /Check what happened|ask for help verifying it/u);
+    assert.doesNotMatch(holder.textContent ?? "", /Check what happened|May or may not be saved/u);
     assert.equal(validate.disabled, false);
     assert.equal(sent.length, 1);
     assert.deepEqual(reads, [receiptUrl, receiptUrl, receiptUrl]);

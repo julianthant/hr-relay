@@ -1,41 +1,27 @@
-// The served shape determines the ceremony; unsupported shapes must never downgrade to one-click approval.
 import type { RunDetailSectionResponse } from "../../../../models/dashboard/run-detail.js";
 
-/** The served `identity-gate` section, in every state the wire admits. */
 export type IdentityGatePayload =
   Extract<RunDetailSectionResponse, { section: "identity-gate" }>["payload"];
 
-/** The section once the server could describe the gate. */
 export type IdentityGateAvailable = Extract<IdentityGatePayload, { state: "available" }>;
 export type IdentityGateDetail = IdentityGateAvailable["value"];
 
-/** A served candidate: display text and the opaque ref an answer names it by. */
 export type IdentityGateOption = IdentityGateDetail["options"][number];
 
-// Unsupported ceremonies show a blocked refusal beside the evidence rather than throwing during render.
 export type IdentityCeremony =
-  /** `one-click`: one candidate. The confirm block is the ceremony. */
   | { readonly kind: "confirm"; readonly option: IdentityGateOption }
-  /** `choose-a-candidate`: the operator picks which person the document means. */
   | { readonly kind: "choose"; readonly options: readonly IdentityGateOption[] }
-  /** this build cannot describe the ceremony the server asked */
   | { readonly kind: "unsupported"; readonly reason: string };
 
-/** The operator's ANSWER: a served candidate's ref. A typed Employee ID starts a lookup instead and is never an answer. */
 export type IdentityGateAnswer = { readonly decision: "approved"; readonly optionRef: string };
 
-// Exhaustive at compile time; newer server shapes still receive a named runtime refusal.
-function unsupportedShape(shape: never): IdentityCeremony {
+function unsupportedShape(_shape: never): IdentityCeremony {
   return {
     kind: "unsupported",
-    reason: `the server set this decision's ceremony to "${String(shape)}", and this build has no `
-      + "control for it. It is NOT approvable from here — approving under a ceremony nobody "
-      + "implemented is exactly the one-click downgrade ref write-safety §14.6 risk 1 forbids. Resolve this "
-      + "gate from the CLI, or update this dashboard.",
+    reason: "This decision can’t be approved here.",
   };
 }
 
-/** What approval costs, from the SERVER's shape and the served options. */
 export function identityCeremonyFor(gate: IdentityGateDetail): IdentityCeremony {
   switch (gate.approvalShape) {
     case "one-click": {
@@ -66,7 +52,6 @@ export function identityCeremonyFor(gate: IdentityGateDetail): IdentityCeremony 
   }
 }
 
-/** Match kernel answer bounds. */
 export function identityDraftProblem(ceremony: IdentityCeremony, answer: IdentityGateAnswer): string | undefined {
   switch (ceremony.kind) {
     case "unsupported":
@@ -80,7 +65,6 @@ export function identityDraftProblem(ceremony: IdentityCeremony, answer: Identit
   }
 }
 
-/** The served option for a ref, or `undefined` when the review never served it. */
 export function optionFor(
   options: readonly IdentityGateOption[],
   ref: string,

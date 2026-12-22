@@ -244,7 +244,7 @@ describe_m2("the row's accessible name carries the age", () => {
       surface: QueueSurfaceWireSchema_m1.parse({ ...row, linkedRuns: [{ runId: "22222222-2222-4222-8222-222222222222", partitionDay: "2026-08-14", workflowId: "ocr", label: "OCR", status: "awaiting-approval", panelKind: "review" }] }),
       state: { openWells: new Set<string>(), nowIso: NOW }, handlers: { onSelect() {} }, workflowLabelOf: () => "OCR",
     }));
-    assert_m2.match(markup, /Opening it shows the run&#x27;s logs and review status/);
+    assert_m2.match(markup, /title="Waiting on OCR"/);
     assert_m2.doesNotMatch(markup, /starts the review/);
   });
 

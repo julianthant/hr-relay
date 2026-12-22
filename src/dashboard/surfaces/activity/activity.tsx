@@ -51,11 +51,11 @@ export function ActivityReport({ range, onRange, client, today = "", useReport =
       link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     }, error => setNotice({ scope, text: exportFailureText(error) }));
   };
-  const badRange = { state: "unavailable" as const, reason: "That date range is not valid. Pick a period above." };
+  const badRange = { state: "unavailable" as const, reason: "From must be on or before To." };
   if (resolved.refusal && parseActivityRange("", today).refusal) {
     return <section aria-label="Analytics report" className="flex min-w-0 flex-col gap-[var(--ds-space-page-heading-content)] settings-reference-page settings-data-section">
       <PageHeading title="Analytics" />
-      <p role="alert" className="text-body text-ui-danger">That date range is not valid.</p>
+      <p role="alert" className="text-body text-ui-danger">From must be on or before To.</p>
     </section>;
   }
   const period = { range: resolved, today, onRange: (next: ActivityDateRange) => { setNotice(undefined); setSelection(null); onRange(activityRangeValue(next)); } };

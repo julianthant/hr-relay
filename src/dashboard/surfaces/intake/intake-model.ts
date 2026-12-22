@@ -41,11 +41,11 @@ export function intakeStatusAnnouncement(pending: string | null, readFailed: boo
   return reloading ? INTAKE_STATUS_COPY.reloading : undefined;
 }
 
-const CHECK_BODY = "It may or may not have been saved. Check from the original dashboard session. Checking never repeats the step. If the result stays unknown, keep the step on hold and ask for help verifying it.";
+const CHECK_BODY = "May or may not be saved. Check from the original session before repeating it.";
 
 const PROBLEM_TEXT = {
   rejected: ["Relay refused this step", "Nothing was saved. Open Details to read Relay’s reason."],
-  "confirmation-required": ["Relay asked for a confirmation", "Nothing was saved. This screen cannot give that confirmation. Details shows what Relay asked."],
+  "confirmation-required": ["Relay asked for a confirmation", "Nothing was saved. See Details."],
   conflict: ["The session changed elsewhere", "Nothing was saved. Reload the session to see the latest version, then repeat your step if it still applies."],
   superseded: ["Saved, but the session changed again", "Your step was saved, then another change followed. Reload the session to see the latest version."],
   "not-sent": ["This step was not sent", "Nothing was saved. You can do the step again."],
@@ -91,7 +91,7 @@ function problemFacts(problem: CommandProblem): IntakeProblemView["facts"] {
 export function intakeProblemView(problem: CommandProblem): IntakeProblemView {
   if (problem.kind === "unverified" && problem.checkBlocked) return {
     title: "This dashboard session can’t check the earlier step",
-    body: "The step’s result is still unknown. Check from the dashboard session that sent it, or ask for help verifying the result before repeating the step.",
+    body: "Check from the session that sent it before repeating the step.",
     action: "check",
     facts: [],
   };

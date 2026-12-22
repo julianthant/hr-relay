@@ -16,13 +16,8 @@ type IdentityGateDetail,
 
 import { DashboardCommandRequestSchema } from "../../../../../src/rules/commands/commands.js";
 
-
-
-
 const NOW = "2026-08-14T17:00:00.000Z";
-/** The EID the document carries and the run checked. */
 const CHECKED = "10833507";
-/** The person a search on the document's NAME resolves — a different human. */
 const NAME_SEARCH = "10203262";
 
 const runId = (n: number): string =>
@@ -35,18 +30,6 @@ const CONTEXT = { actorId: "local-operator", source: "run-detail" } as const;
 const { ONE_CLICK, CHOOSE, NAME_MISMATCH, gateDetail } =
   createIdentityCeremonyFixtures(NOW, CHECKED, NAME_SEARCH, runId);
 
-
-
-
-/** The three packets the three ceremonies fall out of. */
-
-/** the name agrees, but a search on it resolves a DIFFERENT person */
-
-/** Names that do not match. */
-
-
-
-
 const APPROVE: CommandAction = identityApprovalAction("Approve");
 
 function available(detail: IdentityGateDetail) {
@@ -57,7 +40,6 @@ describe("identityCeremonyFor — the server names the ceremony (ref write-safet
   it("derives the shape from the candidate count: one is a confirm, several are a pick", () => {
     assert.equal(gateDetail(ONE_CLICK).approvalShape, "one-click");
     assert.equal(ONE_CLICK.approvableEids.length, 1);
-    // A name mismatch with two candidates is still a pick, never typed entry.
     for (const packet of [CHOOSE, NAME_MISMATCH]) {
       assert.equal(gateDetail(packet).approvalShape, "choose-a-candidate");
       assert.equal(packet.approvableEids.length, 2);
@@ -75,12 +57,10 @@ describe("identityCeremonyFor — the server names the ceremony (ref write-safet
     const forged = { ...gateDetail(CHOOSE), approvalShape: "type-the-eid" } as unknown as IdentityGateDetail;
     const ceremony = identityCeremonyFor(forged);
     assert.equal(ceremony.kind, "unsupported");
-    assert.match(ceremony.kind === "unsupported" ? ceremony.reason : "", /type-the-eid/);
+    assert.match(ceremony.kind === "unsupported" ? ceremony.reason : "", /^This decision can’t be approved here\.$/u);
   });
 
   it("REFUSES a packet whose shape and candidate count contradict each other", () => {
-    // The server states both facts. When they disagree only the server can say
-    // which it meant, so this reports the contradiction rather than guessing.
     const oneClickTwoOptions = { ...gateDetail(CHOOSE), approvalShape: "one-click" } as IdentityGateDetail;
     const chooseOneOption = { ...gateDetail(ONE_CLICK), approvalShape: "choose-a-candidate" } as IdentityGateDetail;
     for (const [gate, diagnostic] of [
@@ -103,6 +83,11 @@ describe("identityDraftProblem — only a served candidate can be sent", () => {
     assert.match(identityDraftProblem(ceremony, { decision: "approved", optionRef: "" }) ?? "", /Pick which candidate/);
     assert.match(identityDraftProblem(ceremony, { decision: "approved", optionRef: UNSERVED_REF }) ?? "", /Pick which candidate/);
     assert.equal(identityDraftProblem(ceremony, { decision: "approved", optionRef: detail.options[1].ref }), undefined);
+  });
+
+  it("never takes a typed Employee ID as the answer to a choice", () => {
+    const ceremony = identityCeremonyFor(gateDetail(CHOOSE));
+    assert.equal(identityDraftProblem(ceremony, { decision: "approved", optionRef: NAME_SEARCH }), "Pick which candidate the separation document means.");
   });
 
   it("carries the unsupported reason through as the problem, so the send stays blocked", () => {

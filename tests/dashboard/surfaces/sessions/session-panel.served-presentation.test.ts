@@ -71,7 +71,7 @@ it.each(["outside-day", "empty", "skipped", "cancelled"] as const)("keeps the se
   const pipeline = scenario === "empty" ? [] : [{ id: "served-step", label: "Served step", state: scenario === "outside-day" ? "active" : scenario }];
   h.setDay(DashboardDayWireSchema.parse({ ...h.day(), workerCards: [{ ...h.day().workerCards[0], state: "running", currentRun: { state: "present", runId: row.runId, traceId: row.traceId } }],
     queueSurfaces: scenario === "outside-day" ? [] : [{ ...row, pipeline }] }));
-  const reason = scenario === "outside-day" ? "Run timeline is not served on this day" : scenario === "empty" ? "No steps are served for this run" : "The current timeline contains states unavailable in this view";
+  const reason = scenario === "outside-day" ? "Timeline unavailable" : scenario === "empty" ? "No steps recorded" : "Timeline can’t be shown here";
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   try {
     await act(async () => root.render(createElement(SessionPanelWithToasts, { catalog, binding: h.binding(), open: true, onOpenChange() {} })));
@@ -95,11 +95,11 @@ it("retains valid current-run timelines and ordinary no-run phases without rende
     await act(async () => render()); assert.equal(host.querySelector('[role="progressbar"]') === null, true);
     const served = sessionsFromDay(h.day(), catalog, now); assert(served.state === "ready");
     assert.deepEqual(served.workers[0].timeline, [{ id: "served-active", label: "Served active step", state: "active" }]);
-    assert.doesNotMatch(host.textContent ?? "", /Run timeline is not served|No steps are served|states unavailable/);
+    assert.doesNotMatch(host.textContent ?? "", /Timeline unavailable|No steps recorded|Timeline can’t be shown here/);
     for (const state of ["idle", "starting", "running", "waiting", "paused"] as const) {
       h.setDay(DashboardDayWireSchema.parse({ ...h.day(), workerCards: [{ ...card, state, currentRun: { state: "absent", reason: "No current claimed run" } }] }));
       await act(async () => render());
-      assert.doesNotMatch(host.textContent ?? "", /No current claimed run|Run timeline is not served|No steps are served|states unavailable/);
+      assert.doesNotMatch(host.textContent ?? "", /No current claimed run|Timeline unavailable|No steps recorded|Timeline can’t be shown here/);
       assert.equal(host.querySelector('[role="progressbar"]') === null, true);
       if (state === "idle") { assert.match(host.textContent ?? "", /Idle/); assert.match(host.textContent ?? "", /No run assigned/); }
       if (state === "starting") assert.match(host.textContent ?? "", /Starting.*No run assigned/s);

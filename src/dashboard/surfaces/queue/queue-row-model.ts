@@ -34,13 +34,6 @@ const rowChip = (tone: RowChipTone, extra?: string): string =>
     extra,
   );
 
-const PANEL_EXPLANATION: Record<QueueSurfaceWire["panelKind"], string> = {
-  run: "Opening it shows the logs, recorded values, screenshots and operator decisions.",
-  review: "Opening it shows the run's logs and review status.",
-  group: "Opening it lists the people it holds, attention first, and you can open any one of them from there.",
-  member: "Opening it walks the set — previous, next, and a checked mark so you keep your place in it.",
-};
-
 const SUBLINE_TONE: Record<ProposedStatus, string> = {
   waiting: "text-ui-info",
   failed: "text-ui-danger",
@@ -65,7 +58,7 @@ export function linkedRunPresentation(link: LinkedRunWire) {
   return {
     link,
     status: dsStatusOf(link.status),
-    title: `${link.label} — this run delegated to it and is waiting on it. ${PANEL_EXPLANATION[link.panelKind]}`,
+    title: `Waiting on ${link.label}`,
   };
 }
 
@@ -96,10 +89,10 @@ function testChip(surface: QueueSurfaceWire, batch: QueueBatch | undefined) {
 
 function rehearsalChip(surface: QueueSurfaceWire, batch: QueueBatch | undefined) {
   if (batch === undefined) {
-    return surface.dryRun ? { title: "Dry run — this rehearsal reads the systems and writes nothing." } : undefined;
+    return surface.dryRun ? { title: "Dry run: nothing is written." } : undefined;
   }
   return batch.members.some(member => member.dryRun)
-    ? { title: "Includes dry-run people — rehearsals read the systems and write nothing." } : undefined;
+    ? { title: "Includes dry-run people. Nothing is written for them." } : undefined;
 }
 
 function resumeWithheld({ pauseControl }: QueueSurfaceWire): boolean {
