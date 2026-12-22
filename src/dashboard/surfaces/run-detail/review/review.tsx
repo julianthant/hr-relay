@@ -10,17 +10,20 @@ import { cn } from "../../../lib/class-names.js";
 import { useProgressiveCount } from "./review-progressive.js";
 import { ocrReviewCards } from "./review-model.js";
 import { approvalSummary, reviewActions, type OcrEditor } from "./review-approval-model.js";
-import { useReviewFocus } from "./review-focus-model.js";
+import { refocusRecord, useReviewFocus } from "./review-focus-model.js";
 import { ReviewRecordCard } from "./review-record-card.js";
 import { ReviewSourcePreview } from "./review-source-preview.js";
 import { reviewPageChange, type RecordReviewActions, type RecordReviewCard, type RecordReviewProps } from "./review-record-model.js";
 
 function renderNotices(resource: OcrEditor) {
-  const recover = resource.check ?? resource.reload;
+  const recover = resource.check ?? resource.reload, { repairRecordId } = resource;
   return <>
     {resource.state === "failed" ? <FailureNotice sentence={`Review unavailable: ${resource.error}`} /> : resource.state === "loading" ? <Badge tone="neutral">Refreshing</Badge> : undefined}
     {resource.feedback && <Notice tone="warning" title={resource.feedback} />}
-    {resource.feedback && recover && <Button variant="secondary" className="self-start" onClick={recover}>{resource.check ? "Check result" : "Discard local changes"}</Button>}
+    {resource.feedback && recover && <Button variant="secondary" className="self-start" onClick={event => {
+      recover();
+      if (repairRecordId !== undefined) refocusRecord(event.currentTarget.parentElement, repairRecordId);
+    }}>{resource.check ? "Check result" : "Discard local changes"}</Button>}
   </>;
 }
 
@@ -84,7 +87,8 @@ function ReviewFooter({ cards, approval, disabled, actions, refocus }: {
 function focusStaysInReview(review: HTMLElement, target: EventTarget | null): boolean {
   if (!(target instanceof Node)) return false;
   if (review.contains(target)) return true;
-  const listId = target instanceof Element ? target.closest('[role="listbox"]')?.id : undefined;
+  const listId = target instanceof Element
+    ? target.closest('[data-slot="select-content"]')?.querySelector('[role="listbox"]')?.id : undefined;
   return Boolean(listId && Array.from(review.querySelectorAll('[aria-haspopup="listbox"][aria-controls]'))
     .some(trigger => trigger.getAttribute("aria-controls") === listId));
 }

@@ -102,7 +102,10 @@ it("discards only the waiting record's draft, then saves the other record's edit
   await act(async () => changeInput(second, "contact.name", "Updated Fixture Contact"));
   await saveEdits();
   assert.equal(world.commands.length, 0);
-  await act(async () => button(host, "Discard local changes").click());
+  const discard = button(host, "Discard local changes");
+  discard.focus();
+  await act(async () => { discard.click(); await vi.advanceTimersByTimeAsync(1); });
+  assert.equal(document.activeElement === first.querySelector("[data-ocr-review-heading]"), true);
   assert.equal(addressMode(first).dataset.value, "explicit");
   await saveEdits();
   assert.equal(world.commands.length, 1);
@@ -316,4 +319,79 @@ it("keeps the conflict visible when the correction save is refused", async () =>
   assert.equal(button(host, "Approve records").disabled, true);
   assert.ok(button(host, "Discard local changes"));
   assert.equal(world.page().ocr?.approvedSnapshots.length, 0);
+});
+
+type ShownAddress = Readonly<{ kind: "explicit" | "same-as-employee"; address1: string; address2: string; country: string }>;
+const SEPARATE: ShownAddress = { kind: "explicit", address1: "1 Example Street", address2: "Unit 2", country: "Canada" };
+const EMPLOYEE: ShownAddress = { kind: "same-as-employee", address1: "2 Example Street", address2: "Unit 3", country: "United States" };
+const typeAddress = (row: HTMLElement, key: string, value: string) => act(async () => changeInput(row, `contactAddress.fields.${key}`, value));
+const MODE_SWITCHES = [
+  { edits: "Address 2 is retyped for the employee address", shown: EMPLOYEE,
+    send: (row: HTMLElement) => typeAddress(row, "address2", "Unit 3"),
+    during: async (row: HTMLElement) => {
+      await chooseAddressMode(row, "same-as-employee");
+      await typeAddress(row, "address2", "Unit 3");
+      await typeAddress(row, "country", "United States");
+    } },
+  { edits: "the employee address is switched back", shown: SEPARATE,
+    send: (row: HTMLElement) => chooseAddressMode(row, "same-as-employee"), during: (row: HTMLElement) => chooseAddressMode(row, "explicit") },
+  { edits: "the mode is switched away and back", shown: SEPARATE,
+    send: (row: HTMLElement) => typeAddress(row, "address2", "Unit 3"),
+    during: async (row: HTMLElement) => { await chooseAddressMode(row, "same-as-employee"); await chooseAddressMode(row, "explicit"); } },
+];
+
+function assertShown(row: HTMLElement, { kind, ...fields }: ShownAddress) {
+  assert.equal(addressMode(row).dataset.value, kind);
+  for (const [key, value] of Object.entries(fields)) assert.equal(row.querySelector<HTMLInputElement>(`input[name="contactAddress.fields.${key}"]`)?.value, value);
+}
+
+it.each(MODE_SWITCHES.flatMap(change => (["confirmed", "refused", "unknown"] as const).map(reply => ({ ...change, reply }))))(
+  "saves the address on screen when $edits during a save that is $reply", async ({ shown, send, during, reply }) => {
+    const world = editorWorld(reply === "unknown", true, undefined, true), host = await mountEditor(world), row = reviewRow(host, 0);
+    await act(async () => world.externalChange({ "employee.address1": "2 Example Street" }));
+    if (reply === "refused") world.rejectNextSave();
+    const release = world.holdReplies();
+    world.pauseRefresh();
+    await send(row);
+    await saveEdits();
+    assert.equal(world.commands.length, 1);
+    await during(row);
+    assertShown(row, shown);
+    await act(async () => release());
+    await saveEdits();
+    assertShown(row, shown);
+    assert.equal(world.commands.length, 1);
+    if (reply === "unknown") await act(async () => button(host, "Check result").click());
+    await act(async () => world.resumeRefresh());
+    await saveEdits();
+    if (reply === "refused") {
+      assert.ok(button(host, "Discard local changes"));
+      await act(async () => changeInput(row, "contact.name", "Updated Fixture Contact"));
+    }
+    await saveEdits();
+    assert.equal(world.commands.length, 2);
+    const { kind, ...fields } = shown;
+    assert.deepEqual(world.page().ocr?.revision.records[0].contactAddress, { kind, fields: { city: null, state: null, postalCode: null, ...fields } });
+    assertShown(row, shown);
+  });
+
+it("keeps following the form section after a mode choice until the reviewed address is saved", async () => {
+  const world = editorWorld(false, true, undefined, true), host = await mountEditor(world), row = reviewRow(host, 0);
+  await chooseAddressMode(row, "same-as-employee");
+  await act(async () => changeInput(row, "employee.address1", "3 Example Street"));
+  assertShown(row, { kind: "same-as-employee", address1: "3 Example Street", address2: "", country: "" });
+  await saveEdits();
+  assert.equal(world.page().ocr?.revision.records[0].contactAddress?.fields.address1, "3 Example Street");
+});
+
+it("waits for autosave when focus moves to the open mode list's popup", async () => {
+  const world = editorWorld(false, true, undefined, true), host = await mountEditor(world), row = reviewRow(host, 0);
+  await typeAddress(row, "address2", "Unit 3");
+  await act(async () => addressMode(row).click());
+  const popup = document.querySelector<HTMLElement>('[data-slot="select-content"][data-open]');
+  assert.ok(popup);
+  await act(async () => row.querySelector('input[name="contactAddress.fields.address2"]')?.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: popup })));
+  assert.equal(world.commands.length, 0);
+  await saveEdits();
+  assert.equal(world.commands.length, 1);
 });

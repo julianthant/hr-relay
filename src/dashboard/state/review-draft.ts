@@ -9,7 +9,7 @@ import type { CommandOutcome } from "../app/commands/command-executor.js";
 import { commandAttemptView } from "../app/commands/command-outcome.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { DashboardClient } from "../client/index.js";
-import { assertContactAddressRepair, contactSelectionBlockers } from "../surfaces/run-detail/review/review-contact-address.js";
+import { assertContactAddressRepair, contactSelectionBlockers, unsavedReviewValues } from "../surfaces/run-detail/review/review-contact-address.js";
 import { correctedOcrRecord, supportsContactAddressReview } from "../surfaces/run-detail/review/review-model.js";
 import { hasReviewDraft, type ReviewCapture, type ReviewDraft, type ReviewMemory } from "./ocr-review-command-state.js";
 
@@ -31,7 +31,7 @@ export function reviewAttemptState(outcome: CommandOutcome): "uncertain" | "conf
 
 function remainingDraft(draft: ReviewDraft, captured: ReviewCapture | undefined, revision: number): ReviewDraft | undefined {
   const fields = Object.fromEntries(Object.entries(draft.fields).flatMap(([id, values]) => {
-    const remaining = Object.fromEntries(Object.entries(values).filter(([key, value]) => captured?.fields[id]?.[key] !== value));
+    const remaining = unsavedReviewValues(values, captured?.fields[id]);
     return Object.keys(remaining).length > 0 ? [[id, remaining]] : [];
   }));
   const includes = Object.fromEntries(Object.entries(draft.includes).filter(([id, value]) => captured?.includes[id] !== value));

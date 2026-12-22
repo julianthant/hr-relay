@@ -38,7 +38,8 @@ function updateReviewField(memory: ReviewMemory, revision: OcrReviewRevision, { 
 }): void {
   const { draft, attempt } = memory;
   const waitingId = waitingRepairRecord(memory);
-  const record = key === "contactAddress.kind" ? revision.records.find(candidate => candidate.recordId === recordId) : undefined;
+  const record = revision.records.find(candidate => candidate.recordId === recordId);
+  if (record === undefined) throw new Error("RUN_REVIEW_RECORD_UNAVAILABLE");
   const fields = editContactAddressDraft(record, draft?.fields[recordId] ?? {}, key, value);
   memory.draft = { revision: draft?.revision ?? revision.revision, includes: draft?.includes ?? {},
     fields: { ...draft?.fields, [recordId]: { ...fields, [key]: value } } };
@@ -108,7 +109,7 @@ function discardRepair(memory: ReviewMemory, recordId: string, scheduleSave: () 
 function reviewRecovery(memory: ReviewMemory, page: ReviewPage | undefined, facts: ReturnType<typeof reviewFacts>, scheduleSave: () => void) {
   const waitingId = facts.conflict ? undefined : waitingRepairRecord(memory);
   const position = (page?.ocr?.revision.records.findIndex(record => record.recordId === waitingId) ?? -1) + 1;
-  return { feedback: reviewFeedback(memory, facts, position),
+  return { feedback: reviewFeedback(memory, facts, position), repairRecordId: waitingId,
     reload: waitingId === undefined ? reviewReload(memory, facts.conflict) : () => discardRepair(memory, waitingId, scheduleSave) };
 }
 

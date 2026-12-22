@@ -11,6 +11,7 @@ const formAddressKeys = ["address1", "city", "state", "postalCode"] as const;
 const conflictPrompt = "Make Reviewed contact address match the address under Emergency Information or Employee.";
 const modeKey = "contactAddress.kind";
 const fieldKey = (key: string) => `contactAddress.fields.${key}`;
+const formPath = (mode: string | undefined, key: string) => `${mode === "same-as-employee" ? "employee" : "contact"}.${key}`;
 
 export class ContactAddressDraftIncomplete extends Error {
   constructor(code: "RUN_REVIEW_CONTACT_ADDRESS_MODE_REQUIRED" | "RUN_REVIEW_CONTACT_ADDRESS_CONFLICT", readonly prompt: string) {
@@ -36,7 +37,7 @@ function addressText(record: OcrReviewRecord, key: typeof keys[number], values: 
   const mode = values[modeKey];
   if (saved !== undefined && (mode === undefined || mode === saved.kind)) return saved.fields[key] ?? "";
   if (key === "country" || key === "address2") return "";
-  const path = `${mode === "same-as-employee" ? "employee" : "contact"}.${key}`;
+  const path = formPath(mode, key);
   return values[path] ?? readAddress(record, path);
 }
 
@@ -57,14 +58,29 @@ export function assertContactAddressRepair(values: Values, correction: Pick<OcrR
   }
 }
 
-function addressMode(record: OcrReviewRecord | undefined, draft: Values): string {
-  return draft[modeKey] ?? (record === undefined || contradictoryAddress(record) ? "" : record.contactAddress?.kind ?? "");
+function addressMode(record: OcrReviewRecord, draft: Values): string {
+  return draft[modeKey] ?? (contradictoryAddress(record) ? "" : record.contactAddress?.kind ?? "");
 }
 
-export function editContactAddressDraft(record: OcrReviewRecord | undefined, draft: Values, key: string, value: string): Values {
-  if (key !== modeKey) return draft;
+function followFormAddress(record: OcrReviewRecord, draft: Values, path: string, value: string): Values {
+  const mode = draft[modeKey];
+  const key = formAddressKeys.find(candidate => path === formPath(mode, candidate));
+  if (mode === undefined || mode === record.contactAddress?.kind || key === undefined
+    || draft[fieldKey(key)] !== (draft[path] ?? readAddress(record, path))) return draft;
+  return { ...draft, [fieldKey(key)]: value };
+}
+
+export function editContactAddressDraft(record: OcrReviewRecord, draft: Values, path: string, value: string): Values {
+  if (path !== modeKey) return followFormAddress(record, draft, path, value);
   const previous = addressMode(record, draft);
-  return previous === "" || previous === value ? draft : Object.fromEntries(Object.entries(draft).filter(([path]) => !contactAddressPath(path)));
+  const kept = previous === "" || previous === value ? draft : Object.fromEntries(Object.entries(draft).filter(([key]) => !contactAddressPath(key)));
+  const next = { ...kept, [modeKey]: value };
+  return { ...next, ...Object.fromEntries(keys.map(key => [fieldKey(key), kept[fieldKey(key)] ?? addressText(record, key, next)])) };
+}
+
+export function unsavedReviewValues(draft: Values, sent: Values = {}): Record<string, string> {
+  const modeChanged = draft[modeKey] !== sent[modeKey];
+  return Object.fromEntries(Object.entries(draft).filter(([path, value]) => sent[path] !== value || modeChanged && contactAddressPath(path)));
 }
 
 export function contactAddressFields(record: OcrReviewRecord, draft: Values = {}): ReviewField[] {
