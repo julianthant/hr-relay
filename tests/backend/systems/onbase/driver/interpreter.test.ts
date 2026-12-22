@@ -8,7 +8,12 @@ import { fakeOnbasePage } from "../../../../support/helpers/browser/fake-onbase-
 import { mintMutationCapability } from "../../../../../src/workflow-kit/mutation-capability.js";
 import { FingerprintSchema, PositiveIntSchema } from "../../../../../src/rules/identity/ids.js";
 
-const pdf = (label: string) => Buffer.from(`%PDF-1.4\n${label}\n%%EOF\n`);
+const pdf = (label: string) => Buffer.from(`%PDF-1.4\n${label}\nstartxref\n0\n%%EOF\n`);
+const linearizedPdf = (label: string) => Buffer.from(`%PDF-1.4\n${label}\nstartxref\n0\n%%EOF\ntrailer\nstartxref\n0\n%%EOF\n`);
+const truncatedLinearizedPdf = (label: string) => {
+  const full = linearizedPdf(label), firstEof = full.indexOf("%%EOF") + 5;
+  return full.subarray(0, firstEof + 8);
+};
 const bytes = pdf("one selected scanned page"), target = OnbaseTargetSchema.parse({ ...ONBASE_EXAMPLE_TARGET, pageSha256: createHash("sha256").update(bytes).digest("hex") });
 const clock = manualClock(new Date("2026-11-02T12:00:00Z"));
 const capability = () => mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => 30_000);
@@ -114,6 +119,24 @@ describe("OnBase semantic import driver", () => {
     assert.equal((await world({ saved, ...options }).driver.lookupDocuments(input)).state, "unknown");
     await assert.rejects(world({ saved, ...options }).driver.readSavedImport(target), OnbaseImportError);
     assert.equal((await world({ saved: [{ ...saved[0], bytes: pdf("other page") }], ...options }).driver.lookupDocuments(input)).state, "unknown");
+  });
+
+  it("treats a linearized PDF truncated after an earlier EOF and lacking Content-Length as unknown", async () => {
+    const input = { emplId: target.ucpathId, pageSha256: target.pageSha256 };
+    const truncated = truncatedLinearizedPdf("one selected scanned page");
+    const other = truncatedLinearizedPdf("other page");
+    assert.equal(truncated.includes(Buffer.from("%%EOF")), true);
+    assert.equal(truncated.subarray(-5).equals(Buffer.from("%%EOF")), false);
+    assert.equal((await world({ saved: [{ id: "1", eid: target.ucpathId, bytes: truncated }], omitContentLength: true }).driver.lookupDocuments(input)).state, "unknown");
+    await assert.rejects(world({ saved: [{ id: "1", eid: target.ucpathId, bytes: truncated }], omitContentLength: true }).driver.readSavedImport(target), OnbaseImportError);
+    assert.equal((await world({ saved: [{ id: "1", eid: target.ucpathId, bytes: other }], omitContentLength: true }).driver.lookupDocuments(input)).state, "unknown");
+  });
+
+  it("accepts a complete PDF whose Content-Length is the encoded size", async () => {
+    const saved = [{ id: "1", eid: target.ucpathId, bytes }];
+    const input = { emplId: target.ucpathId, pageSha256: target.pageSha256 };
+    assert.deepEqual(await world({ saved, encodedPdf: true }).driver.lookupDocuments(input), { state: "exact-page-present", comparisonMode: "exact-page", matches: 1 });
+    assert.equal((await world({ saved, encodedPdf: true }).driver.readSavedImport(target)).state, "present");
   });
 
   it("fails revoked authority and foreign application routes before page actions", async () => {

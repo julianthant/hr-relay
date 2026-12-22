@@ -123,6 +123,34 @@ describe("selected physical row preview", () => {
     expect(workbookRowLookupText(rows[0], preview)).toBe("10000001");
   });
 
+  it("keeps each worksheet row's own problem when two sheets share a label", () => {
+    const surface = InputRunSurfaceSchema.parse(onbaseLookupInputSurface);
+    const table = [
+      { sheetId: "alpha", rowId: "blank", sourceLabel: "People · Row 1", key: { state: "unavailable" as const, reason: "key-blank" as const } },
+      { sheetId: "alpha", rowId: "row-2", sourceLabel: "People · Row 2", key: { state: "available" as const, value: "10000001" } },
+      { sheetId: "beta", rowId: "row-2", sourceLabel: "People · Row 2", key: { state: "available" as const, value: "not-an-eid" } },
+      { sheetId: "beta", rowId: "row-3", sourceLabel: "People · Row 3", key: { state: "available" as const, value: "10000002" } },
+    ];
+    const rowsToRun = table.filter(choice => choice.key.state === "available");
+    const preview = previewWorkbookRows(surface, rowsToRun);
+    expect(preview.refusedIndexes).toEqual([1]);
+    expect(runnableWorkbookRows(rowsToRun, preview).map(row => row.rowId)).toEqual(["row-2", "row-3"]);
+    expect(workbookRowLookupText(table[0], preview)).toBe("Skipped: The lookup key is blank.");
+    expect(workbookRowLookupText(table[1], preview)).toBe("10000001");
+    expect(workbookRowLookupText(table[2], preview)).toBe("Skipped: Enter an employee ID (eight digits beginning 10).");
+    expect(workbookRowLookupText(table[3], preview)).toBe("10000002");
+  });
+
+  it("keeps a multi-line row problem intact on that row", () => {
+    const surface = structuredClone(rowSurface);
+    delete surface.typedInput;
+    surface.parser.unmatched = "Enter a valid email.\nUse one address.";
+    const row = { sheetId: "first", rowId: "next", sourceLabel: "First sheet · Row 4", key: { state: "available" as const, value: "bad-email" } };
+    const preview = previewWorkbookRows(InputRunSurfaceSchema.parse(surface), [row], { mode: "new-hire" });
+    expect(preview.problem).toContain("Use one address.");
+    expect(workbookRowLookupText(row, preview)).toBe("Skipped: Enter a valid email.\nUse one address.");
+  });
+
   it("uses exactly the declared inputField and refuses a mode parser emitting a different field", () => {
     const choices = workbookRowChoices(workbook(), "email", "first");
     const surface = structuredClone(rowSurface);

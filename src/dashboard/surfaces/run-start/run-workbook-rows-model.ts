@@ -80,15 +80,18 @@ export function previewWorkbookRows(surface: InputRunSurface, rows: readonly Wor
   const submissions: RunInputPreview["submissions"][number][] = [];
   const problems: string[] = [];
   const refusedIndexes: number[] = [];
+  const rowProblems: { sheetId: string; rowId: string; text: string }[] = [];
   for (const [index, row] of rows.entries()) {
     const result = previewWorkbookRow(surface, surface.workbookRows.inputField, row, draft);
     if (typeof result === "string") {
       problems.push(`${row.sourceLabel}: ${result}`);
       refusedIndexes.push(index);
+      rowProblems.push({ sheetId: row.sheetId, rowId: row.rowId, text: result });
     } else submissions.push(result.submission);
   }
   return { entries, submissions, problem: problems.length > 0 ? problems.join("\n") : null,
-    ...(refusedIndexes.length === 0 ? {} : { refusedIndexes }) };
+    ...(refusedIndexes.length === 0 ? {} : { refusedIndexes }),
+    ...(rowProblems.length === 0 ? {} : { rowProblems }) };
 }
 
 export function runnableWorkbookRows(rows: readonly WorkbookRowChoice[], preview: RunInputPreview): readonly WorkbookRowChoice[] {
@@ -99,8 +102,8 @@ export function runnableWorkbookRows(rows: readonly WorkbookRowChoice[], preview
 
 export function workbookRowLookupText(choice: WorkbookRowChoice, preview: RunInputPreview): string {
   if (choice.key.state === "unavailable") return `Skipped: ${WORKBOOK_ROW_UNAVAILABLE_TEXT[choice.key.reason]}`;
-  const line = preview.problem?.split("\n").find(item => item.startsWith(`${choice.sourceLabel}: `));
-  return line === undefined ? choice.key.value : `Skipped: ${line.slice(choice.sourceLabel.length + 2)}`;
+  const problem = preview.rowProblems?.find(item => item.sheetId === choice.sheetId && item.rowId === choice.rowId)?.text;
+  return problem === undefined ? choice.key.value : `Skipped: ${problem}`;
 }
 
 export function workbookRowsRunCount(rows: readonly WorkbookRowChoice[], preview: RunInputPreview): number {

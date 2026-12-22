@@ -129,9 +129,20 @@ async function searchSaved({ page, run, open, selection }: Controls, target: Pic
   return { viewer, filters };
 }
 
+function pdfBodyEnd(body: Buffer): number {
+  let end = body.length;
+  while (end > 0) {
+    const value = body[end - 1];
+    if (value !== 0x00 && value !== 0x09 && value !== 0x0a && value !== 0x0c && value !== 0x0d && value !== 0x20) break;
+    end -= 1;
+  }
+  return end;
+}
+
 function completeSavedPdf(bytes: Uint8Array): boolean {
-  const body = Buffer.from(bytes);
-  return body.subarray(0, 5).equals(Buffer.from("%PDF-")) && body.includes(Buffer.from("%%EOF"));
+  const body = Buffer.from(bytes), end = pdfBodyEnd(body);
+  if (end < 10 || !body.subarray(0, 5).equals(Buffer.from("%PDF-")) || !body.subarray(end - 5, end).equals(Buffer.from("%%EOF"))) return false;
+  return body.subarray(Math.max(0, end - 1024), end - 5).includes(Buffer.from("startxref"));
 }
 
 function declaredPdfLength(headers: Record<string, string>): number | undefined {
@@ -139,6 +150,11 @@ function declaredPdfLength(headers: Record<string, string>): number | undefined 
   if (raw === undefined) return undefined;
   if (!/^\d+$/u.test(raw) || !Number.isSafeInteger(Number(raw))) throw new OnbaseImportError("saved-pdf-unreadable");
   return Number(raw);
+}
+
+function encodedPdfBody(headers: Record<string, string>): boolean {
+  const encoding = headers["content-encoding"]?.trim().toLowerCase();
+  return encoding !== undefined && encoding !== "" && encoding !== "identity";
 }
 
 async function matchesPdf({ page, run, requireApp }: Controls, row: Locator, target: Pick<OnbaseTarget, "pageSha256">) {
@@ -151,7 +167,8 @@ async function matchesPdf({ page, run, requireApp }: Controls, row: Locator, tar
     const headers = response.headers();
     if (response.status() !== 200 || headers["content-type"]?.split(";")[0]?.trim() !== "application/pdf") throw new OnbaseImportError("saved-pdf-unreadable");
     const bytes = await run(() => response.body()), declared = declaredPdfLength(headers);
-    if ((declared !== undefined && declared !== bytes.length) || !completeSavedPdf(bytes)) throw new OnbaseImportError("saved-pdf-unreadable");
+    const lengthMismatch = !encodedPdfBody(headers) && declared !== undefined && declared !== bytes.length;
+    if (lengthMismatch || !completeSavedPdf(bytes)) throw new OnbaseImportError("saved-pdf-unreadable");
     return digest(bytes) === target.pageSha256;
   } finally { await response.dispose(); }
 }
