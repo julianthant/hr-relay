@@ -16,7 +16,7 @@ import { createTimelineEmitter } from "../events/timeline-emitter.js";
 import type { ProfileDatabaseBinding } from "../../../models/profiles/profile.js";
 import { deriveStableUuid } from "../../../rules/identity/stable-uuid.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
-import { CURRENT_AUTHORITY_SCHEMA_VERSION, OCR_SEARCH_TERMS_COLUMN_SQL, RUN_PAUSE_ORIGIN_BACKFILL_SQL, RUN_SEARCH_ADMISSION_BACKFILL_SQL, RUN_STATE_FACTS_BACKFILL_SELECT } from "./migrations.js";
+import { CURRENT_AUTHORITY_SCHEMA_VERSION, INTEGRITY_CHECK_NOTICES_DELETE_SQL, OCR_SEARCH_TERMS_COLUMN_SQL, RUN_PAUSE_ORIGIN_BACKFILL_SQL, RUN_SEARCH_ADMISSION_BACKFILL_SQL, RUN_STATE_FACTS_BACKFILL_SELECT } from "./migrations.js";
 import { initialFailureColumns, initialNotificationColumns } from "./native-record-row.js";
 import { backupReadOnlyDatabase, openReadOnlyDatabase } from "./readonly-authority-snapshot.js";
 import { runRecordColumns, runRecordFromRow } from "./run-record-row.js";
@@ -371,8 +371,7 @@ export const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, f
     backfillRunSearchOcrSubjects(archive);
   },
   41: upgradeArchivedSettings,
-  42: () => undefined,
-  43: () => undefined,
+  42: () => undefined, 43: () => undefined,
   44: upgradeArchivedSettings,
   45: archive => { for (const statement of RUN_SEARCH_FTS_MIGRATION.statements) archive.exec(statement); },
   46: () => undefined,
@@ -431,6 +430,7 @@ function upgradeHistoryArchive(native: DatabaseSync, path: string, binding: Prof
           createHistoryTable(archive, name, columns);
         }
       }
+      if (start.format !== archiveFormat) archive.exec(INTEGRITY_CHECK_NOTICES_DELETE_SQL);
       for (const index of missingNativeIndexes(native, archive)) archive.exec(index);
       archive.prepare("UPDATE history_header SET schema_version=?,format=?").run(version, archiveFormat);
       archive.exec("COMMIT");

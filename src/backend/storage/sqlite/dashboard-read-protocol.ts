@@ -5,6 +5,7 @@ import type { AuthorityTableName } from "../../../models/config/authority.js";
 import { ErrorCatalogCodeSchema } from "../../../models/failures/error-catalog.js";
 import { serializeErrorCauses } from "../../../models/failures/error-origins.js";
 import { ModelFrameSchema } from "./read-model/model-protocol.js";
+import { refusalDetailOf } from "./read-model/refusal-cause.js";
 import type { AuthorityDatabase } from "./authority-database.js";
 import { ReadLaneNameSchema, type ReadLaneName, type ReadLaneStart, type readLaneLogSources } from "./read-lane-admission.js";
 
@@ -173,6 +174,8 @@ function cataloguedReadCause(error: Error): ReadCauseCode | undefined {
 
 export class ReadLaneReadError extends Error {
   constructor(message: string, readonly code?: ReadCauseCode) { super(message); this.name = "ReadLaneReadError"; }
+
+  static causeDetail(error: unknown): string | undefined { return refusalDetailOf(error); }
 
   static causeCode(error: unknown, fallback: ReadCauseCode = "ROW_REFUSAL_UNDESCRIBED"): ReadCauseCode {
     if (fallback === "SCHEMA_INVALID") return fallback;
