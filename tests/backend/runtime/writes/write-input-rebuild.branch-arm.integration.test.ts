@@ -47,15 +47,13 @@ function refusedAs(category: WriteCommitInputRebuildError["failure"]["category"]
 
 type Damage = (world: BranchWorld) => Partial<AuthorityDatabase["authority"]>;
 
-type RecordedCheckpoint = TimelineEventRecord & { payload: Extract<TimelineEventRecord["payload"], { kind: "checkpoint-recorded" }> };
+type CheckpointPayload = Extract<TimelineEventRecord["payload"], { kind: "checkpoint-recorded" | "checkpoint-replayed" }>;
+type EditHistory = (event: TimelineEventRecord, payload: CheckpointPayload, intent: BranchWorld["intent"]) => readonly TimelineEventRecord[];
 
-function isRecordedCheckpoint(event: TimelineEventRecord): event is RecordedCheckpoint {
-  return event.payload.kind === "checkpoint-recorded";
-}
-
-function editedHistory(edit: (event: RecordedCheckpoint, intent: BranchWorld["intent"]) => readonly TimelineEventRecord[]): Damage {
+function editedHistory(edit: EditHistory): Damage {
   return ({ h: { database: { authority: { timelineEvents } } }, intent }) => ({ timelineEvents: { ...timelineEvents,
-    page: input => timelineEvents.page(input).flatMap(event => isRecordedCheckpoint(event) ? edit(event, intent) : [event]) } });
+    page: input => timelineEvents.page(input).flatMap(event =>
+      event.payload.kind === "checkpoint-recorded" ? edit(event, event.payload, intent) : [event]) } });
 }
 
 function withSecondArm(world: BranchWorld) {
@@ -65,7 +63,7 @@ function withSecondArm(world: BranchWorld) {
   const second = runCheckpoints.insert({ ...taken, nodeId: "former-read" });
   assert.equal(second.state, "inserted");
   const checkpoint = timelineCheckpointReference(second.record);
-  return editedHistory(event => [event, { ...event, payload: { ...event.payload, checkpoint } }])(world);
+  return editedHistory((event, payload) => [event, { ...event, payload: { ...payload, checkpoint } }])(world);
 }
 
 const NO_ARM = "original-attempt-branch:route:0";
@@ -73,11 +71,11 @@ const UNPROVED_ARM = "original-attempt-branch-checkpoint:current-read";
 const damages: readonly (readonly [string, string, Damage])[] = [
   ["no arm is recorded", NO_ARM, editedHistory(() => [])],
   ["two arms are recorded", "original-attempt-branch:route:2", withSecondArm],
-  ["the arm was recorded by another run", NO_ARM, editedHistory(event =>
-    [{ ...event, payload: { ...event.payload, runId: RunIdSchema.parse("cccccccc-9999-4000-8000-999900000000") } }])],
-  ["the arm was recorded in another attempt", NO_ARM, editedHistory(event =>
-    [{ ...event, payload: { ...event.payload, attempt: PositiveIntSchema.parse(event.payload.attempt + 1) } }])],
-  ["the arm was recorded after the fence", NO_ARM, editedHistory((event, intent) =>
+  ["the arm was recorded by another run", NO_ARM, editedHistory((event, payload) =>
+    [{ ...event, payload: { ...payload, runId: RunIdSchema.parse("cccccccc-9999-4000-8000-999900000000") } }])],
+  ["the arm was recorded in another attempt", NO_ARM, editedHistory((event, payload) =>
+    [{ ...event, payload: { ...payload, attempt: PositiveIntSchema.parse(payload.attempt + 1) } }])],
+  ["the arm was recorded after the fence", NO_ARM, editedHistory((event, _payload, intent) =>
     [{ ...event, recordedAt: IsoInstantSchema.parse(new Date(Date.parse(intent.fencedAt) + 1).toISOString()) }])],
   ["the arm belongs to another contract", UNPROVED_ARM, ({ h: { database: { authority: { runCheckpoints } } } }) => ({ runCheckpoints: { ...runCheckpoints,
     get: key => {

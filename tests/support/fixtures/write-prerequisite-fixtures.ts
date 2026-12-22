@@ -24,7 +24,7 @@ const definition = {
 
 export function branchWriteFixture(choose: () => "current" | "former", eids: Readonly<Record<"current" | "former", string>>) {
   const commit = matchingWriteCommit(false);
-  const read = { dependsOn: ["route"], replay: "checkpoint", bind: ({ input }: { input: z.output<typeof Input> }) => ({ eid: input.eid }) } as const;
+  const read = { dependsOn: [], replay: "checkpoint", bind: ({ input }: { input: z.output<typeof Input> }) => ({ eid: input.eid }) } as const;
   const descriptor = defineWorkflowDescriptor({
     ...definition,
     flow: flow(Input)
