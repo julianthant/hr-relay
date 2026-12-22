@@ -112,7 +112,7 @@ Only a workflow's own wiring task changes its source policy after its accepted b
 implemented across Run, Rerun, Queue, Logs, Explorer, Records, notifications, and Analytics
 where applicable.
 
-The I-9 Check graph has no transaction node, so the planner refuses `dryRun=true`. Ordinary execution reads HR systems and publishes a results workbook to the library and the configured local tracker.
+The I-9 Check graph has no transaction node. Its dry run reads HR systems and stops before saving the results workbook. Ordinary execution publishes that workbook to the library and the configured local tracker.
 
 <a id="current-frontend-mock-wiring-checklist"></a>
 
