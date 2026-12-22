@@ -150,7 +150,7 @@ describe("a write that depends on a branch step", () => {
   });
 
   it("keeps Not saved behind a branch parked without a check or a submit", async () => {
-    const { h, intent, request } = await branchWorld();
+    const { h, intent, request } = await branchWorld({ formerReads: false });
     request("resolve-write-absent");
     h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
     assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
