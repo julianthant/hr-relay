@@ -748,10 +748,12 @@ records admission before those process effects. The worker card reflects observe
 
 During a run the worker polls the run row every `WORK_CONTROL_POLL_MS` (250 ms). A requested pause
 or a requested cancellation aborts the run's work signal; Stop is the reset's own run Cancel, so it
-arrives as a requested cancellation. Stop is admitted while the claimed run's write is `attempting`
-(a parked write still refuses it). The
+arrives as a requested cancellation. Stop is admitted while the claimed run's write is `attempting`.
+A parked write refuses it, unless the worker holds the run and is acting on
+[**Not saved** for exactly that save](write-safety.md#attempt-attribution). The
 executor settles the abort from the run row: a requested pause is acknowledged and the run requeues
-paused, a requested cancellation terminalizes, and any other abort abandons. The cancelled step has no
+paused, a requested cancellation terminalizes, and any other abort abandons. A run stopped while it acts
+on **Not saved** does not end: its save waits for another answer. The cancelled step has no
 checkpoint, so Resume replays completed checkpoints and runs it again under a new claim generation. A
 transaction step is restartable until its fence. After the fence its write finishes, and the run
 pauses or stops at the next boundary. A failure after the fence never becomes a pause: a settlement

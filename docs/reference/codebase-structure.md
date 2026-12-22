@@ -80,7 +80,7 @@ the Person Lookup subject check. The [release procedure](../../scripts/release/R
 `src/backend/runtime/writes/recovery-activity.ts` owns retained-run recovery read activity, action notes and required captures. `src/models/run/recovery-activity.ts` owns its exact operation identity and task-compatible note path.
 
 `src/backend/storage/sqlite/write-answer-authority.ts` authenticates a parked write answer against its
-run, attempt and command journals for cascade admission, Retry replacements and startup repair.
+run, attempt and command journals for cascade admission, Stop admission, Retry replacements and startup repair.
 
 `src/backend/systems/ucpath/driver/transaction-findings-operation.ts` owns the shared Smart HR result-list/detail read and its complete-only operational projection. `src/models/ui/ucpath-transaction-findings.ts` owns findings, displayed Requested time and population accounting. The driver’s private `transaction-search.ts` checks how the search settled and captures timeout diagnostics. The UCPath UI registry keeps candidate findings recipes outside its verified registry until live match counts and visibility are confirmed.
 
