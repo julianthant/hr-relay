@@ -495,10 +495,11 @@ describe("onboarding roster names in a real run", () => {
     projection.ingestFromTimeline();
     const detail = buildRunDetail(createOperatorRunDetail({ database: f.database, timeline, stateRoot: f.stateRoot, projection, runReader: reader,
       canonical: { database: f.database, reader, descriptors } }), root.envelope.runId);
+    const skipped = (...ids: string[]) => ids.map(id => [id, "skipped", "condition-false"]), checks = (id: string) => skipped(`reference-fields-${id}`, `reference-field-review-${id}`);
     assert.deepEqual(detail.timeline.steps?.slice(0, 4).map(step => [step.key, step.state, step.members.map(member => [member.nodeId, member.state, member.notRunReason])]), [
-      ["crm-data", "done", [["crm-source", "done", undefined], ["hire-plan", "done", undefined]]],
-      ["ucpath-search", "done", [["ucpath-source", "done", undefined], ["hire-subject", "done", undefined]]],
-      ["i9-search", "done", [...(lookupRuns ? [["i9-lookup-child", "done", undefined]] : []), ["i9-lookup", "done", undefined]]],
+      ["crm-data", "done", [...checks("start"), ...skipped("roster-choice"), ["crm-source", "done", undefined], ...checks("crm-source"), ["hire-plan", "done", undefined], ...checks("hire-plan")]],
+      ["ucpath-search", "done", [["ucpath-source", "done", undefined], ...checks("ucpath-source"), ["hire-subject", "done", undefined], ...checks("hire-subject")]],
+      ["i9-search", "done", [...(lookupRuns ? [["i9-lookup-child", "done", undefined]] : skipped("i9-lookup-child")), ["i9-lookup", "done", undefined]]],
       ["hire-review", "blocked", [["hire-findings", "done", undefined], ["hire-review", "blocked", undefined]]],
     ]);
   });
