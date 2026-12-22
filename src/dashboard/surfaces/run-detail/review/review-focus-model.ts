@@ -1,12 +1,24 @@
-import { useContext, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { ReviewEscape } from "./review-escape.js";
 import type { RecordReviewCard } from "./review-record-model.js";
 
 const HEADING = "[data-ocr-review-heading]";
 
-function focusRecord(body: RefObject<HTMLDivElement | null>, id: string | undefined, selector: string, preventScroll = false): void {
-  const card = [...body.current?.querySelectorAll<HTMLElement>("[data-review-record-id]") ?? []].find(node => node.dataset.reviewRecordId === id);
+function focusRecord(body: HTMLElement | null, id: string | undefined, selector: string, preventScroll = false): void {
+  const card = [...body?.querySelectorAll<HTMLElement>("[data-review-record-id]") ?? []].find(node => node.dataset.reviewRecordId === id);
   card?.querySelector<HTMLElement>(selector)?.focus({ preventScroll });
+}
+
+export function refocusRecord(review: HTMLElement | null, id: string | undefined): void {
+  requestAnimationFrame(() => focusRecord(review, id, HEADING, true));
+}
+
+export function useHeadingFocusOnSwap() {
+  const held = useRef(false);
+  return useCallback((content: HTMLElement | null) => {
+    if (held.current) content?.querySelector<HTMLElement>(HEADING)?.focus({ preventScroll: true });
+    return () => { held.current = content?.contains(document.activeElement) === true; };
+  }, []);
 }
 
 export function useReviewFocus(runId: string, cards: readonly RecordReviewCard[], requestedFocus: string | undefined) {
@@ -26,7 +38,7 @@ export function useReviewFocus(runId: string, cards: readonly RecordReviewCard[]
     if (fullscreenId !== undefined) lastFullscreen.current = fullscreenId;
     const frame = requestAnimationFrame(() => {
       if (fullscreenId !== undefined) body.current?.parentElement?.querySelector<HTMLElement>('[data-review-fullscreen] button[aria-label="Exit full screen"]')?.focus();
-      else if (lastFullscreen.current !== undefined) focusRecord(body, lastFullscreen.current, 'button[aria-label="Full screen"]', true);
+      else if (lastFullscreen.current !== undefined) focusRecord(body.current, lastFullscreen.current, 'button[aria-label="Full screen"]', true);
     });
     return () => cancelAnimationFrame(frame);
   }, [fullscreenId]);
@@ -35,7 +47,7 @@ export function useReviewFocus(runId: string, cards: readonly RecordReviewCard[]
     const owner = JSON.stringify([runId, id]);
     if (focused.current === owner) return;
     const frame = requestAnimationFrame(() => {
-      focusRecord(body, id, HEADING, requestedFocus === undefined);
+      focusRecord(body.current, id, HEADING, requestedFocus === undefined);
       focused.current = owner;
     });
     return () => cancelAnimationFrame(frame);
@@ -44,6 +56,6 @@ export function useReviewFocus(runId: string, cards: readonly RecordReviewCard[]
     body, fullscreen,
     setFullscreen: setFullscreenId,
     trackFocus: (id: string) => { focusId.current = id; },
-    refocus: () => { requestAnimationFrame(() => focusRecord(body, focusId.current, HEADING, true)); },
+    refocus: () => refocusRecord(body.current, focusId.current),
   };
 }
