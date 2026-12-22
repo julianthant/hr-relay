@@ -345,7 +345,8 @@ operator as the source of the confirmation. Its rules are:
   an external observation. A command without it is a plain check and never settles, even when it
   names a transaction ID.
 - The read uses the commit input rebuilt from the original attempt. If the input cannot be rebuilt or
-  differs, the write parks without a read.
+  differs, the write parks without a read. A delegated result must come from the run's authenticated
+  delegation and must have settled before the fence.
 - No match, several matches, or a partial, capped, conflicting or unreadable result parks.
 - The first fence for an always-probed contract establishes that the pre-write read found absence.
   The pre-write reader refuses ambiguous and unknown results and admission records a present result

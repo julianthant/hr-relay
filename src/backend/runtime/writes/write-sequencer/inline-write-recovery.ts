@@ -78,7 +78,7 @@ function presentAuthority(input: InlineRecoveryInput, proof: unknown) {
   const plainCheck = intent.status === "parked" && intent.recheck !== undefined && absenceOperator === undefined && savedAnswer !== true;
   if (plainCheck) return undefined;
   if (provesOriginalAttempt(input, proof)) return "recovery-probe" as const;
-  if (commitContract.writeSafety.attemptAttribution !== undefined) return undefined;
+  if (commitContract.writeSafety.attemptAttribution !== undefined || (intent.status === "parked" && intent.recheck?.transactionId !== undefined)) return undefined;
   return savedAnswer === true && intent.status === "parked" && intent.recheck !== undefined
     && commitContract.writeSafety.savedRecovery !== undefined ? "operator-attestation" as const : undefined;
 }
@@ -214,7 +214,8 @@ function bindOriginalInput(
 ) {
   const { context, intent } = input;
   try {
-    const retained = rebuildCommitInput(repositories, context.descriptor, context.node, { run, intent, originalAttempt: true });
+    const retained = rebuildCommitInput(repositories, context.descriptor, context.node, { run, intent, originalAttempt: true,
+      ...(input.savedAnswer === true ? { arm: "operator-confirmed-saved" } : {}) });
     if (canonicalJsonStringify(retained) !== canonicalJsonStringify(input.commitInput)) {
       throw new Error("write-recovery-original-input-mismatch");
     }
