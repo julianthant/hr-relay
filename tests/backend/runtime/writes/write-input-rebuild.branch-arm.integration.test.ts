@@ -24,8 +24,32 @@ function control(h: Awaited<ReturnType<typeof roundTrip>>, type: "pause" | "resu
     source: "dashboard", family: "run", type, target: { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: run.version } }).state, "applied");
 }
 
+type Route = { arm: "current" | "former"; onRead?: () => void };
+
+async function finishEarlierFormerRun(h: Awaited<ReturnType<typeof roundTrip>>, route: Route) {
+  route.arm = "former";
+  h.enqueue(EARLIER_RUN_ID);
+  h.world.probeResults.push({ state: "unknown", reason: "offline", observedAt: WRITE_FIXTURE_NOW });
+  await h.resume();
+  assert.equal(h.database.authority.runs.get(EARLIER_RUN_ID)?.lifecycle.state, "terminal");
+  route.arm = "current";
+  return 2;
+}
+
+async function pauseBeforeFormerArm(h: Awaited<ReturnType<typeof roundTrip>>, route: Route) {
+  route.onRead = () => {
+    delete route.onRead;
+    control(h, "pause");
+  };
+  h.enqueue();
+  await h.resume();
+  assert.equal(h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID)?.pause?.state, "paused");
+  route.arm = "former";
+  control(h, "resume");
+}
+
 async function branchWorld({ formerReads = true, changesAfterPause = false, omitRoute = false, earlierFormer = false } = {}) {
-  const route: { arm: "current" | "former"; onRead?: () => void } = { arm: "current" };
+  const route: Route = { arm: "current" };
   const { commit, descriptor } = branchWriteFixture(() => route.arm,
     changesAfterPause ? { current: OTHER_EID, former: WRITE_FIXTURE_EID } : { current: WRITE_FIXTURE_EID, former: OTHER_EID },
     { formerReads, onRead: () => route.onRead?.() });
@@ -35,25 +59,9 @@ async function branchWorld({ formerReads = true, changesAfterPause = false, omit
     h.world.commitThrows = new Error("browser crashed mid-click");
     assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
   };
-  if (earlierFormer) {
-    route.arm = "former";
-    h.enqueue(EARLIER_RUN_ID);
-    h.world.probeResults.push({ state: "unknown", reason: "offline", observedAt: WRITE_FIXTURE_NOW });
-    await h.resume();
-    assert.equal(h.database.authority.runs.get(EARLIER_RUN_ID)?.lifecycle.state, "terminal");
-    route.arm = "current";
-  }
-  if (changesAfterPause) {
-    route.onRead = () => {
-      delete route.onRead;
-      control(h, "pause");
-    };
-    h.enqueue();
-    await h.resume();
-    assert.equal(h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID)?.pause?.state, "paused");
-    route.arm = "former";
-    control(h, "resume");
-  } else h.enqueue(undefined, earlierFormer ? 2 : 1, omitRoute ? StepOmissionsSchema.parse([{ step: "route", facts: {} }]) : undefined);
+  const attempt = earlierFormer ? await finishEarlierFormerRun(h, route) : 1;
+  if (changesAfterPause) await pauseBeforeFormerArm(h, route);
+  else h.enqueue(undefined, attempt, omitRoute ? StepOmissionsSchema.parse([{ step: "route", facts: {} }]) : undefined);
   await failSave();
   const intent = parkedIntent(h.database);
   const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
