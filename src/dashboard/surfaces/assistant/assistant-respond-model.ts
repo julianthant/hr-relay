@@ -81,7 +81,7 @@ async function runModelCommand(ctx: ControllerContext, request: Outstanding, pro
   if (parts.length !== 3 || !preference.success) {
     return complete(ctx, request, `Use ${ASSISTANT_MODEL_COMMAND} or ${ASSISTANT_MODEL_COMMAND} SLUG EFFORT.`);
   }
-  const saved = await savePreference(ctx.client, preference.data, request, () => live(ctx, request));
+  const saved = await savePreference(ctx, preference.data, request, () => live(ctx, request));
   if (!live(ctx, request)) return;
   if (saved.kind === "uncertain") {
     publish(ctx, assistantReducer(ctx.state, { type: "uncertain", requestId: request.requestId }));
@@ -99,12 +99,12 @@ function settleAnswer(ctx: ControllerContext, { requestId, binding }: Outstandin
   if (hasSession(message)) void refreshSessions(ctx);
 }
 
-async function sendTurn(ctx: ControllerContext, request: Outstanding, { prompt: message, staged, approvalMode = 'ask' }: SentTurn): Promise<void> {
-  const { client, history, conversationId, binding: { subjectRef } } = ctx;
+async function sendTurn(ctx: ControllerContext, request: Outstanding, { prompt: message, staged, approvalMode = 'ask', screen, subjectRef }: SentTurn): Promise<void> {
+  const { client, history, conversationId } = ctx;
   const { requestId, messageId } = request;
   const envelope = await client.assistantRespond({
     conversationId, expectedRevision: history?.revision() ?? 1, messageId, approvalMode, message,
-    ...(subjectRef === undefined ? {} : { subjectRef }), ...(staged?.length ? { attachments: [...staged] } : {}),
+    ...(subjectRef === undefined ? {} : { subjectRef }), ...(screen === undefined ? {} : { screen }), ...(staged?.length ? { attachments: [...staged] } : {}),
   }, request.abort.signal);
   const { receipt } = envelope;
   if (receipt !== undefined) history?.receipt(receipt);
@@ -160,7 +160,9 @@ export function controllerAction(ctx: ControllerContext, action: AssistantAction
   if (type === 'new-chat') ctx.conversationId = crypto.randomUUID();
   if (type === 'new-chat' || type === 'cancel') abortTurn(ctx);
   const previous = ctx.state;
-  publish(ctx, assistantReducer(previous, action.type === 'send' ? { ...action, messageId: action.messageId ?? crypto.randomUUID() } : action));
+  publish(ctx, assistantReducer(previous, action.type === 'send'
+    ? { ...action, messageId: action.messageId ?? crypto.randomUUID(), screen: ctx.screen, subjectRef: ctx.subjectRef, origin: ctx.origin }
+    : action));
   const { turn } = ctx.state;
   if (ctx.state !== previous && turn.state === 'waiting' && (type === 'send' || type === 'retry')) void respond(ctx, turn, timer);
 }

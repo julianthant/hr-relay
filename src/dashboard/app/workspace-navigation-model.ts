@@ -3,14 +3,21 @@ import { DUO_SECURITY_TARGET } from "../surfaces/settings/preflight/preflight-re
 import { DASHBOARD_MAIN_REGION_ID } from "../surfaces/settings/settings-model.js";
 import { queueMemberSelection } from "../surfaces/queue/queue-members-model.js";
 import type { QueueHandlers } from "../surfaces/queue/queue.js";
-import { useRunLaunch } from "../surfaces/run-start/run-launch-model.js";
+import { sameRerun, useRunLaunch } from "../surfaces/run-start/run-launch-model.js";
 import { useDashboardNavigation } from "./navigation/navigation-model.js";
 import { routeForCrossDateSearchResult, routeWithoutTakeovers, type AppRouteState } from "./navigation/url-state.js";
 import type { WorkspaceDay } from "./workspace-day-model.js";
-import type { WorkspaceNavigationInput } from "./workspace-input.js";
+import type { ShowToast, WorkspaceNavigationInput } from "./workspace-input.js";
+import { useRunAside } from "./workspace-run-aside-model.js";
 
 export type WorkspaceNavigation = ReturnType<typeof useWorkspaceNavigation>;
 export type WorkspaceLaunch = ReturnType<typeof useWorkspaceLaunch>;
+
+const ASIDE_RUN_NOTICE = {
+  tone: "info" as const,
+  title: "Finish or close the run you started first.",
+  key: "run-aside-finish-first",
+};
 
 export function settingsArrival(route: AppRouteState, revealed: boolean) {
   const linkedDuo = route.settings === "account" && route.settingsTarget === DUO_SECURITY_TARGET;
@@ -22,16 +29,32 @@ function launchRoute(route: AppRouteState, workflowId: string): AppRouteState {
   return { ...route, view: { ...route.view, launchServed: workflowId, launchWorkflow: undefined, launchSource: undefined, launchStage: "Input", launchCustomize: false } };
 }
 
-export function useWorkspaceLaunch({ route, setRoute }: WorkspaceNavigationInput, epoch: object, activeWorkflowId: string) {
+export function useWorkspaceLaunch({ route, setRoute }: WorkspaceNavigationInput, epoch: object, activeWorkflowId: string, toast: ShowToast) {
   const controller = useRunLaunch(route.start, DASHBOARD_MAIN_REGION_ID, epoch, route.settings !== undefined);
-  const { openStart: openServed, rerunInOneClick } = controller;
+  const { open, openStart: openServed, openRerun: openServedRerun, rerunInOneClick, rerunSource } = controller;
+  const aside = useRunAside(open, activeWorkflowId);
+  const { active: setAside, resume, panelWorkflowId } = aside;
+  const asideWorkflowId = route.view?.launchServed ?? panelWorkflowId;
   const openStartFor = useCallback((workflowId: string) => {
+    if (setAside) {
+      resume();
+      if (rerunSource !== undefined || workflowId !== asideWorkflowId) toast(ASIDE_RUN_NOTICE);
+      return;
+    }
     if (rerunInOneClick) return;
     setRoute(current => launchRoute(current, workflowId));
     openServed();
-  }, [openServed, rerunInOneClick, setRoute]);
+  }, [openServed, rerunInOneClick, rerunSource, setRoute, setAside, resume, asideWorkflowId, toast]);
   const openStart = useCallback(() => openStartFor(activeWorkflowId), [openStartFor, activeWorkflowId]);
-  return { controller, openStart, openStartFor };
+  const openRerun = useCallback<typeof openServedRerun>((source, text, inOneClick) => {
+    if (setAside) {
+      resume();
+      if (!sameRerun(rerunSource, source)) toast(ASIDE_RUN_NOTICE);
+      return;
+    }
+    openServedRerun(source, text, inOneClick);
+  }, [openServedRerun, rerunSource, setAside, resume, toast]);
+  return { controller: { ...controller, openRerun }, openStart, openStartFor, aside };
 }
 
 export function useWorkspaceNavigation({ route, setRoute, onPopstateRef, nativeHistory }: WorkspaceNavigationInput, { day, served }: WorkspaceDay, showingDuoSetup: boolean) {

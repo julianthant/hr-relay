@@ -3,10 +3,12 @@
   "onboarding": "served",
   "person-lookup": "served",
   "ucpath-check": "assistant-only",
+  "ucpath-transaction-lookup": "served",
   "i9-lookup": "hidden",
   "work-study": "served",
   "ocr": "hidden",
   "emergency-contact": "served",
+  "oath-signature": "served",
   "onbase": "hidden",
   "i9-check-start": "served",
   "crm-doc-download": "hidden"

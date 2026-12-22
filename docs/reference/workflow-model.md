@@ -19,8 +19,8 @@ The descriptor is a compiler product, not a second authored workflow.
 The authored definition carries identity and presentation fields, ingress and canonical-input
 schemas, a role, optional intake, and a `steps(author)` callback.
 The callback returns ordered `[WorkflowTimelineGroup, readonly AnyWorkflowEntry[]]` tuples and a
-terminal `result` declaration. Tuple order determines presentation. Typed entry references determine
-execution dependencies.
+terminal `result` declaration. Tuple order determines execution and presentation. Typed entry references identify upstream
+values and preserve their data dependencies.
 
 Start surfaces declare typed input or an upload input. A PDF upload declaration names the document
 collection, as-of date and reviewer fields in the canonical input. Bootstrap carries this metadata
@@ -50,7 +50,8 @@ projects prepare and commit child steps under one graph node.
 from the workflow and match key. Changing a match key changes item identity; it is not a display
 edit. Descriptor `version` is a positive integer. `compileWorkflow` uses `workflowContractFingerprint`
 (`src/workflow-kit/fingerprints.ts`) to hash the kit version, workflow identity and version,
-declared schemas, graph, task contracts, and workbook declarations. Authors
+declared schemas, graph, task contracts, workbook declarations, and the execution sequence when
+it differs from dependency order. Authors
 do not supply it to `defineWorkflow`. Each run envelope also carries the app `buildId` that approved
 it (a delegated child carries its parent's); a transaction refuses to derive its key, fence or click
 under a different build, and a parked-write resolution treats equal contracts as identical code only
@@ -225,8 +226,8 @@ Scenario-path helpers derive potential addresses; they do not prove scenario fil
 
 The workflow-ID boundary (`no-workflow-id-branches`) audits public, child-only and proof ids in
 generic code. Its `ALLOWED_SITES` list admits each known file (or the dashboard mocks folder) for
-named ids with a reason: dry-run targets, the OCR record service, Separations identity folds and the
-preview mocks. A new id in any other generic file, a stale entry or a missing reason fails. Explorer derives contract and
+named ids with a reason: dry-run targets, the OCR record service, Separations identity
+folds and the preview mocks. A new id in any other generic file, a stale entry or a missing reason fails. Explorer derives contract and
 implementation directories from the bound store's kind and namespace.
 These references admit no new workflow dispatch or public start.
 
@@ -313,10 +314,14 @@ identity created by `defineStepEntries` belongs to the exact step object, not me
 unresolved or repeated references, wrong step ownership, and dependency cycles. A parallel leaf
 cannot also appear in a tuple. Result references pass the same exact-object resolution.
 
-`compileWorkflow` topologically orders entries and compiles them through `flow`. It derives the
-explicit timeline only when groups differ from the one-entry default or carry omissions. It
-derives the contract fingerprint from the compiled declaration and memoizes one compiled value per
-definition object.
+`compileWorkflow` emits the listed steps and substeps through `flow`. It refuses dependencies
+on later entries, including within a step. Generated start checks precede the first operation.
+Checks sourced by operation results follow that operation, including all leaves of a parallel
+entry. The resulting node sequence drives execution, continuation planning, and the shared Queue
+and Logs checklist. The declared Start groups still own picks and omission rules. The compiler
+derives the contract fingerprint from the declaration and binds the effective execution sequence
+when it differs from the dependency-ordered sequence. Unchanged execution sequences retain their
+existing contract identity. The compiler memoizes one compiled value per definition.
 
 `CompiledWorkflow` contains `definition`, `descriptor`, `contracts`, and `storeNamespaces`.
 `composeWorkflowModule` drops unused stores, resolves required stores, places browser stores first,
@@ -335,7 +340,7 @@ and returns `descriptor`, `stores`, `role`, `intake`, and `definition`.
 
 The compiler refuses `parallel` with `join: "all-settled"`. Parallel leaves are tasks or delegates
 and cannot be shared across branches. A delegate cohort admits every fan-out before yielding;
-its leaves cannot depend on sibling results. The compiler orders all external prerequisites before
+its leaves cannot depend on sibling results. The declaration lists all external prerequisites before
 the cohort. Task-only parallel entries retain their independent checkpoint replay.
 
 #### 1.6.4 Result dependencies
@@ -476,6 +481,10 @@ Conditional outputs include `undefined`; `requireFact` refuses a missing require
 
 `executeClaimedRun` reparses task inputs and outputs, collects provenance, persists checkpoints,
 and derives terminal results. It requires a fresh claim and rereads authority for lifecycle changes.
+The executor awaits each operation in graph order. A skip advances the walk, a failure stops it,
+and an unresolved gate or awaited child join stops the walk until continuation is admitted.
+The walk records a branch exclusion when it reaches the skipped node, preserving the distinction
+between a branch that did not apply and a node the run never reached.
 Ownership loss returns `abandoned`; it cannot terminalize another claim's work.
 `createTaskProvenanceCollector` in `src/backend/runs/provenance/task-provenance.ts` requires
 recorded points for every output leaf and checks values against parsed output. Derived outputs
@@ -712,7 +721,7 @@ an observation, and the sequencer's key and proof checks decide the replay. UNKN
 never authorize another submit.
 
 Completed tasks whose dependencies include a transaction wait for its authenticated semantic output
-before replay comparison, correction and hydration. Their current branch and condition still apply.
+before replay comparison, correction and hydration. Their current branch and condition still apply. A deferred replay whose condition evaluates false records a condition-false skip through the ordinary step settlement path.
 An authenticated closed not-run dependency remains absent for optional consumer bindings; it is
 not missing context. Original conditional skips are re-evaluated from the source's declared
 condition and authenticated dependency scope. An absent required gate result still refuses.

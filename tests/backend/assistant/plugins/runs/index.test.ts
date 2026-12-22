@@ -4,7 +4,8 @@ import { it } from "vitest";
 import { runsPlugin } from "../../../../../src/backend/assistant/plugins/runs/index.js";
 import { AssistantToolRefusal } from "../../../../../src/backend/assistant/plugins/plugin.js";
 import type { AssistantPluginDeps } from "../../../../../src/backend/assistant/plugins/registry.js";
-import { createAssistantReferenceTable } from "../../../../../src/backend/assistant/references.js";
+import { AssistantSmartHrLookupResult } from "../../../../../src/backend/assistant/ucpath-check-evidence.js";
+import { createAssistantReferenceTable, maskOperatorText } from "../../../../../src/backend/assistant/references.js";
 import { RunDetailWireSchema, type RunDetailWire } from "../../../../../src/models/dashboard/run-detail.js";
 import { CrossDateSearchPageSchema, CROSS_DATE_SEARCH_ORDER } from "../../../../../src/models/dashboard/search.js";
 import { NodeIdSchema } from "../../../../../src/rules/identity/ids.js";
@@ -84,7 +85,7 @@ it("reads only the strict UCPath check result for the selected run revision", as
   const context = { references, signal: new AbortController().signal, actorId: "local-operator", conversationId: randomUUID(),
     operatorText: "", assertCurrent() {}, assertRetainedCurrent() {} };
   const read = async () => {
-    const value = await tool.invoke({ run }, context);
+    const value = await tool.invoke({ run, payPath: null }, context);
     assert.ok(value !== null && typeof value === "object" && !Array.isArray(value));
     assert.equal(JSON.stringify(value).includes("Synthetic private run title"), false);
     const check: unknown = Reflect.get(value, "ucpathCheck");
@@ -161,4 +162,96 @@ it("keeps an empty timeline readable without inventing step metadata", async () 
 it("refuses a stale selected run before returning its step names", async () => {
   await assert.rejects(logs(failedRun(), 2).read(5),
     (error: unknown) => error instanceof AssistantToolRefusal && error.code === "ASSISTANT_READ_STALE");
+});
+
+it("passes the exact employee and position to the retained PayPath reader for a current run reference", async () => {
+  const detail = failedRun();
+  const unused = () => { throw new Error("unexpected read"); };
+  const deps: AssistantPluginDeps = {
+    runDetail: () => detail,
+    search: () => CrossDateSearchPageSchema.parse({ wireVersion: 1, generatedAt: AT, totalMatches: 0, results: [],
+      snapshot: { authorityGeneration: 1, order: CROSS_DATE_SEARCH_ORDER, token: "signed-snapshot" },
+      coverage: { matched: 0, subjectUnavailable: 0, actorUnavailable: 0, candidateLimit: 10000 }, nextCursor: { state: "absent", reason: "end" } }),
+    payPathFiling(id: string, version: number, target: unknown) {
+      assert.equal(id, detail.runId);
+      assert.equal(version, detail.rowRevision);
+      const exact = { emplId: "10000001", positionNumber: "40012345" };
+      if (typeof target === "object" && target !== null && "transactionNumber" in target) {
+        assert.deepEqual(target, { ...exact, transactionNumber: "T1234567" });
+        return { source: "relay-paypath-filing", state: "unknown", liveVerification: "unknown", reason: "transaction-number-unverified" };
+      }
+      assert.deepEqual(target, exact);
+      return { source: "relay-paypath-filing", state: "recorded-filing", liveVerification: "unknown", effectiveDate: "08/03/2026" };
+    },
+    ucpathCheckResult: unused, runReferenceLabel: unused, findLookupRuns: unused, notifications: unused, workbooks: unused,
+    attachment: unused, settings: unused, facts: unused,
+  };
+  const tool = runsPlugin(deps, id => id).tools.find(candidate => candidate.name === "read_run");
+  assert.ok(tool?.kind === "read");
+  const references = createAssistantReferenceTable(3);
+  const run = references.issue("R", detail.runId, "selected run", { version: detail.rowRevision });
+  const person = references.issue("P", "eid:10000001", "selected employee", { expand: "10000001" });
+  const context = { references, signal: new AbortController().signal, actorId: "local-operator", conversationId: randomUUID(),
+    operatorText: "", assertCurrent() {}, assertRetainedCurrent() {} };
+  const request = { run, payPath: { person, positionNumber: "40012345", transactionNumber: null } };
+  assert.equal(tool.parameters.safeParse({ run }).success, false);
+  assert.deepEqual(tool.parameters.parse({ run, payPath: null }), { run, payPath: null });
+  assert.equal(tool.parameters.safeParse({ run, payPath: { person, positionNumber: "40012345" } }).success, false);
+  const value = await tool.invoke(request, context);
+  assert.ok(value !== null && typeof value === "object" && !Array.isArray(value));
+  assert.deepEqual(Reflect.get(value, "payPathFiling"), {
+    source: "relay-paypath-filing", state: "recorded-filing", liveVerification: "unknown", effectiveDate: "08/03/2026",
+  });
+  const [employee, positionNumber, transactionNumber] = maskOperatorText("10000001 40012345 T1234567", references).split(" ");
+  const masked = { run, payPath: { person: employee, positionNumber, transactionNumber } };
+  assert.deepEqual(tool.parameters.parse(masked), masked);
+  const unverified = await tool.invoke(masked, context);
+  assert.ok(unverified !== null && typeof unverified === "object");
+  assert.deepEqual(Reflect.get(unverified, "payPathFiling"), {
+    source: "relay-paypath-filing", liveVerification: "unknown", state: "unknown", reason: "transaction-number-unverified",
+  });
+  const nameOnly = references.issue("P", "Synthetic Person", "Synthetic Person");
+  await assert.rejects(tool.invoke({ ...request, payPath: { ...request.payPath, person: nameOnly } }, context), /ASSISTANT_READ_UNAVAILABLE/u);
+  const personNumber = maskOperatorText("P002209631", references);
+  await assert.rejects(tool.invoke({ ...request, payPath: { ...request.payPath, transactionNumber: personNumber } }, context),
+    /ASSISTANT_READ_UNAVAILABLE/u);
+  const stale = references.issue("R", detail.runId, "selected run", { version: detail.rowRevision - 1 });
+  await assert.rejects(tool.invoke({ ...request, run: stale }, context), /ASSISTANT_READ_STALE/u);
+});
+
+it("returns the retained Smart HR lookup without employee IDs, full transaction numbers or actions", async () => {
+  const fixture = failedRun();
+  const detail = RunDetailWireSchema.parse({ ...fixture, header: { ...fixture.header, workflowId: "ucpath-transaction-lookup",
+    status: "done" }, outcome: { state: "terminal", result: "verified-done", completedAt: AT } });
+  const lookup = AssistantSmartHrLookupResult.parse({ source: "smart-hr", state: "matched", observedAt: AT,
+    scannedRowCount: 1, appliedFilters: ["status"], excludedByFilter: [{ filter: "status", excludedCount: 0 }],
+    rows: [{ transactionLastFour: "4567", approvalStatus: "Pending", startDate: "07/01/2026",
+      submittedAt: "06/30/26 9:12:34.123456AM" }] });
+  const unused = () => { throw new Error("unexpected read"); };
+  const deps: AssistantPluginDeps = {
+    runDetail: () => detail,
+    search: () => CrossDateSearchPageSchema.parse({ wireVersion: 1, generatedAt: AT, totalMatches: 0, results: [],
+      snapshot: { authorityGeneration: 1, order: CROSS_DATE_SEARCH_ORDER, token: "signed-snapshot" },
+      coverage: { matched: 0, subjectUnavailable: 0, actorUnavailable: 0, candidateLimit: 10000 }, nextCursor: { state: "absent", reason: "end" } }),
+    smartHrLookupResult(id, version) {
+      assert.equal(id, detail.runId);
+      assert.equal(version, detail.rowRevision);
+      return lookup;
+    },
+    ucpathCheckResult: unused, runReferenceLabel: unused, findLookupRuns: unused, notifications: unused, workbooks: unused,
+    attachment: unused, settings: unused, facts: unused,
+  };
+  const tool = runsPlugin(deps, id => id).tools.find(candidate => candidate.name === "read_run");
+  assert.ok(tool?.kind === "read");
+  const references = createAssistantReferenceTable(3);
+  const run = references.issue("R", detail.runId, "selected run", { expand: detail.runId, version: detail.rowRevision });
+  const context = { references, signal: new AbortController().signal, actorId: "local-operator", conversationId: randomUUID(),
+    operatorText: "", assertCurrent() {}, assertRetainedCurrent() {} };
+  const value = await tool.invoke({ run, payPath: null }, context);
+  assert.ok(value !== null && typeof value === "object" && !Array.isArray(value));
+  assert.deepEqual(Reflect.get(value, "smartHrLookup"), lookup);
+  const published = JSON.stringify(value);
+  assert.equal(published.includes("10000001"), false);
+  assert.equal(published.includes("T1234567"), false);
+  assert.equal(published.includes("TER"), false);
 });

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { NotificationCollectionOperationSchema } from "../../../../models/notifications/notifications.js";
+import { RefusalCauseSchema } from "./refusal-cause.js";
 
 const runId = z.string().min(1);
 const NotificationKeySchema = z.union([
@@ -23,12 +24,13 @@ const ViewBodySchema = z.strictObject({ key: ViewKeySchema, body: z.string(), pi
   builtAt: z.number().optional(), validUntil: z.number().optional(), partial: z.boolean().optional() });
 export type ViewBody = z.infer<typeof ViewBodySchema>;
 
-const RefusalSchema = z.strictObject({ state: z.literal("refused"), key: ViewKeySchema, code: z.literal("DASHBOARD_READ_MODEL_UNAVAILABLE") });
+const RefusalSchema = z.strictObject({ state: z.literal("refused"), key: ViewKeySchema, code: z.literal("DASHBOARD_READ_MODEL_UNAVAILABLE"),
+  cause: RefusalCauseSchema });
 export type ViewRefusal = z.infer<typeof RefusalSchema>;
 
 export const ModelFrameSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("rebuilding") }),
-  z.strictObject({ state: z.literal("degraded") }),
+  z.strictObject({ state: z.literal("degraded"), cause: RefusalCauseSchema.optional() }),
   z.strictObject({ state: z.literal("live"), seq: z.int().nonnegative(), views: z.array(ViewBodySchema), removed: z.array(ViewKeySchema),
     failed: z.array(RefusalSchema).optional(), acknowledged: z.int().nonnegative() }),
 ]);
