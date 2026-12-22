@@ -28,7 +28,13 @@ export const termination = (patch: Record<string, unknown> = {}) => ({ transacti
 interface ReadLease { readonly access: string; readonly owner: Readonly<{ taskId: string; nodeId: string; attempt: number }> | undefined }
 
 type TerminationRow = ReturnType<typeof termination>;
-type RecheckOptions = Readonly<{ ignoreTypedId?: boolean; captureFailure?: Error; answer?: Readonly<Record<string, unknown>>; attemptAttribution?: (() => boolean) | undefined; renewDuringRead?: boolean }>;
+type RecheckOptions = Readonly<{
+  ignoreTypedId?: boolean;
+  captureFailure?: Error;
+  answer?: Readonly<Record<string, unknown>>;
+  attemptAttribution?: (() => boolean) | undefined;
+  renewDuringRead?: boolean;
+}>;
 
 async function parkTermination(h: CompositionHarness) {
   const { run, claim } = compositionClaimRunning(h.database, h.clock, compositionQueuedRun(), TERMINATION_NODE);
@@ -89,7 +95,9 @@ function recheckSessions(h: CompositionHarness, rows: readonly TerminationRow[],
         assert.ok(run);
         const claim = runClaim(run);
         assert.ok(claim);
-        assert.equal(h.database.authority.runs.renewClaim({ runId: run.envelope.runId, claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration }, now: h.clock.now().toISOString() }).state, "renewed");
+        const { workerId, claimGeneration } = claim;
+        const renewal = h.database.authority.runs.renewClaim({ runId: run.envelope.runId, claim: { workerId, claimGeneration }, now: h.clock.now().toISOString() });
+        assert.equal(renewal.state, "renewed");
       }
       return world.scanTerminationTransactions(options.ignoreTypedId === true ? { ...input, transactionId: rows[0]?.transactionId ?? TYPED_ID } : input);
     } }

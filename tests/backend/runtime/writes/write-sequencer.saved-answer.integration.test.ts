@@ -149,7 +149,9 @@ describe("the operator's Saved answer", () => {
       assert.ok(run);
       const claim = runClaim(run);
       assert.ok(claim);
-      assert.equal(h.database.authority.runs.renewClaim({ runId: run.envelope.runId, claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration }, now: h.clock.now().toISOString() }).state, "renewed");
+      const { workerId, claimGeneration } = claim;
+      const renewal = h.database.authority.runs.renewClaim({ runId: run.envelope.runId, claim: { workerId, claimGeneration }, now: h.clock.now().toISOString() });
+      assert.equal(renewal.state, "renewed");
     };
     h.world.probeResults.push(answer === "Saved" ? { state: "present", proof: receipt } : absentProbeEvidence(WRITE_FIXTURE_NOW));
     assert.equal((await h.resume()).outcomes[0]?.state, "done");

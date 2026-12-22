@@ -57,7 +57,7 @@ function saveAnswer(run: RunRecord, check: { version?: number } | null, proof: S
   if (proof?.state === "conflict") return refusal(conflict);
   if (proof?.state !== "saved" || check === null || proof.target.expectedVersion !== expectedVersion
     || (check.version !== undefined && check.version !== proof.evidence.version)) return refusal(noProof);
-  return { ...base, label: "Saved in UCPath", effect: "Relay will verify the original write.", reply: [{ kind: "bullets", items: [[
+  return { ...base, label: "Saved in UCPath", effect: "Relay will check this transaction number and record your answer.", reply: [{ kind: "bullets", items: [[
     { kind: "plain", text: `UCPath shows ${proof.transactionId} saved ${proof.date}. ` },
     assistantSkippedRunLink(proof.checkRun, "Check in UCPath"),
   ], [{ kind: "plain", text: "Reply yes to answer ‘Saved in UCPath’." }]] }], rows: [{
