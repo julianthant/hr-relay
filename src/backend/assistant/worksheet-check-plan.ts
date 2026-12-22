@@ -1,6 +1,7 @@
-import { ASSISTANT_CHATS_MAX, type AssistantWorksheetScope } from "../../models/dashboard/assistant.js";
+import { ASSISTANT_CHATS_MAX, type AssistantM1ConversationView, type AssistantProposalMark, type AssistantReplyPart, type AssistantWorksheetScope } from "../../models/dashboard/assistant.js";
+import type { AssistantM1HistoryRepository } from "../storage/sqlite/assistant-history.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
-import { isPlainYes, isTypedYes } from "./typed-proposals.js";
+import { acceptedAnswer, isPlainYes, isTypedYes } from "./typed-proposals.js";
 import { checkFollowUp, namedCheckIntent, scopedCheckRequest, UNCLEAR_CHECK,
   type CheckFollowUp, type NamedCheckIntent, type ScopedCheckDetails } from "./worksheet-check-intent.js";
 import type { WorksheetCheckOutcome } from "./worksheet-check.js";
@@ -55,7 +56,35 @@ function planScope(details: ScopedCheckDetails, worksheet: AssistantWorksheetSco
   return { kind: "scoped", scope, details };
 }
 
+const saysYes = ([part]: readonly AssistantReplyPart[]) => part?.kind === "text" && part.runs[0]?.kind === "plain" && isPlainYes(part.runs[0].text);
+
+function checkProposalMarks({ messages }: Pick<AssistantM1ConversationView, "messages">, recorded: ReturnType<AssistantM1HistoryRepository["replay"]>,
+  openReplyId: string | undefined): AssistantProposalMark[] {
+  const proposing = new Set(recorded.flatMap(({ modelText, messageId }, index) =>
+    messageId !== undefined && modelText === CHECK_MODEL_TEXT && recorded[index + 1]?.modelText === PROPOSED_MODEL_TEXT ? [messageId] : []));
+  const said = messages.filter(message => message.payload.recording.kind !== "run-watch");
+  return said.flatMap(({ id, payload: { recording } }, index): AssistantProposalMark[] => {
+    if (recording.kind !== "reply" || !proposing.has(recording.acceptedMessageId)) return [];
+    const next = said.at(index + 1);
+    const mark = { messageId: id, from: 0 };
+    if (next === undefined) return [{ ...mark, state: id === openReplyId ? "open" : "superseded" }];
+    const answer = next.role === "operator" && saysYes(next.payload.parts) ? acceptedAnswer(next) : undefined;
+    return [answer === undefined ? { ...mark, state: "superseded" } : { ...mark, state: "answered", answer }];
+  });
+}
+
 type Owner = Readonly<{ profileId: string; epoch: number }>;
+type ProposalSources = Readonly<{ crossCheck?: unknown; owner: () => Owner; proposals?: { marks(messages: AssistantM1ConversationView["messages"]): AssistantProposalMark[] } }>;
+
+export function servedProposals({ crossCheck, owner, proposals }: ProposalSources, checks: Pick<ReturnType<typeof createCheckMemory>, "read">,
+  { id, view, history, instant }: Readonly<{ id: string; view: AssistantM1ConversationView; history: AssistantM1HistoryRepository; instant: string }>): { proposals?: AssistantProposalMark[] } {
+  const marks = proposals?.marks(view.messages) ?? [];
+  if (crossCheck !== undefined) {
+    marks.push(...checkProposalMarks(view, history.replay(id, history.nextOrdinal(id, instant), instant), checks.read(id, owner())?.proposal?.replyId));
+  }
+  return marks.length === 0 ? {} : { proposals: marks };
+}
+
 export function createCheckMemory() {
   const chats = new Map<string, Readonly<{ owner: Owner; memory: CheckMemory }>>();
   const read = (conversationId: string, owner: Owner): CheckMemory | undefined => {

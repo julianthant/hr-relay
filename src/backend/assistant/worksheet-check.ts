@@ -85,7 +85,7 @@ const CAPTURED = { sheet: "", selected: "selected ", filtered: "matching " } as 
 function proposalText(read: CheckSubjects, kind: AssistantWorksheetScope["kind"], source: CheckSource): string {
   const captured = CAPTURED[kind], rows = counted(read.sourceRows, `${captured}row`, `${captured}rows`);
   return `Check ${counted(read.subjects.length, "person", "people")} (${rows}) in worksheet ${read.worksheetName} of workbook ${read.workbookName} `
-    + `for Emergency Contact documents ${source === "relay-filing" ? "filed by Relay" : "currently on file in OnBase"}? Reply yes to start.`;
+    + `for Emergency Contact documents ${source === "relay-filing" ? "filed by Relay" : "currently on file in OnBase"}?`;
 }
 
 type CheckReply = CrossCheckReply & Readonly<{ rendered?(replyId: string): void }>;
@@ -93,7 +93,8 @@ type PreparedCheck = Readonly<{ prompt: string; execute(parameters: unknown, tur
 type ProposalReply = Readonly<{ capture: AssistantWorksheetScope | "named" | undefined; retain: CheckChat["retain"] }>;
 function proposeCheck(read: CheckSubjects, { scope, details }: Target, source: CheckSource, reply: ProposalReply): CheckReply {
   if (read.subjects.length === 0) return crossCheckNotice(NO_EMPLOYEE_IDS);
-  return { ...crossCheckNotice(proposalText(read, scope.kind, source)), modelText: PROPOSED_MODEL_TEXT,
+  const parts = [proposalText(read, scope.kind, source), "Reply yes to start."].flatMap(text => crossCheckNotice(text).parts);
+  return { parts, modelText: PROPOSED_MODEL_TEXT,
     rendered(replyId: string) { reply.retain({ scope, details, pending: true, proposal: { replyId, capture: reply.capture } }); } };
 }
 

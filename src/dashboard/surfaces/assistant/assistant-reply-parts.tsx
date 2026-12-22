@@ -1,10 +1,10 @@
 import { useDashboardReadOnlyReason } from "../../state/client-context-model.js";
 import { useId } from "react";
-import { Ban, Check, Circle, Hourglass, X } from "lucide-react";
+import { Ban, Check, Circle, CircleAlert, Hourglass, X } from "lucide-react";
 import type { AssistantDataTarget, AssistantInline, AssistantM1ConversationWire, AssistantPlanStepState, AssistantReplyPart, AssistantSessionView } from "../../../models/dashboard/assistant.js";
 import { formatTime } from "../../lib/date-format.js";
 import { AssistantReply } from "../shell/assistant-thread.js";
-import { replyBlocks, SESSION_CHIP_STATE, SESSION_STATUS_LABEL, type SessionStop } from "./assistant-reply-parts-model.js";
+import { isRefusal, replyBlocks, SESSION_CHIP_STATE, SESSION_STATUS_LABEL, splitProposal, type ReplyProposal, type SaidPart, type SessionStop } from "./assistant-reply-parts-model.js";
 import "./assistant-reply-parts.css";
 
 interface ReplyActions {
@@ -51,18 +51,43 @@ function SessionChip({ label, status, state, stop }: { label: string; status: st
   </div>;
 }
 
-export function AssistantReplyParts({ parts, sessions, crossCheck, onOpen, onStop }: ReplyActions & {
-  parts: readonly AssistantReplyPart[]; sessions?: ReadonlyMap<string, AssistantSessionView>;
+function Said({ part, onOpen }: { part: SaidPart; onOpen: ReplyActions["onOpen"] }) {
+  if (part.kind === "plan") return <PlanSteps part={part} onOpen={onOpen} />;
+  if (part.kind === "bullets") {
+    const items = part.items.map((runs, item) => <li key={item}><Runs runs={runs} onOpen={onOpen} /></li>);
+    return part.start === undefined ? <ul className="reply-bullets">{items}</ul> : <ol className="reply-bullets" start={part.start}>{items}</ol>;
+  }
+  if (isRefusal(part)) return <p className="reply-text reply-refusal"><CircleAlert aria-hidden /><span><Runs runs={part.runs} onOpen={onOpen} /></span></p>;
+  return <p className="reply-text"><Runs runs={part.runs} onOpen={onOpen} /></p>;
+}
+
+function SaidParts({ parts, onOpen }: { parts: readonly SaidPart[]; onOpen: ReplyActions["onOpen"] }) {
+  return <>{parts.map((part, at) => <Said key={at} part={part} onOpen={onOpen} />)}</>;
+}
+
+const PROPOSAL_ICON = { open: Hourglass, answered: Check, superseded: Ban } as const satisfies Record<ReplyProposal["state"], unknown>;
+const repliedYes = (at: string) => `You replied yes · ${formatTime(at)}`;
+
+function Proposal({ said, request, proposal, onOpen }: { said: readonly SaidPart[]; request: SaidPart | undefined; proposal: ReplyProposal; onOpen: ReplyActions["onOpen"] }) {
+  const Icon = PROPOSAL_ICON[proposal.state];
+  const line = proposal.state === "open" ? request && <Said part={request} onOpen={onOpen} />
+    : <p className="reply-text">{proposal.state === "answered" ? repliedYes(proposal.answer.at) : "Closed without a yes"}</p>;
+  return <AssistantReply><div className="reply-proposal" data-state={proposal.state}>
+    {said.length > 0 && <div className="reply-proposal-said"><SaidParts parts={said} onOpen={onOpen} /></div>}
+    {line && <div className="reply-proposal-confirm"><Icon aria-hidden />{line}</div>}
+  </div></AssistantReply>;
+}
+
+export function AssistantReplyParts({ parts, proposal, sessions, crossCheck, onOpen, onStop }: ReplyActions & {
+  parts: readonly AssistantReplyPart[]; proposal?: ReplyProposal | undefined; sessions?: ReadonlyMap<string, AssistantSessionView>;
   crossCheck?: NonNullable<AssistantM1ConversationWire["crossCheck"]> & { onStop: (() => void) | undefined };
 }) {
   const writable = useDashboardReadOnlyReason() === undefined;
+  const { before, said, request } = splitProposal(parts, proposal);
   return <>{crossCheck && <AssistantReply><SessionChip label={crossCheck.label} state={crossCheck.stopping ? "stopping" : "running"}
     status={`${String(crossCheck.completed)} of ${String(crossCheck.total)} rows${crossCheck.stopping ? " · Stopping" : ""}`}
-    stop={crossCheck.stopping ? undefined : crossCheck.onStop} /></AssistantReply>}{replyBlocks(parts).map((block, index) => {
-    if (Array.isArray(block)) return <AssistantReply key={index}>{block.map((part, at) => part.kind === "text"
-      ? <p key={at} className="reply-text"><Runs runs={part.runs} onOpen={onOpen} /></p>
-      : part.kind === "plan" ? <PlanSteps key={at} part={part} onOpen={onOpen} />
-      : <ul key={at} className="reply-bullets">{part.items.map((runs, item) => <li key={item}><Runs runs={runs} onOpen={onOpen} /></li>)}</ul>)}</AssistantReply>;
+    stop={crossCheck.stopping ? undefined : crossCheck.onStop} /></AssistantReply>}{replyBlocks(before).map((block, index) => {
+    if (Array.isArray(block)) return <AssistantReply key={index}><SaidParts parts={block} onOpen={onOpen} /></AssistantReply>;
     switch (block.kind) {
       case "session": {
         const view = sessions?.get(block.runId), stop = view?.stop;
@@ -72,8 +97,8 @@ export function AssistantReplyParts({ parts, sessions, crossCheck, onOpen, onSto
           stop={stop && writable ? () => onStop(stop) : undefined} /></AssistantReply>;
       }
       case "answered": return block.attribution.kind === "assistant"
-        ? <p key={index} className="reply-answered"><Check aria-hidden />You replied yes · {formatTime(block.at)}</p> : null;
+        ? <p key={index} className="reply-answered"><Check aria-hidden />{repliedYes(block.at)}</p> : null;
       default: return block satisfies never;
     }
-  })}</>;
+  })}{proposal && (request !== undefined || said.length > 0) && <Proposal said={said} request={request} proposal={proposal} onOpen={onOpen} />}</>;
 }

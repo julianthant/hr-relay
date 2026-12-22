@@ -175,8 +175,9 @@ function boundReply(tools: Tools, modelText: string, bindings: readonly ServerRe
   const { assertAuthority, context, startedLinks, sessionParts, proposal, ctx: { table } } = tools;
   assertAuthority();
   const navigation = assistantNavigation(context);
-  return { modelText, parts: [...resolveAssistantReply(modelText, table, [...bindings.filter(binding => !startedLinks.has(binding.reference)), ...startedLinks.values()]), ...sessionParts,
-    ...(proposal === undefined ? [] : assistantProposalParts(proposal))], assertCurrent: assertAuthority, ...(proposal === undefined ? {} : { proposal }),
+  const served = [...sessionParts, ...(proposal === undefined ? [] : assistantProposalParts(proposal))];
+  const facts = [...bindings.filter(binding => !startedLinks.has(binding.reference)), ...startedLinks.values()];
+  return { modelText, parts: [...resolveAssistantReply(modelText, table, facts, served), ...served], assertCurrent: assertAuthority, ...(proposal === undefined ? {} : { proposal }),
     ...(navigation === undefined ? {} : { navigation }) };
 }
 

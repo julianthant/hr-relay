@@ -13,6 +13,7 @@ import { buildLaunchSettings, buildSettingsEditor } from "../../../runs/queries/
 import { createProtectedSettingsRuntimeReader, readSettings, settingsRuntimeStatusOf } from "../../../runtime/settings/settings-runtime.js";
 import { resolveConfigWithProvenance } from "../../config/resolve.js";
 import { createAssistantActivityQuery } from "../../../assistant/activity.js";
+import { assistantProposalMarks } from "../../../assistant/typed-proposals.js";
 import { initialProtectedStoreRecord, ProtectedSettingsNameSchema } from "../../../../models/config/protected-settings.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { seededCredentialOperationPending } from "../../../storage/configuration/seeded-credential-status.js";
@@ -73,7 +74,8 @@ function seededAssistant(store: SeededStore, clock: Clock) {
         const view = database.authority.assistantHistory.conversation(id, now);
         if (view === undefined) return undefined;
         const turnQueue = database.authority.assistantHistory.queueView(id, now);
-        return { ...view, sessions: [], ...(turnQueue === undefined ? {} : { turnQueue }) };
+        const proposals = assistantProposalMarks(database.authority.assistantProposals.rendered(view.messages.map(message => message.id)), view.messages);
+        return { ...view, sessions: [], ...(turnQueue === undefined ? {} : { turnQueue }), ...(proposals.length === 0 ? {} : { proposals }) };
       });
     },
   };

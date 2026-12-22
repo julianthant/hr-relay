@@ -262,6 +262,24 @@ it("renders the files, people and EIDs Relay resolved, and the reviewed run opti
   assert.deepEqual(one.at(-1), { kind: "text", runs: [{ kind: "plain", text: "Reply yes to make this change, or tell me what to change." }] });
 });
 
+it("marks a rendered proposal from its own first part through answered and superseded, and leaves quoted text unmarked", async () => {
+  const w = world(), prose = { kind: "text" as const, runs: [{ kind: "plain" as const, text: "The worksheet says: Reply yes to start." }] };
+  const messages = () => w.storage.history.conversation(w.chat, T)?.messages ?? assert.fail();
+  const issue = async () => {
+    const source = w.accept(), draft = await w.tool("propose_workflow_start").prepare({ workflow: "person-lookup", entries: entries(1), dryRun: false }, w.context());
+    const renderedMessageId = w.settle(source, [prose, ...assistantProposalParts(draft)]);
+    return w.f.owner.issue(draft, { conversationId: w.chat, renderedMessageId, sourceMessageId: source.acceptedTurn.messageId, revision: w.storage.revision(w.chat) });
+  };
+  w.settle(w.accept(), [prose]);
+  assert.deepEqual(w.f.owner.marks(messages()), []);
+  const first = await issue();
+  assert.deepEqual(w.f.owner.marks(messages()), [{ messageId: first.snapshot.renderedMessageId, from: 1, state: "open" }]);
+  const second = await issue(), attempt = w.yes(second);
+  await w.answer(attempt);
+  assert.deepEqual(w.f.owner.marks(messages()), [{ messageId: first.snapshot.renderedMessageId, from: 1, state: "superseded" },
+    { messageId: second.snapshot.renderedMessageId, from: 1, state: "answered", answer: { messageId: attempt.acceptedTurn.messageId, at: attempt.acceptedTurn.acceptedAt } }]);
+});
+
 it("names dry-run and read-only confirmation actions without promising a filing", async () => {
   const dry = world();
   const { draft } = await dry.propose("propose_workflow_start", { workflow: "separations", entries: ["4502"], dryRun: true });

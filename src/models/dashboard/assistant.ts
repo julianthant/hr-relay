@@ -52,6 +52,8 @@ export {
   AssistantM1RespondEnvelopeSchema,
   type AssistantM1Settlement,
   AssistantM1SettlementSchema,
+  type AssistantProposalMark,
+  AssistantProposalMarkSchema,
   type AssistantMessageRecord,
   AssistantMessageRecordSchema,
   type AssistantPlanStepState,
