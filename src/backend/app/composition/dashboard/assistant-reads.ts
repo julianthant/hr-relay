@@ -69,6 +69,13 @@ function lookupRuns(options: Parameters<typeof createAssistantPluginDeps>[0], ei
       status: row.lifecycle.state === 'terminal' ? row.lifecycle.outcome : row.lifecycle.state, label: label(row) }));
 }
 
+function readWhileCurrent<T>(options: Readonly<{ assertCurrent(): void }>, read: () => T): T {
+  options.assertCurrent();
+  const value = read();
+  options.assertCurrent();
+  return value;
+}
+
 export function createAssistantPluginDeps(options: Readonly<{
   database: Pick<AuthorityDatabase, 'authority' | 'withAuthorityReadSnapshot'>;
   runDetail: RunDetailQueryDeps;
@@ -82,12 +89,7 @@ export function createAssistantPluginDeps(options: Readonly<{
   facts: () => AssistantWorkflowFacts;
   assertCurrent(): void;
 }>): AssistantPluginDeps {
-  const current = <T>(read: () => T): T => {
-    options.assertCurrent();
-    const value = read();
-    options.assertCurrent();
-    return value;
-  };
+  const current = <T>(read: () => T): T => readWhileCurrent(options, read);
   const { clock } = options;
   const label = (row: RunRecord) => assistantRunLabel(row, () => options.facts().facts.find(fact => fact.id === row.envelope.workflow)?.label ?? row.envelope.workflow);
   return {
