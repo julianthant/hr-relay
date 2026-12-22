@@ -17,7 +17,7 @@ export const REVIEW_RELATIONSHIPS = ["Parent", "Sibling", "Spouse", "Domestic Pa
 export type ReviewSourcePage = Readonly<{ page: number; imageUrl: string; identity?: string; label?: string }>;
 
 export type RecordReviewCard = Readonly<{ record: ReviewRecordView; name: string; original?: ReviewRecordView; pages: readonly ReviewSourcePage[];
-  disposition?: Readonly<{ label: string; tone: "success" | "neutral" }>; approvalError?: string }>;
+  disposition?: Readonly<{ label: string; tone: "success" | "neutral" }>; approvalError?: string; selectionHeld?: boolean }>;
 
 export interface RecordReviewActions {
   readonly onEditField?: (recordId: string, key: string, value: string) => void;
@@ -37,7 +37,6 @@ export interface RecordReviewProps {
   readonly approval: Readonly<{ selectedCount: number; error?: string }>;
   readonly disabled?: boolean;
   readonly actionsDisabled?: boolean;
-  readonly selectionHeld?: boolean;
   readonly focusId?: string;
   readonly actions?: RecordReviewActions;
 }

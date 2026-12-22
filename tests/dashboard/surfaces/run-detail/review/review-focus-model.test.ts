@@ -22,14 +22,12 @@ afterEach(async () => {
 });
 
 const view = (selectionHeld: boolean): RecordReviewProps => ({ runId: "synthetic-run", subject: "Synthetic document", readOnly: false, discarded: false,
-  selectionHeld, approval: { selectedCount: 2 }, cards: ["first", "second"].map(id => ({ name: `Example, ${id}`, pages: [],
+  approval: { selectedCount: 2 }, cards: ["first", "second"].map(id => ({ name: `Example, ${id}`, pages: [], selectionHeld,
     record: { id, page: 1, kind: "emergency-contact", selected: true, warnings: [], fields: [{ key: "contact.name", label: "Full Name", value: "Example" }] } })) });
 
 async function show(selectionHeld: boolean) {
-  await act(async () => {
-    root?.render(createElement(RecordReview, view(selectionHeld)));
-    await vi.advanceTimersByTimeAsync(20);
-  });
+  await act(async () => root?.render(createElement(RecordReview, view(selectionHeld))));
+  await act(async () => vi.advanceTimersByTimeAsync(20));
 }
 
 async function mount(selectionHeld: boolean) {

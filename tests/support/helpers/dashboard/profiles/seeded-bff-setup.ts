@@ -112,6 +112,7 @@ function queueProjection(authority: Authority, input: ServerInput, { dateNavigat
       : input.scriptedRuns === true ? scriptedDescriptorOf(workflowId) : undefined,
   };
   const reader = input.dateNavigation === true ? dateNavigationReader(database, clock) : sqliteRunReader(database, clock);
+  const operator = operatorAuthority({ database, reader, descriptors });
   const projection = createRunQueueProjection({
     timeline,
     reader,
@@ -126,7 +127,7 @@ function queueProjection(authority: Authority, input: ServerInput, { dateNavigat
       readReplayEvent: (eventId, runId) => database.authority.timelineEvents.get(eventId, runId),
       listGateResults: runId => database.authority.gateResults.listByRun(runId),
       runStateFacts: database.authority.runStateFacts,
-      reviewAvailable: operatorAuthority({ database, reader, descriptors }).reviewAvailable,
+      reviewAvailable: runId => operator.reviewAvailable?.(runId) === true,
       listWorkerSlots: () => database.authority.workerSlots.list(),
       listWorkerRuns: workerId => database.authority.runs.listByWorker(workerId),
       workerMembers: () => database.authority.workerSlots.list().flatMap(slot => { const activity = workers.get(slot.workerId); return activity === undefined ? [] : [runningWorkerView(slot, { activity, browsers: [openWorkerBrowser(slot)] })]; }),

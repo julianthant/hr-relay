@@ -47,8 +47,8 @@ it("keeps the include box on a settled card, checked and not editable, and marks
 });
 
 it.each([[true, ">Selected<"], [false, ">Not selected<"]] as const)("shows selection %s as text while an address repair is unfinished", (selected, text) => {
-  const view: RecordReviewProps = { runId: "synthetic-run", subject: "Synthetic document", readOnly: false, discarded: false, actionsDisabled: true, selectionHeld: true,
-    approval: { selectedCount: 1 }, cards: [{ name: "Example, Avery", pages: [], record: { id: "synthetic-record", page: 1, kind: "emergency-contact", selected, warnings: [], fields: [] } }] };
+  const view: RecordReviewProps = { runId: "synthetic-run", subject: "Synthetic document", readOnly: false, discarded: false, actionsDisabled: true,
+    approval: { selectedCount: 1 }, cards: [{ name: "Example, Avery", pages: [], selectionHeld: true, record: { id: "synthetic-record", page: 1, kind: "emergency-contact", selected, warnings: [], fields: [] } }] };
   const markup = renderToStaticMarkup(createElement(RecordReview, view));
   expect(markup).toContain(text);
   expect(markup).toContain("data-ocr-review-heading");

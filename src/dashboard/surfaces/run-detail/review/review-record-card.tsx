@@ -7,7 +7,7 @@ import { useHeadingFocusOnSwap } from "./review-focus-model.js";
 import { ReviewSourcePreview } from "./review-source-preview.js";
 import { reviewFieldBlocks, reviewFieldGroups, reviewFieldPresentation, reviewPageChange, REVIEW_RELATIONSHIPS, type RecordReviewCard, type ReviewField, type ReviewRecordView } from "./review-record-model.js";
 
-type ReviewCardFlags = Readonly<{ readOnly: boolean; settled?: boolean; disabled?: boolean; selectionDisabled?: boolean; selectionHeld?: boolean }>;
+type ReviewCardFlags = Readonly<{ readOnly: boolean; settled?: boolean; disabled?: boolean; selectionDisabled?: boolean }>;
 
 type EditField = (key: string, value: string) => void;
 
@@ -69,15 +69,15 @@ function RecordSelection({ card, position, flags, onChange }: {
   card: RecordReviewCard; position: number; flags: ReviewCardFlags; onChange?: (record: ReviewRecordView) => void;
 }) {
   const content = useHeadingFocusOnSwap();
-  const { record, name, disposition, approvalError } = card;
-  const { readOnly, settled, disabled, selectionDisabled, selectionHeld } = flags;
+  const { record, name, disposition, approvalError, selectionHeld } = card;
+  const { readOnly, settled, disabled, selectionDisabled } = flags;
   const heading = <span data-ocr-review-heading {...(settled ? { role: "heading", "aria-level": 3, tabIndex: 0 } : { tabIndex: -1 })}
     className={cn("inline-block min-w-0 break-words rounded-sm text-body font-medium", dsFocus)}>{name}</span>;
   return <Panel variant="card" role="group" aria-label="Record selection">
     <PanelBody variant="card" className="space-y-2 p-3">
       <p className="m-0 text-caption text-ui-muted">Record {position}</p>
       <div className="flex flex-wrap items-center gap-2">
-        <div key={String(selectionHeld)} ref={content} className="min-w-0 flex-1">{selectionHeld
+        <div key={selectionHeld ? 1 : 0} ref={content} className="min-w-0 flex-1">{selectionHeld
           ? <>{heading}<p className="m-0 text-caption text-ui-muted">{record.selected ? "Selected" : "Not selected"}</p></>
           : <Checkbox checked={record.selected} disabled={disabled || selectionDisabled || readOnly || record.unknown}
             label={<><span className="sr-only">Include </span>{heading}</>}
