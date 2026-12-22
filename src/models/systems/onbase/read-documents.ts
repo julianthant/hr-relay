@@ -31,7 +31,7 @@ export const OnbaseLookupDocuments = defineTaskContract({
   id: taskId("onbase/read-documents"), title: "Look up Emergency Contact documents", effect: "read",
   input: OnbaseLookupInput, output: OnbaseLookupResult,
   errorCodes: ONBASE_IMPORT_ERROR_CODES,
-  subject: { kind: "none", reason: "Retrieval filters and every document row must match the exact employee and document keywords." },
+  subject: { kind: "none", reason: "Presence search matches employee and document type. Exact-page proof also matches Document Name." },
   freshness: { defaultMaxAgeMs: 0, defaultOverride: "forbidden" }, provenance: { default: "live" },
   scenarios: ["onbase-lookup/presence"], example: { state: "present", comparisonMode: "document-presence", matches: 1 },
 });

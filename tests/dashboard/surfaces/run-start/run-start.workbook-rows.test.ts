@@ -217,6 +217,42 @@ it("preselects the historical worksheet and plans the revised content only on co
   assert.deepEqual(plans[0]?.workbookReferences, [{ entry: 1, libraryId: entry.libraryId, sheetId: "first", expectedVersion: 2 }]);
 });
 
+it("names the submitted person when a skipped row sits before a server refusal", async () => {
+  const mixed = SavedWorkbookSchema.parse({ ...currentWorkbook, workbook: { ...currentWorkbook.workbook, sheets: currentWorkbook.workbook.sheets.map(sheet => ({ ...sheet,
+    rows: [{ id: "header", cells: descriptor.requiredWorkbookFields.map(value => ({ value })) },
+      { id: "valid-a", cells: descriptor.requiredWorkbookFields.map(fieldId => ({ value: fieldId === "email" ? "first@example.test" : "" })) },
+      { id: "bad-b", cells: descriptor.requiredWorkbookFields.map(fieldId => ({ value: fieldId === "email" ? "not-an-email" : "" })) },
+      { id: "valid-c", cells: descriptor.requiredWorkbookFields.map(fieldId => ({ value: fieldId === "email" ? "third@example.test" : "" })) }] })) } });
+  const dialog = await h.openDialog(h.stubClient({ ...libraryReads, workbookOpen: async () => mixed,
+    submitStartPlan: async input => proposal(StartPlanRequestSchema.parse(input), true) }), { workflows: [workflow], panelWorkflowId: descriptor.id });
+  await h.settle(); await chooseCurrent(); await mode("new-hire"); await dialog.press("Next"); await dialog.press("Start live run");
+  assert.match(dialog.text(), /third@example\.test already has a run in progress\./u);
+  assert.doesNotMatch(dialog.text(), /not-an-email already has a run in progress/u);
+});
+
+it("keeps one valid saved row interactive and shows skipped rows at Start", async () => {
+  let planned: StartPlanRequest | undefined;
+  const mixed = SavedWorkbookSchema.parse({ ...currentWorkbook, workbook: { ...currentWorkbook.workbook, sheets: currentWorkbook.workbook.sheets.map(sheet => ({ ...sheet,
+    rows: [{ id: "header", cells: descriptor.requiredWorkbookFields.map(value => ({ value })) },
+      { id: "valid-a", cells: descriptor.requiredWorkbookFields.map(fieldId => ({ value: fieldId === "email" ? "first@example.test" : "" })) },
+      { id: "bad-b", cells: descriptor.requiredWorkbookFields.map(fieldId => ({ value: fieldId === "email" ? "not-an-email" : "" })) }] })) } });
+  const dialog = await h.openDialog(h.stubClient({ ...libraryReads, workbookOpen: async () => mixed, submitStartPlan: async input => {
+    planned = StartPlanRequestSchema.parse(input); return proposal(planned);
+  } }), { workflows: [workflow], panelWorkflowId: descriptor.id });
+  await h.settle(); await chooseCurrent(); await mode("new-hire"); await dialog.press("Next");
+  assert.equal(dialog.stage(), "Start");
+  assert.match(dialog.text(), /1 skipped/u);
+  assert.match(dialog.text(), /First · Row 3/u);
+  assert.match(dialog.text(), /not-an-email/u);
+  await dialog.press("Customize steps"); await dialog.press("Next");
+  assert.equal(dialog.stage(), "Steps");
+  assert.doesNotMatch(dialog.text(), /Typed values fit one person; 2 are entered/u);
+  assert.match(dialog.text(), /1 skipped/u);
+  await dialog.press("Start live run");
+  assert.equal(planned?.priority, "interactive");
+  assert.equal(planned?.submissions.length, 1);
+});
+
 it("lists a row without a lookup key as skipped and runs the rest", async () => {
   let planned: StartPlanRequest | undefined;
   const blank = SavedWorkbookSchema.parse({ ...currentWorkbook, workbook: { ...currentWorkbook.workbook, sheets: currentWorkbook.workbook.sheets.map(sheet => ({ ...sheet,

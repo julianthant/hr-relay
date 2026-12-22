@@ -44,7 +44,7 @@ The example uses sample data from `npm run dashboard -- --seeded`.
 | Workflow | Through the Assistant |
 | --- | --- |
 | Person Lookup | Starts an eligible read session. A chat rerun must pass the retained run's eligibility checks. |
-| OnBase Document Lookup | Starts a read-only Emergency Contact document check by employee ID. Open the run or use its reference with `read_run` to read the typed lookup result. |
+| OnBase Document Lookup | Starts a read-only Emergency Contact document check by employee ID. Presence search uses the employee and document type. Open the run or use its reference with `read_run` to read the typed lookup result. |
 | Check in UCPath | Starts an eligible read session. It has no launcher entry on the dashboard. |
 | Separations | Prepares a supported dry run. A chat rerun must pass the retained run's eligibility checks. |
 | Emergency Contact | Prepares a proposal from an eligible attached PDF. A fresh start uses the dashboard's PDF input. |
@@ -54,8 +54,9 @@ The [generated workflow facts](../../src/backend/assistant/plugins/workflows/fac
 live `describe_workflow` tool its input, start, step and rerun information.
 
 For OnBase Document Lookup, `read_run` returns `onbaseLookup` when the selected run has a verified
-result. The comparison mode is `document-presence` or `exact-page`. The state is `present`
-(documents found), `exact-page-present`, `absent` (document absence), `exact-page-absent` (no
+result. The comparison mode is `document-presence` or `exact-page`. Presence search matches the
+employee and Emergency Contact document type. The state is `present` (documents found),
+`exact-page-present`, `absent` (no Emergency Contact document of that type), `exact-page-absent` (no
 matching page), `ambiguous` or `unknown`. The result includes a match count for `present`,
 `exact-page-present` and `ambiguous`, or a fixed reason for `unknown`. The tool keeps employee details,
 document contents and page hashes local.

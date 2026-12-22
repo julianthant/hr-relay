@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import { EditableWorkbookWireSchema, type EditableWorkbookWire } from "../../../../src/models/dashboard/workbooks.js";
 import { InputRunSurfaceSchema, type TypedInputDraft } from "../../../../src/models/workflow/ingress.js";
-import { workbookRowChoices, previewWorkbookRows, runnableWorkbookRows, workbookRowLookupText } from "../../../../src/dashboard/surfaces/run-start/run-workbook-rows-model.js";
+import { workbookRowChoices, previewWorkbookRows, runnableWorkbookRows, workbookRowLookupText, uniqueWorkbookRowChoices } from "../../../../src/dashboard/surfaces/run-start/run-workbook-rows-model.js";
 import { onbaseLookupInputSurface } from "../../../../src/models/workflows/onbase-lookup/input.js";
 
 const logicalId = "sample-roster";
@@ -44,6 +44,17 @@ describe("saved workbook row choices", () => {
       { state: "unavailable", reason: "key-blank" },
       { state: "unavailable", reason: "key-blank" },
       { state: "available", value: " raw@example.test " },
+    ]);
+  });
+
+  it("counts a numeric key as a duplicate of the same text key", () => {
+    const input = workbook();
+    input.sheets[0].rows = [row("header", "Email"), row("text", "10000001"), row("number", 10000001)];
+    input.sheets[0].headerRow = 1;
+    const choices = uniqueWorkbookRowChoices(workbookRowChoices(EditableWorkbookWireSchema.parse(input), "email", "first"));
+    expect(choices.map(choice => choice.key)).toEqual([
+      { state: "unavailable", reason: "key-duplicate" },
+      { state: "unavailable", reason: "key-not-text" },
     ]);
   });
 

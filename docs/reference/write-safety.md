@@ -450,11 +450,12 @@ Import action; dry runs stop after preparation.
 
 `onbase/match-import` and `onbase/verify-import` require exact retrieval filters, a fresh complete
 result census, matching employee/document metadata and the downloaded PDF digest. Only an HTTP 200
-response whose body is a complete PDF may support a found or absent page. A complete PDF ends with
-`%%EOF` in its tail after any trailing whitespace or padding, and has `startxref` before that marker.
-Compare `Content-Length` to the body only when `Content-Encoding` is absent or `identity`, because a
-decoded body is longer than an encoded length. An incomplete PDF response stays unreadable. A success
-banner cannot prove completion.
+`application/pdf` response may support a found or absent page. An exact digest match proves the page.
+For a non-match, an unencoded body whose `Content-Length` equals its size is complete. When that
+length is unavailable, a complete PDF ends with `%%EOF` in its tail after any trailing whitespace or
+padding, and has `startxref` before that marker. Compare `Content-Length` to the body only when
+`Content-Encoding` is absent or `identity`, because a decoded body is longer than an encoded length.
+A truncated or encoded incomplete body stays unreadable. A success banner cannot prove completion.
 Uncertain submission stays parked with operator-only negative recovery; no indexing delay authorizes
 another Import. Retrieval selectors and the probe-to-fence budget still require live operator
 acceptance before activation.

@@ -378,8 +378,10 @@ The corresponding contract files live under `src/models/systems/onbase/` with th
 `src/workflows/onbase-lookup/` registers a standalone operator read workflow with a retained lookup step proof for Emergency Contact documents.
 It accepts one employee ID per run, including mapped worksheet intake via the canonical Employee ID
 field. Run can attach an optional mapped roster worksheet for the employee ID reference check.
-A programmatic start can supply a SHA-256 for exact-page comparison. The workflow uses
-`onbase/read-documents` and shares retrieval validation with the existing import probe.
+A programmatic start can supply a SHA-256 for exact-page comparison. Presence search matches the
+employee and Emergency Contact document type. Exact-page comparison also requires Document Name
+EMERGENCY CONTACT INFORMATION. The workflow uses `onbase/read-documents` and shares retrieval
+validation with the existing import probe.
 The Assistant starts the same read workflow and reads the typed state from the authenticated
 run settlement through `read_run`.
 

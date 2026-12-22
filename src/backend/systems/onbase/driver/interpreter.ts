@@ -106,18 +106,18 @@ async function stageImport(controls: Controls, target: OnbaseTarget, source: { b
   return values;
 }
 
-async function searchSaved({ page, run, open, selection }: Controls, target: Pick<OnbaseTarget, "ucpathId">) {
+async function searchSaved({ page, run, open, selection }: Controls, target: Pick<OnbaseTarget, "ucpathId"> & { requireName: boolean }) {
   await open("retrieval");
   const form = ui.form(page), viewer = ui.viewer(page);
   await run(() => ui.retrievalTypes(form).selectOption({ label: ONBASE_DOCUMENT_TYPE }, { timeout: CONTROL_MS }));
   await run(() => ui.clearKeywords(form).click({ timeout: CONTROL_MS }));
   for (const [, label, combo] of KEYWORDS) if ((await run(() => ui.keyword(form, label, combo).inputValue({ timeout: CONTROL_MS }))).trim() !== "") throw new OnbaseImportError("retrieval-keywords-not-cleared");
   await run(() => ui.keyword(form, "UCPath ID").fill(target.ucpathId, { timeout: CONTROL_MS }));
-  await run(() => ui.keyword(form, "Document Name").fill(ONBASE_DOCUMENT_NAME, { timeout: CONTROL_MS }));
+  if (target.requireName) await run(() => ui.keyword(form, "Document Name").fill(ONBASE_DOCUMENT_NAME, { timeout: CONTROL_MS }));
   const filters = async () => {
     await selection(ui.retrievalTypes(form), ONBASE_DOCUMENT_TYPE);
     for (const [key, label, combo] of KEYWORDS) {
-      const expected = key === "ucpathId" ? target.ucpathId : key === "documentName" ? ONBASE_DOCUMENT_NAME : "";
+      const expected = key === "ucpathId" ? target.ucpathId : key === "documentName" && target.requireName ? ONBASE_DOCUMENT_NAME : "";
       if ((await run(() => ui.keyword(form, label, combo).inputValue({ timeout: CONTROL_MS }))).trim() !== expected) throw new OnbaseImportError("retrieval-filter-mismatch");
     }
   };
@@ -166,10 +166,15 @@ async function matchesPdf({ page, run, requireApp }: Controls, row: Locator, tar
   try {
     const headers = response.headers();
     if (response.status() !== 200 || headers["content-type"]?.split(";")[0]?.trim() !== "application/pdf") throw new OnbaseImportError("saved-pdf-unreadable");
-    const bytes = await run(() => response.body()), declared = declaredPdfLength(headers);
-    const lengthMismatch = !encodedPdfBody(headers) && declared !== undefined && declared !== bytes.length;
-    if (lengthMismatch || !completeSavedPdf(bytes)) throw new OnbaseImportError("saved-pdf-unreadable");
-    return digest(bytes) === target.pageSha256;
+    const bytes = await run(() => response.body());
+    if (digest(bytes) === target.pageSha256) return true;
+    const declared = declaredPdfLength(headers);
+    if (!encodedPdfBody(headers) && declared !== undefined) {
+      if (declared !== bytes.length) throw new OnbaseImportError("saved-pdf-unreadable");
+      return false;
+    }
+    if (!completeSavedPdf(bytes)) throw new OnbaseImportError("saved-pdf-unreadable");
+    return false;
   } finally { await response.dispose(); }
 }
 
@@ -182,13 +187,13 @@ async function unchangedResults({ run }: Controls, viewer: ReturnType<typeof ui.
   return true;
 }
 
-function savedDocument(fields: string[], headers: string[], cells: string[], target: Pick<OnbaseTarget, "ucpathId">) {
+function savedDocument(fields: string[], headers: string[], cells: string[], target: Pick<OnbaseTarget, "ucpathId"> & { requireName: boolean }) {
   const [documentId, documentType, ucpathId, documentName] = fields.map(field => cells[headers.indexOf(field)]);
-  if (ucpathId !== target.ucpathId || documentType !== ONBASE_DOCUMENT_TYPE || documentName !== ONBASE_DOCUMENT_NAME || !/^[1-9]\d*$/u.test(documentId ?? "")) throw new OnbaseImportError("retrieval-subject-mismatch");
+  if (ucpathId !== target.ucpathId || documentType !== ONBASE_DOCUMENT_TYPE || target.requireName && documentName !== ONBASE_DOCUMENT_NAME || !/^[1-9]\d*$/u.test(documentId ?? "")) throw new OnbaseImportError("retrieval-subject-mismatch");
   return { documentId, documentType, ucpathId, documentName };
 }
 
-async function searchDocuments(controls: Controls, target: Pick<OnbaseTarget, "ucpathId">) {
+async function searchDocuments(controls: Controls, target: Pick<OnbaseTarget, "ucpathId"> & { requireName: boolean }) {
   const { run } = controls;
   const incomplete = (reason: z.output<typeof OnbaseLookupReason>) => ({ state: "unknown" as const, reason });
   const { viewer, filters } = await searchSaved(controls, target);
@@ -220,7 +225,7 @@ async function searchDocuments(controls: Controls, target: Pick<OnbaseTarget, "u
 }
 
 async function readDocuments(controls: Controls, target: Pick<OnbaseTarget, "ucpathId"> & Partial<Pick<OnbaseTarget, "pageSha256">>) {
-  const search = await searchDocuments(controls, target);
+  const search = await searchDocuments(controls, { ucpathId: target.ucpathId, requireName: target.pageSha256 !== undefined });
   if (search.state === "unknown") return search;
   if (target.pageSha256 === undefined) return { state: "complete" as const, proofs: search.documents };
   const proofs = [];

@@ -6,7 +6,7 @@ import { readOnbaseDocuments } from "../../tasks/read-documents.js";
 const group = {
   ...defineWorkflowStep({ key: "lookup", label: "Search Emergency Contact documents" }),
   system: "onbase",
-  description: "Read the complete OnBase retrieval results for the employee and compare exact page bytes when a page digest is supplied.",
+  description: "Search OnBase by employee ID and Emergency Contact document type. Presence mode does not filter Document Name. Exact-page mode also requires Document Name EMERGENCY CONTACT INFORMATION and compares page bytes when a page digest is supplied.",
   operatorFields: [
     { label: "Comparison mode", sources: [{ nodeId: "lookup", kind: "output", fieldPath: "comparisonMode" }] },
     { label: "Outcome", sources: [{ nodeId: "lookup", kind: "output", fieldPath: "state" }] },
@@ -26,7 +26,7 @@ export const onbaseLookupStep = defineStep({
   proof: { id: "onbase-lookup-lookup", order: 50,
     build: (parent: WorkflowDefinition<typeof OnbaseLookupInput>) => ({
       ...inheritStepProof(parent), code: "olp", label: "OnBase lookup proof",
-      summary: "Read complete retrieval results and optionally compare exact PDF bytes.",
+      summary: "Search by employee and document type, then compare exact PDF bytes when a digest is supplied.",
       steps: build,
     }),
   },

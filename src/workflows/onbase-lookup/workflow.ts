@@ -12,7 +12,7 @@ export const onbaseLookupWorkflow = defineWorkflow({
   version: 1,
   code: "ol",
   label: "OnBase Document Lookup",
-  summary: "Checks for Emergency Contact documents using an employee ID or mapped roster. Optionally compares an exact PDF page digest.",
+  summary: "Checks for Emergency Contact documents of that document type by employee ID or mapped roster. Presence search uses the employee and document type. Exact-page comparison also requires Document Name EMERGENCY CONTACT INFORMATION and a PDF page digest.",
   icon: "Search",
   category: "search",
   requiredWorkbookFields: [],
@@ -34,7 +34,7 @@ export const onbaseLookupWorkflow = defineWorkflow({
   outcomeProjection: { fieldPath: "state", cases: [
     { value: "present", label: "Documents present", tone: "success" },
     { value: "exact-page-present", label: "Exact page found", tone: "success" },
-    { value: "absent", label: "Confirmed document absence", tone: "neutral" },
+    { value: "absent", label: "No Emergency Contact document of this type", tone: "neutral" },
     { value: "exact-page-absent", label: "No exact page match", tone: "neutral" },
     { value: "ambiguous", label: "Ambiguous exact matches", tone: "warning" },
     { value: "unknown", label: "Unavailable or incomplete", tone: "warning" },

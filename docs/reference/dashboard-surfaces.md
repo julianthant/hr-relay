@@ -88,6 +88,8 @@ I-9 Check launches through its served PDF input. Its graph has no transaction dr
 OnBase Document Lookup accepts one or more employee IDs in Run. With the input empty, pick one
 mapped roster spreadsheet and its worksheets to start one lookup per unique nonblank text employee
 ID. Rows with duplicate IDs are skipped. Entered IDs can also be checked against selected worksheets.
+Presence search matches the employee and Emergency Contact document type. Exact-page comparison also
+requires Document Name EMERGENCY CONTACT INFORMATION and a PDF page digest.
 The lookup step reports the comparison mode, document or exact-page outcome, match count when
 available, and any reason proof is unavailable.
 A catalog label is presentation; backend admission still requires registered capability.
@@ -346,6 +348,7 @@ real `intake` session route.
 emitted by the surface's parser. For new runs the launcher picks the current source for the spreadsheet and lists saved rows
 from every selected worksheet in workbook order. A malformed saved row stays visible with its own
 problem, including when two worksheets share a row label, and the remaining valid rows still start.
+The final Start stage repeats the skipped count with each skipped row's label and reason.
 The Start request attaches each physical row to its owning worksheet. `typedInput.initialMode: null` leaves the mode unchosen
 until the operator selects one. Fresh Onboarding uses saved rows and one common **New hire** or **Rehire**
 choice, with no fresh text-entry alternative. [Run reference planning](frontend-backend-integration.md#run-reference-and-output-plans)

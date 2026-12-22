@@ -83,6 +83,7 @@ describe("OnBase semantic import driver", () => {
     const saved = [{ id: "1", eid: target.ucpathId, bytes }, { id: "2", eid: target.ucpathId, bytes }];
     assert.equal((await world({ saved }).driver.readSavedImport(target)).state, "ambiguous");
     assert.equal((await world({ incomplete: true }).driver.readSavedImport(target)).state, "unknown");
+    await assert.rejects(world({ saved: [{ id: "1", eid: target.ucpathId, bytes }], partialPdf: true }).driver.readSavedImport(target), OnbaseImportError);
     for (const saved of [[{ id: "1", eid: "10800001", bytes }], [{ id: "1", eid: target.ucpathId, bytes, href: "https://example.test/foreign.pdf" }]]) {
       const f = world({ saved }); await assert.rejects(f.driver.readSavedImport(target), OnbaseImportError);
       assert.equal(f.actions.some(action => action.startsWith("download:")), false);
@@ -95,6 +96,17 @@ describe("OnBase semantic import driver", () => {
     assert.equal(f.actions.some(action => action.startsWith("download:") || action === "upload" || action === "click:Import"), false);
     assert.equal((await world().driver.lookupDocuments({ emplId: target.ucpathId })).state, "absent");
     assert.equal((await world({ incomplete: true }).driver.lookupDocuments({ emplId: target.ucpathId })).state, "unknown");
+    const blank = world({ saved: [{ id: "1", eid: target.ucpathId, bytes, name: "" }] });
+    assert.deepEqual(await blank.driver.lookupDocuments({ emplId: target.ucpathId }),
+      { state: "present", comparisonMode: "document-presence", matches: 1 });
+    assert.equal(blank.actions.includes("fill:form:Document Name"), false);
+    const other = world({ saved: [{ id: "1", eid: target.ucpathId, bytes, name: "OTHER FORM" }] });
+    assert.deepEqual(await other.driver.lookupDocuments({ emplId: target.ucpathId }),
+      { state: "present", comparisonMode: "document-presence", matches: 1 });
+    assert.equal(other.actions.includes("fill:form:Document Name"), false);
+    const imported = world({ saved: [{ id: "1", eid: target.ucpathId, bytes, name: "OTHER FORM" }] });
+    assert.equal((await imported.driver.readSavedImport(target)).state, "absent");
+    assert.equal(imported.actions.includes("fill:form:Document Name"), true);
   });
 
   it("compares exact page bytes only when requested and preserves uncertainty", async () => {
@@ -137,6 +149,19 @@ describe("OnBase semantic import driver", () => {
     const input = { emplId: target.ucpathId, pageSha256: target.pageSha256 };
     assert.deepEqual(await world({ saved, encodedPdf: true }).driver.lookupDocuments(input), { state: "exact-page-present", comparisonMode: "exact-page", matches: 1 });
     assert.equal((await world({ saved, encodedPdf: true }).driver.readSavedImport(target)).state, "present");
+  });
+
+  it("treats a digest match as complete and a length-matched non-match as a different page", async () => {
+    const trailingBytes = Buffer.concat([bytes, Buffer.from("\n%extra")]);
+    const trailingTarget = OnbaseTargetSchema.parse({ ...target, pageSha256: createHash("sha256").update(trailingBytes).digest("hex") });
+    const input = { emplId: target.ucpathId, pageSha256: trailingTarget.pageSha256 };
+    const matched = [{ id: "1", eid: target.ucpathId, bytes: trailingBytes }];
+    const other = [{ id: "1", eid: target.ucpathId, bytes: Buffer.concat([pdf("another form"), Buffer.from("\n%extra")]) }];
+    assert.equal((await world({ saved: matched }).driver.readSavedImport(trailingTarget)).state, "present");
+    assert.deepEqual(await world({ saved: matched }).driver.lookupDocuments(input), { state: "exact-page-present", comparisonMode: "exact-page", matches: 1 });
+    assert.equal((await world({ saved: other }).driver.readSavedImport(trailingTarget)).state, "absent");
+    assert.deepEqual(await world({ saved: other }).driver.lookupDocuments(input), { state: "exact-page-absent", comparisonMode: "exact-page" });
+    assert.equal((await world({ saved: other, omitContentLength: true }).driver.lookupDocuments(input)).state, "unknown");
   });
 
   it("fails revoked authority and foreign application routes before page actions", async () => {

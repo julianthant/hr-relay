@@ -568,9 +568,10 @@ An extraction failure is distinct from a blank date.
 ### 9.2 OnBase declaration
 
 `src/backend/systems/onbase/task-registry.ts` registers document lookup, source-page, staging, import, probe and
-verification tasks. The lookup task reads a complete employee-scoped retrieval and returns only
-a bounded outcome, match count or diagnostic reason. A supplied page digest requires exact byte
-comparison across the complete result set. Its provider and every session need require exclusivity. The child-only
+verification tasks. The lookup task reads a complete retrieval for the employee and Emergency Contact
+document type and returns only a bounded outcome, match count or diagnostic reason. Presence search
+does not filter Document Name. A supplied page digest also requires Document Name EMERGENCY CONTACT
+INFORMATION and exact byte comparison across the complete result set. Its provider and every session need require exclusivity. The child-only
 workflow reads one content-addressed PDF page, stages Employee Lookup keywords and imports through
 the sequencer with saved-PDF read-back. Dry run stops after staging; negative UNKNOWN recovery
 remains operator-only. Retrieval mapping still requires live acceptance.
