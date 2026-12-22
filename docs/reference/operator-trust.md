@@ -180,6 +180,17 @@ in `src/backend/runtime/browser/browser-session-factory.ts` supplies the bytes. 
 support or failed persistence remains a failure, and combined failures remain an `AggregateError`.
 Diagnostic screenshots do not create a phone upload or remote capture service.
 
+### Saved answers for parked writes
+
+When you answer Saved, Relay can settle an eligible parked write after a fresh read finds exactly
+one record matching the original attempt. History, receipts and notifications identify your
+confirmation. A later run that reuses the receipt keeps that source. Activity ledger totals include
+both Relay-verified and operator-confirmed settlements.
+
+A write parked by an earlier Relay build stays parked after Saved. I-9 profile creation, remote I-9
+record creation, pending termination removal and PayPath also stay parked because their current
+reads cannot confirm a single matching saved record. Relay submits nothing when processing Saved.
+
 ### Verified readback and downloads
 
 `src/backend/runs/queries/diagnostic-bundle.ts` owns `readDiagnosticBundle`,

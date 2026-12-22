@@ -329,8 +329,11 @@ that attempt before another submission. Unknown external writes remain parked an
 the operator does not supply completion proof. A matching record settles
 the write only with declared [attempt attribution](write-safety.md#attempt-attribution), or, when the
 contract declares none, with the exact termination transaction ID the operator entered or the
-operator's Saved answer to a write that takes no ID. Only the served Saved action sets
-`operatorConfirmedSaved`; Check again never settles. Otherwise the write stays parked. These commands never auto-retry. Navigation shortcuts to Review, Resolve, or
+operator's Saved answer to a contract declaring complete and stable membership and a typed record identity.
+The served `answer-parked-write` action is resolved by the server to `recheck-write` with
+`operatorConfirmedSaved`. Direct authenticated commands carrying that marker attest the operator's answer
+for the occurrence. Check again never settles. Otherwise the write stays parked. These commands never
+auto-retry. Navigation shortcuts to Review, Resolve, or
 failure evidence do not execute a command. Machine verification is not operator approval.
 
 Start uses `start-run` with `workflowId`, `startPlanId`, `expectedVersion`, and matching descriptor,

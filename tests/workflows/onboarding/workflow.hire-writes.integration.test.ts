@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { RunWorkbookReferenceSchema } from "../../../src/models/dashboard/workbooks.js";
 import { I9SignerOutputSchema } from "../../../src/models/systems/i9/read-section2-signer.js";
 import { EidSchema, FingerprintSchema } from "../../../src/rules/identity/ids.js";
@@ -175,6 +176,42 @@ describe("public onboarding write execution", () => {
     assert.deepEqual(master.workbook.sheets[0].rows[1].cells.slice(3).map(cell => cell.value), [null, "T009000001"]);
     assert.equal(h.repository.runOperations(root.envelope.runId).length, 1);
     assert.equal(h.repository.list().length, 1);
+  });
+
+  it("settles Saved after both I-9 writes and continues through the independent hire receipt and master fill", async () => {
+    const h = await world.executionFixture(false, { match: "unique", selectedRow: true,
+      hire: { submitFailure: new Error("Synthetic lost hire response") } });
+    const root = h.start();
+    const parked = await h.execution.execute(root, signal());
+    assert.ok(parked.run?.lifecycle.state === "parked-write");
+    const runId = root.envelope.runId;
+    const { writeIntents } = h.database.authority;
+    const intents = writeIntents.listByRun(runId);
+    assert.deepEqual(intents.filter(intent => intent.status === "committed").map(intent => intent.taskId).sort(), ["i9/create-profile", "i9/create-remote-record"]);
+    const hire = intents.find(intent => intent.taskId === "ucpath/create-hire");
+    assert.ok(hire?.status === "parked");
+    assert.equal(h.hire.rows.length, 1);
+    const observedStates: string[] = [];
+    const read = h.hire.scanHireTransactions.bind(h.hire);
+    h.hire.scanHireTransactions = async input => {
+      observedStates.push(writeIntents.get(hire.writeIntentId)?.status ?? "missing");
+      return read(input);
+    };
+    assert.equal(h.rawExecution.kernel.execute({ commandId: randomUUID(), requestedAt: h.clock.now().toISOString(),
+      requestedBy: "local-operator", source: "dashboard", family: "run", type: "recheck-write",
+      target: { runId, expectedVersion: parked.run.version, writeIntentId: hire.writeIntentId, intentGeneration: hire.generation,
+        writeAttemptId: hire.currentAttemptId, bindingProofDigest: hire.bindingProofDigest },
+      payload: { occurrenceKeyDigest: hire.idempotencyKeyDigest, operatorConfirmedSaved: true },
+    }).state, "applied");
+    terminal(await h.rawExecution.execute(root, signal()));
+    assert.deepEqual(observedStates, ["parked", "committed"]);
+    assert.equal(writeIntents.getPublication(hire.writeIntentId)?.ledger.proofSource, "operator-attestation");
+    assert.equal(writeIntents.get(hire.writeIntentId)?.generation, hire.generation);
+    assert.deepEqual(h.i9.events.filter(event => event.startsWith("commit:")), ["commit:profile", "commit:remote"]);
+    assert.equal(h.hire.events.filter(event => event === "commit:hire").length, 1);
+    assert.equal(h.repository.runOperations(runId).length, 1);
+    assert.ok(h.database.authority.runCheckpoints.listByRunAttempt(root.envelope.workflow, root.envelope.itemId, runId, root.envelope.attempt)
+      .some(checkpoint => checkpoint.nodeId === "hire-receipt"));
   });
 
   it("starts from the second worksheet's picked row, files one hire and fills every agreeing copy", async () => {
