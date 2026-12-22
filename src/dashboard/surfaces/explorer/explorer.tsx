@@ -25,7 +25,7 @@ function ExplorerDefinition({ id, read, onWorkflow }: { id: string; read: Explor
   const refused = state.state === "refused";
   return <section ref={focus.attachRegion} tabIndex={-1} aria-label="Workflow definition" aria-busy={reading && spec !== undefined || undefined} className={`flex min-w-0 flex-col gap-[var(--ds-space-page-heading-content)] ${dsFocus}`} onBlur={focus.cancel}>
     {refused && spec !== undefined && !focus.joining && <FailureNotice
-      sentence={`Workflow definition unavailable. ${formatErrorCatalogFailure(state.failure).text}`}
+      sentence="Workflow definition unavailable."
       action={{ label: "Retry", ref: focus.action, onClick: focus.run }} />}
     {spec !== undefined ? <ExplorerSpecView key={id} spec={spec} onWorkflow={onWorkflow} blocked={reading || refused} />
       : state.state === "unavailable" ? <EmptyState title="Workflow unavailable" description={state.reason} />

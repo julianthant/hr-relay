@@ -56,8 +56,7 @@ function useRunReview(client: DashboardClient, selection: LogSelection, binding:
       setSettled({ request, value: { state: "loaded", page } });
     }, () => {
       if (!owns()) return;
-      const error = formatErrorCatalogFailure(createErrorCatalogFailure("OCR_REVIEW_REFUSED", {})).text;
-      setSettled(previous => ({ request, value: { state: "failed", error,
+      setSettled(previous => ({ request, value: { state: "failed",
         ...(sameReviewScope(previous.request, request) && previous.value.page ? { page: previous.value.page } : {}) } }));
     });
     return () => controller.abort();
