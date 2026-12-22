@@ -23,6 +23,14 @@ The example uses sample data from `npm run dashboard -- --seeded`.
    planner.
 6. A read-only session can start directly and shows a Stop control.
 
+## Ask about an open sheet
+
+In Spreadsheets, I open a sheet and choose Ask Relay beside Search this sheet. The Assistant opens
+over the sheet with the cursor in the message box, and the sheet stays open. The message box names the
+rows that go with my next message, such as "All 11 rows in", "3 selected rows in" or "5 matching rows
+in" the worksheet and workbook. Selecting cells or searching changes them, and Remove leaves them out.
+A check reads up to 200 rows.
+
 ## Dashboard help
 
 I can ask where to find a setting, what a button or error means, or which workflow handles a task.

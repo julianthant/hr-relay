@@ -448,7 +448,10 @@ catalog is fresh and reports a refusal otherwise, `sheets-v2-filter-model.ts` ow
 and `sheets-v2-focus-model.ts` owns focus and scroll when moving between the library and a workbook.
 `sheets-v2-grid.tsx` renders the preview, handles grid interactions and owns the Columns panel,
 worksheet selector and field pickers.
+`sheets-v2-ui.tsx` holds the shared Spreadsheets controls, including the sheet toolbar with Ask Relay.
 `sheets-v2-dataset-model.ts` owns the preview dataset, cell selection and grid scroll state.
+`sheets-v2-capture-model.ts` publishes the displayed or selected rows to `src/dashboard/state/worksheet-capture.ts`,
+which the Assistant composer reads.
 
 Person Lookup has five chunk harnesses at `src/workflows/person-lookup/steps/<step>/step.ts`:
 `searching`, `cross-verify`, `active-status`, `crm-dates`, and `reference-check`.

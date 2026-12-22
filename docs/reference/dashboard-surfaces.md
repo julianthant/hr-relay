@@ -997,8 +997,9 @@ cancellation for active checks, skips later checks and returns the results alrea
 checks the exact assistant attribution. The launcher combines open proposal and run-watch attention counts.
 
 An Emergency Contact worksheet check (`src/backend/assistant/worksheet-check.ts`) reads up to 200 rows and needs a mapped
-Employee ID column. The operator selects cells, searches an open sheet or leaves the whole sheet displayed; the composer
-names those rows and offers Remove. The operator can instead name the workbook, its worksheet number and one filter,
+Employee ID column. The operator selects cells, searches an open sheet or leaves the whole sheet displayed. Ask Relay beside
+Search this sheet opens the Assistant over the open sheet with focus in the composer, which names those
+rows and offers Remove. A later selection or search changes them. The operator can instead name the workbook, its worksheet number and one filter,
 `where <mapped header> is <value>`. Send binds the check to the library, sheet, version and row IDs
 (`src/backend/assistant/worksheet-check-scope.ts`). If any of them changed, Relay refuses and checks nothing.
 Relay asks which evidence to check when the request does not say: `filed by Relay` reads Relay's own filing records,
