@@ -92,6 +92,8 @@ it("exposes exactly the Assistant wire's supported value and type names", () => 
     "AssistantModelPreferenceView",
     "AssistantModelPreferenceViewSchema",
     "AssistantPlanStepState",
+    "AssistantProposalMark",
+    "AssistantProposalMarkSchema",
     "AssistantProposalOperationSchema",
     "AssistantProposalOptions",
     "AssistantProposalRecord",
