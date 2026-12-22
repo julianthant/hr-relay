@@ -1,20 +1,9 @@
 import assert from 'node:assert/strict';
 import { it } from 'vitest';
-import { checkFollowUp, scopedCheckDetails, scopedCheckQuestion } from '../../../src/backend/assistant/worksheet-check-intent.js';
+import { checkFollowUp, scopedCheckQuestion } from '../../../src/backend/assistant/worksheet-check-intent.js';
 import { type CheckMemory, planWorksheetCheck } from '../../../src/backend/assistant/worksheet-check-plan.js';
 
 const DOCUMENT = 'emergency-contact' as const;
-
-it.each([
-  ['Which of these people have an Emergency Contact document filed by Relay?', DOCUMENT, 'relay-filing'],
-  ['Do they have an Emergency Contact document currently on file?', DOCUMENT, 'onbase-presence'],
-  ['Which of these people have an Emergency Contact document?', DOCUMENT, undefined],
-  ['Which people have Emergency Contact documents filed by Relay and currently on file?', DOCUMENT, undefined],
-] as const)('reads the document and record source from %s', (text, document, source) => {
-  const details = scopedCheckDetails(text);
-  assert.deepEqual(details, { document, source });
-  assert.equal(scopedCheckQuestion({ document, source }) === undefined, document !== undefined && source !== undefined);
-});
 
 const scope = { kind: 'selected' as const, libraryId: 'fixture-library', sheetId: 'sheet-1', version: 1, rowIds: ['row-1'] };
 const pending: CheckMemory = { scope, details: { document: DOCUMENT, source: undefined } };
@@ -22,6 +11,17 @@ const completed: CheckMemory = { ...pending, details: { document: DOCUMENT, sour
   checkedAt: '2030-01-01T00:00:00.000Z', outcome: { source: 'onbase-presence', rows: [], invalid: [], worksheet: 1,
     sourceRows: 1, worksheetName: 'Roster sheet', workbookName: 'Roster book', stopped: false, startRefusal: undefined, stopUnconfirmed: 0 },
 } };
+
+it.each([
+  ['Which of these people have an Emergency Contact document filed by Relay?', DOCUMENT, 'relay-filing'],
+  ['Do they have an Emergency Contact document currently on file?', DOCUMENT, 'onbase-presence'],
+  ['Which of these people have an Emergency Contact document?', DOCUMENT, undefined],
+  ['Which people have Emergency Contact documents filed by Relay and currently on file?', DOCUMENT, undefined],
+] as const)('reads the document and record source from %s', (message, document, source) => {
+  const plan = planWorksheetCheck({ message, worksheet: scope }, undefined);
+  assert.deepEqual(plan, { kind: 'scoped', scope, details: { document, source } });
+  assert.equal(scopedCheckQuestion({ document, source }) === undefined, document !== undefined && source !== undefined);
+});
 
 it.each([
   'What can Relay do?', 'How does Relay upload Emergency Contact documents?', 'Which workflows are running?', 'Check this sheet for duplicates',
@@ -43,6 +43,9 @@ it.each([
   ["Which rows don't have a valid employee ID?", 'relay-filing', 'invalid'],
   ['Which employee IDs are not valid?', 'relay-filing', 'invalid'],
   ['Which ones are not valid?', 'onbase-presence', 'invalid'],
+  ['Which rows were skipped?', 'onbase-presence', 'invalid'],
+  ['Which of these rows were skipped?', 'onbase-presence', 'invalid'],
+  ['Which of these rows were filed?', 'relay-filing', undefined],
   ['Export the results', 'onbase-presence', 'export'],
   ['Which are currently on file?', 'relay-filing', undefined],
   ['Who was filed by Relay?', 'onbase-presence', undefined],

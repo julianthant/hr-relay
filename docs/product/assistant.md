@@ -29,10 +29,17 @@ In Spreadsheets, I open a sheet and choose Ask Relay beside Search this sheet. T
 over the sheet with the cursor in the message box, and the sheet stays open. The message box names the
 rows that go with my next message, such as "All 11 rows in", "3 selected rows in" or "5 matching rows
 in" the worksheet and workbook. Selecting cells or searching changes them, and Remove leaves them out.
-A check reads up to 200 rows. A new question uses the rows shown when I send it. A short answer
-like "filed by Relay" to a pending source question uses the rows from the original question.
-If I removed the capture or my request describes different rows, Relay asks me to capture the rows
-I want. To ask about people hired in May, I first filter or select them in the sheet.
+A check reads up to 200 rows. A new question uses the rows shown when I send it. While Relay waits for
+my answer about which records to use, a short answer like "filed by Relay" or "Emergency Contact documents
+currently on file" uses the rows from the original question. A repeat or short follow-up, such as "Check
+these again", uses the rows shown now, or the earlier rows when none are shown.
+
+Relay starts a check of the rows only when it knows every word in my request. If I ask it to check people
+hired in May, it starts nothing and says so, and I first filter or select those rows in the sheet. A
+request that names a workbook, such as "Check the New Hires roster for Emergency Contact documents
+currently on file", checks that workbook and never the open sheet. A question about one person, or about
+the documents in general, goes to the model and starts no check of the sheet. The model receives any name
+I type there. If I ask about both kinds of records at once, Relay asks which one to use.
 
 The result, follow-up answers and export name the worksheet and workbook that Relay checked.
 I can ask which rows had no valid Employee ID to see the skipped rows. For OnBase, a lookup

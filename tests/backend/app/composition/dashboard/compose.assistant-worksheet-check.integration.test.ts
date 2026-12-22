@@ -271,6 +271,44 @@ async function openChat(door: ReturnType<typeof clientDoor>) {
   };
 }
 
+it.each([
+  ['the', 1, 'on file', 'onbase-presence'], ['the', 1, 'currently on file', 'onbase-presence'], ['the', 1, 'currently on file in OnBase', 'onbase-presence'],
+  ['', 1, 'in OnBase', 'onbase-presence'], ['the', 1, 'filed by Relay', 'relay-filing'], ['', 2, 'currently on file', 'onbase-presence'],
+] as const)('checks the named workbook while another sheet is open: %s worksheet %i, %s', async (article, worksheetNumber, ending, source) => {
+  await withServedAssistant(async fixture => {
+    const roster = fixtureRoster(fixture, [[[eid(0), 'Fixtureworker, One'], [eid(1), 'Fixtureworker, Two']], [[eid(2), 'Fixtureworker, Three']]]);
+    const { version, workbook } = roster.library.read(roster.libraryId), sheet = workbook.sheets[worksheetNumber - 1];
+    const open: AssistantWorksheetScope = { kind: 'sheet', libraryId: randomUUID(), sheetId: randomUUID(), version: 1, rowIds: [randomUUID()] };
+    for (const [verb, documents] of [['Check', 'Emergency Contact documents'], ['Verify', 'emergency contacts']]) {
+      const message = `${verb} ${article} ${NAME} worksheet ${String(worksheetNumber)} for ${documents} ${ending}`;
+      const request = AssistantM1RequestSchema.parse({ conversationId: randomUUID(), messageId: randomUUID(), expectedRevision: 1, message, worksheet: open });
+      const plan = planWorksheetCheck(captureNamedCheck(() => roster.library, request), undefined);
+      assert.ok(plan?.kind === 'named');
+      assert.deepEqual(plan.scope, { kind: 'sheet', libraryId: roster.libraryId, sheetId: sheet.id, version, rowIds: sheet.rows.slice(1).map(row => row.id) });
+      assert.equal(plan.intent.source, source);
+    }
+    roster.unchanged();
+  });
+});
+
+it('answers a target outside the library with a notice while another sheet is open', async () => {
+  await withServedAssistant(async fixture => {
+    const roster = fixtureRoster(fixture, [[[eid(0), 'Fixtureworker, One']]]), worksheet = captured(roster, [1]);
+    const ports: WorksheetCheckPorts = { clock: fixture.clock, workbooks: () => roster.library, runs: unusedRuns, filings: () => assert.fail('no filing read expected') };
+    const references = createAssistantReferenceTable(1), missing = /couldn't find that workbook/u, unclear = /I started no check/u;
+    for (const [target, expected] of [['the Payroll Roster', missing], ['Jane Doe', missing], ['the highlighted rows', unclear], ['the visible rows', unclear], ['row 5', unclear],
+      ['the first 5 rows', unclear], ['rows 3 to 7', unclear], ['every sheet', unclear], ['these people except Jane Doe', unclear]] as const) {
+      const request = AssistantM1RequestSchema.parse({ conversationId: randomUUID(), messageId: randomUUID(), expectedRevision: 1, worksheet,
+        message: `Check ${target} for Emergency Contact documents filed by Relay` });
+      const plan = planWorksheetCheck(captureNamedCheck(ports.workbooks, request), undefined);
+      const reply = prepareWorksheetCheck(ports, plan, references, () => assert.fail('no check expected'));
+      assert.ok(reply && 'modelText' in reply);
+      assert.match(reply.modelText, expected);
+    }
+    roster.unchanged();
+  });
+});
+
 function checkChat(roster: ReturnType<typeof fixtureRoster>, fixture: ServedAssistantFixture, ports: Partial<WorksheetCheckPorts>) {
   const base: WorksheetCheckPorts = { clock: fixture.clock, workbooks: () => roster.library, runs: unusedRuns, ...ports };
   const references = createAssistantReferenceTable(1), turn = checkTurn(fixture);
@@ -298,7 +336,9 @@ it('asks which records to use, then checks only the captured rows and never send
     });
     const door = clientDoor(createDashboardClient({ baseUrl: fixture.origin }));
     const chat = await openChat(door);
-    const asked = await chat({ message: 'Do these people, including Fixtureworker, have an Emergency Contact document?', worksheet });
+    const conditional = await chat({ message: 'Do these people, including Fixtureworker, have an Emergency Contact document?', worksheet });
+    assert.match(conditional, /I started no check/u);
+    const asked = await chat({ message: 'Do these people have an Emergency Contact document?', worksheet });
     assert.match(asked, /filed by Relay, or the ones currently on file in OnBase/u);
     assert.equal(outbound.length, 0);
     const answered = await chat({ message: 'Filed by Relay' });

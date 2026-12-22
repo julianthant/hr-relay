@@ -1,30 +1,59 @@
+import type { AssistantWorksheetScope } from "../../models/dashboard/assistant.js";
 import { normalizeCheckText } from "./check-workbook.js";
 
-const NAMED_REQUEST = /^(?:please\s+)?check\s+(?:the\s+)?(.+?)\s+for\s+emergency\s+contact\s+(?:documents?|files?|forms?|filings?)\s*(in\s+onbase|(?:filed|uploaded)\s+by\s+relay|)\s*[.!?]?$/iu;
+const vocabulary = (...lines: readonly string[]) => new Set(lines.flatMap(line => line.split(" ")));
+const DOCUMENT_WORDS = "emergency contact contacts document documents form forms file files filing filings";
+const CHECK_WORDS = vocabulary(DOCUMENT_WORDS,
+  "filed uploaded imported upload import by relay we onbase on in from currently right now already still yet ever again",
+  "people people's employees employee person everyone everyone's everybody anyone anybody ones row rows sheet worksheet selected filtered matching captured whole entire",
+  "this these those them they they're their it the a an any all of for with without no that there been",
+  "which who who's whose do does did have has had is are was were check verify confirm whether if need needs lack lacks lacking show list me please yes");
+const SELECTION_WORDS = vocabulary("this these those them they it everyone everybody all of the selected filtered matching captured whole entire",
+  "sheet worksheet row rows people employees employee person in again onbase relay");
+const ANSWER_WORDS = vocabulary(DOCUMENT_WORDS,
+  "filed uploaded imported by relay currently on in onbase right now the ones one those these them they they're it that same are do does have has had been",
+  "i mean and please yes check verify confirm if whether again from both an a people employees rows were was");
+const FOLLOW_UP_WORDS = new Set([...ANSWER_WORDS, ...vocabulary("which who whose show list how many me is what about row of not no without missing",
+  "valid employee id ids skipped invalid failed failures uncertain unclear unchecked checked found isn't aren't wasn't weren't haven't hasn't don't doesn't result results still")]);
+
+const NAMED_REQUEST = new RegExp([/^(?:please\s+|(?:can|could|would)\s+you\s+)*(?:check|verify|confirm)\s+(?!(?:if|whether)\b)(?:the\s+)?(.+?)/u.source,
+  /\s+for\s+((?:(?:an?|any|all|the|missing)\s+)*emergency[\s-]+contacts?\b.*)$/u.source].join(""), "isu");
 const FILTER = /^(.+?)\s+where\s+(.+?)\s+is\s+(.+)$/iu;
 const WORKSHEET = /^(.+?)\s+worksheet\s+(\d{1,3})$/iu;
-const SELECTION_TITLE = /^(?:(?:this|these|those|them|selected|filtered|matching|whole|entire|all)\b.*|sheet|worksheet|rows?|people|employees?)$/u;
-const THIS_SHEET = /\b(?:this|these|those|(?:the\s+)?(?:selected|filtered|matching|whole|entire|all))\s+(?:sheet|worksheet|rows?|people|employees?)\b/iu;
+const LEAD = /^(?:(?:please|can you|could you|would you|(?:tell|show) me(?= (?:which|who|who's|whose|how many|if|whether)\b)) )+/u;
+const COUNTED = /(?<!sheet )\b(\d{1,3}) (?=(?:selected |filtered |matching )?(?:rows|people|employees)\b)/gu;
+const NEGATIVE = "(?:do|does|did|is|are|was|were|have|has|had)n't";
+const KNOWN_PHRASES = new RegExp([/\bhow many\b/u.source, /\b(?:in)?to (?=onbase\b)/u.source, COUNTED.source, /\b(?:every|each) (?=(?:row|person|employee)\b)/u.source,
+  /\bnot\b(?! (?:(?:in|on|from) )?(?:the|this|these|those|selected|filtered|matching)\b(?! emergency))/u.source,
+  `\\b(?:missing|${NEGATIVE})(?![\\p{L}'])(?! (?:in|on|from) (?:the|this|these|those)\\b)`,
+  /\b(?:and|or|but) (?=(?:(?:not|are|is|also|already) )*(?:currently|on file|in onbase|missing|filed|uploaded|imported)\b)/u.source].join("|"), "gu");
 
-const DOCUMENT = /\bemergency[\s-]+contacts?\b/iu;
-const DOCUMENT_NOUN = /\bemergency[\s-]+contacts?\s+(?:documents?|forms?|files?|filings?)\b/iu;
-const CONTACT_DETAIL = /\bemergency[\s-]+contacts?\s+(?:phone|number|name|address|e-?mail|detail|information)\b/iu;
-const FILING = /\bon\s+file\b|\bin\s+onbase\b|\b(?:uploaded|filed|imported)\b/iu;
-const HELP = /^(?:please\s+)?(?:(?:how|where)\s+(?:do|can|does|should)\b|what\s+(?:can|does|should)\b)/iu;
-const OTHER_DOCUMENT = /(?<!\b(?:those|these|the|same|that|this|any)\s)\b(?:documents?|forms?|letters?|packets?)\b|\b[wi]-?\d+\b/iu;
-const BY_RELAY = /\brelay\b|\bwe(?:['’]ve)?\s+(?:(?:have|already|actually|ever)\s+)*(?:uploaded|upload|filed|file|imported|import)\b/iu;
-const ON_FILE = /\bon\s+file\b|\bcurrently\b|\bright\s+now\b/iu;
-const IN_ONBASE = /\bin\s+onbase\b/iu;
-const UPLOADED = /\b(?:uploaded|upload|filed|imported|import)\b/iu;
-const ASKS_CHECK = /\b(?:check|verify|confirm)\b/iu;
-const CHECK_TARGET = /\b(?:this|these|those|them|they|their|which|who|how\s+many|everyone|anyone|sheet|worksheet|rows?|people|employees?|check|verify|confirm)\b/iu;
-const vocabulary = (...lines: readonly string[]) => lines.flatMap(line => line.split(" "));
-const ANSWER_WORDS = vocabulary("emergency contact contacts document documents form forms file files filed uploaded imported by relay",
-  "currently on in onbase right now the ones one those these them they that are do does have has had been i mean and please yes check from both an a",
-  "people employees rows were was");
-const FOLLOW_UP_WORDS = new Set([...ANSWER_WORDS, ...vocabulary("which who whose show list how many me is what about row of not no without missing",
-  "valid employee id ids skipped invalid failed failures uncertain unclear unchecked checked found isn't aren't wasn't weren't haven't hasn't don't doesn't again result results still")]);
-const ASKS_LIST = /\b(?:which|who|whose|show|list|how\s+many|what\s+about)\b/iu;
+const PEOPLE = "(?:people|persons?|employees?|everyone|everybody|anyone|anybody|ones|rows?|(?:work)?sheets?|they|them|their|(?:these|those)(?! emergency))\\b";
+const HOLDS = `(?:have|has|had|${NEGATIVE}|missing|lack|lacks|lacking|needs?|without)(?![\\p{L}'])`;
+const VERB = `(?:${HOLDS}|(?:is|are|was|were|do|does|did)\\b)`;
+const NAMES_PEOPLE = new RegExp(`\\b${PEOPLE}`, "u");
+const CHECK_COMMAND = /^(?:check|verify|confirm)\b/u;
+const PEOPLE_QUESTION = new RegExp(`^(?:${NEGATIVE}|do|does|did|have|has|is|are|was|were|any|if|whether|show|list)(?![\\p{L}']).*\\b${PEOPLE}`, "u");
+const HOLDER_QUESTION = new RegExp(`^(?:(?:who|who's|which|how many) (?:${HOLDS}|(?<=who(?:'s)? ).*\\b${HOLDS})|whose\\b)`, "u");
+const GROUP_QUESTION = new RegExp(`^(?:which|how many)(?! (?:work)?sheets?\\b)(?: (?!${VERB}|(?:filed|uploaded|imported|failed|files)\\b)\\S+)*? ${PEOPLE}`, "u");
+const COUNT_QUESTION = new RegExp(`^(?:which|how many)(?! (?:work)?sheets?\\b).*\\b${PEOPLE}`, "u");
+const DOCUMENT_PHRASE = /^(?:(?:yes|the|an|any) )*emergency contacts?\b/u;
+const HAS_VERB = new RegExp(`\\b${VERB}`, "u");
+const STARTS_QUESTION = /^(?:are|do|does|have|has|had|was|were|check|verify|confirm|if|whether)\b/u;
+const OTHER_DOCUMENT = /(?<!\b(?:those|these|the|same|that|this|any) )\b(?:documents?|forms?|letters?|packets?)\b|\b[wi] ?\d+\b/u;
+const OTHER_DOCUMENT_NAMES = /\b(?:letters?|packets?|[wi] ?\d+)\b/gu;
+const THESE_ROWS = /\b(?:this|these|those|(?:the )?(?:selected|filtered|matching|whole|entire|all)) (?:sheet|worksheet|rows?|people|employees?)\b/u;
+const DESCRIBES_ROWS = /\b(?:rows?|people|persons?|employees?|(?:work)?sheets?|workbook|spreadsheet|this|these|those|them)\b/u;
+
+const BY_RELAY = /\brelay\b|\bwe(?:'ve)? (?:(?:have|already|actually|ever) )*(?:uploaded|upload|filed|file|imported|import)\b/u;
+const ON_FILE = /\bon file\b|\bcurrently\b|\bright now\b/u;
+const FILED_IN_ONBASE = /\b(filed|uploaded|imported) (by relay )?in onbase\b/gu;
+const ONBASE = /(?<!\b(?:in)?to )\bonbase\b/u;
+const UPLOADED = /\b(?:uploaded|upload|filed|imported|import)\b/u;
+const NAMES_SOURCE = /\bon file\b|\bonbase\b|\bby relay\b|\b(?:uploaded|filed|imported)\b/u;
+const SHORT_SOURCE = /\b(?:relay|currently|both)\b|\bright now\b/u;
+const AGAIN = /^(?:check|verify|confirm)\b.*\bagain\b/u;
+const ASKS_LIST = /\b(?:which|who|whose|show|list|how many|what about)\b/u;
 const EXPORT = /^(?:please\s+)?(?:export|download)\s+(?:it|this|that|(?:(?:the|this|that)\s+)?(?:check\s+)?(?:results?|check))(?:\s+(?:to|as)\s+a\s+spreadsheet)?\s*[.!?]?$/iu;
 const FOLLOW_UPS = [
   ["unchecked", /\bunchecked\b|(?:\bnot|n't)\s+checked\b/u],
@@ -34,84 +63,107 @@ const FOLLOW_UPS = [
   ["not-found", /\b(?:missing|not|without|no)\b|n't\b/u],
   ["found", /\b(?:found|have|has|filed|uploaded|on\s+file)\b/u],
 ] as const;
-const REPEAT = /^(?:please\s+)?check\s+(?:(?:these(?:\s+rows)?|those(?:\s+rows)?|them|it|the\s+same\s+rows)\s+)?again\s*[.!?]?$/iu;
-const SHORT_SOURCE = /^(?:please\s+|i\s+mean\s+)?(?:(?:filed|uploaded|imported)\s+by\s+relay|(?:currently\s+)?on\s+file(?:\s+in\s+onbase)?|in\s+onbase)\s*[.!]?$/iu;
-const OTHER_SUBJECT = /\b(?:ucpath|kuali|crm|sharepoint|separations?|runs?|workflows?|notifications?|settings|logs?)\b/iu;
-const NARROWED = /\b(?:where|except|excluding|other\s+than|if|provided\s+that)\b/iu;
-const ADDED_CLAUSE = /\b(?:and|or)\s+(?!(?:currently|on\s+file|in\s+onbase|filed|uploaded|imported|by\s+relay)\b)\p{L}/iu;
-const QUALIFIED_ROWS = /\b(?:people|employees?|rows?)\s+(?!(?:have|has|had|are|were|for|again)\b|(?:in|from|on)\s+(?:this|the)\s+(?:sheet|worksheet)\b)\p{L}/iu;
-const DOCUMENT_QUALIFIER = /\s+(?:with|without)\s+(?:(?:an?|no|any)\s+)?(?=emergency[\s-]+contacts?\b)/giu;
 const ASKED_SCOPE = {
-  sheet: /\b(?:(?:whole|entire)\s+(?:sheet|worksheet)|all\s+(?:the\s+)?(?:\d+\s+)?(?:sheet|worksheet|rows?|people|employees?))\b/iu,
-  selected: /\bselected\s+(?:rows?|people|employees?)\b/iu,
-  filtered: /\b(?:filtered|matching)\s+(?:rows?|people|employees?)\b/iu,
+  sheet: /\b(?:whole|entire) (?:sheet|worksheet)\b|\ball (?:the )?(?:\d+ )?(?:sheet|worksheet|rows?|people|employees?)\b|\b(?:every|each) (?:row|person|employee)\b/u,
+  selected: /\bselected (?:rows?|people|person|employees?)\b/u,
+  filtered: /\b(?:filtered|matching) (?:rows?|people|person|employees?)\b/u,
 };
+const ONE_ROW = /(?<!\b(?:every|each|any|which|no) )\b(?:row|person|employee)\b/u;
+
+export const UNCLEAR_CHECK = "I started no check because your request includes words I can't apply. I can check Emergency Contact documents for the rows you captured or for a workbook you name. "
+  + "Open the sheet, search or select the rows you want, then ask \"Check these rows for Emergency Contact documents currently on file\".";
 
 export type CheckSource = "relay-filing" | "onbase-presence";
 export type CheckFollowUp = "export" | typeof FOLLOW_UPS[number][0];
 export type ScopedCheckDetails = Readonly<{ document: "emergency-contact" | undefined; source: CheckSource | undefined }>;
+export type NamedCheckIntent = Readonly<{ title: string; worksheet: number | undefined; source: CheckSource | undefined;
+  filter: Readonly<{ header: string; value: string }> | undefined }>;
+type ScopedCheckRequest = Readonly<{ kind: "answer" | "follow-up" | "question"; details: ScopedCheckDetails }>;
 
-export function namedCheckIntent(text: string) {
+const plainText = (text: string) => (text.toLowerCase().replaceAll("\u2019", "'").match(/[\p{L}\p{N}][\p{L}\p{N}']*/gu) ?? [])
+  .map(word => word.replace(/'+$/u, "")).join(" ");
+const requestText = (text: string) => plainText(text).replace(LEAD, "");
+const remainingWords = (plain: string) => plain.replace(KNOWN_PHRASES, " ").split(" ").filter(word => word !== "");
+const usesOnly = (words: ReadonlySet<string>, plain: string) => remainingWords(plain).every(word => words.has(word));
+
+function namesDocument(plain: string): boolean {
+  const words = remainingWords(plain);
+  return words.some((word, index) => word === "emergency" && /^contacts?$/u.test(words[index + 1] ?? "")
+    && (words[index + 2] === undefined || CHECK_WORDS.has(words[index + 2])));
+}
+
+function namedSources(plain: string) {
+  const relay = BY_RELAY.test(plain), onbase = ONBASE.test(plain.replace(FILED_IN_ONBASE, "$1 $2"));
+  return { relay, onFile: ON_FILE.test(plain) || onbase && (relay || !UPLOADED.test(plain)) };
+}
+
+function checkSource(plain: string, remembered?: CheckSource): CheckSource | undefined {
+  const { relay, onFile } = namedSources(plain);
+  if (relay && onFile || /\bboth\b/u.test(plain)) return undefined;
+  if (relay || onFile) return relay ? "relay-filing" : "onbase-presence";
+  return UPLOADED.test(plain) && remembered === "onbase-presence" ? undefined : remembered;
+}
+
+export function namedCheckIntent(text: string): NamedCheckIntent | "unclear" | undefined {
   const request = NAMED_REQUEST.exec(text.trim());
   if (request === null) return undefined;
-  const filtered = FILTER.exec(request[1]);
-  const target = filtered === null ? request[1] : filtered[1];
-  const numbered = WORKSHEET.exec(target);
-  const phrase = normalizeCheckText(request[2]);
-  const source: CheckSource | undefined = phrase === "" ? undefined : phrase.startsWith("in") ? "onbase-presence" : "relay-filing";
-  return { title: normalizeCheckText(numbered === null ? target : numbered[1]), worksheet: numbered === null ? undefined : Number(numbered[2]), source,
-    filter: filtered === null ? undefined : { header: normalizeCheckText(filtered[2]), value: normalizeCheckText(filtered[3]) } };
+  const target = request[1], ending = plainText(request[2]);
+  if (!namesDocument(ending) || usesOnly(SELECTION_WORDS, plainText(target))) return undefined;
+  if (!usesOnly(CHECK_WORDS, ending) || NAMES_PEOPLE.test(ending)) return "unclear";
+  const filtered = FILTER.exec(target), sheet = filtered === null ? target : filtered[1], numbered = WORKSHEET.exec(sheet);
+  return { title: normalizeCheckText(numbered === null ? sheet : numbered[1]), worksheet: numbered === null ? undefined : Number(numbered[2]),
+    source: checkSource(ending), filter: filtered === null ? undefined : { header: normalizeCheckText(filtered[2]), value: normalizeCheckText(filtered[3]) } };
 }
 
-export const namesSelection = (intent: NonNullable<ReturnType<typeof namedCheckIntent>>) => intent.worksheet === undefined && SELECTION_TITLE.test(intent.title);
-export const refersToSheet = (text: string) => THIS_SHEET.test(text) || Object.values(ASKED_SCOPE).some(pattern => pattern.test(text));
-export const narrowsSelection = (text: string) =>
-  NARROWED.test(text) || ADDED_CLAUSE.test(text) || QUALIFIED_ROWS.test(text.replace(DOCUMENT_QUALIFIER, " have "));
-export const answersSource = (text: string) => SHORT_SOURCE.test(text.trim());
+export const describesRows = (intent: NamedCheckIntent) => DESCRIBES_ROWS.test(intent.title);
 
-export function mismatchesScope(text: string, kind: keyof typeof ASKED_SCOPE): boolean {
-  return Object.entries(ASKED_SCOPE).some(([asked, pattern]) => asked !== kind && pattern.test(text));
+export function mismatchesScope(text: string, { kind, rowIds }: AssistantWorksheetScope): boolean {
+  const plain = requestText(text);
+  if (Object.entries(ASKED_SCOPE).some(([asked, pattern]) => asked !== kind && pattern.test(plain))) return true;
+  return ONE_ROW.test(plain) && rowIds.length !== 1 || [...plain.matchAll(COUNTED)].some(([, count]) => Number(count) !== rowIds.length);
 }
-
-const words = (text: string) => text.toLowerCase().replaceAll("\u2019", "'").match(/[\p{L}\p{N}']+/gu) ?? [];
-const answersCheck = (text: string) => REPEAT.test(text.trim()) || FILING.test(text)
-  && words(text.replace(/^\s*(?:what|how)\s+about\s/iu, "")).every(word => ANSWER_WORDS.includes(word));
 
 export function checkFollowUp(text: string, source: CheckSource): CheckFollowUp | undefined {
   if (EXPORT.test(text.trim())) return "export";
-  const { relay, onFile } = namedSources(text), relayWords = relay || UPLOADED.test(text);
-  if (refersToSheet(text) || DOCUMENT.test(text) || !ASKS_LIST.test(text)) return undefined;
-  if (!words(text).every(word => FOLLOW_UP_WORDS.has(word))) return undefined;
-  if (source === "relay-filing" ? onFile : relayWords) return undefined;
-  const plain = words(text).join(" ");
-  return FOLLOW_UPS.find(([, pattern]) => pattern.test(plain))?.[0];
+  const plain = plainText(text), { relay, onFile } = namedSources(plain);
+  if (!ASKS_LIST.test(plain) || namesDocument(plain) || !plain.split(" ").every(word => FOLLOW_UP_WORDS.has(word))) return undefined;
+  if (source === "relay-filing" ? onFile : relay || UPLOADED.test(plain)) return undefined;
+  const state = FOLLOW_UPS.find(([, pattern]) => pattern.test(plain))?.[0];
+  return THESE_ROWS.test(plain) && (state === "found" || state === "not-found") ? undefined : state;
 }
 
-function namedSources(text: string) {
-  const relay = BY_RELAY.test(text), onFile = ON_FILE.test(text) || IN_ONBASE.test(text) && !UPLOADED.test(text);
-  return { relay, onFile };
+function rememberedRequest(plain: string, document: boolean, pending: boolean): "answer" | "follow-up" | undefined {
+  if (!plain.split(" ").every(word => ANSWER_WORDS.has(word))) return undefined;
+  const answers = document || NAMES_SOURCE.test(plain) || SHORT_SOURCE.test(plain);
+  if (pending && answers && !STARTS_QUESTION.test(plain) && !THESE_ROWS.test(plain)) return "answer";
+  if (document || OTHER_DOCUMENT.test(plain)) return undefined;
+  return NAMES_SOURCE.test(plain) || AGAIN.test(plain) ? "follow-up" : undefined;
 }
 
-function requestsCheck(text: string, document: boolean, remembered: ScopedCheckDetails | undefined): boolean {
-  if (HELP.test(text.trim()) || OTHER_SUBJECT.test(text) || CONTACT_DETAIL.test(text)) return false;
-  if (document) {
-    const answersDocument = remembered !== undefined && remembered.document === undefined && words(text).every(word => ANSWER_WORDS.includes(word));
-    return FILING.test(text) || DOCUMENT_NOUN.test(text) && (CHECK_TARGET.test(text) || answersDocument);
+const requestsCheck = (plain: string) => [CHECK_COMMAND, PEOPLE_QUESTION, HOLDER_QUESTION, GROUP_QUESTION].some(pattern => pattern.test(plain));
+
+function documentQuestion(plain: string): ScopedCheckRequest | "unclear" | undefined {
+  const known = usesOnly(CHECK_WORDS, plain);
+  if (known && (requestsCheck(plain) || COUNT_QUESTION.test(plain) || DOCUMENT_PHRASE.test(plain) && !HAS_VERB.test(plain))) {
+    return { kind: "question", details: { document: "emergency-contact", source: checkSource(plain) } };
   }
-  if (remembered !== undefined && answersCheck(text)) return true;
-  return OTHER_DOCUMENT.test(text) && (ASKS_CHECK.test(text) || CHECK_TARGET.test(text) && FILING.test(text));
+  return !known && requestsCheck(plain) ? "unclear" : undefined;
 }
 
-function rememberedSource(text: string, remembered: ScopedCheckDetails | undefined): CheckSource | undefined {
-  return UPLOADED.test(text) && remembered?.source === "onbase-presence" ? undefined : remembered?.source;
+function otherDocumentQuestion(plain: string): ScopedCheckRequest | undefined {
+  if (!OTHER_DOCUMENT.test(plain) || !NAMES_PEOPLE.test(plain) || !requestsCheck(plain)) return undefined;
+  if (!CHECK_COMMAND.test(plain) && !NAMES_SOURCE.test(plain) || !usesOnly(CHECK_WORDS, plain.replace(OTHER_DOCUMENT_NAMES, " "))) return undefined;
+  return { kind: "question", details: { document: undefined, source: checkSource(plain) } };
 }
 
-export function scopedCheckDetails(text: string, remembered?: ScopedCheckDetails): ScopedCheckDetails | undefined {
-  const { relay, onFile } = namedSources(text), document = DOCUMENT.test(text), named = relay || onFile;
-  if (!requestsCheck(text, document, remembered)) return undefined;
-  const source = relay ? "relay-filing" : "onbase-presence";
-  return { document: document ? "emergency-contact" : OTHER_DOCUMENT.test(text) ? undefined : remembered?.document,
-    source: relay && onFile ? undefined : named ? source : rememberedSource(text, remembered) };
+export function scopedCheckRequest(text: string, remembered: Readonly<{ details: ScopedCheckDetails; pending: boolean }> | undefined):
+  ScopedCheckRequest | "unclear" | undefined {
+  const plain = requestText(text), document = namesDocument(plain);
+  const kind = remembered === undefined ? undefined : rememberedRequest(plain.replace(/^(?:what|how) about /u, ""), document, remembered.pending);
+  if (remembered !== undefined && kind !== undefined) {
+    return { kind, details: { document: document ? "emergency-contact" : remembered.details.document, source: checkSource(plain, remembered.details.source) } };
+  }
+  return document ? documentQuestion(plain) : otherDocumentQuestion(plain);
 }
 
 export function scopedCheckQuestion({ document, source }: ScopedCheckDetails): string | undefined {

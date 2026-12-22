@@ -4,14 +4,13 @@ import type { WorkbookLibraryEntry } from "../../models/dashboard/workbook-libra
 import { EidSchema } from "../../rules/identity/ids.js";
 import { WorkbookLibraryError } from "../workbooks/workbook-library-error.js";
 import type { WorkbookLibraryService } from "../workbooks/workbook-library-service.js";
-import { normalizeCheckText, selectCheckWorkbook, worksheetRowPosition } from "./check-workbook.js";
-import { namedCheckIntent, namesSelection } from "./worksheet-check-intent.js";
+import { normalizeCheckText, selectCheckWorkbook, WORKBOOK_NOT_FOUND, worksheetRowPosition } from "./check-workbook.js";
+import { describesRows, namedCheckIntent, UNCLEAR_CHECK, type NamedCheckIntent } from "./worksheet-check-intent.js";
 
 export const CHECK_SCOPE_CHANGED = "The workbook or this request changed after you pressed Send, so I checked nothing. Ask again to check the current content.";
 const UNREADABLE = "I couldn't read a mapped Employee ID column in that worksheet.";
 
 export type CheckLibrary = Pick<WorkbookLibraryService, "catalog" | "createReferenceCapture" | "read" | "create">;
-type NamedIntent = NonNullable<ReturnType<typeof namedCheckIntent>>;
 type Sheet = ReturnType<CheckLibrary["read"]>["workbook"]["sheets"][number];
 type Cell = ReturnType<ReturnType<CheckLibrary["createReferenceCapture"]>>["rows"][number]["matches"][number]["values"][string];
 
@@ -44,7 +43,7 @@ function worksheetRows(library: CheckLibrary, entry: WorkbookLibraryEntry, sheet
     libraryId: entry.libraryId, sheetId, expectedVersion: entry.version }).rows.map(row => row.matches[0]);
 }
 
-function namedRowIds(library: CheckLibrary, workbook: WorkbookLibraryEntry, sheetId: string, filter: NamedIntent["filter"]): readonly string[] | string {
+function namedRowIds(library: CheckLibrary, workbook: WorkbookLibraryEntry, sheetId: string, filter: NamedCheckIntent["filter"]): readonly string[] | string {
   const sheet = library.read(workbook.libraryId).workbook.sheets.find(candidate => candidate.id === sheetId);
   if (sheet === undefined) return CHECK_SCOPE_CHANGED;
   const field = filter === undefined ? undefined : filterField(sheet, filter.header);
@@ -53,9 +52,9 @@ function namedRowIds(library: CheckLibrary, workbook: WorkbookLibraryEntry, shee
     .filter(row => filter === undefined || field === undefined || cellText(row.values[field]) === filter.value).map(row => row.rowId);
 }
 
-export function namedCheckScope(library: CheckLibrary, intent: NamedIntent): AssistantWorksheetScope | string {
+export function namedCheckScope(library: CheckLibrary, intent: NamedCheckIntent): AssistantWorksheetScope | string {
   const workbook = selectCheckWorkbook(library.catalog(), intent.title);
-  if (typeof workbook === "string") return workbook;
+  if (typeof workbook === "string") return workbook === WORKBOOK_NOT_FOUND && describesRows(intent) ? UNCLEAR_CHECK : workbook;
   const sheet = selectWorksheet(workbook, intent.worksheet);
   if (typeof sheet === "string") return sheet;
   try {
@@ -73,7 +72,7 @@ export function namedCheckScope(library: CheckLibrary, intent: NamedIntent): Ass
 type CheckRequest = z.output<typeof AssistantM1RequestSchema>;
 export function captureNamedCheck(library: (() => CheckLibrary) | undefined, request: CheckRequest): CheckRequest {
   const intent = library === undefined ? undefined : namedCheckIntent(request.message);
-  if (library === undefined || intent === undefined || namesSelection(intent)) return request;
+  if (library === undefined || intent === undefined || intent === "unclear") return request;
   const { worksheet: _displayed, ...named } = request, scope = namedCheckScope(library(), intent);
   return { ...named, ...(typeof scope === "string" ? {} : { worksheet: scope }) };
 }

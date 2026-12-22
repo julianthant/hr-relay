@@ -999,12 +999,16 @@ checks the exact assistant attribution. The launcher combines open proposal and 
 An Emergency Contact worksheet check (`src/backend/assistant/worksheet-check.ts`) reads up to 200 rows and needs a mapped
 Employee ID column. The operator selects cells, searches an open sheet or leaves the whole sheet displayed. Ask Relay beside
 Search this sheet opens the Assistant over the open sheet with focus in the composer, which names those
-rows and offers Remove. A later selection or search changes them. A new check uses the latest
-capture. Only a short answer to a pending source question uses the original capture in preference
-to the current one. A request for this sheet needs a capture. A plain follow-up about the result
-can use the earlier check in the same chat. A request for whole, selected or matching rows must
-agree with the capture. Other conditions require the operator to filter or select the rows first.
-The operator can instead name the workbook, its worksheet number and one filter,
+rows and offers Remove. A later selection or search changes them. A new question uses the current
+capture and needs one. An answer to a pending source question, including the two full answers Relay
+suggests, uses the original capture. A repeat or short follow-up uses the current capture, or the
+earlier one when there is none. A request for whole, selected or matching rows, or for a number of rows,
+must agree with the capture. A check of captured rows starts only when every word is in the allowed
+vocabulary of `src/backend/assistant/worksheet-check-intent.ts`. A check request with any other word
+gets a notice and starts nothing. Any other message goes to the model, including a question about one
+person. A question that names both sources gets the source question.
+The operator can instead name the workbook, its worksheet number and one filter. That request never uses
+the open sheet, and a name that is not in the library gets a notice. The filter reads
 `where <mapped header> is <value>`. Send binds the check to the library, sheet, version and row IDs
 (`src/backend/assistant/worksheet-check-scope.ts`). If any of them changed, Relay refuses and checks nothing.
 Relay asks which evidence to check when the request does not say: `filed by Relay` reads Relay's own filing records,
