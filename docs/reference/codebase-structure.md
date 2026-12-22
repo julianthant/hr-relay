@@ -242,7 +242,7 @@ Paths in this table are relative to `src/backend/`.
 | `workbooks/carried-run-references.ts` | Resolves a run's captured workbook reference, current or captured before migration 59 and stored by migration 61, for retained reads, live revalidation and run write sources. `reference-rows.ts` reads a captured reference's rows from one worksheet. |
 | `workbooks/workflow-workbook-service.ts` | Creates a table workbook or patches a captured reference through the admitted library provider, composed in `app/composition/worker/run-resources.ts`. Original records and operation receipts supply replay proof. |
 | `runs/workbooks.ts` | Projects Logs row choices and assembles the workbook service. `workbook-input.ts` binds input, `workbook-reads.ts` reads captured rows, `workbook-writes.ts` applies patches and `workbook-resolution.ts` revalidates row choices. `workbook-operations.ts` checks operations and receipts. |
-| `runs/workbook-references.ts` | Builds registered batch choices and checks I-9 worksheet evidence. The gate decision registry in `models/trust/gate-decisions.ts` binds workflow and step-proof gates to their row-selection validator. `workbook-sources.ts` reads retained reference envelopes and checks worksheet candidates. `workbook-reference-checkpoint.ts` validates checkpoints and `workbook-crm-rows.ts` builds CRM rows. `workbook-audit.ts` authenticates choices against command audits and `workbook-events.ts` authenticates their native run events. |
+| `runs/workbook-references.ts` | Builds registered batch choices and checks I-9 worksheet evidence. The gate decision registry in `models/trust/gate-decisions.ts` binds workflow and step-proof gates to their row selection, and `src/workflow-kit/validation/row-selection.ts` refuses an unusable pairing at registration. `workbook-sources.ts` reads retained reference envelopes and checks worksheet candidates. `workbook-reference-checkpoint.ts` validates checkpoints and `workbook-crm-rows.ts` builds CRM rows. `workbook-audit.ts` authenticates choices against command audits and `workbook-events.ts` authenticates their native run events. |
 
 ### Dashboard and shared packages
 
@@ -346,7 +346,7 @@ Paths in this table are relative to `src/backend/`.
 | `src/workflow-kit/workflow-results.ts` | Dependency planning, run identity checks, and terminal and preview result construction. |
 | `src/workflow-kit/workflow-terminal.ts` | Terminal and preview dependency resolution and run-result authorization for workflow descriptors. |
 | `src/workflow-kit/workflow-delegation.ts` | Private delegation target binding, child start-row checks, and delegation refresh authorization for workflow descriptors. |
-| `src/workflow-kit/validation/` | Workflow roles, source paths, implementation bindings, scenario coverage, and the build manifest. |
+| `src/workflow-kit/validation/` | Workflow roles, source paths, implementation bindings, scenario coverage, row-selection requirements, and the build manifest. |
 | `src/workflows/` | The backend registry imports workflow definitions and task modules from `registry.ts`. |
 | `src/workflows/separations/` | The registry imports the Separations workflow and task modules through `index.ts`. |
 | `src/workflows/separations/steps/` | The Separations graph imports each step definition from its `<step>/step.ts` file. |

@@ -472,10 +472,24 @@ that support physical-row selection can also bind a row coordinate. Planning cap
 mappings and values at that revision. Confirmation checks the revision again. Historical run
 references keep their original bytes and schema hashes for evidence and historical display.
 
-Batch row review uses the gate decision registration for each workflow and step proof. Its
-row-selection binding selects the CRM document, I-9 retention, OCR roster or Emergency Contact
-roster validator. Candidate projection, operator resolution and execution authentication use the
-same registration. Resolution checks the retained source digest, workbook type and current
+Batch row review uses the gate decision registration for each workflow and step proof in
+`src/models/trust/gate-decision-entries.ts`. Its `rowSelection` names the evidence the picker reads:
+
+| `rowSelection` | Input fields | Workbook reference | Evidence and gate condition |
+| --- | --- | --- | --- |
+| `roster` | `roster`, `rosterChoice` | `ocr-roster`, mode `all` | The captured roster. `worksheet-row-choice` waits when input `rosterChoice` equals `required`. |
+| `i9-retention` | `asOf` | `action-history`, mode `keys` | Tasks `read-reference` and `read-reference-conflicts`. `worksheet-row-choice` waits when the conflict task's `needsChoice` is true. |
+| `crm-documents` | `people` | `onboarding-roster`, mode `keys` | Task `document-rows`. `document-row-choice` waits when its `state` equals `resolve-required`. |
+
+A new workflow normally uses `roster`. It reuses the two field schemas from
+`OcrCanonicalInputSchema.shape`, and the rest of its input is its own. Start fills both fields from
+the selected worksheets and refuses values the caller supplies. When the rows agree, the gate is
+skipped. Registration checks the declaration, input fields, workbook reference, tasks and gate in
+`src/workflow-kit/validation/row-selection.ts` and refuses an unusable pairing with an error that
+names the missing field. `rowSelectionFromVersion` withholds row choices from runs of older
+workflow versions. Only the I-9 registrations use it.
+
+Candidate projection, operator resolution and execution authentication use the same registration. Resolution checks the retained source digest, workbook type and current
 revision before recording an operator selection. Historical choices retain their recorded evidence.
 
 A save replaces the current spreadsheet. Its content revision guards edits, reads and workbook
