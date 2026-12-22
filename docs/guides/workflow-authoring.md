@@ -523,13 +523,13 @@ and Full Name (`fullName`) mapped. Selecting the same worksheet revision for bot
 refuses Start. A distinct worksheet with only Employee ID mapped can pass Start, so check
 the Full Name mapping explicitly. With no optional pick, the comparison is skipped.
 
-Use IDs `10000001` and `10000002` from the fictional
+Use the first two fictional employee IDs from the
 [spreadsheet fixtures](../../tests/support/fixtures/dashboard/spreadsheets-story-fixtures.ts).
-In the example roster, assign `10000001` to Rowan Vale and `10000002` to Taylor Reed.
-A distinct comparison worksheet maps both fields but lists `10000001` as Morgan Stone and
-`10000002` as Taylor Reed. If Job Summary returns Rowan Vale and Taylor Reed for
-their respective IDs, the `10000001` child waits at its own review gate, while the `10000002`
-child can finish.
+In the example roster, assign the first ID to Rowan Vale and the second to Taylor Reed.
+A distinct comparison worksheet maps both fields but lists the first ID as Morgan Stone and
+the second as Taylor Reed. If Job Summary returns Rowan Vale and Taylor Reed for their
+respective IDs, Rowan Vale's child waits at its own review gate, while Taylor Reed's child
+can finish.
 Publication waits until the conflicting child's review is resolved and the child settles.
 The operator can resolve the review with Continue anyway or Cancel run. A cancelled child
 is accounted for as Not read. A completed child alone does not prove name agreement.
