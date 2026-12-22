@@ -1,5 +1,5 @@
-import { createPersonPreferences } from "../../../src/dashboard/state/person-preferences-model.js";
 // @vitest-environment jsdom
+import { createPersonPreferences } from "../../../src/dashboard/state/person-preferences-model.js";
 import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -42,7 +42,8 @@ it('opens a linked child using its own partition day and exact run identity', as
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   await act(async () => root?.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION, previewPreferences: preview }) })));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
-  const chip = host.querySelector<HTMLButtonElement>('button[aria-label="Waiting on Next day child"]'); assert(chip);
+  const chip = host.querySelector<HTMLButtonElement>('button[aria-label="Waiting on Next day child"]');
+  assert(chip);
   await act(async () => { chip.click(); await new Promise(resolve => setTimeout(resolve, 20)); });
   const params = new URLSearchParams(window.location.search);
   assert.equal(params.get('day'), childDay);
