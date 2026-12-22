@@ -131,6 +131,54 @@ it("names nested dashboard shutdown failures without exposing private error deta
   ]);
 });
 
+async function dashboardStopLine(failure: unknown) {
+  const lock = { assertHeld: () => undefined, close: async () => undefined } as unknown as RuntimeLifetimeLock;
+  using stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  const exit = vi.fn((_status: number): never => undefined as never);
+  await runSecureEnvironmentBootstrap(["cli", "dashboard"], {
+    installCrashHandlers: () => undefined,
+    acquireLifetimeLock: async () => lock,
+    acquireAdmission: () => ({ release: () => undefined }) as unknown as RuntimeAdmission,
+    assertEnvironment: () => undefined, runCli: async () => { throw failure; }, exit,
+  });
+  assert.deepEqual(exit.mock.calls, [[1]]);
+  return JSON.parse(String(stderr.mock.calls[0]?.[0])) as { code: string; causes: { name: string; code: string; origin: string }[] };
+}
+
+const helperToken = (token: string, cause?: Error) => {
+  const error = Object.assign(new Error(token, { cause }), { code: token.toUpperCase().replaceAll("-", "_") });
+  delete error.stack;
+  return error;
+};
+
+it.each([
+  ["witness-write-exit-code-1", "authority-writer-busy"],
+  ["witness-write-exit-code-134", "cause-enospc"],
+  ["witness-write-exit-signal-sigabrt", "sqlite-errcode-10"],
+])("names a helper exit %s together with its nested helper token %s", async (exit, token) => {
+  const printed = await dashboardStopLine(new RuntimeCustodyUncertainError([helperToken(exit, helperToken(token))]));
+  assert.deepEqual(printed.causes.slice(1), [exit, token].map(value =>
+    ({ name: "Error", code: value.toUpperCase().replaceAll("-", "_"), origin: value })));
+});
+
+it("keeps standard file system codes and custody class names", async () => {
+  class WorkerSessionClosureUnprovedError extends Error {}
+  const full = Object.assign(new Error("fixture"), { code: "ENOSPC" });
+  const unproved = new WorkerSessionClosureUnprovedError("fixture");
+  const printed = await dashboardStopLine(new RuntimeCustodyUncertainError([full, unproved]));
+  assert.deepEqual(printed.causes.slice(1).map(({ name, code }) => ({ name, code })), [
+    { name: "Error", code: "ENOSPC" },
+    { name: "WorkerSessionClosureUnprovedError", code: "INTERNAL_FAILURE" },
+  ]);
+});
+
+it("still prints the custody line and exits when a cause cannot be read", async () => {
+  const unreadable = Object.defineProperty(new Error("fixture"), "stack", { get: () => { throw new Error("unreadable"); } });
+  const printed = await dashboardStopLine(new RuntimeCustodyUncertainError([unreadable]));
+  assert.equal(printed.code, "RUNTIME_CUSTODY_UNCERTAIN");
+  assert.deepEqual(printed.causes, [{ name: "Error", code: "INTERNAL_FAILURE", origin: "cause-unavailable" }]);
+});
+
 it("prints a failed worker exit as the codes and class names of its nested causes only", async () => {
   const exits: number[] = [];
   const failure = new RuntimeCustodyUncertainError([new Error("nested-cause-message-text"), new WorkerPoolError("WORKER_EXITED")]);
