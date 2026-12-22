@@ -196,6 +196,8 @@ it.each(["unconfirmed", "confirmed"] as const)("reports a %s Assistant disconnec
   await f.restart();
   assertWithdrawn(f, active.profileId);
   assert.equal(readAccountDeletionNotice(f.control)?.assistant, assistant);
+  await openWorkspace(await f.open());
+  await f.restart();
   const restored = f.machine.profiles.admitProfile(active.profileId);
   try {
     const record = createChatGptCredentialRepository({ admission: restored, stateRoot: restored.stateRoot }).read();

@@ -54,6 +54,23 @@ export function settleRetiredFirstDuo(machine: RuntimeAdmission, operation: DuoR
   } finally { admission.release(); }
 }
 
+export async function withRetiredCredentials<T>(machine: RuntimeAdmission, profileId: string,
+  work: (owner: ReturnType<typeof canonicalCredentialOwner>) => Promise<T>): Promise<T> {
+  const assertRetired = () => {
+    machine.assertWritable();
+    machine.checks.assertExclusive();
+    machine.lifetime.assertRuntimeAvailable();
+    const registry = machine.readProfileRegistry();
+    if (registry.activeProfileId !== null && registry.activeProfileId !== profileId
+      || machine.machine.readProfileOperations().some(row => row.kind === "logout" && row.phase !== "complete")
+      || !registry.profiles.some(row => row.profileId === profileId && row.lifecycle === "ready" && row.credentialState === "saved")) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
+  };
+  assertRetired();
+  const admission = machine.profiles.admitProfile(profileId);
+  try { return await work(canonicalCredentialOwner(admission, { beforeReplace: assertRetired }, assertRetired)); }
+  finally { admission.release(); }
+}
+
 export function createStoppedProtectedSettingsStore(admission: RuntimeAdmission) {
   admission.upgrade.assertStoppedProtectedSettingsUpgrade();
   const owner = canonicalCredentialOwner(admission, { beforeReplace: () => admission.upgrade.assertStoppedProtectedSettingsWrite() }, () => admission.upgrade.assertStoppedProtectedSettingsUpgrade());

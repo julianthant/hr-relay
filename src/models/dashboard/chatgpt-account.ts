@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { IsoInstantSchema } from "../../rules/identity/ids.js";
 import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../failures/error-catalog.js";
+import { AssistantDisconnectSchema } from "../profiles/account-deletion-notice.js";
 
 export const AssistantAccessModeSchema = z.enum(["subscription", "api-key"]);
 export const AssistantAccessViewSchema = z.strictObject({ mode: AssistantAccessModeSchema, apiKeyAvailable: z.boolean() });
@@ -45,7 +46,7 @@ export const ChatGptSignInCompletionSchema = z.union([
 export const ChatGptCancelResultSchema = z.union([
   z.strictObject({ state: z.literal("cancelled"), attemptId: ChatGptAttemptIdSchema }), RefusedSchema, UncertainSchema,
 ]);
-export const ChatGptSignedOutSchema = z.strictObject({ state: z.literal("signed-out"), remoteRevocation: z.enum(["confirmed", "unconfirmed", "not-needed"]) });
+export const ChatGptSignedOutSchema = z.strictObject({ state: z.literal("signed-out"), remoteRevocation: AssistantDisconnectSchema });
 export const ChatGptSignOutResultSchema = z.union([ChatGptSignedOutSchema, RefusedSchema, UncertainSchema]);
 export type ChatGptSignedOut = z.infer<typeof ChatGptSignedOutSchema>;
 export type ChatGptSignInRequest = z.infer<typeof ChatGptSignInRequestSchema>;

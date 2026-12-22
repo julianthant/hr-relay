@@ -2,7 +2,6 @@ import { type ErrorCatalogCode, ERROR_CATALOG } from "../../models/failures/erro
 import { type ChatGptAccountState, type ChatGptSignedOut, ChatGptImageMediaTypeSchema } from "../../models/dashboard/chatgpt-account.js";
 import { z } from "zod";
 import { ResponsesModelSchema } from "./chatgpt-responses-decoder.js";
-import type { ChatGptCredentialRecord } from "../storage/configuration/chatgpt-credential-repository.js";
 
 export const AUTH = "https://auth.openai.com", RESOURCE = "https://api.openai.com/v1";
 

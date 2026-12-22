@@ -2,7 +2,7 @@ import { type Context } from "hono";
 import type { z } from "zod";
 import { DeleteProfileAccountRequestSchema, PublicProfileStateSchema, PROFILE_PENDING_REPLIES, PROFILE_WAIT_CODES, type ProfilePendingState, type ProfileRequestKind, type PublicProfileState } from "../../../../models/profiles/public-profile.js";
 import { ProfileSessionRefusedError } from "../../../profiles/profile-errors.js";
-import type { AccountDeletionAttempt } from "../../../storage/maintenance/account-deletion.js";
+import type { AccountDeletionAttempt } from "../../../storage/maintenance/interrupted-account-deletion.js";
 import { assertMaintenanceCustodyAvailable } from "../../../storage/maintenance/custody-availability.js";
 import type { ProfileContext, Selection } from "./profile-context.js";
 const waitStatus = (state: PublicProfileState): 200 | 409 => state.state === "refused" && PROFILE_WAIT_CODES.has(state.code) ? 409 : 200;

@@ -6,7 +6,7 @@ import type { RuntimeAdmission } from "../admission/admission.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { ERROR_CATALOG, type ErrorCatalogCode } from "../../../models/failures/error-catalog.js";
 import { hasUnprovedSourceClosure } from "../source-closure.js";
-import { CanonicalCredentialError, createCanonicalCredentials, type CanonicalCredentialRecord } from "./canonical-credential-store.js";
+import { CanonicalCredentialError, createCanonicalCredentials, withRetiredCredentials, type CanonicalCredentialRecord } from "./canonical-credential-store.js";
 
 const MAX_BYTES = 64_000;
 const text = z.string().min(1).max(16_384);
@@ -65,6 +65,10 @@ export function createChatGptCredentialRepository(options: ChatGptCredentialRepo
     if (!isAbsolute(options.stateRoot) || resolve(options.stateRoot) !== options.stateRoot || admission.stateRoot !== options.stateRoot) throw credentialError();
     owner = createCanonicalCredentials(admission, { afterReplace(kind) { if (kind === "chatgpt") options.afterRename?.(); } });
   } catch (error) { throw credentialError(error); }
+  return credentialRepository(owner);
+}
+
+function credentialRepository(owner: Pick<ReturnType<typeof createCanonicalCredentials>, "readRecord" | "withChatGptOperation">) {
   function read(): ChatGptCredentialRecord | undefined {
     try { return parseRecord(owner.readRecord("chatgpt")); }
     catch (error) { throw credentialError(error); }
@@ -93,4 +97,11 @@ export function createChatGptCredentialRepository(options: ChatGptCredentialRepo
     }
   }
   return Object.freeze({ read, withLock });
+}
+
+export async function forgetRetiredChatGptCredentials(machine: RuntimeAdmission, profileId: string): Promise<void> {
+  await withRetiredCredentials(machine, profileId, owner => credentialRepository(owner).withLock(async transaction => {
+    const current = transaction.read();
+    if (current !== undefined && (current.registration !== null || current.clientId !== null)) transaction.replace(forgotten(current), current.revision);
+  }));
 }

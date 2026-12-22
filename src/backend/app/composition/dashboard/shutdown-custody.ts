@@ -1,4 +1,3 @@
-import type { AccountDeletionCommit } from "../../../../models/profiles/account-deletion-notice.js";
 import { recordDashboardStopFailure } from "../../bootstrap/process-crash.js";
 import { DashboardShutdownCompletedWithErrors } from "../runtime-composition.js";
 import { ProfileOnboardingBrowserFailureCodeSchema } from "../../../../models/profiles/public-profile.js";
@@ -10,7 +9,7 @@ import { AuthoritySourceClosureUnprovedError,assertSourceClosuresProved,hasUnpro
 import type { DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
 import type { DashboardHttpListener } from "../../../transports/http/http-server.js";
 import { type DashboardHttpServer } from "../../../transports/http/http-server.js";
-import type { ProfileRuntimeActivity, ProfileRuntimeLogout, ProfileRuntimeStorage } from "../../../profiles/profile-runtime.js";
+import type { AccountDeletionCommit, ProfileRuntimeActivity, ProfileRuntimeLogout, ProfileRuntimeStorage } from "../../../profiles/profile-runtime.js";
 import { backupRegisteredPeopleAtCleanShutdown } from "../shutdown-backup.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
 import type { DashboardComposeInput, DashboardStopFailure } from "./runtime-contracts.js";

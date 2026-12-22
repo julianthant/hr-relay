@@ -6,7 +6,7 @@ import type { Clock } from "../../../rules/time/clock.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { acquireEntrypointAdmission } from "../admission/bootstrap-admission.js";
 import type { RuntimeLifetimeLock } from "../admission/lifetime-lock.js";
-import { createChatGptCredentialRepository, forgotten } from "../configuration/chatgpt-credential-repository.js";
+import { forgetRetiredChatGptCredentials } from "../configuration/chatgpt-credential-repository.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../source-closure.js";
 import { assertCanonicalProfileBinding } from "../sqlite/profile-local-databases.js";
 import { AccountDeletionIntentUnresolvedError, AccountDeletionRefusedError, readAccountDeletionCredentials } from "./account-deletion.js";
@@ -63,16 +63,6 @@ function restoreProfile(machine: RuntimeAdmission, interrupted: InterruptedAccou
   if (pendingLogout(machine, interrupted) !== undefined) machine.machine.publishProfileOperation(interrupted.intent.operationId);
 }
 
-async function forgetAssistant(machine: RuntimeAdmission, profileId: string): Promise<void> {
-  const admission = machine.profiles.admitProfile(profileId);
-  try {
-    await createChatGptCredentialRepository({ admission, stateRoot: admission.stateRoot }).withLock(async transaction => {
-      const current = transaction.read();
-      if (current !== undefined && (current.registration !== null || current.clientId !== null)) transaction.replace(forgotten(current), current.revision);
-    });
-  } finally { admission.release(); }
-}
-
 async function withdraw(machine: RuntimeAdmission, { interrupted, clock }: Settlement, failure: Failure | undefined): Promise<void> {
   const { intent, control } = interrupted;
   assertNothingErased(machine, interrupted);
@@ -81,7 +71,7 @@ async function withdraw(machine: RuntimeAdmission, { interrupted, clock }: Settl
       profileId: intent.profileId, reason: reasonFor(failure?.error), assistant: intent.assistant ?? "unconfirmed", withdrawnAt: clock.now().toISOString() });
   }
   restoreProfile(machine, interrupted);
-  await forgetAssistant(machine, intent.profileId);
+  await forgetRetiredChatGptCredentials(machine, intent.profileId);
   interrupted.retire(() => {
     machine.assertWritable();
     machine.checks.assertExclusive();

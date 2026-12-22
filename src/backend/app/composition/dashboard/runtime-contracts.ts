@@ -1,4 +1,3 @@
-import type { AccountDeletionCommit } from "../../../../models/profiles/account-deletion-notice.js";
 import { type ApplicationUpdateHost } from "../../../runs/lifecycle/application-lifecycle.js";
 import type { ProfileOnboardingDuoProvider } from "../../../profiles/onboarding-duo.js";
 import type { OnboardingDuoProviderOptions } from "../../../runtime/browser/onboarding-duo-provider.js";
@@ -17,7 +16,7 @@ import type { WorkerCliLaunchSpec, WorkerProcessSpawner, WorkerSpawnRequest } fr
 import { RuntimeLifetimeLock } from "../../../storage/admission/lifetime-lock.js";
 import { type NoteTimelineWriter } from "../../../storage/events/note-timeline-writer.js";
 import type { ShutdownBackup } from "../../../storage/maintenance/shutdown-backup-launch.js";
-import type { ProfileRuntimeActivity, ProfileRuntimeLogout, ProfileRuntimeStorage } from "../../../profiles/profile-runtime.js";
+import type { AccountDeletionCommit, ProfileRuntimeActivity, ProfileRuntimeLogout, ProfileRuntimeStorage } from "../../../profiles/profile-runtime.js";
 import { startDashboardHttpServer,type DashboardHttpListener,type DashboardHttpServer } from "../../../transports/http/http-server.js";
 import { copySigninFixtureWorkspace, runtimeProfile } from "../../config/runtime-isolation.js";
 import { docsDemo, hasDocsDemoMarker } from "../../config/demo-profile.js";

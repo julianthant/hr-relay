@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AccountDeletionCommit, AssistantDisconnect } from "../../models/profiles/account-deletion-notice.js";
+import type { AssistantDisconnect } from "../../models/profiles/account-deletion-notice.js";
 import type { ProfileBusyCounts } from "../../models/profiles/public-profile.js";
 import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
 import { runClaim } from "../../models/run/record.js";

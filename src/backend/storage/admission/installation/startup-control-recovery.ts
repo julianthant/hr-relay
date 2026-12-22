@@ -88,16 +88,16 @@ function restoresAtStartup(options: StartupRecovery["options"]): boolean {
 
 function captureCurrentControlRemovals(recovery: StartupRecovery, files: StartupFiles): void {
   const { options } = recovery, { control, machine } = files;
-  const marker = lstatMaybe(join(machine, "profile-registry-version.json")) === undefined ? undefined
-    : readProfileEvidence(join(machine, "profile-registry-version.json"), z.strictObject({ schemaVersion: z.number().int() }));
+  const version = lstatMaybe(join(machine, "profile-registry-version.json")) === undefined ? undefined
+    : readProfileEvidence(join(machine, "profile-registry-version.json"), z.strictObject({ schemaVersion: z.number().int() })).schemaVersion;
   const restoring = restoresAtStartup(options);
-  const interrupted = marker?.schemaVersion === 11 && !restoring && resumeInterruptedDeletion(recovery, files);
+  const interrupted = version === 11 && !restoring && resumeInterruptedDeletion(recovery, files);
   if (hasAccountDeletionPublicationStage(join(control, "account-deletion.json"))) {
-    if (marker?.schemaVersion !== 11 || restoring) fail("account-deletion-publication-stage-conflict");
+    if (version !== 11 || restoring) fail("account-deletion-publication-stage-conflict");
     recoverAccountDeletionPublication(control, files.resolvedLocator, startupDeletionGuard(recovery, files));
   }
-  if (marker?.schemaVersion === 10 && restoring) return captureRestoreRemovals(recovery, files);
-  if (marker?.schemaVersion !== 11 || lstatMaybe(join(control, "profile-control-upgrade.json"))) return;
+  if (version === 10 && restoring) return captureRestoreRemovals(recovery, files);
+  if (version !== 11 || lstatMaybe(join(control, "profile-control-upgrade.json"))) return;
   if (!interrupted) settleStartupAccountDeletion(recovery, files);
   prepareStartupPublication(recovery, files);
   if (interrupted) prepareInterruptedLogout(files, interrupted, startupDeletionGuard(recovery, files));
