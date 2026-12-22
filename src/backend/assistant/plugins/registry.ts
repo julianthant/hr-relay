@@ -3,6 +3,7 @@ import type { AssistantSmartHrLookupResult } from "../ucpath-check-evidence.js";
 import { z } from "zod";
 import type { CrossDateSearchPage, CrossDateSearchQueryInput, CrossDateSearchResult } from "../../../models/dashboard/search.js";
 import type { RunDetailWire } from "../../../models/dashboard/run-detail.js";
+import type { OnbaseLookupResultValue } from "../../../models/systems/onbase/read-documents.js";
 import type { UcpathCheckResult } from "../../../models/workflows/ucpath-check/input.js";
 import type { NotificationWire } from "../../../models/dashboard/notification-wire.js";
 import type { WorkbookLibraryService } from "../../workbooks/workbook-library-service.js";
@@ -29,6 +30,7 @@ export interface AssistantPluginDeps {
   ucpathCheckResult(runId: string, expectedVersion: number): z.output<typeof UcpathCheckResult> | null;
   payPathFiling?(runId: string, expectedVersion: number, target: z.output<typeof PayPathFilingTarget>): z.output<typeof PayPathFilingResult>;
   smartHrLookupResult?(runId: string, expectedVersion: number): z.output<typeof AssistantSmartHrLookupResult> | null;
+  onbaseLookupResult?(runId: string, expectedVersion: number): OnbaseLookupResultValue | null;
   runReferenceLabel(runId: string, expectedVersion: number): string;
   navigationPerson?(runId: string, expectedVersion?: number): Extract<AssistantDataTarget, { kind: "person" }>;
   findLookupRuns(eid: string): readonly Readonly<{ runId: string; version: number; day: string; status: CrossDateSearchResult["state"]; label: string }>[];

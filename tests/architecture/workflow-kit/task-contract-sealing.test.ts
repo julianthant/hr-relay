@@ -162,6 +162,7 @@ describe("task contract sealing architecture", () => {
       "src/models/systems/new-kronos/read-separation-timecard.ts",
       "src/models/systems/new-kronos/search-employee.ts",
       "src/models/systems/onbase/match-import.ts",
+      "src/models/systems/onbase/read-documents.ts",
       "src/models/systems/onbase/read-source-page.ts",
       "src/models/systems/onbase/stage-import.ts",
       "src/models/systems/onbase/upload-import.ts",

@@ -404,7 +404,7 @@ The Baton mark appears only in the setup title: the 24 px accent symbol, then "R
 
 ### Page top
 
-Start a data page with `PageHeading`: the title, a one-line description and the page's one main action, then any page notice. The toolbar and content follow. A page notice sits below the title, so titles start at the same height on every page. Do not repeat the page title as a section title. When the page is empty, its main action moves into the empty state.
+Start a data page with `PageHeading`: the title and the page's one main action, then any page notice. Add a one-line description only when the operator needs it to act. The toolbar and content follow. A page notice sits below the title, so titles start at the same height on every page. Do not repeat the page title as a section title. When the page is empty, its main action moves into the empty state.
 
 ### Settings and setup
 
@@ -480,7 +480,7 @@ Every manual choice or input is one `DecisionCard` (`surfaces/run-detail/logs/de
 - When an assistant answer includes check evidence, a blue **Check in UCPath** link sits below the answered line and opens the check run's Logs on its recorded day.
 - Picking one of several records has no card box. The step's own page card that lists them ("Search results") switches to mode Pick:
   - The icon column becomes the selection mark (an empty circle; a checked circle in the info colour when chosen), and the chosen row takes the selected surface.
-  - Columns wrap; no value is cut off (operator decision on #795).
+  - Columns wrap between words. Department takes the spare width. When the words still do not fit, only Department, heading and cells, breaks inside a word, so names and employee IDs stay whole and the HR status stays in view at 1024 px. No value is cut off (operator decision on #795). A table that still does not fit scrolls sideways.
   - A status that needs attention (On leave) takes the warning colour.
   - Under the card comes the question as a step line, then Confirm (primary) and Cancel run, the same buttons as every decision. Confirm stays disabled until a row is chosen.
 - The last row of every pick is a fill row for the operator's own value. There is no "None of these" row: typing a value selects the fill row and clears any picked row, and picking a row clears the typed value. Confirm stays disabled until a typed value is valid. A typed employee ID is asked for only here, when Relay cannot find the person. A typed employee ID is never matched against the rows: Relay looks that ID up in a run that replaces this one, and the operator confirms the person it finds.
@@ -593,7 +593,7 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
   Back and the breadcrumb keep an unconfirmed save or mapping copy pending while returning to the
   library. Reopening in the same dashboard session restores the held draft. Reload saved columns
   checks the earlier write. Later edits stay visible as unsaved when Reload confirms the earlier write.
-- Analytics: Runs is the one chart, stacked bars in the Done, Failed and Needs attention status colours, under five figures that double as its legend. Each Workflows row carries a thin result bar in the same colours; Messages and Proposed actions are small neutral lines. Counts and times in one row come from the same runs.
+- Analytics: Export sits beside the page title because it exports the whole report; the period and workflow filters stay in the toolbar. A failed export says so in a warning `Banner` above the report. Runs is the one chart, stacked bars in the Done, Failed and Needs attention status colours, under five figures that double as its legend. Each Workflows row carries a thin result bar in the same colours; Messages and Proposed actions are small neutral lines. Counts and times in one row come from the same runs.
 - Analytics refresh keeps the active refusal or the loaded Runs and Logs controls mounted during a same-authority reset. Actions that depend on the old result stay blocked until the current read settles.
 - The bell opens Notifications in its own popover and leaves the workflow rail in place. Storage
   notices keep their details in Notifications. Items of the same kind and subject fold into one with a count

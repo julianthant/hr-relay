@@ -3,10 +3,10 @@ import { createHash } from "node:crypto";
 import { test } from "vitest";
 import { DECLARED_SCENARIO_MANIFEST } from "../../../src/workflow-kit/validation/scenario-execution.js";
 
-const EXPECTED_DIGEST = "21ddc5fdf199690b75be0167be21f56be5a15ee1f85329c8b5aa40e307629a68";
+const EXPECTED_DIGEST = "f02bd09aa3417e173cec8f1156799936415b443292f3bad4290291a7d60df411";
 
 function assertPinnedRows(rows: typeof DECLARED_SCENARIO_MANIFEST): void {
-  assert.equal(rows.length, 175, "scenario manifest row count changed");
+  assert.equal(rows.length, 176, "scenario manifest row count changed");
 
   const ids = rows.map(({ scenarioId }) => scenarioId);
   assert.equal(new Set(ids).size, ids.length, "scenario manifest contains a duplicate ID");

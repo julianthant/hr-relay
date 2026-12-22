@@ -46,7 +46,8 @@ This map names the current source, test, and documentation owners. Relay runs lo
 `npm run build:observer-policy` prepares the ignored Windows observer policy artifact under
 `node_modules/.cache/relay/`; runtime package prehooks and the Vitest/Vite configs call it. [Guards and tests](guards-and-tests.md#contract-fingerprints-and-build-id)
 owns the contract fingerprint and build id.
-`npm run web:build` produces the dashboard bundle in `dist/`. `npm run build:backend` bundles every entry that
+`npm run web:build` produces the dashboard bundle in `dist/`. The build keeps only React Aria's `en-US` strings, so a browser
+in another language reads English labels; date and number formats do not change. `npm run build:backend` bundles every entry that
 `src/backend/app/host/backend-entry.ts` registers into a generation folder, `dist/backend/<hash of its bytes>/app/`, each behind an `<entry>.js` file beside `app/` that
 turns on Node's compile cache; packages stay in `node_modules`. `dist/backend/current` names the published generation. Only `buildRelay` writes `dist/backend`, and only while it holds
 the profile launcher bind; any other build goes to a private folder outside `dist/backend`. `npm run dashboard:prod` and `relay.cmd` run
@@ -148,7 +149,7 @@ src/
 │          storage,time,ucpath,validation,work-study,workflow,write-safety}/
 ├── workflow-kit/validation/
 ├── workflows/{crm-doc-download,emergency-contact,emergency-contact-member,i9-check,
-│              i9-check-start,i9-lookup,ocr,ocr-page,onbase,onboarding,person-lookup,
+│              i9-check-start,i9-lookup,ocr,ocr-page,onbase,onbase-lookup,onboarding,person-lookup,
 │              oath-signature,separations,ucpath-check,ucpath-transaction-lookup,work-study}/
 └── cli.ts
 ```
@@ -429,6 +430,16 @@ owns the PayPath read, staging, Save driver surface and refusals; the four Save 
 Its task implementations live in `tasks/read-source-page.ts`, `stage-import.ts`, `match-import.ts`, `upload-import.ts` and `verify-import.ts`, matching each contract's task ID for implementation fingerprints.
 The corresponding contract files live under `src/models/systems/onbase/` with those same task names;
 `import-document.ts` owns their shared import schemas, policy, examples and saved-document validation.
+
+`src/workflows/onbase-lookup/` registers an operator read workflow with a retained lookup step proof for Emergency Contact documents.
+It accepts one employee ID per run, including mapped worksheet intake via the canonical Employee ID
+field. Run can attach an optional mapped roster worksheet for the employee ID reference check.
+A programmatic start can supply a SHA-256 for exact-page comparison. Presence search matches the
+employee and Emergency Contact document type. Exact-page comparison also requires Document Name
+EMERGENCY CONTACT INFORMATION. The workflow uses `onbase/read-documents` and shares retrieval
+validation with the existing import probe.
+The Assistant starts the same read workflow and reads the typed state from the authenticated
+run settlement through `read_run`.
 
 `src/workflows/person-lookup/` and `src/workflows/separations/` each contain `workflow.ts`,
 `task-registry.ts`, `index.ts`, and `tasks/`. The workflow definition is browser-safe. The index declares
