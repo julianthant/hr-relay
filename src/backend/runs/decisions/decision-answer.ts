@@ -57,7 +57,7 @@ export function settledOperatorSaveDecision(repositories: SavedDecisionReads, ru
     commands.get(commandId), commandAudits.get(auditId));
   const record = PARKED_WRITE_RECORDS[intent.taskId];
   if (audit.writeResolution?.status !== "parked" || !confirmsSavedWrite(command)) throw new Error("OPERATOR_SAVE_DECISION_UNPROVED");
-  const option = { id: "saved", label: record === undefined ? "Saved" : `Saved in ${record.system}`, hint: "Confirmed by the operator. Relay found one matching record.",
+  const option = { id: "saved", label: record === undefined ? "Saved" : `Saved in ${record.system}`, hint: "Confirmed by the operator. Relay found one matching record but did not prove that this run made it.",
     send: { via: "command", family: "run", type: "recheck-write" } } as const;
   return { type: audit.writeResolution.parkedCode === "unknown" ? "write-unknown" : "write-parked",
     title: record === undefined ? "Did the write save?" : `Did the ${record.record} save in ${record.system}?`, options: [option],

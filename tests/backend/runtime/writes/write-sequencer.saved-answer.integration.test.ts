@@ -189,6 +189,6 @@ describe("the operator's Saved answer", () => {
     assert.ok(run);
     const decision = settledOperatorSaveDecision(h.database.authority, run, () => "Operator");
     assert.deepEqual(decision?.answer?.actor, { kind: "person", name: "Operator" });
-    assert.equal(decision.options[0]?.hint, "Confirmed by the operator. Relay found one matching record.");
+    assert.equal(decision.options[0]?.hint, "Confirmed by the operator. Relay found one matching record but did not prove that this run made it.");
   });
 });

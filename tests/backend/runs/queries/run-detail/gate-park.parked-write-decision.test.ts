@@ -43,6 +43,14 @@ describe("parkedWriteDecision", () => {
     assert.equal(decision.options[0]?.hint, "Relay checks for a matching record and records your confirmation.");
   });
 
+  it("says that a PayPath Saved answer stays parked", () => {
+    const paypath = { ...KUALI, taskId: "ucpath/submit-paypath-work-study" };
+    for (const readBack of [false, true]) {
+      const saved = parkedWriteDecision({ ...paypath, readBack }, [RECHECK, ABSENT]).options.find(({ id }) => id === "saved");
+      assert.equal(saved?.hint, "Relay cannot confirm this one. It stays parked.");
+    }
+  });
+
   it("offers Check again first only as the held UCPath check, which files nothing", () => {
     const decision = parkedWriteDecision(TERMINATION, [RECHECK, ABSENT, HELD]);
     assert.deepEqual(decision.options.map(({ id, recommended }) => [id, recommended]), [["check-again", undefined], ["saved", true], ["not-saved", undefined]]);

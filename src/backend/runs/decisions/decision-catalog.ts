@@ -25,6 +25,7 @@ export type DecisionDeclaration = Readonly<{
 const cancelRun: DeclaredOption = { id: "cancel-run", label: "Cancel run", send: { via: "row-action", command: "cancel" } };
 const annotate = { via: "command", family: "failure-resolution", type: "annotate-failure" } as const;
 export const SAVED_ANSWER_HINT = "Relay checks for a matching record and records your confirmation.";
+export const SAVED_STAYS_PARKED_HINT = "Relay cannot confirm this one. It stays parked.";
 const checkAgain: DeclaredOption = { id: "check-again", label: "Check again", hint: "Files nothing.", send: { via: "action", command: "check-parked-write" } };
 const parkedWrite: readonly DeclaredOption[] = [
   checkAgain,
@@ -35,14 +36,14 @@ export const MARK_READ_BACK_FAILED: DeclaredOption = { id: "mark-as-failed", lab
   send: { via: "action", command: "fail-read-back" } };
 export const withdrawnFileAgainLabel = (system: string): string => `Withdrawn in ${system}, file again`;
 
-export type ParkedWriteRecord = Readonly<{ record: string; system: string; act: "Submit" | "Save" | "Import"; check: string; again: string;
+export type ParkedWriteRecord = Readonly<{ record: string; system: string; act: "Submit" | "Save" | "Import"; check: string; again: string; savedStaysParked?: true;
   id?: Readonly<{ segment: number; prefix?: string; where: (id: string) => string }> }>;
 export const PARKED_WRITE_RECORDS: Readonly<Record<string, ParkedWriteRecord>> = Object.freeze({
   "ucpath/create-termination": { record: "termination", system: "UCPath", act: "Submit", check: "Smart HR Transactions", again: "file it again",
     id: { segment: 1, where: id => `Smart HR Transactions for ${id}` } },
   "ucpath/delete-pending-terminations": { record: "pending termination removal", system: "UCPath", act: "Save", check: "Smart HR Transactions", again: "remove them again",
     id: { segment: 1, where: id => `Smart HR Transactions for ${id}` } },
-  "ucpath/submit-paypath-work-study": { record: "work-study transaction", system: "UCPath", act: "Submit", check: "Smart HR Transactions", again: "file it again",
+  "ucpath/submit-paypath-work-study": { record: "work-study transaction", system: "UCPath", act: "Submit", savedStaysParked: true, check: "Smart HR Transactions", again: "file it again",
     id: { segment: 1, where: id => `Smart HR Transactions for ${id}` } },
   "ucpath/create-hire": { record: "hire", system: "UCPath", act: "Submit", check: "Smart HR Transactions", again: "file it again" },
   "ucpath/save-emergency-contact": { record: "emergency contact", system: "UCPath", act: "Save", check: "the employee's emergency contacts", again: "save it again" },

@@ -120,6 +120,16 @@ it("records the transaction as done outside Relay with no PayPath prepare or wri
   const transaction = projected.steps.find(step => step.title === "Submit work-study transaction");
   assert.ok(transaction);
   assert.match(logPlainText([transaction]), /Done outside Relay/u);
+
+  const hint = "Confirmed by the operator. Relay found one matching record but did not prove that this run made it.";
+  const settledSaveDecision = { type: "write-unknown" as const, title: "Did the hire save in UCPath?",
+    options: [{ id: "saved", label: "Saved in UCPath", hint, send: { via: "command" as const, family: "run", type: "recheck-write" } }],
+    answer: { optionId: "saved", label: "Saved in UCPath", at: "2026-08-03T09:00:00.000Z", actor: { kind: "person" as const, name: "Fixture Operator" } } };
+  const answered = projectRunLogs({ detail: { ...detail, settledSaveDecision }, logs: section.payload, sections: [], unavailableEvidence: [] },
+    { artifactUrl: () => "unused" }).steps.flatMap(step => step.entries).flatMap(entry => entry.kind === "decision" ? [entry.decision] : []);
+  const shown = answered.filter(decision => decision.answered !== undefined);
+  assert.equal(shown.length, 1);
+  assert.deepEqual([shown[0]?.title, shown[0]?.message, shown[0]?.answered], [settledSaveDecision.title, hint, settledSaveDecision.answer]);
 });
 
 it("uses the typed PayPath values to plan and file without the automatic position read", async () => {

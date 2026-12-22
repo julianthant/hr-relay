@@ -13,7 +13,7 @@ import { requireTrustRun } from "../../trust/run-reader.js";
 import { availableSections, runWorkflowAvailable } from "./availability.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { ActionDescriptorWireSchema } from "../../../../models/dashboard/actions.js";
-import { MARK_READ_BACK_FAILED, IDENTITY_REVIEW_TEXT, SAVED_ANSWER_HINT } from "../../decisions/decision-catalog.js";
+import { MARK_READ_BACK_FAILED, IDENTITY_REVIEW_TEXT, PARKED_WRITE_RECORDS, SAVED_ANSWER_HINT, SAVED_STAYS_PARKED_HINT } from "../../decisions/decision-catalog.js";
 
 import { identityDetail, identityReviewReason } from "./identity-gate-detail.js";
 import { identityGateRef, identityOptionRef, readIdentityGate, type IdentityGateFacts } from "./identity-gate-evidence.js";
@@ -180,10 +180,12 @@ function parkedWriteActions(
     },
     writeTarget,
   };
+  const staysParked = PARKED_WRITE_RECORDS[intent.taskId]?.savedStaysParked === true;
   return [
     recheck,
-    { ...recheck, key: SAVED_ANSWER_KEY, label: "Saved", detail: SAVED_ANSWER_HINT, placement: ["review"], confirmsSaved: true,
-      confirm: { title: "Confirm the write saved", body: `Relay reads ${intent.system}; submits nothing. It records your confirmation only if one record matches.`,
+    { ...recheck, key: SAVED_ANSWER_KEY, label: "Saved", detail: staysParked ? SAVED_STAYS_PARKED_HINT : SAVED_ANSWER_HINT, placement: ["review"], confirmsSaved: true,
+      confirm: { title: "Confirm the write saved", body: staysParked ? `Relay reads ${intent.system}; submits nothing. ${SAVED_STAYS_PARKED_HINT}`
+          : `Relay reads ${intent.system}; submits nothing. It records your confirmation only if one record matches.`,
         confirmLabel: "It saved", tone: "neutral" } },
     ...(needsQueuedCheck ? [{ ...recheck, key: READ_BACK_CHECK_KEY, placement: ["review"] }] : []),
     ...resolutionActions(authority, intent, writeTarget, { canFileAgain, canMarkFailed }),

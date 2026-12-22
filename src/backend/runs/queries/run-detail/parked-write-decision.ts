@@ -1,6 +1,6 @@
 import type { ActionDescriptorWire } from "../../../../models/dashboard/actions.js";
 import type { DecisionInputWire, RunDecisionWire } from "../../../../models/dashboard/run-decision.js";
-import { PARKED_WRITE_RECORDS, withdrawnFileAgainLabel, type ParkedWriteRecord } from "../../decisions/decision-catalog.js";
+import { PARKED_WRITE_RECORDS, SAVED_STAYS_PARKED_HINT, withdrawnFileAgainLabel, type ParkedWriteRecord } from "../../decisions/decision-catalog.js";
 import { projectDecision } from "../../decisions/project-decision.js";
 
 export const READ_BACK_CHECK_KEY = "read-back-check-again";
@@ -15,11 +15,13 @@ export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCod
   const saved = actions.find(action => action.key === SAVED_ANSWER_KEY);
   const record = PARKED_WRITE_RECORDS[parked.taskId];
   const transaction = parked.acceptsTransactionId ? { kind: "text" as const, label: "Transaction number", placeholder: "T00000000", pattern: "^T\\d+$" } : undefined;
+  const savedHint = transaction !== undefined ? { hint: "Relay verifies this number first." }
+    : record?.savedStaysParked === true ? { hint: SAVED_STAYS_PARKED_HINT } : {};
   if (parked.readBack) {
     const system = record?.system ?? parked.system;
     return projectDecision("read-back-failed", [
       ...sending("check-again", find("check-parked-write") ?? actions.find(action => action.key === READ_BACK_CHECK_KEY), {}),
-      ...sending("saved", saved, transaction === undefined ? {} : { hint: "Relay verifies this number first." }, transaction),
+      ...sending("saved", saved, savedHint, transaction),
       ...sending("not-saved", find("resolve-write-absent"), system === undefined ? {} : { label: withdrawnFileAgainLabel(system) }),
       ...sending("mark-as-failed", find("fail-read-back"), {}),
     ], record === undefined ? {} : parkedWriteText(record, true, parked.recordId));
@@ -28,7 +30,7 @@ export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCod
     ...sending("check-again", find("check-parked-write"), {}),
     ...sending("saved", saved, {
       ...(record === undefined ? {} : { label: `Saved in ${record.system}` }),
-      ...(transaction === undefined ? {} : { hint: "Relay verifies this number first." }),
+      ...savedHint,
     }, transaction),
     ...sending("not-saved", find("resolve-write-absent"), record === undefined ? {} : { label: `Not saved, ${record.again}` }),
   ], record === undefined ? {} : parkedWriteText(record, false, parked.recordId));

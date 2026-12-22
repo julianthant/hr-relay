@@ -303,7 +303,9 @@ next step declared per write task in the decision catalog. Check again appears o
 `check-parked-write` read is served. Saved sends `recheck-write` with
 `operatorConfirmedSaved`: Relay checks for one matching record and records the operator's confirmation.
 A declared attempt attribution must also confirm the write, and a write that takes a transaction ID
-needs the exact ID. Any other result keeps the write parked. Check again never settles a write. See
+needs the exact ID. Any other result keeps the write parked. Check again never settles a write. PayPath's Saved
+choice says that Relay cannot confirm it and that it stays parked. After a Saved answer settles the write, Logs
+shows the answered decision from `settledSaveDecision` with who answered, when and the served hint. See
 [attempt attribution](write-safety.md#attempt-attribution). When the server's `acceptsTransactionId`
 (the completion-contract predicate the runtime probe uses) is true, Saved requires the transaction
 number and sends it with the recheck. Not saved composes `resolve-write-absent`. No answer settles a
