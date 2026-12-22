@@ -182,6 +182,13 @@ function parkUncertainRead(
   return settlement.parkAfterFence({ context, failure });
 }
 
+function validateRecoveryTarget({ absenceOperator, commitContract, recheckKeyDigest, intent }: InlineRecoveryInput) {
+  if (absenceOperator !== undefined && commitContract.writeSafety.idempotency.recoveryAbsence.kind === "unprovable") {
+    throw new Error(commitContract.writeSafety.idempotency.recoveryAbsence.reason);
+  }
+  if (recheckKeyDigest !== undefined && recheckKeyDigest !== intent.idempotencyKeyDigest) throw new Error("parked-write-recheck-target-drift");
+}
+
 function requireReadOwner(repositories: RecoveryDeps["authority"]["authority"], { context }: InlineRecoveryInput) {
   context.signal.throwIfAborted();
   const run = repositories.runs.get(context.run.envelope.runId);
@@ -239,9 +246,9 @@ function matchesOriginalAttempt(intent: OwnIntent, attempt: WriteAttemptRecord |
 async function readOriginalAttempt(
   repositories: RecoveryDeps["authority"]["authority"], probe: RecoveryServices["probe"], input: InlineRecoveryInput,
 ) {
-  const { context, commitContract, commitInput, intent, recheckKeyDigest, savedAnswer, absenceOperator } = input;
+  const { context, commitContract, commitInput, intent, savedAnswer, absenceOperator } = input;
   const recheck = intent.status === "parked" ? intent.recheck : undefined;
-  if (recheckKeyDigest !== undefined && recheckKeyDigest !== intent.idempotencyKeyDigest) throw new Error("parked-write-recheck-target-drift");
+  validateRecoveryTarget(input);
   const run = requireReadOwner(repositories, input);
   if (intent.status === "parked" && savedAnswer === true) {
     const refusal = savedAnswerFenceRefusal({ writeSafety: commitContract.writeSafety, intent, probePolicy: context.node.probePolicy,

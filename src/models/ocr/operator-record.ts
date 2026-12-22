@@ -66,6 +66,7 @@ export function retainedBlankOperatorFields(formType: OcrSeed["review"]["formTyp
 }
 
 export function validateOcrCorrection(seed: OcrSeed, entry: OcrReviewRevision["records"][number]): void {
+  if (entry.contactAddress !== undefined && seed.review.formType !== "emergency-contact") throw new Error("ocr-review-correction-invalid");
   const answers = Object.fromEntries(entry.fields.answers.map(answer => [answer.path, answer.state === "absent"
     ? { state: "absent" as const, reason: answer.reason } : { state: "read" as const, raw: answer.raw, confidence: answer.confidence }]));
   let fields: AdmittedRecord | null;

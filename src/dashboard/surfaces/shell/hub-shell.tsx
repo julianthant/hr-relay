@@ -3,7 +3,7 @@ import { Suspense, useContext, useEffect, useLayoutEffect, useState } from "reac
 import { ChatHistory, EditChatDialog } from "./hub-chat-history.js";
 import { assistantOpen, focusAssistantLauncher, useAssistantOpen, createAssistantPanelFocus } from "./assistant-launcher-model.js";
 import type { HubChatsPort } from "./hub-shell-model.js";
-import { useChatEditing, useHistoryList, useShellAssistant, useShellChats, useShellPanel, type ShellHistory } from "./hub-shell-body-model.js";
+import { useChatEditing, useHistoryList, useShellAssistant, useShellChats, useShellPanel, type HubRunAside, type ShellHistory } from "./hub-shell-body-model.js";
 import "./hub-shell.css";
 import { useDashboardClient } from '../../state/client-context-model.js';
 import { FirstScreenRevealedContext, STARTUP_READ_DEADLINE_MS } from '../../app/startup/first-screen.js';
@@ -12,11 +12,12 @@ import { preloadable } from '../../lib/preloadable.js';
 import { PanelBoundary } from '../shared/panel-boundary.js';
 import { useAssistantHistory } from '../assistant/assistant-history-model.js';
 import type { AssistantDataTarget } from '../../../models/dashboard/assistant.js';
+import type { AssistantView } from '../assistant/assistant-origin-model.js';
 
 const EMPTY_CHAT = { id: 'empty-chat', title: 'New chat', minutes: 0, group: 'Today' } as const;
 export type HubShellProps = {
-  authority?: unknown; subjectRef?: string; onOpenSettings?: (section?: string, target?: string) => void; onOpenTarget?: (target: AssistantDataTarget) => void;
-  settingsOpen: boolean; chatsPort?: HubChatsPort; commands?: DashboardCommandBinding;
+  authority?: unknown; subjectRef?: string; runLabel?: string; view?: AssistantView; onOpenSettings?: (section?: string, target?: string) => void; onOpenTarget?: (target: AssistantDataTarget) => void;
+  runAside?: HubRunAside; settingsOpen: boolean; chatsPort?: HubChatsPort; commands?: DashboardCommandBinding;
 };
 
 export function HubShell(props: HubShellProps) {
@@ -38,9 +39,32 @@ export function HubShell(props: HubShellProps) {
 const assistantPanel = preloadable(() => import("./assistant-panel.js").then(module => module.AssistantPanel));
 const AssistantPanel = assistantPanel.Component;
 
+function assistantHidden(settingsOpen: boolean, opened: boolean, runAside: HubRunAside | undefined): boolean {
+  return settingsOpen || !opened || (runAside !== undefined && !runAside.active);
+}
+
+function returnToRunOf(runAside: HubRunAside | undefined): (() => void) | undefined {
+  return runAside?.active ? runAside.resume : undefined;
+}
+
+function currentChatOf(model: { chats: readonly { id: string; title: string }[]; currentId: string | undefined }) {
+  return model.chats.find(chat => chat.id === model.currentId) ?? (model.chats.length === 0 ? EMPTY_CHAT : undefined);
+}
+
+function closeHubPanel(runAside: HubRunAside | undefined, leave: () => void, resetPosition: () => void): void {
+  leave();
+  resetPosition();
+  if (runAside?.active) {
+    runAside.resume();
+    return;
+  }
+  assistantOpen.set(false);
+  focusAssistantLauncher();
+}
+
 function HubShellBody({ shell, history, everOpened, restoreFocus }: { shell: HubShellProps; history: ShellHistory; everOpened: boolean; restoreFocus: () => void }) {
-  const { onOpenSettings, onOpenTarget, settingsOpen } = shell;
-  const [opened, panel, resetPosition] = useShellPanel(settingsOpen);
+  const { onOpenSettings, onOpenTarget, runAside, settingsOpen } = shell;
+  const [opened, panel, resetPosition] = useShellPanel(settingsOpen, runAside);
   const [list, setList, listHeading, back, filter] = useHistoryList();
   const [model, assistant] = useShellChats(shell.chatsPort, history.store);
   const [editor, edit, announcement, setAnnouncement] = useChatEditing(model);
@@ -48,21 +72,16 @@ function HubShellBody({ shell, history, everOpened, restoreFocus }: { shell: Hub
   const writable = history.readOnlyReason === undefined;
   const historyPending = !writable || history.pending || history.blocked || history.store === undefined;
   const served = historyPending ? { ...controller, canCompose: false } : controller;
-  const current = model.chats.find(chat => chat.id === model.currentId) ?? (model.chats.length === 0 ? EMPTY_CHAT : undefined);
+  const current = currentChatOf(model);
   const currentSession = current ? assistant.session(current.id, current.title) : undefined;
   const leave = () => setList(false);
-  const closePanel = () => {
-    leave();
-    assistantOpen.set(false);
-    resetPosition();
-    focusAssistantLauncher();
-  };
+  const closePanel = () => closeHubPanel(runAside, leave, resetPosition);
   const newChat = () => {
     if (!writable) return;
     void model.create();
     leave();
   };
-  const hidden = settingsOpen || !opened;
+  const hidden = assistantHidden(settingsOpen, opened, runAside);
   const onSaved = (id: string, renamed: boolean) => {
     if (renamed) assistant.session(id).rename(editor[2]);
     else { served.forgetSession(id); assistant.forgetSession(id); }
@@ -82,7 +101,7 @@ function HubShellBody({ shell, history, everOpened, restoreFocus }: { shell: Hub
             <Suspense fallback={<CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS} />}>
             <AssistantPanel key={current.id} served={served} conversationPort={currentSession.conversationPort} draft={currentSession.draft} {...assistant.ports(current.id)}
               history={{ loading: history.pending, notice: history.notice || model.error, modelPreference: history.preference }}
-              controls={{ title: current.title, onOpenSettings, onOpenTarget, onClose: closePanel, onChats: () => { setList(true); }, onNewChat: newChat,
+              controls={{ title: current.title, onOpenSettings, onOpenTarget, onReturnToRun: returnToRunOf(runAside), onClose: closePanel, onChats: () => { setList(true); }, onNewChat: newChat,
                 onRename: historyPending ? undefined : () => edit("rename", current.id), onAutomaticTitle: title => { if (writable) currentSession.autoTitle(title); } }} /></Suspense></PanelBoundary>}
         </div>
       </section>

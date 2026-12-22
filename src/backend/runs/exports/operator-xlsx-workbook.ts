@@ -1,6 +1,6 @@
-import { normalizeXlsxArchiveTimestamps } from "./operator-xlsx-archive.js";
+import { writeOperatorXlsx } from "./operator-xlsx-archive.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import writeXlsxFile, { type Cell, type Sheet } from "write-excel-file/node";
+import type { Cell, Sheet } from "write-excel-file/node";
 import {
   OPERATOR_XLSX_MEDIA_TYPE,
   OperatorXlsxWorkbookDocumentSchema,
@@ -373,9 +373,7 @@ export async function composeOperatorXlsxWorkbook(input: unknown): Promise<Compo
   const sheets = "results" in document
     ? [searchReadMeSheet(document), runsSheet(document)]
     : activitySheets(document);
-  const output: unknown = await writeXlsxFile([...sheets]).toBuffer();
-  if (!Buffer.isBuffer(output)) throw new Error("operator XLSX writer returned non-Buffer bytes");
-  const bytes = normalizeXlsxArchiveTimestamps(output);
+  const bytes = await writeOperatorXlsx(sheets);
   return Object.freeze({
     mediaType: OPERATOR_XLSX_MEDIA_TYPE,
     sheetNames: Object.freeze(sheets.map((sheet) => sheet.sheet ?? "")),

@@ -46,6 +46,8 @@ export const EMERGENCY_CONTACT_SCRIPT: ScriptedWorkflow = {
     if (eid === null) throw new Error("the scripted Emergency Contact member run holds no employee ID");
     return eid;
   },
+  assertedEid: answers => Object.entries(EC_PEOPLE).find(([, name]) => name === answers["employee.name"])?.[0],
+  contactAddress: { kind: "explicit", fields: { address1: null, address2: null, city: null, state: null, postalCode: null, country: "United States" } },
   async prepare(world, subject) {
     const people = subject.split(",").map(eid => ({ eid, name: EC_PEOPLE[eid] }));
     const named = people.flatMap(person => person.name === undefined ? [] : [person.name]);

@@ -1,15 +1,18 @@
+import { timelineCheckpointReference } from "../../../../src/models/events/timeline.js";
+import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
 import { z } from "zod";
 import type { RunDetailDescriptorView } from "../../../../src/backend/runs/queries/run-detail.js";
 import { buildRunDetail } from "../../../../src/backend/runs/queries/run-detail.js";
 import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
 import { defineCanonicalInput } from "../../../../src/models/workflow/canonical-input.js";
-import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
+import { RunCheckpointRecordSchema, type RunCheckpointRecord } from "../../../../src/models/workflow/checkpoint.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/presentation.js";
 import { ScenarioIdSchema, taskId } from "../../../../src/rules/identity/ids.js";
 import { flow } from "../../../../src/workflow-kit/flow.js";
 import { defineWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { HASH_A } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { claimEventOf, instantOffsetOf, queuedEventOf, runRecordOf, traceOf, uuidOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
+import { claimEventOf, claimRunOf, instantOffsetOf, queuedEventOf, runRecordOf, traceOf, uuidOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
+import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 
 const FixtureInput = z.strictObject({ name: z.string().min(1) });
@@ -113,19 +116,29 @@ export function spanBase(seed: number, node: string, attempt = 1) {
 }
 
 export function ranFor(w: DashboardWorld, node: string, ms: number, { outcome = "done", attempt = 1 }: { outcome?: "done" | "failed"; attempt?: number } = {}): void {
-  w.writer.emit({ ...spanBase(1, node, attempt), t: "span.started", ts: w.clock.now().toISOString(), name: node });
+  const owner = w.authority.getRun(uuidOf(1));
+  if (owner === undefined) throw new Error("timeline span fixture owner missing");
+  const span = { ...spanBase(1, node, attempt), attempt: owner.envelope.attempt };
+  w.writer.emit({ ...span, t: "span.started", ts: w.clock.now().toISOString(), name: node });
   w.clock.advanceWall(ms);
-  w.writer.emit({ ...spanBase(1, node, attempt), t: "span.ended", ts: w.clock.now().toISOString(), outcome });
+  w.writer.emit({ ...span, t: "span.ended", ts: w.clock.now().toISOString(), outcome });
 }
 
-export function seedRun(w: DashboardWorld, seed = 1): void {
-  queuedEventOf(w, { seed });
-  claimEventOf(w, seed);
+export function seedRun(w: DashboardWorld, seed = 1, replay = false): void {
+  queuedEventOf(w, { seed, attempt: replay ? 2 : 1 });
+  if (replay) claimRunOf(w, seed);
+  else claimEventOf(w, seed);
 }
 
 export function checkpointOf(
   w: DashboardWorld,
-  input: Readonly<{ nodeId: string; runSeed: number; attempt?: number; claimGeneration?: number }>,
+  input: Readonly<{
+    nodeId: string;
+    runSeed: number;
+    attempt?: number;
+    claimGeneration?: number;
+    descriptor?: Pick<RunCheckpointRecord, "descriptorVersion" | "contractFingerprint">;
+  }>,
 ): void {
   w.authority.putCheckpoint(RunCheckpointRecordSchema.parse({
     workflowId: "person-lookup",
@@ -135,17 +148,44 @@ export function checkpointOf(
     claimGeneration: input.claimGeneration ?? 1,
     runId: uuidOf(input.runSeed),
     output: { schemaHash: HASH_A, value: { value: "on file" } },
-    descriptorVersion: 1,
-    contractFingerprint: HASH_A,
+    descriptorVersion: input.descriptor?.descriptorVersion ?? 1,
+    contractFingerprint: input.descriptor?.contractFingerprint ?? HASH_A,
     implFingerprint: HASH_A,
     provenance: [],
     writtenAt: instantOffsetOf(0, 1_000),
   }));
 }
 
+export function replayCheckpointOf(w: DashboardWorld, nodeId: string) {
+  const run = w.authority.getRun(uuidOf(1));
+  if (run?.lifecycle.state !== "running") throw new Error("missing replay fixture claim");
+  const { envelope, claimGeneration } = run;
+  const { runId, itemId, workflow, attempt, descriptorVersion, contractFingerprint } = envelope;
+  const at = w.clock.now().toISOString();
+  const prior = runRecordOf({ seed: 2, descriptor: { version: descriptorVersion, contractFingerprint },
+    claimGeneration: 2, version: 3, lifecycle: { state: "running", workerId: "person-lookup-worker-2", claimedAt: at, heartbeatAt: at } });
+  const source = RunRecordSchema.parse({ ...prior, envelope: { ...prior.envelope, itemId } });
+  w.persistRunOwner(source);
+  w.persistRunOwner(run);
+  const checkpoint = w.database.authority.runCheckpoints.insert(RunCheckpointRecordSchema.parse({
+    workflowId: workflow, itemId, nodeId, attempt: source.envelope.attempt, claimGeneration: source.claimGeneration,
+    runId: source.envelope.runId, output: { schemaHash: HASH_A, value: { value: "on file" } },
+    descriptorVersion, contractFingerprint, implFingerprint: HASH_A, provenance: [], writtenAt: at,
+  })).record;
+  w.persistRunOwner(RunRecordSchema.parse({ ...source, version: source.version + 1, updatedAt: at,
+    lifecycle: { state: "terminal", outcome: "interrupted", endedAt: at } }));
+  w.authority.putCheckpoint(checkpoint);
+  w.database.authority.timelineEvents.append({ schemaVersion: 1, eventId: lifecycleCommandId("timeline-checkpoint-replayed", { runId, nodeId, claimGeneration }),
+    workflow, scope: { kind: "run", runId }, occurredAt: at, recordedAt: at, retentionDate: at.slice(0, 10), source: { kind: "native" },
+    payload: { kind: "checkpoint-replayed", runId, workflow, attempt, claimGeneration, checkpoint: timelineCheckpointReference(checkpoint) } });
+}
+
 export function terminal(w: DashboardWorld, outcome: "done" | "failed"): void {
+  const run = w.authority.getRun(uuidOf(1));
+  if (run?.lifecycle.state === "running") w.persistRunOwner(run);
   w.authority.put(runRecordOf({
     seed: 1,
+    attempt: run?.envelope.attempt ?? 1,
     lifecycle: {
       state: "terminal",
       outcome,
