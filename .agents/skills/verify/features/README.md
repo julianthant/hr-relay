@@ -5,6 +5,7 @@ One file per feature. Each gives the entry point, how to drive it and what a pas
 | Feature | Source | File |
 | --- | --- | --- |
 | Person Lookup | served | [person-lookup.md](person-lookup.md) |
+| Search Smart HR Transactions | served | [ucpath-transaction-lookup.md](ucpath-transaction-lookup.md) |
 | Separations | served | [separations.md](separations.md) |
 | Onboarding | served | [onboarding.md](onboarding.md) |
 | I-9 Check and child Lookup | served parent; live acceptance blocked | [i9-check.md](i9-check.md) |
@@ -28,6 +29,7 @@ feature guides to verify each outcome and record the run IDs on the copy.
 | Feature | Run mode |
 | --- | --- |
 | [Person Lookup](person-lookup.md) | Ordinary read-only mode with `person-lookup-canary` |
+| [Search Smart HR Transactions](ucpath-transaction-lookup.md) | Ordinary read-only mode |
 | [Separations](separations.md) | `dryRun=true` |
 | [Onboarding](onboarding.md) | `dryRun=true` |
 | [Emergency Contact (OCR)](emergency-contact-ocr.md) | `dryRun=true` |

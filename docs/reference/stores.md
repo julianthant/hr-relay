@@ -127,7 +127,7 @@ _29 registered stores · 112 bound tasks · 0 pending contracts._
 | `ucpath/read-pending-termination-set` | Read Exact Pending UCPath Termination Set | read | read | `ucpath` (read) | — | `emplId`, `expectedName` | `kind`, `emplId`, `eligible`, `protected`, `observedAt`, `source` | 0 (re-read every run) | bound |
 | `ucpath/read-transaction-findings` | Read UCPath Transaction Findings | read | read | `ucpath` (read) | — | `emplId`, `expectedName` | `state`, `emplId`, `rows`, `scannedRowCount`, `completeness`, `observedAt`, `source` | 0 (re-read every run) | bound |
 | `ucpath/read-exact-transaction` | Read exact UCPath transaction | read | read | `ucpath` (read) | — | `emplId`, `transactionNumber` | `state="saved"` / `"not-saved"` / `"withdrawn"` / `"denied"` with `status`, `savedDate`, or `state="transaction-not-found"` | 0 (re-read every run) | bound |
-| `ucpath/search-transactions` | Search SS Smart HR transactions | read | search | `ucpath` (read) | — | `source="smart-hr"`, `emplId`, optional `transactionNumber`, `status`, `action`, `from`, `through` | `state="matched"` or `"no-match"` with `rows`, or `state="unknown"` with `reason`. All include `source`, `emplId` and `observedAt`. | 0 (re-read every run) | bound |
+| `ucpath/search-transactions` | Search SS Smart HR transactions | read | search | `ucpath` (read) | — | `source="smart-hr"`, `emplId`, optional `transactionNumber`, `status`, `action`, `from`, `through` | `state="matched"`, `"no-match"` or `"filtered-no-match"` with `rows`, `scannedRowCount`, `appliedFilters` and `excludedByFilter`, or `state="unknown"` with `reason` and `checkInUcpath`. All include `source`, `emplId` and `observedAt`. | 0 (re-read every run) | bound |
 | `ucpath/match-pending-terminations` | Probe Pending UCPath Terminations | read | match | `ucpath` (read) | — | `emplId`, `expectedName`, `observedSet` | `state="present"` + `proof` / `state="absent"` + `evidence` / `state="ambiguous"` + `matches`, `observedAt`, `queryDigest`, `evidence` / `state="unknown"` + `reason`, `observedAt` | 0 (re-read every run) | bound |
 | `ucpath/stage-pending-termination-sweep` | Select Pending UCPath Terminations | prepare | stage | `ucpath` (transaction) | — | `emplId`, `expectedName`, `observedSet` | `stagedPageState`, `emplId`, `observedName`, `selected`, `observedAt` | — | bound |
 | `ucpath/delete-pending-terminations` | Clear Pending UCPath Terminations | commit | delete | `ucpath` (transaction) | — | `emplId`, `expectedName`, `observedSet` | `cleared` | — | bound |
@@ -141,14 +141,22 @@ Search Smart HR Transactions uses workflow ID `ucpath-transaction-lookup`. The R
 Assistant `start_session` both accept an employee ID, optionally followed by an exact T-number and
 pipe-delimited filters. For example, an employee ID, then `T1234567 | status=Pending | action=TER | from=2026-07-01`.
 Each filter is optional. `from` and `through` are inclusive start-date bounds in ISO date format.
-`action` matches the entire action label without regard to case.
+`action` treats every label accepted by `isUcpathTerminationAction` as the same termination.
+Any other action filter matches the entire action label without regard to case. When that other
+action filter matches no row while other rows exist, the result is `unknown` with reason
+`action-label-unmatched`.
 
 For worksheet workflows, bind `UcpathSearchTransactions` to the typed fields listed above. Typed
 workflow submissions use those same fields. A matched row contains `transactionId`,
-`approvalStatus`, `action`, `startDate` and `submittedAt` as displayed by Smart HR. Use
-`no-match` only when a complete search yields no matching rows. Treat `unknown` as unresolved. The lookup result
-covers status and dates for Smart HR. The Assistant’s `read_run` returns the lookup state and a
-redacted view of matching rows with approval status, date fields and transaction suffixes.
+`approvalStatus`, `action`, `startDate` and `submittedAt` as displayed by Smart HR. Matched,
+`no-match` and `filtered-no-match` results also return `scannedRowCount`, the applied filter names
+and the rows each filter excluded. Use `no-match` only when a complete unfiltered search is empty.
+Use `filtered-no-match` when a filter was set and no row remained. Treat `unknown` as unresolved. An unsupported approval
+status is `unknown` with reason `unsupported-status`. When an exact T-number was asked for,
+`checkInUcpath` is true. The lookup result covers status and dates for Smart HR. The Assistant’s
+`read_run` returns the lookup state, scanned count, applied filter names, exclusion counts and a
+redacted view of matching rows with approval status, date fields and transaction suffixes. It does
+not return action text or an exact transaction number.
 
 ### `crm`
 
