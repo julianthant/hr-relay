@@ -15,8 +15,9 @@ import { dsIcon, dsMotion, dsText } from "../../ds/theme/tokens.js";
 import { useDsEnterTransition } from "../../ds/primitives/enter-transition-model.js";
 import { formatTime } from "../../lib/date-format.js";
 import { cn } from "../../lib/class-names.js";
-import { plural, pluralize, shortHash } from "../shared/status/format.js";
-import { headerCandidateOptionLabel, headerReasonSentence, lockReason, sourceLabel } from "./intake-model.js";
+import { plural, pluralize } from "../shared/status/format.js";
+import { headerCandidateOptionLabel, headerReasonSentence, INTAKE_STATE_LABEL, lockReason, sourceLabel } from "./intake-model.js";
+import { IdentifierPopover } from "./manifest.js";
 
 function Arriving({ children }: { children: ReactNode }) {
   const entering = useDsEnterTransition();
@@ -45,15 +46,15 @@ function SourceFileLine({ session }: Readonly<{ session: IntakeSessionWire }>) {
         </span>
         <MetaLine
           items={[
-            `sha ${shortHash(session.artifact.sha256)}`,
             `${plural(session.rowCount, "row")} read`,
             plural(session.columns.length, "column"),
-            `uploaded ${formatTime(session.createdAt)}`,
+            `Uploaded ${formatTime(session.createdAt)}`,
           ]}
         />
       </span>
+      <IdentifierPopover label="Show file details" title="File details" facts={[{ key: "SHA-256", value: session.artifact.sha256 }]} />
       <span className="flex-1" />
-      <Badge tone={session.state === "enqueued" ? "success" : "neutral"}>{session.state}</Badge>
+      <Badge tone={session.state === "enqueued" ? "success" : "neutral"}>{INTAKE_STATE_LABEL[session.state]}</Badge>
     </div>
   );
 }

@@ -57,11 +57,13 @@ export function EvidencePager<T>({
   );
 }
 
+const DISPOSITION_LABEL: Record<ManifestStageRow["disposition"], string> = { valid: "Valid", rejected: "Rejected", excluded: "Excluded" };
+
 function ManifestRow({ row }: { row: ManifestStageRow }) {
   return (
     <TR>
       <TD numeric align="right">{String(row.sourceRow)}</TD>
-      <TD><Badge tone={row.tone}>{row.disposition}</Badge></TD>
+      <TD><Badge tone={row.tone}>{DISPOSITION_LABEL[row.disposition]}</Badge></TD>
       <TD numeric>{row.itemId === undefined ? "—" : abbreviated(row.itemId)}</TD>
       <TD numeric>{row.inputHash === undefined ? "—" : row.inputHash.slice(0, 10)}</TD>
       <TD className="max-w-[var(--ds-w-member-detail)]">
@@ -109,7 +111,7 @@ export function ManifestStageView({ session }: { session: IntakeSessionWire }) {
     return (
       <EmptyState
         title="This older session cannot start runs"
-        description="It was created before Relay saved run plans. Upload the file again to start a new session."
+        description="Upload the file again."
       />
     );
   }
