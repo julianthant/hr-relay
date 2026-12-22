@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
-import { reconcileExitedWorker, reconcileStartupCrash } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
+import { randomUUID } from "node:crypto";
+import { runClaim } from "../../../../src/models/run/record.js";
+import { LogoutOperationSchema } from "../../../../src/models/profiles/profile.js";
+import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
+import { reconcileExitedWorker, reconcileStartupCrash, reconcileStoppedLogout } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { assertShutdownResourcesClosed } from "../../../../src/backend/storage/maintenance/profile-custody.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
@@ -8,15 +12,29 @@ import { deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/w
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { absentProbeEvidence, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKER_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { parkedSection } from "../../../support/helpers/backend/parked-write-section.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 
 const { cleanup, roundTrip, parkedIntent, resolutionCommand } = createParkedWriteRoundTripTestWorld();
 afterEach(cleanup);
 
 type World = Awaited<ReturnType<typeof roundTrip>>;
-const recoveries = ["the next start", "the worker's exit"] as const;
+const recoveries = ["the next start", "the worker's exit", "a sign-out"] as const;
+
+function signOut({ database, clock, profile }: World) {
+  const operationId = randomUUID(), now = clock.now().toISOString();
+  const requests = database.authority.runs.listNonTerminal().flatMap(run => {
+    const claim = runClaim(run), { runId } = run.envelope;
+    return claim === undefined ? [] : [{ commandId: lifecycleCommandId("logout-crash", { operationId, runId, version: run.version }),
+      runId, expectedVersion: run.version, claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration }, now }];
+  });
+  reconcileStoppedLogout(database, LogoutOperationSchema.parse({ schemaVersion: 3, kind: "logout", operationId, profileId: randomUUID(),
+    sessionGeneration: 1, source: { database: { device: "1", inode: "1" } }, at: now, phase: "cancelling",
+    settlement: { phase: "prepared", stoppedAt: now, processId: process.pid, before: "a".repeat(64), requests } }), profile.lifetime);
+}
 
 function recover(h: World, at: typeof recoveries[number]) {
+  if (at === "a sign-out") return signOut(h);
   const lifecycle = new RunRecordService({ database: h.database, clock: h.clock, ids: sequentialIdFactory("f"), publishQueued: () => {} });
   const input = { machine: h.profile.machine, admission: h.profile.admission, database: h.database, clock: h.clock, lifecycle, lock: h.profile.lifetime };
   if (at === "the next start") reconcileStartupCrash(input);
@@ -80,11 +98,33 @@ describe.each(recoveries)("a proved absence that never reached its new save, rec
     assert.equal(intent.recheck, undefined);
     assert.deepEqual(h.database.authority.failures.listByRun(WRITE_FIXTURE_RUN_ID), []);
     assert.doesNotThrow(() => assertShutdownResourcesClosed(h.database.custody.readProfileResourceCustody()));
-    const notices = h.database.authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID);
-    assert.equal(notices.filter(note => note.title === "RUN_CRASH_WRITE_UNRESOLVED").length, 1);
+    const notices = () => h.database.authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID).filter(note => note.links.some(link => link.kind === "run"));
+    assert.equal(notices().length, 1);
     recover(h, at);
+    assert.equal(notices().length, 1);
     assert.deepEqual(storedRun(h), run);
     assert.deepEqual(waitingSave(h), intent);
+  });
+
+  it("offers the answers on the run page", async () => {
+    const { h } = await endAfterProvedAbsence(at);
+    const parks = h.database.authority.timelineEvents.page({ runId: WRITE_FIXTURE_RUN_ID }).filter(event => event.payload.kind === "write-parked");
+    assert.equal(parks.length, 2);
+    const section = parkedSection(h);
+    assert.equal(section.native?.eventId, parks[1]?.eventId);
+    assert.deepEqual(section.decision?.options.map(option => option.id), ["saved", "not-saved"]);
+  });
+
+  it("says that the new save never started", async () => {
+    const { h } = await endAfterProvedAbsence(at);
+    const text = "A crash stopped Relay before the new save started. Answer again to check it.";
+    const { lifecycle } = storedRun(h);
+    assert.ok(lifecycle.state === "parked-write", `the run is ${lifecycle.state}`);
+    assert.equal(lifecycle.message, text);
+    assert.equal(waitingSave(h).message, text);
+    const notices = h.database.authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID);
+    assert.equal(notices.filter(note => note.summary === text).length, 1);
+    assert.equal(notices.filter(note => note.title === "RUN_CRASH_WRITE_UNRESOLVED").length, 0);
   });
 
   it("saves once after a second Not saved", async () => {
