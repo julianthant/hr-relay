@@ -52,7 +52,9 @@ it("guards loopback/origin/media before body or inference and bounds request byt
     assert.ok(response.status === 403 || response.status === 415);
   }
   assert.equal(calls, 0);
-  for (const body of ["malformed", JSON.stringify({ conversationId: "11111111-1111-4111-8111-111111111111", expectedRevision: 1, messageId: "22222222-2222-4222-8222-222222222222", message: "x".repeat(40_001) })]) {
+  const oversized = JSON.stringify({ conversationId: "11111111-1111-4111-8111-111111111111", expectedRevision: 1,
+    messageId: "22222222-2222-4222-8222-222222222222", message: "x".repeat(40_001) });
+  for (const body of ["malformed", oversized]) {
     const response = await app.request("http://127.0.0.1:3938/api/v1/assistant/respond", { method: "POST", headers, body });
     assert.equal(response.status, 400);
   }
