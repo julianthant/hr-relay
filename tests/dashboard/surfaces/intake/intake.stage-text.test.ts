@@ -79,7 +79,7 @@ describe("Intake renders each stage through the workspace", () => {
     const host = await mountWorkspace(FIXTURE_INTAKE_MANIFEST);
     const source = host.querySelector('section[aria-label="Source file"]');
     assert.ok(source !== null);
-    assert.match(source.textContent ?? "", /Chosen by ranking, and changeable/u);
+    assert.match(source.textContent ?? "", /Chosen by Relay\./u);
     assert.ok(source.querySelector('[title="This file already became runs."]') !== null);
   });
 
@@ -97,7 +97,7 @@ describe("Intake renders each stage through the workspace", () => {
   it("validation shows the rejected cell beside the served reason", async () => {
     const host = await mountWorkspace(FIXTURE_INTAKE_VALIDATED);
     const text = host.textContent ?? "";
-    assert.match(text, /raw: 10-4567/u);
+    assert.match(text, /In the file: 10-4567/u);
     assert.match(text, /is not a UCPath EID \(must be 10xxxxxx, 8 digits\)/u);
   });
 
@@ -115,7 +115,7 @@ describe("Intake renders each stage through the workspace", () => {
 
   it("outcome reports how many rows would run after validation", async () => {
     const host = await mountWorkspace(FIXTURE_INTAKE_VALIDATED);
-    assert.match(host.textContent ?? "", /of \d+ rows would run/u);
+    assert.match(host.textContent ?? "", /\d+ of \d+ rows would run/u);
   });
 
   it("outcome states each blocker once before validation", async () => {
@@ -129,7 +129,7 @@ describe("Intake renders each stage through the workspace", () => {
     const host = await mountWorkspace(FIXTURE_INTAKE_VALIDATED);
     const target = FIXTURE_INTAKE_VALIDATED.targets.find(entry => entry.targetFieldId === "emplId");
     assert.ok(target !== undefined);
-    const row = [...host.querySelectorAll('table[aria-label="Rejected rows"] tbody tr')].find(node => node.textContent?.includes("raw: 10-4567"));
+    const row = [...host.querySelectorAll('table[aria-label="Rejected rows"] tbody tr')].find(node => node.textContent?.includes("In the file: 10-4567"));
     const field = row?.querySelectorAll("td")[2]?.textContent ?? "";
     assert.ok(field.startsWith(target.label), field);
     assert.doesNotMatch(field, /emplId/u);
