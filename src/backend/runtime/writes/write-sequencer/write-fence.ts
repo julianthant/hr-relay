@@ -43,7 +43,6 @@ type FencePreparation = Readonly<{
   durable: WriteIntentRecord | undefined;
 }>;
 
-/** Internal: the fence CAS lost — carries the winner for existing-branch routing. */
 export class FenceLostRaceError extends Error {
   readonly existing: WriteIntentRecord;
 
@@ -54,10 +53,13 @@ export class FenceLostRaceError extends Error {
   }
 }
 
+export function refuseStoppedRun(current: Pick<RunRecord, "cancelRequested"> | undefined): void {
+  if (current === undefined) throw new RunLifecycleRefusedError({ state: "refused", refusal: { reason: "lost" } });
+  if (current.cancelRequested === true) throw new RunLifecycleRefusedError({ state: "refused", refusal: { reason: "invalid-state" } });
+}
+
 export function refuseRequestedCancellation(deps: Pick<FenceDeps, "authority">, context: WriteSequencerContext): void {
-  const current = deps.authority.authority.runs.get(context.run.envelope.runId);
-  if (current === undefined) throw new Error("run disappeared before write fence");
-  if (current.cancelRequested === true) throw new Error("run cancellation requested before write fence");
+  refuseStoppedRun(deps.authority.authority.runs.get(context.run.envelope.runId));
 }
 
 function fenceEvent(input: FencePreparation, fencedAt: IsoInstant, stepSpanPath: StepSpanPath) {

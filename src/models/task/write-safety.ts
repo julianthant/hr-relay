@@ -76,6 +76,11 @@ export interface WriteSafety<
 > {
   readonly completion: CompletionCheck<Output, Proof>;
   readonly matchesRetainedProof?: (input: z.output<Input>, proof: z.output<Proof>) => boolean;
+  readonly attemptAttribution?: (evidence: Readonly<{
+    input: z.output<Input>;
+    proof: z.output<Proof>;
+    attempt: Readonly<{ writeAttemptId: string; generation: number; fencedAt: string; bindingProofDigest: string }>;
+  }>) => boolean;
   readonly currentPresence?: Readonly<{
     scope: "every-reuse" | "prior-run";
     failureCode: ErrorCatalogCode;
@@ -124,6 +129,7 @@ export const CompletionCheckRuntimeSchema = z.discriminatedUnion("kind", [
 export const WriteSafetyRuntimeSchema = z.strictObject({
   completion: CompletionCheckRuntimeSchema,
   matchesRetainedProof: RuntimeFunctionSchema.optional(),
+  attemptAttribution: RuntimeFunctionSchema.optional(),
   currentPresence: z.strictObject({
     scope: z.enum(["every-reuse", "prior-run"]),
     failureCode: ErrorCatalogCodeSchema,

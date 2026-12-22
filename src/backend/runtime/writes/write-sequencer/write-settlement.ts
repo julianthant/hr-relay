@@ -18,6 +18,7 @@ import {
   type CommitSettlementIdentity,
 } from "./write-commit.js";
 import { authorityExceptionDetail, authorityReason, failureMessage, PostFenceWriteFailure } from "./write-failure.js";
+import { refuseStoppedRun } from "./write-fence.js";
 import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
 
 type SettlementDeps = Pick<WriteSequencerDependencies,
@@ -93,6 +94,7 @@ function recordAlreadyPresent(
   const { context, commitContract, reusedIntentId } = input;
   const envelope = context.run.envelope;
   deps.authority.withAuthorityTransaction((repositories) => {
+    refuseStoppedRun(repositories.runs.get(envelope.runId));
     if (input.recordObservedPresent !== undefined) {
       const recorded = repositories.writeIntents.recordObservedPresent(input.recordObservedPresent);
       if (recorded.state !== "recorded-observed-present") {
@@ -186,7 +188,6 @@ function recordPark(deps: SettlementDeps, input: ParkInput, now: IsoInstant): vo
   });
 }
 
-/** Durably park intent then run so the unresolved click stays blocked. */
 async function parkAfterFence(
   deps: SettlementDeps,
   reportDiagnosticFailure: DiagnosticFailure,

@@ -12,6 +12,7 @@ import { taskImplFingerprint } from "../../../../workflow-kit/fingerprints.js";
 import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { parseMatchingProof, type createTransactionProbe } from "./transaction-probe.js";
 import { TRANSACTION_OUTCOME_SCHEMA_HASH } from "./write-commit.js";
+import { refuseStoppedRun } from "./write-fence.js";
 import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import type { createWriteSettlement } from "./write-settlement.js";
 
@@ -184,6 +185,7 @@ async function replaySettledCheckpoint(deps: ReuseDeps, services: ReuseServices,
   const intent = intentMatchingCheckpoint(deps, input);
   const replay = replayCheckpoint(deps, input, intent);
   await services.probe.requireCurrentPresence({ context, commitContract, commitInput, durable: intent });
+  refuseStoppedRun(deps.authority.authority.runs.get(context.run.envelope.runId));
   return replay;
 }
 

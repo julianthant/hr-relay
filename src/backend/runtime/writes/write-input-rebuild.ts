@@ -1,6 +1,8 @@
+import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
+import { timelineCheckpointReference } from "../../../models/events/timeline.js";
 import { originalCheckpoint, readContinuationGate, readRunCheckpoint } from "../../storage/sqlite/run-continuation.js";
 import { runWorkbookReferenceTypeIds } from "../../../models/dashboard/workbooks.js";
-import { loadCheckpoint } from "../../../models/workflow/checkpoint.js";
+import { loadCheckpoint, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import { evaluateNodeCondition, nodeConditionDependency, type NodeCondition } from "../../../models/workflow/node-condition.js";
 import { orderOnlyOmission } from "../../../models/workflow/step-omission.js";
 import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
@@ -8,7 +10,7 @@ import { retainedRunProtectedBindings } from "../../../models/write-safety/prote
 import { repeatOccurrenceKey } from "../../../models/run/rerun.js";
 import { z } from "zod";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
+import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import type { JsonValue } from "../../../rules/validation/canonical-json.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
@@ -76,8 +78,12 @@ function matchesRunConfirmation(
     && consent.writeIntentId === occurrence.writeIntentId && consent.evidenceDigest === occurrence.evidenceDigest;
 }
 
+type RebuildRepositories = WriteBindingRepositories & {
+  readonly timelineEvents?: Pick<AuthorityRepositories["timelineEvents"], "page">;
+};
+
 export function rebuildCommitInput(
-  repositories: WriteBindingRepositories,
+  repositories: RebuildRepositories,
   descriptor: AnyWorkflowDescriptor,
   node: TransactionRuntimeNode,
   { run, intent, arm = "recovery-probe" }: { run: RunRecord, intent: WriteIntentRecord, arm?: WriteResolutionArm }
@@ -114,7 +120,7 @@ export function rebuildCommitInput(
 }
 
 function rebuildCommitInputWithoutFence(
-  repositories: WriteBindingRepositories,
+  repositories: RebuildRepositories,
   descriptor: AnyWorkflowDescriptor,
   node: TransactionRuntimeNode,
   { run, fencedAt }: { run: RunRecord; fencedAt: string | undefined },
@@ -134,7 +140,7 @@ function rebuildCommitInputWithoutFence(
 }
 
 interface RebuildContext {
-  repositories: WriteBindingRepositories;
+  repositories: RebuildRepositories;
   descriptor: AnyWorkflowDescriptor;
   node: TransactionRuntimeNode;
   run: RunRecord;
@@ -164,7 +170,7 @@ function dependencyOutput(context: RebuildContext, id: string, conditionSource: 
     if (orderOnlyOmission(descriptor.stepOmissions, run.envelope.stepOmissions, String(node.id), id)) return undefined;
     const checkpoint = readRunCheckpoint(repositories, run.envelope, id, true);
     if (checkpoint === undefined) throw new WriteCommitInputRebuildError("missing-evidence", `transaction-checkpoint:${id}`);
-    requirePreFenceEvidence(context, checkpoint.writtenAt);
+    requireAttemptCheckpoint(context, checkpoint);
     const loaded = loadCheckpoint(checkpoint, {
       descriptorVersion: run.envelope.descriptorVersion, contractFingerprint: run.envelope.contractFingerprint,
       implFingerprint: taskImplFingerprint(dependency.commit.uses), outputSchemaHash: deriveSchemaHash(TransactionOutcomeSchema, "output"),
@@ -186,7 +192,7 @@ function taskOutput(context: RebuildContext, dependency: Extract<RuntimeFlowNode
     if (conditionSource && dependency.when !== undefined && !conditionHolds(context, dependency.when)) return undefined;
     throw new WriteCommitInputRebuildError("missing-evidence", `task-checkpoint:${id}`);
   }
-  requirePreFenceEvidence(context, checkpoint.writtenAt);
+  requireAttemptCheckpoint(context, checkpoint);
   if (!conditionSource && context.fencedAt === undefined) return JsonValueSchema.parse(checkpoint.output.value);
   const loaded = loadCheckpoint(checkpoint, {
     descriptorVersion: PositiveIntSchema.parse(descriptor.version), contractFingerprint: descriptor.contractFingerprint,
@@ -218,5 +224,34 @@ function gateOutput(context: RebuildContext, dependency: Extract<RuntimeFlowNode
 function requirePreFenceEvidence(context: RebuildContext, writtenAt: string) {
   if (context.fencedAt !== undefined && Date.parse(writtenAt) > Date.parse(context.fencedAt)) {
     throw new WriteCommitInputRebuildError("missing-evidence", "dependency-postdates-original-fence");
+  }
+}
+
+function* recordedPrerequisites({ repositories, run: { envelope } }: RebuildContext, nodeId: string, fencedAt: string) {
+  if (repositories.timelineEvents === undefined) throw new WriteCommitInputRebuildError("missing-evidence", "original-attempt-history");
+  for (let after = 0; ;) {
+    const page = repositories.timelineEvents.page({ runId: envelope.runId, after, limit: 1000 });
+    for (const { source, payload, recordedAt } of page) {
+      if (source.kind === "native" && (payload.kind === "checkpoint-recorded" || payload.kind === "checkpoint-replayed")
+        && payload.checkpoint.nodeId === nodeId && payload.runId === envelope.runId && payload.attempt === envelope.attempt
+        && Date.parse(recordedAt) <= Date.parse(fencedAt)) {
+        yield { reference: canonicalJsonStringify(payload.checkpoint), recordedAt };
+      }
+    }
+    const last = page.at(-1);
+    if (last === undefined || page.length < 1000) return;
+    after = last.cursor;
+  }
+}
+
+function requireAttemptCheckpoint(context: RebuildContext, checkpoint: RunCheckpointRecord) {
+  if (context.fencedAt === undefined) return;
+  requirePreFenceEvidence(context, checkpoint.writtenAt);
+  const recorded = [...recordedPrerequisites(context, checkpoint.nodeId, context.fencedAt)];
+  const original = recorded.at(-1);
+  const replacedAtFence = original !== undefined && Date.parse(original.recordedAt) === Date.parse(context.fencedAt)
+    && recorded.some(({ reference }) => reference !== original.reference);
+  if (original === undefined || replacedAtFence || original.reference !== canonicalJsonStringify(timelineCheckpointReference(checkpoint))) {
+    throw new WriteCommitInputRebuildError("missing-evidence", `original-attempt-checkpoint:${checkpoint.nodeId}`);
   }
 }
