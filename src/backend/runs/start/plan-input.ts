@@ -63,20 +63,33 @@ type SourceInput = {
   planning: Planning; descriptor: AnyWorkflowDescriptor; parsed: unknown; lookups: readonly WorkbookReferenceLookup[];
 };
 
+function checkRowKey(input: SourceInput, typeId: string): string {
+  const capability = input.descriptor.surfaces.inputRun?.workbookRows;
+  const parsed = z.record(z.string(), z.unknown()).safeParse(input.parsed).data;
+  const key = capability?.typeId === typeId && parsed !== undefined ? z.string().safeParse(parsed[capability.inputField]).data : undefined;
+  if (key === undefined) throw new WorkbookLibraryError("WORKBOOK_INVALID");
+  return key;
+}
+
+function checkSource(selection: Selection, capture: ReturnType<typeof captureOnce>, input: SourceInput) {
+  const check = input.planning.workbookCheck;
+  if (check === undefined) throw new WorkbookLibraryError("WORKBOOK_INVALID");
+  const fields = [check.keyFieldId];
+  const selectedRow = selection.selectedRow;
+  const keys = selectedRow === undefined ? [] : [checkRowKey(input, check.id)];
+  const request = { typeId: check.id, keys, fields, libraryId: selection.libraryId,
+    sheetId: selection.sheetId, expectedVersion: selection.expectedVersion, ...(selectedRow === undefined ? {} : { selectedRow }) };
+  const snapshot = capture(selection.sheetId, { ...request, kind: "selected-source", keyFieldId: check.keyFieldId,
+    writableFields: [], mode: "keys" });
+  if (selectedRow !== undefined && (snapshot.rows[0]?.state !== "matched" || snapshot.rows[0].matches[0]?.values[check.keyFieldId] !== keys[0])) throw new WorkbookLibraryError("WORKBOOK_INVALID");
+  return bindRunWorkbookReference(request, snapshot);
+}
+
 function captureSources(input: SourceInput, captureReference: Capture,
   requiredPicks: Selection[], checkPicks: Selection[]) {
   const capture = captureOnce(captureReference);
-  const check = input.planning.workbookCheck;
   const required = requiredPicks.map(selection => requiredSource(selection, capture, input));
-  const checkReferences = checkPicks.map(selection => {
-    if (check === undefined) throw new WorkbookLibraryError("WORKBOOK_INVALID");
-    const fields = [check.keyFieldId];
-    const snapshot = capture(selection.sheetId, { kind: "selected-source", typeId: check.id, keyFieldId: check.keyFieldId, fields,
-      writableFields: [], mode: "keys", keys: [], libraryId: selection.libraryId,
-      sheetId: selection.sheetId, expectedVersion: selection.expectedVersion });
-    return bindRunWorkbookReference({ typeId: check.id, keys: [], fields, libraryId: selection.libraryId,
-      sheetId: selection.sheetId, expectedVersion: selection.expectedVersion }, snapshot);
-  });
+  const checkReferences = checkPicks.map(selection => checkSource(selection, capture, input));
   return { workbookReferences: required.length === 0 ? undefined : required, checkReferences };
 }
 
@@ -94,7 +107,7 @@ function selectSources(input: SourceInput, references: Selection[], captureRefer
   }
   if ((requirement === undefined ? requiredPicks.length !== 0 : requiredPicks.length > MAX_SELECTED_WORKBOOK_SOURCES)
     || requiredPicks.some(selection => selection.typeId !== undefined && selection.typeId !== requirement?.id)
-    || checkPicks.some(selection => selection.selectedRow !== undefined)) {
+    || checkPicks.filter(selection => selection.selectedRow !== undefined).length > 1) {
     refuse("capability-unavailable", ERROR_CATALOG.WORKBOOK_INVALID.text); return;
   }
   if (references.length === 0) return { workbookReferences: undefined, checkReferences: [] };

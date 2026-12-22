@@ -98,6 +98,7 @@ export const DECLARED_SCENARIO_MANIFEST = deepFreeze(ExecutableScenarioSpecSchem
   { scenarioId: "onbase/prepare", file: "tests/backend/systems/onbase/driver/interpreter.test.ts" },
   { scenarioId: "onbase/keyset-miss", file: "tests/backend/systems/onbase/driver/interpreter.test.ts" },
   { scenarioId: "onbase/identity-mismatch", file: "tests/backend/systems/onbase/driver/interpreter.test.ts" },
+  { scenarioId: "onbase-lookup/presence", file: "tests/backend/systems/onbase/driver/interpreter.test.ts" },
   { scenarioId: "onbase/saved-effect", file: "tests/backend/systems/onbase/driver/interpreter.test.ts" },
   { scenarioId: "onbase/committed", file: "tests/workflows/onbase/workflow.integration.test.ts" },
   { scenarioId: "onbase/unknown", file: "tests/workflows/onbase/workflow.integration.test.ts" },

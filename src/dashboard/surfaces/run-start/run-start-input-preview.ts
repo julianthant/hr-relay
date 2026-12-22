@@ -9,6 +9,7 @@ export interface RunInputPreview {
   readonly submissions: readonly JsonValue[];
   readonly problem: string | null;
   readonly refusedIndexes?: readonly number[];
+  readonly rowProblems?: readonly Readonly<{ sheetId: string; rowId: string; text: string }>[];
   readonly dateProblems?: Readonly<Record<string, string>>;
 }
 
