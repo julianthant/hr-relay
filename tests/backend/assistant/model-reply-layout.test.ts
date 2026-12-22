@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { it } from "vitest";
-import { assistantProposalMarks } from "../../../src/backend/assistant/proposal-display.js";
+import { assistantProposalMarks } from "../../../src/backend/assistant/typed-proposals.js";
 import { createAssistantReferenceTable } from "../../../src/backend/assistant/references.js";
 import { resolveAssistantReply } from "../../../src/backend/assistant/replies.js";
 import type { AssistantInline, AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";

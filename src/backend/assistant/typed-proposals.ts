@@ -21,13 +21,13 @@ import type { AssistantPluginDeps } from "./plugins/registry.js";
 import { assistantFailurePart, assistantSessionPart } from "./replies.js";
 import { saveDecisionAnswerReply, type ReadSaveDecision } from "./run-action-proposals.js";
 import { guardsStart, proposalDuplicates, proposalSubject, type AssistantProposalGuard } from "./proposal-guard.js";
-import { assistantProposalMarks, rowRuns, skippedRuns, PDF_START_WORKFLOWS, rosterMissing } from "./proposal-display.js";
+import { acceptedAnswer, assistantProposalMarks, rowRuns, skippedRuns, PDF_START_WORKFLOWS, rosterMissing } from "./proposal-display.js";
 import { refuse, same, type PdfRoster, unreviewedDuplicate, startable } from "./proposal-planning.js";
 import { prepareStart } from "./proposal-draft.js";
 import { proposalPlugin } from "./proposal-tools.js";
 import { type SkippedStart, attribution, createRowCustody, runRow } from "./proposal-execution.js";
 
-export { assistantProposalMarks };
+export { acceptedAnswer, assistantProposalMarks };
 
 const TYPED_YES = new Set(["yes", "yes file it", "approve", "go ahead", "do it"]);
 const normalizedAnswer = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[.,!]/gu, " ").replace(/\s+/gu, " ").trim();

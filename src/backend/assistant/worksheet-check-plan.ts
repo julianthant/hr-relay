@@ -1,8 +1,7 @@
 import { ASSISTANT_CHATS_MAX, type AssistantM1ConversationView, type AssistantProposalMark, type AssistantReplyPart, type AssistantWorksheetScope } from "../../models/dashboard/assistant.js";
 import type { AssistantM1HistoryRepository } from "../storage/sqlite/assistant-history.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
-import { acceptedAnswer } from "./proposal-display.js";
-import { isPlainYes, isTypedYes } from "./typed-proposals.js";
+import { acceptedAnswer, isPlainYes, isTypedYes } from "./typed-proposals.js";
 import { checkFollowUp, namedCheckIntent, scopedCheckRequest, UNCLEAR_CHECK,
   type CheckFollowUp, type NamedCheckIntent, type ScopedCheckDetails } from "./worksheet-check-intent.js";
 import type { WorksheetCheckOutcome } from "./worksheet-check.js";
