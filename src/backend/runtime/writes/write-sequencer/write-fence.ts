@@ -20,6 +20,7 @@ import {
 } from "../../../../rules/write-safety/write-safety.js";
 import { ExecutorSpanEventSchema } from "../../../logs/span-emitter.js";
 import { refuseStoppedRun, RunLifecycleRefusedError } from "../../../runs/lifecycle/run-record-service.js";
+import { RunCancellationRequestedError } from "../../execution/run-execution-outcome.js";
 import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
 import type { createTransactionTaskSteps } from "./transaction-task-steps.js";
 import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
@@ -134,9 +135,10 @@ type FenceAttempt = ReturnType<typeof fenceRecords> & Readonly<{
   assertProbeFresh: () => void;
 }>;
 
-export function fenceWrite(deps: Pick<FenceDeps, "authority">, input: FenceAttempt): WriteIntentRecord {
+export function fenceWrite(deps: Pick<WriteSequencerDependencies, "authority" | "lifecycle">, input: FenceAttempt): WriteIntentRecord {
   const { context, intentRecord, attemptRecord, refenceExpectedVersion, keyDigest, assertProbeFresh } = input;
   const resolution = deps.authority.withAuthorityTransaction(({ writeIntents }) => {
+    if (deps.lifecycle.stopBeforeWrite({ runId: intentRecord.runId, claim: context.claim })) return { state: "stop-requested" as const };
     const fence = { intent: intentRecord, attempt: attemptRecord, claim: context.claim };
     const result = refenceExpectedVersion === undefined
       ? writeIntents.fenceAttempt(fence)
@@ -147,6 +149,7 @@ export function fenceWrite(deps: Pick<FenceDeps, "authority">, input: FenceAttem
     assertProbeFresh();
     return result;
   });
+  if (resolution.state === "stop-requested") throw new RunCancellationRequestedError("cancelled");
   if (resolution.state === "refused") throw new RunLifecycleRefusedError(resolution);
   if (resolution.state === "existing") throw new FenceLostRaceError(resolution.intent);
   if (resolution.state !== "fenced") {

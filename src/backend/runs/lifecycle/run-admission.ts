@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import type { RunExistence } from "../../../models/config/authority.js";
-import { RunRecordSchema } from "../../../models/run/record.js";
+import { RunRecordSchema, type RunRecord } from "../../../models/run/record.js";
 import type { DelegationPlan } from "../../../models/workflow/delegation.js";
 import type { AnyWorkflowRef } from "../../../models/workflow/graph.js";
 import { deriveItemId, deriveTraceId, lifecycleCommandId } from "../../../rules/identity/identifiers.js";
@@ -43,13 +43,9 @@ export abstract class RunAdmission extends RunInterrupts {
 
   admitDelegation(context: ChildRunBatchContext, plans: readonly DelegationPlan<AnyWorkflowRef>[]) {
     return this.dependencies.database.withAuthorityTransaction(repositories => {
-      const { envelope: { runId }, version: expectedVersion } = context.run;
-      this.assertCurrentExecution({ runId, claim: context.claim });
+      this.assertCurrentExecution({ runId: context.run.envelope.runId, claim: context.claim });
       if (hasStoppedCascadeAncestor(repositories, context.run)) {
-        requireLifecycleApplied(this.transition({
-          commandId: lifecycleCommandId("stop-before-delegation", { runId, expectedVersion }), runId, expectedVersion,
-          lifecycle: { state: "terminal", outcome: "cancelled", endedAt: this.dependencies.clock.now().toISOString() },
-        }));
+        this.#requestStop("stop-before-delegation", context.run);
         return { state: "stop-requested" as const };
       }
       return admitDelegation(this.dependencies, context, plans, {
@@ -59,6 +55,24 @@ export abstract class RunAdmission extends RunInterrupts {
         release: request => this.requeue(request),
       });
     });
+  }
+
+  stopBeforeWrite({ runId, claim }: Readonly<{ runId: string; claim: ChildRunBatchContext["claim"] }>): boolean {
+    return this.dependencies.database.withAuthorityTransaction(repositories => {
+      const run = repositories.runs.get(runId);
+      if (run === undefined || !hasStoppedCascadeAncestor(repositories, run)) return false;
+      this.assertCurrentExecution({ runId, claim });
+      this.#requestStop("stop-before-write", run);
+      return true;
+    });
+  }
+
+  #requestStop(command: "stop-before-delegation" | "stop-before-write", run: RunRecord): void {
+    const { envelope: { runId }, version: expectedVersion } = run;
+    requireLifecycleApplied(this.transition({
+      commandId: lifecycleCommandId(command, { runId, expectedVersion }), runId, expectedVersion,
+      lifecycle: { state: "terminal", outcome: "cancelled", endedAt: this.dependencies.clock.now().toISOString() },
+    }));
   }
 
   private createCanonical(input: CreateRunRequest, publication?: RunQueuedPublication, configSelection: "active" | "retained" = "active"): RunMutationOutcome {

@@ -86,7 +86,7 @@ export abstract class RunInterrupts extends RunHistory {
         throw new Error("crash-recovery-claim-changed");
       }
       if (previous.run.cancelRequested === true && repositories.writeIntents.listByRun(request.runId)
-        .every(intent => intent.status === "committed" || intent.status === "observed-present")) {
+        .every(intent => intent.status === "committed" || intent.status === "observed-present" || intent.status === "retryable")) {
         const cancelled = cancelClaim(this.dependencies, this.#operationPort, repositories, { kind: "cancelled", commandId: request.commandId,
           runId: request.runId, expectedVersion: request.expectedVersion, claim: request.claim, endedAt: request.now });
         if (cancelled.state !== "applied") return cancelled;

@@ -45,7 +45,7 @@ export type RunPurgeOutcome =
   | Readonly<{ state: "refused"; refusal: RunRecordRefusal }>;
 
 export type WorkerRunLifecyclePort = Pick<RunRecordService,
-  "claimNext" | "renewClaim" | "workerTransition" | "acknowledgePause" | "terminalize" | "requeue" | "admitDelegation" | "assertCurrentExecution" | "delegationRetryExecution">;
+  "claimNext" | "renewClaim" | "workerTransition" | "acknowledgePause" | "terminalize" | "requeue" | "admitDelegation" | "stopBeforeWrite" | "assertCurrentExecution" | "delegationRetryExecution">;
 
 export interface RunContinuationPort {
   transition(input: z.input<typeof CanonicalWriteResolutionTransitionRequestSchema>): RunMutationOutcome | RunExistence;
@@ -58,6 +58,7 @@ export function workerRunLifecyclePort(service: RunRecordService): WorkerRunLife
     workerTransition: service.workerTransition.bind(service), terminalize: service.terminalize.bind(service),
     requeue: service.requeue.bind(service),
     admitDelegation: service.admitDelegation.bind(service),
+    stopBeforeWrite: service.stopBeforeWrite.bind(service),
     assertCurrentExecution: service.assertCurrentExecution.bind(service),
     delegationRetryExecution: service.delegationRetryExecution.bind(service),
   });

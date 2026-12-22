@@ -66,15 +66,14 @@ function claimAncestry(repositories: AuthorityRepositories, candidate: RunRecord
 
 export function hasStoppedCascadeAncestor(repositories: AuthorityRepositories, candidate: RunRecord): boolean {
   const { ancestry } = claimAncestry(repositories, candidate);
-  for (const [index, child] of ancestry.slice(0, -1).entries()) {
+  const stopped = ancestry.findIndex((run, index) => index > 0
+    && (run.cancelRequested === true || (run.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled")));
+  if (stopped === -1 || finishedEmergencyContactFilingClaim(repositories, candidate) === "proved") return false;
+  return ancestry.slice(0, stopped).every((child, index) => {
     const parent = ancestry[index + 1];
     if (parent === undefined) throw new Error("delegation-parent-unavailable");
-    const edge = repositories.dependencies.lifecycleEdgeForChild(parent.envelope.runId, child.envelope.runId);
-    if (edge === undefined) throw new Error("delegation-cascade-edge-unavailable");
-    if (edge.policy.cascadeCancel === "independent") return false;
-    if (parent.cancelRequested === true || (parent.lifecycle.state === "terminal" && parent.lifecycle.outcome === "cancelled")) return true;
-  }
-  return false;
+    return repositories.dependencies.lifecycleEdgeForChild(parent.envelope.runId, child.envelope.runId)?.policy.cascadeCancel !== "independent";
+  });
 }
 
 function eligibleLineage(repositories: AuthorityRepositories, candidate: RunRecord, ancestry: RunRecord[],

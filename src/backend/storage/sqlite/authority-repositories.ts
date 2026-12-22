@@ -93,6 +93,7 @@ type CommandRepository = Readonly<{
   findProtectedSettingsCommandIdByWriteId(input: unknown): string | undefined;
   listRunResumes(runId: string, expectedVersion: number): readonly z.infer<typeof CommandRequestSchema>[];
   listRunBumpCommands(runId: string): readonly z.infer<typeof CommandRequestSchema>[]; listRunPauses(runId: string): readonly z.infer<typeof CommandRequestSchema>[];
+  listRunWriteAnswers(runId: string): readonly z.infer<typeof CommandRequestSchema>[];
 }>;
 type CommandAuditRepository = Readonly<{
   insert(input: unknown): ImmutableInsertResult<z.infer<typeof CommandAuditRecordSchema>>;
@@ -175,7 +176,6 @@ type WriteIntentRepository = Readonly<{
   fenceAttempt(input: unknown): PermanentWriteResolution;
   refenceRetryable(input: unknown): PermanentWriteResolution;
   requestRecheck(input: unknown): WriteIntentRecord;
-  listAppliedAnswers(runId: string): readonly z.infer<typeof CommandAuditRecordSchema>[];
   parkRecheck(input: unknown): WriteIntentRecord;
   parkAttempt(input: unknown): z.infer<typeof WriteIntentRecordSchema>;
   settleRetryable(input: unknown): z.infer<typeof WriteIntentRecordSchema>;

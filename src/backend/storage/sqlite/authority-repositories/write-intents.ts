@@ -232,7 +232,7 @@ function listAttemptsByIntent(connection: WriteIntentConnection, writeIntentId: 
   return Object.freeze(rows.map((row) => connection.parseNativeRow("write_attempts",row,WriteAttemptRecordSchema)));
 }
 
-function createWriteIntentRepository(connection: WriteIntentConnection, listAppliedAnswers: WriteRepositories["writeIntents"]["listAppliedAnswers"]): WriteRepositories["writeIntents"] {
+function createWriteIntentRepository(connection: WriteIntentConnection): WriteRepositories["writeIntents"] {
   return Object.freeze({
     getPublication: (id: string) => { connection.nativeOperations.assertConfirmationPublication(id); return connection.nativeOperations.readConfirmationPublication(id); },
     authenticatedDeletion: connection.nativeOperations.authenticatedPublicationDeletion,
@@ -241,7 +241,6 @@ function createWriteIntentRepository(connection: WriteIntentConnection, listAppl
     fenceAttempt: (input: unknown) => fenceAttempt(connection, input),
     refenceRetryable: (input: unknown) => refenceRetryable(connection, input),
     requestRecheck: (input: unknown) => requestRecheck(connection, input),
-    listAppliedAnswers,
     parkRecheck: (input: unknown) => parkRecheck(connection, input),
     parkAttempt: (input: unknown) => parkAttempt(connection, input),
     settleRetryable: (input: unknown) => settleRetryable(connection, input),
@@ -259,9 +258,9 @@ function createWriteIntentRepository(connection: WriteIntentConnection, listAppl
   });
 }
 
-export function createWriteRepositories(connection: WriteIntentConnection, listAppliedAnswers: WriteRepositories["writeIntents"]["listAppliedAnswers"]): WriteRepositories {
+export function createWriteRepositories(connection: WriteIntentConnection): WriteRepositories {
   return {
-    writeIntents: createWriteIntentRepository(connection, listAppliedAnswers),
+    writeIntents: createWriteIntentRepository(connection),
     writeAttempts: Object.freeze({
       get: (writeAttemptId: string) => connection.readRecord("write_attempts", writeAttemptId, WriteAttemptRecordSchema),
       listByIntent: (writeIntentId: string) => listAttemptsByIntent(connection, writeIntentId),

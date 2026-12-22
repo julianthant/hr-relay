@@ -311,7 +311,7 @@ function authenticateHome(repositories: AuthorityRepositories, candidate: RunRec
     if (index === 0 && !selected.group.children.some(entry => entry.child.envelope.runId === member.envelope.runId)) throw new Error("delegation-dispatch-membership-unavailable");
     if (parent.cancelRequested === true && selected.manifest.policy.cascadeCancel !== "independent" && !hasWriteAnswerAfterStop(repositories, candidate)
       && (member.cancelRequested !== true || runClaim(member) !== undefined
-        && !repositories.writeIntents.listByRun(member.envelope.runId).some(intent => (intent.status === "attempting" || intent.status === "committed" || intent.status === "parked")
+        && !repositories.writeIntents.listByRun(member.envelope.runId).some(intent => (intent.status === "attempting" || intent.status === "committed" || intent.status === "parked" || intent.status === "retryable")
           && intent.runAttempt === member.envelope.attempt))) return false;
   }
   return true;
