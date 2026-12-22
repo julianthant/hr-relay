@@ -484,7 +484,7 @@ it("shows the plain date message without Retry when the dashboard clock is ahead
       children: createElement(ServedClockContext.Provider, { value: clock }, createElement(TooltipProvider, null, createElement(DailyRecords))),
     })));
     await vi.waitFor(() => assert.equal(host.querySelector('[role="alert"]')?.textContent, "Choose dates through today (Pacific)."));
-    assert.equal(host.querySelector('[role="alert"] button'), null);
+    assert.ok(host.querySelector('[role="alert"] button') === null);
   } finally {
     await act(async () => root.unmount());
     host.remove();
