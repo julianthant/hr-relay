@@ -88,11 +88,7 @@ it.each(["an undeclared attribution", "another writer's record"] as const)("park
   assert.deepEqual(h.database.authority.runCheckpoints.listByItem(run.envelope.workflow, run.envelope.itemId), []);
 });
 
-it.each([
-  ["settles an exact ID without a declared attribution", undefined, true],
-  ["settles an exact ID that the declared attribution confirms", () => true, true],
-  ["parks an exact ID that the declared attribution rejects", () => false, false],
-] as const)("%s", async (_case, attemptAttribution, settles) => {
+async function recheckExactId(attemptAttribution: WriteSafety["attemptAttribution"]) {
   const h = await harness();
   const { run, claim } = claimRunning(h.database, h.clock);
   const context = withWriteSafety(contextFor(run, claim), { attemptAttribution });
@@ -104,13 +100,25 @@ it.each([
   assert.ok(intent.status === "parked");
   const settled = new Error("settled");
 
-  const recovery = recoverOwnIntent({ authority: h.database, clock: h.clock, log: recordingLogger().log }, {
+  const recover = () => recoverOwnIntent({ authority: h.database, clock: h.clock, log: recordingLogger().log }, {
     probe: { runLiveProbe: async () => ({ state: "present", proof }) },
     settlement: { parkAfterFence: async ({ failure }) => { throw failure; }, settleVerified: async () => { throw settled; } },
   }, { context, commitContract: context.node.commit.uses, commitInput: { eid: WRITE_FIXTURE_EID }, intent });
 
-  await assert.rejects(recovery, (error: unknown) => settles ? error === settled
-    : error instanceof PostFenceWriteFailure && error.parkCode === "unknown");
+  return { recover, settled };
+}
+
+it("parks an exact ID that the declared attribution rejects", async () => {
+  const { recover } = await recheckExactId(() => false);
+  await assert.rejects(recover(), (error: unknown) => error instanceof PostFenceWriteFailure && error.parkCode === "unknown");
+});
+
+it.each([
+  ["no attribution is declared", undefined],
+  ["the declared attribution confirms it", () => true],
+] as const)("settles an exact ID when %s", async (_case, attemptAttribution) => {
+  const { recover, settled } = await recheckExactId(attemptAttribution);
+  await assert.rejects(recover(), (error: unknown) => error === settled);
 });
 
 it("refuses to record a reuse when Stop lands after the current effect is confirmed", async () => {
