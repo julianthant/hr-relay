@@ -77,7 +77,8 @@ function approvedOcrSnapshotLeaves(scope: EvidenceValueScope): unknown[] {
 }
 function approvedOcrRecordLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [...ocrPrivateLeaves(scope, `${prefix}recordId`, `${prefix}assertedEid`, `${prefix}fields.answers`, `${prefix}fields.blockingPaths`, `${prefix}fields.answersFingerprint`,
-    `${prefix}provenance.commandId`, `${prefix}provenance.createdAt`, `${prefix}provenance.pages`, ...["kind", "fields.address1", "fields.address2", "fields.city", "fields.state", "fields.postalCode", "fields.country"].map(path => `${prefix}contactAddress.${path}`)),
+    `${prefix}provenance.commandId`, `${prefix}provenance.createdAt`, `${prefix}provenance.pages`,
+    ...["kind", "fields.address1", "fields.address2", "fields.city", "fields.state", "fields.postalCode", "fields.country"].map(path => `${prefix}contactAddress.${path}`)),
     ...open(scope, `${prefix}discarded`, `${prefix}provenance.kind`)];
 }
 function i9ReferenceLeaves(scope: EvidenceValueScope): unknown[] {
@@ -170,7 +171,6 @@ export const ocrAndIntakeRows: readonly unknown[] = deepFreeze([
     ...open(gateResult(id, "document-row-choice"), "state", "decision"), ...population(gateResult(id, "document-row-choice"), "people"),
     { scope: gateResult(id, "document-row-choice"), path: "referenceDigest", classification: "sensitive-hr", transform: "drop" },
     { scope: gateResult(id, "document-row-choice"), path: "sourceDigests", classification: "sensitive-hr", transform: "drop" },
-
   ]),
   ...open(taskOutput("extraction/extract-pdf-pages"), "pageCount"),
   ...ocrPrivateLeaves(taskOutput("extraction/extract-pdf-pages"), "pages"),
