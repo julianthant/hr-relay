@@ -212,37 +212,38 @@ function keepPanelFocus(button: HTMLButtonElement | null) {
   const heading = button?.closest('aside')?.querySelector<HTMLElement>('h3');
   return () => { if (button !== null && document.activeElement === button) heading?.focus(); };
 }
-const PanelNotice = ({ reason, repair }: MappingNotice) => <div className="grid gap-1 px-1.5 pb-2">
+const PanelNotice = ({ reason, repair }: MappingNotice) => reason && <div className="grid gap-1 px-1.5 pb-2">
   <Grey className="ds-text-body">{reason}</Grey>
   {repair && <V2Button ref={keepPanelFocus} look="plain" onClick={repair}>Set up column mapping</V2Button>}
 </div>;
+const CopyAll = ({ count, busy, onCopy }: CopyControl) => count > 1 && <div className="mt-2 flex border-t border-ui-stroke pt-2"><V2Button look="plain" disabled={busy} onClick={onCopy}>Use for all {count} worksheets</V2Button></div>;
 function ColumnsPanel({ fields, dataset, bindings: { mapping, used }, onMap, field, onField, worksheets, copy, notice, competing }: {
   fields: readonly Field[]; dataset: Dataset; bindings: { mapping: Mapping; used: ReadonlySet<string> }; onMap?: (key: string, header: string | null) => void;
   field?: string; onField: (key: string) => void; worksheets?: WorksheetControl; copy?: CopyControl; notice?: MappingNotice; competing?: ReadonlyMap<number, string> }) {
   const [listing, setListing] = useState(false);
   const [query, setQuery] = useState('');
   const rememberClear = useClearedMappingFocus(mapping);
-  const matched = matchedCount(fields, mapping), partial = (count: number) => count < fields.length;
-  const current = worksheets?.items.find(item => item.name === worksheets.current);
+  const matched = matchedCount(fields, mapping);
+  const partial = worksheets?.items.some(item => item.name === worksheets.current && item.matched < fields.length);
   const close = () => { setListing(false); setQuery(''); };
   const existing = additionalMappedFields(fields, Object.keys(mapping));
   const showControls = !notice || notice.keepFields, showFieldPickers = onMap && showControls;
   return <aside aria-label="Columns" tabIndex={panelTabIndex(showFieldPickers)} className={`max-h-[min(70vh,640px)] overflow-y-auto sv2-card border border-ui-stroke p-2 ${dsFocus}`} onKeyDown={event => { if (event.key === 'Escape' && listing) { event.stopPropagation(); close(); } }}>
     {worksheets && worksheets.items.length > 1 && <div className="pb-2"><Picker aria-label="Worksheet" aria-expanded={listing} className="w-full" onClick={() => listing ? close() : setListing(true)}>
-      {current && partial(current.matched) && <span aria-hidden className="mr-1.5 inline-block size-1.5 rounded-full align-middle bg-[var(--warning)]" />}{worksheets.current}</Picker></div>}
+      {partial && <span aria-hidden className="mr-1.5 inline-block size-1.5 rounded-full align-middle bg-[var(--warning)]" />}{worksheets.current}</Picker></div>}
     {listing && worksheets ? <>
       <SearchInput aria-label="Find a worksheet" placeholder="Find a worksheet" {...searchProps(query, setQuery)} />
       <ul aria-label="Worksheets" className="mt-1">{worksheets.items.filter(item => item.name.toLowerCase().includes(query.trim().toLowerCase())).map(item =>
         <WorksheetItem key={item.name} item={item} current={worksheets.current} total={fields.length} onPick={() => { worksheets.onSelect(item.name); close(); }} />)}</ul>
     </> : <>
       <div className="flex items-baseline justify-between px-1.5 pb-2 pt-1"><h3 tabIndex={-1} className="m-0 ds-text-ui font-medium">Columns</h3><Grey className="tabular-nums">{matched} of {fields.length}</Grey></div>
-      {notice?.reason && <PanelNotice {...notice} />}
+      {notice && <PanelNotice {...notice} />}
       {[...fields, ...existing].filter(item => !notice?.compact || mapping[item.key]).map((item, index) => showFieldPickers ? <FieldRow key={item.key} field={item} dataset={dataset} value={mapping[item.key]} used={used}
         competing={competing} on={field === item.key} onOpen={() => onField(item.key)} onClear={index >= fields.length ? (trigger, popup) => rememberClear(item.key, trigger, popup) : undefined}
         onChange={notice ? undefined : header => onMap(item.key, header)} />
         : <div key={item.key} className={PANEL_ROW}><span>{item.label}</span><Grey>{mapping[item.key] ?? 'Not mapped'}</Grey></div>)}
       {notice?.compact && <UnmappedFields labels={fields.filter(item => !mapping[item.key]).map(item => item.label)} />}
-      {showControls && copy && copy.count > 1 && <div className="mt-2 flex border-t border-ui-stroke pt-2"><V2Button look="plain" disabled={copy.busy} onClick={copy.onCopy}>Use for all {copy.count} worksheets</V2Button></div>}
+      {showControls && copy && <CopyAll {...copy} />}
     </>}
   </aside>;
 }

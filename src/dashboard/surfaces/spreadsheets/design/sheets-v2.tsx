@@ -76,6 +76,10 @@ function SheetLibrary({ status, filter, actions }: {
   </div>;
 }
 
+function accessNotice(unavailable: boolean): ReactNode {
+  return unavailable && <Banner tone="info" title={READ_ONLY_REASONS.unavailable}>Changes are off until the environment check succeeds.</Banner>;
+}
+
 function libraryAction({ loading, error, empty, importMenu }: ComponentProps<typeof SheetCatalogStatus>): ReactNode {
   return empty && !loading && !error ? undefined : importMenu;
 }
@@ -109,11 +113,10 @@ function References({ onOpenRun, records, views }: { records: boolean; views: Re
   };
   const open = sheets.find(sheet => sheet.id === openId);
 
-  const notice = access.unavailable && <Banner tone="info" title={READ_ONLY_REASONS.unavailable}>Changes are off until the environment check succeeds.</Banner>;
   const importMenu = readOnly ? undefined : <ImportMenu {...menuProps} />;
   const shown = open ? 'sheet' : importDraft ? 'draft' : 'library';
   const status = { error: catalogError, loading: catalogLoading, empty: sheets.length === 0, retry: () => void adapter.refreshCatalog(), importMenu };
-  return <PageNoticeContext.Provider value={records ? undefined : notice}><section ref={focus.section} onFocus={focus.track} onPointerDownCapture={focus.pointer} tabIndex={-1} data-view-return={shown === 'sheet'}
+  return <PageNoticeContext.Provider value={accessNotice(access.unavailable && !records)}><section ref={focus.section} onFocus={focus.track} onPointerDownCapture={focus.pointer} tabIndex={-1} data-view-return={shown === 'sheet'}
     aria-label={records ? undefined : "Spreadsheets"} className="hub-sheets-library settings-compact-page min-w-0">
     <SpreadsheetsTop records={records} shown={shown} views={views} action={libraryAction(status)} />
     <div hidden={records} inert={records}>
