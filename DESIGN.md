@@ -545,7 +545,7 @@ The assistant operates the dashboard through the operator's own commands and che
 
 #### How the panel shows data
 
-Everything in the panel is conversation: sentences and bullets. Links are blue (underlined on hover, with a pointer cursor), and they only open data: a person, a run, a log, or Show in Queue. A link never acts. Actions happen only when the operator asks, or replies yes to a question. The panel has no buttons, checkbox rows, cards, tables, tokens, tinted boxes or Undo controls. Red appears only on a failure word.
+Everything in the panel is conversation: sentences and bullets. Links are blue and underlined, with a pointer cursor, and they only open data: a person, a run, a log, or Show in Queue. A link never acts. Actions happen only when the operator asks, or replies yes to a question. Only links use blue; a value that opens nothing uses the primary text color at medium weight. A reply that ends with a "Reply yes to" request uses the shared proposal frame: what will happen and its safety line, then the request on its own row below a divider. The frame has no controls, because approval stays a typed yes. A reply that opens with a failure starts with a red alert icon. Outside the proposal frame and run chips, the panel has no buttons, checkbox rows, cards, tables, tokens, tinted boxes or Undo controls. Red appears only on that icon and a failure word.
 
 | Amount | Shape |
 | --- | --- |

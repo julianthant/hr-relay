@@ -16,8 +16,19 @@ export const SESSION_STATUS_LABEL = {
 
 export type SessionStop = NonNullable<AssistantSessionView["stop"]>;
 
-type SaidPart = Extract<AssistantReplyPart, { kind: "text" | "bullets" | "plan" }>;
+export type SaidPart = Extract<AssistantReplyPart, { kind: "text" | "bullets" | "plan" }>;
 export type ReplyBlock = SaidPart[] | Exclude<AssistantReplyPart, SaidPart>;
+
+export function isRefusal(part: SaidPart): boolean {
+  return part.kind === "text" && part.runs[0]?.kind === "failure";
+}
+
+export function splitProposal(block: readonly SaidPart[]): { said: readonly SaidPart[]; confirm: Extract<SaidPart, { kind: "text" }> } | undefined {
+  const confirm = block.at(-1);
+  if (block.length < 2 || confirm?.kind !== "text") return undefined;
+  const [run, ...rest] = confirm.runs;
+  return rest.length === 0 && run?.kind === "plain" && run.text.startsWith("Reply yes to ") ? { said: block.slice(0, -1), confirm } : undefined;
+}
 
 export function replyBlocks(parts: readonly AssistantReplyPart[]): ReplyBlock[] {
   const blocks: ReplyBlock[] = [];

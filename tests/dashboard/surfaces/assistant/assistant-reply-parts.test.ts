@@ -137,3 +137,21 @@ it("draws each plan step with its state named and no button", async () => {
   assert.equal(view.host.querySelectorAll("button").length, 0);
   assert.equal(AssistantReplyPartsSchema.safeParse([{ kind: "plan", steps: [{ state: "later", runs: [{ kind: "plain", text: "x" }] }] }]).success, false);
 });
+
+it.each([
+  { name: "one run", rows: 1, confirm: "Reply yes to start this read-only run, or tell me what to change." },
+  { name: "a batch", rows: 3, confirm: "Reply yes to start all 3 read-only runs, or tell me which to skip or change." },
+])("frames a proposal for $name with the typed yes on its own row and no control", async ({ rows, confirm }) => {
+  const said: AssistantReplyPart = { kind: "bullets", items: Array.from({ length: rows }, (_, index) => [{ kind: "value", value: `Row ${String(index)}` }]) };
+  const view = await draw([{ kind: "text", runs: [{ kind: "bold", text: "Start Person Lookup" }] }, said, { kind: "text", runs: [{ kind: "plain", text: confirm }] }]);
+  assert.equal(view.host.querySelectorAll(".reply-proposal").length, 1);
+  assert.equal(view.host.querySelector(".reply-proposal-confirm")?.textContent, confirm);
+  assert.equal(view.host.querySelectorAll(".reply-proposal-said li").length, rows);
+  assert.equal(view.host.querySelectorAll("button").length, 0);
+});
+
+it("marks a refusal and leaves it outside the proposal frame", async () => {
+  const view = await draw([{ kind: "text", runs: [{ kind: "failure", code: "ASSISTANT_HISTORY_UNAVAILABLE", text: "Failed" }] }, { kind: "text", runs: [{ kind: "plain", text: "Try again." }] }]);
+  assert.equal(view.host.querySelectorAll(".reply-refusal svg").length, 1);
+  assert.equal(view.host.querySelector(".reply-proposal") === null, true);
+});
