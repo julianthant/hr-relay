@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { afterEach, describe, it } from "vitest";
 import { rebuildCommitInput, WriteCommitInputRebuildError } from "../../../../src/backend/runtime/writes/write-resolution-binding.js";
 import { timelineCheckpointReference, TimelineCheckpointReferenceSchema, type TimelineEventRecord } from "../../../../src/models/events/timeline.js";
 import { FingerprintSchema, IsoInstantSchema, PositiveIntSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
-import { WRITE_FIXTURE_EID, WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { StepOmissionsSchema } from "../../../../src/models/workflow/step-omission.js";
+import { absentProbeEvidence, WRITE_FIXTURE_EID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { branchWriteFixture } from "../../../support/fixtures/write-prerequisite-fixtures.js";
 import { phasedWriteFixture, writeFixtureTransactionNode } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
@@ -14,16 +16,41 @@ const OTHER_EID = "10000002";
 const receipt = { transactionId: "T123456", documentNumber: WRITE_FIXTURE_EID };
 afterEach(cleanup);
 
-async function branchWorld() {
-  const route: { arm: "current" | "former" } = { arm: "current" };
-  const { commit, descriptor } = branchWriteFixture(() => route.arm, { current: WRITE_FIXTURE_EID, former: OTHER_EID });
+function control(h: Awaited<ReturnType<typeof roundTrip>>, type: "pause" | "resume") {
+  const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(run);
+  assert.equal(h.kernel.execute({ commandId: randomUUID(), requestedAt: WRITE_FIXTURE_NOW, requestedBy: "local-operator",
+    source: "dashboard", family: "run", type, target: { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: run.version } }).state, "applied");
+}
+
+async function branchWorld({ formerReads = true, changesAfterPause = false, omitRoute = false } = {}) {
+  const route: { arm: "current" | "former"; onRead?: () => void } = { arm: "current" };
+  const { commit, descriptor } = branchWriteFixture(() => route.arm,
+    changesAfterPause ? { current: OTHER_EID, former: WRITE_FIXTURE_EID } : { current: WRITE_FIXTURE_EID, former: OTHER_EID },
+    { formerReads, onRead: () => route.onRead?.() });
   const h = await roundTrip(descriptor, undefined, descriptor, commit);
-  assert.equal((await h.park()).outcomes[0]?.state, "parked-write");
+  const failSave = async () => {
+    h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+    h.world.commitThrows = new Error("browser crashed mid-click");
+    assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+  };
+  if (changesAfterPause) {
+    route.onRead = () => {
+      delete route.onRead;
+      control(h, "pause");
+    };
+    h.enqueue();
+    await h.resume();
+    assert.equal(h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID)?.pause?.state, "paused");
+    route.arm = "former";
+    control(h, "resume");
+  } else h.enqueue(undefined, 1, omitRoute ? StepOmissionsSchema.parse([{ step: "route", facts: {} }]) : undefined);
+  await failSave();
   const intent = parkedIntent(h.database);
   const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
   assert.ok(run?.lifecycle.state === "parked-write" && intent.status === "parked");
-  const request = () => {
-    const command = resolutionCommand("recheck-write", { runId: run.envelope.runId, expectedVersion: run.version,
+  const request = (type: "recheck-write" | "resolve-write-absent" = "recheck-write") => {
+    const command = resolutionCommand(type, { runId: run.envelope.runId, expectedVersion: run.version,
       writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {});
     assert.equal(h.kernel.execute(command).state, "applied");
     h.world.events.length = 0;
@@ -34,7 +61,8 @@ async function branchWorld() {
 type BranchWorld = Awaited<ReturnType<typeof branchWorld>>;
 
 function rebuild({ h, descriptor, run, intent }: BranchWorld, repositories: Partial<AuthorityDatabase["authority"]> = {}, originalAttempt = true) {
-  return rebuildCommitInput({ ...h.database.authority, ...repositories }, descriptor, writeFixtureTransactionNode(descriptor), { run, intent, originalAttempt });
+  return rebuildCommitInput({ ...h.database.authority, ...repositories }, descriptor, writeFixtureTransactionNode(descriptor),
+    { run, intent, originalAttempt, arm: "operator-confirmed-saved" });
 }
 
 function refusedAs(category: WriteCommitInputRebuildError["failure"]["category"], detail: string) {
@@ -104,6 +132,36 @@ describe("a write that depends on a branch step", () => {
     assert.throws(() => rebuild(world, {}, false), refusedAs("missing-evidence", "unsupported-dependency:branch:route"));
   });
 
+  it("refuses a recorded arm when the other arm can run without a record", async () => {
+    const world = await branchWorld({ formerReads: false });
+    assert.throws(() => rebuild(world), refusedAs("missing-evidence", "original-attempt-branch-unproved:route"));
+  });
+
+  it("refuses an arm that an earlier claim left behind before the choice changed", async () => {
+    const world = await branchWorld({ formerReads: false, changesAfterPause: true });
+    const { h: { database: { authority: { runCheckpoints } } }, run: { envelope: { workflow, itemId, attempt } } } = world;
+    assert.equal(runCheckpoints.listByAttempt(workflow, itemId, "current-read", attempt).length, 1);
+    assert.throws(() => rebuild(world), refusedAs("missing-evidence", "original-attempt-branch-unproved:route"));
+  });
+
+  it("gives an order-only omitted branch no value", async () => {
+    const world = await branchWorld({ omitRoute: true });
+    assert.deepEqual(rebuild(world), { eid: WRITE_FIXTURE_EID });
+  });
+
+  it("keeps Not saved behind a branch parked without a check or a submit", async () => {
+    const { h, intent, request } = await branchWorld();
+    request("resolve-write-absent");
+    h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+    assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+    assert.deepEqual(h.world.events.filter(event => !event.startsWith("read:")), []);
+    assert.equal(h.world.probeResults.length, 1);
+    const held = parkedIntent(h.database);
+    assert.ok(held.status === "parked" && held.recheck === undefined);
+    assert.equal(held.currentAttemptId, intent.currentAttemptId);
+    assert.equal(held.generation, intent.generation);
+  });
+
   it("settles Saved from the recorded arm and submits nothing again", async () => {
     const { h, request } = await branchWorld();
     request();
@@ -141,7 +199,7 @@ describe("a write that depends on a branch step", () => {
     const intent = authority.writeIntents.get(run.lifecycle.writeIntentId);
     assert.ok(intent?.status === "parked");
     const rebuildDraft = (original = intent) =>
-      rebuildCommitInput(authority, descriptor, writeFixtureTransactionNode(descriptor), { run, intent: original, originalAttempt: true });
+      rebuildCommitInput(authority, descriptor, writeFixtureTransactionNode(descriptor), { run, intent: original, originalAttempt: true, arm: "operator-confirmed-saved" });
     assert.deepEqual(rebuildDraft(), { eid: WRITE_FIXTURE_EID });
     const bindingProof = { ...intent.bindingProof, afterPrepareSpanPath: `${run.envelope.traceId}/other/prepare` };
     assert.throws(() => rebuildDraft({ ...intent, bindingProof }), refusedAs("missing-evidence", "original-attempt-branch:select:0"));

@@ -22,19 +22,31 @@ const definition = {
   presentation: { title: (input: z.output<typeof Input>) => `Write fixture ${input.eid}` }, scenarios: ["write-fixture/happy"],
 } as const;
 
-export function branchWriteFixture(choose: () => "current" | "former", eids: Readonly<Record<"current" | "former", string>>) {
+const routeSteps = ["route", "current-read", "former-read"];
+
+export function branchWriteFixture(choose: () => "current" | "former", eids: Readonly<Record<"current" | "former", string>>,
+  { formerReads = true, onRead }: { formerReads?: boolean; onRead?: () => void } = {}) {
   const commit = matchingWriteCommit(false);
-  const read = { dependsOn: [], replay: "checkpoint", bind: ({ input }: { input: z.output<typeof Input> }) => ({ eid: input.eid }) } as const;
-  const descriptor = defineWorkflowDescriptor({
-    ...definition,
-    flow: flow(Input)
-      .branch("route", { dependsOn: [], choose, cases: { current: ["current-read"], former: ["former-read"] } })
-      .step("current-read", eligibilityRead, read)
-      .step("former-read", eligibilityRead, read)
-      .transaction(WRITE_FIXTURE_NODE_ID, { ...save, dependsOn: ["route"],
-        commit: { uses: commit, bind: ({ outputs }) => ({ eid: EidSchema.parse(eids[outputs.route.selected]) }) } })
-      .build({ schema: commit.output, dependsOn: [WRITE_FIXTURE_NODE_ID], derive: ({ outputs }) => outputs[WRITE_FIXTURE_NODE_ID].output }),
-  });
+  const read = { dependsOn: [], replay: "checkpoint", bind: ({ input }: { input: z.output<typeof Input> }) => {
+    onRead?.();
+    return { eid: input.eid };
+  } } as const;
+  const routed = flow(Input)
+    .branch("route", { dependsOn: [], choose, cases: { current: ["current-read"], former: ["former-read"] } })
+    .step("current-read", eligibilityRead, read);
+  const write = { ...save, dependsOn: ["route"], commit: { uses: commit,
+    bind: ({ input, outputs: { route } }: { input: z.output<typeof Input>; outputs: { route?: { selected: "current" | "former" } } }) =>
+      ({ eid: route === undefined ? input.eid : EidSchema.parse(eids[route.selected]) }) } } as const;
+  const never = { kind: "not-equals", of: { from: "input", path: "eid" }, value: WRITE_FIXTURE_EID } as const;
+  const metadata = { ...definition, timeline: [
+    { key: "route", label: "Route", nodes: routeSteps, manual: { off: "manual", form: { fields: [] }, produces: {},
+      skips: routeSteps, orderOnlyReaders: [WRITE_FIXTURE_NODE_ID] } },
+    { key: WRITE_FIXTURE_NODE_ID, label: "Save", nodes: [WRITE_FIXTURE_NODE_ID] },
+  ] } as const;
+  const descriptor = defineWorkflowDescriptor({ ...metadata, flow: routed
+    .step("former-read", eligibilityRead, { ...read, ...(formerReads ? {} : { when: never }) })
+    .transaction(WRITE_FIXTURE_NODE_ID, write)
+    .build({ schema: commit.output, dependsOn: [WRITE_FIXTURE_NODE_ID], derive: ({ outputs }) => outputs[WRITE_FIXTURE_NODE_ID].output }) });
   return { commit, descriptor };
 }
 
