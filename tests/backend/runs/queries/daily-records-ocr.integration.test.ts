@@ -64,6 +64,11 @@ function dailyEmergencyContact(database: Fixture["database"], clock: Fixture["cl
   return daily;
 }
 
+function assertOcrRunNamed(f: Fixture) {
+  assert.throws(() => dailyEmergencyContact(f.database, f.clock),
+    { message: `Daily records could not read run ${f.run.envelope.runId} (ocr). Open that run's Logs.` });
+}
+
 function cancelRun(f: { canonical: Fixture["canonical"]; clock: Fixture["clock"] }, run: RunRecord) {
   assert.equal(f.canonical.kernel.execute({ commandId: randomUUID(), family: "run", type: "cancel", source: "dashboard",
     requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(),
@@ -291,9 +296,15 @@ it("treats only an unrecognised older OCR format as older evidence and keeps a s
   } finally { restoreUnknown(); }
   const restoreCorrupt = rewriteBuildReview(f, checkpoint => ({ ...checkpoint,
     contractFingerprint: FingerprintSchema.parse("9".repeat(64)) }));
-  try { assert.throws(() => ocrRows(f, undefined, older)); } finally { restoreCorrupt(); }
+  try {
+    assert.throws(() => ocrRows(f, undefined, older));
+    assertOcrRunNamed(f);
+  } finally { restoreCorrupt(); }
   const restoreCurrent = rewriteBuildReviewHash(f, unknown);
-  try { assert.throws(() => ocrRows(f)); } finally { restoreCurrent(); }
+  try {
+    assert.throws(() => ocrRows(f));
+    assertOcrRunNamed(f);
+  } finally { restoreCurrent(); }
   const live = f.database.authority.runs.get(f.parentRun.envelope.runId);
   assert.ok(live);
   const failed = { ...live, lifecycle: { state: "terminal" as const, outcome: "failed" as const,

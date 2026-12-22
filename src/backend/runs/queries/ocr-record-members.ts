@@ -8,6 +8,7 @@ import { QueueRecordMembersSchema, UNAVAILABLE_WORKFLOW_LABEL, type QueueRecordM
 import type { RunRecord } from "../../../models/run/record.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
+import { markedRunRead } from "../../storage/sqlite/authority-errors.js";
 import { childTerminalSettlement } from "../../storage/sqlite/delegation-retry-lineage.js";
 import { authenticateOcrOperator, ocrReviewDescriptor, readOcrReviewAuthority } from "../lifecycle/ocr-review-authority.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
@@ -243,19 +244,26 @@ export function readQueueRecordPresentation(input: QueueInput, run: RunRecord, c
   return hostedPresentation({ ...input, includeFacts: true, records }, run, children, records.resolve);
 }
 
-function hostedMembers(context: QueueContext, member: AuthenticatedGroup["children"][number]) {
-  const { repositories, reader, resolve, run, descriptor } = context;
-  if (resolve(member.child.envelope.workflow) === undefined) return [];
+type HostedMember = AuthenticatedGroup["children"][number];
+
+function memberApproval({ repositories, reader, resolve, run }: QueueContext, member: HostedMember) {
   const approval = member.terminal?.state === "satisfied" && member.terminal.kind === "ordinary"
     ? OcrApprovalReferenceSchema.nullable().parse(retainedField(member.terminal.result.result.value, "approvedSnapshot")) : null;
   if (approval !== null && approval.sourceRunId !== member.child.envelope.runId) throw new OcrReviewRefusedError();
-  if (OcrCanonicalInputSchema.shape.approval.parse(retainedField(member.child.input.parsed.value, "approval")) === "release" && approval === null
-    && (endedUnfinished(run) || offeredOcrReview(repositories, reader, member.child, resolve) === undefined)) {
-    return readingRows(context, member);
-  }
+  const reading = OcrCanonicalInputSchema.shape.approval.parse(retainedField(member.child.input.parsed.value, "approval")) === "release" && approval === null
+    && (endedUnfinished(run) || offeredOcrReview(repositories, reader, member.child, resolve) === undefined);
+  return { approval, reading };
+}
+
+function hostedMembers(context: QueueContext, member: HostedMember) {
+  const { repositories, reader, resolve, run, descriptor } = context;
+  if (resolve(member.child.envelope.workflow) === undefined) return [];
+  const named = context.includeFacts === true ? member.child.envelope : undefined;
+  const { approval, reading } = markedRunRead(named, () => memberApproval(context, member));
+  if (reading) return markedRunRead(named, () => readingRows(context, member));
   const hasMembers = hasApprovedMembers(repositories, run, descriptor);
-  const source = readOcrRecordPresentation(repositories, reader, member.child.envelope.runId,
-    { resolve, applyLookupVisibility: !hasMembers, includeFacts: context.includeFacts, records: context.records });
+  const source = markedRunRead(named, () => readOcrRecordPresentation(repositories, reader, member.child.envelope.runId,
+    { resolve, applyLookupVisibility: !hasMembers, includeFacts: context.includeFacts, records: context.records }));
   if (source === undefined) return [];
   const members = approval !== null && hasMembers
     ? approvedParentMembers({ repositories, reader, resolve, assertPublishedCheckpoint }, run, source.members, approval) : source.members;
@@ -269,7 +277,7 @@ function hasApprovedMembers(repositories: AuthorityRepositories, run: RunRecord,
       && descriptorRuntimeNodes(descriptor).some(node => node.kind === "child-run" && node.id === "members" && node.edgeId === "approved-records");
 }
 
-function readingRows({ repositories, reader, resolve, run, includeFacts }: QueueContext, member: AuthenticatedGroup["children"][number]) {
+function readingRows({ repositories, reader, resolve, run, includeFacts }: QueueContext, member: HostedMember) {
   const workflowLabel = (id: string) => resolve(id)?.label ?? UNAVAILABLE_WORKFLOW_LABEL;
   authenticateOcrOperator(repositories,reader,member.child);
   const groups = repositories.dependencies.groups(member.child.envelope.runId);

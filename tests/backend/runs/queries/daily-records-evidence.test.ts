@@ -346,4 +346,7 @@ it.each([
   const checkpoint: ReadRecordsCheckpoint = (_node, schema) => ({ state: "available", value: schema.parse(matched === true ? { identity, shouldLookup: false } : ReadMatchOutcome.example) });
   expect(declaration(run, result, checkpoint, () => false)).toEqual(expected === undefined
     ? { eid: identity.eid, name: identity.name } : { unavailableReason: expected });
+  const nobody = { schemaHash: resultValue.schemaHash, value: ReadRetentionRow.example };
+  const missing = RunResultRecordSchema.parse({ ...result, result: nobody, resultDigest: deriveRunResultDigest(nobody) });
+  expect(declaration(run, missing, checkpoint, () => false)).toEqual({});
 });
