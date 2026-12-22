@@ -1,6 +1,6 @@
 import { requestOathResolution, staleOathResolutionDescriptor } from "../../support/helpers/backend/oath-signature-recovery.js";
 import { afterEach, expect, it } from "vitest";
-import { createOathSignatureWorld, oathCompiled, type OathWorldOptions } from "../../support/helpers/backend/oath-signature-world.js";
+import { createOathSignatureWorld, oathCompiled } from "../../support/helpers/backend/oath-signature-world.js";
 import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
 import { OathSignatureResultSchema } from "../../../src/models/workflows/oath-signature/result.js";
 import { buildApprovedOathSignerInput } from "../../../src/models/workflows/oath-signature/input.js";
