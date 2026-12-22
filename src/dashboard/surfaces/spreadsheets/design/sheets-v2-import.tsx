@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type MouseEvent } from 'react';
 import { ChevronDown, Link2, Plus, Upload, type LucideIcon } from 'lucide-react';
 import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Field as FormField, Input, PageHeading } from '../../../ds/ui.js';
 import { dsIcon } from '../../../ds/theme/tokens.js';
@@ -32,7 +32,9 @@ export function DraftDetail({ draft, bank, fields, adding, onChange, onDiscard, 
   onChange: (draft: ImportDraft) => void; onDiscard: () => void; onAdd: () => void }) {
   const { document } = draft;
   const [asking, setAsking] = useState(false);
-  const discard = () => {
+  const opener = useRef<HTMLButtonElement>(null);
+  const discard = ({ currentTarget }: MouseEvent<HTMLButtonElement>) => {
+    opener.current = currentTarget;
     if (draft.edited) setAsking(true);
     else onDiscard();
   };
@@ -52,7 +54,11 @@ export function DraftDetail({ draft, bank, fields, adding, onChange, onDiscard, 
       : <SheetDetailGridSkeleton name={draft.name} />}
     <ConfirmDialog open={asking} onOpenChange={setAsking} title="Discard this import?"
       description="Your changes to its name, tags and columns will be lost. The file you picked is unchanged."
-      confirmLabel="Discard import" destructive onConfirm={onDiscard} />
+      confirmLabel="Discard import" destructive onConfirm={onDiscard}
+      onCloseAutoFocus={event => {
+        event.preventDefault();
+        opener.current?.focus();
+      }} />
   </div>;
 }
 

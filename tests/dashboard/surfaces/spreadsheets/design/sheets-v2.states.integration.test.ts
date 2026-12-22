@@ -117,7 +117,11 @@ it('offers column setup only with installed access and keeps the selected previe
   await render(undefined, 'sample');
   await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
   assert.doesNotMatch(host.textContent ?? '', /Sample dashboard is read-only/u);
-  assert.match(host.querySelector('aside[aria-label="Columns"]')?.textContent ?? '', /Not mapped: Email/u);
+  const columns = () => host.querySelector('aside[aria-label="Columns"]')?.textContent ?? '';
+  assert.match(columns(), /0 of 1/u);
+  assert.doesNotMatch(columns(), /Email/u);
+  await click(host.querySelector('aside[aria-label="Columns"] h3 button'));
+  assert.match(columns(), /Not mapped: Email/u);
   assert.equal(button('Set up column mapping') === undefined, true);
   await render(undefined, 'unavailable');
   assert.match(host.textContent ?? '', /Dashboard environment is unavailable/u);

@@ -1,5 +1,5 @@
 import type { DsStatus } from "../../../ds/ui.js";
-import { DAILY_RECORD_ACTION_LABELS, DAILY_RECORD_RESULT_LABELS, DailyRecordSchema, type DailyRecord, type DailyRecordsQuery, type DailyRecordsWire } from "../../../../models/dashboard/daily-records.js";
+import { DAILY_RECORD_ACTION_LABELS, DAILY_RECORD_RESULT_LABELS, DAILY_RECORDS_EXPORT_EMPTY, DailyRecordSchema, type DailyRecord, type DailyRecordsQuery, type DailyRecordsWire } from "../../../../models/dashboard/daily-records.js";
 import { PACIFIC_TIME_ZONE } from "../../../../models/dashboard/search-calendar.js";
 import { SYSTEM_NAME } from "../../../../models/dashboard/status-vocabulary.js";
 import { recordIdentityLabel, recordJobLabel, type DailyRecordsViewModel } from "./daily-records-model.js";
@@ -73,6 +73,31 @@ export function recordGroups(rows: readonly DailyRecord[]): DailyRecord[][] {
   return groups;
 }
 
+function identityKind(row: DailyRecord): "identified" | "unidentified" | "restricted" | "olderFormat" | "notVerified" {
+  if (row.identityRestricted) return "restricted";
+  if (row.unavailableReason === "older-evidence-format") return "olderFormat";
+  if (row.unavailableReason === "identity-not-verified") return "notVerified";
+  return row.person ? "identified" : "unidentified";
+}
+
+export function groupCount(group: readonly DailyRecord[], { rows, totals }: Pick<DailyRecordsWire, "rows" | "totals">): string {
+  const [first] = group;
+  const kind = first && identityKind(first);
+  if (kind && rows.filter(row => identityKind(row) === kind).length < totals[kind]) return `${group.length} on this page`;
+  return `${group.length} ${group.length === 1 ? "record" : "records"}`;
+}
+
+export function evidenceNames(rows: readonly DailyRecord[]): ReadonlyMap<string, string> {
+  const seen = new Map<string, number>();
+  return new Map(rows.map(row => {
+    const { identity, job } = recordTitle(row);
+    const name = [identity, ...(job === "—" ? [] : [job]), ...(row.attempt > 1 ? [`attempt ${row.attempt}`] : [])].join(", ");
+    const count = (seen.get(name) ?? 0) + 1;
+    seen.set(name, count);
+    return [row.id, count === 1 ? name : `${name}, record ${count}`];
+  }));
+}
+
 const dayLabel = (day: string) => formatDay(`${day}T00:00:00Z`, "UTC");
 
 export function exportGroups(query: DailyRecordsQuery, value: DailyRecordsWire | undefined) {
@@ -80,13 +105,13 @@ export function exportGroups(query: DailyRecordsQuery, value: DailyRecordsWire |
   const only = outcome ? ` · ${DAILY_RECORD_RESULT_LABELS[outcome]} only` : "";
   const count = value ? ` · ${value.totals.records} ${value.totals.records === 1 ? "record" : "records"}` : "";
   const dates = from === to ? { scope: "day" as const, label: dayLabel(from) } : { scope: "range" as const, label: `${dayLabel(from)} – ${dayLabel(to)}` };
-  return [{ ...dates, label: `${dates.label}${count}` }, { scope: "workbook" as const, label: `Workbook · all dates${only}` }];
+  return [{ ...dates, label: `${dates.label}${count}${only}` }, { scope: "workbook" as const, label: `Workbook · all dates${only}` }];
 }
 
 const ACTION_EXPECTED: ReadonlySet<DailyRecord["outcome"]> = new Set(["observed-existing", "verified-submission", "verified-recovery"]);
 
 export function recordEvidence(row: DailyRecord): { key: string; value: string }[] {
-  const time = (value: string) => formatDayTime(value, PACIFIC_TIME_ZONE);
+  const time = (value: string) => `${formatDayTime(value, PACIFIC_TIME_ZONE)} Pacific`;
   const { action, finishedAt } = row;
   const act = action ? `${SYSTEM_NAME[action.system]} · ${DAILY_RECORD_ACTION_LABELS[action.completion]} · ${action.at ? time(action.at) : "Time unavailable"}` : undefined;
   return [
@@ -104,4 +129,13 @@ export function recordTitle(row: DailyRecord) {
     tone: named ? "text-ui-primary" : "text-ui-muted",
     job: row.job && !row.identityRestricted ? recordJobLabel(row) : "—",
   };
+}
+
+type RecordsFailureView = Exclude<NonNullable<DailyRecordsViewModel["snapshot"]["failure"]>, { kind: "unreadable" }>;
+
+export function failureText({ kind }: RecordsFailureView, exporting: boolean): { sentence: string; action?: string } {
+  if (kind === "future") return { sentence: "Choose dates through today (Pacific)." };
+  if (kind === "empty") return { sentence: DAILY_RECORDS_EXPORT_EMPTY };
+  if (kind === "stale") return { sentence: "Records changed. Refresh the selection.", action: "Refresh selection" };
+  return exporting ? { sentence: "Couldn't download records.", action: "Refresh selection" } : { sentence: "Couldn't load records.", action: "Retry" };
 }

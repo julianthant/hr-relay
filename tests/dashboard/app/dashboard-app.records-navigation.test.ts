@@ -115,6 +115,7 @@ it("returns from Logs to the same Records filters with a fresh first page", asyn
   const transport = recordsTransport();
   const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query));
   const host = document.body.appendChild(document.createElement("div"));
+  Element.prototype.scrollIntoView = () => undefined;
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
   const root = await mountSpreadsheets({ spreadsheetsView: "records", dailyRecords: selection }, { ...transport, dailyRecords }, host);

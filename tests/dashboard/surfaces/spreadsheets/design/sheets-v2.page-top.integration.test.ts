@@ -109,10 +109,12 @@ it.each(['Discard', 'Spreadsheets'])('asks before %s drops an edited import draf
   await openLibrary();
   await pickFile();
   await type(draftName(), 'December hires');
+  await act(async () => button(exit, host)?.focus());
   await click(button(exit, host));
   assert.match(dialog()?.textContent ?? '', /Discard this import\?/u);
   await click(button('Cancel', dialog() ?? document.body));
   assert.equal(draftName()?.value, 'December hires');
+  await vi.waitFor(() => assert.ok(document.activeElement === button(exit, host)));
   await click(button(exit, host));
   await click(button('Discard import'));
   assert.equal(draftName() === null, true);
@@ -134,6 +136,19 @@ it('shows one Read-only tag beside the title of an open spreadsheet', async () =
   assert.match(heading?.textContent ?? '', /^Onboarding list\.xlsxRead-only/u);
   assert.equal(host.querySelectorAll('[aria-label="Read-only: sample dashboard"]').length, 1);
   assert.doesNotMatch(host.textContent ?? '', /Sample dashboard is read-only/u);
+});
+
+it('keeps the column names of a read-only spreadsheet behind the count', async () => {
+  await openLibrary('sample');
+  await click(host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]'));
+  const columns = () => host.querySelector('aside[aria-label="Columns"]')?.textContent ?? '';
+  const count = host.querySelector<HTMLElement>('aside[aria-label="Columns"] h3 button');
+  assert.match(count?.textContent ?? '', /^Columns \d+ of \d+$/u);
+  assert.equal(count?.getAttribute('aria-expanded'), 'false');
+  assert.doesNotMatch(columns(), /Legal name/u);
+  await click(count);
+  assert.equal(count?.getAttribute('aria-expanded'), 'true');
+  assert.match(columns(), /Legal name/u);
 });
 
 it('mentions the tag filter in the no-match text only while one is set', async () => {

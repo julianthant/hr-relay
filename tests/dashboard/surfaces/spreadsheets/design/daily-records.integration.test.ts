@@ -19,7 +19,13 @@ import {
 import { SheetsV2 } from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2.js';
 import { sheetsStoryServer } from '../../../../support/fixtures/dashboard/spreadsheets-story-fixtures.js';
 
+const scrolled = vi.fn();
+
 function setupRecordsDom() {
+  scrolled.mockReset();
+  Element.prototype.scrollIntoView = function scrollIntoView(options) {
+    if (this.matches('section')) scrolled(this.getAttribute('aria-label'), options);
+  };
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('ResizeObserver', class {
     observe() {}
@@ -154,6 +160,9 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     for (const label of ['Unidentified', 'Identity restricted', 'Not identified, older evidence', 'Identity not verified']) assert.ok(exceptions.includes(label));
     await click(button('4 not fully identified'));
     assert.match(host.textContent ?? '', /Position 001234/u);
+    assert.match(host.textContent ?? '', /DoneAttempt 3/u);
+    const names = [...host.querySelectorAll('tbody button[aria-expanded]')].map(control => control.getAttribute('aria-label'));
+    assert.equal(new Set(names).size, 100);
     assert.match(host.textContent ?? '', /Employment record 02/u);
     assert.match(host.textContent ?? '', /Not identified, older evidence/u);
     assert.match(host.textContent ?? '', /Identity not verified/u);
@@ -164,6 +173,7 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     assert.ok(button('Copy run ID'));
     assert.match(host.textContent ?? '', /UCPath · Saved and verified/u);
     assert.match(host.textContent ?? '', /Emergency Contact · page 1/u);
+    assert.match(host.querySelector('dl')?.textContent ?? '', /[AP]M Pacific/u);
     await click(button('Open Logs'));
     assert.deepEqual(onOpenRun.mock.calls[0], [RECORD_RUN, '2026-12-18']);
     await click(host.querySelectorAll('tbody button[aria-expanded="false"]')[0]);
@@ -177,7 +187,7 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     await vi.waitFor(() => assert.equal(dailyRecords.mock.calls.at(-1)?.[0].workflow, RECORD_WORKFLOW));
     assert.match(host.textContent ?? '', /Identified, name unavailable/u);
     assert.match(host.textContent ?? '', /Identity restricted/u);
-    await click(host.querySelector('[aria-label="Show evidence for Identity restricted"]'));
+    await click(host.querySelector('[aria-label^="Show evidence for Identity restricted"]'));
     assert.ok([...host.querySelectorAll('dl dd')].some(value => value.textContent === 'Identity restricted'));
   }
 
@@ -281,7 +291,9 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
       assert.equal(host.querySelectorAll('tbody button[aria-expanded]').length, 1);
       assert.equal(host.querySelector('tbody tr td:nth-child(2)')?.textContent, 'Unidentified');
       assert.equal(button('Next')?.getAttribute('aria-disabled'), 'true');
+      assert.deepEqual(scrolled.mock.calls, [['Daily records', { block: 'start', behavior: 'instant' }]]);
       await act(async () => button('Previous')?.click());
+      assert.equal(scrolled.mock.calls.length, 2);
       assert.equal(dailyRecords.mock.lastCall?.[0].offset, 0);
       assert.equal(dailyRecords.mock.lastCall?.[0].selectionDigest, RECORD_DIGEST);
       assert.equal(host.querySelectorAll('tbody button[aria-expanded]').length, 100);
@@ -290,6 +302,7 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
 
   async function verifyStaleState() {
     if (state.startsWith("stale")) {
+      assert.deepEqual(scrolled.mock.calls.map(([label]) => label), state === "stale-page" ? ['Daily records'] : []);
       assert.equal(await exportDisabled(host, 0), true);
       await act(async () => button('Refresh selection')?.click());
       assert.ok(document.activeElement === host.querySelector('[aria-label="Daily records"]'));
