@@ -259,6 +259,7 @@ function hostedMembers(context: QueueContext, member: HostedMember) {
   const { repositories, reader, resolve, run, descriptor } = context;
   if (resolve(member.child.envelope.workflow) === undefined) return [];
   const named = context.includeFacts === true ? member.child.envelope : undefined;
+  if (named !== undefined) authenticateOcrOperator(repositories, reader, run);
   const { approval, reading } = markedRunRead(named, () => memberApproval(context, member));
   if (reading) return markedRunRead(named, () => readingRows(context, member));
   const hasMembers = hasApprovedMembers(repositories, run, descriptor);
