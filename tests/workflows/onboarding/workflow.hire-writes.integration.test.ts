@@ -1,8 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { RunWorkbookReferenceSchema } from "../../../src/models/dashboard/workbooks.js";
 import { I9SignerOutputSchema } from "../../../src/models/systems/i9/read-section2-signer.js";
 import { EidSchema, FingerprintSchema } from "../../../src/rules/identity/ids.js";
 import assert from "node:assert/strict";
-import { afterAll, afterEach, describe, it } from "vitest";
+import { afterAll, afterEach, describe, it, vi } from "vitest";
 import { createOnboardingRunWorld } from "../../support/helpers/backend/onboarding-run-world.js";
 import { StartStepOmissionRefusedError, projectStartRows, projectStartSteps, startRowWire } from "../../../src/backend/runs/start/step-selection.js";
 import { OnboardingResultSchema } from "../../../src/models/workflows/onboarding/result.js";
@@ -12,10 +13,14 @@ import { ONBOARDING_WRITE_REVIEW_GATE } from "../../../src/models/workflows/onbo
 import { RerunSourceSchema } from "../../../src/models/run/rerun.js";
 import { previewRerunWarnings } from "../../../src/backend/runs/start/rerun.js";
 import { createOperatorProjection, createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/operator.js";
+import { duplicateReason, proposalDuplicates, proposalSubject } from "../../../src/backend/assistant/proposal-guard.js";
 import { composeDataQueries } from "../../../src/backend/app/composition/dashboard/data.js";
 import { deriveRunEvidenceReceipt } from "../../../src/backend/runs/provenance/evidence-receipt.js";
-import { deriveEvidenceEntryId } from "../../../src/models/trust/evidence-identity.js";
-import { readRunPanel } from "../../../src/backend/runs/queries/run-detail.js";
+import { projectCandidates } from "../../../src/backend/runs/projections/read-model/notification-view.js";
+import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
+import { deriveEvidenceEntryId, evidenceEntryRef } from "../../../src/models/trust/evidence-identity.js";
+import { buildRunDetail, buildRunSection, readRunPanel } from "../../../src/backend/runs/queries/run-detail.js";
+import * as buildId from "../../../src/backend/runtime/build-id.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
 import { projectRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { logPlainText } from "../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
@@ -24,6 +29,8 @@ import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js
 import { CrmReadHireData } from "../../../src/models/systems/crm/read-hire-data.js";
 import { boundProfileAdmission } from "../../support/helpers/admission-fixture.js";
 import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
+import { RunEvidenceReceiptSchema } from "../../../src/models/trust/evidence.js";
+import { projectEvent } from "../../../src/rules/notifications/notification-content.js";
 
 const world = createOnboardingRunWorld();
 afterAll(world.close);
@@ -32,6 +39,56 @@ const signal = () => new AbortController().signal;
 function terminal(result: Awaited<ReturnType<Awaited<ReturnType<typeof world.executionFixture>>["rawExecution"]["execute"]>>) {
   assert.ok(result.run?.lifecycle.state === "terminal" && result.run.lifecycle.outcome === "done", JSON.stringify(result.run?.lifecycle));
   return result.run;
+}
+
+function assertSavedPresentation(h: Awaited<ReturnType<typeof world.executionFixture>>, run: ReturnType<typeof terminal>) {
+  const { database, descriptor } = h;
+  const { runId } = run.envelope;
+  const receipts = createReceiptService({ database, runReader: h.rawExecution.lifecycle, descriptors: [descriptor] });
+  const receipt = receipts.ensureReceipt(runId);
+  assert.equal(receipt.result, "operator-confirmed");
+  assert.equal(receipt.confidence, "partial");
+  const confirmed = receipt.actions.find(action => action.taskId === "ucpath/create-hire" && action.kind === "commit");
+  assert.ok(confirmed);
+  assert.partialDeepStrictEqual(confirmed, { writeState: "operator-confirmed", proved: { proofSource: "operator-attestation" } });
+  assert.ok(receipt.observations.some(({ source }) => source.kind === "derived" && source.evidence.includes(evidenceEntryRef(confirmed.id))));
+  assert.throws(() => RunEvidenceReceiptSchema.parse({ ...receipt, result: "verified-done", confidence: "verified" }), /independent verification/u);
+  assert.throws(() => RunEvidenceReceiptSchema.parse({ ...receipt, confidence: "verified" }), /operator evidence and partial confidence/u);
+  const incorrect = receipt.actions.map(action => action.id === confirmed.id ? { ...action, writeState: "verified" } : action);
+  assert.throws(() => RunEvidenceReceiptSchema.parse({ ...receipt, actions: incorrect }), /write evidence requires operator attestation/u);
+
+  const { observations } = projectCandidates([{ run, receipt, failures: [] }], [], false);
+  assert.deepEqual(observations.map(({ event }) => event.kind), ["operator-confirmed"]);
+  const [notice] = observations;
+  assert.ok(notice);
+  assert.partialDeepStrictEqual(projectEvent(notice.event), { channel: "inbox", title: "Write confirmed by the operator" });
+  using logs = bindFixtureLogFiles(database, { path: h.profilePath, stateRoot: h.stateRoot, admission: boundProfileAdmission(h.profilePath) }, true);
+  const detail = buildRunDetail(operatorRunDetail(h, { ...database.authority.timelineEvents, ...logs.reader }), runId);
+  assert.partialDeepStrictEqual(detail.outcome, { state: "terminal", result: "operator-confirmed" });
+
+  const subject = proposalSubject(descriptor, run.input.parsed.value);
+  const duplicates = proposalDuplicates({ runs: () => [run], receipt: () => receipt, preflight: async () => undefined }, descriptor, new Set([subject]));
+  const duplicate = duplicates.get(subject)?.[0];
+  assert.ok(duplicate);
+  assert.equal(duplicate.status, "operator-confirmed");
+  assert.match(duplicateReason(duplicate), /^already confirmed by the operator /u);
+}
+
+function assertEarlierBuildChoice(h: Awaited<ReturnType<typeof world.executionFixture>>, runId: string) {
+  const { database } = h;
+  using logs = bindFixtureLogFiles(database, { path: h.profilePath, stateRoot: h.stateRoot, admission: boundProfileAdmission(h.profilePath) }, true);
+  const detail = operatorRunDetail(h, { ...database.authority.timelineEvents, ...logs.reader });
+  const build = vi.spyOn(buildId, "currentBuildId").mockReturnValue(FingerprintSchema.parse("b".repeat(64)));
+  try {
+    const section = buildRunSection(detail, runId, "parked-write");
+    assert.ok(section.section === "parked-write");
+    const saved = section.payload.decision?.options.find(option => option.id === "saved");
+    assert.ok(saved);
+    assert.equal(saved.hint, "Relay cannot confirm this one. It stays parked.");
+    assert.equal(saved.recommended, undefined);
+  } finally {
+    build.mockRestore();
+  }
 }
 
 function assertNewProfilePreview(preview: ReturnType<typeof RunDryRunPreviewResultSchema.parse>) {
@@ -175,6 +232,44 @@ describe("public onboarding write execution", () => {
     assert.deepEqual(master.workbook.sheets[0].rows[1].cells.slice(3).map(cell => cell.value), [null, "T009000001"]);
     assert.equal(h.repository.runOperations(root.envelope.runId).length, 1);
     assert.equal(h.repository.list().length, 1);
+  });
+
+  it("settles Saved after both I-9 writes and continues through the independent hire receipt and master fill", async () => {
+    const h = await world.executionFixture(false, { match: "unique", selectedRow: true,
+      hire: { submitFailure: new Error("Synthetic lost hire response") } });
+    const root = h.start();
+    const parked = await h.execution.execute(root, signal());
+    assert.ok(parked.run?.lifecycle.state === "parked-write");
+    const runId = root.envelope.runId;
+    const { writeIntents } = h.database.authority;
+    const intents = writeIntents.listByRun(runId);
+    assert.deepEqual(intents.filter(intent => intent.status === "committed").map(intent => intent.taskId).sort(), ["i9/create-profile", "i9/create-remote-record"]);
+    const hire = intents.find(intent => intent.taskId === "ucpath/create-hire");
+    assert.ok(hire?.status === "parked");
+    assert.equal(h.hire.rows.length, 1);
+    assertEarlierBuildChoice(h, runId);
+    const observedStates: string[] = [];
+    const read = h.hire.scanHireTransactions.bind(h.hire);
+    h.hire.scanHireTransactions = async input => {
+      observedStates.push(writeIntents.get(hire.writeIntentId)?.status ?? "missing");
+      return read(input);
+    };
+    assert.equal(h.rawExecution.kernel.execute({ commandId: randomUUID(), requestedAt: h.clock.now().toISOString(),
+      requestedBy: "local-operator", source: "dashboard", family: "run", type: "recheck-write",
+      target: { runId, expectedVersion: parked.run.version, writeIntentId: hire.writeIntentId, intentGeneration: hire.generation,
+        writeAttemptId: hire.currentAttemptId, bindingProofDigest: hire.bindingProofDigest },
+      payload: { occurrenceKeyDigest: hire.idempotencyKeyDigest, operatorConfirmedSaved: true },
+    }).state, "applied");
+    const done = terminal(await h.rawExecution.execute(root, signal()));
+    assert.deepEqual(observedStates, ["parked", "committed"]);
+    assert.equal(writeIntents.getPublication(hire.writeIntentId)?.ledger.proofSource, "operator-attestation");
+    assert.equal(writeIntents.get(hire.writeIntentId)?.generation, hire.generation);
+    assert.deepEqual(h.i9.events.filter(event => event.startsWith("commit:")), ["commit:profile", "commit:remote"]);
+    assert.equal(h.hire.events.filter(event => event === "commit:hire").length, 1);
+    assert.equal(h.repository.runOperations(runId).length, 1);
+    assert.ok(h.database.authority.runCheckpoints.listByRunAttempt(root.envelope.workflow, root.envelope.itemId, runId, root.envelope.attempt)
+      .some(checkpoint => checkpoint.nodeId === "hire-receipt"));
+    assertSavedPresentation(h, done);
   });
 
   it("starts from the second worksheet's picked row, files one hire and fills every agreeing copy", async () => {
@@ -322,7 +417,6 @@ describe("public onboarding write execution", () => {
     assert.deepEqual(master.workbook.sheets[0].rows[1].cells.slice(3).map(cell => cell.value), [person.emplId, "T009000001"]);
   });
 
-  // 10800002 carries the hire's own name; 10800001 is under another name.
   const droppedHits = ["10800002", "10800001"].map(emplId => ({ emplId: EidSchema.parse(emplId), name: emplId === "10800002" ? "Hire, Fixture" : "Other, Person" }));
   const allDropped = { hits: droppedHits, confirmed: [], dropped: droppedHits.map(hit => ({ ...hit, reason: "Last name does not match" })) };
 

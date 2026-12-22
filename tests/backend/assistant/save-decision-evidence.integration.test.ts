@@ -18,7 +18,8 @@ import { AssistantTransportRequestSchema, clientDoor, withServedAssistant } from
 import { completedResponseStream } from "../../support/helpers/chatgpt-response-stream.js";
 import { registeredModule, separationsDescriptor } from "../../support/helpers/registered-workflows.js";
 import { COMPOSITION_EID, COMPOSITION_RECEIPT } from "../../support/helpers/separations-composition-fixtures.js";
-import { parkedSaveFixture, retainSelection, seedParkedSave, seedTerminationDependencies } from "./scenarios/save-decision-authority.js";
+import { parkedSaveFixture, retainSelection, seedParkedSave } from "./scenarios/save-decision-authority.js";
+import { seedTerminationDependencies } from "../../support/fixtures/integration/separations-run-fixtures.js";
 
 it("binds only a unique authenticated operator selection on the parked attempt", async () => {
   const clock = manualClock(new Date("2026-10-12T12:00:00.000Z"));

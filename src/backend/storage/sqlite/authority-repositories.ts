@@ -169,7 +169,7 @@ type WriteIntentRepository = Readonly<{
   getPublication(id:string): ConfirmationPublication | undefined;
   authenticatedDeletion(runId:string, publication:ConfirmationPublication): boolean;
   listByBusinessKey(system: unknown, digest: unknown): readonly z.infer<typeof WriteIntentRecordSchema>[];
-
+  listBySystem(system: string, settlement: "settled" | "unresolved"): readonly z.infer<typeof WriteIntentRecordSchema>[];
   listAttemptingByItem(input: unknown): readonly z.infer<typeof WriteIntentRecordSchema>[];
   recordObservedPresent(input: unknown): PermanentWriteResolution;
   fenceAttempt(input: unknown): PermanentWriteResolution;
@@ -212,6 +212,7 @@ export interface AuthorityLifecycleHooks {
 export type SlowOperationHook = (operation: Readonly<{ name: string; durationMs: number }>) => void;
 
 type RunCheckpointRepository = Readonly<{
+  listObservationsBefore(schemaHashes: readonly string[], fencedAt: string): readonly RunCheckpointRecord[];
   insert(input: unknown): ImmutableInsertResult<RunCheckpointRecord>;
   get(key: { workflowId: string, itemId: string, nodeId: string, attempt: number, claimGeneration: number, runId?: string }): RunCheckpointRecord | undefined;
   latest(workflowId: string, itemId: string, nodeId: string, runId?: string): RunCheckpointRecord | undefined;
@@ -224,7 +225,6 @@ type RunCheckpointRepository = Readonly<{
   listByRunAttempt(workflowId: string, itemId: string, runId: string, attempt: number): readonly RunCheckpointRecord[];
   listByItem(workflowId: string, itemId: string, runId?: string): readonly RunCheckpointRecord[];
 }>;
-
 
 
 type DeletedRunRepository = Readonly<{

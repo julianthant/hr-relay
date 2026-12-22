@@ -159,7 +159,7 @@ describe("parked write read-only recheck", () => {
   });
 
   for (const mode of ["canonical", "startup"] as const) {
-    it.each(["claimed", "validating", "running"] as const)(`${mode} crash recovery parks a lost %s recheck without changing its intent or attempt`, async state => {
+    it.each(["claimed", "validating", "running"] as const)(`${mode} crash recovery permits a fresh Saved answer after a lost %s recheck`, async state => {
       const { h, intent, run, command } = await parked();
       assert.equal(h.kernel.execute(command).state, "applied");
       const worker = testWorkerLifetime(h.database, run.envelope.workflow, 1);
@@ -186,9 +186,22 @@ describe("parked write read-only recheck", () => {
         assert.equal(outcome.state, "applied");
       } else reconcileStartupCrash({ machine: h.profile.machine, admission: h.profile.admission, database: h.database,
         clock: h.clock, lifecycle: service, lock });
-      assert.deepEqual(h.database.authority.writeIntents.get(intent.writeIntentId), interruptedIntent);
+      const recovered = h.database.authority.writeIntents.get(intent.writeIntentId);
+      assert.ok(recovered?.status === "parked" && recovered.recheck === undefined);
+      const { recheck: _request, version, updatedAt: _updated, message: _message, authorityReason: _reason, ...original } = interruptedIntent;
+      const { version: recoveredVersion, updatedAt: _recoveredAt, message: _recoveredMessage, authorityReason: _recoveredReason, ...retained } = recovered;
+      assert.equal(recoveredVersion, version + 1);
+      assert.deepEqual(retained, original);
       assert.deepEqual(h.database.authority.writeAttempts.get(intent.currentAttemptId), attempt);
-      assert.equal(h.database.authority.runs.get(run.envelope.runId)?.lifecycle.state, "parked-write");
+      const parkedRun = h.database.authority.runs.get(run.envelope.runId);
+      assert.ok(parkedRun?.lifecycle.state === "parked-write");
+      const fresh = resolutionCommand("recheck-write", { ...command.target, expectedVersion: parkedRun.version }, {});
+      assert.equal(h.kernel.execute(fresh).state, "applied");
+      h.world.events.length = 0;
+      h.world.probeResults.push({ state: "present", proof: { transactionId: "T998877" } });
+      assert.equal((await h.resume()).outcomes[0]?.state, "done");
+      assert.deepEqual(h.world.events, ["probe"]);
+      assert.equal(h.database.authority.writeIntents.get(intent.writeIntentId)?.status, "committed");
     });
   }
 

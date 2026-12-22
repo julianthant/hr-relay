@@ -25,6 +25,7 @@ const titles = {
   repeating: "Repeating failure",
   storage: "Storage needs attention",
   "verified-done": "Verified completion",
+  "operator-confirmed": "Write confirmed by the operator",
   "backfill-gap": "Notification history is incomplete",
   command: "Command needs attention",
 } satisfies Record<NotificationRecord["trigger"], string>;
@@ -82,6 +83,10 @@ const cases = [
   {
     event: { kind: "verified-done", ...run },
     wire: { ...standard, trigger: "verified-done", channel: "inbox", severity: "info", title: titles["verified-done"], link: runLink },
+  },
+  {
+    event: { kind: "operator-confirmed", ...run },
+    wire: { ...standard, trigger: "operator-confirmed", channel: "inbox", severity: "info", title: titles["operator-confirmed"], link: runLink },
   },
   {
     event: {
