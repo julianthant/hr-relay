@@ -1,4 +1,5 @@
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
+import type { LaunchSettingsWire } from "../../../models/dashboard/settings-editor.js";
 import type { SettingsQueries } from "../../client/queries/settings-queries.js";
 import { DashboardClientError } from "../../client/errors.js";
 import { BOUNDED_READ_BUDGET_MS, readWithDeadline } from "../../client/read-deadline.js";
@@ -26,12 +27,14 @@ function setupRow(row: RunCheckRow, missing: keyof typeof MISSING_DESCRIPTION): 
   return { check: row.check, title: row.title, verdict: row.verdict, description: MISSING_DESCRIPTION[missing], fix, setup: true };
 }
 
-async function readAccess(client: Pick<SettingsQueries, "launchSettings">, signal: AbortSignal) {
+type UnavailableAccess = Extract<RunChecksState, { state: "unavailable" }>;
+
+async function readAccess(client: Pick<SettingsQueries, "launchSettings">, signal: AbortSignal): Promise<LaunchSettingsWire | UnavailableAccess> {
   try {
     return await readWithDeadline(abort => client.launchSettings({ retry: true, signal: abort }), "PREFLIGHT_SETTINGS_UNAVAILABLE", BOUNDED_READ_BUDGET_MS, signal);
   } catch (error) {
     if (!(error instanceof DashboardClientError)) throw error;
-    return undefined;
+    return { state: "unavailable", message: "Relay couldn’t check UCSD or Duo settings." };
   }
 }
 
@@ -43,7 +46,7 @@ export async function resolveRunAccess(
   if (state.state !== "ready") return state;
   if (!state.rows.some(row => row.check === SSO && row.verdict === "fail")) return state;
   const settings = await readAccess(client, signal);
-  if (settings === undefined) return { state: "unavailable", message: "Relay couldn’t check UCSD or Duo settings." };
+  if ("state" in settings) return settings;
   if (settings.runtimeStatus.state !== "current" || settings.protectedSettings.state !== "available") {
     return { state: "unavailable", message: "Relay couldn’t verify UCSD sign-in settings. Check again." };
   }
