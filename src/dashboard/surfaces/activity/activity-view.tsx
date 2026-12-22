@@ -116,7 +116,7 @@ export function ActivityView({ data, period, browsing, onExport, onRetry, notice
   const { focus, toolbarFocus } = useActivityPopulationFocus(JSON.stringify([range, selection]), {
     loaded: loaded !== undefined, showRuns: target !== undefined, owner, reading, refusal: messages.reason, onRetry,
   });
-  return <section aria-label="Analytics report" className="flex min-w-0 flex-col gap-[var(--ds-space-page-heading-content)] settings-data-section ui-theme-scope text-ui-primary">
+  return <section aria-label="Analytics report" className="flex min-w-0 flex-col gap-[var(--ds-space-page-heading-content)] settings-reference-page settings-data-section ui-theme-scope text-ui-primary">
     {target && <ActivityBreadcrumbs report={target.report} selection={target.selection} onSelection={target.onSelection} browse={browse} />}
     {!target && <ReportToolbar toolbarFocus={selection ? toolbarFocus : undefined}
       period={period} reading={reading} loaded={loaded} held={held} workflow={workflow} onWorkflow={setWorkflow}

@@ -74,7 +74,6 @@ it('resets the workflow filter to All when the selected workflow leaves the peri
   assert.doesNotMatch(document.body.textContent, /No finished runs in this period/);
 });
 const figure = (label: string) => Number([...document.querySelectorAll('section[aria-label="Runs"] dl dt')].find(item => item.textContent?.endsWith(label))?.nextElementSibling?.querySelector('span')?.textContent);
-
 it('counts the chart\'s runs in the header and does not announce open runs', async () => {
   if (data.state !== 'loaded') throw new Error('sample not loaded');
   const [first] = data.report.analytics.workflows; assert(first);
