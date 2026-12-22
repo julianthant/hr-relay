@@ -6,6 +6,7 @@ import type { RuntimeAdmission } from "../../../../src/backend/storage/admission
 import type { RuntimeLifetimeLock, WorkerRuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { WorkerPoolError } from "../../../../src/backend/runtime/workers/worker-pool.js";
 import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
+import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/storage/source-closure.js";
 
 const originalArgv = [...process.argv];
 afterEach(() => { vi.useRealTimers(); process.argv.splice(0, process.argv.length, ...originalArgv); });
@@ -23,7 +24,6 @@ it("stops an orphaned worker's run on parent disconnect and exits it after WORKE
     },
     acquireAdmission: () => ({ release: () => undefined }) as unknown as RuntimeAdmission,
     assertEnvironment: () => undefined,
-    // A run that never settles: only the orphan timer ends this process.
     runCli: async (_admission, _accept, lifetime) => { signal = lifetime.parentSignal; await new Promise(() => undefined); },
     exit: (code): never => { exits.push(code); return undefined as never; },
   });
@@ -94,6 +94,41 @@ it("ends the dashboard process with a named shutdown refusal when its worker set
     assert.ok(stderr.mock.calls.some(([line]) => String(line).includes("RUNTIME_CUSTODY_UNCERTAIN")));
     assert.deepEqual(close.mock.calls, []);
   } finally { stderr.mockRestore(); }
+});
+
+it("names nested dashboard shutdown failures without exposing private error details", async () => {
+  const first = Object.assign(new Error("private-record-tag: fixture"), {
+    code: "PRIVATE_RECORD_TAG",
+    stack: "Error: private-record-tag\n    at /private/synthetic/src/private-record-tag.ts:9:1\n    at /private/synthetic/src/backend/storage/source-closure.ts:47:1",
+  });
+  const second = new Error("second-private-record-tag");
+  second.stack = "Error: second-private-record-tag\n    at /private/synthetic/src/backend/storage/sqlite/witness-write-client.ts:135:1";
+  const timeout = new Error("witness-write-startup-timeout");
+  delete timeout.stack;
+  const failure = new RuntimeCustodyUncertainError([new RuntimeCustodyUncertainError([
+    new RuntimeCustodyUncertainError([new AuthoritySourceClosureUnprovedError([first, second, timeout])]),
+  ])]);
+  const close = vi.fn(async () => undefined);
+  const lock = { assertHeld: () => undefined, close } as unknown as RuntimeLifetimeLock;
+  using stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  const exit = vi.fn((_status: number): never => undefined as never);
+  await runSecureEnvironmentBootstrap(["cli", "dashboard"], {
+    installCrashHandlers: () => undefined,
+    acquireLifetimeLock: async () => lock,
+    acquireAdmission: () => ({ release: () => undefined }) as unknown as RuntimeAdmission,
+    assertEnvironment: () => undefined, runCli: async () => { throw failure; }, exit,
+  });
+  assert.deepEqual(exit.mock.calls, [[1]]);
+  assert.deepEqual(close.mock.calls, []);
+  const line = String(stderr.mock.calls[0]?.[0]);
+  assert.doesNotMatch(line, /private-record-tag|PRIVATE_RECORD_TAG|\/private\/synthetic/u);
+  const printed = JSON.parse(line) as { code: string; causes: { origin: string }[] };
+  assert.equal(printed.code, "RUNTIME_CUSTODY_UNCERTAIN");
+  assert.deepEqual(printed.causes.map(cause => cause.origin), [
+    "custody-unproved", "custody-unproved", "custody-unproved", "authority-source-closure-unproved",
+    "src/backend/storage/source-closure.ts:47:1", "src/backend/storage/sqlite/witness-write-client.ts:135:1",
+    "witness-write-startup-timeout",
+  ]);
 });
 
 it("prints a failed worker exit as the codes and class names of its nested causes only", async () => {
