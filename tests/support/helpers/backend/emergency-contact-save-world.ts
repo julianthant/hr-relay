@@ -50,7 +50,22 @@ const contact = approvedEmergencyContact(approved.record);
 const desired = contactEffect(contact);
 
 type FailurePoint = "pending" | "save-before" | "save-after" | "partial" | "primary-conflict" | "unreadable" | "mismatch" | "staged-readback" | "stale-readback" | "verifier" | "prepare" | "identity" | "drift" | "capture-before" | "capture-after" | "read" | "probe" | "capture-prepare" | "staged-page-drift" | "timeout" | "lost-page" | "unknown-response" | "foreign-eid" | "foreign-name" | "identity-before-click";
-type SaveOptions = { contactRead?: (verdict: unknown) => unknown; contactCaptured?: () => void;sequencerAuthority?: (database: WriteSequencerAuthority) => WriteSequencerAuthority; beforeSequencerSpanDelivery?: (event: ExecutorSpanEvent, database: WriteSequencerAuthority) => void; rows?: UcpathContactPageSnapshot["rows"]; failure?: FailurePoint; priorWrite?: "attempting" | "parked"; interrupt?: boolean; dryRun?: boolean; sourcePage?: number | null; onbaseUnavailable?: true; onbaseFiling?: "file" | "skip"; stepOmissions?: StepOmissions; reference?: "missing" | "name-mismatch" };
+type SaveOptions = {
+  contactRead?: (verdict: unknown) => unknown;
+  contactCaptured?: () => void;
+  sequencerAuthority?: (database: WriteSequencerAuthority) => WriteSequencerAuthority;
+  beforeSequencerSpanDelivery?: (event: ExecutorSpanEvent, database: WriteSequencerAuthority) => void;
+  rows?: UcpathContactPageSnapshot["rows"];
+  failure?: FailurePoint;
+  priorWrite?: "attempting" | "parked";
+  interrupt?: boolean;
+  dryRun?: boolean;
+  sourcePage?: number | null;
+  onbaseUnavailable?: true;
+  onbaseFiling?: "file" | "skip";
+  stepOmissions?: StepOmissions;
+  reference?: "missing" | "name-mismatch";
+};
 function contactState(options: SaveOptions) {
   const page = UcpathContactPageSnapshotSchema.parse({ ...fixture.page, rows: options.rows ?? fixture.page.rows, totalRows: (options.rows ?? fixture.page.rows).length });
   const ports: UcpathContactPagePort[] = [], captures: UcpathContactPageSnapshot[] = [];
