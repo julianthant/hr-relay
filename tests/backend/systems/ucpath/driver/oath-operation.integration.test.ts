@@ -1,6 +1,6 @@
 import { UCPATH_PUBLIC_ORIGIN } from "../../../../../src/models/trust/sign-in-registry.js";
 import { readFileSync } from "node:fs";
-import { chromium, type JSHandle } from "playwright";
+import { chromium, type ElementHandle, type JSHandle } from "playwright";
 import { describe, expect, it, vi } from "vitest";
 import { createUcpathPersonOrgDriver } from "../../../../../src/backend/systems/ucpath/driver/interpreter.js";
 import { mintMutationCapability } from "../../../../../src/workflow-kit/mutation-capability.js";
@@ -80,20 +80,33 @@ describe("UCPath Oath Signature source-backed page operations", () => {
     try {
       await f.driver.stageOathSignature(OATH_TARGET);
       const handle = await f.page.evaluateHandle(() => null);
+      const element = await f.page.waitForSelector("iframe");
       const prototype = Reflect.getPrototypeOf(handle) as Pick<JSHandle<unknown>, "dispose">;
+      const elementPrototype = Reflect.getPrototypeOf(element) as Pick<ElementHandle, "click">;
       await handle.dispose();
+      await element.dispose();
       const dispose = prototype.dispose;
+      const click = elementPrototype.click;
       let failedDisposals = 0;
+      let saveClicked = false;
+      const clickSpy = vi.spyOn(elementPrototype, "click").mockImplementation(async function (this: ElementHandle, options) {
+        await click.call(this, options);
+        saveClicked = true;
+      });
       const spy = vi.spyOn(prototype, "dispose").mockImplementation(async function (this: JSHandle<unknown>) {
         await dispose.call(this);
-        if (phase === "after dispatch" && f.state.saves === 0) return;
+        if (phase === "after dispatch" && !saveClicked) return;
         failedDisposals += 1;
         throw new Error("fixture handle disposal failed");
       });
-      const saving = f.driver.saveOathSignature(OATH_TARGET, capability()).finally(() => spy.mockRestore());
+      const saving = f.driver.saveOathSignature(OATH_TARGET, capability()).finally(() => {
+        spy.mockRestore();
+        clickSpy.mockRestore();
+      });
       if (phase === "before dispatch") {
         await expect(saving).rejects.toThrow("fixture handle disposal failed");
         expect(failedDisposals).toBeGreaterThan(0);
+        expect(saveClicked).toBe(false);
         expect(f.state.postedSaves).toEqual([]);
         return;
       }
