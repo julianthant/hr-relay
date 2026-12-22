@@ -231,6 +231,10 @@ evidence.
 
 The seeded dashboard serves this read from its sample runs and mounts no export route.
 
+The dashboard client calls the read and the export through
+`src/dashboard/client/queries/daily-records-queries.ts` and refuses a response that does not match
+the requested selection.
+
 The route serves at most 100 rows per page. Omit unused filters and pagination options.
 Reuse the authenticated `selectionDigest` with `nextOffset` to read more pages.
 Refresh the visible selection if its digest is overtaken.

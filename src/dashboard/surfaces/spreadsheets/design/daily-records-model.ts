@@ -10,7 +10,7 @@ import { useDashboardClient, useDashboardCommandBinding, useDashboardReadOnlyRea
 import { formatLocalDay, formatMonthDay } from "../../../lib/date-format.js";
 import { observeResource } from "../../../state/async-resource.js";
 
-type RecordsFailure = { kind: "stale" } | { kind: "unreadable"; runId: string; workflow: string } | { kind: "other" };
+type RecordsFailure = { kind: "stale" } | { kind: "unreadable"; runId: string; workflow?: string } | { kind: "other" };
 type Snapshot = { value?: DailyRecordsWire; loading: boolean; failure?: RecordsFailure; exporting?: boolean; exportFailure?: RecordsFailure };
 type RecordsOwner = { client: DashboardClient; readOnly: string | undefined };
 type ExportChoice = Pick<DailyRecordsExportRequest, "scope" | "format">;
@@ -19,10 +19,10 @@ function recordsFailure(error: unknown): RecordsFailure {
   if (error instanceof DashboardClientError && error.kind === "http") {
     if (error.code === "DASHBOARD_SNAPSHOT_OVERTAKEN") return { kind: "stale" };
     if (error.code === "DAILY_RECORDS_RUN_UNREADABLE") {
-      const match = /^Daily records could not read run (\S+) \((\S+)\)\. Open that run's Logs\.$/u.exec(error.message);
+      const match = /^Daily records could not read run (\S+?)(?: \((\S+)\))?\. Open that run's Logs\.$/u.exec(error.message);
       const runId = RunIdSchema.safeParse(match?.[1]).data;
-      const workflow = WorkflowIdSchema.safeParse(match?.[2]).data;
-      if (runId && workflow) return { kind: "unreadable", runId, workflow };
+      const workflow = WorkflowIdSchema.optional().safeParse(match?.[2]);
+      if (runId && workflow.success) return { kind: "unreadable", runId, workflow: workflow.data };
     }
   }
   return { kind: "other" };

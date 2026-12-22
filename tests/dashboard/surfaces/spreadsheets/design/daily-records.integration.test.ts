@@ -10,7 +10,7 @@ import { DashboardClientProvider } from '../../../../../src/dashboard/state/clie
 import { DailyRecords } from '../../../../../src/dashboard/surfaces/spreadsheets/design/daily-records.js';
 import type { DailyRecordsQuery, DailyRecordsWire } from '../../../../../src/models/dashboard/daily-records.js';
 import type { DailyRecordsExportRequest } from '../../../../../src/dashboard/client/index.js';
-import { dailyRecordsFixture, RECORD_DIGEST, RECORD_RUN, RECORD_WORKFLOW, RECORDS_STALE, RECORDS_UNREADABLE } from '../../../../support/fixtures/dashboard/daily-records-fixture.js';
+import { dailyRecordsFixture, RECORD_DIGEST, RECORD_RUN, RECORD_WORKFLOW, RECORDS_STALE, RECORDS_UNREADABLE, RECORDS_UNREADABLE_RUN } from '../../../../support/fixtures/dashboard/daily-records-fixture.js';
 import { SheetsV2 } from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2.js';
 import { sheetsStoryServer } from '../../../../support/fixtures/dashboard/spreadsheets-story-fixtures.js';
 
@@ -214,12 +214,13 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
   }
 });
 
-type RecordsCase = "loading" | "empty" | "no-match" | "unreadable" | "paged" | "stale-page" | "stale-export" | "export-error" | "unreadable-export";
+type RecordsCase = "loading" | "empty" | "no-match" | "unreadable" | "unreadable-run" | "paged" | "stale-page" | "stale-export" | "export-error" | "unreadable-export";
 const recordsCases: Record<RecordsCase, RegExp> = {
   loading: /Loading records…/u,
   empty: /No retained records yet/u,
   "no-match": /No records match this selection/u,
   unreadable: new RegExp(`run ${RECORD_RUN} \\(${RECORD_WORKFLOW}\\).*Open that run’s Logs`, "u"),
+  "unreadable-run": new RegExp(`run ${RECORD_RUN}\\. Open that run’s Logs`, "u"),
   paged: /101–101 of 101/u,
   "stale-page": /Records changed/u,
   "stale-export": /Records changed/u,
@@ -230,6 +231,7 @@ const recordsCases: Record<RecordsCase, RegExp> = {
 function recordsCaseRead(state: RecordsCase, query: DailyRecordsQuery): Promise<DailyRecordsWire> {
   if (state === "loading") return new Promise<never>(() => {});
   if (state === "unreadable") throw RECORDS_UNREADABLE;
+  if (state === "unreadable-run") throw RECORDS_UNREADABLE_RUN;
   if (state === "stale-page" && query.offset === 100) throw RECORDS_STALE;
   return Promise.resolve(dailyRecordsFixture(query, state === "empty" || state === "no-match" ? state : "records"));
 }
@@ -293,9 +295,9 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
     if (state.startsWith("unreadable")) {
       const reads = dailyRecords.mock.calls.length;
       const retry = host.querySelector<HTMLButtonElement>('[role="alert"] button');
-      assert.equal(retry?.textContent?.trim(), state === "unreadable" ? 'Retry' : 'Refresh selection');
+      assert.equal(retry?.textContent?.trim(), state === "unreadable-export" ? 'Refresh selection' : 'Retry');
       assert.equal(button('Open Logs'), undefined);
-      if (state === "unreadable") dailyRecords.mockImplementation(query => Promise.resolve(dailyRecordsFixture(query)));
+      if (state !== "unreadable-export") dailyRecords.mockImplementation(query => Promise.resolve(dailyRecordsFixture(query)));
       await act(async () => retry?.click());
       assert.equal(dailyRecords.mock.calls.length, reads + 1);
       assert.equal(document.activeElement, host.querySelector('[aria-label="Daily records"]'));

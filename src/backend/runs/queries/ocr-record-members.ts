@@ -15,6 +15,7 @@ import type { RunRecordService } from "../lifecycle/run-record-service.js";
 import { timelineCheckpointReference } from "../../../models/events/timeline.js";
 import { deriveStableUuid } from "../../../rules/identity/identifiers.js";
 import { checkpointLookupKey, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
+import type { WorkflowRecords } from "../../../workflow-kit/records-declaration.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { retainedField, readLookup, type AuthenticatedGroup } from "./ocr-record-source.js";
 import { runLink, runStatus, readingMember, pageFailureMembers, recordRows } from "./ocr-record-rows.js";
@@ -139,7 +140,7 @@ function recordGroups(repositories: AuthorityRepositories, source: RecordSource 
 }
 
 type PresentedOcr = { members: QueueRecordMembers; facts: DailyOcrFacts | undefined };
-type PresentationOptions = { resolve: WorkflowResolver; applyLookupVisibility: boolean; includeFacts?: boolean };
+type PresentationOptions = { records?: WorkflowRecords; resolve: WorkflowResolver; applyLookupVisibility: boolean; includeFacts?: boolean };
 
 function presentedFacts(includeFacts: boolean | undefined, args: Parameters<typeof dailyOcrFacts>[0]) {
   return includeFacts === true ? dailyOcrFacts(args) : undefined;
@@ -157,7 +158,7 @@ function publishedLookups(repositories: AuthorityRepositories, owner: RunRecord,
 }
 
 function readOcrRecordPresentation(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">,
-  runId: string, { resolve, applyLookupVisibility, includeFacts }: PresentationOptions): PresentedOcr | undefined {
+  runId: string, { resolve, applyLookupVisibility, includeFacts, records }: PresentationOptions): PresentedOcr | undefined {
   const existence = reader.read(runId);
   if (existence.state !== "present" || existence.disposition !== "live") throw new OcrReviewRefusedError();
   const owner = existence.run;
@@ -179,7 +180,7 @@ function readOcrRecordPresentation(repositories: AuthorityRepositories, reader: 
   }
   const review = currentReview(repositories, owner, source, reviewAuthority);
   const completed = completedIdentities(repositories, source, review);
-  const facts = presentedFacts(includeFacts, { repositories, owner, seed: source.seed, review, completed,
+  const facts = presentedFacts(includeFacts, { repositories, owner, seed: source.seed, review, completed, records,
     ...(includeFacts === true ? { publishedLookupRunIds: publishedLookups(repositories, owner, source) } : {}) });
   const members = recordRows({ owner, source, review, pages: pages?.group, lookupChildren, link, statusOf, applyLookupVisibility }, completed);
   return { members: QueueRecordMembersSchema.parse({ runIds, members: [...members, ...failures] }),
@@ -204,7 +205,7 @@ export function ocrHostRun(repositories: AuthorityRepositories, ocr: RunRecord):
   return host !== undefined && hostedOcrRun(repositories, host)?.envelope.runId === ocr.envelope.runId ? host : undefined;
 }
 
-type QueueInput = { repositories: AuthorityRepositories; reader: Pick<RunRecordService, "read">; includeFacts?: boolean };
+type QueueInput = { repositories: AuthorityRepositories; reader: Pick<RunRecordService, "read">; includeFacts?: boolean; records?: WorkflowRecords };
 type QueueContext = QueueInput & { resolve: WorkflowResolver; run: RunRecord; descriptor: AnyWorkflowDescriptor };
 
 function hostedPresentation(input: QueueInput, run: RunRecord, children: readonly RunRecord[], resolve: WorkflowResolver) {
@@ -213,7 +214,7 @@ function hostedPresentation(input: QueueInput, run: RunRecord, children: readonl
   if (descriptor === undefined) return undefined;
   if (run.envelope.workflow === "ocr") {
     const presented = readOcrRecordPresentation(repositories, input.reader, run.envelope.runId,
-      { resolve, applyLookupVisibility: true, includeFacts: input.includeFacts });
+      { resolve, applyLookupVisibility: true, includeFacts: input.includeFacts, records: input.records });
     return presented === undefined ? undefined : { presentation: presented.members,
       facts: presented.facts === undefined ? new Map<string, DailyOcrFacts>()
         : new Map<string, DailyOcrFacts>([[run.envelope.runId, presented.facts]]) };
@@ -236,10 +237,10 @@ export function readQueueRecordMembers(input: QueueInput, run: RunRecord, childr
   return hostedPresentation(input, run, children, resolve)?.presentation;
 }
 
-export function readQueueRecordPresentation(input: QueueInput, run: RunRecord, children: readonly RunRecord[], resolve: WorkflowResolver): {
+export function readQueueRecordPresentation(input: QueueInput, run: RunRecord, children: readonly RunRecord[], records: WorkflowRecords): {
   presentation: QueueRecordMembers; facts: ReadonlyMap<string, DailyOcrFacts>;
 } | undefined {
-  return hostedPresentation({ ...input, includeFacts: true }, run, children, resolve);
+  return hostedPresentation({ ...input, includeFacts: true, records }, run, children, records.resolve);
 }
 
 function hostedMembers(context: QueueContext, member: AuthenticatedGroup["children"][number]) {
@@ -254,7 +255,7 @@ function hostedMembers(context: QueueContext, member: AuthenticatedGroup["childr
   }
   const hasMembers = hasApprovedMembers(repositories, run, descriptor);
   const source = readOcrRecordPresentation(repositories, reader, member.child.envelope.runId,
-    { resolve, applyLookupVisibility: !hasMembers, includeFacts: context.includeFacts });
+    { resolve, applyLookupVisibility: !hasMembers, includeFacts: context.includeFacts, records: context.records });
   if (source === undefined) return [];
   const members = approval !== null && hasMembers
     ? approvedParentMembers({ repositories, reader, resolve, assertPublishedCheckpoint }, run, source.members, approval) : source.members;

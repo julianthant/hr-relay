@@ -130,7 +130,7 @@ export function dailyOcrRows(database: AuthorityDatabase, owner: RunRecord, chil
   const ownerProtected = dailyRecordIdentityRestricted(owner);
   try {
     const presented = present === undefined
-      ? readQueueRecordPresentation({ repositories: database.authority, reader: createTrustRunReader(database) }, owner, children, resolve)
+      ? readQueueRecordPresentation({ repositories: database.authority, reader: createTrustRunReader(database) }, owner, children, { ...records, resolve })
       : present(owner, children);
     if (presented === undefined) return [];
     const represented = representedRecords(children, owner, records);

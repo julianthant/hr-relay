@@ -132,7 +132,7 @@ function RecordsFailure({ failure, exporting, retry }: {
   if (failure.kind === "unreadable") {
     return <div role="alert" className="sv2-card flex items-center gap-2.5 border border-ui-stroke p-3 text-body text-ui-secondary">
       <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-        Couldn’t {exporting ? "export" : "load"} records for run {failure.runId} ({failure.workflow}). Open that run’s Logs.
+        Couldn’t {exporting ? "export" : "load"} records for run {failure.runId}{failure.workflow && ` (${failure.workflow})`}. Open that run’s Logs.
       </span>
       <Button size="sm" className="shrink-0" onClick={retry}>{action}</Button>
     </div>;

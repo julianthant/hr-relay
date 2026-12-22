@@ -384,7 +384,7 @@ it("keeps Queue members visible when Records cannot verify the build-review publ
     assert.equal(withheld, 0);
     assert.ok(ocrRows(f)[0]?.person);
     const rows = dailyOcrRows(f.database, f.parentRun, children, { day: f.clock.todayLocal(), keyOf, records: WORKFLOW_RECORDS,
-      present: (owner, members) => readQueueRecordPresentation(withoutPublication, owner, members, f.resolve) });
+      present: (owner, members) => readQueueRecordPresentation(withoutPublication, owner, members, { ...WORKFLOW_RECORDS, resolve: f.resolve }) });
     assert.equal(rows.length, 1);
     assert.deepEqual(rows.map(row => [row.person, row.unavailableReason]), [[null, "identity-not-verified"]]);
     assert.ok(withheld > 0);

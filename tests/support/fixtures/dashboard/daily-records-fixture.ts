@@ -18,6 +18,11 @@ export const RECORDS_UNREADABLE = new DashboardClientError({
   message: `Daily records could not read run ${RECORD_RUN} (${RECORD_WORKFLOW}). Open that run's Logs.`,
 });
 
+export const RECORDS_UNREADABLE_RUN = new DashboardClientError({
+  kind: "http", code: "DAILY_RECORDS_RUN_UNREADABLE", status: 500,
+  message: `Daily records could not read run ${RECORD_RUN}. Open that run's Logs.`,
+});
+
 function recordRow(query: DailyRecordsQuery, number: number) {
   return {
     id: `record-${number}`, workflowId: RECORD_WORKFLOW, day: query.from,

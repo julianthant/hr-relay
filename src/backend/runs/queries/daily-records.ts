@@ -7,7 +7,8 @@ import type { Clock } from "../../../rules/time/clock.js";
 import type { WorkflowRecords } from "../../../workflow-kit/records-declaration.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import { FingerprintSchema } from "../../../rules/identity/ids.js";
-import { DashboardSnapshotOvertakenError, SectionUnavailableError } from "../commands/refusals.js";
+import { storedRunFailure } from "../../storage/sqlite/authority-errors.js";
+import { DailyRecordsRunUnreadableError, DashboardSnapshotOvertakenError, SectionUnavailableError } from "../commands/refusals.js";
 import { dailyRecordsRangeLimit, readDailyRecordRows } from "./daily-records-population.js";
 import { dailyRecordsExportRows } from "../exports/daily-records-table.js";
 import { finishActivityRead } from "./activity-summaries.js";
@@ -141,16 +142,25 @@ export interface DailyRecordsReader {
   readExport?(request: DailyRecordsExportRequest, signal?: AbortSignal): DailyRecordsExportRow[] | Promise<DailyRecordsExportRow[]>;
 }
 
+function withNamedRunFailures<T>(database: AuthorityDatabase, read: () => T): T {
+  try { return database.withAuthorityReadSnapshot(read); }
+  catch (error) {
+    const detail = storedRunFailure(error, id => database.authority.runs.get(id)?.envelope.workflow);
+    if (detail !== undefined) throw new DailyRecordsRunUnreadableError(detail, error);
+    throw error;
+  }
+}
+
 export function createDailyRecordsReader(deps: ReaderDeps): DailyRecordsReader {
   return {
     read(query, signal) {
       signal?.throwIfAborted();
-      return deps.database.withAuthorityReadSnapshot(() =>
+      return withNamedRunFailures(deps.database, () =>
         finishActivityRead(readDailyRecords(deps, DailyRecordsQuerySchema.parse(query), false)));
     },
     readExport(request, signal) {
       signal?.throwIfAborted();
-      return deps.database.withAuthorityReadSnapshot(() =>
+      return withNamedRunFailures(deps.database, () =>
         finishActivityRead(readDailyRecordsExportRows(deps, DailyRecordsExportRequestSchema.parse(request), false)));
     },
   };

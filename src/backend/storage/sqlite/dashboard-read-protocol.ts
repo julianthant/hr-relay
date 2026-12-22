@@ -177,10 +177,13 @@ function cataloguedReadCause(error: Error): ReadCauseCode | undefined {
 export class ReadLaneReadError extends Error {
   constructor(message: string, readonly code?: ReadCauseCode) { super(message); this.name = "ReadLaneReadError"; }
 
-  static failure(error: unknown, nameRunFailures: boolean): { causeCode: ReadCauseCode; message: string } {
-    const detail = nameRunFailures ? storedRunFailure(error) : undefined;
-    if (detail !== undefined) return { causeCode: "DAILY_RECORDS_RUN_UNREADABLE",
-      message: `Daily records could not read run ${detail.runId} (${detail.workflow}). Open that run's Logs.` };
+  static failure(error: unknown, nameRunFailures: boolean, workflowOf?: (runId: string) => string | undefined): { causeCode: ReadCauseCode; message: string } {
+    const detail = nameRunFailures ? storedRunFailure(error, workflowOf) : undefined;
+    if (detail !== undefined) {
+      const { workflow } = detail;
+      return { causeCode: "DAILY_RECORDS_RUN_UNREADABLE",
+        message: `Daily records could not read run ${detail.runId}${workflow === undefined ? "" : ` (${workflow})`}. Open that run's Logs.` };
+    }
     return { causeCode: ReadLaneReadError.causeCode(error), message: error instanceof Error && error.message !== "" ? error.message : "read-lane-read-failed" };
   }
 

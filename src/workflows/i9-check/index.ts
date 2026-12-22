@@ -1,3 +1,4 @@
+import { ReadMatchOutcome } from "../../models/workflows/i9-check/read-match-outcome.js";
 import { ReadRetentionRow } from "../../models/workflows/i9-check/read-retention-row.js";
 import type { WorkflowRecordsDeclaration } from "../../workflow-kit/records-declaration.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
@@ -9,10 +10,18 @@ import { i9CheckReferenceCheckDefinition } from "./steps/reference-check/step.js
 import { i9CheckWorkflow } from "./workflow.js";
 
 const records: WorkflowRecordsDeclaration = {
-  subject: (run, result) => {
+  subject: (run, result, checkpoint) => {
     const parsed = result === undefined ? undefined : ReadRetentionRow.output.safeParse(result.result.value);
     if (parsed?.success === false) return { unavailableReason: "older-evidence-format" };
-    if (run.envelope.stepOmissions?.some(entry => entry.step === "person-match")) return { unavailableReason: "identity-not-verified" };
+    const omissions = run.envelope.stepOmissions;
+    if (omissions?.some(entry => entry.step === "person-match" && entry.facts.status === "found")) {
+      return { unavailableReason: "identity-not-verified" };
+    }
+    if (omissions?.some(entry => entry.step === "person-lookup")) {
+      const match = checkpoint("match-outcome", ReadMatchOutcome.output);
+      if (match.state === "older-format") return { unavailableReason: "older-evidence-format" };
+      if (match.state !== "available" || match.value.identity.status !== "found") return { unavailableReason: "identity-not-verified" };
+    }
     const identity = parsed?.data.identity;
     return identity?.status === "found" ? { eid: identity.eid, name: identity.name } : {};
   },

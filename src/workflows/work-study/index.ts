@@ -1,17 +1,17 @@
 import { WorkStudyInput } from "../../models/workflows/work-study/input.js";
 import { WorkStudyPlanSchema } from "../../models/workflows/work-study/read-transaction-plan.js";
-import { WorkStudyResultSchema } from "../../models/workflows/work-study/result.js";
+import { UcpathReadPayPathPosition } from "../../models/systems/ucpath/read-paypath-position.js";
 import type { ReadRecordsCheckpoint, RecordsSubject, WorkflowRecordsDeclaration } from "../../workflow-kit/records-declaration.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
 import { defineStepProof } from "../../workflow-kit/workflow-definition.js";
 import { workStudyReferenceCheckDefinition } from "./steps/reference-check/step.js";
-import { workStudyTransactionDefinition } from "./steps/transaction/step.js";
+import { TransactionResultSchema, workStudyTransactionDefinition } from "./steps/transaction/step.js";
 import { workStudyUcpathAuthDefinition } from "./steps/ucpath-auth/step.js";
 import { workStudyWorkflow } from "./workflow.js";
 
 function resultPlan(value: unknown) {
   if (value === undefined) return { parsed: undefined, plan: undefined };
-  const parsed = WorkStudyResultSchema.safeParse(value);
+  const parsed = TransactionResultSchema.safeParse(value);
   return { parsed, plan: parsed.success ? parsed.data.plan : undefined };
 }
 
@@ -29,7 +29,12 @@ function recordsSubject(input: unknown, value: unknown, checkpoint: ReadRecordsC
   const resultUnreadable = result.parsed !== undefined && !result.parsed.success;
   const storedOlder = stored !== undefined && stored.state === "older-format";
   if (inputUnreadable || resultUnreadable || storedOlder) return { unavailableReason: "older-evidence-format" };
-  if (plan === undefined) return { unavailableReason: "identity-not-verified" };
+  if (plan === undefined) {
+    const read = checkpoint("paypath-position", UcpathReadPayPathPosition.output);
+    if (read.state === "older-format") return { unavailableReason: "older-evidence-format" };
+    if (read.state === "absent") return { unavailableReason: "identity-not-verified" };
+    return { eid: read.value.emplId, name: read.value.displayedName, job: { kind: "position-number", number: read.value.position.positionNumber } };
+  }
   return { eid: plan.emplId, name: plan.name, job: { kind: "position-number", number: plan.current.positionNumber } };
 }
 

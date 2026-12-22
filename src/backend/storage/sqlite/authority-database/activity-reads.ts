@@ -18,7 +18,33 @@ import { CURRENT_RUN_SETTLEMENT_SQL, type readRunSettlementRow } from "../run-se
 import { runStateFactFromRow } from "../run-state-facts.js";
 import type { createRunSummaries } from "../run-summaries.js";
 import type { ArtifactOutboxStorageRecord } from "../storage-records.js";
-import type { ActivityRunPageConnection } from "./activity-run-pages.js";
+import type { DatabaseSync } from "node:sqlite";
+import { namedRead } from "../authority-errors.js";
+import { readActivityRuns as readPagedActivityRuns, type ActivityPage, type ActivityPageSources } from "./activity-run-pages.js";
+import { dailyRecordsGroupSql } from "../run-summaries.js";
+
+type ActivityRunPageConnection = Omit<ActivityPageSources, "readPage"> & Readonly<{
+  prepare: DatabaseSync["prepare"];
+  runIndex(index: "runs_day_idx" | "runs_workflow_day_idx"): string;
+}>;
+
+function readActivityPageRows(connection: Pick<ActivityRunPageConnection, "prepare" | "runIndex">, from: string, to: string, page?: ActivityPage) {
+  const { after, dailyGroup } = page ?? {};
+  const group = dailyGroup === undefined ? "" : `AND (${dailyRecordsGroupSql}) ${dailyGroup.workflow === null ? "<>''" : "IN (?, '!')"}`;
+  const groupArgs = dailyGroup === undefined ? [] : [dailyGroup.edges, ...(dailyGroup.workflow === null ? [] : [dailyGroup.workflow])];
+  return (page === undefined
+    ? connection.prepare(`SELECT * FROM runs ${connection.runIndex("runs_day_idx")}
+            WHERE local_day BETWEEN ? AND ? ORDER BY workflow,local_day,id`).all(from, to)
+    : connection.prepare(`SELECT r.* FROM runs AS r ${connection.runIndex("runs_workflow_day_idx")}
+            WHERE workflow=? AND local_day<=? AND ${after === undefined ? "local_day>=?" : "(local_day,id)>(?,?)"}
+            ${group} ORDER BY local_day,id LIMIT ?`).all(page.workflow, to, ...after ?? [from], ...groupArgs, page.limit))
+    .map(row => namedRead(dailyGroup !== undefined, row.id, row.workflow,
+      () => ({ run: runRecordFromRow(row), localDay: z.iso.date().parse(row.local_day) })));
+}
+
+export function readActivityRuns(connection: ActivityRunPageConnection, from: string, to: string, page?: ActivityPage) {
+  return readPagedActivityRuns({ ...connection, readPage: (lower, upper, selection) => readActivityPageRows(connection, lower, upper, selection) }, from, to, page);
+}
 
 export type ApplicationActivity = Readonly<{
   runs: PredecessorRunRecord[];
