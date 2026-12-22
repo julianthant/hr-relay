@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { onbaseImportKey, OnbaseSavedDocumentSchema, OnbaseTargetSchema } from "../../../../models/systems/onbase/import-document.js";
+import { OnbaseCommitImport } from "../../../../models/systems/onbase/upload-import.js";
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
 import { savedObservationSource } from "../../../../models/task/write-safety.js";
 import { deriveSchemaHash, type SchemaBoundCanonicalValue } from "../../../../models/validation/schema-bound-value.js";
@@ -39,12 +41,33 @@ function recordReaders(saved: SavedAnswerProof) {
   return { matches, matchesProof, sources };
 }
 
-export function requireUnclaimedRecord(
-  repositories: Pick<WriteSequencerRepositories, "runCheckpoints" | "writeIntents">, saved: SavedAnswerProof,
-): void {
+type SavedRepositories = Pick<WriteSequencerRepositories, "runCheckpoints" | "writeIntents">;
+
+function requireDistinctOnbaseImport({ runCheckpoints, writeIntents }: SavedRepositories, saved: SavedAnswerProof) {
+  if (saved.commitContract.id !== OnbaseCommitImport.id) return;
+  const proof = OnbaseSavedDocumentSchema.parse(saved.proof);
+  const targetSchemaHash = deriveSchemaHash(OnbaseTargetSchema, "output");
+  for (const other of writeIntents.listBySystem("onbase", "unresolved")) {
+    if (other.status !== "attempting" && other.status !== "parked") throw new Error("onbase-intent-not-unresolved");
+    if (other.writeIntentId === saved.intent.writeIntentId || other.taskId !== OnbaseCommitImport.id
+      || !other.idempotencyKey.startsWith(`onbase:${proof.ucpathId}|emergency-contact|`)) continue;
+    const targets = runCheckpoints.listByRunAttempt(other.workflowId, other.itemId, other.runId, other.runAttempt)
+      .filter(row => row.nodeId === "source-page" && row.output.schemaHash === targetSchemaHash
+        && Date.parse(row.writtenAt) <= Date.parse(other.fencedAt))
+      .map(row => OnbaseTargetSchema.parse(row.output.value))
+      .filter(target => onbaseImportKey(target) === other.idempotencyKey);
+    if (targets.length === 0) throw new SavedAnswerRefusedError("Relay could not identify the PDF page of another unresolved OnBase import for this employee.");
+    if (targets.some(target => target.pageSha256 === proof.pageSha256)) {
+      throw new SavedAnswerRefusedError("Another unresolved OnBase import matches this employee and PDF page.");
+    }
+  }
+}
+
+export function requireUnclaimedRecord(repositories: SavedRepositories, saved: SavedAnswerProof): void {
   const { intent } = saved;
   const { matches, matchesProof, sources } = recordReaders(saved);
-  const owned = repositories.writeIntents.listSettledBySystem(intent.system).some(other => {
+  requireDistinctOnbaseImport(repositories, saved);
+  const owned = repositories.writeIntents.listBySystem(intent.system, "settled").some(other => {
     if (other.writeIntentId === intent.writeIntentId) return false;
     return other.status === "committed" ? matchesProof(other.completionProof)
       : other.status === "observed-present" && matchesProof(other.observedProof);
@@ -67,7 +90,7 @@ export function requireUnclaimedRecord(
 export function requireNoEarlierAttestation(repositories: Pick<WriteSequencerRepositories, "writeIntents">, saved: SavedAnswerProof): void {
   if (saved.commitContract.writeSafety.savedRecovery === undefined) return;
   const { matchesProof } = recordReaders(saved);
-  const owned = repositories.writeIntents.listSettledBySystem(saved.intent.system).some(other => other.status === "committed"
+  const owned = repositories.writeIntents.listBySystem(saved.intent.system, "settled").some(other => other.status === "committed"
     && other.writeIntentId !== saved.intent.writeIntentId && matchesProof(other.completionProof)
     && repositories.writeIntents.getPublication(other.writeIntentId)?.ledger.proofSource === "operator-attestation");
   if (owned) throw new Error("The record is already owned by a write the operator confirmed. The write stays parked.");

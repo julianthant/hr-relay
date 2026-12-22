@@ -168,8 +168,8 @@ type DependencyRepository = Readonly<{
 type WriteIntentRepository = Readonly<{
   getPublication(id:string): ConfirmationPublication | undefined;
   authenticatedDeletion(runId:string, publication:ConfirmationPublication): boolean;
-  listByBusinessKey(system: unknown, digest: unknown): readonly z.infer<typeof WriteIntentRecordSchema>[]; listSettledBySystem(system: string): readonly z.infer<typeof WriteIntentRecordSchema>[];
-
+  listByBusinessKey(system: unknown, digest: unknown): readonly z.infer<typeof WriteIntentRecordSchema>[];
+  listBySystem(system: string, settlement: "settled" | "unresolved"): readonly z.infer<typeof WriteIntentRecordSchema>[];
   listAttemptingByItem(input: unknown): readonly z.infer<typeof WriteIntentRecordSchema>[];
   recordObservedPresent(input: unknown): PermanentWriteResolution;
   fenceAttempt(input: unknown): PermanentWriteResolution;

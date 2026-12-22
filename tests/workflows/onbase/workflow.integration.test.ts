@@ -14,16 +14,18 @@ import { projectStartRows, projectStartSteps, resolveStartStepOmissions, startRo
 import { createOnbaseDriver } from "../../../src/backend/systems/onbase/driver/interpreter.js";
 import { extractOnbasePage } from "../../../src/backend/systems/onbase/tasks/read-source-page.js";
 import { createWriteSequencer } from "../../../src/backend/runtime/writes/write-sequencer.js";
+import { requireUnclaimedRecord } from "../../../src/backend/runtime/writes/write-sequencer/saved-answer-recovery.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
 import { projectRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { logPlainText } from "../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import { handOffStepOmissions } from "../../../src/dashboard/surfaces/run-start/run-start-omission-model.js";
 import { startRowsOf } from "../../../src/dashboard/surfaces/run-start/run-steps-model.js";
-import { ONBASE_EXAMPLE_INPUT, OnbaseInputSchema, OnbaseTargetSchema } from "../../../src/models/systems/onbase/import-document.js";
+import { onbaseImportKey, ONBASE_EXAMPLE_INPUT, ONBASE_EXAMPLE_PROOF, OnbaseInputSchema, OnbaseTargetSchema } from "../../../src/models/systems/onbase/import-document.js";
 import { OnbaseCommitImport } from "../../../src/models/systems/onbase/upload-import.js";
 import { RunDryRunPreviewResultSchema } from "../../../src/models/run/result.js";
 import type { StepOmissions } from "../../../src/models/workflow/step-omission.js";
 import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
+import { deriveIdempotencyKeyDigest, WriteIntentRecordSchema } from "../../../src/rules/write-safety/write-safety.js";
 import type { AnyWorkflowDescriptor } from "../../../src/workflow-kit/workflow.js";
 import { queuedRunFixture } from "../../support/fixtures/backend/queued-run.js";
 import { canonicalChildExecution } from "../../support/helpers/backend/canonical-child-execution.js";
@@ -108,6 +110,27 @@ function omittedReceipt(descriptor: AnyWorkflowDescriptor, fixture: Awaited<Retu
 it("onbase/dry-run — runs the registered child through the real executor and stops after preparation", () => runOnbase("dry-run"));
 it("onbase/committed — runs one import through the real executor and sequencer with a durable result", () => runOnbase("committed"));
 it("onbase/unknown — parks a lost Import acknowledgement without another click", () => runOnbase("lost-acknowledgement"));
+
+it("refuses to claim a saved PDF that matches another unresolved OnBase import", async () => {
+  const { database, intents } = await runOnbase("lost-acknowledgement");
+  const other = intents[0];
+  assert.ok(other?.status === "parked");
+  const { runCheckpoints } = database.authority;
+  const source = runCheckpoints.listByRunAttempt(other.workflowId, other.itemId, other.runId, other.runAttempt)
+    .find(checkpoint => checkpoint.nodeId === "source-page");
+  const target = OnbaseTargetSchema.parse(source?.output.value);
+  const proof = { ...ONBASE_EXAMPLE_PROOF, pageSha256: target.pageSha256 };
+  const idempotencyKey = onbaseImportKey({ ...target, document: { ...target.document, sha256: "f".repeat(64) } });
+  const intent = WriteIntentRecordSchema.parse({ ...other, writeIntentId: "12340000-0000-4000-8000-000000000001",
+    idempotencyKey, idempotencyKeyDigest: deriveIdempotencyKeyDigest("onbase", idempotencyKey) });
+  assert.ok(intent.status === "parked");
+  assert.throws(() => requireUnclaimedRecord(database.authority, { commitContract: OnbaseCommitImport, intent, proof }),
+    /Another unresolved OnBase import matches this employee and PDF page/u);
+  assert.deepEqual(database.authority.writeIntents.get(other.writeIntentId), other);
+  assert.doesNotThrow(() => requireUnclaimedRecord(database.authority, {
+    commitContract: OnbaseCommitImport, intent, proof: { ...proof, pageSha256: "a".repeat(64) },
+  }));
+});
 
 it("shows a dry run whose page OnBase already holds as done and already filed in Logs", async () => {
   const { run, runId, stored, database, clock, stateRoot, resolve, reader, profile, actions } = await runOnbase("already-filed");
