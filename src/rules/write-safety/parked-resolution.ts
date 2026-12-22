@@ -131,3 +131,18 @@ export function authenticateAuditedParkedWriteResolution(attempt: unknown, comma
 export function acceptsRecheckTransactionId(completion: AnyCommitTaskContract["writeSafety"]["completion"]): boolean {
   return completion.kind !== "receipt" && completion.verify.taskId === "ucpath/verify-termination";
 }
+
+export function savedAnswerFenceRefusal({ writeSafety, intent, probePolicy, sourceBound }: Readonly<{
+  writeSafety: AnyCommitTaskContract["writeSafety"];
+  intent: Extract<WriteIntentRecord, { status: "parked" }>;
+  probePolicy: string;
+  sourceBound: boolean;
+}>): string | undefined {
+  if (writeSafety.attemptAttribution === undefined && writeSafety.savedRecovery === undefined
+    && !acceptsRecheckTransactionId(writeSafety.completion)) return "Relay cannot confirm this write from its read.";
+  if (intent.occurrence !== undefined) return "This is an authorized repeat, so the record could be from an earlier write.";
+  if (sourceBound) return "This run is a source-bound repeat, so the record could be from an earlier write.";
+  if (intent.generation !== 1) return "The write was fenced again after an earlier attempt.";
+  if (probePolicy !== "always") return "The original attempt could start without a complete pre-write read.";
+  return undefined;
+}

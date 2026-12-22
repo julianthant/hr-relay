@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { settledSaveDecisions } from "../../../../src/backend/runs/decisions/decision-answer.js";
-import { requireSavedAnswerFence } from "../../../../src/backend/runtime/writes/write-sequencer/saved-answer-recovery.js";
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-lifecycle-outcome.js";
 import { savedObservationSource, type SavedRecordIdentity } from "../../../../src/models/task/write-safety.js";
 import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
 import { observationLeafPaths } from "../../../../src/models/events/data-observation-origin.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { deriveIdempotencyKeyDigest, WriteIntentRecordSchema } from "../../../../src/rules/write-safety/write-safety.js";
+import { savedAnswerFenceRefusal } from "../../../../src/rules/write-safety/parked-resolution.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import {
   absentProbeEvidence, matchingWriteCommit, WriteFixtureProofSchema, unknownProbeVerdict, WRITE_FIXTURE_EID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID,
@@ -30,23 +30,23 @@ function identifyReceipt(proof: ReturnType<typeof WriteFixtureProofSchema.parse>
   return ["ucpath", "synthetic-write", proof.documentNumber ?? "", proof.transactionId];
 }
 
-function unattributedCommit(afterRead: () => void = () => undefined) {
+function unattributedCommit(afterRead: () => void = () => undefined, optedIn = true) {
   const { id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example } = matchingWriteCommit(false);
   const { completion, idempotency, matchesRetainedProof } = writeSafety;
   return defineTaskContract({ id, title, effect, input, output, errorCodes, subject, scenarios, example,
-    writeSafety: { completion, idempotency, savedRecovery: {
+    writeSafety: { completion, idempotency, ...(optedIn ? { savedRecovery: {
       membership: "complete-and-stable", identify: identifyReceipt, observations: [
         savedObservationSource(WriteFixtureProofSchema, proof => [identifyReceipt(proof)]),
       ],
-    }, matchesRetainedProof: (request, proof) => {
+    } } : {}), matchesRetainedProof: (request, proof) => {
       afterRead();
       return matchesRetainedProof?.(request, proof) === true;
     } } });
 }
 
-async function parkedWorld(afterRead?: () => void, optedIn = true) {
-  const commit = optedIn ? unattributedCommit(afterRead) : matchingWriteCommit(false);
-  const { descriptor } = prerequisiteWriteFixture("always-rerun", () => String(WRITE_FIXTURE_EID), commit);
+async function parkedWorld(afterRead?: () => void, optedIn = true, replay: "checkpoint" | "always-rerun" = "always-rerun") {
+  const commit = unattributedCommit(afterRead, optedIn);
+  const { descriptor } = prerequisiteWriteFixture(replay, () => String(WRITE_FIXTURE_EID), commit);
   const h = await roundTrip(descriptor, undefined, descriptor, commit);
   assert.equal((await h.park()).outcomes[0]?.state, "parked-write");
   const original = parkedIntent(h.database);
@@ -129,7 +129,9 @@ describe("the operator's Saved answer", () => {
     [1, "on-retry", false, /without a complete pre-write read/u],
   ] as const)("refuses fence generation %s, policy %s, source-bound %s when absence is unproved", async (generation, probePolicy, sourceBound, reason) => {
     const { original } = await parkedWorld();
-    assert.throws(() => requireSavedAnswerFence({ commitContract: unattributedCommit(), intent: { ...original, generation }, probePolicy, sourceBound }), reason);
+    const refusal = savedAnswerFenceRefusal({ writeSafety: unattributedCommit().writeSafety, intent: { ...original, generation }, probePolicy, sourceBound });
+    assert.ok(refusal !== undefined);
+    assert.match(refusal, reason);
   });
 
   it("never settles a match when the command carries no Saved answer", async () => {
@@ -156,7 +158,7 @@ describe("the operator's Saved answer", () => {
   });
 
   it("reads nothing when the original input cannot be confirmed", async () => {
-    const { h, original, request, assertHeld } = await parkedWorld();
+    const { h, original, request, assertHeld } = await parkedWorld(undefined, true, "checkpoint");
     const checkpoints = h.database.authority.runCheckpoints;
     const earlier = checkpoints.listByItem(original.workflowId, original.itemId).find(({ nodeId }) => nodeId === "eligible");
     assert.ok(earlier);

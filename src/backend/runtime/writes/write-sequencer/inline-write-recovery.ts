@@ -6,7 +6,7 @@ import { hasProtectedTransactionInput } from "../../../../models/write-safety/pr
 import { IsoInstantSchema, type ActorId, type IsoInstant } from "../../../../rules/identity/ids.js";
 import { idempotencyKeyDigestReference } from "../../../../rules/redaction/redaction.js";
 import { canonicalJsonStringify, JsonValueSchema, type JsonValue } from "../../../../rules/validation/canonical-json.js";
-import { isFreshParkedWriteAbsence } from "../../../../rules/write-safety/parked-resolution.js";
+import { isFreshParkedWriteAbsence, savedAnswerFenceRefusal } from "../../../../rules/write-safety/parked-resolution.js";
 import { deriveWriteBindingProofDigest, type WriteAttemptRecord, type WriteAuthorityReason, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { rethrowIfOwnerLost, RunLifecycleRefusedError } from "../../../runs/lifecycle/run-record-service.js";
 import type { WriteIntentParkCode } from "../../../storage/sqlite/write-commit-contracts.js";
@@ -16,7 +16,7 @@ import { flushSettlementDiagnostics } from "../../execution/settlement-diagnosti
 import { isFreshOccurrenceProof } from "../../gates/repeat-proof.js";
 import type { RuntimeProbeVerdict } from "../idempotency-probe.js";
 import { rebuildCommitInput } from "../write-resolution-binding.js";
-import { requireSavedAnswerFence, SavedAnswerRefusedError } from "./saved-answer-recovery.js";
+import { SavedAnswerRefusedError } from "./saved-answer-recovery.js";
 import { proofFromPresentProbe, type createTransactionProbe } from "./transaction-probe.js";
 import { authorityExceptionDetail, authorityReason, PostFenceWriteFailure } from "./write-failure.js";
 import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
@@ -78,6 +78,7 @@ function presentAuthority(input: InlineRecoveryInput, proof: unknown) {
   const plainCheck = intent.status === "parked" && intent.recheck !== undefined && absenceOperator === undefined && savedAnswer !== true;
   if (plainCheck) return undefined;
   if (provesOriginalAttempt(input, proof)) return "recovery-probe" as const;
+  if (commitContract.writeSafety.attemptAttribution !== undefined) return undefined;
   return savedAnswer === true && intent.status === "parked" && intent.recheck !== undefined
     && commitContract.writeSafety.savedRecovery !== undefined ? "operator-attestation" as const : undefined;
 }
@@ -242,7 +243,9 @@ async function readOriginalAttempt(
   if (recheckKeyDigest !== undefined && recheckKeyDigest !== intent.idempotencyKeyDigest) throw new Error("parked-write-recheck-target-drift");
   const run = requireReadOwner(repositories, input);
   if (intent.status === "parked" && savedAnswer === true) {
-    requireSavedAnswerFence({ commitContract, intent, probePolicy: context.node.probePolicy, sourceBound: run.envelope.sourceBound !== undefined });
+    const refusal = savedAnswerFenceRefusal({ writeSafety: commitContract.writeSafety, intent, probePolicy: context.node.probePolicy,
+      sourceBound: run.envelope.sourceBound !== undefined });
+    if (refusal !== undefined) throw new SavedAnswerRefusedError(refusal);
   }
   const boundInput = intent.status === "attempting" ? bindAttemptingRead(repositories, input, run)
     : absenceOperator !== undefined || savedAnswer === true

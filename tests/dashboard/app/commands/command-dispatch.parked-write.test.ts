@@ -31,7 +31,8 @@ describe("parked-write command composition and projection", () => {
     const check = descriptor("recheck-write");
     const requestOf = (action: typeof check) => {
       const composed = composeCommandRequest(action, target, { ...context, parkedWrite: { ...parked, actions: [action] } });
-      assert.equal(composed.state, "ready"); if (composed.state !== "ready") return undefined;
+      assert.equal(composed.state, "ready");
+      if (composed.state !== "ready") return undefined;
       return DashboardCommandRequestSchema.parse(composed.request);
     };
     const plain = requestOf(check);

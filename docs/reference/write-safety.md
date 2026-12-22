@@ -331,8 +331,8 @@ Recovery settles a write only when one of these holds:
 
 When a contract declares attribution and the Saved answer names an ID, both must hold.
 
-A present result under `resolve-write-absent`
-contradicts the operator and also parks.
+A present result under `resolve-write-absent` contradicts the operator and parks unless the contract
+independently proves attribution to the original attempt.
 
 The third case records the operator's confirmation. Relay proves matching membership and retains the
 operator as the source of the confirmation. Its rules are:

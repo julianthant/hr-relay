@@ -9,7 +9,7 @@ contactEffectIdentity, UcpathContactEffectProofSchema,
 UcpathContactPlanSchema, UcpathContactWriteTargetSchema, UCPATH_CONTACT_REFUSAL_CODES, type UcpathContactSet
 } from "./emergency-contacts.js";
 function identifyContacts(set: UcpathContactSet): SavedRecordIdentity[] {
-  return set.observation === "persisted" ? set.rows.flatMap(row => row.kind === "contact"
+  return set.observation === "persisted" ? set.rows.flatMap<SavedRecordIdentity>(row => row.kind === "contact"
     ? [["ucpath", "emergency-contact", set.emplId, contactEffectIdentity(row.effect)]] : []) : [];
 }
 

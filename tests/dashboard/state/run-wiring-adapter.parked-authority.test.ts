@@ -215,7 +215,8 @@ describe("served parked-write Logs decisions", () => {
     await act(async () => h.state?.onDecision?.(write.writeIntentId, action, answer));
     assert.equal(sent.length, 0); assert.equal(confirmations.length, 1);
     const expected = write.actions.find(action => action.kind === "command" && action.command === verb
-      && action.confirmsSaved === (verb === "recheck-write" ? true : undefined)); assert.ok(expected?.kind === "command");
+      && action.confirmsSaved === (verb === "recheck-write" ? true : undefined));
+    assert.ok(expected?.kind === "command");
     assert.deepEqual(confirmations[0].pending.action, expected);
     await act(async () => confirmations[0].send());
     assert.equal(sent.length, 1);

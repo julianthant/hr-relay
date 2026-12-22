@@ -4,11 +4,9 @@ import { savedObservationSource } from "../../../../models/task/write-safety.js"
 import { deriveSchemaHash, type SchemaBoundCanonicalValue } from "../../../../models/validation/schema-bound-value.js";
 import { BrowserSystemIdSchema } from "../../../../rules/identity/ids.js";
 import { canonicalJsonStringify, type JsonValue } from "../../../../rules/validation/canonical-json.js";
-import { acceptsRecheckTransactionId } from "../../../../rules/write-safety/parked-resolution.js";
 import { probeVerdictSchema, TransactionOutcomeSchema, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import type { WriteSequencerRepositories } from "./write-sequencer-ports.js";
 
-type ParkedIntent = Extract<WriteIntentRecord, { status: "parked" }>;
 type SavedAnswerProof = Readonly<{ commitContract: AnyCommitTaskContract; intent: Extract<WriteIntentRecord, { status: "attempting" | "parked" }>; proof: JsonValue }>;
 
 export class SavedAnswerRefusedError extends Error {
@@ -16,25 +14,6 @@ export class SavedAnswerRefusedError extends Error {
     super(`${detail} The write stays parked.`);
     this.name = "SavedAnswerRefusedError";
   }
-}
-
-function supportsSavedAnswer(commitContract: AnyCommitTaskContract): boolean {
-  return commitContract.writeSafety.savedRecovery !== undefined || acceptsRecheckTransactionId(commitContract.writeSafety.completion);
-}
-
-export function requireSavedAnswerFence({ commitContract, intent, probePolicy, sourceBound }: Readonly<{
-  commitContract: AnyCommitTaskContract;
-  intent: ParkedIntent;
-  probePolicy: string;
-  sourceBound: boolean;
-}>): void {
-  const detail = !supportsSavedAnswer(commitContract) ? "Relay cannot confirm this write from its read."
-    : intent.occurrence !== undefined ? "This is an authorized repeat, so the record could be from an earlier write."
-    : sourceBound ? "This run is a source-bound repeat, so the record could be from an earlier write."
-    : intent.generation !== 1 ? "The write was fenced again after an earlier attempt."
-    : probePolicy !== "always" ? "The original attempt could start without a complete pre-write read."
-    : undefined;
-  if (detail !== undefined) throw new SavedAnswerRefusedError(detail);
 }
 
 const IdentitySchema = z.tuple([BrowserSystemIdSchema, z.string().min(1), z.string().min(1), z.string().min(1)]);
@@ -84,7 +63,6 @@ export function requireUnclaimedRecord(
   });
   if (prior) throw new SavedAnswerRefusedError("Relay found a record indistinguishable from one it read before this write was sent.");
 }
-
 
 export function requireNoEarlierAttestation(repositories: Pick<WriteSequencerRepositories, "writeIntents">, saved: SavedAnswerProof): void {
   if (saved.commitContract.writeSafety.savedRecovery === undefined) return;
