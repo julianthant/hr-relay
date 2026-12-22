@@ -284,12 +284,13 @@ when it changes what the operator should do.
 
 ### Failures, warnings and toasts
 
-- A failure of a list, page or panel is `FailureNotice`: one strip with a small triangle, the first
-  sentence, which wraps and is never cut off (the full text is its hover title), an optional second
-  line with one short detail, at most one small secondary button and an optional dismiss X. A refused
-  file above the Assistant composer shows every sentence, because the next one says which files work.
-  It has no red fill and no code
-  (`ds/primitives/failure-notice.tsx`).
+- A failure of a list, page or panel is `FailureNotice`: one strip with a small triangle, one short
+  sentence that says what failed and, without a button, one next step. The whole text shows and
+  wraps, with no hover title. It can add one short detail line, one small secondary button and a
+  dismiss X. A button replaces the step it repeats: Retry drops "Try again." It has no red fill and
+  no code (`ds/primitives/failure-notice.tsx`).
+- A failed refresh that keeps the loaded logs is a small warning tag, "Couldn't refresh logs", where
+  the Refreshing tag shows.
 - A sample dashboard shows one small `ReadOnlyTag` beside the page title: `PageHeading` in Settings,
   the Queue header, and Checks in Start run. Its tooltip says "Sample dashboard" and opens on hover
   and focus. It covers every dimmed control on the page: add no banner, second sentence or list of
