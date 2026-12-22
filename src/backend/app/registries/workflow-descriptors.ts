@@ -50,7 +50,8 @@ export function workflowQueueCapabilities(workflowId: string): Readonly<{
 
 type RecordsRegistration = Readonly<{ definition: Pick<AnyWorkflowDefinition, "id">; records?: WorkflowRecordsDeclaration }>;
 
-export function createWorkflowRecords(registrations: readonly (RecordsRegistration & Readonly<{ proofs?: readonly RecordsRegistration[] }>)[]): WorkflowRecords {
+export function createWorkflowRecords(registrations: readonly (RecordsRegistration & Readonly<{ proofs?: readonly RecordsRegistration[] }>)[],
+  standalone: readonly Pick<RecordsRegistration, "definition">[] = []): WorkflowRecords {
   const declared = registrations.flatMap((registration): RecordsRegistration[] => [registration, ...registration.proofs ?? []])
     .flatMap(({ definition, records }) => records === undefined ? [] : [{ id: String(definition.id), records }]);
   const declarations = new Map(declared.map(({ id, records }) => [id, records]));
@@ -60,10 +61,11 @@ export function createWorkflowRecords(registrations: readonly (RecordsRegistrati
     edges: Object.freeze(declared.flatMap(({ id, records }) => (records.members ?? [])
       .map(({ workflow, edge, group = id }) => Object.freeze({ owner: id, member: workflow, edge, group })))),
     uploads: Object.freeze(declared.flatMap(({ records }) => records.upload ?? [])),
+    workbooks: Object.freeze(standalone.map(({ definition }) => definition.id)),
   });
 }
 
-export const WORKFLOW_RECORDS = createWorkflowRecords(WORKFLOW_REGISTRATIONS);
+export const WORKFLOW_RECORDS = createWorkflowRecords(WORKFLOW_REGISTRATIONS, [...PUBLIC_WORKFLOWS, ...ASSISTANT_ONLY_WORKFLOWS]);
 
 export function descriptorSetHash(fingerprints: readonly string[]): Fingerprint {
   return FingerprintSchema.parse(

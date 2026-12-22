@@ -1,4 +1,4 @@
-import { DailyRecordsExportRequestSchema } from "../../../../models/dashboard/daily-records.js";
+import { DAILY_RECORDS_EXPORT_EMPTY, DailyRecordsExportRequestSchema } from "../../../../models/dashboard/daily-records.js";
 import { SectionUnavailableError } from "../../../runs/commands/refusals.js";
 import type { DailyRecordsReader } from "../../../runs/queries/daily-records.js";
 import { downloadDailyRecords } from "../../../runs/exports/daily-records-download.js";
@@ -20,7 +20,7 @@ export function registerDailyRecordsRoute(app: DashboardApp, records: DailyRecor
     const request = DailyRecordsExportRequestSchema.safeParse(body);
     if (!request.success) return c.json(wireError("SCHEMA_INVALID", "Select a workflow, valid dates and the current selection digest.", false), 400);
     const rows = await records.readExport(request.data, c.req.raw.signal);
-    if (rows.length === 0) throw new SectionUnavailableError("No retained daily records match this selection.");
+    if (rows.length === 0) throw new SectionUnavailableError(DAILY_RECORDS_EXPORT_EMPTY);
     return downloadDailyRecords(rows, request.data);
   });
 }

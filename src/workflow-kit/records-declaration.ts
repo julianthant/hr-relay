@@ -37,4 +37,5 @@ export type WorkflowRecords = Readonly<{
   resolve: (workflowId: string) => AnyWorkflowDescriptor | undefined;
   edges: readonly Readonly<{ owner: string; member: string; edge: string; group: string }>[];
   uploads: readonly RecordsUploadProof[];
+  workbooks: readonly DailyRecord["workflowId"][];
 }>;

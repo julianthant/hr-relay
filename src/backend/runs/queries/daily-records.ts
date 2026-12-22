@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { DAILY_RECORDS_MAX_ROWS, DAILY_RECORDS_PAGE_SIZE, DailyRecordsExportRequestSchema, DailyRecordsQuerySchema, DailyRecordsSelectionSchema, DailyRecordsWireSchema,
+import { DAILY_RECORDS_EXPORT_EMPTY, DAILY_RECORDS_MAX_ROWS, DAILY_RECORDS_PAGE_SIZE, DailyRecordsExportRequestSchema, DailyRecordsQuerySchema, DailyRecordsSelectionSchema, DailyRecordsWireSchema,
   type DailyRecord, type DailyRecordsExportRequest, type DailyRecordsExportRow, type DailyRecordsQuery, type DailyRecordsWire } from "../../../models/dashboard/daily-records.js";
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -17,13 +17,14 @@ type SelectionSource = Pick<DailyRecordsWire, "today" | "coverage"> & {
   sourceIdentity: string;
   generation: number;
   personKey: string;
+  workbooks: WorkflowRecords["workbooks"];
   label: (workflow: string) => string;
 };
 
 type RunCount = DailyRecordsWire["workflows"][number]["days"][number] & Pick<DailyRecord, "workflowId">;
 
-function worksheets(counts: readonly RunCount[], label: SelectionSource["label"]) {
-  const byWorkflow = new Map<DailyRecord["workflowId"], Omit<RunCount, "workflowId">[]>();
+function worksheets(counts: readonly RunCount[], { workbooks, label }: Pick<SelectionSource, "workbooks" | "label">) {
+  const byWorkflow = new Map<DailyRecord["workflowId"], Omit<RunCount, "workflowId">[]>(workbooks.map(workflowId => [workflowId, []]));
   for (const { workflowId, day, records } of counts) {
     const days = byWorkflow.get(workflowId) ?? [];
     days.push({ day, records });
@@ -63,7 +64,7 @@ export function readDailyRecordsSelection(source: SelectionSource, query: DailyR
   const identified = rows.filter(row => row.identityRestricted !== true && row.person !== null).length;
   return DailyRecordsWireSchema.parse({
     schemaVersion: 1, today: source.today, coverage: source.coverage, selection, selectionDigest, month,
-    workflows: worksheets(counts, source.label), offset,
+    workflows: worksheets(counts, source), offset,
     totals: { records: rows.length, distinctPeople: people.size, identified,
       unidentified: rows.length - identified - restricted - olderFormat - notVerified, restricted, olderFormat, notVerified },
     nextOffset: nextOffset < rows.length ? nextOffset : null,
@@ -76,10 +77,9 @@ type ReaderDeps = SnapshotDeps & { labels: Readonly<Record<string, string>> };
 
 const dailyRecordsFuture = "Daily records are available through today.";
 const dailyRecordsExportLimit = `This export exceeds the daily records limit of ${DAILY_RECORDS_MAX_ROWS.toLocaleString("en-US")} source runs or rows. Select a shorter date range.`;
-const dailyRecordsExportEmpty = "No retained daily records match this selection.";
 
 export const dailyRecordsRefusalMessages: readonly string[] = [
-  dailyRecordsFuture, dailyRecordsRangeLimit, dailyRecordsExportLimit, dailyRecordsExportEmpty,
+  dailyRecordsFuture, dailyRecordsRangeLimit, dailyRecordsExportLimit, DAILY_RECORDS_EXPORT_EMPTY,
 ];
 
 function dailyRecordsSnapshot({ database, clock, personKey, sourceIdentity, records }: SnapshotDeps, query: DailyRecordsQuery) {
@@ -113,8 +113,13 @@ export function* readDailyRecords(deps: ReaderDeps, query: DailyRecordsQuery, ch
     saved = { key, records, navigation, selected: checkedDailyRecordsSelection(snapshot, query, population) };
     selectedSnapshots.set(database, saved);
   }
-  return readDailyRecordsSelection({ ...snapshot, coverage: saved.navigation.coverage,
-    label: id => Object.hasOwn(labels, id) ? labels[id] : "Unavailable workflow" }, query, saved.selected, saved.navigation.counts);
+  return readDailyRecordsSelection({ ...snapshot, coverage: saved.navigation.coverage, workbooks: records.workbooks,
+    label: id => Object.hasOwn(labels, id) ? labels[id] : records.resolve(id)?.label ?? "Unavailable workflow" }, query, saved.selected, saved.navigation.counts);
+}
+
+function exportedRows(rows: readonly DailyRecord[]) {
+  if (rows.length === 0) throw new SectionUnavailableError(DAILY_RECORDS_EXPORT_EMPTY);
+  return dailyRecordsExportRows(rows);
 }
 
 export function* readDailyRecordsExportRows(deps: SnapshotDeps, { selection, scope }: DailyRecordsExportRequest, chunked: boolean) {
@@ -123,12 +128,11 @@ export function* readDailyRecordsExportRows(deps: SnapshotDeps, { selection, sco
   try {
     const visible = checkedDailyRecordsSelection(snapshot, selection,
       yield* readDailyRecordRows(deps.database, { from, to, workflow }, snapshot, chunked)).rows;
-    if (visible.length === 0) throw new SectionUnavailableError(dailyRecordsExportEmpty);
-    if (scope !== "workbook") return dailyRecordsExportRows(visible);
+    if (scope !== "workbook") return exportedRows(visible);
     const workbook = yield* readDailyRecordRows(deps.database,
       { from: "0000-01-01", to: snapshot.today, workflow }, snapshot, chunked);
     checkedDailyRecordsSelection(snapshot, selection, workbook.filter(row => row.day >= from && row.day <= to));
-    return dailyRecordsExportRows(selectDailyRecordRows(workbook, selection));
+    return exportedRows(selectDailyRecordRows(workbook, selection));
   } catch (error) {
     if (error instanceof SectionUnavailableError && error.message === dailyRecordsRangeLimit) {
       throw new SectionUnavailableError(dailyRecordsExportLimit);

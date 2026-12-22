@@ -40,7 +40,8 @@ it("exports authorized display fields and preserves spreadsheet text", async () 
   const csv = await downloadDailyRecords(rows, request);
   expect(csv.headers.get("content-disposition")).toBe('attachment; filename="daily-records.csv"');
   const contents = await csv.text();
-  expect(contents).toContain("2026-08-03,'007e2,pending,1,' \t=1+2,identified,position-number,'00123456,Emergency Contact · page 1");
+  expect(contents).toMatch(/^Pacific day,Workflow,Result,/u);
+  expect(contents).toContain("2026-08-03,'007e2,Pending,1,' \t=1+2,identified,position-number,'00123456,Emergency Contact · page 1");
   expect(contents).toContain("employment-record-number,'0002,");
   expect(contents).toContain("older evidence format");
   expect(contents).toContain("identity not verified");
@@ -51,6 +52,7 @@ it("exports authorized display fields and preserves spreadsheet text", async () 
   const xlsx = await downloadDailyRecords(rows, { ...request, format: "xlsx" });
   const sheets = await readXlsxFile(Buffer.from(await xlsx.arrayBuffer()));
   expect(sheets[0]?.sheet).toBe(row.day);
-  expect(sheets[0]?.data[1]?.slice(0, 9)).toEqual([row.day, "007e2", "pending", 1, "=1+2", "identified", "position-number", "00123456", "Emergency Contact · page 1"]);
+  expect(sheets[0]?.data[0]?.[2]).toBe("Result");
+  expect(sheets[0]?.data[1]?.slice(0, 9)).toEqual([row.day, "007e2", "Pending", 1, "=1+2", "identified", "position-number", "00123456", "Emergency Contact · page 1"]);
   expect(sheets[0]?.data[2]?.slice(6, 8)).toEqual(["employment-record-number", "0002"]);
 });
