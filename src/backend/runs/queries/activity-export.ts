@@ -1,4 +1,5 @@
 import type { ActivityReportWire } from "../../../models/dashboard/activity.js";
+import { ACTIVITY_CLEAN_COMPLETION_LABEL } from "../../../models/dashboard/activity-totals.js";
 import {
   activityErrorRatePercent,
   activityReportCaveats,
@@ -19,7 +20,7 @@ function reportTotals(report: ActivityReportWire) {
     row(["Runs in range", report.totalRuns]),
     row(["Terminal runs", report.terminalRuns]),
     row(["Still open", report.inFlightRuns]),
-    row(["Read back", report.completion.readBack]),
+    row([ACTIVITY_CLEAN_COMPLETION_LABEL, report.completion.readBack]),
     row(["Warnings", report.completion.warnings]),
     row(["Warnings unread", report.completion.warningsUnknown]),
     row([
@@ -60,7 +61,7 @@ function workflowRows(report: ActivityReportWire) {
     row(["By workflow"]),
     row([
       "Workflow", "Code", "Label", "Category", "Runs",
-      "Read back", "Warnings", "Unread", "Failed", "Cancelled", "Partial", "Open",
+      ACTIVITY_CLEAN_COMPLETION_LABEL, "Warnings", "Unread", "Failed", "Cancelled", "Partial", "Open",
       "Needs attention", "Typical time: successful root mean (ms)", "Successful roots measured", "Successful roots unmeasured",
     ]),
     ...report.workflows.map((workflow) => row([
@@ -121,11 +122,11 @@ function reportBreakdowns(report: ActivityReportWire) {
   ]);
 
   blocks.push([
-    row(["Write ledger — what was actually filed"]),
-    row(["A separate authority from every total above; confirmed entries survive Archive transfer and remain until explicit owner deletion."]),
+    row(["Write ledger — recorded settlements"]),
+    row(["Totals include Relay-verified and operator-confirmed settlements. Entries survive Archive transfer and remain until explicit owner deletion."]),
     row(["System", "Entries", "Production", "Test instance"]),
     ...(report.ledger.systems.length === 0
-      ? [row(["No ledger entries. Nothing in this report's reach filed anything into a real HR system."])]
+      ? [row(["No recorded write settlements in this report."])]
       : report.ledger.systems.map((line) => row([line.system, line.entries, line.prod, line.test]))),
   ]);
   return blocks;

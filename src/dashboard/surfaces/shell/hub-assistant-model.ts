@@ -3,20 +3,37 @@ import { useDashboardClient } from '../../state/client-context-model.js';
 import { useSpreadsheetWiringAdapter } from '../../state/spreadsheet-wiring-adapter.js';
 import { spreadsheetChatRegistrationPort, type SpreadsheetFileReference } from '../spreadsheets/spreadsheet-chat-registration-model.js';
 import { spreadsheetSaveMatches } from '../spreadsheets/spreadsheet-editor-model.js';
-import type { ComposerDraft } from './composer-model.js';
+import type { ComposerDraft, ComposerDraftPort } from './composer-model.js';
 import { readAssistantAttachment, type AssistantConversation, type AssistantConversationPort, type AssistantFile, type AssistantPorts } from './assistant-panel-model.js';
 import type { AssistantHistory } from '../assistant/assistant-history-model.js';
 
 type HubAssistantSessionOptions = Readonly<{ onTitle?: (title: string) => void; initialTitle?: string; retainedDraft?: { read(): string; retain(text: string): void } }>;
 
+function createSessionDraft(retainedDraft: HubAssistantSessionOptions['retainedDraft']): ComposerDraftPort {
+  let draft: ComposerDraft = { text: retainedDraft?.read() ?? '', files: [] };
+  const listeners = new Set<(draft: ComposerDraft) => void>();
+  return {
+    read: () => draft,
+    retain(next) {
+      if (draft.text === next.text && draft.files === next.files) return;
+      draft = next;
+      retainedDraft?.retain(next.text);
+      for (const listener of listeners) listener(next);
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
+}
+
 export function createHubAssistantSession(id: string, adapter: ReturnType<typeof useSpreadsheetWiringAdapter>['adapter'], { onTitle, initialTitle, retainedDraft }: HubAssistantSessionOptions = {}) {
   let conversation: AssistantConversation = { id, title: initialTitle ?? 'New chat', files: [] };
   let renamedTitle: string | undefined;
-  let draft: ComposerDraft = { text: retainedDraft?.read() ?? '', files: [] };
   const registry = spreadsheetChatRegistrationPort(adapter);
   const references = new Map<string, SpreadsheetFileReference>();
   return {
-    draft: { read: () => draft, retain(next: ComposerDraft) { draft = next; retainedDraft?.retain(next.text); } },
+    draft: createSessionDraft(retainedDraft),
     autoTitle(title: string) {
       if (conversation.title !== 'New chat') return;
       renamedTitle = title.trim(); conversation = { ...conversation, title: renamedTitle }; onTitle?.(conversation.title);

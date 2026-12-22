@@ -60,6 +60,10 @@ export const DASHBOARD_ERRORS = Object.freeze({
     "This workflow is not available to select.",
     EmptyParametersSchema,
   ),
+  DAILY_RECORDS_RUN_UNREADABLE: catalogEntry(
+    "Daily records could not read a run. Open that run's Logs.",
+    EmptyParametersSchema,
+  ),
   SESSIONS_UNAVAILABLE: catalogEntry(
     "Sessions are unavailable.",
     EmptyParametersSchema,

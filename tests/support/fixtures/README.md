@@ -51,6 +51,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/i9-check-start.ts` | admitted synthetic I-9 PDF pages, review snapshots and source coordinates |
 | `fixtures/advisory-prompt-fixtures.ts` | advisory prompt fixtures |
 | `fixtures/cross-date-search-corpus.ts` | cross date search corpus |
+| `fixtures/daily-records-evidence.ts` | Synthetic Daily Records receipts, checkpoints and retained run inputs. |
 | `fixtures/dashboard/diagnostic-jpeg-fixture.ts` | diagnostic jpeg fixture |
 | `fixtures/dashboard/fixture-activity.ts` | fixture activity |
 | `fixtures/dashboard/fixture-bootstrap.ts` | fixture bootstrap |
