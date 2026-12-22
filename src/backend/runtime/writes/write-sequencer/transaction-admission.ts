@@ -212,6 +212,15 @@ export function validateReviewWrite(
   validateSettledCheckpoint({ authority }, { context, commitContract, commitInput, stored, envelope, ...identity });
 }
 
+function requireNoDriftedUnresolvedAttempt(deps: AdmissionDeps, input: Admission, keyDigest: string) {
+  const { envelope, node } = input;
+  const path = `${envelope.traceId}/${node.id}/prepare`;
+  const drifted = deps.authority.authority.writeIntents.listByRun(envelope.runId).some(intent =>
+    (intent.status === "attempting" || intent.status === "parked") && intent.runAttempt === envelope.attempt
+    && intent.bindingProof.afterPrepareSpanPath === path && intent.idempotencyKeyDigest !== keyDigest);
+  if (drifted) throw new Error("The transaction target changed after its original attempt. Resolve the existing write before continuing.");
+}
+
 async function decideExistingWrite(deps: AdmissionDeps, ports: AdmissionPorts, input: Admission, identity: PermanentWriteKey) {
   const { context, commitContract, commitInput, envelope, recheck, absenceOperator } = input;
   const { system, key, keyDigest } = identity;
@@ -344,6 +353,7 @@ export async function admitTransaction(deps: AdmissionDeps, ports: AdmissionPort
   if (recheck !== undefined && (payPathRecheck || recheck.intent.idempotencyKeyDigest !== keyDigest)) {
     return completed(await ports.recoverOwnIntent({ context, commitContract, commitInput, intent: recheck.intent, recheckKeyDigest: keyDigest }));
   }
+  requireNoDriftedUnresolvedAttempt(deps, input, keyDigest);
   assertOccurrenceConsent(deps, input, identity);
   if (replay !== undefined) {
     return completed(await ports.settledWriteReuse.replaySettledCheckpoint({

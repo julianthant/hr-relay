@@ -126,6 +126,16 @@ async function repairRun(input: {
   }
 }
 
+const STORAGE_UPGRADE_FLAGS = ["--machine-control", "--plan", "--json"];
+export function parseMachineControlFlags(flags: readonly string[]) {
+  if (!flags.includes("--machine-control")) return undefined;
+  const invalid = flags.find(flag => !STORAGE_UPGRADE_FLAGS.includes(flag));
+  if (invalid !== undefined || new Set(flags).size !== flags.length) {
+    return { refusal: { output: `unsupported storage upgrade argument: ${invalid ?? "duplicate"}\n${STORAGE_USAGE}`, exitCode: 2 } };
+  }
+  return { plan: flags.includes("--plan"), json: flags.includes("--json") };
+}
+
 function settingKey(error: unknown): string | undefined {
   const candidateKey = error instanceof Error ? /\{ key: ([A-Za-z0-9.*_-]+) \}/u.exec(error.message)?.[1] : undefined;
   return candidateKey !== undefined && SETTINGS_CATALOG.some((row) => row.key === candidateKey
@@ -145,14 +155,20 @@ function upgradeFailure(error: unknown, json: boolean): StorageCommandOutcome {
 }
 
 async function upgradeCommand(isolation: RuntimeIsolation, rest: readonly string[], clock: Clock, admission: RuntimeAdmission): Promise<StorageCommandOutcome> {
+  const machine = parseMachineControlFlags(rest);
+  if (machine?.refusal !== undefined) return machine.refusal;
   for (let index = 0; index < rest.length; index += 1) {
     const argument = rest[index];
-    if (argument === "--plan" || argument === "--json" || argument === "--machine-control") continue;
+    if (STORAGE_UPGRADE_FLAGS.some(flag => flag === argument)) continue;
     return { output: `unsupported storage upgrade argument: ${argument ?? "missing"}\n${STORAGE_USAGE}`, exitCode: 2 };
   }
   const operation = admission.machine.acquireOfflineMaintenance();
   try {
-    if (rest.includes("--machine-control")) return await upgradeMachine(rest, admission, clock, operation);
+    if (machine !== undefined) {
+      const outcome = await upgradeMachine(machine, admission, clock);
+      operation.release();
+      return outcome;
+    }
     const { upgradeStorage } = await import("../../storage/maintenance/upgrade.js");
     const report = await upgradeStorage(profileBrowserClosure, admission,{ stateRoot: admission.stateRoot,
       processLockRoot: join(offlineMaintenanceWorkspace(operation), isolation.processLockRoot), plan: rest.includes("--plan") }, { clock, restore: operation });
@@ -173,21 +189,14 @@ async function upgradeCommand(isolation: RuntimeIsolation, rest: readonly string
   }
 }
 
-async function upgradeMachine(rest: readonly string[], admission: RuntimeAdmission, clock: Clock,
-  operation: ReturnType<RuntimeAdmission["machine"]["acquireOfflineMaintenance"]>): Promise<StorageCommandOutcome> {
-  const allowed = new Set(["--machine-control", "--plan", "--json"]);
-  if (rest.some((argument) => !allowed.has(argument)) || new Set(rest).size !== rest.length) {
-    operation.release();
-    return { output: `unsupported storage upgrade argument: ${rest.find((argument) => !allowed.has(argument)) ?? "duplicate"}\n${STORAGE_USAGE}`, exitCode: 2 };
-  }
+async function upgradeMachine({ plan, json }: Readonly<{ plan: boolean; json: boolean }>, admission: RuntimeAdmission, clock: Clock): Promise<StorageCommandOutcome> {
   const { upgradeStoppedMachineControl } = await import("../../storage/maintenance/upgrade.js");
   const { composeStoppedControlCredentialInventory } = await import("../../app/composition/profile-credential-inventory.js");
   const { hostConfigFacts } = await import("../../../models/config/host-display.js");
   const { workerBootstrapEnvironment } = await import("../../../models/config/secrets.js");
-  const report = await upgradeStoppedMachineControl(admission, { plan: rest.includes("--plan"), hostFacts: hostConfigFacts(workerBootstrapEnvironment()) },
+  const report = await upgradeStoppedMachineControl(admission, { plan, hostFacts: hostConfigFacts(workerBootstrapEnvironment()) },
     { clock, composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
-  operation.release();
-  return { output: rest.includes("--json") ? JSON.stringify(report) : `storage upgrade: machine-control ${report.state} (${String(report.profileCount)} profiles)\nruntime access: ${report.runtimeAccess}${report.state === "planned" ? "\nBrowser closure will be checked when the upgrade runs." : ""}`, exitCode: 0 };
+  return { output: json ? JSON.stringify(report) : `storage upgrade: machine-control ${report.state} (${String(report.profileCount)} profiles)\nruntime access: ${report.runtimeAccess}${report.state === "planned" ? "\nBrowser closure will be checked when the upgrade runs." : ""}`, exitCode: 0 };
 }
 
 export async function composeStorageCommand(

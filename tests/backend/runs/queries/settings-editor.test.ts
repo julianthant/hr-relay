@@ -1,12 +1,17 @@
+import { Hono } from "hono";
+import type { DashboardApp } from "../../../../src/backend/transports/http/routes/api-types.js";
+import { registerSettingsRoutes } from "../../../../src/backend/transports/http/routes/settings.js";
+import { LaunchSettingsWireSchema } from "../../../../src/models/dashboard/settings-editor.js";
 import assert from "node:assert/strict";
 import { describe,it } from "vitest";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { buildSettingsEditor } from "../../../../src/backend/runs/queries/settings-editor.js";
 import { createProtectedSettingsRuntimeReader } from "../../../../src/backend/runtime/settings/settings-runtime.js";
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
-import { initialProtectedStoreRecord } from "../../../../src/models/config/protected-settings.js";
+import { initialProtectedStoreRecord, ProtectedSettingsReadbackSchema } from "../../../../src/models/config/protected-settings.js";
 import { initialSettingsFileRecord,settingsRuntimeIdentity } from "../../../../src/models/config/settings.js";
 import { StoredConfigSchema } from "../../../../src/models/config/snapshot.js";
+import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
@@ -61,4 +66,43 @@ describe("complete Settings catalog projection", () => {
     assert.deepEqual(absent.sections.flatMap(section => section.leaves).filter(leaf => leaf.path.startsWith("annualDates.")).map(leaf => leaf.path), ["annualDates.FY2027.jobEndDate"]);
     assert.equal(absent.sections.flatMap(section => section.leaves).find(leaf => leaf.path.startsWith("annualDates."))?.validity, "unset");
   });
+});
+
+it("serves only presence and runtime status from the launch Settings view", async () => {
+  const { deps } = fixture();
+  const entry = { valueId: "a1111111-1111-4111-8111-111111111111", updatedAt: IsoInstantSchema.parse("2026-09-13T12:00:00.000Z") };
+  const record = { entries: {
+    ucpathUserId: { ...entry, value: "synthetic-launch-user" },
+    ucpathPassword: { ...entry, valueId: "a2222222-2222-4222-8222-222222222222", value: "synthetic-launch-password" },
+  } };
+  const facts = { ...deps.protectedSettings.read(), readback: ProtectedSettingsReadbackSchema.parse({ revision: 2, entries: {
+    ucpathUserId: { ...entry, present: true as const },
+    ucpathPassword: { ...entry, valueId: record.entries.ucpathPassword.valueId, present: true as const },
+    sharepointOnboardingRosterUrl: { present: false },
+  } }) };
+  let valueReads = 0;
+  const app: DashboardApp = new Hono();
+  registerSettingsRoutes(app, { settingsEditor: { ...deps,
+    protectedSettings: { read: () => {
+      valueReads += 1;
+      return { ...facts, record };
+    } },
+    readProtectedPresence: () => [
+      { name: "ucpathUserId", present: true },
+      { name: "ucpathPassword", present: true },
+      { name: "sharepointOnboardingRosterUrl", present: false },
+    ],
+  } });
+  const response = await app.request("/api/v1/settings/editable?view=launch");
+  assert.equal(response.status, 200);
+  const body = await response.text();
+  assert.equal(/synthetic-launch|valueId|updatedAt/u.test(body), false);
+  assert.equal(valueReads, 0);
+  const launch = LaunchSettingsWireSchema.parse(JSON.parse(body));
+  assert.equal(launch.runtimeStatus.state, "current");
+  assert.deepEqual(launch.protectedSettings, { state: "available", entries: [
+    { name: "ucpathUserId", present: true },
+    { name: "ucpathPassword", present: true },
+    { name: "sharepointOnboardingRosterUrl", present: false },
+  ] });
 });

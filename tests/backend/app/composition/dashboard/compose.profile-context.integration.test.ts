@@ -32,7 +32,7 @@ async function fixture() {
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-10-21T12:00:00.000Z"));
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
   const runtime = composeProfileRuntime({ admission: f.machine, clock, hostFacts: { primaryDisplay: null } });
-  const signIn = () => runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+  const signIn = () => runtime.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
   const active = signIn(); assert.equal(active.state, "active");
   if (active.state !== "active") throw new Error("synthetic active profile required");
   const input = { lifetimeLock: f.lifetime, admission: f.machine, profile: { runtime, token: active.token }, repoRoot: f.workspace, clock,
@@ -117,7 +117,7 @@ for (const problem of ["absent", "stale", "foreign", "logged-out"] as const) it(
     if (problem === "stale") assert.equal(f.signIn().state, "active");
     if (problem === "logged-out") {
       await f.runtime.logout.drainForLogout(f.active.token);
-      const logout = f.runtime.storage.session.logOut(f.active.token, { at: f.clock.now().toISOString() });
+      const logout = f.runtime.storage.settlement.beginErasure(f.active.token, { at: f.clock.now().toISOString() });
       assert.equal(logout.state, "cancelling");
       await f.runtime.logout.awaitClosurePreparation(f.active.profileId);
     }

@@ -1,7 +1,7 @@
 import { createDashboardClient, createRowStore, type DashboardClient, type RowStoreWriter } from "../../../../src/dashboard/client/index.js";
 import { mergeSettingsPatch, derivePersistedSettingsFingerprint, type SettingsPatch } from "../../../../src/models/config/settings.js";
-import { PROTECTED_SETTINGS_SCHEMA_HASH, type ProtectedSettingsName } from "../../../../src/models/config/protected-settings.js";
-import { EditableSettingsWireSchema, type EditableSettingsWire } from "../../../../src/models/dashboard/settings-editor.js";
+import { PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsNameSchema, type ProtectedSettingsName } from "../../../../src/models/config/protected-settings.js";
+import { EditableSettingsWireSchema, LaunchSettingsWireSchema, type EditableSettingsWire } from "../../../../src/models/dashboard/settings-editor.js";
 import { SettingsCommandRequestSchema, ProtectedSettingsCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import baseDocument from "./settings-story-document.json" with { type: "json" };
 
@@ -18,7 +18,7 @@ const CREDENTIAL_IDS: Readonly<Record<ProtectedSettingsName, string>> = {
 
 export type SettingsRead = "answer" | "never" | "fail" | "fail-once" | "hold-later";
 export type SettingsSave = "applied" | "restart" | "replayed" | "conflict" | "rejected" | "lost" | "never";
-export type SettingsCredentials = "saved" | "empty" | "unavailable";
+export type SettingsCredentials = "saved" | "username-only" | "empty" | "unavailable";
 
 export interface SettingsStoryServerOptions {
   readonly read?: SettingsRead;
@@ -28,6 +28,7 @@ export interface SettingsStoryServerOptions {
 }
 
 export interface SettingsStoryServer {
+  readonly fetchImpl: (url: string, init?: RequestInit) => Promise<Response>;
   readonly client: DashboardClient;
   readonly commands: readonly unknown[];
   readonly rows: RowStoreWriter;
@@ -42,7 +43,8 @@ function settingsState(options: SettingsStoryServerOptions) {
   return {
     read, save, credentials, settings, saved: new Map<string, unknown>(),
     revision: 2, restart: options.runtime === "restart-required", credentialRevision: 2,
-    stored: new Map<ProtectedSettingsName, string>(credentials === "saved" ? [["ucpathUserId", "jordan.lee"], ["ucpathPassword", "story-password"]] : []),
+    stored: new Map<ProtectedSettingsName, string>(credentials === "saved" ? [["ucpathUserId", "jordan.lee"], ["ucpathPassword", "story-password"]]
+      : credentials === "username-only" ? [["ucpathUserId", "jordan.lee"]] : []),
     reads: 0, answered: false, commands: new Array<unknown>(), rows: createRowStore(),
   };
 }
@@ -122,15 +124,25 @@ function saveCredentials(state: SettingsState, entries: ReturnType<typeof Protec
       [name, stored.has(name) ? { present: true, valueId: CREDENTIAL_IDS[name], updatedAt: UPDATED_AT } : { present: false }])) });
 }
 
+export function launchSettingsFixture({ runtimeStatus, protectedSettings }: EditableSettingsWire) {
+  return LaunchSettingsWireSchema.parse({
+    runtimeStatus,
+    protectedSettings: runtimeStatus.state !== "current" || protectedSettings.state !== "available" ? { state: "unknown" } : {
+      state: "available", entries: ProtectedSettingsNameSchema.options.map(name => ({ name, present: protectedSettings.readback.entries[name].present })),
+    },
+  });
+}
+
 export function settingsStoryServer(options: SettingsStoryServerOptions = {}): SettingsStoryServer {
   const state = settingsState(options);
   const { read, rows, commands } = state;
   const fetchImpl = async (url: string, init?: RequestInit): Promise<Response> => {
-    const { pathname } = new URL(url);
+    const { pathname, searchParams } = new URL(url);
+    if (pathname === "/api/v1/settings/editable" && searchParams.get("view") === "launch") return json(launchSettingsFixture(documentOf(state)));
     if (pathname === "/api/v1/settings/editable") return readSettings(state);
     if (pathname === "/api/v1/commands" && typeof init?.body === "string") return saveSettings(state, init.body);
     return json({ code: "NOT_SERVED" }, 404);
   };
   if (read === "answer" || read === "hold-later") rows.apply([{ model: "settings", key: "editable", value: { state: "available", value: documentOf(state) } }]);
-  return { client: createDashboardClient({ baseUrl: BASE_URL, fetchImpl }), commands, rows };
+  return { fetchImpl, client: createDashboardClient({ baseUrl: BASE_URL, fetchImpl }), commands, rows };
 }

@@ -7,16 +7,15 @@ import type { RunDetailQueryDeps } from "../queries/run-detail-types.js";
 
 export type DecisionAnswerer = (commandId: string, option: Readonly<{ id: string; label: string }>, at: string) => DecisionAnswerWire;
 
-/** Who answered: the stored command's actor, named by the one local profile; an assistant source answers on that person's behalf. */
-export function decisionAnswerer(commands: Pick<AuthorityRepositories["commands"], "get">, operatorName: () => string): DecisionAnswerer {
+export function decisionAnswerer(commands: Pick<AuthorityRepositories["commands"], "get">, operatorName: () => string | undefined): DecisionAnswerer {
   return (commandId, option, at) => {
     const command = commands.get(commandId);
     if (command === undefined) throw new Error(`DECISION_ANSWER_COMMAND_MISSING: ${commandId}`);
     if (command.requestedBy !== LOCAL_OPERATOR_ACTOR_ID) throw new Error(`DECISION_ANSWER_ACTOR_UNKNOWN: ${command.requestedBy}`);
-    const name = operatorName();
+    const name = operatorName(), person = name === undefined ? {} : { name };
     const evidence = command.type === "recheck-write" ? command.payload.assistantEvidence : undefined;
     return DecisionAnswerWireSchema.parse({ optionId: option.id, label: option.label, at,
-      actor: command.source.startsWith("assistant") ? { kind: "assistant", onBehalfOf: { name } } : { kind: "person", name },
+      actor: command.source.startsWith("assistant") ? { kind: "assistant", onBehalfOf: person } : { kind: "person", ...person },
       ...(evidence === undefined ? {} : { evidence: { runId: evidence.runId, day: evidence.day } }) });
   };
 }
@@ -26,7 +25,7 @@ export function settledAssistantSaveDecision({ writeIntents, writeAttempts, comm
   writeAttempts: Pick<AuthorityRepositories["writeAttempts"], "get">;
   commands: Pick<AuthorityRepositories["commands"], "get">;
   commandAudits: Pick<AuthorityRepositories["commandAudits"], "get">;
-}>, run: RunRecord, operatorName: () => string): RunDecisionWire | undefined {
+}>, run: RunRecord, operatorName: () => string | undefined): RunDecisionWire | undefined {
   const intent = writeIntents.listByRun(run.envelope.runId).find(candidate => candidate.status === "committed"
     && candidate.taskId === "ucpath/create-termination" && candidate.runAttempt === run.envelope.attempt
     && candidate.resolution?.decision === "present");

@@ -1,3 +1,4 @@
+import { composeHistoricalRuntime } from "../../../support/helpers/backend/historical-runtime.js";
 import { createDuoBrowserFocus } from "../../../../src/backend/runtime/browser/native-browser-focus.js";
 import { stageFastDuoExtension } from "../../../../src/backend/runtime/browser/fast-duo-extension.js";
 import { PROFILE_ENROLLMENT_EXTENSION_MODE } from "../../../../src/models/config/duo-credential-store.js";
@@ -18,7 +19,6 @@ import { createProfileOnboardingDuoProvider, duoScreenSnapshot } from "../../../
 import type { DraftDuoBrowserOwner } from "../../../../src/backend/profiles/onboarding-duo.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
-import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { openDashboardLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
@@ -81,12 +81,12 @@ for (const pendingClose of [false, true]) it(pendingClose
       return context;
     } },
   });
-  const profile = composeProfileRuntime({ admission: machine,  hostFacts: { primaryDisplay: null }, clock: systemClock,
+  const profile = composeHistoricalRuntime({ admission: machine,  hostFacts: { primaryDisplay: null }, clock: systemClock,
     onboardingDuo: { ...provider, async showBrowser(draft) {
       owner = draft;
       await provider.showBrowser(draft);
     } } });
-  const draft = profile.storage.session.signUp(withFixtureUcpath({ firstName: "Synthetic", lastName: "Operator", email: "synthetic-user@ucsd.edu", password: "synthetic-password", createdAt: systemClock.now().toISOString() }));
+  const draft = profile.historical.signUp(withFixtureUcpath({ firstName: "Synthetic", lastName: "Operator", email: "synthetic-user@ucsd.edu", password: "synthetic-password", createdAt: systemClock.now().toISOString() }));
   assert.equal(draft.state, "onboarding"); if (draft.state !== "onboarding") throw new Error("fixture draft required");
   const read = () => profile.storage.session.readOnboarding(draft.token, draft.operationId);
   const finishManualSignIn = async (action: Promise<unknown>): Promise<void> => {
@@ -269,8 +269,8 @@ for (const scenario of ["software", "abort", "timeout"] as const) it(`real enrol
       return context;
     } },
   });
-  const profile = composeProfileRuntime({ admission: machine, hostFacts: { primaryDisplay: null }, clock: systemClock, onboardingDuo: provider });
-  const draft = profile.storage.session.signUp(withFixtureUcpath({ firstName: "Synthetic", lastName: "Enrollment", email: "synthetic-enrollment@ucsd.edu",
+  const profile = composeHistoricalRuntime({ admission: machine, hostFacts: { primaryDisplay: null }, clock: systemClock, onboardingDuo: provider });
+  const draft = profile.historical.signUp(withFixtureUcpath({ firstName: "Synthetic", lastName: "Enrollment", email: "synthetic-enrollment@ucsd.edu",
     password: "synthetic-enrollment-password", createdAt: systemClock.now().toISOString() }));
   assert.equal(draft.state, "onboarding");
   if (draft.state !== "onboarding") throw new Error("synthetic draft missing");
@@ -424,12 +424,12 @@ it("copy enrollment clicks the owned Duo tab after arming and records the Fast D
       return context;
     } },
   });
-  const profile = composeProfileRuntime({ admission: machine, hostFacts: { primaryDisplay: null }, clock: systemClock, onboardingDuo: provider });
+  const profile = composeHistoricalRuntime({ admission: machine, hostFacts: { primaryDisplay: null }, clock: systemClock, onboardingDuo: provider });
   let opening: ReturnType<typeof profile.storage.session.openOnboardingPortal> | undefined;
   try {
-    const fields = { firstName: "Synthetic", lastName: "Copy", email: "synthetic-copy@fixture-mail.example.org", password: "synthetic-copy-password",
+    const fields = { firstName: "Synthetic", lastName: "Copy",
       ucpathUsername: "synthetic-copy@ucsd.edu", ucpathPassword: "synthetic-copy-ucpath-password", createdAt: systemClock.now().toISOString() };
-    const draft = profile.storage.session.signUp(fields);
+    const draft = profile.historical.signUp(fields);
     if (draft.state !== "onboarding") throw new Error("fixture draft required");
     opening = profile.storage.session.openOnboardingPortal(draft.token, draft.operationId);
     void opening.catch(() => undefined);

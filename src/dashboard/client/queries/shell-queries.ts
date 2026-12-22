@@ -50,7 +50,7 @@ export function createShellQueries(transport: DashboardTransport): ShellQueries 
     },
 
     async environment(signal?: AbortSignal): Promise<DashboardEnvironment> {
-      return parseOrThrow(DashboardEnvironmentSchema, "GET /api/v1/environment", await transport.requestJson("/api/v1/environment", { signal }));
+      return parseOrThrow(DashboardEnvironmentSchema, "GET /api/v1/environment", await transport.requestJson("/api/v1/environment", signal === undefined ? undefined : { signal }));
     },
 
     async searchRuns(input: CrossDateSearchQueryInput, signal?: AbortSignal): Promise<CrossDateSearchPage> {

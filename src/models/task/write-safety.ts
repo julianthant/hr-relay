@@ -2,6 +2,7 @@ import { z } from "zod";
 import { NegativeSettlementPolicySchema, probeVerdictSchema } from "../../rules/write-safety/write-safety-primitives.js";
 import type { JsonValue } from "../../rules/validation/canonical-json.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
+import { ErrorCatalogCodeSchema, type ErrorCatalogCode } from "../failures/error-catalog.js";
 import { TaskIdSchema } from "../../rules/identity/ids.js";
 
 type IsAny<Value> = 0 extends (1 & Value) ? true : false;
@@ -75,6 +76,17 @@ export interface WriteSafety<
 > {
   readonly completion: CompletionCheck<Output, Proof>;
   readonly matchesRetainedProof?: (input: z.output<Input>, proof: z.output<Proof>) => boolean;
+  readonly attemptAttribution?: (evidence: Readonly<{
+    input: z.output<Input>;
+    proof: z.output<Proof>;
+    attempt: Readonly<{ writeAttemptId: string; generation: number; fencedAt: string; bindingProofDigest: string }>;
+  }>) => boolean;
+  readonly currentPresence?: Readonly<{
+    scope: "every-reuse" | "prior-run";
+    failureCode: ErrorCatalogCode;
+    mismatchCode?: ErrorCatalogCode;
+    matches: (retained: z.output<Proof>, observed: z.output<Proof>) => boolean;
+  }>;
   readonly idempotency: Idempotency<Input>;
 }
 
@@ -117,6 +129,13 @@ export const CompletionCheckRuntimeSchema = z.discriminatedUnion("kind", [
 export const WriteSafetyRuntimeSchema = z.strictObject({
   completion: CompletionCheckRuntimeSchema,
   matchesRetainedProof: RuntimeFunctionSchema.optional(),
+  attemptAttribution: RuntimeFunctionSchema.optional(),
+  currentPresence: z.strictObject({
+    scope: z.enum(["every-reuse", "prior-run"]),
+    failureCode: ErrorCatalogCodeSchema,
+    mismatchCode: ErrorCatalogCodeSchema.optional(),
+    matches: RuntimeFunctionSchema,
+  }).optional(),
   idempotency: z.strictObject({
     probe: ReadTaskReferenceSchema,
     key: RuntimeFunctionSchema,
