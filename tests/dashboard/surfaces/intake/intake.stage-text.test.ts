@@ -79,7 +79,7 @@ describe("Intake renders each stage through the workspace", () => {
     const host = await mountWorkspace(FIXTURE_INTAKE_MANIFEST);
     const source = host.querySelector('section[aria-label="Source file"]');
     assert.ok(source !== null);
-    assert.match(source.textContent ?? "", /Chosen by ranking, and changeable/u);
+    assert.match(source.textContent ?? "", /Relay chose this row\. Change it if the column names are in another row\./u);
     assert.ok(source.querySelector('[title="This file already became runs."]') !== null);
   });
 

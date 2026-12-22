@@ -82,7 +82,7 @@ it.each(["confirmed", "rejected", "failed readback"] as const)(
         const review = [...h.host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(tab => tab.textContent?.includes("Review"));
         assert.ok(review);
         await flush(() => review.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })));
-        assert.ok(h.host.textContent?.includes(`validated ${formatTime(validatedAt)}`));
+        assert.ok(h.host.textContent?.includes(`Checked ${formatTime(validatedAt)}`));
       } else {
         assert.match(h.host.textContent ?? "", /Relay refused this step/u);
       }
@@ -144,7 +144,7 @@ it.each(["newer read after command", "failed read after command", "failed read b
     if (order === "failed read after command") await fail();
     assert.equal(status(), "Could not read the latest session.", "command readback hid the reopen failure");
     assert.equal(editingEnabled(), false, "editing opened while the reopen read had failed");
-    assert.ok(!h.host.textContent?.includes(`validated ${formatTime(validatedAt)}`));
+    assert.ok(!h.host.textContent?.includes(`Checked ${formatTime(validatedAt)}`));
     await flush(() => h.button("Retry reading the session").click());
   }
   assert.equal(h.button("Re-validate").disabled, false);
@@ -160,7 +160,7 @@ it.each(["newer read after command", "failed read after command", "failed read b
   assert.equal(draft.isConnected, true);
   assert.equal(draft.value, "10456712");
   assert.equal(document.activeElement === draft, true);
-  assert.ok(h.host.textContent?.includes(`validated ${formatTime(reopenedAt)}`));
+  assert.ok(h.host.textContent?.includes(`Checked ${formatTime(reopenedAt)}`));
   assert.equal(h.button("Re-validate").disabled, false);
   assert.equal(h.calls.length, 1);
   const sessionUrl = `http://intake.test/api/v1/intake/${before.intakeSessionId}`;
@@ -174,7 +174,7 @@ async function assertDayRequestOutcome(
   validatedAt: string,
 ) {
   assert.equal(h.button("Re-validate").disabled, settlement === "lost");
-  if (settlement === "confirmed") assert.ok(h.host.textContent?.includes(`validated ${formatTime(validatedAt)}`));
+  if (settlement === "confirmed") assert.ok(h.host.textContent?.includes(`Checked ${formatTime(validatedAt)}`));
   if (settlement === "rejected") assert.match(h.host.textContent ?? "", /Relay refused this step/u);
   if (settlement === "lost") {
     assert.match(h.host.textContent ?? "", /No answer arrived for this step/u);

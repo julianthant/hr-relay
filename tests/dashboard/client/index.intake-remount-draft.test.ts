@@ -68,14 +68,14 @@ it.each([false, true])("keeps confirmed validation and a new draft when the reop
   assertReadLocked(findButton);
   const loading = () => h.host.querySelector('[role="status"][aria-label="Loading intake session"]');
   assert.equal(loading()?.getAttribute("aria-busy"), "true");
-  assert.ok(!h.host.textContent?.includes(`validated ${formatTime(validatedAt)}`));
+  assert.ok(!h.host.textContent?.includes(`Checked ${formatTime(validatedAt)}`));
 
   await flush(() => reopen.reject(new Error("Synthetic reopen read failure")));
   assert.match(h.host.textContent ?? "", /Could not read the latest session/u);
   const refused = draftState();
   assertReadLocked(findButton);
   assert.ok(loading() === null);
-  assert.ok(!h.host.textContent?.includes(`validated ${formatTime(validatedAt)}`));
+  assert.ok(!h.host.textContent?.includes(`Checked ${formatTime(validatedAt)}`));
 
   if (newDay) await h.render(true, 1);
   else await flush(() => h.button("Retry reading the session").click());
@@ -83,7 +83,7 @@ it.each([false, true])("keeps confirmed validation and a new draft when the reop
   const recovering = draftState();
   await flush(() => retry.resolve(Response.json(latest)));
   assert.equal(h.button("Re-validate").disabled, false);
-  assert.ok(h.host.textContent?.includes(`validated ${formatTime(validatedAt)}`));
+  assert.ok(h.host.textContent?.includes(`Checked ${formatTime(validatedAt)}`));
   assert.equal(h.calls.length, 1);
   const sessionUrl = `http://intake.test/api/v1/intake/${before.intakeSessionId}`;
   assert.deepEqual(h.readUrls, Array<string>(4).fill(sessionUrl));
@@ -222,14 +222,14 @@ it.each([false, true])("keeps saved validation and matching overlays across reop
   if (settleClosed) await h.render(false);
   await flush(() => dispatch.resolve());
   const versionTime = formatTime(validatedAt);
-  if (!settleClosed) assert.ok(h.host.textContent?.includes(`validated ${versionTime}`));
+  if (!settleClosed) assert.ok(h.host.textContent?.includes(`Checked ${versionTime}`));
   for (const kept of [saved, overlay]) {
     served = before;
     await h.render(false);
     await h.render();
     assert.match(h.host.textContent ?? "", /Could not read the latest session/u);
     assert.ok(h.host.textContent?.includes(`${kept.rowCount} rows read`));
-    assert.ok(h.host.textContent?.includes(`validated ${versionTime}`));
+    assert.ok(h.host.textContent?.includes(`Checked ${versionTime}`));
     const validate = h.button("Re-validate");
     assert.equal(validate.disabled, true);
     await flush(() => validate.click());
@@ -335,7 +335,7 @@ it("opens Review when an advanced validation receipt settles at the displayed re
 
   assert.equal(mapping.getAttribute("aria-selected"), "false");
   assert.match(h.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? "", /^Review/u);
-  assert.ok(h.host.textContent?.includes(`validated ${formatTime(validatedAt)}`));
+  assert.ok(h.host.textContent?.includes(`Checked ${formatTime(validatedAt)}`));
   assert.doesNotMatch(h.host.textContent ?? "", /Check what happened/u);
   assert.deepEqual(h.readUrls, [h.sessionUrl, h.sessionUrl, h.receiptUrl, h.sessionUrl]);
   assert.equal(h.calls.length, 1);
@@ -356,7 +356,7 @@ it("returns focus to Mapping when Check reads an older validation snapshot after
   assert.ok(mapping);
   assert.match(mapping.textContent ?? "", /^Mapping/u);
   const sourceState = () => h.host.querySelector('section[aria-label="Source file"] [data-slot="badge"]')?.textContent;
-  assert.equal(sourceState(), "mapping");
+  assert.equal(sourceState(), "Matching columns");
   assert.equal(h.button("Validate").disabled, true);
 
   const check = h.button("Check what happened");
@@ -369,7 +369,7 @@ it("returns focus to Mapping when Check reads an older validation snapshot after
 
   assert.equal(h.calls.length, 1);
   assert.deepEqual(h.readUrls, [h.sessionUrl, h.sessionUrl, h.receiptUrl, h.sessionUrl]);
-  assert.equal(sourceState(), "mapping");
+  assert.equal(sourceState(), "Matching columns");
   assert.equal(h.button("Validate").disabled, false);
   assert.doesNotMatch(h.host.textContent ?? "", /Check what happened|Re-validate/u);
   assert.equal(mapping.getAttribute("aria-selected"), "true");
