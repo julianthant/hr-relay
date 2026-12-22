@@ -64,22 +64,15 @@ export function useDashboardSession(client: DashboardClient) {
     boot: bootstrap.state === "loaded" ? bootstrap.value : undefined };
 }
 
-function workspaceOf(profile: PublicProfileState | undefined): string | undefined {
-  if (profile?.state === "active") return `${profile.profileId}:${String(profile.epoch)}`;
-  return profile?.state === "signed-out" || profile?.state === PROFILE_ONBOARDING_STATE ? "none" : undefined;
-}
-
-function useRetiredRouteCleanup(profile: PublicProfileState | undefined, [route, setRoute, , forgetLaunch]: ReturnType<typeof useRoute>): void {
-  const seen = useRef<string | undefined>(undefined);
+function useRetiredRouteCleanup(profile: PublicProfileState | undefined, [route, setRoute, , claimLaunch]: ReturnType<typeof useRoute>): void {
   useEffect(() => {
-    const workspace = workspaceOf(profile), prior = seen.current;
-    seen.current = workspace ?? prior;
-    if (workspace !== undefined && prior !== undefined && prior !== workspace) forgetLaunch();
-    if (profile?.state !== "active" || route.viewInvalid || route.archiveBrowseInvalid) return;
+    if (profile?.state !== "active") return;
+    claimLaunch(`${profile.profileId}:${String(profile.epoch)}`);
+    if (route.viewInvalid || route.archiveBrowseInvalid) return;
     const legacy = new URLSearchParams(window.location.search).get(PROFILE_ONBOARDING_ROUTE_KEY);
     if (route.onboarding === undefined && route.onboardingSetup === undefined && legacy !== "login" && legacy !== "signup" && legacy !== "setup") return;
     setRoute(current => ({ ...current, onboarding: undefined, onboardingSetup: undefined }), "replace");
-  }, [profile, route, setRoute, forgetLaunch]);
+  }, [profile, route, setRoute, claimLaunch]);
 }
 
 export function useDashboardRouting({ profile }: Pick<DashboardSession, "profile">): WorkspaceNavigationInput {

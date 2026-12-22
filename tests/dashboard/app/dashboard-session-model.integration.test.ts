@@ -54,7 +54,6 @@ function assertLaunchForgotten(route: ReturnType<Awaited<ReturnType<typeof openR
 const switches = [
   { name: "another person", profiles: [FIRST, SECOND] },
   { name: "another person after sign-out", profiles: [FIRST, SIGNED_OUT, SECOND] },
-  { name: "a sign-in on a page opened signed out", profiles: [SIGNED_OUT, SECOND] },
   { name: "a later session of the same person", profiles: [FIRST, SAME_PERSON_LATER] },
 ];
 it.each(switches.flatMap(entry => [{ at: "during Account", search: IN_ACCOUNT }, { at: "after the return", search: RETURNED }].map(place => ({ ...entry, ...place }))))(
@@ -74,6 +73,27 @@ it.each([IN_ACCOUNT, RETURNED])("keeps the pending launch through a reload and a
     assert.equal(app.route()?.view?.launchStage, "Start");
     assert.equal(app.route()?.settingsFrom, search === IN_ACCOUNT ? "run" : undefined);
   }
+});
+
+it.each([[SECOND], [SIGNED_OUT, SECOND], [SAME_PERSON_LATER]])("forgets a launch reloaded into another workspace session %#", async (...profiles) => {
+  window.history.replaceState(null, "", `/${IN_ACCOUNT}`);
+  const first = await openRouting();
+  await first.profile(FIRST);
+  assert.equal(first.route()?.start, true);
+  const second = await openRouting();
+  for (const profile of [undefined, ...profiles]) await second.profile(profile);
+  assertLaunchForgotten(second.route());
+});
+
+it("keeps a link without an owner through sign-in, then forgets it for the next person", async () => {
+  window.history.replaceState(null, "", `/${RETURNED}`);
+  const app = await openRouting();
+  await app.profile(SIGNED_OUT);
+  await app.profile(FIRST);
+  assert.equal(app.route()?.start, true);
+  assert.equal(app.route()?.view?.launchStage, "Start");
+  await app.profile(SECOND);
+  assertLaunchForgotten(app.route());
 });
 
 it.each([false, true])("forgets the previous person's launch in Back entries, reloaded = %s", async reloaded => {

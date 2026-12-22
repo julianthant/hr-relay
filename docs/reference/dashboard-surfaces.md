@@ -336,7 +336,8 @@ inventory, including verified empty inventory after removal of the last key. The
 receives focus. After a page reload at review, only the failed check’s button opens Account. A direct link that already
 carries the Start stage counts as a reload. A new Start, a one-click Rerun and a workflow or source change each get their own first opening.
 A pending launch, its Account return and its focus target belong to one person’s workspace session. Relay clears them
-when the person or session changes, including from earlier Back entries. Closing Settings keeps the draft in the mounted workspace and reads readiness
+when the person or session changes, including after a page reload and from earlier Back entries. Each history entry names
+its owner only by profile ID and session epoch. An entry without an owner, such as a direct link, keeps its launch through sign-in. Closing Settings keeps the draft in the mounted workspace and reads readiness
 again. Even a one-click rerun now waits for an explicit launch. If setup is still missing, use
 the failed check’s button to return to Account. Failed or unverified sign-in and key checks without
 confirmed missing setup keep Start blocked and offer Check again. They do not offer an Account fix.

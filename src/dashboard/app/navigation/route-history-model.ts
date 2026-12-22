@@ -23,11 +23,18 @@ type PendingTraversal =
 
 const ROUTE_CURSOR_KEY = "hrDashboardRouteCursor";
 const LAUNCH_ERA_KEY = "hrDashboardLaunchEra";
+const LAUNCH_OWNER_KEY = "hrDashboardLaunchOwner";
 
 function launchEraOf(state: unknown): number {
   if (typeof state !== "object" || state === null) return 0;
   const era: unknown = Reflect.get(state, LAUNCH_ERA_KEY);
   return typeof era === "number" && Number.isInteger(era) && era >= 0 ? era : 0;
+}
+
+function launchOwnerOf(state: unknown): string | undefined {
+  if (typeof state !== "object" || state === null) return undefined;
+  const owner: unknown = Reflect.get(state, LAUNCH_OWNER_KEY);
+  return typeof owner === "string" ? owner : undefined;
 }
 
 function cursorOf(state: unknown): number | undefined {
@@ -41,6 +48,7 @@ class RouteHistory {
   private readonly show: (route: AppRouteState) => void;
   private cursor = cursorOf(window.history.state) ?? 0;
   private launchEra = launchEraOf(window.history.state);
+  private launchOwner = launchOwnerOf(window.history.state);
   private intent = 0;
   private pendingWrite: RouteWrite | undefined;
   private queuedWrite: RouteWrite | undefined;
@@ -88,18 +96,31 @@ class RouteHistory {
     },
   };
 
-  readonly forgetLaunch = (): void => {
+  readonly claimLaunch = (owner: string): void => {
+    const prior = this.launchOwner;
+    if (prior === owner) return;
+    this.launchOwner = owner;
+    if (prior === undefined) {
+      window.history.replaceState(this.entry(cursorOf(window.history.state) ?? this.cursor), "", window.location.href);
+      return;
+    }
     this.launchEra += 1;
     this.setRoute(routeWithoutLaunch, "replace");
   };
 
-  private entry(cursor: number): Record<string, number> {
-    return { [ROUTE_CURSOR_KEY]: cursor, ...(this.launchEra === 0 ? {} : { [LAUNCH_ERA_KEY]: this.launchEra }) };
+  private entry(cursor: number): Record<string, number | string> {
+    return { [ROUTE_CURSOR_KEY]: cursor, ...(this.launchEra === 0 ? {} : { [LAUNCH_ERA_KEY]: this.launchEra }),
+      ...(this.launchOwner === undefined ? {} : { [LAUNCH_OWNER_KEY]: this.launchOwner }) };
   }
 
   private poppedRoute(cursor: number): AppRouteState {
     const route = parseRoute(window.location.search);
-    if (launchEraOf(window.history.state) === this.launchEra) return route;
+    const owner = launchOwnerOf(window.history.state), sameEra = launchEraOf(window.history.state) === this.launchEra;
+    if (sameEra && owner === this.launchOwner) return route;
+    if (sameEra && owner === undefined) {
+      window.history.replaceState(this.entry(cursor), "", window.location.href);
+      return route;
+    }
     const kept = routeWithoutLaunch(route);
     window.history.replaceState(this.entry(cursor), "", `${window.location.pathname}${routeToSearch(kept)}`);
     return kept;
@@ -161,7 +182,7 @@ class RouteHistory {
 
 export function useRoute(
   onPopstateRef: { readonly current: PopstateRouteHandler | undefined },
-): [AppRouteState, RouteSetter, NativeRouteHistory, () => void] {
+): [AppRouteState, RouteSetter, NativeRouteHistory, (owner: string) => void] {
   const [route, showRoute] = useState<AppRouteState>(() => parseRoute(window.location.search));
   const [history] = useState(() => new RouteHistory(route, showRoute));
   useEffect(() => { history.markEntry(); }, [history]);
@@ -170,5 +191,5 @@ export function useRoute(
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, [history, onPopstateRef]);
-  return [route, history.setRoute, history.native, history.forgetLaunch];
+  return [route, history.setRoute, history.native, history.claimLaunch];
 }
