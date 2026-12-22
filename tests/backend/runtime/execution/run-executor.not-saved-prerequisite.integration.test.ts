@@ -18,6 +18,7 @@ const READ_AGE_LIMIT_MS = 30_000;
 const UNREAD = "Relay could not check the earlier results of this run, so nothing was saved again in the target system. Try again.";
 const NOT_STARTED = "Relay found no saved record in the target system, but it could not start the new save. Nothing was saved again. Try again.";
 const UNCONFIRMED = "Relay cannot confirm the earlier results of this run, so nothing was saved again. Finish this record in the target system.";
+const INTERRUPTED = "RUN_CRASH_BEFORE_SAVE: Relay was interrupted before a new save started. Answer again to check it.";
 
 function submitAbsence(observedAt = WRITE_FIXTURE_NOW) {
   const absent = absentProbeEvidence(observedAt);
@@ -268,6 +269,7 @@ describe("Not saved on a save behind an earlier save", () => {
     await h.resume();
     assert.deepEqual(starts.refusals, []);
     assert.equal(starts.count(), 1);
+    assert.equal(parked().intent.message, INTERRUPTED);
     assert.equal(parked().intent.currentAttemptId, original.currentAttemptId);
     assert.equal(clicks(), 2);
     delete h.world.onPrepare;
@@ -298,6 +300,7 @@ describe("Not saved on a save behind an earlier save", () => {
     await h.resume();
     assert.deepEqual(starts.refusals, []);
     assert.equal(starts.count(), 1);
+    assert.equal(parked().intent.message, INTERRUPTED);
     assertOneWaitingSave();
     assert.equal(probes(), before);
   });

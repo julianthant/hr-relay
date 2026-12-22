@@ -172,7 +172,8 @@ export function recoverCrashedRun(connection: CrashRecoveryConnection, input: un
     const open = onlyOpenIntent(repositories.listIntents(request.runId));
     const interrupted = open?.status === "retryable"
       ? { unfinished: withdrawUnusedAbsence(repositories, open, request.now, lock), message: crashMessage("RUN_CRASH_BEFORE_SAVE") }
-      : { unfinished: open, message: crashMessage("RUN_CRASH_WRITE_UNRESOLVED") };
+      : { unfinished: open, message: crashMessage(open?.status === "parked" && open.recheck !== undefined
+        ? "RUN_CRASH_BEFORE_SAVE" : "RUN_CRASH_WRITE_UNRESOLVED") };
     const parked = parkInterruptedWrite({ writeRun: connection.writeRun, parkRecheck: repositories.parkRecheck }, current, request.now, interrupted);
     return parked ?? settleCrashedRun(connection, repositories, current, request);
   });
