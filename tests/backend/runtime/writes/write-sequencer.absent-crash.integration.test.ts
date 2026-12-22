@@ -120,8 +120,8 @@ describe.each(recoveries)("a proved absence that never reached its new save, rec
     const text = "A crash stopped Relay before the new save started. Answer again to check it.";
     const { lifecycle } = storedRun(h);
     assert.ok(lifecycle.state === "parked-write", `the run is ${lifecycle.state}`);
-    assert.equal(lifecycle.message, text);
-    assert.equal(waitingSave(h).message, text);
+    assert.equal(lifecycle.message, `RUN_CRASH_BEFORE_SAVE: ${text}`);
+    assert.equal(waitingSave(h).message, lifecycle.message);
     const notices = h.database.authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID);
     assert.equal(notices.filter(note => note.summary === text).length, 1);
     assert.equal(notices.filter(note => note.title === "RUN_CRASH_WRITE_UNRESOLVED").length, 0);

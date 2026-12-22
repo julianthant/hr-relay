@@ -170,8 +170,9 @@ startup reconciliation and the separate path for one exited worker.
 
 The `recover-crash` lifecycle operation checks run version, worker and claim generation under
 controller custody. A crashed run with an unresolved submission retains its intent and attempt
-and surfaces as parked with `RUN_CRASH_WRITE_UNRESOLVED`. So does a run whose save was confirmed
-absent but not started again. Other interrupted runs record a
+and surfaces as parked with `RUN_CRASH_WRITE_UNRESOLVED`. A run whose save was confirmed absent but
+not started again surfaces as parked with `RUN_CRASH_BEFORE_SAVE`. Startup refuses a run that holds
+more than one save neither committed nor observed present. Other interrupted runs record a
 structured crash failure, or settle an admitted cancellation when write state permits it.
 
 Startup returns a stopped queued save to waiting for an answer when its intent, attempt and
