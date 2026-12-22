@@ -150,7 +150,11 @@ For worksheet workflows, bind `UcpathSearchTransactions` to the typed fields lis
 workflow submissions use those same fields. A matched row contains `transactionId`,
 `approvalStatus`, `action`, `startDate` and `submittedAt` as displayed by Smart HR. Matched,
 `no-match` and `filtered-no-match` results also return `scannedRowCount`, the applied filter names
-and the rows each filter excluded. Use `no-match` only when a complete unfiltered search is empty.
+and the rows each filter excluded. Each filter counts every scanned row that it excludes. One row
+can be counted under more than one filter, so the counts are not added. A start date that is not a
+real calendar date counts as excluded by `from` and `through` when those filters apply. If that row
+still matches the other filters, the result is `unknown` with reason `invalid-start-date`. Use
+`no-match` only when a complete unfiltered search is empty.
 Use `filtered-no-match` when a filter was set and no row remained. Treat `unknown` as unresolved. An unsupported approval
 status is `unknown` with reason `unsupported-status`. When an exact T-number was asked for,
 `checkInUcpath` is true. The lookup result covers status and dates for Smart HR. The Assistant’s
