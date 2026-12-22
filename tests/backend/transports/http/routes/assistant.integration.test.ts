@@ -52,7 +52,9 @@ it("guards loopback/origin/media before body or inference and bounds request byt
     assert.ok(response.status === 403 || response.status === 415);
   }
   assert.equal(calls, 0);
-  for (const body of ["malformed", JSON.stringify({ conversationId: "11111111-1111-4111-8111-111111111111", expectedRevision: 1, messageId: "22222222-2222-4222-8222-222222222222", message: "x".repeat(20_001) })]) {
+  const oversized = JSON.stringify({ conversationId: "11111111-1111-4111-8111-111111111111", expectedRevision: 1,
+    messageId: "22222222-2222-4222-8222-222222222222", message: "x".repeat(40_001) });
+  for (const body of ["malformed", oversized]) {
     const response = await app.request("http://127.0.0.1:3938/api/v1/assistant/respond", { method: "POST", headers, body });
     assert.equal(response.status, 400);
   }
@@ -60,6 +62,24 @@ it("guards loopback/origin/media before body or inference and bounds request byt
   const response = await app.request("http://127.0.0.1:3938/api/v1/assistant/respond", { method: "POST", headers, body: JSON.stringify({ conversationId: "11111111-1111-4111-8111-111111111111", expectedRevision: 1, messageId: "22222222-2222-4222-8222-222222222222", message: "Explain" }) });
   assert.equal(response.status, 200); assert.equal(response.headers.get("cache-control"), "no-store"); assert.equal(calls, 1);
 });
+
+it("admits the longest message with a full worksheet scope and refuses one row more", async () => {
+  const app: DashboardApp = new Hono();
+  let calls = 0;
+  registerAssistantRoutes(app, { async respond() {
+    calls++;
+    return NO_REPLY;
+  } });
+  const headers = { host: "127.0.0.1:3938", origin: "http://127.0.0.1:3938", "content-type": "application/json" };
+  const ask = (rows: number) => app.request("http://127.0.0.1:3938/api/v1/assistant/respond", { method: "POST", headers, body: JSON.stringify({
+    conversationId: "11111111-1111-4111-8111-111111111111", expectedRevision: 1, messageId: "22222222-2222-4222-8222-222222222222", message: "é".repeat(4000),
+    worksheet: { kind: "selected", libraryId: "fixture-library", sheetId: "fixture-sheet", version: 1, rowIds: Array.from({ length: rows }, (_, row) => String(row).padStart(100, "r")) } }) });
+  assert.equal((await ask(200)).status, 200);
+  assert.equal(calls, 1);
+  assert.equal((await ask(201)).status, 400);
+  assert.equal(calls, 1);
+});
+
 it("never exposes a thrown service error through framework logs or response", async () => {
   const app: DashboardApp = new Hono();
   registerAssistantRoutes(app, { async respond() { throw new Error("CANARY_PRIVATE_SERVICE_ERROR"); } });

@@ -1,7 +1,8 @@
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { AssistantFile } from './assistant-panel-model.js';
 import type { PersonPreferences } from '../../../models/config/person-preferences.js';
-import type { AssistantApprovalMode, AssistantModelPreferenceView } from '../../../models/dashboard/assistant.js';
+import { worksheetCapture } from '../../state/worksheet-capture.js';
+import type { AssistantApprovalMode, AssistantModelPreferenceView, AssistantWorksheetScope } from '../../../models/dashboard/assistant.js';
 import type { AssistantModelPreference } from '../../../models/config/assistant-model-preference.js';
 
 export const ASSISTANT_MODEL = 'GPT-6.1 Sol';
@@ -10,7 +11,8 @@ export const ASSISTANT_APPROVALS = {
   'full-access': { label: 'Full access', description: 'Start supported dry runs without asking.' },
 } satisfies Record<AssistantApprovalMode, { label: string; description: string }>;
 export type ComposerMenu = 'attach' | 'approval' | 'model' | 'voice';
-export interface ComposerValue { readonly text: string; readonly files: readonly AssistantFile[]; readonly model: string; readonly effort: string; readonly approvalMode: AssistantApprovalMode }
+export interface ComposerValue { readonly text: string; readonly files: readonly AssistantFile[]; readonly model: string; readonly effort: string; readonly approvalMode: AssistantApprovalMode;
+  readonly worksheet?: AssistantWorksheetScope }
 export interface ComposerDraft { readonly text: string; readonly files: readonly AssistantFile[] }
 export interface ComposerDraftPort {
   read(): ComposerDraft;
@@ -111,10 +113,10 @@ export function useComposer({ onSend, draft, initialText = '', settlementKey, aw
     if (!text.trim() || sending.current) return;
     sending.current = true;
     const version = draftVersion.current;
-    const retained = draft?.read();
+    const retained = draft?.read(), worksheet = worksheetCapture.read()?.scope;
     submitted.current = awaitsReply(text) ? [version, text, files] : undefined;
     try {
-      if (await onSend({ text, files, model: ASSISTANT_MODEL, effort, approvalMode })) {
+      if (await onSend({ text, files, model: ASSISTANT_MODEL, effort, approvalMode, ...(worksheet === undefined ? {} : { worksheet }) })) {
         submitted.current = undefined;
         if (!mounted.current && draft !== undefined && draft.read() === retained) draft.retain({ text: '', files: [] });
         if (version === draftVersion.current) { setText(''); setMenu(null); }
