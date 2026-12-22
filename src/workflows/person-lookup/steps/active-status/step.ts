@@ -7,6 +7,7 @@ import {
   ActiveStatusOutcomeSchema, ReadActiveStatus, PersonLookupUcpathStateSchema,
 } from "../../../../models/workflows/person-lookup/read-active-status.js";
 import { ResolvedIdentitySchema } from "../../../../models/workflows/person-lookup/read-resolved-identity.js";
+import { VerifyRecovery } from "../../../../models/workflows/person-lookup/verify-recovery.js";
 import { derivePersonLookupOutcome, typedPersonLookupOutcome } from "../../../../rules/matching/person-lookup.js";
 import type { WorkflowAuthor, WorkflowDefinition } from "../../../../workflow-kit/workflow-definition.js";
 import { defineStep, defineStepEntries, inheritStepProof } from "../../../../workflow-kit/workflow-definition.js";
@@ -16,13 +17,13 @@ import { buildSearching } from "../searching/step.js";
 
 export const RECOVERY_NODE = "crm-only-recovery";
 export const ACTIVE_STATUS_NODE = "active-status";
+const VERIFY_RECOVERY_NODE = "verify-crm-recovery";
 
 const ActiveStatusFactsSchema = z.strictObject({
   state: ActiveStatusOutcomeSchema.shape.state.extract(["active", "inactive"]), hrStatus: z.string().nullable(), startDate: z.string().nullable(), endDate: z.string().nullable(),
   terminationReason: z.string().nullable(), ucpath: PersonLookupUcpathStateSchema,
 });
 
-/** Typed employment status for the person this run resolved; the UCPath recovery search does not run. */
 export const ACTIVE_STATUS_MANUAL: StepManualDeclaration = {
   form: {
     fields: [
@@ -44,7 +45,7 @@ export const ACTIVE_STATUS_MANUAL: StepManualDeclaration = {
       }, ActiveStatusFactsSchema.parse(facts));
     },
   },
-  skips: [RECOVERY_NODE],
+  skips: [VERIFY_RECOVERY_NODE, RECOVERY_NODE],
 };
 
 export const ACTIVE_STATUS_STEP = Object.freeze({
@@ -82,7 +83,7 @@ export const ACTIVE_STATUS_STEP = Object.freeze({
         mode: "Read only",
         nodeIds: ["crm-only-recovery", "active-status"],
         lines: [
-          { id: "recover-ucpath", kind: "action", text: "When only CRM finds the person, searches UCPath by the CRM employee ID.", nodeIds: ["crm-only-recovery"] }
+          { id: "recover-ucpath", kind: "action", text: "Searches UCPath by employee ID after CRM verification succeeds or the operator supplies the CRM cross-check.", nodeIds: ["crm-only-recovery"] }
         ],
         fields: [
           {
@@ -176,9 +177,14 @@ export const ACTIVE_STATUS_STEP = Object.freeze({
 
 const activeStatusEntries = defineStepEntries(ACTIVE_STATUS_STEP);
 
+const verifyRecoveryNode = activeStatusEntries.task(VERIFY_RECOVERY_NODE, VerifyRecovery, {
+  replay: "always-rerun",
+  when: { kind: "is-present", of: { from: "node", nodeId: "crm-identity", path: "recoveryEid" } },
+});
+
 export const recoveryNode = activeStatusEntries.task(RECOVERY_NODE, SearchPersonOrg, {
   replay: "checkpoint",
-  when: { kind: "is-present", of: { from: "node", nodeId: "crm-identity", path: "recoveryEid" } }
+  when: { kind: "is-present", of: { from: "node", nodeId: VERIFY_RECOVERY_NODE, path: "verified" } }
 });
 
 export const activeStatusNode = activeStatusEntries.task(ACTIVE_STATUS_NODE, ReadActiveStatus, {
@@ -190,10 +196,19 @@ export function buildActiveStatus(author: WorkflowAuthor<typeof PersonLookupInpu
   const { task, result } = author;
   const { matching, initial } = search;
   const { identity, selectedRecord, crmResults } = crossverify;
-  const recovery = task(recoveryNode, [identity, selectedRecord, crmResults], ({ outputs }) => ({ kind: "by-eid" as const, emplId: requireFact(outputs["crm-identity"]?.recoveryEid, "crm-identity", "recoveryEid") }));
+  const verification = task(verifyRecoveryNode, [identity, selectedRecord, crmResults], ({ outputs, asserted }) => {
+    const crmIdentity = requireFact(outputs["crm-identity"], "crm-identity", "recoveryEid");
+    return {
+      eid: requireFact(crmIdentity.recoveryEid, "crm-identity", "recoveryEid"), selectedRecord: crmIdentity.crmRecord,
+      discoveredRecords: crmIdentity.unselectedCrmRecords,
+      verifiedCrm: outputs["crm-selected-record"], repeatedCrm: outputs["crm-results"],
+      assertedIdentity: asserted?.includes("crm-identity") === true && crmIdentity.crmIdentity?.emplId === crmIdentity.recoveryEid,
+    };
+  });
+  const recovery = task(recoveryNode, [identity, verification], ({ outputs }) => ({ kind: "by-eid" as const, emplId: requireFact(outputs["crm-identity"]?.recoveryEid, "crm-identity", "recoveryEid") }));
   const activeStatus = task(activeStatusNode, [initial, identity, recovery, selectedRecord, crmResults], ({ input, outputs }) => ({ input, identity: outputs["crm-identity"] ?? outputs["search-identity"], verifiedCrm: outputs["crm-selected-record"], recovered: outputs["crm-only-recovery"] }));
   return {
-    recovery, activeStatus, steps: [[ACTIVE_STATUS_STEP, [recovery, activeStatus]]] as const,
+    recovery, activeStatus, steps: [[ACTIVE_STATUS_STEP, [verification, recovery, activeStatus]]] as const,
     result: result(ActiveStatusOutcomeSchema, [initial, identity, matching, selectedRecord, crmResults, activeStatus], ({ input, outputs }) => outputs["active-status"] ?? derivePersonLookupOutcome({ input, identity: outputs["crm-identity"] ?? outputs["search-identity"], match: outputs["matching"], verifiedCrm: outputs["crm-selected-record"] }))
   };
 }

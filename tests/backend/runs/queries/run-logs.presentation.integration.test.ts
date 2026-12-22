@@ -66,7 +66,7 @@ it("groups the normal registered Person Lookup helper nodes into walkthrough hea
     if (observation !== undefined) w.writer.emit({ ...base, t: "data.observed", observedAt: at, nodeId: node.id,
       taskId: observation.taskId, points: [{ direction: "read", field: observation.field, values: [{ key: observation.field,
         state: "allowed", classification: "safe-diagnostic", transform: "allow", value: observation.value }] }] });
-    const skipped = ["matching", "crm-results", "crm-only-recovery", "crm-dates"].includes(node.id);
+    const skipped = ["matching", "crm-results", "verify-crm-recovery", "crm-only-recovery", "crm-dates"].includes(node.id);
     w.writer.emit({ ...base, t: "span.ended", kind: "task", outcome: skipped ? "skipped" : "done", ...(skipped ? { notRunReason: "condition-false" } : {}) });
   }
   w.projection.ingestFromTimeline();
@@ -82,7 +82,7 @@ it("groups the normal registered Person Lookup helper nodes into walkthrough hea
     headings.map(([label]) => [label, 1]));
   assert.equal(projected.timeline.some(stage => stage.label === "Read CRM dates"), false);
   assert.doesNotMatch(logPlainText(projected.steps), /Skipped|Not needed for this run/u);
-  assert.doesNotMatch(logPlainText(projected.steps), /Run note|\bdone\b|condition-false|search-identity|crm-identity|crm-only-recovery|workflow:person-lookup/u);
+  assert.doesNotMatch(logPlainText(projected.steps), /Run note|\bdone\b|condition-false|search-identity|crm-identity|verify-crm-recovery|crm-only-recovery|workflow:person-lookup/u);
 });
 
 

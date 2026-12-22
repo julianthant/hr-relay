@@ -225,6 +225,7 @@ describe("task contract sealing architecture", () => {
       "src/models/workflows/onboarding/read-write-plan.ts",
       "src/models/workflows/person-lookup/read-active-status.ts",
       "src/models/workflows/person-lookup/read-resolved-identity.ts",
+      "src/models/workflows/person-lookup/verify-recovery.ts",
       "src/models/workflows/separations/match-active-employment.ts",
       "src/models/workflows/separations/match-department-option.ts",
       "src/models/workflows/separations/match-identity.ts",

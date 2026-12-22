@@ -826,7 +826,8 @@ resolves. The table lists the authored search and status nodes in declaration or
 | Cross-check identity (`crmCheck=true`) | `crm-identity` | `workflow:person-lookup/read-resolved-identity` | `search-identity`, `cross-verify`, `searching`, `matching` | `always-rerun`; same condition as `cross-verify` |
 | Cross-check identity (`crmCheck=true`) | `crm-selected-record` | `crm/verify-onboarding-record` | `crm-identity` | `checkpoint`; `crm-identity.crmRecord` is present |
 | Cross-check identity (`crmCheck=true`) | `crm-results` | `crm/read-onboarding-results` | `search-identity`, `crm-identity`, `searching`, `matching` | `checkpoint`; `crm-identity.unselectedCrmRecords` is present |
-| Read employment status | `crm-only-recovery` | `ucpath/search-person-org` | `crm-identity`, `crm-selected-record`, `crm-results` | `checkpoint`; `crm-identity.recoveryEid` is present |
+| Read employment status | `verify-crm-recovery` | `workflow:person-lookup/verify-recovery` | `crm-identity`, `crm-selected-record`, `crm-results` | `always-rerun`; `crm-identity.recoveryEid` is present |
+| Read employment status | `crm-only-recovery` | `ucpath/search-person-org` | `crm-identity`, `verify-crm-recovery` | `checkpoint`; `verify-crm-recovery.verified` is present |
 | Read employment status | `active-status` | `workflow:person-lookup/read-active-status` | `search-identity`, `crm-identity`, `crm-only-recovery`, `crm-selected-record`, `crm-results` | `always-rerun`; `mode = "search"` |
 | Read CRM dates (`includeCrmDates=true`) | `crm-dates` | `crm/read-onboarding-dates` | `active-status` | `checkpoint`; `active-status.datesEid` is present |
 
@@ -845,6 +846,14 @@ its exact displayed-EID lookup and name fallback.
 The result uses `active-status` in Search mode. In Match mode, it derives the outcome from the identity, match output, and any verified CRM record. CRM dates are `included` when `crm-dates` runs and `not-requested` otherwise. `requireFact` refuses a missing required fact.
 
 `unselectedCrmRecords` is nullable. `crm-results` runs for an array, including `[]`, and skips when the field is `null`. Its bind builds the same query as `cross-verify`. The task reads the current CRM results and compares them with the discovered records. If they differ, it fails with `PERSON_LOOKUP_CRM_RESULTS_CHANGED`. `crm-results` returns unresolved rows without treating a row as the selected CRM record. When `crmRecord` is present, `crm-selected-record` reopens the record and verifies its current identity and facts. `crm-results` skips on this branch.
+
+The recovery check accepts a successful reopen of the selected record for the recovery EID or a
+successful repeat read of the exact discovered records, with at least two distinct forms all carrying
+that EID. It also accepts an explicit CRM cross-check assertion for the already-known EID when
+there is no CRM verification evidence. Manually supplied employment status skips both recovery
+nodes. If the selected reopen returns `PERSON_LOOKUP_CRM_CHECK_FAILED`, the run retains that evidence
+and skips recovery. A name search with no UCPath candidates then resolves no EID and skips the dates
+read.
 
 Every browser task that executes requires its own task-point screenshot, even when another task captured the same page. `searching`, `matching`, `crm-selected-record`, and `crm-results` place their own captures. The runtime captures at finish only when that task has no successful capture, including `cross-verify` and a `crm-selected-record` check-failed result; it never adds a finish capture after a successful task-owned capture. CRM discovery (`cross-verify`) captures results before a selected record is opened. On empty or ambiguous branches, `cross-verify` and `crm-results` each capture the results page for their separate tasks.
 

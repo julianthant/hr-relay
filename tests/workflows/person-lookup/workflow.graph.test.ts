@@ -150,7 +150,7 @@ describe("workflow definition public equivalence characterization", () => {
           }
         },
         {
-          "id": "crm-only-recovery",
+          "id": "verify-crm-recovery",
           "kind": "task",
           "dependsOn": [
             "crm-identity",
@@ -164,6 +164,15 @@ describe("workflow definition public equivalence characterization", () => {
               "nodeId": "crm-identity",
               "path": "recoveryEid"
             }
+          }
+        },
+        {
+          "id": "crm-only-recovery",
+          "kind": "task",
+          "dependsOn": ["crm-identity", "verify-crm-recovery"],
+          "when": {
+            "kind": "is-present",
+            "of": { "from": "node", "nodeId": "verify-crm-recovery", "path": "verified" }
           }
         },
         {
@@ -264,6 +273,14 @@ describe("workflow definition public equivalence characterization", () => {
           "conditional": true
         },
         {
+          "key": "verify-crm-recovery",
+          "nodeId": "verify-crm-recovery",
+          "label": "Verify CRM recovery eligibility",
+          "kind": "task",
+          "taskId": "workflow:person-lookup/verify-recovery",
+          "conditional": true
+        },
+        {
           "key": "crm-only-recovery",
           "nodeId": "crm-only-recovery",
           "label": "Searching",
@@ -307,6 +324,7 @@ describe("workflow definition public equivalence characterization", () => {
         "workbooks/read-reference-fields",
         "crm/verify-onboarding-record",
         "crm/read-onboarding-results",
+        "workflow:person-lookup/verify-recovery",
         "ucpath/search-person-org",
         "workflow:person-lookup/read-active-status",
         "workbooks/read-reference-fields",

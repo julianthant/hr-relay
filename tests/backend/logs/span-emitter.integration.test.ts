@@ -97,6 +97,8 @@ describe("person-lookup full walk", () => {
       ["span.ended", taskSpanPath(trace, node("crm-selected-record"), 1, 1), "done"],
       ["span.started", taskSpanPath(trace, node("crm-results"), 1, 1), ""],
       ["span.ended", taskSpanPath(trace, node("crm-results"), 1, 1), "skipped"],
+      ["span.started", taskSpanPath(trace, node("verify-crm-recovery"), 1, 1), ""],
+      ["span.ended", taskSpanPath(trace, node("verify-crm-recovery"), 1, 1), "skipped"],
       ["span.started", taskSpanPath(trace, node("crm-only-recovery"), 1, 1), ""],
       ["span.ended", taskSpanPath(trace, node("crm-only-recovery"), 1, 1), "skipped"],
       ["span.started", taskSpanPath(trace, node("active-status"), 1, 1), ""],

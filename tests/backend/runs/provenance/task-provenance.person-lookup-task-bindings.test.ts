@@ -37,12 +37,14 @@ const crm = createDeterministicCrmOnboardingDriver({ record: crmRecord, dates: c
 const commonCtx = { captureScreenshot: async () => {}, signal: new AbortController().signal, log: { debug: () => undefined, info: () => undefined, warn: () => undefined }, fail: (_code: string, message: string): never => { throw new Error(message); } };
 
 function collector(nodeId: string, taskId: string, checkpoints: readonly RunCheckpointRecord[],
-  { skippedTasks = [], runId = RUN_ID }: { skippedTasks?: readonly string[]; runId?: string } = {},
+  { skippedTasks = [], conditionSkips = [], runId = RUN_ID }: { skippedTasks?: readonly string[]; conditionSkips?: readonly string[]; runId?: string } = {},
 ) {
   return createTaskProvenanceCollector({ descriptor: personLookupDescriptor, canonicalInput: input,
     observationSpanPath: `pl-180000-aaaa/${nodeId}#2.3`,
     execution: { runId, traceId: "pl-180000-aaaa", attempt: 1, workflowId: personLookupDescriptor.id, nodeId, taskId },
-    upstreamEvidence: { checkpoints: [...checkpoints], skippedTasks: [...skippedTasks] }, clock: manualClock(new Date(NOW)), onRecord: () => undefined });
+    upstreamEvidence: { checkpoints: [...checkpoints], skippedTasks: [...skippedTasks],
+      conditionEvidence: { checkpoints: [], gateResults: [], skippedTasks: [...conditionSkips], skippedGates: [] },
+    }, clock: manualClock(new Date(NOW)), onRecord: () => undefined });
 }
 function checkpoint(nodeId: string, schema: z.ZodType, output: unknown, evidence: ReturnType<ReturnType<typeof collector>["finalizeRead"]>) {
   return RunCheckpointRecordSchema.parse({ workflowId: personLookupDescriptor.id, itemId: "33333333-3333-4333-8333-333333333333", runId: RUN_ID, nodeId, attempt: 1, claimGeneration: 1,
@@ -69,7 +71,9 @@ async function readChain() {
   const record = await verifyOnboardingRecordTask.impl.run({ input: CrmVerifyOnboardingRecord.input.parse(identity.crmRecord), ctx: { ...commonCtx, recordData: recordCollector.recordData, driver: crm } });
   const recordEvidence = recordCollector.finalizeRead(record);
   const recordCheckpoint = checkpoint("crm-selected-record", CrmVerifyOnboardingRecord.output, record, recordEvidence);
-  const activeCollector = collector("active-status", ReadActiveStatus.id, [initialCheckpoint, identityCheckpoint, recordCheckpoint], { skippedTasks: ["crm-only-recovery", "crm-results"] });
+  const activeCollector = collector("active-status", ReadActiveStatus.id, [initialCheckpoint, identityCheckpoint, recordCheckpoint], {
+    skippedTasks: ["crm-only-recovery", "crm-results"], conditionSkips: ["verify-crm-recovery"],
+  });
   const active = await readActiveStatusTask.impl.run({ input: { input, identity: ReadResolvedIdentity.output.parse(identity) }, ctx: { ...commonCtx, recordData: activeCollector.recordData } });
   const activeEvidence = activeCollector.finalizeRead(active);
   const activeCheckpoint = checkpoint("active-status", ReadActiveStatus.output, active, activeEvidence);

@@ -43,7 +43,6 @@ function personLookupResultLeaves(scope: EvidenceValueScope): unknown[] {
 }
 
 export const personLookupRows: readonly unknown[] = deepFreeze([
-  /* person-lookup ingress */
   ...[PERSON_LOOKUP_INPUT,
     ...["person-lookup-searching", "person-lookup-cross-verify", "person-lookup-active-status", "person-lookup-crm-dates", "person-lookup-reference-check"].map(workflowInput),
   ].flatMap(scope => [
@@ -54,7 +53,6 @@ export const personLookupRows: readonly unknown[] = deepFreeze([
 
   ...ucpathReadEvidence.search,
 
-  /* crm/read-onboarding-record */
   ...person(CRM_RECORD, "record.emplId", "record.fullName", "queriedEid"),
   ...open(CRM_RECORD, "state", "record.recordId", "record.rawStage", "reason"),
 
@@ -67,6 +65,7 @@ export const personLookupRows: readonly unknown[] = deepFreeze([
   ...population(taskOutput("crm/search-onboarding-records"), "records"),
   ...open(taskOutput("crm/search-onboarding-records"), "state", "code", "reason"),
   ...resolvedIdentityLeaves(taskOutput("workflow:person-lookup/read-resolved-identity"), ""),
+  ...open(taskOutput("workflow:person-lookup/verify-recovery"), "verified"),
   ...activeStatusLeaves(ACTIVE_STATUS, ""),
   ...personLookupResultLeaves(PERSON_LOOKUP_RESULT),
   ...resolvedIdentityLeaves(workflowResult("person-lookup-searching"), ""),
