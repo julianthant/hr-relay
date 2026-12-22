@@ -254,6 +254,7 @@ export function transactionAction(context: TaskRow, node: Extract<RuntimeFlowNod
   if (operatorConfirmed) commitAction.writeState = "operator-confirmed";
   actions.push(commitAction);
   decisions.push(...transactionDecisions(entryId, id, { actionId: commitAction.id, outcome, intent: write?.intent, operatorConfirmed }));
+  return operatorConfirmed ? commitAction.id : undefined;
 }
 
 function transactionActionProof(context: TaskRow, node: Extract<RuntimeFlowNode, { kind: "transaction" }>, outcome: TransactionOutcome,
