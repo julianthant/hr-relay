@@ -158,6 +158,9 @@ function includeRelated(changed: string[], files: FileTree, distances: Map<strin
   if (changed.includes("src/backend/storage/sqlite/emergency-contact-filing-retry.ts")) {
     distances.set("tests/workflows/emergency-contact/workflow.stop-during-filing.integration.test.ts", 0);
   }
+  if (changed.includes("src/backend/runtime/writes/write-input-rebuild.ts")) {
+    distances.set("tests/backend/runtime/execution/run-executor.completed-recheck.integration.test.ts", 0);
+  }
   if (changed.some(file => file.startsWith("src/workflows/"))) {
     for (const file of files.keys()) if (workflowExplorerTest.test(file) || file === workflowFactsTest) distances.set(file, 0);
   }
