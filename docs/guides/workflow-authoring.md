@@ -447,12 +447,13 @@ Reference limits shape spreadsheet requests:
 - A new workflow gets the worksheet row picker from its own declarations:
   - Reuse `roster` and `rosterChoice` from `OcrCanonicalInputSchema.shape` in the canonical input.
     The input schema may default `rosterChoice` to `not-required`. Other fields are the workflow's own.
-  - Set `workbookReference` to `ocr-roster` with `mode: "all"`.
+  - Set `workbookReference` to `ocr-roster` with `mode: "all"` and `keyFieldId: "eid"`. Set
+    `requiredWorkbookFields` to `OCR_ROSTER_FIELDS`, which is exactly `eid` then `fullName`.
   - Add the `worksheet-row-choice` operator gate with result `WorksheetRowChoiceSchema`, waiting when
     input `rosterChoice` equals `required`. A run whose rows agree skips the gate.
   - Register the gate in `src/models/trust/gate-decision-entries.ts` with `rowSelection: "roster"`,
     and register each step proof that contains it.
-  Registration refuses an unusable pairing and names the missing field. The
+  Registration refuses an unusable pairing and names the missing or extra field. The
   [row selection table](../reference/data-intake-and-edit-data.md) lists what each selection needs.
 
 ### Visibility
