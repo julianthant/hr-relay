@@ -96,7 +96,10 @@ export function modelReplyLayout(modelText: string): readonly ReplyLayoutBlock[]
   for (let at = 0; at < lines.length;) {
     const read: Read = readFence(lines, at) ?? readTable(lines, at) ?? readList(lines, at) ?? readHeading(lines, at) ?? { next: at + 1 };
     if (read.block === undefined) prose.push(...lines.slice(at, read.next));
-    else { flush(); blocks.push(read.block); }
+    else {
+      flush();
+      blocks.push(read.block);
+    }
     at = read.next;
   }
   flush();
