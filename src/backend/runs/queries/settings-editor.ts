@@ -10,6 +10,7 @@ import type { SettingsOverride } from "../../../models/config/schema.js";
 import { ProtectedSettingsNameSchema } from "../../../models/config/protected-settings.js";
 import { EditableSettingsWireSchema, LaunchSettingsWireSchema, type EditableSettingsWire, type LaunchSettingsWire } from "../../../models/dashboard/settings-editor.js";
 import { EditableSettingsSectionIdSchema, settingsControlFor, settingsSectionFor } from "../../../models/dashboard/settings-catalog.js";
+import { credentialPresenceUnreadable } from "../../storage/configuration/credential-store.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import type { ProtectedSettingsRuntimeSnapshot, SettingsRuntimeSnapshot } from "../../runtime/settings/settings-runtime.js";
 
@@ -95,8 +96,8 @@ export function buildLaunchSettings(deps: SettingsEditorQueryDeps): LaunchSettin
     try {
       const entries = deps.readProtectedPresence?.();
       if (entries !== undefined) protectedSettings = { state: "available", entries: [...entries] };
-    } catch {
-      protectedSettings = { state: "unknown" };
+    } catch (error) {
+      if (!credentialPresenceUnreadable(error)) throw error;
     }
   }
   return LaunchSettingsWireSchema.parse({ runtimeStatus, protectedSettings });

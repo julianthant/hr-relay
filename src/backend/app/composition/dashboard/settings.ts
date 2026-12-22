@@ -4,7 +4,7 @@ import { createSettingsApplicationExecutor } from "../../../runs/commands/settin
 import type { SettingsApplicationExecutor } from "../../../runs/commands/settings-command.js";
 import { selectActiveRunSettings } from "../../../runs/settings/run-settings.js";
 import { activeSettingsRuntimeIdentity, createProtectedSettingsRuntimeReader, createSettingsRuntimeReader, readSettings, settingsRuntimeStatusOf } from "../../../runtime/settings/settings-runtime.js";
-import type { createCredentialStore } from "../../../storage/configuration/credential-store.js";
+import { credentialPresenceUnreadable, type createCredentialStore } from "../../../storage/configuration/credential-store.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { createNativePathPicker } from "../../../transports/http/native-path-picker.js";
 import type { SettingsRouteDeps } from "../../../transports/http/routes/settings-types.js";
@@ -136,6 +136,22 @@ function editorRead(input: SettingsInput, routes: SettingsRouteDeps, lanes: NonN
   return { editable, launchSettings };
 }
 
+function currentPresence(input: SettingsInput): Pick<SettingsEditorQueryDeps, "readProtectedPresence"> {
+  const { readProtectedPresence } = input;
+  if (readProtectedPresence === undefined) return {};
+  return { readProtectedPresence: () => {
+    input.assertCurrent?.();
+    try {
+      const presence = readProtectedPresence();
+      input.assertCurrent?.();
+      return presence;
+    } catch (error) {
+      if (credentialPresenceUnreadable(error)) input.assertCurrent?.();
+      throw error;
+    }
+  } };
+}
+
 export function composeSettings(input: SettingsInput) {
   const { database, clock, hostFacts } = input;
   const reader = createSettingsRuntimeReader(input);
@@ -163,7 +179,7 @@ export function composeSettings(input: SettingsInput) {
       }) },
       protectedSettings: createProtectedSettingsRuntimeReader({ read: () => { input.assertCurrent?.(); const result = input.credentials.read(); input.assertCurrent?.(); return result; } }), environment: input.environment, clock,
       resolve: resolveSettings,
-      ...(input.readProtectedPresence === undefined ? {} : { readProtectedPresence: input.readProtectedPresence }),
+      ...currentPresence(input),
     },
   };
   const lanes = input.readLanes;
