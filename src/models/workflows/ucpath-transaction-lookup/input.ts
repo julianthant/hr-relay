@@ -32,8 +32,8 @@ function textSubmission(value: unknown) {
     && Object.keys(value).length === 1 && "emplId" in value;
 }
 
-function lookupTextError(issue: z.core.$ZodIssue) {
-  if (issue.code !== "invalid_union" || !textSubmission(issue.input)) return undefined;
+function lookupTextError(issue: z.core.$ZodRawIssue) {
+  if (issue.code !== "invalid_union" || !textSubmission(issue.input) || !("errors" in issue)) return undefined;
   const textIssues = issue.errors[1] ?? [];
   return textIssues.find(entry => entry.code === "custom")?.message ?? textIssues[0]?.message;
 }
