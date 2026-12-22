@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "vitest";
 import { readLocalDebugLog } from "../../../../../src/backend/storage/events/local-debug-log.js";
+import { DashboardReadModelError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
+import { ModelRefusalError } from "../../../../../src/backend/storage/sqlite/read-model/refusal-cause.js";
 import { recordReadFailure, recordStreamLoggingFault } from "../../../../../src/backend/transports/http/subscriptions/stream-read-diagnostics.js";
 
 it("reports a refused cause append after the outcome commits with the same correlation ID", async () => {
@@ -55,4 +57,22 @@ it("records where a timed-out read spent its time beside its cause", async () =>
   const cause = writes.find(write => typeof write === "object" && write !== null && Reflect.get(write, "reason") === "row-read-cause");
   assert.equal(Reflect.get(Object(cause), "code"), "ROW_READ_DEADLINE_EXCEEDED");
   assert.equal(Reflect.get(Object(cause), "message"), "in lane: prepare=12ms log-batch=0ms lane=4988ms finish=0ms");
+});
+
+it("names why the read model refused a view beside its cause code", async () => {
+  const writes: unknown[] = [];
+  const settled = Promise.withResolvers<void>();
+  const error = new DashboardReadModelError(new ModelRefusalError({ code: "SCHEMA_INVALID", detail: "ZodError invalid_value at *.event.concern" }));
+  recordReadFailure({
+    writer: { emit(event) {
+      writes.push(event);
+      if (writes.length === 2) settled.resolve();
+      return Promise.resolve();
+    } },
+    onLoggingFault: () => { settled.reject(new Error("logging fault")); },
+  }, { area: "notification-list", fallback: "ROW_REFUSAL_UNDESCRIBED", error });
+
+  await settled.promise;
+  assert.partialDeepStrictEqual(writes[1], { area: "notification-list", code: "SCHEMA_INVALID", reason: "row-read-cause",
+    message: "ZodError invalid_value at *.event.concern" });
 });
