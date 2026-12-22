@@ -310,7 +310,8 @@ A write parked by an earlier build also stays parked. Logs shows every answered 
 `settledSaveDecisions` in settlement order with who answered, when and the served hint. See
 [attempt attribution](write-safety.md#attempt-attribution). When the server's `acceptsTransactionId`
 (the completion-contract predicate the runtime probe uses) is true, Saved requires the transaction
-number and sends it with the recheck. Not saved composes `resolve-write-absent`. No answer settles a
+number and sends it with the recheck. Not saved composes `resolve-write-absent`. When a cascading
+ancestor is stopped, the choice reads only "Not saved" and says that it files nothing. No answer settles a
 write from the operator's statement alone. Every choice uses its served command confirmation and
 binds the run version, intent, generation, write attempt, binding proof digest and occurrence key
 digest. Superseded choices refuse before dispatch.
