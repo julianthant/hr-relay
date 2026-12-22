@@ -252,13 +252,13 @@ describe("rerun is a named absence, or its exact changed evidence", () => {
     assert.equal(JSON.stringify(stage.changedInputs).includes("emplId"), false);
   });
 
-  it("keeps the full prior manifest and changed-axis hashes in one detail disclosure", () => {
+  it("keeps the full prior plan and change hashes in one detail disclosure", () => {
     const stage = rerunStage(FIXTURE_INTAKE_RERUN);
     assert.equal(stage.kind, "changed");
     if (stage.kind !== "changed") return;
 
     assert.deepEqual(rerunIdentifierFacts(stage), [
-      { key: "prior manifest id", value: "7b92095b-bb90-4ca2-b373-8402790fb7f8" },
+      { key: "prior plan id", value: "7b92095b-bb90-4ca2-b373-8402790fb7f8" },
       { key: "the mapping — previous", value: "a".repeat(64) },
       { key: "the mapping — current", value: "b".repeat(64) },
     ]);

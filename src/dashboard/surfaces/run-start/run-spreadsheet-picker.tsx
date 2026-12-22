@@ -10,7 +10,7 @@ export interface SheetWorksheet { readonly sheetId: string; readonly sheetName: 
 
 export interface PickerOption { readonly libraryId: string; readonly name: string; readonly description?: string; readonly pinned: boolean; readonly disabled: boolean }
 
-const GUIDANCE = "Pin spreadsheets in Spreadsheets to list them here. Search finds the rest.";
+const GUIDANCE = "Pinned spreadsheets show here.";
 
 function handleSearchMenuKey(event: KeyboardEvent<HTMLElement>, search: HTMLInputElement | null, close: () => void): void {
   if (event.key === "Escape" && event.target === search) {

@@ -79,8 +79,7 @@ function NoticeList({ state, all, items, show, handlers }: Readonly<{
   if (state.state === "unavailable") return <EmptyState className="notice-empty" icon={<Bell aria-hidden className={dsIcon.lg} />}
     title={<span role="alert">Notifications unavailable</span>} description={state.reason} />;
   const filtered = show === "unread" && all.length > 0;
-  if (items.length === 0) return <EmptyState className="notice-empty" icon={<Bell aria-hidden className={dsIcon.lg} />} title={filtered ? "No unread notifications" : "No notifications"}
-    description={filtered ? undefined : "Failed runs and runs waiting for you show up here."} />;
+  if (items.length === 0) return <EmptyState className="notice-empty" icon={<Bell aria-hidden className={dsIcon.lg} />} title={filtered ? "No unread notifications" : "No notifications"} />;
   const { needsYou, history, rest } = noticeGroups(items);
   return <>
     {needsYou.length > 0 && <NoticeGroup label="Needs you" items={needsYou} handlers={handlers} />}

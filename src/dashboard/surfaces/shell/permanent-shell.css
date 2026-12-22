@@ -114,7 +114,6 @@
 .queue-options-sub .ds-menu-indicator { left: 10px; right: auto; }
 .queue-options-sub .ds-menu-label { padding: 6px 10px 4px 34px; }
 .queue-options-count { margin-left: auto; color: var(--ui-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
-.queue-options-note { margin: 0; padding: 0 10px 4px; color: var(--ui-secondary); font-size: 12px; line-height: 1.4; }
 .queue-date-menu.ds-menu-surface { padding: 8px; }
 .queue-date-menu .ds-calendar { margin-inline: auto; }
 .queue-date-menu .ds-calendar header { padding: 0 0 8px; }

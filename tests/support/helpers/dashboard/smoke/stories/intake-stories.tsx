@@ -54,21 +54,21 @@ const RESOURCE = {
 const SESSION = {
   mapping: of(MAPPING, "A file being mapped"),
   validated: of(VALIDATED, "A file validated, rejections to review"),
-  enqueued: of(intakeSession("manifest"), "A file that already became runs", { then: page => tab(page, "Manifest") }),
+  enqueued: of(intakeSession("manifest"), "A file that already became runs", { then: page => tab(page, "Plan") }),
   discarded: of(intakeSession("validated", { state: "discarded" }), "A session discarded"),
 } satisfies Record<SessionState, Story>;
 
 const TAB = {
   mapping: of(MAPPING, "Mapping tab", { then: page => tab(page, "Mapping") }),
   review: of(VALIDATED, "Review tab, rejections listed", { then: page => tab(page, "Review") }),
-  manifest: of(VALIDATED, "Manifest tab before any run", { then: page => tab(page, "Manifest") }),
+  manifest: of(VALIDATED, "Manifest tab before any run", { then: page => tab(page, "Plan") }),
   rerun: of(VALIDATED, "Rerun diff tab", { then: page => tab(page, "Rerun diff") }),
 } satisfies Record<IntakeTab, Story>;
 
 const MANIFEST = {
-  unavailable: of(intakeSession("mapping", { reservedManifestId: undefined }), "A manifest the session never reserved", { then: page => tab(page, "Manifest") }),
-  reserved: of(VALIDATED, "A manifest reserved and not yet written", { then: page => tab(page, "Manifest") }),
-  terminal: of(intakeSession("manifest"), "A manifest written", { then: page => tab(page, "Manifest") }),
+  unavailable: of(intakeSession("mapping", { reservedManifestId: undefined }), "A manifest the session never reserved", { then: page => tab(page, "Plan") }),
+  reserved: of(VALIDATED, "A manifest reserved and not yet written", { then: page => tab(page, "Plan") }),
+  terminal: of(intakeSession("manifest"), "A manifest written", { then: page => tab(page, "Plan") }),
 } satisfies Record<ManifestStage["kind"], Story>;
 
 const RERUN = {
