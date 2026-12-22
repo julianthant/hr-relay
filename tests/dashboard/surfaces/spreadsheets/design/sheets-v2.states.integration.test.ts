@@ -199,7 +199,7 @@ it.each([1, 40])('reserves existing mappings outside the workflow until explicit
 
   await render(undefined, 'sample');
   await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
-  const panel = host.querySelector('aside[aria-label="Columns"]');
+  let panel = host.querySelector('aside[aria-label="Columns"]');
   assert.ok(panel);
   await click(panel.querySelector('h3 button'));
   for (const access of ['sample', 'unavailable'] as const) {
@@ -211,6 +211,8 @@ it.each([1, 40])('reserves existing mappings outside the workflow until explicit
   assert.equal(wiring.adapter.change.mock.calls.length, 0);
 
   await render();
+  panel = host.querySelector('aside[aria-label="Columns"]');
+  assert.ok(panel);
   const employee = pickField('Employee ID column, Employee ID');
   assert.ok(employee);
   employee.focus();

@@ -4,7 +4,7 @@ import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, Dro
 import { dsIcon } from '../../../ds/theme/tokens.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { copyColumnMapping } from '../../../../rules/spreadsheets/column-mapping.js';
-import { SheetDetailGridSkeleton, WorkbookGrid } from './sheets-v2-detail.js';
+import { LibraryLink, SheetDetailGridSkeleton, WorkbookGrid } from './sheets-v2-detail.js';
 import { SpreadsheetDialog } from './sheets-v2-dialogs.js';
 import type { Field, ImportDraft } from './sheets-v2-model.js';
 import { withSheetMapping } from './sheets-v2-dataset-model.js';

@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { evidenceNames, exportGroups, groupCount, recordEvidence } from "../../../../../src/dashboard/surfaces/spreadsheets/design/daily-records-presentation.js";
 import { failureText } from "../../../../../src/dashboard/surfaces/spreadsheets/design/daily-records-read.js";
 import type { DailyRecord, DailyRecordsQuery } from "../../../../../src/models/dashboard/daily-records.js";
+import { PositiveIntSchema } from "../../../../../src/rules/identity/ids.js";
 import { dailyRecordsFixture } from "../../../../support/fixtures/dashboard/daily-records-fixture.js";
 
 const QUERY: DailyRecordsQuery = { month: "2026-12", from: "2026-12-21", to: "2026-12-21" };
@@ -29,8 +30,8 @@ it("counts each kind of missing identity on its own", () => {
 });
 
 it("names each evidence button by person, job and attempt, and numbers the repeats", () => {
-  const row = { ...firstRow(), attempt: 1 };
-  const names = evidenceNames([row, { ...row, id: "retry", attempt: 2 }, { ...row, id: "repeat" }]);
+  const row: DailyRecord = { ...firstRow(), attempt: PositiveIntSchema.parse(1) };
+  const names = evidenceNames([row, { ...row, id: "retry", attempt: PositiveIntSchema.parse(2) }, { ...row, id: "repeat" }]);
   expect([...names.values()]).toEqual([
     "Synthetic person, Position 001234", "Synthetic person, Position 001234, attempt 2", "Synthetic person, Position 001234, record 2",
   ]);

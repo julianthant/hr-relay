@@ -155,7 +155,8 @@ it('caps a long menu at 280px and scrolls the rest', async () => {
   await openLibrary();
   await click(host.querySelector<HTMLElement>('[aria-label="Actions for Onboarding list.xlsx"]'));
   const menu = document.body.querySelector('[role="menu"]');
-  assert.ok(menu?.classList.contains('max-h-[280px]'));
+  assert.ok(menu);
+  assert.ok(menu.classList.contains('max-h-[280px]'));
   assert.ok(menu.classList.contains('overflow-y-auto'));
 });
 
