@@ -52,6 +52,13 @@ type ConfirmedAbsence = Readonly<{
   probeCompletedAt: number;
 }>;
 
+class OriginalInputUnconfirmedError extends Error {
+  constructor(cause: unknown) {
+    super("Relay could not confirm what the original attempt tried to write, so it did not check. The write stays parked.", { cause });
+    this.name = "OriginalInputUnconfirmedError";
+  }
+}
+
 function provesOriginalAttempt(input: InlineRecoveryInput, proof: unknown): boolean {
   const { commitContract, commitInput, intent } = input;
   const transactionId = intent.status === "parked" ? intent.recheck?.transactionId : undefined;
@@ -189,11 +196,15 @@ function bindOriginalInput(
   repositories: RecoveryDeps["authority"]["authority"], input: InlineRecoveryInput, run: WriteSequencerContext["run"],
 ) {
   const { context, intent } = input;
-  const retained = rebuildCommitInput(repositories, context.descriptor, context.node, { run, intent, originalAttempt: true });
-  if (canonicalJsonStringify(retained) !== canonicalJsonStringify(input.commitInput)) {
-    throw new Error("write-recovery-original-input-mismatch");
+  try {
+    const retained = rebuildCommitInput(repositories, context.descriptor, context.node, { run, intent, originalAttempt: true });
+    if (canonicalJsonStringify(retained) !== canonicalJsonStringify(input.commitInput)) {
+      throw new Error("write-recovery-original-input-mismatch");
+    }
+    return retained;
+  } catch (cause) {
+    throw new OriginalInputUnconfirmedError(cause);
   }
-  return retained;
 }
 
 function matchesOriginalAttempt(intent: OwnIntent, attempt: WriteAttemptRecord | undefined) {
@@ -238,7 +249,8 @@ export async function recoverOwnIntent(deps: RecoveryDeps, services: RecoverySer
       generation: intent.generation,
       intentVersion: intent.version,
       parkCode: "unknown",
-      message: `recovery probe for ${commitContract.id} failed; the target state remains unknown`,
+      message: error instanceof OriginalInputUnconfirmedError ? error.message
+        : `recovery probe for ${commitContract.id} failed; the target state remains unknown`,
       authorityReason: authorityReason(context.run, "inline-recovery-probe-exception", "exception", error),
       cause: error,
     });

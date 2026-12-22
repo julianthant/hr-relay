@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
-import { rebuildCommitInput } from "../../../../src/backend/runtime/writes/write-input-rebuild.js";
+import { rebuildCommitInput } from "../../../../src/backend/runtime/writes/write-resolution-binding.js";
 import type { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { WriteIntentRecordSchema } from "../../../../src/rules/write-safety/write-safety.js";
 import { prerequisiteWriteFixture } from "../../../support/fixtures/write-prerequisite-fixtures.js";
@@ -59,6 +59,8 @@ describe("a write keeps the prerequisites of its original attempt", () => {
     assert.equal(h.world.probeResults.length, 1);
     const after = parkedIntent(h.database);
     assert.ok(after.status === "parked" && after.recheck === undefined);
+    assert.equal(after.parkedCode, "unknown");
+    assert.equal(after.message, "Relay could not confirm what the original attempt tried to write, so it did not check. The write stays parked.");
     assert.equal(after.generation, intent.generation);
     assert.deepEqual(h.database.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
   });

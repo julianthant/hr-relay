@@ -3,19 +3,17 @@ import { randomUUID } from "node:crypto";
 import { afterEach, expect, it } from "vitest";
 import { RunLifecycleRefusedError } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-lifecycle-outcome.js";
-import { rebuildCommitInput } from "../../../../src/backend/runtime/writes/write-input-rebuild.js";
-import { PostFenceWriteFailure } from "../../../../src/backend/runtime/writes/write-sequencer/write-failure.js";
-import { recoverOwnIntent } from "../../../../src/backend/runtime/writes/write-sequencer/inline-write-recovery.js";
+import { rebuildCommitInput } from "../../../../src/backend/runtime/writes/write-resolution-binding.js";
 import { WriteParkedError } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
-import { deriveWriteAuthorityReason, WriteIntentRecordSchema } from "../../../../src/rules/write-safety/write-safety.js";
+import { WriteIntentRecordSchema } from "../../../../src/rules/write-safety/write-safety.js";
 import { taskImplFingerprint } from "../../../../src/workflow-kit/fingerprints.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { absentProbeEvidence, WRITE_FIXTURE_EID, WRITE_FIXTURE_FOREIGN_RECEIPT, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WriteFixtureProbe } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { writeFixtureDescriptorWithDependencyAfterUnrelatedEdit as dependentDescriptor, writeFixtureQueuedRun, writeFixtureTransactionNode } from "../../../support/fixtures/write-sequencer-descriptors.js";
+import { createTypedRecheckWorld, termination, TYPED_RECEIPT } from "../../../support/helpers/backend/typed-recheck-world.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
-import { recordingLogger } from "../../../support/helpers/phase1f-executor-harness.js";
 import { fenceWriteFixture } from "../../../support/helpers/write-fence-fixture.js";
 
 const { harness, claimRunning, contextFor, intentByKey, attemptingIntentFixture, cleanup } = createWriteSequencerTestWorld();
@@ -24,7 +22,12 @@ type Context = ReturnType<typeof contextFor>;
 type WriteSafety = Context["node"]["commit"]["uses"]["writeSafety"];
 const proof = { transactionId: "T123456" };
 
-afterEach(cleanup);
+const { typedRecheck, cleanup: disposeCompositions } = createTypedRecheckWorld();
+
+afterEach(async () => {
+  await disposeCompositions();
+  await cleanup();
+});
 
 function withWriteSafety(context: Context, change: Partial<WriteSafety>): Context {
   const { commit } = context.node;
@@ -88,37 +91,24 @@ it.each(["an undeclared attribution", "another writer's record"] as const)("park
   assert.deepEqual(h.database.authority.runCheckpoints.listByItem(run.envelope.workflow, run.envelope.itemId), []);
 });
 
-async function recheckExactId(attemptAttribution: WriteSafety["attemptAttribution"]) {
-  const h = await harness();
-  const { run, claim } = claimRunning(h.database, h.clock);
-  const context = withWriteSafety(contextFor(run, claim), { attemptAttribution });
-  const intent = WriteIntentRecordSchema.parse({ ...attemptingIntentFixture(WRITE_FIXTURE_RUN_ID).intent, status: "parked",
-    parkedCode: "unknown", message: "Save response lost",
-    authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "probe", "synthetic park"),
-    recheck: { nodeId: context.node.id, commandId: randomUUID(), auditId: randomUUID(), expectedRunVersion: 1,
-      requestedAt: WRITE_FIXTURE_NOW, transactionId: proof.transactionId } });
-  assert.ok(intent.status === "parked");
-  const settled = new Error("settled");
-
-  const recover = () => recoverOwnIntent({ authority: h.database, clock: h.clock, log: recordingLogger().log }, {
-    probe: { runLiveProbe: async () => ({ state: "present", proof }) },
-    settlement: { parkAfterFence: async ({ failure }) => { throw failure; }, settleVerified: async () => { throw settled; } },
-  }, { context, commitContract: context.node.commit.uses, commitInput: { eid: WRITE_FIXTURE_EID }, intent });
-
-  return { recover, settled };
-}
-
 it("parks an exact ID that the declared attribution rejects", async () => {
-  const { recover } = await recheckExactId(() => false);
-  await assert.rejects(recover(), (error: unknown) => error instanceof PostFenceWriteFailure && error.parkCode === "unknown");
+  const { h, intent, settled } = await typedRecheck([termination()], { attemptAttribution: () => false });
+  assert.ok("error" in settled && settled.error instanceof WriteParkedError);
+  const parked = h.database.authority.writeIntents.get(intent.writeIntentId);
+  assert.ok(parked?.status === "parked");
+  assert.equal(parked.authorityReason.code, "inline-recovery-unknown");
+  assert.deepEqual(h.ucpath.events, ["scan"]);
 });
 
 it.each([
   ["no attribution is declared", undefined],
   ["the declared attribution confirms it", () => true],
 ] as const)("settles an exact ID when %s", async (_case, attemptAttribution) => {
-  const { recover, settled } = await recheckExactId(attemptAttribution);
-  await assert.rejects(recover(), (error: unknown) => error === settled);
+  const { h, intent, settled } = await typedRecheck([termination()], { attemptAttribution });
+  assert.ok("outcome" in settled);
+  const committed = h.database.authority.writeIntents.get(intent.writeIntentId);
+  assert.ok(committed?.status === "committed");
+  assert.deepEqual(committed.completionProof.value, TYPED_RECEIPT);
 });
 
 it("refuses to record a reuse when Stop lands after the current effect is confirmed", async () => {
