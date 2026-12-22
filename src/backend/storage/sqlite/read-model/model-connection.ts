@@ -1,6 +1,7 @@
 import type { Worker } from "node:worker_threads";
 import { createReadModel } from "./read-model.js";
 import type { ModelFrame } from "./model-protocol.js";
+import { refusalCauseOf } from "./refusal-cause.js";
 
 export function createModelConnection() {
   let worker: Worker | undefined;
@@ -12,7 +13,10 @@ export function createModelConnection() {
       worker = next;
       reopen();
     },
-    detach(state: "rebuilding" | "degraded") { worker = undefined; publish({ state }); },
+    detach(state: "rebuilding" | "degraded", failure: Error) {
+      worker = undefined;
+      publish(state === "degraded" ? { state, cause: refusalCauseOf(failure) } : { state });
+    },
     tick,
     publish(frame: ModelFrame) { publish(frame); },
   };

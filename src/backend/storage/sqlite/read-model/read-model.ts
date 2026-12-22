@@ -1,6 +1,7 @@
 import { DashboardReadModelError } from "../authority-errors.js";
 import { createModelBodyCache } from "./body-cache.js";
-import type { ModelFrame, ModelRequest, QueueInput, ViewBody, ViewKey } from "./model-protocol.js";
+import type { ModelFrame, ModelRequest, QueueInput, ViewBody, ViewKey, ViewRefusal } from "./model-protocol.js";
+import { ModelRefusalError, type RefusalCause } from "./refusal-cause.js";
 
 interface ModelPosition {
   readonly generation: number;
@@ -23,13 +24,15 @@ export function setRunViewFacts(model: ReadModel, facts: string): void {
 
 type RequestBody = { readonly kind: "model-tick" } | { readonly kind: "model-release"; readonly key: ViewKey; readonly openId: number }
   | { readonly kind: "model-open"; readonly reopen?: number; readonly key: ViewKey; readonly queue?: QueueInput };
+type Refusals = ReadonlyMap<number, RefusalCause>;
 interface Host {
   position: ModelPosition;
+  degradedBy?: RefusalCause | undefined;
   queue?: QueueInput;
   issued: number;
   acknowledged: number;
   readonly bodies: ReturnType<typeof createModelBodyCache<ReadyBody>>;
-  readonly pending: Set<(refused?: ReadonlySet<number>) => void>;
+  readonly pending: Set<(refused?: Refusals) => void>;
   readonly opens: Map<ViewKey, Map<number, number>>;
   readonly facts: () => string | undefined;
   readonly send: (request: ModelRequest) => void;
@@ -57,10 +60,11 @@ function wait<Value>(host: Host, read: (request: number) => Value | undefined, s
       finish();
       reject(new DashboardReadModelError(signal.reason));
     };
-    const settle = (refused?: ReadonlySet<number>) => {
-      if (host.position.state === "degraded" || refused?.has(mine) === true) {
+    const settle = (refused?: Refusals) => {
+      const degraded = host.position.state === "degraded", cause = degraded ? host.degradedBy : refused?.get(mine);
+      if (degraded || cause !== undefined) {
         finish();
-        reject(new DashboardReadModelError());
+        reject(new DashboardReadModelError(cause === undefined ? undefined : new ModelRefusalError(cause)));
         return;
       }
       const current = request.kind === "model-open" ? host.opens.get(request.key)?.get(mine) : mine;
@@ -103,12 +107,12 @@ function openView(host: Host, key: ViewKey, signal: AbortSignal, queue?: QueueIn
   return wait(host, request => host.acknowledged >= request ? bodyOf(host, key)?.body : undefined, signal, openRequest(host, key));
 }
 
-function refuseOpens(host: Host, key: ViewKey, acknowledged: number, refused: Set<number>): void {
+function refuseOpens(host: Host, { key, cause }: ViewRefusal, acknowledged: number, refused: Map<number, RefusalCause>): void {
   const opens = host.opens.get(key);
   if (opens === undefined) return;
   for (const [token, request] of opens) {
     if (request > acknowledged) continue;
-    refused.add(token);
+    refused.set(token, cause);
     opens.delete(token);
   }
   if (opens.size === 0) host.opens.delete(key);
@@ -116,9 +120,9 @@ function refuseOpens(host: Host, key: ViewKey, acknowledged: number, refused: Se
 
 function publish(host: Host, frame: ModelFrame): void {
   const { generation, seq } = host.position;
-  const refused = new Set<number>();
+  const refused = new Map<number, RefusalCause>();
   if (frame.state === "live") {
-    for (const { key } of frame.failed ?? []) refuseOpens(host, key, frame.acknowledged, refused);
+    for (const refusal of frame.failed ?? []) refuseOpens(host, refusal, frame.acknowledged, refused);
     host.bodies.apply(frame.removed, frame.views.map(({ key, pinned, bodySeq, ...view }) => ({
       key, pinned, value: Object.freeze({ generation, seq: bodySeq ?? frame.seq, ...view }),
     })));
@@ -126,6 +130,7 @@ function publish(host: Host, frame: ModelFrame): void {
     host.position = Object.freeze({ generation, seq: frame.seq, state: "live" });
   } else {
     host.bodies.clear();
+    host.degradedBy = frame.state === "degraded" ? frame.cause : undefined;
     host.acknowledged = 0;
     host.position = Object.freeze({ generation: generation + Number(frame.state === "rebuilding"), seq, state: frame.state });
   }
