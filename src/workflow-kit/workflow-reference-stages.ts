@@ -39,10 +39,10 @@ export function referenceStageSource(id: string): string | undefined {
 }
 
 export function projectRunTimeline(
-  descriptor: Readonly<{ timeline: readonly RunTimelineCategory[]; nodes?: readonly Readonly<{ id: string }>[] | undefined }>,
+  descriptor: readonly RunTimelineCategory[] | Readonly<{ timeline: readonly RunTimelineCategory[]; nodes?: readonly Readonly<{ id: string }>[] | undefined }>,
   recorded: RunTimelineCategory["nodes"] = [],
 ): readonly RunTimelineCategory[] {
-  const { timeline } = descriptor;
+  const timeline = "timeline" in descriptor ? descriptor.timeline : descriptor;
   const reference = timeline.length > 1
     ? timeline.find(category => category.key === REFERENCE_CHECK_STEP.key && category.nodes.every(node => isReferenceStage(node.id)))
     : undefined;
@@ -58,7 +58,7 @@ export function projectRunTimeline(
     if (owner.kind === "owned") return owner.step;
     return owner.kind !== "ambiguous" && retained.has(id) ? "historical" : undefined;
   });
-  const positions = new Map(descriptor.nodes?.map((node, index) => [node.id, index]));
+  const positions = new Map(("timeline" in descriptor ? descriptor.nodes : undefined)?.map((node, index) => [node.id, index]));
   const position = (id: string) => positions.get(id) ?? Number.MAX_SAFE_INTEGER;
   const projected = owners.map(owner => {
     const additions = nodesByCategory.get(owner);

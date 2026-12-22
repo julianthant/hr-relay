@@ -149,28 +149,31 @@ describe("workflow definition registry conformance", () => {
           authority: world.authority,
           descriptors: { resolve: (workflowId) => workflowId === id ? descriptor : undefined },
         }, uuidOf(seed));
+        const positions = new Map(descriptor.nodes.map((node, index) => [String(node.id), index]));
+        const expectedMembers = (category: ReturnType<typeof projectRunTimeline>[number]) => {
+          const visible = category.nodes.filter(node => referenceComparisonForGate(node.id) === undefined)
+            .toSorted((a, b) => (positions.get(a.id) ?? Infinity) - (positions.get(b.id) ?? Infinity));
+          const checks = visible.filter(node => category.referenceCheck?.nodeIds.includes(node.id));
+          const start = visible.findIndex(node => node.id === checks[0]?.id);
+          const combine = checks.length > 1 && checks.every((node, index) => node.id === visible[start + index]?.id);
+          return visible.map(node => {
+            if (category.referenceCheck?.nodeIds.includes(node.id) !== true) return { label: node.label, nodeId: node.id };
+            if (combine) return { label: category.referenceCheck.label, nodeId: node.id };
+            const source = referenceStageSource(node.id);
+            const named = source === undefined ? undefined : category.nodes.find(item => item.id === source)?.label;
+            return { label: `${category.referenceCheck.label}: ${named ?? category.label}`, nodeId: node.id };
+          });
+        };
         expect(detail.timeline.steps?.map(step => ({
           key: step.key,
           label: step.label,
           members: step.members.flatMap(member => [member.nodeId, ...member.additionalNodeIds ?? []]
             .map(nodeId => ({ label: member.label, nodeId }))),
-        })), id).toEqual(projectRunTimeline(descriptor).map(category => {
-          const visible = category.nodes.filter(node => referenceComparisonForGate(node.id) === undefined);
-          const checks = visible.filter(node => category.referenceCheck?.nodeIds.includes(node.id));
-          const start = visible.findIndex(node => node.id === checks[0]?.id);
-          const combine = checks.length > 1 && checks.every((node, index) => node.id === visible[start + index]?.id);
-          return {
-            key: category.key,
-            label: category.label,
-            members: visible.map(node => {
-              if (category.referenceCheck?.nodeIds.includes(node.id) !== true) return { label: node.label, nodeId: node.id };
-              if (combine) return { label: category.referenceCheck.label, nodeId: node.id };
-              const source = referenceStageSource(node.id);
-              const named = source === undefined ? undefined : category.nodes.find(item => item.id === source)?.label;
-              return { label: `${category.referenceCheck.label}: ${named ?? category.label}`, nodeId: node.id };
-            }),
-          };
-        }));
+        })), id).toEqual(projectRunTimeline(descriptor.timeline).map(({ key, label, nodes, referenceCheck }) => ({
+          key,
+          label,
+          members: expectedMembers({ ...(key === undefined ? {} : { key }), label, nodes, ...(referenceCheck === undefined ? {} : { referenceCheck }) }),
+        })));
       }
     } finally {
       await world.dispose();

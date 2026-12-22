@@ -50,7 +50,7 @@ function refresh(value: object, tables: ReadonlySet<string>, intents: ReadonlySe
 }
 
 function readResult(authority: AuthorityRepositories, runId: string) {
-  try { return { state: "read" as const, result: authority.runResults.get(runId) }; }
+  try { return { state: "read" as const, value: authority.runResults.get(runId) }; }
   catch (error) {
     if (!isStoredRecordIntegrityFailure(error)) throw error;
     return { state: "invalid" as const, error };
@@ -77,7 +77,12 @@ export function runEvidence(authority: AuthorityRepositories, run: RunRecord, da
   const intents = field(() => authority.writeIntents.listByRun(runId));
   const failures = field(() => authority.failures.listByRun(runId));
   const receipts = field(() => authority.evidenceReceipts.listByRun(runId));
-  const result = run.lifecycle.state === "terminal" ? field(() => readResult(authority, runId)) : () => undefined;
+  const heldResult = run.lifecycle.state === "terminal" ? field(() => readResult(authority, runId)) : () => undefined;
+  const result = () => {
+    const held = heldResult();
+    if (held?.state === "invalid") throw held.error;
+    return held?.value;
+  };
   const checkpoints = field(() => authority.runCheckpoints.listByItem(workflow, itemId, runId));
   const replayEvents = field(() => replayEventsOf(authority, runId));
   const edges = field(() => authority.dependencies.listByParentRun(runId));
@@ -88,11 +93,7 @@ export function runEvidence(authority: AuthorityRepositories, run: RunRecord, da
     get intents() { return intents(); },
     get failures() { return failures(); },
     get receipts() { return receipts(); },
-    get result() {
-      const held = result();
-      if (held?.state === "invalid") throw held.error;
-      return held?.result;
-    },
+    get result() { return result(); },
     get checkpoints() { return checkpoints(); },
     get replayEvents() { return replayEvents(); },
     get edges() { return edges(); },
