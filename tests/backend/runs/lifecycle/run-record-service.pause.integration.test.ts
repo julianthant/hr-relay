@@ -40,7 +40,7 @@ it.each(["shutdown", "sign-out", "operator"] as const)("applies the startup Resu
   resumeSystemPausedRuns(f.database, f.service);
   const started = f.database.authority.runs.get(runId); assert.ok(started);
   const audit = f.database.authority.lifecycleJournal.findRunResume(runId);
-  if (origin === "operator") {
+  if (origin !== "shutdown") {
     assert.deepEqual(started, paused);
     assert.equal(audit, undefined);
   } else {

@@ -45,7 +45,8 @@ function transcriptMessage(
   if (message.code !== undefined) return message.code === 'ASSISTANT_CANCELLED'
     ? <AssistantReply><OriginNote label={origin} /><span className="hub-caption">{message.text}</span></AssistantReply> : null;
   if (message.parts === undefined) return <><OriginNote label={origin} /><AssistantText text={message.text} /></>;
-  return <><OriginNote label={origin} /><AssistantReplyParts parts={message.parts} sessions={sessions} onOpen={actions.onOpen} onStop={actions.onStop} /></>;
+  return <><OriginNote label={origin} />
+    <AssistantReplyParts parts={message.parts} proposal={message.proposal} sessions={sessions} onOpen={actions.onOpen} onStop={actions.onStop} /></>;
 }
 
 function queuedMessages({ queue, state, currentOrigin }: Served, model: Model, panel: RefObject<HTMLElement | null>) {

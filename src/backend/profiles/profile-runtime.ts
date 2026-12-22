@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { AssistantDisconnect } from "../../models/profiles/account-deletion-notice.js";
 import type { CredentialStore } from "../../models/config/credential-store.js";
 import type { HostConfigFacts } from "../../models/config/host-display.js";
 import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
@@ -25,6 +26,8 @@ import { createProfileSessionPorts, type ProfileIdleFence } from "./profile-sess
 import { openSelectedAuthority, prepareSelectedContext, type OpenedSelectedAuthority, type ProfileStorageDependencies } from "./selected-context-preparation.js";
 import { checkDrainCustody, drainForLogout, drainProfileWork } from "./profile-runtime-drain.js";
 import { captureSelectedProfileStorage, composeSelectedProfileStorage } from "./profile-runtime-storage.js";
+
+export type AccountDeletionCommit = (assistant: AssistantDisconnect) => (settled: AssistantDisconnect) => void;
 
 export { captureSelectedProfileStorage, composeSelectedProfileStorage };
 
@@ -132,7 +135,7 @@ export interface ProfileRuntimeLogout {
   beginClose(purpose?: "logout" | "shutdown"): void;
   busyCounts(profileId: string): ProfileBusyCounts | undefined;
   logoutHeld(profileId: string): boolean;
-  drainForLogout(token: string, boundary?: { close: () => Promise<void>; commit: () => void }): Promise<void>;
+  drainForLogout(token: string, boundary?: { close: () => Promise<void>; commit: AccountDeletionCommit }): Promise<void>;
   awaitClosurePreparation(profileId: string): Promise<void>;
   close(purpose?: "logout" | "shutdown"): Promise<void>;
 }

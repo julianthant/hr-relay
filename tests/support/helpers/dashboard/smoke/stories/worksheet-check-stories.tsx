@@ -13,6 +13,8 @@ const person = (index: number, row: string) => `EID ${String(10_990_000 + index)
 const AGAINST = "against Emergency Contact documents in OnBase.";
 
 export const WORKSHEET_CHECK = {
+  proposed: scene("A check waiting on a typed yes", [say("Check 4 people (6 rows) in worksheet New hires of workbook Roster 1 for Emergency Contact documents currently on file in OnBase?"),
+    say("Reply yes to start.")], undefined, { proposal: { from: 0, state: "open" } }),
   loading: scene("A check in progress", [say("Checking the selected rows."), { kind: "session", runId: ID, label: LABEL, meta: "4 of 12 rows" }],
     { runId: ID, rowRevision: 1, label: LABEL, meta: "4 of 12 rows", state: "running", stop: null }),
   done: scene("Every result state", [say(`Checked 4 employees from 6 rows in worksheet 1 ${AGAINST}`), say("1 on file in OnBase."),
@@ -36,7 +38,7 @@ function Captured({ capture, children }: { capture: WorksheetCapture; children: 
 }
 
 function captured(title: string, capture: WorksheetCapture): Story {
-  const base = scene(title, [say("Which records should I use?")], undefined, <div className="hub-composer-wrap"><InputGroup aria-label="Message composer"><CapturedRows preview={false} /></InputGroup></div>);
+  const base = scene(title, [say("Which records should I use?")], undefined, { footer: <div className="hub-composer-wrap"><InputGroup aria-label="Message composer"><CapturedRows preview={false} /></InputGroup></div> });
   return { ...base, render: () => <Captured capture={capture}>{base.render()}</Captured>, ready: "[data-worksheet-scope]" };
 }
 

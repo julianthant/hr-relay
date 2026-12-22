@@ -23,6 +23,7 @@ import { probePrimaryDisplay } from "../../host/primary-display.js";
 import { runtimeBranch } from "../../config/launch-workspace.js";
 import { applicationDataWorkspace, runtimeProfile } from "../../config/runtime-isolation.js";
 import { composeProfileRuntime } from "../profile-runtime.js";
+import { readAccountDeletionNotice, removeAccountDeletionNotice } from "../../../storage/maintenance/interrupted-account-deletion.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
 import { validLoopback } from "./local-request.js";
 import { PackageVersionSchema } from "./package-version.js";
@@ -181,14 +182,23 @@ export function profileContext(environment: Environment, profileRuntime: Awaited
     else profileRuntime.storage.session.readOnboarding(draft.token, operationId);
     return draft;
   };
+  const installation = machine.readInstallationContext();
+  if (installation === undefined) throw new Error("profile-installation-context-required");
+  const controlDirectory = join(installation.workspace, ".tracker", "control");
+  const dismissDeletionNotice = (profileId: string, noticeId: string): void => {
+    const notice = readAccountDeletionNotice(controlDirectory);
+    if (notice?.profileId === profileId && notice.operationId === noticeId) removeAccountDeletionNotice(controlDirectory);
+  };
   const activeState = (profileId: string, epoch: number, registry = machine.readProfileRegistry()) => {
     const row = registry.profiles.find(value => value.profileId === profileId);
     if (row === undefined) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
+    const notice = readAccountDeletionNotice(controlDirectory);
     return { state: "active" as const, profileId, epoch, duoState: row.duoState,
-      account: profileRuntime.storage.session.account(row) };
+      account: profileRuntime.storage.session.account(row),
+      ...(notice?.profileId === profileId && { deletionNotice: { noticeId: notice.operationId, reason: notice.reason, assistant: notice.assistant } }) };
   };
   return { ...environment, ...failures, ...proofs, sessions, profileRuntime, listener, frontendPort, loopback,
-    authenticatedSelection, assertAdmitted, current, currentOnboarding, activeState };
+    authenticatedSelection, assertAdmitted, current, currentOnboarding, activeState, dismissDeletionNotice };
 }
 
 export type ProfileContext = ReturnType<typeof profileContext>;

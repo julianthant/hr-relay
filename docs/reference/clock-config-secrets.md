@@ -1307,11 +1307,55 @@ and browser profiles), and canonical machine credential files, then removes only
 registry and browser rows. External exported files and remote Duo registrations are outside
 local erasure. A retained installation-control or browser-root upgrade backup for the person
 refuses erasure during plan capture and replay, preserving the shared archive. Startup resumes
-only a published plan's exact captured prefix. An intent alone holds with
-`PROFILE_ACCOUNT_DELETION_REFUSED` and blocks opening a workspace. Stopped recovery can retire
+only a published plan's exact captured prefix. Stopped recovery can retire
 an abandoned publication stage only after validating it against the current source and any
 retained intent. Changed or unknown
-members refuse. The command reports deletion only after journal removal. Settings → Account
+members refuse.
+
+A full disk or a stop can cut a file off while Relay writes it. Startup removes a cut-off file only
+when its bytes begin exactly as this deletion writes them:
+
+| File | Startup |
+| --- | --- |
+| Intent stage without an intent | Removes it and opens the workspace |
+| Intent or plan stage beside an intent | Removes it and settles the intent |
+| Erasure progress stage | Writes it again and continues the erasure |
+| Registry publication of this deletion that changed nothing yet | Removes it and repeats the step |
+
+A complete record of another installation, person or operation refuses, and so do unexplained bytes.
+
+An intent without a plan proves that erasure did not begin. Dashboard startup settles the logout,
+then attempts the plan once. When the plan is published, startup finishes the erasure. When that
+attempt fails, the same startup withdraws the deletion. It first verifies the intent, registry row,
+workspace binding, credential head, native key and Duo file. If any of them is missing or changed,
+startup refuses with `PROFILE_ACCOUNT_DELETION_REFUSED`. A withdrawal
+removes the deletion's own unpublished stage to free its space, writes `account-deletion-notice.json`,
+returns the profile row to `ready`, removes the logout operation, clears the local Assistant sign-in and removes the intent. The notice records the decision, so a
+later start finishes an interrupted withdrawal and never returns to the deletion. Startup sends no
+provider request. Other entrypoints refuse while the intent exists.
+
+A logout that fails before it is committed can leave its database open, so the same startup cannot
+withdraw. That startup records the decision in the notice and refuses. The next startup skips the
+logout, withdraws and opens the workspace. Startup records the decision only when the logout
+operation is readable, belongs to the intent, has no settlement or a `prepared` one, and no registry
+publication is pending. Otherwise it records nothing and the logout runs again.
+
+A logout that reached `commit-intent` cannot prove that nothing was committed. While the cause of
+that failure lasts, every startup refuses. When it ends, the next startup finishes the deletion.
+
+Startup settles the deletion before it makes up a noted quit-time backup, so a deleted person leaves
+that note and a withdrawn deletion gets its backup.
+
+The intent records the Assistant disconnect as `not-needed`, `local`, `unconfirmed` or `confirmed`.
+`local` means that Relay cleared a stored sign-in that had nothing to revoke.
+Relay writes `unconfirmed` before it sends a revocation. The workspace shows the notice until the
+operator dismisses it with `POST /api/v1/profile/account/deletion-notice/dismiss`. A new deletion
+uses a new operation and removes the earlier notice.
+
+The command checks custody, retained archives and native process support before it stops work or
+records an intent. It then reports deletion only after journal removal. When it fails after the
+intent was recorded, its reply carries `deletionRecorded: true`. When Relay cannot read whether an
+intent exists, or the intent is gone after a failure, the reply carries `"unknown"`. Settings → Account
 issues the typed command once per confirmation.
 
 ### Private onboarding custody

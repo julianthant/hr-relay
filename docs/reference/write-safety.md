@@ -504,7 +504,7 @@ workflow changed in a Relay update. Every other run, including one with a Saved 
 those checks. The intent stays `parked` with its original attempt, and the failure record keeps the write
 state `unknown` with the original authority reason. The command audit names the operator and time.
 
-Stop and any later answer are refused once the ending is recorded. A run the operator paused stays paused
+Stop and any later answer are refused once the ending is recorded. A run paused by the operator or by sign-out stays paused
 until Resume; a run Relay paused for closing resumes at the next start only to complete this ending. A
 crash before the ending commits leaves the run queued with the ending recorded. Between the command and the
 claim, the clean-close proof is refused, as it is for a queued Saved or Not saved answer; the recorded
