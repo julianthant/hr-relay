@@ -222,7 +222,7 @@ function lifetimeReaders(lifetime: RuntimeLifetime) {
   return { workerLifetime, rootLifetime };
 }
 
-async function initializeDashboard(workspace: string, rootLifetime: () => RuntimeLifetimeLock, hostFacts: () => Promise<HostConfigFacts>) {
+export async function initializeDashboard(workspace: string, rootLifetime: () => RuntimeLifetimeLock, hostFacts: () => Promise<HostConfigFacts>) {
   const { initializeRegisteredPersonStores } = await import("../composition/startup-person-stores.js");
   await initializeRegisteredPersonStores(workspace, rootLifetime(), await hostFacts());
   const { backupRegisteredPeopleAtCleanShutdown } = await import("../composition/shutdown-backup.js");

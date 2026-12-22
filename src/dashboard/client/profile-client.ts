@@ -1,3 +1,4 @@
+import { DismissAccountDeletionNoticeSchema } from "../../models/profiles/account-deletion-notice.js";
 import type { z } from "zod";
 import { DeleteProfileAccountRequestSchema, ProfileDetailsChangeRequestSchema, ProfileDuoKeyChangeRequestSchema, ProfileDuoKeyChangeResponseSchema,
   ProfileDuoKeysReadSchema, ProfileDuoKeysScopeSchema,
@@ -18,6 +19,7 @@ export interface ProfileClient {
   changeProfileDetails(request: z.infer<typeof ProfileDetailsChangeRequestSchema>): Promise<z.infer<typeof ProfileDetailsChangeResultSchema>>;
   readProfileDuoKeys(scope: DuoKeysScope, signal?: AbortSignal): Promise<DuoKeysSnapshot>;
   changeProfileDuoKey(request: z.infer<typeof ProfileDuoKeyChangeRequestSchema>): Promise<DuoKeyChangeResult>;
+  dismissAccountDeletionNotice(noticeId: string): Promise<void>;
   deleteProfileAccount(request: DeleteProfileAccountRequest): Promise<PublicProfileState>;
 }
 
@@ -57,6 +59,11 @@ export function createProfileClient(transport: DashboardTransport, session: Prof
     },
     async changeProfileDetails(request) {
       return parseDetailsChange(await change("/api/v1/profile/account/details", ProfileDetailsChangeRequestSchema.parse(request)));
+    },
+    async dismissAccountDeletionNotice(noticeId) {
+      const path = "/api/v1/profile/account/deletion-notice/dismiss";
+      const dismissed = DismissAccountDeletionNoticeSchema.safeParse(await change(path, DismissAccountDeletionNoticeSchema.parse({ noticeId })));
+      if (dismissed.data?.noticeId !== noticeId) throw schemaError(path, "Deletion notice response changed");
     },
     ...createDuoKeysClient(transport, session),
   };

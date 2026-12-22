@@ -131,12 +131,13 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   app.use("/api/v1/profile/delete-account", operatorMutationIngressGuard);
   app.use("/api/v1/profile/onboarding/*", operatorMutationIngressGuard);
   app.use("/api/v1/profile/account/details", operatorMutationIngressGuard);
+  app.use("/api/v1/profile/account/deletion-notice/dismiss", operatorMutationIngressGuard);
   app.use("/api/v1/profile/account/duo-keys", operatorMutationIngressGuard);
   app.use("/api/v1/profile/duo/reenrol/*", operatorMutationIngressGuard);
   const erase = eraseHandler(ctx);
   registerOnboarding(app, ctx, mountActive);
   registerProfileAccountRoutes(app, {
-    session: profileRuntime.storage.session, current, clock, publicFailure, waitThrough, activeState,
+    session: profileRuntime.storage.session, current, clock, publicFailure, waitThrough, activeState, dismissDeletionNotice: ctx.dismissDeletionNotice,
   });
   app.post("/api/v1/profile/delete-account", erase);
   if (bundle !== undefined) app.use("*", staticBundleHandler(bundle));

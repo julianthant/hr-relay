@@ -755,6 +755,8 @@ Only an HTTP 200 signed-out acknowledgment without pending logout or resume clea
 credential and triggers one uncredentialed state read for a fresh workspace. Refused, nonfinal
 and lost replies keep erasure locked across Settings navigation. The dashboard waits for an
 independent recovery check without automatically opening a workspace or resending the command.
+When startup withdraws an unfinished erasure, the active profile state carries `deletionNotice` with
+the reason and Assistant result. Dismissing it posts its `noticeId` and removes the stored notice.
 
 `POST /api/v1/profile/account/details`
 `{name?: {firstName, lastName}, initials?, timekeeperName?, timekeeperInitials?}` changes the current

@@ -16,7 +16,7 @@ import type { WorkerCliLaunchSpec, WorkerProcessSpawner, WorkerSpawnRequest } fr
 import { RuntimeLifetimeLock } from "../../../storage/admission/lifetime-lock.js";
 import { type NoteTimelineWriter } from "../../../storage/events/note-timeline-writer.js";
 import type { ShutdownBackup } from "../../../storage/maintenance/shutdown-backup-launch.js";
-import type { ProfileRuntimeActivity, ProfileRuntimeLogout, ProfileRuntimeStorage } from "../../../profiles/profile-runtime.js";
+import type { AccountDeletionCommit, ProfileRuntimeActivity, ProfileRuntimeLogout, ProfileRuntimeStorage } from "../../../profiles/profile-runtime.js";
 import { startDashboardHttpServer,type DashboardHttpListener,type DashboardHttpServer } from "../../../transports/http/http-server.js";
 import { copySigninFixtureWorkspace, runtimeProfile } from "../../config/runtime-isolation.js";
 import { docsDemo, hasDocsDemoMarker } from "../../config/demo-profile.js";
@@ -44,7 +44,7 @@ export interface DashboardRuntime {
   readonly port: number;
   readonly noteWriter: NoteTimelineWriter;
   readonly notificationStatus: ReturnType<typeof createTrustNotifications>["observer"]["status"];
-  drainForLogout(commit?: () => void): Promise<void>;
+  drainForLogout(commit?: AccountDeletionCommit): Promise<void>;
   detach(onStopFailure?: (failure: DashboardStopFailure) => void): Promise<void>;
   stop(): Promise<void>;
 }

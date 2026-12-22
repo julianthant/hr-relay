@@ -87,7 +87,7 @@ describe("operator mutation admission", () => {
 
   it("admits the public profile routes before request-body effects", () => {
     const table = Object.fromEntries(["delete-account", "onboarding/duo/browser", "onboarding/duo/reopen", "onboarding/duo/portal", "onboarding/duo/start", "onboarding/duo/confirm",
-      "onboarding/duo/cancel", "onboarding/cancel", "onboarding/complete", "account/details", "account/duo-keys",
+      "onboarding/duo/cancel", "onboarding/cancel", "onboarding/complete", "account/details", "account/duo-keys", "account/deletion-notice/dismiss",
       "duo/reenrol/begin", "duo/reenrol/read", "duo/reenrol/browser", "duo/reenrol/reopen", "duo/reenrol/portal", "duo/reenrol/start", "duo/reenrol/confirm",
       "duo/reenrol/cancel-attempt", "duo/reenrol/cancel", "duo/reenrol/commit"].map(path => [`/api/v1/profile/${path}`, "operatorMutationIngressGuard"] as const));
     const audit = auditOperatorMutationAdmission(publicProfileRouteRegistrations(), table);

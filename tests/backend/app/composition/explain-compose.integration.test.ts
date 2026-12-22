@@ -544,7 +544,7 @@ describe("explain run", () => {
         pause: { state: "paused" as const, origin, commandId: randomUUID(), requestedAt: run.createdAt, pausedAt: run.createdAt } };
       const view = buildExplainRunView({ run: paused, checkpoints: [], writes: [], nodeIds: [], dependencies: [] });
       assert.equal(view.pause, "paused");
-      assert.match(view.nextSafeAction, origin === "operator" ? /does not resume by itself.*Resume or Cancel it from Logs/u : new RegExp(`Paused for ${origin}.*resumes eligible work at the next start, after recovery`, "u"));
+      assert.match(view.nextSafeAction, origin !== "shutdown" ? /does not resume by itself.*Resume or Cancel it from Logs/u : new RegExp(`Paused for ${origin}.*resumes eligible work at the next start, after recovery`, "u"));
       assert.doesNotMatch(view.nextSafeAction, /A worker will claim/u);
       assert.match(renderExplainRun(view), /queued \(paused\)/u);
     }

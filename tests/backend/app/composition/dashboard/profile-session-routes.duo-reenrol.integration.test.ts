@@ -197,6 +197,10 @@ it("closes an open Duo re-enrolment on cancellation and before a non-macOS accou
       const deleted = PublicProfileStateSchema.parse(await deletedResponse.json());
       assert.equal(existsSync(join(started.f.machine.stateRoot, "machine", "operations", `${reopened.operationId}.json`)), false);
       assert.deepEqual(deleted, { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED" });
+      assert.deepEqual(erasureRecords(started.f.root), []);
+      const kept = started.f.machine.readProfileRegistry();
+      assert.deepEqual([kept.activeProfileId, kept.sessionGeneration], [again.profileId, again.epoch]);
+      assert.equal((await fetch(`${started.base}/api/v1/profile/state`, { headers: { "x-relay-session": session } })).status, 200);
     }
   } finally { await started.stop(); }
 });

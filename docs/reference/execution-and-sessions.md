@@ -186,8 +186,8 @@ runs from earlier local calendar days. This cancellation records `RUN_STALE_QUEU
 Recovery mutations and their notification writes use the same authority transaction. Failure
 refuses recovery through `STARTUP_CRASH_RECOVERY_REFUSED` or the underlying source closure error.
 
-After recovery, the selected profile resumes eligible runs paused by shutdown or sign-out through
-the normal Resume lifecycle operation. Operator pauses and runs awaiting an operator-authorized
+After recovery, the selected profile resumes eligible runs paused by shutdown through
+the normal Resume lifecycle operation. Operator pauses, sign-out pauses and runs awaiting an operator-authorized
 delegation Resume stay paused. Parked writes and unfinished submission attempts retain their
 intents and evidence. A resumed dry run keeps its dry-run setting.
 An already resumed run stays queued if Relay starts again before a worker claims it.

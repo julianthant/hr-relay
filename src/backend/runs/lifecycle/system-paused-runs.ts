@@ -22,7 +22,7 @@ export function resumeSystemPausedRuns(database: Pick<AuthorityDatabase, "withAu
   database.withAuthorityTransaction(repositories => {
     for (const run of repositories.runs.listByPauseState("paused")) {
       const { pause, envelope: { runId }, version } = run;
-      if (pause?.state !== "paused" || pause.origin === "operator" || interruptTransition(run, { kind: "resume" }).state === "refused") continue;
+      if (pause?.state !== "paused" || pause.origin !== "shutdown" || interruptTransition(run, { kind: "resume" }).state === "refused") continue;
       if (repositories.writeIntents.listByRun(runId).some(intent => intent.status === "attempting" || intent.status === "parked")) continue;
       if (captureDelegationResume(repositories, runId)?.length !== 0) continue;
       requireLifecycleApplied(lifecycle.resumePaused({

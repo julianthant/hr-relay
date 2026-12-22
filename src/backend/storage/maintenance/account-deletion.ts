@@ -1,7 +1,6 @@
 import { assertLoginMembership, registryWithoutLogin, ProfileVerifierDocumentSchema, StoppedRegistryV5Schema } from "../stopped-login-formats.js";
 import { assertMaintenanceCustodyAvailable } from "./custody-availability.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-import { CatalogedError } from "../../../models/failures/cataloged-error.js";
 import { readUnresolvedRestoreWrites } from "../sqlite/restore-write-fences.js";
 import { withReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -22,25 +21,6 @@ import { proveProfileRootsUnused } from "./process-closure.js";
 export class AccountDeletionRefusedError extends Error {
   readonly code = "PROFILE_ACCOUNT_DELETION_REFUSED";
   constructor(cause: unknown) { super(ERROR_CATALOG.PROFILE_ACCOUNT_DELETION_REFUSED.text, { cause }); this.name = "AccountDeletionRefusedError"; }
-}
-export class AccountDeletionIntentUnresolvedError extends CatalogedError<"PROFILE_ACCOUNT_DELETION_REFUSED"> {
-  override readonly name = "AccountDeletionIntentUnresolvedError";
-  constructor() {
-    super("PROFILE_ACCOUNT_DELETION_REFUSED", { disposition: "refused", retryable: false, wireText: "catalog" }, "account-deletion-intent-unresolved");
-  }
-}
-export type AccountDeletionAttempt = Readonly<{ operationId: string; release(): void }>;
-export const AccountDeletionIntentSchema = z.strictObject({
-  schemaVersion: z.literal(1), phase: z.literal("intent"), installationId: z.uuid(), operationId: z.uuid(), profileId: z.uuid(),
-  confirmedEpoch: z.number().int().positive().max(Number.MAX_SAFE_INTEGER - 2),
-});
-export const accountDeletionIntentMaxBytes = 1_048_576;
-export function assertAccountDeletionIntentResolved(path: string): void {
-  const size = lstatSync(path, { throwIfNoEntry: false })?.size;
-  if (size === undefined || size > accountDeletionIntentMaxBytes) return;
-  const source = readPrivateFile(path, { label: "lock", maxBytes: accountDeletionIntentMaxBytes });
-  if (source === undefined) throw new Error("account-deletion-journal-changed");
-  if (AccountDeletionIntentSchema.safeParse(decode(source.bytes)).success) throw new AccountDeletionIntentUnresolvedError();
 }
 const FileSchema = z.strictObject({ device: z.number().int().nonnegative(), inode: z.number().int().nonnegative(), digest: z.string().regex(/^[a-f0-9]{64}$/u) });
 const RelativePath = z.string().min(1).refine(path => !path.includes("\\") && path.split("/").every(part => part !== "" && part !== "." && part !== ".."));
@@ -75,10 +55,18 @@ function json(path: string): unknown { return decode(read(path).bytes); }
 function witness(file: ReturnType<typeof read>) { return { ...numericFileIdentity(file.identity), digest: createHash("sha256").update(file.bytes).digest("hex") }; }
 function write(path: string, value: unknown): void {
   const stage = `${path}.account-deletion.tmp`, bytes = Buffer.from(canonicalJsonStringify(value));
-  if (lstatSync(stage, { throwIfNoEntry: false }) === undefined) writePrivateStage(stage, bytes);
-  else if (!read(stage).bytes.equals(bytes)) throw new Error("account-deletion-stage-changed");
-  else fsyncPath(stage);
+  const prior = lstatSync(stage, { throwIfNoEntry: false }) === undefined ? undefined : readOwnStage(stage, value);
+  if (prior?.bytes.equals(bytes)) fsyncPath(stage);
+  else {
+    if (prior !== undefined) removeExactPath(stage, prior.identity, false, "account-deletion-stage-changed");
+    writePrivateStage(stage, bytes);
+  }
   replacePrivateFile(stage, path); fsyncPath(dirname(path));
+}
+function readOwnStage(stage: string, value: unknown) {
+  const file = read(stage), written = Buffer.from(canonicalJsonStringify(value)).subarray(0, file.bytes.length);
+  if (!file.bytes.equals(written)) throw new Error("account-deletion-stage-changed");
+  return file;
 }
 function paths(location: Location, profileId: string) {
   const machine = join(location.stateRoot, "machine");
@@ -108,6 +96,12 @@ function assertDeletionOwner(document: DeletionPlan["priorDocument"], profileId:
   const rows = document.profiles.filter(row => row.profileId === profileId);
   if (rows.length !== 1 || rows[0]?.lifecycle !== "ready") throw new Error("account-deletion-session-changed");
 }
+export function readAccountDeletionCredentials(location: Location, profileId: string) {
+  const file = read(paths(location, profileId).head), head = CanonicalCredentialHeadSchema.parse(decode(file.bytes));
+  if (credentialHeadStateOf(head, "unread") !== "active" || head.installationId !== location.installationId || head.profileId !== profileId || head.key.installationId !== location.installationId || head.key.profileId !== profileId) throw new Error("account-deletion-credentials-changed");
+  credentialKeyCustody.read(head.key);
+  return { head, headFile: file, duoFile: read(paths(location, profileId).duo) };
+}
 export function captureAccountDeletion(location: Location, document: z.infer<typeof ProfileRegistryDocumentSchema>, profileId: string,
   { epoch, operationId = randomUUID() }: Readonly<{ epoch: number; operationId?: string }>): AccountDeletion {
   assertDeletionOwner(document, profileId);
@@ -116,10 +110,7 @@ export function captureAccountDeletion(location: Location, document: z.infer<typ
   assertMaintenanceCustodyAvailable("account-deletion");
   const priorBrowsers = BrowserRootsSchema.parse(json(files.browsers));
   if (priorBrowsers.installationId !== location.installationId || priorBrowsers.roots.some(root => root.profileId === profileId && (root.launch.state !== "closed" || root.native !== undefined))) throw new Error("account-deletion-browser-closure-unproved");
-  const headFile = read(files.head);
-  const head = CanonicalCredentialHeadSchema.parse(decode(headFile.bytes));
-  if (credentialHeadStateOf(head, "unread") !== "active" || head.installationId !== location.installationId || head.profileId !== profileId || head.key.installationId !== location.installationId || head.key.profileId !== profileId) throw new Error("account-deletion-credentials-changed");
-  credentialKeyCustody.read(head.key);
+  const { head, headFile, duoFile } = readAccountDeletionCredentials(location, profileId);
   const roots = [`profiles/${profileId}`, ...priorBrowsers.roots.filter(root => root.profileId === profileId && root.owner.kind === "signup")
     .map(root => root.directory).filter(path => lstatSync(join(location.stateRoot, path), { throwIfNoEntry: false }) !== undefined)];
   proveProfileRootsUnused(roots.map(path => join(location.stateRoot, path)));
@@ -127,7 +118,7 @@ export function captureAccountDeletion(location: Location, document: z.infer<typ
   return AccountDeletionSchema.parse({ schemaVersion: 1, installationId: location.installationId, operationId, profileId,
     priorDocument: document, document: advanceProfileRegistryDocument(document, { profiles: document.profiles.filter(row => row.profileId !== profileId), sessionGeneration: epoch + 1 }),
     priorBrowsers, browsers: { ...priorBrowsers, revision: priorBrowsers.revision + 1, roots: priorBrowsers.roots.filter(root => root.profileId !== profileId) },
-    head, headFile: witness(headFile), duoFile: witness(read(files.duo)),
+    head, headFile: witness(headFile), duoFile: witness(duoFile),
     roots: roots.map(path => ({ path, entries: fixedLayoutEntries(join(location.stateRoot, path)) })), cursor: 0, credentialCursor: 0, pending: false });
 }
 export function publishAccountDeletion(path: string, plan: AccountDeletion): void {
@@ -243,7 +234,8 @@ function checkDeletionStage(journal: string, plan: DeletionPlan, total: number) 
   if (!lstatSync(stage, { throwIfNoEntry: false })) return;
   const advance = plan.cursor < total ? { cursor: plan.cursor + 1 } : { credentialCursor: plan.credentialCursor + 1 };
   const next = plan.pending ? { ...plan, ...advance, pending: false } : { ...plan, pending: true };
-  if (plan.credentialCursor === 2 || !read(stage).bytes.equals(Buffer.from(canonicalJsonStringify(next)))) throw new Error("account-deletion-stage-changed");
+  if (plan.credentialCursor === 2) throw new Error("account-deletion-stage-changed");
+  readOwnStage(stage, next);
 }
 function checkDeletionControls(files: ReturnType<typeof paths>, plan: DeletionPlan) {
   const steps: [string, unknown, unknown][] = [[files.browsers, plan.priorBrowsers, plan.browsers], [files.registry, plan.priorDocument, plan.document]];
@@ -254,8 +246,10 @@ function checkDeletionControls(files: ReturnType<typeof paths>, plan: DeletionPl
     const before = same(observed, prior);
     if (!before && (pending || !same(observed, next))) throw new Error("account-deletion-control-changed");
     const stage = path + ".account-deletion.tmp";
-    if (lstatSync(stage, { throwIfNoEntry: false }) && (pending || !before || !read(stage).bytes.equals(Buffer.from(canonicalJsonStringify(next)))))
-      throw new Error("account-deletion-stage-changed");
+    if (lstatSync(stage, { throwIfNoEntry: false })) {
+      if (pending || !before) throw new Error("account-deletion-stage-changed");
+      readOwnStage(stage, next);
+    }
     if (before) pending = true;
   }
 }
