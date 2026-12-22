@@ -1,9 +1,0 @@
-.settings-reference-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ds-space-page-heading-content);
-  min-width: 0;
-}
-.settings-reference-page .ds-page-heading { margin-bottom: 0; }
-.settings-reference-page .ds-body-section { min-width: 0; }
-

@@ -163,7 +163,7 @@ it("serves each decision's outcomes with the sentence of what the run does and w
   const statusRow = blocks(spec, "active-status", "card").flatMap(card => card.rows).find(row => row.label === "Employment status"); assert.ok(statusRow);
   assert.equal(valueOf(statusRow.value ?? "", walk(spec, {}, { "employment-status": "inactive" }).values), "Inactive");
   assert.equal(valueOf(statusRow.value ?? "", walk(spec).values), "Active");
-  assert.equal(spec.unlistedFailure, "Anything not listed stops the run with a failure card.");
+  assert.equal(spec.unlistedFailure, "If a run meets anything not listed here, it stops and shows a failure card.");
 });
 
 it("derives the steps, cards and rows that follow each decision outcome", async () => {

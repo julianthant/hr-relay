@@ -38,8 +38,8 @@ export function AnalyticsToolbar({ range, shown = range, reading = false, today,
 }) {
   const quick = QUICK.find(option => { const candidate = quickRange(option.value, today); return candidate.from === range.from && candidate.to === range.to; })?.value;
   return <>
-    <PageHeading title="Analytics" description="Run results and typical run time over a period." />
-    <div ref={toolbarFocus?.row} className="ds-toolbar-row mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+    <PageHeading title="Analytics" description="Run results and typical run time over a period." actions={exportButton} />
+    <div ref={toolbarFocus?.row} className="ds-toolbar-row flex flex-wrap items-center gap-x-3 gap-y-2">
       <SegmentedChoice hideLabel label="Report period" value={(quick ?? "") as Quick} options={QUICK} onChange={value => onRange(quickRange(value, today))} />
       {isActivityCalendarDate(shown.from) && isActivityCalendarDate(shown.to) && shown.from <= shown.to && <span className="flex items-center gap-2"><span className="flex items-center gap-1">
         <IconButton size="xs" label="Previous period" icon={<ChevronLeft aria-hidden className={dsIcon.md} />} onClick={() => onRange(shiftRange(range, -1))} />
@@ -52,7 +52,7 @@ export function AnalyticsToolbar({ range, shown = range, reading = false, today,
           <DropdownMenuRadioItem value="all">All workflows</DropdownMenuRadioItem><DropdownMenuSeparator />
           {workflows.map(row => <DropdownMenuRadioItem key={row.id} value={row.id}>{row.label}</DropdownMenuRadioItem>)}
         </DropdownMenuRadioGroup></DropdownMenuContent>
-      </DropdownMenu>{exportButton}</span>
+      </DropdownMenu></span>
     </div>
   </>;
 }
@@ -183,7 +183,7 @@ export function AnalyticsSections({ data, range, workflow, onOpenRuns, openRunsS
   const opens = (metric: "failed" | "outstanding", id?: string) => onOpenRuns && openRunsState !== "held-period" ? () => onOpenRuns(metric, id) : undefined;
   const locked = openRunsState === "unavailable";
   const scope = workflow === "all" ? undefined : workflow;
-  return <div className="ds-body-stack mt-4">
+  return <div className="ds-body-stack">
     <section aria-label="Runs">
       <StackedBars label="Runs per day" days={days} series={series} unit={["run", "runs"]}
         header={<dl className="m-0 mb-6 grid grid-cols-5 gap-4">

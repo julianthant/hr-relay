@@ -1,6 +1,6 @@
 import { useState, type ComponentProps, type MouseEventHandler, type Ref } from "react";
 import { BarChart3 } from "lucide-react";
-import { Spinner, Button, EmptyState, FailureNotice } from "../../ds/ui.js";
+import { Banner, Spinner, Button, EmptyState, FailureNotice } from "../../ds/ui.js";
 import { dsFocus } from "../../ds/theme/tokens.js";
 import { ActivityBreadcrumbs, ActivityDrilldown } from './activity-drilldown.js';
 import { activityDrilldownReadState, type ActivityDrilldownData, type ActivityBrowse, type ActivitySelectionHandler } from './activity-drilldown-model.js';
@@ -61,18 +61,15 @@ function ReportToolbar({ period: { range, today, onRange }, reading, loaded, hel
 }>) {
   return <AnalyticsToolbar toolbarFocus={toolbarFocus} range={range} shown={held && loaded ? loaded.range : range} reading={reading} today={today} onRange={onRange}
     workflows={loaded ? loaded.analytics.workflows : []} workflow={workflow} onWorkflow={onWorkflow}
-    exportButton={<span className="flex items-center gap-2">
-      <Button variant="secondary" aria-busy={csv.exporting || undefined} aria-disabled={csv.disabled || undefined}
+    exportButton={<Button variant="secondary" aria-busy={csv.exporting || undefined} aria-disabled={csv.disabled || undefined}
         className="aria-disabled:pointer-events-none aria-disabled:opacity-45"
-        icon={csv.exporting ? <span aria-hidden><Spinner /></span> : undefined} onClick={() => void csv.exportCsv()}>Export</Button>
-    </span>} />;
+        icon={csv.exporting ? <span aria-hidden><Spinner /></span> : undefined} onClick={() => void csv.exportCsv()}>Export</Button>} />;
 }
 
-function ReportNotices({ error, notice, exportNotice, blocked, reading }: Readonly<{ error?: string; notice?: string; exportNotice?: string; blocked: boolean; reading: boolean }>) {
+function ReportNotices({ exportFailure, notice, blocked, reading }: Readonly<{ exportFailure?: string; notice?: string; blocked: boolean; reading: boolean }>) {
   const refused = blocked && !reading;
   return <>
-    {error !== undefined && <p role="alert" className="m-0 text-body text-ui-danger">{error}</p>}
-    {exportNotice && <p role="status" className="m-0 text-body text-ui-secondary">{exportNotice}</p>}
+    {exportFailure !== undefined && <Banner tone="warning" title="Couldn't export the report.">{exportFailure}</Banner>}
     {notice && <p role={refused ? "alert" : "status"} className="m-0 text-body text-ui-secondary">{refused ? "Couldn't load Analytics. " : ""}{notice}</p>}
   </>;
 }
@@ -119,12 +116,12 @@ export function ActivityView({ data, period, browsing, onExport, onRetry, notice
   const { focus, toolbarFocus } = useActivityPopulationFocus(JSON.stringify([range, selection]), {
     loaded: loaded !== undefined, showRuns: target !== undefined, owner, reading, refusal: messages.reason, onRetry,
   });
-  return <section aria-label="Analytics report" className="settings-reference-page settings-data-section ui-theme-scope text-ui-primary">
+  return <section aria-label="Analytics report" className="flex min-w-0 flex-col gap-[var(--ds-space-page-heading-content)] settings-data-section ui-theme-scope text-ui-primary">
     {target && <ActivityBreadcrumbs report={target.report} selection={target.selection} onSelection={target.onSelection} browse={browse} />}
     {!target && <ReportToolbar toolbarFocus={selection ? toolbarFocus : undefined}
       period={period} reading={reading} loaded={loaded} held={held} workflow={workflow} onWorkflow={setWorkflow}
       csv={csv} />}
-    <ReportNotices error={csv.error} exportNotice={loaded ? exportNotice : undefined}
+    <ReportNotices exportFailure={csv.error ?? (loaded ? exportNotice : undefined)}
       notice={messages.notice} blocked={blocked} reading={busy} />
     <ReportBody focus={focus} data={data} range={range} workflow={workflow} held={held} pending={pending} blocked={blocked} browsing={browsing}
       onRetry={onRetry} refresh={{ reason: messages.reason, reading, owner }} />

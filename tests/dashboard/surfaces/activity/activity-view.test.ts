@@ -9,7 +9,6 @@ import { dropKeptResults } from '../../../../src/dashboard/state/async-resource.
 import { ActivityReport } from '../../../../src/dashboard/surfaces/activity/activity.js';
 import { ActivityView } from '../../../../src/dashboard/surfaces/activity/activity-view.js';
 import { activityRangeValue, type ActivityDateRange } from '../../../../src/dashboard/surfaces/activity/activity-model.js';
-import { ERROR_CATALOG } from '../../../../src/models/failures/error-catalog.js';
 import { ACTIVITY_SAMPLE_RANGE, ACTIVITY_SAMPLE_TODAY, activitySample, useActivitySampleReport } from '../../../support/fixtures/dashboard/activity-sample.js';
 import { analyticsPeriodLabel } from '../../../../src/dashboard/surfaces/activity/analytics-model.js';
 import { clientOf, selection, changeRunData } from '../../../support/helpers/dashboard/activity-wiring-fixtures.js';
@@ -32,7 +31,7 @@ it('exports CSV exactly once while pending and retains refusal feedback', async 
   assert.equal(button().getAttribute('aria-disabled'), 'true');
   assert.equal(button().getAttribute('aria-busy'), 'true');
   await act(async () => button().click()); assert.deepEqual(onExport.mock.calls, [['csv']]);
-  await act(async () => reject()); assert.match(document.body.textContent, /CSV export unavailable/);
+  await act(async () => reject()); assert.match(document.body.textContent, /Couldn't export the report\./);
   assert.equal(button().hasAttribute('aria-disabled'), false);
 });
 it('ignores a late refusal from a replaced report and disables missing authority', async () => {
@@ -40,7 +39,7 @@ it('ignores a late refusal from a replaced report and disables missing authority
   await render(data, () => new Promise<void>((_, fail) => { reject = () => fail(new Error('late')); }));
   await act(async () => button().click());
   await render(activitySample(ACTIVITY_SAMPLE_RANGE, 'empty'));
-  await act(async () => reject()); assert.doesNotMatch(document.body.textContent, /CSV export unavailable/);
+  await act(async () => reject()); assert.doesNotMatch(document.body.textContent, /Couldn't export the report\./);
   for (const report of [{ state: 'loading' }, { state: 'unavailable', reason: 'Unavailable' }, data] as const) {
     await render(report);
     assert.equal(button().getAttribute('aria-disabled'), 'true');
@@ -54,7 +53,7 @@ it('the mock report refuses export visibly without starting a download', async (
   await render();
   await act(async () => root?.render(createElement(ActivityReport, { useReport: useActivitySampleReport, today: ACTIVITY_SAMPLE_TODAY, range: activityRangeValue(ACTIVITY_SAMPLE_RANGE), onRange() {} })));
   await act(async () => button().click());
-  assert.ok(document.body.textContent.includes(ERROR_CATALOG.DASHBOARD_READ_FAILED.text));
+  assert.match(document.body.textContent, /Couldn't export the report\./);
   assert.equal(document.querySelectorAll('a[download]').length, 0);
 });
 it('resets the workflow filter to All when the selected workflow leaves the period', async () => {
