@@ -583,7 +583,7 @@ Everything in the panel is conversation: sentences and bullets. Links are blue (
 
 #### History
 
-The history icon opens History, with two tabs: Chats (the chat list) and Activity (today's reads, sessions, edits, approvals and refusals as rows, each opening its log). Rename and Delete appear on a chat's row on hover or focus. When they are off they have the 45% opacity of every disabled icon button and no hover fill.
+The history icon opens History, with two tabs: Chats (the chat list) and Activity (today's reads, sessions, edits, approvals and refusals as rows, each opening its log). Rename and Delete appear on a chat's row on hover or focus. When they or New chat are off, they have the 45% opacity of every disabled icon button and no hover fill.
 
 ### Data screens and notifications
 
