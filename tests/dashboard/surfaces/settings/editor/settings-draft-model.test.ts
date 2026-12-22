@@ -1,5 +1,5 @@
-import { vi } from "vitest";
 // @vitest-environment jsdom
+import { vi } from "vitest";
 import { default as assert_m0,default as assert_m1 } from 'node:assert/strict';
 import { act as act_m0 } from 'react';
 import { afterEach as afterEach_m0,describe as describe_m0,describe as describe_m1,it as it_m0,it as it_m1 } from 'vitest';
