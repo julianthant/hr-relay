@@ -1,4 +1,4 @@
-import type { DailyRecord, DailyRecordsExportRow } from "../../../models/dashboard/daily-records.js";
+import { DailyRecordSchema, type DailyRecord, type DailyRecordsExportRow } from "../../../models/dashboard/daily-records.js";
 
 function identityOf(person: DailyRecord["person"], restricted: DailyRecord["identityRestricted"]): DailyRecordsExportRow["identity"] {
   if (restricted === true) return "restricted";
@@ -12,6 +12,6 @@ export function dailyRecordsExportRows(rows: readonly DailyRecord[]): DailyRecor
     employee: identityRestricted === true ? null : person?.label ?? null,
     identity: identityOf(person, identityRestricted),
     job: identityRestricted !== true && job !== null && /^\d{1,16}$/u.test(job) ? job : null,
-    document: identityRestricted !== true && document !== null && /^\d{1,24}$/u.test(document) ? document : null,
+    document: identityRestricted !== true && DailyRecordSchema.shape.document.safeParse(document).success ? document : null,
   }));
 }

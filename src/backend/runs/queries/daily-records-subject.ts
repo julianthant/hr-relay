@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { ocrRecordName } from "../../../models/ocr/review.js";
+import type { RunResultRecord } from "../../../models/run/result.js";
+import { deriveCanonicalPerson } from "../../../rules/runs/summary-derivation.js";
+import type { DailyRecord } from "../../../models/dashboard/daily-records.js";
 import type { RunRecord } from "../../../models/run/record.js";
+import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import { PersonLookupResultSchema } from "../../../models/workflows/person-lookup/result.js";
 import { VerifyIdentityApprovalOutputSchema } from "../../../models/workflows/separations/verify-identity-approval.js";
@@ -15,23 +19,31 @@ import { ReadRetentionRow } from "../../../models/workflows/i9-check/read-retent
 import { EidSchema } from "../../../rules/identity/ids.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 
-const documentNumber = z.string().regex(/^\d{1,24}$/u);
 const jobNumber = z.string().regex(/^\d{1,16}$/u);
 const nameText = z.string().trim().min(1).max(160);
 const parsedValue = <T>(schema: z.ZodType<T>, value: unknown) => {
   const parsed = schema.safeParse(value);
   return parsed.success ? parsed.data : undefined;
 };
-const separationInput = z.object({ documentNumber });
 
-type Subject = { eid?: string | null | undefined; name?: string | null | undefined; job?: string | undefined; document?: string | undefined };
+type Subject = { eid?: string | null | undefined; name?: string | null | undefined; job?: string | undefined; document?: DailyRecord["document"] | undefined };
 
-function separationSubject(input: unknown, result: unknown, checkpoint: (node: string) => unknown): Subject {
-  const output = parsedValue(SeparationsResultSchema, result);
-  const identity = output?.approved ?? parsedValue(VerifyIdentityApprovalOutputSchema, checkpoint("approval"))?.approved;
-  return { eid: identity?.emplId, name: identity?.ucpathName,
-    job: output?.employment.emplRecord ?? parsedValue(MatchActiveEmploymentOutputSchema, checkpoint("employment"))?.emplRecord,
-    document: output?.documentNumber ?? parsedValue(separationInput, input)?.documentNumber };
+function checkpointOutput<T>(schema: z.ZodType<T>) {
+  return { schema, hash: deriveSchemaHash(schema, "output") };
+}
+
+const approvalOutput = checkpointOutput(VerifyIdentityApprovalOutputSchema);
+const employmentOutput = checkpointOutput(MatchActiveEmploymentOutputSchema);
+const workStudyPlan = checkpointOutput(WorkStudyPlanSchema);
+type ReadCheckpoint = <T>(node: string, output: ReturnType<typeof checkpointOutput<T>>) => T | undefined;
+
+function separationSubject(run: RunRecord, result: RunResultRecord | undefined, checkpoint: ReadCheckpoint): Subject {
+  const person = deriveCanonicalPerson(run, result ?? null);
+  const output = person.state === "available" ? parsedValue(SeparationsResultSchema, result?.result.value) : undefined;
+  const approved = output?.approved ?? checkpoint("approval", approvalOutput)?.approved;
+  return { eid: person.state === "available" ? person.identity : approved?.emplId,
+    name: approved?.ucpathName,
+    job: approved === undefined ? undefined : output?.employment.emplRecord ?? checkpoint("employment", employmentOutput)?.emplRecord };
 }
 
 function completedSubject(workflow: string, result: unknown): Subject {
@@ -47,45 +59,59 @@ function completedSubject(workflow: string, result: unknown): Subject {
   return hireWrite?.state === "verified" ? { eid: hireWrite.receipt.emplId, name: hireWrite.receipt.displayedName } : {};
 }
 
-function documentSubject(workflow: string, input: unknown): Subject {
-  if (workflow === "onbase") {
-    const filing = parsedValue(OnbaseWorkflowCanonicalInputSchema, input);
-    return { eid: filing?.ucpathId, document: filing?.document.id };
-  }
-  const record = parsedValue(EmergencyContactMemberInputSchema, input);
-  return { eid: record?.record.assertedEid, name: record === undefined ? null : ocrRecordName(record.record.fields), document: record?.document.id };
+function sourcePageLabel(page: number | null | undefined) {
+  return page == null ? null : `Emergency Contact · page ${String(page)}`;
 }
 
-function workflowSubject(workflow: string, input: unknown, result: unknown, checkpoint: (node: string) => unknown): Subject {
+function documentSubject(workflow: string, input: unknown): Subject {
+  if (workflow === "onbase" || workflow === "onbase-import-document") {
+    const filing = parsedValue(OnbaseWorkflowCanonicalInputSchema, input);
+    return { eid: filing?.ucpathId, document: sourcePageLabel(filing?.sourcePage) };
+  }
+  const record = parsedValue(EmergencyContactMemberInputSchema, input);
+  return { eid: record?.record.assertedEid, name: record === undefined ? null : ocrRecordName(record.record.fields), document: sourcePageLabel(record?.sourcePage) };
+}
+
+function workflowSubject(run: RunRecord, result: RunResultRecord | undefined, checkpoint: ReadCheckpoint): Subject {
+  const { workflow } = run.envelope;
+  const input = run.input.parsed.value;
+  const value = result?.result.value;
   switch (workflow) {
-    case "separations": return separationSubject(input, result, checkpoint);
+    case "separations": return separationSubject(run, result, checkpoint);
     case "emergency-contact-member":
+    case "onbase-import-document":
     case "onbase": return documentSubject(workflow, input);
     case "work-study": {
-      const plan = parsedValue(WorkStudyResultSchema, result)?.plan ?? parsedValue(WorkStudyPlanSchema, checkpoint("transaction-plan"));
+      const plan = parsedValue(WorkStudyResultSchema, value)?.plan ?? checkpoint("transaction-plan", workStudyPlan);
       return { eid: plan?.emplId, name: plan?.name, job: plan?.current.positionNumber };
     }
     case "person-lookup":
     case "i9-check":
-    case "onboarding": return completedSubject(workflow, result);
+    case "onboarding": return completedSubject(workflow, value);
     default: return {};
   }
 }
 
-export function dailyRecordSubject(run: RunRecord, result: unknown, checkpoints: Pick<AuthorityRepositories["runCheckpoints"], "latest">) {
-  const { workflow, itemId, runId, attempt } = run.envelope;
-  const checkpoint = (nodeId: string) => {
-    const record = checkpoints.latest(workflow, itemId, nodeId, runId);
-    return record?.attempt === attempt ? record.output.value : undefined;
+type SubjectCheckpoints = Pick<AuthorityRepositories["runCheckpoints"], "listByRunAttempt">;
+
+export function dailyRecordSubject(run: RunRecord, result: RunResultRecord | undefined, checkpoints: SubjectCheckpoints) {
+  const { workflow, itemId, runId, attempt, descriptorVersion, contractFingerprint } = run.envelope;
+  let records: ReturnType<SubjectCheckpoints["listByRunAttempt"]> | undefined;
+  const checkpoint: ReadCheckpoint = (nodeId, { schema, hash }) => {
+    records ??= checkpoints.listByRunAttempt(workflow, itemId, runId, attempt);
+    const row = records.findLast(row => row.nodeId === nodeId && row.claimGeneration <= run.claimGeneration);
+    if (row === undefined || row.runId !== runId || row.workflowId !== workflow || row.itemId !== itemId
+      || row.attempt !== attempt || row.descriptorVersion !== descriptorVersion || row.contractFingerprint !== contractFingerprint
+      || row.output.schemaHash !== hash) return undefined;
+    return parsedValue(schema, row.output.value);
   };
-  const subject = workflowSubject(workflow, run.input.parsed.value, result, checkpoint);
   const protectedSubject = retainedRunProtectedBindings(run).some(({ inputPath }) => inputPath !== "timekeeperName");
+  const subject = protectedSubject ? {} : workflowSubject(run, result, checkpoint);
   return {
     protectedSubject,
-    eid: protectedSubject ? undefined : parsedValue(EidSchema, subject.eid),
-    name: protectedSubject ? undefined : parsedValue(nameText, subject.name),
-    job: protectedSubject ? null : parsedValue(jobNumber, subject.job) ?? null,
-    document: protectedSubject ? null : workflow === "onbase" || workflow === "emergency-contact-member"
-      ? subject.document ?? null : parsedValue(documentNumber, subject.document) ?? null,
+    eid: parsedValue(EidSchema, subject.eid),
+    name: parsedValue(nameText, subject.name),
+    job: parsedValue(jobNumber, subject.job) ?? null,
+    document: subject.document ?? null,
   };
 }

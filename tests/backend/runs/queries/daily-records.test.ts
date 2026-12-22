@@ -11,12 +11,12 @@ const row: DailyRecord = {
   id: "row", workflowId, day: query.from, runId, parentRunId: null,
   itemId: ItemIdSchema.parse("00000000-0000-4000-8000-000000000002"), attempt: PositiveIntSchema.parse(1),
   person: { key: FingerprintSchema.parse("a".repeat(64)), label: "Sample person" },
-  action: null, job: "0", document: "123", outcome: "observed-existing",
+  action: null, job: "0", document: "Emergency Contact · page 1", outcome: "observed-existing",
   queuedAt: IsoInstantSchema.parse("2026-08-04T06:59:00Z"), finishedAt: null, link: { section: "logs", runId },
 };
 const source = {
   today: query.from, coverage: { firstDay: query.from, lastDay: query.from },
-  sourceIdentity: "synthetic-profile", generation: 0, label: () => "Separations",
+  sourceIdentity: "synthetic-profile", generation: 0, personKey: "f".repeat(64), label: () => "Separations",
 };
 
 function readSelection(snapshot: typeof source, selection: DailyRecordsQuery, rows: readonly DailyRecord[]) {
@@ -25,13 +25,14 @@ function readSelection(snapshot: typeof source, selection: DailyRecordsQuery, ro
 }
 
 describe("daily records selection", () => {
-  it("counts people separately from attempts, jobs, documents and unidentified items", () => {
+  it("counts people separately from attempts, jobs, documents, withheld and unidentified items", () => {
     const rows: DailyRecord[] = [row, { ...row, id: "retry", attempt: PositiveIntSchema.parse(2), outcome: "verified-submission" },
-      { ...row, id: "second-job", job: "1", document: "456" }, { ...row, id: "unresolved", person: null, outcome: "unknown" },
+      { ...row, id: "second-job", job: "1", document: "Emergency Contact · page 2" }, { ...row, id: "unresolved", person: null, outcome: "unknown" },
+      { ...row, id: "restricted", person: null, identityRestricted: true, job: null, document: null },
       { ...row, id: "second-person", person: { key: FingerprintSchema.parse("b".repeat(64)), label: "Sample person" } }];
     const result = readSelection(source, query, rows);
-    expect(result.totals).toEqual({ records: 5, distinctPeople: 2, unidentified: 1 });
-    expect(result.workflows).toEqual([{ workflowId, label: "Separations", days: [{ day: query.from, records: 5 }] }]);
+    expect(result.totals).toEqual({ records: 6, distinctPeople: 2, unidentified: 2 });
+    expect(result.workflows).toEqual([{ workflowId, label: "Separations", days: [{ day: query.from, records: 6 }] }]);
     expect(result.rows.map(({ id }) => id).sort()).toEqual(rows.map(({ id }) => id).sort());
   });
 
@@ -45,6 +46,7 @@ describe("daily records selection", () => {
     expect(readSelection(source, selected, rows)).toEqual(first);
     expect(() => readSelection(source, selected, rows.slice(1))).toThrow();
     expect(() => readSelection({ ...source, sourceIdentity: "other-profile" }, selected, rows)).toThrow();
+    expect(() => readSelection({ ...source, personKey: "e".repeat(64) }, selected, rows)).toThrow();
     expect(() => readSelection({ ...source, generation: 1 }, selected, rows)).toThrow();
     expect(() => readSelection(source, { ...selected, month: "2026-09" }, rows)).toThrow();
   });

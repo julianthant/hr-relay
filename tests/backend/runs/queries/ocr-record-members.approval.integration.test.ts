@@ -11,6 +11,7 @@ import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-rec
 import { buildRunDetail } from "../../../../src/backend/runs/queries/run-detail.js";
 import { buildOcrReviewSection } from "../../../../src/backend/runs/queries/ocr-review.js";
 import { readQueueRecordMembers } from "../../../../src/backend/runs/queries/ocr-record-members.js";
+import { dailyOcrRows } from "../../../../src/backend/runs/queries/daily-records-ocr.js";
 import { createDeterministicContactPersistence } from "../../../../src/backend/systems/ucpath/driver/contact-fake.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../../src/backend/systems/ucpath/driver/fake.js";
 import { UcpathContactPageSnapshotSchema } from "../../../../src/models/ui/ucpath-emergency-contact.js";
@@ -249,6 +250,9 @@ for (const dryRun of [true, false]) {
       assert.equal(repositories.runs.listByWorkflow("emergency-contact-member").length, 0);
       assert.deepEqual(before.parent.linkedRuns, []);
       assert.equal(before.parentDetail.panelKind, "review");
+      const pendingRecords = dailyOcrRows(f.database, f.parentRun, repositories.runs.listChildren(f.parentRun.envelope.runId), f.clock.todayLocal());
+      assert.deepEqual(pendingRecords.map(({ outcome, person }) => [outcome, person]),
+        [["pending", null], ["pending", null], ["rejected", null], ["pending", null]]);
     };
     assertPendingReview();
 
@@ -314,6 +318,9 @@ for (const dryRun of [true, false]) {
       JSON.stringify(completed.outcomes.map(outcome => outcome.state)));
     assert.equal(repositories.runs.listByWorkflow("emergency-contact-member").length, 2);
     const settled = served(f); assertPhase(settled, [terminal, "Not approved", "Not approved", terminal]);
+    const records = dailyOcrRows(f.database, settledParent, repositories.runs.listChildren(settledParent.envelope.runId), f.clock.todayLocal());
+    assert.deepEqual(records.map(({ outcome, person, link }) => [outcome, person, link.section]),
+      [["rejected", null, "logs"], ["rejected", null, "logs"]]);
     assertOtherDay(settled);
     const assertMemberResults = () => {
       assert.equal(persistence.submissions.length, dryRun ? 0 : 1);
@@ -425,6 +432,11 @@ it("links failed OCR page logs from the terminal Emergency Contact row", async (
       { kind: "page-failure", title: "Page 1", statusLabel: "Failed", runId: failed.envelope.runId, section: "logs" },
     ]);
     assert.equal(assertMemberLogsServed(deps, members), 1, "the Emergency Contact row opens the failed page's own served log");
+    const failedOwner = f.database.authority.runs.get(f.parentRun.envelope.runId);
+    assert.ok(failedOwner);
+    const failedRecords = dailyOcrRows(f.database, failedOwner, f.database.authority.runs.listChildren(failedOwner.envelope.runId), f.clock.todayLocal());
+    assert.deepEqual(failedRecords.map(({ outcome, person, link }) => [outcome, person, link.runId, link.section]),
+      [["failed", null, failed.envelope.runId, "logs"]]);
     assert.deepEqual(authorityState(f), before);
   });
 });

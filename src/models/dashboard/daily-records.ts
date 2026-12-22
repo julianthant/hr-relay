@@ -5,9 +5,9 @@ import { CalendarMonthSchema } from "./calendar.js";
 
 export const DAILY_RECORDS_PAGE_SIZE = 100;
 export const DAILY_RECORDS_MAX_ROWS = 5_000;
-export const DailyRecordOutcomeSchema = z.enum([
-  "pending", "completed", "failed", "cancelled", "preview", "observed-existing",
-  "verified-submission", "unknown",
+const DailyRecordOutcomeSchema = z.enum([
+  "pending", "completed", "failed", "cancelled", "rejected", "preview", "observed-existing",
+  "verified-submission", "verified-recovery", "unknown",
 ]);
 
 export const DailyRecordsSelectionSchema = z.strictObject({
@@ -61,12 +61,13 @@ export const DailyRecordSchema = z.strictObject({
   day: z.iso.date(),
   runId: RunIdSchema,
   parentRunId: RunIdSchema.nullable(),
+  retryOfRunId: RunIdSchema.optional(),
   itemId: ItemIdSchema,
   attempt: PositiveIntSchema,
   person: z.strictObject({ key: FingerprintSchema, label: z.string().min(1).max(160).nullable() }).nullable(),
   identityRestricted: z.literal(true).optional(),
   job: z.string().min(1).nullable(),
-  document: z.string().min(1).nullable(),
+  document: z.string().regex(/^Emergency Contact · page [1-9]\d{0,15}$/u).nullable(),
   outcome: DailyRecordOutcomeSchema,
   action: z.strictObject({ system: BrowserSystemIdSchema, completion: WriteCompletionKindSchema, at: IsoInstantSchema }).nullable(),
   queuedAt: IsoInstantSchema,
@@ -80,7 +81,7 @@ export const DailyRecordsExportRowsSchema = z.array(DailyRecordSchema.pick({
   employee: DailyRecordSchema.shape.person.unwrap().shape.label,
   identity: z.enum(["identified", "label unavailable", "unidentified", "restricted"]),
   job: z.string().regex(/^\d{1,16}$/u).nullable(),
-  document: z.string().regex(/^\d{1,24}$/u).nullable(),
+  document: DailyRecordSchema.shape.document,
 })).max(DAILY_RECORDS_MAX_ROWS);
 
 export type DailyRecordsExportRow = z.infer<typeof DailyRecordsExportRowsSchema>[number];
@@ -107,7 +108,6 @@ export const DailyRecordsWireSchema = z.strictObject({
   rows: z.array(DailyRecordSchema).max(DAILY_RECORDS_PAGE_SIZE),
 });
 
-export type DailyRecordsSelection = z.infer<typeof DailyRecordsSelectionSchema>;
 export type DailyRecordsQuery = z.infer<typeof DailyRecordsQuerySchema>;
 export type DailyRecord = z.infer<typeof DailyRecordSchema>;
 export type DailyRecordsWire = z.infer<typeof DailyRecordsWireSchema>;

@@ -3,6 +3,7 @@ import readXlsxFile from "read-excel-file/node";
 import { expect, it } from "vitest";
 import { createComposedDashboardReadHost } from "../../../../../src/backend/app/composition/dashboard/runtime-resources.js";
 import { composeShellLaneReads } from "../../../../../src/backend/app/composition/dashboard/shell.js";
+import { createDailyRecordsReader } from "../../../../../src/backend/runs/queries/daily-records.js";
 import { registerDailyRecordsRoute } from "../../../../../src/backend/transports/http/routes/daily-records.js";
 import type { DashboardApp } from "../../../../../src/backend/transports/http/routes/api-types.js";
 import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
@@ -111,10 +112,31 @@ it("exports all matching retained days through the profile read host with no vis
 
       expect(f.db.getMeta()).toEqual(before);
       enqueue(f, 5400, "2026-08-03T22:00:00.000Z");
-      const stale = await postExport(app, { selection, scope: "workbook", format: "csv" });
-      expect(stale.status).toBe(503);
-      expect(await stale.json()).toMatchObject({ code: "DASHBOARD_SNAPSHOT_OVERTAKEN" });
-      expect(stale.headers.has("content-disposition")).toBe(false);
+      for (const scope of ["day", "range", "workbook"]) {
+        const stale = await postExport(app, { selection, scope, format: "csv" });
+        expect(stale.status).toBe(503);
+        expect(await stale.json()).toMatchObject({ code: "DASHBOARD_SNAPSHOT_OVERTAKEN" });
+        expect(stale.headers.has("content-disposition")).toBe(false);
+      }
     } finally { await lanes.close(); }
+  } finally { await f.dispose(); }
+});
+
+it.each([
+  { day: "2026-03-08", before: "2026-03-08T07:59:59Z", start: "2026-03-08T08:00:00Z", last: "2026-03-09T06:59:59Z", after: "2026-03-09T07:00:00Z" },
+  { day: "2025-11-02", before: "2025-11-02T06:59:59Z", start: "2025-11-02T07:00:00Z", last: "2025-11-03T07:59:59Z", after: "2025-11-03T08:00:00Z" },
+])("reads the Pacific day $day across its daylight-saving boundary", async ({ day, before, start, last, after }) => {
+  const f = await foundationFixture();
+  try {
+    enqueue(f, 5501, before);
+    const startId = enqueue(f, 5502, start);
+    const lastId = enqueue(f, 5503, last);
+    enqueue(f, 5504, after);
+    const app: DashboardApp = new Hono();
+    registerDailyRecordsRoute(app, createDailyRecordsReader({
+      database: f.db, sourceIdentity: "synthetic-profile", clock: f.clock, personKey: "f".repeat(64), labels: {},
+    }));
+    const visible = await getRecords(app, { ...query, month: day.slice(0, 7), from: day, to: day });
+    expect(visible.rows.map(({ runId, day }) => [runId, day])).toEqual([[lastId, day], [startId, day]]);
   } finally { await f.dispose(); }
 });

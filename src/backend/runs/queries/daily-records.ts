@@ -3,7 +3,6 @@ import { DAILY_RECORDS_MAX_ROWS, DAILY_RECORDS_PAGE_SIZE, DailyRecordsExportRequ
   type DailyRecord, type DailyRecordsExportRequest, type DailyRecordsExportRow, type DailyRecordsQuery, type DailyRecordsWire } from "../../../models/dashboard/daily-records.js";
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { sha256Hex } from "../../../rules/validation/sha256.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import { defineLaneRead } from "../../storage/sqlite/dashboard-read-host.js";
@@ -17,6 +16,7 @@ import { finishActivityRead } from "./activity-summaries.js";
 type SelectionSource = Pick<DailyRecordsWire, "today" | "coverage"> & {
   sourceIdentity: string;
   generation: number;
+  personKey: string;
   label: (workflow: string) => string;
 };
 
@@ -39,14 +39,14 @@ function selectDailyRecordRows(population: readonly DailyRecord[], { workflow, o
     .sort((a, b) => b.day.localeCompare(a.day) || Date.parse(b.queuedAt) - Date.parse(a.queuedAt) || a.id.localeCompare(b.id));
 }
 
-export function checkedDailyRecordsSelection(source: Pick<SelectionSource, "sourceIdentity" | "generation">, query: DailyRecordsQuery,
+export function checkedDailyRecordsSelection(source: Pick<SelectionSource, "sourceIdentity" | "generation" | "personKey">, query: DailyRecordsQuery,
   population: readonly DailyRecord[]) {
   const { from, to, workflow, outcome, month } = query;
   const selection = DailyRecordsSelectionSchema.parse({ from, to, ...(workflow === undefined ? {} : { workflow }), ...(outcome === undefined ? {} : { outcome }) });
   const rows = selectDailyRecordRows(population, query);
-  const selectionDigest = sha256Hex(canonicalJsonStringify({
+  const selectionDigest = createHmac("sha256", source.personKey).update(canonicalJsonStringify({
     domain: "daily-records-v1", sourceIdentity: source.sourceIdentity, generation: source.generation, month, selection, rows,
-  }));
+  })).digest("hex");
   if (query.selectionDigest !== undefined && query.selectionDigest !== selectionDigest) throw new DashboardSnapshotOvertakenError();
   return { selection, selectionDigest, rows };
 }
@@ -55,12 +55,13 @@ export function readDailyRecordsSelection(source: SelectionSource, query: DailyR
   selected: ReturnType<typeof checkedDailyRecordsSelection>, counts: readonly RunCount[]): DailyRecordsWire {
   const { month, offset = 0 } = query;
   const { selection, selectionDigest, rows } = selected;
-  const people = new Set(rows.flatMap(row => row.person === null ? [] : [row.person.key]));
+  const people = new Set(rows.flatMap(row => row.identityRestricted === true || row.person === null ? [] : [row.person.key]));
   const nextOffset = offset + DAILY_RECORDS_PAGE_SIZE;
   return DailyRecordsWireSchema.parse({
     schemaVersion: 1, today: source.today, coverage: source.coverage, selection, selectionDigest, month,
     workflows: worksheets(counts, source.label), offset,
-    totals: { records: rows.length, distinctPeople: people.size, unidentified: rows.filter(row => row.person === null).length },
+    totals: { records: rows.length, distinctPeople: people.size,
+      unidentified: rows.filter(row => row.identityRestricted === true || row.person === null).length },
     nextOffset: nextOffset < rows.length ? nextOffset : null,
     rows: rows.slice(offset, nextOffset),
   });
@@ -81,7 +82,7 @@ function dailyRecordsSnapshot({ database, clock, personKey, sourceIdentity }: Sn
   const today = searchPartitionDay(clock.now());
   if (query.to > today) throw new SectionUnavailableError(dailyRecordsFuture);
   const keyOf = (eid: string) => FingerprintSchema.parse(createHmac("sha256", personKey).update(sourceIdentity).update("\0").update(eid).digest("hex"));
-  return { today, keyOf, sourceIdentity, generation: database.getMeta().authorityGeneration };
+  return { today, keyOf, sourceIdentity, personKey, generation: database.getMeta().authorityGeneration };
 }
 
 type SelectedSnapshot = {
@@ -94,7 +95,8 @@ const selectedSnapshots = new WeakMap<AuthorityDatabase, SelectedSnapshot>();
 
 function* readDailyRecords(deps: ReaderDeps, query: DailyRecordsQuery, chunked: boolean) {
   const { database, labels } = deps;
-  const { today, keyOf, sourceIdentity, generation } = dailyRecordsSnapshot(deps, query);
+  const snapshot = dailyRecordsSnapshot(deps, query);
+  const { today, keyOf, sourceIdentity } = snapshot;
   const { month, from, to, workflow, outcome, selectionDigest } = query;
   const key = canonicalJsonStringify([database.changeKey(), sourceIdentity, deps.personKey, today, month, from, to,
     workflow ?? null, outcome ?? null]);
@@ -103,10 +105,10 @@ function* readDailyRecords(deps: ReaderDeps, query: DailyRecordsQuery, chunked: 
     const navigation = database.dashboard.readDailyRecordsNavigation({ month, today, edges: dailyRecordsBatchEdges });
     if (chunked) yield;
     const population = yield* readDailyRecordRows(database, { from, to, workflow }, keyOf, chunked);
-    saved = { key, navigation, selected: checkedDailyRecordsSelection({ sourceIdentity, generation }, query, population) };
+    saved = { key, navigation, selected: checkedDailyRecordsSelection(snapshot, query, population) };
     selectedSnapshots.set(database, saved);
   }
-  return readDailyRecordsSelection({ today, sourceIdentity, generation, coverage: saved.navigation.coverage,
+  return readDailyRecordsSelection({ ...snapshot, coverage: saved.navigation.coverage,
     label: id => Object.hasOwn(labels, id) ? labels[id] : "Unavailable workflow" }, query, saved.selected, saved.navigation.counts);
 }
 
