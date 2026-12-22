@@ -9,7 +9,7 @@ export type PickCell = Readonly<{ value: string; attention?: boolean }>;
 export type PickRow = Readonly<{ id: string; label: string; cells: readonly PickCell[] }>;
 export type PickTyped = Readonly<{ id: string; label: string; placeholder?: string; value: string }>;
 
-const breaksWords = (column: PickColumn) => column.label === "Department" && "[overflow-wrap:anywhere]";
+const breaksWords = (column: PickColumn) => column.label === "Department" && "w-2/5 [overflow-wrap:anywhere]";
 
 function moveChoice(event: KeyboardEvent<HTMLButtonElement>) {
   const forward = event.key === "ArrowDown" || event.key === "ArrowRight";
