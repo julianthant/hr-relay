@@ -48,7 +48,7 @@ export function WorkflowExplorer({ catalog, client, startingWorkflow }: { catalo
   if (known?.resource !== resource) setKnown({ resource, workflows: wire, generation: generation + 1 });
   else if (wire !== known.workflows) setKnown({ resource, workflows: wire, generation });
   if (workflowId === undefined) return <ExplorerPage workflows={workflows} onWorkflow={setWorkflowId}>
-    <EmptyState title="No workflows to show" description="Workflows appear here when this Relay build serves them." />
+    <EmptyState title="No workflows to show" description="Workflows appear here when your version of Relay includes them." />
   </ExplorerPage>;
   return <ExplorerPage workflowId={workflowId} workflows={workflows} onWorkflow={setWorkflowId}>
     <ExplorerDefinition id={JSON.stringify([generation, workflowId, version])} read={read} onWorkflow={setWorkflowId} />
