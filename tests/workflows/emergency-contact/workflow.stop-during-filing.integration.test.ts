@@ -5,6 +5,7 @@ import { availableSections } from "../../../src/backend/runs/queries/run-detail/
 import { readDelegationEvidence } from "../../../src/backend/storage/sqlite/delegation-authority.js";
 import type { AuthorityRepositories } from "../../../src/backend/storage/sqlite/authority-repositories.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
+import { NodeIdSchema, type RunId } from "../../../src/rules/identity/ids.js";
 import { createEmergencyContactRetryWorld } from "../../support/helpers/backend/emergency-contact-retry-world.js";
 import { replaceOcrAuditRead } from "../../support/helpers/backend/ocr-proof-reads.js";
 
@@ -119,14 +120,14 @@ async function parkedFiling(stopped: boolean) {
   return runId;
 }
 
-function parkedIntent(runId: string) {
+function parkedIntent(runId: RunId) {
   const [intent, ...others] = f.database.authority.writeIntents.listByRun(runId);
   assert.deepEqual(others, []);
   assert.ok(f.current(runId).lifecycle.state === "parked-write" && intent?.status === "parked");
   return intent;
 }
 
-function answer(runId: string, choice: "Saved" | "Not saved" | "Check again", expectedVersion = f.current(runId).version) {
+function answer(runId: RunId, choice: "Saved" | "Not saved" | "Check again", expectedVersion: number = f.current(runId).version) {
   const intent = parkedIntent(runId);
   const payload = { occurrenceKeyDigest: intent.idempotencyKeyDigest };
   const commandId = randomUUID();
@@ -152,7 +153,7 @@ async function finish(stepped: Awaited<ReturnType<Fixture["raw"]["step"]>>, stop
   assert.deepEqual(saves(f), [1, 1]);
 }
 
-function assertFiledOnce(runId: string) {
+function assertFiledOnce(runId: RunId) {
   const { writeIntents, writeAttempts } = f.database.authority;
   const intents = writeIntents.listByRun(runId);
   assert.deepEqual(intents.map(intent => intent.status), ["committed"]);
@@ -220,10 +221,15 @@ const filingEvidence = (repositories: AuthorityRepositories) =>
 it.each([["no answer", false], ["an answer that was not applied", true]] as const)(
   "refuses a Retry replacement whose start has %s", async (_name, answered) => {
     const runId = await parkedFiling(false);
-    if (answered) assert.equal(answer(runId, "Saved", f.current(runId).version - 1).state, "rejected");
     const { authority } = f.database;
+    if (answered) {
+      const { commandId, state } = answer(runId, "Saved", f.current(runId).version - 1);
+      assert.equal(state, "conflict");
+      assert.equal(authority.commandAudits.findByCommand(commandId)?.result.state, "conflict");
+      assert.deepEqual(authority.commands.listRunWriteAnswers(runId).map(command => command.commandId), [commandId]);
+    }
     const parked = f.current(runId);
-    const started = { ...parked, envelope: { ...parked.envelope, startAt: "import-document" } };
+    const started = { ...parked, envelope: { ...parked.envelope, startAt: NodeIdSchema.parse("import-document") } };
     assert.throws(() => filingEvidence({ ...authority, runs: { ...authority.runs, get: id => id === runId ? started : authority.runs.get(id) } }),
       /delegation-retry-options-mismatch/u);
     assert.equal(f.filing.imports(), 1);
