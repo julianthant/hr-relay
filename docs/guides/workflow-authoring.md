@@ -113,20 +113,27 @@ For a new operator workflow:
 `records` in `index.ts` is an optional `WorkflowRecordsDeclaration` from
 `src/workflow-kit/records-declaration.ts`. Dashboard composition passes `WORKFLOW_RECORDS` from
 `workflow-descriptors.ts` to the shared Records queries. The contract fingerprint comes from the
-workflow definition. A run without `records` still appears with its day and outcome and no person.
+workflow definition. A standalone run without `records` appears with its day and outcome and no
+person. A delegated child is left out unless it has a declared `members` edge or an
+operation-member relationship.
 
 ```ts
 const records: WorkflowRecordsDeclaration = {
-  subject: (run, result, checkpoint) => {
+  subject: (_run, _result, checkpoint) => {
     const plan = checkpoint("example-plan", ExamplePlanSchema);
     if (plan.state === "older-format") return { unavailableReason: "older-evidence-format" };
-    return plan.state === "available" ? { eid: plan.value.emplId, name: plan.value.name, job: plan.value.position } : {};
+    return plan.state === "available"
+      ? { eid: plan.value.emplId, name: plan.value.name, job: { kind: "position-number", number: plan.value.position } }
+      : {};
   },
   members: [{ workflow: "example-member", edge: "example-people" }],
 };
 ```
 
-- `subject` reads the stored input, result or a named checkpoint. Records never calls it for a protected subject.
+- `subject` reads the stored input, result or a named checkpoint. Records never calls it for a
+  protected subject. Establish identity through a verified lookup. A typed or corrected Employee
+  ID, including one supplied when a step is switched off, requires independent lookup evidence.
+  The fourth argument checks retained lookup evidence for a related record or filing.
 - `document` accepts only `Emergency Contact · page N` on the Records wire.
   A workflow that needs a different label requires a wire change.
 - `members` names the child runs that stand for a batch. Set `group` when they belong under another workflow's worksheet.

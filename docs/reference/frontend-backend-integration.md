@@ -238,12 +238,16 @@ has `retryOfRunId` and appears on its own Pacific enqueue day. Rows with a withh
 identity carry `identityRestricted: true` and a null person. An unresolved person
 also has a null person. When older retained evidence cannot supply the person or OCR
 records after an upgrade, the row carries `unavailableReason: "older-evidence-format"`
-with a null person instead of failing the day. A review row whose stored EID was typed
-or corrected without a lookup carries `unavailableReason: "identity-not-verified"` and
-a null person. Totals count `identified`, `unidentified`, `restricted`, `olderFormat`
+with a null person. A typed or corrected Employee ID requires a lookup before the
+row can identify a person. Unverified identities carry `unavailableReason: "identity-not-verified"`
+and a null person. Emergency Contact person labels come from the document or the operator's
+correction. Totals count `identified`, `unidentified`, `restricted`, `olderFormat`
 and `notVerified` as exclusive buckets that add up to `records`. `distinctPeople` counts
-opaque keys of identified rows. A run that cannot be read fails the day, range,
-month or export and names that run's ID and workflow so the operator can open its Logs.
+opaque keys of identified rows. The nullable `job` object has `kind` (`position-number` or
+`employment-record-number`) and `number` (a digit string). Both export formats use separate
+`Job kind` and `Job number` columns. Unreadable current evidence fails the day, range, month or
+export with `DAILY_RECORDS_RUN_UNREADABLE` and names the run's ID and workflow so the operator
+can open its Logs.
 A receipt can expose a `verified-submission`,
 a `verified-recovery` (for any write verified by a `recovery-probe`) or an
 `observed-existing` item. For OnBase, an upload carries completion kind `upload-verify`
