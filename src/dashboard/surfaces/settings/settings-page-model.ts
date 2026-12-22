@@ -1,9 +1,10 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import type { PrepareSettingsExit, SettingsExitGuard } from "../../app/navigation/navigation-model.js";
 import { DashboardAccessContext } from "../../state/client-context-model.js";
 import type { useEditableSettings } from "./editor/settings-editor-model.js";
 import type { SettingsSearchResult } from "./navigation/settings-search-model.js";
 import { useSettingsSearchArrival } from "./navigation/settings-search-target-model.js";
-import type { PrepareSettingsExit, SettingsExitGuard } from "../../app/navigation/navigation-model.js";
+import { DUO_SECURITY_TARGET } from "./preflight/preflight-remedy-model.js";
 import type { SettingsNavigation } from "./settings.js";
 
 type Editor = ReturnType<typeof useEditableSettings>;
@@ -50,6 +51,13 @@ type PendingExit = {
   checking: boolean;
 };
 
+function cancelExit(latest: RefObject<PendingExit | undefined>, setDiscardChecking: Editor["setDiscardChecking"]): void {
+  const cancelled = latest.current;
+  latest.current = undefined;
+  if (cancelled?.checking) setDiscardChecking(false);
+  cancelled?.cancel?.();
+}
+
 function confirmExit(latest: RefObject<PendingExit | undefined>, closeConfirmation: () => void, keepEditing: () => void, editor: Editor): void {
   const confirmed = latest.current;
   if (confirmed === undefined) throw new Error("Settings discard was confirmed without a pending exit");
@@ -83,13 +91,14 @@ export function useExitGuard(editor: Editor, onClose: () => void, onExitGuardCha
   const { setDiscardChecking } = editor;
   const totalDirty = editor.dirtyCount + editor.protectedEditor.dirtyCount;
   const hasDirtyDraft = totalDirty > 0;
+  const dirtyNow = useRef(hasDirtyDraft);
+  dirtyNow.current = hasDirtyDraft;
   useBeforeUnload(hasDirtyDraft);
   const requestExit = useCallback<SettingsExitGuard>((proceed, cancel, current, prepare) => {
-    const displaced = latestExit.current;
-    if (displaced?.checking) setDiscardChecking(false);
-    displaced?.cancel?.();
-    const next = hasDirtyDraft ? { proceed, cancel, current, prepare, checking: false } : undefined;
-    if (next === undefined || displaced === undefined) {
+    const replacing = latestExit.current !== undefined;
+    cancelExit(latestExit, setDiscardChecking);
+    const next = dirtyNow.current ? { proceed, cancel, current, prepare, checking: false } : undefined;
+    if (next === undefined || !replacing) {
       const element = document.activeElement;
       exitFocusTarget.current = next !== undefined && element instanceof HTMLElement
         ? { element, fallback: element.closest<HTMLElement>('[role="dialog"]') } : null;
@@ -99,21 +108,22 @@ export function useExitGuard(editor: Editor, onClose: () => void, onExitGuardCha
     if (next !== undefined) return;
     if (prepare === undefined) proceed();
     else void prepare(() => true).then(navigate => { if (current?.() !== false) navigate?.(); });
-  }, [hasDirtyDraft, setDiscardChecking]);
+  }, [setDiscardChecking]);
   useExitShortcut(onClose, pendingExit !== undefined, requestExit);
   useEffect(() => {
     onExitGuardChange?.(requestExit);
-    return () => onExitGuardChange?.(undefined);
-  }, [onExitGuardChange, requestExit]);
+    return () => {
+      cancelExit(latestExit, setDiscardChecking);
+      onExitGuardChange?.(undefined);
+    };
+  }, [onExitGuardChange, requestExit, setDiscardChecking]);
   const keepEditing = (): void => {
-    const cancelled = latestExit.current;
-    if (cancelled?.checking) setDiscardChecking(false);
-    latestExit.current = undefined;
     setPendingExit(undefined);
-    cancelled?.cancel?.();
+    cancelExit(latestExit, setDiscardChecking);
   };
   const closeConfirmation = (): void => {
     exitFocusTarget.current = null;
+    if (latestExit.current?.checking) setDiscardChecking(false);
     latestExit.current = undefined;
     setPendingExit(undefined);
   };
@@ -123,10 +133,10 @@ export function useExitGuard(editor: Editor, onClose: () => void, onExitGuardCha
 
 type Arrival = Readonly<{
   activeId: string | undefined; searchTarget: string | undefined; requestedTarget: string | undefined;
-  backToRun: boolean; selected: SettingsSearchResult | undefined; hold: boolean;
+  backToRun: boolean; selected: SettingsSearchResult | undefined; hold: boolean; duoReturnFocus?: RefObject<boolean>;
 }>;
 
-export function useSectionArrival(content: RefObject<HTMLDivElement | null>, { activeId, searchTarget, requestedTarget, backToRun, selected, hold }: Arrival) {
+export function useSectionArrival(content: RefObject<HTMLDivElement | null>, { activeId, searchTarget, requestedTarget, backToRun, selected, hold, duoReturnFocus }: Arrival) {
   const [searchVisit, setSearchVisit] = useState(0);
   const scrollPositions = useRef(new Map<string, number>());
   const target = selected?.target;
@@ -139,7 +149,10 @@ export function useSectionArrival(content: RefObject<HTMLDivElement | null>, { a
     element.addEventListener("scroll", remember, { passive: true });
     return () => { element.removeEventListener("scroll", remember); };
   }, [content, activeId, searchTarget, searchVisit]);
-  useSettingsSearchArrival(content, { target, visit: searchVisit, section: activeId, label: selected?.label, hold });
+  useSettingsSearchArrival(content, {
+    target, visit: searchVisit, section: activeId, label: selected?.label, hold,
+    duoReturnFocus: target === DUO_SECURITY_TARGET ? duoReturnFocus : undefined,
+  });
   useEffect(() => { if (backToRun && requestedTarget === undefined) content.current?.focus(); }, [content, backToRun, requestedTarget]);
   return { searchContext, onVisit: () => setSearchVisit(visit => visit + 1) };
 }

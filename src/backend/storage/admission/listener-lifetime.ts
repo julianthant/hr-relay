@@ -25,9 +25,9 @@ export class LifetimeState {
   readonly sourceFailures = new Set<unknown>();
   readonly children = new Set<ChildProcess>();
   exclusiveAdmission = false;
-  exclusiveOperation: { operation: OfflineMaintenanceOperation; changed: Promise<void>; notifyChange(): void } | undefined;
+  exclusiveOperation: { operation: OfflineMaintenanceOperation; changed: Promise<void>; notifyChange(): void; handoff?: (successor: OfflineMaintenanceOperation) => void } | undefined;
   workspace: string | undefined;
-  startup: "initializing" | "ready" | "failed" | undefined;
+  startup: "initializing" | "ready" | "failed" | "inspection" | undefined;
 }
 
 export abstract class ListenerLifetime {
@@ -58,6 +58,7 @@ export abstract class ListenerLifetime {
     this.assertHeld();
     assertSourceClosuresProved(this.#state.sourceFailures);
     if (this.#state.closing !== undefined) throw new RuntimeLifetimeLockReleasedError();
+    if (this.#state.startup === "inspection") throw new Error("profile-control-inspection-lifetime-read-only");
     if (this.#state.exclusiveOperation !== undefined) throw new OfflineMaintenanceOperationUnavailableError("offline-maintenance-busy");
   }
 

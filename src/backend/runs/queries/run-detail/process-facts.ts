@@ -26,4 +26,4 @@ const WorkerMemberSchema = z.strictObject({
 }).transform((view): WorkerMemberView => ({
   ...view, pid: view.pid, activity: view.activity, exit: view.exit, held: view.held,
 }));
-export const ProcessFactsSchema = z.strictObject({ operatorName: z.string(), workers: z.array(WorkerMemberSchema) });
+export const ProcessFactsSchema = z.strictObject({ operatorName: z.string().optional(), workers: z.array(WorkerMemberSchema) });

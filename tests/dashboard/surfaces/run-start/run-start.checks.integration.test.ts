@@ -52,7 +52,7 @@ describe("the Run dialog's Checks section", () => {
     await reachChecks(dialog);
     const rows = [...document.body.querySelectorAll('[aria-label="Check results"] .ds-run-row')].map(row => (row.textContent ?? "").trim());
     assert.equal(rows.length, 2, "the two problems only");
-    assert.match(rows[0] ?? "", /UCPath sign-in.*The UCPath password is missing\..*Add password/u);
+    assert.match(rows[0] ?? "", /UCSD sign-in.*The UCPath password is missing\..*Add password/u);
     assert.match(rows[1] ?? "", /Current fiscal year.*The fiscal year ends soon\..*Warning/u);
     assert.ok(!dialog.text().includes("Relay settings"), "a ready check is not listed");
     assert.ok(!/\d of \d ready|checks? ready/u.test(dialog.text()), "no count of ready checks is drawn");

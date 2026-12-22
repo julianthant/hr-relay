@@ -84,7 +84,8 @@ The [write safety reference](docs/reference/write-safety.md) has the full contra
 - **It runs locally.** Records, evidence and credentials stay on the machine Relay runs on. The one
   outside service is the user's own ChatGPT account, which reads scanned forms and answers the
   Assistant.
-- **It is useless without a valid staff UCPath account.** Relay signs in as the person using it,
+- **University workflows require a valid staff UCPath account.** The dashboard opens with no
+  university credentials. For those workflows, Relay signs in as the person using it,
   through the university's own single sign-on and Duo, and can only do what that account already
   can.
 - **Nothing here is private.** Everything used to build Relay is publicly available, and the

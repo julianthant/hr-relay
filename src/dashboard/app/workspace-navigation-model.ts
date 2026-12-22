@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import { DUO_SECURITY_TARGET } from "../surfaces/settings/preflight/preflight-remedy-model.js";
 import { DASHBOARD_MAIN_REGION_ID } from "../surfaces/settings/settings-model.js";
 import { queueMemberSelection } from "../surfaces/queue/queue-members-model.js";
 import type { QueueHandlers } from "../surfaces/queue/queue.js";
@@ -10,6 +11,12 @@ import type { WorkspaceNavigationInput } from "./workspace-input.js";
 
 export type WorkspaceNavigation = ReturnType<typeof useWorkspaceNavigation>;
 export type WorkspaceLaunch = ReturnType<typeof useWorkspaceLaunch>;
+
+export function settingsArrival(route: AppRouteState, revealed: boolean) {
+  const linkedDuo = route.settings === "account" && route.settingsTarget === DUO_SECURITY_TARGET;
+  const pending = linkedDuo && !revealed;
+  return { pending, searchTarget: pending ? undefined : route.settingsTarget, backToRun: !pending && route.settingsFrom === "run" };
+}
 
 function launchRoute(route: AppRouteState, workflowId: string): AppRouteState {
   return { ...route, view: { ...route.view, launchServed: workflowId, launchWorkflow: undefined, launchSource: undefined, launchStage: "Input", launchCustomize: false } };

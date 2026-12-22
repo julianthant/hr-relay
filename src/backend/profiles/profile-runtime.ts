@@ -21,9 +21,9 @@ import { AuthorityWriterBusyError } from "../storage/sqlite/authority-errors.js"
 import type { ProfileOnboardingDuoProvider } from "./onboarding-duo.js";
 import { ProfileSessionRefusedError } from "./profile-errors.js";
 import { activeCustodyCounts, createProfileRuntimeLogout, custodyHoldsReason, profileResourceCustodyHolds } from "./profile-runtime-logout.js";
-import { createProfileSession, type ProfileIdleFence } from "./profile-session.js";
+import { createProfileSessionPorts, type ProfileIdleFence } from "./profile-session.js";
 import { openSelectedAuthority, prepareSelectedContext, type OpenedSelectedAuthority, type ProfileStorageDependencies } from "./selected-context-preparation.js";
-import { drainProfileWork } from "./profile-runtime-drain.js";
+import { checkDrainCustody, drainForLogout, drainProfileWork } from "./profile-runtime-drain.js";
 import { captureSelectedProfileStorage, composeSelectedProfileStorage } from "./profile-runtime-storage.js";
 
 export { captureSelectedProfileStorage, composeSelectedProfileStorage };
@@ -113,7 +113,8 @@ export function composeProfileActivity(input: ActivityInput) {
 type Context = ReturnType<typeof composeSelectedProfileStorage>;
 
 export interface ProfileRuntimeStorage {
-  readonly session: ReturnType<typeof createProfileSession>;
+  readonly settlement: ReturnType<typeof createProfileSessionPorts>["settlement"];
+  readonly session: ReturnType<typeof createProfileSessionPorts>["session"];
   assertMachineOwner(admission: RuntimeAdmission): void;
   assertCurrent(token: string): void;
   selectedContext(token: string): Context;
@@ -131,7 +132,7 @@ export interface ProfileRuntimeLogout {
   beginClose(purpose?: "logout" | "shutdown"): void;
   busyCounts(profileId: string): ProfileBusyCounts | undefined;
   logoutHeld(profileId: string): boolean;
-  drainForLogout(token: string): Promise<void>;
+  drainForLogout(token: string, boundary?: { close: () => Promise<void>; commit: () => void }): Promise<void>;
   awaitClosurePreparation(profileId: string): Promise<void>;
   close(purpose?: "logout" | "shutdown"): Promise<void>;
 }
@@ -139,7 +140,7 @@ export interface ProfileRuntimeLogout {
 type Preparation = { state: "pending"; completion: Promise<void> } | { state: "ready" } | { state: "failed"; error: unknown };
 type LogoutDrain = { epoch: number } & ({ state: "pending"; completion: Promise<void> }
   | { state: "ready"; commandId: string; custody: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]> }
-  | { state: "busy"; commandId: string }
+  | { state: "busy"; commandId: string; disconnected: boolean }
   | { state: "failed"; error: unknown });
 type Supervision = { state: "not-constructed" } | { state: "constructing" } | { state: "bound"; owner: ProfileWorkerPool };
 type LogoutClosure = { epoch: number; source: ReturnType<AuthorityDatabase["logout"]["capturePendingLogoutSource"]>;
@@ -147,6 +148,7 @@ type LogoutClosure = { epoch: number; source: ReturnType<AuthorityDatabase["logo
   operationId?: string; busy?: ProfileBusyCounts | false; stopped?: Awaited<ReturnType<AuthorityDatabase["logout"]["settlePendingLogout"]>> };
 export type Owned = { commandActivities?: Set<ProfileCommandActivity>; logoutDrain?: LogoutDrain; logout?: LogoutClosure; supervision: Supervision; admission: RuntimeAdmission; credentials: CredentialStore; context?: Context; activity?: ReturnType<typeof composeProfileActivity>;
   inventory?: ReturnType<ProfileRuntimeDependencies["composeProfileClosureInventory"]>; preparation?: Preparation; contextOpening?: Promise<Context>; state: "open" | "closing" | "closed" };
+export type Resources = ReadonlyMap<string, { ordinary?: Owned; settlement?: Pick<Owned, "admission" | "credentials"> }>;
 
 type RuntimeInput = Readonly<{
   admission: RuntimeAdmission; hostFacts: HostConfigFacts; clock: Clock;
@@ -199,8 +201,8 @@ function profileOwners(dependencies: ProfileRuntimeDependencies, input: RuntimeI
     const selected = captureSelectedProfileStorage(machine);
     if (selected.profileId !== available.profileId || selected.epoch !== available.epoch) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
   });
-  const logout = createProfileRuntimeLogout({ machine, resources, clock: input.clock, initializeOwners, createActivity, captureSelectedProfileStorage,
-    getSession, assertCurrent });
+  const logout = createProfileRuntimeLogout({ machine, resources, clock: input.clock, initializeOwners, createActivity, getSession,
+    drainForLogout: drainForLogout.bind(null, { machine, resources, initializeOwners, captureSelectedProfileStorage, getSession, assertCurrent }), checkDrainCustody });
   return { machine, resources, initializeOwners, contextFor, selectedEntry, createContext, assertCurrent, logout };
 }
 
@@ -227,7 +229,7 @@ function idleFence({ resources, initializeOwners, logout }: Owners): ProfileIdle
 
 function runtimeSession(owners: Owners, input: RuntimeInput) {
   const { machine, resources, logout, contextFor } = owners;
-  return createProfileSession({ machineRoot: machine.stateRoot, admission: machine, clock: input.clock,
+  return createProfileSessionPorts({ machineRoot: machine.stateRoot, admission: machine, clock: input.clock,
     ...(input.onboardingDuo === undefined ? {} : { onboardingDuo: input.onboardingDuo }),
     idleFence: idleFence(owners),
     credentialsFor: (admission, purpose) => {
@@ -305,9 +307,9 @@ function runtimeActivity({ machine, resources, logout, assertCurrent, contextFor
 export function composeProfileRuntime(dependencies: ProfileRuntimeDependencies, input: RuntimeInput) {
   const owners = profileOwners(dependencies, input, () => session);
   const { machine, assertCurrent, contextFor, selectedEntry, createContext, logout } = owners;
-  const session: ProfileRuntimeStorage["session"] = runtimeSession(owners, input);
+  const { session, settlement } = runtimeSession(owners, input);
   const storage = Object.freeze<ProfileRuntimeStorage>({
-    session,
+    session, settlement,
     assertMachineOwner(admission: RuntimeAdmission): void { if (admission !== machine) throw new Error("profile-machine-owner-mismatch"); machine.assertLive(); },
     assertCurrent,
     selectedContext(token: string): Context { assertCurrent(token); return contextFor(); },

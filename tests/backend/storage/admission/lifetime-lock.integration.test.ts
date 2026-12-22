@@ -310,7 +310,7 @@ it("refuses handle sharing during exclusive admission and exclusive admission un
     assert.deepEqual((await waiting)[0], { kind: "waiting" });
     const paths = (await readdir(directory, { recursive: true })).sort();
     const authorityPaths = [".tracker/control/installation.json", ".tracker/control/locator.json", ".tracker/control/profile-registry.json",
-      ".tracker/data/machine/profiles.json", ".tracker/data/machine/profile-verifiers.json", ".tracker/data/machine/profile-pepper"];
+      ".tracker/data/machine/profiles.json", ".tracker/data/machine/authority-seal-key"];
     const before = await Promise.all(authorityPaths.map(path => readFile(join(directory, path))));
     const ownedChild = child;
     const send = vi.spyOn(ownedChild, "send");

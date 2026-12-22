@@ -7,17 +7,15 @@ export const ProcessStartIdentitySchema = z.strictObject({
   platform: z.enum(["linux", "darwin", "win32"]),
   startToken: z.string().min(1),
 });
-export type ProcessStartIdentity = z.infer<typeof ProcessStartIdentitySchema>;
+type ProcessStartIdentity = z.infer<typeof ProcessStartIdentitySchema>;
 
-export type PidObservation =
+type PidObservation =
   | Readonly<{ state: "alive" }>
   | Readonly<{ state: "gone" }>;
 
-export type ProcessIdentityObservation =
+type ProcessIdentityObservation =
   | Readonly<{ state: "alive"; identity: ProcessStartIdentity }>
   | Readonly<{ state: "gone" }>;
-
-export type ProcessIdentityObserver = (pid: number) => ProcessIdentityObservation;
 
 function errnoOf(error: unknown): string | undefined {
   if (typeof error !== "object" || error === null) return undefined;

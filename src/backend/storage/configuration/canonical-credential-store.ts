@@ -1,3 +1,4 @@
+import { firstDuoProof, firstDuoSelectionMatches, type DuoReenrolOperation } from "../../../models/profiles/profile.js";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
@@ -27,6 +28,30 @@ export * from "./canonical-credential-erasure.js";
 export function createCanonicalCredentials(admission: RuntimeAdmission,
   options: Readonly<{ afterReplace?: (target: CanonicalCredentialKind | "head") => void; clock?: Clock }> = {}) {
   return canonicalCredentialOwner(admission, options, () => admission.checks.assertCredentialRead(), options.clock ?? systemClock);
+}
+
+export function settleRetiredFirstDuo(machine: RuntimeAdmission, operation: DuoReenrolOperation, publish: boolean) {
+  const intent = operation.commit, proof = firstDuoProof(operation.draft);
+  if (!intent?.first || intent.retireIds.length !== 0 || intent.stagedIds.length !== 1
+    || intent.first.proofDigest !== proof.proofDigest || intent.stagedIds[0] !== proof.credentialId) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
+  const assertRetired = () => {
+    machine.assertWritable();
+    machine.checks.assertExclusive();
+    machine.lifetime.assertRuntimeAvailable();
+    const registry = machine.readProfileRegistry();
+    const operations = machine.machine.readProfileOperations().filter(row => row.kind === "duo-reenrol" && row.profileId === operation.profileId);
+    if (registry.activeProfileId !== null || !firstDuoSelectionMatches(registry, operation, true)
+      || operations.length !== 1 || canonicalJsonStringify(operations[0]) !== canonicalJsonStringify(operation)
+      || !registry.profiles.some(row => row.profileId === operation.profileId && row.registration.workspace
+        && row.lifecycle === "ready" && row.credentialState === "saved")) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
+  };
+  assertRetired();
+  const admission = machine.profiles.admitProfile(operation.profileId);
+  try {
+    const owner = canonicalCredentialOwner(admission, { beforeReplace: assertRetired }, assertRetired);
+    if (publish) owner.commitDuoReenrol(intent);
+    return owner.inspectDuoReenrolCommit(intent);
+  } finally { admission.release(); }
 }
 
 export function createStoppedProtectedSettingsStore(admission: RuntimeAdmission) {

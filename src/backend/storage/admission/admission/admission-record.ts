@@ -5,7 +5,7 @@ import type { captureStoppedCanonicalCredentialHead } from "../../configuration/
 import type { FixedLayoutProfileClaim } from "../../maintenance/fixed-layout.js";
 import type { RuntimeAdmission } from "../admission.js";
 import type { AuthorityRestoreInput, AuthorityRestoreVerifier, InstallationLease, ProfilePublicationRead, ProfileRestoreContext, RuntimeLocator,
-  StoppedControlProfileInventory, requireStoppedControlProfileInventory } from "../installation.js";
+  StoppedControlInspection, StoppedControlProfileInventory, requireStoppedControlProfileInventory } from "../installation.js";
 import type { OfflineMaintenanceOperation } from "../lifetime-lock.js";
 
 export type AdmissionAuthority = Readonly<{
@@ -26,7 +26,7 @@ export type AdmissionAuthority = Readonly<{
 export type AdmissionScope = "profile-layout" | "profile-maintenance" | "flat-backup" | "profile-restore" | "installation" | "adoption-inspection" | "stopped-staged" | "stopped-projection" | "synthetic-stopped-staged"
   | "verified-copy" | "synthetic-verified-copy" | "synthetic"
   | "adoption-initialization" | "profile-initialization" | "profile-upgrade" | "profile-ready-upgrade" | "profile" | "profile-settlement" | "profile-pending-logout-inventory" | "stopped-control-inventory" | "stopped-incomplete-profile-inventory"
-  | "read-lane";
+  | "read-lane" | "stopped-control-inspection";
 
 export type ReadyProfileUpgrade = Readonly<{ purpose: "manual" | "startup" | "layout"; sourcePath: string; processLockRoot: string; sourceSchemaVersion: MaintenanceAuthoritySchemaVersion; copyPath?: string;
   capture: ReturnType<InstallationLease["captureStoppedProfileUpgrade"]>;
@@ -34,6 +34,7 @@ export type ReadyProfileUpgrade = Readonly<{ purpose: "manual" | "startup" | "la
 
 type PendingLogoutSource = Readonly<{ owner: RuntimeAdmission; operation: string; copyPath?: string }>;
 type FlatBackupSource = Readonly<{ sourcePath: string; processLockRoot: string }>;
+type PredecessorRestoreProof = Readonly<{ generation: number; assertCurrent(): void; recordBrowserClosure(digest: string): void }>;
 
 export interface AdmissionRecord {
   readonly authority: AdmissionAuthority;
@@ -46,6 +47,7 @@ export interface AdmissionRecord {
   released: boolean;
   readonly sourceFailures: Set<unknown>;
   stoppedControlInventory: Readonly<{ claim: StoppedControlProfileInventory; source: ReturnType<typeof requireStoppedControlProfileInventory> }> | undefined;
+  readonly predecessorBackup?: true;
   layoutClaim: FixedLayoutProfileClaim | undefined;
   readLaneCheckpoint: boolean;
   stoppedLogout: { operation: LogoutOperation; restore: OfflineMaintenanceOperation; witness: ReturnType<InstallationLease["capturePendingProfileLogout"]> } | undefined;
@@ -53,6 +55,7 @@ export interface AdmissionRecord {
   readonly profileParent: RuntimeAdmission | undefined;
   readonly pendingLogout: PendingLogoutSource | undefined;
   automaticRestore: AuthorityRestoreInput | undefined;
+  readonly predecessorRestore: PredecessorRestoreProof | undefined;
   repairSchemaVersion: OpenableAuthoritySchemaVersion | undefined;
   readonly readyUpgrade: ReadyProfileUpgrade | undefined;
   protectedSettingsUpgrade: { readonly kind: "inspection" } | { readonly kind: "backed"; readonly assertCurrent: () => Readonly<{ sourceFingerprint: string; backupSha256: string }> } | { readonly kind: "revoked" } | undefined;
@@ -62,7 +65,9 @@ export interface AdmissionRecord {
 export type IssueAdmissionInput = Readonly<{
   authority: AdmissionAuthority; stateRoot: string; artifactRoot: string; authorityDatabasePaths: readonly string[];
   scope: AdmissionScope; mode: AdmissionRecord["mode"]; locator?: RuntimeLocator; binding?: ProfileDatabaseBinding; profileParent?: RuntimeAdmission;
-  pendingLogout?: PendingLogoutSource; readyUpgrade?: ReadyProfileUpgrade; flatBackup?: FlatBackupSource;
+  inspection?: StoppedControlInspection;
+  predecessorBackup?: true; pendingLogout?: PendingLogoutSource; readyUpgrade?: ReadyProfileUpgrade; flatBackup?: FlatBackupSource;
+  predecessorRestore?: PredecessorRestoreProof;
 }>;
 export type IssueAdmission = (input: IssueAdmissionInput) => RuntimeAdmission;
 

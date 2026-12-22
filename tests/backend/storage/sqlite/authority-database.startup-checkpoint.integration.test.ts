@@ -86,7 +86,7 @@ it.each(["identical", "missing", "unreadable", "unknown-version", "foreign-build
     cleanups.push(() => f.close());
     const { profileId } = f.admission.profileBinding;
     const receipt = join(f.stateRoot, ".startup-inspection.json");
-    const pepperPath = join(f.machine.stateRoot, "machine", "profile-pepper");
+    const pepperPath = join(f.machine.stateRoot, "machine", "authority-seal-key");
     await f.closeController();
     expect(await startWithFreshLifetime(f.workspace, profileId)).toEqual({ firstInspection: 1, held: false });
     expect(existsSync(receipt)).toBe(true);
@@ -126,7 +126,7 @@ it.each([["a row proof", false], ["a row proof over the ceiling", true]] as cons
   const machine = acquireEntrypointAdmission(f.workspace, "shared", lifetime);
   const runtime = composeProfileRuntime({ admission: machine, clock, hostFacts: { primaryDisplay: null } });
   try {
-    const active = runtime.storage.session.resumeSignedInProfile({ at: clock.now().toISOString() });
+    const active = runtime.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
     expect(active).toMatchObject({ state: "active", profileId });
     if (active.state !== "active") throw new Error("fixture Resume refused");
     const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
@@ -480,7 +480,7 @@ it("carries inspection through production startup recovery and checks the recove
   const machine = acquireEntrypointAdmission(f.workspace, "shared", lifetime);
   const runtime = composeProfileRuntime({ admission: machine, clock, hostFacts });
   try {
-    const active = runtime.storage.session.resumeSignedInProfile({ at: clock.now().toISOString() });
+    const active = runtime.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
     expect(active).toMatchObject({ state: "active", profileId });
     if (active.state !== "active") throw new Error("fixture Resume refused");
     const db = runtime.storage.selectedContext(active.token).database;

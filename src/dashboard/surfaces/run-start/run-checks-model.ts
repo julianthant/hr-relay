@@ -34,7 +34,7 @@ export function runCheckRows(wire: PreflightReadinessWire, ocrAvailable = true):
   const rows = wire.report.results.map((result): RunCheckRow => {
     const copy = CHECK_COPY[result.check];
     if (copy === undefined) throw new Error(`Run check "${result.check}" has no readiness copy`);
-    const fix = result.status === "fail" ? runCheckFix(result.check) : null;
+    const fix = result.status === "fail" ? runCheckFix(result.check, result.summary) : null;
     const description = result.status === "fail" && fix === null ? copy.description : result.summary;
     return { check: result.check, title: copy.name, description,
       verdict: result.status, ...(fix === null ? {} : { fix }) };

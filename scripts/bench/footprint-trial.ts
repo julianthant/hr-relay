@@ -77,12 +77,10 @@ async function readDashboard(page: Page, origin: string, target: { runId: string
 
 async function trialDependencies() {
   const { createDashboardClient } = await import("../../src/dashboard/client/index.js");
-  const { operatorCredentials, resumeKey } = await import("../profiles/copy-signin.js");
   const { DEFAULT_BROWSER_LAUNCHER } = await import("../../src/backend/runtime/browser/native-browser.js");
   const { SHUTDOWN_BACKUP_WAIT_MS } = await import("../../src/backend/app/bootstrap/secure-env-bootstrap.js");
   const { FrontendBootstrapWireSchema } = await import("../../src/models/dashboard/bootstrap.js");
-  const credentials = operatorCredentials();
-  return { createDashboardClient, resumeKey, DEFAULT_BROWSER_LAUNCHER, SHUTDOWN_BACKUP_WAIT_MS, FrontendBootstrapWireSchema, credentials };
+  return { createDashboardClient, DEFAULT_BROWSER_LAUNCHER, SHUTDOWN_BACKUP_WAIT_MS, FrontendBootstrapWireSchema };
 }
 
 type TrialDependencies = Awaited<ReturnType<typeof trialDependencies>>;
@@ -131,28 +129,23 @@ async function awaitBackendReady({ ready, closed, startup, expire, start, child 
   return { backendReadyMs, pid, origin };
 }
 
-async function signIn({ createDashboardClient, credentials }: TrialDependencies, origin: string, active: AbortSignal, profileId: string) {
-  let proof: string | undefined;
+async function openSession({ createDashboardClient }: TrialDependencies, origin: string, active: AbortSignal, profileId: string) {
+  let session: string | null = null;
   const client = createDashboardClient({ baseUrl: origin, async fetchImpl(url, init) {
     const response = await fetch(url, { ...init, redirect: "error", signal: AbortSignal.any([active, AbortSignal.timeout(timeoutMs)]) });
-    if (response.ok) proof = response.headers.get("x-relay-resume") ?? proof;
+    if (response.ok) session = response.headers.get("x-relay-session")?.trim() ?? null;
     return response;
   } });
-  const before = await client.readProfileSession();
-  if (before.state !== "active" && (before.state !== "signed-out" || before.signUpRequired === true || before.logoutIncomplete === true)) {
-    throw new Error("footprint-development-session-refused");
+  const workspaceState = await client.readProfileSession();
+  if (workspaceState.state !== "active" || workspaceState.profileId !== profileId || workspaceState.duoState !== "ready" || !session) {
+    throw new Error("footprint-development-workspace-refused");
   }
-  const signedIn = await client.signInProfile({ email: credentials.RELAY_EMAIL, password: credentials.RELAY_PASSWORD });
-  if (signedIn.state !== "active" || signedIn.profileId !== profileId || signedIn.duoState !== "ready" || proof === undefined) {
-    throw new Error("footprint-development-sign-in-refused");
-  }
-  return proof;
 }
 
 async function openWindow(deps: TrialDependencies, backend: Backend, origin: string, { profileId, logTarget }: TrialOptions) {
-  const { DEFAULT_BROWSER_LAUNCHER, resumeKey, FrontendBootstrapWireSchema } = deps;
+  const { DEFAULT_BROWSER_LAUNCHER, FrontendBootstrapWireSchema } = deps;
   const { dashboardDirectory, active, start } = backend;
-  const proof = await signIn(deps, origin, active, profileId);
+  await openSession(deps, origin, active, profileId);
   const context = await DEFAULT_BROWSER_LAUNCHER.launch({
     profileDirectory: dashboardDirectory, headless: false, nativeOnly: true,
     extensionDirectory: "", acceptDownloads: false, downloadsPath: dashboardDirectory,
@@ -164,9 +157,6 @@ async function openWindow(deps: TrialDependencies, backend: Backend, origin: str
     if (new URL(socket.url()).origin === origin.replace("http:", "ws:")) socket.connectToServer();
     else void socket.close({ code: 1008 });
   });
-  await context.addInitScript(({ owner, key, value }) => {
-    if (location.origin === owner && localStorage.getItem(key) === null) localStorage.setItem(key, value);
-  }, { owner: origin, key: resumeKey, value: proof });
   const page = context.pages()[0] ?? await context.newPage();
   let browserFailure: string | undefined;
   page.on("crash", () => { browserFailure = "footprint-dashboard-page-crashed"; });
