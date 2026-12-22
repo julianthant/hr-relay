@@ -5,7 +5,7 @@ import { deriveSchemaHash, type SchemaBoundCanonicalValue } from "../../../../mo
 import { BrowserSystemIdSchema } from "../../../../rules/identity/ids.js";
 import { canonicalJsonStringify, type JsonValue } from "../../../../rules/validation/canonical-json.js";
 import { probeVerdictSchema, TransactionOutcomeSchema, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
-import type { WriteSequencerRepositories } from "./write-sequencer-ports.js";
+import type { WriteSequencerRepositories } from "../write-sequencer.js";
 
 type SavedAnswerProof = Readonly<{ commitContract: AnyCommitTaskContract; intent: Extract<WriteIntentRecord, { status: "attempting" | "parked" }>; proof: JsonValue }>;
 
