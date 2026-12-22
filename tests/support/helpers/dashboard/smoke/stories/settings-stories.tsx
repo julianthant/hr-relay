@@ -94,7 +94,7 @@ const RUNTIME = {
 } satisfies Record<RuntimeState, Story>;
 
 const CREDENTIALS = {
-  available: scene("Account with UCSD sign-in saved", { section: "account", story: { ready: 'text="UCSD sign-in"' } }),
+  available: scene("Account with UCSD sign-in saved", { section: "account", story: { ready: '[aria-label="UCSD sign-in"]' } }),
   unknown: scene("Account with the credential store unavailable", { section: "account", server: { credentials: "unavailable" }, story: { ready: 'text=/Credentials unavailable/' } }),
 } satisfies Record<CredentialStore, Story>;
 

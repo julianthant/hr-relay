@@ -7,7 +7,7 @@ import { DropdownMenuRadioGroup, DropdownMenuRadioItem } from '../../../ds/primi
 import { useToasts } from '../../../ds/primitives/toast-model.js';
 import { searchProps, type Field } from './sheets-v2-model.js';
 import { additionalMappedFields } from './sheets-v2-library-model.js';
-import { mappingPickerFinalFocus, useClearedMappingFocus } from './sheets-v2-focus-model.js';
+import { mappingPickerFinalFocus, panelTabIndex, useClearedMappingFocus } from './sheets-v2-focus-model.js';
 import { matchedCount, PREVIEW_GUTTER_WIDTH, PREVIEW_ROW_HEIGHT, samplesOf, useCellSelection, useGridScroll, type Cell, type CellPick, type Dataset, type Mapping, type previewWindow } from './sheets-v2-dataset-model.js';
 import { MENU } from './sheets-v2-menu.js';
 import { Grey, Picker, V2Button } from './sheets-v2-ui.js';
@@ -227,7 +227,7 @@ function ColumnsPanel({ fields, dataset, bindings: { mapping, used }, onMap, fie
   const existing = additionalMappedFields(fields, Object.keys(mapping));
   const showControls = !notice || notice.keepFields;
   const showFieldPickers = onMap && showControls;
-  return <aside aria-label="Columns" tabIndex={showFieldPickers ? undefined : 0} className={`max-h-[min(70vh,640px)] overflow-y-auto sv2-card border border-ui-stroke p-2 ${dsFocus}`} onKeyDown={event => { if (event.key === 'Escape' && listing) { event.stopPropagation(); close(); } }}>
+  return <aside aria-label="Columns" tabIndex={panelTabIndex(showFieldPickers)} className={`max-h-[min(70vh,640px)] overflow-y-auto sv2-card border border-ui-stroke p-2 ${dsFocus}`} onKeyDown={event => { if (event.key === 'Escape' && listing) { event.stopPropagation(); close(); } }}>
     {worksheets && worksheets.items.length > 1 && <div className="pb-2"><Picker aria-label="Worksheet" aria-expanded={listing} className="w-full" onClick={() => listing ? close() : setListing(true)}>
       {current && partial(current.matched) && <span aria-hidden className="mr-1.5 inline-block size-1.5 rounded-full align-middle bg-[var(--warning)]" />}{worksheets.current}</Picker></div>}
     {listing && worksheets ? <>
