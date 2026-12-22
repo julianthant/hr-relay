@@ -15,7 +15,17 @@ const WriteRecheckTargetSchema = RunVersionTargetSchema.extend({
 });
 const WriteRecheckPayloadSchema = z.strictObject({
   occurrenceKeyDigest: FingerprintSchema, transactionId: z.string().regex(/^T\d+$/u).optional(), assistantEvidence: SaveCheckEvidenceSchema.optional(),
+  operatorConfirmedSaved: z.literal(true).optional(),
 });
+export const SavedWriteAnswerRequestSchema = z.strictObject({
+  ...CommandEnvelopeFields,
+  family: z.literal("run"),
+  type: z.literal("answer-parked-write"),
+  target: WriteRecheckTargetSchema,
+  payload: WriteRecheckPayloadSchema.pick({ occurrenceKeyDigest: true, transactionId: true }).extend({ choice: z.literal("saved") }),
+});
+export type SavedWriteAnswerRequest = z.infer<typeof SavedWriteAnswerRequestSchema>;
+
 export const WorkbookRowChoiceTargetSchema = RunVersionTargetSchema.extend({ libraryId: z.string().min(1), operationId: z.string().min(1),
   receiptDigest: FingerprintSchema, workbookVersion: PositiveIntSchema });
 export const WorkbookReferenceRowChoiceTargetSchema = RunVersionTargetSchema.extend({
@@ -30,10 +40,8 @@ export const RunCommandRequestSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...CommandEnvelopeFields, family: z.literal("run"), type: z.literal("resolve-workbook-row"),
     target: WorkbookRowChoiceTargetSchema,
     payload: z.strictObject({ sheetId: z.string().min(1), rowId: z.string().min(1) }) }),
-    /** Native Retry remains distinct from explicit checkpoint recovery. */
   z.strictObject({ ...CommandEnvelopeFields, family: z.literal("run"), type: BasicRunCommandKindSchema, target: RunVersionTargetSchema }),
   z.strictObject({ ...CommandEnvelopeFields, family: z.literal("run"), type: z.literal("recover-run"), target: RunVersionTargetSchema }),
-  /** Delete means delete: a terminal queue run and every row it owns leave authority. */
   z.strictObject({ ...CommandEnvelopeFields, family: z.literal("run"), type: z.literal("delete"), target: RunVersionTargetSchema }),
   z.strictObject({ ...CommandEnvelopeFields, family: z.literal("run"), type: z.literal("rename"), target: RunVersionTargetSchema, payload: z.strictObject({ displayName: z.string() }) }),
   z.strictObject({ ...CommandEnvelopeFields, family: z.literal("run"), type: z.literal("recheck-write"), target: WriteRecheckTargetSchema, payload: WriteRecheckPayloadSchema })

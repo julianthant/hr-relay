@@ -36,7 +36,7 @@ it("cancels sign-up from its footer only after confirmation and never repeats an
     await act(async () => cancel.click());
     assert.equal(cancellations, 1);
     assert.equal(host.querySelector('[role="alert"]')?.textContent, "No reply from Relay. Reload the page to check.");
-    await vi.waitFor(() => assert.equal(document.activeElement === host.querySelector('[role="alert"]'), true));
+    await vi.waitFor(() => assert.equal(document.activeElement === host.querySelector('[role="alert"] > [tabindex="-1"]'), true));
     const reopen = button(host.querySelector("footer")!, "Reopen"); assert.equal(reopen.disabled, true);
     for (const unproved of [{ ...port, readRevision: 2, unavailable: true }, { ...port, readRevision: 2, onboarding: { ...onboarding, profileId: "00000000-0000-4000-8000-000000000003" } }]) {
       await act(async () => root.render(createElement(Onboarding, { port: unproved, step: "duo", onCancelled() { assert.fail("cannot navigate"); }, onDashboard() { assert.fail("cannot finish"); } })));

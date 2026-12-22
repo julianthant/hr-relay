@@ -95,6 +95,11 @@ export const NotificationTriggerEventSchema = z.discriminatedUnion("kind", [
     runId: RunIdSchema,
     workflowId: WorkflowIdSchema,
   }),
+  z.strictObject({
+    kind: z.literal("operator-confirmed"),
+    runId: RunIdSchema,
+    workflowId: WorkflowIdSchema,
+  }),
   BackfillGapTriggerEventSchema,
   z.strictObject({ kind: z.literal("command-refused"), commandId: CommandIdSchema, outcome: z.enum(["rejected", "conflict"]) }),
   z.strictObject({ kind: z.literal("command-unknown"), commandId: CommandIdSchema }),
