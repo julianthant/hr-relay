@@ -140,7 +140,7 @@ it("does not offer Add record on an emergency-contact review", async () => {
 });
 
 it("coalesces existing-record edits, confirms revision readback before approval and freezes approved inputs", async () => {
-  const h = editorWorld(), host = await mountEditor(h);
+  const h = editorWorld(false, true, undefined, true), host = await mountEditor(h);
   assert.equal([...host.querySelectorAll("button")].some(button => button.textContent === "Add record"), false);
   await act(async () => {
     changeInput(host, "contact.name", "Draft"); changeInput(host, "contact.name", "Edited Contact");
@@ -257,7 +257,7 @@ it.each(["missing", "mismatched-result"] as const)("keeps a superseded save unce
 });
 
 it("keeps zero selections editable and restores only the records selected at footer Discard", async () => {
-  const h = editorWorld(), host = await mountEditor(h);
+  const h = editorWorld(false, true, undefined, true), host = await mountEditor(h);
   await act(async () => changeInput(host, "employee.employeeId", "10800000")); await saveEdits();
   const selections = () => [...host.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')];
   await act(async () => selections()[1].click()); await saveEdits();

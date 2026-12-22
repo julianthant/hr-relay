@@ -9,7 +9,8 @@ import type { CommandOutcome } from "../app/commands/command-executor.js";
 import { commandAttemptView } from "../app/commands/command-outcome.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { DashboardClient } from "../client/index.js";
-import { correctedOcrRecord } from "../surfaces/run-detail/review/review-model.js";
+import { assertContactAddressRepair, contactSelectionBlockers, unsavedReviewValues } from "../surfaces/run-detail/review/review-contact-address.js";
+import { correctedOcrRecord, supportsContactAddressReview } from "../surfaces/run-detail/review/review-model.js";
 import { hasReviewDraft, type ReviewCapture, type ReviewDraft, type ReviewMemory } from "./ocr-review-command-state.js";
 
 interface SendableDraft {
@@ -30,7 +31,7 @@ export function reviewAttemptState(outcome: CommandOutcome): "uncertain" | "conf
 
 function remainingDraft(draft: ReviewDraft, captured: ReviewCapture | undefined, revision: number): ReviewDraft | undefined {
   const fields = Object.fromEntries(Object.entries(draft.fields).flatMap(([id, values]) => {
-    const remaining = Object.fromEntries(Object.entries(values).filter(([key, value]) => captured?.fields[id]?.[key] !== value));
+    const remaining = unsavedReviewValues(values, captured?.fields[id]);
     return Object.keys(remaining).length > 0 ? [[id, remaining]] : [];
   }));
   const includes = Object.fromEntries(Object.entries(draft.includes).filter(([id, value]) => captured?.includes[id] !== value));
@@ -67,10 +68,16 @@ export function sendableDraft(client: DashboardClient, memory: ReviewMemory): Se
   return reviewFresh({ page, runRevision, confirmed: memory.confirmed }) ? { binding, page, draft, revision } : undefined;
 }
 
+function draftCorrection(page: ReviewPage, [recordId, values]: [string, Record<string, string>]) {
+  const payload = correctedOcrRecord(page, recordId, values);
+  assertContactAddressRepair(values, payload);
+  return { type: "correct-ocr-record", payload };
+}
+
 export function draftRequest({ binding, page, draft, revision }: SendableDraft): { readonly request: CommandRequest; readonly captured: ReviewCapture } {
   const first = Object.entries(draft.fields)[0], include = Object.entries(draft.includes)[0];
   const mutation = first === undefined ? { type: include[1] ? "restore-ocr-record" : "discard-ocr-record", payload: { recordId: include[0] } }
-    : { type: "correct-ocr-record", payload: correctedOcrRecord(page, first[0], first[1]) };
+    : draftCorrection(page, first);
   const request = parseCommand({ family: "ocr-review", ...mutation, commandId: crypto.randomUUID(), requestedBy: binding.scope.actorId,
     requestedAt: binding.authority.now(), source: "dashboard", target: { runId: page.runId, expectedRevision: revision } });
   return { request, captured: first === undefined ? { fields: {}, includes: { [include[0]]: include[1] } } : { fields: { [first[0]]: first[1] }, includes: {} } };
@@ -79,8 +86,10 @@ export function draftRequest({ binding, page, draft, revision }: SendableDraft):
 export function approvalRequest(binding: DashboardCommandBinding, page: ReviewPage): CommandRequest | undefined {
   const review = page.ocr;
   if (review?.approval === undefined) return undefined;
-  const commandId = crypto.randomUUID(), requestedAt = binding.authority.now();
   const selected = review.revision.records.filter(record => !record.discarded);
+  if (supportsContactAddressReview(review.revision.seed.review.formType) && (selected.length === 0
+    || selected.some(record => record.assertedEid === null || record.fields.blockingPaths.length > 0) || contactSelectionBlockers(selected).size > 0)) return undefined;
+  const commandId = crypto.randomUUID(), requestedAt = binding.authority.now();
   const snapshot = OcrApprovedSnapshotSchema.parse({ snapshotId: commandId, sourceRunId: page.runId, revision: review.revision.revision,
     reviewDigest: review.digest, selectedRecordIds: selected.map(record => record.recordId), records: selected,
     approvedBy: binding.scope.actorId, approvedAt: requestedAt });
