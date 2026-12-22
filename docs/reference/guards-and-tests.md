@@ -16,8 +16,9 @@ checks when generation moves between Windows, macOS and Linux.
 workflow-kit version (`WORKFLOW_KIT_VERSION`), id, version, input, canonical input and result schema
 hashes, the entry graph, each task contract's id, effect and schema hashes, and the execution sequence
 when it differs from dependency order. `taskImplFingerprint` derives a checkpoint's `implFingerprint`
-the same way. No file is generated and no source is read, so compilation stays browser-safe, and
-shared code edits never invalidate Retry, Recover or claims.
+the same way. Task titles, labels and source paths stay outside those declared shapes. No file is
+generated and no source is read, so compilation stays browser-safe, and shared code edits never
+invalidate Retry, Recover or claims.
 
 The bundled backend does not hash at startup. `scripts/build/backend.ts` compiles every registered workflow while it
 builds and passes the `{ workflowId: fingerprint }` table to the bundle as the `RELAY_WORKFLOW_FINGERPRINTS` define.
