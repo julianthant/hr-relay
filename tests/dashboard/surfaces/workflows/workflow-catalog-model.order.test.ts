@@ -28,7 +28,9 @@ describe("workflow order across every list", () => {
     expect(catalog.map(entry => entry.id)).toEqual(LISTED_ORDER);
     expect(catalog.every(entry => entry.source === "served")).toBe(true);
     expect(catalog.filter(entry => entry.categoryId === "Separations").map(entry => entry.id)).toEqual(["separations", "i9-check-start"]);
-    expect(Object.keys(WORKFLOW_SOURCES).filter(id => LISTED_ORDER.some(listed => listed === id))).toEqual(["separations", "onboarding", "person-lookup", "work-study", "emergency-contact", "onbase-lookup", "i9-check-start"]);
+    expect(Object.keys(WORKFLOW_SOURCES).filter(id => LISTED_ORDER.some(listed => listed === id))).toEqual([
+      "separations", "onboarding", "person-lookup", "work-study", "emergency-contact", "onbase-lookup", "i9-check-start",
+    ]);
   });
 
   it("keeps hidden workflows out of every list", () => {

@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import { EditableWorkbookWireSchema, type EditableWorkbookWire } from "../../../../src/models/dashboard/workbooks.js";
 import { InputRunSurfaceSchema, type TypedInputDraft } from "../../../../src/models/workflow/ingress.js";
-import { workbookRowChoices, previewWorkbookRows, runnableWorkbookRows, workbookRowLookupText, uniqueWorkbookRowChoices } from "../../../../src/dashboard/surfaces/run-start/run-workbook-rows-model.js";
+import {
+  workbookRowChoices, previewWorkbookRows, runnableWorkbookRows, workbookRowLookupText, uniqueWorkbookRowChoices,
+} from "../../../../src/dashboard/surfaces/run-start/run-workbook-rows-model.js";
 import { onbaseLookupInputSurface } from "../../../../src/models/workflows/onbase-lookup/input.js";
 
 const logicalId = "sample-roster";
@@ -104,7 +106,9 @@ describe("selected physical row preview", () => {
     expect(previewWorkbookRows(rowSurface, [])).toEqual({ entries: [], submissions: [], problem: null });
   });
 
-  it.each([null, "bad-email", "first@example.test;second@example.test", "first@example.test\nsecond@example.test", " duplicate@example.test "])("reports a malformed row without dropping valid submissions for key %j", value => {
+  it.each([
+    null, "bad-email", "first@example.test;second@example.test", "first@example.test\nsecond@example.test", " duplicate@example.test ",
+  ])("reports a malformed row without dropping valid submissions for key %j", value => {
     const input = workbook();
     input.sheets[0].rows[3].cells[0].value = value;
     const choices = workbookRowChoices(input, "email", "first");

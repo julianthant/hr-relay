@@ -9,6 +9,7 @@ import { I9_CHECK_START_EXAMPLE } from "../../src/models/workflows/i9-check/star
 import { OCR_INPUT_EXAMPLE } from "../../src/models/workflows/ocr/input.js";
 import { ONBOARDING_INPUT_EXAMPLE } from "../../src/models/workflows/onboarding/input.js";
 import { WorkStudyCanonicalInput } from "../../src/models/workflows/work-study/input.js";
+import { onbaseLookupWorkflow } from "../../src/workflows/onbase-lookup/workflow.js";
 import { ucpathCheckWorkflow } from "../../src/workflows/ucpath-check/workflow.js";
 import { deriveStableUuid } from "../../src/rules/identity/identifiers.js";
 import { BrowserSystemIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../src/rules/identity/ids.js";
@@ -153,6 +154,7 @@ const seedInputs = new Map<string, unknown>([
     roster: null, onbaseFiling: "skip",
   }],
   [ucpathCheckWorkflow.id, canonicalInputSamples(ucpathCheckWorkflow.canonicalInput)[0]],
+  [onbaseLookupWorkflow.id, canonicalInputSamples(onbaseLookupWorkflow.canonicalInput)[0]],
 ]);
 
 function seedInput(workflow: AnyWorkflowDescriptor, raw = seedInputs.get(workflow.id)): RunRecord["input"] {

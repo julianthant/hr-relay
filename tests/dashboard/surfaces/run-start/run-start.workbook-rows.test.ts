@@ -305,7 +305,9 @@ it("launches OnBase employee submissions from the selected worksheet with exact 
       planned = StartPlanRequestSchema.parse(input);
       const response = proposal(planned);
       return StartPlanWireSchema.parse({ ...response, workflowId: lookup.id, planned: response.planned.map(item => ({ ...item,
-        workbookReferences: item.workbookReferences?.map(reference => ({ ...reference, type: { id: "reference-check", name: "Roster", keyFieldId: "eid", fields: ["eid"], defaultWorkbookId: null } })) })) });
+        workbookReferences: item.workbookReferences?.map(reference => ({
+          ...reference, type: { id: "reference-check", name: "Roster", keyFieldId: "eid", fields: ["eid"], defaultWorkbookId: null },
+        })) })) });
     },
     executeCommand: async () => {
       issued += 1;

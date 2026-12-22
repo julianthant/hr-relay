@@ -12,7 +12,8 @@ export const onbaseLookupWorkflow = defineWorkflow({
   version: 1,
   code: "ol",
   label: "OnBase Document Lookup",
-  summary: "Checks for Emergency Contact documents of that document type by employee ID or mapped roster. Presence search uses the employee and document type. Exact-page comparison also requires Document Name EMERGENCY CONTACT INFORMATION and a PDF page digest.",
+  summary: "Checks for Emergency Contact documents of that document type by employee ID or mapped roster. Presence search uses the employee and document type. " +
+    "Exact-page comparison also requires Document Name EMERGENCY CONTACT INFORMATION and a PDF page digest.",
   icon: "Search",
   category: "search",
   requiredWorkbookFields: [],
@@ -26,7 +27,7 @@ export const onbaseLookupWorkflow = defineWorkflow({
   actions: { enabled: ["cancel", "delete"] },
   role: defineWorkflowRole({ kind: "composition" }),
   scenarios: OnbaseLookupDocuments.scenarios,
-  identity: { matchKey: input => `${input.emplId}:${input.pageSha256 ?? "presence"}` },
+  identity: { matchKey: input => input.pageSha256 === undefined ? `${input.emplId}:presence` : `${input.emplId}:${input.pageSha256}` },
   presentation: { title: input => input.emplId },
   capabilities: { review: false, editData: false },
   details: [{ key: "comparison-mode", label: "Comparison mode", source: { kind: "result", fieldPath: "comparisonMode" }, display: "text" }],

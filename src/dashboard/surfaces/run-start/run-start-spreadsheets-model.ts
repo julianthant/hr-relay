@@ -147,7 +147,8 @@ export function useRunStartWorkbookRows(options: RunStartWorkbookRowsOptions, op
   const rowSources = optional ? checkSelections : worksheetSources;
   const loadedRows = useWorkbookRows({ client, identity: rowIdentity, authority: commandBinding?.authority.epoch ?? client, enabled: open && rowCapability !== undefined,
     ready: rowReadReady(library, rowLibrary, rowReference, rowSources),
-    libraryId: rowReference?.libraryId ?? "", version: rowLibrary?.version, keyFieldId: optional ? workbookCheck?.keyFieldId : workbookReference?.keyFieldId, selectedSheetIds: rowReference?.sheetIds });
+    libraryId: rowReference?.libraryId ?? "", version: rowLibrary?.version,
+    keyFieldId: optional ? workbookCheck?.keyFieldId : workbookReference?.keyFieldId, selectedSheetIds: rowReference?.sheetIds });
   const workbookRows = { ...loadedRows, choices: optional ? uniqueWorkbookRowChoices(loadedRows.choices) : loadedRows.choices };
   const rowsToRun = (optional && workbookRows.state !== "ready" ? [] : workbookRows.choices).filter(choice => choice.key.state === "available");
   return { rowCapability, rowReference, rowLibrary, rowIdentity, workbookRows, rowsToRun };

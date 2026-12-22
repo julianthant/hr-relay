@@ -68,7 +68,8 @@ async function harnessFor(descriptor: AnyWorkflowDescriptor, submissions: readon
   const sheet = (name: string, fields: readonly string[], eids: readonly string[] = []) => {
     const saved = library.create({ name, themes: [], hasFormulas: false, sheets: [{ id: "people", name: "People", width: fields.length, hidden: [], headerRow: 1,
       columnBindings: fields.map((fieldId, index) => ({ id: fieldId, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" as const })),
-      rows: [{ id: "header", cells: fields.map(value => ({ value })) }, ...eids.map((eid, index) => ({ id: `row-${index}`, cells: fields.map(field => ({ value: field === "eid" ? eid : "" })) }))] }] });
+      rows: [{ id: "header", cells: fields.map(value => ({ value })) },
+        ...eids.map((eid, index) => ({ id: `row-${index}`, cells: fields.map(field => ({ value: field === "eid" ? eid : "" })) }))] }] });
     return { libraryId: saved.libraryId, sheetId: "people", expectedVersion: library.read(saved.libraryId).version };
   };
   const plan = (workbookReferences?: readonly Record<string, unknown>[]) => service.plan({ workflowId: String(descriptor.id), submissions, dryRun: false,

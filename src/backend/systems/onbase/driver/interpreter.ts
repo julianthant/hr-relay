@@ -196,7 +196,10 @@ async function unchangedResults({ run }: Controls, viewer: ReturnType<typeof ui.
 
 function savedDocument(fields: string[], headers: string[], cells: string[], target: Pick<OnbaseTarget, "ucpathId"> & { requireName: boolean }) {
   const [documentId, documentType, ucpathId, documentName] = fields.map(field => cells[headers.indexOf(field)]);
-  if (ucpathId !== target.ucpathId || documentType !== ONBASE_DOCUMENT_TYPE || target.requireName && documentName !== ONBASE_DOCUMENT_NAME || !/^[1-9]\d*$/u.test(documentId ?? "")) throw new OnbaseImportError("retrieval-subject-mismatch");
+  if (ucpathId !== target.ucpathId || documentType !== ONBASE_DOCUMENT_TYPE ||
+      target.requireName && documentName !== ONBASE_DOCUMENT_NAME || !/^[1-9]\d*$/u.test(documentId ?? "")) {
+    throw new OnbaseImportError("retrieval-subject-mismatch");
+  }
   return { documentId, documentType, ucpathId, documentName };
 }
 
