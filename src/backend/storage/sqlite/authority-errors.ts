@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { RunIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { CatalogedError } from "../../../models/failures/cataloged-error.js";
 import { bindErrorOrigin } from "../../../models/failures/error-origins.js";
@@ -153,4 +154,24 @@ export class CredentialContextRequiredError extends CatalogedError<"CREDENTIAL_C
     super("CREDENTIAL_CONTEXT_REQUIRED", { disposition: "failed", retryable: false, wireText: "catalog" });
     this.name = "CredentialContextRequiredError";
   }
+}
+
+const storedRunFailures = new WeakMap<Error, { runId: string; workflow: string }>();
+
+export function markStoredRunFailure(error: Error, table: string, row: Record<string, unknown>): Error {
+  const runId = RunIdSchema.safeParse(table === "runs" ? row.id : row.run_id);
+  const workflow = WorkflowIdSchema.safeParse(row.workflow);
+  if (runId.success && workflow.success) storedRunFailures.set(error, { runId: runId.data, workflow: workflow.data });
+  return error;
+}
+
+export function storedRunFailure(error: unknown) {
+  const seen = new Set<Error>();
+  while (error instanceof Error && !seen.has(error)) {
+    const detail = storedRunFailures.get(error);
+    if (detail !== undefined) return detail;
+    seen.add(error);
+    error = error.cause;
+  }
+  return undefined;
 }

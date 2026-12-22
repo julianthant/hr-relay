@@ -1,12 +1,13 @@
 import type { DailyRecord } from "../../../models/dashboard/daily-records.js";
 import type { RunRecord } from "../../../models/run/record.js";
-import type { RunResultRecord } from "../../../models/run/result.js";
+import { readRunPreviewResult, terminalEvidenceResult, type RunResultRecord } from "../../../models/run/result.js";
 import type { RunEvidenceReceipt } from "../../../models/trust/evidence.js";
 import type { FailureRecord } from "../../../models/trust/failure.js";
 import { AlreadyPresentProofSourceSchema, CommittedWriteProofSourceSchema } from "../../../models/write-safety/write-resolution.js";
 import type { Fingerprint } from "../../../rules/identity/ids.js";
+import { deriveStableUuid } from "../../../rules/identity/identifiers.js";
+import type { RecordsUploadProof, WorkflowRecords } from "../../../workflow-kit/records-declaration.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import { assertTrustEvidenceIdentity } from "../trust/run-reader.js";
 import { dailyRecordSubject } from "./daily-records-subject.js";
 
 export type DailyRecordKey = (eid: string) => Fingerprint;
@@ -17,7 +18,9 @@ type Evidence = {
   receipt: RunEvidenceReceipt | undefined;
   result: RunResultRecord | undefined;
   failure: FailureRecord | undefined;
-  checkpoints: Pick<AuthorityRepositories["runCheckpoints"], "latest">;
+  checkpoints: Pick<AuthorityRepositories["runCheckpoints"], "listByRunAttempt">;
+  records: WorkflowRecords;
+  verifiedIdentity?: (eid: string) => boolean;
 };
 
 function admittedResult(run: RunRecord, result: RunResultRecord | undefined) {
@@ -28,20 +31,27 @@ function admittedResult(run: RunRecord, result: RunResultRecord | undefined) {
     || result.configFingerprint !== envelope.configFingerprint || result.configSnapshotId !== envelope.configSnapshotId) {
     throw new Error("daily-records-result-identity-mismatch");
   }
-  return result.result.value;
+  return terminalEvidenceResult(result) === undefined && readRunPreviewResult(result) === undefined ? result : undefined;
 }
 
 function admittedReceipt(run: RunRecord, receipt: RunEvidenceReceipt | undefined) {
   if (receipt === undefined) return undefined;
-  assertTrustEvidenceIdentity(run, receipt, "daily records receipt");
+  assertEvidenceIdentity(run, receipt);
   if (receipt.descriptorFingerprint !== run.envelope.contractFingerprint || receipt.configFingerprint !== run.envelope.configFingerprint) {
     throw new Error("daily-records-receipt-fingerprint-mismatch");
   }
   return receipt;
 }
 
+function assertEvidenceIdentity(run: RunRecord, evidence: Pick<RunEvidenceReceipt, "runId" | "workflowId" | "traceId" | "attempt">) {
+  const { runId, workflow, traceId, attempt } = run.envelope;
+  if (evidence.runId !== runId || evidence.workflowId !== workflow || evidence.traceId !== traceId || evidence.attempt !== attempt) {
+    throw new Error("TRUST_EVIDENCE_IDENTITY_MISMATCH");
+  }
+}
+
 function lifecycleOutcome(run: RunRecord, failure: FailureRecord | undefined): DailyRecord["outcome"] {
-  if (failure !== undefined) assertTrustEvidenceIdentity(run, failure, "daily records failure");
+  if (failure !== undefined) assertEvidenceIdentity(run, failure);
   const { lifecycle, envelope } = run;
   if (lifecycle.state === "parked-write" || failure?.writeState === "unknown" || failure?.writeState === "attempting") return "unknown";
   if (lifecycle.state !== "terminal") return "pending";
@@ -52,51 +62,69 @@ function lifecycleOutcome(run: RunRecord, failure: FailureRecord | undefined): D
 }
 
 type Action = RunEvidenceReceipt["actions"][number];
-type ActionFact = Pick<DailyRecord, "outcome" | "action"> & { suffix: string; document?: string };
+type ActionFact = Pick<DailyRecord, "outcome" | "action"> & { suffix: string };
 
-function actionFact(action: Action, preview: boolean): ActionFact | undefined {
+type UploadRules = { own: RecordsUploadProof | undefined; declared: readonly RecordsUploadProof[] };
+
+function isUploadAction(action: Action, declared: readonly RecordsUploadProof[]) {
+  const proof = action.proved;
+  return proof?.completion === "upload-verify" || declared.some(({ taskId, system, ownsSystem }) =>
+    action.taskId === taskId || ownsSystem === true && proof?.system === system);
+}
+
+function isDeclaredUpload(action: Action, own: RecordsUploadProof | undefined) {
+  const proof = action.proved;
+  return own !== undefined && action.taskId === own.taskId && proof?.system === own.system && proof.completion === "upload-verify";
+}
+
+function isVerifiedCommit(action: Action, preview: boolean) {
+  const proof = action.proved;
+  return !preview && action.writeState === "verified" && proof !== undefined
+    && proof.proofSource !== "operator-attestation"
+    && CommittedWriteProofSourceSchema.safeParse(proof.proofSource).success;
+}
+
+function actionFact(action: Action, preview: boolean, uploads: UploadRules): ActionFact | undefined {
   if (action.kind !== "commit") return undefined;
   const proof = action.proved;
   const detail = proof === undefined ? null : { system: proof.system, completion: proof.completion, at: proof.recordedAt };
   const base = { suffix: action.id, action: detail };
+  if (isUploadAction(action, uploads.declared) && !isDeclaredUpload(action, uploads.own)) return { ...base, outcome: "unknown", action: null };
   if (proof !== undefined && AlreadyPresentProofSourceSchema.safeParse(proof.proofSource).success) {
-    return { ...base, outcome: "observed-existing", ...proofDocument(action) };
+    return { ...base, outcome: "observed-existing" };
   }
-  if (!preview && action.writeState === "verified" && proof !== undefined && proof.proofSource !== "operator-attestation"
-    && CommittedWriteProofSourceSchema.safeParse(proof.proofSource).success) {
-    return { ...base, outcome: "verified-submission", ...proofDocument(action) };
+  if (isVerifiedCommit(action, preview)) {
+    return { ...base, outcome: proof?.proofSource === "recovery-probe" ? "verified-recovery" : "verified-submission" };
   }
   return { ...base, outcome: "unknown" };
 }
 
-function proofDocument(action: Action): { document?: string } {
-  if (action.proved?.system !== "onbase" || action.proved.completion !== "upload-verify") return {};
-  const field = action.proved.values.find(value => value.key === "savedDocument.documentId" || value.key === "documentId");
-  return field?.state === "allowed" && typeof field.value === "string" && /^[1-9]\d{0,23}$/u.test(field.value)
-    ? { document: field.value } : {};
-}
-
-function recordActions(receipt: RunEvidenceReceipt | undefined, outcome: DailyRecord["outcome"], preview: boolean): ActionFact[] {
-  const actions = receipt?.actions.flatMap(action => actionFact(action, preview) ?? []) ?? [];
-  if (actions.length === 0 || outcome === "preview" || outcome === "failed" || outcome === "unknown" && !actions.some(action => action.outcome === "unknown")) {
-    actions.push({ suffix: "run", outcome, action: null });
+function recordActions(receipt: RunEvidenceReceipt | undefined, outcome: DailyRecord["outcome"], { run, uploads }: { run: RunRecord; uploads: UploadRules }): ActionFact[] {
+  const { dryRun, shape } = run.envelope;
+  const actions = receipt?.actions.flatMap(action => actionFact(action, dryRun || shape === "preview", uploads) ?? []) ?? [];
+  if (actions.length === 0 || outcome === "preview" || outcome === "failed" || outcome === "cancelled" || outcome === "unknown" && !actions.some(action => action.outcome === "unknown")) {
+    actions.push({ suffix: "run", outcome: outcome === "completed" && uploads.own !== undefined ? "unknown" : outcome, action: null });
   }
   return actions;
 }
 
 export function dailyRecordRows(run: RunRecord, evidence: Evidence): DailyRecord[] {
-  const { runId, itemId, attempt, parent, enqueuedAt, dryRun, shape } = run.envelope;
-  const subject = dailyRecordSubject(run, admittedResult(run, evidence.result), evidence.checkpoints);
+  const { runId, itemId, attempt, parent, retryOf, enqueuedAt } = run.envelope;
   const receipt = admittedReceipt(run, evidence.receipt);
-  const base = { workflowId: evidence.workflow, day: evidence.day, runId, itemId, attempt,
-    parentRunId: parent?.runId ?? null, queuedAt: enqueuedAt, finishedAt: run.lifecycle.state === "terminal" ? run.lifecycle.endedAt : null,
-    person: subject.eid === undefined ? null : { key: evidence.keyOf(subject.eid), label: subject.name ?? null },
-    ...(subject.protectedSubject ? { identityRestricted: true as const } : {}),
-    job: subject.job, document: subject.document, link: { section: "logs" as const, runId } };
   const lifecycle = lifecycleOutcome(run, evidence.failure);
   const outcome = lifecycle === "completed" && receipt?.result === "partial" ? "unknown" : lifecycle;
-  const actions = recordActions(receipt, outcome, dryRun || shape === "preview");
-  return actions.map(({ suffix, document, ...action }) => ({
-    ...base, ...action, id: `${runId}:${String(attempt)}:${suffix}`, document: subject.protectedSubject ? null : document ?? base.document,
+  const { records } = evidence;
+  const declaration = records.of(run.envelope.workflow);
+  const actions = recordActions(receipt, outcome, { run, uploads: { own: declaration?.upload, declared: records.uploads } });
+  const subject = dailyRecordSubject(run, admittedResult(run, evidence.result), evidence.checkpoints, evidence);
+  const base = { workflowId: evidence.workflow, day: evidence.day, runId, itemId, attempt,
+    parentRunId: parent?.runId ?? null, ...(retryOf === undefined ? {} : { retryOfRunId: retryOf }),
+    queuedAt: enqueuedAt, finishedAt: run.lifecycle.state === "terminal" ? run.lifecycle.endedAt : null,
+    person: subject.eid === undefined ? null : { key: evidence.keyOf(subject.eid), label: subject.name ?? null },
+    ...(subject.protectedSubject ? { identityRestricted: true as const } : {}),
+    ...(subject.unavailableReason === undefined ? {} : { unavailableReason: subject.unavailableReason }),
+    job: subject.job, document: subject.document, link: { section: "logs" as const, runId } };
+  return actions.map(({ suffix, ...action }) => ({
+    ...base, ...action, id: deriveStableUuid("daily-record", `${runId}:${String(attempt)}:${suffix}`),
   }));
 }

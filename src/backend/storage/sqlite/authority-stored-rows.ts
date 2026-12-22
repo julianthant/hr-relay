@@ -37,7 +37,7 @@ import { ASSISTANT_HISTORY_PAYLOAD_SCHEMA_VERSION, ASSISTANT_PHASE_ONE_SCHEMA_VE
 import { AUTHORITY_RECORD_SCHEMA_REGISTRY } from "./storage-records.js";
 import { assertRunStateFactOwner, runStateFactFromRow } from "./run-state-facts.js";
 import { readIntPragma, CountRowSchema, errorMessage, readMetaRow } from "./authority-connection.js";
-import { authorityIntegrityError } from "./authority-errors.js";
+import { authorityIntegrityError, markStoredRunFailure } from "./authority-errors.js";
 import { type StoredReaders, PREDECESSOR_CUSTODY_READERS, CURRENT_READERS, inspectionRunReader, readTimelineRun, assertTimelineOwner, assertTerminalEvidenceOwner, assertRefreshedReceiptSettlement, authenticateStoredWriteResolution, assertConfirmationPublication, authenticateStoredResolutionAudit } from "./authority-run-evidence.js";
 
 export function unreleasedQuitHoldSql(indexed = false): string { return `held.family='application'
@@ -468,7 +468,7 @@ export function validateStoredRow(context: StoredRowContext, table: RowValidated
               throw authorityIntegrityError("command-audit-settlement-mismatch");
           }
         } else throw new Error("native row admission is undefined");
-      } catch (error) { throw new Error(`authority table ${table} failed native record validation: ${errorMessage(error)}`,{cause:error}); }
+      } catch (error) { throw markStoredRunFailure(new Error(`authority table ${table} failed native record validation: ${errorMessage(error)}`, { cause: error }), table, raw); }
 }
 
 type AuthorityFamily = "workbook" | "assistant-preference" | "settings";

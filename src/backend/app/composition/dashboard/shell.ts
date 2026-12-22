@@ -1,14 +1,14 @@
-import { ReadLaneReadError } from "../../../storage/sqlite/dashboard-read-protocol.js";
-import { DashboardSnapshotOvertakenError, SectionUnavailableError } from "../../../runs/commands/refusals.js";
-import { defineLaneRead, type DashboardReadLanes, type LaneReadContext, type LaneReadDefinition } from "../../../storage/sqlite/dashboard-read-host.js";
+import { DailyRecordsRunUnreadableError, DashboardSnapshotOvertakenError, SectionUnavailableError } from "../../../runs/commands/refusals.js";
+import { defineLaneRead, ReadLaneReadError, type DashboardReadLanes, type LaneReadContext, type LaneReadDefinition } from "../../../storage/sqlite/dashboard-read-host.js";
 import { buildSearchMetadataChunks, exportSearchMetadata, SearchMetadataFileSchema } from "../../../runs/exports/search-metadata-export.js";
 import { selectionDownload } from "../../../runs/exports/selection-download.js";
-import { dailyRecordsExportLaneRead, dailyRecordsLaneRead, dailyRecordsRefusalMessages } from "../../../runs/queries/daily-records.js";
-import { DailyRecordsExportRowsSchema, type DailyRecordsExportRequest } from "../../../../models/dashboard/daily-records.js";
+import { dailyRecordsRefusalMessages, readDailyRecords, readDailyRecordsExportRows } from "../../../runs/queries/daily-records.js";
+import { DailyRecordsExportRequestSchema, DailyRecordsExportRowsSchema, DailyRecordsQuerySchema, type DailyRecordsExportRequest } from "../../../../models/dashboard/daily-records.js";
 import { calendarLaneRead } from "../../../runs/queries/calendar.js";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { WORKFLOW_MODULES } from "../../registries/workflow-registry.js";
+import { WORKFLOW_RECORDS } from "../../registries/workflow-descriptors.js";
 import { CrossDateSearchQuerySchema } from "../../../../models/dashboard/search.js";
 import { SearchMetadataExportRequestSchema } from "../../../../models/dashboard/search-export.js";
 import { OperatorXlsxExportRequestSchema, OperatorXlsxSearchDocumentSchema } from "../../../../models/dashboard/xlsx-export.js";
@@ -74,8 +74,31 @@ export const searchDocumentRead = defineLaneRead(import.meta.url, "search-xlsx-s
   },
 });
 
+const dailyRecordsLaneRead = defineLaneRead(import.meta.url, "daily-records", {
+  lane: "search", priority: "background", sourceProof: "per-read", cache: false, nameRunFailures: true,
+  args: z.strictObject({ query: DailyRecordsQuerySchema, personKey: FingerprintSchema, labels: z.record(z.string(), z.string()) }),
+  *chunks({ history, nowMs, start }, { query, personKey, labels }) {
+    const sourceIdentity = AuthorityDatabase.stopped.sourceDatabaseIdentity({ kind: "profile", binding: start.binding });
+    return yield* readDailyRecords({ sourceIdentity, database: history, clock: { now: () => new Date(nowMs) },
+      personKey, labels, records: WORKFLOW_RECORDS }, query, true);
+  },
+});
+
+const dailyRecordsExportLaneRead = defineLaneRead(import.meta.url, "daily-records-export", {
+  lane: "search", priority: "background", sourceProof: "per-read", cache: false, nameRunFailures: true,
+  args: z.strictObject({ request: DailyRecordsExportRequestSchema, personKey: FingerprintSchema }),
+  *chunks({ history, nowMs, start }, { request, personKey }) {
+    const sourceIdentity = AuthorityDatabase.stopped.sourceDatabaseIdentity({ kind: "profile", binding: start.binding });
+    return yield* readDailyRecordsExportRows({ sourceIdentity, database: history, clock: { now: () => new Date(nowMs) },
+      personKey, records: WORKFLOW_RECORDS }, request, true);
+  },
+});
+
 function rethrowDailyRecordsLaneError(error: unknown): never {
   if (error instanceof ReadLaneReadError && error.code === "DASHBOARD_SNAPSHOT_OVERTAKEN") throw new DashboardSnapshotOvertakenError();
+  if (error instanceof ReadLaneReadError && error.code === "DAILY_RECORDS_RUN_UNREADABLE") {
+    throw new DailyRecordsRunUnreadableError({ message: error.message }, error);
+  }
   if (error instanceof ReadLaneReadError && dailyRecordsRefusalMessages.includes(error.message)) throw new SectionUnavailableError(error.message);
   throw error;
 }

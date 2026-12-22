@@ -10,7 +10,7 @@ import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js
 import { QueueStatusSchema } from "../../../models/dashboard/projection.js";
 import { RunStateSchema, type RunRecord } from "../../../models/run/record.js";
 import { RunEnvelopeSchema } from "../../../models/run/envelope.js";
-import { PositiveIntSchema, RunIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
+import { PositiveIntSchema, RunIdSchema } from "../../../rules/identity/ids.js";
 import { RunSummarySourceSchema, SummaryQuerySchema, type DelegationWaitState } from "../../../models/run/summary.js";
 import { deriveRunStatus } from "../../../rules/runs/run-status.js";
 import { isQueueTopLevel, type QueueParent } from "../../../models/dashboard/queue-parent.js";
@@ -180,8 +180,8 @@ export function createRunSummaries(database: DatabaseSync, waitState: (run: RunR
       const countRow = z.strictObject({ day: z.iso.date(), workflowId: z.null(), records: PositiveIntSchema });
       const monthStart = `${month}-01`, monthEnd = `${month}-31`;
       const reads: IndexedDayReads = { prepare: sql => statements.prepare(sql), runIndex: () => runIndex(database, "runs_day_idx") };
-      const counts = new Map(readMonthCounts(reads, { month, today, kind: "roots" })
-        .map(raw => { const row = countRow.parse(raw); return [row.day, row.records] as const; }));
+      const counts = new Map<string, number>(readMonthCounts(reads, { month, today, kind: "roots" })
+        .map(raw => countRow.parse(raw)).map(row => [row.day, row.records] as const));
       const roots = {
         first: seekDay(reads, { today, order: "ASC", rootsOnly: true }),
         last: seekDay(reads, { today, order: "DESC", rootsOnly: true }),
@@ -244,15 +244,16 @@ export function createRunSummaries(database: DatabaseSync, waitState: (run: RunR
 }
 
 type NavigationConnection = {
-  authorityReadSnapshot<T>(read: () => T): T;
-  validateSources(): void;
   prepare: DatabaseSync["prepare"];
   runIndex(index: "runs_day_idx"): string;
 };
-type BatchEdge = Readonly<{ owner: string; member: string; edge: string; group: string }>;
+export type BatchEdge = Readonly<{ owner: string; member: string; edge: string; group: string }>;
+export type IndexedDayReads = Pick<NavigationConnection, "prepare" | "runIndex">;
+type MonthCountQuery = { month: string; today: string } & (
+  { kind: "roots" } | { kind: "daily-records"; edges: readonly BatchEdge[] }
+);
 
 const LinkedCount = z.strictObject({ day: z.iso.date(), count: PositiveIntSchema });
-const RunCount = z.strictObject({ workflowId: WorkflowIdSchema, day: z.iso.date(), records: PositiveIntSchema });
 const Boundary = z.strictObject({ day: z.iso.date() });
 
 const dailyRecordsParentGroupSql = `SELECT CASE WHEN e.value IS NOT NULL THEN json_extract(e.value,'$.group')
@@ -264,12 +265,7 @@ const dailyRecordsParentGroupSql = `SELECT CASE WHEN e.value IS NOT NULL THEN js
 
 export const dailyRecordsGroupSql = `CASE WHEN r.parent_id IS NULL THEN r.workflow ELSE coalesce((${dailyRecordsParentGroupSql}), '!') END`;
 
-type IndexedDayReads = Pick<NavigationConnection, "prepare" | "runIndex">;
-type MonthCountQuery = { month: string; today: string } & (
-  { kind: "roots" } | { kind: "daily-records"; edges: readonly BatchEdge[] }
-);
-
-function readMonthCounts(connection: IndexedDayReads, query: MonthCountQuery) {
+export function readMonthCounts(connection: IndexedDayReads, query: MonthCountQuery) {
   const group = query.kind === "roots" ? "NULL" : dailyRecordsGroupSql;
   const roots = query.kind === "roots" ? "AND r.parent_id IS NULL" : "";
   const visible = query.kind === "roots" ? "" : "WHERE workflowId NOT IN ('', '!')";
@@ -286,7 +282,7 @@ function readMonthCounts(connection: IndexedDayReads, query: MonthCountQuery) {
   `).all(...args, `${query.month}-01`, `${query.month}-31`, query.today);
 }
 
-function seekDay(connection: IndexedDayReads, { today, rootsOnly, order, relativeTo }:
+export function seekDay(connection: IndexedDayReads, { today, rootsOnly, order, relativeTo }:
   { today: string; rootsOnly: boolean; order: "ASC" | "DESC"; relativeTo?: string }) {
   const roots = rootsOnly ? "AND parent_id IS NULL" : "";
   const relative = relativeTo === undefined ? "" : order === "ASC" ? "AND local_day>?" : "AND local_day<?";
@@ -294,15 +290,4 @@ function seekDay(connection: IndexedDayReads, { today, rootsOnly, order, relativ
     WHERE local_day<=? ${roots} ${relative} ORDER BY local_day ${order} LIMIT 1`)
     .get(today, ...(relativeTo === undefined ? [] : [relativeTo]));
   return row === undefined ? null : Boundary.parse(row).day;
-}
-
-export function readDailyRecordsNavigation(connection: NavigationConnection, { month, today, edges }:
-  { month: string; today: string; edges: readonly BatchEdge[] }) {
-  return connection.authorityReadSnapshot(() => {
-    connection.validateSources();
-    const counts = readMonthCounts(connection, { kind: "daily-records", month, today, edges }).map(row => RunCount.parse(row));
-    const firstDay = seekDay(connection, { today, rootsOnly: false, order: "ASC" });
-    const lastDay = seekDay(connection, { today, rootsOnly: false, order: "DESC" });
-    return { counts, coverage: { firstDay, lastDay } };
-  });
 }

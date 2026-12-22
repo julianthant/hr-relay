@@ -4,10 +4,11 @@ import { registerDailyRecordsRoute } from "../../../../../src/backend/transports
 import type { DashboardApp } from "../../../../../src/backend/transports/http/routes/api-types.js";
 import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
 import { DailyRecordsWireSchema } from "../../../../../src/models/dashboard/daily-records.js";
+import { DailyRecordsRunUnreadableError } from "../../../../../src/backend/runs/commands/refusals.js";
+import { ReadLaneReadError, type DashboardReadLanes } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { composeShellLaneReads } from "../../../../../src/backend/app/composition/dashboard/shell.js";
 import { dailyRecordsLabels } from "../../../../../src/backend/app/composition/dashboard/shell-reads.js";
 import { canonicalJsonStringify } from "../../../../../src/rules/validation/canonical-json.js";
-import type { DashboardReadLanes } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 
 it("sends canonical lane inputs for absent options, addressed filters and pagination", async () => {
   const app: DashboardApp = new Hono();
@@ -16,7 +17,7 @@ it("sends canonical lane inputs for absent options, addressed filters and pagina
   const selectionDigest = "a".repeat(64);
   const response = DailyRecordsWireSchema.parse({
     schemaVersion: 1, today: selection.to, month: query.month, coverage: { firstDay: null, lastDay: null },
-    workflows: [], selection, selectionDigest, totals: { records: 0, distinctPeople: 0, unidentified: 0 },
+    workflows: [], selection, selectionDigest, totals: { records: 0, distinctPeople: 0, identified: 0, unidentified: 0, restricted: 0, olderFormat: 0, notVerified: 0 },
     offset: 0, nextOffset: null, rows: [],
   });
   const calls: { name: string; args: unknown }[] = [];
@@ -56,12 +57,34 @@ it("sends canonical lane inputs for absent options, addressed filters and pagina
   expect(calls).toHaveLength(5);
 });
 
+it("reconstructs a named-run lane failure without the original cause text", async () => {
+  const app: DashboardApp = new Hono();
+  const runId = "00000000-0000-4000-8000-000000000088";
+  const message = `Daily records could not read run ${runId} (emergency-contact). Open that run's Logs.`;
+  const lanes: DashboardReadLanes = {
+    ready: Promise.resolve(), close: () => Promise.resolve(),
+    status: () => ({ walPeakBytes: 0, checkpoints: [], restarts: 0, retryPending: false, bootMs: [] }),
+    read() {
+      return Promise.reject(new ReadLaneReadError(message, "DAILY_RECORDS_RUN_UNREADABLE"));
+    },
+  };
+  registerDailyRecordsRoute(app, composeShellLaneReads(lanes, new Uint8Array(32).fill(5)).dailyRecords);
+  app.onError((error, c) => {
+    const failure = failureStatus(error);
+    return c.json(failure.body, failure.status);
+  });
+  const result = await app.request("/api/v1/records/daily?month=2026-08&from=2026-08-03&to=2026-08-03");
+  const body = await result.json() as { code: string; message: string };
+  expect(result.status).toBe(500);
+  expect(body).toMatchObject({ code: "DAILY_RECORDS_RUN_UNREADABLE", message });
+});
+
 it("passes one typed selection to the profile reader and refuses caller-selected authority", async () => {
   const app: DashboardApp = new Hono();
   const response = DailyRecordsWireSchema.parse({
     schemaVersion: 1, today: "2026-08-03", month: "2026-08", coverage: { firstDay: null, lastDay: null },
     workflows: [], selection: { from: "2026-08-03", to: "2026-08-03" }, selectionDigest: "a".repeat(64),
-    totals: { records: 0, distinctPeople: 0, unidentified: 0 }, offset: 0, nextOffset: null, rows: [],
+    totals: { records: 0, distinctPeople: 0, identified: 0, unidentified: 0, restricted: 0, olderFormat: 0, notVerified: 0 }, offset: 0, nextOffset: null, rows: [],
   });
   const read = vi.fn(() => Promise.resolve(JSON.stringify(response)));
   registerDailyRecordsRoute(app, { read });
@@ -106,4 +129,22 @@ it("admits only same-origin JSON exports of a digest-bound workflow", async () =
   expect(readExport).not.toHaveBeenCalled();
   expect((await send()).status).toBe(409);
   expect(readExport).toHaveBeenCalledWith(payload, expect.any(AbortSignal));
+});
+
+it("names the unreadable run in the day response and keeps the cause text out", async () => {
+  const app: DashboardApp = new Hono();
+  const runId = "00000000-0000-4000-8000-000000000099";
+  const read = vi.fn(() => Promise.reject(new DailyRecordsRunUnreadableError({ runId, workflow: "emergency-contact" },
+    new Error("daily-records-checkpoint-identity-mismatch"))));
+  registerDailyRecordsRoute(app, { read });
+  app.onError((error, c) => {
+    const failure = failureStatus(error);
+    return c.json(failure.body, failure.status);
+  });
+  const result = await app.request("/api/v1/records/daily?month=2026-08&from=2026-08-03&to=2026-08-03");
+  const body = await result.json() as { code: string; message: string };
+  expect(result.status).toBe(500);
+  expect(body.code).toBe("DAILY_RECORDS_RUN_UNREADABLE");
+  expect(body.message).toBe(`Daily records could not read run ${runId} (emergency-contact). Open that run's Logs.`);
+  expect(JSON.stringify(body)).not.toContain("daily-records-checkpoint-identity-mismatch");
 });

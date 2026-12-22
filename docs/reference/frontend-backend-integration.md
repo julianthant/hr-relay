@@ -230,12 +230,31 @@ history through today. The selected range alone supplies Records and distinct-pe
 evidence.
 
 The route serves at most 100 rows per page. Omit unused filters and pagination options.
-Reuse `selectionDigest` with `nextOffset`
-to read more pages. Refresh the visible selection if its digest is overtaken.
+Reuse the authenticated `selectionDigest` with `nextOffset` to read more pages.
+Refresh the visible selection if its digest is overtaken.
 The profile admission applies to every read. The response includes opaque keys for counting
-resolved people and links to retained Logs. Rows with a withheld identity carry
-`identityRestricted: true` and a null person. A receipt can expose a verified submission or an
-observed existing item. The action's completion kind identifies upload verification.
+resolved people and links to retained Logs. Treat row `id` as opaque. A cross-run retry
+has `retryOfRunId` and appears on its own Pacific enqueue day. Rows with a withheld
+identity carry `identityRestricted: true` and a null person. An unresolved person
+also has a null person. When older retained evidence cannot supply the person or OCR
+records after an upgrade, the row carries `unavailableReason: "older-evidence-format"`
+with a null person. A typed or corrected Employee ID requires a lookup before the
+row can identify a person. Unverified identities carry `unavailableReason: "identity-not-verified"`
+and a null person. Emergency Contact person labels come from the document or the operator's
+correction. Totals count `identified`, `unidentified`, `restricted`, `olderFormat`
+and `notVerified` as exclusive buckets that add up to `records`. `distinctPeople` counts
+opaque keys of identified rows. The nullable `job` object has `kind` (`position-number` or
+`employment-record-number`) and `number` (a digit string). Both export formats use separate
+`Job kind` and `Job number` columns. Unreadable current evidence fails the day, range, month or
+export with `DAILY_RECORDS_RUN_UNREADABLE` and names the run's ID and workflow so the operator
+can open its Logs.
+A receipt can expose a `verified-submission`,
+a `verified-recovery` (for any write verified by a `recovery-probe`) or an
+`observed-existing` item. For OnBase, an upload carries completion kind `upload-verify`
+from the same run and attempt's Import action.
+OCR records discarded in review or unselected at approval are `rejected`. An unfinished OCR
+record without a final outcome is `unknown` once its workflow has ended. A completed
+OnBase run with missing filing evidence also carries `unknown`.
 
 `POST /api/v1/records/daily/export` accepts same-origin loopback JSON under the active
 profile admission. The envelope contains exactly `selection`, `scope` and `format`.
@@ -254,14 +273,19 @@ every matching row in scope. XLSX uses one worksheet per matching Pacific day, n
 attachment name and `Cache-Control: no-store`. They include workflow identifiers as
 text, outcome, attempt, action facts and timestamps. The Employee column uses the bounded
 label from each visible Records row. Identity indicates when the label is unavailable or the
-subject is unidentified or restricted. Job and Document contain permitted display numbers and
-keep their leading zeros. Exports omit employee keys, artifact references, run identifiers,
-tracking tokens, protected input and log content. CSV values pass through the
+subject is unidentified, restricted, in an older evidence format, or not verified by a lookup.
+Job preserves leading zeros. Document uses
+the same source-page label as the grid, such as “Emergency Contact · page 1”.
+Page numbers refer to the input PDF and can repeat across PDFs. When no approved
+page label is available, Document is blank. Exports omit employee keys, artifact
+references, run identifiers, tracking tokens, protected input and log content. CSV values pass through the
 spreadsheet formula escape and XLSX text cells use the string type.
 
 An empty visible selection or a read that exceeds the 5,000 source run or row limit
 returns a refusal without an attachment. An overtaken digest or a change during
-collection also refuses the download. Export collection reads the workflow's
+collection also refuses the download. A run that cannot be read fails the day, range,
+month or export and names that run's ID and workflow so the operator can open its Logs.
+Export collection reads the workflow's
 indexed population separately from the monthly worksheet summary.
 
 ## Command outcomes and recovery

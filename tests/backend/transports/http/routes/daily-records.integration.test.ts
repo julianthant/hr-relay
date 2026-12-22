@@ -1,8 +1,11 @@
+import { DatabaseSync } from "node:sqlite";
 import { Hono } from "hono";
 import readXlsxFile from "read-excel-file/node";
 import { expect, it } from "vitest";
 import { createComposedDashboardReadHost } from "../../../../../src/backend/app/composition/dashboard/runtime-resources.js";
 import { composeShellLaneReads } from "../../../../../src/backend/app/composition/dashboard/shell.js";
+import { WORKFLOW_RECORDS } from "../../../../../src/backend/app/registries/workflow-descriptors.js";
+import { createDailyRecordsReader } from "../../../../../src/backend/runs/queries/daily-records.js";
 import { registerDailyRecordsRoute } from "../../../../../src/backend/transports/http/routes/daily-records.js";
 import type { DashboardApp } from "../../../../../src/backend/transports/http/routes/api-types.js";
 import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
@@ -111,10 +114,78 @@ it("exports all matching retained days through the profile read host with no vis
 
       expect(f.db.getMeta()).toEqual(before);
       enqueue(f, 5400, "2026-08-03T22:00:00.000Z");
-      const stale = await postExport(app, { selection, scope: "workbook", format: "csv" });
-      expect(stale.status).toBe(503);
-      expect(await stale.json()).toMatchObject({ code: "DASHBOARD_SNAPSHOT_OVERTAKEN" });
-      expect(stale.headers.has("content-disposition")).toBe(false);
+      for (const scope of ["day", "range", "workbook"]) {
+        const stale = await postExport(app, { selection, scope, format: "csv" });
+        expect(stale.status).toBe(503);
+        expect(await stale.json()).toMatchObject({ code: "DASHBOARD_SNAPSHOT_OVERTAKEN" });
+        expect(stale.headers.has("content-disposition")).toBe(false);
+      }
+    } finally { await lanes.close(); }
+  } finally { await f.dispose(); }
+});
+
+it.each([
+  { day: "2026-03-08", before: "2026-03-08T07:59:59Z", start: "2026-03-08T08:00:00Z", last: "2026-03-09T06:59:59Z", after: "2026-03-09T07:00:00Z" },
+  { day: "2025-11-02", before: "2025-11-02T06:59:59Z", start: "2025-11-02T07:00:00Z", last: "2025-11-03T07:59:59Z", after: "2025-11-03T08:00:00Z" },
+])("reads the Pacific day $day across its daylight-saving boundary", async ({ day, before, start, last, after }) => {
+  const f = await foundationFixture();
+  try {
+    enqueue(f, 5501, before);
+    const startId = enqueue(f, 5502, start);
+    const lastId = enqueue(f, 5503, last);
+    enqueue(f, 5504, after);
+    const app: DashboardApp = new Hono();
+    registerDailyRecordsRoute(app, createDailyRecordsReader({
+      database: f.db, records: WORKFLOW_RECORDS, sourceIdentity: "synthetic-profile", clock: f.clock, personKey: "f".repeat(64), labels: {},
+    }));
+    const visible = await getRecords(app, { ...query, month: day.slice(0, 7), from: day, to: day });
+    expect(visible.rows.map(({ runId, day }) => [runId, day])).toEqual([[lastId, day], [startId, day]]);
+  } finally { await f.dispose(); }
+});
+
+it.each(["schema", "parent-trace"] as const)("names a run with stored %s damage through the real read lane", async damage => {
+  const f = await foundationFixture();
+  try {
+    const at = "2026-08-03T19:00:00.000Z";
+    const parentId = enqueue(f, 5600, at);
+    const runId = enqueue(f, 5601, at);
+    const child = f.db.authority.runs.get(runId);
+    if (child === undefined) throw new Error("missing fixture run");
+    const lanes = createComposedDashboardReadHost({ admission: f.profile.admission, database: f.db, clock: f.clock, lanes: ["navigation", "search"] });
+    try {
+      const app: DashboardApp = new Hono();
+      registerDailyRecordsRoute(app, composeShellLaneReads(lanes, new Uint8Array(32).fill(5)).dailyRecords);
+      app.onError((error, c) => {
+        const failure = failureStatus(error);
+        return c.json(failure.body, failure.status);
+      });
+      const visible = await getRecords(app);
+      using raw = new DatabaseSync(f.path);
+      const envelope = damage === "schema" ? { ...child.envelope, invalidFixtureField: true }
+        : { ...child.envelope, parent: { runId: parentId, tracePrefix: "pl-235900-9999", edgeId: "members" } };
+      const original = raw.prepare("SELECT envelope_json, parent_id FROM runs WHERE id=?").get(runId);
+      if (original === undefined) throw new Error("missing stored fixture run");
+      const trigger = raw.prepare("SELECT sql FROM sqlite_schema WHERE name='runs_identity'").get()?.sql;
+      if (typeof trigger !== "string") throw new Error("missing runs identity guard");
+      raw.exec("DROP TRIGGER runs_identity");
+      try {
+        expect(raw.prepare("UPDATE runs SET envelope_json=?,parent_id=? WHERE id=?")
+          .run(JSON.stringify(envelope), damage === "parent-trace" ? parentId : null, runId).changes).toBe(1);
+        raw.exec(trigger);
+        const url = `/api/v1/records/daily?${new URLSearchParams(query)}`;
+        const response = await app.request(url);
+        expect(response.status).toBe(500);
+        expect(await response.json()).toMatchObject({ code: "DAILY_RECORDS_RUN_UNREADABLE",
+          message: `Daily records could not read run ${runId} (person-lookup). Open that run's Logs.` });
+        const download = await postExport(app, { selection: { ...query, selectionDigest: visible.selectionDigest }, scope: "day", format: "csv" });
+        expect(download.status).toBe(500);
+        expect(await download.json()).toMatchObject({ code: "DAILY_RECORDS_RUN_UNREADABLE",
+          message: `Daily records could not read run ${runId} (person-lookup). Open that run's Logs.` });
+      } finally {
+        raw.exec("DROP TRIGGER IF EXISTS runs_identity");
+        raw.prepare("UPDATE runs SET envelope_json=?,parent_id=? WHERE id=?").run(original.envelope_json, original.parent_id, runId);
+        raw.exec(trigger);
+      }
     } finally { await lanes.close(); }
   } finally { await f.dispose(); }
 });

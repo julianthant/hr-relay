@@ -1209,6 +1209,16 @@
     {
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
+      "private": ["src/backend/storage/sqlite/authority-database/activity-run-pages.ts"],
+      "privateImporters": [
+        "src/backend/storage/sqlite/authority-database/activity-reads.ts",
+        "src/backend/storage/sqlite/authority-database/dashboard-binding.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/sqlite",
+      "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
       "private": [
         "src/backend/storage/sqlite/authority-database/assistant-repository-binding.ts",
         "src/backend/storage/sqlite/authority-database/native-repository-binding.ts",
