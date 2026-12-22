@@ -229,14 +229,14 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
   }
   const failLane = (lane: Lane, failure: Error) => {
     lane.failure = failure;
-    if (lane.name === "model") model?.detach("degraded");
+    if (lane.name === "model") model?.detach("degraded", failure);
     lane.initialReady.reject(failure);
     if (lane.name === "navigation") { checkpoint.release(); failDeferredLanes(failure); }
     for (const request of lane.held.splice(0)) settleRequest(request, { error: failure });
   };
 
   const recoverExited = (lane: Lane, cause: Error) => {
-    if (lane.name === "model") model?.detach(closing ? "degraded" : "rebuilding");
+    if (lane.name === "model") model?.detach(closing ? "degraded" : "rebuilding", cause);
     Atomics.store(gate, readingAt(lane.index), 0);
     Atomics.notify(gate, readingAt(lane.index));
     if (lane.name === "navigation") {
