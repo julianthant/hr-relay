@@ -263,6 +263,16 @@ it("names dry-run and read-only confirmation actions without promising a filing"
   assert.equal(read.f.submitted.length, 0);
 });
 
+it("shows the effect text in the rendered proposal and leaves it out of the stored proposal record", async () => {
+  const w = world();
+  const { draft, record } = await w.propose("propose_workflow_start", { workflow: "separations", entries: ["4502"], dryRun: true });
+  assert.equal(draft.effect, "Stops before the commit: Clear Pending Terminations.");
+  assert.ok(assistantProposalParts(draft).some(part => part.kind === "text" && part.runs.some(run => run.kind === "plain" && run.text === draft.effect)));
+  const stored = w.storage.database.prepare("SELECT snapshot_json FROM assistant_proposals WHERE id=?").get(record.snapshot.id)?.snapshot_json;
+  assert.ok(typeof stored === "string" && stored.includes(draft.label));
+  assert.equal(stored.includes("Stops before the commit"), false);
+});
+
 it("names the step a dry run stops before from the descriptor, and none for a live read", () => {
   const descriptor = (id: string) => { const found = DESCRIPTORS.find(candidate => candidate.id === id); assert.ok(found); return found; };
   assert.equal(dryRunStopStep(descriptor("separations")), "Clear Pending Terminations");
