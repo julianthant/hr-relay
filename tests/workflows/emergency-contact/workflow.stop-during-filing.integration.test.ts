@@ -192,7 +192,8 @@ it("Not saved on a Retry replacement without a Stop imports the page once more a
   const { writeIntentId } = parkedIntent(runId);
   assert.equal(answer(runId, "Not saved").state, "applied");
   const stepped = await f.raw.step(f.parentRun, signal());
-  assert.deepEqual(stepped.outcome, { state: "done", runId });
+  assert.deepEqual(stepped.outcome, { state: "done", runId },
+    `${JSON.stringify(f.database.authority.failures.listByRun(runId))} after ${f.filing.imports()} Import`);
   await finish(stepped, false);
   const { writeIntents, writeAttempts } = f.database.authority;
   assert.equal(writeIntents.get(writeIntentId)?.status, "committed");
