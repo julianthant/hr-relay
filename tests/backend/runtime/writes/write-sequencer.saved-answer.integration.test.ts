@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "vitest";
+import { afterEach, describe, it, vi } from "vitest";
+import * as buildId from "../../../../src/backend/runtime/build-id.js";
 import { runClaim } from "../../../../src/models/run/record.js";
 import { settledSaveDecisions } from "../../../../src/backend/runs/decisions/decision-answer.js";
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-lifecycle-outcome.js";
@@ -115,6 +116,20 @@ describe("the operator's Saved answer", () => {
     assert.ok(command?.type === "recheck-write" && command.payload.operatorConfirmedSaved === true);
     assert.equal(authority.writeAttempts.listByIntent(original.writeIntentId)[0]?.outcome.state, "parked");
     assert.equal(h.world.events.some(event => event.startsWith("commit-click")), false);
+  });
+
+  it("keeps a write from an earlier build parked and records why Saved cannot confirm it", async () => {
+    const { h, request, assertHeld } = await parkedWorld();
+    request();
+    const updatedBuild = vi.spyOn(buildId, "currentBuildId").mockReturnValue("b".repeat(64));
+    try {
+      assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+      const held = assertHeld();
+      assert.deepEqual(h.world.events, []);
+      assert.equal(held.message, "Saved cannot confirm a write parked by an earlier Relay build.");
+    } finally {
+      updatedBuild.mockRestore();
+    }
   });
 
   it.each(["Saved", "Not saved"] as const)("settles %s when the worker renews its claim during the read", async answer => {

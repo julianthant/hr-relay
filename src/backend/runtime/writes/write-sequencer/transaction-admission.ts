@@ -8,6 +8,7 @@ import { hasProtectedTransactionInput, retainedRunProtectedBindings } from "../.
 import { IsoInstantSchema, type BrowserSystemId, type IsoInstant } from "../../../../rules/identity/ids.js";
 import { idempotencyKeyDigestReference } from "../../../../rules/redaction/redaction.js";
 import { JsonValueSchema } from "../../../../rules/validation/canonical-json.js";
+import { SAVED_BUILD_CHANGED_MESSAGE } from "../../../../rules/write-safety/parked-resolution.js";
 import { deriveIdempotencyKeyDigest, IdempotencyKeySchema, WriteIntentRecordSchema, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { TaskError } from "../../../../workflow-kit/errors.js";
 import { readRunCheckpoint } from "../../../storage/sqlite/run-continuation.js";
@@ -122,7 +123,7 @@ function readAdmission(deps: AdmissionDeps, input: RealTransaction) {
   const { payPathRecheck, absenceOperator, savedAnswer } = resolution;
   if (!payPathRecheck && absenceOperator === undefined && !replaysCommittedOutcome && envelope.buildId !== currentBuildId()) {
     throw new TaskError(commitContract.id, "WRITE_BUILD_CHANGED",
-      savedAnswer === true ? "Saved cannot confirm a write parked by an earlier Relay build."
+      savedAnswer === true ? SAVED_BUILD_CHANGED_MESSAGE
         : "Relay was updated after this run was approved. Retry the run to approve its write under this version.");
   }
   return { ...input, sourceBound, replay: replaysCommittedOutcome ? storedCheckpoint : undefined, ...resolution };

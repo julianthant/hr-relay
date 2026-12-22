@@ -1,4 +1,5 @@
 import { publicWriteTarget } from "../../commands/write-command-target.js";
+import { currentBuildId } from "../../../runtime/build-id.js";
 import { isFailedReadBack } from "../../../../rules/write-safety/write-authority-reason.js";
 import { evaluateWriteResolutionBinding, requireParkedWriteCheckTarget } from "../../../runtime/writes/write-resolution-binding.js";
 import { acceptsRecheckTransactionId, savedAnswerFenceRefusal } from "../../../../rules/write-safety/parked-resolution.js";
@@ -115,7 +116,7 @@ export function readParkedWrite(deps: RunDetailQueryDeps, authority: RunRecord) 
     && descriptor.contractFingerprint === authority.envelope.contractFingerprint
     && contracts.some(contract => acceptsRecheckTransactionId(contract.completion));
   const absence = contracts.map(contract => contract.idempotency.recoveryAbsence).find(policy => policy.kind === "unprovable");
-  const cannotSettle = descriptor?.version !== authority.envelope.descriptorVersion
+  const cannotSettle = authority.envelope.buildId !== currentBuildId() || descriptor?.version !== authority.envelope.descriptorVersion
     || descriptor?.contractFingerprint !== authority.envelope.contractFingerprint || savedStaysParked(authority, intent, transactions);
   return { ...source, ...event, descriptor, workflowAvailable, acceptsTransactionId, absence, savedStaysParked: cannotSettle };
 }

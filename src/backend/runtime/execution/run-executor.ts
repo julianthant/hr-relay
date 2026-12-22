@@ -3,6 +3,7 @@ import { authenticateDelegationRetryPause, delegationAccountingExecution } from 
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { pendingInterruptOf } from "../../../rules/runs/run-interrupt.js";
+import { SAVED_BUILD_CHANGED_MESSAGE } from "../../../rules/write-safety/parked-resolution.js";
 import { FailureRecordSchema } from "../../../models/trust/failure.js";
 import type { DiagnosticBundle } from "../../../models/trust/diagnostic.js";
 import { serializeErrorCauses } from "../../../models/failures/error-origins.js";
@@ -134,7 +135,7 @@ function prerequisiteHold(base: ExecutionBase) {
   const request = deps.authority.withAuthorityTransaction?.(repositories => requestedParkedWriteRecheck(repositories, initial, node));
   if (request?.command.type !== "recheck-write") return;
   const { intent } = request;
-  return () => {
+  return (failure?: Failure) => {
     const outcome = deps.authority.withAuthorityTransaction?.(repositories => {
       const run = getRun();
       requireOriginalClaim(run);
@@ -145,7 +146,8 @@ function prerequisiteHold(base: ExecutionBase) {
       const current = requestedParkedWriteRecheck(repositories, run, node);
       if (current === undefined || canonicalJsonStringify(current) !== canonicalJsonStringify(request)) throw new Error("recheck-hold-owner-changed");
       const now = instant();
-      const message = "The original evidence could not be verified. Check it before requesting another receipt lookup.";
+      const message = request.command.payload.operatorConfirmedSaved === true && failure?.code === "WRITE_BUILD_CHANGED"
+        ? SAVED_BUILD_CHANGED_MESSAGE : "The original evidence could not be verified. Check it before requesting another receipt lookup.";
       const { writeIntentId, generation } = intent;
       repositories.writeIntents.parkRecheck({ writeIntentId, generation, expectedVersion: intent.version, commandId: request.command.commandId,
         code: "unknown", message, now, authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "authority-row", "recheck-prerequisite-unproved") });
@@ -228,7 +230,7 @@ export async function executeClaimedRun(
   const base = executionBase(deps, input);
   const { getRun, instant } = base;
   const hold = prerequisiteHold(base);
-  const terminalizeAsFailure: RunExecutionContext["terminalizeAsFailure"] = failure => hold?.() ?? terminalize(base, failure);
+  const terminalizeAsFailure: RunExecutionContext["terminalizeAsFailure"] = failure => hold?.(failure) ?? terminalize(base, failure);
   const context: RunExecutionContext = { ...base, terminalizeAsFailure, boundInputIdentity, labelOf };
   try {
     return await interpret(context, base);
