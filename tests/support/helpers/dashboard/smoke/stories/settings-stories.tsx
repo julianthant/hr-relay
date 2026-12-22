@@ -203,7 +203,7 @@ const DUO_KEYS = {
 } satisfies Record<DuoKeysStory, Story>;
 
 const NOTICE = {
-  sample: scene("General in a sample", { host: { access: "sample" }, play: loaded, story: { ready: '[aria-label="Read-only: sample dashboard"]' } }),
+  sample: scene("Account in a sample", { host: { access: "sample" }, section: "account", story: { ready: '[aria-label="Read-only: sample dashboard"]' } }),
   "read-only-failed-read": scene("General unreadable while the environment is unavailable", { host: { access: "unavailable" }, server: { read: "fail" },
     story: { ready: "#settings-access-notice" } }),
   "restart-required": scene("Restart notice over General", { server: { runtime: "restart-required" }, story: { ready: 'text=/Saved settings apply after Relay restarts/' } }),

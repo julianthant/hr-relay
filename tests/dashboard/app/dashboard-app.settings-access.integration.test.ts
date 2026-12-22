@@ -122,7 +122,7 @@ function assertReadOnlyTag(title: string): void {
   assert.equal(tag?.tabIndex, 0, "the tooltip opens from the keyboard");
   assert.equal(tag?.previousElementSibling?.textContent, title, "the tag is beside the page title");
   assert.doesNotMatch(settingsContent().textContent ?? "", /Sample dashboard is read-only/u);
-  assert.equal(settingsContent().querySelector("#settings-access-notice"), null);
+  assert.equal(settingsContent().querySelector("#settings-access-notice") === null, true);
 }
 
 it("keeps General and Account controls read-only from keyboard navigation in a sample", async () => {

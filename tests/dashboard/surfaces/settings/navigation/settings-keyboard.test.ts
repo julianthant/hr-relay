@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { act, createElement } from 'react';
+import { act, createElement, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it } from 'vitest';
+import { PageTagContext } from '../../../../../src/dashboard/ds/primitives/page-notice-model.js';
+import { ReadOnlyTag } from '../../../../../src/dashboard/ds/ui.js';
 import { PersonPreferencesContext } from '../../../../../src/dashboard/lib/person-preferences.js';
 import { createPersonPreferences } from '../../../../../src/dashboard/state/person-preferences-model.js';
 import { KeyboardSection } from '../../../../../src/dashboard/surfaces/settings/navigation/settings-keyboard.js';
@@ -27,11 +29,11 @@ it('shows Send shortcut from the person preference and saves the pick through it
   } finally { act(() => root.unmount()); host.remove(); }
 });
 
-async function mountKeyboard(saved: string[], port = createPersonPreferences('preview')) {
+async function mountKeyboard(saved: string[], port = createPersonPreferences('preview'), tag: ReactNode = null) {
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
-  await act(async () => root.render(createElement(PersonPreferencesContext.Provider, { value: port },
-    createElement(KeyboardSection, { onSaved: notice => { saved.push(notice.title); } }))));
+  await act(async () => root.render(createElement(PageTagContext.Provider, { value: tag }, createElement(PersonPreferencesContext.Provider, { value: port },
+    createElement(KeyboardSection, { onSaved: notice => { saved.push(notice.title); } })))));
   return { port, host, done: () => { act(() => root.unmount()); host.remove(); } };
 }
 const byLabel = (host: HTMLElement, label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
@@ -81,8 +83,9 @@ it('shows a duplicate shortcut as one plain sentence', async () => {
 
 it('disables sample keyboard changes and emits no saved notice', async () => {
   const saved: string[] = [];
-  const { port, host, done } = await mountKeyboard(saved, createPersonPreferences('sample'));
+  const { port, host, done } = await mountKeyboard(saved, createPersonPreferences('sample'), createElement(ReadOnlyTag));
   try {
+    expect(host.textContent).toContain('Read-only');
     expect(host.textContent).not.toContain('Sample dashboard is read-only.');
     const edit = byLabel(host, 'Edit Search shortcut 1');
     const remove = byLabel(host, 'Remove Search shortcut 1');
