@@ -16,10 +16,6 @@ function clientFailure(cause: DashboardClientError): string | undefined {
 }
 
 export function runCheckFailure(error: unknown, fallback: string): string {
-  if (error instanceof DashboardClientError && (error.code === "SETTINGS_READ_UNAVAILABLE"
-    || (error.code === "PREFLIGHT_SETTINGS_UNAVAILABLE" && readDeadlineExpired(error)))) {
-    return "Relay couldn’t check UCSD or Duo settings.";
-  }
   const cause = error instanceof DashboardClientError && error.cause instanceof DashboardClientError ? error.cause : error;
   if (readDeadlineExpired(cause)) return "The readiness check request timed out.";
   const message = cause instanceof DashboardClientError ? clientFailure(cause) : undefined;

@@ -1,6 +1,7 @@
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import type { SettingsQueries } from "../../client/queries/settings-queries.js";
-import { readWithDeadline } from "../../client/read-deadline.js";
+import { DashboardClientError } from "../../client/errors.js";
+import { BOUNDED_READ_BUDGET_MS, readWithDeadline } from "../../client/read-deadline.js";
 import { runCheckFix } from "../settings/preflight/preflight-remedy-model.js";
 import type { DuoKeysPort } from "../settings/account/duo-key-change-model.js";
 import type { RunCheckRow, RunChecksState } from "./run-checks-model.js";
@@ -25,6 +26,15 @@ function setupRow(row: RunCheckRow, missing: keyof typeof MISSING_DESCRIPTION): 
   return { check: row.check, title: row.title, verdict: row.verdict, description: MISSING_DESCRIPTION[missing], fix, setup: true };
 }
 
+async function readAccess(client: Pick<SettingsQueries, "launchSettings">, signal: AbortSignal) {
+  try {
+    return await readWithDeadline(abort => client.launchSettings({ retry: true, signal: abort }), "PREFLIGHT_SETTINGS_UNAVAILABLE", BOUNDED_READ_BUDGET_MS, signal);
+  } catch (error) {
+    if (!(error instanceof DashboardClientError)) throw error;
+    return undefined;
+  }
+}
+
 export async function resolveRunAccess(
   state: RunChecksState,
   client: Pick<SettingsQueries, "launchSettings">,
@@ -32,7 +42,8 @@ export async function resolveRunAccess(
 ): Promise<RunChecksState> {
   if (state.state !== "ready") return state;
   if (!state.rows.some(row => row.check === SSO && row.verdict === "fail")) return state;
-  const settings = await readWithDeadline(abort => client.launchSettings({ signal: abort }), "PREFLIGHT_SETTINGS_UNAVAILABLE", undefined, signal);
+  const settings = await readAccess(client, signal);
+  if (settings === undefined) return { state: "unavailable", message: "Relay couldn’t check UCSD or Duo settings." };
   if (settings.runtimeStatus.state !== "current" || settings.protectedSettings.state !== "available") {
     return { state: "unavailable", message: "Relay couldn’t verify UCSD sign-in settings. Check again." };
   }

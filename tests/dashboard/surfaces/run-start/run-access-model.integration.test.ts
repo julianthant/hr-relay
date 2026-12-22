@@ -291,6 +291,8 @@ it.each([false, true])("identifies an unavailable settings read and requires exp
   const props = { settingsFix: { duoNotSetUp: true, open } };
   await dialog.rerender(props);
   if (!rerun) await dialog.type(h.TYPED);
+  await act(async () => vi.waitFor(() => assert.ok(fetchImpl.mock.calls.length >= 3), { timeout: 5_000 }));
+  await settleAll();
   if (dialog.stage() !== "Start") await dialog.press("Next");
   await settleAll();
   const checks = document.querySelector('section[aria-label="Checks"]');
