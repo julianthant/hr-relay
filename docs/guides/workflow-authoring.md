@@ -138,6 +138,7 @@ const records: WorkflowRecordsDeclaration = {
   A workflow that needs a different label requires a wire change.
 - `members` names the child runs that stand for a batch. Set `group` when they belong under another workflow's worksheet.
 - `upload` names the commit task and system that prove an upload. Set `ownsSystem` when no other write to that system is valid.
+- `lookupIdentityVerified` declares which omitted identity steps prevent an OCR lookup from proving a person.
 - `reviewRecords` serves OCR review records through the OCR record service. The member's `representedRecord`
   names the review record its run replaces.
 

@@ -81,16 +81,17 @@ export const DailyRecordSchema = z.strictObject({
   link: RunLinkSchema,
 });
 
-export const DailyRecordsExportRowsSchema = z.array(DailyRecordSchema.pick({
+const DailyRecordsExportRowSchema = DailyRecordSchema.pick({
   day: true, workflowId: true, outcome: true, attempt: true, action: true, queuedAt: true, finishedAt: true,
 }).extend({
   employee: DailyRecordSchema.shape.person.unwrap().shape.label,
   identity: z.enum(["identified", "label unavailable", "unidentified", "restricted", "older evidence format", "identity not verified"]),
   job: DailyRecordSchema.shape.job,
   document: DailyRecordSchema.shape.document,
-})).max(DAILY_RECORDS_MAX_ROWS);
+});
 
-export type DailyRecordsExportRow = z.infer<typeof DailyRecordsExportRowsSchema>[number];
+export const DailyRecordsExportRowsSchema = z.array(DailyRecordsExportRowSchema).max(DAILY_RECORDS_MAX_ROWS);
+export type DailyRecordsExportRow = z.infer<typeof DailyRecordsExportRowSchema>;
 
 export const DailyRecordsWireSchema = z.strictObject({
   schemaVersion: z.literal(1),

@@ -10,6 +10,7 @@ import { personLookupSearchingDefinition } from "./steps/searching/step.js";
 import { personLookupWorkflow } from "./workflow.js";
 
 const records: WorkflowRecordsDeclaration = {
+  lookupIdentityVerified: run => !run.envelope.stepOmissions?.some(entry => entry.step === "searching"),
   subject: (run, result) => {
     const parsed = result === undefined ? undefined : PersonLookupResultSchema.safeParse(result.result.value);
     if (parsed?.success === false) return { unavailableReason: "older-evidence-format" };

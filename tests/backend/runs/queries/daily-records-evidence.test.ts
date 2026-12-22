@@ -1,3 +1,8 @@
+import { UcpathReadPayPathPosition } from "../../../../src/models/systems/ucpath/read-paypath-position.js";
+import { TransactionResultSchema } from "../../../../src/workflows/work-study/steps/transaction/step.js";
+import { ReadMatchOutcome } from "../../../../src/models/workflows/i9-check/read-match-outcome.js";
+import { ReadRetentionRow } from "../../../../src/models/workflows/i9-check/read-retention-row.js";
+import type { ReadRecordsCheckpoint } from "../../../../src/workflow-kit/records-declaration.js";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import { FingerprintSchema, ItemIdSchema, PositiveIntSchema, RunIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
@@ -136,7 +141,7 @@ it("handles absent, corrupt and older-schema checkpoints distinctly across attem
     .toMatchObject([{ person: null, unavailableReason: "older-evidence-format" }]);
   const descriptor = WORKFLOW_RECORDS.resolve(prior.envelope.workflow);
   if (descriptor === undefined) throw new Error("missing descriptor");
-  const contract = { descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint };
+  const contract = { descriptorVersion: PositiveIntSchema.parse(descriptor.version), contractFingerprint: descriptor.contractFingerprint };
   const current = RunRecordSchema.parse({ ...prior, envelope: { ...prior.envelope, ...contract } });
   expect(() => dailyRecordRows(current, { ...evidence, checkpoints: { listByRunAttempt: () => [{ ...olderSchema, ...contract }] } }))
     .toThrow(/^daily-records-checkpoint-schema-mismatch$/u);
@@ -283,4 +288,62 @@ it("proves an upload only for a workflow that declares it", () => {
   expect(outcomes(createWorkflowRecords([]))).toEqual(["unknown", "unknown", "unknown", "unknown"]);
   expect(dailyRecordRows(renamed, renamedEvidence).map(row => [row.outcome, row.person]))
     .toEqual([["unknown", null], ["unknown", null], ["unknown", null], ["unknown", null]]);
+});
+
+it.each([true, false])("retains verified PayPath identity when work-study has no plan (finished: %s)", finished => {
+  const registration = WORKFLOW_RECORDS.resolve("work-study");
+  if (registration === undefined) throw new Error("missing descriptor");
+  const seed = runRecordOf({ seed: 95, workflow: "work-study", enqueuedAt: "2026-08-03T15:00:00Z",
+    claimGeneration: 1, lifecycle: { state: "terminal", outcome: finished ? "done" : "interrupted", endedAt: "2026-08-03T16:00:00Z" } });
+  const input = { emplId: "10000001", effectiveDate: "2026-08-03" };
+  const run = RunRecordSchema.parse({ ...seed, envelope: { ...seed.envelope, descriptorVersion: registration.version,
+    contractFingerprint: registration.contractFingerprint, ...(finished ? { stepOmissions: [{ step: "transaction", facts: {} }] } : {}) },
+    input: { ...seed.input, raw: input, parsed: { ...seed.input.parsed, value: input } } });
+  const read = UcpathReadPayPathPosition.example;
+  const checkpoint = RunCheckpointRecordSchema.parse({
+    workflowId: run.envelope.workflow, itemId: run.envelope.itemId, runId: run.envelope.runId, attempt: run.envelope.attempt,
+    descriptorVersion: run.envelope.descriptorVersion, contractFingerprint: run.envelope.contractFingerprint,
+    nodeId: "paypath-position", implFingerprint: "c".repeat(64), claimGeneration: run.claimGeneration, provenance: [],
+    writtenAt: "2026-08-03T15:05:00Z", output: { schemaHash: deriveSchemaHash(UcpathReadPayPathPosition.output, "output"), value: read },
+  });
+  const resultValue = { schemaHash: deriveSchemaHash(TransactionResultSchema, "output"), value: { state: "omitted", step: "transaction" } };
+  const result = finished ? RunResultRecordSchema.parse({
+    runId: run.envelope.runId, attempt: run.envelope.attempt, workflowId: run.envelope.workflow,
+    descriptorVersion: run.envelope.descriptorVersion, contractFingerprint: run.envelope.contractFingerprint,
+    configFingerprint: run.envelope.configFingerprint, configSnapshotId: run.envelope.configSnapshotId,
+    resultSchemaHash: resultValue.schemaHash, result: resultValue, resultDigest: deriveRunResultDigest(resultValue),
+    dependencies: [], dependencyDigest: deriveTerminalDependencyDigest([]), createdAt: "2026-08-03T16:00:00Z",
+  }) : undefined;
+  expect(dailyRecordRows(run, { records: WORKFLOW_RECORDS, workflow: run.envelope.workflow, day: "2026-08-03",
+    keyOf: () => FingerprintSchema.parse("e".repeat(64)), receipt: undefined, result, failure: undefined,
+    checkpoints: { listByRunAttempt: () => [checkpoint] } })).toMatchObject([
+    { person: { label: read.displayedName }, job: { kind: "position-number", number: read.position.positionNumber } },
+  ]);
+});
+
+it.each([
+  { step: "person-lookup", facts: {}, expected: "identity-not-verified" },
+  { step: "person-lookup", facts: {}, matched: true, expected: undefined },
+  { step: "person-match", facts: { status: "not-found" }, expected: undefined },
+  { step: "person-match", facts: { status: "found" }, expected: "identity-not-verified" },
+  { step: undefined, facts: {}, expected: undefined },
+])("uses the identity supplying step for I-9 Check ($step, $facts, matched: $matched)", ({ step, facts, matched, expected }) => {
+  const declaration = WORKFLOW_RECORDS.of("i9-check")?.subject;
+  if (declaration === undefined) throw new Error("missing declaration");
+  const seed = runRecordOf({ seed: 96, workflow: "i9-check", enqueuedAt: "2026-08-03T15:00:00Z",
+    lifecycle: { state: "terminal", outcome: "done", endedAt: "2026-08-03T16:00:00Z" } });
+  const run = RunRecordSchema.parse({ ...seed, envelope: { ...seed.envelope,
+    ...(step === undefined ? {} : { stepOmissions: [{ step, facts }] }) } });
+  const identity = { status: "found", eid: "10000001", name: "Example, Person" } as const;
+  const resultValue = { schemaHash: deriveSchemaHash(ReadRetentionRow.output, "output"), value: { ...ReadRetentionRow.example, identity } };
+  const result = RunResultRecordSchema.parse({
+    runId: run.envelope.runId, attempt: run.envelope.attempt, workflowId: run.envelope.workflow,
+    descriptorVersion: run.envelope.descriptorVersion, contractFingerprint: run.envelope.contractFingerprint,
+    configFingerprint: run.envelope.configFingerprint, configSnapshotId: run.envelope.configSnapshotId,
+    resultSchemaHash: resultValue.schemaHash, result: resultValue, resultDigest: deriveRunResultDigest(resultValue),
+    dependencies: [], dependencyDigest: deriveTerminalDependencyDigest([]), createdAt: "2026-08-03T16:00:00Z",
+  });
+  const checkpoint: ReadRecordsCheckpoint = (_node, schema) => ({ state: "available", value: schema.parse(matched === true ? { identity, shouldLookup: false } : ReadMatchOutcome.example) });
+  expect(declaration(run, result, checkpoint, () => false)).toEqual(expected === undefined
+    ? { eid: identity.eid, name: identity.name } : { unavailableReason: expected });
 });

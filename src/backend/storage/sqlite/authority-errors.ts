@@ -156,22 +156,40 @@ export class CredentialContextRequiredError extends CatalogedError<"CREDENTIAL_C
   }
 }
 
-const storedRunFailures = new WeakMap<Error, { runId: string; workflow: string }>();
+const storedRunFailures = new WeakMap<Error, { runId: string; workflow?: string }>();
 
 export function markStoredRunFailure(error: Error, table: string, row: Record<string, unknown>): Error {
   const runId = RunIdSchema.safeParse(table === "runs" ? row.id : row.run_id);
   const workflow = WorkflowIdSchema.safeParse(row.workflow);
-  if (runId.success && workflow.success) storedRunFailures.set(error, { runId: runId.data, workflow: workflow.data });
+  if (runId.success) storedRunFailures.set(error, { runId: runId.data, ...(workflow.success ? { workflow: workflow.data } : {}) });
   return error;
 }
 
-export function storedRunFailure(error: unknown) {
+function resolveStoredRunWorkflow(detail: { runId: string; workflow?: string }, workflowOf: (runId: string) => string | undefined) {
+  try {
+    const workflow = workflowOf(detail.runId);
+    return workflow === undefined ? detail : { ...detail, workflow };
+  } catch {
+    return detail;
+  }
+}
+
+export function storedRunFailure(error: unknown, workflowOf?: (runId: string) => string | undefined) {
   const seen = new Set<Error>();
   while (error instanceof Error && !seen.has(error)) {
     const detail = storedRunFailures.get(error);
-    if (detail !== undefined) return detail;
+    if (detail !== undefined) return detail.workflow === undefined && workflowOf !== undefined ? resolveStoredRunWorkflow(detail, workflowOf) : detail;
     seen.add(error);
     error = error.cause;
   }
   return undefined;
+}
+
+export function namedRead<T>(daily: boolean, id: unknown, workflow: unknown, read: () => T): T {
+  try { return read(); }
+  catch (error) {
+    if (!daily || storedRunFailure(error) !== undefined) throw error;
+    const named = markStoredRunFailure(new Error("daily-records-run-unreadable", { cause: error }), "runs", { id, workflow });
+    throw storedRunFailures.has(named) ? named : error;
+  }
 }

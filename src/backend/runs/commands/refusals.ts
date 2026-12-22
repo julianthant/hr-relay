@@ -79,9 +79,9 @@ export class DashboardReadFailedError extends CatalogedError<"DASHBOARD_READ_FAI
 }
 
 export class DailyRecordsRunUnreadableError extends CatalogedError<"DAILY_RECORDS_RUN_UNREADABLE"> {
-  constructor(detail: { runId: string; workflow: string } | { message: string }, cause: unknown) {
+  constructor(detail: { runId: string; workflow?: string } | { message: string }, cause: unknown) {
     super("DAILY_RECORDS_RUN_UNREADABLE", { disposition: "failed", retryable: false, wireText: "message" },
-      "message" in detail ? detail.message : `Daily records could not read run ${detail.runId} (${detail.workflow}). Open that run's Logs.`,
+      "message" in detail ? detail.message : `Daily records could not read run ${detail.runId}${detail.workflow === undefined ? "" : ` (${detail.workflow})`}. Open that run's Logs.`,
       { cause });
     this.name = "DailyRecordsRunUnreadableError";
   }

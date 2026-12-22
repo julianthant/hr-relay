@@ -5,6 +5,7 @@ import { OcrApprovalReferenceSchema } from "../../../models/workflows/ocr/result
 import type { OcrReviewSeed } from "../../../models/workflows/ocr/review-seed.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { readOcrSnapshotsAuthority, type readOcrReviewAuthority } from "../lifecycle/ocr-review-authority.js";
+import type { WorkflowRecords } from "../../../workflow-kit/records-declaration.js";
 import { dailyRecordIdentityRestricted } from "./daily-records-subject.js";
 
 export type DailyOcrRecordFact = {
@@ -42,9 +43,9 @@ function recordPage(seed: OcrReviewSeed, record: SeedRecord) {
   return null;
 }
 
-export function dailyOcrFacts({ repositories, owner, seed, review, completed, publishedLookupRunIds }: {
+export function dailyOcrFacts({ repositories, owner, seed, review, completed, publishedLookupRunIds, records }: {
   repositories: AuthorityRepositories; owner: RunRecord; seed: OcrReviewSeed | undefined;
-  review: Review; publishedLookupRunIds?: ReadonlySet<string>; completed: Parameters<typeof initialOcrReviewRecords>[0]["identities"];
+  review: Review; records?: WorkflowRecords; publishedLookupRunIds?: ReadonlySet<string>; completed: Parameters<typeof initialOcrReviewRecords>[0]["identities"];
 }): DailyOcrFacts {
   const lookupSeed = review === undefined
     ? seed === undefined ? undefined : { review: seed, identities: completed }
@@ -55,7 +56,7 @@ export function dailyOcrFacts({ repositories, owner, seed, review, completed, pu
     if (publishedLookupRunIds?.has(identity.outcome.runId) !== true) return identity.recordIds;
     const child = repositories.runs.get(identity.outcome.runId);
     return child === undefined || dailyRecordIdentityRestricted(child)
-      || child.envelope.stepOmissions?.some(entry => entry.step === "searching" || entry.step === "person-match")
+      || records?.of(child.envelope.workflow)?.lookupIdentityVerified?.(child) === false
       ? identity.recordIds : [];
   }) ?? []);
   const current: readonly SeedRecord[] = review === undefined

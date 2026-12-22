@@ -24,6 +24,7 @@ export type RecordsUploadProof = Readonly<{
 }>;
 
 export type WorkflowRecordsDeclaration = Readonly<{
+  lookupIdentityVerified?: (run: RunRecord) => boolean;
   subject?: (run: RunRecord, result: RunResultRecord | undefined, checkpoint: ReadRecordsCheckpoint, verifiedIdentity: (eid: string) => boolean) => RecordsSubject;
   members?: readonly Readonly<{ workflow: string; edge: string; group?: string }>[];
   reviewRecords?: Readonly<{ document: (sourcePage: number | null | undefined) => DailyRecord["document"] }>;
