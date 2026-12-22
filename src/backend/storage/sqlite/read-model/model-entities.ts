@@ -9,7 +9,6 @@ import { StorageHealthConcernSchema } from "../../../../rules/notifications/noti
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import type { TimelineEventRecord } from "../../../../models/events/timeline.js";
 import { isStoredRecordIntegrityFailure } from "../authority-errors.js";
-import { RunReplayResultError } from "../../../runs/projections/run-state-presentation.js";
 
 const RUN_PAGE = 200;
 type Refresh = (tables: ReadonlySet<string>, intents: ReadonlySet<string>) => boolean;
@@ -88,7 +87,7 @@ export function runEvidence(authority: AuthorityRepositories, run: RunRecord, da
   const heldReplayEvents = field(() => holdRead(() => replayEventsOf(authority, runId)));
   const replayEvents = () => {
     const held = heldReplayEvents();
-    if (held.state === "invalid") throw new RunReplayResultError("run-replay-evidence-invalid", { cause: held.error });
+    if (held.state === "invalid") throw held.error;
     return held.value;
   };
   const edges = field(() => authority.dependencies.listByParentRun(runId));

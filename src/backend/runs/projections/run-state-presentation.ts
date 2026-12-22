@@ -104,7 +104,6 @@ function authenticatedReplay(authority: RunRecord, source: ReplayEvidenceSource,
     event = source.readReplayEvent?.(eventId, runId);
   } catch (error) {
     if (!isStoredRecordIntegrityFailure(error)) throw error;
-    if (error instanceof RunReplayResultError) throw error;
     throw new RunReplayResultError("run-replay-evidence-invalid", { cause: error });
   }
   const payload = event?.payload;
@@ -126,7 +125,12 @@ export function replayPresentation(authority: RunRecord, source: ReplayEvidenceS
     const reference = authenticatedReplay(authority, source, nodeId);
     if (reference === undefined || reference.nodeId !== nodeId || reference.workflowId !== authority.envelope.workflow
       || reference.itemId !== authority.envelope.itemId || reference.attempt > authority.envelope.attempt) return undefined;
-    checkpoints ??= Map.groupBy(readCheckpoints(), record => record.nodeId);
+    try {
+      checkpoints ??= Map.groupBy(readCheckpoints(), record => record.nodeId);
+    } catch (error) {
+      if (!isStoredRecordIntegrityFailure(error)) throw error;
+      throw new RunReplayResultError("run-replay-evidence-invalid", { cause: error });
+    }
     const candidates = checkpoints.get(nodeId)?.filter(record => record.attempt <= authority.envelope.attempt);
     if (!candidates?.some(record => record.descriptorVersion === authority.envelope.descriptorVersion
       && record.contractFingerprint === authority.envelope.contractFingerprint

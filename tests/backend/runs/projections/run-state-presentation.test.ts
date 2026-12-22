@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { replayPresentation } from "../../../../src/backend/runs/projections/run-state-presentation.js";
+import { replayPresentation, RunReplayResultError } from "../../../../src/backend/runs/projections/run-state-presentation.js";
 import { timelineCheckpointReference, TimelineEventRecordSchema } from "../../../../src/models/events/timeline.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { RunResultRecordSchema, deriveRunResultDigest, deriveTerminalDependencyDigest, deriveCheckpointOutputDigest, deriveCheckpointProvenanceDigest } from "../../../../src/models/run/result.js";
@@ -74,4 +74,14 @@ it("does not read checkpoints until a replay event authenticates", () => {
   assert.deepEqual(replay("read"), { attempt: 1, claimGeneration: 2 });
   assert.deepEqual(replay("read"), { attempt: 1, claimGeneration: 2 });
   assert.equal(reads, 1);
+});
+
+it("contains invalid replay checkpoints and propagates other read failures", () => {
+  const source = { readReplayEvent: () => event };
+  const corrupt = authorityIntegrityError("run_checkpoints-row-id-mismatch");
+  const unavailable = new Error("checkpoint read unavailable");
+  const invalid = replayPresentation(run, source, () => { throw corrupt; });
+  assert.throws(() => invalid("read"), error => error instanceof RunReplayResultError && error.cause === corrupt);
+  const failed = replayPresentation(run, source, () => { throw unavailable; });
+  assert.throws(() => failed("read"), error => error === unavailable);
 });

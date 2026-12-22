@@ -19,7 +19,7 @@ import { inMemoryRunReaderFake } from "../../../support/helpers/canonical-run-re
 import { startColdModel, runEvidence, readModelChanges } from "../../../../src/backend/storage/sqlite/read-model/model-entities.js";
 import { queueModelInputs } from "../../../../src/backend/runs/projections/read-model/queue-view.js";
 import { composeQueueSummaries } from "../../../../src/backend/app/composition/dashboard/queue-summaries.js";
-import { RunReplayResultError } from "../../../../src/backend/runs/projections/run-state-presentation.js";
+import { replayPresentation, RunReplayResultError } from "../../../../src/backend/runs/projections/run-state-presentation.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
 import { HASH_A, HASH_B } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { dropGuardTriggers } from "../../../support/fixtures/storage/raw-authority-writer.js";
@@ -148,7 +148,7 @@ it("refreshes held Queue replay evidence and contains an unreadable replay besid
     const queue = queueModelInputs(model, reader, authorityFake(database.authority.runStateFacts)).authority;
     assert.equal(queue.readReplayEvent?.(first.eventId, runId)?.eventId, first.eventId);
     assert.equal(queue.readReplayEvent?.(second.eventId, runId), undefined);
-    assert.throws(() => queue.readReplayEvent?.(bad.eventId, corrupt.envelope.runId), RunReplayResultError);
+    assert.throws(() => replayPresentation(corrupt, queue, () => [])("read"), RunReplayResultError);
     assert.equal(reads.length, 2);
     assert.equal(f.repository.append(second).state, "inserted");
     const change = readModelChanges(database, model, [{ table: "run_evidence", op: "insert", seq: 1, rowKey: [second.eventId], keys: [`run:${runId}`] }]);
@@ -173,6 +173,19 @@ it("keeps observed keys and values out of invalid timeline diagnostics", () => {
     const row = f.database.prepare("SELECT * FROM run_evidence").get();
     assert.throws(() => timelineEventFromRow(row), (error: unknown) => error instanceof Error
       && error.message.includes("strict span schema") && !error.message.includes("synthetic_key") && !error.message.includes("synthetic_value"));
+  } finally {
+    f.database.close();
+  }
+});
+
+it("rejects a changed mirrored timeline column on read", () => {
+  const f = fixture();
+  try {
+    const event = replayAppend(runRecordOf({ seed: 904, attempt: 2, claimGeneration: 1 }), "read");
+    assert.equal(f.repository.append(event).state, "inserted");
+    dropGuardTriggers(f.database);
+    f.database.prepare("UPDATE run_evidence SET recorded_at=? WHERE id=?").run("2026-01-02T12:00:00.000Z", event.eventId);
+    assert.throws(() => f.repository.page({ runId: event.scope.runId }), /timeline-event-column-mismatch/u);
   } finally {
     f.database.close();
   }
