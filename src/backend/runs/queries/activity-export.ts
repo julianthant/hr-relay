@@ -121,11 +121,11 @@ function reportBreakdowns(report: ActivityReportWire) {
   ]);
 
   blocks.push([
-    row(["Write ledger — what was actually filed"]),
-    row(["A separate authority from every total above; confirmed entries survive Archive transfer and remain until explicit owner deletion."]),
+    row(["Write ledger — recorded settlements"]),
+    row(["Totals include Relay-verified and operator-confirmed settlements. Entries survive Archive transfer and remain until explicit owner deletion."]),
     row(["System", "Entries", "Production", "Test instance"]),
     ...(report.ledger.systems.length === 0
-      ? [row(["No ledger entries. Nothing in this report's reach filed anything into a real HR system."])]
+      ? [row(["No recorded write settlements in this report."])]
       : report.ledger.systems.map((line) => row([line.system, line.entries, line.prod, line.test]))),
   ]);
   return blocks;

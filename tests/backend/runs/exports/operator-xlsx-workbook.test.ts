@@ -307,7 +307,7 @@ describe("operator XLSX workbook", () => {
       ["By Status", ["Status", "Runs", "Sampled run identifiers"]],
       ["By Outcome", ["Outcome", "Runs"]],
       ["Failures", ["Failure code", "Runs", "Transient", "Sampled run identifiers", "Workflow id", "Workflow label", "Reason"]],
-      ["Ledger", ["System", "Entries", "Production", "Test"]],
+      ["Ledger", ["System", "Settlements including operator confirmations", "Production", "Test"]],
     ]);
     for (const sheet of workbook) {
       assert.ok(sheet.data.length > 0, `${sheet.sheet} must contain visible cells`);

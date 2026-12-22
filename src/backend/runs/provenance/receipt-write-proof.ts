@@ -130,14 +130,16 @@ function verifyPublishedCheckpoint({ outcome, record }: RetainedProof, { ledger,
       : Date.parse(ledger.confirmedAt) > Date.parse(outcome.observedAt))) throw new Error("receipt-write-publication-conflict");
 }
 
-export function transactionDecisions(entryId: GateEvidenceInput["entryId"], nodeId: string, { actionId, outcome, intent }:
-  { actionId: string; outcome: TransactionOutcome; intent?: WriteIntentRecord }): Decision[] {
+export function transactionDecisions(entryId: GateEvidenceInput["entryId"], nodeId: string, { actionId, outcome, intent, operatorConfirmed }:
+  { actionId: string; outcome: TransactionOutcome; intent?: WriteIntentRecord; operatorConfirmed: boolean }): Decision[] {
   const evidence = [evidenceEntryRef(actionId)];
   const decisions: Decision[] = [{
     id: entryId("decision", `dedupe.${nodeId}`),
     kind: "dedupe", outcome: outcome.disposition === "committed" ? "taken" : "not-taken",
-    reason: outcome.proofSource === "operator-attestation"
-      ? "the operator confirmed that this write saved after Relay read one matching record; Relay did not prove that this attempt made it (proof source: operator-attestation)"
+    reason: operatorConfirmed
+      ? outcome.disposition === "committed"
+        ? "The operator confirmed this write saved. Relay read one matching record."
+        : "This run reused an earlier operator confirmation and submitted nothing."
       : outcome.disposition === "committed"
       ? `the permanent key was not already satisfied, so this run fenced and committed once (proof source: ${outcome.proofSource})`
       : `the permanent key was ALREADY satisfied (proof source: ${outcome.proofSource}); this run performed no second write`,
@@ -263,8 +265,10 @@ export function transactionAction(context: TaskRow, node: Extract<RuntimeFlowNod
       composition, commitContract: node.commit.uses, record, intent: write?.intent,
     });
   }
+  const operatorConfirmed = commitAction.proved.proofSource === "operator-attestation";
+  if (operatorConfirmed) commitAction.writeState = "operator-confirmed";
   actions.push(commitAction);
-  decisions.push(...transactionDecisions(entryId, id, { actionId: commitAction.id, outcome, intent: write?.intent }));
+  decisions.push(...transactionDecisions(entryId, id, { actionId: commitAction.id, outcome, intent: write?.intent, operatorConfirmed }));
 }
 
 function needsRetainedProof(intent: WriteIntentRecord, reused: boolean, retained: boolean) {

@@ -85,7 +85,7 @@ export function runActionCommand(identity: z.input<typeof CommandEnvelopeSchema>
 }
 
 export function saveDecisionAnswerReply(result: z.output<typeof AssistantRowResultSchema> | undefined): { modelText: string; parts: AssistantReplyPart[] } {
-  const text = result?.state === "applied" ? "I sent the answer for verification. It will appear in Logs once Relay verifies the save."
+  const text = result?.state === "applied" ? "I sent your Saved answer. It will appear in Logs once Relay verifies the selected transaction number and records your answer."
     : result?.state === "unknown" ? "I couldn’t confirm the answer was sent. Check the run in Logs."
       : "The save decision could no longer be verified. I left it unanswered.";
   return { modelText: text, parts: [{ kind: "text", runs: [{ kind: "plain", text }] }] };

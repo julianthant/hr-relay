@@ -345,7 +345,7 @@ function ledgerSheet(report: OperatorXlsxActivityDocument["report"]): Sheet<Buff
     stickyRowsCount: 1,
     columns: [{ width: 24 }, { width: 14 }, { width: 16 }, { width: 14 }],
     data: [
-      headerRow(["System", "Entries", "Production", "Test"]),
+      headerRow(["System", "Settlements including operator confirmations", "Production", "Test"]),
       ...report.ledger.systems.map((entry) => [
         cell(entry.system), numericCell(entry.entries), numericCell(entry.prod), numericCell(entry.test),
       ]),

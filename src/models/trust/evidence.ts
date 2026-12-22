@@ -44,19 +44,16 @@ const EvidenceSourceSchema = z.discriminatedUnion("kind", [
     assertedAt: IsoInstantSchema,
   }),
 ]);
-
 const EvidenceFactFields = {
   id: EvidenceEntryIdSchema,
   field: z.string().regex(/^[a-z][A-Za-z0-9]*$/),
   mandatory: z.boolean(),
   source: EvidenceSourceSchema,
 } as const;
-
 export const EvidenceFactSchema = z.discriminatedUnion("state", [
   z.strictObject({ ...EvidenceFactFields, state: z.literal("satisfied"), value: RedactedFieldSchema }),
   z.strictObject({ ...EvidenceFactFields, state: z.literal("unresolved"), reason: z.string().min(1) }),
 ]);
-
 export const DecisionEvidenceSchema = z.strictObject({
   id: EvidenceEntryIdSchema,
   kind: z.enum(["branch", "gate", "identity", "dedupe", "assertion"]),
@@ -64,12 +61,11 @@ export const DecisionEvidenceSchema = z.strictObject({
   reason: z.string().min(1),
   evidence: z.array(EvidenceRefSchema).min(1),
 });
-
 export const ActionEvidenceSchema = z.strictObject({
   id: EvidenceEntryIdSchema,
   taskId: TaskIdSchema,
   kind: z.enum(["external-read", "prepare", "commit", "local-projection"]),
-  writeState: WriteStateSchema,
+  writeState: WriteStateSchema.or(z.literal("operator-confirmed")),
   proofRef: WriteBindingProofIdSchema.optional(),
   artifactId: ArtifactIdSchema.optional(),
   occurredAt: IsoInstantSchema,
@@ -81,11 +77,13 @@ export const ActionEvidenceSchema = z.strictObject({
   if (action.writeState === "verified" && action.proofRef === undefined) {
     context.addIssue({ code: "custom", path: ["proofRef"], message: "verified write evidence requires a binding proof" });
   }
+  if ((action.writeState === "operator-confirmed") !== (action.proved?.proofSource === "operator-attestation")) {
+    context.addIssue({ code: "custom", path: ["writeState"], message: "operator-confirmed write evidence requires operator attestation" });
+  }
   if (action.proved !== undefined && action.kind !== "commit") {
     context.addIssue({ code: "custom", path: ["proved"], message: "only a commit action proves a write; a read or prepare carries no completion proof" });
   }
 });
-
 export const VerificationEvidenceSchema = z.strictObject({
   id: EvidenceEntryIdSchema,
   obligation: z.string().regex(/^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/),
@@ -97,7 +95,6 @@ export const VerificationEvidenceSchema = z.strictObject({
     context.addIssue({ code: "custom", path: ["evidence"], message: "verified obligations require evidence" });
   }
 });
-
 export const ReuseEvidenceSchema = z.strictObject({
   id: EvidenceEntryIdSchema,
   kind: z.enum(["fresh-live", "checkpoint", "corrected", "prior-proof"]),
@@ -105,7 +102,6 @@ export const ReuseEvidenceSchema = z.strictObject({
   ageMs: z.number().int().nonnegative(),
   freshnessLimitMs: z.number().int().positive(),
 });
-
 export const UncertaintyEvidenceSchema = z.strictObject({
   id: EvidenceEntryIdSchema,
   code: ErrorCodeSchema,
@@ -113,17 +109,14 @@ export const UncertaintyEvidenceSchema = z.strictObject({
   loadBearing: z.boolean(),
   evidence: z.array(EvidenceRefSchema),
 });
-
 const OptionalFailureIdSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("absent") }),
   z.strictObject({ state: z.literal("present"), value: FailureIdSchema }),
 ]);
-
 const OptionalRunIdSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("absent") }),
   z.strictObject({ state: z.literal("present"), value: RunIdSchema }),
 ]);
-
 export const RunEvidenceReceiptSchema = z.strictObject({
   composition: z.literal(5),
   receiptId: EvidenceReceiptIdSchema,
@@ -159,8 +152,12 @@ export const RunEvidenceReceiptSchema = z.strictObject({
     verification.mandatory && (verification.verdict === "unknown" || verification.verdict === "ambiguous")
   ));
   const unresolved = unresolvedMandatoryFact || unresolvedMandatoryVerification;
+  const attested = receipt.actions.some(action => action.proved?.proofSource === "operator-attestation");
+  if (receipt.result === "operator-confirmed" && (!attested || receipt.confidence !== "partial")) {
+    context.addIssue({ code: "custom", path: ["result"], message: "operator-confirmed requires operator evidence and partial confidence" });
+  }
   if (receipt.result === "verified-done") {
-    if (receipt.confidence !== "verified") context.addIssue({ code: "custom", path: ["confidence"], message: "verified-done requires verified confidence" });
+    if (receipt.confidence !== "verified" || attested) context.addIssue({ code: "custom", path: ["confidence"], message: "verified-done requires independent verification" });
     if (unresolved) {
       context.addIssue({ code: "custom", path: ["verification"], message: "verified-done forbids unresolved mandatory evidence" });
     }
@@ -184,15 +181,12 @@ export const RunEvidenceReceiptSchema = z.strictObject({
     context.addIssue({ code: "custom", path: ["failure"], message: "only failed receipts may carry a failure id" });
   }
 });
-
 export type RunEvidenceReceipt = z.infer<typeof RunEvidenceReceiptSchema>;
-
 export const OperatorReceiptProjectionSchema = z.strictObject({
   state: z.literal("available"),
   value: RunEvidenceReceiptSchema,
 });
 export type OperatorReceiptProjection = z.infer<typeof OperatorReceiptProjectionSchema>;
-
 export function projectReceiptForOperator(receiptInput: unknown): OperatorReceiptProjection {
   const receipt = RunEvidenceReceiptSchema.parse(receiptInput);
   return Object.freeze(OperatorReceiptProjectionSchema.parse({ state: "available", value: receipt }));

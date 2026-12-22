@@ -252,8 +252,10 @@ function verifyCommit(input: HistoricalNode, commit: RunEvidenceReceipt["actions
     || prepare.occurredAt !== record.writtenAt || commit.proved === undefined) throw new Error("receipt-write-owner-conflict");
   const expected = commitActionOf({ id: commit.id, taskId: intent.taskId, occurredAt: record.writtenAt, intent });
   expected.proved = retainedWriteProof({ intent, outcome, record, envelope, readConfirmedWrite, reusedPublication: reused?.publication });
+  const operatorConfirmed = expected.proved.proofSource === "operator-attestation";
+  if (operatorConfirmed) expected.writeState = "operator-confirmed";
   if (!same(commit, protectReceiptAction(expected, protect))) throw new Error("receipt-write-proof-conflict");
-  for (const decision of transactionDecisions(id, nodeId, { actionId: commit.id, outcome, intent })) {
+  for (const decision of transactionDecisions(id, nodeId, { actionId: commit.id, outcome, intent, operatorConfirmed })) {
     const recorded = receipt.decisions.find(row => row.id === decision.id);
     if (recorded === undefined || !same(recorded, decision)) throw new Error("receipt-write-decision-conflict");
     writeDecisions.delete(decision.id);
