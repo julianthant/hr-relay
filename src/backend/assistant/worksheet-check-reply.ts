@@ -1,3 +1,4 @@
+import { directIdentifierDisplay } from "../../rules/redaction/redaction.js";
 import { ASSISTANT_FAILURES, type AssistantInline, type AssistantReplyPart } from "../../models/dashboard/assistant.js";
 import { checkRunLink } from "./separations-cross-check-reply.js";
 import type { CrossCheckReply } from "./separations-cross-check.js";
@@ -20,7 +21,7 @@ const positions = (rows: readonly WorksheetSourceRow[]) => rows.map(row => row.p
 export const checkInstant = (instant: string) => `${instant.slice(0, 16).replace("T", " ")} UTC`;
 
 function rowItem(row: WorksheetCheckRow): AssistantInline[] {
-  return [run("bold", `EID ${row.eid}`), run("plain", ` · ${positions(row.rows)}`),
+  return [run("bold", `EID ${directIdentifierDisplay(row.eid)}`), run("plain", ` · ${positions(row.rows)}`),
     ...(row.run === undefined ? [] : [run("plain", " · "), checkRunLink({ run: row.run })])];
 }
 

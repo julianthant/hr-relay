@@ -16,10 +16,10 @@ function dataset(count: number): Dataset {
 afterEach(() => { worksheetCapture.publish(undefined); });
 
 it.each([
-  ['sheet', undefined, undefined, undefined, 'All 4 rows', ['row-1', 'row-2', 'row-3', 'row-4']],
-  ['filtered', [0, 3], undefined, undefined, '2 matching rows', ['row-1', 'row-4']],
-  ['selected', [0, 2, 3], 1, 2, '2 selected rows', ['row-3', 'row-4']],
-] as const)('captures the %s rows with their saved version', (kind, matches, first, last, count, rowIds) => {
+  ['sheet', { matches: undefined, first: undefined, last: undefined, count: 'All 4 rows', rowIds: ['row-1', 'row-2', 'row-3', 'row-4'] }],
+  ['filtered', { matches: [0, 3], first: undefined, last: undefined, count: '2 matching rows', rowIds: ['row-1', 'row-4'] }],
+  ['selected', { matches: [0, 2, 3], first: 1, last: 2, count: '2 selected rows', rowIds: ['row-3', 'row-4'] }],
+] as const)('captures the %s rows with their saved version', (kind, { matches, first, last, count, rowIds }) => {
   const capture = worksheetCaptureOf(dataset(4), matches, first, last);
   assert.equal(capture?.label, `${count} in Roster 1, Fixture roster`);
   assert.deepEqual(capture?.scope, { kind, libraryId: 'fixture-library', sheetId: 'sheet-1', version: 3, rowIds });

@@ -34,7 +34,6 @@ const OTHER_SUBJECT = /\b(?:ucpath|kuali|crm|sharepoint|separations?|runs?|workf
 const NARROWED = /\bwhere\s+.+?\s+(?:is|are|equals)\s|\b(?:except|excluding|other\s+than)\b/iu;
 
 export type CheckSource = "relay-filing" | "onbase-presence";
-type CheckFilter = Readonly<{ header: string; value: string }>;
 export type CheckFollowUp = "export" | typeof FOLLOW_UPS[number][0];
 export type ScopedCheckDetails = Readonly<{ document: "emergency-contact" | undefined; source: CheckSource | undefined }>;
 

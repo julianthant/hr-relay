@@ -260,6 +260,9 @@ function executeTurn(ctx: ActiveTurn): Promise<Turn> {
   return runModelTurn(ctx, assembleInput, input => structureBytes(input) > MAX_HISTORY_BYTES);
 }
 
+const capturedRequest = (state: ServiceState, request: z.output<typeof AssistantM1RequestSchema>, queued: AssistantQueuedTurn | undefined) =>
+  queued === undefined ? captureNamedCheck(state.options.crossCheck?.workbooks, request) : request;
+
 async function respond(state: ServiceState, input: unknown, requestSignal: AbortSignal, queued?: AssistantQueuedTurn): Promise<AssistantM1RespondEnvelope> {
   const parsed = AssistantM1RequestSchema.safeParse(input);
   if (!parsed.success) return noReply("ASSISTANT_INVALID");
@@ -267,7 +270,7 @@ async function respond(state: ServiceState, input: unknown, requestSignal: Abort
   const controller = new AbortController(), signal = AbortSignal.any([requestSignal, controller.signal]);
   const incoming: Parameters<typeof admitTurn>[1] = { request, controller, signal, queued };
   try {
-    if (queued === undefined) incoming.request = captureNamedCheck(state.options.crossCheck?.workbooks, request);
+    incoming.request = capturedRequest(state, request, queued);
     const result = admitTurn(state, incoming);
     if (result.repeat !== undefined) return result.repeat;
     const { active } = result;

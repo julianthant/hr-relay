@@ -20,6 +20,10 @@ export function planWorksheetCheck({ message, worksheet }: Readonly<{ message: s
   if (intent !== undefined && !namesSelection(intent)) return { kind: "named", intent, scope: worksheet };
   const result = memory?.result, question = result === undefined ? undefined : checkFollowUp(message, result.outcome.source);
   if (result !== undefined && question !== undefined) return { kind: "follow-up", question, result };
+  return planScopedCheck(message, worksheet, memory);
+}
+
+function planScopedCheck(message: string, worksheet: AssistantWorksheetScope | undefined, memory: CheckMemory | undefined): CheckPlan | undefined {
   const details = scopedCheckDetails(message, memory?.details);
   if (details === undefined) return undefined;
   const scope = memory !== undefined && answersCheck(message) ? memory.scope : worksheet ?? memory?.scope;

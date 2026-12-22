@@ -82,12 +82,12 @@ it('shows the captured rows before Send, sends them and lets the operator remove
       sent.push(value.worksheet);
       return false;
     } });
-    assert.match(host.querySelector('[data-worksheet-scope]')?.textContent ?? '', /1 selected row in Roster 1, Fixture roster/u);
+    expect(host.querySelector('[data-worksheet-scope]')?.textContent).toMatch(/1 selected row in Roster 1, Fixture roster/u);
     await act(async () => button(host, 'Send message')?.click());
     await act(async () => button(host, 'Remove 1 selected row in Roster 1, Fixture roster')?.click());
-    assert.equal(host.querySelector('[data-worksheet-scope]'), null);
+    expect(host.querySelector('[data-worksheet-scope]')).toBeNull();
     await act(async () => button(host, 'Send message')?.click());
-    assert.deepEqual(sent, [scope, undefined]);
+    expect(sent).toStrictEqual([scope, undefined]);
   } finally { await act(async () => { worksheetCapture.publish(undefined); }); }
 });
 
