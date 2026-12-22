@@ -42,10 +42,13 @@ export const ViewRouteSchema = z.preprocess(decoded => {
   return coordinates;
 }, ViewRouteCoordinatesSchema);
 
-/** The patch that removes the Start run dialog's coordinates from the view when the dialog closes. */
 export const LAUNCH_CLEARED: Readonly<Partial<ViewRoute>> = Object.freeze({
   launchRerun: undefined, launchServed: undefined, launchWorkflow: undefined, launchSource: undefined, launchStage: undefined, launchCustomize: undefined,
 });
+export function routeWithoutLaunch(route: AppRouteState): AppRouteState {
+  const returning = route.settingsFrom === "run" ? { settings: undefined, settingsTarget: undefined, settingsFrom: undefined } : {};
+  return { ...route, ...returning, start: false, view: route.view === undefined ? undefined : { ...route.view, ...LAUNCH_CLEARED } };
+}
 export type RouteSetter = (next: AppRouteState | ((current: AppRouteState) => AppRouteState), mode?: "push" | "replace") => void;
 export interface ViewNavigation { readonly view: ViewRoute; readonly start: boolean; setStart(this: void, open: boolean): void; update(this: void, patch: Partial<ViewRoute>, mode?: "push" | "replace"): void }
 export const ViewNavigationContext = createContext<ViewNavigation | undefined>(undefined);
@@ -57,7 +60,6 @@ export function parseViewRoute(value: string | null): ViewRoute | null {
   catch { return null; }
 }
 
-/** Only navigation coordinates belong here. Private drafts, files and command outcomes stay in their owners. */
 export function useViewState<K extends keyof ViewRoute>(key: K, initial: Exclude<ViewRoute[K], undefined> | (() => Exclude<ViewRoute[K], undefined>), mode?: "push" | "replace"): [Exclude<ViewRoute[K], undefined>, Dispatch<SetStateAction<Exclude<ViewRoute[K], undefined>>>];
 export function useViewState<K extends keyof ViewRoute>(key: K, initial: ViewRoute[K] | (() => ViewRoute[K]), mode?: "push" | "replace"): [ViewRoute[K], Dispatch<SetStateAction<ViewRoute[K]>>];
 export function useViewState<K extends keyof ViewRoute>(key: K, initial: ViewRoute[K] | (() => ViewRoute[K]), mode: "push" | "replace" = "push"): [ViewRoute[K], Dispatch<SetStateAction<ViewRoute[K]>>] {

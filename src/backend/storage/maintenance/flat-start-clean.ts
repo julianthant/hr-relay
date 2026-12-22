@@ -147,15 +147,23 @@ export function assertFlatStartCleanFiles(source: FlatArchiveSource, intent: Fla
     checkProfileMember(source, member);
   }
   const known = new Set(source.members.filter(member => member.kind !== "absent").map(member => member.path));
-  checkPublication(paths, entries, known, intent);
+  checkPublication(source, entries, known, intent);
   checkControlMembership(source, intent, known);
   checkControlCopies(source);
 }
 
-function checkPublication(paths: ReadonlySet<string>, entries: ReadonlyMap<string, ReturnType<typeof unpublishedDraftAbortMembership>[number]>,
+function checkPublication(source: FlatArchiveSource, entries: ReadonlyMap<string, ReturnType<typeof unpublishedDraftAbortMembership>[number]>,
   known: ReadonlySet<string>, intent: FlatStartCleanIntent) {
-  const publication = new Set(["profile/machine", ...["browser-roots.json", "profile-registry-version.json", "profiles.json", "profile-verifiers.json", "profile-pepper"].map(name => `profile/machine/${name}`)]);
-  for (const path of paths) {
+  const publication = new Set(["profile/machine", "profile/machine/browser-roots.json", "profile/machine/profile-registry-version.json",
+    "profile/machine/profiles.json", "profile/machine/authority-seal-key"]);
+  if (intent.phase !== "erasing" && (entries.has("profile/machine/profile-verifiers.json") || entries.has("profile/machine/profile-pepper"))) {
+    const marker = file(join(source.sourceStateRoot, "machine", "profile-registry-version.json"), "lock");
+    z.strictObject({ schemaVersion: z.literal(10) }).parse(JSON.parse(marker.bytes.toString("utf8")));
+    publication.delete("profile/machine/authority-seal-key");
+    publication.add("profile/machine/profile-verifiers.json");
+    publication.add("profile/machine/profile-pepper");
+  }
+  for (const path of entries.keys()) {
     if (intent.phase !== "erasing" && publication.has(path)) {
       const member = entries.get(path);
       if (member === undefined || member.directory !== (path === "profile/machine")

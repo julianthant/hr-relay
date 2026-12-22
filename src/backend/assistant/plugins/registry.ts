@@ -1,3 +1,5 @@
+import type { PayPathFilingResult, PayPathFilingTarget } from "../paypath-filing-evidence.js";
+import type { AssistantSmartHrLookupResult } from "../ucpath-check-evidence.js";
 import { z } from "zod";
 import type { CrossDateSearchPage, CrossDateSearchQueryInput, CrossDateSearchResult } from "../../../models/dashboard/search.js";
 import type { RunDetailWire } from "../../../models/dashboard/run-detail.js";
@@ -26,6 +28,8 @@ export interface AssistantPluginDeps {
   search(query: CrossDateSearchQueryInput): CrossDateSearchPage;
   runDetail(runId: string): RunDetailWire;
   ucpathCheckResult(runId: string, expectedVersion: number): z.output<typeof UcpathCheckResult> | null;
+  payPathFiling?(runId: string, expectedVersion: number, target: z.output<typeof PayPathFilingTarget>): z.output<typeof PayPathFilingResult>;
+  smartHrLookupResult?(runId: string, expectedVersion: number): z.output<typeof AssistantSmartHrLookupResult> | null;
   onbaseLookupResult?(runId: string, expectedVersion: number): OnbaseLookupResultValue | null;
   runReferenceLabel(runId: string, expectedVersion: number): string;
   navigationPerson?(runId: string, expectedVersion?: number): Extract<AssistantDataTarget, { kind: "person" }>;

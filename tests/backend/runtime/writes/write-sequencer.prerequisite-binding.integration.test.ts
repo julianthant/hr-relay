@@ -1,0 +1,192 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { afterEach, describe, it } from "vitest";
+import { StepOmissionsSchema } from "../../../../src/models/workflow/step-omission.js";
+import { rebuildCommitInput } from "../../../../src/backend/runtime/writes/write-resolution-binding.js";
+import type { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
+import { WriteIntentRecordSchema } from "../../../../src/rules/write-safety/write-safety.js";
+import { prerequisiteWriteFixture } from "../../../support/fixtures/write-prerequisite-fixtures.js";
+import {
+  absentProbeEvidence, unknownProbeVerdict, WRITE_FIXTURE_EID, WRITE_FIXTURE_RUN_ID,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureTransactionNode } from "../../../support/fixtures/write-sequencer-descriptors.js";
+import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
+import { attemptingIntentFixture } from "../../../support/helpers/backend/write-sequencer-intent.js";
+
+const { cleanup, roundTrip, parkedIntent, resolutionCommand } = createParkedWriteRoundTripTestWorld();
+const OTHER_EID = "10000002";
+const receipt = { transactionId: "T123456", documentNumber: WRITE_FIXTURE_EID };
+afterEach(cleanup);
+
+function substituteCheckpoint(database: AuthorityDatabase) {
+  const { runCheckpoints, runs } = database.authority;
+  const run = runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(run);
+  const { workflow, itemId, attempt } = run.envelope;
+  const original = runCheckpoints.listByAttempt(workflow, itemId, "eligible", attempt).at(-1);
+  assert.ok(original);
+  assert.equal(runCheckpoints.insert({ ...original, claimGeneration: Number(original.claimGeneration) + 1,
+    output: { ...original.output, value: { eid: OTHER_EID } } }).state, "inserted");
+}
+
+async function prerequisiteWorld(replay: "checkpoint" | "always-rerun") {
+  const source = { eid: String(WRITE_FIXTURE_EID) };
+  const { commit, descriptor } = prerequisiteWriteFixture(replay, () => source.eid);
+  const h = await roundTrip(descriptor, undefined, descriptor, commit);
+  const request = (type: "recheck-write" | "resolve-write-absent", runId: string = WRITE_FIXTURE_RUN_ID) => {
+    const intent = parkedIntent(h.database);
+    const run = h.database.authority.runs.get(runId);
+    assert.ok(run?.lifecycle.state === "parked-write" && intent.status === "parked");
+    assert.equal(h.kernel.execute(resolutionCommand(type, { runId: run.envelope.runId, expectedVersion: run.version,
+      writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {})).state, "applied");
+    h.world.events.length = 0;
+  };
+  return { h, source, descriptor, request };
+}
+
+async function parkedRetry(manual: boolean) {
+  const { h, request } = await prerequisiteWorld(manual ? "always-rerun" : "checkpoint");
+  const omitted = manual ? StepOmissionsSchema.parse([{ step: "eligible", facts: {} }]) : undefined;
+  h.enqueue(undefined, 1, omitted);
+  h.world.probeResults.push(new Error("Synthetic read failure before the first fence"));
+  assert.equal((await h.resume()).outcomes[0]?.state, "failed");
+  const { runs, runCheckpoints } = h.database.authority;
+  const failed = runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(failed?.lifecycle.state === "terminal");
+  const { workflow, itemId, runId } = failed.envelope;
+  const original = runCheckpoints.listByRunAttempt(workflow, itemId, runId, 1).find(row => row.nodeId === "eligible");
+  assert.ok(original);
+  assert.equal(original.assertion?.step, manual ? "eligible" : undefined);
+  const retry = h.kernel.execute({ commandId: randomUUID(), requestedBy: "local-operator", source: "dashboard", family: "run", type: "retry",
+    requestedAt: h.clock.now().toISOString(), target: { runId, expectedVersion: failed.version } });
+  assert.equal(retry.state, "applied");
+  const next = runs.listByWorkflow(workflow).find(row => row.envelope.retryOf === runId);
+  assert.ok(next);
+  h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
+  h.world.afterCommitClickBeforeTaskSettlement = async () => { throw new Error("Synthetic lost save response"); };
+  assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+  delete h.world.afterCommitClickBeforeTaskSettlement;
+  assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
+  const nextRunId = next.envelope.runId;
+  assertRetryCheckpoint(h.database, { nextRunId, runId, manual });
+  return { h, request, runId: nextRunId };
+}
+
+function assertRetryCheckpoint(database: AuthorityDatabase, { nextRunId, runId, manual }: { nextRunId: string; runId: string; manual: boolean }) {
+  const { timelineEvents, runCheckpoints } = database.authority;
+  const events = timelineEvents.page({ runId: nextRunId, limit: 100 });
+  const retained = events.find(({ payload }) => (payload.kind === "checkpoint-recorded" || payload.kind === "checkpoint-replayed")
+    && payload.checkpoint.nodeId === "eligible")?.payload;
+  assert.ok(retained?.kind === "checkpoint-recorded" || retained?.kind === "checkpoint-replayed");
+  assert.equal(retained.kind, manual ? "checkpoint-recorded" : "checkpoint-replayed");
+  assert.equal(retained.checkpoint.runId, manual ? nextRunId : runId);
+  if (manual) assert.equal(runCheckpoints.get(retained.checkpoint)?.assertion?.step, "eligible");
+}
+
+describe("a write keeps the prerequisites of its original attempt", () => {
+  it("settles Saved on a retry with an earlier run's checkpoint prerequisite and submits nothing again", async () => {
+    const { h, request, runId } = await parkedRetry(false);
+    request("recheck-write", runId);
+    h.world.probeResults.push({ state: "present", proof: receipt });
+    const resumed = (await h.resume()).outcomes[0];
+    const intent = parkedIntent(h.database);
+    assert.equal(resumed?.state, "done", intent.status === "parked" ? intent.message : "Expected the run to finish.");
+    assert.equal(intent.status, "committed");
+    assert.equal(intent.generation, 1);
+    assert.deepEqual(h.world.events, ["probe"]);
+  });
+
+  it("permits Not saved after a retry records the prerequisite marked done by hand in an earlier run", async () => {
+    const { h, request, runId } = await parkedRetry(true);
+    request("resolve-write-absent", runId);
+    h.world.commitOutput = receipt;
+    h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
+    const resumed = (await h.resume()).outcomes[0];
+    const intent = parkedIntent(h.database);
+    assert.equal(resumed?.state, "done", intent.status === "parked" ? intent.message : "Expected the run to finish.");
+    assert.equal(intent.status, "committed");
+    assert.equal(intent.generation, 2);
+    assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
+  });
+
+  it.each(["checkpoint", "always-rerun"] as const)("parks Not saved without a read when a %s prerequisite was substituted", async replay => {
+    const { h, source, request } = await prerequisiteWorld(replay);
+    assert.equal((await h.park()).outcomes[0]?.state, "parked-write");
+    const intent = parkedIntent(h.database);
+    const attempts = h.database.authority.writeAttempts.listByIntent(intent.writeIntentId);
+    if (replay === "checkpoint") substituteCheckpoint(h.database);
+    else source.eid = OTHER_EID;
+    request("resolve-write-absent");
+    h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
+
+    assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+
+    assert.deepEqual(h.world.events.filter(event => !event.startsWith("read:")), []);
+    assert.equal(h.world.probeResults.length, 1);
+    const after = parkedIntent(h.database);
+    assert.ok(after.status === "parked" && after.recheck === undefined);
+    assert.equal(after.parkedCode, "unknown");
+    assert.equal(after.message, "Relay could not confirm what the original attempt tried to write, so it did not check. The write stays parked.");
+    assert.equal(after.generation, intent.generation);
+    assert.deepEqual(h.database.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
+  });
+
+  it.each(["checkpoint", "always-rerun"] as const)("permits the Not saved retry when a %s prerequisite is unchanged", async replay => {
+    const { h, request } = await prerequisiteWorld(replay);
+    assert.equal((await h.park()).outcomes[0]?.state, "parked-write");
+    const { writeIntentId } = parkedIntent(h.database);
+    request("resolve-write-absent");
+    delete h.world.commitThrows;
+    h.world.commitOutput = receipt;
+    h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
+
+    assert.equal((await h.resume()).outcomes[0]?.state, "done");
+
+    const settled = parkedIntent(h.database);
+    assert.ok(settled.status === "committed");
+    assert.equal(settled.generation, 2);
+    assert.equal(h.database.authority.writeAttempts.listByIntent(writeIntentId).length, 2);
+    assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
+  });
+
+  it("rechecks with the original prerequisite when a backdated one was recorded between the fence and the park", async () => {
+    const { h, request } = await prerequisiteWorld("checkpoint");
+    h.world.afterCommitClickBeforeTaskSettlement = async () => {
+      h.clock.advanceWall(1);
+      substituteCheckpoint(h.database);
+      throw new Error("Save response lost");
+    };
+    assert.equal((await h.park(false)).outcomes[0]?.state, "parked-write");
+    request("recheck-write");
+    h.world.probeResults.push(unknownProbeVerdict(h.clock.now().toISOString()));
+    assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+    request("recheck-write");
+    h.world.probeResults.push({ state: "present", proof: receipt });
+
+    const resumed = (await h.resume()).outcomes[0];
+    const settled = parkedIntent(h.database);
+    assert.equal(resumed?.state, "done", settled.status === "parked" ? settled.message : "Expected the run to finish.");
+
+    assert.deepEqual(h.world.events, ["probe"]);
+    assert.equal(settled.status, "committed");
+  });
+
+  it.each(["attempting", "parked"] as const)("reads the recorded history once for every prerequisite of an %s write", async status => {
+    const { h, descriptor } = await prerequisiteWorld("checkpoint");
+    await h.park();
+    const { authority } = h.database;
+    const run = authority.runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.ok(run);
+    const intent = status === "parked" ? parkedIntent(h.database)
+      : WriteIntentRecordSchema.parse(attemptingIntentFixture(WRITE_FIXTURE_RUN_ID).intent);
+    let pages = 0;
+    const timelineEvents = { page: (request: Parameters<typeof authority.timelineEvents.page>[0]) => {
+      pages += 1;
+      return authority.timelineEvents.page(request);
+    } };
+    const { runCheckpoints, gateResults, runs } = authority;
+    assert.deepEqual(rebuildCommitInput({ runCheckpoints, gateResults, runs, timelineEvents }, descriptor,
+      writeFixtureTransactionNode(descriptor), { run, intent, originalAttempt: true }), { eid: WRITE_FIXTURE_EID });
+    assert.equal(pages, 1);
+  });
+});

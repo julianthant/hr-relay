@@ -6,6 +6,7 @@ import { runQueuedSpanEvent } from "../../../runs/commands/run-queued-span.js";
 import { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import { reconcileStartupCrash } from "../../../runs/lifecycle/startup-crash-recovery.js";
 import { activeSettingsRuntimeIdentity, readBootSettings, startSettingsKeepAwake } from "../../../runtime/settings/settings-runtime.js";
+import { observeCredentialPresence } from "../../../storage/configuration/credential-store.js";
 import { createDuoCredentialStore } from "../../../storage/configuration/duo-credential-store.js";
 import { createTimelineEmitter } from "../../../storage/events/timeline-emitter.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../storage/source-closure.js";
@@ -75,6 +76,7 @@ export function runtimeSettings(options: { input: DashboardComposeInput; startup
   const protectedSecrets = { read: () => { assertCurrent(); const result = context.protectedSecrets.read(); assertCurrent(); return result; } };
   const settingsBoundary = composeSettings({ database, readLanes, hostFacts, clock, active: activeSettingsRuntimeIdentity,
     environment: env, credentials: protectedSettingsAuthority,
+    readProtectedPresence: () => observeCredentialPresence(protectedSettingsAuthority, admission),
     ...(settingsProcesses === undefined ? {} : { readProtectedSettings: () => settingsProcesses.read() }),
     runtimeStoragePair,
     resolveSettings: settings => { assertCurrent(); const result = context.resolveSettings(settings); assertCurrent(); return result; }, assertCurrent,

@@ -179,6 +179,7 @@
     "src/models/systems/ucpath/read-pending-termination-set.ts",
     "src/models/systems/ucpath/read-transaction-findings.ts",
     "src/models/systems/ucpath/search-person-org.ts",
+    "src/models/systems/ucpath/search-transactions.ts",
     "src/models/systems/ucpath/stage-paypath-work-study.ts",
     "src/models/systems/ucpath/stage-pending-termination-sweep.ts",
     "src/models/systems/ucpath/stage-termination.ts",
@@ -192,6 +193,7 @@
     "src/models/workflows/separations/match-separation-subject.ts",
     "src/models/workflows/separations/verify-identity-approval.ts",
     "src/models/workflows/separations/verify-termination-receipt.ts",
+    "src/models/workflows/ucpath-transaction-lookup/input.ts",
     "src/models/workflows/work-study/input.ts",
     "src/models/workflows/work-study/read-transaction-plan.ts",
     "src/workflows/person-lookup/workflow.ts",
@@ -522,7 +524,6 @@
         "tests/dashboard/surfaces/shell/onboarding-model.duo.test.ts",
         "tests/dashboard/surfaces/shell/onboarding-model.restart.test.ts",
         "tests/dashboard/surfaces/shell/onboarding-model.test.ts",
-        "tests/dashboard/surfaces/shell/onboarding.signup-served.integration.test.ts",
         "tests/dashboard/surfaces/shell/onboarding.test.ts",
         "tests/scripts/profiles/seed-copy.integration.test.ts",
         "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts",
@@ -840,13 +841,6 @@
       "sha256": "c879083532fe05d2db546440fe19e8c56503e3179536c7aa905abbc3987df4c0",
       "paths": [
         "tests/backend/app/composition/dashboard/profile-session-routes.login-change.integration.test.ts"
-      ]
-    },
-    {
-      "rule": "account-email",
-      "sha256": "cbb7718f6d5b016767af1fbd50931910a12bad46b4ea1a2c232d91622a4b665b",
-      "paths": [
-        "tests/dashboard/surfaces/shell/onboarding.signup-served.integration.test.ts"
       ]
     },
     {

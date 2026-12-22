@@ -156,12 +156,17 @@ describe("Onboarding reference spreadsheet check", () => {
     const crm = steps.find(step => step.key === "crm-data");
     assert.ok(crm);
     assert.equal(crm.state, "blocked");
-    assert.deepEqual(crm.members.filter(member => member.label === "Check reference spreadsheets")
-      .map(member => [member.nodeId, member.additionalNodeIds, member.state]), [
-      ["reference-fields-start", ["reference-fields-crm-source", "reference-fields-hire-plan"], "pending"],
+    assert.deepEqual(crm.members.filter(member => member.nodeId?.startsWith("reference-fields-"))
+      .map(member => [member.nodeId, member.label, member.additionalNodeIds, member.state]), [
+      ["reference-fields-start", "Check reference spreadsheets: Read and validate hire data", undefined, "done"],
+      ["reference-fields-crm-source", "Check reference spreadsheets: Read CRM hire data", undefined, "done"],
+      ["reference-fields-hire-plan", "Check reference spreadsheets: Validate hire data", undefined, "pending"],
     ]);
     assert.deepEqual(steps.flatMap(step => step.members.filter(member => member.nodeId?.startsWith("reference-field-review-"))
-      .map(member => [step.key, member.nodeId, member.state])), [["crm-data", "reference-field-review-crm-source", "blocked"]]);
+      .map(member => [step.key, member.nodeId, member.state])), [
+      ["crm-data", "reference-field-review-start", "skipped"],
+      ["crm-data", "reference-field-review-crm-source", "blocked"],
+    ]);
     assert.equal(detail.timeline.events.find(event => event.native?.nodeId === "reference-field-review-crm-source")?.categoryKey, "crm-data");
     const pipeline = projection.queueSurface(root.envelope.runId)?.pipeline;
     assert.ok(pipeline);

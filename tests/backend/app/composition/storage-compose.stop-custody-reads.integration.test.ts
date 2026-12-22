@@ -11,7 +11,7 @@ type Custody = ReturnType<AuthorityDatabase["custody"]["readProfileResourceCusto
 async function shutdownWith(closureReading: (reading: Custody, index: number) => Custody) {
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-16T08:00:00.000Z"));
   const runtime = composeProfileRuntime({ admission: f.machine, clock, hostFacts: { primaryDisplay: null } });
-  const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+  const active = runtime.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
   if (active.state !== "active") throw new Error("genuine session required");
   const database = runtime.storage.selectedContext(active.token).database;
   const read = database.custody.readProfileResourceCustody.bind(database), readings = { all: 0, closure: 0 };

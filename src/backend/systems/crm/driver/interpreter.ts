@@ -1,3 +1,4 @@
+import { readOathWitnessOnRecord } from "./oath-operation.js";
 import { CrmDiscoveredRecordSchema, CrmRecordIdentityDriftError, type CrmDiscoveredRecord } from "../../../../models/systems/crm/search-onboarding-records.js";
 import type { Page } from "playwright";
 import { recordBrowserAction } from "../../browser-shared/action-notes.js";
@@ -6,6 +7,7 @@ import { matchesExactPersonName } from "../../../../rules/matching/name-match.js
 import { CrmReadOnboardingDates, PersonLookupCrmDatesCheckError } from "../../../../models/systems/crm/read-onboarding-dates.js";
 import { CrmReadOnboardingRecord, ReadOnboardingRecordOutputSchema } from "../../../../models/systems/crm/read-onboarding-record.js";
 import { EidSchema } from "../../../../rules/identity/ids.js";
+import type { Eid } from "../../../../rules/identity/ids.js";
 import { directIdentifierDisplay } from "../../../../rules/redaction/redaction.js";
 import { CRM_ONBOARDING_DISPLAYED_EID, CrmOnboardingDatesReadSchema, CrmOnboardingDriverSchema, CrmOnboardingRecordReadSchema, CrmSubjectBindingSchema } from "../../../../models/ui/crm-onboarding.js";
 import type { CrmOnboardingDatesRead, CrmOnboardingDriver, CrmOnboardingRecordRead } from "../../../../models/ui/crm-onboarding.js";
@@ -291,6 +293,16 @@ async function discoverRecords(assertCurrent: () => void, page: Page, input: Rea
 export function createCrmOnboardingDriver(assertCurrent: () => void, page: Page): CrmOnboardingDriver {
   return Object.freeze(CrmOnboardingDriverSchema.parse({
     system: "crm",
+    async readOathWitness(input: { emplId: Eid; expectedName?: string }) {
+      const resolution = await resolveExactCrmOnboardingRecord(assertCurrent, page, { eid: input.emplId, ...(input.expectedName === undefined ? {} : { name: input.expectedName }) });
+      if (resolution.state === "absent") return {
+        binding: CrmSubjectBindingSchema.parse({ state: "absent-query", expectedEid: input.emplId, queriedEid: input.emplId }),
+        output: { state: "no-record" as const, emplId: input.emplId },
+      };
+      const output = await readOathWitnessOnRecord(assertCurrent, page, resolution.record, input.expectedName);
+      return { binding: CrmSubjectBindingSchema.parse({ state: "displayed-record", observationId: CRM_ONBOARDING_DISPLAYED_EID,
+        expectedEid: input.emplId, observedEid: resolution.record.observedEid }), output };
+    },
     findDocumentRecord: (input: CrmDocumentSubject) => findCrmDocumentRecordOnPage(assertCurrent, page, input),
     readIdocs: (input: CrmIdocsReadInput) => readCrmIdocsOnPage(assertCurrent, page, input),
     readHireData: (input: Readonly<{ email: string }>) => readCrmHireDataOnPage(assertCurrent, page, input.email),

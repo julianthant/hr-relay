@@ -110,6 +110,18 @@ it("signout revokes, clears tokens and forgets client and host so the return sig
 it("local signout is confirmed separately from unconfirmed revocation", async () => {
   const f = await chatGptFixture(); try { await f.connected(); f.setRevocation(503); assert.deepEqual(await f.service.signOut(), { state: "signed-out", remoteRevocation: "unconfirmed" }); assert.deepEqual(f.service.readAccount(), { state: "signed-out" }); } finally { await f.cleanup(); }
 });
+it("local signout reports unconfirmed revocation when discovery fails", async () => {
+  const f = await chatGptFixture();
+  try {
+    await f.connected();
+    const before = f.calls.length;
+    f.setDiscovery({ id_token_signing_alg_values_supported: [] });
+    assert.deepEqual(await f.service.signOut(), { state: "signed-out", remoteRevocation: "unconfirmed" });
+    assert.deepEqual(f.calls.slice(before).map(call => new URL(call.url).pathname), ["/.well-known/openid-configuration"]);
+    assert.deepEqual(f.service.readAccount(), { state: "signed-out" });
+    assert.equal(f.repository.read()?.session, null);
+  } finally { await f.cleanup(); }
+});
 it("returning sign-in rejects changed callback client and signed subject", async () => {
   const f = await chatGptFixture(); try {
     await f.connected(); const wrong = await f.service.signIn({ usePlan: true }); await f.callback(wrong, { client_id: "oaiapp_other" }); await assert.rejects(wrong.completion, { code: "CHATGPT_AUTH_INVALID" });

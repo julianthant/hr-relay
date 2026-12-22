@@ -23,6 +23,7 @@ export const ASSISTANT_ERRORS = Object.freeze({
   ASSISTANT_CHAT_LIMIT: catalogEntry("Delete an old chat before starting another.", EmptyParametersSchema),
   ASSISTANT_HISTORY_FULL: catalogEntry("Chat history is full. Delete an old chat.", EmptyParametersSchema),
   ASSISTANT_CONVERSATION_STALE: catalogEntry("This chat changed elsewhere and was reloaded.", EmptyParametersSchema),
+  ASSISTANT_EARLIER_MESSAGE_RECEIVED: catalogEntry("Your earlier message was received. Send again only if you want to send it a second time.", EmptyParametersSchema),
   ASSISTANT_OUTCOME_UNKNOWN: catalogEntry("It is unclear whether this finished. Check before asking again.", EmptyParametersSchema),
   ASSISTANT_CONVERSATION_BUSY: catalogEntry("This chat is still waiting for a reply.", EmptyParametersSchema),
   ASSISTANT_ATTACHMENT_UNSUPPORTED: catalogEntry("This file type can’t be attached. Use an image, PDF, text or spreadsheet.", EmptyParametersSchema),

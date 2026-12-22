@@ -15,6 +15,7 @@ import { CommandResultSchema, DashboardCommandRequestSchema, type DashboardComma
 import { MOCK_WORKFLOW_COMPOSITION, servedLogsComposition } from '../../support/helpers/dashboard/mock-world/workflow-composition.js';
 import { serveRunPanel, streamingRunPanel } from '../../support/helpers/dashboard/serve-run-panel.js';
 import { createFixtureBff } from '../../support/helpers/dashboard/fixture-bff.js';
+import { FIXTURE_DUO_KEYS } from '../../support/helpers/dashboard/profiles/fixture-profile-setup.js';
 
 Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 Reflect.set(globalThis, 'ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -167,7 +168,8 @@ async function assertRetainedConfirmationInert(input: { run: QueueRun; destinati
   assert(other);
   const target = destination === 'other-run' ? `&run=${other.runId}` : '';
   await act(async () => {
-    assert.deepEqual(window.history.state, { hrDashboardRouteCursor: 0 });
+    assert.deepEqual(window.history.state, { hrDashboardRouteCursor: 0,
+      hrDashboardLaunchOwner: `${FIXTURE_DUO_KEYS.profileId}:${String(FIXTURE_DUO_KEYS.epoch)}` });
     window.history.pushState({ hrDashboardRouteCursor: 1 }, '', `/?day=${FIXTURE_DAY_WIRE.day}${target}&section=logs`);
     window.dispatchEvent(new PopStateEvent('popstate'));
     await new Promise(resolve => setTimeout(resolve, 20));

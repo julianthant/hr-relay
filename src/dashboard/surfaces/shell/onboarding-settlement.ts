@@ -3,7 +3,6 @@ import type { PublicProfileState } from "../../../models/profiles/public-profile
 import type { DashboardClient } from "../../client/index.js";
 import { closureUncertain, failedState, heldLogout, type PendingLogout } from "./onboarding-profile-state.js";
 
-const PAGE_REFUSALS = new Set<string>(["DASHBOARD_FRONTEND_NOT_OWNED", "PROFILE_SESSION_STALE"]);
 
 export type SessionSettlement = { client: DashboardClient; state?: PublicProfileState; failure: boolean; gate?: boolean;
   signInRefusal?: Extract<PublicProfileState, { state: "refused" }> };
@@ -46,13 +45,13 @@ export function sessionView(settlement: SessionSettlement | undefined, client: D
   const { state, signInRefusal } = owned;
   const active = state?.state === "active" ? state : undefined;
   const onboarding = state?.state === PROFILE_ONBOARDING_STATE ? state : undefined;
-  const refusal = owned.gate === true && state?.state === "refused" && PAGE_REFUSALS.has(state.code) ? state.code : undefined;
+  const refusal = owned.gate === true && state?.state === "refused" ? state.code : undefined;
   return { state, failure: owned.failure === true, active, onboarding, refusal, signInRefusal };
 }
 
 export function waitFlags(state: PublicProfileState | undefined, failure: boolean) {
   const loggingOut = heldLogout(state) !== undefined;
   const recovering = failure && state === undefined || closureUncertain(state);
-  const awaitingSession = recovering || loggingOut || state !== undefined && (failedState(state) || state.state === "signed-out" && state.resumable === true);
+  const awaitingSession = recovering || loggingOut;
   return { awaitingSession, loggingOut, pendingLogout: state?.state === "cancelling" ? state.operationId : undefined, recovering };
 }

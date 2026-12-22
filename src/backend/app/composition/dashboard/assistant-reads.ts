@@ -1,3 +1,5 @@
+import { readPayPathFiling } from '../../../assistant/paypath-filing-evidence.js';
+import { ucpathTransactionLookupWorkflow } from '../../../../workflows/ucpath-transaction-lookup/workflow.js';
 import { assistantPersonTarget } from '../../../assistant/replies.js';
 import { CrossDateSearchQuerySchema, SearchCoverageSchema } from '../../../../models/dashboard/search.js';
 import { buildRunDetail, type RunDetailQueryDeps } from '../../../runs/queries/run-detail.js';
@@ -14,6 +16,7 @@ import type { RunRecordService } from '../../../runs/lifecycle/run-record-servic
 import type { RunRecord } from '../../../../models/run/record.js';
 import { PersonLookupCanonicalInput, personLookupWorkflow } from '../../../../workflows/person-lookup/workflow.js';
 import { ucpathCheckWorkflow } from '../../../../workflows/ucpath-check/workflow.js';
+import { workStudyWorkflow } from '../../../../workflows/work-study/workflow.js';
 import { directIdentifierDisplay } from '../../../../rules/redaction/redaction.js';
 import { parseCanonicalInputSnapshot } from '../../../../models/workflow/canonical-input.js';
 import { searchPartitionDay } from '../../../../models/dashboard/search-calendar.js';
@@ -23,7 +26,7 @@ import { hasProtectedSubject, protectedSubjectDisplay } from '../../../runs/star
 import { OnbaseLookupResult } from '../../../../models/systems/onbase/read-documents.js';
 import { deriveSchemaHash, schemaBoundValueSchema } from '../../../../models/validation/schema-bound-value.js';
 import { onbaseLookupWorkflow } from '../../../../workflows/onbase-lookup/workflow.js';
-import { readUcpathCheckResult } from '../../../assistant/ucpath-check-evidence.js';
+import { readSmartHrLookupResult, readUcpathCheckResult } from '../../../assistant/ucpath-check-evidence.js';
 
 export function liveAssistantRun(runs: Pick<RunRecordService, 'read'>, runId: string): RunRecord | undefined {
   const found = runs.read(runId);
@@ -86,6 +89,13 @@ function lookupRuns(options: Parameters<typeof createAssistantPluginDeps>[0], ei
       status: row.lifecycle.state === 'terminal' ? row.lifecycle.outcome : row.lifecycle.state, label: label(row) }));
 }
 
+function readWhileCurrent<T>(options: Readonly<{ assertCurrent(): void }>, read: () => T): T {
+  options.assertCurrent();
+  const value = read();
+  options.assertCurrent();
+  return value;
+}
+
 export function createAssistantPluginDeps(options: Readonly<{
   database: Pick<AuthorityDatabase, 'authority' | 'withAuthorityReadSnapshot'>;
   runDetail: RunDetailQueryDeps;
@@ -99,7 +109,7 @@ export function createAssistantPluginDeps(options: Readonly<{
   facts: () => AssistantWorkflowFacts;
   assertCurrent(): void;
 }>): AssistantPluginDeps {
-  const current = <T>(read: () => T): T => { options.assertCurrent(); const value = read(); options.assertCurrent(); return value; };
+  const current = <T>(read: () => T): T => readWhileCurrent(options, read);
   const { clock } = options;
   const label = (row: RunRecord) => assistantRunLabel(row, () => options.facts().facts.find(fact => fact.id === row.envelope.workflow)?.label ?? row.envelope.workflow);
   return {
@@ -119,6 +129,10 @@ export function createAssistantPluginDeps(options: Readonly<{
     runDetail: runId => current(() => buildRunDetail(options.runDetail, runId)),
     ucpathCheckResult: (runId, expectedVersion) => current(() => options.database.withAuthorityReadSnapshot(() =>
       readUcpathCheckResult(options.database.authority, versionedAssistantRun(options.runs, runId, expectedVersion), ucpathCheckWorkflow))),
+    payPathFiling: (runId, expectedVersion, target) => current(() => options.database.withAuthorityReadSnapshot(() =>
+      readPayPathFiling(workStudyWorkflow, options.database.authority, versionedAssistantRun(options.runs, runId, expectedVersion), target))),
+    smartHrLookupResult: (runId, expectedVersion) => current(() => options.database.withAuthorityReadSnapshot(() =>
+      readSmartHrLookupResult(options.database.authority, versionedAssistantRun(options.runs, runId, expectedVersion), ucpathTransactionLookupWorkflow))),
     onbaseLookupResult: (runId, expectedVersion) => current(() => options.database.withAuthorityReadSnapshot(() =>
       readOnbaseLookupResult(options.database.authority, versionedAssistantRun(options.runs, runId, expectedVersion)))),
     notifications: actor => current(() => options.notifications().snapshot(actor)),
