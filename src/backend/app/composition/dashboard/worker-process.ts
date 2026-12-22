@@ -3,7 +3,7 @@ import { DEVELOPMENT_DEBUG_MIRROR_ENV, workerBootstrapEnvironment } from "../../
 import { backendEntry, workerExecArgv } from "../../host/backend-entry.js";
 import { currentBuildId, PARENT_BUILD_ID_ENV } from "../../../runtime/build-id.js";
 import { type ChildProcess } from "node:child_process";
-import { WorkerControlRefusal, type WorkerSetupRefusalCode } from "../../../../models/run/worker-control.js";
+import { WORKER_REQUEST_DEADLINE_MS, WorkerControlRefusal, type WorkerSetupRefusalCode } from "../../../../models/run/worker-control.js";
 import type { PreflightAdmission, PreflightAdmissionScope } from "../../../../rules/preflight/preflight-admission.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import { BrowserSessionIdSchema } from "../../../../rules/identity/ids.js";
@@ -16,8 +16,6 @@ import { RuntimeAdmission } from "../../../storage/admission/admission.js";
 import { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { claimFailure, createWorkerDemand, openWorkerSlots, prepareWorkerLaunch, type SignInHoldCancellationInput } from "./worker-process-capacity.js";
 import { profileCleanup, type WorkerCliLaunchSpec, type WorkerProcessSpawner } from "./worker-spawner.js";
-
-export const WORKER_REQUEST_DEADLINE_MS = 120_000;
 
 export interface WorkerPoolCompositionInput {
   readonly admission: RuntimeAdmission;

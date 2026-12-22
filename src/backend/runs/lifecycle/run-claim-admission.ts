@@ -5,7 +5,7 @@ import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.
 import { delegationGroupForChild } from "../../storage/sqlite/delegation-authority.js";
 import { finishedEmergencyContactFilingClaim } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { authenticateRootRun } from "../../storage/sqlite/delegation-root-authority.js";
-import { hasWriteAnswerAfterStop } from "../../storage/sqlite/write-answer-authority.js";
+import { hasWriteAnswerAfterStop, recordedFailure } from "../../storage/sqlite/write-answer-authority.js";
 import type { RuntimeConfigClaimToken } from "../../../models/config/runtime-generation.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 export function runRuntimeMatches(repositories:Pick<AuthorityRepositories,"runtimeConfig"|"settingsCurrent">,token:RuntimeConfigClaimToken):boolean {
@@ -42,7 +42,8 @@ export function delegatedCandidateEligible(repositories: AuthorityRepositories, 
   if (scoped === "refused") return false;
   if (scoped === "proved") {
     const target = resolveDescriptor?.(candidate.envelope.workflow);
-    return target?.version === candidate.envelope.descriptorVersion && target.contractFingerprint === candidate.envelope.contractFingerprint;
+    return recordedFailure(repositories, candidate) !== undefined
+      || target?.version === candidate.envelope.descriptorVersion && target.contractFingerprint === candidate.envelope.contractFingerprint;
   }
   authenticateRootRun(repositories, current);
   if (resolveDescriptor === undefined) throw new Error("delegation-dispatch-resolver-unavailable");
@@ -78,6 +79,7 @@ export function hasStoppedCascadeAncestor(repositories: AuthorityRepositories, c
 
 function eligibleLineage(repositories: AuthorityRepositories, candidate: RunRecord, ancestry: RunRecord[],
   resolveDescriptor: (workflow: string) => AnyWorkflowDescriptor | undefined): boolean {
+  const onlyEnds = recordedFailure(repositories, candidate) !== undefined;
   for (const [index, child] of ancestry.slice(0, -1).entries()) {
     const parent = ancestry[index + 1];
     if (parent === undefined) throw new Error("delegation-parent-unavailable");
@@ -86,7 +88,7 @@ function eligibleLineage(repositories: AuthorityRepositories, candidate: RunReco
     if (child === candidate && !group.children.some(member => member.child.envelope.runId === child.envelope.runId)) throw new Error("delegation-dispatch-membership-unavailable");
     if (parent.cancelRequested === true && manifest.policy.cascadeCancel !== "independent" && !hasWriteAnswerAfterStop(repositories, candidate)
       && (child.cancelRequested !== true || runClaim(child) !== undefined)) return false;
-    assertDispatchDefinition(parent, child, link, resolveDescriptor);
+    if (!onlyEnds) assertDispatchDefinition(parent, child, link, resolveDescriptor);
   }
   return true;
 }

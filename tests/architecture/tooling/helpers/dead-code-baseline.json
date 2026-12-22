@@ -1,7 +1,6 @@
 {
   "exports": {
     "src/backend/app/composition/dashboard/compose.ts": 1,
-    "src/backend/app/composition/dashboard/worker-process.ts": 1,
     "src/backend/app/composition/runtime-composition.ts": 2,
     "src/backend/app/composition/worker/run-resources.ts": 1,
     "src/backend/app/registries/workflow-registry.ts": 2,
@@ -227,9 +226,8 @@
     "src/models/write-safety/protected-input.ts": 1,
     "src/models/write-safety/unscoped-commit.ts": 1,
     "src/rules/activity/activity-volume.ts": 1,
-    "src/rules/commands/command-effects.ts": 1,
     "src/rules/commands/command-records.ts": 1,
-    "src/rules/commands/commands.ts": 5,
+    "src/rules/commands/commands.ts": 4,
     "src/rules/identity/ids.ts": 3,
     "src/rules/intake/header-discovery.ts": 3,
     "src/rules/kronos/separation-timecard.ts": 4,

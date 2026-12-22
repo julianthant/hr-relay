@@ -19,6 +19,7 @@ import {
 import type { NodeId, TaskId } from "../../../rules/identity/ids.js";
 import { RunRecordSchema } from "../../../models/run/record.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
+import { deriveFailureFingerprint } from "../../../rules/runs/failure-fingerprint.js";
 import { ErrorCatalogCodeSchema, failureCodeFromTaskCode, catalogCodeForThrown, type ErrorCatalogCode } from "../../../models/failures/error-catalog.js";
 import {
   CURRENT_DIAGNOSTIC_SAFETY_VERSION,
@@ -36,19 +37,6 @@ function writeAuthorityReasonFrom(error: unknown): WriteAuthorityReason | undefi
     current = current.cause;
   }
   return undefined;
-}
-
-export function deriveFailureFingerprint(input: Readonly<{
-  workflowId: string;
-  nodeId?: string;
-  taskId?: string;
-  code: string;
-}>): string {
-  const nodePart = input.nodeId === undefined ? "absent-node" : input.nodeId;
-  const taskPart = input.taskId === undefined ? "absent-task" : input.taskId;
-  return FailureFingerprintSchema.parse(sha256Hex(
-    `hrauto:failure-class:v1\0${input.workflowId}\0${nodePart}\0${taskPart}\0${input.code}`,
-  ));
 }
 
 function subjectEvidence(subject: string) {

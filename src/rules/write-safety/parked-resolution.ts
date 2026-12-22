@@ -1,4 +1,5 @@
 import type { AnyCommitTaskContract } from "../../models/task/task-contract.js";
+import { WORKER_REQUEST_DEADLINE_MS } from "../../models/run/worker-control.js";
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type AbsentEvidence, type ParkedWriteResolutionBinding, type WriteIntentRecord } from "./write-safety.js";
 import { CommandAuditRecordSchema, type CommandRequest } from "../commands/commands.js";
 import { parseCommand } from "../commands/parse-command.js";
@@ -37,6 +38,11 @@ export function authenticateParkedWriteRecheck(intentInput: unknown, attemptInpu
   if (auditMismatch() || targetMismatch() || attemptMismatch()) throw new ParkedWriteAuditMismatchError("parked-write-recheck-binding-mismatch");
   authenticateResult(audit, intent.runId, command.commandId, request.expectedRunVersion);
   return { intent, attempt, command, audit };
+}
+
+export function isRunningParkedCheck(check: CommandRequest, writeAttemptId: string, now: string): boolean {
+  return check.family === "worker-browser" && check.type === "check-parked-write" && check.target.writeAttemptId === writeAttemptId
+    && Date.parse(now) - Date.parse(check.requestedAt) < WORKER_REQUEST_DEADLINE_MS;
 }
 
 export function confirmsSavedWrite(command: CommandRequest): boolean {

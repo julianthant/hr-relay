@@ -13,7 +13,7 @@ import { requireTrustRun } from "../../trust/run-reader.js";
 import { availableSections, runWorkflowAvailable } from "./availability.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { ActionDescriptorWireSchema } from "../../../../models/dashboard/actions.js";
-import { BATCH_STOPPED_HINT, MARK_READ_BACK_FAILED, IDENTITY_REVIEW_TEXT, SAVED_ANSWER_HINT, SAVED_STAYS_PARKED_HINT } from "../../decisions/decision-catalog.js";
+import { BATCH_STOPPED_HINT, MARK_READ_BACK_FAILED, IDENTITY_REVIEW_TEXT, SAVED_ANSWER_HINT, SAVED_STAYS_PARKED_HINT, savedRecordSystem } from "../../decisions/decision-catalog.js";
 
 import { identityDetail, identityReviewReason } from "./identity-gate-detail.js";
 import { identityGateRef, identityOptionRef, readIdentityGate, type IdentityGateFacts } from "./identity-gate-evidence.js";
@@ -158,7 +158,7 @@ function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord)
 function parkedWriteActions(
   authority: RunRecord,
   intent: Extract<WriteIntentRecord, { status: "parked" }>,
-  { canFileAgain, canMarkFailed, needsQueuedCheck, savedStaysParked, batchStopped }: Omit<ReturnType<typeof parkedPermissions>, "readBack"> & { needsQueuedCheck: boolean },
+  { canFileAgain, needsQueuedCheck, savedStaysParked, batchStopped }: Omit<ReturnType<typeof parkedPermissions>, "readBack"> & { needsQueuedCheck: boolean },
 ): unknown[] {
   const writeTarget = publicWriteTarget({ writeIntentId: intent.writeIntentId, intentGeneration: intent.generation,
     writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest, occurrenceKeyDigest: intent.idempotencyKeyDigest });
@@ -187,12 +187,12 @@ function parkedWriteActions(
           : `Relay reads ${intent.system}; submits nothing. It records your confirmation only if one record matches.`,
         confirmLabel: "It saved", tone: "neutral" } },
     ...(needsQueuedCheck ? [{ ...recheck, key: READ_BACK_CHECK_KEY, placement: ["review"] }] : []),
-    ...resolutionActions(authority, intent, writeTarget, { canFileAgain, canMarkFailed, batchStopped }),
+    ...resolutionActions(authority, intent, writeTarget, { canFileAgain, batchStopped }),
   ];
 }
 
 function resolutionActions(authority: RunRecord, intent: Extract<WriteIntentRecord, { status: "parked" }>,
-  writeTarget: ReturnType<typeof publicWriteTarget>, { canFileAgain, canMarkFailed, batchStopped }: { canFileAgain: boolean; canMarkFailed: boolean; batchStopped: boolean }) {
+  writeTarget: ReturnType<typeof publicWriteTarget>, { canFileAgain, batchStopped }: { canFileAgain: boolean; batchStopped: boolean }) {
   return [
     ...(canFileAgain ? [{
       key: "resolve-write-absent",
@@ -212,7 +212,7 @@ function resolutionActions(authority: RunRecord, intent: Extract<WriteIntentReco
       },
       writeTarget,
     }] : []),
-    ...(canMarkFailed ? [{
+    {
       key: "fail-read-back",
       label: MARK_READ_BACK_FAILED.label,
       intent: "destructive",
@@ -222,13 +222,13 @@ function resolutionActions(authority: RunRecord, intent: Extract<WriteIntentReco
       command: "fail-read-back",
       expectedVersion: authority.version,
       confirm: {
-        title: "End the run after a failed read-back",
-        body: "Files nothing. The write remains unresolved.",
+        title: "Mark the run as failed",
+        body: `Ends the run as failed. Relay cannot save this record again, so finish it in ${savedRecordSystem(intent.taskId)}.`,
         confirmLabel: MARK_READ_BACK_FAILED.label,
         tone: "destructive",
       },
       writeTarget,
-    }] : []),
+    },
   ];
 }
 
@@ -236,10 +236,10 @@ function parkedWriteActionsWithCheck(
   authority: RunRecord,
   intent: Extract<WriteIntentRecord, { status: "parked" }>,
   check: { state: "available"; target: ParkedWriteCheckTarget } | { state: "unavailable"; code: "PARKED_CHECK_UNAVAILABLE" },
-  { canFileAgain, canMarkFailed, readBack, savedStaysParked, batchStopped }: ReturnType<typeof parkedPermissions>,
+  { canFileAgain, readBack, savedStaysParked, batchStopped }: ReturnType<typeof parkedPermissions>,
 ): unknown[] {
   const serveHeldCheck = intent.taskId === "ucpath/create-termination" && check.state === "available";
-  return [...parkedWriteActions(authority, intent, { canFileAgain, canMarkFailed, savedStaysParked, batchStopped, needsQueuedCheck: readBack && !serveHeldCheck }), ...(!serveHeldCheck ? [] : [{
+  return [...parkedWriteActions(authority, intent, { canFileAgain, savedStaysParked, batchStopped, needsQueuedCheck: readBack && !serveHeldCheck }), ...(!serveHeldCheck ? [] : [{
       key: "check-parked-write", label: "Check again", detail: "Files nothing.",
       intent: "warning", icon: "resolve", placement: ["review"], kind: "command", command: "check-parked-write",
       expectedVersion: authority.version, checkTarget: check.target,

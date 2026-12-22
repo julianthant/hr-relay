@@ -137,7 +137,7 @@ describe.each(recoveries)("a proved absence that never reached its new save, rec
     assert.equal(parks.length, 2);
     const section = parkedSection(h);
     assert.equal(section.native?.eventId, parks[1]?.eventId);
-    assert.deepEqual(section.decision?.options.map(option => option.id), ["saved", "not-saved"]);
+    assert.deepEqual(section.decision?.options.map(option => option.id), ["saved", "not-saved", "mark-as-failed"]);
   });
 
   it("says that the new save never started", async () => {
@@ -189,7 +189,7 @@ describe.each(recoveries)("a crash between the look-up and the new save, recover
     assert.equal(intent.currentAttemptId, original.currentAttemptId);
     assert.equal(intent.recheck, undefined);
     assertInterruptedMessage(h);
-    assert.deepEqual(parkedSection(h).decision?.options.map(option => option.id), ["saved", "not-saved"]);
+    assert.deepEqual(parkedSection(h).decision?.options.map(option => option.id), ["saved", "not-saved", "mark-as-failed"]);
     answer(h, "resolve-write-absent");
     h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
     assert.equal((await h.resume()).outcomes[0]?.state, "done");
@@ -204,7 +204,7 @@ describe.each(recoveries)("a crash between the look-up and the new save, recover
     });
     assertInterruptedMessage(h);
     assert.equal(waitingSave(h).currentAttemptId, original.currentAttemptId);
-    assert.deepEqual(parkedSection(h).decision?.options.map(option => option.id), ["saved", "not-saved"]);
+    assert.deepEqual(parkedSection(h).decision?.options.map(option => option.id), ["saved", "not-saved", "mark-as-failed"]);
     answer(h, "resolve-write-absent");
     h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
     assert.equal((await h.resume()).outcomes[0]?.state, "done");
