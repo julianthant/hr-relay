@@ -106,7 +106,7 @@ it("shows a write settled by the operator's Saved answer as unknown in Records a
     actions: [{ ...saved, writeState: "operator-confirmed", proved: { ...saved.proved, proofSource: "operator-attestation" } }] });
   const rows = dailyRecordRows(run, { ...evidence, receipt });
   expect(rows).toMatchObject([{ outcome: "unknown", action: { system: "onbase", completion: "upload-verify", at: saved.proved.recordedAt } }]);
-  expect(dailyRecordsExportRows(rows)).toMatchObject([{ outcome: "unknown" }]);
+  expect(dailyRecordsExportRows(rows, () => "Example workflow")).toMatchObject([{ outcome: "unknown" }]);
 });
 
 it("refuses mismatched OnBase evidence without exposing raw identifiers or digests", () => {
