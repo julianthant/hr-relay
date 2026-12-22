@@ -66,9 +66,11 @@ describe("beat ⑤/⑥ — post-fence uncertainty durably parks (never done, nev
         await Promise.race([cancelled.promise, execution.then(() => { throw new Error("execution ended before input cancellation"); })]);
         await new Promise(resolve => setImmediate(resolve));
         assertRetained();
+        assert.deepEqual(order, []);
         finishInput.resolve();
         await disposing.promise;
         assertRetained();
+        assert.deepEqual(order, ["input settled"]);
       } finally {
         finishInput.resolve();
         finishDisposal.resolve();
