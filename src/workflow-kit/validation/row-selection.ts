@@ -84,11 +84,15 @@ export function readsRosterSelection(canonicalInput: z.ZodType): boolean {
   return inputIssue(canonicalInput, requirements.roster.input) === undefined;
 }
 
-export function assertRowSelection(descriptor: AnyWorkflowDescriptor): void {
+function assertCapturedRosterGate(descriptor: AnyWorkflowDescriptor): void {
   if (descriptor.workbookReference?.id === OCR_ROSTER_TYPE_ID && readsRosterSelection(descriptor.canonicalInput)
     && !descriptorRuntimeNodes(descriptor).some(node => node.kind === "gate" && node.id === WORKSHEET_ROW_CHOICE_GATE)) {
     throw new Error(`workflow ${descriptor.id} captures an employee roster but has no "${WORKSHEET_ROW_CHOICE_GATE}" gate for conflicting rows`);
   }
+}
+
+export function assertRowSelection(descriptor: AnyWorkflowDescriptor): void {
+  assertCapturedRosterGate(descriptor);
   for (const node of descriptorRuntimeNodes(descriptor)) {
     if (node.kind !== "gate" || !rowGates.has(node.id)) continue;
     const declaration = findGateDecision(descriptor.id, node.id);

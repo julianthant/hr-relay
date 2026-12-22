@@ -384,10 +384,10 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
       assert.equal(result.state, "parked-gate"); assert.equal(downloads, 0);
       const parked = f.db.authority.runs.get(runId); assert.ok(parked);
       const choices = buildRunWorkbookSection(f.db.authority, parked).referenceChoices; assert.equal(choices?.length, 2); assert.ok(choices);
-      for (const choice of choices) {
+      choices.forEach(choice => {
         const table = choice.resolution.state === "available" ? choice.resolution.decision?.options[0]?.input : undefined;
         assert.ok(table?.kind === "candidate" && table.table.typed?.label === "Enter row number" && table.table.rows.every(row => row.rowNumber !== undefined), "each ambiguous pick serves a typed row number");
-      }
+      });
       assertMismatchedRunRefusesRowChoices({ database: h.database, kernel: h.kernel, clock: f.clock }, descriptor, parked);
       const checkpoint = f.db.authority.runCheckpoints.latest(descriptor.id, entry.itemId, "document-rows"); assert.ok(checkpoint);
       const rows = ReadCrmDocumentRows.output.parse(checkpoint.output.value);
