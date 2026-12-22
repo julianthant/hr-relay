@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
-import { FingerprintSchema, ItemIdSchema, PositiveIntSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
+import { FingerprintSchema, ItemIdSchema, PositiveIntSchema, RunIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { RunEvidenceReceiptSchema } from "../../../../src/models/trust/evidence.js";
 import { evidenceLeaves, redactEvidenceLeaf } from "../../../../src/models/trust/evidence-classification.js";
@@ -10,8 +10,10 @@ import { workStudyProofExample } from "../../../../src/models/systems/ucpath/mat
 import { UcpathSubmitPayPathWorkStudy } from "../../../../src/models/systems/ucpath/submit-paypath-work-study.js";
 import { WorkStudyReadTransactionPlan } from "../../../../src/models/workflows/work-study/read-transaction-plan.js";
 import { EMERGENCY_CONTACT_MEMBER_EXAMPLE, EmergencyContactMemberInputSchema } from "../../../../src/models/workflows/emergency-contact-member/input.js";
+import { createWorkflowRecords } from "../../../../src/backend/app/registries/workflow-descriptors.js";
+import { OnbaseCommitImport } from "../../../../src/models/systems/onbase/upload-import.js";
 import { dailyRecordRows } from "../../../../src/backend/runs/queries/daily-records-evidence.js";
-import { readRetainedEmergencyContactMember } from "../../../../src/backend/runs/queries/daily-records-subject.js";
+import { readRetainedEmergencyContactMember } from "../../../../src/workflows/emergency-contact-member/index.js";
 import { deriveRunResultDigest, deriveTerminalDependencyDigest, RunResultRecordSchema } from "../../../../src/models/run/result.js";
 import { dailyRecordsExportRows } from "../../../../src/backend/runs/exports/daily-records-table.js";
 import { dailyRecordsCheckpointFixture, dailyRecordsEvidenceFixture } from "../../../support/fixtures/daily-records-evidence.js";
@@ -231,4 +233,19 @@ it("withholds the person before reading any protected checkpoint", () => {
     { identityRestricted: true, person: null, job: null, document: null },
   ]);
   expect(listByRunAttempt).not.toHaveBeenCalled();
+});
+
+it("proves an upload only for a workflow that declares it", () => {
+  const { run, evidence } = dailyRecordsEvidenceFixture(false);
+  const workflow = WorkflowIdSchema.parse("made-up-upload");
+  const renamed = RunRecordSchema.parse({ ...run, envelope: { ...run.envelope, workflow } });
+  const renamedEvidence = { ...evidence, workflow, receipt: { ...evidence.receipt, workflowId: workflow } };
+  const upload = { taskId: OnbaseCommitImport.id, system: "onbase" } as const;
+  const outcomes = (records: ReturnType<typeof createWorkflowRecords>) =>
+    dailyRecordRows(renamed, { ...renamedEvidence, records }).map(row => row.outcome);
+  expect(outcomes(createWorkflowRecords([{ definition: { id: workflow }, records: { upload } }])))
+    .toEqual(["verified-submission", "observed-existing", "unknown", "verified-recovery"]);
+  expect(outcomes(createWorkflowRecords([]))).toEqual(["unknown", "unknown", "unknown", "unknown"]);
+  expect(dailyRecordRows(renamed, renamedEvidence).map(row => [row.outcome, row.person]))
+    .toEqual([["unknown", null], ["unknown", null], ["unknown", null], ["unknown", null]]);
 });

@@ -9,6 +9,9 @@ const DailyRecordOutcomeSchema = z.enum([
   "pending", "completed", "failed", "cancelled", "rejected", "preview", "observed-existing",
   "verified-submission", "verified-recovery", "unknown",
 ]);
+export function emergencyContactPageLabel(page: number | null | undefined) {
+  return page == null ? null : `Emergency Contact · page ${String(page)}`;
+}
 const DailyRecordUnavailableReasonSchema = z.enum(["older-evidence-format", "identity-not-verified"]);
 
 export const DailyRecordsSelectionSchema = z.strictObject({

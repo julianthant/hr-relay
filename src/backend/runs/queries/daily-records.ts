@@ -4,12 +4,13 @@ import { DAILY_RECORDS_MAX_ROWS, DAILY_RECORDS_PAGE_SIZE, DailyRecordsExportRequ
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { Clock } from "../../../rules/time/clock.js";
+import { WORKFLOW_RECORDS, type WorkflowRecords } from "../../app/registries/workflow-descriptors.js";
 import { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import { defineLaneRead } from "../../storage/sqlite/dashboard-read-host.js";
 import { FingerprintSchema } from "../../../rules/identity/ids.js";
 import { z } from "zod";
 import { DashboardSnapshotOvertakenError, SectionUnavailableError } from "../commands/refusals.js";
-import { dailyRecordsBatchEdges, dailyRecordsRangeLimit, readDailyRecordRows } from "./daily-records-population.js";
+import { dailyRecordsRangeLimit, readDailyRecordRows } from "./daily-records-population.js";
 import { dailyRecordsExportRows } from "../exports/daily-records-table.js";
 import { finishActivityRead } from "./activity-summaries.js";
 
@@ -71,7 +72,7 @@ export function readDailyRecordsSelection(source: SelectionSource, query: DailyR
   });
 }
 
-type SnapshotDeps = { database: AuthorityDatabase; clock: Pick<Clock, "now">; personKey: string; sourceIdentity: string };
+type SnapshotDeps = { database: AuthorityDatabase; clock: Pick<Clock, "now">; personKey: string; sourceIdentity: string; records?: WorkflowRecords };
 type ReaderDeps = SnapshotDeps & { labels: Readonly<Record<string, string>> };
 
 const dailyRecordsFuture = "Daily records are available through today.";
@@ -82,11 +83,11 @@ export const dailyRecordsRefusalMessages: readonly string[] = [
   dailyRecordsFuture, dailyRecordsRangeLimit, dailyRecordsExportLimit, dailyRecordsExportEmpty,
 ];
 
-function dailyRecordsSnapshot({ database, clock, personKey, sourceIdentity }: SnapshotDeps, query: DailyRecordsQuery) {
+function dailyRecordsSnapshot({ database, clock, personKey, sourceIdentity, records = WORKFLOW_RECORDS }: SnapshotDeps, query: DailyRecordsQuery) {
   const today = searchPartitionDay(clock.now());
   if (query.to > today) throw new SectionUnavailableError(dailyRecordsFuture);
   const keyOf = (eid: string) => FingerprintSchema.parse(createHmac("sha256", personKey).update(sourceIdentity).update("\0").update(eid).digest("hex"));
-  return { today, keyOf, sourceIdentity, personKey, generation: database.getMeta().authorityGeneration };
+  return { today, keyOf, records, sourceIdentity, personKey, generation: database.getMeta().authorityGeneration };
 }
 
 type SelectedSnapshot = {
@@ -100,15 +101,15 @@ const selectedSnapshots = new WeakMap<AuthorityDatabase, SelectedSnapshot>();
 function* readDailyRecords(deps: ReaderDeps, query: DailyRecordsQuery, chunked: boolean) {
   const { database, labels } = deps;
   const snapshot = dailyRecordsSnapshot(deps, query);
-  const { today, keyOf, sourceIdentity } = snapshot;
+  const { today, records, sourceIdentity } = snapshot;
   const { month, from, to, workflow, outcome, selectionDigest } = query;
   const key = canonicalJsonStringify([database.changeKey(), sourceIdentity, deps.personKey, today, month, from, to,
     workflow ?? null, outcome ?? null]);
   let saved = selectedSnapshots.get(database);
   if (saved === undefined || saved.key !== key || saved.selected.selectionDigest !== selectionDigest) {
-    const navigation = database.dashboard.readDailyRecordsNavigation({ month, today, edges: dailyRecordsBatchEdges });
+    const navigation = database.dashboard.readDailyRecordsNavigation({ month, today, edges: records.edges });
     if (chunked) yield;
-    const population = yield* readDailyRecordRows(database, { from, to, workflow }, keyOf, chunked);
+    const population = yield* readDailyRecordRows(database, { from, to, workflow }, snapshot, chunked);
     saved = { key, navigation, selected: checkedDailyRecordsSelection(snapshot, query, population) };
     selectedSnapshots.set(database, saved);
   }
@@ -121,11 +122,11 @@ function* readExportRows(deps: SnapshotDeps, { selection, scope }: DailyRecordsE
   const { from, to, workflow } = selection;
   try {
     const visible = checkedDailyRecordsSelection(snapshot, selection,
-      yield* readDailyRecordRows(deps.database, { from, to, workflow }, snapshot.keyOf, chunked)).rows;
+      yield* readDailyRecordRows(deps.database, { from, to, workflow }, snapshot, chunked)).rows;
     if (visible.length === 0) throw new SectionUnavailableError(dailyRecordsExportEmpty);
     if (scope !== "workbook") return dailyRecordsExportRows(visible);
     const workbook = yield* readDailyRecordRows(deps.database,
-      { from: "0000-01-01", to: snapshot.today, workflow }, snapshot.keyOf, chunked);
+      { from: "0000-01-01", to: snapshot.today, workflow }, snapshot, chunked);
     checkedDailyRecordsSelection(snapshot, selection, workbook.filter(row => row.day >= from && row.day <= to));
     return dailyRecordsExportRows(selectDailyRecordRows(workbook, selection));
   } catch (error) {

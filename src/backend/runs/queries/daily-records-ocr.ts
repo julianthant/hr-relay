@@ -5,12 +5,12 @@ import type { RunRecord } from "../../../models/run/record.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import { EidSchema } from "../../../rules/identity/ids.js";
 import { deriveStableUuid } from "../../../rules/identity/identifiers.js";
-import { readableWorkflowDescriptor } from "../../app/registries/workflow-descriptors.js";
+import { readableWorkflowDescriptor, WORKFLOW_RECORDS, type WorkflowRecords } from "../../app/registries/workflow-descriptors.js";
+import type { WorkflowRecordsDeclaration } from "../../../workflow-kit/records-declaration.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import { OcrReviewUnsupportedFormatError } from "../../processing/ocr/review-authority.js";
 import { createTrustRunReader } from "../trust/canonical-reader.js";
 import type { DailyRecordKey } from "./daily-records-evidence.js";
-import { readRetainedEmergencyContactMember } from "./daily-records-subject.js";
 import type { DailyOcrFacts, DailyOcrRecordFact } from "./ocr-record-facts.js";
 import { readQueueRecordPresentation } from "./ocr-record-members.js";
 
@@ -20,17 +20,14 @@ function isProtectedRun(run: RunRecord) {
   return retainedRunProtectedBindings(run).some(({ inputPath }) => inputPath !== "timekeeperName");
 }
 
-function sourcePageLabel(page: number | null | undefined) {
-  return page == null ? null : `Emergency Contact · page ${String(page)}`;
-}
-
-function representedRecords(children: readonly RunRecord[], owner: RunRecord) {
+function representedRecords(children: readonly RunRecord[], owner: RunRecord, records: WorkflowRecords) {
+  const { runId: ownerRunId, traceId, workflow: ownerWorkflow } = owner.envelope;
   return new Map(children.flatMap(child => {
     const { workflow, parent, runId } = child.envelope;
-    if (workflow !== "emergency-contact-member" || parent?.runId !== owner.envelope.runId
-      || parent.tracePrefix !== owner.envelope.traceId || parent.edgeId !== "approved-records") return [];
-    const input = readRetainedEmergencyContactMember(child.input.parsed.value);
-    return input === undefined ? [] : [[runId, { runId: input.approval.sourceRunId, recordId: input.record.recordId }] as const];
+    if (parent?.runId !== ownerRunId || parent.tracePrefix !== traceId
+      || !records.edges.some(({ owner: batch, member, edge }) => batch === ownerWorkflow && member === workflow && edge === parent.edgeId)) return [];
+    const represented = records.of(workflow)?.representedRecord?.(child.input.parsed.value);
+    return represented === undefined ? [] : [[runId, represented] as const];
   }));
 }
 
@@ -83,6 +80,7 @@ type ProjectionContext = {
   day: string;
   keyOf: DailyRecordKey;
   ownerProtected: boolean;
+  documentOf: NonNullable<WorkflowRecordsDeclaration["reviewRecords"]>["document"];
   represented: ReadonlyMap<string, { runId: string; recordId: string }>;
   factsFor: (ocrRunId: string) => DailyOcrFacts | undefined;
 };
@@ -98,7 +96,7 @@ function ocrMemberFacts(member: QueueRecordMember, context: ProjectionContext) {
   if (member.kind !== "record") {
     const page = member.kind === "page-failure" ? member.sourcePage : null;
     return { restricted: context.ownerProtected, rejected: false, person: null, unavailableReason: undefined,
-      document: sourcePageLabel(page), key: member.kind === "reading" ? `${member.ownerRunId}:reading` : `${member.ownerRunId}:page:${member.sourcePage}` };
+      document: context.documentOf(page), key: member.kind === "reading" ? `${member.ownerRunId}:reading` : `${member.ownerRunId}:page:${member.sourcePage}` };
   }
   const facts = context.factsFor(member.record.runId);
   const record = facts?.records.get(member.record.recordId);
@@ -106,7 +104,7 @@ function ocrMemberFacts(member: QueueRecordMember, context: ProjectionContext) {
   const rejected = record !== undefined && (record.discarded || facts?.selectedRecordIds !== undefined && !facts.selectedRecordIds.has(member.record.recordId));
   const identity = ocrRecordPerson(record, context.keyOf, restricted);
   return { restricted, rejected, person: identity.person, unavailableReason: identity.unavailableReason,
-    document: sourcePageLabel(record?.sourcePage), key: `${member.record.runId}:${member.record.recordId}` };
+    document: context.documentOf(record?.sourcePage), key: `${member.record.runId}:${member.record.recordId}` };
 }
 
 function projectOcrMember(owner: RunRecord, member: QueueRecordMember, context: ProjectionContext): DailyRecord[] {
@@ -127,11 +125,12 @@ function projectOcrMember(owner: RunRecord, member: QueueRecordMember, context: 
 }
 
 export function dailyOcrRows(database: AuthorityDatabase, owner: RunRecord, children: readonly RunRecord[],
-  { day, keyOf, resolve = readableWorkflowDescriptor }: {
-    day: string; keyOf: DailyRecordKey; resolve?: typeof readableWorkflowDescriptor;
+  { day, keyOf, resolve = readableWorkflowDescriptor, records = WORKFLOW_RECORDS }: {
+    day: string; keyOf: DailyRecordKey; resolve?: typeof readableWorkflowDescriptor; records?: WorkflowRecords;
   }): DailyRecord[] {
   const { envelope } = owner;
-  if (envelope.workflow !== "emergency-contact") return [];
+  const reviewRecords = records.of(envelope.workflow)?.reviewRecords;
+  if (reviewRecords === undefined) return [];
   const descriptor = resolve(envelope.workflow);
   const older = descriptor === undefined || descriptor.contractFingerprint !== envelope.contractFingerprint
     || descriptor.version !== envelope.descriptorVersion;
@@ -140,9 +139,9 @@ export function dailyOcrRows(database: AuthorityDatabase, owner: RunRecord, chil
   try {
     const presented = readQueueRecordPresentation({ repositories: database.authority, reader }, owner, children, resolve);
     if (presented === undefined) return [];
-    const represented = representedRecords(children, owner);
+    const represented = representedRecords(children, owner, records);
     return presented.presentation.members.flatMap(member => projectOcrMember(owner, member, {
-      day, keyOf, ownerProtected, represented, factsFor: ocrRunId => presented.facts.get(ocrRunId),
+      day, keyOf, ownerProtected, documentOf: reviewRecords.document, represented, factsFor: ocrRunId => presented.facts.get(ocrRunId),
     }));
   } catch (error) {
     if (older && error instanceof OcrReviewUnsupportedFormatError) return [unreadableOcrRow(owner, day)];

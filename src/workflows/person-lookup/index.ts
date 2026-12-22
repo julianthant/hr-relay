@@ -1,3 +1,5 @@
+import { PersonLookupResultSchema } from "../../models/workflows/person-lookup/result.js";
+import type { WorkflowRecordsDeclaration } from "../../workflow-kit/records-declaration.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
 import { defineStepProof } from "../../workflow-kit/workflow-definition.js";
 import { personLookupActiveStatusDefinition } from "./steps/active-status/step.js";
@@ -7,7 +9,18 @@ import { personLookupReferenceCheckDefinition } from "./steps/reference-check/st
 import { personLookupSearchingDefinition } from "./steps/searching/step.js";
 import { personLookupWorkflow } from "./workflow.js";
 
+const records: WorkflowRecordsDeclaration = {
+  subject: (_run, result) => {
+    if (result === undefined) return {};
+    const parsed = PersonLookupResultSchema.safeParse(result.result.value);
+    if (!parsed.success) return { unavailableReason: "older-evidence-format" };
+    const status = parsed.data.activeStatus;
+    return status?.ucpathSelection === "resolved" ? { eid: status.details.eid, name: status.details.name } : {};
+  },
+};
+
 export const registration = deepFreeze({
+  records,
   definition: personLookupWorkflow,
   queueCapabilities: { sessionItemScope: true, groupedBatchLayout: true, retryBatchMembers: true },
   loadStore: async () => (await import("./task-registry.js")).personLookupStore,
