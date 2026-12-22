@@ -92,3 +92,19 @@ it("observes the Save click before its navigation replaces the document", async 
     assert.equal(requests, 1);
   }`);
 });
+
+it("rounds the browser timestamp toward the earlier millisecond", async () => {
+  await runClickProbe(`async ({ clickWithMutationCapability, mintMutationCapability, PositiveIntSchema, FingerprintSchema, assert }) => {
+    const budget = 200;
+    const capability = mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => budget);
+    const stop = new Error("guard deadline observed");
+    const handle = {
+      evaluate: async () => 1000.9,
+      async evaluateHandle(_guard, expiresAt) {
+        assert.equal(expiresAt, 1000 + budget - 1);
+        throw stop;
+      },
+    };
+    await assert.rejects(clickWithMutationCapability(capability, handle), error => error === stop);
+  }`);
+});
