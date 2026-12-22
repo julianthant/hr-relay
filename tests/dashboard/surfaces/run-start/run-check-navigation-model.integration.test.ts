@@ -107,6 +107,15 @@ describe("the return from Account", () => {
   });
 });
 
+it.each(["Shift", "Control", "Alt", "Meta"])("still returns focus to the failed check after %s alone", async key => {
+  const review = await mountReview({});
+  await review.show({ hidden: true });
+  await review.show({ checking: true });
+  await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
+  await review.show({});
+  assert.equal(focusedLabel(), "Set up Duo");
+});
+
 describe("the first automatic opening", () => {
   it.each([{}, { source: RUN_DIALOG_RERUN_SOURCE }])("waits after a page reload restores the review %j", async view => {
     const review = await mountReview({ ...view, checking: true });

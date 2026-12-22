@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 
 const DIALOG = '[role="dialog"].launch-dialog';
+const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta"]);
 
 function disabledButton(target: EventTarget | null): boolean {
   return target instanceof HTMLButtonElement && target.disabled;
@@ -32,7 +33,7 @@ export function useKeepFocusInDialog(active: boolean, onFocusMove: () => void): 
       if (held.current && event.relatedTarget instanceof Node && currentDialog?.contains(event.relatedTarget)) onFocusMove();
     };
     const act = (event: PointerEvent | KeyboardEvent) => {
-      if (!(event.target instanceof Node) || event instanceof KeyboardEvent && event.repeat) return;
+      if (!(event.target instanceof Node) || event instanceof KeyboardEvent && (event.repeat || MODIFIERS.has(event.key))) return;
       const inside = (dialog ?? document.querySelector(DIALOG))?.contains(event.target) === true;
       if (inside || event.type === "keydown" && event.target === document.body) onFocusMove();
     };
