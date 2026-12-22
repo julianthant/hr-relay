@@ -161,7 +161,7 @@ it.each([
     await click(control);
     const alert = app.host.querySelector(".hub-duo-setup [role=alert]");
     assert.equal(alert?.textContent, `${subject} could not be verified. Reload to check Account.`);
-    if (action === "cancel") assert.equal(document.activeElement === alert, true);
+    if (action === "cancel") assert.equal(document.activeElement === alert?.firstElementChild, true);
     assert.equal(button("Cancel setup").disabled, true);
     assert.equal(button(control).disabled, true);
     await click(control);
@@ -295,7 +295,7 @@ it.each(["missing", "foreign", "unreadable", "stale"])("keeps Account open after
     await click("Set up Duo");
     const alert = app.host.querySelector('[data-settings-path="security.duo"] [role="alert"]');
     assert.ok(alert);
-    assert.equal(document.activeElement === alert, true);
+    assert.equal(document.activeElement === alert.firstElementChild, true);
     assert.equal(app.host.querySelector(".hub-duo-setup") === null, true);
     assert.deepEqual(app.calls, outcome === "unreadable" || outcome === "stale" ? [] : [["begin", {}]]);
   } finally {
@@ -376,7 +376,7 @@ it.each(["interrupted", "interrupted-busy", "interrupted-closure", "interrupted-
       if (outcome !== "interrupted") {
         const alert = app.host.querySelector(".hub-duo-setup [role=alert]");
         assert.match(alert?.textContent ?? "", /Cancellation could not be verified. Reload/u);
-        assert.equal(document.activeElement === alert, true);
+        assert.equal(document.activeElement === alert?.firstElementChild, true);
         assert.equal(button("Cancel setup").disabled, true);
         await click("Cancel setup");
         assert.deepEqual(operations(), ["begin", "cancel"]);
