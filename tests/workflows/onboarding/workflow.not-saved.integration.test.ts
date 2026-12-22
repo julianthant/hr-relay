@@ -79,7 +79,7 @@ describe("Not saved on an Onboarding save behind earlier saves", () => {
     const { h, root, run, writeIntentId } = await parkedSave(options, loseHire);
     const before = commits(h);
     const probes = h.hire.events.filter(event => event === "probe:hire").length;
-    options.crmEmail = "changed@example.edu";
+    options.crmEmail = "changed@example.test";
     answerNotSaved(h, run);
     const held = (await h.rawExecution.execute(root, signal())).run;
     assert.ok(held?.lifecycle.state === "parked-write", JSON.stringify(held?.lifecycle));
