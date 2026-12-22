@@ -14,7 +14,7 @@ const registry = vi.hoisted(() => vi.fn(() => ({ profiles: [{ profileId: "fixtur
 vi.mock("../../../../../src/backend/app/composition/dashboard/profile-context.js", async original => ({
   ...await original<typeof import("../../../../../src/backend/app/composition/dashboard/profile-context.js")>(),
   applicationEnvironment: (input: DashboardComposeInput) => ({
-    input, frontend: input.frontend, repoRoot: ".", machine: { readProfileRegistry: registry },
+    input, frontend: input.frontend, repoRoot: ".", machine: { readProfileRegistry: registry, readInstallationContext: () => ({ workspace: "." }) },
     clock: manualClock(new Date(0)), env: {},
   }),
   openProfileRuntime: async () => ({ storage: { session: { account: () => ({}) } } }),

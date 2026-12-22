@@ -65,6 +65,7 @@ export function WorkspaceMain({ workspace, input }: { workspace: Workspace; inpu
   const { route, setRoute, pageCovered, sessionsOpen, setSessionsOpen } = workspace;
   return <main id={DASHBOARD_MAIN_REGION_ID} tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col">
     <DashboardPageBoundary resetKey={JSON.stringify(route)} onRecover={() => setRoute({ start: false }, "replace")}>
+      {input.profile.deletionNotice}
       <WorkspaceNotices workspace={workspace} />
       <div className="flex min-h-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">

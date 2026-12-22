@@ -28,6 +28,7 @@ export interface WorkspaceInput {
   readonly profile: Readonly<{
     target?: DashboardAuthority["profileTarget"];
     deleteAccount?: ReactNode;
+    deletionNotice?: ReactNode;
     accountPage?: AccountPage;
     duoSetup?: ReactNode;
   }>;
