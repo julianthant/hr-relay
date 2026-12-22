@@ -36,7 +36,7 @@ function attachmentRow({ id, name, stage }: AssistantFile, retry: (() => void) |
 
 type ComposerDraftControls = { port?: ComposerDraftPort; initialText?: string; onEdit?: (value: string) => void };
 type ComposerModelControls = { loading?: boolean; preference?: AssistantModelPreferenceView['preference'] };
-type ComposerSubmitControls = { onStop?: () => void; sendDisabled?: boolean; settlementKey?: string };
+type ComposerSubmitControls = { onStop?: () => void; sendDisabled?: boolean; settlementKey?: string; awaitsReply?: (text: string) => boolean };
 const NO_DRAFT: ComposerDraftControls = {};
 const NO_MODEL: ComposerModelControls = {};
 const NO_SUBMISSION: ComposerSubmitControls = {};
@@ -48,11 +48,11 @@ type ComposerInputProps = Pick<AssistantPorts, 'onAttachFile'> & {
 
 export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, preview = true,
   draft: { port, initialText = '', onEdit } = NO_DRAFT, model: { loading: modelLoading, preference: modelPreference } = NO_MODEL,
-  submission: { onStop, sendDisabled, settlementKey } = NO_SUBMISSION }: ComposerInputProps) {
+  submission: { onStop, sendDisabled, settlementKey, awaitsReply } = NO_SUBMISSION }: ComposerInputProps) {
   const preferences = usePersonPreferences();
   const { sendShortcut, assistantFullAccess } = preferences.value;
   const fullAccessAllowed = assistantFullAccess && (preferences.state === 'ready' || preferences.state === 'saving');
-  const composer = useComposer({ onSend, initialText, draft: port, settlementKey, fullAccessAllowed });
+  const composer = useComposer({ onSend, initialText, draft: port, settlementKey, awaitsReply, fullAccessAllowed });
   const { text, files, effort, textarea, fileInput, approvalMode } = composer;
   const id = useId();
   const choice = useAssistantModelChoice();

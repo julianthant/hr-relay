@@ -122,10 +122,11 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   const sessions = useMemo(() => new Map(state.sessions?.map(view => [view.runId, view])), [state.sessions]);
   const phase = waiting ? 'waiting' : turn.state === 'failed' || turn.state === 'unknown' ? 'failed' : 'settled';
   useEffect(() => { assistantActivity.report(phase); }, [phase]);
+  const awaitsReply = (text: string) => queue === undefined || assistantSetupCommand(text) !== undefined;
   const onSend = async (value: ComposerValue) => {
     if (served.readOnlyReason !== undefined || model.refuseAttachments(value)) return false;
     onSendMessage?.();
-    return await model.send(value) && queue !== undefined && assistantSetupCommand(value.text) === undefined;
+    return await model.send(value) && !awaitsReply(value.text);
   };
   const onScroll = () => {
     model.onScroll();
@@ -159,7 +160,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   </header>;
   const composer = () => <ComposerInput key={conversation.id} preview={false} onSend={onSend} onAttachFile={onAttachFile && model.attachFile}
     model={{ loading, preference: modelPreference }} draft={{ port: draft, initialText, onEdit: value => served.onAction({ type: 'edit', value }) }}
-    disabled={turn.state === 'unknown' || !served.canCompose} submission={{ onStop: crossCheck === undefined ? stopTurn : undefined, sendDisabled: busy || turn.state === 'waiting',
+    disabled={turn.state === 'unknown' || !served.canCompose} submission={{ onStop: crossCheck === undefined ? stopTurn : undefined, sendDisabled: busy || turn.state === 'waiting', awaitsReply,
       settlementKey: messages.findLast(message => message.role === 'assistant' && (queue === undefined || message.id.startsWith('assistant-')))?.id }} />;
   return <section ref={panel} id="hub-panel-assistant" className="hub-assistant-panel" role="region" aria-label="Relay assistant" data-source="served" data-turn-active={waiting || undefined}>
     {header()}

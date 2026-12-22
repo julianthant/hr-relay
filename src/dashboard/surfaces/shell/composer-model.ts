@@ -64,9 +64,9 @@ function useSettlement(settlementKey: string | undefined, text: string, files: r
   return [draftVersion, submitted] as const;
 }
 
-type ComposerInput = { settlementKey?: string; onSend: (value: ComposerValue) => Promise<boolean>; initialText?: string; draft?: ComposerDraftPort; fullAccessAllowed?: boolean };
+type ComposerInput = { settlementKey?: string; awaitsReply?: (text: string) => boolean; onSend: (value: ComposerValue) => Promise<boolean>; initialText?: string; draft?: ComposerDraftPort; fullAccessAllowed?: boolean };
 
-export function useComposer({ onSend, draft, initialText = '', settlementKey, fullAccessAllowed = false }: ComposerInput) {
+export function useComposer({ onSend, draft, initialText = '', settlementKey, awaitsReply = () => true, fullAccessAllowed = false }: ComposerInput) {
   const [text, setText] = useState(() => draft?.read().text ?? initialText);
   const [files, setFiles] = useState<readonly AssistantFile[]>(() => draft?.read().files ?? []);
   useLayoutEffect(() => { draft?.retain({ text, files }); }, [draft, text, files]);
@@ -85,7 +85,7 @@ export function useComposer({ onSend, draft, initialText = '', settlementKey, fu
     if (!text.trim() || sending.current) return;
     sending.current = true;
     const version = draftVersion.current;
-    submitted.current = [version, text, files];
+    submitted.current = awaitsReply(text) ? [version, text, files] : undefined;
     try {
       if (await onSend({ text, files, model: ASSISTANT_MODEL, effort, approvalMode })) {
         submitted.current = undefined;
