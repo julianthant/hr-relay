@@ -27,7 +27,8 @@ import type { ProtectedSettingsApplyInput } from "../../../src/models/config/pro
 
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../src/rules/validation/sha256.js";
-import { createCredentialStore as createCredentialStore_m2, CredentialStoreCommitUncertainError } from "../../../src/backend/storage/configuration/credential-store.js";
+import { createCredentialStore as createCredentialStore_m2 } from "../../../src/backend/storage/configuration/credential-store.js";
+import { CredentialStoreCommitUncertainError } from "../../../src/models/config/credential-commit-error.js";
 import { CanonicalCredentialError } from "../../../src/backend/storage/configuration/canonical-credential-store.js";
 
 {

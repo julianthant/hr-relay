@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import {
-  authenticateDocument, CredentialDocumentSchema, initialDocument, type CredentialDocument,
+  authenticateDocument, CredentialDocumentSchema, type CredentialDocument,
 } from "../../../../src/backend/storage/configuration/credential-store.js";
+import { initialDocument } from "../../../../src/models/config/credential-document.js";
 import { PROTECTED_SETTINGS_SCHEMA_HASH } from "../../../../src/models/config/protected-settings.js";
 import { FingerprintSchema, IsoInstantSchema, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 

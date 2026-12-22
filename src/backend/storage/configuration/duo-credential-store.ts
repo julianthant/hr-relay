@@ -9,7 +9,8 @@ import { FingerprintSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
-import { CanonicalCredentialError, createCanonicalCredentials } from "./canonical-credential-store.js";
+import { parseProtectedRecord } from "./credential-store.js";
+import { CanonicalCredentialError, CredentialMaintenanceHold, createCanonicalCredentials, type CanonicalCredentialRecord } from "./canonical-credential-store.js";
 import { createDuoAssertion, validateDuoKeyPair, DISPOSABLE_PROFILE_CLONE_MARKER, DuoAssertionRequestSchema, DuoSetupRefusal,
   type DuoAssertionRequest, type DuoPublicCredential } from "./duo-signing.js";
 
@@ -143,6 +144,22 @@ function duoEnrollment({ clock, owner, access, read, assertScope }: DuoAccess) {
   };
 }
 
+function discardRecordedDraft(owner: DuoAccess["owner"], accountId: string): void {
+  const refused: { hold?: CredentialMaintenanceHold } = {};
+  const validateProtected = (record: CanonicalCredentialRecord | undefined): void => {
+    try { parseProtectedRecord(record); }
+    catch (error) {
+      if (error instanceof CredentialMaintenanceHold) refused.hold = error;
+      throw error;
+    }
+  };
+  try { owner.discardDuoDraft(accountId, validateProtected); }
+  catch (error) {
+    if (refused.hold !== undefined && error instanceof CanonicalCredentialError && error.cause === refused.hold) throw refused.hold;
+    throw error;
+  }
+}
+
 export function createDuoCredentialStore(admission: RuntimeAdmission, clock: Clock = systemClock) {
   const context = duoAccess(admission, clock);
   const { access, assertSigningAllowed, read, publicCredentials, owner, assertScope, settle } = context;
@@ -156,6 +173,14 @@ export function createDuoCredentialStore(admission: RuntimeAdmission, clock: Clo
       return FingerprintSchema.parse(createHash("sha256").update(canonicalJsonStringify(credentials)).digest("hex"));
     },
     credentials: publicCredentials,
+    canEnrollFirst() {
+      return settle(() => {
+        const frame = owner.readRecord("duo");
+        if (frame === undefined) return true;
+        const record = DuoCredentialRecordSchema.parse(frame.value);
+        return record.credentials.length === 0 && !record.keyChanges?.length;
+      });
+    },
     readSettings() { return access(() => owner.readDuoSettings()); },
     changeKey(change: DuoKeyChange) { return access(() => owner.changeDuoKey(change, clock.now().toISOString())); },
     recordEnrollmentName(credentialId: string, scope: DuoEnrollmentScope, name: string) {
@@ -173,7 +198,7 @@ export function createDuoCredentialStore(admission: RuntimeAdmission, clock: Clo
     },
     ...duoEnrollment(context),
     ...duoSigning(context),
-    discardDraft(accountId: string) { settle(() => owner.discardDuoDraft(accountId)); },
+    discardDraft(accountId: string, exactStages = false) { settle(() => exactStages ? discardRecordedDraft(owner, accountId) : owner.discardDuoDraft(accountId)); },
     prepareReenrolCommit(accountId: string) { return access(() => owner.prepareDuoReenrolCommit(accountId)); },
     inspectReenrolCommit(intent: DuoReenrolCommitIntent) { return settle(() => owner.inspectDuoReenrolCommit(intent)); },
     commitReenrol(intent: DuoReenrolCommitIntent) { return settle(() => owner.commitDuoReenrol(intent)); },

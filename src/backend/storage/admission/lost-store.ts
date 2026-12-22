@@ -36,14 +36,25 @@ export function admitLostStore(machine: RuntimeAdmission, profileId: string, ope
   const path = join(machine.stateRoot, "profiles", z.uuid().parse(profileId), "state.db");
   const file = observe(path), store = storeOwner(machine, profileId);
   if (file && bindingState(path, store) === "readable") return machine.profiles.admitStoppedProfileRepair(profileId, operation);
-  const classification = AuthorityDatabase.stopped.classifyStartupFailure(machine, profileId);
+  const loss = requireLostStore(machine, store, file);
+  AuthorityDatabase.stopped.removeShutdownStartupReceipt(machine, profileId);
+  losses.set(operation, loss);
+  try { return machine.profiles.admitStoppedProfileRepair(profileId, operation); }
+  finally { losses.delete(operation); }
+}
+
+export function captureUnavailableStore(machine: RuntimeAdmission, store: ReturnType<typeof storeOwner>): LostStore | undefined {
+  const path = join(store.stateRoot, "profiles", store.binding.profileId, "state.db"), file = observe(path);
+  if (file && bindingState(path, store) === "readable") return undefined;
+  return requireLostStore(machine, store, file);
+}
+
+function requireLostStore(machine: RuntimeAdmission, store: ReturnType<typeof storeOwner>, file: LostStore["file"]): LostStore {
+  const classification = AuthorityDatabase.stopped.classifyStartupFailure(machine, store.binding.profileId);
   if (classification.kind !== (file ? "damaged" : "missing")) throw new StoreWitnessRefused("classification");
   const witness = requireStoreWitness(store);
   if (witness.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) throw new StoreWitnessRefused("schema");
-  AuthorityDatabase.stopped.removeShutdownStartupReceipt(machine, profileId);
-  losses.set(operation, { witness, file });
-  try { return machine.profiles.admitStoppedProfileRepair(profileId, operation); }
-  finally { losses.delete(operation); }
+  return { witness, file };
 }
 
 export function admittedLoss(machine: RuntimeAdmission, profileId: string, operation?: OfflineMaintenanceOperation) {

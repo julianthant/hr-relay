@@ -15,7 +15,7 @@ import type { z } from "zod";
 import { rethrowIfOwnerLost } from "../../../runs/lifecycle/run-record-service.js";
 import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
 import type { RuntimeProbeVerdict } from "../idempotency-probe.js";
-import { parseMatchingProof, requiresI9ReuseProof, type createTransactionProbe } from "./transaction-probe.js";
+import { parseMatchingProof, type createTransactionProbe } from "./transaction-probe.js";
 import type { createTransactionTaskSteps } from "./transaction-task-steps.js";
 import { authorityReason } from "./write-failure.js";
 import type { TransactionSessionHost, WriteSequencerDependencies } from "./write-sequencer-ports.js";
@@ -23,7 +23,7 @@ import { observeStagedSubject, stageWritePage } from "./write-staging.js";
 
 type PreviewDeps = Pick<WriteSequencerDependencies, "authority" | "clock" | "ids" | "log" | "scheduler" | "taskDeadlineMs">;
 type PreviewServices = Readonly<{
-  probe: Pick<ReturnType<typeof createTransactionProbe>, "runLiveProbe" | "requireFreshI9ReuseProof" | "requireHistoricalContactPresent">;
+  probe: Pick<ReturnType<typeof createTransactionProbe>, "runLiveProbe" | "requireCurrentPresence">;
   steps: Pick<ReturnType<typeof createTransactionTaskSteps>, "bufferTaskStep" | "preserveTaskFailure">;
   systemOf: (taskId: string) => BrowserSystemId;
   resolveInstance: (context: WriteSequencerContext, system: string) => string;
@@ -171,8 +171,7 @@ async function previewFromDurable(
     );
   }
   const settled = presentFromProof(state, stored.value, durable);
-  if (requiresI9ReuseProof(commitContract.id)) await services.probe.requireFreshI9ReuseProof({ context, commitContract, commitInput, durable });
-  await services.probe.requireHistoricalContactPresent({ context, commitContract, commitInput, durable });
+  await services.probe.requireCurrentPresence({ context, commitContract, commitInput, durable });
   return TransactionDryRunPreviewSchema.parse({
     kind: "transaction-dry-run-preview",
     nodeId: String(node.id),

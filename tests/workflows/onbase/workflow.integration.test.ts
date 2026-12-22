@@ -1,6 +1,6 @@
 import { onbaseImportDocumentModule, onbaseModule } from "../../support/helpers/registered-workflows.js";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { PDFDocument } from "@cantoo/pdf-lib";
 import { afterEach, it } from "vitest";
@@ -19,11 +19,14 @@ import { projectRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.
 import { logPlainText } from "../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import { handOffStepOmissions } from "../../../src/dashboard/surfaces/run-start/run-start-omission-model.js";
 import { startRowsOf } from "../../../src/dashboard/surfaces/run-start/run-steps-model.js";
-import { ONBASE_EXAMPLE_INPUT, OnbaseInputSchema, OnbaseTargetSchema } from "../../../src/models/systems/onbase/import-document.js";
+import { ONBASE_EXAMPLE_INPUT, ONBASE_EXAMPLE_PROOF, OnbaseInputSchema, OnbaseTargetSchema } from "../../../src/models/systems/onbase/import-document.js";
 import { OnbaseCommitImport } from "../../../src/models/systems/onbase/upload-import.js";
 import { RunDryRunPreviewResultSchema } from "../../../src/models/run/result.js";
+import { RepeatOccurrenceSchema, repeatEvidenceDigest, repeatOccurrenceKey } from "../../../src/models/run/rerun.js";
 import type { StepOmissions } from "../../../src/models/workflow/step-omission.js";
 import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
+import { deriveIdempotencyKeyDigest, deriveWriteBindingProofDigest, type WriteIntentRecord } from "../../../src/rules/write-safety/write-safety.js";
+import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import type { AnyWorkflowDescriptor } from "../../../src/workflow-kit/workflow.js";
 import { queuedRunFixture } from "../../support/fixtures/backend/queued-run.js";
 import { canonicalChildExecution } from "../../support/helpers/backend/canonical-child-execution.js";
@@ -31,6 +34,8 @@ import { onbaseFilingFixture } from "../../support/helpers/backend/onbase-filing
 import { createRunExecutorTestWorld } from "../../support/helpers/backend/run-executor-world.js";
 import { sessionFactoryHarness } from "../../support/helpers/phase1f-executor-harness.js";
 import { fakeOnbasePage } from "../../support/helpers/browser/fake-onbase-page.js";
+import { fenceWriteFixture } from "../../support/helpers/write-fence-fixture.js";
+import { releaseSeededWriteOwners } from "../../support/helpers/timeline-write-fixture.js";
 import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 const world = createRunExecutorTestWorld();
 afterEach(world.cleanup);
@@ -87,7 +92,7 @@ async function runOnbase(mode: "dry-run" | "already-filed" | "committed" | "lost
   if (mode === "lost-acknowledgement") assert.equal(intents[0]?.status, "parked");
   if (mode === "committed") assert.ok(stored);
   return { run, runId, intents, stored, sourceOpens, actions: page.actions, database, clock, stateRoot, resolve, reader: execution.lifecycle,
-    profile: harness.authority.profile };
+    profile: harness.authority.profile, execution, bytes };
 }
 
 function omittedReceipt(descriptor: AnyWorkflowDescriptor, fixture: Awaited<ReturnType<typeof runOnbase>>) {
@@ -108,6 +113,110 @@ function omittedReceipt(descriptor: AnyWorkflowDescriptor, fixture: Awaited<Retu
 it("onbase/dry-run — runs the registered child through the real executor and stops after preparation", () => runOnbase("dry-run"));
 it("onbase/committed — runs one import through the real executor and sequencer with a durable result", () => runOnbase("committed"));
 it("onbase/unknown — parks a lost Import acknowledgement without another click", () => runOnbase("lost-acknowledgement"));
+
+type ParkedImport = Extract<WriteIntentRecord, { status: "parked" }>;
+const competingKinds = ["initial write", "authorized repeat"] as const;
+
+function repeatImport(fixture: Awaited<ReturnType<typeof runOnbase>>, base: Record<string, unknown>,
+  businessKeyDigest: string, target: ReturnType<typeof OnbaseTargetSchema.parse>) {
+  const { database, run, clock } = fixture;
+  assert.ok(run);
+  const proofSchema = OnbaseCommitImport.writeSafety.completion.proofSchema;
+  const observedProof = { schemaHash: deriveSchemaHash(proofSchema, "output"),
+    value: proofSchema.parse({ ...ONBASE_EXAMPLE_PROOF, documentId: "900002", pageSha256: target.pageSha256 }) };
+  const baseline = database.authority.writeIntents.recordObservedPresent({ ...base, writeIntentId: randomUUID(),
+    status: "observed-present", observedAt: clock.now().toISOString(), observedProof });
+  assert.ok(baseline.state === "recorded-observed-present");
+  const evidence = { writeIntentId: baseline.intent.writeIntentId, evidenceDigest: repeatEvidenceDigest(baseline.intent) };
+  return RepeatOccurrenceSchema.parse({ ...evidence,
+    nodeId: "import-document", taskId: OnbaseCommitImport.id, system: "onbase", businessKeyDigest,
+    confirmationCommandId: randomUUID(), sourceRunId: run.envelope.runId, sourceVersion: run.version,
+    warningDigest: "c".repeat(64), baselineEvidence: [evidence],
+  });
+}
+
+async function seedCompetingImport(fixture: Awaited<ReturnType<typeof runOnbase>>, original: ParkedImport,
+  kind: typeof competingKinds[number], sourcePage: number) {
+  const { bytes, clock, database, execution } = fixture;
+  const { runCheckpoints, writeIntents, writeAttempts } = database.authority;
+  const source = runCheckpoints.listByRunAttempt(original.workflowId, original.itemId, original.runId, original.runAttempt)
+    .find(checkpoint => checkpoint.nodeId === "source-page");
+  assert.ok(source);
+  const originalTarget = OnbaseTargetSchema.parse(source.output.value);
+  const page = await extractOnbasePage(bytes, sourcePage);
+  const target = OnbaseTargetSchema.parse({ ...originalTarget, sourcePage,
+    document: { ...originalTarget.document, sha256: "f".repeat(64) }, pageSha256: createHash("sha256").update(page).digest("hex") });
+  const now = clock.now().toISOString();
+  const owner = execution.start(onbaseModule.descriptor, OnbaseInputSchema.parse({
+    ucpathId: target.ucpathId, sourcePage, document: target.document,
+  }), { dryRun: false });
+  const { runId, itemId, attempt: runAttempt } = owner.envelope;
+  const key = OnbaseCommitImport.writeSafety.idempotency.key(target);
+  const businessKeyDigest = deriveIdempotencyKeyDigest("onbase", key);
+  const base = { writeIntentId: randomUUID(), workflowId: original.workflowId, itemId, taskId: OnbaseCommitImport.id,
+    system: "onbase", idempotencyKey: key, idempotencyKeyDigest: businessKeyDigest, generation: 1, version: 1,
+    createdAt: now, updatedAt: now };
+  const occurrence = kind === "authorized repeat" ? repeatImport(fixture, base, businessKeyDigest, target) : undefined;
+  const idempotencyKey = occurrence === undefined ? key : repeatOccurrenceKey(businessKeyDigest, occurrence.confirmationCommandId, occurrence.nodeId);
+  const originalAttempt = writeAttempts.get(original.currentAttemptId);
+  assert.ok(originalAttempt);
+  const bindingProof = { ...original.bindingProof, runId, attempt: runAttempt };
+  const bindingProofDigest = deriveWriteBindingProofDigest(bindingProof);
+  const writeAttemptId = randomUUID();
+  const intent = { ...base, status: "attempting", ...(occurrence === undefined ? {} : { occurrence }),
+    idempotencyKey, idempotencyKeyDigest: deriveIdempotencyKeyDigest("onbase", idempotencyKey),
+    currentAttemptId: writeAttemptId, runId, runAttempt, bindingProof, bindingProofDigest, fencedAt: now };
+  const attempt = { ...originalAttempt, writeAttemptId, writeIntentId: base.writeIntentId, runId, runAttempt, bindingProof, bindingProofDigest,
+    fencedAt: now, outcome: { state: "attempting" }, recordedAt: now };
+  assert.equal(fenceWriteFixture(database, { intent, attempt }).state, "fenced");
+  const { operationSources: _sources, observationOrigins: _origins, ...checkpoint } = source;
+  assert.equal(runCheckpoints.insert({ ...checkpoint, runId, itemId, attempt: runAttempt, writtenAt: now,
+    output: { schemaHash: source.output.schemaHash, value: target } }).state, "inserted");
+  releaseSeededWriteOwners(database, now);
+  const other = writeIntents.get(base.writeIntentId);
+  assert.ok(other?.status === "parked");
+  return other;
+}
+
+async function recheckOnbaseImport(kind: typeof competingKinds[number], sourcePage: number) {
+  const fixture = await runOnbase("lost-acknowledgement");
+  const { actions, clock, database, execution, intents, run } = fixture;
+  const [original] = intents;
+  assert.ok(run?.lifecycle.state === "parked-write" && original?.status === "parked");
+  const other = await seedCompetingImport(fixture, original, kind, sourcePage);
+  const { writeIntents, writeAttempts } = database.authority;
+  const otherAttempts = writeAttempts.listByIntent(other.writeIntentId);
+  const actionsBefore = actions.length;
+  const result = execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "recheck-write", source: "dashboard",
+    requestedBy: "local-operator", requestedAt: clock.now().toISOString(),
+    target: { runId: original.runId, expectedVersion: run.version, writeIntentId: original.writeIntentId,
+      intentGeneration: original.generation, writeAttemptId: original.currentAttemptId, bindingProofDigest: original.bindingProofDigest },
+    payload: { occurrenceKeyDigest: original.idempotencyKeyDigest, operatorConfirmedSaved: true } });
+  assert.equal(result.state, "applied", JSON.stringify(result));
+  const { outcomes } = await execution.execute(run, world.SIGNAL);
+  assert.ok(actions.slice(actionsBefore).includes("download:900001"));
+  assert.equal(actions.filter(action => action === "upload").length, 1);
+  assert.equal(actions.filter(action => action === "click:Import").length, 1);
+  assert.equal(writeAttempts.listByIntent(original.writeIntentId).length, 1);
+  assert.deepEqual(writeIntents.get(other.writeIntentId), other);
+  assert.deepEqual(writeAttempts.listByIntent(other.writeIntentId), otherAttempts);
+  return { outcome: outcomes[0], intent: writeIntents.get(original.writeIntentId), publication: writeIntents.getPublication(original.writeIntentId) };
+}
+
+it.each(competingKinds)("refuses to claim a saved PDF that matches another unresolved OnBase %s", async kind => {
+  const { outcome, intent, publication } = await recheckOnbaseImport(kind, 2);
+  assert.equal(outcome?.state, "parked-write");
+  assert.ok(intent?.status === "parked");
+  assert.equal(intent.message, "Another unresolved OnBase import matches this employee and PDF page. The write stays parked.");
+  assert.equal(publication, undefined);
+});
+
+it.each(competingKinds)("settles a saved PDF when another unresolved OnBase %s targets a different page", async kind => {
+  const { outcome, intent, publication } = await recheckOnbaseImport(kind, 1);
+  assert.equal(outcome?.state, "done");
+  assert.equal(intent?.status, "committed");
+  assert.equal(publication?.ledger.proofSource, "operator-attestation");
+});
 
 it("shows a dry run whose page OnBase already holds as done and already filed in Logs", async () => {
   const { run, runId, stored, database, clock, stateRoot, resolve, reader, profile, actions } = await runOnbase("already-filed");
