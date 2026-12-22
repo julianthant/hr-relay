@@ -65,13 +65,13 @@ async function sendWork({ value, conversation, served, ports, isCurrent, onDispa
   const staged = value.files.filter(file => file.stage?.state === 'staged').map(file => file.id);
   if (served.queue !== undefined && assistantSetupCommand(value.text) === undefined) {
     const spreadsheets = value.files.filter(file => file.workbook !== undefined).map(file => file.id);
-    await served.queue.enqueue(value.text, value.approvalMode, staged, { revision, spreadsheets });
+    await served.queue.enqueue(value.text, value.approvalMode, staged, { revision, spreadsheets, worksheet: value.worksheet });
     onDispatched();
     return next;
   }
   if (served.state.turnQueue?.activeId != null || (served.state.turnQueue?.items.length ?? 0) > 0) throw new Error(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_BUSY);
   served.onAction({ type: 'edit', value: value.text });
-  served.onAction({ type: 'send', approvalMode: value.approvalMode, attachments, staged });
+  served.onAction({ type: 'send', approvalMode: value.approvalMode, attachments, staged, ...(value.worksheet === undefined ? {} : { worksheet: value.worksheet }) });
   onDispatched();
   return next;
 }

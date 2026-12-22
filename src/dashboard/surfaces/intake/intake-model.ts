@@ -5,7 +5,6 @@ import type { SuggestionSchema } from "../../../models/intake/suggestions.js";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
 import { commandAttemptView } from "../../app/commands/command-outcome.js";
 import type { CommandExecutionReply, CommandOutcome } from "../../app/commands/command-executor.js";
-import { shortHash } from "../shared/status/format.js";
 
 type ServedHeaderCandidate = z.infer<typeof ServedHeaderCandidateSchema>;
 export type DetectedColumn = z.infer<typeof DetectedColumnSchema>;
@@ -131,11 +130,18 @@ export function holdStatusFocus(node: HTMLElement | null): (() => void) | undefi
   };
 }
 
+export const INTAKE_STATE_LABEL: Record<IntakeSessionWire["state"], string> = {
+  mapping: "Matching columns",
+  validated: "Rows checked",
+  enqueued: "Runs started",
+  discarded: "Discarded",
+};
+
 const SUGGESTION_WHY_LABEL: Record<Suggestion["why"][number], string> = {
-  "alias-exact": "known header",
-  "label-exact": "matches the field label",
-  "token-overlap": "words in common",
-  "samples-parse": "its values parse",
+  "alias-exact": "Known column name",
+  "label-exact": "Same as the field name",
+  "token-overlap": "Similar name",
+  "samples-parse": "Values fit this field",
 };
 
 export function lockReason(session: IntakeSessionWire, busy: boolean): string | undefined {
@@ -145,25 +151,19 @@ export function lockReason(session: IntakeSessionWire, busy: boolean): string | 
 }
 
 export function sourceLabel(session: IntakeSessionWire): string {
-  return session.sourceName ?? "(this session predates file names)";
+  return session.sourceName ?? "File name not saved";
 }
 
 export function headerReasonSentence(reason: IntakeSessionWire["headerDiscoveryReason"], settled: number | null): string {
   if (settled === null) {
-    if (reason === "no-rows") return "This sheet has no non-empty row to read headers from.";
-    if (reason === "ambiguous-candidates") {
-      return "Two rows rank the same, so nothing was chosen for you — pick the header row.";
-    }
-    return "No row was confidently a header, so nothing was chosen for you — pick one.";
+    return reason === "no-rows" ? "This sheet has no filled rows." : "Pick the row with the column names.";
   }
-  return reason === "preselected"
-    ? "Chosen by ranking, and changeable — every column below is read relative to it."
-    : "You chose this row; every column below is read relative to it.";
+  return reason === "preselected" ? "Chosen by Relay." : "Chosen by you.";
 }
 
 export function headerCandidateOptionLabel(candidate: ServedHeaderCandidate): string {
   const preview = candidate.cells.filter((cell) => cell.length > 0).slice(0, 6).join(" · ");
-  return `row ${String(candidate.rowIndex + 1)} — ${preview} (header score ${candidate.confidence.toFixed(2)})`;
+  return `Row ${String(candidate.rowIndex + 1)}: ${preview}`;
 }
 
 export function columnLabel(column: DetectedColumn): string {
@@ -172,17 +172,13 @@ export function columnLabel(column: DetectedColumn): string {
 }
 
 export function suggestionProposalText(proposal: Suggestion): string {
-  const why = proposal.why.map((entry) => SUGGESTION_WHY_LABEL[entry]).join(", ");
-  return `${why} (${proposal.score.toFixed(2)})`;
+  return proposal.why.map((entry) => SUGGESTION_WHY_LABEL[entry]).join(" · ");
 }
 
 export function layoutMetaItems(session: IntakeSessionWire): string[] {
   const fingerprint = layoutFingerprint(session);
   if (session.headerRowIndex === null || fingerprint === undefined) return [];
-  return [
-    `header row ${String(session.headerRowIndex + 1)}`,
-    `layout ${shortHash(fingerprint)}`,
-  ];
+  return [`Header row ${String(session.headerRowIndex + 1)}`];
 }
 
 export function layoutFingerprint(session: IntakeSessionWire): string | undefined {

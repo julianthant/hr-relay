@@ -126,6 +126,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/sign-in-refusal-probes.ts` | observed sign-in text that proves a refusal record copies none of it |
 | `fixtures/source-bound-read-fixtures.ts` | source bound read fixtures |
 | `fixtures/start-step-omission-fixtures.ts` | start step omission fixtures |
+| `fixtures/worksheet-check-phrasings.ts` | Reviewed worksheet check phrasings and the reading each must get, shared by the planner and Assistant composition suites |
 | `fixtures/workflow/step-omission-terminal-fixtures.ts` | step omission terminal fixtures |
 | `fixtures/workflow-definition-fixtures.ts` | workflow definition fixtures |
 | `fixtures/workflow-layout-fixtures.ts` | Synthetic workflow trees, step helper imports and layout violations. |
@@ -149,6 +150,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/backend/dashboard-run-seeds.ts` | run records and timeline events |
 | `helpers/backend/dashboard-evidence-seeds.ts` | failures, receipts and notifications |
 | `helpers/backend/authority-accounting-assistant.ts` | assistant table mutations |
+| `helpers/backend/worksheet-check-roster.ts` | Roster workbook, captured rows and chat used by the Assistant worksheet check suites |
 | `helpers/backend/authority-accounting-mutations.ts` | ordered authority mutation cases |
 | `helpers/backend/authority-accounting-records.ts` | synthetic authority rows |
 | `processes/credential-source-retention-worker.ts` | finite inherited-worker/current and controller/stopped source-close faults; fake keychain before backend imports; parent awaits actual child close |

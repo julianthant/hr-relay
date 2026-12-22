@@ -6,6 +6,7 @@ export const AssistantSessionOutputSchema = z.strictObject({ runs: z.array(refer
 export const SeparationsCrossCheckArguments = z.strictObject({
   workflow: z.literal("separations-cross-check"), entries: z.tuple([referenceSchema("S")]),
 });
+export const WorksheetCheckArguments = SeparationsCrossCheckArguments.extend({ workflow: z.literal("worksheet-check") });
 
 export function sessionsPlugin(): AssistantPlugin {
   const parameters = z.strictObject({ workflow: z.string().min(1).max(80), entries: z.array(z.string().min(1).max(400)).min(1).max(ASSISTANT_START_ROWS_MAX) });

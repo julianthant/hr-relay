@@ -2,6 +2,7 @@ import { buildRunWorkbookSection } from "../../../../src/backend/runs/workbooks.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { ReadOcrResult } from "../../../../src/models/workflows/ocr/read-result.js";
+import { assertMismatchedRunRefusesRowChoices } from "./mismatched-row-choice.js";
 import { rerunAfterWorksheetChoice } from "./worksheet-choice-continuation.js";
 import type { BoundProfileStorageFixture } from "../admission-fixture.js";
 import { createRunExecutorTestWorld } from "./run-executor-world.js";
@@ -51,15 +52,38 @@ function executionSteps({ database, canonical, root, ocrRoot, options }: Review,
   return { lookupAdmitted, executeToLookup, executeToPages };
 }
 
+type RowChoice = NonNullable<ReturnType<typeof buildRunWorkbookSection>["referenceChoices"]>[number];
+type RowCandidates = Extract<RowChoice["resolution"], { state: "available" }>["candidates"];
+type RowCommand = Readonly<{ payload: Readonly<{ rowId: string }> }>;
+
+function assertUnusableNameRefused(kernel: Review["canonical"]["kernel"], candidates: RowCandidates, command: RowCommand) {
+  const unusable = candidates.find(candidate => candidate.sheetId === "people");
+  assert.ok(unusable?.referenceDigest !== undefined && unusable.workbookVersion !== undefined);
+  const refused = kernel.execute({ ...command, commandId: randomUUID(), payload: {
+    referenceDigest: unusable.referenceDigest, workbookVersion: unusable.workbookVersion, sheetId: unusable.sheetId, rowId: unusable.rowId,
+  } });
+  assert.ok(refused.state === "rejected" && refused.code === "invalid-state", JSON.stringify(refused));
+  assert.match(refused.message, /name cells are invalid/u);
+}
+
+function chooseRemainingRows(kernel: Review["canonical"]["kernel"], choices: readonly RowChoice[], command: RowCommand) {
+  for (const { resolution } of choices) {
+    assert.ok(resolution.state === "available");
+    const next = kernel.execute({ ...command, commandId: randomUUID(), target: resolution.target, payload: { ...command.payload, rowId: "person-1" } });
+    assert.equal(next.state, "applied", JSON.stringify(next));
+  }
+}
+
 async function resolveWorksheet({ database, clock, canonical, options, root }: Review,
   parentRun: RunRecord, result: Result, signal: AbortSignal) {
   let worksheetContinuation: ReturnType<typeof rerunAfterWorksheetChoice> | undefined;
-  if (options.rosterSheets === "conflicting" || options.rosterSheets === "unusable-name") {
+  if (options.rosterSheets !== undefined && options.rosterSheets !== "agreeing") {
     const parked = result.run;
     assert.ok(parked?.lifecycle.state === "parked-gate" && parked.lifecycle.gateId === "worksheet-row-choice");
     assert.deepEqual(database.authority.runs.listChildren(parked.envelope.runId), []);
-    const choice = buildRunWorkbookSection(database.authority, parked).referenceChoices?.[0];
+    const [choice, ...others] = buildRunWorkbookSection(database.authority, parked).referenceChoices ?? [];
     assert.ok(choice?.resolution.state === "available");
+    if (options.rosterSheets === "two-conflicts") assertMismatchedRunRefusesRowChoices({ database, kernel: canonical.kernel, clock }, root.descriptor, parked);
     assert.deepEqual(choice.resolution.candidates.map(row => row.sheetId), ["people", "archive"]);
     const row = choice.resolution.candidates.find(row => row.sheetId === "archive");
     assert.ok(row?.referenceDigest !== undefined && row.workbookVersion !== undefined);
@@ -67,17 +91,10 @@ async function resolveWorksheet({ database, clock, canonical, options, root }: R
       family: "run", type: "resolve-workbook-reference-row", target: choice.resolution.target,
       payload: { referenceDigest: row.referenceDigest, workbookVersion: row.workbookVersion, sheetId: row.sheetId, rowId: row.rowId } } as const;
     assert.equal(canonical.kernel.execute({ ...command, commandId: randomUUID(), payload: { ...command.payload, rowId: "person-1" } }).state, "rejected");
-    if (options.rosterSheets === "unusable-name") {
-      const unusable = choice.resolution.candidates.find(candidate => candidate.sheetId === "people");
-      assert.ok(unusable?.referenceDigest !== undefined && unusable.workbookVersion !== undefined);
-      const refused = canonical.kernel.execute({ ...command, commandId: randomUUID(), payload: {
-        referenceDigest: unusable.referenceDigest, workbookVersion: unusable.workbookVersion, sheetId: unusable.sheetId, rowId: unusable.rowId,
-      } });
-      assert.ok(refused.state === "rejected" && refused.code === "invalid-state", JSON.stringify(refused));
-      assert.match(refused.message, /name cells are invalid/u);
-    }
+    if (options.rosterSheets === "unusable-name") assertUnusableNameRefused(canonical.kernel, choice.resolution.candidates, command);
     const applied = canonical.kernel.execute(command);
     assert.equal(applied.state, "applied", JSON.stringify(applied));
+    chooseRemainingRows(canonical.kernel, others, command);
     if (options.rerunAfterRosterChoice === true) {
       worksheetContinuation = rerunAfterWorksheetChoice({ database, clock, canonical }, root.descriptor, parked);
       parentRun = worksheetContinuation.rerun;

@@ -10,6 +10,7 @@ import {
 import { dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { formatTime } from "../../lib/date-format.js";
 import { cn } from "../../lib/class-names.js";
+import { IdentifierPopover } from "./manifest.js";
 import {
   correctionEditorLabel, correctionText, exclusionEditorLabel, INTAKE_REVIEW_CONTROL_NAMES, INTAKE_REVIEW_COPY,
   REJECT_KIND_LABEL, REJECT_KIND_NEXT_STEP, rejectionReviewLabel, rejectRawText,
@@ -44,6 +45,8 @@ function RejectRow({ reject, locked, correctionLocked, labelOf, opener, onEdit }
   reject: RowReject; locked: boolean; correctionLocked: boolean; labelOf: LabelOf; opener: Opener; onEdit: (next: Editing) => void;
 }>) {
   const { sourceRow } = reject;
+  const nextStep = REJECT_KIND_NEXT_STEP[reject.kind];
+  const subject = "field" in reject ? labelOf(reject.field) : REJECT_KIND_LABEL[reject.kind];
   const open = (label: string, text: string, field?: string) => (
     <Button ref={opener(editKey({ sourceRow, field }))} size="sm" variant="outline" className={HIT_AREA} disabled={field === undefined ? locked : correctionLocked}
       aria-label={label} onClick={() => onEdit({ sourceRow, field, text: "" })}>
@@ -60,9 +63,13 @@ function RejectRow({ reject, locked, correctionLocked, labelOf, opener, onEdit }
       </TD>
       <TD><RejectSource reject={reject} labelOf={labelOf} /></TD>
       <TD className="max-w-[420px]">
-        <span className="block">{reject.reason}</span>
-        <span className={cn(dsText.meta, "block text-[color:var(--ds-fg-secondary)]")}>{REJECT_KIND_NEXT_STEP[reject.kind]}</span>
-        <span className={cn(dsText.meta, dsText.nums, "text-[color:var(--ds-fg-faint)]")}>{`reason code ${reject.code}`}</span>
+        <span className="flex items-start gap-[var(--ds-space-tight)]">
+          <span className="min-w-0">{reject.reason}</span>
+          <span className="-my-1 flex">
+            <IdentifierPopover label={`Show the reason code for row ${String(sourceRow)}, ${subject}`} title={`Row ${String(sourceRow)}`} facts={[{ key: "Reason code", value: reject.code }]} />
+          </span>
+        </span>
+        {nextStep !== undefined && <span className={cn(dsText.meta, "block text-[color:var(--ds-fg-secondary)]")}>{nextStep}</span>}
       </TD>
       <TD align="right">
         <span className="flex justify-end gap-[var(--ds-space-tight)]">
@@ -173,7 +180,7 @@ function ReviewHistory({ session, validation, labelOf }: Readonly<{ session: Int
             key={`${String(correction.sourceRow)}:${correction.field}`}
             className={cn(dsText.body, "flex flex-wrap items-baseline gap-[var(--ds-space-snug)] text-[color:var(--ds-fg-secondary)]")}
           >
-            {`row ${String(correction.sourceRow)} · ${correctionText(correction, labelOf(correction.field))}`}
+            {`Row ${String(correction.sourceRow)} · ${correctionText(correction, labelOf(correction.field))}`}
           </span>
         ))}
       </Well>
@@ -183,7 +190,7 @@ function ReviewHistory({ session, validation, labelOf }: Readonly<{ session: Int
         <SectionLabel>{INTAKE_REVIEW_COPY.exclusions}</SectionLabel>
         {session.exclusions.map((exclusion) => (
           <span key={exclusion.sourceRow} className={cn(dsText.body, "text-[color:var(--ds-fg-secondary)]")}>
-            {`row ${String(exclusion.sourceRow)} — ${exclusion.reason}`}
+            {`Row ${String(exclusion.sourceRow)}: ${exclusion.reason}`}
           </span>
         ))}
       </Well>
@@ -213,7 +220,7 @@ function ValidatedReview({ session, validation, busy, canDraftCorrection, pendin
       <>
         <RejectedRowsTable rejects={rejects} locked={locked} correctionLocked={closed || (busy && !canDraftCorrection)}
           pending={pending} labelOf={labelOf} onCorrect={onCorrect} onExclude={onExclude} />
-        <Switch checked={reviewed} disabled={locked} className="min-h-11 items-center" onCheckedChange={onReviewed}
+        <Switch checked={reviewed} disabled={locked} className="min-h-11" onCheckedChange={onReviewed}
           label={rejectionReviewLabel(new Set(rejects.map((reject) => reject.sourceRow)).size)}
           description={INTAKE_REVIEW_COPY.reviewDescription} />
       </>
@@ -230,17 +237,13 @@ export function ValidationReview(props: ReviewProps) {
       <EmptyState
         icon={<ListChecks aria-hidden className={dsIcon.lg} />}
         title="Rows not checked yet"
-        description={
-          session.bindings.length === 0
-            ? "Match at least one column on Mapping, then press Validate to see which rows can run."
-            : "A mapping change clears the last check. Press Validate to check every row against the current mapping."
-        }
+        description={session.bindings.length === 0 ? "Match a column on Mapping first." : undefined}
       />
     );
   }
   return (
-    <div className="flex flex-col gap-[var(--ds-space-loose)]">
-      {props.readConfirmed && <MetaLine items={[`validated ${formatTime(validation.validatedAt)}`, `values read as of ${formatTime(validation.readAt)}`]} />}
+    <div className="flex flex-col gap-[var(--ds-space-loose)] pt-[var(--ds-space-base)]">
+      {props.readConfirmed && <MetaLine items={[`Checked ${formatTime(validation.validatedAt)}`, `File read ${formatTime(validation.readAt)}`]} />}
       <ValidatedReview {...props} validation={validation} />
     </div>
   );

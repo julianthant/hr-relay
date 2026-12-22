@@ -42,7 +42,7 @@ export function versionedAssistantRun(runs: Pick<RunRecordService, 'read'>, runI
 const onbaseLookupResultHash = deriveSchemaHash(OnbaseLookupResult, 'output');
 const OnbaseLookupProof = schemaBoundValueSchema(OnbaseLookupResult, onbaseLookupResultHash);
 
-function readOnbaseLookupResult({ runResults }: Pick<AuthorityDatabase['authority'], 'runResults'>, run: RunRecord) {
+export function readOnbaseLookupResult({ runResults }: Pick<AuthorityDatabase['authority'], 'runResults'>, run: RunRecord) {
   const { envelope, lifecycle, completion } = run;
   const unavailable = () => new AssistantToolRefusal('ASSISTANT_READ_UNAVAILABLE');
   if (envelope.workflow !== onbaseLookupWorkflow.id || envelope.descriptorVersion !== onbaseLookupWorkflow.version
@@ -72,18 +72,21 @@ export function assistantRunLabel(row: RunRecord, workflow: () => string): strin
   }).title;
 }
 
-function lookupRuns(options: Parameters<typeof createAssistantPluginDeps>[0], eid: string, label: (row: RunRecord) => string) {
-  const exact = EidSchema.parse(eid), matches: RunRecord[] = [];
+export function liveWorkflowRuns(runs: Pick<RunRecordService, 'list'>, workflow: string): RunRecord[] {
+  const rows: RunRecord[] = [];
   let cursor: Parameters<RunRecordService['list']>[0]['cursor'];
-  let scanned = 0;
   do {
-    const page = options.runs.list({ workflow: personLookupWorkflow.id, disposition: 'live', limit: 1000, ...(cursor === undefined ? {} : { cursor }) });
+    const page = runs.list({ workflow, disposition: 'live', limit: 1000, ...(cursor === undefined ? {} : { cursor }) });
     if (page.state !== 'listed') throw new AssistantToolRefusal('ASSISTANT_READ_STALE');
-    scanned += page.rows.length;
-    for (const row of page.rows) if (lookupEid(row) === exact) matches.push(row);
+    rows.push(...page.rows);
     cursor = page.cursor;
-    if (cursor !== undefined && scanned >= SearchCoverageSchema.shape.candidateLimit.value) throw new AssistantToolRefusal('ASSISTANT_LIMIT');
+    if (cursor !== undefined && rows.length >= SearchCoverageSchema.shape.candidateLimit.value) throw new AssistantToolRefusal('ASSISTANT_LIMIT');
   } while (cursor !== undefined);
+  return rows;
+}
+
+function lookupRuns(options: Parameters<typeof createAssistantPluginDeps>[0], eid: string, label: (row: RunRecord) => string) {
+  const exact = EidSchema.parse(eid), matches = liveWorkflowRuns(options.runs, personLookupWorkflow.id).filter(row => lookupEid(row) === exact);
   return matches.sort((a, b) => Date.parse(b.envelope.enqueuedAt) - Date.parse(a.envelope.enqueuedAt) || a.envelope.runId.localeCompare(b.envelope.runId))
     .map(row => ({ runId: row.envelope.runId, version: row.version, day: searchPartitionDay(new Date(row.envelope.enqueuedAt)),
       status: row.lifecycle.state === 'terminal' ? row.lifecycle.outcome : row.lifecycle.state, label: label(row) }));

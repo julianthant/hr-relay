@@ -128,7 +128,6 @@ export function SessionsView({ data, open, onOpenChange, onControl, workflows = 
     </header>
     <p role="status" className="sr-only">{announcement}</p>
     {!collapsed && <div id={`${SESSIONS_CONSOLE_ID}-body`} role="region" aria-label="Sessions" className="session-body">
-      {data.state === "ready" && data.readOnlyReason !== undefined && <p className="text-body text-ui-secondary px-3">{data.readOnlyReason}</p>}
       <div className="session-body-cards">
       {data.state === "ready" ? <WorkerStrip data={data} pendingAdd={pendingAdd} pendingAddLabel={pendingAddLabel} operations={operations} idleCountdowns={idleCountdowns} onControl={onWorkerControl} />
         : data.state === "loading" ? <SessionsSkeleton /> : <SessionsUnavailable reason={data.reason} />}

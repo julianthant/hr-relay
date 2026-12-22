@@ -22,17 +22,17 @@ describe("rejection review uses the demo's one vocabulary and one eligibility do
       tableLabel: "Rejected rows",
       columns: ["Row", "Kind", "Field / column", "Why", "Resolve"],
       noRejectionsTitle: "No rejections",
-      noRejectionsDescription: "Every row passed the checks for the matched columns. Nothing needs review, so these rows can run.",
+      noRejectionsDescription: "Every row can run.",
       fixCell: "Fix cell",
       exclude: "Exclude…",
       correctedValue: "Corrected value",
-      correctionDescription: "Your file is not changed. Relay keeps your correction beside the original value and checks it again before the row can run.",
+      correctionDescription: "Your file is not changed.",
       cancel: "Cancel",
       reCoerce: "Save and recheck",
       reason: "Reason",
-      exclusionError: "An exclusion without a reason is a row that vanished. Say why.",
-      exclusionDescription: "Relay saves your reason with the time, so the run record shows this row was skipped on purpose.",
-      exclusionPlaceholder: "duplicate export line — already filed last week",
+      exclusionError: "Enter a reason to exclude this row.",
+      exclusionDescription: "Relay saves your reason with the run record.",
+      exclusionPlaceholder: "Duplicate line, already filed last week",
       excludeWithReason: "Exclude with this reason",
       corrections: "Corrections",
       exclusions: "Exclusions",
@@ -145,30 +145,17 @@ describe("intake evidence lists stay locally bounded without hiding rows", () =>
   });
 });
 
-describe("ranks header candidates beside their mapping", () => {
-  it("prints the row 1-based, the row's own cells first, and the rank at two places after them", () => {
+describe("header row choices", () => {
+  it("names the 1-based row and its filled cells", () => {
     assert.equal(
       headerCandidateOptionLabel({ rowIndex: 3, cells: ["Employee ID", "", "Legal Name"], confidence: 0.9612 }),
-      "row 4 — Employee ID · Legal Name (header score 0.96)",
+      "Row 4: Employee ID · Legal Name",
     );
-  });
-
-  it("keeps the rank a RANK — 1 reads 1.00, never 100%", () => {
-    const label = headerCandidateOptionLabel({ rowIndex: 0, cells: ["A"], confidence: 1 });
-    assert.ok(label.includes("header score 1.00"), label);
-    assert.ok(!label.includes("%"), label);
-  });
-
-  it("draws every candidate the mock fixture serves, each carrying its rank", () => {
-    assert.ok(FIXTURE_INTAKE_MAPPING.headerCandidates.length > 0);
-    for (const candidate of FIXTURE_INTAKE_MAPPING.headerCandidates) {
-      assert.match(headerCandidateOptionLabel(candidate), /^row \d+ — .* \(header score \d\.\d\d\)$/u);
-    }
   });
 });
 
-describe("a proposal's reason and its rank are one thought", () => {
-  it("parenthesises the score after the reasons, in the scorer's own order", () => {
+describe("a suggested column gives its reasons", () => {
+  it("lists the reasons in the order Relay served them", () => {
     assert.equal(
       suggestionProposalText(
         SuggestionSchema.parse({
@@ -179,25 +166,15 @@ describe("a proposal's reason and its rank are one thought", () => {
           ambiguous: false,
         }),
       ),
-      "known header, its values parse (0.94)",
+      "Known column name · Values fit this field",
     );
-  });
-
-  it("has a word for every reason the real scorer produced on the fixture", () => {
-    assert.ok(FIXTURE_INTAKE_MAPPING.suggestions.length > 0);
-    for (const proposal of FIXTURE_INTAKE_MAPPING.suggestions) {
-      const text = suggestionProposalText(proposal);
-      assert.ok(!text.includes("undefined"), `${proposal.targetFieldId}: ${text}`);
-      assert.match(text, /\(\d\.\d\d\)$/u);
-    }
   });
 });
 
 describe("the layout every decision on the screen is fenced against", () => {
-  it("echoes the header row 1-based and the fingerprint's first eight", () => {
+  it("names the header row 1-based", () => {
     assert.deepEqual(layoutMetaItems(FIXTURE_INTAKE_MAPPING), [
-      `header row ${String((FIXTURE_INTAKE_MAPPING.headerRowIndex ?? 0) + 1)}`,
-      `layout ${(FIXTURE_INTAKE_MAPPING.headerFingerprint ?? "").slice(0, 8)}`,
+      `Header row ${String((FIXTURE_INTAKE_MAPPING.headerRowIndex ?? 0) + 1)}`,
     ]);
   });
 
