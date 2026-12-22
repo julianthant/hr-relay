@@ -35,7 +35,8 @@ HR share a system and declaration, not routes, frames, or anchors; scope each gu
 - Prepare the date and read it back before the fenced Save. Reopen the profile for persisted proof.
 - Use one idempotency key per employee's oath slot. Include the date in effect proof. Never repeat
   an uncertain Save. An empty profile cannot prove a prior Save failed. Refuse absence resolution
-  and keep the intent parked until independently verified positive readback.
+  and keep the intent parked. Check again never settles it, and the contract does not accept
+  a Saved answer.
 
 Before changing either surface, read `session.ts` and the relevant `driver/` source.
 Before termination/sweep changes, read the assigned workflow brief,
