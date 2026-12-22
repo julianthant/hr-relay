@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import assert from 'node:assert/strict';
-import { act, createElement } from 'react';
+import { act, createElement, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, it, vi } from 'vitest';
 import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
 import { DashboardAccessContext } from '../../../../../src/dashboard/state/client-context-model.js';
 import { DashboardClientProvider } from '../../../../../src/dashboard/state/client-context.js';
 import { createServedClock, ServedClockContext } from '../../../../../src/dashboard/state/served-clock.js';
+import { ViewNavigationContext, type ViewRoute } from '../../../../../src/dashboard/app/navigation/view-route-model.js';
 import type { EditableWorkbook } from '../../../../../src/rules/spreadsheets/workbook-io.js';
 import { dailyRecordsFixture } from '../../../../support/fixtures/dashboard/daily-records-fixture.js';
 import { sheetsStoryServer } from '../../../../support/fixtures/dashboard/spreadsheets-story-fixtures.js';
@@ -15,6 +16,15 @@ const DRAFT: EditableWorkbook = { name: 'file', themes: [], hasFormulas: false, 
   rows: [{ id: 'h', cells: [{ value: 'Email' }] }, { id: 'r', cells: [{ value: 'avery@example.test' }] }] }] };
 vi.mock('../../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-import-client.js', () => ({ importSpreadsheetInWorker: async () => DRAFT }));
 const { SheetsV2 } = await import('../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2.js');
+
+let navigateTo: (route: ViewRoute) => void;
+function RouteHost({ children }: { children: ReactNode }) {
+  const [route, setRoute] = useState<ViewRoute>({});
+  navigateTo = setRoute;
+  return createElement(ViewNavigationContext.Provider, { value: {
+    view: route, start: false, setStart: () => undefined, update: patch => setRoute(current => ({ ...current, ...patch })),
+  } }, children);
+}
 
 let root: Root | undefined;
 let host: HTMLElement;
@@ -54,7 +64,7 @@ async function type(input: HTMLInputElement | null, value: string) {
 
 async function openLibrary(access: 'installed' | 'sample' = 'installed') {
   const { client } = sheetsStoryServer();
-  const page = createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(SheetsV2)));
+  const page = createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(RouteHost, null, createElement(SheetsV2))));
   await act(async () => root?.render(createElement(DashboardClientProvider, { client: { ...client, dailyRecords: async query => dailyRecordsFixture(query) },
     children: createElement(ServedClockContext.Provider, { value: createServedClock('2026-12-21T20:00:00Z') },
       createElement(DashboardAccessContext.Provider, { value: access }, page)) })));
@@ -68,6 +78,17 @@ async function pickFile() {
   await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
   await vi.waitFor(() => assert.equal(draftName()?.value, 'New hires'));
 }
+
+it('keeps an edited import draft while the operator looks at Records', async () => {
+  await openLibrary();
+  await pickFile();
+  await type(draftName(), 'December hires');
+  await act(async () => navigateTo({ spreadsheetsView: 'records' }));
+  await vi.waitFor(() => assert.ok(host.querySelector('[aria-label="Daily record worksheet"]')));
+  await act(async () => navigateTo({ spreadsheetsView: 'references' }));
+  assert.equal(draftName()?.value, 'December hires');
+  assert.equal(draftName()?.closest('[hidden]') === null, true);
+});
 
 it('shows the References and Records switch only on the main page', async () => {
   await openLibrary();
