@@ -43,7 +43,11 @@ try {
   try {
     const ucpath = () => {
       const driver = healthyUcpathDriver();
-      return barrier === "-" ? driver : { ...driver, async searchPersonOrg(input: Parameters<typeof driver.searchPersonOrg>[0]) { await held(); return driver.searchPersonOrg(input); } };
+      return barrier === "-" ? driver : { ...driver, async searchPersonOrg(input: Parameters<typeof driver.searchPersonOrg>[0]) {
+        await held();
+        if (existsSync(join(barrier, "fail-search"))) throw Object.assign(new Error("Timeout 30000ms exceeded."), { name: "TimeoutError" });
+        return driver.searchPersonOrg(input);
+      } };
     };
     const report = await composeWorkerRuntime({ lifetimeLock: lock, stopSignal: controller.signal, admission: machine, repoRoot: lock.workspace, isolation: rebuildRuntimeIsolation,
       env: {}, args, ids: { uuid: randomUUID }, preflightRunnerFactory: healthyRuntimePreflightRunners,
