@@ -50,6 +50,7 @@ export {
 export const UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS: readonly number[] = upgradeableAuthoritySchemaVersions;
 export const RUN_PAUSE_ORIGIN_BACKFILL_SQL = `UPDATE runs SET lifecycle_json=json_insert(lifecycle_json,'$.pause.origin','operator') WHERE pause_state IS NOT NULL;
   UPDATE run_results SET terminal_run_json=json_insert(terminal_run_json,'$.pause.origin','operator') WHERE json_type(terminal_run_json,'$.pause')='object'`;
+export const INTEGRITY_CHECK_NOTICES_DELETE_SQL = "DELETE FROM notifications WHERE EXISTS (SELECT 1 FROM json_each(publications_json) item WHERE json_extract(item.value,'$.event.concern')='integrity-check')";
 const RUN_RESULTS_IMMUTABLE_SQL = "CREATE TRIGGER run_results_immutable BEFORE UPDATE ON run_results BEGIN SELECT RAISE(ABORT,'retained-evidence-immutable'); END";
 export const OPENABLE_AUTHORITY_SCHEMA_VERSIONS: readonly number[] = openableAuthoritySchemaVersions;
 export const BUILD_ID_ENVELOPE_SCHEMA_VERSION = 22;
@@ -138,7 +139,7 @@ const RUN_EVIDENCE_MIGRATION = deepFreeze({ version: LOG_DATABASE_CUTOVER_VERSIO
   "DROP TABLE timeline_events",
   "DROP TABLE debug_events",
 ] });
-export const PRE_BUILD_RUN_DELETION_ID = "pre-build-run-deletion:v1";
+const PRE_BUILD_RUN_DELETION_ID = "pre-build-run-deletion:v1";
 export const WORKER_CUSTODY_SCHEMA_VERSION = 24;
 export const WORKER_CUSTODY_DROPPED_TABLES = ["worker_leases", "worker_controls", "browser_sessions"] as const;
 export const isWorkerCustodyDroppedTable = (table: string): table is typeof WORKER_CUSTODY_DROPPED_TABLES[number] => (WORKER_CUSTODY_DROPPED_TABLES as readonly string[]).includes(table);
@@ -1324,7 +1325,7 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
   WORKBOOK_RUN_VERSIONS_MIGRATION,
   { version: INTEGRITY_CHECK_NOTICE_SCHEMA_VERSION, statements: [
     "DELETE FROM notification_states WHERE id='integrity-check' OR json_extract(payload_json,'$.concern')='integrity-check'",
-    "DELETE FROM notifications WHERE EXISTS (SELECT 1 FROM json_each(publications_json) item WHERE json_extract(item.value,'$.event.concern')='integrity-check')",
+    INTEGRITY_CHECK_NOTICES_DELETE_SQL,
   ] },
   { version: ASSISTANT_SHORTCUT_SCHEMA_VERSION, statements: settingsConversionStatements(ASSISTANT_SHORTCUT_CONVERSION_MARKER) },
 ]);
