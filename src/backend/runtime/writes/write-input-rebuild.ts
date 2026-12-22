@@ -227,9 +227,9 @@ function childOutput(context: RebuildContext, node: Extract<RuntimeFlowNode, { k
 
 function taskCheckpoint(context: RebuildContext, dependency: Extract<RuntimeFlowNode, { kind: "task" }>, id: string, conditionSource: boolean) {
   const { repositories, run, attempt } = context;
-  if (attempt?.status === "parked" && dependency.replay === "always-rerun") {
+  if (attempt?.status === "parked" && (context.arm === "operator-confirmed-saved" || dependency.replay === "always-rerun")) {
     const original = context.history(attempt).get(id)?.at(-1);
-    return original === undefined ? undefined : repositories.runCheckpoints.get(original.checkpoint);
+    return original === undefined ? undefined : repositories.runCheckpoints.get({ ...original.checkpoint, runId: run.envelope.runId });
   }
   return conditionSource ? originalCheckpoint(repositories, run, id, run.claimGeneration)
     : readRunCheckpoint(repositories, run.envelope, id, true);

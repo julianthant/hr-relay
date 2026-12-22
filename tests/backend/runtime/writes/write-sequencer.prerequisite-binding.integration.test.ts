@@ -97,10 +97,12 @@ describe("a write keeps the prerequisites of its original attempt", () => {
     request("recheck-write");
     h.world.probeResults.push({ state: "present", proof: receipt });
 
-    assert.equal((await h.resume()).outcomes[0]?.state, "done");
+    const resumed = (await h.resume()).outcomes[0];
+    const settled = parkedIntent(h.database);
+    assert.equal(resumed?.state, "done", settled.status === "parked" ? settled.message : undefined);
 
     assert.deepEqual(h.world.events, ["probe"]);
-    assert.equal(parkedIntent(h.database).status, "committed");
+    assert.equal(settled.status, "committed");
   });
 
   it.each(["attempting", "parked"] as const)("reads the recorded history once for every prerequisite of an %s write", async status => {
