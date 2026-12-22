@@ -32,6 +32,6 @@ export function useWorkspaceBase({ profile, preferences, workflowComposition, bo
   const commands = useWorkspaceCommands({ commandScope, dayView, rows, workflow, routeRef, setRoute, toast, initialResults: catalog.harness?.commandResults ?? [] });
   const application = useWorkspaceApplication(lifecycle, commandScope, commands.execute, dayView.clock);
   useConfirmCloseDuringRun(confirmCloseDuringRun, application.runsActive);
-  const navigation = useWorkspaceNavigation(routing, dayView);
+  const navigation = useWorkspaceNavigation(routing, dayView, profile.duoSetup !== undefined);
   return { boot, toast, route, setRoute, routeRef, catalog, dayView, rows, workflow, launch, commandScope, commands, application, navigation };
 }

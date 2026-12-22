@@ -333,6 +333,18 @@ the field in that explanation. Unavailable spreadsheets cannot be selected.
 The shared layouts provide Input or Values, Options, and Checks. The stage rail
 contains only reachable stages. The same live region announces Checking and the result.
 When every check passes it announces All checks passed, and the visible row says Ready to start.
+When a workflow check fails for UCSD sign-in or Duo, Start and Rerun open Settings → Account
+once at review for confirmed missing setup. A failed Duo check uses current workspace-bound key
+inventory, including verified empty inventory after removal of the last key. The first missing username, password or Duo control
+receives focus. After a page reload at review, only the failed check’s button opens Account. A direct link that already
+carries the Start stage counts as a reload. A new Start, a one-click Rerun and a workflow or source change each get their own first opening.
+A pending launch, its Account return and its focus target belong to one person’s workspace session. Relay clears them
+when the person or session changes, including after a page reload and from earlier Back entries. Each history entry names
+its owner only by profile ID and session epoch. An entry without an owner, such as a direct link, keeps its launch through sign-in. Closing Settings keeps the draft in the mounted workspace and reads readiness
+again. Even a one-click rerun now waits for an explicit launch. If setup is still missing, use
+the failed check’s button to return to Account. Failed or unverified sign-in and key checks without
+confirmed missing setup keep Start blocked and offer Check again. They do not offer an Account fix.
+
 Read-only sample readiness shows the served reason in Start and Rerun with no repair or Check again action. Both live and dry-run Start remain disabled.
 Rerun shows source outcomes and retains lineage while creating a
 new attempt. Input methods follow declared workflow capability: typed identifiers, saved workbook rows,
@@ -647,7 +659,9 @@ warnings, each with its title and a one-line description; when nothing needs att
 to start. The stage shows no fingerprint or checked time. A failed check with a known remedy has a
 Fix button named for the remedy that opens its Settings section; a warning has no button, and a
 failed check with no remedy shows Failed alone. Opening a Fix does not repair anything. Start stays
-off until every check was read and none failed.
+off until every check was read and none failed. An Account remedy follows the requested control
+if it loads later and the operator has left focus alone. Returning from Account reads readiness
+again and requires an explicit Start, with the current step selection and Rerun source retained.
 
 Test OCR and Clear run history have no dashboard control. Storage repairs itself at startup before
 ordinary runtime admission; Settings rendering performs no repair or backup, and automatic backup

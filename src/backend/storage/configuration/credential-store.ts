@@ -20,6 +20,18 @@ export { CredentialHistoryEntrySchema, CredentialDocumentSchema, type Credential
 export { credentialHistoryValueIds } from "./credential-document.js";
 export { assertCredentialStoreOwner };
 
+class CredentialRecordInvalidError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : "credential store protected.json is malformed", { cause });
+    this.name = "CredentialRecordInvalidError";
+  }
+}
+
+export function credentialPresenceUnreadable(error: unknown): boolean {
+  if (hasUnprovedSourceClosure(error)) return false;
+  return error instanceof CanonicalCredentialError || error instanceof CredentialMaintenanceHold || error instanceof CredentialRecordInvalidError;
+}
+
 const MAX_CREDENTIAL_DOCUMENT_BYTES = 16 * 1024 * 1024;
 
 export function authenticateDocument(input: unknown): CredentialDocument {
@@ -178,9 +190,11 @@ function evaluateReplay(
 export function parseProtectedRecord(frame: CanonicalCredentialRecord | undefined): CredentialDocument {
   if (frame === undefined) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
   if (typeof frame.value === "object" && frame.value !== null && Reflect.get(frame.value, "schemaVersion") === 4) throw new CredentialMaintenanceHold("CREDENTIAL_CONVERSION_REQUIRED");
-  const document = authenticateDocument(frame.value);
-  if (frame.revision !== document.record.revision) throw new Error("credential store protected.json disagrees with its authenticated revision");
-  return document;
+  try {
+    const document = authenticateDocument(frame.value);
+    if (frame.revision !== document.record.revision) throw new Error("credential store protected.json disagrees with its authenticated revision");
+    return document;
+  } catch (error) { throw new CredentialRecordInvalidError(error); }
 }
 
 function credentialAccess(options: CredentialStoreOptions) {
