@@ -2,7 +2,8 @@ import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { DecisionAnswerWireSchema, type DecisionAnswerWire, type RunDecisionWire } from "../../../models/dashboard/run-decision.js";
 import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { RunRecord } from "../../../models/run/record.js";
-import { authenticateParkedWriteResolution, confirmsSavedWrite } from "../../../rules/write-safety/parked-resolution.js";
+import { confirmsSavedWrite } from "../../../rules/write-safety/parked-resolution.js";
+import { authenticateStoredParkedWriteRecheck } from "../../storage/sqlite/authority-run-evidence.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { PARKED_WRITE_RECORDS } from "./decision-catalog.js";
 import type { RunDetailQueryDeps } from "../queries/run-detail-types.js";
@@ -22,13 +23,10 @@ export function decisionAnswerer(commands: Pick<AuthorityRepositories["commands"
   };
 }
 
-type SavedDecisionReads = Readonly<{
-  commands: Pick<AuthorityRepositories["commands"], "get">;
-  commandAudits: Pick<AuthorityRepositories["commandAudits"], "get">;
+type SavedDecisionReads = Parameters<typeof authenticateStoredParkedWriteRecheck>[0] & Readonly<{
   writeIntents: Pick<AuthorityRepositories["writeIntents"], "listByRun"> & {
     getPublication(intentId: string): { timeline: { eventId: string } } | undefined;
   };
-  writeAttempts: Pick<AuthorityRepositories["writeAttempts"], "get">;
   timelineEvents: { get(eventId: string, runId: string): { cursor: number } | undefined };
 }>;
 
@@ -47,12 +45,12 @@ function answeredWrite(repositories: SavedDecisionReads, intent: Extract<WriteIn
   operatorName: () => string) {
   const { resolution, writeIntentId, taskId } = intent;
   if (resolution?.decision !== "present") return [];
-  const { writeIntents, writeAttempts, commands, commandAudits, timelineEvents } = repositories;
+  const { writeIntents, commands, timelineEvents } = repositories;
   const command = commands.get(resolution.commandId);
   if (command?.type !== "recheck-write") return [];
   const exact = command.payload.transactionId !== undefined && taskId === "ucpath/create-termination";
   if (!confirmsSavedWrite(command) && !exact) return [];
-  const { audit } = authenticateParkedWriteResolution(intent, writeAttempts.get(intent.currentAttemptId), command, commandAudits.get(resolution.auditId));
+  const { audit } = authenticateStoredParkedWriteRecheck(repositories, intent, resolution);
   if (audit.writeResolution?.status !== "parked") throw new Error("SAVE_DECISION_PARK_MISSING");
   const publication = writeIntents.getPublication(writeIntentId);
   if (publication === undefined) throw new Error("SAVE_DECISION_PUBLICATION_MISSING");

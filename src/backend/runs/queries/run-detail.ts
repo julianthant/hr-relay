@@ -140,7 +140,6 @@ export function buildRunDetail(
   }, authority, id => deps.authority.getRun(id));
 }
 
-export { runLevelDecision } from "./run-detail-content.js";
 
 export async function readRunDetailBody(deps: RunDetailQueryDeps, runId: string, signal?: AbortSignal, tab?: string): Promise<string> {
   const captures = await readRunCaptureAvailability(deps, runId, signal);

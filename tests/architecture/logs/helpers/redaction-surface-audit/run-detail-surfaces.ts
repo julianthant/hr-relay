@@ -98,7 +98,6 @@ export const runDetailCatalog: {
   },
   origins: {
     decisionsAndAnswers: [
-      { surface: "wire/run-detail", path: "settledSaveDecisions[].id", origin: "repository-authored" },
       ...([
         ["wire/run-detail", "decision."], ["wire/run-detail", "gate.decision."], ["wire/run-detail-section", "payload.decision."],
         ["wire/run-detail-section", "payload.value.decision."], ["wire/run-detail-section", "payload.referenceChoices[].resolution.decision."],

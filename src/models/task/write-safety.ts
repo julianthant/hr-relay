@@ -3,7 +3,7 @@ import { NegativeSettlementPolicySchema, probeVerdictSchema } from "../../rules/
 import type { JsonValue } from "../../rules/validation/canonical-json.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
 import { ErrorCatalogCodeSchema, type ErrorCatalogCode } from "../failures/error-catalog.js";
-import { TaskIdSchema } from "../../rules/identity/ids.js";
+import { BrowserSystemIdSchema, TaskIdSchema } from "../../rules/identity/ids.js";
 
 type IsAny<Value> = 0 extends (1 & Value) ? true : false;
 export type CanonicalJsonSchema<Schema extends z.ZodType> =
@@ -69,9 +69,10 @@ export interface Idempotency<Input extends z.ZodType> {
   readonly recoveryAbsence: z.input<typeof NegativeSettlementPolicySchema>;
 }
 
-export type SavedRecordIdentity = readonly [system: string, recordType: string, subject: string, recordId: string];
+export const SavedRecordIdentitySchema = z.tuple([BrowserSystemIdSchema, z.string().min(1), z.string().min(1), z.string().min(1)]).readonly();
+export type SavedRecordIdentity = z.infer<typeof SavedRecordIdentitySchema>;
 
-export type SavedObservationSource = Readonly<{
+type SavedObservationSource = Readonly<{
   schema: z.ZodType;
   identify: (value: unknown) => readonly SavedRecordIdentity[];
 }>;

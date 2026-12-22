@@ -2,9 +2,8 @@ import { z } from "zod";
 import { onbaseImportKey, OnbaseSavedDocumentSchema, OnbaseTargetSchema } from "../../../../models/systems/onbase/import-document.js";
 import { OnbaseCommitImport } from "../../../../models/systems/onbase/upload-import.js";
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
-import { savedObservationSource } from "../../../../models/task/write-safety.js";
+import { SavedRecordIdentitySchema, savedObservationSource } from "../../../../models/task/write-safety.js";
 import { deriveSchemaHash, type SchemaBoundCanonicalValue } from "../../../../models/validation/schema-bound-value.js";
-import { BrowserSystemIdSchema } from "../../../../rules/identity/ids.js";
 import { canonicalJsonStringify, type JsonValue } from "../../../../rules/validation/canonical-json.js";
 import { probeVerdictSchema, TransactionOutcomeSchema, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import type { WriteSequencerRepositories } from "../write-sequencer.js";
@@ -18,15 +17,13 @@ export class SavedAnswerRefusedError extends Error {
   }
 }
 
-const IdentitySchema = z.tuple([BrowserSystemIdSchema, z.string().min(1), z.string().min(1), z.string().min(1)]);
-
 function recordReaders(saved: SavedAnswerProof) {
   const { commitContract, intent } = saved;
   const { completion, savedRecovery } = commitContract.writeSafety;
   if (savedRecovery === undefined) throw new Error("saved-record-identity-undeclared");
   const proofHash = deriveSchemaHash(completion.proofSchema, "output");
   const identity = (proof: unknown) => {
-    const result = IdentitySchema.parse(Reflect.apply(savedRecovery.identify, undefined, [completion.proofSchema.parse(proof)]));
+    const result = SavedRecordIdentitySchema.parse(Reflect.apply(savedRecovery.identify, undefined, [completion.proofSchema.parse(proof)]));
     if (result[0] !== intent.system) throw new Error("saved-record-identity-system-mismatch");
     return result;
   };
@@ -82,7 +79,7 @@ export function requireUnclaimedRecord(repositories: SavedRepositories, saved: S
     }
     const identify = observations.get(output.schemaHash);
     if (identify === undefined) throw new Error("saved-record-observation-schema-missing");
-    return z.array(IdentitySchema).parse(Reflect.apply(identify, undefined, [output.value])).some(matches);
+    return z.array(SavedRecordIdentitySchema).parse(Reflect.apply(identify, undefined, [output.value])).some(matches);
   });
   if (prior) throw new SavedAnswerRefusedError("Relay found a record indistinguishable from one it read before this write was sent.");
 }
