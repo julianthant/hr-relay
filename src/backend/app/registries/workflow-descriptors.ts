@@ -1,4 +1,4 @@
-import { FingerprintSchema, type Fingerprint } from "../../../rules/identity/ids.js";
+import { FingerprintSchema, WorkflowIdSchema, type Fingerprint } from "../../../rules/identity/ids.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { compileWorkflow, type AnyWorkflowDefinition, type PrecomputedWorkflowIdentity } from "../../../workflow-kit/workflow-definition.js";
 import type { WorkflowRecords, WorkflowRecordsDeclaration } from "../../../workflow-kit/records-declaration.js";
@@ -61,7 +61,7 @@ export function createWorkflowRecords(registrations: readonly (RecordsRegistrati
     edges: Object.freeze(declared.flatMap(({ id, records }) => (records.members ?? [])
       .map(({ workflow, edge, group = id }) => Object.freeze({ owner: id, member: workflow, edge, group })))),
     uploads: Object.freeze(declared.flatMap(({ records }) => records.upload ?? [])),
-    workbooks: Object.freeze(standalone.map(({ definition }) => definition.id)),
+    workbooks: Object.freeze(standalone.map(({ definition }) => WorkflowIdSchema.parse(definition.id))),
   });
 }
 
