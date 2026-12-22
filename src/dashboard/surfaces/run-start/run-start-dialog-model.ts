@@ -1,8 +1,8 @@
 import type { DuoKeysPort } from "../settings/account/duo-key-change-model.js";
 import { useEffect, useMemo, useRef, type RefObject } from "react";
 import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
-import { firstRunSetup } from "./run-access-model.js";
-import { useRunChecks, type RunCheckRow } from "./run-checks-model.js";
+import { useRunCheckNavigation } from "./run-check-navigation-model.js";
+import { useRunChecks } from "./run-checks-model.js";
 import { useKeepFocusInDialog } from "./run-dialog-focus.js";
 import type { RerunLaunchSource } from "./run-launch-model.js";
 import { runStartDerived } from "./run-start-launch-view.js";
@@ -14,8 +14,8 @@ import { rowOpenFold, type OpenStepRow, type StepRow } from "./run-steps-model.j
 const offersOcrReadings = ({ form }: Pick<StepRow, "form">): boolean => form?.fields.some(field =>
   field.kind === "text-list" && field.format === "ocr-document-readings") === true;
 
-type Lifecycle = ReturnType<typeof useRunStartLifecycle>;
-type Checks = ReturnType<typeof useRunChecks>;
+export type Lifecycle = ReturnType<typeof useRunStartLifecycle>;
+export type Checks = ReturnType<typeof useRunChecks>;
 type SubmitRef = RefObject<(() => void) | null>;
 type RunStartRerun = Readonly<{ source: RerunLaunchSource; inputText?: string | undefined; oneClick?: boolean | undefined }>;
 
@@ -58,60 +58,6 @@ function useOneClickStart(allowed: boolean, oneClickReady: boolean, submitRef: S
     send({ type: "attend" });
   }, [allowed, waiting, oneClickReady, send, submitRef]);
   return continuing;
-}
-
-function canOpenAccount({ currentStage, view, snapshot, workflowId }: Lifecycle, rerun: RunStartRerun | undefined) {
-  if (currentStage !== "Start" || view.recovery.state !== "none" || view.activity.kind !== "idle") return false;
-  if (!rerun) return view.source.kind === "start";
-  return snapshot?.source.workflow === workflowId && snapshot.source.runId === rerun.source.runId
-    && snapshot.source.version === rerun.source.expectedVersion;
-}
-
-function focusReview(check: string) {
-  const focused = document.activeElement;
-  if (focused !== document.body && !focused?.matches(".launch-dialog, .launch-dialog .ds-dialog-close")) return;
-  const fix = document.querySelector<HTMLElement>(`[data-run-check-fix="${check}"]`);
-  const row = document.querySelector<HTMLElement>(`[data-run-check="${check}"]`);
-  (fix ?? row ?? document.querySelector<HTMLElement>(".launch-dialog"))?.focus();
-}
-
-function restoredReview(restored: RefObject<boolean>, open: boolean, { currentStage }: Lifecycle): boolean {
-  if (!open || currentStage !== "Start") restored.current = false;
-  return restored.current;
-}
-
-function useRunCheckNavigation(checks: Checks, props: RunStartDialogProps, lifecycle: Lifecycle) {
-  const { open, hidden, settingsFix, rerun } = props;
-  const { workflowId, installed, view, send } = lifecycle;
-  const ready = open && !hidden && installed && checks.readOnlyReason === undefined && checks.state.state !== "checking";
-  const visit = useRef<{ workflowId: string; source: RunStartRerun["source"] | undefined; check: string; returning: boolean } | null>(null);
-  const restored = useRef(open && lifecycle.currentStage === "Start");
-  const fixCheck = (item: RunCheckRow) => {
-    if (!ready || item.fix === undefined || settingsFix === undefined) return;
-    visit.current = { workflowId, source: rerun?.source, check: item.check, returning: false };
-    if (view.unattended === "waiting") send({ type: "attend" });
-    checks.prepareAfterFix();
-    settingsFix.open(item.fix.section, item.fix.target);
-  };
-  useEffect(() => {
-    const prior = visit.current, awaitsOperator = restoredReview(restored, open, lifecycle);
-    if (!open || prior?.workflowId !== workflowId || prior?.source !== rerun?.source) visit.current = null;
-    if (hidden && visit.current) visit.current.returning = true;
-    if (!ready) return;
-    if (visit.current !== null) {
-      if (!visit.current.returning) return;
-      visit.current.returning = false;
-      focusReview(visit.current.check);
-      return;
-    }
-    if (awaitsOperator || !canOpenAccount(lifecycle, rerun)) return;
-    const missing = firstRunSetup(checks.state);
-    if (missing !== undefined) fixCheck(missing);
-  });
-  const releaseReviewFocus = () => {
-    if (visit.current !== null) visit.current.returning = false;
-  };
-  return { fixCheck, releaseReviewFocus };
 }
 
 export type RunStartDialogProps = {
@@ -165,7 +111,8 @@ export function useRunStartDialog(props: RunStartDialogProps) {
   const { duoNotSetUp, duoKeys } = props.settingsFix ?? {};
   const checks = useRunChecks(lifecycle.client, { workflowId: workflow?.workflowId, active: open && !hidden, duoNotSetUp, duoKeys,
     prepare: checksStage, open, requiresOcr: requiresOcrOf(lifecycle, typedOcr) });
-  const { fixCheck, releaseReviewFocus } = useRunCheckNavigation(checks, props, lifecycle);
+  const { fixCheck, releaseReviewFocus, settleReview } = useRunCheckNavigation(checks, props, lifecycle);
+  useEffect(settleReview);
   const typedInputRef = useRef<HTMLTextAreaElement>(null);
   const preview = useRunStartInputPreview(lifecycle, rerun?.source);
   const { submissions } = preview;

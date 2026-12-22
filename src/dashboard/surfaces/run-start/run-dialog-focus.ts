@@ -31,9 +31,18 @@ export function useKeepFocusInDialog(active: boolean, onFocusMove: () => void): 
       held.current = currentDialog !== null && event.target instanceof Node && currentDialog.contains(event.target);
       if (held.current && event.relatedTarget instanceof Node && currentDialog?.contains(event.relatedTarget)) onFocusMove();
     };
+    const act = (event: PointerEvent | KeyboardEvent) => {
+      if (!(event.target instanceof Node) || event instanceof KeyboardEvent && event.repeat) return;
+      const inside = (dialog ?? document.querySelector(DIALOG))?.contains(event.target) === true;
+      if (inside || event.type === "keydown" && event.target === document.body) onFocusMove();
+    };
+    document.addEventListener("pointerdown", act, true);
+    document.addEventListener("keydown", act, true);
     document.addEventListener("focusout", leave, true);
     document.addEventListener("focusin", arrive, true);
     return () => {
+      document.removeEventListener("pointerdown", act, true);
+      document.removeEventListener("keydown", act, true);
       document.removeEventListener("focusout", leave, true);
       document.removeEventListener("focusin", arrive, true);
     };

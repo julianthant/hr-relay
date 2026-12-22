@@ -14,7 +14,6 @@ import { useDuoReenrol } from "../surfaces/shell/onboarding-reenrol-model.js";
 import { usePublicProfileSession } from "../surfaces/shell/onboarding-session-model.js";
 import { useRoute, type PopstateRouteHandler } from "./navigation/route-history-model.js";
 import type { AppRouteState } from "./navigation/url-state.js";
-import type { RouteSetter } from "./navigation/view-route-model.js";
 import { startupDeadlineClient, type StartupDeadline } from "./startup/first-screen.js";
 import { startupFailureSentence } from "./startup/startup-gate.js";
 import type { WorkspaceNavigationInput } from "./workspace-input.js";
@@ -65,19 +64,29 @@ export function useDashboardSession(client: DashboardClient) {
     boot: bootstrap.state === "loaded" ? bootstrap.value : undefined };
 }
 
-function useRetiredSetupCleanup(profile: PublicProfileState | undefined, route: AppRouteState, setRoute: RouteSetter): void {
+function workspaceOf(profile: PublicProfileState | undefined): string | undefined {
+  if (profile?.state === "active") return `${profile.profileId}:${String(profile.epoch)}`;
+  return profile?.state === "signed-out" || profile?.state === PROFILE_ONBOARDING_STATE ? "none" : undefined;
+}
+
+function useRetiredRouteCleanup(profile: PublicProfileState | undefined, [route, setRoute, , forgetLaunch]: ReturnType<typeof useRoute>): void {
+  const seen = useRef<string | undefined>(undefined);
   useEffect(() => {
+    const workspace = workspaceOf(profile), prior = seen.current;
+    seen.current = workspace ?? prior;
+    if (workspace !== undefined && prior !== undefined && prior !== workspace) forgetLaunch();
     if (profile?.state !== "active" || route.viewInvalid || route.archiveBrowseInvalid) return;
     const legacy = new URLSearchParams(window.location.search).get(PROFILE_ONBOARDING_ROUTE_KEY);
     if (route.onboarding === undefined && route.onboardingSetup === undefined && legacy !== "login" && legacy !== "signup" && legacy !== "setup") return;
     setRoute(current => ({ ...current, onboarding: undefined, onboardingSetup: undefined }), "replace");
-  }, [profile, route, setRoute]);
+  }, [profile, route, setRoute, forgetLaunch]);
 }
 
-export function useDashboardRouting({ profile }: DashboardSession): WorkspaceNavigationInput {
+export function useDashboardRouting({ profile }: Pick<DashboardSession, "profile">): WorkspaceNavigationInput {
   const onPopstateRef = useRef<PopstateRouteHandler | undefined>(undefined);
-  const [route, setRoute, nativeHistory] = useRoute(onPopstateRef);
-  useRetiredSetupCleanup(profile, route, setRoute);
+  const routing = useRoute(onPopstateRef);
+  const [route, setRoute, nativeHistory] = routing;
+  useRetiredRouteCleanup(profile, routing);
   return { route, setRoute, onPopstateRef, nativeHistory };
 }
 

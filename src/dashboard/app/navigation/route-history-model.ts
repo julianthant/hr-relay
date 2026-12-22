@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { parseRoute, routeAdvancesHistory, routeToSearch, type AppRouteState } from "./url-state.js";
-import type { RouteSetter } from "./view-route-model.js";
+import { routeWithoutLaunch, type RouteSetter } from "./view-route-model.js";
 
 export interface RouteHistoryTarget {
   readonly route: AppRouteState;
@@ -22,6 +22,13 @@ type PendingTraversal =
   | { readonly cursor: number; readonly kind: "accept"; readonly route: AppRouteState };
 
 const ROUTE_CURSOR_KEY = "hrDashboardRouteCursor";
+const LAUNCH_ERA_KEY = "hrDashboardLaunchEra";
+
+function launchEraOf(state: unknown): number {
+  if (typeof state !== "object" || state === null) return 0;
+  const era: unknown = Reflect.get(state, LAUNCH_ERA_KEY);
+  return typeof era === "number" && Number.isInteger(era) && era >= 0 ? era : 0;
+}
 
 function cursorOf(state: unknown): number | undefined {
   if (typeof state !== "object" || state === null) return undefined;
@@ -33,6 +40,7 @@ class RouteHistory {
   private accepted: AppRouteState;
   private readonly show: (route: AppRouteState) => void;
   private cursor = cursorOf(window.history.state) ?? 0;
+  private launchEra = launchEraOf(window.history.state);
   private intent = 0;
   private pendingWrite: RouteWrite | undefined;
   private queuedWrite: RouteWrite | undefined;
@@ -80,16 +88,33 @@ class RouteHistory {
     },
   };
 
+  readonly forgetLaunch = (): void => {
+    this.launchEra += 1;
+    this.setRoute(routeWithoutLaunch, "replace");
+  };
+
+  private entry(cursor: number): Record<string, number> {
+    return { [ROUTE_CURSOR_KEY]: cursor, ...(this.launchEra === 0 ? {} : { [LAUNCH_ERA_KEY]: this.launchEra }) };
+  }
+
+  private poppedRoute(cursor: number): AppRouteState {
+    const route = parseRoute(window.location.search);
+    if (launchEraOf(window.history.state) === this.launchEra) return route;
+    const kept = routeWithoutLaunch(route);
+    window.history.replaceState(this.entry(cursor), "", `${window.location.pathname}${routeToSearch(kept)}`);
+    return kept;
+  }
+
   markEntry(): void {
     if (cursorOf(window.history.state) === undefined) {
-      window.history.replaceState({ [ROUTE_CURSOR_KEY]: this.cursor }, "", window.location.href);
+      window.history.replaceState(this.entry(this.cursor), "", window.location.href);
     }
   }
 
   popped(handler: PopstateRouteHandler | undefined): void {
-    const route = parseRoute(window.location.search);
     const cursor = cursorOf(window.history.state);
     if (cursor === undefined) throw new Error("dashboard history entry has no route cursor");
+    const route = this.poppedRoute(cursor);
     const { traversal } = this;
     if (traversal?.cursor === cursor) {
       this.finish(traversal, { route, cursor });
@@ -123,9 +148,11 @@ class RouteHistory {
   }
 
   private writeHistory({ route, mode }: RouteWrite): void {
-    if (routeAdvancesHistory(route, window.location.search)) {
-      if (mode === "push") this.cursor += 1;
-      window.history[mode === "replace" ? "replaceState" : "pushState"]({ [ROUTE_CURSOR_KEY]: this.cursor }, "", `${window.location.pathname}${routeToSearch(route)}`);
+    const advances = routeAdvancesHistory(route, window.location.search);
+    if (advances || launchEraOf(window.history.state) !== this.launchEra) {
+      const push = advances && mode === "push";
+      if (push) this.cursor += 1;
+      window.history[push ? "pushState" : "replaceState"](this.entry(this.cursor), "", `${window.location.pathname}${routeToSearch(route)}`);
     }
     this.accepted = route;
     this.show(route);
@@ -134,7 +161,7 @@ class RouteHistory {
 
 export function useRoute(
   onPopstateRef: { readonly current: PopstateRouteHandler | undefined },
-): [AppRouteState, RouteSetter, NativeRouteHistory] {
+): [AppRouteState, RouteSetter, NativeRouteHistory, () => void] {
   const [route, showRoute] = useState<AppRouteState>(() => parseRoute(window.location.search));
   const [history] = useState(() => new RouteHistory(route, showRoute));
   useEffect(() => { history.markEntry(); }, [history]);
@@ -143,5 +170,5 @@ export function useRoute(
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, [history, onPopstateRef]);
-  return [route, history.setRoute, history.native];
+  return [route, history.setRoute, history.native, history.forgetLaunch];
 }

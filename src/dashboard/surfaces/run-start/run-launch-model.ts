@@ -70,6 +70,7 @@ export function useRunLaunch(initialOpen: boolean, mainRegionId: string, authori
     rememberLauncher();
     setOneClick(allowOneClick && inOneClick ? { source, authority, origin: navigation } : undefined);
     setRerunDraft(text === undefined ? undefined : { source, text, authority });
+    if (navigation?.view.launchStage !== undefined) navigation.update({ launchStage: undefined }, "replace");
     setRerunSource(source);
     setOpen(true);
   }, [rememberLauncher, setOpen, setRerunSource, authority, allowOneClick, navigation]);
