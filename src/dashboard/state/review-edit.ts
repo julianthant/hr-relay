@@ -1,5 +1,6 @@
 import type { ReviewPage } from "../../models/dashboard/run-detail.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../models/failures/error-catalog.js";
+import type { OcrReviewRevision } from "../../models/ocr/review.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { DashboardClient } from "../client/index.js";
 import { editContactAddressDraft } from "../surfaces/run-detail/review/review-contact-address.js";
@@ -32,14 +33,14 @@ function waitingRepairRecord({ attempt, draft }: ReviewMemory): string | undefin
   return attempt?.state === "editing" ? Object.keys(draft?.fields ?? {})[0] : undefined;
 }
 
-function updateReviewField(memory: ReviewMemory, review: NonNullable<ReviewPage["ocr"]>, { recordId, key, value }: {
+function updateReviewField(memory: ReviewMemory, revision: OcrReviewRevision, { recordId, key, value }: {
   recordId: string; key: string; value: string;
 }): void {
   const { draft, attempt } = memory;
   const waitingId = waitingRepairRecord(memory);
-  const record = key === "contactAddress.kind" ? review.revision.records.find(candidate => candidate.recordId === recordId) : undefined;
+  const record = key === "contactAddress.kind" ? revision.records.find(candidate => candidate.recordId === recordId) : undefined;
   const fields = editContactAddressDraft(record, draft?.fields[recordId] ?? {}, key, value);
-  memory.draft = { revision: draft?.revision ?? review.revision.revision, includes: draft?.includes ?? {},
+  memory.draft = { revision: draft?.revision ?? revision.revision, includes: draft?.includes ?? {},
     fields: { ...draft?.fields, [recordId]: { ...fields, [key]: value } } };
   if (attempt?.state === "refused" || waitingId === recordId) memory.attempt = undefined;
 }
@@ -52,7 +53,7 @@ export function reviewActions(memory: ReviewMemory, page: ReviewPage | undefined
   };
   const edit = (recordId: string, key: string, value: string) => {
     if (!fresh || conflict || held || review === undefined) return;
-    updateReviewField(memory, review, { recordId, key, value });
+    updateReviewField(memory, review.revision, { recordId, key, value });
     schedule();
   };
   const include = (records: readonly { id: string; selected: boolean }[], discardReview = false) => {
