@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { it } from "vitest";
 import { PayPathFilingTarget, readPayPathFiling } from "../../../src/backend/assistant/paypath-filing-evidence.js";
 import { workStudyProofExample } from "../../../src/models/systems/ucpath/match-paypath-work-study.js";
-import { payPathFilingFixture } from "../../support/fixtures/paypath-filing-evidence.js";
+import { ParkedWriteResolutionBindingSchema } from "../../../src/rules/write-safety/write-safety.js";
+import { cancelledPayPathRun, payPathFilingFixture } from "../../support/fixtures/paypath-filing-evidence.js";
 
 const unknown = { source: "relay-paypath-filing", liveVerification: "unknown", state: "unknown", reason: "no-exact-recorded-filing" };
 
@@ -10,11 +11,17 @@ function evidence(state: "saved" | "already-filed" = "saved") {
   const fixture = payPathFilingFixture(state);
   return { ...fixture, repositories: {
     runResults: { get(id: string) { assert.equal(id, fixture.run.envelope.runId); return fixture.retained; } },
-    writeIntents: { findByPermanentKey(system: unknown, key: unknown) {
-      assert.equal(system, "ucpath");
-      assert.equal(key, fixture.key);
-      return fixture.intent;
-    } },
+    writeIntents: {
+      findByPermanentKey(system: unknown, key: unknown) {
+        assert.equal(system, "ucpath");
+        assert.equal(key, fixture.key);
+        return fixture.intent;
+      },
+      listByRun(runId: string) {
+        assert.equal(runId, fixture.run.envelope.runId);
+        return [fixture.intent];
+      },
+    },
   } };
 }
 
@@ -39,7 +46,9 @@ it("refuses a P-number as a PayPath transaction number", () => {
 it("gives missing or wrong-attempt commits no filing authority", () => {
   const { repositories, run, target, intent } = evidence();
   for (const retained of [undefined, { ...intent, runAttempt: run.envelope.attempt + 1 }]) {
-    assert.deepEqual(readPayPathFiling({ ...repositories, writeIntents: { findByPermanentKey: () => retained } }, run, target), unknown);
+    assert.deepEqual(readPayPathFiling({ ...repositories, writeIntents: {
+      findByPermanentKey: () => retained, listByRun: () => retained === undefined ? [] : [retained],
+    } }, run, target), unknown);
   }
 });
 
@@ -48,7 +57,9 @@ it("returns unknown when the retained result and local commit identify conflicti
   assert.equal(intent.status, "committed");
   const conflict = { ...intent, completionProof: { ...intent.completionProof,
     value: { ...workStudyProofExample, transactionId: "T1234567" } } };
-  assert.deepEqual(readPayPathFiling({ ...repositories, writeIntents: { findByPermanentKey: () => conflict } }, run, target), unknown);
+  assert.deepEqual(readPayPathFiling({ ...repositories, writeIntents: {
+    findByPermanentKey: () => conflict, listByRun: () => [conflict],
+  } }, run, target), { ...unknown, reason: "not-established" });
 });
 
 it("refuses a missing or stale terminal result", () => {
@@ -65,10 +76,44 @@ it("does not attribute already-filed or broad Smart HR evidence to the selected 
 
 it("returns unknown for a different employee or position before reading the write intent", () => {
   const { repositories, run, target } = evidence();
-  const guarded = { ...repositories, writeIntents: { findByPermanentKey: () => assert.fail("unexpected write intent lookup") } };
+  const guarded = { ...repositories, writeIntents: {
+    findByPermanentKey: () => assert.fail("unexpected write intent lookup"),
+    listByRun: () => assert.fail("unexpected write intent lookup"),
+  } };
   for (const wrong of [{ positionNumber: "40012346" }, { emplId: "10000002" }]) {
     assert.deepEqual(readPayPathFiling(guarded, run, PayPathFilingTarget.parse({ ...target, ...wrong })), unknown);
   }
+});
+
+it("returns not-established when a cancelled run still holds a committed write", () => {
+  const { repositories, run, target } = evidence();
+  assert.deepEqual(readPayPathFiling(repositories, cancelledPayPathRun(run), target),
+    { ...unknown, reason: "not-established" });
+});
+
+it("keeps no-exact-recorded-filing when a cancelled run holds no committed write", () => {
+  const { repositories, run, target } = evidence();
+  assert.deepEqual(readPayPathFiling({
+    ...repositories, writeIntents: { findByPermanentKey: () => undefined, listByRun: () => [] },
+  }, cancelledPayPathRun(run), target), unknown);
+});
+
+it("returns not-established for an operator-confirmed commit", () => {
+  const { repositories, run, target, intent } = evidence();
+  assert.equal(intent.status, "committed");
+  if (intent.status !== "committed") throw new Error("committed PayPath intent required");
+  const resolution = ParkedWriteResolutionBindingSchema.parse({
+    commandId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", auditId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    writeIntentId: intent.writeIntentId, writeAttemptId: intent.currentAttemptId, generation: intent.generation,
+    bindingProofDigest: intent.bindingProofDigest, idempotencyKeyDigest: intent.idempotencyKeyDigest,
+    runId: intent.runId, runAttempt: intent.runAttempt, expectedRunVersion: 4, decision: "present",
+    resolvedAt: intent.confirmedAt,
+  });
+  const confirmed = { ...intent, resolution };
+  assert.deepEqual(readPayPathFiling({
+    ...repositories,
+    writeIntents: { findByPermanentKey: () => confirmed, listByRun: () => [confirmed] },
+  }, run, target), { ...unknown, reason: "not-established" });
 });
 
 it("rejects a rehearsal or a Smart HR lookup run as a PayPath filing source", () => {

@@ -58,7 +58,7 @@ const Logs = z.strictObject({ total: z.number().int().nonnegative(), steps: z.ar
   at: z.iso.datetime(), label: z.string(), stepLabel: z.string(), state: RunStepStateSchema,
   skipped: TerminalNotRunReasonSchema.nullable() })) });
 const readRunPrivacy = [
-  ...["gate.label", "gate.reason", "outcome.reason", "failure.text", "smartHrLookup.rows[]"].map(path => ({ path, origin: "repository-authored" as const })),
+  ...["gate.label", "gate.reason", "outcome.reason", "failure.text"].map(path => ({ path, origin: "repository-authored" as const })),
   ...["name", "relationship", "phone.number", "otherPhones[].type", "otherPhones[].number", "otherPhones[].extension",
     "address.fields.address1", "address.fields.address2", "address.fields.city",
     "address.fields.state", "address.fields.postalCode", "address.fields.country"].map(path => ({
@@ -94,7 +94,7 @@ function detailTools(deps: AssistantPluginDeps, workflowLabel: (id: string) => s
   const indexed = (id: string) => deps.search({ q: id, scope: "run", facets: {}, limit: 1 }).results.find(result => result.runId === id);
   return [
     { kind: "read", tier: "read", name: "read_run",
-      description: "Read run status, attempt, gate, outcome and failure. Check in UCPath also returns job, transaction or emergency contact results. Search Smart HR Transactions returns status and dates with masked transaction numbers, observed at the recorded time and scoped to that run’s original filters. A no-match result only applies to those filters. Set payPath to null for a standard run read. For an exact Work-Study run, payPath checks a PayPath filing retained by Relay for the exact employee and position. Use the supplied person, EID, position and transaction references verbatim. Set transactionNumber to null when omitted. A supplied T-number is reported as unverified. A P-number is refused. This local read cannot establish approval or absence outside Relay, and grants no Save or Submit authority.",
+      description: "Read run status, attempt, gate, outcome and failure. Check in UCPath also returns job, transaction or emergency contact results. Search Smart HR Transactions returns status and dates with masked transaction numbers, the rows scanned, the applied filter names and the rows each filter excluded, observed at the recorded time. It does not return action text or an exact transaction number. A filtered no-match applies only to those filters. An unsupported status with an exact T-number names Check in UCPath for that one transaction. Set payPath to null for a standard run read. For an exact Work-Study run, payPath checks a PayPath filing retained by Relay for the exact employee and position. A committed or operator-confirmed write whose run did not finish done is not-established. Use the supplied person, EID, position and transaction references verbatim. Set transactionNumber to null when omitted. A supplied T-number is reported as unverified. A P-number is refused. This local read cannot establish approval or absence outside Relay, and grants no Save or Submit authority.",
       parameters: runParameters, output: ReadRun,
       privacy: readRunPrivacy,
       async invoke(value, context) {

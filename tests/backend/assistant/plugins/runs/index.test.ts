@@ -223,6 +223,7 @@ it("returns the retained Smart HR lookup without employee IDs, full transaction 
   const detail = RunDetailWireSchema.parse({ ...fixture, header: { ...fixture.header, workflowId: "ucpath-transaction-lookup",
     status: "done" }, outcome: { state: "terminal", result: "verified-done", completedAt: AT } });
   const lookup = { source: "smart-hr", state: "matched", observedAt: AT,
+    scannedRowCount: 1, appliedFilters: ["status"], excludedByFilter: [{ filter: "status", excludedCount: 0 }],
     rows: [{ transactionLastFour: "4567", approvalStatus: "Pending", startDate: "07/01/2026",
       submittedAt: "06/30/26 9:12:34.123456AM" }] } as const;
   const unused = () => { throw new Error("unexpected read"); };

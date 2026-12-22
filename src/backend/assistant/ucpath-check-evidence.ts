@@ -11,11 +11,12 @@ import { AssistantToolRefusal } from "./plugins/plugin.js";
 import type { CrossCheckResult } from "./separations-cross-check.js";
 
 const smartHrResult = UcpathSearchTransactions.output;
-const [match, noMatch, unknown] = smartHrResult.options;
+const [match, noMatch, filteredNoMatch, unknown] = smartHrResult.options;
 export const AssistantSmartHrLookupResult = z.discriminatedUnion("state", [
   match.omit({ emplId: true }).extend({ rows: match.shape.rows.element.omit({ transactionId: true, action: true })
     .extend({ transactionLastFour: z.string().regex(/^\d{4}$/u) }).array().min(1).max(299) }),
-  noMatch.omit({ emplId: true }),
+  noMatch.omit({ emplId: true, rows: true }),
+  filteredNoMatch.omit({ emplId: true, rows: true }),
   unknown.omit({ emplId: true }),
 ]);
 const searchProof = schemaBoundValueSchema(SearchPersonOrgOutputSchema, deriveSchemaHash(SearchPersonOrgOutputSchema, "output"));
@@ -53,10 +54,17 @@ export function readSmartHrLookupResult(repositories: LookupResults, run: RunRec
   if (run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "done") return null;
   const { emplId, ...result } = finishedResult(repositories, run, smartHrResult);
   if (emplId !== UcpathSearchTransactions.input.safeParse(run.input.parsed.value).data?.emplId) throw unavailable();
-  return AssistantSmartHrLookupResult.parse(result.state === "matched" ? {
-    ...result, rows: result.rows.map(({ transactionId, submittedAt, startDate, approvalStatus }) =>
-      ({ transactionLastFour: transactionId.slice(-4), submittedAt, startDate, approvalStatus })),
-  } : result);
+  if (result.state === "matched") {
+    return AssistantSmartHrLookupResult.parse({
+      ...result, rows: result.rows.map(({ transactionId, submittedAt, startDate, approvalStatus }) =>
+        ({ transactionLastFour: transactionId.slice(-4), submittedAt, startDate, approvalStatus })),
+    });
+  }
+  if (result.state === "no-match" || result.state === "filtered-no-match") {
+    const { source, state, observedAt, scannedRowCount, appliedFilters, excludedByFilter } = result;
+    return AssistantSmartHrLookupResult.parse({ source, state, observedAt, scannedRowCount, appliedFilters, excludedByFilter });
+  }
+  return AssistantSmartHrLookupResult.parse(result);
 }
 
 function searchCandidate(repositories: Pick<AuthorityRepositories, "runCheckpoints">, run: RunRecord) {

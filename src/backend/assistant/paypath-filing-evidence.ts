@@ -24,12 +24,12 @@ const observation = { source: z.literal("relay-paypath-filing"), liveVerificatio
 export const PayPathFilingResult = z.discriminatedUnion("state", [
   z.strictObject({ ...observation, state: z.literal("recorded-filing"), effectiveDate: UcpathUsDateSchema }),
   z.strictObject({ ...observation, state: z.literal("unknown"),
-    reason: z.enum(["no-exact-recorded-filing", "transaction-number-unverified"]) }),
+    reason: z.enum(["no-exact-recorded-filing", "transaction-number-unverified", "not-established"]) }),
 ]);
 
 type Repositories = {
   runResults: Pick<AuthorityRepositories["runResults"], "get">;
-  writeIntents: Pick<AuthorityRepositories["writeIntents"], "findByPermanentKey">;
+  writeIntents: Pick<AuthorityRepositories["writeIntents"], "findByPermanentKey" | "listByRun">;
 };
 type Target = z.output<typeof PayPathFilingTarget>;
 const proofSchema = schemaBoundValueSchema(UcpathWorkStudyTransactionProofSchema,
@@ -47,21 +47,34 @@ function matchesRecordedCommit(repositories: Repositories, run: RunRecord, key: 
   return proof.success && canonicalJsonStringify(proof.data.value) === canonicalJsonStringify(receipt);
 }
 
+function holdsCommittedWrite(repositories: Repositories, run: RunRecord) {
+  return repositories.writeIntents.listByRun(run.envelope.runId).some(intent =>
+    intent.status === "committed" && intent.taskId === UcpathSubmitPayPathWorkStudy.id
+    && intent.runId === run.envelope.runId && intent.runAttempt === run.envelope.attempt);
+}
+
+function unknownFiling(reason: "no-exact-recorded-filing" | "not-established") {
+  return { source: "relay-paypath-filing", liveVerification: "unknown", state: "unknown", reason } as const;
+}
+
 export function readPayPathFiling(repositories: Repositories, run: RunRecord, target: Target): z.output<typeof PayPathFilingResult> {
   requireLookupRun(run, workStudyWorkflow);
   const observed = { source: "relay-paypath-filing", liveVerification: "unknown" } as const;
-  const unknown = { ...observed, state: "unknown", reason: "no-exact-recorded-filing" } as const;
-  if (run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "done") return unknown;
+  if (run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "done") {
+    return unknownFiling(holdsCommittedWrite(repositories, run) ? "not-established" : "no-exact-recorded-filing");
+  }
   const { schemaHash, value } = run.input.parsed;
   const input = inputSchema.safeParse({ schemaHash, value });
-  if (!input.success || input.data.value.emplId !== target.emplId) return unknown;
+  if (!input.success || input.data.value.emplId !== target.emplId) return unknownFiling("no-exact-recorded-filing");
   const result = finishedResult(repositories, run, workStudyWorkflow.result.schema);
-  if (result.state !== "saved") return unknown;
+  if (result.state !== "saved") return unknownFiling("no-exact-recorded-filing");
   const { plan, receipt } = result;
   if (plan.emplId !== target.emplId || plan.current.positionNumber !== target.positionNumber
     || receipt.emplId !== target.emplId || receipt.effectiveDate !== plan.effectiveDate
-    || plan.effectiveDate !== workStudyUsDate(input.data.value.effectiveDate)) return unknown;
-  if (!matchesRecordedCommit(repositories, run, ucpathWorkStudyIdempotencyKey(workStudyTarget(plan)), receipt)) return unknown;
+    || plan.effectiveDate !== workStudyUsDate(input.data.value.effectiveDate)) return unknownFiling("no-exact-recorded-filing");
+  if (!matchesRecordedCommit(repositories, run, ucpathWorkStudyIdempotencyKey(workStudyTarget(plan)), receipt)) {
+    return unknownFiling(holdsCommittedWrite(repositories, run) ? "not-established" : "no-exact-recorded-filing");
+  }
   if (target.transactionNumber !== undefined) return { ...observed, state: "unknown", reason: "transaction-number-unverified" };
   return { ...observed, state: "recorded-filing", effectiveDate: plan.effectiveDate };
 }

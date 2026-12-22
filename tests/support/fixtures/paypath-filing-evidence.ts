@@ -39,6 +39,14 @@ export function payPathFilingFixture(state: "saved" | "already-filed" = "saved")
   return { run, retained, intent, key, target: { emplId: plan.emplId, positionNumber: plan.current.positionNumber } };
 }
 
+export function cancelledPayPathRun(run: ReturnType<typeof payPathFilingFixture>["run"]) {
+  const { completion, ...rest } = run;
+  if (completion === undefined) throw new Error("done PayPath fixture requires completion");
+  return RunRecordSchema.parse({
+    ...rest, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: run.updatedAt },
+  });
+}
+
 function envelopeResultIdentity(envelope: typeof QUEUED_RUN.envelope) {
   const { runId, workflow, attempt, descriptorVersion, contractFingerprint, configFingerprint, configSnapshotId } = envelope;
   return { runId, workflowId: workflow, attempt, descriptorVersion, contractFingerprint, configFingerprint, configSnapshotId };
