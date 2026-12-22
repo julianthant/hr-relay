@@ -406,7 +406,7 @@ it("refreshes imported runs beside copy-created runs and starts the dashboard on
   const upgraded = new DatabaseSync(archivePath, { readOnly: true });
   try {
     expect(upgraded.prepare("SELECT schema_version FROM history_header").get()?.schema_version).toBe(CURRENT_AUTHORITY_SCHEMA_VERSION);
-    expect(upgraded.prepare("SELECT format FROM history_header").get()?.format).toBe(2);
+    expect(upgraded.prepare("SELECT format FROM history_header").get()?.format).toBe(3);
     expect(upgraded.prepare("SELECT count(*) AS count FROM pragma_table_info('delegation_dependencies') WHERE name='parent_run_id'").get()?.count).toBe(1);
     expect(upgraded.prepare("SELECT count(*) AS count FROM pragma_table_info('run_search') WHERE name='ocr_subject_terms'").get()?.count).toBe(1);
     expect(indexes.length).toBeGreaterThan(0);
