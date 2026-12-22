@@ -18,6 +18,8 @@ import type { AuthorityRepositories, AuthorityTerminalizationHooks } from "../au
 type RecoveryRepository = {
   listIntents: AuthorityRepositories["writeIntents"]["listByRun"];
   parkRecheck: AuthorityRepositories["writeIntents"]["parkRecheck"];
+  withdrawAbsence: AuthorityRepositories["writeIntents"]["withdrawAbsence"];
+  getWriteAttempt: AuthorityRepositories["writeAttempts"]["get"];
   authenticateRetry(run: RunRecord): void;
   writeRunIds(envelope: RunRecord["envelope"]): readonly string[];
   exclusiveLeases: Pick<AuthorityRepositories["exclusiveSessionLeases"], "held" | "heldByWorker" | "release">;
@@ -86,14 +88,32 @@ export function releaseHeldSessionLeases(connection: LeaseReleaseConnection, loc
 
 type RecoveryRequest = z.infer<typeof CanonicalCrashRecoveryRequestSchema>;
 
+const crashMessage = (code: "RUN_CRASH_WRITE_UNRESOLVED" | "RUN_CRASH_BEFORE_SAVE") => `${code}: ${ERROR_CATALOG[code].text}`;
+
+type OpenIntent = ReturnType<RecoveryRepository["listIntents"]>[number];
+
+function onlyOpenIntent(intents: readonly OpenIntent[]): OpenIntent | undefined {
+  const open = intents.filter(intent => intent.status !== "committed" && intent.status !== "observed-present");
+  if (open.length > 1) throw new Error("crash-recovery-write-outcome-unproved");
+  return open[0];
+}
+
+function withdrawUnusedAbsence(
+  repositories: Pick<RecoveryRepository, "withdrawAbsence" | "getWriteAttempt">,
+  intent: Extract<OpenIntent, { status: "retryable" }>, now: string, lock: RuntimeLifetimeLock,
+): OpenIntent | undefined {
+  if (repositories.getWriteAttempt(intent.currentAttemptId)?.outcome.state !== "parked") return undefined;
+  return repositories.withdrawAbsence({ writeIntentId: intent.writeIntentId, generation: intent.generation,
+    expectedVersion: intent.version, code: "unknown", message: crashMessage("RUN_CRASH_BEFORE_SAVE"), now,
+    authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "authority-row", "absence-unused-before-crash") }, lock);
+}
+
 function parkInterruptedWrite(
   port: Pick<CrashRecoveryConnection, "writeRun"> & Pick<RecoveryRepository, "parkRecheck">, current: RunRecord, now: string,
-  unfinishedIntents: ReturnType<RecoveryRepository["listIntents"]>,
+  { unfinished, message }: Readonly<{ unfinished: OpenIntent | undefined; message: string }>,
 ): RunRecord | undefined {
-  const unfinished = unfinishedIntents[0];
   if (unfinished === undefined) return undefined;
-  if (unfinishedIntents.length !== 1 || unfinished.status !== "attempting" && unfinished.status !== "parked") throw new Error("crash-recovery-write-outcome-unproved");
-  const message = `RUN_CRASH_WRITE_UNRESOLVED: ${ERROR_CATALOG.RUN_CRASH_WRITE_UNRESOLVED.text}`;
+  if (unfinished.status !== "attempting" && unfinished.status !== "parked") throw new Error("crash-recovery-write-outcome-unproved");
   if (unfinished.status === "parked" && unfinished.recheck !== undefined) {
     port.parkRecheck({ writeIntentId: unfinished.writeIntentId, generation: unfinished.generation,
       expectedVersion: unfinished.version, commandId: unfinished.recheck.commandId, code: "unknown", message, now,
@@ -149,9 +169,11 @@ export function recoverCrashedRun(connection: CrashRecoveryConnection, input: un
       || claim.claimGeneration !== request.claim.claimGeneration || Date.parse(request.now) < Date.parse(current.envelope.enqueuedAt)) throw new Error("crash-recovery-claim-changed");
     assertRecoveryLock(lock);
     repositories.authenticateRetry(current);
-    const intents = repositories.listIntents(request.runId);
-    const unfinishedIntents = intents.filter(intent => intent.status !== "committed" && intent.status !== "observed-present");
-    const parked = parkInterruptedWrite({ writeRun: connection.writeRun, parkRecheck: repositories.parkRecheck }, current, request.now, unfinishedIntents);
+    const open = onlyOpenIntent(repositories.listIntents(request.runId));
+    const interrupted = open?.status === "retryable"
+      ? { unfinished: withdrawUnusedAbsence(repositories, open, request.now, lock), message: crashMessage("RUN_CRASH_BEFORE_SAVE") }
+      : { unfinished: open, message: crashMessage("RUN_CRASH_WRITE_UNRESOLVED") };
+    const parked = parkInterruptedWrite({ writeRun: connection.writeRun, parkRecheck: repositories.parkRecheck }, current, request.now, interrupted);
     return parked ?? settleCrashedRun(connection, repositories, current, request);
   });
 }

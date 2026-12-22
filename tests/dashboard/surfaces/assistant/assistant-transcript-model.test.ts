@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { it } from "vitest";
 import { restoredState } from "../../../../src/dashboard/surfaces/assistant/assistant-transcript-model.js";
-import { AssistantM1ConversationWireSchema, type AssistantReplyPart } from "../../../../src/models/dashboard/assistant.js";
+import { AssistantM1ConversationWireSchema, AssistantReplyPartSchema, type AssistantReplyPart } from "../../../../src/models/dashboard/assistant.js";
 import { assistantM1HistoryFixture } from "../../../support/helpers/assistant-m1-history-fixture.js";
 
 const T = "2026-11-09T12:00:00.000Z";
@@ -37,8 +37,8 @@ it("says who said yes once: on the frame when there is one, otherwise above the 
     return { id, yes };
   };
   const proposal = turn("Start it", () => []);
-  const result = turn("yes", acceptedMessageId => [{ kind: "answered", at: T, attribution: { kind: "assistant", requestedBy: "local-operator",
-    profileId: storage.profileId(), conversationId: chat, acceptedMessageId, binding: { kind: "session", actionId: randomUUID() } } }]);
+  const result = turn("yes", acceptedMessageId => [AssistantReplyPartSchema.parse({ kind: "answered", at: T, attribution: { kind: "assistant", requestedBy: "local-operator",
+    profileId: storage.profileId(), conversationId: chat, acceptedMessageId, binding: { kind: "session", actionId: randomUUID() } } })]);
   const shown = (proposals: readonly unknown[]) => restoredState(AssistantM1ConversationWireSchema.parse({ ...storage.history.conversation(chat, T), sessions: [], proposals }))
     ?.messages.find(message => message.id === result.id);
   const kinds = (proposals: readonly unknown[]) => shown(proposals)?.parts?.map(part => part.kind);

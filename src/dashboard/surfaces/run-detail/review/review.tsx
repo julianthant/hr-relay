@@ -10,17 +10,20 @@ import { cn } from "../../../lib/class-names.js";
 import { useProgressiveCount } from "./review-progressive.js";
 import { ocrReviewCards } from "./review-model.js";
 import { approvalSummary, reviewActions, type OcrEditor } from "./review-approval-model.js";
-import { useReviewFocus } from "./review-focus-model.js";
+import { refocusRecord, useReviewFocus } from "./review-focus-model.js";
 import { ReviewRecordCard } from "./review-record-card.js";
 import { ReviewSourcePreview } from "./review-source-preview.js";
 import { reviewPageChange, type RecordReviewActions, type RecordReviewCard, type RecordReviewProps } from "./review-record-model.js";
 
 function renderNotices(resource: OcrEditor) {
-  const recover = resource.check ?? resource.reload;
+  const recover = resource.check ?? resource.reload, { repairRecordId } = resource;
   return <>
     {resource.state === "failed" ? <FailureNotice sentence={`Review unavailable: ${resource.error}`} /> : resource.state === "loading" ? <Badge tone="neutral">Refreshing</Badge> : undefined}
     {resource.feedback && <Notice tone="warning" title={resource.feedback} />}
-    {resource.feedback && recover && <Button variant="secondary" className="self-start" onClick={recover}>{resource.check ? "Check result" : "Discard local changes"}</Button>}
+    {resource.feedback && recover && <Button variant="secondary" className="self-start" onClick={event => {
+      recover();
+      if (repairRecordId !== undefined) refocusRecord(event.currentTarget.parentElement, repairRecordId);
+    }}>{resource.check ? "Check result" : "Discard local changes"}</Button>}
   </>;
 }
 
@@ -35,12 +38,14 @@ export function RunReview({ selection, focus }: { selection: LogSelection; focus
   if (missing) return <FailureNotice sentence="Record unavailable: not part of this review." />;
   if (cards === undefined) return resource.state === "failed" ? <FailureNotice sentence={`Review unavailable: ${resource.error}`} /> : <LogSkeleton />;
   const { discarded } = resource;
+  const approval = approvalSummary(resource.page?.ocr, resource.includes);
   return <>
     {renderNotices(resource)}
     <RecordReview runId={selection.row.runId} subject={selection.row.title} readOnly={resource.readOnly || discarded} discarded={discarded}
-      cards={cards.map(card => ({ ...card, disposition: resource.readOnly ? card.disposition : discarded ? { label: "Discarded", tone: "neutral" } : undefined }))}
+      cards={cards.map(card => ({ ...card, selectionHeld: resource.repairRecordId !== undefined, approvalError: approval.contactBlockers.get(card.record.id),
+        disposition: resource.readOnly ? card.disposition : discarded ? { label: "Discarded", tone: "neutral" } : undefined }))}
       disabled={resource.disabled} actionsDisabled={resource.actionsDisabled} focusId={focus?.recordId}
-      approval={approvalSummary(resource.page?.ocr, resource.includes)} actions={reviewActions(resource, cards, resource.page?.ocr)} />
+      approval={approval} actions={reviewActions(resource, cards, resource.page?.ocr)} />
   </>;
 }
 
@@ -56,7 +61,10 @@ function ReviewFooter({ cards, approval, disabled, actions, refocus }: {
   const { onApprove, onDiscard } = actions;
   if (!onApprove && !onDiscard) return null;
   const { selectedCount: count, error } = approval;
-  const blocked = cards.filter(card => card.record.selected && (card.record.blockers?.length ?? 0) > 0);
+  const blocked = cards.flatMap(({ record, approvalError }, index) => {
+    const reasons = [...(record.blockers ?? []), ...(approvalError === undefined ? [] : [approvalError])];
+    return record.selected && reasons.length > 0 ? [{ record, row: index + 1, reasons }] : [];
+  });
   const settle = (act: () => void) => () => {
     act();
     refocus();
@@ -66,7 +74,7 @@ function ReviewFooter({ cards, approval, disabled, actions, refocus }: {
       <span className="text-ui-muted">{count} selected for approval</span>
       {error && <p role="status" className="m-0 mt-1 text-ui-warning">{error}</p>}
       {blocked.length > 0 && <ul aria-label="Blocking records" className="m-0 mt-1 list-none space-y-0.5 p-0 text-ui-warning">
-        {blocked.map(({ record, name }) => <li key={record.id}>Page {record.page} · {name}: {record.blockers?.join("; ")}</li>)}
+        {blocked.map(({ record, row, reasons }) => <li key={record.id}>Record {row} · Page {record.page}: {reasons.join(". ")}</li>)}
       </ul>}
     </div>}
     <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -74,6 +82,15 @@ function ReviewFooter({ cards, approval, disabled, actions, refocus }: {
       {onApprove && <Button variant="primary" disabled={disabled || count === 0 || Boolean(error)} onClick={settle(onApprove)}>Approve records</Button>}
     </div>
   </footer>;
+}
+
+function focusStaysInReview(review: HTMLElement, target: EventTarget | null): boolean {
+  if (!(target instanceof Node)) return false;
+  if (review.contains(target)) return true;
+  const listId = target instanceof Element
+    ? target.closest('[data-slot="select-content"]')?.querySelector('[role="listbox"]')?.id : undefined;
+  return Boolean(listId && Array.from(review.querySelectorAll('[aria-haspopup="listbox"][aria-controls]'))
+    .some(trigger => trigger.getAttribute("aria-controls") === listId));
 }
 
 export function RecordReview({ runId, subject, cards, readOnly, discarded, approval, disabled, actionsDisabled, focusId, actions = {} }: RecordReviewProps) {
@@ -85,7 +102,7 @@ export function RecordReview({ runId, subject, cards, readOnly, discarded, appro
   const restore = discarded && !disabled && !actionsDisabled ? onRestore : undefined;
   const flags = { readOnly, settled: readOnly && !discarded, disabled, selectionDisabled: actionsDisabled };
   return <section aria-label="OCR records" onBlurCapture={event => {
-    if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) onCommit?.();
+    if (!focusStaysInReview(event.currentTarget, event.relatedTarget)) onCommit?.();
   }} onKeyDown={event => {
     if (restore === undefined || !isUndoKey(event) || editableTarget(event)) return;
     event.preventDefault();
@@ -99,7 +116,7 @@ export function RecordReview({ runId, subject, cards, readOnly, discarded, appro
     <div ref={focus.body} aria-label="Record review cards" tabIndex={0} className={cn("min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto p-3", dsFocus, fullscreen && "hidden")}>
       {records.length === 0
         ? <div role="status" className="flex h-full items-center justify-center text-body text-ui-muted">No records extracted</div>
-        : cards.slice(0, shown).map(card => <ReviewRecordCard key={card.record.id} runId={runId} subject={subject} card={card} flags={flags}
+        : cards.slice(0, shown).map((card, index) => <ReviewRecordCard key={card.record.id} runId={runId} subject={subject} card={card} position={index + 1} flags={flags}
           onFocus={() => focus.trackFocus(card.record.id)} onFullscreen={() => focus.setFullscreen(card.record.id)}
           onEdit={(key, value) => onEditField?.(card.record.id, key, value)} onChange={onChange} />)}
     </div>

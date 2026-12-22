@@ -141,11 +141,13 @@ it.each([false, true])("serves the edited FIFO across reload and drains it once 
   } finally { held.resolve(); await service.closeQueuedTurns(); await w.close(); }
 });
 it("settles measured serial/deduplicated calls and canonical run-backed parts, then reads repeats without effects", async () => {
-  const w = await world(); try {
+  const w = await world();
+  try {
     const input = w.request();
     w.script.push(call(), call(), body => {
       const output = body.input.at(-1); assert.ok(output && "type" in output && output.type === "function_call_output");
-      const value = z.object({ person: z.string() }).parse(JSON.parse(output.output)); return message(`*literal* ${value.person}`);
+      const value = z.object({ person: z.string() }).parse(JSON.parse(output.output));
+      return message(`*literal* ${value.person}`);
     });
     const envelope = AssistantM1RespondEnvelopeSchema.parse(await w.send(input)), answer = result(envelope); assert.equal(answer.state, "answered"); if (answer.state !== "answered") assert.fail();
     assert.deepEqual(answer.reply.usage, { state: "measured", callCount: 3, inputTokens: 12, outputTokens: 6, totalTokens: 18 });

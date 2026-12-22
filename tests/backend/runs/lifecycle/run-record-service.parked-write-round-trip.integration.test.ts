@@ -1,8 +1,5 @@
-import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
-import { createOperatorRunDetail } from "../../../../src/backend/app/composition/dashboard/run-detail.js";
-import { buildGateParkSection } from "../../../../src/backend/runs/queries/run-detail/gate-park.js";
-import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { assertCredentialCopyResourcesClosed, assertLogoutResourcesClosed, assertShutdownResourcesClosed } from "../../../../src/backend/storage/maintenance/profile-custody.js";
+import { parkedSection } from "../../../support/helpers/backend/parked-write-section.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 import { lifecycleCommandId } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import assert from "node:assert/strict";
@@ -14,20 +11,6 @@ import { unprovableWriteFixture, writeFixtureDescriptor, writeFixtureSaveDescrip
 
 const { cleanup, roundTrip, parkedIntent, resolutionCommand } = createParkedWriteRoundTripTestWorld();
 
-
-function parkedSection(harness: Awaited<ReturnType<typeof roundTrip>>, descriptor: typeof writeFixtureDescriptor) {
-  const { database, clock, profile } = harness;
-  const reader = testRunService(database, clock);
-  const descriptors = { resolve: (id: string) => id === WRITE_FIXTURE_WORKFLOW_ID ? descriptor : undefined };
-  const projection = createOperatorProjection({ database, reader, descriptors, clock, stateRoot: profile.stateRoot,
-    appVersion: "0.1.0", descriptorSetHash: descriptor.contractFingerprint,
-    ledger: { foldActivityRange: () => { throw new Error("unrequested activity"); } } });
-  const deps = createOperatorRunDetail({ database, projection, runReader: reader, stateRoot: profile.stateRoot,
-    canonical: { database, reader, descriptors } });
-  const section = buildGateParkSection(deps, WRITE_FIXTURE_RUN_ID, "parked-write");
-  assert.ok(section.section === "parked-write");
-  return section.payload;
-}
 
 afterEach(cleanup);
 
@@ -187,6 +170,26 @@ describe("post-fence park → typed outcome arm → typed operator resolution", 
     const section = parkedSection(harness, writeFixtureSaveDescriptor);
     assert.equal(section.native?.eventId, parks[1]?.eventId);
     assert.deepEqual(section.decision?.options.map(option => option.id), ["check-again", "saved", "not-saved", "mark-as-failed"]);
+  });
+
+  it("offers the answers again after Not saved on an unconfirmed save ends in an unclear read", async () => {
+    const harness = await roundTrip();
+    await harness.park();
+    const { database, world } = harness;
+    const intent = parkedIntent(database);
+    const parked = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.ok(intent.status === "parked" && parked?.lifecycle.state === "parked-write");
+    assert.deepEqual(parkedSection(harness).decision?.options.map(option => option.id), ["saved", "not-saved"]);
+    assert.equal(harness.kernel.execute(resolutionCommand("resolve-write-absent", { runId: WRITE_FIXTURE_RUN_ID,
+      expectedVersion: parked.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {})).state, "applied");
+    world.probeResults.push({ state: "unknown", reason: "Read unavailable", observedAt: WRITE_FIXTURE_NOW });
+    assert.equal((await harness.resume()).outcomes[0]?.state, "parked-write");
+    assert.equal(parkedIntent(database).generation, intent.generation);
+    const parks = database.authority.timelineEvents.page({ runId: WRITE_FIXTURE_RUN_ID }).filter(event => event.payload.kind === "write-parked");
+    assert.equal(parks.length, 2);
+    const section = parkedSection(harness);
+    assert.equal(section.native?.eventId, parks[1]?.eventId);
+    assert.deepEqual(section.decision?.options.map(option => option.id), ["saved", "not-saved"]);
   });
 
   it("ends a read-back failure without reading or filing and retains the fenced write", async () => {
