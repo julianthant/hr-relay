@@ -91,7 +91,8 @@ export function retainedWriteProof(input: RetainedProof): ActionWriteProof {
   const published = recordedTransactionOutcome(checkpoint);
   verifyLedger(intent, envelope, ledger);
   verifyPublishedCheckpoint(input, publication, published);
-  return writeProofFromOutcome(intent.taskId, ledger.completionKind, outcome, intent);
+  const proved = writeProofFromOutcome(intent.taskId, ledger.completionKind, outcome, intent);
+  return ledger.proofSource === "operator-attestation" ? { ...proved, proofSource: ledger.proofSource } : proved;
 }
 
 type Publication = NonNullable<ReturnType<ReadConfirmedWrite>>;
@@ -135,7 +136,9 @@ export function transactionDecisions(entryId: GateEvidenceInput["entryId"], node
   const decisions: Decision[] = [{
     id: entryId("decision", `dedupe.${nodeId}`),
     kind: "dedupe", outcome: outcome.disposition === "committed" ? "taken" : "not-taken",
-    reason: outcome.disposition === "committed"
+    reason: outcome.proofSource === "operator-attestation"
+      ? "the operator confirmed that this write saved after Relay read one matching record; Relay did not prove that this attempt made it (proof source: operator-attestation)"
+      : outcome.disposition === "committed"
       ? `the permanent key was not already satisfied, so this run fenced and committed once (proof source: ${outcome.proofSource})`
       : `the permanent key was ALREADY satisfied (proof source: ${outcome.proofSource}); this run performed no second write`,
     evidence,

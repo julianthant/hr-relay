@@ -8,7 +8,7 @@ const writeTarget = { writeIntentId: "11111111-1111-4111-8111-111111111111", int
   bindingProofDigest: "a".repeat(64), occurrenceKeyDigest: "b".repeat(64) };
 const confirmOf = (key: string) => ({ title: `${key} title`, confirmLabel: key, tone: "neutral" as const });
 const action = (key: string, command: string) => ActionDescriptorWireSchema.parse({ key, label: key, intent: "neutral", placement: ["footer"], kind: "command", command, expectedVersion: 3, writeTarget, confirm: confirmOf(key) });
-const RECHECK = action("recheck-write", "recheck-write"), ABSENT = action("resolve-write-absent", "resolve-write-absent");
+const RECHECK = action("confirm-write-saved", "recheck-write"), ABSENT = action("resolve-write-absent", "resolve-write-absent");
 const QUEUED_CHECK = action("read-back-check-again", "recheck-write");
 const FAIL = action("fail-read-back", "fail-read-back");
 const HELD = { ...RECHECK, key: "check-parked-write", command: "check-parked-write" as const, confirm: confirmOf("check-parked-write") };
@@ -23,13 +23,13 @@ describe("parkedWriteDecision", () => {
     assert.equal(decision.context, "Submit did not confirm. Check Smart HR Transactions in UCPath.");
     assert.equal(decision.choiceLabel, "Answer");
     assert.deepEqual(decision.options.map(({ id, label, send, recommended }) => [id, label, send, recommended]), [
-      ["saved", "Saved in UCPath", { via: "action", actionKey: "recheck-write" }, true],
+      ["saved", "Saved in UCPath", { via: "action", actionKey: "confirm-write-saved" }, true],
       ["not-saved", "Not saved, file it again", { via: "action", actionKey: "resolve-write-absent" }, undefined],
     ]);
     assert.deepEqual(decision.options[0]?.input, { kind: "text", label: "Transaction number", placeholder: "T00000000", pattern: "^T\\d+$" });
     assert.equal(decision.options[1]?.input, undefined);
     assert.deepEqual(decision.options.map(({ hint }) => hint), ["Relay verifies this number first.", undefined]);
-    assert.deepEqual(decision.options.map(({ confirm }) => confirm), [confirmOf("recheck-write"), confirmOf("resolve-write-absent")]);
+    assert.deepEqual(decision.options.map(({ confirm }) => confirm), [confirmOf("confirm-write-saved"), confirmOf("resolve-write-absent")]);
   });
 
   it("asks a Kuali save without a number, and serves no Check again that would repeat Saved", () => {
@@ -40,7 +40,7 @@ describe("parkedWriteDecision", () => {
     assert.deepEqual(decision.options.map(({ id, label, recommended }) => [id, label, recommended]), [
       ["saved", "Saved in Kuali", true], ["not-saved", "Not saved, save it again", undefined]]);
     assert.equal(decision.options[0]?.input, undefined, "Kuali issues no number; Relay re-reads the document");
-    assert.equal(decision.options[0]?.hint, "Relay verifies first.");
+    assert.equal(decision.options[0]?.hint, "Relay checks for a matching record and records your confirmation.");
   });
 
   it("offers Check again first only as the held UCPath check, which files nothing", () => {
@@ -62,7 +62,7 @@ describe("parkedWriteDecision", () => {
     assert.equal(decision.context, "UCPath accepted the submit; status unreadable. Check Smart HR Transactions for 10807012.");
     assert.deepEqual(decision.options.map(({ label, send, recommended }) => [label, send, recommended]), [
       ["Check again", { via: "action", actionKey: "read-back-check-again" }, true],
-      ["Checked by hand, continue", { via: "action", actionKey: "recheck-write" }, undefined],
+      ["Checked by hand, continue", { via: "action", actionKey: "confirm-write-saved" }, undefined],
       ["Withdrawn in UCPath, file again", { via: "action", actionKey: "resolve-write-absent" }, undefined],
       ["Mark as failed", { via: "action", actionKey: "fail-read-back" }, undefined],
     ]);
@@ -91,7 +91,7 @@ describe("parkedWriteDecision", () => {
       const decision = parkedWriteDecision(declared, [RECHECK, ABSENT, HELD]);
       for (const option of decision.options) {
         assert.equal(option.send.via, "action", `${option.id} sends only a served write-resolution descriptor`);
-        assert.ok(option.send.via === "action" && ["check-parked-write", "recheck-write", "resolve-write-absent"].includes(option.send.actionKey), option.id);
+        assert.ok(option.send.via === "action" && ["check-parked-write", "confirm-write-saved", "resolve-write-absent"].includes(option.send.actionKey), option.id);
       }
       assert.ok(decision.options.every(({ id }) => !["retry", "mark-as-failed", "add-note"].includes(id)));
     }
@@ -106,7 +106,7 @@ describe("parkedWriteDecision", () => {
     assert.equal(decision.title, "Did the write save?");
     assert.equal(decision.context, undefined);
     assert.deepEqual(decision.options.map(({ id, label, hint }) => [id, label, hint]), [
-      ["saved", "Saved", "Relay verifies first."],
+      ["saved", "Saved", "Relay checks for a matching record and records your confirmation."],
       ["not-saved", "Not saved, write it again", undefined],
     ]);
   });

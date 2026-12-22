@@ -5,7 +5,7 @@ import type { RunClaimTokenSchema } from "../../../../models/run/worker.js";
 import { RunCheckpointRecordSchema } from "../../../../models/workflow/checkpoint.js";
 import type { CommandAuditRecord } from "../../../../rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
-import { authenticateParkedWriteRecheck } from "../../../../rules/write-safety/parked-resolution.js";
+import { authenticateParkedWriteRecheck, confirmsSavedWrite } from "../../../../rules/write-safety/parked-resolution.js";
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type WriteIntentRecord, type WriteAttemptRecord } from "../../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories, AuthorityWriteCommitHooks } from "../authority-repositories.js";
 import type { WriteEvent } from "../../../../rules/write-safety/write-transitions.js";
@@ -141,9 +141,12 @@ function commitRecheckedParkedWrite(connection: WriteConfirmationConnection, inp
     const {intent:current,attempt} = next;
     const run = connection.readRun(current.runId);
     if (current.status !== "parked" || run === undefined || run.lifecycle.state !== "running" || current.recheck?.commandId !== resolution.commandId
-      || run.envelope.attempt !== current.runAttempt || commit.outcome.proofSource !== "recovery-probe") throw new Error("parked-write-recheck-run-mismatch");
+      || run.envelope.attempt !== current.runAttempt || commit.outcome.disposition !== "committed" || commit.outcome.proofSource === "normal-output") throw new Error("parked-write-recheck-run-mismatch");
     connection.assertCurrentExecution(current.runId, request.claim);
-    authenticateParkedWriteRecheck(current, attempt, connection.readCommand(resolution.commandId), connection.readAudit(resolution.auditId));
+    const { command } = authenticateParkedWriteRecheck(current, attempt, connection.readCommand(resolution.commandId), connection.readAudit(resolution.auditId));
+    if (!confirmsSavedWrite(command) && (command.type === "recheck-write" || commit.outcome.proofSource === "operator-attestation")) {
+      throw new Error("parked-write-saved-answer-required");
+    }
     assertAtomicCommitMatchesIntent(commit,current);
     assertRecheckedCheckpointOwner({ run, current, nodeId: current.recheck.nodeId }, checkpoint, commit);
     const {parkedCode:_code,message:_message,authorityReason:_reason,status:_status,recheck:_recheck,...base} = current;

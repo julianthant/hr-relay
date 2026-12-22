@@ -89,7 +89,8 @@ function matchesWorkbookRow(facts: RunDecisionFacts, envelope: Extract<Dashboard
 
 function matchesParkedWrite(facts: RunDecisionFacts, envelope: DashboardCommandRequest): boolean {
   const { parked } = facts;
-  const descriptor = parked?.actions.find(action => action.kind === "command" && action.command === envelope.type);
+  const saved = envelope.type === "recheck-write" ? envelope.payload.operatorConfirmedSaved : undefined;
+  const descriptor = parked?.actions.find(action => action.kind === "command" && action.command === envelope.type && action.confirmsSaved === saved);
   return descriptor?.kind === "command" && composesTo(facts, envelope, descriptor, { parkedWrite: parked,
     ...(envelope.type === "recheck-write" ? { transactionId: envelope.payload.transactionId } : {}) });
 }

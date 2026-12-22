@@ -19,7 +19,8 @@ import {
 } from "./write-commit.js";
 import { authorityExceptionDetail, authorityReason, failureMessage, PostFenceWriteFailure } from "./write-failure.js";
 import { refuseStoppedRun } from "./write-fence.js";
-import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
+import { SavedAnswerRefusedError } from "./saved-answer-recovery.js";
+import type { WriteSequencerDependencies, WriteSequencerRepositories } from "./write-sequencer-ports.js";
 
 type SettlementDeps = Pick<WriteSequencerDependencies,
   "authority" | "clock" | "flushDiagnostics" | "hooks" | "ids" | "lifecycle" | "log" | "sessions">;
@@ -45,9 +46,10 @@ type ParkInput = Readonly<{
 type VerifiedSettlementInput = Readonly<{
   context: WriteSequencerContext;
   intent: CommitSettlementIdentity["intent"];
-  proofSource: "normal-output" | "recovery-probe";
+  proofSource: "normal-output" | "recovery-probe" | "operator-attestation";
   proofValue: JsonValue;
   outputValue: JsonValue;
+  admit?: (repositories: WriteSequencerRepositories) => void;
   deliverCommitEnd?: () => void;
 }>;
 
@@ -56,9 +58,12 @@ function settlementNow(deps: Pick<SettlementDeps, "clock">): IsoInstant {
 }
 
 function buildAlreadyPresentCheckpoint(input: AlreadyPresentInput, now: IsoInstant,
-  reusedWrite: RunCheckpointRecord["output"]["reusedWrite"]): RunCheckpointRecord {
+  publication: ReturnType<WriteSequencerRepositories["writeIntents"]["getPublication"]>): RunCheckpointRecord {
   const { context, commitContract } = input;
   const envelope = context.run.envelope;
+  const reusedWrite = publication === undefined ? undefined
+    : { writeIntentId: publication.ledger.writeIntentId, publicationEventId: publication.timeline.eventId };
+  const operatorConfirmed = publication?.ledger.proofSource === "operator-attestation";
   const proofSchemaHash = deriveSchemaHash(commitContract.writeSafety.completion.proofSchema, "output");
   const outputSchemaHash = deriveSchemaHash(commitContract.output, "output");
   const outcome = TransactionOutcomeSchema.parse({
@@ -81,7 +86,7 @@ function buildAlreadyPresentCheckpoint(input: AlreadyPresentInput, now: IsoInsta
     descriptorVersion: context.descriptor.version,
     contractFingerprint: context.descriptor.contractFingerprint,
     implFingerprint: taskImplFingerprint(commitContract),
-    provenance: transactionCheckpointProvenance(outcome, now),
+    provenance: transactionCheckpointProvenance(outcome, now).map(fact => operatorConfirmed ? { ...fact, source: "operator" } : fact),
     writtenAt: now,
   });
 }
@@ -106,9 +111,7 @@ function recordAlreadyPresent(
     }
     const publication = reusedIntentId === undefined ? undefined : repositories.writeIntents.getPublication(reusedIntentId);
     if (reusedIntentId !== undefined && publication === undefined) throw new Error(`reused write ${reusedIntentId} has no confirmation publication`);
-    const reusedWrite = publication === undefined ? undefined
-      : { writeIntentId: publication.ledger.writeIntentId, publicationEventId: publication.timeline.eventId };
-    repositories.runCheckpoints.insert(buildAlreadyPresentCheckpoint(input, now, reusedWrite));
+    repositories.runCheckpoints.insert(buildAlreadyPresentCheckpoint(input, now, publication));
     const current = repositories.runs.get(envelope.runId);
     if (current === undefined) throw new Error(`run ${envelope.runId} disappeared during settlement`);
     if (current.lifecycle.state !== "running") {
@@ -225,7 +228,7 @@ function claimedAtFor(context: WriteSequencerContext): string {
 }
 
 async function settleVerified(deps: SettlementDeps, operator: ActorId, input: VerifiedSettlementInput) {
-  const { context, intent, proofSource, proofValue, outputValue, deliverCommitEnd } = input;
+  const { context, intent, proofSource, proofValue, outputValue, admit, deliverCommitEnd } = input;
   try {
     const commitContract = context.node.commit.uses;
     const built = buildCommittedSettlement({
@@ -238,6 +241,10 @@ async function settleVerified(deps: SettlementDeps, operator: ActorId, input: Ve
       const runId = context.run.envelope.runId;
       const current = repositories.runs.get(runId);
       if (current === undefined) throw new Error(`run ${runId} disappeared from authority`);
+      if (admit !== undefined) {
+        refuseStoppedRun(current);
+        admit(repositories);
+      }
       executeSequencedWriteCommit(deps.authority, {
         run: { runId, expectedVersion: current.version, claim: context.claim },
         checkpoint: built.checkpoint, commit: built.commit,
@@ -247,13 +254,16 @@ async function settleVerified(deps: SettlementDeps, operator: ActorId, input: Ve
     await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
     return built.outcome;
   } catch (error) {
+    if (error instanceof SavedAnswerRefusedError) throw error;
+    const attested = proofSource === "operator-attestation";
     throw new PostFenceWriteFailure({
       writeIntentId: intent.writeIntentId,
       generation: intent.generation,
       intentVersion: intent.version,
       parkCode: "unknown",
-      message: `the save was proven but its settlement did not commit: ${failureMessage(error)}`,
-      operatorMessage: "The save was proven but could not be recorded; check again to confirm it",
+      message: `the save was ${attested ? "confirmed by the operator" : "proven"} but its settlement did not commit: ${failureMessage(error)}`,
+      operatorMessage: attested ? "Relay could not record your confirmation. Answer again."
+        : "The save was proven but could not be recorded; check again to confirm it",
       authorityReason: authorityReason(context.run, "post-fence-session-exception", "settlement", authorityExceptionDetail(error)),
       cause: error,
     });

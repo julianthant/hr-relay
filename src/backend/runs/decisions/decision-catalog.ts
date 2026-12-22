@@ -24,10 +24,11 @@ export type DecisionDeclaration = Readonly<{
 
 const cancelRun: DeclaredOption = { id: "cancel-run", label: "Cancel run", send: { via: "row-action", command: "cancel" } };
 const annotate = { via: "command", family: "failure-resolution", type: "annotate-failure" } as const;
+export const SAVED_ANSWER_HINT = "Relay checks for a matching record and records your confirmation.";
 const checkAgain: DeclaredOption = { id: "check-again", label: "Check again", hint: "Files nothing.", send: { via: "action", command: "check-parked-write" } };
 const parkedWrite: readonly DeclaredOption[] = [
   checkAgain,
-  { id: "saved", label: "Saved", hint: "Relay verifies first.", send: { via: "action", command: "recheck-write" } },
+  { id: "saved", label: "Saved", hint: SAVED_ANSWER_HINT, send: { via: "action", command: "recheck-write" } },
   { id: "not-saved", label: "Not saved, write it again", send: { via: "action", command: "resolve-write-absent" } },
 ];
 export const MARK_READ_BACK_FAILED: DeclaredOption = { id: "mark-as-failed", label: "Mark as failed", hint: "Ends the run and files nothing.",
@@ -69,7 +70,7 @@ export const DECISION_CATALOG: Readonly<Record<RunDecisionType, DecisionDeclarat
   "write-unknown": { choiceLabel: "Answer", title: "Did the write save?", recommended: ["saved", "check-again"], options: parkedWrite },
   "read-back-failed": { choiceLabel: "Next step", title: "The write saved, but the read-back failed", recommended: ["check-again"], options: [
     checkAgain,
-    { id: "saved", label: "Checked by hand, continue", hint: "Relay verifies first.", send: { via: "action", command: "recheck-write" } },
+    { id: "saved", label: "Checked by hand, continue", hint: SAVED_ANSWER_HINT, send: { via: "action", command: "recheck-write" } },
     { id: "not-saved", label: withdrawnFileAgainLabel("UCPath"), hint: "Relay checks the system before filing again.", send: { via: "action", command: "resolve-write-absent" } },
     MARK_READ_BACK_FAILED,
   ] },

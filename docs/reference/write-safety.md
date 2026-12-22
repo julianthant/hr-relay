@@ -323,17 +323,35 @@ Recovery settles a write only when one of these holds:
 - The contract declares `writeSafety.attemptAttribution` and it returns `true` for the input, proof
   and original attempt. Declare it only when the target system returns evidence unique to the attempt.
   Matching values, times or a sole match are not attribution.
-- The contract declares no attribution, the operator's audited recheck names one transaction ID and the
-  verifier returns that same ID.
+- The contract declares no attribution, the operator's audited Saved answer names one transaction ID and
+  the verifier returns that same ID.
+- The contract declares no attribution and takes no transaction ID, the operator answers Saved, and
+  Relay's fresh read finds exactly one record matching what the original attempt tried to write.
 
-When a contract declares attribution and the recheck names an ID, both must hold.
+When a contract declares attribution and the Saved answer names an ID, both must hold.
 
-A recheck without a transaction ID is a request to read again. "Check again" and "Saved" can send the
-same command, so it proves nothing about the attempt. A present result under `resolve-write-absent`
+A present result under `resolve-write-absent`
 contradicts the operator and also parks.
 
+The third case records the operator's confirmation, not proof by Relay. Its rules are:
+
+- Both parts are required. The `recheck-write` payload carries `operatorConfirmedSaved: true` only for
+  the Saved answer. A command without it, including an older queued or retained one, is a plain check
+  and never settles, even when it names a transaction ID.
+- The read uses the commit input rebuilt from the original attempt. If the input cannot be rebuilt or
+  differs, the write parks without a read.
+- No match, several matches, or a partial, capped, conflicting or unreadable result parks.
+- `saved-answer-recovery.ts` checks the record inside the settling transaction. A record that already
+  belongs to another settled write, or that a checkpoint of the item recorded at or before the fence,
+  parks. Stop, run version, generation and claim are checked in the same transaction.
+- The outcome keeps `proofSource: "operator-attestation"` with the audited command. Receipts, reused
+  receipts and checkpoint facts name the operator as the source. Reuse treats the write as completed.
+- A write that takes a transaction ID refuses a Saved answer without one. PayPath stays parked, because
+  its read does not identify the reviewed position.
+
 No current contract declares `attemptAttribution`, because no proof carries an identifier that Relay
-issued to the attempt or recorded before the click. A present recovery probe therefore parks for:
+issued to the attempt or recorded before the click. Without the operator's Saved answer, a present
+recovery probe therefore parks for:
 
 | Commit contract | What its proof identifies |
 | --- | --- |
@@ -374,7 +392,7 @@ The check retains its actual registered task callback across task deadlines and 
 
 `createWriteResolutionExecutor` provides two arms:
 
-- `recheck-write` records an audited request on the parked intent and queues the same run at its transaction node. The lifecycle continuation requires that exact command and node. The worker performs a read-only check before prepare, staging, fencing, or clicking. It uses the idempotency probe by default and the saved-effect verifier for PayPath or an exact termination transaction. Attributed present proof settles the intent with `proofSource: "recovery-probe"`, writes the checkpoint and confirmation history atomically, and continues the run. Absent, ambiguous, unknown, throwing, or invalid proof clears the request and returns the run to `parked-write` with a renewed code, message, and time. This path never authorizes retry, including contracts with stabilized negative recovery.
+- `recheck-write` records an audited request on the parked intent and queues the same run at its transaction node. The lifecycle continuation requires that exact command and node. The worker performs a read-only check before prepare, staging, fencing, or clicking. It uses the idempotency probe by default and the saved-effect verifier for PayPath or an exact termination transaction. For a Saved answer, attributed present proof settles the intent with `proofSource: "recovery-probe"` and a confirmed match settles it with `proofSource: "operator-attestation"`. Settlement writes the checkpoint and confirmation history atomically, and continues the run. Absent, ambiguous, unknown, throwing, or invalid proof clears the request and returns the run to `parked-write` with a renewed code, message, and time. This path never authorizes retry, including contracts with stabilized negative recovery.
 - When the contract allows absence recovery, `resolve-write-absent` records the operator's request and keeps the original intent parked while the worker reads the target. Proof attributed to the original attempt settles the original generation. An unattributed match keeps it parked. Before the read, the worker rebuilds the commit input from the checkpoints the original attempt had recorded at its fence and compares it with the current input. A substituted, missing or changed prerequisite keeps the write parked without a read. An `always-rerun` prerequisite may run again, but its original output must still produce the same commit input. Fresh absence for the exact key permits the current build to prepare, observe and fence a new generation. An inconclusive read keeps the write parked.
 
 A commit with `writeSafety.idempotency.recoveryAbsence.kind` set to `unprovable` can use an empty form
@@ -418,7 +436,7 @@ Later steps keep their usual admission checks.
 
 A recheck optionally accepts `transactionId` only when the completion verifier is `ucpath/verify-termination`. That verifier searches the exact employee and reads only the requested transaction detail. Proof must match the requested transaction ID and the permanent key's subject and effective date. A missing or mismatched record stays parked.
 
-`requestRecheck`, `parkRecheck`, `commitRecheckedParkedWrite`, and `settleResolvedParkedAbsence` in `authority-database.ts` enforce intent CAS and authenticated command/audit identity. Recheck settlement also requires the current running worker claim. The original parked browser attempt remains immutable. The recheck request audit and settled intent authenticate confirmation history and canonical receipts through the recovery-probe proof source.
+`requestRecheck`, `parkRecheck`, `commitRecheckedParkedWrite`, and `settleResolvedParkedAbsence` in `authority-database.ts` enforce intent CAS and authenticated command/audit identity. Recheck settlement also requires the current running worker claim. The original parked browser attempt remains immutable. The recheck request audit and settled intent authenticate confirmation history and canonical receipts through the `recovery-probe` or `operator-attestation` proof source.
 
 A lost or crashed recheck claim returns claimed, validating, or running execution to `parked-write`; the intent remains parked and its request is cleared. A fresh operator command is required to check again.
 

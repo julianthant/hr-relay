@@ -53,7 +53,6 @@ function fenceAttempt(connection: WriteIntentConnection, input: unknown) {
   });
 }
 
-/** The re-fence's permanent fields, generation, version and binding proof against the stored intent. */
 function assertRefenceAdvance(current: ReturnType<typeof applyWriteTransition>["intent"], intent: AttemptingIntent): void {
   if (intent.generation !== current.generation + 1) {
     throw new Error(`re-fence of ${intent.writeIntentId} must advance generation ${String(current.generation)} by exactly one, not to ${String(intent.generation)}`);
@@ -208,6 +207,15 @@ function listByRun(connection: WriteIntentConnection, runId: string) {
   return Object.freeze(rows.map((row) => connection.parseNativeRow("write_intents",row,WriteIntentRecordSchema)));
 }
 
+function listSettledBySystem(connection: WriteIntentConnection, system: string) {
+  const rows = connection.prepare(`
+            SELECT * FROM write_intents
+            WHERE system = ? AND json_extract(payload_json, '$.status') IN ('committed', 'observed-present')
+            ORDER BY id
+          `).all(system);
+  return Object.freeze(rows.map((row) => connection.parseNativeRow("write_intents",row,WriteIntentRecordSchema)));
+}
+
 function countDryRunEvidenceByRun(connection: WriteIntentConnection, runId: string) {
   const parsedRunId = RunIdSchema.parse(runId);
   const count = (sql: string): number => CountRowSchema.parse(
@@ -255,6 +263,7 @@ function createWriteIntentRepository(connection: WriteIntentConnection): WriteRe
       IdempotencyKeySchema.parse(idempotencyKey),
     ),
     listAttemptingByItem: (input: unknown) => listAttemptingByItem(connection, input),
+    listSettledBySystem: (system: string) => listSettledBySystem(connection, system),
     listByRun: (runId: string) => listByRun(connection, runId),
     countDryRunEvidenceByRun: (runId: string) => countDryRunEvidenceByRun(connection, runId),
   });

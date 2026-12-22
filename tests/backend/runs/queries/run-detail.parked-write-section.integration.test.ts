@@ -310,7 +310,7 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
 
     assert.deepEqual(
       actions.map((action) => (action.kind === "command" ? action.command : action.kind)),
-      ["recheck-write", "resolve-write-absent"],
+      ["recheck-write", "recheck-write", "resolve-write-absent"],
     );
     for (const action of actions) {
       assert.equal(action.kind, "command");

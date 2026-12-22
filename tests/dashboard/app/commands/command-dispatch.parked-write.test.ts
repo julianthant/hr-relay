@@ -27,6 +27,17 @@ describe("parked-write command composition and projection", () => {
       assert.deepEqual("payload" in request && request.payload, { occurrenceKeyDigest, ...(transactionId === undefined ? {} : { transactionId: "T123456" }) });
     });
   }
+  it("marks only the served Saved action, so Check again never carries the answer", () => {
+    const check = descriptor("recheck-write");
+    const payloadOf = (action: typeof check) => {
+      const composed = composeCommandRequest(action, target, { ...context, parkedWrite: { ...parked, actions: [action] } });
+      assert.equal(composed.state, "ready"); if (composed.state !== "ready") return undefined;
+      const request = CommandRequestSchema.parse(composed.request);
+      return request.family === "run" && request.type === "recheck-write" ? request.payload.operatorConfirmedSaved : undefined;
+    };
+    assert.equal(payloadOf({ ...check, confirmsSaved: undefined }), undefined);
+    assert.equal(payloadOf({ ...check, key: "confirm-write-saved", confirmsSaved: true }), true);
+  });
   it("refuses stale version, generation, intent, attempt, binding and occurrence identities", () => {
     const action = descriptor("recheck-write"); assert.ok(action.writeTarget);
     for (const field of ["writeIntentId", "intentGeneration", "writeAttemptId", "bindingProofDigest", "occurrenceKeyDigest"] as const) {

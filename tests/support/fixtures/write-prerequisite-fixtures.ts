@@ -11,8 +11,8 @@ import {
 
 const Input = z.strictObject({ eid: EidSchema });
 
-export function prerequisiteWriteFixture(replay: "checkpoint" | "always-rerun", readEid = () => String(WRITE_FIXTURE_EID)) {
-  const commit = matchingWriteCommit(false);
+export function prerequisiteWriteFixture(replay: "checkpoint" | "always-rerun", readEid = () => String(WRITE_FIXTURE_EID),
+  commit = matchingWriteCommit(false)) {
   const descriptor = defineWorkflowDescriptor({
     id: WRITE_FIXTURE_WORKFLOW_ID, version: 1, contractFingerprint: WRITE_FIXTURE_FINGERPRINT,
     code: "wf", label: "Write Fixture", icon: "ShieldCheck", category: "operations",

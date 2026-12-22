@@ -1,13 +1,13 @@
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { DecisionAnswerWireSchema, type DecisionAnswerWire, type RunDecisionWire } from "../../../models/dashboard/run-decision.js";
 import type { RunRecord } from "../../../models/run/record.js";
-import { authenticateParkedWriteResolution } from "../../../rules/write-safety/parked-resolution.js";
+import { authenticateParkedWriteResolution, confirmsSavedWrite } from "../../../rules/write-safety/parked-resolution.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
+import { PARKED_WRITE_RECORDS } from "./decision-catalog.js";
 import type { RunDetailQueryDeps } from "../queries/run-detail-types.js";
 
 export type DecisionAnswerer = (commandId: string, option: Readonly<{ id: string; label: string }>, at: string) => DecisionAnswerWire;
 
-/** Who answered: the stored command's actor, named by the one local profile; an assistant source answers on that person's behalf. */
 export function decisionAnswerer(commands: Pick<AuthorityRepositories["commands"], "get">, operatorName: () => string): DecisionAnswerer {
   return (commandId, option, at) => {
     const command = commands.get(commandId);
@@ -42,10 +42,33 @@ export function settledAssistantSaveDecision({ writeIntents, writeAttempts, comm
     options: [option], answer: decisionAnswerer(commands, operatorName)(command.commandId, option, resolution.resolvedAt) };
 }
 
+type SavedDecisionReads = Parameters<typeof settledAssistantSaveDecision>[0] & Readonly<{
+  writeIntents: Pick<AuthorityRepositories["writeIntents"], "getPublication">;
+}>;
+
+export function settledOperatorSaveDecision(repositories: SavedDecisionReads, run: RunRecord, operatorName: () => string): RunDecisionWire | undefined {
+  const { writeIntents, writeAttempts, commands, commandAudits } = repositories;
+  const intent = writeIntents.listByRun(run.envelope.runId).findLast(candidate => candidate.status === "committed"
+    && candidate.runAttempt === run.envelope.attempt && candidate.resolution?.decision === "present"
+    && writeIntents.getPublication(candidate.writeIntentId)?.ledger.proofSource === "operator-attestation");
+  if (intent?.status !== "committed" || intent.resolution === undefined) return undefined;
+  const { commandId, auditId, resolvedAt } = intent.resolution;
+  const { audit, command } = authenticateParkedWriteResolution(intent, writeAttempts.get(intent.currentAttemptId),
+    commands.get(commandId), commandAudits.get(auditId));
+  const record = PARKED_WRITE_RECORDS[intent.taskId];
+  if (audit.writeResolution?.status !== "parked" || !confirmsSavedWrite(command)) throw new Error("OPERATOR_SAVE_DECISION_UNPROVED");
+  const option = { id: "saved", label: record === undefined ? "Saved" : `Saved in ${record.system}`, hint: "Confirmed by the operator. Relay found one matching record.",
+    send: { via: "command", family: "run", type: "recheck-write" } } as const;
+  return { type: audit.writeResolution.parkedCode === "unknown" ? "write-unknown" : "write-parked",
+    title: record === undefined ? "Did the write save?" : `Did the ${record.record} save in ${record.system}?`, options: [option],
+    answer: decisionAnswerer(commands, operatorName)(commandId, option, resolvedAt) };
+}
+
 export function runDetailDecisions({ canonical, operatorName }: Pick<RunDetailQueryDeps, "canonical" | "operatorName">,
   run: RunRecord, workflowAvailable: boolean, decision: RunDecisionWire | undefined) {
   const database = canonical?.database;
-  const settledSaveDecision = workflowAvailable && database !== undefined && operatorName !== undefined && run.envelope.workflow === "separations"
-    ? database.withAuthorityReadSnapshot(() => settledAssistantSaveDecision(database.authority, run, operatorName)) : undefined;
+  const settledSaveDecision = workflowAvailable && database !== undefined && operatorName !== undefined
+    ? database.withAuthorityReadSnapshot(() => settledOperatorSaveDecision(database.authority, run, operatorName)
+      ?? (run.envelope.workflow === "separations" ? settledAssistantSaveDecision(database.authority, run, operatorName) : undefined)) : undefined;
   return { ...(decision === undefined ? {} : { decision }), ...(settledSaveDecision === undefined ? {} : { settledSaveDecision }) };
 }

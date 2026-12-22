@@ -1,6 +1,6 @@
 import type { AnyCommitTaskContract } from "../../models/task/task-contract.js";
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type AbsentEvidence, type ParkedWriteResolutionBinding, type WriteIntentRecord } from "./write-safety.js";
-import { CommandAuditRecordSchema } from "../commands/commands.js";
+import { CommandAuditRecordSchema, type CommandRequest } from "../commands/commands.js";
 import { parseCommand } from "../commands/parse-command.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../identity/ids.js";
 import { canonicalJsonStringify } from "../validation/canonical-json.js";
@@ -33,6 +33,10 @@ export function authenticateParkedWriteRecheck(intentInput: unknown, attemptInpu
   if (auditMismatch() || targetMismatch() || attemptMismatch()) throw new Error("parked-write-recheck-binding-mismatch");
   authenticateResult(audit, intent.runId, command.commandId, request.expectedRunVersion);
   return { intent, attempt, command, audit };
+}
+
+export function confirmsSavedWrite(command: CommandRequest): boolean {
+  return command.family === "run" && command.type === "recheck-write" && command.payload.operatorConfirmedSaved === true;
 }
 
 export function isFreshParkedWriteAbsence(intent: Extract<WriteIntentRecord, { status: "parked" }>, evidence: AbsentEvidence, resolvedAt: string): boolean {

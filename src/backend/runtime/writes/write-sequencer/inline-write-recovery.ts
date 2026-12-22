@@ -16,6 +16,7 @@ import { flushSettlementDiagnostics } from "../../execution/settlement-diagnosti
 import { isFreshOccurrenceProof } from "../../gates/repeat-proof.js";
 import type { RuntimeProbeVerdict } from "../idempotency-probe.js";
 import { rebuildCommitInput } from "../write-resolution-binding.js";
+import { requireUnclaimedRecord, SavedAnswerRefusedError, settlesOnSavedAnswer } from "./saved-answer-recovery.js";
 import { proofFromPresentProbe, type createTransactionProbe } from "./transaction-probe.js";
 import { authorityExceptionDetail, authorityReason, PostFenceWriteFailure } from "./write-failure.js";
 import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
@@ -39,6 +40,7 @@ type InlineRecoveryInput = Readonly<{
   commitInput: unknown;
   intent: OwnIntent;
   recheckKeyDigest?: string;
+  savedAnswer?: boolean;
   absenceOperator?: ActorId;
 }>;
 
@@ -70,13 +72,21 @@ function provesOriginalAttempt(input: InlineRecoveryInput, proof: unknown): bool
   return Reflect.apply(attribution, undefined, [{ input: commitInput, proof, attempt }]) === true;
 }
 
+function presentAuthority(input: InlineRecoveryInput, proof: unknown) {
+  const { commitContract, intent, savedAnswer, absenceOperator } = input;
+  const plainCheck = intent.status === "parked" && intent.recheck !== undefined && absenceOperator === undefined && savedAnswer !== true;
+  if (plainCheck) return undefined;
+  if (provesOriginalAttempt(input, proof)) return "recovery-probe" as const;
+  return savedAnswer === true && settlesOnSavedAnswer(commitContract, intent) ? "operator-attestation" as const : undefined;
+}
+
 function readPresentProof(input: InlineRecoveryInput, verdict: PresentVerdict) {
   const { commitContract, intent } = input;
   const proof = proofFromPresentProbe(input, verdict, intent);
   const outputRaw: unknown = Reflect.apply(commitContract.writeSafety.completion.outputFromProof, undefined, [proof]);
   const proofValue: JsonValue = JsonValueSchema.parse(proof);
   const outputValue: JsonValue = JsonValueSchema.parse(commitContract.output.parse(outputRaw));
-  return { proofValue, outputValue, attributed: provesOriginalAttempt(input, proof) };
+  return { proofValue, outputValue, proofSource: presentAuthority(input, proof) };
 }
 
 async function settlePresent(
@@ -95,8 +105,8 @@ async function settlePresent(
     return park("present-proof-invalid", `recovery probe for ${commitContract.id} could not prove the requested write. The write remains parked.`,
       authorityReason(context.run, "inline-recovery-present-proof-schema-failure", "exception", error), error);
   }
-  const { proofValue, outputValue } = present;
-  if (!present.attributed) {
+  const { proofValue, outputValue, proofSource } = present;
+  if (proofSource === undefined) {
     return park("unknown", `recovery probe for ${commitContract.id} found a matching result that is not tied to the original attempt. The write remains parked.`,
       authorityReason(context.run, "inline-recovery-unknown", "proof", proofValue));
   }
@@ -106,10 +116,15 @@ async function settlePresent(
     return park("unknown", "Earlier receipt cannot settle the new write occurrence",
       authorityReason(context.run, "recovery-probe-unknown", "proof", proofValue));
   }
+  const saved = proofSource === "operator-attestation" && intent.status === "parked" ? { commitContract, intent, proof: proofValue } : undefined;
   try {
-    const settled = await settlement.settleVerified({ context, intent, proofSource: "recovery-probe", proofValue, outputValue });
-    return { disposition: "committed" as const, proofSource: "recovery-probe", output: settled.output.value, proof: settled.proof.value };
+    const settled = await settlement.settleVerified({ context, intent, proofSource, proofValue, outputValue,
+      ...(saved === undefined ? {} : { admit: repositories => { requireUnclaimedRecord(repositories, saved); } }) });
+    return { disposition: "committed" as const, proofSource, output: settled.output.value, proof: settled.proof.value };
   } catch (error) {
+    if (error instanceof SavedAnswerRefusedError) {
+      return park("ambiguous", error.message, authorityReason(context.run, "inline-recovery-ambiguous", "proof", proofValue), error);
+    }
     if (error instanceof PostFenceWriteFailure) return settlement.parkAfterFence({ context, failure: error });
     throw error;
   }
@@ -221,12 +236,13 @@ function matchesOriginalAttempt(intent: OwnIntent, attempt: WriteAttemptRecord |
 async function readOriginalAttempt(
   repositories: RecoveryDeps["authority"]["authority"], probe: RecoveryServices["probe"], input: InlineRecoveryInput,
 ) {
-  const { context, commitContract, commitInput, intent, recheckKeyDigest, absenceOperator } = input;
+  const { context, commitContract, commitInput, intent, recheckKeyDigest, savedAnswer, absenceOperator } = input;
   const recheck = intent.status === "parked" ? intent.recheck : undefined;
   if (recheckKeyDigest !== undefined && recheckKeyDigest !== intent.idempotencyKeyDigest) throw new Error("parked-write-recheck-target-drift");
   const run = requireReadOwner(repositories, input);
   const boundInput = intent.status === "attempting" ? bindAttemptingRead(repositories, input, run)
-    : absenceOperator === undefined ? commitInput : bindOriginalInput(repositories, input, run);
+    : absenceOperator !== undefined || savedAnswer === true && settlesOnSavedAnswer(commitContract, intent)
+      ? bindOriginalInput(repositories, input, run) : commitInput;
   const verdict = await probe.runLiveProbe({ context, commitContract, commitInput: boundInput,
     ...(absenceOperator === undefined && recheck !== undefined ? { recheck } : {}) });
   requireReadOwner(repositories, input);

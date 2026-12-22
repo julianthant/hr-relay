@@ -80,7 +80,7 @@ function resolutionCommands(openDatabases: AuthorityDatabase[]) {
       family: "run",
       type,
       target: { ...target, writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest },
-      payload: { ...payload, occurrenceKeyDigest: intent.idempotencyKeyDigest },
+      payload: { ...(type === "recheck-write" ? { operatorConfirmedSaved: true } : {}), ...payload, occurrenceKeyDigest: intent.idempotencyKeyDigest },
     };
   }
   return { nextCommandId, resolutionCommand };

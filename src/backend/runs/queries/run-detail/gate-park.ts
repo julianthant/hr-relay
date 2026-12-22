@@ -13,12 +13,12 @@ import { requireTrustRun } from "../../trust/run-reader.js";
 import { availableSections, runWorkflowAvailable } from "./availability.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { ActionDescriptorWireSchema } from "../../../../models/dashboard/actions.js";
-import { MARK_READ_BACK_FAILED, IDENTITY_REVIEW_TEXT } from "../../decisions/decision-catalog.js";
+import { MARK_READ_BACK_FAILED, IDENTITY_REVIEW_TEXT, SAVED_ANSWER_HINT } from "../../decisions/decision-catalog.js";
 
 import { identityDetail, identityReviewReason } from "./identity-gate-detail.js";
 import { identityGateRef, identityOptionRef, readIdentityGate, type IdentityGateFacts } from "./identity-gate-evidence.js";
 import { readParkedWrite, parkedCheck, parkedPermissions, parkedDetail, type ParkedWrite } from "./parked-write.js";
-import { READ_BACK_CHECK_KEY } from "./parked-write-decision.js";
+import { READ_BACK_CHECK_KEY, SAVED_ANSWER_KEY } from "./parked-write-decision.js";
 
 export { hireReviewDecision } from "./hire-review.js";
 export { resolveGateArmAnswer } from "./reference-review.js";
@@ -182,6 +182,9 @@ function parkedWriteActions(
   };
   return [
     recheck,
+    { ...recheck, key: SAVED_ANSWER_KEY, label: "Saved", detail: SAVED_ANSWER_HINT, placement: ["review"], confirmsSaved: true,
+      confirm: { title: "Confirm the write saved", body: `Relay reads ${intent.system}; submits nothing. It records your confirmation only if one record matches.`,
+        confirmLabel: "It saved", tone: "neutral" } },
     ...(needsQueuedCheck ? [{ ...recheck, key: READ_BACK_CHECK_KEY, placement: ["review"] }] : []),
     ...resolutionActions(authority, intent, writeTarget, { canFileAgain, canMarkFailed }),
   ];

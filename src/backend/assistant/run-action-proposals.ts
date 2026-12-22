@@ -81,7 +81,7 @@ export function runActionCommand(identity: z.input<typeof CommandEnvelopeSchema>
   };
   const proof = requireProof();
   return { command: parseCommand({ ...identity, family: "run", type: "recheck-write", target: proof.target,
-    payload: { occurrenceKeyDigest: proof.occurrenceKeyDigest, transactionId: proof.transactionId, assistantEvidence: proof.evidence } }), check: requireProof };
+    payload: { occurrenceKeyDigest: proof.occurrenceKeyDigest, transactionId: proof.transactionId, assistantEvidence: proof.evidence, operatorConfirmedSaved: true } }), check: requireProof };
 }
 
 export function saveDecisionAnswerReply(result: z.output<typeof AssistantRowResultSchema> | undefined): { modelText: string; parts: AssistantReplyPart[] } {

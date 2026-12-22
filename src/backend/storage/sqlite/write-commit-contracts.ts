@@ -128,7 +128,7 @@ export const AtomicWriteCommitReportSchema = z.strictObject({
     && canonicalJsonStringify(outcome.completionProof) === canonicalJsonStringify(intent.completionProof);
   const resolved = outcome.state === "parked" && intent.resolution !== undefined
     && intent.resolution.writeAttemptId === report.attempt.writeAttemptId && intent.resolution.decision === "present"
-    && report.transaction.proofSource === "recovery-probe";
+    && report.transaction.proofSource !== "normal-output";
   if ((!ordinary && !resolved) || !AtomicWriteCommitInputSchema.safeParse({writeIntentId:intent.writeIntentId,
     generation:intent.generation,completionProof:intent.completionProof,confirmedAt:intent.confirmedAt,
     outcome:report.committedSpan.outcome,transaction:report.transaction,committedSpan:report.committedSpan}).success
@@ -152,7 +152,6 @@ export const ResolvedParkedWriteAbsenceInputSchema = z.strictObject({
 
 export const WriteIntentParkCodeSchema = WriteParkCodeSchema;
 
-/** CAS an `attempting` intent (and its current attempt) to `parked`. */
 export const WriteIntentParkRequestSchema = z.strictObject({
   writeIntentId: WriteIntentIdSchema,
   generation: PositiveIntSchema,
@@ -171,7 +170,6 @@ export const WriteRecheckParkRequestSchema = WriteIntentParkRequestSchema.safeEx
   commandId: ParkedWriteRecheckSchema.shape.commandId,
 });
 
-// Retryable settlement requires typed stabilized absence or an explicit operator resolution.
 export const WriteIntentRetrySettlementRequestSchema = z.strictObject({
   writeIntentId: WriteIntentIdSchema,
   generation: PositiveIntSchema,
@@ -200,7 +198,6 @@ export const WriteRefenceInputSchema = z.strictObject({
   }
 });
 
-/* ── the beat-⑦ outer bundle (ref dashboard-surfaces Phase-1f authority; ref write-safety beat ⑦) ── */
 
 export const SequencedWriteCommitStepSchema = z.enum([
   "commit-write-attempt",
@@ -208,12 +205,10 @@ export const SequencedWriteCommitStepSchema = z.enum([
   "run-transition",
 ]);
 
-// Keep the narrow write primitive inside the complete atomic settlement bundle.
 export const SequencedWriteCommitInputSchema = z.strictObject({
   run: z.strictObject({
     runId: RunIdSchema,
     expectedVersion: PositiveIntSchema,
-    /** Present for the claim-holding executor arm; absent for the parked-write resume arms. */
     claim: RunClaimTokenSchema.optional(),
   }),
   checkpoint: RunCheckpointRecordSchema,
@@ -256,7 +251,6 @@ export type SequencedWriteCommitInput = z.infer<typeof SequencedWriteCommitInput
 type WriteIntent = z.infer<typeof WriteIntentRecordSchema>;
 type WriteAttempt = z.infer<typeof WriteAttemptRecordSchema>;
 
-/** Keys an intent with its current attempt; a pair outside the transition table is corrupt authority. */
 export function writeStateKey(intent: WriteIntent, attempt: WriteAttempt | undefined): WriteStateKey {
   const key = intent.status === "observed-present" ? intent.status : `${intent.status}/${attempt?.outcome.state ?? "missing"}`;
   const state = WRITE_STATES.find((candidate) => candidate === key);
@@ -264,7 +258,6 @@ export function writeStateKey(intent: WriteIntent, attempt: WriteAttempt | undef
   return state;
 }
 
-/** The one place a write intent's status or its attempt's outcome state is decided: the transition table. */
 export function applyWriteTransition(intent: WriteIntent, attempt: WriteAttempt | undefined, event: WriteEvent) {
   const state = writeStateKey(intent, attempt);
   const next = transitionWrite(state, event);

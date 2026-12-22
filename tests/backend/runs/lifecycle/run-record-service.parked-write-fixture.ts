@@ -204,7 +204,7 @@ export async function fixture(faultStep?:string) {
 export function positive(f:Awaited<ReturnType<typeof fixture>>) {
   const resolution={...f.resolution,decision:"present" as const};
   const proof=LEDGER_PAYLOAD.proof;
-  const command={...f.command,type:"recheck-write",payload:{occurrenceKeyDigest:f.parked.idempotencyKeyDigest}};
+  const command={...f.command,type:"recheck-write",payload:{operatorConfirmedSaved:true,occurrenceKeyDigest:f.parked.idempotencyKeyDigest}};
   const audit={...f.audit,request:command};
   const outcome={...COMMITTED_OUTCOME,proofSource:"recovery-probe"};
   const transaction={...LEDGER_PAYLOAD,traceId:f.run.envelope.traceId,proofSource:"recovery-probe"};

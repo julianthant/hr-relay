@@ -27,7 +27,7 @@ export const termination = (patch: Record<string, unknown> = {}) => ({ transacti
 interface ReadLease { readonly access: string; readonly owner: Readonly<{ taskId: string; nodeId: string; attempt: number }> | undefined }
 
 type TerminationRow = ReturnType<typeof termination>;
-type RecheckOptions = Readonly<{ ignoreTypedId?: boolean; captureFailure?: Error; attemptAttribution?: (() => boolean) | undefined }>;
+type RecheckOptions = Readonly<{ ignoreTypedId?: boolean; captureFailure?: Error; answer?: Readonly<Record<string, unknown>>; attemptAttribution?: (() => boolean) | undefined }>;
 
 async function parkTermination(h: CompositionHarness) {
   const { run, claim } = compositionClaimRunning(h.database, h.clock, compositionQueuedRun(), TERMINATION_NODE);
@@ -39,7 +39,8 @@ async function parkTermination(h: CompositionHarness) {
   return { run, parkedRun, parked };
 }
 
-function requestRecheck(h: CompositionHarness, { run, parkedRun, parked }: Awaited<ReturnType<typeof parkTermination>>) {
+function requestRecheck(h: CompositionHarness, { run, parkedRun, parked }: Awaited<ReturnType<typeof parkTermination>>,
+  answer: RecheckOptions["answer"] = { transactionId: TYPED_ID, operatorConfirmedSaved: true }) {
   const active = h.database.authority.runtimeConfig.get(); assert.ok(active);
   const descriptors = { resolve: (id: string) => id === separationsDescriptor.id ? separationsDescriptor : undefined };
   const kernel = createCommandKernel({
@@ -51,11 +52,11 @@ function requestRecheck(h: CompositionHarness, { run, parkedRun, parked }: Await
       ids: sequentialIdFactory("g") }),
     workerRuntime: { pool: unusedWorkerPool() },
   });
-  assert.equal(kernel.execute({ commandId: "cccccccc-0001-4000-8000-000100000000", requestedAt: h.clock.now().toISOString(),
+  return kernel.execute({ commandId: "cccccccc-0001-4000-8000-000100000000", requestedAt: h.clock.now().toISOString(),
     requestedBy: "local-operator", source: "dashboard", family: "run", type: "recheck-write",
     target: { runId: run.envelope.runId, expectedVersion: parkedRun.version, writeIntentId: parked.writeIntentId,
       intentGeneration: parked.generation, writeAttemptId: parked.currentAttemptId, bindingProofDigest: parked.bindingProofDigest },
-    payload: { transactionId: TYPED_ID, occurrenceKeyDigest: parked.idempotencyKeyDigest } }).state, "applied");
+    payload: { ...answer, occurrenceKeyDigest: parked.idempotencyKeyDigest } }).state;
 }
 
 function claimRecheck(h: CompositionHarness, run: RunRecord) {
@@ -111,7 +112,7 @@ export function createTypedRecheckWorld() {
     const h = await compositionHarness({ rows: [] });
     compositions.push(h);
     const original = await parkTermination(h);
-    requestRecheck(h, original);
+    assert.equal(requestRecheck(h, original, options.answer), "applied");
     const running = claimRecheck(h, original.run);
     h.ucpath.rows.splice(0, h.ucpath.rows.length, ...rows);
     h.ucpath.employmentRecords.splice(0, h.ucpath.employmentRecords.length,
@@ -126,8 +127,15 @@ export function createTypedRecheckWorld() {
     const { runId, attempt } = running.run.envelope;
     return { h, intent: original.parked, runId, attempt, leases, closes, captures, settled };
   }
+  async function answerSaved(answer: RecheckOptions["answer"]) {
+    const h = await compositionHarness({ rows: [] });
+    compositions.push(h);
+    const original = await parkTermination(h);
+    const state = requestRecheck(h, original, answer);
+    return { state, intent: h.database.authority.writeIntents.get(original.parked.writeIntentId), original: original.parked };
+  }
   async function cleanup() {
     for (const composition of compositions.splice(0)) await composition.dispose();
   }
-  return { typedRecheck, cleanup };
+  return { typedRecheck, answerSaved, cleanup };
 }

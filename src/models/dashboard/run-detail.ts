@@ -125,7 +125,7 @@ export const RunDetailWireSchema = z.strictObject({
   omittedSteps: z.array(TimelineCategoryKeySchema).min(1).optional(),
   decision: RunDecisionWireSchema.optional(),
   settledSaveDecision: RunDecisionWireSchema.refine(decision =>
-    (decision.type === "write-parked" || decision.type === "write-unknown") && decision.answer?.evidence !== undefined).optional(),
+    (decision.type === "write-parked" || decision.type === "write-unknown") && decision.answer !== undefined).optional(),
   availableSections: z.array(RunDetailSectionSchema),
 }).superRefine((detail, context) => {
   if (detail.cancellation !== undefined && (detail.header.status !== "cancelled"

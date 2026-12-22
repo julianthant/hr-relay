@@ -108,11 +108,11 @@ describe("served parked-write Logs decisions", () => {
       return;
     }
     assert.ok(request.family === "run" && request.type === "recheck-write");
-    const action = write.actions.find(action => action.kind === "command" && action.command === "recheck-write");
+    const action = write.actions.find(action => action.key === "confirm-write-saved");
     assert.ok(action?.kind === "command" && action.writeTarget !== undefined);
     const { occurrenceKeyDigest, ...target } = action.writeTarget;
     assert.deepEqual(request.target, { runId: RUN, expectedVersion: 3, ...target });
-    assert.deepEqual(request.payload, { occurrenceKeyDigest, ...(transactionNumber === undefined ? {} : { transactionId: transactionNumber }) });
+    assert.deepEqual(request.payload, { occurrenceKeyDigest, operatorConfirmedSaved: true, ...(transactionNumber === undefined ? {} : { transactionId: transactionNumber }) });
   });
 
   it("refuses findings submitted/absent decisions and invalid typed IDs while selector authority is pending", async () => {
@@ -214,14 +214,16 @@ describe("served parked-write Logs decisions", () => {
     const action = write.decision!.options.find(({ id }) => id === choice); assert.ok(action);
     await act(async () => h.state?.onDecision?.(write.writeIntentId, action, answer));
     assert.equal(sent.length, 0); assert.equal(confirmations.length, 1);
-    const expected = write.actions.find(action => action.kind === "command" && action.command === verb); assert.ok(expected?.kind === "command");
+    const expected = write.actions.find(action => action.kind === "command" && action.command === verb
+      && action.confirmsSaved === (verb === "recheck-write" ? true : undefined)); assert.ok(expected?.kind === "command");
     assert.deepEqual(confirmations[0].pending.action, expected);
     await act(async () => confirmations[0].send());
     assert.equal(sent.length, 1);
     const request = sent[0]; assert.ok(request.family === "run" && (request.type === "recheck-write" || request.type === "resolve-write-absent"));
     const { occurrenceKeyDigest, ...writeTarget } = expected.writeTarget!;
     assert.deepEqual(request.target, { runId: RUN, expectedVersion: 3, ...writeTarget });
-    assert.deepEqual(request.payload, { occurrenceKeyDigest, ...(transactionId === undefined ? {} : { transactionId }) });
+    assert.deepEqual(request.payload, { occurrenceKeyDigest, ...(verb === "recheck-write" ? { operatorConfirmedSaved: true } : {}),
+      ...(transactionId === undefined ? {} : { transactionId }) });
     assert.equal(h.state?.command?.state, "settled"); assert.equal(h.refreshed, 0);
   });
 

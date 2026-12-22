@@ -242,7 +242,7 @@ function requestPayPathRecheck(database: AuthorityDatabase, clock: Clock, parked
     source: "dashboard", family: "run", type: "recheck-write",
     target: { runId: parked.envelope.runId, expectedVersion: parked.version, writeIntentId: intent.writeIntentId,
       intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest },
-    payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest },
+    payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest, operatorConfirmedSaved: true },
   });
   assert.equal(result.state, "applied");
 }

@@ -150,7 +150,7 @@ it("serves the held check with exact worker and occurrence bindings and retains 
 it.each(["run", "worker", "intent"] as const)("withdraws the held check when the %s is stale", stale => {
   const payload = parkedSection({ stale });
   assert.deepEqual(payload.check, { state: "unavailable", code: "PARKED_CHECK_UNAVAILABLE" });
-  assert.deepEqual(payload.actions.map(action => action.key), ["recheck-write", "resolve-write-absent"]);
+  assert.deepEqual(payload.actions.map(action => action.key), ["recheck-write", "confirm-write-saved", "resolve-write-absent"]);
   assert.deepEqual(payload.decision?.options.map(option => option.id), ["saved", "not-saved"]);
 });
 

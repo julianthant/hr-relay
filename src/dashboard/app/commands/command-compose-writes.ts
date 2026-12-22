@@ -53,6 +53,6 @@ export function composeWriteDecision(input: ComposeInput): ComposedCommand {
   return parsedCommand({
     ...envelope, family: "run", type: action.command,
     target: { runId: target.runId, expectedVersion: action.expectedVersion, ...writeTarget },
-    payload: { occurrenceKeyDigest, ...(context.transactionId === undefined ? {} : { transactionId: context.transactionId.trim() }) },
+    payload: { occurrenceKeyDigest, ...(action.confirmsSaved === undefined ? {} : { operatorConfirmedSaved: action.confirmsSaved }), ...(context.transactionId === undefined ? {} : { transactionId: context.transactionId.trim() }) },
   }, "The parked-write answer is invalid. Check the transaction number.");
 }
