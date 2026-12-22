@@ -73,7 +73,10 @@ it("retains the original strict snapshot schema and refuses contact approval wit
   assert.equal(originalSnapshotOutput.safeParse({ snapshot: example }).success, false);
   const records = example.records.map(({ contactAddress: _address, provenance: _provenance, ...record }) => record);
   const historical = originalSnapshotOutput.parse({ snapshot: { ...example, records } });
-  assert.equal(emergencyContactApprovalRefusal(historical.snapshot.records), "CONTACT_APPROVED_FIELDS_INVALID");
+  const read = ReadApprovedOcrSnapshot.output.parse(historical);
+  assert.deepEqual(read, historical);
+  assert.equal(read.snapshot.records[0]?.contactAddress, undefined);
+  assert.equal(emergencyContactApprovalRefusal(read.snapshot.records), "CONTACT_APPROVED_FIELDS_INVALID");
   assert.equal(retainedSnapshotContract.output.safeParse(historical).success, false);
 });
 
