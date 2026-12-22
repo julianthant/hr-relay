@@ -10,7 +10,7 @@ import { additionalMappedFields } from './sheets-v2-library-model.js';
 import { mappingPickerFinalFocus, panelTabIndex, useClearedMappingFocus } from './sheets-v2-focus-model.js';
 import { matchedCount, PREVIEW_GUTTER_WIDTH, PREVIEW_ROW_HEIGHT, samplesOf, useCellSelection, useGridScroll, type Cell, type CellPick, type Dataset, type Mapping, type previewWindow } from './sheets-v2-dataset-model.js';
 import { MENU } from './sheets-v2-menu.js';
-import { Grey, Picker, V2Button } from './sheets-v2-ui.js';
+import { Grey, Picker, SheetToolbar, UnmappedFields, V2Button } from './sheets-v2-ui.js';
 type Patch = Record<string, string | null>;
 const esc = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 const MAX_SCROLL_WIDTH_PX = 16_000_000;
@@ -143,10 +143,7 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
     event.preventDefault();
     void copyCells();
   }}>
-    <div className="ds-toolbar-row mb-3 flex items-center gap-2">
-      <SearchInput aria-label="Search this sheet" placeholder="Search this sheet" {...searchProps(query, updateQuery)} className="w-[280px]" />
-      {onMap && box && <V2Button onClick={() => void copyCells()}>Copy</V2Button>}
-    </div>
+    <SheetToolbar query={query} onQuery={updateQuery} onCopy={onMap && box ? () => void copyCells() : undefined} saved={saved} />
     {headerReview?.invalid && <p role="status" className="mb-2 ds-text-body text-[color:var(--warning)]">{headerReview.invalid}</p>}
     <div className="grid grid-cols-[minmax(0,1fr)_304px] items-start gap-3">
       <div ref={wrap} {...gridViewportProps(windowed, saved, Boolean(onMap), onScroll)}>
@@ -166,7 +163,7 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
 function SpacerRow({ height, columns }: { height: number; columns: number }) {
   return height > 0 && <tr aria-hidden="true"><td colSpan={columns} className="p-0" style={{ height }} /></tr>;
 }
-type MappingNotice = { reason: string; repair?: () => void; keepFields?: boolean };
+type MappingNotice = { reason: string; compact?: boolean; repair?: () => void; keepFields?: boolean };
 const PANEL_ROW = `flex min-h-8 w-full items-center justify-between rounded-md pl-2 pr-1 text-left ds-text-ui ${dsFocus}`;
 function FieldRow({ field, dataset, value, used, on, onOpen, onChange, competing, onClear }: {
   field: Field; dataset: Dataset; value: string | null; used: ReadonlySet<string>;
@@ -215,6 +212,10 @@ function keepPanelFocus(button: HTMLButtonElement | null) {
   const heading = button?.closest('aside')?.querySelector<HTMLElement>('h3');
   return () => { if (button !== null && document.activeElement === button) heading?.focus(); };
 }
+const PanelNotice = ({ reason, repair }: MappingNotice) => <div className="grid gap-1 px-1.5 pb-2">
+  <Grey className="ds-text-body">{reason}</Grey>
+  {repair && <V2Button ref={keepPanelFocus} look="plain" onClick={repair}>Set up column mapping</V2Button>}
+</div>;
 function ColumnsPanel({ fields, dataset, bindings: { mapping, used }, onMap, field, onField, worksheets, copy, notice, competing }: {
   fields: readonly Field[]; dataset: Dataset; bindings: { mapping: Mapping; used: ReadonlySet<string> }; onMap?: (key: string, header: string | null) => void;
   field?: string; onField: (key: string) => void; worksheets?: WorksheetControl; copy?: CopyControl; notice?: MappingNotice; competing?: ReadonlyMap<number, string> }) {
@@ -235,15 +236,12 @@ function ColumnsPanel({ fields, dataset, bindings: { mapping, used }, onMap, fie
         <WorksheetItem key={item.name} item={item} current={worksheets.current} total={fields.length} onPick={() => { worksheets.onSelect(item.name); close(); }} />)}</ul>
     </> : <>
       <div className="flex items-baseline justify-between px-1.5 pb-2 pt-1"><h3 tabIndex={-1} className="m-0 ds-text-ui font-medium">Columns</h3><Grey className="tabular-nums">{matched} of {fields.length}</Grey></div>
-      {notice && (notice.reason || notice.repair) && <div className="grid gap-1 px-1.5 pb-2">
-        <Grey className="ds-text-body">{notice.reason}</Grey>
-        {notice.repair && <V2Button ref={keepPanelFocus} look="plain" onClick={notice.repair}>Set up column mapping</V2Button>}
-      </div>}
-      {[...fields, ...existing].filter(item => showFieldPickers || mapping[item.key]).map((item, index) => showFieldPickers ? <FieldRow key={item.key} field={item} dataset={dataset} value={mapping[item.key]} used={used}
+      {notice?.reason && <PanelNotice {...notice} />}
+      {[...fields, ...existing].filter(item => !notice?.compact || mapping[item.key]).map((item, index) => showFieldPickers ? <FieldRow key={item.key} field={item} dataset={dataset} value={mapping[item.key]} used={used}
         competing={competing} on={field === item.key} onOpen={() => onField(item.key)} onClear={index >= fields.length ? (trigger, popup) => rememberClear(item.key, trigger, popup) : undefined}
         onChange={notice ? undefined : header => onMap(item.key, header)} />
-        : <div key={item.key} className={PANEL_ROW}><span>{item.label}</span><Grey>{mapping[item.key]}</Grey></div>)}
-      {!showFieldPickers && matched < fields.length && <Grey className="block px-2 py-1 ds-text-body">Not mapped: {fields.filter(item => !mapping[item.key]).map(item => item.label).join(', ')}</Grey>}
+        : <div key={item.key} className={PANEL_ROW}><span>{item.label}</span><Grey>{mapping[item.key] ?? 'Not mapped'}</Grey></div>)}
+      {notice?.compact && <UnmappedFields labels={fields.filter(item => !mapping[item.key]).map(item => item.label)} />}
       {showControls && copy && copy.count > 1 && <div className="mt-2 flex border-t border-ui-stroke pt-2"><V2Button look="plain" disabled={copy.busy} onClick={copy.onCopy}>Use for all {copy.count} worksheets</V2Button></div>}
     </>}
   </aside>;

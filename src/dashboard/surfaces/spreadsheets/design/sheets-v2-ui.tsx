@@ -3,7 +3,8 @@ import { ArrowLeft, Check, ChevronDown, Loader2, LogOut, MoreHorizontal, Pin, Pl
 import { Badge, Button, Chip, IconButton, SearchInput, Tooltip, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../../../ds/ui.js';
 import { dsFocus, dsIcon, dsRadius, dsText } from '../../../ds/theme/tokens.js';
 import { DropdownMenuCheckboxItem } from '../../../ds/primitives/dropdown-menu-selection.js';
-import { type Sheet, addTag, stamp, syncFailureWhy, tagsOf, MAX_TAG_LENGTH } from './sheets-v2-model.js';
+import { askAssistant } from '../../shell/assistant-launcher-model.js';
+import { type Sheet, addTag, searchProps, stamp, syncFailureWhy, tagsOf, MAX_TAG_LENGTH } from './sheets-v2-model.js';
 import { MENU } from './sheets-v2-menu.js';
 
 const VARIANT = { soft: 'secondary', line: 'outline', plain: 'ghost', primary: 'primary', danger: 'danger' } as const;
@@ -24,7 +25,16 @@ export const Picker = forwardRef<HTMLButtonElement, Omit<ComponentProps<typeof B
   return <Button ref={ref} variant="outline" className={`ds-menu-trigger min-w-0 justify-between ${className}`} iconAfter={<ChevronDown aria-hidden className={`${dsIcon.md} shrink-0 text-ui-muted`} />} {...props}><span className="min-w-0 truncate">{children}</span></Button>;
 });
 
+export function SheetToolbar({ query, onQuery, onCopy, saved }: { query: string; onQuery: (query: string) => void; onCopy?: () => void; saved: boolean }) {
+  return <div className="ds-toolbar-row mb-3 flex items-center gap-2">
+    <SearchInput aria-label="Search this sheet" placeholder="Search this sheet" {...searchProps(query, onQuery)} className="w-[280px]" />
+    {onCopy && <V2Button onClick={onCopy}>Copy</V2Button>}
+    {saved && <V2Button className="ml-auto" data-assistant-launcher="" onClick={askAssistant}>Ask Relay</V2Button>}
+  </div>;
+}
+
 export const Grey = ({ children, className = '' }: { children: ReactNode; className?: string }) => <span className={`${dsText.body} text-ui-muted ${className}`}>{children}</span>;
+export const UnmappedFields = ({ labels }: { labels: readonly string[] }) => labels.length > 0 && <Grey className="block px-2 py-1">Not mapped: {labels.join(', ')}</Grey>;
 const WORKFLOW_ICONS: Readonly<Record<string, LucideIcon>> = { 'Person Lookup': Search, Separations: LogOut, Onboarding: UserPlus, 'Emergency Contact': Users };
 export const WorkflowIcon = ({ name }: { name: string }) => { const Icon = WORKFLOW_ICONS[name]; return Icon ? <Icon aria-hidden className={`${dsIcon.md} shrink-0`} /> : null; };
 export const Tag = ({ children, onRemove, workflow }: { children: string; onRemove?: () => void; workflow?: boolean }) => {

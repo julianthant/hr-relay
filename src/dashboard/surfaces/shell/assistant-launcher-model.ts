@@ -37,6 +37,16 @@ export function focusAssistantPanel(panel: HTMLElement): void {
   target.focus({ preventScroll: true });
 }
 
+export function focusAssistant(): void {
+  const panel = document.getElementById("hub-shell-assistant");
+  if (panel !== null) focusAssistantPanel(panel);
+}
+
+export function askAssistant(): void {
+  assistantOpen.set(true);
+  focusAssistant();
+}
+
 export function createAssistantPanelFocus() {
   let previouslyFocused: HTMLElement | null = null;
   const remember = (event: FocusEvent) => {

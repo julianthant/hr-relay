@@ -243,7 +243,7 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
 type RecordsCase = "loading" | "empty" | "no-match" | "unreadable" | "unreadable-run" | "paged" | "stale-page" | "stale-export" | "export-error" | "unreadable-export";
 const shortRun = runDisplayId(RECORD_RUN, "");
 const recordsCases: Record<RecordsCase, RegExp> = {
-  loading: /Loading records/u,
+  loading: /All workflows/u,
   empty: /No retained records yet/u,
   "no-match": /No records match this selection/u,
   unreadable: new RegExp(`run ${shortRun} \\(Person Lookup\\).*Open that run’s Logs`, "u"),
@@ -292,12 +292,12 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
     if (state.startsWith("stale")) {
       assert.equal(await exportDisabled(host, 0), true);
       await act(async () => button('Refresh selection')?.click());
+      assert.ok(document.activeElement === host.querySelector('[aria-label="Daily records"]'));
       assert.equal(await exportDisabled(host, 0), false);
       const query = dailyRecords.mock.lastCall?.[0];
       assert.equal(query?.workflow, RECORD_WORKFLOW);
       assert.equal(query?.offset, undefined);
       assert.equal(query?.selectionDigest, undefined);
-      assert.ok(document.activeElement === host.querySelector('[aria-label="Daily records"]'));
     }
   }
 
@@ -320,7 +320,8 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
   async function verifyEmptyState() {
     if (state === "empty" || state === "no-match") {
       assert.ok(host.querySelector('table') === null);
-      assert.equal((await exportItems(host)).length, state === "empty" ? 0 : 4);
+      const files = (await exportItems(host)).filter(item => /Excel|CSV/u.test(item.textContent ?? ''));
+      assert.equal(files.length, state === "empty" ? 0 : 4);
       if (state === "no-match") assert.equal(await exportDisabled(host, 2), false);
       assert.doesNotMatch(host.textContent ?? '', state === "empty" ? recordsCases["no-match"] : recordsCases.empty);
     }
@@ -349,6 +350,7 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
     await vi.waitFor(() => assert.match(host.textContent ?? '', message));
     assert.doesNotMatch(host.querySelector('[role="alert"]')?.textContent ?? '', /Synthetic person|001234/u);
     assert.equal(downloads.mock.calls.length, 0);
+    assert.equal(host.querySelector('[aria-label="Loading records"]') === null, state !== "loading");
     await verifyPageState();
     await verifyStaleState();
     await verifyUnreadableState();
@@ -371,7 +373,6 @@ it("offers workbook export when a result filter hides a populated date", async (
       kind: "http", code: "SECTION_UNAVAILABLE", status: 409, message: "No retained daily records match this selection.",
     });
   });
-  const button = (label: string) => [...host.querySelectorAll('button')].find(element => element.textContent?.trim() === label);
   setupRecordsDom();
   try {
     const served = { ...client, dailyRecords, exportDailyRecords };

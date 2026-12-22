@@ -116,7 +116,8 @@ it('offers column setup only with installed access and keeps the selected previe
   wiring.compatibility = { workflows: [{ requiredWorkbookFields: ['email'] }] };
   await render(undefined, 'sample');
   await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
-  assert.match(host.textContent ?? '', /Sample dashboard is read-only/u);
+  assert.match(host.querySelector('h1')?.textContent ?? '', /Read-only/u);
+  assert.match(host.querySelector('aside[aria-label="Columns"]')?.textContent ?? '', /Not mapped: Email/u);
   assert.equal(button('Set up column mapping') === undefined, true);
   await render(undefined, 'unavailable');
   assert.match(host.textContent ?? '', /Dashboard environment is unavailable/u);
@@ -494,7 +495,7 @@ it('locks Discard while Add saves, and adds the next file as itself after an unc
   await pick('A.csv');
   await click(button('Add to library'));
   assert.equal(button('Discard')?.disabled, true, 'a discarded draft cannot still join the library');
-  assert.equal(button('Spreadsheets') === undefined, true, 'nor leave through the breadcrumb');
+  assert.equal(button('Spreadsheets')?.disabled, true, 'nor leave through the Spreadsheets link');
   await act(async () => { release({ state: 'uncertain', message: 'lost' }); });
   assert.match(document.body.textContent ?? '', /Still confirming A/u);
   await click(button('Discard'));

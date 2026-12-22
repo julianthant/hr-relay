@@ -2,7 +2,7 @@ import type { DsStatus } from "../../../ds/ui.js";
 import { DAILY_RECORD_ACTION_LABELS, DAILY_RECORD_RESULT_LABELS, DailyRecordSchema, type DailyRecord, type DailyRecordsQuery, type DailyRecordsWire } from "../../../../models/dashboard/daily-records.js";
 import { PACIFIC_TIME_ZONE } from "../../../../models/dashboard/search-calendar.js";
 import { SYSTEM_NAME } from "../../../../models/dashboard/status-vocabulary.js";
-import { recordIdentityLabel, type DailyRecordsViewModel } from "./daily-records-model.js";
+import { recordIdentityLabel, recordJobLabel, type DailyRecordsViewModel } from "./daily-records-model.js";
 import { formatCalendarDate, formatDay, formatDayTime } from "../../../lib/date-format.js";
 
 type Dates = { from: string; to: string };
@@ -95,4 +95,13 @@ export function recordEvidence(row: DailyRecord): { key: string; value: string }
     { key: "Document", value: row.identityRestricted ? "Identity restricted" : row.document ?? undefined },
     { key: "Action", value: act ?? (ACTION_EXPECTED.has(row.outcome) ? "Unavailable" : undefined) },
   ].flatMap(({ key, value }) => value === undefined ? [] : [{ key, value }]);
+}
+
+export function recordTitle(row: DailyRecord) {
+  const named = !row.identityRestricted && Boolean(row.person?.label);
+  return {
+    identity: recordIdentityLabel(row),
+    tone: named ? "text-ui-primary" : "text-ui-muted",
+    job: row.job && !row.identityRestricted ? recordJobLabel(row) : "—",
+  };
 }

@@ -1,5 +1,5 @@
-/** Phase 4 reply frames: failure patterns, cross-checks and PDF batches, in the operator-picked list form. */
 import { defineSurface, type Story } from "../story-catalogue.js";
+import { WORKSHEET_CHECK, WORKSHEET_SCOPE } from "./worksheet-check-stories.js";
 import { scene } from "./assistant-reply-parts-stories.js";
 
 const ID = "00000000-0000-4000-8000-0000000000c1";
@@ -58,4 +58,5 @@ const PDF_REFUSED = {
 };
 
 export const ASSISTANT_PHASE4_STORIES = defineSurface("assistant-phase4", { pattern: PATTERN, "pattern-none": PATTERN_NONE, "crosscheck-running": CROSSCHECK_RUNNING,
-  "crosscheck-diffs": CROSSCHECK_DIFFS, "crosscheck-clean": CROSSCHECK_CLEAN, "pdf-batch": PDF_BATCH, "pdf-refused": PDF_REFUSED } satisfies Record<string, Record<string, Story>>);
+  "crosscheck-diffs": CROSSCHECK_DIFFS, "crosscheck-clean": CROSSCHECK_CLEAN, "pdf-batch": PDF_BATCH, "pdf-refused": PDF_REFUSED,
+  "worksheet-check": WORKSHEET_CHECK, "worksheet-scope": WORKSHEET_SCOPE } satisfies Record<string, Record<string, Story>>);

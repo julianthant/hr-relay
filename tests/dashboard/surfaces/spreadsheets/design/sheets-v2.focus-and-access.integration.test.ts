@@ -265,9 +265,7 @@ it.each([false, true])('focuses Retry on a failed sample pointer open unless Bac
   assert.ok(back);
   assert.equal(document.activeElement === back, true);
   if (manualBack) {
-    const breadcrumb = host.querySelector<HTMLElement>('nav[aria-label="Breadcrumb"] button');
-    assert.ok(breadcrumb);
-    breadcrumb.focus();
+    back.blur();
     back.focus();
   }
   await act(async () => { pending.reject(new Error('synthetic failure')); });
@@ -286,7 +284,7 @@ it('keeps a sample library readable from the start without sending writes', asyn
   const workbookClone = vi.spyOn(served, 'workbookClone');
   await render(served, 'sample');
   await readyLibrary();
-  assert.match(host.textContent ?? '', /Sample dashboard is read-only/u);
+  assert.match(host.querySelector('h1')?.textContent ?? '', /Read-only/u);
   assert.equal(host.querySelector('input[type="file"], button[aria-label^="Pin "], button[aria-label^="Unpin "], button[aria-label^="Add a tag"], a[href]') === null, true);
   assert.equal(button('Import') === undefined, true);
   const search = host.querySelector<HTMLInputElement>('input[aria-label="Search spreadsheets"]');

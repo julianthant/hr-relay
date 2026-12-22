@@ -78,6 +78,13 @@ async function mountSpreadsheets(coordinates: object, client: ReturnType<typeof 
   return root;
 }
 
+async function openFirstRecordLogs(host: ParentNode) {
+  const evidence = host.querySelector<HTMLButtonElement>('button[aria-label^="Show evidence"]');
+  if (!evidence) throw new Error("Missing record evidence button");
+  await act(async () => evidence.click());
+  await clickButton(host, "Open Logs");
+}
+
 it.each([
   { spreadsheet: 12 },
   { spreadsheetsView: "records", dailyRecords: { ...selection, from: "invalid" } },
@@ -127,7 +134,7 @@ it("returns from Logs to the same Records filters with a fresh first page", asyn
     expect(dailyRecords).toHaveBeenCalledTimes(3);
     expect(params().get("view")).not.toContain(RECORD_DIGEST);
     expect(window.location.search).not.toContain("Synthetic");
-    await clickButton(host, "Open Logs");
+    await openFirstRecordLogs(host);
     expect(params().get("run")).toBe(RECORD_RUN);
     const returnToRecords = new Promise<void>(resolve => window.addEventListener("popstate", () => resolve(), { once: true }));
     await act(async () => {
@@ -172,7 +179,7 @@ it.each(["references", "records"] as const)("keeps default Records dates after o
       monotonic.mockReturnValue(15 * 60_000);
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    await clickButton(host, "Open Logs");
+    await openFirstRecordLogs(host);
     expect(params().get("run")).toBe(RECORD_RUN);
     expect(window.history.length).toBe(recordsHistoryLength + 1);
     expect(view()?.dailyRecords).toEqual(defaultQuery);

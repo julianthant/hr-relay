@@ -38,6 +38,18 @@ export function rangeInvalid(from: CalendarDate | null, to: CalendarDate | null,
   return (from !== null && to !== null && from.compare(to) > 0) || outOfBounds(from, minimum, maximum) || outOfBounds(to, minimum, maximum);
 }
 
+export function rangeSelection(start: CalendarDate | null, end: CalendarDate | null) {
+  return start && end && start.compare(end) <= 0 ? { start, end } : null;
+}
+
+export function rangeGroupLabel(labels: DateRangeLabels, label: string): string {
+  return labels.group ?? label;
+}
+
+export function rangeTriggerLabel(labels: DateRangeLabels, label: string): string {
+  return `${rangeGroupLabel(labels, label)}: ${labels.summary ?? ""}`;
+}
+
 export function rangeCommittable(options: { start: CalendarDate | null; end: CalendarDate | null; toolbar: boolean; minimum: CalendarDate | undefined; maximum: CalendarDate | undefined }): boolean {
   const { start, end, toolbar, minimum, maximum } = options;
   if (toolbar && (!start || !end)) return false;

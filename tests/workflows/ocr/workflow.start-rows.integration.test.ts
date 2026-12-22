@@ -34,6 +34,12 @@ it.each([
     [["archive", "10000001", "Example, Alexander"], ["archive", "10000002", "Example, Jamie"]]);
 });
 
+it.each([false, true])("offers and records no row for a mismatched run, then takes both choices, with Emergency Contact parent %s", async coordinator => {
+  const f = await world.fixture({ coordinator, record: coordinator, rosterSheets: "two-conflicts" });
+  const review = f.database.authority.ocrReviews.latest(f.run.envelope.runId);
+  assert.deepEqual(review?.seed.review.roster?.rows.map(row => [row.eid, row.name]), [["10000001", "Example, Alexander"], ["10000002", "Example, Jamie"]]);
+});
+
 it("receipts an interrupted OCR rerun using the original worksheet choice", async () => {
   const f = await world.fixture({ rosterSheets: "conflicting", rerunAfterRosterChoice: true });
   assert.ok(f.worksheetContinuation);

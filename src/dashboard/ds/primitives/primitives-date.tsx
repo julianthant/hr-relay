@@ -7,7 +7,7 @@ import { dsIcon } from "../theme/tokens.js";
 import { Button } from "./primitives-core.js";
 import { Calendar, RangeCalendar } from "./primitives-calendar.js";
 import {
-  dateInputOptions, dateInputView, footerNode, formatDate, pickerTriggerLabel, rangeCommittable, rangeInvalid, useSyncedRange,
+  dateInputOptions, dateInputView, footerNode, formatDate, pickerTriggerLabel, rangeCommittable, rangeGroupLabel, rangeInvalid, rangeSelection, rangeTriggerLabel, useSyncedRange,
   type DateCalendarOptions, type DateLabel, type DateRangeLabels, type DateText, type DateValueFormat, type PartialYear, type TextDateFormat,
 } from "./primitives-date-model.js";
 import { Input } from "./primitives-text-input.js";
@@ -138,9 +138,15 @@ function RangeEndpoint({ picker, label, toolbar, controls, onTriggerClick }: {
   </HeroDatePicker>;
 }
 
-export function DateRangeInput({ label, value, onChange, onEdit, labels = {}, variant = "field", className, range, disabled = false, footer }: {
+function RangePopover({ id, title, toolbar, endpoints, footer, children }: { id: string; title: string; toolbar: boolean; endpoints: ReactNode; footer: ReactNode; children: ReactNode }) {
+  return <PopoverContent id={id} title={title} hideTitle hideClose align={toolbar ? "start" : "center"} className="date-picker__popover ds-calendar-popover !w-auto !max-w-[calc(100vw-24px)] !p-0">
+    {toolbar && endpoints}{children}{footer}
+  </PopoverContent>;
+}
+
+export function DateRangeInput({ label, value, onChange, onEdit, labels = {}, variant = "field", className, range, disabled = false, renderFooter }: {
   label: string; value: { from: string; to: string }; onChange: (value: { from: string; to: string }) => void; onEdit?: () => void;
-  labels?: DateRangeLabels; variant?: "field" | "toolbar"; className?: string; range?: DateBounds; disabled?: boolean; footer?: (close: () => void) => ReactNode;
+  labels?: DateRangeLabels; variant?: "field" | "toolbar"; className?: string; range?: DateBounds; disabled?: boolean; renderFooter?: (close: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState<"from" | "to" | null>(null);
   const [draft, setDraft] = useSyncedRange(value);
@@ -175,20 +181,18 @@ export function DateRangeInput({ label, value, onChange, onEdit, labels = {}, va
   });
   const onTriggerClick = (event: { currentTarget: unknown }) => { if (event.currentTarget instanceof HTMLButtonElement) opener.current = event.currentTarget; };
   const trigger = { controls: open !== null ? id : undefined, toolbar, onTriggerClick };
-  const selected = from && to && from.compare(to) <= 0 ? { start: from, end: to } : null;
-  const endpoints = <div role="group" aria-label={labels.group ?? label} className={cn("ds-date-range flex min-w-0 items-end gap-2", toolbar ? "items-center px-3 pb-2 pt-3" : className)}>
+  const endpoints = <div role="group" aria-label={rangeGroupLabel(labels, label)} className={cn("ds-date-range flex min-w-0 items-end gap-2", toolbar ? "items-center px-3 pb-2 pt-3" : className)}>
     <RangeEndpoint key="from" picker={pickerFor("from", from)} label={labels.from ?? "Start"} {...trigger} />
     {toolbar && <span aria-hidden className="text-ui-muted">–</span>}
     <RangeEndpoint key="to" picker={pickerFor("to", to)} label={labels.to ?? "End"} {...trigger} />
   </div>;
+  const popover = { id, title: label, toolbar, endpoints, footer: renderFooter?.(() => changeOpen(null)) };
   return <I18nProvider locale="en-US"><Popover open={open !== null} onOpenChange={next => changeOpen(next ? "from" : null)}>
-    {toolbar ? <PopoverTrigger asChild><Button variant="outline" disabled={disabled} aria-label={`${labels.group ?? label}: ${labels.summary ?? ""}`} className={cn("ds-filter-trigger", className)}
+    {toolbar ? <PopoverTrigger asChild><Button variant="outline" disabled={disabled} aria-label={rangeTriggerLabel(labels, label)} className={cn("ds-filter-trigger", className)}
       icon={<CalendarDays aria-hidden className={dsIcon.md} />} onClick={onTriggerClick}>{labels.summary}</Button></PopoverTrigger> : <PopoverAnchor asChild>{endpoints}</PopoverAnchor>}
-    <PopoverContent id={id} title={label} hideTitle hideClose align={toolbar ? "start" : "center"} className={cn("date-picker__popover ds-calendar-popover !w-auto !max-w-[calc(100vw-24px)] !p-0")}>
-      {toolbar && endpoints}
-      <RangeCalendar label={label} value={selected} focusedValue={from ?? to ?? undefined} minValue={minimum} maxValue={maximum} disabled={disabled}
+    <RangePopover {...popover}>
+      <RangeCalendar label={label} value={rangeSelection(from, to)} focusedValue={from ?? to ?? undefined} minValue={minimum} maxValue={maximum} disabled={disabled}
         onChange={dates => { const next = { from: dates.start.toString(), to: dates.end.toString() }; setDraft(next); onChange(next); changeOpen(null); }} />
-      {footer?.(() => changeOpen(null))}
-    </PopoverContent>
+    </RangePopover>
   </Popover></I18nProvider>;
 }

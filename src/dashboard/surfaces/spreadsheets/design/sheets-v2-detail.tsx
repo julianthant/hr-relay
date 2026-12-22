@@ -98,7 +98,7 @@ export function WorkbookGrid({ document, fields, onMap, onCopy, readOnly, repair
   const canMap = !readOnly && intent?.worksheetId === undefined;
   const needsRepair = canMap && repair?.missing.has(worksheet.id);
   const catalogReadFailed = mappingUnavailable?.catalogReadFailed;
-  const notice = readOnlyReason !== undefined ? { reason: readOnlyReason } : needsRepair && !catalogReadFailed
+  const notice = readOnlyReason !== undefined ? { reason: readOnlyReason, compact: !readOnlyReason } : needsRepair && !catalogReadFailed
     ? { reason: 'Column mapping has not been set up for this worksheet.', repair: () => repair?.onRepair(worksheet.id) }
     : mappingUnavailable && { reason: mappingUnavailable.reason, keepFields: true };
   return <MappingGrid saved={draft !== undefined} notice={notice} headerReview={headerReview} key={worksheet.id} fields={fields} dataset={dataset} mapping={mapping}
@@ -118,7 +118,7 @@ export function SheetDetailGrid({ sheet, draft, ...grid }: { sheet: Sheet; draft
 
 export function SheetDetailGridSkeleton({ name }: { name: string }) {
   return <LoadingRegion label={`Opening ${name}`}><div aria-hidden>
-    <div className="ds-toolbar-row mb-2 flex items-center gap-2"><Skeleton className="h-8 w-[280px] rounded-full" /></div>
+    <div className="ds-toolbar-row mb-3 flex items-center justify-between gap-2"><Skeleton className="h-8 w-[280px] rounded-full" /><Skeleton className={`h-8 w-24 ${dsRadius.lg}`} /></div>
     <div className="grid grid-cols-[minmax(0,1fr)_304px] items-start gap-3">
       <div className="h-[min(70vh,640px)] overflow-hidden sv2-card border border-ui-stroke">
         <div className="bg-ui-table px-2.5 py-1.5 ds-text-meta"><SkeletonText className="w-2/5" /></div>

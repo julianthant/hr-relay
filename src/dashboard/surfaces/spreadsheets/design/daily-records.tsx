@@ -14,9 +14,9 @@ import { runDisplayId } from "../../shared/status/run-display-model.js";
 import { LoadingRegion, SkeletonText } from "../../shared/loading/loading.js";
 import { useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { canExportRecords } from "./daily-records-read.js";
-import { groupRecordPage, recordIdentityLabel, recordJobLabel, useDailyRecords, type DailyRecordsViewModel } from "./daily-records-model.js";
+import { groupRecordPage, useDailyRecords, type DailyRecordsViewModel } from "./daily-records-model.js";
 import {
-  coverageLabel, datePresets, datesLabel, exportGroups, FIRST_RECORD_DATE, identityExceptions, outsideCoverage, recordEvidence, isStale, RESULT_STATUS, RESULTS, recordGroups,
+  coverageLabel, datePresets, datesLabel, exportGroups, FIRST_RECORD_DATE, identityExceptions, outsideCoverage, recordEvidence, recordTitle, isStale, RESULT_STATUS, RESULTS, recordGroups,
 } from "./daily-records-presentation.js";
 
 type OpenRun = (runId: string, day: string) => void;
@@ -27,7 +27,7 @@ function RecordDates({ model }: { model: DailyRecordsViewModel }) {
   const select = (dates: { from: string; to: string }) => change({ ...dates, month: dates.from.slice(0, 7) });
   return <DateRangeInput variant="toolbar" label="Choose record dates" labels={{ group: "Dates", from: "From", to: "To", summary: datesLabel(from, to, today) }}
     range={{ min: FIRST_RECORD_DATE }} value={{ from, to }} onChange={select}
-    footer={close => <div className="flex w-0 min-w-full flex-wrap items-center gap-1 border-t border-ui-stroke px-3 py-2">
+    renderFooter={close => <div className="flex w-0 min-w-full flex-wrap items-center gap-1 border-t border-ui-stroke px-3 py-2">
       <Button size="sm" variant="ghost" onClick={() => {
         close();
         showToday();
@@ -109,8 +109,7 @@ type RowColumns = { grouped: boolean; day: boolean; workflow: string | undefined
 function RecordRow({ row, columns, evidence }: { row: DailyRecord; columns: RowColumns; evidence: { stale: boolean; onOpenRun?: OpenRun } }) {
   const [open, setOpen] = useState(false);
   const { grouped, day, workflow } = columns;
-  const identity = recordIdentityLabel(row);
-  const named = !row.identityRestricted && Boolean(row.person?.label);
+  const { identity, tone, job } = recordTitle(row);
   return <>
     <tr className={`cursor-pointer ${open ? "!border-b-0" : ""}`} data-open={open || undefined} onClick={() => setOpen(!open)}>
       <td className="ds-usage-chevron"><IconButton size="xs" label={`${open ? "Hide" : "Show"} evidence for ${identity}`} aria-expanded={open}
@@ -119,8 +118,8 @@ function RecordRow({ row, columns, evidence }: { row: DailyRecord; columns: RowC
           event.stopPropagation();
           setOpen(!open);
         }} /></td>
-      {!grouped && <td className={`!pl-0 [overflow-wrap:anywhere] ${named ? "text-ui-primary" : "text-ui-muted"}`}>{identity}</td>}
-      <td className={`whitespace-nowrap tabular-nums ${grouped ? "!pl-0" : ""}`}>{grouped && <span className="sr-only">{identity}, </span>}{row.job && !row.identityRestricted ? recordJobLabel(row) : "—"}</td>
+      {!grouped && <td className={`!pl-0 [overflow-wrap:anywhere] ${tone}`}>{identity}</td>}
+      <td className={`whitespace-nowrap tabular-nums ${grouped ? "!pl-0" : ""}`}>{grouped && <span className="sr-only">{identity}, </span>}{job}</td>
       {workflow !== undefined && <td className="whitespace-nowrap">{workflow}</td>}
       {day && <td className="whitespace-nowrap tabular-nums">{formatCalendarDate(row.day)}</td>}
       <td><span className="flex items-center gap-2 whitespace-nowrap"><StatusDot status={RESULT_STATUS[row.outcome]} />{DAILY_RECORD_RESULT_LABELS[row.outcome]}
@@ -133,9 +132,9 @@ function RecordRow({ row, columns, evidence }: { row: DailyRecord; columns: RowC
 function GroupLine({ rows, partial, span }: { rows: readonly DailyRecord[]; partial: boolean; span: number }) {
   const [row] = rows;
   if (!row) return null;
-  const named = !row.identityRestricted && Boolean(row.person?.label);
+  const { identity, tone } = recordTitle(row);
   return <tr className="bg-[var(--ds-soft-bg)]"><th scope="rowgroup" colSpan={span} className="!h-9 [overflow-wrap:anywhere]">
-    <span className={named ? "text-body text-ui-primary" : "text-body text-ui-muted"}>{recordIdentityLabel(row)}</span>
+    <span className={`text-body ${tone}`}>{identity}</span>
     <span className="ml-2 tabular-nums text-ui-muted">{rows.length}{partial ? " on this page" : rows.length === 1 ? " record" : " records"}</span>
   </th></tr>;
 }
