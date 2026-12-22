@@ -77,6 +77,14 @@ export function assertLogoutResourcesClosed(facts: ReturnType<AuthorityDatabase[
   assertCredentialCopyResourcesClosed({ ...facts, runs: facts.runs.filter(run => run.pause?.state !== "paused") });
 }
 
+function endedWithProof(facts: Pick<CredentialMembershipCustody, "failedReadBackWriteAttempts" | "provedAbsentWriteAttempts">,
+  { lifecycle }: CredentialMembershipCustody["runs"][number], intent: CredentialMembershipCustody["writeIntents"][number]): boolean {
+  if (lifecycle.state !== "terminal") return false;
+  if (intent.status === "retryable") return facts.provedAbsentWriteAttempts?.includes(intent.currentAttemptId) === true;
+  return lifecycle.outcome === "failed" && intent.status === "parked" && intent.recheck === undefined
+    && facts.failedReadBackWriteAttempts?.includes(intent.currentAttemptId) === true;
+}
+
 export function assertShutdownResourcesClosed(facts: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>) {
   assertStoppedProfileResourcesClosed(facts);
   const unresolved = facts.writeIntents.filter(intent => intent.status !== "committed" && intent.status !== "observed-present");
@@ -85,8 +93,7 @@ export function assertShutdownResourcesClosed(facts: ReturnType<AuthorityDatabas
     && run.envelope.itemId === intent.itemId && run.envelope.attempt === intent.runAttempt
     && ((run.lifecycle.state === "parked-write" && run.lifecycle.writeIntentId === intent.writeIntentId
       && run.lifecycle.intentGeneration === intent.generation)
-      || (run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed" && intent.status === "parked"
-        && intent.recheck === undefined && facts.failedReadBackWriteAttempts?.includes(intent.currentAttemptId)));
+      || endedWithProof(facts, run, intent));
   if (facts.pendingArtifacts.length > 0 || facts.runs.some(run => runClaim(run) !== undefined
     || run.lifecycle.state !== "terminal" && run.pause?.state !== "paused" && run.lifecycle.state !== "parked-write"
     || run.lifecycle.state === "parked-write" && !unresolved.some(intent => owns(run, intent)))
