@@ -455,7 +455,10 @@ async function withServerDay(clockDay: string, firstServerDay: string, run: (pag
     await run({
       host,
       reads: () => dailyRecords.mock.calls.map(([query]) => query.to),
-      server: (day, broken = false) => { serverDay = day; failing = broken; },
+      server: (day, broken = false) => {
+        serverDay = day;
+        failing = broken;
+      },
       press: () => act(async () => [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === "Today (Pacific)")?.click()),
     });
   } finally {

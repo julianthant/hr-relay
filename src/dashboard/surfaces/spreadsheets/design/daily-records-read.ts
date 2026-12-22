@@ -58,6 +58,12 @@ export function canExportRecords(snapshot: Snapshot, scope: ExportChoice["scope"
   return value.totals.records > 0 && (scope === "range" || value.selection.from === value.selection.to);
 }
 
+function observeRecords(load: () => Promise<DailyRecordsWire>, kept: () => DailyRecordsWire | undefined,
+  settle: (next: Snapshot) => void) {
+  return observeResource(load, value => settle({ loading: false, value }),
+    error => settle({ loading: false, failure: recordsFailure(error), value: kept() }));
+}
+
 export function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery | undefined, settled: (result: Snapshot) => void) {
   let snapshot: Snapshot = { loading: query !== undefined };
   let notify: (() => void) | undefined;
@@ -68,10 +74,6 @@ export function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery 
     snapshot = next;
     notify?.();
   };
-  const settleRead = (next: Snapshot) => {
-    publish(next);
-    settled(next);
-  };
   const read = () => {
     if (!query || !notify) return;
     controller?.abort();
@@ -80,9 +82,10 @@ export function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery 
     const request = new AbortController();
     controller = request;
     publish({ value: snapshot.value, loading: true });
-    cancelRead = observeResource(() => owner.client.dailyRecords(query, request.signal),
-      value => settleRead({ loading: false, value }),
-      error => settleRead({ loading: false, failure: recordsFailure(error), value: snapshot.value }));
+    cancelRead = observeRecords(() => owner.client.dailyRecords(query, request.signal), () => snapshot.value, next => {
+      publish(next);
+      settled(next);
+    });
   };
   const download = (choice: ExportChoice) => {
     const value = snapshot.value;
