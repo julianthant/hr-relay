@@ -26,6 +26,9 @@ publication or recovery of that verified transition can create the marker. Writa
 also checks the current publication and generation. An interrupted transition
 requires an intact source proving the old or new image. If the source is lost mid-transition,
 Relay holds the person. It cannot infer which writes committed from a stale lock.
+Stopped login conversion reports `initial-enrollment-interrupted` for an authenticated pending first
+enrollment belonging to the exact store with matching witness and enrollment evidence wherever present.
+The refusal preserves the original missing or stale detail and leaves the partial evidence in place.
 
 A pending upgrade authenticates the verified predecessor fingerprint, schema and generation.
 After rollback, startup checks that preimage again under stopped custody. The retry replaces the

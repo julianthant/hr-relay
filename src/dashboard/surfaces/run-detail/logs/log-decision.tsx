@@ -34,7 +34,7 @@ const compare = (rows: NonNullable<LogDecision["comparison"]>) => <Table label="
 const answeredLine = (decision: LogDecision & { answered: NonNullable<LogDecision["answered"]> }) => {
   const { at, actor, evidence } = decision.answered;
   return { ...answeredOutcome(decision), time: formatTime(at),
-    by: actor.kind === "person" ? actor.name : `assistant on behalf of ${actor.onBehalfOf.name}`,
+    by: actor.kind === "person" ? actor.name : actor.onBehalfOf.name === undefined ? "assistant" : `assistant on behalf of ${actor.onBehalfOf.name}`,
     evidenceHref: evidence && routeToSearch({ day: evidence.day, run: evidence.runId, section: "logs", start: false }),
   };
 };

@@ -113,7 +113,9 @@ describe("app build id", () => {
     assert.notEqual(id, computeBuildId(root, "v26.0.0", false), "a bundled run names different bytes than a source run");
     writeFileSync(join(root, "src/backend/systems/x/other.ts"), "export const changed = 1;\n");
     assert.equal(computeBuildId(root, "v26.0.0", true, built), id, "a source edit leaves the running bundle's id until it is rebuilt");
-    assert.equal(bundle(withLock(root, { ...LOCK, "node_modules/tsx": { version: "4.1.0", integrity: "sha512-tsx-2" } }), 'import { z } from "zod";\nexport const built = 1;\n'), built,
+    const changedLoader = withLock(root, { ...LOCK, "node_modules/tsx": { ...LOCK["node_modules/tsx"], integrity: "sha512-tsx-2" } });
+    assert.notEqual(computeBuildId(changedLoader, "v26.0.0", false), computeBuildId(root, "v26.0.0", false), "the source loader's lock entry moves the source build id");
+    assert.equal(bundle(changedLoader, 'import { z } from "zod";\nexport const built = 1;\n'), built,
       "a bundled run loads no tsx");
     assert.notEqual(computeBuildId(root, "v26.0.0", true, bundle(root, 'import { z } from "zod";\nexport const built = 2;\n')), id, "a changed bundle moves the build id");
     assert.notEqual(computeBuildId(root, "v26.1.0", true, built), id, "another Node moves the build id");

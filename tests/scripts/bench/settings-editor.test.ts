@@ -40,7 +40,7 @@ it("reports only measured editor reads and closes the copy in ownership order", 
     benchAdmission: () => ({ stateRoot: "copy", readProfileRegistry: () => ({ activeProfileId: "fixture" }), release: close("admission") }),
   }));
   vi.doMock("../../../src/backend/app/composition/profile-runtime.js", () => ({ composeProfileRuntime: () => ({
-    storage: { session: { resumeSignedInProfile: () => ({ state: "active" }) }, selectedContext: () => ({ credentials: { read: close("read") } }) },
+    storage: { session: { openInstallationPerson: () => ({ state: "active" }) }, selectedContext: () => ({ credentials: { read: close("read") } }) },
     logout: { close: close("logout") },
   }) }));
   vi.doMock("../../../src/backend/app/composition/dashboard/runtime-resources.js", () => ({ createComposedDashboardReadHost: () => ({ close: close("lanes") }) }));

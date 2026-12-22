@@ -18,7 +18,7 @@ const { WorkerRuntimeLifetimeLock, isOfflineMaintenanceOperationActive } = await
 const { acquireSharedRuntimeAdmission, RuntimeAdmission } = await import("../../../src/backend/storage/admission/admission.js");
 const { createCanonicalCredentials, captureStoppedCanonicalCredentialHead } = await import("../../../src/backend/storage/configuration/canonical-credential-store.js");
 const { hasUnprovedSourceClosure, retainAuthoritySourceClosure, AuthoritySourceClosureUnprovedError } = await import("../../../src/backend/storage/source-closure.js");
-const { createCredentialStore, CredentialStoreCommitUncertainError } = await import("../../../src/backend/storage/configuration/credential-store.js");
+const { createCredentialStore } = await import("../../../src/backend/storage/configuration/credential-store.js"), { CredentialStoreCommitUncertainError } = await import("../../../src/models/config/credential-commit-error.js");
 const { createChatGptCredentialRepository, ChatGptCredentialError } = await import("../../../src/backend/storage/configuration/chatgpt-credential-repository.js");
 const { createChatGptAccountService } = await import("../../../src/backend/accounts/chatgpt-account-service.js");
 const { ProtectedSettingsApplyInputSchema, PROTECTED_SETTINGS_SCHEMA_HASH } = await import("../../../src/models/config/protected-settings.js");

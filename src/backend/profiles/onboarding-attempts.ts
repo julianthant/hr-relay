@@ -130,9 +130,15 @@ export async function bind(ctx: OnboardingContext, attempt: DraftDuoAttempt, obs
     armedAt: new Date(Date.parse(attempt.expiresAt) - 600_000).toISOString(), expiresAt: attempt.expiresAt });
   const origin = new URL(scope.origin);
   if (scope.rpId !== "duosecurity.com" || origin.hostname !== scope.rpId && !origin.hostname.endsWith(`.${scope.rpId}`)) return unavailable();
-  updateAttempt(ctx, attempt, (_draft, prior) => ({ receipt: { ...prior, scope }, result: undefined }));
+  const { verifiedUniversityPrincipal } = observed;
+  const assertPrincipal = () => ctx.input.assertEnrollmentPrincipal?.(attempt, verifiedUniversityPrincipal);
+  updateAttempt(ctx, attempt, (_draft, prior) => {
+    assertPrincipal();
+    return { receipt: { ...prior, scope }, result: undefined };
+  });
   const assertCurrent = () => { const latest = current(ctx, attempt).receipt;
     if (JSON.stringify(latest.scope) !== JSON.stringify(scope)) return unavailable();
+    assertPrincipal();
   };
   const capability: DraftDuoCapability = Object.freeze<DraftDuoCapability>({ attempt, scope, assertCurrent,
     async persistPending(credential) {

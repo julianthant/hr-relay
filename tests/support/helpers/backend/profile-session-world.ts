@@ -1,74 +1,27 @@
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
-import fs from "node:fs";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
+import { fixturePerson } from "./historical-profile.js";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
-import { vi } from "vitest";
-import { z } from "zod";
+import { join } from "node:path";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
-import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { reconcileStoppedLogout } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsApplyInputSchema } from "../../../../src/models/config/protected-settings.js";
-import { LogoutOperationSchema, SignUpOperationSchema } from "../../../../src/models/profiles/profile.js";
+import { LogoutOperationSchema } from "../../../../src/models/profiles/profile.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
-import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
-import { createCredentialStore, createSyntheticProfileSession, finishProfileOnboarding, withFixtureUcpath } from "../admission-fixture.js";
+import { createCredentialStore, createSyntheticProfileSession } from "../admission-fixture.js";
 import { registerBoundProfile, unregisterBoundProfile } from "../synthetic-database-admission.js";
 import { runtimeLifetimeLock } from "./runtime-lifetime.js";
 
 type Session = ReturnType<typeof createSyntheticProfileSession>;
 type SessionInput = Omit<Parameters<typeof createSyntheticProfileSession>[0], "admission" | "machineRoot">;
 
-export function signUpWithLegacyOperation(machineRoot: string, session: Pick<Session, "signUp">, fields: Parameters<Session["signUp"]>[0]) {
-  const draft = session.signUp(withFixtureUcpath(fields));
-  if (draft.state !== "onboarding") throw new Error("legacy sign-up fixture requires a draft");
-  const path = join(machineRoot, "machine", "operations", `${draft.operationId}.json`);
-  const operation = SignUpOperationSchema.parse(JSON.parse(readFileSync(path, "utf8")));
-  const { relay, ...previous } = operation;
-  if (relay === undefined) throw new Error("legacy sign-up fixture requires a current operation");
-  const controlPath = join(dirname(machineRoot), "control", "profile-registry.json");
-  const control = z.looseObject({ operations: z.array(z.strictObject({ operationId: z.uuid(), digest: z.string() })) })
-    .parse(JSON.parse(readFileSync(controlPath, "utf8")));
-  const witness = control.operations.find(row => row.operationId === draft.operationId);
-  const digest = (record: typeof operation) => createHash("sha256").update(canonicalJsonStringify(record)).digest("hex");
-  if (witness === undefined || witness.digest !== digest(operation)) throw new Error("legacy sign-up fixture requires the current operation witness");
-  witness.digest = digest(previous);
-  writeFileSync(path, canonicalJsonStringify(previous));
-  writeFileSync(controlPath, canonicalJsonStringify(control));
-  return draft;
-}
-
-export async function selectUnupgradedProfile(world: Awaited<ReturnType<typeof createProfileSessionWorld>>,
-  fields: Parameters<Session["signUp"]>[0]): Promise<string> {
-  const session = world.open();
-  const draft = signUpWithLegacyOperation(world.machineRoot, session, fields);
-  const rename = fs.renameSync;
-  const publication = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
-    if (basename(String(to)) === "profile-publication.json" && fs.readFileSync(from, "utf8").includes('"relayEmail"')) {
-      throw new Error("fixture withholds registry upgrade");
-    }
-    rename(from, to);
-  });
-  syncBuiltinESMExports();
-  try { await assert.rejects(finishProfileOnboarding(session, draft), /fixture withholds registry upgrade/u); }
-  finally { publication.mockRestore(); syncBuiltinESMExports(); }
-  const registry = createProfileRegistry(world.machine);
-  const [row] = registry.read().profiles;
-  assert.ok(row);
-  assert.equal(row.relayEmail, undefined);
-  assert.equal(registry.read().activeProfileId, null);
-  registry.advanceSession(row.profileId);
-  return row.profileId;
-}
-
-async function signUp(session: Session, fields: { firstName: string; lastName: string; email: string; password: string; createdAt: string }) {
-  const active = await finishProfileOnboarding(session, session.signUp(withFixtureUcpath(fields)));
+async function signUp(machine: RuntimeAdmission, session: Session, fields: { firstName: string; lastName: string; email: string; password: string; createdAt: string }) {
+  const active = await fixturePerson(machine, session, fields);
   if (active.state !== "active") throw new Error(`profile-session-world sign-up ${active.state}`);
   return active;
 }
@@ -110,12 +63,12 @@ function sessionLifecycle(machine: ReturnType<typeof acquireEntrypointAdmission>
   }
 
   async function logOut(session: Session, token: string, at: string) {
-    const result = session.logOut(token, { at });
+    const result = session.settlement.beginErasure(token, { at });
     if (result.state !== "cancelling" || result.operationId === undefined) return result;
     const settle = settlers.get(session);
     if (settle === undefined) throw new Error("profile-session-world logout owner missing");
     await settle(result.operationId);
-    return { ...session.resumeLogout(result.operationId), operationId: result.operationId };
+    return { ...session.settlement.resumeLogout(result.operationId), operationId: result.operationId };
   }
 
   return { open, logOut, sessions };
@@ -155,23 +108,34 @@ function profileCredentials(machine: ReturnType<typeof acquireEntrypointAdmissio
     return Object.fromEntries([...files, ["key-head", readFileSync(join(machineRoot, "machine", "credential-keys", `${profileId}.json`), "base64")]]);
   }
 
-  function verifierBytes(): string { return readFileSync(join(machineRoot, "machine", "profile-verifiers.json"), "utf8"); }
 
-  return { credentialsFor, savedLogin, saveInSettings, credentialBytes, verifierBytes };
+  return { credentialsFor, savedLogin, saveInSettings, credentialBytes };
 }
 
-export async function createProfileSessionWorld() {
+export async function createProfileSessionWorld(mode: "shared" | "exclusive" = "shared") {
   const root = realpathSync(mkdtempSync(join(realpathSync(tmpdir()), "hr-profiles-")));
   const lifetime = await runtimeLifetimeLock();
-  const machine = acquireEntrypointAdmission(root, "shared", lifetime);
+  const machine = acquireEntrypointAdmission(root, mode, lifetime);
   mkdirSync(join(root, rebuildRuntimeIsolation.processLockRoot), { recursive: true, mode: 0o700 });
   const machineRoot = machine.stateRoot;
-  const { credentialsFor, savedLogin, saveInSettings, credentialBytes, verifierBytes } = profileCredentials(machine);
+  const { credentialsFor, savedLogin, saveInSettings, credentialBytes } = profileCredentials(machine);
   const { open, logOut, sessions } = sessionLifecycle(machine, credentialsFor);
   async function close(): Promise<void> {
     try { for (const session of sessions) await session.close(); }
     finally { sessions.clear(); machine.release(); rmSync(root, { recursive: true, force: true }); }
   }
 
-  return { machine, machineRoot, open, logOut, signUp, savedLogin, saveInSettings, credentialBytes, verifierBytes, close };
+  function firstDuoDraft(session: ReturnType<typeof open>, fields: { createdAt: string; email: string; password: string }) {
+    const active = session.openInstallationPerson({ at: fields.createdAt, createWorkspace: true });
+    assert.ok(active.state === "active");
+    const { token, profileId } = active;
+    assert.throws(() => session.beginDuoReenrol(token), { code: "PROFILE_AUTHORITY_UNAVAILABLE" });
+    saveInSettings(profileId, { ucpathUserId: { set: fields.email } });
+    assert.throws(() => session.beginDuoReenrol(token), { code: "PROFILE_AUTHORITY_UNAVAILABLE" });
+    saveInSettings(profileId, { ucpathPassword: { set: fields.password } });
+    const { operationId } = session.beginDuoReenrol(token);
+    return { session, profileId, token, operationId };
+  }
+
+  return { machine, machineRoot, open, firstDuoDraft, logOut, signUp: signUp.bind(null, machine), savedLogin, saveInSettings, credentialBytes, close };
 }

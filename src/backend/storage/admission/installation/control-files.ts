@@ -1,13 +1,15 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
-import { readPrivateFile } from "../../configuration/credential-safe-file.js";
+import { BrowserRootsSchema, parseStoppedBrowserRootUpgradeSource } from "../../browser-root-contract.js";
+import { fileIdentityObservation, readPrivateFile } from "../../configuration/credential-safe-file.js";
 import { fsyncPath, privatePathRejects, replacePrivateFile, writePrivateStage } from "../../private-path.js";
 import { AuthoritySourceClosureUnprovedError, retainAuthoritySourceClosure } from "../../source-closure.js";
-import { lstatMaybe } from "../process-root.js";
+import { assertNoSymlinkComponents, lstatMaybe } from "../process-root.js";
 
 export const DigestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
+export const BROWSER_ROOTS_STAGE = /^\.browser-roots\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/u;
 export function fail(reason: string): never { throw new Error(`runtime-control: ${reason}`); }
 export function privateDirectory(path: string): void {
   const stat = lstatSync(path, { bigint: true });
@@ -66,4 +68,22 @@ export function readProfileEvidence<T>(path: string, schema: z.ZodType<T>): T {
   const file = readPrivateFile(path, { label: "lock", maxBytes: 1_048_576 });
   if (file === undefined) fail("profile-registry-evidence-missing");
   return schema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes)));
+}
+
+export function assertBrowserFormats(
+  { control, machine, resolvedLocator }: Readonly<{ control: string; machine: string; resolvedLocator: { installationId: string } }>,
+  stoppedForward: boolean, restoreOperationId: string | undefined,
+): void {
+  if (!stoppedForward && lstatMaybe(join(control, "browser-root-upgrade.json"))) fail("browser-root-upgrade-pending");
+  const path = join(machine, "browser-roots.json");
+  const browsers = stoppedForward || restoreOperationId !== undefined
+    ? parseStoppedBrowserRootUpgradeSource(readProfileEvidence(path, z.unknown())) : readProfileEvidence(path, BrowserRootsSchema);
+  if (browsers.installationId !== resolvedLocator.installationId) fail("browser-registry-installation-mismatch");
+}
+
+export function controlUpgradeFile(path: string, maxBytes = 1_048_576) {
+  assertNoSymlinkComponents(path);
+  const file = readPrivateFile(path, { label: "lock", maxBytes });
+  if (file === undefined) fail("profile-control-upgrade-evidence-missing");
+  return { ...fileIdentityObservation(file.identity, { preserveSafeNumbers: true }), digest: createHash("sha256").update(file.bytes).digest("hex") };
 }

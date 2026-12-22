@@ -1,6 +1,11 @@
-import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
+
+export function mockedChildProcesses(vi: Pick<typeof import("vitest").vi, "isMockFunction" | "mocked">) {
+  if (!vi.isMockFunction(spawn) || !vi.isMockFunction(spawnSync)) throw new Error("Expected mocked child process functions");
+  return { spawn: vi.mocked(spawn), spawnSync: vi.mocked(spawnSync) };
+}
 
 interface StartOptions {
   command: string;
