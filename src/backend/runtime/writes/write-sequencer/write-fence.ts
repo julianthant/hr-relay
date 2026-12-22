@@ -19,7 +19,7 @@ import {
   type WriteIntentRecord,
 } from "../../../../rules/write-safety/write-safety.js";
 import { ExecutorSpanEventSchema } from "../../../logs/span-emitter.js";
-import { RunLifecycleRefusedError } from "../../../runs/lifecycle/run-record-service.js";
+import { refuseStoppedRun, RunLifecycleRefusedError } from "../../../runs/lifecycle/run-record-service.js";
 import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
 import type { createTransactionTaskSteps } from "./transaction-task-steps.js";
 import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
@@ -51,11 +51,6 @@ export class FenceLostRaceError extends Error {
     this.name = "FenceLostRaceError";
     this.existing = existing;
   }
-}
-
-export function refuseStoppedRun(current: Pick<RunRecord, "cancelRequested"> | undefined): void {
-  if (current === undefined) throw new RunLifecycleRefusedError({ state: "refused", refusal: { reason: "lost" } });
-  if (current.cancelRequested === true) throw new RunLifecycleRefusedError({ state: "refused", refusal: { reason: "invalid-state" } });
 }
 
 export function refuseRequestedCancellation(deps: Pick<FenceDeps, "authority">, context: WriteSequencerContext): void {
