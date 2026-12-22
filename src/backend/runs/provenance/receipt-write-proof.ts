@@ -246,15 +246,16 @@ export function transactionAction(context: TaskRow, node: Extract<RuntimeFlowNod
     writeState: "prepared",
     occurredAt,
   });
+  const actionId = entryId("action", `${id}.commit`);
   const commitAction = commitActionOf({
-    id: entryId("action", `${id}.commit`), taskId: contract.id, occurredAt, intent: write?.intent,
+    id: actionId, taskId: contract.id, occurredAt, intent: write?.intent,
   });
   commitAction.proved = transactionActionProof(context, node, outcome, { intent: write?.intent, reusedPublication: reused?.publication });
   const operatorConfirmed = commitAction.proved.proofSource === "operator-attestation";
   if (operatorConfirmed) commitAction.writeState = "operator-confirmed";
   actions.push(commitAction);
   decisions.push(...transactionDecisions(entryId, id, { actionId: commitAction.id, outcome, intent: write?.intent, operatorConfirmed }));
-  return operatorConfirmed ? commitAction.id : undefined;
+  return operatorConfirmed ? actionId : undefined;
 }
 
 function transactionActionProof(context: TaskRow, node: Extract<RuntimeFlowNode, { kind: "transaction" }>, outcome: TransactionOutcome,

@@ -121,7 +121,7 @@ it.each(["initial write", "authorized repeat"] as const)("refuses to claim a sav
     .find(checkpoint => checkpoint.nodeId === "source-page");
   const target = OnbaseTargetSchema.parse(source?.output.value);
   const proof = { ...ONBASE_EXAMPLE_PROOF, pageSha256: target.pageSha256 };
-  const idempotencyKey = onbaseImportKey({ ...target, document: { ...target.document, sha256: "f".repeat(64) } });
+  const idempotencyKey = onbaseImportKey({ ...target, document: { ...target.document, sha256: FingerprintSchema.parse("f".repeat(64)) } });
   const intent = WriteIntentRecordSchema.parse({ ...other, writeIntentId: "12340000-0000-4000-8000-000000000001",
     idempotencyKey, idempotencyKeyDigest: deriveIdempotencyKeyDigest("onbase", idempotencyKey) });
   assert.ok(intent.status === "parked");

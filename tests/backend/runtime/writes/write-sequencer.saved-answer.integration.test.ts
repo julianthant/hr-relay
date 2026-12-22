@@ -8,7 +8,7 @@ import { savedObservationSource, type SavedRecordIdentity } from "../../../../sr
 import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
 import { observationLeafPaths } from "../../../../src/models/events/data-observation-origin.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
-import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
+import { FingerprintSchema, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { deriveIdempotencyKeyDigest, WriteIntentRecordSchema } from "../../../../src/rules/write-safety/write-safety.js";
 import { savedAnswerFenceRefusal } from "../../../../src/rules/write-safety/parked-resolution.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
@@ -121,7 +121,7 @@ describe("the operator's Saved answer", () => {
   it("keeps a write from an earlier build parked and records why Saved cannot confirm it", async () => {
     const { h, request, assertHeld } = await parkedWorld();
     request();
-    const updatedBuild = vi.spyOn(buildId, "currentBuildId").mockReturnValue("b".repeat(64));
+    const updatedBuild = vi.spyOn(buildId, "currentBuildId").mockReturnValue(FingerprintSchema.parse("b".repeat(64)));
     try {
       assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
       const held = assertHeld();

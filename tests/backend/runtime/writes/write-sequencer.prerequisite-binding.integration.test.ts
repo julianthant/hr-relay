@@ -90,7 +90,7 @@ describe("a write keeps the prerequisites of its original attempt", () => {
     h.world.probeResults.push({ state: "present", proof: receipt });
     const resumed = (await h.resume()).outcomes[0];
     const intent = parkedIntent(h.database);
-    assert.equal(resumed?.state, "done", intent.status === "parked" ? intent.message : undefined);
+    assert.equal(resumed?.state, "done", intent.status === "parked" ? intent.message : "Expected the run to finish.");
     assert.equal(intent.status, "committed");
     assert.equal(intent.generation, 1);
     assert.deepEqual(h.world.events, ["probe"]);
@@ -103,7 +103,7 @@ describe("a write keeps the prerequisites of its original attempt", () => {
     h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
     const resumed = (await h.resume()).outcomes[0];
     const intent = parkedIntent(h.database);
-    assert.equal(resumed?.state, "done", intent.status === "parked" ? intent.message : undefined);
+    assert.equal(resumed?.state, "done", intent.status === "parked" ? intent.message : "Expected the run to finish.");
     assert.equal(intent.status, "committed");
     assert.equal(intent.generation, 2);
     assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
@@ -165,7 +165,7 @@ describe("a write keeps the prerequisites of its original attempt", () => {
 
     const resumed = (await h.resume()).outcomes[0];
     const settled = parkedIntent(h.database);
-    assert.equal(resumed?.state, "done", settled.status === "parked" ? settled.message : undefined);
+    assert.equal(resumed?.state, "done", settled.status === "parked" ? settled.message : "Expected the run to finish.");
 
     assert.deepEqual(h.world.events, ["probe"]);
     assert.equal(settled.status, "committed");

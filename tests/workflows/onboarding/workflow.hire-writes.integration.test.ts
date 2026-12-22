@@ -78,7 +78,7 @@ function assertEarlierBuildChoice(h: Awaited<ReturnType<typeof world.executionFi
   const { database } = h;
   using logs = bindFixtureLogFiles(database, { path: h.profilePath, stateRoot: h.stateRoot, admission: boundProfileAdmission(h.profilePath) }, true);
   const detail = operatorRunDetail(h, { ...database.authority.timelineEvents, ...logs.reader });
-  const build = vi.spyOn(buildId, "currentBuildId").mockReturnValue("b".repeat(64));
+  const build = vi.spyOn(buildId, "currentBuildId").mockReturnValue(FingerprintSchema.parse("b".repeat(64)));
   try {
     const section = buildRunSection(detail, runId, "parked-write");
     assert.ok(section.section === "parked-write");

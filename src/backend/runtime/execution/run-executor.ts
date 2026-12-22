@@ -134,7 +134,7 @@ function prerequisiteHold(base: ExecutionBase) {
   if (node?.kind !== "transaction") return;
   const request = deps.authority.withAuthorityTransaction?.(repositories => requestedParkedWriteRecheck(repositories, initial, node));
   if (request?.command.type !== "recheck-write") return;
-  const { intent } = request;
+  const { intent, command } = request;
   return (failure?: Failure) => {
     const outcome = deps.authority.withAuthorityTransaction?.(repositories => {
       const run = getRun();
@@ -146,7 +146,7 @@ function prerequisiteHold(base: ExecutionBase) {
       const current = requestedParkedWriteRecheck(repositories, run, node);
       if (current === undefined || canonicalJsonStringify(current) !== canonicalJsonStringify(request)) throw new Error("recheck-hold-owner-changed");
       const now = instant();
-      const message = request.command.payload.operatorConfirmedSaved === true && failure?.code === "WRITE_BUILD_CHANGED"
+      const message = command.payload.operatorConfirmedSaved === true && failure?.code === "WRITE_BUILD_CHANGED"
         ? SAVED_BUILD_CHANGED_MESSAGE : "The original evidence could not be verified. Check it before requesting another receipt lookup.";
       const { writeIntentId, generation } = intent;
       repositories.writeIntents.parkRecheck({ writeIntentId, generation, expectedVersion: intent.version, commandId: request.command.commandId,
