@@ -1,6 +1,6 @@
 import type { DailyRecord } from "../../../models/dashboard/daily-records.js";
 import type { RunRecord } from "../../../models/run/record.js";
-import type { RunResultRecord } from "../../../models/run/result.js";
+import { readRunPreviewResult, terminalEvidenceResult, type RunResultRecord } from "../../../models/run/result.js";
 import type { RunEvidenceReceipt } from "../../../models/trust/evidence.js";
 import type { FailureRecord } from "../../../models/trust/failure.js";
 import { AlreadyPresentProofSourceSchema, CommittedWriteProofSourceSchema } from "../../../models/write-safety/write-resolution.js";
@@ -20,6 +20,7 @@ type Evidence = {
   failure: FailureRecord | undefined;
   checkpoints: Pick<AuthorityRepositories["runCheckpoints"], "listByRunAttempt">;
   records: WorkflowRecords;
+  verifiedIdentity?: (eid: string) => boolean;
 };
 
 function admittedResult(run: RunRecord, result: RunResultRecord | undefined) {
@@ -30,7 +31,7 @@ function admittedResult(run: RunRecord, result: RunResultRecord | undefined) {
     || result.configFingerprint !== envelope.configFingerprint || result.configSnapshotId !== envelope.configSnapshotId) {
     throw new Error("daily-records-result-identity-mismatch");
   }
-  return result;
+  return terminalEvidenceResult(result) === undefined && readRunPreviewResult(result) === undefined ? result : undefined;
 }
 
 function admittedReceipt(run: RunRecord, receipt: RunEvidenceReceipt | undefined) {
@@ -115,7 +116,7 @@ export function dailyRecordRows(run: RunRecord, evidence: Evidence): DailyRecord
   const { records } = evidence;
   const declaration = records.of(run.envelope.workflow);
   const actions = recordActions(receipt, outcome, { run, uploads: { own: declaration?.upload, declared: records.uploads } });
-  const subject = dailyRecordSubject(run, admittedResult(run, evidence.result), evidence.checkpoints, declaration);
+  const subject = dailyRecordSubject(run, admittedResult(run, evidence.result), evidence.checkpoints, evidence);
   const base = { workflowId: evidence.workflow, day: evidence.day, runId, itemId, attempt,
     parentRunId: parent?.runId ?? null, ...(retryOf === undefined ? {} : { retryOfRunId: retryOf }),
     queuedAt: enqueuedAt, finishedAt: run.lifecycle.state === "terminal" ? run.lifecycle.endedAt : null,

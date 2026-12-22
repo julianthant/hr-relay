@@ -2,7 +2,6 @@ import { z } from "zod";
 import type { DailyRecord } from "../../../models/dashboard/daily-records.js";
 import type { QueueRecordMember } from "../../../models/dashboard/projection.js";
 import type { RunRecord } from "../../../models/run/record.js";
-import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import { EidSchema } from "../../../rules/identity/ids.js";
 import { deriveStableUuid } from "../../../rules/identity/identifiers.js";
 import type { WorkflowRecords, WorkflowRecordsDeclaration } from "../../../workflow-kit/records-declaration.js";
@@ -10,14 +9,11 @@ import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.
 import { OcrReviewUnsupportedFormatError } from "../../processing/ocr/review-authority.js";
 import { createTrustRunReader } from "../trust/canonical-reader.js";
 import type { DailyRecordKey } from "./daily-records-evidence.js";
+import { dailyRecordIdentityRestricted } from "./daily-records-subject.js";
 import type { DailyOcrFacts, DailyOcrRecordFact } from "./ocr-record-facts.js";
 import { readQueueRecordPresentation } from "./ocr-record-members.js";
 
 const nameText = z.string().trim().min(1).max(160);
-
-function isProtectedRun(run: RunRecord) {
-  return retainedRunProtectedBindings(run).some(({ inputPath }) => inputPath !== "timekeeperName");
-}
 
 function representedRecords(children: readonly RunRecord[], owner: RunRecord, records: WorkflowRecords) {
   const { runId: ownerRunId, traceId, workflow: ownerWorkflow } = owner.envelope;
@@ -68,7 +64,7 @@ function unreadableOcrRow(owner: RunRecord, day: string): DailyRecord {
     id, workflowId: envelope.workflow, day, runId: envelope.runId, parentRunId: null,
     ...(envelope.retryOf === undefined ? {} : { retryOfRunId: envelope.retryOf }),
     itemId: envelope.itemId, attempt: envelope.attempt, person: null,
-    ...(isProtectedRun(owner) ? { identityRestricted: true as const } : {}),
+    ...(dailyRecordIdentityRestricted(owner) ? { identityRestricted: true as const } : {}),
     unavailableReason: "older-evidence-format", job: null, document: null, action: null, outcome: storedStop(lifecycle),
     queuedAt: envelope.enqueuedAt, finishedAt: lifecycle.state === "terminal" ? lifecycle.endedAt : null,
     link: { runId: envelope.runId, section: "logs" },
@@ -124,26 +120,32 @@ function projectOcrMember(owner: RunRecord, member: QueueRecordMember, context: 
 }
 
 export function dailyOcrRows(database: AuthorityDatabase, owner: RunRecord, children: readonly RunRecord[],
-  { day, keyOf, records, resolve = records.resolve }: {
+  { day, keyOf, records, resolve = records.resolve, present }: {
     day: string; keyOf: DailyRecordKey; resolve?: WorkflowRecords["resolve"]; records: WorkflowRecords;
+    present?: (owner: RunRecord, children: readonly RunRecord[]) => ReturnType<typeof readQueueRecordPresentation>;
   }): DailyRecord[] {
   const { envelope } = owner;
   const reviewRecords = records.of(envelope.workflow)?.reviewRecords;
   if (reviewRecords === undefined) return [];
-  const descriptor = resolve(envelope.workflow);
-  const older = descriptor === undefined || descriptor.contractFingerprint !== envelope.contractFingerprint
-    || descriptor.version !== envelope.descriptorVersion;
-  const reader = createTrustRunReader(database);
-  const ownerProtected = isProtectedRun(owner);
+  const ownerProtected = dailyRecordIdentityRestricted(owner);
   try {
-    const presented = readQueueRecordPresentation({ repositories: database.authority, reader }, owner, children, resolve);
+    const presented = present === undefined
+      ? readQueueRecordPresentation({ repositories: database.authority, reader: createTrustRunReader(database) }, owner, children, resolve)
+      : present(owner, children);
     if (presented === undefined) return [];
     const represented = representedRecords(children, owner, records);
     return presented.presentation.members.flatMap(member => projectOcrMember(owner, member, {
       day, keyOf, ownerProtected, documentOf: reviewRecords.document, represented, factsFor: ocrRunId => presented.facts.get(ocrRunId),
     }));
   } catch (error) {
-    if (older && error instanceof OcrReviewUnsupportedFormatError) return [unreadableOcrRow(owner, day)];
+    if (olderOcrFormat(error, owner, resolve)) return [unreadableOcrRow(owner, day)];
     throw error;
   }
+}
+
+export function olderOcrFormat(error: unknown, owner: RunRecord, resolve: WorkflowRecords["resolve"]): boolean {
+  if (!(error instanceof OcrReviewUnsupportedFormatError)) return false;
+  const { workflow, contractFingerprint, descriptorVersion } = owner.envelope;
+  const descriptor = resolve(workflow);
+  return descriptor === undefined || descriptor.contractFingerprint !== contractFingerprint || descriptor.version !== descriptorVersion;
 }

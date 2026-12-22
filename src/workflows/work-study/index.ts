@@ -25,18 +25,21 @@ function recordsSubject(input: unknown, value: unknown, checkpoint: ReadRecordsC
   const parsedInput = WorkStudyInput.safeParse(input);
   const result = resultPlan(value);
   const { plan, stored } = storedPlan(result.plan, checkpoint);
-  const eid = plan === undefined ? (parsedInput.success ? parsedInput.data.emplId : undefined) : plan.emplId;
   const inputUnreadable = !parsedInput.success;
   const resultUnreadable = result.parsed !== undefined && !result.parsed.success;
   const storedOlder = stored !== undefined && stored.state === "older-format";
-  return {
-    eid, name: plan === undefined ? undefined : plan.name, job: plan === undefined ? undefined : plan.current.positionNumber,
-    unavailableReason: eid === undefined && (inputUnreadable || resultUnreadable || storedOlder) ? "older-evidence-format" : undefined,
-  };
+  if (inputUnreadable || resultUnreadable || storedOlder) return { unavailableReason: "older-evidence-format" };
+  if (plan === undefined) return { unavailableReason: "identity-not-verified" };
+  return { eid: plan.emplId, name: plan.name, job: { kind: "position-number", number: plan.current.positionNumber } };
 }
 
 const records: WorkflowRecordsDeclaration = {
-  subject: (run, result, checkpoint) => recordsSubject(run.input.parsed.value, result?.result.value, checkpoint),
+  subject: (run, result, checkpoint) => {
+    const subject = recordsSubject(run.input.parsed.value, result?.result.value, checkpoint);
+    if (subject.unavailableReason === "older-evidence-format") return subject;
+    return run.envelope.stepOmissions?.some(entry => entry.step === "ucpath-auth")
+      ? { unavailableReason: "identity-not-verified" } : subject;
+  },
 };
 
 export const registration = deepFreeze({

@@ -10,11 +10,11 @@ import { personLookupSearchingDefinition } from "./steps/searching/step.js";
 import { personLookupWorkflow } from "./workflow.js";
 
 const records: WorkflowRecordsDeclaration = {
-  subject: (_run, result) => {
-    if (result === undefined) return {};
-    const parsed = PersonLookupResultSchema.safeParse(result.result.value);
-    if (!parsed.success) return { unavailableReason: "older-evidence-format" };
-    const status = parsed.data.activeStatus;
+  subject: (run, result) => {
+    const parsed = result === undefined ? undefined : PersonLookupResultSchema.safeParse(result.result.value);
+    if (parsed?.success === false) return { unavailableReason: "older-evidence-format" };
+    if (run.envelope.stepOmissions?.some(entry => entry.step === "searching")) return { unavailableReason: "identity-not-verified" };
+    const status = parsed?.data.activeStatus;
     return status?.ucpathSelection === "resolved" ? { eid: status.details.eid, name: status.details.name } : {};
   },
 };

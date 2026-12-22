@@ -8,7 +8,7 @@ import type { AnyWorkflowDescriptor } from "./workflow.js";
 export type RecordsSubject = {
   eid?: string | null | undefined;
   name?: string | null | undefined;
-  job?: string | undefined;
+  job?: NonNullable<DailyRecord["job"]> | undefined;
   document?: DailyRecord["document"] | undefined;
   unavailableReason?: DailyRecord["unavailableReason"] | undefined;
 };
@@ -24,7 +24,7 @@ export type RecordsUploadProof = Readonly<{
 }>;
 
 export type WorkflowRecordsDeclaration = Readonly<{
-  subject?: (run: RunRecord, result: RunResultRecord | undefined, checkpoint: ReadRecordsCheckpoint) => RecordsSubject;
+  subject?: (run: RunRecord, result: RunResultRecord | undefined, checkpoint: ReadRecordsCheckpoint, verifiedIdentity: (eid: string) => boolean) => RecordsSubject;
   members?: readonly Readonly<{ workflow: string; edge: string; group?: string }>[];
   reviewRecords?: Readonly<{ document: (sourcePage: number | null | undefined) => DailyRecord["document"] }>;
   representedRecord?: (input: unknown) => Readonly<{ runId: string; recordId: string }> | undefined;

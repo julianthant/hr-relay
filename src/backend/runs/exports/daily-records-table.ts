@@ -17,7 +17,7 @@ export function dailyRecordsExportRows(rows: readonly DailyRecord[]): DailyRecor
     day, workflowId, outcome, attempt, action, queuedAt, finishedAt,
     employee: identityRestricted === true ? null : person?.label ?? null,
     identity: identityOf(person, identityRestricted, unavailableReason),
-    job: identityRestricted !== true && job !== null && /^\d{1,16}$/u.test(job) ? job : null,
+    job: identityRestricted !== true && DailyRecordSchema.shape.job.safeParse(job).success ? job : null,
     document: identityRestricted !== true && DailyRecordSchema.shape.document.safeParse(document).success ? document : null,
   }));
 }

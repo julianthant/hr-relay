@@ -1,10 +1,8 @@
-import { z } from "zod";
 import type { RunRecord } from "../../models/run/record.js";
 import type { RunResultRecord } from "../../models/run/result.js";
 import { MatchActiveEmploymentOutputSchema } from "../../models/workflows/separations/match-active-employment.js";
 import { SeparationsResultSchema } from "../../models/workflows/separations/result.js";
 import { VerifyIdentityApprovalOutputSchema } from "../../models/workflows/separations/verify-identity-approval.js";
-import { EidSchema } from "../../rules/identity/ids.js";
 import { deriveCanonicalPerson } from "../../rules/runs/summary-derivation.js";
 import type { ReadRecordsCheckpoint, RecordsSubject, WorkflowRecordsDeclaration } from "../../workflow-kit/records-declaration.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
@@ -17,29 +15,24 @@ import { separationsReferenceCheckDefinition } from "./steps/reference-check/ste
 import { separationsUcpathTerminationDefinition } from "./steps/ucpath-transaction/step.js";
 import { separationsWorkflow } from "./workflow.js";
 
-const retainedInput = z.object({ operatorEmployeeId: EidSchema });
-
-function olderSubject(input: unknown): RecordsSubject {
-  const parsed = retainedInput.safeParse(input);
-  return parsed.success ? { eid: parsed.data.operatorEmployeeId } : { unavailableReason: "older-evidence-format" };
-}
-
 function completedSubject(run: RunRecord, result: RunResultRecord | undefined): RecordsSubject | undefined {
   const person = deriveCanonicalPerson(run, result ?? null);
-  if (person.state !== "available") return undefined;
+  if (person.state !== "available") return result === undefined ? undefined : { unavailableReason: "older-evidence-format" };
   const { approved, employment } = SeparationsResultSchema.parse(result?.result.value);
-  return { eid: person.identity, name: approved.ucpathName, job: employment.emplRecord };
+  return { eid: person.identity, name: approved.ucpathName, job: { kind: "employment-record-number", number: employment.emplRecord } };
 }
 
 function recordsSubject(run: RunRecord, result: RunResultRecord | undefined, checkpoint: ReadRecordsCheckpoint): RecordsSubject {
   const completed = completedSubject(run, result);
+  if (completed?.unavailableReason === "older-evidence-format") return completed;
+  if (run.envelope.stepOmissions?.some(entry => entry.step === "identity-check")) return { unavailableReason: "identity-not-verified" };
   if (completed !== undefined) return completed;
   const approval = checkpoint("approval", VerifyIdentityApprovalOutputSchema);
-  if (approval.state === "older-format") return olderSubject(run.input.parsed.value);
+  if (approval.state === "older-format") return { unavailableReason: "older-evidence-format" };
   const approved = approval.state === "available" ? approval.value.approved : undefined;
   if (approved === undefined) return {};
   const employment = checkpoint("employment", MatchActiveEmploymentOutputSchema);
-  return { eid: approved.emplId, name: approved.ucpathName, job: employment.state === "available" ? employment.value.emplRecord : undefined };
+  return { eid: approved.emplId, name: approved.ucpathName, job: employment.state === "available" ? { kind: "employment-record-number", number: employment.value.emplRecord } : undefined };
 }
 
 const records: WorkflowRecordsDeclaration = { subject: recordsSubject };

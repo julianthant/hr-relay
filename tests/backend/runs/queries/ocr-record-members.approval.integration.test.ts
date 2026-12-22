@@ -41,6 +41,15 @@ const world = createOcrReviewWorld();
 afterEach(world.cleanup);
 type Fixture = Awaited<ReturnType<typeof world.fixture>>;
 
+function dailyFor({ database, clock, parentRun }: Fixture) {
+  const today = clock.todayLocal();
+  const daily = createDailyRecordsReader({ database, records: WORKFLOW_RECORDS, clock, personKey: "f".repeat(64),
+    sourceIdentity: "synthetic-profile", labels: { "emergency-contact": "Emergency Contact" } })
+    .read({ month: today.slice(0, 7), from: today, to: today, workflow: parentRun.envelope.workflow });
+  assert.ok(typeof daily !== "string" && !("then" in daily));
+  return daily;
+}
+
 function authorityState(f: Fixture, database = f.database) {
   return database.withAuthorityReadSnapshot(() => {
     const repositories = database.authority;
@@ -323,6 +332,13 @@ for (const dryRun of [true, false]) {
       assert.ok(row.childRunIds.includes(member.child.envelope.runId));
     }
     assert.equal(persistence.submissions.length, 0);
+    const [verifiedMember, manualMember] = members;
+    assert.ok(verifiedMember && manualMember);
+    const approvedRows = dailyFor(f).rows;
+    assert.deepEqual(approvedRows.filter(row => row.runId === verifiedMember.child.envelope.runId).map(row => row.person?.label), [employee.name]);
+    const manuallyAdded = approvedRows.filter(row => row.runId === manualMember.child.envelope.runId);
+    assert.equal(manuallyAdded.length, 1);
+    assert.deepEqual(manuallyAdded.map(row => [row.person, row.unavailableReason]), [[null, "identity-not-verified"]]);
     const completed = await f.canonical.execute(f.parentRun, signal);
     const settledParent = completed.run;
     assert.ok(settledParent?.lifecycle.state === "terminal" && settledParent.lifecycle.outcome === "done",
@@ -344,11 +360,7 @@ for (const dryRun of [true, false]) {
     const unreadableParent = { ...settledParent, envelope: { ...settledParent.envelope, runId: RunIdSchema.parse(randomUUID()),
       descriptorVersion: PositiveIntSchema.parse(settledParent.envelope.descriptorVersion + 1) } };
     assert.throws(() => dailyOcrRows(f.database, unreadableParent, [f.run], { day: f.clock.todayLocal(), records: WORKFLOW_RECORDS, keyOf }));
-    const today = f.clock.todayLocal();
-    const daily = createDailyRecordsReader({ database: f.database, records: WORKFLOW_RECORDS, clock: f.clock, personKey: "f".repeat(64),
-      sourceIdentity: "synthetic-profile", labels: { "emergency-contact": "Emergency Contact" } })
-      .read({ month: today.slice(0, 7), from: today, to: today, workflow: settledParent.envelope.workflow });
-    assert.ok(typeof daily !== "string" && !("then" in daily));
+    const daily = dailyFor(f);
     assert.equal(daily.rows.filter(row => row.outcome === "rejected").length, 2);
     assert.equal(daily.rows.every(row => row.person !== null), true);
     assert.equal(daily.totals.distinctPeople, 1);

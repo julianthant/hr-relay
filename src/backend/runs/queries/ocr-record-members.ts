@@ -145,6 +145,17 @@ function presentedFacts(includeFacts: boolean | undefined, args: Parameters<type
   return includeFacts === true ? dailyOcrFacts(args) : undefined;
 }
 
+function publishedLookups(repositories: AuthorityRepositories, owner: RunRecord, source: RecordSource): ReadonlySet<string> {
+  return new Set(source.lookups.flatMap(({ checkpoint, requests }) => {
+    const producer = checkpoint.runId === owner.envelope.runId ? owner : repositories.runs.get(checkpoint.runId);
+    if (producer === undefined) return [];
+    const publication = repositories.timelineEvents.get(deriveStableUuid("timeline-checkpoint-recorded", checkpointLookupKey(checkpoint)), checkpoint.runId);
+    if (publication === undefined) return [];
+    assertPublishedCheckpoint(repositories, producer, "build-review", checkpoint);
+    return requests.map(({ lookup }) => lookup.outcome.runId);
+  }));
+}
+
 function readOcrRecordPresentation(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">,
   runId: string, { resolve, applyLookupVisibility, includeFacts }: PresentationOptions): PresentedOcr | undefined {
   const existence = reader.read(runId);
@@ -168,9 +179,11 @@ function readOcrRecordPresentation(repositories: AuthorityRepositories, reader: 
   }
   const review = currentReview(repositories, owner, source, reviewAuthority);
   const completed = completedIdentities(repositories, source, review);
+  const facts = presentedFacts(includeFacts, { repositories, owner, seed: source.seed, review, completed,
+    ...(includeFacts === true ? { publishedLookupRunIds: publishedLookups(repositories, owner, source) } : {}) });
   const members = recordRows({ owner, source, review, pages: pages?.group, lookupChildren, link, statusOf, applyLookupVisibility }, completed);
   return { members: QueueRecordMembersSchema.parse({ runIds, members: [...members, ...failures] }),
-    facts: presentedFacts(includeFacts, { repositories, owner, seed: source.seed, review, completed }) };
+    facts };
 }
 
 export function readOcrQueueMembers(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">,

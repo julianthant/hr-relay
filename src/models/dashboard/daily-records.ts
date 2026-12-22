@@ -12,6 +12,7 @@ const DailyRecordOutcomeSchema = z.enum([
 export function emergencyContactPageLabel(page: number | null | undefined) {
   return page == null ? null : `Emergency Contact · page ${String(page)}`;
 }
+const DailyRecordJobSchema = z.strictObject({ kind: z.enum(["position-number", "employment-record-number"]), number: z.string().regex(/^\d{1,16}$/u) });
 const DailyRecordUnavailableReasonSchema = z.enum(["older-evidence-format", "identity-not-verified"]);
 
 export const DailyRecordsSelectionSchema = z.strictObject({
@@ -71,7 +72,7 @@ export const DailyRecordSchema = z.strictObject({
   person: z.strictObject({ key: FingerprintSchema, label: z.string().min(1).max(160).nullable() }).nullable(),
   identityRestricted: z.literal(true).optional(),
   unavailableReason: DailyRecordUnavailableReasonSchema.optional(),
-  job: z.string().min(1).nullable(),
+  job: DailyRecordJobSchema.nullable(),
   document: z.string().regex(/^Emergency Contact · page [1-9]\d{0,15}$/u).nullable(),
   outcome: DailyRecordOutcomeSchema,
   action: z.strictObject({ system: BrowserSystemIdSchema, completion: WriteCompletionKindSchema, at: IsoInstantSchema }).nullable(),
@@ -85,7 +86,7 @@ export const DailyRecordsExportRowsSchema = z.array(DailyRecordSchema.pick({
 }).extend({
   employee: DailyRecordSchema.shape.person.unwrap().shape.label,
   identity: z.enum(["identified", "label unavailable", "unidentified", "restricted", "older evidence format", "identity not verified"]),
-  job: z.string().regex(/^\d{1,16}$/u).nullable(),
+  job: DailyRecordSchema.shape.job,
   document: DailyRecordSchema.shape.document,
 })).max(DAILY_RECORDS_MAX_ROWS);
 

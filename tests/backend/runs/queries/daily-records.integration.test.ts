@@ -134,7 +134,7 @@ it("serves a made-up workflow's declared person, job and document and lists an u
     const records = createWorkflowRecords([{ definition: { id: undeclared } }, { definition: { id: declared }, records: {
       subject: run => {
         const { worker, workerName, position, page } = storedInput.parse(run.input.parsed.value);
-        return { eid: worker, name: workerName, job: position, document: `Emergency Contact · page ${page}` };
+        return { eid: worker, name: workerName, job: { kind: "position-number", number: position }, document: `Emergency Contact · page ${page}` };
       },
     } }]);
     const deps = { database: f.db, records: WORKFLOW_RECORDS, sourceIdentity: "synthetic-profile", clock: f.clock, personKey: "f".repeat(64), labels: {} };
@@ -142,7 +142,7 @@ it("serves a made-up workflow's declared person, job and document and lists an u
     const wire = createDailyRecordsReader({ ...deps, records }).read(query);
     const { rows, selectionDigest } = DailyRecordsWireSchema.parse(wire);
     expect(rows.filter(row => row.workflowId === declared)).toMatchObject([{ runId: id(4270), day: "2026-08-03", outcome: "pending",
-      person: { label: "Example, Fern" }, job: "40000001", document: "Emergency Contact · page 4" }]);
+      person: { label: "Example, Fern" }, job: { kind: "position-number", number: "40000001" }, document: "Emergency Contact · page 4" }]);
     expect(rows.filter(row => row.workflowId === undeclared)).toMatchObject([{ runId: id(4271), day: "2026-08-03", outcome: "pending",
       person: null, job: null, document: null }]);
     expect(() => createDailyRecordsReader(deps).read({ ...query, selectionDigest }))

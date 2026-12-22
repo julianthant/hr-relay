@@ -9,11 +9,11 @@ import { i9CheckReferenceCheckDefinition } from "./steps/reference-check/step.js
 import { i9CheckWorkflow } from "./workflow.js";
 
 const records: WorkflowRecordsDeclaration = {
-  subject: (_run, result) => {
-    if (result === undefined) return {};
-    const parsed = ReadRetentionRow.output.safeParse(result.result.value);
-    if (!parsed.success) return { unavailableReason: "older-evidence-format" };
-    const identity = parsed.data.identity;
+  subject: (run, result) => {
+    const parsed = result === undefined ? undefined : ReadRetentionRow.output.safeParse(result.result.value);
+    if (parsed?.success === false) return { unavailableReason: "older-evidence-format" };
+    if (run.envelope.stepOmissions?.some(entry => entry.step === "person-match")) return { unavailableReason: "identity-not-verified" };
+    const identity = parsed?.data.identity;
     return identity?.status === "found" ? { eid: identity.eid, name: identity.name } : {};
   },
 };

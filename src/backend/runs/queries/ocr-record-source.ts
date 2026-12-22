@@ -105,7 +105,6 @@ export function readLookup(repositories: AuthorityRepositories, owner: RunRecord
   { family, assertPublishedCheckpoint }: { family: string; assertPublishedCheckpoint: VerifyPublication }) {
   const source = originalCheckpoint(repositories,group,"build-review");
   const { checkpoint } = source;
-  assertPublishedCheckpoint(repositories, owner, "build-review", checkpoint);
   const seed = lookupReviewSeed(repositories, owner, source);
   if (seed.sourceRunId !== undefined && seed.sourceRunId !== owner.envelope.runId) throw new OcrReviewRefusedError();
   if (group.invocation.target.workflowId !== family) throw new OcrReviewRefusedError();

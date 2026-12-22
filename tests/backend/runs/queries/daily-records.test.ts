@@ -11,7 +11,7 @@ const row: DailyRecord = {
   id: "row", workflowId, day: query.from, runId, parentRunId: null,
   itemId: ItemIdSchema.parse("00000000-0000-4000-8000-000000000002"), attempt: PositiveIntSchema.parse(1),
   person: { key: FingerprintSchema.parse("a".repeat(64)), label: "Sample person" },
-  action: null, job: "0", document: "Emergency Contact · page 1", outcome: "observed-existing",
+  action: null, job: { kind: "employment-record-number", number: "0" }, document: "Emergency Contact · page 1", outcome: "observed-existing",
   queuedAt: IsoInstantSchema.parse("2026-08-04T06:59:00Z"), finishedAt: null, link: { section: "logs", runId },
 };
 const source = {
@@ -27,7 +27,7 @@ function readSelection(snapshot: typeof source, selection: DailyRecordsQuery, ro
 describe("daily records selection", () => {
   it("counts people separately from attempts, jobs, documents, withheld and unidentified items", () => {
     const rows: DailyRecord[] = [row, { ...row, id: "retry", attempt: PositiveIntSchema.parse(2), outcome: "verified-submission" },
-      { ...row, id: "second-job", job: "1", document: "Emergency Contact · page 2" }, { ...row, id: "unresolved", person: null, outcome: "unknown" },
+      { ...row, id: "second-job", job: { kind: "employment-record-number", number: "1" }, document: "Emergency Contact · page 2" }, { ...row, id: "unresolved", person: null, outcome: "unknown" },
       { ...row, id: "restricted", person: null, identityRestricted: true, job: null, document: null },
       { ...row, id: "older", person: null, unavailableReason: "older-evidence-format" },
       { ...row, id: "typed", person: null, unavailableReason: "identity-not-verified" },

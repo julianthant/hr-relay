@@ -7,7 +7,7 @@ import { WORKFLOW_RECORDS } from "../../../../src/backend/app/registries/workflo
 import { childWorkflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { dailyOcrRows } from "../../../../src/backend/runs/queries/daily-records-ocr.js";
 import { createDailyRecordsReader } from "../../../../src/backend/runs/queries/daily-records.js";
-import { readQueueRecordMembers } from "../../../../src/backend/runs/queries/ocr-record-members.js";
+import { readQueueRecordMembers, readQueueRecordPresentation } from "../../../../src/backend/runs/queries/ocr-record-members.js";
 import * as reviewAuthority from "../../../../src/backend/runs/lifecycle/ocr-review-authority.js";
 import { readDelegationScopeEvidence } from "../../../../src/backend/storage/sqlite/delegation-authority.js";
 import { DelegationInvocationRequestSchema } from "../../../../src/backend/storage/sqlite/delegation-contracts.js";
@@ -15,6 +15,8 @@ import { runLifecycleRequestFingerprint } from "../../../../src/backend/storage/
 import { TimelineEventRecordSchema, timelineCheckpointReference } from "../../../../src/models/events/timeline.js";
 import { OcrReviewRevisionSchema } from "../../../../src/models/ocr/review.js";
 import { deriveCheckpointOutputDigest } from "../../../../src/models/run/result.js";
+import { SearchPersonOrg } from "../../../../src/models/systems/ucpath/search-person-org.js";
+import { createDeterministicUcpathPersonOrgDriver } from "../../../../src/backend/systems/ucpath/driver/fake.js";
 import { valueFreeProtectedData } from "../../../../src/models/write-safety/protected-input.js";
 import { EmergencyContactMemberInputSchema } from "../../../../src/models/workflows/emergency-contact-member/input.js";
 import { OcrPageWorkflowInputSchema } from "../../../../src/models/workflows/ocr-page/input.js";
@@ -29,6 +31,7 @@ import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run
 import { prepareReview } from "../../../support/helpers/backend/ocr-review-runtime.js";
 import { startReview } from "../../../support/helpers/backend/ocr-review-input.js";
 import { scaledMs } from "../../../support/time-scale.js";
+import { healthyCrmDriver, sessionFactoryHarness } from "../../../support/helpers/phase1f-executor-harness.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import type { AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import type { RunCheckpointRecord } from "../../../../src/models/workflow/checkpoint.js";
@@ -351,4 +354,39 @@ it("keeps one Daily Records row for an approved contact whose member input lacks
   assert.deepEqual(f.database.withAuthorityReadSnapshot(() => dailyOcrRows(f.database, owner, stripped, {
     day: f.clock.todayLocal(), keyOf, records: WORKFLOW_RECORDS,
   })), []);
+}, scaledMs(60_000));
+
+it("keeps Queue members visible when Records cannot verify the build-review publication", async () => {
+  const result = SearchPersonOrg.output.parse(SearchPersonOrg.example);
+  const [employee] = result.results;
+  assert.ok(employee);
+  const sessions = sessionFactoryHarness({ ucpath: () => createDeterministicUcpathPersonOrgDriver(result),
+    crm: () => ({ ...healthyCrmDriver(), async searchOnboardingRecords() { return []; } }) });
+  const f = await world.fixture({ coordinator: true, record: true, pageCount: 1, lookupNames: [employee.name], sessions });
+  const { authority } = f.database;
+  const children = authority.runs.listChildren(f.parentRun.envelope.runId);
+  let withheld = 0;
+  const timelineEvents: typeof authority.timelineEvents = { ...authority.timelineEvents,
+    get: (id, runId) => {
+      const event = authority.timelineEvents.get(id, runId);
+      if (event?.payload.kind === "checkpoint-recorded" && event.payload.checkpoint.nodeId === "build-review") {
+        withheld++;
+        return undefined;
+      }
+      return event;
+    } };
+  const reader = f.canonical.lifecycle;
+  const withoutPublication = { repositories: { ...authority, timelineEvents }, reader };
+  f.database.withAuthorityReadSnapshot(() => {
+    const before = readQueueRecordMembers({ repositories: authority, reader }, f.parentRun, children, f.resolve);
+    assert.equal(before?.members.length, 1);
+    assert.deepEqual(readQueueRecordMembers(withoutPublication, f.parentRun, children, f.resolve), before);
+    assert.equal(withheld, 0);
+    assert.ok(ocrRows(f)[0]?.person);
+    const rows = dailyOcrRows(f.database, f.parentRun, children, { day: f.clock.todayLocal(), keyOf, records: WORKFLOW_RECORDS,
+      present: (owner, members) => readQueueRecordPresentation(withoutPublication, owner, members, f.resolve) });
+    assert.equal(rows.length, 1);
+    assert.deepEqual(rows.map(row => [row.person, row.unavailableReason]), [[null, "identity-not-verified"]]);
+    assert.ok(withheld > 0);
+  });
 }, scaledMs(60_000));
