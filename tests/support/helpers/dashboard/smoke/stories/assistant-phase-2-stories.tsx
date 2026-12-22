@@ -65,8 +65,8 @@ const ORDERED = {
   progress: scene("the second step is running", [ordered("done", "running", "pending"), session("Dry run Separations", dryRunMeta)],
     view("running", "Dry run Separations", dryRunMeta), { operator: "yes" }),
   stopped: scene("the second step stopped and the third was skipped", [ordered("done", "failed", "skipped"),
-    say(plain("Stopped."))]),
-  failed: scene("the second step failed in its run", [ordered("done", "failed", "skipped"), session("Dry run Separations", dryRunMeta), say(plain("Run failed."))],
+    say(plain("Run failed."))]),
+  failed: scene("the run of the second step has failed and the plan has not closed yet", [ordered("done", "running", "pending"), session("Dry run Separations", dryRunMeta)],
     view("failed", "Dry run Separations", dryRunMeta)),
   retry: scene("retry finishes the remaining lookup", [ordered("done", "done", "done"), say(plain("1 found."))], undefined, { operator: "retry" }),
 };
