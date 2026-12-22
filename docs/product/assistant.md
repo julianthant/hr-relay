@@ -41,8 +41,12 @@ screen identifier for those six travels with the send; Settings hides the Assist
 the identifier in their existing request metadata. An enqueue whose delivery outcome is unknown is
 verified by readback before any later send. If the earlier message was received and the text and
 attachments match, even after a run or approval change, a notice keeps the draft and asks the operator
-to send again only for a deliberate repeat. The identifier is advisory help context, with no effect
-on run identity, permissions or actions. Readiness error help uses public catalog text.
+to send again only for a deliberate repeat. A deliberate repeat with attachments is refused with
+"An attached file is no longer available. Attach it again.", because the earlier message holds those
+files. Nothing is sent twice, and the draft and its file list stay in the composer. A yes counts only
+for a proposal that was on screen when the operator pressed Send. The identifier is advisory help
+context, with no effect on run identity, permissions or actions. Readiness error help uses public
+catalog text.
 
 ## The limits
 

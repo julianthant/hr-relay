@@ -3,6 +3,7 @@ import { it } from 'vitest';
 import {
   ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, ASSISTANT_FAILURES, type AssistantM1ConversationWire, type AssistantM1Settlement, type AssistantTurnOperation,
 } from '../../../../src/models/dashboard/assistant.js';
+import { AssistantHistoryRefusal } from '../../../../src/backend/storage/sqlite/assistant-history.js';
 import type { AssistantQueries } from '../../../../src/dashboard/client/index.js';
 import { createAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
@@ -345,12 +346,17 @@ it.each(['text', 'attachments', 'same attachments'] as const)('reconciles a land
     async assistantChangeTurn(operation) {
       sent.push(operation);
       assert.ok(operation.operation === 'enqueue');
-      server.repository.changeQueue(operation, server.now(), PREFERENCE);
+      try { server.repository.changeQueue(operation, server.now(), PREFERENCE); }
+      catch (error) {
+        assert.ok(error instanceof AssistantHistoryRefusal);
+        return { state: 'refused', code: error.code };
+      }
       if (failReads) throw new TypeError('lost mutation response');
       return { state: 'updated' };
     },
   }));
   try {
+    fixture.controller.action({ type: 'edit', value: 'Check again' });
     const firstAttachments = change === 'text' ? [] : [stageNotes(fixture.server, fixture.id)];
     failReads = true;
     await assert.rejects(() => fixture.controller.enqueue('Check again', 'ask', firstAttachments), { message: ASSISTANT_UNKNOWN_NOTICE });
@@ -358,6 +364,9 @@ it.each(['text', 'attachments', 'same attachments'] as const)('reconciles a land
     if (change === 'same attachments') {
       await assert.rejects(() => fixture.controller.enqueue('Check again', 'ask', firstAttachments), { message: receivedNotice });
       assert.equal(sent.length, 1);
+      await assert.rejects(() => fixture.controller.enqueue('Check again', 'ask', firstAttachments), { message: ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_UNAVAILABLE });
+      assert.equal(sent.length, 2);
+      assert.equal(fixture.controller.snapshot().draft, 'Check again');
       assert.equal(fixture.controller.snapshot().turnQueue?.items.length, 1);
       return;
     }
