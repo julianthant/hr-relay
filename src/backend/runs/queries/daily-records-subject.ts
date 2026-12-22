@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { DailyRecordSchema } from "../../../models/dashboard/daily-records.js";
 import type { RunResultRecord } from "../../../models/run/result.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
@@ -63,7 +62,7 @@ export function dailyRecordSubject(run: RunRecord, result: RunResultRecord | und
     eid,
     name: parsedValue(nameText, subject.name),
     job: parsedValue(jobNumber, subject.job) ?? null,
-    document: DailyRecordSchema.shape.document.parse(subject.document ?? null),
+    document: subject.document ?? null,
     unavailableReason: eid === undefined ? subject.unavailableReason : undefined,
   };
 }

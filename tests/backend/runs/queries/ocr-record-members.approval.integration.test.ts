@@ -4,6 +4,7 @@ import { afterEach, it } from "vitest";
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
 import { composeQueueSummaries } from "../../../../src/backend/app/composition/dashboard/queue-summaries.js";
 import { createOperatorRunDetail } from "../../../../src/backend/app/composition/dashboard/run-detail.js";
+import { WORKFLOW_RECORDS } from "../../../../src/backend/app/registries/workflow-descriptors.js";
 import { childWorkflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
@@ -26,7 +27,7 @@ import { isQueueTopLevel, isQueueMember } from "../../../../src/models/dashboard
 import type { QueueRecordMember, QueueSurfaceWire } from "../../../../src/models/dashboard/projection.js";
 import { correctedOcrRecord } from "../../../../src/dashboard/surfaces/run-detail/review/review-model.js";
 import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
-import { FingerprintSchema, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
+import { FingerprintSchema, PositiveIntSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
 import { createOcrReviewWorld } from "../../../support/helpers/backend/ocr-review-world.js";
 import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
@@ -200,7 +201,7 @@ for (const dryRun of [true, false]) {
     const keyOf = (eid: string) => FingerprintSchema.parse(eid.padStart(64, "0"));
     const verifiedPerson = { key: keyOf(employee.emplId), label: employee.name };
     const unassertedRows = dailyOcrRows(f.database, f.parentRun, repositories.runs.listChildren(f.parentRun.envelope.runId),
-      { day: f.clock.todayLocal(), keyOf });
+      { day: f.clock.todayLocal(), records: WORKFLOW_RECORDS, keyOf });
     assert.deepEqual(unassertedRows.map(({ outcome, person }) => [outcome, person]), [
       ["pending", verifiedPerson], ["pending", verifiedPerson], ["rejected", verifiedPerson], ["rejected", null],
     ]);
@@ -259,7 +260,7 @@ for (const dryRun of [true, false]) {
       assert.deepEqual(before.parent.linkedRuns, []);
       assert.equal(before.parentDetail.panelKind, "review");
       const pendingRecords = dailyOcrRows(f.database, f.parentRun, repositories.runs.listChildren(f.parentRun.envelope.runId),
-        { day: f.clock.todayLocal(), keyOf });
+        { day: f.clock.todayLocal(), records: WORKFLOW_RECORDS, keyOf });
       assert.deepEqual(pendingRecords.map(({ outcome, person, unavailableReason, document }) => [outcome, person, unavailableReason, document]),
         [["pending", verifiedPerson, undefined, "Emergency Contact · page 1"], ["pending", verifiedPerson, undefined, "Emergency Contact · page 2"],
           ["rejected", verifiedPerson, undefined, "Emergency Contact · page 3"], ["pending", null, "identity-not-verified", "Emergency Contact · page 3"]]);
@@ -329,7 +330,7 @@ for (const dryRun of [true, false]) {
     assert.equal(repositories.runs.listByWorkflow("emergency-contact-member").length, 2);
     const settled = served(f); assertPhase(settled, [terminal, "Not approved", "Not approved", terminal]);
     const records = dailyOcrRows(f.database, settledParent, repositories.runs.listChildren(settledParent.envelope.runId),
-      { day: f.clock.todayLocal(), keyOf });
+      { day: f.clock.todayLocal(), records: WORKFLOW_RECORDS, keyOf });
     assert.deepEqual(records.map(({ outcome, person, link, document }) => [outcome, person, link.section, document]),
       [["rejected", verifiedPerson, "logs", "Emergency Contact · page 2"], ["rejected", verifiedPerson, "logs", "Emergency Contact · page 3"]]);
     const upgradedResolve = (id: string) => {
@@ -338,15 +339,15 @@ for (const dryRun of [true, false]) {
         ? { ...descriptor, version: PositiveIntSchema.parse(descriptor.version + 1) } : descriptor;
     };
     assert.deepEqual(dailyOcrRows(f.database, settledParent, repositories.runs.listChildren(settledParent.envelope.runId),
-      { day: f.clock.todayLocal(), keyOf, resolve: upgradedResolve }).map(({ outcome, person }) => [outcome, person]),
+      { day: f.clock.todayLocal(), records: WORKFLOW_RECORDS, keyOf, resolve: upgradedResolve }).map(({ outcome, person }) => [outcome, person]),
       [["rejected", verifiedPerson], ["rejected", verifiedPerson]]);
-    const unreadableParent = { ...settledParent, envelope: { ...settledParent.envelope, runId: randomUUID(),
+    const unreadableParent = { ...settledParent, envelope: { ...settledParent.envelope, runId: RunIdSchema.parse(randomUUID()),
       descriptorVersion: PositiveIntSchema.parse(settledParent.envelope.descriptorVersion + 1) } };
-    assert.throws(() => dailyOcrRows(f.database, unreadableParent, [f.run], { day: f.clock.todayLocal(), keyOf }));
+    assert.throws(() => dailyOcrRows(f.database, unreadableParent, [f.run], { day: f.clock.todayLocal(), records: WORKFLOW_RECORDS, keyOf }));
     const today = f.clock.todayLocal();
-    const daily = createDailyRecordsReader({ database: f.database, clock: f.clock, personKey: "f".repeat(64),
+    const daily = createDailyRecordsReader({ database: f.database, records: WORKFLOW_RECORDS, clock: f.clock, personKey: "f".repeat(64),
       sourceIdentity: "synthetic-profile", labels: { "emergency-contact": "Emergency Contact" } })
-      .read({ month: today.slice(0, 7), from: today, to: today, workflow: "emergency-contact" });
+      .read({ month: today.slice(0, 7), from: today, to: today, workflow: settledParent.envelope.workflow });
     assert.ok(typeof daily !== "string" && !("then" in daily));
     assert.equal(daily.rows.filter(row => row.outcome === "rejected").length, 2);
     assert.equal(daily.rows.every(row => row.person !== null), true);
@@ -468,7 +469,7 @@ it("links failed OCR page logs from the terminal Emergency Contact row", async (
     const failedOwner = f.database.authority.runs.get(f.parentRun.envelope.runId);
     assert.ok(failedOwner);
     const failedRecords = dailyOcrRows(f.database, failedOwner, f.database.authority.runs.listChildren(failedOwner.envelope.runId),
-      { day: f.clock.todayLocal(), keyOf: eid => FingerprintSchema.parse(eid.padStart(64, "0")) });
+      { day: f.clock.todayLocal(), records: WORKFLOW_RECORDS, keyOf: eid => FingerprintSchema.parse(eid.padStart(64, "0")) });
     assert.deepEqual(failedRecords.map(({ outcome, person, link, document }) => [outcome, person, link.runId, link.section, document]),
       [["failed", null, failed.envelope.runId, "logs", "Emergency Contact · page 1"]]);
     assert.deepEqual(authorityState(f), before);

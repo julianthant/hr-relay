@@ -1,7 +1,7 @@
 import { FingerprintSchema, type Fingerprint } from "../../../rules/identity/ids.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { compileWorkflow, type AnyWorkflowDefinition, type PrecomputedWorkflowIdentity } from "../../../workflow-kit/workflow-definition.js";
-import type { WorkflowRecordsDeclaration } from "../../../workflow-kit/records-declaration.js";
+import type { WorkflowRecords, WorkflowRecordsDeclaration } from "../../../workflow-kit/records-declaration.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { ASSISTANT_ONLY_WORKFLOWS, CHILD_ONLY_WORKFLOWS, createWorkflowDescriptorRegistry, PUBLIC_WORKFLOWS, WORKFLOW_REGISTRATIONS } from "../../../workflows/registry.js";
 
@@ -50,19 +50,19 @@ export function workflowQueueCapabilities(workflowId: string): Readonly<{
 
 type RecordsRegistration = Readonly<{ definition: Pick<AnyWorkflowDefinition, "id">; records?: WorkflowRecordsDeclaration }>;
 
-export function createWorkflowRecords(registrations: readonly (RecordsRegistration & Readonly<{ proofs?: readonly RecordsRegistration[] }>)[]) {
+export function createWorkflowRecords(registrations: readonly (RecordsRegistration & Readonly<{ proofs?: readonly RecordsRegistration[] }>)[]): WorkflowRecords {
   const declared = registrations.flatMap((registration): RecordsRegistration[] => [registration, ...registration.proofs ?? []])
     .flatMap(({ definition, records }) => records === undefined ? [] : [{ id: String(definition.id), records }]);
   const declarations = new Map(declared.map(({ id, records }) => [id, records]));
   return Object.freeze({
     of: (workflowId: string): WorkflowRecordsDeclaration | undefined => declarations.get(workflowId),
+    resolve: readableWorkflowDescriptor,
     edges: Object.freeze(declared.flatMap(({ id, records }) => (records.members ?? [])
       .map(({ workflow, edge, group = id }) => Object.freeze({ owner: id, member: workflow, edge, group })))),
     uploads: Object.freeze(declared.flatMap(({ records }) => records.upload ?? [])),
   });
 }
 
-export type WorkflowRecords = ReturnType<typeof createWorkflowRecords>;
 export const WORKFLOW_RECORDS = createWorkflowRecords(WORKFLOW_REGISTRATIONS);
 
 export function descriptorSetHash(fingerprints: readonly string[]): Fingerprint {

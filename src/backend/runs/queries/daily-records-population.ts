@@ -2,7 +2,7 @@ import { DAILY_RECORDS_MAX_ROWS, type DailyRecord } from "../../../models/dashbo
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
 import { WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import type { RunRecord } from "../../../models/run/record.js";
-import { WORKFLOW_RECORDS, type WorkflowRecords } from "../../app/registries/workflow-descriptors.js";
+import type { WorkflowRecords } from "../../../workflow-kit/records-declaration.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import { DailyRecordsRunUnreadableError, DashboardSnapshotOvertakenError, SectionUnavailableError } from "../commands/refusals.js";
 import { dailyOcrRows } from "./daily-records-ocr.js";
@@ -21,7 +21,7 @@ function batchEdge(edges: WorkflowRecords["edges"], owner: string, run: RunRecor
   return edges.find(candidate => candidate.owner === owner && candidate.member === workflow && candidate.edge === parent?.edgeId);
 }
 
-export function isDailyRecordsBatchMember(run: RunRecord, parent: RunRecord, edges = WORKFLOW_RECORDS.edges): boolean {
+export function isDailyRecordsBatchMember(run: RunRecord, parent: RunRecord, edges: WorkflowRecords["edges"]): boolean {
   const { workflow, shape, parent: binding } = run.envelope;
   const owner = parent.envelope.workflow;
   if (binding?.runId !== parent.envelope.runId || binding.tracePrefix !== parent.envelope.traceId) return false;

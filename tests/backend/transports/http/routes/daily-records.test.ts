@@ -5,11 +5,10 @@ import type { DashboardApp } from "../../../../../src/backend/transports/http/ro
 import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
 import { DailyRecordsWireSchema } from "../../../../../src/models/dashboard/daily-records.js";
 import { DailyRecordsRunUnreadableError } from "../../../../../src/backend/runs/commands/refusals.js";
-import { ReadLaneReadError } from "../../../../../src/backend/storage/sqlite/dashboard-read-protocol.js";
+import { ReadLaneReadError, type DashboardReadLanes } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { composeShellLaneReads } from "../../../../../src/backend/app/composition/dashboard/shell.js";
 import { dailyRecordsLabels } from "../../../../../src/backend/app/composition/dashboard/shell-reads.js";
 import { canonicalJsonStringify } from "../../../../../src/rules/validation/canonical-json.js";
-import type { DashboardReadLanes } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 
 it("sends canonical lane inputs for absent options, addressed filters and pagination", async () => {
   const app: DashboardApp = new Hono();

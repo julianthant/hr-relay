@@ -9,6 +9,7 @@ import type { AuthorityDatabase } from "../../../storage/sqlite/authority-databa
 import type { DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
 import type { ShellRouteDeps } from "../../../transports/http/routes/shell-types.js";
 import { DASHBOARD_CATALOG_MODULES, READABLE_WORKFLOW_MODULES } from "../../registries/workflow-registry.js";
+import { WORKFLOW_RECORDS } from "../../registries/workflow-descriptors.js";
 
 export const searchDescriptors = { resolve: (id: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor };
 export const registeredWorkflows = READABLE_WORKFLOW_MODULES.map(module => module.descriptor.id);
@@ -30,7 +31,7 @@ export function composeShellReads(input: ShellReadInput, cursorSigningKey: Uint8
     authorityMeta: input.readLanes === undefined ? () => database.getMeta() : laneAuthorityMeta(input.readLanes),
     workbookCompatibility: input.readLanes === undefined ? input.workbookCompatibility : laneWorkbookCompatibility(input.readLanes) };
   const dailyRecords = lane?.dailyRecords ?? createDailyRecordsReader({ database, clock, sourceIdentity,
-    personKey: Buffer.from(cursorSigningKey).toString("hex"), labels: dailyRecordsLabels });
+    personKey: Buffer.from(cursorSigningKey).toString("hex"), labels: dailyRecordsLabels, records: WORKFLOW_RECORDS });
   return { routes: { bootstrap, search, dailyRecords, calendar: lane?.calendar ?? createCalendarQuery(database.dashboard, clock),
     ...(lane?.searchPage === undefined ? {} : { searchPage: lane.searchPage }) }, sourceIdentity };
 }

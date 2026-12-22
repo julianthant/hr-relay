@@ -111,9 +111,9 @@ For a new operator workflow:
 ### Records declaration
 
 `records` in `index.ts` is an optional `WorkflowRecordsDeclaration` from
-`src/workflow-kit/records-declaration.ts`. The Records queries read it through `WORKFLOW_RECORDS` in
-`workflow-descriptors.ts` and name no workflow. It is not part of the contract fingerprint. Without it, a run
-still appears with its day and outcome and no person.
+`src/workflow-kit/records-declaration.ts`. Dashboard composition passes `WORKFLOW_RECORDS` from
+`workflow-descriptors.ts` to the shared Records queries. The contract fingerprint comes from the
+workflow definition. A run without `records` still appears with its day and outcome and no person.
 
 ```ts
 const records: WorkflowRecordsDeclaration = {
@@ -127,7 +127,8 @@ const records: WorkflowRecordsDeclaration = {
 ```
 
 - `subject` reads the stored input, result or a named checkpoint. Records never calls it for a protected subject.
-- `document` must match the label pattern in `src/models/dashboard/daily-records.ts`.
+- `document` accepts only `Emergency Contact · page N` on the Records wire.
+  A workflow that needs a different label requires a wire change.
 - `members` names the child runs that stand for a batch. Set `group` when they belong under another workflow's worksheet.
 - `upload` names the commit task and system that prove an upload. Set `ownsSystem` when no other write to that system is valid.
 - `reviewRecords` serves OCR review records through the OCR record service. The member's `representedRecord`

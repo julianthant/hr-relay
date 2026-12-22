@@ -10,7 +10,7 @@ import { workStudyProofExample } from "../../../../src/models/systems/ucpath/mat
 import { UcpathSubmitPayPathWorkStudy } from "../../../../src/models/systems/ucpath/submit-paypath-work-study.js";
 import { WorkStudyReadTransactionPlan } from "../../../../src/models/workflows/work-study/read-transaction-plan.js";
 import { EMERGENCY_CONTACT_MEMBER_EXAMPLE, EmergencyContactMemberInputSchema } from "../../../../src/models/workflows/emergency-contact-member/input.js";
-import { createWorkflowRecords } from "../../../../src/backend/app/registries/workflow-descriptors.js";
+import { createWorkflowRecords, WORKFLOW_RECORDS } from "../../../../src/backend/app/registries/workflow-descriptors.js";
 import { OnbaseCommitImport } from "../../../../src/models/systems/onbase/upload-import.js";
 import { dailyRecordRows } from "../../../../src/backend/runs/queries/daily-records-evidence.js";
 import { readRetainedEmergencyContactMember } from "../../../../src/workflows/emergency-contact-member/index.js";
@@ -87,7 +87,7 @@ it("gives verified-recovery to every write whose proof source is recovery-probe"
       occurredAt: endedAt, proved: { system: "ucpath", idempotencyKeyDigest: "b".repeat(64), completion: "save-verify",
         proofSource: "recovery-probe", recordedAt: endedAt, values },
     }] });
-  expect(dailyRecordRows(run, { workflow, day: "2026-08-03", keyOf: () => FingerprintSchema.parse("f".repeat(64)),
+  expect(dailyRecordRows(run, { records: WORKFLOW_RECORDS, workflow, day: "2026-08-03", keyOf: () => FingerprintSchema.parse("f".repeat(64)),
     receipt, result: undefined, failure: undefined, checkpoints: { listByRunAttempt: () => [] } }))
     .toMatchObject([{ outcome: "verified-recovery", action: { system: "ucpath", completion: "save-verify", at: endedAt } }]);
 });
@@ -116,7 +116,7 @@ it("handles absent, corrupt and older-schema checkpoints distinctly across attem
     ["separations", prior.envelope.itemId, retry.envelope.runId, 2],
   ]);
   for (const wrong of [{ runId: RunIdSchema.parse("00000000-0000-4000-8000-000000000009") },
-    { itemId: ItemIdSchema.parse("00000000-0000-4000-8000-000000000008") }, { workflowId: "work-study" },
+    { itemId: ItemIdSchema.parse("00000000-0000-4000-8000-000000000008") }, { workflowId: WorkflowIdSchema.parse("work-study") },
     { attempt: retry.envelope.attempt },
     { descriptorVersion: PositiveIntSchema.parse(prior.envelope.descriptorVersion + 1) },
     { contractFingerprint: FingerprintSchema.parse("9".repeat(64)) }]) {
@@ -148,7 +148,7 @@ it("uses work-study canonical input emplId before the plan exists and honours pr
   const seed = runRecordOf({ seed: 87, workflow: "work-study", enqueuedAt: "2026-08-03T15:00:00Z" });
   const run = RunRecordSchema.parse({ ...seed, input: { ...seed.input, raw: input, parsed: { ...seed.input.parsed, value: input } } });
   const keyOf = vi.fn(() => FingerprintSchema.parse("e".repeat(64)));
-  const baseEvidence = { workflow: run.envelope.workflow, day: "2026-08-03", keyOf, receipt: undefined, result: undefined, failure: undefined };
+  const baseEvidence = { records: WORKFLOW_RECORDS, workflow: run.envelope.workflow, day: "2026-08-03", keyOf, receipt: undefined, result: undefined, failure: undefined };
   expect(dailyRecordRows(run, { ...baseEvidence, checkpoints: { listByRunAttempt: () => [] } }))
     .toMatchObject([{ outcome: "pending", person: { key: "e".repeat(64), label: null } }]);
   expect(keyOf).toHaveBeenCalledWith("10000001");
@@ -178,17 +178,17 @@ it("reads a retained member input that lacks onbaseFiling, document and sourcePa
   });
   const seed = runRecordOf({ seed: 89, workflow: "emergency-contact-member", enqueuedAt: "2026-08-03T15:00:00Z" });
   const run = RunRecordSchema.parse({ ...seed, input: { ...seed.input, raw: retained, parsed: { ...seed.input.parsed, value: retained } } });
-  expect(dailyRecordRows(run, { workflow: run.envelope.workflow, day: "2026-08-03", keyOf: () => FingerprintSchema.parse("e".repeat(64)),
+  expect(dailyRecordRows(run, { records: WORKFLOW_RECORDS, workflow: run.envelope.workflow, day: "2026-08-03", keyOf: () => FingerprintSchema.parse("e".repeat(64)),
     receipt: undefined, result: undefined, failure: undefined, checkpoints: { listByRunAttempt: () => [] } }))
     .toMatchObject([{ person: { key: "e".repeat(64), label: "Example, Alex" }, document: null }]);
   const unreadable = RunRecordSchema.parse({ ...run, input: { ...run.input, raw: {}, parsed: { ...run.input.parsed, value: {} } } });
-  expect(dailyRecordRows(unreadable, { workflow: unreadable.envelope.workflow, day: "2026-08-03",
+  expect(dailyRecordRows(unreadable, { records: WORKFLOW_RECORDS, workflow: unreadable.envelope.workflow, day: "2026-08-03",
     keyOf: () => FingerprintSchema.parse("e".repeat(64)), receipt: undefined, result: undefined, failure: undefined,
     checkpoints: { listByRunAttempt: () => [] } })).toMatchObject([{ person: null, unavailableReason: "older-evidence-format" }]);
   const unreadFields = { ...retained, record: { ...retained.record, fields: {} } };
   expect(readRetainedEmergencyContactMember(unreadFields)).toMatchObject({ record: { recordId: retained.record.recordId } });
   const unreadFieldRun = RunRecordSchema.parse({ ...run, input: { ...run.input, raw: unreadFields, parsed: { ...run.input.parsed, value: unreadFields } } });
-  expect(dailyRecordRows(unreadFieldRun, { workflow: unreadFieldRun.envelope.workflow, day: "2026-08-03",
+  expect(dailyRecordRows(unreadFieldRun, { records: WORKFLOW_RECORDS, workflow: unreadFieldRun.envelope.workflow, day: "2026-08-03",
     keyOf: () => FingerprintSchema.parse("e".repeat(64)), receipt: undefined, result: undefined, failure: undefined,
     checkpoints: { listByRunAttempt: () => [] } })).toMatchObject([{ person: { key: "e".repeat(64), label: null }, document: null }]);
 });
@@ -197,12 +197,12 @@ it("marks unreadable OnBase and work-study inputs as older evidence", () => {
   const keyOf = () => FingerprintSchema.parse("e".repeat(64));
   const onbase = runRecordOf({ seed: 90, workflow: "onbase", enqueuedAt: "2026-08-03T15:00:00Z" });
   const unreadableOnbase = RunRecordSchema.parse({ ...onbase, input: { ...onbase.input, raw: {}, parsed: { ...onbase.input.parsed, value: {} } } });
-  expect(dailyRecordRows(unreadableOnbase, { workflow: "onbase", day: "2026-08-03", keyOf, receipt: undefined, result: undefined,
+  expect(dailyRecordRows(unreadableOnbase, { records: WORKFLOW_RECORDS, workflow: onbase.envelope.workflow, day: "2026-08-03", keyOf, receipt: undefined, result: undefined,
     failure: undefined, checkpoints: { listByRunAttempt: () => [] } }))
     .toMatchObject([{ person: null, unavailableReason: "older-evidence-format" }]);
   const workStudy = runRecordOf({ seed: 91, workflow: "work-study", enqueuedAt: "2026-08-03T15:00:00Z" });
   const unreadableWorkStudy = RunRecordSchema.parse({ ...workStudy, input: { ...workStudy.input, raw: {}, parsed: { ...workStudy.input.parsed, value: {} } } });
-  expect(dailyRecordRows(unreadableWorkStudy, { workflow: "work-study", day: "2026-08-03", keyOf, receipt: undefined, result: undefined,
+  expect(dailyRecordRows(unreadableWorkStudy, { records: WORKFLOW_RECORDS, workflow: workStudy.envelope.workflow, day: "2026-08-03", keyOf, receipt: undefined, result: undefined,
     failure: undefined, checkpoints: { listByRunAttempt: () => [] } }))
     .toMatchObject([{ person: null, unavailableReason: "older-evidence-format" }]);
 });
@@ -218,7 +218,7 @@ it("marks an unreadable completed person-lookup result as older evidence", () =>
     resultSchemaHash: resultValue.schemaHash, result: resultValue, resultDigest: deriveRunResultDigest(resultValue),
     dependencies: [], dependencyDigest: deriveTerminalDependencyDigest([]), createdAt: "2026-08-03T16:00:00Z",
   });
-  expect(dailyRecordRows(run, { workflow: "person-lookup", day: "2026-08-03", keyOf: () => FingerprintSchema.parse("e".repeat(64)),
+  expect(dailyRecordRows(run, { records: WORKFLOW_RECORDS, workflow: run.envelope.workflow, day: "2026-08-03", keyOf: () => FingerprintSchema.parse("e".repeat(64)),
     receipt: undefined, result, failure: undefined, checkpoints: { listByRunAttempt: () => [] } }))
     .toMatchObject([{ person: null, unavailableReason: "older-evidence-format" }]);
 });

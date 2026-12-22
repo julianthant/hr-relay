@@ -19,7 +19,7 @@ it.each([
   const member = RunRecordSchema.parse({ ...child, envelope: { ...child.envelope, workflow, parent: {
     runId: parent.envelope.runId, tracePrefix: parent.envelope.traceId, edgeId,
   } } });
-  expect(isDailyRecordsBatchMember(member, parent)).toBe(included);
+  expect(isDailyRecordsBatchMember(member, parent, WORKFLOW_RECORDS.edges)).toBe(included);
 });
 
 it("collects batch edges from workflow declarations and defaults the group to the owner", () => {

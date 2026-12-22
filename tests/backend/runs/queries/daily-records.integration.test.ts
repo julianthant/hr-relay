@@ -1,15 +1,15 @@
 import { Hono } from "hono";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
-import { createWorkflowRecords } from "../../../../src/backend/app/registries/workflow-descriptors.js";
+import { createWorkflowRecords, WORKFLOW_RECORDS } from "../../../../src/backend/app/registries/workflow-descriptors.js";
 import { createDailyRecordsReader } from "../../../../src/backend/runs/queries/daily-records.js";
-import { DailyRecordsRunUnreadableError } from "../../../../src/backend/runs/commands/refusals.js";
+import { DailyRecordsRunUnreadableError, DashboardSnapshotOvertakenError } from "../../../../src/backend/runs/commands/refusals.js";
 import type { DashboardApp } from "../../../../src/backend/transports/http/routes/api-types.js";
 import { registerDailyRecordsRoute } from "../../../../src/backend/transports/http/routes/daily-records.js";
 import { failureStatus } from "../../../../src/backend/transports/http/routes/failure-status.js";
 import { DailyRecordsWireSchema } from "../../../../src/models/dashboard/daily-records.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
-import { WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
+import { FingerprintSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { id } from "../../../support/helpers/database-foundation/fixtures.js";
 import { summaryFixture } from "../../../support/helpers/backend/served-database-surfaces-fixtures.js";
 
@@ -23,7 +23,7 @@ it("serves Pacific day worksheets from native retained rows and invalidates the 
       lifecycle: { state: "queued" }, version: 1, claimGeneration: 0, createdAt: at, updatedAt: at }));
     const app: DashboardApp = new Hono();
     registerDailyRecordsRoute(app, createDailyRecordsReader({
-      database: f.db, sourceIdentity: "synthetic-profile", clock: f.clock, personKey: "f".repeat(64), labels: { "person-lookup": "Person Lookup" },
+      database: f.db, records: WORKFLOW_RECORDS, sourceIdentity: "synthetic-profile", clock: f.clock, personKey: "f".repeat(64), labels: { "person-lookup": "Person Lookup" },
     }));
     app.onError((error, c) => {
       const failure = failureStatus(error);
@@ -74,7 +74,7 @@ it("opens a selected Pacific day despite 5,001 retained runs on another day of t
       return original(from, to, page);
     });
     const reader = createDailyRecordsReader({
-      database: f.db, sourceIdentity: "synthetic-profile", clock: f.clock, personKey: "f".repeat(64), labels: {},
+      database: f.db, records: WORKFLOW_RECORDS, sourceIdentity: "synthetic-profile", clock: f.clock, personKey: "f".repeat(64), labels: {},
     });
     expect(() => reader.read({ month: "2026-08", from: selectedDay, to: selectedDay, workflow })).not.toThrow();
     expect(runs.mock.calls.every(([from, to]) => from === selectedDay && to === selectedDay)).toBe(true);
@@ -104,14 +104,14 @@ it("names the run and workflow when a day, range, month or export read cannot pr
       runId: id(4260), itemId: id(4260), enqueuedAt: "2026-08-02T19:00:00.000Z" } });
     vi.spyOn(f.db.dashboard, "readActivityRuns").mockReturnValue([{ run, localDay: selectedDay, topLevel: true, delegationWait: null }]);
     const reader = createDailyRecordsReader({
-      database: f.db, sourceIdentity: "synthetic-profile", clock: f.clock, personKey: "f".repeat(64), labels: {},
+      database: f.db, records: WORKFLOW_RECORDS, sourceIdentity: "synthetic-profile", clock: f.clock, personKey: "f".repeat(64), labels: {},
     });
     const query = { month: "2026-08", from: selectedDay, to: selectedDay };
     for (const selection of [query, { ...query, from: "2026-08-01" }, { ...query, from: "2026-08-01", to: "2026-08-31" }]) {
       await expectNamedUnreadable(() => reader.read(selection), run);
     }
     await expectNamedUnreadable(() => reader.readExport?.({
-      selection: { ...query, workflow: run.envelope.workflow, selectionDigest: "a".repeat(64) }, scope: "day", format: "csv",
+      selection: { ...query, workflow: run.envelope.workflow, selectionDigest: FingerprintSchema.parse("a".repeat(64)) }, scope: "day", format: "csv",
     }), run);
   } finally { await f.dispose(); }
 });
@@ -137,12 +137,15 @@ it("serves a made-up workflow's declared person, job and document and lists an u
         return { eid: worker, name: workerName, job: position, document: `Emergency Contact · page ${page}` };
       },
     } }]);
-    const wire = createDailyRecordsReader({ database: f.db, sourceIdentity: "synthetic-profile", clock: f.clock,
-      personKey: "f".repeat(64), labels: {}, records }).read({ month: "2026-08", from: "2026-08-03", to: "2026-08-03" });
-    const { rows } = DailyRecordsWireSchema.parse(wire);
+    const deps = { database: f.db, records: WORKFLOW_RECORDS, sourceIdentity: "synthetic-profile", clock: f.clock, personKey: "f".repeat(64), labels: {} };
+    const query = { month: "2026-08", from: "2026-08-03", to: "2026-08-03" };
+    const wire = createDailyRecordsReader({ ...deps, records }).read(query);
+    const { rows, selectionDigest } = DailyRecordsWireSchema.parse(wire);
     expect(rows.filter(row => row.workflowId === declared)).toMatchObject([{ runId: id(4270), day: "2026-08-03", outcome: "pending",
       person: { label: "Example, Fern" }, job: "40000001", document: "Emergency Contact · page 4" }]);
     expect(rows.filter(row => row.workflowId === undeclared)).toMatchObject([{ runId: id(4271), day: "2026-08-03", outcome: "pending",
       person: null, job: null, document: null }]);
+    expect(() => createDailyRecordsReader(deps).read({ ...query, selectionDigest }))
+      .toThrow(DashboardSnapshotOvertakenError);
   } finally { await f.dispose(); }
 });

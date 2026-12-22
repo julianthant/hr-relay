@@ -3,6 +3,7 @@ import readXlsxFile from "read-excel-file/node";
 import { expect, it } from "vitest";
 import { createComposedDashboardReadHost } from "../../../../../src/backend/app/composition/dashboard/runtime-resources.js";
 import { composeShellLaneReads } from "../../../../../src/backend/app/composition/dashboard/shell.js";
+import { WORKFLOW_RECORDS } from "../../../../../src/backend/app/registries/workflow-descriptors.js";
 import { createDailyRecordsReader } from "../../../../../src/backend/runs/queries/daily-records.js";
 import { registerDailyRecordsRoute } from "../../../../../src/backend/transports/http/routes/daily-records.js";
 import type { DashboardApp } from "../../../../../src/backend/transports/http/routes/api-types.js";
@@ -134,7 +135,7 @@ it.each([
     enqueue(f, 5504, after);
     const app: DashboardApp = new Hono();
     registerDailyRecordsRoute(app, createDailyRecordsReader({
-      database: f.db, sourceIdentity: "synthetic-profile", clock: f.clock, personKey: "f".repeat(64), labels: {},
+      database: f.db, records: WORKFLOW_RECORDS, sourceIdentity: "synthetic-profile", clock: f.clock, personKey: "f".repeat(64), labels: {},
     }));
     const visible = await getRecords(app, { ...query, month: day.slice(0, 7), from: day, to: day });
     expect(visible.rows.map(({ runId, day }) => [runId, day])).toEqual([[lastId, day], [startId, day]]);

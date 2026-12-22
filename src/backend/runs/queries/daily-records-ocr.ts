@@ -5,8 +5,7 @@ import type { RunRecord } from "../../../models/run/record.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import { EidSchema } from "../../../rules/identity/ids.js";
 import { deriveStableUuid } from "../../../rules/identity/identifiers.js";
-import { readableWorkflowDescriptor, WORKFLOW_RECORDS, type WorkflowRecords } from "../../app/registries/workflow-descriptors.js";
-import type { WorkflowRecordsDeclaration } from "../../../workflow-kit/records-declaration.js";
+import type { WorkflowRecords, WorkflowRecordsDeclaration } from "../../../workflow-kit/records-declaration.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import { OcrReviewUnsupportedFormatError } from "../../processing/ocr/review-authority.js";
 import { createTrustRunReader } from "../trust/canonical-reader.js";
@@ -125,8 +124,8 @@ function projectOcrMember(owner: RunRecord, member: QueueRecordMember, context: 
 }
 
 export function dailyOcrRows(database: AuthorityDatabase, owner: RunRecord, children: readonly RunRecord[],
-  { day, keyOf, resolve = readableWorkflowDescriptor, records = WORKFLOW_RECORDS }: {
-    day: string; keyOf: DailyRecordKey; resolve?: typeof readableWorkflowDescriptor; records?: WorkflowRecords;
+  { day, keyOf, records, resolve = records.resolve }: {
+    day: string; keyOf: DailyRecordKey; resolve?: WorkflowRecords["resolve"]; records: WorkflowRecords;
   }): DailyRecord[] {
   const { envelope } = owner;
   const reviewRecords = records.of(envelope.workflow)?.reviewRecords;

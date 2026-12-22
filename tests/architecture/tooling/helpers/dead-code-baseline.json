@@ -123,7 +123,6 @@
     "src/models/dashboard/activity.ts": 16,
     "src/models/dashboard/assistant/messages.ts": 2,
     "src/models/dashboard/bootstrap.ts": 1,
-    "src/models/dashboard/calendar.ts": 1,
     "src/models/dashboard/chatgpt-account.ts": 3,
     "src/models/dashboard/diagnostic-bundle.ts": 1,
     "src/models/dashboard/explorer-review-spec.ts": 3,

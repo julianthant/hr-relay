@@ -180,7 +180,7 @@ export function createRunSummaries(database: DatabaseSync, waitState: (run: RunR
       const countRow = z.strictObject({ day: z.iso.date(), workflowId: z.null(), records: PositiveIntSchema });
       const monthStart = `${month}-01`, monthEnd = `${month}-31`;
       const reads: IndexedDayReads = { prepare: sql => statements.prepare(sql), runIndex: () => runIndex(database, "runs_day_idx") };
-      const counts = new Map(readMonthCounts(reads, { month, today, kind: "roots" })
+      const counts = new Map<string, number>(readMonthCounts(reads, { month, today, kind: "roots" })
         .map(raw => countRow.parse(raw)).map(row => [row.day, row.records] as const));
       const roots = {
         first: seekDay(reads, { today, order: "ASC", rootsOnly: true }),

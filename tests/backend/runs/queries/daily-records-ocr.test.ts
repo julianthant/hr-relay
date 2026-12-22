@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { unresolvedOcrOutcome } from "../../../../src/backend/runs/queries/daily-records-ocr.js";
 import type { QueueRecordMember } from "../../../../src/models/dashboard/projection.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
-import { IsoInstantSchema, LocalDateSchema, RunIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
+import { IsoInstantSchema, LocalDateSchema, RunIdSchema, StableRecordIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 
 const runId = RunIdSchema.parse("00000000-0000-4000-8000-000000000010");
 const endedAt = IsoInstantSchema.parse("2026-08-03T16:00:00Z");
@@ -16,16 +16,16 @@ const interrupted: RunRecord["lifecycle"] = { state: "terminal", outcome: "inter
 
 function memberOf(
   status: QueueRecordMember["status"],
-  statusLabel: string,
+  statusLabel: Extract<QueueRecordMember, { kind: "record" }>["statusLabel"],
   section: "review" | "logs" = "review",
 ): QueueRecordMember {
-  const ref = { runId, recordId: `${"a".repeat(64)}#emergency-contact#1` };
+  const ref = { runId, recordId: StableRecordIdSchema.parse(`${"a".repeat(64)}#emergency-contact#1`) };
   const base = { runId, workflowId, partitionDay, label: "OCR", status };
   return {
     kind: "record", record: ref, title: "Page 1", status, statusLabel, childRunIds: [],
     target: section === "review"
       ? { ...base, section: "review", panelKind: "review", record: ref }
-      : { ...base, section: "logs", panelKind: "operation" },
+      : { ...base, section: "logs", panelKind: "run" },
   };
 }
 

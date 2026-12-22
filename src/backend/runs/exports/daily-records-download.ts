@@ -9,10 +9,13 @@ const columns = ["Pacific day", "Workflow", "Outcome", "Attempt", "Employee", "I
   "Action at", "Queued at", "Finished at"] as const;
 
 function cells(row: DailyRecordsExportRow, csv = false): (string | number)[] {
-  const text = (value: string) => csv && /^\d/u.test(value) ? `'${value}` : value;
-  return [row.day, text(row.workflowId), row.outcome, row.attempt, row.employee ?? "", row.identity,
-    text(row.job ?? ""), text(row.document ?? ""), row.action?.system ?? "",
-    row.action?.completion ?? "", row.action?.at ?? "", row.queuedAt, row.finishedAt ?? ""];
+  const text = (value: string | null | undefined, preserveDigits = false) => {
+    if (value == null) return "";
+    return csv && preserveDigits && /^\d/u.test(value) ? `'${value}` : value;
+  };
+  return [row.day, text(row.workflowId, true), row.outcome, row.attempt, text(row.employee), row.identity,
+    text(row.job, true), text(row.document, true), text(row.action?.system),
+    text(row.action?.completion), text(row.action?.at), row.queuedAt, text(row.finishedAt)];
 }
 
 function dailySheets(rows: readonly DailyRecordsExportRow[]): Sheet<Buffer>[] {

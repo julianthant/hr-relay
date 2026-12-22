@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
 import { z } from "zod";
+import { WORKFLOW_RECORDS } from "../../../../src/backend/app/registries/workflow-descriptors.js";
 import { childWorkflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { dailyOcrRows } from "../../../../src/backend/runs/queries/daily-records-ocr.js";
 import { createDailyRecordsReader } from "../../../../src/backend/runs/queries/daily-records.js";
@@ -17,9 +18,9 @@ import { deriveCheckpointOutputDigest } from "../../../../src/models/run/result.
 import { valueFreeProtectedData } from "../../../../src/models/write-safety/protected-input.js";
 import { EmergencyContactMemberInputSchema } from "../../../../src/models/workflows/emergency-contact-member/input.js";
 import { OcrPageWorkflowInputSchema } from "../../../../src/models/workflows/ocr-page/input.js";
-import { RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema } from "../../../../src/rules/commands/command-records.js";
+import { RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema } from "../../../../src/rules/commands/commands.js";
 import { checkpointLookupKey, checkpointRecordKey } from "../../../../src/models/workflow/checkpoint.js";
-import { FailureIdSchema, FingerprintSchema, IsoInstantSchema, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
+import { FailureIdSchema, FingerprintSchema, IsoInstantSchema, PositiveIntSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { deriveStableUuid } from "../../../../src/rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
@@ -48,14 +49,14 @@ function olderEmergencyContact(resolve: (id: string) => AnyWorkflowDescriptor | 
 function ocrRows(f: Fixture, owner = f.database.authority.runs.get(f.parentRun.envelope.runId) ?? f.parentRun,
   resolve: (id: string) => AnyWorkflowDescriptor | undefined = f.resolve) {
   return f.database.withAuthorityReadSnapshot(() => dailyOcrRows(f.database, owner,
-    f.database.authority.runs.listChildren(owner.envelope.runId), { day: f.clock.todayLocal(), keyOf, resolve }));
+    f.database.authority.runs.listChildren(owner.envelope.runId), { day: f.clock.todayLocal(), keyOf, records: WORKFLOW_RECORDS, resolve }));
 }
 
 function dailyEmergencyContact(database: Fixture["database"], clock: Fixture["clock"]) {
   const today = clock.todayLocal();
-  const daily = createDailyRecordsReader({ database, clock, personKey: "f".repeat(64),
+  const daily = createDailyRecordsReader({ database, clock, records: WORKFLOW_RECORDS, personKey: "f".repeat(64),
     sourceIdentity: "synthetic-profile", labels: { "emergency-contact": "Emergency Contact" } })
-    .read({ month: today.slice(0, 7), from: today, to: today, workflow: "emergency-contact" });
+    .read({ month: today.slice(0, 7), from: today, to: today, workflow: WorkflowIdSchema.parse("emergency-contact") });
   assert.ok(typeof daily !== "string" && !("then" in daily));
   return daily;
 }
@@ -97,9 +98,10 @@ function buildReviewCheckpoint(f: Fixture) {
 }
 
 function invocationDigest(f: Fixture, invocation: z.infer<typeof DelegationInvocationRequestSchema>, checkpoint: RunCheckpointRecord) {
-  const owner = f.database.authority.runs.get(invocation.runId); assert.ok(owner);
+  const owner = f.database.authority.runs.get(invocation.runId);
+  assert.ok(owner);
   const scope = f.database.withAuthorityReadSnapshot(() => readDelegationScopeEvidence(f.database.authority, owner, invocation.scopeEvidence));
-  const next = scope.map(entry => "checkpoint" in entry && checkpointRecordKey(entry.checkpoint) === checkpointRecordKey(checkpoint)
+  const next = scope.map(entry => entry.checkpoint !== undefined && checkpointRecordKey(entry.checkpoint) === checkpointRecordKey(checkpoint)
     ? { ...entry, checkpoint } : entry);
   return FingerprintSchema.parse(sha256Hex(canonicalJsonStringify(valueFreeProtectedData(next))));
 }
@@ -261,12 +263,13 @@ it("falls an older Emergency Contact run without an OCR presentation through to 
     const context = await prepareReview(executor, { coordinator: true, record: true, pageCount: 1 });
     const started = await startReview(context);
     cancelRun(context, started.parentRun);
-    const owner = context.database.authority.runs.get(started.parentRun.envelope.runId); assert.ok(owner);
+    const owner = context.database.authority.runs.get(started.parentRun.envelope.runId);
+    assert.ok(owner);
     assert.ok(owner.lifecycle.state === "terminal" && owner.lifecycle.outcome === "cancelled");
     const children = context.database.authority.runs.listChildren(owner.envelope.runId);
     assert.equal(children.some(child => child.envelope.workflow === "ocr"), false);
     assert.deepEqual(context.database.withAuthorityReadSnapshot(() => dailyOcrRows(context.database, owner, children, {
-      day: context.clock.todayLocal(), keyOf, resolve: olderEmergencyContact(context.resolve),
+      day: context.clock.todayLocal(), keyOf, records: WORKFLOW_RECORDS, resolve: olderEmergencyContact(context.resolve),
     })), []);
     const daily = dailyEmergencyContact(context.database, context.clock);
     assert.deepEqual(daily.rows.map(row => [row.runId, row.outcome, row.unavailableReason]),
@@ -288,7 +291,8 @@ it("treats only an unrecognised older OCR format as older evidence and keeps a s
   try { assert.throws(() => ocrRows(f, undefined, older)); } finally { restoreCorrupt(); }
   const restoreCurrent = rewriteBuildReviewHash(f, unknown);
   try { assert.throws(() => ocrRows(f)); } finally { restoreCurrent(); }
-  const live = f.database.authority.runs.get(f.parentRun.envelope.runId); assert.ok(live);
+  const live = f.database.authority.runs.get(f.parentRun.envelope.runId);
+  assert.ok(live);
   const failed = { ...live, lifecycle: { state: "terminal" as const, outcome: "failed" as const,
     endedAt: IsoInstantSchema.parse(f.clock.now().toISOString()), failureId: FailureIdSchema.parse(randomUUID()) } };
   const restoreFailed = rewriteBuildReviewHash(f, unknown);
@@ -297,7 +301,8 @@ it("treats only an unrecognised older OCR format as older evidence and keeps a s
       [["failed", "older-evidence-format"]]);
   } finally { restoreFailed(); }
   cancelRun(f, live);
-  const cancelled = f.database.authority.runs.get(f.parentRun.envelope.runId); assert.ok(cancelled);
+  const cancelled = f.database.authority.runs.get(f.parentRun.envelope.runId);
+  assert.ok(cancelled);
   const stopped = ocrRows(f, cancelled, older);
   assert.equal(stopped.length > 0, true);
   assert.equal(stopped.every(row => row.outcome === "cancelled"), true);
@@ -310,9 +315,11 @@ it("takes discarded OCR facts from the review the Queue presentation used", asyn
   const f = await world.fixture({ coordinator: true, record: true, pageCount: 2 });
   assert.equal(f.canonical.kernel.execute(f.command("discard-ocr-record", 1, 0)).state, "applied");
   assert.equal(ocrRows(f).some(row => row.outcome === "rejected"), true);
-  const owner = f.database.authority.runs.get(f.parentRun.envelope.runId); assert.ok(owner);
+  const owner = f.database.authority.runs.get(f.parentRun.envelope.runId);
+  assert.ok(owner);
   cancelRun(f, owner);
-  const cancelled = f.database.authority.runs.get(f.parentRun.envelope.runId); assert.ok(cancelled);
+  const cancelled = f.database.authority.runs.get(f.parentRun.envelope.runId);
+  assert.ok(cancelled);
   const queue = f.database.withAuthorityReadSnapshot(() => readQueueRecordMembers({ repositories: f.database.authority,
     reader: f.canonical.lifecycle }, cancelled, f.database.authority.runs.listChildren(cancelled.envelope.runId), f.resolve));
   assert.equal(queue?.members.some(member => member.kind === "record" && member.statusLabel === "Not approved"), false);
@@ -329,7 +336,8 @@ it("keeps one Daily Records row for an approved contact whose member input lacks
     if (f.database.authority.runs.listByWorkflow("emergency-contact-member").length > 0) break;
     await f.canonical.step(f.parentRun, signal);
   }
-  const owner = f.database.authority.runs.get(f.parentRun.envelope.runId); assert.ok(owner);
+  const owner = f.database.authority.runs.get(f.parentRun.envelope.runId);
+  assert.ok(owner);
   const children = f.database.authority.runs.listChildren(owner.envelope.runId);
   const members = children.filter(child => child.envelope.workflow === "emergency-contact-member");
   assert.equal(members.length, 1);
@@ -341,6 +349,6 @@ it("keeps one Daily Records row for an approved contact whose member input lacks
   const stripped = [...children.filter(child => child.envelope.workflow !== "emergency-contact-member"), ...retained];
   assert.equal(ocrRows(f, owner).some(row => row.outcome === "unknown"), false);
   assert.deepEqual(f.database.withAuthorityReadSnapshot(() => dailyOcrRows(f.database, owner, stripped, {
-    day: f.clock.todayLocal(), keyOf,
+    day: f.clock.todayLocal(), keyOf, records: WORKFLOW_RECORDS,
   })), []);
 }, scaledMs(60_000));

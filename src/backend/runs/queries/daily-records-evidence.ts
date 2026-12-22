@@ -6,8 +6,7 @@ import type { FailureRecord } from "../../../models/trust/failure.js";
 import { AlreadyPresentProofSourceSchema, CommittedWriteProofSourceSchema } from "../../../models/write-safety/write-resolution.js";
 import type { Fingerprint } from "../../../rules/identity/ids.js";
 import { deriveStableUuid } from "../../../rules/identity/identifiers.js";
-import type { RecordsUploadProof } from "../../../workflow-kit/records-declaration.js";
-import { WORKFLOW_RECORDS, type WorkflowRecords } from "../../app/registries/workflow-descriptors.js";
+import type { RecordsUploadProof, WorkflowRecords } from "../../../workflow-kit/records-declaration.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { dailyRecordSubject } from "./daily-records-subject.js";
 
@@ -20,7 +19,7 @@ type Evidence = {
   result: RunResultRecord | undefined;
   failure: FailureRecord | undefined;
   checkpoints: Pick<AuthorityRepositories["runCheckpoints"], "listByRunAttempt">;
-  records?: WorkflowRecords;
+  records: WorkflowRecords;
 };
 
 function admittedResult(run: RunRecord, result: RunResultRecord | undefined) {
@@ -113,7 +112,7 @@ export function dailyRecordRows(run: RunRecord, evidence: Evidence): DailyRecord
   const receipt = admittedReceipt(run, evidence.receipt);
   const lifecycle = lifecycleOutcome(run, evidence.failure);
   const outcome = lifecycle === "completed" && receipt?.result === "partial" ? "unknown" : lifecycle;
-  const { records = WORKFLOW_RECORDS } = evidence;
+  const { records } = evidence;
   const declaration = records.of(run.envelope.workflow);
   const actions = recordActions(receipt, outcome, { run, uploads: { own: declaration?.upload, declared: records.uploads } });
   const subject = dailyRecordSubject(run, admittedResult(run, evidence.result), evidence.checkpoints, declaration);

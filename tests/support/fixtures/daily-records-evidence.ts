@@ -1,3 +1,4 @@
+import { WORKFLOW_RECORDS } from "../../../src/backend/app/registries/workflow-descriptors.js";
 import { RunEvidenceReceiptSchema } from "../../../src/models/trust/evidence.js";
 import { classifyEvidenceLeaf, evidenceLeaves, redactEvidenceLeaf } from "../../../src/models/trust/evidence-classification.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
@@ -38,7 +39,7 @@ export function dailyRecordsEvidenceFixture(dryRun: boolean, transformed = false
       { id: uuidOf(8205), taskId, kind: "commit", writeState: "verified", proofRef: uuidOf(8206),
         occurredAt: endedAt, proved: { ...proved, idempotencyKeyDigest: "d".repeat(64), proofSource: "recovery-probe" } },
     ] });
-  return { run, evidence: { workflow, day, keyOf, receipt, result: undefined, failure: undefined,
+  return { run, evidence: { records: WORKFLOW_RECORDS, workflow, day, keyOf, receipt, result: undefined, failure: undefined,
     checkpoints: { listByRunAttempt: () => [] } } };
 }
 
@@ -53,5 +54,5 @@ export function dailyRecordsCheckpointFixture() {
   });
   const seed = runRecordOf({ seed: 83, workflow, attempt: 2, enqueuedAt: "2026-08-04T15:00:00Z" });
   const retry = RunRecordSchema.parse({ ...seed, envelope: { ...seed.envelope, itemId, retryOf: runId } });
-  return { prior, retry, checkpoint, evidence: { workflow, day, keyOf, receipt: undefined, result: undefined, failure: undefined } };
+  return { prior, retry, checkpoint, evidence: { records: WORKFLOW_RECORDS, workflow, day, keyOf, receipt: undefined, result: undefined, failure: undefined } };
 }
