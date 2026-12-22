@@ -178,6 +178,15 @@ export const DELEGATION_AUDIT_READS: Readonly<Record<string, readonly Delegation
       'queued.lifecycle.state!=="queued"', 'queued.runId!==snapshot.sourceRunId', 'queued.expectedVersion!==command.target.expectedVersion',
     ], calls: ['CanonicalTransitionRequestSchema.parse(mutation.request)'] },
   ],
+  "src/backend/storage/sqlite/write-answer-authority.ts": [
+    { owner: "writeAnswerVersion", id: "answerId",
+      bindings: { audit: "repositories.commandAudits.findByCommand(answerId)", parked: "audit?.writeResolution",
+        version: "answerTransitionVersion(repositories,run,intent)", attempt: "repositories.writeAttempts.get(intent.currentAttemptId)",
+        command: "repositories.commands.get(answerId)" },
+      guards: ['audit?.result.state!=="applied"', 'parked?.status!=="parked"', "parked.recheck===undefined", "!matchesRun(run,intent)",
+        "version===undefined", "attempt===undefined", "command===undefined"],
+      calls: ["authenticateParkedWriteRecheck(intent,attempt,command,audit)"] },
+  ],
   "src/backend/runs/commands/ocr-source-service.ts": [
     { owner: "readOcrCommandResult", id: "commandId", guards: [
       'review===undefined', 'command===undefined', 'command.commandId!==commandId', 'command.family!=="ocr-review"&&command.family!=="gate"',

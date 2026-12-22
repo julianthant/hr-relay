@@ -1,10 +1,11 @@
 import { ERROR_CATALOG } from '../../../models/failures/error-catalog.js';
 import { ASSISTANT_FAILURES, ASSISTANT_MODEL_COMMAND } from '../../../models/dashboard/assistant.js';
 import type {
-  AssistantApprovalMode, AssistantFailureCode, AssistantM1ConversationWire, AssistantProposalMark, AssistantReplyPart,
+  AssistantApprovalMode, AssistantFailureCode, AssistantM1ConversationWire, AssistantReplyPart,
   AssistantScreen, AssistantSessionView, AssistantTurnQueue, AssistantWorksheetScope,
 } from '../../../models/dashboard/assistant.js';
 import type { AssistantOrigin } from './assistant-origin-model.js';
+import type { ReplyProposal } from './assistant-reply-parts-model.js';
 
 export type AssistantHistoryState = 'loading' | 'failed' | 'notice' | 'ready';
 export function assistantHistoryState(loading: boolean, notice: string | undefined): AssistantHistoryState {
@@ -26,7 +27,7 @@ export interface AssistantMessage {
   readonly role: 'operator' | 'assistant';
   readonly text: string;
   readonly parts?: readonly AssistantReplyPart[];
-  readonly proposal?: Pick<AssistantProposalMark, "from" | "state">;
+  readonly proposal?: ReplyProposal;
   readonly sources?: readonly AssistantSource[];
   readonly code?: AssistantFailureCode;
   readonly attachments?: readonly { readonly id: string; readonly name: string }[];

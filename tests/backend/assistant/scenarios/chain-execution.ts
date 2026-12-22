@@ -45,7 +45,7 @@ export const chainExecutionScenarios: readonly AssistantScenario[] = [{
     failLookup: first,
     check(observation) {
       assert.deepEqual(states(observation), ["done", "failed", "skipped"]);
-      assert.match(JSON.stringify(reply(observation)), /Step 2 Look up people/u);
+      assert.match(JSON.stringify(reply(observation)), /"kind":"text","runs":\[\{"kind":"plain","text":"Run details are unavailable\. Check the run in Logs\."/u);
       assert.equal(observation.proposalStarts, 1);
     },
   }, {

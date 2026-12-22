@@ -425,7 +425,8 @@ producer descriptor and a paused batch continues after Resume.
 Stop on an open batch cancels the waiting member and its queued or running filing. Stop on a
 post-finish replacement acts on that filing alone. A live claim can settle an already fenced Import
 once. An unsure result parks the filing for the Saved / Not saved decision, and an unresolved parked
-write or a fence without a live claim prevents Stop. The Import is clicked at most once.
+write or a fence without a live claim prevents Stop. **Not saved** under a stopped batch imports
+nothing again and cancels the filing. The Import is clicked at most once.
 
 ### 2.1 Preview terminal result
 

@@ -2,6 +2,7 @@ import { createContext, useContext, useRef, useState } from "react";
 import type { DashboardClient } from "../client/index.js";
 import { CommandExecutor, type CommandExecutionScope } from "../app/commands/command-executor.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
+import { READ_ONLY_REASONS, type DashboardAccess } from "./dashboard-access-model.js";
 import { followReviewBinding } from "./review-wiring-adapter.js";
 
 interface CommandOwner {
@@ -9,11 +10,11 @@ interface CommandOwner {
   readonly activate: (client: DashboardClient, binding: DashboardCommandBinding) => () => void;
 }
 
-export const DashboardAccessContext = createContext<"installed" | "sample" | "unavailable">("installed");
+export const DashboardAccessContext = createContext<DashboardAccess>("installed");
 
 export function useDashboardReadOnlyReason(): string | undefined {
   const access = useContext(DashboardAccessContext);
-  return access === "sample" ? "Sample dashboard is read-only." : access === "unavailable" ? "Dashboard environment is unavailable." : undefined;
+  return access === "installed" ? undefined : READ_ONLY_REASONS[access];
 }
 
 export const DashboardClientContext = createContext<DashboardClient | undefined>(undefined);

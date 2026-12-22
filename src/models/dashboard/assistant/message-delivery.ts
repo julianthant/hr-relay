@@ -71,7 +71,11 @@ export const AssistantChainProgressSchema = z.strictObject({
     AssistantSessionPartSchema,
   ])).min(1).max(1 + ASSISTANT_START_ROWS_MAX),
 });
-export const AssistantProposalMarkSchema = z.strictObject({ messageId: z.uuid(), from: z.number().int().nonnegative(), state: z.enum(["open", "answered", "superseded"]) });
+const ProposalMarkPlace = { messageId: z.uuid(), from: z.number().int().nonnegative() };
+export const AssistantProposalMarkSchema = z.discriminatedUnion("state", [
+  z.strictObject({ ...ProposalMarkPlace, state: z.enum(["open", "superseded"]) }),
+  z.strictObject({ ...ProposalMarkPlace, state: z.literal("answered"), answer: z.strictObject({ messageId: z.uuid(), at: z.iso.datetime() }) }),
+]);
 export type AssistantProposalMark = z.infer<typeof AssistantProposalMarkSchema>;
 export const AssistantM1ConversationWireSchema = AssistantM1ConversationViewSchema.extend({
   sessions: z.array(AssistantSessionViewSchema).max(ASSISTANT_MESSAGES_MAX),

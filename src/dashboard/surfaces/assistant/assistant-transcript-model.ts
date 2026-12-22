@@ -1,4 +1,4 @@
-import { ASSISTANT_FAILURES, type AssistantM1ConversationWire, type AssistantProposalMark } from '../../../models/dashboard/assistant.js';
+import { ASSISTANT_FAILURES, type AssistantM1ConversationWire, type AssistantProposalMark, type AssistantReplyPart } from '../../../models/dashboard/assistant.js';
 import type { AssistantMessage, AssistantState } from './assistant-model.js';
 import type { AssistantOrigin } from './assistant-origin-model.js';
 import { replyText } from './assistant-reply-parts-model.js';
@@ -26,16 +26,18 @@ function withOrigin(message: AssistantMessage, origin: AssistantOrigin | undefin
   return origin === undefined ? message : { ...message, origin };
 }
 
-function rowMessage(row: Row, explained: ReadonlySet<string>, { mark, origins }: Readonly<{ mark: AssistantProposalMark | undefined; origins: OriginMap | undefined }>): AssistantMessage {
-  const text = replyText(row.payload.parts);
+function rowMessage(row: Row, explained: ReadonlySet<string>, { mark, framed, origins }: Readonly<{ mark: AssistantProposalMark | undefined; framed: ReadonlySet<string>; origins: OriginMap | undefined }>): AssistantMessage {
+  const saved: readonly AssistantReplyPart[] = row.payload.parts, text = replyText(saved);
+  const onFrame = (part: AssistantReplyPart) => part.kind === 'answered' && part.attribution.kind === 'assistant' && framed.has(part.attribution.acceptedMessageId);
+  const parts = saved.filter(part => !onFrame(part));
   const record = row.payload.recording;
   const origin = record.kind === 'reply' ? origins?.get(record.acceptedMessageId) : origins?.get(row.id);
   if (row.kind === 'proposal' && text === ASSISTANT_PROPOSAL_CAPTION) return withOrigin({ id: row.id, role: 'assistant', text: RESTORED_PROPOSAL }, origin);
   if (record.kind === 'reply' && explained.has(record.acceptedMessageId))
     return withOrigin({ id: `${record.acceptedMessageId}-refused`, role: 'assistant', text, code: 'ASSISTANT_USAGE_LIMIT' }, origin);
   return withOrigin({
-    id: row.id, role: row.role, text, ...(record.kind === 'reply' ? { parts: row.payload.parts } : {}),
-    ...(mark === undefined ? {} : { proposal: { from: mark.from, state: mark.state } }),
+    id: row.id, role: row.role, text, ...(record.kind === 'reply' ? { parts } : {}),
+    ...(mark === undefined ? {} : { proposal: { ...mark, from: mark.from - saved.slice(0, mark.from).filter(onFrame).length } }),
     ...(row.attachments.length === 0 ? {} : { attachments: row.attachments }),
   }, origin);
 }
@@ -62,9 +64,10 @@ function queuedOriginsOf(view: AssistantM1ConversationWire, origins?: OriginMap)
 
 export function restoredState(view: AssistantM1ConversationWire, origins?: OriginMap): AssistantState | undefined {
   const explained = quotaExplained(view), marks = new Map(view.proposals?.map(mark => [mark.messageId, mark]));
+  const framed = new Set(view.proposals?.flatMap(mark => mark.state === 'answered' ? [mark.answer.messageId] : []));
   const messages: AssistantMessage[] = view.importTotal === 0 ? importNotice(view) : [];
   for (const row of view.messages) {
-    messages.push(rowMessage(row, explained, { mark: marks.get(row.id), origins }), ...deliveryMessages(row, view, explained, origins));
+    messages.push(rowMessage(row, explained, { mark: marks.get(row.id), framed, origins }), ...deliveryMessages(row, view, explained, origins));
     if (row.ordinal === view.importTotal) messages.push(...importNotice(view));
   }
   if (messages.length === 0 && !view.draft && view.turnQueue === undefined) return undefined;

@@ -318,7 +318,7 @@ it('asks which records to use, then checks only the captured rows and never send
     assert.match(asked, /filed by Relay, or the ones currently on file in OnBase/u);
     assert.equal(outbound.length, 0);
     const proposal = await chat({ message: 'Filed by Relay' });
-    assert.match(proposal, /Check 1 person \(2 selected rows\) in worksheet Roster 1 of workbook Fixture roster for Emergency Contact documents filed by Relay\?.*Reply yes to start\./u);
+    assert.match(proposal, /Check 1 person \(2 selected rows\) in worksheet Roster 1 of workbook Fixture roster for Emergency Contact documents filed by Relay\?"\}\]\},\{"kind":"text","runs":\[\{"kind":"plain","text":"Reply yes to start\."/u);
     assert.equal(outbound.length, 0);
     const answered = await chat({ message: 'yes' });
     assert.match(answered, /Checked 1 employees from 2 rows in worksheet 1/u);

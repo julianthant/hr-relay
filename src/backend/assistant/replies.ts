@@ -16,6 +16,7 @@ import { FingerprintSchema } from "../../rules/identity/ids.js";
 import { searchPartitionDay } from "../../models/dashboard/search-calendar.js";
 import { hasProtectedSubject, protectedSubjectDisplay } from "../runs/start/protected-input.js";
 import { AssistantToolRefusal, type AssistantToolContext } from "./plugins/plugin.js";
+import { boldSegments, modelReplyLayout, type ReplyLine } from "./model-reply-layout.js";
 import { ASSISTANT_REFERENCE_KINDS, type AssistantReferenceEntry, type AssistantReferenceTable } from "./references.js";
 
 type BindingBase = Readonly<{ reference: string; entry: AssistantReferenceEntry; value: string; source?: z.input<typeof AssistantValueSourceSchema>; run?: RunRecord; rowRevision?: number }>;
@@ -90,22 +91,36 @@ function bindingInline(binding: ServerReplyBinding, table: AssistantReferenceTab
   return binding.kind === "value-only" ? valueInline(binding, protectedSubject) : targetInline(binding, entry, protectedSubject);
 }
 
-export function resolveAssistantReply(modelText: string, table: AssistantReferenceTable, bindings: readonly ServerReplyBinding[]): readonly AssistantReplyPart[] {
+const REPLY_LIST_ITEMS = 20;
+const LAID_OUT_REPLY_BYTES = 60_000;
+function laidOutReply(modelText: string, runs: (text: string) => AssistantInline[]): AssistantReplyPart[] {
+  const inline = (text: string, strong = false) => boldSegments(text).flatMap(segment => runs(segment.text).map((run): AssistantInline =>
+    (strong || segment.bold) && run.kind === "plain" ? { kind: "bold", text: run.text } : run));
+  const item = (line: ReplyLine) => line.flatMap(text => inline(text)).reduce<AssistantInline[]>((joined, run) => {
+    const last = joined.at(-1);
+    return last?.kind === "plain" && run.kind === "plain" ? [...joined.slice(0, -1), { kind: "plain", text: last.text + run.text }] : [...joined, run];
+  }, []);
+  return modelReplyLayout(modelText).flatMap((block): AssistantReplyPart[] => {
+    if (block.kind !== "list") return [{ kind: "text", runs: inline(block.text, block.kind === "heading") }];
+    const { items, start } = block;
+    return Array.from({ length: Math.ceil(items.length / REPLY_LIST_ITEMS) }, (_, page) => ({ kind: "bullets",
+      items: items.slice(page * REPLY_LIST_ITEMS, (page + 1) * REPLY_LIST_ITEMS).map(item), ...(start === undefined ? {} : { start: start + page * REPLY_LIST_ITEMS }) }));
+  });
+}
+
+export function resolveAssistantReply(modelText: string, table: AssistantReferenceTable, bindings: readonly ServerReplyBinding[],
+  following: readonly AssistantReplyPart[] = []): readonly AssistantReplyPart[] {
   z.string().min(1).max(8000).parse(modelText);
   const facts = new Map<string, AssistantInline>();
   for (const binding of bindings) {
     if (facts.has(binding.reference)) refuse("ASSISTANT_INVALID");
     facts.set(binding.reference, bindingInline(binding, table));
   }
-  const runs = (text: string) => table.segments(text).map(segment => segment.kind === "text" ? { kind: "plain" as const, text: segment.text }
+  const runs = (text: string) => table.segments(text).map((segment): AssistantInline => segment.kind === "text" ? { kind: "plain", text: segment.text }
     : facts.get(segment.token) ?? refuse());
-  const lines = modelText.trim().split("\n").map(line => line.trim()).filter(Boolean);
-  const question = lines.at(-1), choices = lines.slice(0, -1);
-  if (question === "Which edit should I undo?" && choices.length >= 2 && choices.length <= 20
-    && new Set(choices).size === choices.length && choices.every(line => /^- \[\[U[1-9]\d{0,3}\.g[1-9]\d{0,8}\]\]$/u.test(line))) {
-    return parts([{ kind: "bullets", items: choices.map(line => runs(line.slice(2))) }, { kind: "text", runs: runs(question) }]);
-  }
-  return parts([{ kind: "text", runs: runs(modelText) }]);
+  const unchanged = parts([{ kind: "text", runs: runs(modelText) }]), laidOut = laidOutReply(modelText, runs), whole = [...laidOut, ...following];
+  return AssistantReplyPartsSchema.safeParse(whole).success
+    && Buffer.byteLength(JSON.stringify(whole)) <= LAID_OUT_REPLY_BYTES ? parts(laidOut) : unchanged;
 }
 
 export function assistantListParts(rows: readonly (readonly AssistantInline[])[], proof?: Readonly<{ complete: boolean; total: number; target: z.input<typeof AssistantDataTargetSchema> }>): readonly AssistantReplyPart[] {

@@ -66,6 +66,7 @@ export function cancelClaim(
   if (run.version !== request.expectedVersion) return refused({ reason: "lost" });
   if (run.cancelRequested !== true
     || !["claimed", "validating", "running"].includes(run.lifecycle.state)
+    || repositories.writeIntents.listByRun(request.runId).some(intent => intent.status === "parked")
     || repositories.writeIntents.listAttemptingByItem({ workflowId: run.envelope.workflow,
       itemId: run.envelope.itemId }).length > 0) {
     return refused({ reason: "illegal-transition", from: run.lifecycle.state, to: "terminal",

@@ -2,9 +2,14 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeEach, it } from "vitest";
 import { availableSections } from "../../../src/backend/runs/queries/run-detail/availability.js";
+import { readDelegationEvidence } from "../../../src/backend/storage/sqlite/delegation-authority.js";
+import type { AuthorityRepositories } from "../../../src/backend/storage/sqlite/authority-repositories.js";
+import { aggregateMemberRetryAvailable } from "../../../src/backend/runs/queries/run-retry.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
+import { NodeIdSchema, type RunId } from "../../../src/rules/identity/ids.js";
 import { TransactionOutcomeSchema } from "../../../src/rules/write-safety/write-safety-primitives.js";
 import { createEmergencyContactRetryWorld } from "../../support/helpers/backend/emergency-contact-retry-world.js";
+import { replaceOcrAuditRead } from "../../support/helpers/backend/ocr-proof-reads.js";
 
 const world = createEmergencyContactRetryWorld();
 afterEach(world.cleanup);
@@ -171,4 +176,157 @@ it("an Import with an unsure result keeps the Saved / Not saved decision; Stop i
   await assert.rejects(f.raw.step(f.parentRun, signal()), "nothing is left to run while the decision is open");
   assert.equal(f.filing.imports(), 1);
   assert.deepEqual(saves(f), [1, 1]);
+});
+
+async function parkedFiling(stopped: boolean) {
+  let stopResult: ReturnType<typeof stop> | undefined;
+  f.filing.next.page = {
+    get lostClick() {
+      if (stopped) stopResult ??= stop(f);
+      return true;
+    },
+  };
+  const { run: { envelope: { runId } } } = await f.raw.step(f.parentRun, signal());
+  assert.equal(stopResult?.state, stopped ? "applied" : undefined);
+  assert.notEqual(f.current(runId).envelope.retryOf, undefined, "the filing is a Retry replacement");
+  f.filing.next.page = {};
+  return runId;
+}
+
+function parkedIntent(runId: RunId) {
+  const [intent, ...others] = f.database.authority.writeIntents.listByRun(runId);
+  assert.deepEqual(others, []);
+  assert.ok(f.current(runId).lifecycle.state === "parked-write" && intent?.status === "parked");
+  return intent;
+}
+
+function answer(runId: RunId, choice: "Saved" | "Not saved" | "Check again", expectedVersion: number = f.current(runId).version) {
+  const intent = parkedIntent(runId);
+  const payload = { occurrenceKeyDigest: intent.idempotencyKeyDigest };
+  const commandId = randomUUID();
+  const { state } = f.canonical.kernel.execute({ commandId, family: "run", source: "run-detail",
+    requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(),
+    target: { runId, expectedVersion, writeIntentId: intent.writeIntentId, writeAttemptId: intent.currentAttemptId,
+      intentGeneration: intent.generation, bindingProofDigest: intent.bindingProofDigest },
+    ...(choice === "Not saved" ? { type: "resolve-write-absent", payload }
+      : { type: "recheck-write", payload: choice === "Saved" ? { ...payload, operatorConfirmedSaved: true } : payload }) });
+  return { commandId, state };
+}
+
+async function finish(stepped: Awaited<ReturnType<Fixture["raw"]["step"]>>, stopped: boolean) {
+  if (stopped) settle(f, stepped);
+  for (let steps = 0; f.current().lifecycle.state !== "terminal"; steps++) {
+    assert.ok(steps < 8, "the run must settle");
+    assert.equal((await f.raw.step(f.parentRun, signal())).outcome.state, "done");
+  }
+  const { waiting } = people(f);
+  for (const run of [waiting, f.current()]) {
+    assert.equal(run.lifecycle.state === "terminal" && run.lifecycle.outcome, stopped ? "cancelled" : "done", run.envelope.workflow);
+  }
+  assert.deepEqual(saves(f), [1, 1]);
+}
+
+function assertFiledOnce(runId: RunId) {
+  const { writeIntents, writeAttempts } = f.database.authority;
+  const intents = writeIntents.listByRun(runId);
+  assert.deepEqual(intents.map(intent => intent.status), ["committed"]);
+  assert.deepEqual(intents.map(intent => writeAttempts.listByIntent(intent.writeIntentId).length), [1]);
+  assert.equal(f.filing.imports(), 1);
+}
+
+it.each([["without a Stop", false], ["under a stopped batch", true]] as const)(
+  "Saved on a Retry replacement %s keeps the one Import and settles the run", async (_name, stopped) => {
+    const runId = await parkedFiling(stopped);
+    f.filing.next.page = { saved: f.filing.saved() };
+    assert.equal(answer(runId, "Saved").state, "applied");
+    const stepped = await f.raw.step(f.parentRun, signal());
+    assert.deepEqual(stepped.outcome, { state: "done", runId });
+    await finish(stepped, stopped);
+    assertFiledOnce(runId);
+  });
+
+it.each([["without a Stop", false], ["under a stopped batch", true]] as const)(
+  "Check again on a Retry replacement %s reads once more, then Saved keeps the one Import", async (_name, stopped) => {
+    const runId = await parkedFiling(stopped);
+    f.filing.next.page = { saved: f.filing.saved() };
+    assert.equal(answer(runId, "Check again").state, "applied");
+    assert.equal((await f.raw.step(f.parentRun, signal())).outcome.state, "parked-write");
+    parkedIntent(runId);
+    assert.equal(f.filing.imports(), 1);
+    assert.equal(answer(runId, "Saved").state, "applied");
+    const stepped = await f.raw.step(f.parentRun, signal());
+    assert.deepEqual(stepped.outcome, { state: "done", runId });
+    await finish(stepped, stopped);
+    assertFiledOnce(runId);
+  });
+
+it("Not saved on a held Retry replacement without a Stop starts the run, then it and another Retry fail before a second Import", async () => {
+  const runId = await parkedFiling(false);
+  const { writeIntentId } = parkedIntent(runId);
+  assert.equal(answer(runId, "Not saved").state, "applied");
+  const { authority } = f.database;
+  const failsBeforeImport = async () => {
+    const { run, outcome } = await f.raw.step(f.parentRun, signal());
+    assert.equal(outcome.state, "failed");
+    assert.deepEqual(authority.failures.listByRun(run.envelope.runId).map(({ code, nodeId, writeState }) => [code, nodeId, writeState]),
+      [["ONBASE_IMPORT_UNPROVED", "import-document", "not-attempted"]]);
+    assert.equal(f.filing.imports(), 1);
+    return run;
+  };
+  assert.equal((await failsBeforeImport()).envelope.runId, runId);
+  assert.equal(authority.writeIntents.get(writeIntentId)?.status, "retryable");
+  assert.equal(authority.writeAttempts.listByIntent(writeIntentId).length, 1);
+  assert.equal(aggregateMemberRetryAvailable(authority, f.canonical.lifecycle, f.current(runId), f.resolve), true);
+  assert.equal(f.canonical.kernel.execute(f.runCommand("retry", f.current(runId))).state, "applied");
+  assert.equal((await failsBeforeImport()).envelope.retryOf, runId);
+  assert.deepEqual(saves(f), [1, 1]);
+});
+
+it("Not saved on a filing under a stopped batch imports nothing again, then the person and the run settle cancelled", async () => {
+  const runId = await parkedFiling(true);
+  const { writeIntentId } = parkedIntent(runId);
+  assert.equal(answer(runId, "Not saved").state, "applied");
+  const stepped = await f.raw.step(f.parentRun, signal());
+  assert.deepEqual(stepped.outcome, { state: "abandoned", runId, reason: "cancelled" });
+  await finish(stepped, true);
+  const { lifecycle } = f.current(runId);
+  assert.equal(lifecycle.state === "terminal" && lifecycle.outcome, "cancelled");
+  const { writeIntents, writeAttempts } = f.database.authority;
+  assert.equal(writeIntents.get(writeIntentId)?.status, "retryable");
+  assert.equal(writeAttempts.listByIntent(writeIntentId).length, 1);
+  assert.equal(f.filing.imports(), 1);
+});
+
+const filingEvidence = (repositories: AuthorityRepositories) =>
+  readDelegationEvidence(repositories, people(f).waiting.envelope.runId, "onbase-filing");
+
+it.each([["no answer", false], ["an answer that was not applied", true]] as const)(
+  "refuses a Retry replacement whose start has %s", async (_name, answered) => {
+    const runId = await parkedFiling(false);
+    const { authority } = f.database;
+    if (answered) {
+      const { commandId, state } = answer(runId, "Saved", f.current(runId).version - 1);
+      assert.equal(state, "conflict");
+      assert.equal(authority.commandAudits.findByCommand(commandId)?.result.state, "conflict");
+      assert.deepEqual(authority.commands.listRunWriteAnswers(runId).map(command => command.commandId), [commandId]);
+    }
+    const parked = f.current(runId);
+    const started = { ...parked, envelope: { ...parked.envelope, startAt: NodeIdSchema.parse("import-document") } };
+    assert.throws(() => filingEvidence({ ...authority, runs: { ...authority.runs, get: id => id === runId ? started : authority.runs.get(id) } }),
+      /delegation-retry-options-mismatch/u);
+    assert.equal(f.filing.imports(), 1);
+  });
+
+it("refuses a Retry replacement whose start is proved only by another run's answer", async () => {
+  const runId = await parkedFiling(false);
+  const { commandId, state } = answer(runId, "Saved");
+  assert.equal(state, "applied");
+  const { authority } = f.database;
+  assert.throws(() => filingEvidence(authority), /delegation-outcome-not-terminal/u);
+  const audit = authority.commandAudits.findByCommand(commandId);
+  assert.ok(audit?.writeResolution?.status === "parked");
+  const { writeResolution } = audit;
+  const foreign = { ...audit, writeResolution: { ...writeResolution, runId: people(f).waiting.envelope.runId } };
+  assert.throws(() => filingEvidence(replaceOcrAuditRead(authority, commandId, foreign)), /delegation-retry-options-mismatch/u);
+  assert.equal(f.filing.imports(), 1);
 });

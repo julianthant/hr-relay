@@ -102,7 +102,7 @@ export function assistantProposalMarks(rendered: readonly RenderedAssistantPropo
   return messages.flatMap(message => {
     const proposal = rendered.find(candidate => candidate.messageId === message.id);
     const from = proposal === undefined ? -1 : proposalStart(message.payload.parts, proposal);
-    return proposal === undefined || from < 0 ? [] : [{ messageId: message.id, from, state: proposal.state }];
+    return proposal === undefined || from < 0 ? [] : [{ messageId: message.id, from, ...proposal.lifecycle }];
   });
 }
 export const PDF_START_WORKFLOWS = new Set(["emergency-contact"]);
