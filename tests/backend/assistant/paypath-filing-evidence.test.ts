@@ -10,7 +10,10 @@ const unknown = { source: "relay-paypath-filing", liveVerification: "unknown", s
 function evidence(state: "saved" | "already-filed" = "saved") {
   const fixture = payPathFilingFixture(state);
   return { ...fixture, repositories: {
-    runResults: { get(id: string) { assert.equal(id, fixture.run.envelope.runId); return fixture.retained; } },
+    runResults: { get(id: string) {
+      assert.equal(id, fixture.run.envelope.runId);
+      return fixture.retained;
+    } },
     writeIntents: {
       findByPermanentKey(system: unknown, key: unknown) {
         assert.equal(system, "ucpath");
