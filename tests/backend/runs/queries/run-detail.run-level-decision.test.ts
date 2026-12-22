@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { queueRowActions } from "../../../../src/backend/runs/projections/queue-row-actions.js";
-import { runLevelDecision } from "../../../../src/backend/runs/queries/run-detail.js";
+import { runLevelDecision } from "../../../../src/backend/runs/queries/run-detail-content.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/presentation.js";
 import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 

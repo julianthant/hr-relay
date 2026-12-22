@@ -63,7 +63,7 @@ export function useCancellation(port: ServedOnboardingPort) {
   const currentDraft = useRef(draft?.operationId);
   currentDraft.current = draft?.operationId;
   const inFlight = useRef(false);
-  const recovery = useRef<HTMLParagraphElement>(null);
+  const recovery = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLElement | null>(null);
   const unknown = useRef<UnknownCancellation | undefined>(undefined);
   const [target, setTarget] = useState<{ operationId: string | undefined; authority: object }>();

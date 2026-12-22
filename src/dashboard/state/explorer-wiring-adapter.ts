@@ -79,7 +79,7 @@ export function useExplorerWiring(client: Pick<ExplorerQueries, "workflowExplore
   }, [mismatched, resource, retry, version, workflowId]);
   const state = ((): ExplorerWiringState => {
     if (workflowId === undefined) return { state: "idle" };
-    if (client === undefined) return { state: "unavailable", reason: "Registered workflow data is unavailable because the dashboard client is not connected." };
+    if (client === undefined) return { state: "unavailable", reason: "Relay is not connected." };
     return projectDefinition(result, held, mismatched, requestedRefresh === result);
   })();
   return { state, retry, workflows: result.value?.workflows, resource, reading: result.state === "loading" };

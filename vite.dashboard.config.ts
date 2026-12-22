@@ -3,6 +3,7 @@ import { prepareWindowsObserverPolicy } from "./scripts/build/windows-observer-p
 import { defineConfig, searchForWorkspaceRoot } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import optimizeLocales from "@react-aria/optimize-locales-plugin";
 import { resolve } from "node:path";
 import { readDashboardBuildStamp, writeDashboardBuildIdentity } from "./src/backend/app/composition/dashboard/build-identity.js";
 import { DASHBOARD_BUILD_STAMP_META } from "./src/models/dashboard/environment.js";
@@ -56,6 +57,10 @@ return defineConfig({
       });
     },
   }, {
+    name: "hrauto-dashboard-specimen-dev-only",
+    apply: "build",
+    options: options => ({ ...options, input: resolve(import.meta.dirname, "src/dashboard/index.html") }),
+  }, {
     name: "hrauto-dashboard-build-identity",
     apply: "build",
     closeBundle() {
@@ -68,7 +73,7 @@ return defineConfig({
     name: "hrauto-dashboard-build-stamp",
     transformIndexHtml: () => [{ tag: "meta", injectTo: "head",
       attrs: { name: DASHBOARD_BUILD_STAMP_META, content: JSON.stringify(buildStamp) } }],
-  }, react(), tailwindcss()],
+  }, { ...optimizeLocales.vite({ locales: ["en-US"] }), apply: "build" }, react(), tailwindcss()],
   resolve: {
     alias: {
       "@": resolve(import.meta.dirname, "src/dashboard"),

@@ -109,10 +109,20 @@ it.each([
   ["the declared attribution confirms it", () => true],
 ] as const)("settles an exact ID when %s", async (_case, attemptAttribution) => {
   const { h, intent, settled } = await typedRecheck([termination()], { attemptAttribution });
+  assert.ifError("error" in settled ? settled.error : undefined);
   assert.ok("outcome" in settled);
   const committed = h.database.authority.writeIntents.get(intent.writeIntentId);
   assert.ok(committed?.status === "committed");
   assert.deepEqual(committed.completionProof.value, TYPED_RECEIPT);
+});
+
+it("settles an exact ID when the worker renews its claim during the read", async () => {
+  const { h, intent, settled } = await typedRecheck([termination()], { renewDuringRead: true });
+  assert.ifError("error" in settled ? settled.error : undefined);
+  const committed = h.database.authority.writeIntents.get(intent.writeIntentId);
+  assert.ok(committed?.status === "committed");
+  assert.deepEqual(committed.completionProof.value, TYPED_RECEIPT);
+  assert.deepEqual(h.ucpath.events, ["scan"]);
 });
 
 it("refuses to record a reuse when Stop lands after the current effect is confirmed", async () => {

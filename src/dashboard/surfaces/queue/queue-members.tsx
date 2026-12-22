@@ -93,8 +93,8 @@ function MemberStatusCell({ view, record, onOpenMember }: {
   const filing = record?.filing;
   const saveLabel = filing?.saveLabel === "Already present" ? undefined : filing?.saveLabel;
   return <td className={cn(dsText.meta, "border-b border-[color:var(--ds-border-subtle)] px-[var(--ds-space-base)] py-[var(--ds-space-tight)] text-right",
-    filing === undefined && ["w-px whitespace-nowrap", view.tone])}>
-    <span className={filing === undefined ? undefined : view.tone} aria-label={saveLabel ?? view.statusAccessibleLabel}>{saveLabel ?? view.statusLabel}</span>
+    filing === undefined ? ["w-px whitespace-nowrap", view.tone] : "w-1/2")}>
+    <span className={filing === undefined ? undefined : cn("block", view.tone)} aria-label={saveLabel ?? view.statusAccessibleLabel}>{saveLabel ?? view.statusLabel}</span>
     {record !== undefined && filing !== undefined && <FilingStatus record={record} filing={filing} onOpenMember={onOpenMember} />}
     {view.native?.surface.workflowUnavailable === true && <span className="ml-2">{UNAVAILABLE_WORKFLOW_LABEL}</span>}
   </td>;
@@ -108,11 +108,10 @@ function FilingStatus({ record, filing, onOpenMember }: {
     event.stopPropagation();
     onOpenMember?.({ ...record, target: filing.current });
   };
-  return <> <span aria-hidden>·</span> <BareButton type="button" className={cn("underline underline-offset-2", FILING_TONES[filing.state], dsFocus)}
+  return <BareButton type="button" className={cn("text-right underline underline-offset-2", FILING_TONES[filing.state], dsFocus)}
     aria-label={`${label} for ${record.title}. Open OnBase attempt ${filing.current.attempt} in Logs`}
-    disabled={onOpenMember === undefined} onClick={open}>{label}</BareButton></>;
+    disabled={onOpenMember === undefined} onClick={open}>{label}</BareButton>;
 }
-
 
 const disclosureLink = cn(
   dsText.meta,

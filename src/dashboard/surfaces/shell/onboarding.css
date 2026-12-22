@@ -20,7 +20,7 @@
 .hub-onboarding .heading p { margin-top:var(--ds-space-tight); color:var(--ui-secondary); }
 .hub-onboarding .readiness { color:var(--ui-secondary); font-size:var(--ds-text-body); line-height:1.5; }
 .hub-onboarding .form-error { color:var(--ui-danger); font-size:var(--ds-text-body); line-height:1.5; }
-.hub-onboarding .form-error:focus-visible { outline:2px solid var(--ds-accent); outline-offset:4px; }
+.hub-onboarding .form-error :focus-visible { outline:2px solid var(--ds-accent); outline-offset:4px; }
 .hub-onboarding .form-error:empty { display:none; }
 .hub-onboarding .icon { width:16px; height:16px; flex:none; stroke-width:1.8; }
 .hub-onboarding .method-list { list-style:none; margin:0; padding:0; border:1px solid var(--ui-stroke); border-radius:var(--ds-radius-lg); background:var(--ui-panel); }

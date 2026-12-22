@@ -10,11 +10,24 @@ import { resolveSubjectTitle } from "../projections/run-subject-title.js";
 import { nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
 import type { RunDetailQueryDeps } from "./run-detail-types.js";
 import { readDelegationCancellation } from "../../storage/sqlite/delegation-authority.js";
-import { buildTimelineSteps, replaySourceOf } from "./run-detail-steps.js";
+import { buildTimelineSteps } from "./run-detail-steps.js";
+import { replayPresentation } from "../projections/run-state-presentation.js";
 import type { projectDetailEvents } from "./run-detail-events.js";
+import { TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety-primitives.js";
 import type { DetailFacts } from "./run-detail.js";
 
-export function detailOutcome({ authority, status }: DetailFacts, omittedSteps: readonly string[]) {
+function confirmedDetailResult({ authority, deps, readCheckpoints }: Pick<DetailFacts, "authority" | "deps" | "readCheckpoints">) {
+  const receipt = deps.canonical?.database.authority.evidenceReceipts.findByRun(authority.envelope.runId);
+  if (receipt !== undefined) return receipt.actions.some(action => action.proved?.proofSource === "operator-attestation") ? receipt.result : undefined;
+  const attested = readCheckpoints().some(record => {
+    const outcome = TransactionOutcomeSchema.safeParse(record.output.value);
+    return outcome.success && (outcome.data.proofSource === "operator-attestation"
+      || record.output.reusedWrite !== undefined && record.provenance.some(fact => fact.source === "operator"));
+  });
+  return attested ? "operator-confirmed" as const : undefined;
+}
+
+export function detailOutcome({ authority, status, deps, readCheckpoints }: DetailFacts, omittedSteps: readonly string[]) {
   const { lifecycle } = authority;
 
   const rehearsed = lifecycle.state === "terminal"
@@ -24,6 +37,8 @@ export function detailOutcome({ authority, status }: DetailFacts, omittedSteps: 
   const omitted = lifecycle.state === "terminal"
     && lifecycle.outcome === "done"
     && omittedSteps.length > 0;
+  const confirmedResult = lifecycle.state === "terminal" && lifecycle.outcome === "done"
+    ? confirmedDetailResult({ authority, deps, readCheckpoints }) : undefined;
   const outcome = lifecycle.state === "terminal"
     ? lifecycle.outcome === "interrupted"
       ? { state: "absent", reason: "run interrupted; ref write-safety recovery will requeue or settle it" }
@@ -31,7 +46,8 @@ export function detailOutcome({ authority, status }: DetailFacts, omittedSteps: 
         state: "terminal",
         result: rehearsed || omitted
           ? "partial"
-          : ({ done: "verified-done", failed: "failed", cancelled: "cancelled", discarded: "cancelled", superseded: "cancelled" } as const)[lifecycle.outcome],
+          : ({ done: confirmedResult ?? "verified-done", failed: "failed", cancelled: "cancelled",
+            discarded: "cancelled", superseded: "cancelled" } as const)[lifecycle.outcome],
         completedAt: lifecycle.endedAt,
         ...(rehearsed ? { rehearsal: true } : {}),
       }
@@ -78,19 +94,22 @@ export function detailHeader(facts: DetailFacts, admission: ReturnType<RunDetail
 }
 
 export function detailTimeline(facts: DetailFacts, events: ReturnType<typeof projectDetailEvents>) {
-  const { row, authority, checkpoints, delegationWait, deps: { canonical } } = facts;
-  const { timelineWire, untaken, referenceReviews } = events;
+  const { row, authority, readCheckpoints, delegationWait, deps: { canonical, authority: evidence } } = facts;
+  const { timelineWire, referenceReviews } = events;
+  const readReplayEvent = (id: string, runId: string) => events.nativeById.get(id) ?? evidence.readReplayEvent?.(id, runId);
   return {
     events: timelineWire,
     ...(facts.timeline === undefined || row === undefined ? {} : {
       steps: buildTimelineSteps({
         timeline: facts.timeline, row,
+        attempt: authority.envelope.attempt,
         runTerminal: authority.lifecycle.state === "terminal",
         runCancelled: authority.lifecycle.state === "terminal" && authority.lifecycle.outcome === "cancelled",
-        replaySource: (nodeId) => replaySourceOf(checkpoints, authority, nodeId),
+        replaySource: replayPresentation(authority, { readReplayEvent,
+          readRunResult: runId => evidence.readRunResult?.(runId) }, readCheckpoints),
         wait: delegationWait,
         typed: canonical === undefined ? new Map() : projectTypedSteps(authority, canonical.descriptors.resolve(authority.envelope.workflow)),
-        untaken, referenceReviews,
+        referenceReviews,
       }),
     }),
   };

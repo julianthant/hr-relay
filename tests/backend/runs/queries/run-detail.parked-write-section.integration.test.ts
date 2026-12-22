@@ -3,12 +3,14 @@ import { createProfileFixtureSet } from "../../../support/helpers/admission-fixt
 import { createRunDetailTestWorld } from "../../../support/helpers/backend/run-detail-world.js";
 import assert from "node:assert/strict";
 import { afterAll, afterEach, describe, it } from "vitest";
-import { availableSections, buildRunDetail, buildRunSection, readRunPanel, type RunDetailQueryDeps, type RunDetailWriteContractView } from "../../../../src/backend/runs/queries/run-detail.js";
+import { availableSections, buildRunDetail, buildRunSection, readRunPanel, resolveSavedWriteAnswer,
+  type RunDetailQueryDeps, type RunDetailWriteContractView } from "../../../../src/backend/runs/queries/run-detail.js";
 import { projectRunLogs } from "../../../../src/dashboard/state/run-wiring-adapter.js";
 import { ParkedWriteDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
 import { RepeatOccurrenceSchema, repeatOccurrenceKey } from "../../../../src/models/run/rerun.js";
+import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
-import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
+import { CommandRequestSchema, SavedWriteAnswerRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-authority-reason.js";
 import { WriteIntentRecordSchema, deriveIdempotencyKeyDigest, deriveWriteBindingProofDigest, type WriteIntentRecord } from "../../../../src/rules/write-safety/write-safety.js";
 import { FIXTURE_PARKED_WRITE } from "../../../support/fixtures/dashboard/fixture-day.js";
@@ -180,7 +182,7 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
     assert.equal(payload.decision?.type, "write-unknown");
     assert.doesNotMatch(JSON.stringify(payload.decision), /retry/iu);
     assert.deepEqual(payload.decision?.options.map(({ id, send, recommended, input }) => [id, send, recommended, input]), [
-      ["saved", { via: "action", actionKey: "recheck-write" }, true, undefined],
+      ["saved", { via: "action", actionKey: "confirm-write-saved" }, undefined, undefined],
       ["not-saved", { via: "action", actionKey: "resolve-write-absent" }, undefined, undefined],
     ]);
     assert.equal(payload.parkedMessage.includes(IDEMPOTENCY_KEY), false);
@@ -310,18 +312,41 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
 
     assert.deepEqual(
       actions.map((action) => (action.kind === "command" ? action.command : action.kind)),
-      ["recheck-write", "resolve-write-absent"],
+      ["recheck-write", "recheck-write", "resolve-write-absent"],
     );
     for (const action of actions) {
       assert.equal(action.kind, "command");
       if (action.kind !== "command") throw new Error("unreachable");
       assert.equal(action.expectedVersion, 4);
+      assert.equal(action.confirmsSaved, action.key === "confirm-write-saved" ? true : undefined);
       assert.deepEqual(action.writeTarget, { writeIntentId: INTENT_ID, intentGeneration: 1,
         writeAttemptId: ATTEMPT_ID, occurrenceKeyDigest: publicWriteTarget({ writeIntentId: INTENT_ID, intentGeneration: 1, writeAttemptId: ATTEMPT_ID, occurrenceKeyDigest: IDEMPOTENCY_KEY_DIGEST }).occurrenceKeyDigest,
         bindingProofDigest: parkedIntentOf().bindingProofDigest });
       assert.ok(action.confirm !== undefined);
       assert.equal(action.confirm.tone, action.command === "recheck-write" ? "neutral" : "destructive");
     }
+  });
+
+  it("derives Saved only from the current served occurrence and preserves exact replay", async () => {
+    const w = await world();
+    seed(w);
+    const action = parkedSection(w).actions.find(candidate => candidate.key === "confirm-write-saved");
+    assert.ok(action?.kind === "command" && action.writeTarget !== undefined);
+    const { occurrenceKeyDigest, ...target } = action.writeTarget;
+    const answer = SavedWriteAnswerRequestSchema.parse({ commandId: uuidOf(31), requestedAt: NOW, requestedBy: "local-operator",
+      source: "dashboard", family: "run", type: "answer-parked-write", target: { ...target, runId: RUN_ID, expectedVersion: 4 },
+      payload: { choice: "saved", occurrenceKeyDigest } });
+    const accepted = resolveSavedWriteAnswer(depsOf(w), answer, undefined);
+    assert.ok(accepted.state === "accepted" && accepted.request.type === "recheck-write");
+    assert.equal(accepted.request.payload.operatorConfirmedSaved, true);
+    assert.deepEqual(resolveSavedWriteAnswer(depsOf(w), answer, accepted.request), accepted);
+    assert.equal(resolveSavedWriteAnswer(depsOf(w), {
+      ...answer, target: { ...answer.target, expectedVersion: PositiveIntSchema.parse(3) },
+    }, undefined).state, "refused");
+    assert.equal(resolveSavedWriteAnswer(depsOf(w), {
+      ...answer, target: { ...answer.target, intentGeneration: PositiveIntSchema.parse(2) },
+    }, undefined).state, "refused");
+    assert.equal(resolveSavedWriteAnswer(depsOf(w), { ...answer, payload: { ...answer.payload, transactionId: "T123456" } }, undefined).state, "refused");
   });
 
   it("emits every binding the kernel's own command schema requires", async () => {
@@ -476,7 +501,7 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
     seed(w, { intent: parkedIntentOf({ taskId: "ucpath/create-termination", idempotencyKey, occurrence }) });
     const payload = parkedSection(w);
     assert.deepEqual(payload.decision?.options.map(({ id, send }) => [id, send]), [
-      ["saved", { via: "action", actionKey: "recheck-write" }],
+      ["saved", { via: "action", actionKey: "confirm-write-saved" }],
       ["not-saved", { via: "action", actionKey: "resolve-write-absent" }],
     ]);
     assert.equal(payload.decision?.context, "Submit did not confirm. Check Smart HR Transactions in UCPath.");

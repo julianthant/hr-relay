@@ -5,7 +5,7 @@ import type { RunClaimTokenSchema } from "../../../../models/run/worker.js";
 import { RunCheckpointRecordSchema } from "../../../../models/workflow/checkpoint.js";
 import type { CommandAuditRecord } from "../../../../rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
-import { authenticateParkedWriteRecheck } from "../../../../rules/write-safety/parked-resolution.js";
+import { authenticateParkedWriteRecheck, confirmsSavedWrite } from "../../../../rules/write-safety/parked-resolution.js";
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type WriteIntentRecord, type WriteAttemptRecord } from "../../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories, AuthorityWriteCommitHooks } from "../authority-repositories.js";
 import type { WriteEvent } from "../../../../rules/write-safety/write-transitions.js";
@@ -133,17 +133,32 @@ function commitWriteAttempt(connection: WriteConfirmationConnection, input: unkn
   });
 }
 
+function requireParkedReadRun(connection: WriteConfirmationConnection, intent: WriteIntentRecord, observedRunVersion: number) {
+  if (intent.status !== "parked") throw new Error("parked-write-resolution-run-cas-mismatch");
+  const run = connection.readRun(intent.runId);
+  if (run?.lifecycle.state !== "running" || run.cancelRequested === true
+    || run.version !== observedRunVersion || run.envelope.attempt !== intent.runAttempt) {
+    throw new Error("parked-write-resolution-run-cas-mismatch");
+  }
+  return { ...run, lifecycle: run.lifecycle };
+}
+
 function commitRecheckedParkedWrite(connection: WriteConfirmationConnection, input: unknown): AtomicWriteCommitReport {
   const request = ResolvedParkedWriteCommitInputSchema.parse(input);
   const {commit,checkpoint,resolution} = request;
   return connection.transaction(()=>{
     const next = connection.rows.transitionWrite(commit.writeIntentId,{generation:commit.generation,version:request.expectedIntentVersion},{type:"resolve-present",resolution});
     const {intent:current,attempt} = next;
-    const run = connection.readRun(current.runId);
-    if (current.status !== "parked" || run === undefined || run.lifecycle.state !== "running" || current.recheck?.commandId !== resolution.commandId
-      || run.envelope.attempt !== current.runAttempt || commit.outcome.proofSource !== "recovery-probe") throw new Error("parked-write-recheck-run-mismatch");
+    const run = requireParkedReadRun(connection, current, request.observedRunVersion);
+    if (current.status !== "parked" || current.recheck?.commandId !== resolution.commandId
+      || commit.outcome.disposition !== "committed" || commit.outcome.proofSource === "normal-output") {
+      throw new Error("parked-write-recheck-run-mismatch");
+    }
     connection.assertCurrentExecution(current.runId, request.claim);
-    authenticateParkedWriteRecheck(current, attempt, connection.readCommand(resolution.commandId), connection.readAudit(resolution.auditId));
+    const { command } = authenticateParkedWriteRecheck(current, attempt, connection.readCommand(resolution.commandId), connection.readAudit(resolution.auditId));
+    if (!confirmsSavedWrite(command) && (command.type === "recheck-write" || commit.outcome.proofSource === "operator-attestation")) {
+      throw new Error("parked-write-saved-answer-required");
+    }
     assertAtomicCommitMatchesIntent(commit,current);
     assertRecheckedCheckpointOwner({ run, current, nodeId: current.recheck.nodeId }, checkpoint, commit);
     const {parkedCode:_code,message:_message,authorityReason:_reason,status:_status,recheck:_recheck,...base} = current;
@@ -173,9 +188,8 @@ function settleResolvedParkedAbsence(connection: WriteConfirmationConnection, in
   return connection.transaction(()=>{
     const next = connection.rows.transitionWrite(request.writeIntentId,{generation:request.generation,version:request.expectedIntentVersion},{type:"resolve-absent",resolution:request.resolution});
     const {intent:current,attempt} = next;
-    const run = connection.readRun(current.runId);
-    if (current.status !== "parked" || run?.lifecycle.state !== "running" || run.cancelRequested === true || run.envelope.dryRun
-      || run.envelope.attempt !== current.runAttempt || current.recheck?.commandId !== request.resolution.commandId
+    const run = requireParkedReadRun(connection, current, request.observedRunVersion);
+    if (current.status !== "parked" || run.envelope.dryRun || current.recheck?.commandId !== request.resolution.commandId
       || current.recheck.auditId !== request.resolution.auditId || current.recheck.nodeId !== run.envelope.startAt
       || current.recheck.nodeId !== run.lifecycle.currentNodeId) {
       throw new Error("parked-write-resolution-run-cas-mismatch");

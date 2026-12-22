@@ -21,9 +21,11 @@ function refreshSource(descriptor: AnyWorkflowDescriptor, bound: Bound, captureR
   if (reference === undefined || worksheet === undefined) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
   const snapshot = reference.snapshot;
   if (check !== undefined && reference.request.typeId === check.id) {
+    if ("mode" in reference.request) throw new WorkbookLibraryError("WORKBOOK_INVALID");
     const recaptured = captureReference({ kind: "selected-source", typeId: check.id, keyFieldId: check.keyFieldId,
-      fields: [check.keyFieldId], writableFields: [], mode: "keys", keys: [], libraryId: snapshot.libraryId,
-      sheetId: worksheet.sheetId, expectedVersion: snapshot.version });
+      fields: [check.keyFieldId], writableFields: [], mode: "keys", keys: reference.request.keys, libraryId: snapshot.libraryId,
+      sheetId: worksheet.sheetId, expectedVersion: snapshot.version,
+      ...(reference.request.selectedRow === undefined ? {} : { selectedRow: reference.request.selectedRow }) });
     if (canonicalJsonStringify(bindRunWorkbookReference(reference.request, recaptured)) !== canonicalJsonStringify(bound))
       throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
     return undefined;

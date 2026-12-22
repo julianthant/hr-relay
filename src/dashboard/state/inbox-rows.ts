@@ -14,6 +14,7 @@ const policies = {
   "write-parked": { trigger: "write-parked", tone: "warning", detail: "A write is parked." },
   "repeating-failure": { trigger: "repeating", tone: "danger", detail: "This failure keeps repeating." },
   "storage-degraded": { trigger: "storage", tone: "warning", detail: "Relay could not save everything." },
+  "operator-confirmed": { trigger: "operator-confirmed", tone: "positive", detail: "The operator confirmed this write." },
   "verified-done": { trigger: "verified-done", tone: "positive", detail: "Completed with the required verification evidence." },
   "command-refused": { trigger: "command", tone: "warning", detail: "Relay did not do this, so nothing changed." },
   "command-unknown": { trigger: "command", tone: "danger", detail: "Relay could not confirm whether this finished. Open it to check before trying again." },

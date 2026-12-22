@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { AssistantFile } from './assistant-panel-model.js';
 import type { PersonPreferences } from '../../../models/config/person-preferences.js';
 import type { AssistantApprovalMode, AssistantModelPreferenceView } from '../../../models/dashboard/assistant.js';
@@ -12,7 +12,11 @@ export const ASSISTANT_APPROVALS = {
 export type ComposerMenu = 'attach' | 'approval' | 'model' | 'voice';
 export interface ComposerValue { readonly text: string; readonly files: readonly AssistantFile[]; readonly model: string; readonly effort: string; readonly approvalMode: AssistantApprovalMode }
 export interface ComposerDraft { readonly text: string; readonly files: readonly AssistantFile[] }
-export interface ComposerDraftPort { read(): ComposerDraft; retain(draft: ComposerDraft): void }
+export interface ComposerDraftPort {
+  read(): ComposerDraft;
+  retain(draft: ComposerDraft): void;
+  subscribe?(listener: (draft: ComposerDraft) => void): () => void;
+}
 
 export function composerEnterAction(shortcut: PersonPreferences['sendShortcut'], key: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'metaKey' | 'ctrlKey' | 'isComposing'>): 'send' | 'new-line' | 'native' {
   if (key.key !== 'Enter' || key.shiftKey || key.isComposing) return 'native';
@@ -50,26 +54,48 @@ function useTextareaHeight(text: string) {
   return textarea;
 }
 
-function useSettlement(settlementKey: string | undefined, text: string, files: readonly AssistantFile[], clear: () => void) {
-  const draftVersion = useRef(0);
+function useSettlement(settlementKey: string | undefined, { text, files }: ComposerDraft, draftVersion: RefObject<number>, clear: () => void) {
   const submitted = useRef<Submitted | undefined>(undefined);
   const settled = useRef(settlementKey);
-  useLayoutEffect(() => { draftVersion.current++; }, [text, files]);
   useLayoutEffect(() => {
     if (settled.current === settlementKey) return;
     settled.current = settlementKey;
     const sent = submitted.current; submitted.current = undefined;
     if (sent?.[0] === draftVersion.current && sent[1] === text && sent[2] === files) clear();
-  }, [settlementKey, text, files, clear]);
-  return [draftVersion, submitted] as const;
+  }, [settlementKey, text, files, draftVersion, clear]);
+  return submitted;
 }
 
-type ComposerInput = { settlementKey?: string; onSend: (value: ComposerValue) => Promise<boolean>; initialText?: string; draft?: ComposerDraftPort; fullAccessAllowed?: boolean };
+function useDraftMount(draft: ComposerDraftPort | undefined, setText: (text: string) => void, setFiles: (files: readonly AssistantFile[]) => void) {
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    const unsubscribe = draft?.subscribe?.(next => {
+      setText(next.text);
+      setFiles(next.files);
+    });
+    return () => {
+      mounted.current = false;
+      unsubscribe?.();
+    };
+  }, [draft, setText, setFiles]);
+  return mounted;
+}
 
-export function useComposer({ onSend, draft, initialText = '', settlementKey, fullAccessAllowed = false }: ComposerInput) {
+type ComposerInput = {
+  settlementKey?: string; awaitsReply?: (text: string) => boolean; onSend: (value: ComposerValue) => Promise<boolean>;
+  initialText?: string; draft?: ComposerDraftPort; fullAccessAllowed?: boolean;
+};
+
+export function useComposer({ onSend, draft, initialText = '', settlementKey, awaitsReply = () => true, fullAccessAllowed = false }: ComposerInput) {
   const [text, setText] = useState(() => draft?.read().text ?? initialText);
   const [files, setFiles] = useState<readonly AssistantFile[]>(() => draft?.read().files ?? []);
-  useLayoutEffect(() => { draft?.retain({ text, files }); }, [draft, text, files]);
+  const mounted = useDraftMount(draft, setText, setFiles);
+  const draftVersion = useRef(0);
+  useLayoutEffect(() => {
+    draftVersion.current++;
+    draft?.retain({ text, files });
+  }, [draft, text, files]);
   const effort = 'Medium';
   const [pickedApproval, setApprovalMode] = useState<AssistantApprovalMode>('ask');
   if (!fullAccessAllowed && pickedApproval !== 'ask') setApprovalMode('ask');
@@ -80,15 +106,17 @@ export function useComposer({ onSend, draft, initialText = '', settlementKey, fu
   const popup = useComposerPopup(menu);
   const sending = useRef(false);
   const clear = useCallback(() => { setText(''); setFiles([]); setMenu(null); }, []);
-  const [draftVersion, submitted] = useSettlement(settlementKey, text, files, clear);
+  const submitted = useSettlement(settlementKey, { text, files }, draftVersion, clear);
   async function send() {
     if (!text.trim() || sending.current) return;
     sending.current = true;
     const version = draftVersion.current;
-    submitted.current = [version, text, files];
+    const retained = draft?.read();
+    submitted.current = awaitsReply(text) ? [version, text, files] : undefined;
     try {
       if (await onSend({ text, files, model: ASSISTANT_MODEL, effort, approvalMode })) {
         submitted.current = undefined;
+        if (!mounted.current && draft !== undefined && draft.read() === retained) draft.retain({ text: '', files: [] });
         if (version === draftVersion.current) { setText(''); setMenu(null); }
         if (files.length) setFiles(current => current.filter(file => !files.some(sent => sent.id === file.id)));
       }

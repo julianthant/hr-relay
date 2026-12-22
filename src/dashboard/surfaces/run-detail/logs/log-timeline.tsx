@@ -17,6 +17,7 @@ function StepCard({ stage, label }: { stage: LogTimelineStage; label: string }) 
       return <li key={substep.id}>
         <Glyph aria-hidden className={cn("size-3.5 shrink-0", GLYPH_COLOR[substep.state])} />
         <span className={cn("min-w-0 flex-1 truncate", substep.state === "pending" ? "text-ui-muted" : "text-ui-primary")}>{substep.label}</span>
+        {substep.statusLabel !== undefined && <span className="shrink-0 text-ui-muted">{substep.statusLabel}</span>}
         {substep.durationLabel !== undefined && <span className="shrink-0 tabular-nums text-ui-muted">{substep.durationLabel}</span>}
       </li>;
     })}</ol>}
