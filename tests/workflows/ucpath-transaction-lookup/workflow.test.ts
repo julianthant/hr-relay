@@ -44,8 +44,8 @@ it("binds an employee-only search without a transaction number", () => {
   assert.deepEqual(read.bind({ input, outputs: {} }), { source: "smart-hr", emplId: "10000001" });
 });
 
-it("registers a standalone workflow with a UCPath read binding and an empty workflow store", async () => {
-  assert.equal(ucpathTransactionLookupWorkflow.role.kind, "standalone");
+it("registers a composition with a UCPath read binding and an empty workflow store", async () => {
+  assert.equal(ucpathTransactionLookupWorkflow.role.kind, "composition");
   const stores = await loadRegisteredTaskStores(["ucpath", "workflow:ucpath-transaction-lookup"]);
   const [ucpath, workflow] = stores;
   assert.ok(ucpath?.kind === "browser");
