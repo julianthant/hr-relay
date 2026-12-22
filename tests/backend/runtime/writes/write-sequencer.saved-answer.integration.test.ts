@@ -6,6 +6,7 @@ import { savedObservationSource, type SavedRecordIdentity } from "../../../../sr
 import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
 import { observationLeafPaths } from "../../../../src/models/events/data-observation-origin.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
+import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { deriveIdempotencyKeyDigest, WriteIntentRecordSchema } from "../../../../src/rules/write-safety/write-safety.js";
 import { savedAnswerFenceRefusal } from "../../../../src/rules/write-safety/parked-resolution.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
@@ -129,7 +130,8 @@ describe("the operator's Saved answer", () => {
     [1, "on-retry", false, /without a complete pre-write read/u],
   ] as const)("refuses fence generation %s, policy %s, source-bound %s when absence is unproved", async (generation, probePolicy, sourceBound, reason) => {
     const { original } = await parkedWorld();
-    const refusal = savedAnswerFenceRefusal({ writeSafety: unattributedCommit().writeSafety, intent: { ...original, generation }, probePolicy, sourceBound });
+    const refusal = savedAnswerFenceRefusal({ writeSafety: unattributedCommit().writeSafety,
+      intent: { ...original, generation: PositiveIntSchema.parse(generation) }, probePolicy, sourceBound });
     assert.ok(refusal !== undefined);
     assert.match(refusal, reason);
   });

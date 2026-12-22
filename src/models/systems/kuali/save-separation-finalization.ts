@@ -7,6 +7,7 @@ import {
 } from "../../ui/kuali-separation-finalization.js";
 import type { KualiSavedFinalizationProof } from "../../ui/kuali-separation-finalization.js";
 import { ContractFieldPathSchema, defineTaskContract } from "../../task/task-contract.js";
+import type { SavedRecordIdentity } from "../../task/write-safety.js";
 import { EXAMPLE_KUALI_FINALIZATION_FIELDS } from "./match-separation-finalization.js";
 
 export const KualiSaveSeparationFinalizationOutputSchema = z.strictObject({
@@ -40,7 +41,7 @@ export const KualiSaveSeparationFinalization = defineTaskContract({
   scenarios: ["separations-kuali-finalization/save-verify-read-back"],
   writeSafety: {
     savedRecovery: { membership: "complete-and-stable",
-      identify: ({ observedEid, documentNumber }: KualiSavedFinalizationProof) => ["kuali", "finalization", observedEid, documentNumber] },
+      identify: ({ observedEid, documentNumber }: KualiSavedFinalizationProof): SavedRecordIdentity => ["kuali", "finalization", observedEid, documentNumber] },
     completion: {
       kind: "save-verify",
       verify: {

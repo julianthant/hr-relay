@@ -234,7 +234,7 @@ function subjectReason(intent: WriteIntentRecord): string {
 }
 
 export function transactionAction(context: TaskRow, node: Extract<RuntimeFlowNode, { kind: "transaction" }>) {
-  const { record, input, contract, writes, envelope, id, actions, entryId, descriptor, retained, bindingInput, result, composition, decisions } = context;
+  const { record, input, contract, writes, envelope, id, actions, entryId, decisions } = context;
   const occurredAt = record.writtenAt;
   const outcome = recordedTransactionOutcome(record);
   const reused = readReusedReceiptWrite(input.readReusedWrite, record, contract.id);
@@ -249,26 +249,32 @@ export function transactionAction(context: TaskRow, node: Extract<RuntimeFlowNod
   const commitAction = commitActionOf({
     id: entryId("action", `${id}.commit`), taskId: contract.id, occurredAt, intent: write?.intent,
   });
-  const descriptorDrifted = descriptor.contractFingerprint !== envelope.contractFingerprint;
-  if (write !== undefined && needsRetainedProof(write.intent, reused !== undefined, retained !== undefined)) {
-    const rule = node.commit.uses.writeSafety.completion;
-    const sameRule = !descriptorDrifted && outcome.proof.schemaHash === deriveSchemaHash(rule.proofSchema, "output");
-    if (!sameRule || reused !== undefined) assertRetainedReceiptDependencies(bindingInput, result);
-    commitAction.proved = retainedWriteProof({ intent: write.intent, outcome, record, envelope,
-      readConfirmedWrite: input.readConfirmedWrite, reusedPublication: reused?.publication,
-      ...(sameRule ? { declaredCompletion: rule.kind } : {}) });
-  } else if (retained !== undefined && outcome.disposition === "already-present") {
-    throw new ReceiptWriteCompletionAuthorityUnavailableError();
-  } else {
-    commitAction.proved = deriveActionWriteProof({
-      ...(input.schemaReader === undefined ? {} : { schemaReader: input.schemaReader }),
-      composition, commitContract: node.commit.uses, record, intent: write?.intent,
-    });
-  }
+  commitAction.proved = transactionActionProof(context, node, outcome, { intent: write?.intent, reusedPublication: reused?.publication });
   const operatorConfirmed = commitAction.proved.proofSource === "operator-attestation";
   if (operatorConfirmed) commitAction.writeState = "operator-confirmed";
   actions.push(commitAction);
   decisions.push(...transactionDecisions(entryId, id, { actionId: commitAction.id, outcome, intent: write?.intent, operatorConfirmed }));
+}
+
+function transactionActionProof(context: TaskRow, node: Extract<RuntimeFlowNode, { kind: "transaction" }>, outcome: TransactionOutcome,
+  { intent, reusedPublication }: { intent: WriteIntentRecord | undefined; reusedPublication: Publication | undefined }) {
+  const { record, input, envelope, descriptor, retained, bindingInput, result, composition } = context;
+  const descriptorDrifted = descriptor.contractFingerprint !== envelope.contractFingerprint;
+  if (intent !== undefined && needsRetainedProof(intent, reusedPublication !== undefined, retained !== undefined)) {
+    const rule = node.commit.uses.writeSafety.completion;
+    const sameRule = !descriptorDrifted && outcome.proof.schemaHash === deriveSchemaHash(rule.proofSchema, "output");
+    if (!sameRule || reusedPublication !== undefined) assertRetainedReceiptDependencies(bindingInput, result);
+    return retainedWriteProof({ intent, outcome, record, envelope,
+      readConfirmedWrite: input.readConfirmedWrite, reusedPublication,
+      ...(sameRule ? { declaredCompletion: rule.kind } : {}) });
+  }
+  if (retained !== undefined && outcome.disposition === "already-present") {
+    throw new ReceiptWriteCompletionAuthorityUnavailableError();
+  }
+  return deriveActionWriteProof({
+    ...(input.schemaReader === undefined ? {} : { schemaReader: input.schemaReader }),
+    composition, commitContract: node.commit.uses, record, intent,
+  });
 }
 
 function needsRetainedProof(intent: WriteIntentRecord, reused: boolean, retained: boolean) {

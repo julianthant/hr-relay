@@ -140,7 +140,7 @@ function requireParkedReadRun(connection: WriteConfirmationConnection, intent: W
     || run.version !== observedRunVersion || run.envelope.attempt !== intent.runAttempt) {
     throw new Error("parked-write-resolution-run-cas-mismatch");
   }
-  return run;
+  return { ...run, lifecycle: run.lifecycle };
 }
 
 function commitRecheckedParkedWrite(connection: WriteConfirmationConnection, input: unknown): AtomicWriteCommitReport {

@@ -250,9 +250,22 @@ function parkedWriteActionsWithCheck(
     }])];
 }
 
-export function resolveSavedWriteAnswer(deps: RunDetailQueryDeps,
-  { payload: { choice, ...payload }, ...answer }: SavedWriteAnswerRequest, journaled: CommandRequest | undefined): IdentityGateAnswerResolution {
+function matchesSavedWriteChoice(panel: ReturnType<typeof buildParkedWritePayload>, answer: SavedWriteAnswerRequest): boolean {
+  const { payload, target: { runId: _runId, expectedVersion, ...target } } = answer;
+  const option = panel.decision?.options.find(candidate => candidate.id === payload.choice);
+  if (option?.send.via !== "action") return false;
+  const key = option.send.actionKey;
+  const action = panel.actions.find(candidate => candidate.key === key);
+  return action?.kind === "command" && action.command === "recheck-write" && action.confirmsSaved === true && action.writeTarget !== undefined
+    && action.expectedVersion === expectedVersion
+    && canonicalJsonStringify(action.writeTarget) === canonicalJsonStringify({ ...target, occurrenceKeyDigest: payload.occurrenceKeyDigest })
+    && (payload.transactionId === undefined || panel.acceptsTransactionId);
+}
+
+export function resolveSavedWriteAnswer(deps: RunDetailQueryDeps, answer: SavedWriteAnswerRequest,
+  journaled: CommandRequest | undefined): IdentityGateAnswerResolution {
   const stale = { state: "refused", code: "invalid-state", message: "The Saved choice changed. Reload before answering." } as const;
+  const { choice: _choice, ...payload } = answer.payload;
   const request = parseCommand({ ...answer, type: "recheck-write", payload: { ...payload, operatorConfirmedSaved: true } });
   if (journaled !== undefined) {
     const served = publicWriteCommand(journaled);
@@ -262,16 +275,7 @@ export function resolveSavedWriteAnswer(deps: RunDetailQueryDeps,
   }
   const authority = requireTrustRun(deps.runReader, answer.target.runId);
   if (authority.lifecycle.state !== "parked-write" || authority.version !== answer.target.expectedVersion) return stale;
-  const panel = buildParkedWritePayload(deps, authority);
-  const option = panel.decision?.options.find(candidate => candidate.id === choice);
-  if (option?.send.via !== "action") return stale;
-  const key = option.send.actionKey;
-  const action = panel.actions.find(candidate => candidate.key === key);
-  if (action?.kind !== "command" || action.command !== "recheck-write" || action.confirmsSaved !== true || action.writeTarget === undefined) return stale;
-  const { runId: _runId, expectedVersion, ...target } = answer.target;
-  return action.expectedVersion === expectedVersion
-    && canonicalJsonStringify(action.writeTarget) === canonicalJsonStringify({ ...target, occurrenceKeyDigest: payload.occurrenceKeyDigest })
-    && (payload.transactionId === undefined || panel.acceptsTransactionId) ? { state: "accepted", request } : stale;
+  return matchesSavedWriteChoice(buildParkedWritePayload(deps, authority), answer) ? { state: "accepted", request } : stale;
 }
 
 export type GateParkSection = "parked-write" | "identity-gate";

@@ -32,6 +32,17 @@ type SavedDecisionReads = Readonly<{
   timelineEvents: { get(eventId: string, runId: string): { cursor: number } | undefined };
 }>;
 
+function savedDecisionText(taskId: string, exact: boolean) {
+  const record = PARKED_WRITE_RECORDS[taskId];
+  return {
+    title: record === undefined ? "Did the write save?" : `Did the ${record.record} save in ${record.system}?`,
+    option: { id: "saved", label: record === undefined ? "Saved" : `Saved in ${record.system}`,
+      hint: exact ? "The operator answered Saved. Relay verified the selected transaction number."
+        : "Confirmed by the operator. Relay found one matching record but did not prove that this run made it.",
+      send: { via: "command", family: "run", type: "recheck-write" } } as const,
+  };
+}
+
 function answeredWrite(repositories: SavedDecisionReads, intent: Extract<WriteIntentRecord, { status: "committed" }>,
   operatorName: () => string) {
   const { resolution, writeIntentId, taskId } = intent;
@@ -47,14 +58,10 @@ function answeredWrite(repositories: SavedDecisionReads, intent: Extract<WriteIn
   if (publication === undefined) throw new Error("SAVE_DECISION_PUBLICATION_MISSING");
   const event = timelineEvents.get(publication.timeline.eventId, intent.runId);
   if (event === undefined) throw new Error("SAVE_DECISION_ORDER_MISSING");
-  const record = PARKED_WRITE_RECORDS[taskId];
-  const option = { id: "saved", label: record === undefined ? "Saved" : `Saved in ${record.system}`,
-    hint: exact ? "The operator answered Saved. Relay verified the selected transaction number."
-      : "Confirmed by the operator. Relay found one matching record but did not prove that this run made it.",
-    send: { via: "command", family: "run", type: "recheck-write" } } as const;
+  const { title, option } = savedDecisionText(taskId, exact);
   const decision: RunDecisionWire = {
     type: audit.writeResolution.parkedCode === "unknown" ? "write-unknown" : "write-parked",
-    title: record === undefined ? "Did the write save?" : `Did the ${record.record} save in ${record.system}?`,
+    title,
     options: [option],
     answer: decisionAnswerer(commands, operatorName)(command.commandId, option, resolution.resolvedAt),
   };

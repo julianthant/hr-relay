@@ -16,6 +16,8 @@ import {
   WriteAuthorityReasonSchema,
   WriteAttemptRecordSchema,
   WriteIntentRecordSchema,
+  type WriteAttemptRecord,
+  type WriteIntentRecord,
   ParkedWriteResolutionBindingSchema,
   ParkedWriteRecheckSchema,
 } from "../../../rules/write-safety/write-safety.js";
@@ -115,13 +117,21 @@ export const AtomicWriteCommitInputSchema = z.strictObject({
     if (input.transaction[field] !== input.committedSpan[field]) context.addIssue({ code: "custom", message: `atomic confirmation ${field} mismatch` });
   }
 });
+function matchesReportAttempt(report: { attempt: WriteAttemptRecord; transaction: z.output<typeof LedgerEntryPayloadSchema> },
+  intent: Extract<WriteIntentRecord, { status: "committed" }>): boolean {
+  const { attempt, transaction } = report;
+  return attempt.writeIntentId === intent.writeIntentId && attempt.writeAttemptId === intent.currentAttemptId
+    && attempt.generation === intent.generation && attempt.runId === transaction.runId && attempt.runAttempt === transaction.attempt;
+}
+
 export const AtomicWriteCommitReportSchema = z.strictObject({
   state: z.literal("committed"), intent: WriteIntentRecordSchema, attempt: WriteAttemptRecordSchema,
   transaction: LedgerEntryPayloadSchema, committedSpan: WriteCommittedSpanOutboxPayloadSchema,
 }).superRefine((report, context) => {
   const intent = report.intent;
   if (intent.status !== "committed") {
-    context.addIssue({code:"custom",message:"atomic report requires a committed intent"});return;
+    context.addIssue({code:"custom",message:"atomic report requires a committed intent"});
+    return;
   }
   const outcome = report.attempt.outcome;
   const ordinary = outcome.state === "committed" && outcome.confirmedAt === intent.confirmedAt
@@ -132,9 +142,7 @@ export const AtomicWriteCommitReportSchema = z.strictObject({
   if ((!ordinary && !resolved) || !AtomicWriteCommitInputSchema.safeParse({writeIntentId:intent.writeIntentId,
     generation:intent.generation,completionProof:intent.completionProof,confirmedAt:intent.confirmedAt,
     outcome:report.committedSpan.outcome,transaction:report.transaction,committedSpan:report.committedSpan}).success
-    || report.attempt.writeIntentId !== intent.writeIntentId || report.attempt.writeAttemptId !== intent.currentAttemptId
-    || report.attempt.generation !== intent.generation || report.attempt.runId !== report.transaction.runId
-    || report.attempt.runAttempt !== report.transaction.attempt) context.addIssue({code:"custom",message:"atomic report exact evidence mismatch"});
+    || !matchesReportAttempt(report, intent)) context.addIssue({code:"custom",message:"atomic report exact evidence mismatch"});
 });
 
 export const ResolvedParkedWriteCommitInputSchema = z.strictObject({

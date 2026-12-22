@@ -6,6 +6,11 @@ import { projectDecision } from "../../decisions/project-decision.js";
 export const READ_BACK_CHECK_KEY = "read-back-check-again";
 export const SAVED_ANSWER_KEY = "confirm-write-saved";
 
+function savedChoiceHint(action: ActionDescriptorWire | undefined, record: ParkedWriteRecord | undefined, hasTransactionId: boolean) {
+  if (action?.detail === SAVED_STAYS_PARKED_HINT || record?.savedStaysParked === true) return { hint: SAVED_STAYS_PARKED_HINT };
+  return hasTransactionId ? { hint: "Relay verifies this number first." } : {};
+}
+
 export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCode: string; readBack: boolean; acceptsTransactionId: boolean; recordId?: string; system?: string }>,
   actions: readonly ActionDescriptorWire[]): RunDecisionWire {
   const find = (command: string) => actions.find(action => action.kind === "command" && action.command === command);
@@ -15,8 +20,7 @@ export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCod
   const saved = actions.find(action => action.key === SAVED_ANSWER_KEY);
   const record = PARKED_WRITE_RECORDS[parked.taskId];
   const transaction = parked.acceptsTransactionId ? { kind: "text" as const, label: "Transaction number", placeholder: "T00000000", pattern: "^T\\d+$" } : undefined;
-  const savedHint = saved?.detail === SAVED_STAYS_PARKED_HINT || record?.savedStaysParked === true ? { hint: SAVED_STAYS_PARKED_HINT }
-    : transaction !== undefined ? { hint: "Relay verifies this number first." } : {};
+  const savedHint = savedChoiceHint(saved, record, transaction !== undefined);
   if (parked.readBack) {
     const system = record?.system ?? parked.system;
     return projectDecision("read-back-failed", [

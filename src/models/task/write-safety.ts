@@ -149,7 +149,7 @@ export const WriteSafetyRuntimeSchema = z.strictObject({
   savedRecovery: z.strictObject({
     membership: z.literal("complete-and-stable"),
     identify: RuntimeFunctionSchema,
-    observations: z.array(z.strictObject({ schema: RuntimeZodTypeSchema, identify: RuntimeFunctionSchema })).optional(),
+    observations: z.array(z.strictObject({ schema: RuntimeZodTypeSchema, identify: RuntimeFunctionSchema })).readonly().optional(),
   }).optional(),
   currentPresence: z.strictObject({
     scope: z.enum(["every-reuse", "prior-run"]),

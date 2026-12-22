@@ -8,6 +8,7 @@ import { availableSections, buildRunDetail, buildRunSection, readRunPanel, resol
 import { projectRunLogs } from "../../../../src/dashboard/state/run-wiring-adapter.js";
 import { ParkedWriteDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
 import { RepeatOccurrenceSchema, repeatOccurrenceKey } from "../../../../src/models/run/rerun.js";
+import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { CommandRequestSchema, SavedWriteAnswerRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-authority-reason.js";
@@ -339,8 +340,12 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
     assert.ok(accepted.state === "accepted" && accepted.request.type === "recheck-write");
     assert.equal(accepted.request.payload.operatorConfirmedSaved, true);
     assert.deepEqual(resolveSavedWriteAnswer(depsOf(w), answer, accepted.request), accepted);
-    assert.equal(resolveSavedWriteAnswer(depsOf(w), { ...answer, target: { ...answer.target, expectedVersion: 3 } }, undefined).state, "refused");
-    assert.equal(resolveSavedWriteAnswer(depsOf(w), { ...answer, target: { ...answer.target, intentGeneration: 2 } }, undefined).state, "refused");
+    assert.equal(resolveSavedWriteAnswer(depsOf(w), {
+      ...answer, target: { ...answer.target, expectedVersion: PositiveIntSchema.parse(3) },
+    }, undefined).state, "refused");
+    assert.equal(resolveSavedWriteAnswer(depsOf(w), {
+      ...answer, target: { ...answer.target, intentGeneration: PositiveIntSchema.parse(2) },
+    }, undefined).state, "refused");
     assert.equal(resolveSavedWriteAnswer(depsOf(w), { ...answer, payload: { ...answer.payload, transactionId: "T123456" } }, undefined).state, "refused");
   });
 

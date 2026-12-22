@@ -105,22 +105,27 @@ function bindRealTransaction(context: WriteSequencerContext) {
 
 type RealTransaction = ReturnType<typeof bindRealTransaction>;
 
+function parkedResolution(deps: AdmissionDeps, { run, node, commitContract }: RealTransaction) {
+  const recheck = requestedParkedWriteRecheck(deps.authority.authority, run, node);
+  return { recheck, savedAnswer: recheck?.savedAnswer,
+    absenceOperator: recheck?.command.type === "resolve-write-absent" ? recheck.command.requestedBy : undefined,
+    payPathRecheck: commitContract.id === "ucpath/submit-paypath-work-study" && recheck?.command.type === "recheck-write" };
+}
+
 function readAdmission(deps: AdmissionDeps, input: RealTransaction) {
-  const { run, node, commitContract, envelope } = input;
+  const { node, commitContract, envelope } = input;
   const storedCheckpoint = readRunCheckpoint(deps.authority.authority, envelope, String(node.id));
   const sourceBound = envelope.continuation !== undefined && storedCheckpoint !== undefined && storedCheckpoint.runId !== envelope.runId
     ? undefined : envelope.sourceBound;
   const replaysCommittedOutcome = storedCheckpoint !== undefined && (sourceBound === undefined || storedCheckpoint.runId === envelope.runId);
-  const recheck = requestedParkedWriteRecheck(deps.authority.authority, run, node);
-  const absenceOperator = recheck?.command.type === "resolve-write-absent" ? recheck.command.requestedBy : undefined;
-  const savedAnswer = recheck?.savedAnswer;
-  const payPathRecheck = commitContract.id === "ucpath/submit-paypath-work-study" && recheck?.command.type === "recheck-write";
+  const resolution = parkedResolution(deps, input);
+  const { payPathRecheck, absenceOperator, savedAnswer } = resolution;
   if (!payPathRecheck && absenceOperator === undefined && !replaysCommittedOutcome && envelope.buildId !== currentBuildId()) {
     throw new TaskError(commitContract.id, "WRITE_BUILD_CHANGED",
-      "Relay was updated after this run was approved. Saved cannot confirm a write parked by an earlier build. "
-        + "Retry the run to approve its write under this version.");
+      savedAnswer === true ? "Saved cannot confirm a write parked by an earlier Relay build."
+        : "Relay was updated after this run was approved. Retry the run to approve its write under this version.");
   }
-  return { ...input, sourceBound, replay: replaysCommittedOutcome ? storedCheckpoint : undefined, recheck, savedAnswer, absenceOperator, payPathRecheck };
+  return { ...input, sourceBound, replay: replaysCommittedOutcome ? storedCheckpoint : undefined, ...resolution };
 }
 
 type Admission = ReturnType<typeof readAdmission>;

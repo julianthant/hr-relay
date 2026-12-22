@@ -40,6 +40,11 @@ function transactionAccepted({ action, context }: ComposeInput): boolean {
   return context.transactionId === undefined || action.command === "recheck-write" && context.parkedWrite?.acceptsTransactionId === true;
 }
 
+function parseSavedAnswer(request: unknown, reason: string): ComposedCommand {
+  const answer = SavedWriteAnswerRequestSchema.safeParse(request);
+  return answer.success ? ready(answer.data) : refused(reason);
+}
+
 export function composeWriteDecision(input: ComposeInput): ComposedCommand {
   const { action, target, context, envelope } = input;
   const parked = context.parkedWrite, write = action.writeTarget;
@@ -59,7 +64,5 @@ export function composeWriteDecision(input: ComposeInput): ComposedCommand {
       ...(context.transactionId === undefined ? {} : { transactionId: context.transactionId.trim() }) },
   };
   const reason = "The parked-write answer is invalid. Check the transaction number.";
-  if (!saved) return parsedCommand(request, reason);
-  const answer = SavedWriteAnswerRequestSchema.safeParse(request);
-  return answer.success ? ready(answer.data) : refused(reason);
+  return saved ? parseSavedAnswer(request, reason) : parsedCommand(request, reason);
 }

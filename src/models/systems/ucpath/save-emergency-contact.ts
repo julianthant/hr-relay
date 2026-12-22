@@ -19,7 +19,8 @@ export const UcpathSaveEmergencyContact = defineTaskContract({
   errorCodes: ["CONTACT_SAVE_UNAVAILABLE", "saved-effect-mismatch", ...UCPATH_CONTACT_REFUSAL_CODES], subject: { ...subject, requiredAt: "after-prepare-before-fence" }, scenarios: writeScenarios,
   writeSafety: {
     savedRecovery: { membership: "complete-and-stable",
-      identify: ({ emplId, effect }: z.output<typeof UcpathContactEffectProofSchema>) => ["ucpath", "emergency-contact", emplId, contactEffectIdentity(effect)],
+      identify: ({ emplId, effect }: z.output<typeof UcpathContactEffectProofSchema>): SavedRecordIdentity =>
+        ["ucpath", "emergency-contact", emplId, contactEffectIdentity(effect)],
       observations: [
         savedObservationSource(UcpathContactReadOutputSchema, output => identifyContacts(output.contacts)),
         savedObservationSource(UcpathReadContactsWithOtherPhones.output, output => identifyContacts(output.contacts)),

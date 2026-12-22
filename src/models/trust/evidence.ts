@@ -153,9 +153,6 @@ export const RunEvidenceReceiptSchema = z.strictObject({
   ));
   const unresolved = unresolvedMandatoryFact || unresolvedMandatoryVerification;
   const attested = receipt.actions.some(action => action.proved?.proofSource === "operator-attestation");
-  if (receipt.result === "operator-confirmed" && (!attested || receipt.confidence !== "partial")) {
-    context.addIssue({ code: "custom", path: ["result"], message: "operator-confirmed requires operator evidence and partial confidence" });
-  }
   if (receipt.result === "verified-done") {
     if (receipt.confidence !== "verified" || attested) context.addIssue({ code: "custom", path: ["confidence"], message: "verified-done requires independent verification" });
     if (unresolved) {
@@ -174,6 +171,10 @@ export const RunEvidenceReceiptSchema = z.strictObject({
     }
   }
 }).superRefine((receipt, context) => {
+  if (receipt.result === "operator-confirmed"
+    && (receipt.confidence !== "partial" || !receipt.actions.some(action => action.proved?.proofSource === "operator-attestation"))) {
+    context.addIssue({ code: "custom", path: ["result"], message: "operator-confirmed requires operator evidence and partial confidence" });
+  }
   if (receipt.result === "failed" && receipt.failure.state !== "present") {
     context.addIssue({ code: "custom", path: ["failure"], message: "failed receipts require a failure id" });
   }
