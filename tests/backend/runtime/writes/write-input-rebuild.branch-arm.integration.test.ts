@@ -13,6 +13,7 @@ import type { AuthorityDatabase } from "../../../support/helpers/synthetic-stora
 
 const { cleanup, roundTrip, parkedIntent, resolutionCommand } = createParkedWriteRoundTripTestWorld();
 const OTHER_EID = "10000002";
+const EARLIER_RUN_ID = "cccccccc-8888-4000-8000-888800000000";
 const receipt = { transactionId: "T123456", documentNumber: WRITE_FIXTURE_EID };
 afterEach(cleanup);
 
@@ -23,7 +24,7 @@ function control(h: Awaited<ReturnType<typeof roundTrip>>, type: "pause" | "resu
     source: "dashboard", family: "run", type, target: { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: run.version } }).state, "applied");
 }
 
-async function branchWorld({ formerReads = true, changesAfterPause = false, omitRoute = false } = {}) {
+async function branchWorld({ formerReads = true, changesAfterPause = false, omitRoute = false, earlierFormer = false } = {}) {
   const route: { arm: "current" | "former"; onRead?: () => void } = { arm: "current" };
   const { commit, descriptor } = branchWriteFixture(() => route.arm,
     changesAfterPause ? { current: OTHER_EID, former: WRITE_FIXTURE_EID } : { current: WRITE_FIXTURE_EID, former: OTHER_EID },
@@ -34,6 +35,14 @@ async function branchWorld({ formerReads = true, changesAfterPause = false, omit
     h.world.commitThrows = new Error("browser crashed mid-click");
     assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
   };
+  if (earlierFormer) {
+    route.arm = "former";
+    h.enqueue(EARLIER_RUN_ID);
+    h.world.probeResults.push({ state: "unknown", reason: "offline", observedAt: WRITE_FIXTURE_NOW });
+    await h.resume();
+    assert.equal(h.database.authority.runs.get(EARLIER_RUN_ID)?.lifecycle.state, "terminal");
+    route.arm = "current";
+  }
   if (changesAfterPause) {
     route.onRead = () => {
       delete route.onRead;
@@ -44,7 +53,7 @@ async function branchWorld({ formerReads = true, changesAfterPause = false, omit
     assert.equal(h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID)?.pause?.state, "paused");
     route.arm = "former";
     control(h, "resume");
-  } else h.enqueue(undefined, 1, omitRoute ? StepOmissionsSchema.parse([{ step: "route", facts: {} }]) : undefined);
+  } else h.enqueue(undefined, earlierFormer ? 2 : 1, omitRoute ? StepOmissionsSchema.parse([{ step: "route", facts: {} }]) : undefined);
   await failSave();
   const intent = parkedIntent(h.database);
   const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
@@ -141,6 +150,13 @@ describe("a write that depends on a branch step", () => {
     const world = await branchWorld({ formerReads: false, changesAfterPause: true });
     const { h: { database: { authority: { runCheckpoints } } }, run: { envelope: { workflow, itemId, attempt } } } = world;
     assert.equal(runCheckpoints.listByAttempt(workflow, itemId, "current-read", attempt).length, 1);
+    assert.throws(() => rebuild(world), refusedAs("missing-evidence", "original-attempt-branch-unproved:route"));
+  });
+
+  it("refuses a recorded arm when an earlier run left a result in the other arm", async () => {
+    const world = await branchWorld({ earlierFormer: true });
+    const { h: { database: { authority: { runCheckpoints } } }, run: { envelope: { workflow, itemId } } } = world;
+    assert.equal(runCheckpoints.latest(workflow, itemId, "former-read")?.runId, EARLIER_RUN_ID);
     assert.throws(() => rebuild(world), refusedAs("missing-evidence", "original-attempt-branch-unproved:route"));
   });
 

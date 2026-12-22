@@ -230,13 +230,14 @@ function branchOutput(context: RebuildContext, attempt: OriginalAttempt, branch:
   return { selected: taken[0] };
 }
 
-function alwaysRecordsBeforeSave({ descriptor, node, nodesById, run }: RebuildContext, target: string): boolean {
+function alwaysRecordsBeforeSave({ repositories, descriptor, node, nodesById, run }: RebuildContext, target: string): boolean {
   const order = [...nodesById.keys()];
   const step = nodesById.get(target);
   if (step?.kind !== "transaction" && (step?.kind !== "task" || step.when !== undefined)) return false;
   if (order.indexOf(target) > order.indexOf(String(node.id))) return false;
   const omitted = new Set(run.envelope.stepOmissions?.filter(entry => entry.workflow === undefined).map(entry => entry.step));
   if (descriptor.stepOmissions.some(spec => omitted.has(spec.step) && spec.skips?.includes(target))) return false;
+  if (readRunCheckpoint(repositories, run.envelope, target) !== undefined) return false;
   const routed = new Set([...nodesById.values()].flatMap(entry => entry.kind === "branch" ? Object.values(entry.cases).flat().map(String) : []));
   const upstream = new Set(step.dependsOn.map(String));
   for (const id of upstream) nodesById.get(id)?.dependsOn.forEach(dependency => upstream.add(String(dependency)));

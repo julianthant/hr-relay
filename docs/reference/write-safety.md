@@ -354,9 +354,9 @@ operator as the source of the confirmation. Its rules are:
   delegation and must have settled before the fence.
   A branch dependency takes the arm that the original attempt ran. The fenced write proves its own arm.
   Otherwise exactly one arm must have a checkpoint from before the fence for the same run, attempt and
-  contract, and every other arm must have a step that always records a checkpoint before the write. In
-  all other cases the write parks. Not saved never uses a branch dependency: the write stays parked
-  without a read.
+  contract. Every other arm must have an unconditional step that has no stored result from this run or
+  an earlier one, because only such a step always records a checkpoint before the write. In all other
+  cases the write parks. Not saved never uses a branch dependency: the write stays parked without a read.
 - No match, several matches, or a partial, capped, conflicting or unreadable result parks.
 - The first fence for an always-probed contract establishes that the pre-write read found absence.
   The pre-write reader refuses ambiguous and unknown results and admission records a present result
