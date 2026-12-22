@@ -15,17 +15,19 @@ export function useRecordsQuery() {
   const [initial] = useState<NonNullable<typeof selection>>(() => ({ month: today.slice(0, 7), from: today, to: today }));
   const { month, from, to, workflow, outcome } = selection ?? initial;
   const saved = useMemo(() => ({ month, from, to, workflow, outcome }), [month, from, to, workflow, outcome]);
-  const saveDefault = useCallback(() => setSaved(current => current ?? saved), [saved, setSaved]);
+  const saveDefault = useCallback(() => setSaved(current => current ?? initial), [initial, setSaved]);
   const [local, setLocal] = useState<{ saved: typeof saved; query: DailyRecordsQuery }>();
-  const query: DailyRecordsQuery = local?.saved === saved ? local.query : saved;
+  const draft: DailyRecordsQuery = local?.saved === saved ? local.query : saved;
+  const query = useMemo<DailyRecordsQuery>(() => ({
+    month: draft.month, from: draft.from, to: draft.to, workflow: draft.workflow, outcome: draft.outcome,
+    offset: draft.offset, selectionDigest: draft.selectionDigest,
+  }), [draft.month, draft.from, draft.to, draft.workflow, draft.outcome, draft.offset, draft.selectionDigest]);
   const change = (patch: Partial<typeof saved>) => {
     const { offset: _offset, selectionDigest: _digest, ...selection } = query;
     const next = { ...selection, ...patch };
     const parsed = DailyRecordsViewSchema.safeParse(next);
-    if (parsed.success) {
-      setLocal(undefined);
-      setSaved(parsed.data);
-    } else setLocal({ saved, query: next });
+    setLocal({ saved, query: parsed.success ? parsed.data : next });
+    if (parsed.success) setSaved(parsed.data);
   };
   const page = (offset: number, selectionDigest: DailyRecordsQuery["selectionDigest"]) =>
     setLocal({ saved, query: { ...saved, offset, selectionDigest } });

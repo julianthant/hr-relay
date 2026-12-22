@@ -426,3 +426,33 @@ it("uses the unavailable label for a row whose workflow is missing from the serv
     vi.unstubAllGlobals();
   }
 });
+
+it("accepts the server's day when the dashboard clock is one day behind", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const { client } = sheetsStoryServer();
+  const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query));
+  const clock = createServedClock("2026-12-20T20:00:00Z");
+  const dates = () => [...host.querySelectorAll<HTMLInputElement>('input[type="date"]')];
+  setupRecordsDom();
+  try {
+    await act(async () => root.render(createElement(DashboardClientProvider, { client: { ...client, dailyRecords },
+      children: createElement(ServedClockContext.Provider, { value: clock }, createElement(TooltipProvider, null, createElement(DailyRecords))),
+    })));
+    assert.equal(dailyRecords.mock.lastCall?.[0].to, "2026-12-20");
+    await vi.waitFor(() => assert.deepEqual(dates().map(input => input.max), ["2026-12-21", "2026-12-21"]));
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(dates()[1], "2026-12-21");
+      dates()[1]?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    assert.equal(dailyRecords.mock.lastCall?.[0].to, "2026-12-21");
+    assert.doesNotMatch(host.textContent ?? "", /Choose dates through today/u);
+    await act(async () => [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === "Today (Pacific)")?.click());
+    assert.equal(dailyRecords.mock.lastCall?.[0].from, "2026-12-21");
+    assert.equal(dailyRecords.mock.lastCall?.[0].to, "2026-12-21");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

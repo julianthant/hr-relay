@@ -38,6 +38,14 @@ async function editInput(input: HTMLInputElement | null, value: string) {
   });
 }
 
+async function travel(move: () => void) {
+  await act(async () => {
+    const arrived = new Promise<void>(resolve => window.addEventListener("popstate", () => resolve(), { once: true }));
+    move();
+    await arrived;
+  });
+}
+
 async function clickButton(host: ParentNode, label: string) {
   const control = [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === label);
   if (!control) throw new Error(`Missing button ${label}`);
@@ -101,6 +109,7 @@ it("returns from Logs to the same Records filters with a fresh first page", asyn
     await act(async () => outcome.click());
     const saved = { ...selection, outcome: "failed" };
     expect(view()).toMatchObject({ spreadsheetsView: "records", dailyRecords: saved });
+    expect(dailyRecords).toHaveBeenCalledTimes(3);
     expect(params().get("view")).not.toContain(RECORD_DIGEST);
     expect(window.location.search).not.toContain("Synthetic");
     await clickButton(host, "Open Logs");
@@ -160,6 +169,15 @@ it.each(["references", "records"] as const)("keeps default Records dates after o
     expect.soft(view()?.dailyRecords).toEqual(defaultQuery);
     await vi.waitFor(() => expect(dailyRecords).toHaveBeenCalledTimes(2));
     expect(dailyRecords.mock.lastCall?.[0]).toEqual(defaultQuery);
+    if (spreadsheetsView === "references") {
+      await travel(() => window.history.back());
+      await vi.waitFor(() => expect(view()?.spreadsheetsView).toBe("references"));
+      await travel(() => window.history.forward());
+      await vi.waitFor(() => expect(view()?.spreadsheetsView).toBe("records"));
+      expect(view()?.dailyRecords).toEqual(defaultQuery);
+      await vi.waitFor(() => expect(dailyRecords).toHaveBeenCalledTimes(3));
+      expect(dailyRecords.mock.lastCall?.[0]).toEqual(defaultQuery);
+    }
   } finally {
     monotonic.mockRestore();
     await act(async () => root.unmount());
@@ -212,6 +230,9 @@ it("keeps a pending download, the second page and a date draft when Settings sea
     await vi.waitFor(() => expect(host.textContent).toContain("101–101 of 101"));
     await clickButton(host, "Export range");
     expect(host.textContent).toContain("Preparing download…");
+    const previous = [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === "Previous page");
+    expect(previous?.getAttribute("aria-disabled")).toBe("true");
+    await clickButton(host, "Previous page");
     const search = host.querySelector<HTMLInputElement>('[aria-label="Search settings"]');
     await editInput(search, "display");
     expect(view()?.settingsQuery).toBe("display");
@@ -258,6 +279,65 @@ it.each(["linked", "typed"] as const)("explains a %s future Records date without
     await vi.waitFor(() => expect(alert()?.textContent).toBe("Choose dates through today (Pacific)."));
     expect(alert()?.querySelector("button")).toBeNull();
     expect(dailyRecords).toHaveBeenCalledTimes(input === "linked" ? 0 : 1);
+    await clickButton(host, "Today (Pacific)");
+    await vi.waitFor(() => expect(dailyRecords.mock.lastCall?.[0]).toMatchObject({ from: "2026-12-21", to: "2026-12-21" }));
+    expect(alert()).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+    window.history.replaceState(null, "", "/");
+  }
+});
+
+it.each([["From (Pacific)", 0, "from"], ["To (Pacific)", 1, "to"]] as const)("keeps a date typed into %s and reads it once", async (_label, index, field) => {
+  const transport = recordsTransport();
+  const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query));
+  const host = document.body.appendChild(document.createElement("div"));
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
+  const root = await mountSpreadsheets({ spreadsheetsView: "records", dailyRecords: selection }, { ...transport, dailyRecords }, host);
+  try {
+    await vi.waitFor(() => expect(dailyRecords).toHaveBeenCalledTimes(1));
+    const input = host.querySelectorAll<HTMLInputElement>('input[type="date"]')[index];
+    if (!input) throw new Error("Missing date input");
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "2026-11-20");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(input.value).toBe("2026-11-20");
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const changed = { ...selection, [field]: "2026-11-20" };
+    await act(async () => {});
+    await vi.waitFor(() => expect(view()?.dailyRecords).toEqual(changed));
+    expect(input.value).toBe("2026-11-20");
+    expect(dailyRecords).toHaveBeenCalledTimes(2);
+    expect(dailyRecords.mock.lastCall?.[0]).toEqual(changed);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+    window.history.replaceState(null, "", "/");
+  }
+});
+
+it("starts from today's dates when Records is opened again from References", async () => {
+  const transport = recordsTransport();
+  const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query));
+  const host = document.body.appendChild(document.createElement("div"));
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
+  const root = await mountSpreadsheets({ spreadsheetsView: "records", dailyRecords: selection }, { ...transport, dailyRecords }, host);
+  try {
+    await vi.waitFor(() => expect(dailyRecords).toHaveBeenCalledTimes(1));
+    for (const value of ["references", "records"]) {
+      const radio = host.querySelector<HTMLInputElement>(`input[type="radio"][value="${value}"]`);
+      if (!radio) throw new Error(`Missing ${value} view switch`);
+      await act(async () => radio.click());
+    }
+    const today = { month: "2026-12", from: "2026-12-21", to: "2026-12-21" };
+    await vi.waitFor(() => expect(view()?.dailyRecords).toEqual(today));
+    expect(dailyRecords.mock.lastCall?.[0]).toEqual(today);
+    expect(dailyRecords).toHaveBeenCalledTimes(2);
   } finally {
     await act(async () => root.unmount());
     host.remove();

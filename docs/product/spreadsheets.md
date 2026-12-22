@@ -30,7 +30,8 @@ evidence and unverified identity. The worksheet explains why a person's name is 
 a job is available, Records shows the position number or employment record number with its leading zeros.
 
 Rows are grouped by workflow and person within each page. Expand a row for evidence or open the run
-in Logs. Back returns to the same Records filters, even if the Pacific date has changed. An
+in Logs. Back returns to the same Records filters, even if the Pacific date has changed. Opening
+Records from References starts from today again. An
 unreadable-run alert gives the short run ID and the workflow label when available. Open the run's Logs to investigate, then choose Retry or
 Refresh selection after a failed export. If Records changes while you page or export, refresh the
 selection before trying again.

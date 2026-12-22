@@ -2,7 +2,7 @@ import type { ComponentProps } from "react";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
 import { Banner, Button, DialogBody, KeyValueList, MetaLine } from "../../ds/ui.js";
-import { SYSTEM_NAME } from "../shared/status/system-chip-model.js";
+import { SYSTEM_NAME } from "../../../models/dashboard/status-vocabulary.js";
 import type { RunCheckRow } from "./run-checks-model.js";
 import { RunChecksStage } from "./run-checks.js";
 import type { RunDialogView } from "./run-dialog-view.js";

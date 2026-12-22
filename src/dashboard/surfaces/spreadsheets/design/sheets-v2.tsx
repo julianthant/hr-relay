@@ -110,8 +110,12 @@ function References({ onOpenRun }: { onOpenRun?: (runId: string, partitionDay: s
 
 export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionDay: string) => void }) {
   const [view, setView] = useViewState("spreadsheetsView", "references");
+  const [, setRecordsDates] = useViewState("dailyRecords", undefined, "replace");
   return <>
-    <div><SegmentedChoice label="Spreadsheets view" hideLabel value={view} onChange={setView}
+    <div><SegmentedChoice label="Spreadsheets view" hideLabel value={view} onChange={value => {
+      if (value === "records") setRecordsDates(undefined);
+      setView(value);
+    }}
       options={[{ value: "references", label: "References" }, { value: "records", label: "Records" }]} /></div>
     <div hidden={view !== "references"} inert={view !== "references"}><References onOpenRun={onOpenRun} /></div>
     {view === "records" && <DailyRecords onOpenRun={onOpenRun} />}

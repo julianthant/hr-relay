@@ -16,6 +16,8 @@ type Snapshot = { value?: DailyRecordsWire; loading: boolean; failure?: RecordsF
 type RecordsOwner = { client: DashboardClient; readOnly: string | undefined };
 type ExportChoice = Pick<DailyRecordsExportRequest, "scope" | "format">;
 
+const laterDay = (day: string, other = day) => other > day ? other : day;
+
 function recordsFailure(error: unknown): RecordsFailure {
   if (error instanceof DashboardClientError && error.kind === "http") {
     if (error.code === "SECTION_UNAVAILABLE" && error.message === DAILY_RECORDS_EXPORT_EMPTY) return { kind: "empty" };
@@ -112,21 +114,23 @@ export function useDailyRecords() {
   const client = useDashboardClient();
   const authority = useDashboardCommandBinding()?.authority.epoch;
   const readOnly = useDashboardReadOnlyReason();
-  const { query, today, change, page: setPage, saveDefault } = useRecordsQuery();
+  const { query, today: clockDay, change, page: setPage, saveDefault } = useRecordsQuery();
   const parsed = DailyRecordsQuerySchema.safeParse(query);
-  const future = query.to > today || query.from > today;
-  const valid = parsed.success && !future;
   const owner = useMemo(() => ({ client, authority, readOnly }), [client, authority, readOnly]);
+  const catalog = useRef<{ storeOwner: unknown; value: DailyRecordsWire } | undefined>(undefined);
+  if (catalog.current?.storeOwner !== owner) catalog.current = undefined;
+  const checkDay = laterDay(clockDay, catalog.current?.value.today);
+  const future = query.to > checkDay || query.from > checkDay;
+  const valid = parsed.success && !future;
   const store = useMemo(() => createRecordsRead(owner, valid ? query : undefined), [owner, query, valid]);
   const subscribe = useCallback((listener: () => void) => {
     saveDefault();
     return store.subscribe(listener);
   }, [saveDefault, store]);
   const snapshot = useSyncExternalStore(subscribe, store.snapshot, store.snapshot);
-  const catalog = useRef<{ storeOwner: unknown; value: DailyRecordsWire } | undefined>(undefined);
-  if (catalog.current?.storeOwner !== owner) catalog.current = undefined;
   if (snapshot.value) catalog.current = { storeOwner: owner, value: snapshot.value };
   const metadata = catalog.current?.storeOwner === owner ? catalog.current.value : undefined;
+  const today = laterDay(clockDay, metadata?.today);
   const page = (offset: number) => {
     if (!snapshot.loading && !snapshot.failure && snapshot.exportFailure?.kind !== "stale" && snapshot.value) {
       setPage(offset, snapshot.value.selectionDigest);

@@ -2,7 +2,7 @@ import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../m
 import type { DashboardDayWire } from "../../../models/dashboard/projection.js";
 import type { QueueSurfaceWire } from "../shell/shell-model.js";
 import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
-import { SYSTEM_NAME } from "../shared/status/system-chip-model.js";
+import { SYSTEM_NAME } from "../../../models/dashboard/status-vocabulary.js";
 import { workerBrowserView, workerDirectiveNote, workerElapsedSeconds, type WorkerBrowserSlot } from "./session-panel-model.js";
 import { formatDuration } from "../../lib/date-format.js";
 

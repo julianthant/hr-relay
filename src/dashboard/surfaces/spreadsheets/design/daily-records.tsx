@@ -54,7 +54,7 @@ function RecordFilters({ model }: { model: DailyRecordsViewModel }) {
       <ChoicePicker label="Result" value={query.outcome ?? ""} options={[{ value: "", label: "All results" },
         ...DailyRecordSchema.shape.outcome.options.map(value => ({ value, label: DAILY_RECORD_RESULT_LABELS[value] }))]}
         onChange={value => change({ outcome: value === "" ? undefined : DailyRecordSchema.shape.outcome.parse(value) })} />
-      {metadata && <Button size="sm" onClick={() => change({ month: today.slice(0, 7), from: today, to: today })}>Today (Pacific)</Button>}
+      <Button size="sm" onClick={() => change({ month: today.slice(0, 7), from: today, to: today })}>Today (Pacific)</Button>
     </div>
   </div>;
 }
@@ -101,10 +101,11 @@ function RecordTotals({ value, stale }: { value: NonNullable<DailyRecordsViewMod
 }
 
 function RecordsGrid({ model, onOpenRun }: { model: DailyRecordsViewModel; onOpenRun?: OpenRun }) {
-  const { value, loading, failure, exportFailure } = model.snapshot;
+  const { value, loading, failure, exporting, exportFailure } = model.snapshot;
   if (!value) return null;
   const { rows, offset, nextOffset, coverage } = value;
   const stale = loading || Boolean(failure) || exportFailure?.kind === "stale";
+  const locked = stale || exporting;
   const first = Math.max(0, offset - DAILY_RECORDS_PAGE_SIZE);
   return <div className="flex min-w-0 flex-col gap-2">
     <RecordTotals value={value} stale={stale} />
@@ -124,11 +125,11 @@ function RecordsGrid({ model, onOpenRun }: { model: DailyRecordsViewModel; onOpe
       </Table>
     </div>}
     {rows.length > 0 && <div className="flex flex-wrap items-center gap-2 text-body">
-      <Button size="sm" className="aria-disabled:opacity-45" aria-disabled={stale || offset === 0} onClick={() => {
-        if (!stale && offset > 0) model.page(first);
+      <Button size="sm" className="aria-disabled:opacity-45" aria-disabled={locked || offset === 0} onClick={() => {
+        if (!locked && offset > 0) model.page(first);
       }}>Previous page</Button>
-      <Button size="sm" className="aria-disabled:opacity-45" aria-disabled={stale || nextOffset === null} onClick={() => {
-        if (!stale && nextOffset !== null) model.page(nextOffset);
+      <Button size="sm" className="aria-disabled:opacity-45" aria-disabled={locked || nextOffset === null} onClick={() => {
+        if (!locked && nextOffset !== null) model.page(nextOffset);
       }}>Next page</Button>
     </div>}
   </div>;

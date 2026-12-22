@@ -672,7 +672,9 @@ unverified identities, older evidence, and identified people whose labels are un
 a row for attempt and retry evidence or open Logs at the served run partition.
 
 The URL retains the selected view, workflow, month, dates and result for Back from Logs. Records
-saves its initial dates in its own history entry. Paging and download authority stay in memory.
+saves its initial dates in its own history entry, and opening Records from References starts
+from today again. Today is the later of the dashboard clock's Pacific day and the server's day.
+Paging and download authority stay in memory. A pending download disables paging.
 Changing Records filters invalidates paging and downloads. Settings search leaves them intact. A stale digest
 keeps the previous results marked and disables paging, Logs navigation and exports until the
 operator refreshes. An unreadable run failure displays the short run ID and the workflow label

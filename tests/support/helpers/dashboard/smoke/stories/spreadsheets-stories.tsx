@@ -131,7 +131,7 @@ const chooseFailed = async (page: Page): Promise<void> => {
 };
 
 const chooseWorkbook = async (page: Page): Promise<void> => {
-  await page.getByRole("button", { name: "Today (Pacific)" }).waitFor();
+  await page.getByText(/distinct identified|Couldn’t load records/).first().waitFor();
   await page.getByRole("button", { name: "All workflows Workflow workbook" }).press("Enter");
   await page.getByRole("menuitemradio", { name: "Person Lookup" }).press("Enter");
 };
