@@ -23,6 +23,7 @@ export type WriteBindingRepositories = Pick<AuthorityRepositories, "runCheckpoin
 export const WriteResolutionArmSchema = z.enum([
   "recovery-probe",
   "recheck",
+  "operator-confirmed-saved",
   "operator-confirmed-absent",
 ]);
 export type WriteResolutionArm = z.infer<typeof WriteResolutionArmSchema>;

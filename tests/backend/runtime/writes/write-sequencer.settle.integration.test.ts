@@ -19,7 +19,11 @@ it("returns the committed Save when its durable notification throws", async () =
   const proof = { transactionId: "T123456" };
   h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
   h.world.verifyResults.push({ state: "present", proof });
-  const onDurableCommit = vi.fn(() => { throw new Error("durable notification failed"); });
+  const handoffStates: (string | undefined)[] = [];
+  const onDurableCommit = vi.fn(() => {
+    handoffStates.push(intentByKey(h.database)?.status);
+    throw new Error("durable notification failed");
+  });
 
   assert.deepEqual(await h.execute({ ...contextFor(run, claim, writeFixtureSaveDescriptor), onDurableCommit }), {
     disposition: "committed", proofSource: "normal-output", output: proof, proof,
@@ -34,6 +38,7 @@ it("returns the committed Save when its durable notification throws", async () =
   assert.ok(saved.disposition === "committed");
   assert.deepEqual(saved.output.value, proof);
   assert.equal(onDurableCommit.mock.calls.length, 1);
+  assert.deepEqual(handoffStates, ["committed"]);
   assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
 });
 

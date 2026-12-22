@@ -27,6 +27,7 @@ function authorityWithoutFinalizationCheckpoint(
       runResults: authority.runResults,
       artifactOutbox: authority.artifactOutbox,
       runCheckpoints: {
+        listObservationsBefore: (...args) => authority.runCheckpoints.listObservationsBefore(...args),
         insert: (input) => authority.runCheckpoints.insert(input),
         get: (...args) => authority.runCheckpoints.get(...args),
         latest: (workflowId, itemId, nodeId) =>

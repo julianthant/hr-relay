@@ -32,6 +32,15 @@ function parkedWriteStep(write: ParkedWriteDetailWire, detail: RunDetailWire): P
   return { step: { id, time, title: "Write parked", system: write.system, entries: [{ kind: "decision", id, time, decision }] }, order, nodeId };
 }
 
+function settledSaveStep({ id, order, decision: served }: NonNullable<RunDetailWire["settledSaveDecisions"]>[number]): PlacedStep[] {
+  const { answer, title, options } = served;
+  if (answer === undefined) return [];
+  const time = formatTimeWithSeconds(answer.at);
+  const message = options.find(option => option.id === answer.optionId)?.hint;
+  const decision: LogDecision = { title, state: "resolved", ...(message === undefined ? {} : { message }), answered: answer };
+  return [{ step: { id, time, title: "Save answered", entries: [{ kind: "decision", id, time, decision }] }, order }];
+}
+
 function failureDecision(failure: FailureDetailWire, title: string): LogDecision {
   const observation = failure.code === "CRM_SIGN_IN_FAILED" ? failure.display?.observation : undefined;
   const noScreenshot = failureScreenshotReason(failure);
@@ -78,7 +87,8 @@ function sectionSteps(section: RunDetailSectionResponse, detail: RunDetailWire):
 }
 
 export function decisionSteps(detail: RunDetailWire, sections: readonly RunDetailSectionResponse[]): PlacedStep[] {
-  return sections.flatMap(section => sectionSteps(section, detail));
+  return [...sections.flatMap(section => sectionSteps(section, detail)),
+    ...(detail.settledSaveDecisions ?? []).flatMap(settledSaveStep)];
 }
 
 export function decisionEventIds(detail: RunDetailWire, sections: readonly RunDetailSectionResponse[]): ReadonlySet<string> {
