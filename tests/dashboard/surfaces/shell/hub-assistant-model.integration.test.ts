@@ -52,7 +52,7 @@ it('keeps drafts on refused or failed sends, clears successful sends and forgets
   outcome = 'sent';
   await act(async () => { await composer.send(); });
   assert.deepEqual(model.session('chat').draft.read(), { text: '', files: [] });
-  model.session('chat').draft.retain(draft);
+  await act(async () => model.session('chat').draft.retain(draft));
   const deleted = model.session('chat');
   model.forgetSession('chat');
   assert.notEqual(model.session('chat'), deleted);

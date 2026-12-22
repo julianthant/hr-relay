@@ -4,6 +4,7 @@ import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authori
 import { CatalogedError } from "../../../models/failures/cataloged-error.js";
 import { bindErrorOrigin } from "../../../models/failures/error-origins.js";
 import { isNativeRecordIntegrityFailure } from "./native-record-row.js";
+import { TimelineRecordError } from "./timeline-repository.js";
 
 export class AuthoritySchemaVersionError extends Error {
   readonly code = "authority-schema-mismatch";
@@ -118,8 +119,10 @@ const importedIntegrityFailures = new Set([
   "run-search-subject-invalid",
 ]);
 
-function importedReaderFoundInvalidData(message: string): boolean {
+function importedReaderFoundInvalidData(error: Error): boolean {
+  const { message } = error;
   return importedIntegrityFailures.has(message)
+    || (error instanceof TimelineRecordError && message.startsWith("timeline-record-invalid:"))
     || /^run row [a-z_]+ does not match its whole-record JSON$/u.test(message)
     || /^deleted-run-row-[a-z_]+-mismatch$/u.test(message);
 }
@@ -135,7 +138,7 @@ function storedDataFailedValidation(error: unknown): boolean {
       if (failure.code === "WORKBOOK_STORAGE_CORRUPT") confirmed = true;
     }
     if (integrityFailures.has(failure) || isNativeRecordIntegrityFailure(failure) || failure instanceof z.ZodError || failure instanceof SyntaxError
-      || importedReaderFoundInvalidData(failure.message)) confirmed = true;
+      || importedReaderFoundInvalidData(failure)) confirmed = true;
     seen.add(failure);
   }
   return confirmed;
@@ -147,6 +150,10 @@ export function inspectStoredData<T>(inspect: () => T): T {
     if (error instanceof Error && storedDataFailedValidation(error)) integrityFailures.add(error);
     throw error;
   }
+}
+
+export function isStoredRecordIntegrityFailure(error: unknown): error is Error {
+  return error instanceof Error && !isSqliteDamage(error) && storedDataFailedValidation(error);
 }
 
 export class CredentialContextRequiredError extends CatalogedError<"CREDENTIAL_CONTEXT_REQUIRED"> {

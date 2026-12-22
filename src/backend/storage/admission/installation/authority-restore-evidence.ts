@@ -12,14 +12,14 @@ import { fileStatus, privateFileNumber } from "../../file-identity.js";
 import { assertRestoreRootMembership, restoreRetainedFilesDigest } from "../../maintenance/automatic-restore-files.js";
 import { LostStoreSchema } from "../stopped-store-witness.js";
 import { assertNoSymlinkComponents, lstatMaybe } from "../process-root.js";
-import { DigestSchema, fail } from "./control-files.js";
-import { RuntimeLocatorSchema, type InstallationLocator } from "./locator-records.js";
-import { ProfileContinuitySchema, type CompletedRestoreCustody } from "./profile-control-formats.js";
+import { DigestSchema, fail, readProfileEvidence } from "./control-files.js";
+import { rawLocator, RuntimeLocatorSchema, type InstallationLocator } from "./locator-records.js";
+import { StoppedRegistryV5Schema, ProfileContinuitySchema, type CompletedRestoreCustody } from "./profile-control-formats.js";
 import { SqliteCompanionSuffixSchema } from "../../../../models/storage/storage-status.js";
 
 const RestoreFileBindingSchema = z.strictObject({ byteSize: z.number().int().nonnegative(), sha256: z.string().regex(/^[0-9a-f]{64}$/u) });
 
-export const GenerationSchema = z.number().int().nonnegative();
+const GenerationSchema = z.number().int().nonnegative();
 export const ProfileRestoreContextSchema = z.lazy(() => z.strictObject({ binding: ProfileDatabaseBindingSchema, continuity: ProfileContinuitySchema,
   credentials: CanonicalCredentialRestoreSnapshotSchema, loss: LostStoreSchema.optional() }));
 export type ProfileRestoreContext = z.infer<typeof ProfileRestoreContextSchema>;
@@ -36,7 +36,17 @@ export const AuthorityRestoreJournalSchema = z.strictObject({ schemaVersion: z.l
   installationId: z.uuid(), source: RuntimeLocatorSchema, restoreAdmissionId: z.uuid(),
   restore: AuthorityRestoreInputSchema,
   invalidation: z.strictObject({ priorDocument: ProfileRegistryDocumentSchema, document: ProfileRegistryDocumentSchema, continuity: ProfileContinuitySchema }).optional() });
-export type AuthorityRestoreJournal = z.infer<typeof AuthorityRestoreJournalSchema>;
+const PriorJournal = AuthorityRestoreJournalSchema.extend({
+  invalidation: z.strictObject({ priorDocument: StoppedRegistryV5Schema, document: StoppedRegistryV5Schema, continuity: ProfileContinuitySchema }).optional(),
+});
+export type AuthorityRestoreJournal = z.infer<typeof AuthorityRestoreJournalSchema> | z.infer<typeof PriorJournal>;
+
+export function restoreJournalFormat(locator: InstallationLocator) {
+  assertNoSymlinkComponents(join(locator.stateRoot, "machine"));
+  const marker = readProfileEvidence(join(locator.stateRoot, "machine", "profile-registry-version.json"),
+    z.strictObject({ schemaVersion: z.union([z.literal(10), z.literal(11)]) }));
+  return marker.schemaVersion === 10 ? PriorJournal : AuthorityRestoreJournalSchema;
+}
 export type AuthorityRestoreStage = "staged" | "renamed" | "settling";
 export const AUTHORITY_RESTORE_EVENTS = ["begin", "rename", "record-invalidation", "unlink", "resume"] as const;
 export type AuthorityRestoreEvent = (typeof AUTHORITY_RESTORE_EVENTS)[number];
@@ -63,9 +73,17 @@ export function authorityRestoreTransition(stage: AuthorityRestoreStage | "absen
   return { refused: event === "begin" ? "restore-pending" : "not-restoring" };
 }
 
-export function readAuthorityRestoreJournal(workspace: string): AuthorityRestoreJournal | undefined {
+export function readAuthorityRestoreJournal(workspace: string, recovery?: "stopped"): AuthorityRestoreJournal | undefined {
   const file = readPrivateFile(join(workspace, ".tracker", "control", "journal.json"), { label: "lock", maxBytes: 16 * 1024 * 1024 });
-  return file === undefined ? undefined : AuthorityRestoreJournalSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)));
+  if (file === undefined) return undefined;
+  try {
+    const schema = recovery === "stopped" ? restoreJournalFormat(rawLocator(join(workspace, ".tracker", "control"), workspace)) : AuthorityRestoreJournalSchema;
+    return schema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)));
+  }
+  catch (cause) {
+    if (cause instanceof SyntaxError || cause instanceof z.ZodError) fail("profile-restore-journal-invalid");
+    throw cause;
+  }
 }
 export type AuthorityRestoreInput = z.infer<typeof AuthorityRestoreInputSchema>;
 export type AuthorityRestoreVerifier = () => Readonly<{ authorityGeneration: number; authorityContentFingerprint: string }>;

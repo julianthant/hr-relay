@@ -44,18 +44,18 @@ type Input = { entry: string; days: readonly [string, string]; workflow: string;
 
 async function dependencies() {
   const [
-    { chromium }, { createDashboardClient }, { operatorCredentials, resumeKey }, { CrossDateSearchPageSchema },
+    { chromium }, { createDashboardClient }, { CrossDateSearchPageSchema },
     { CalendarWireSchema }, { DashboardStreamEnvelopeSchema }, { CommandResultSchema, SettingsCommandRequestSchema }, { deriveSettingsPatchFingerprint, SettingsPatchSchema },
     { FrontendBootstrapWireSchema }, { SHUTDOWN_BACKUP_WAIT_MS },
   ] = await Promise.all([
-    import("playwright"), import("../../src/dashboard/client/index.js"), import("../profiles/copy-signin.js"),
+    import("playwright"), import("../../src/dashboard/client/index.js"),
     import("../../src/models/dashboard/search.js"), import("../../src/models/dashboard/calendar.js"),
     import("../../src/models/dashboard/subscription.js"), import("../../src/rules/commands/commands.js"),
     import("../../src/models/config/settings.js"),
     import("../../src/models/dashboard/bootstrap.js"),
     import("../../src/backend/app/bootstrap/secure-env-bootstrap.js"),
   ]);
-  return { chromium, createDashboardClient, operatorCredentials, resumeKey, CrossDateSearchPageSchema, CalendarWireSchema,
+  return { chromium, createDashboardClient, CrossDateSearchPageSchema, CalendarWireSchema,
     DashboardStreamEnvelopeSchema, CommandResultSchema, SettingsCommandRequestSchema, deriveSettingsPatchFingerprint,
     SettingsPatchSchema, FrontendBootstrapWireSchema, SHUTDOWN_BACKUP_WAIT_MS };
 }
@@ -93,7 +93,7 @@ export async function measureG4(shape: "A" | "B", profile: "staging" | "developm
   return await withG4Cleanup(async () => {
     const { port } = await awaitBenchReady(launch, closed, SHUTDOWN_BACKUP_WAIT_MS + G4_TIMEOUT_MS);
     const origin = `http://127.0.0.1:${String(port)}`;
-    const auth = await signIn(deps, origin, input);
+    const auth = await openSession(deps, origin, input);
     const browser = await chromium.launch({ headless: true });
     return await withG4Cleanup(async () => {
       const page = await openQueue(deps, browser, auth, input);
@@ -107,38 +107,31 @@ export async function measureG4(shape: "A" | "B", profile: "staging" | "developm
   });
 }
 
-async function signIn({ createDashboardClient, operatorCredentials }: Dependencies, origin: string, input: Input) {
-  const auth: { proof?: string; session?: string } = {};
+async function openSession({ createDashboardClient }: Dependencies, origin: string, input: Input) {
+  const auth: { session?: string } = {};
   const client = createDashboardClient({ baseUrl: origin, async fetchImpl(url, init) {
     const response = await fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(G4_TIMEOUT_MS) });
     if (response.ok) {
-      const proof = response.headers.get("x-relay-resume"), session = response.headers.get("x-relay-session");
-      if (proof !== null) auth.proof = proof;
+      const session = response.headers.get("x-relay-session");
       if (session !== null) auth.session = session;
     }
     return response;
   } });
-  const state = await client.readProfileSession();
-  if (state.state !== "active" && (state.state !== "signed-out" || state.signUpRequired === true || state.logoutIncomplete === true)) throw new Error("read-lanes-g4-copy-session-refused");
-  const credentials = operatorCredentials();
-  const active = await client.signInProfile({ email: credentials.RELAY_EMAIL, password: credentials.RELAY_PASSWORD });
-  const { proof, session } = auth;
-  if (active.state !== "active") throw new Error(`read-lanes-g4-sign-in-${active.state === "refused" || active.state === "error" ? active.code : active.state}`);
-  if (active.profileId !== input.profileId) throw new Error("read-lanes-g4-sign-in-profile-mismatch");
-  if (active.duoState !== "ready") throw new Error("read-lanes-g4-sign-in-duo-unavailable");
-  if (proof === undefined || session === undefined) throw new Error("read-lanes-g4-sign-in-headers-missing");
-  return { proof, session, origin, client };
+  const active = await client.readProfileSession();
+  const { session } = auth;
+  if (active.state !== "active") throw new Error(`read-lanes-g4-workspace-${active.state === "refused" || active.state === "error" ? active.code : active.state}`);
+  if (active.profileId !== input.profileId) throw new Error("read-lanes-g4-workspace-profile-mismatch");
+  if (active.duoState !== "ready") throw new Error("read-lanes-g4-workspace-duo-unavailable");
+  if (!session?.trim()) throw new Error("read-lanes-g4-workspace-headers-missing");
+  return { session, origin, client };
 }
 
-async function openQueue({ resumeKey, FrontendBootstrapWireSchema }: Dependencies, browser: import("playwright").Browser,
-  { proof, session, origin, client }: Awaited<ReturnType<typeof signIn>>, input: Input) {
+async function openQueue({ FrontendBootstrapWireSchema }: Dependencies, browser: import("playwright").Browser,
+  { session, origin, client }: Awaited<ReturnType<typeof openSession>>, input: Input) {
   const context = await browser.newContext({ locale: "en-US", serviceWorkers: "block", viewport: { width: 1280, height: 800 } });
   context.setDefaultTimeout(G4_TIMEOUT_MS);
   await context.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
   const queue = await context.newPage();
-  await context.addInitScript(({ owner, key, value }) => {
-    if (location.origin === owner && localStorage.getItem(key) === null) localStorage.setItem(key, value);
-  }, { owner: origin, key: resumeKey, value: proof });
   const dayPath = `/?${new URLSearchParams({ day: input.days[0], view: JSON.stringify({ workflow: input.workflow }) })}`;
   const boot = queue.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/bootstrap");
   await queue.goto(origin + dayPath);
@@ -267,7 +260,7 @@ export async function admitG4Copy(workspace: string) {
       const { activeProfileId, installationId, profiles } = machine.readProfileRegistry();
       const row = profiles.find(person => person.profileId === activeProfileId);
       if (row?.lifecycle !== "ready" || row.credentialState !== "saved" || row.duoState !== "ready"
-        || row.registration.onboardingCompletion === undefined) throw new Error("read-lanes-g4-copy-sign-in-required");
+        || (row.registration.onboardingCompletion === undefined && !row.registration.workspace)) throw new Error("read-lanes-g4-copy-workspace-required");
       const person = machine.profiles.admitProfile(row.profileId);
       try {
         checkG4Stores(person.stateRoot, installationId, row.profileId, benchReader);

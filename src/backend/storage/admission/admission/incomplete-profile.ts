@@ -1,13 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
-import { ProfileVerifierDocumentSchema, SignUpOperationSchema, type ProfileRegistryDocument, type SignUpOperation } from "../../../../models/profiles/profile.js";
+import { SignUpOperationSchema, type ProfileRegistryDocument, type SignUpOperation } from "../../../../models/profiles/profile.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { captureStoppedIncompleteCredentials } from "../../configuration/canonical-credential-store.js";
-import { noSymlinkAncestry, readPrivateFile, unpublishedDraftAbortMembership, type DirectoryIdentity } from "../../configuration/credential-safe-file.js";
+import { noSymlinkAncestry, unpublishedDraftAbortMembership, type DirectoryIdentity } from "../../configuration/credential-safe-file.js";
 import { authenticateDocument } from "../../configuration/credential-store.js";
-import { emailKey, passwordMatches } from "../../configuration/synthetic-verifier.js";
 import { PROFILE_LOG_FILES } from "../../events/log-mutations.js";
 import { profileAuthorityFileWitnesses } from "../../maintenance/existing-data-backup-files.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../../source-closure.js";
@@ -20,7 +19,6 @@ import { stoppedMachineMaintenance } from "./machine-lease.js";
 type BrowserProfileProbeFactory = import("../../browser-roots.js").BrowserProfileProbeFactory;
 type RegistryRow = ProfileRegistryDocument["profiles"][number];
 type Captured = ReturnType<typeof captureStoppedIncompleteCredentials>;
-type Document = ReturnType<typeof authenticateDocument>;
 
 const COPY_MEMBERS = ["", "credentials", "credentials/protected.json", "credentials/chatgpt-account.json", "artifacts", "state.db", "state.db-wal", "state.db-shm", "state.db-journal"];
 
@@ -28,7 +26,7 @@ function forStoppedIncompleteProfileInventory(self: RuntimeAdmission, issue: Iss
   const { lease, restore } = stoppedMachineMaintenance(self);
   const id = z.uuid().parse(profileId), document = lease.readProfileRegistry();
   const row = document.profiles.find(profile => profile.profileId === id);
-  if (row === undefined || row.registration.onboardingCompletion !== undefined) throw new Error("profile-incomplete-publication-required");
+  if (row === undefined || (row.registration.onboardingCompletion !== undefined || row.registration.workspace)) throw new Error("profile-incomplete-publication-required");
   const source = canonicalJsonStringify(document), root = join(recordOf(self).stateRoot, "profiles", id);
   const binding = { installationId: self.locator.installationId, profileId: id };
   const ancestry = new Map<string, DirectoryIdentity>();
@@ -51,7 +49,7 @@ function assertStoppedIncompleteProfileInventory(self: RuntimeAdmission): void {
 
 function incompleteRow(self: RuntimeAdmission, lease: InstallationLease): RegistryRow {
   const row = lease.readProfileRegistry().profiles.find(profile => profile.profileId === self.profileBinding.profileId);
-  if (row === undefined || row.registration.onboardingCompletion !== undefined || row.duoState !== "not-set-up" || row.lifecycle !== "ready"
+  if (row === undefined || (row.registration.onboardingCompletion !== undefined || row.registration.workspace) || row.duoState !== "not-set-up" || row.lifecycle !== "ready"
     || row.credentialState !== "saved" || row.migratedFromLegacy !== undefined) throw new Error("profile-incomplete-publication-required");
   return row;
 }
@@ -66,16 +64,6 @@ function originalApply(self: RuntimeAdmission, row: RegistryRow) {
   return { captured, document, request };
 }
 
-function verifiedEmailKey(machineRoot: string, row: RegistryRow, document: Document): string {
-  const verifiers = readPrivateFile(join(machineRoot, "machine", "profile-verifiers.json"), { label: "lock", maxBytes: 1_048_576 });
-  if (verifiers === undefined) throw new Error("profile-incomplete-verifier-required");
-  const verifier = ProfileVerifierDocumentSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(verifiers.bytes))).profiles.find(profile => profile.profileId === row.profileId);
-  const pepper = readPrivateFile(join(machineRoot, "machine", "profile-pepper"), { label: "lock", maxBytes: 32 });
-  const email = document.record.entries.ucpathUserId?.value, password = document.record.entries.ucpathPassword?.value;
-  if (pepper === undefined || pepper.bytes.length !== 32 || verifier === undefined || email === undefined || password === undefined
-    || emailKey(pepper.bytes, email) !== verifier.emailKey || !passwordMatches(password, verifier)) throw new Error("profile-incomplete-verifier-binding-mismatch");
-  return verifier.emailKey;
-}
 
 function incompleteMembership(self: RuntimeAdmission) {
   const membership = unpublishedDraftAbortMembership(self.stateRoot);
@@ -85,11 +73,11 @@ function incompleteMembership(self: RuntimeAdmission) {
   return membership;
 }
 
-type SignUpInput = Readonly<{ row: RegistryRow; captured: Captured; request: ReturnType<typeof originalApply>["request"]; key: string; expected: SignUpOperation | undefined }>;
+type SignUpInput = Readonly<{ row: RegistryRow; captured: Captured; request: ReturnType<typeof originalApply>["request"]; expected: SignUpOperation | undefined }>;
 
-function incompleteSignUp({ row, captured, request, key, expected }: SignUpInput): SignUpOperation {
+function incompleteSignUp({ row, captured, request, expected }: SignUpInput): SignUpOperation {
   return SignUpOperationSchema.parse({ schemaVersion: 2, kind: "sign-up", operationId: row.registration.operationId, profileId: row.profileId,
-    commandId: request.commandId, writeId: request.writeId, emailKey: key, firstName: row.firstName, lastName: row.lastName,
+    commandId: request.commandId, writeId: request.writeId, firstName: row.firstName, lastName: row.lastName,
     createdAt: request.updatedAt, commandFingerprint: request.commandFingerprint, expectedRevision: request.expectedRevision,
     credentials: { operationId: row.registration.operationId, keyId: captured.keyId, generation: captured.generation, phase: "ready", protectedRevision: captured.record.revision },
     onboarding: { accountId: expected?.onboarding?.accountId ?? randomUUID(), generation: 1, attempts: [] }, phase: "applying" });
@@ -101,9 +89,9 @@ function readRegistration(self: RuntimeAdmission, lease: InstallationLease, expe
   if (parent === undefined || recordOf(parent).authority !== lease) throw new Error("profile-incomplete-owner-mismatch");
   const row = incompleteRow(self, lease);
   const { captured, document, request } = originalApply(self, row);
-  const key = verifiedEmailKey(parent.stateRoot, row, document);
+  if (!document.record.entries.ucpathUserId || !document.record.entries.ucpathPassword) throw new Error("profile-registration-input-required");
   const membership = incompleteMembership(self);
-  const operation = incompleteSignUp({ row, captured, request, key, expected });
+  const operation = incompleteSignUp({ row, captured, request, expected });
   if (expected !== undefined && canonicalJsonStringify(operation) !== canonicalJsonStringify(expected)) throw new Error("profile-incomplete-source-changed");
   return { operation, credentials: captured.credentials, membership, databases: profileAuthorityFileWitnesses(self.stateRoot) };
 }

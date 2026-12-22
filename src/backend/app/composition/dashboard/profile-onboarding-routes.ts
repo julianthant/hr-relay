@@ -90,7 +90,7 @@ export function registerOnboarding(app: App, ctx: ProfileContext, mountActive: R
     try {
       const result = await profileRuntime.storage.session.cancelOnboarding(draft.token, request.operationId);
       sessions.onboardingSelection = undefined;
-
+      sessions.opening = undefined;
       return c.json(PublicProfileStateSchema.parse(result));
     } finally { sessions.transitioning = false; }
   });

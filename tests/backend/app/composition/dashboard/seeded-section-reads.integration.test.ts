@@ -18,7 +18,7 @@ import { WorkflowExplorerWireSchema } from "../../../../../src/models/dashboard/
 import { DashboardDayWireSchema } from "../../../../../src/models/dashboard/projection.js";
 import { RerunValuesResponseSchema } from "../../../../../src/models/dashboard/rerun-values.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
-import { EditableSettingsWireSchema } from "../../../../../src/models/dashboard/settings-editor.js";
+import { EditableSettingsWireSchema, LaunchSettingsWireSchema } from "../../../../../src/models/dashboard/settings-editor.js";
 import { DashboardStreamEnvelopeSchema } from "../../../../../src/models/dashboard/subscription.js";
 import { WorkbookLibraryCatalogSchema } from "../../../../../src/models/dashboard/workbook-library.js";
 import { DASHBOARD_UNHANDLED_ERROR } from "../../../../../src/models/events/debug-report.js";
@@ -364,6 +364,13 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
       assert.equal(settings.protectedSettings.entries.ucpathUserId, undefined);
       assert.equal(settings.protectedSettings.entries.ucpathPassword, undefined);
     }
+    const launch = LaunchSettingsWireSchema.parse(await read("/api/v1/settings/editable?view=launch"));
+    assert.equal(launch.runtimeStatus.state, "current");
+    assert.deepEqual(launch.protectedSettings, { state: "available", entries: [
+      { name: "ucpathUserId", present: false },
+      { name: "ucpathPassword", present: false },
+      { name: "sharepointOnboardingRosterUrl", present: false },
+    ] });
     const duo = ProfileDuoKeysReadSchema.parse(await read("/api/v1/profile/account/duo-keys"));
     assert.deepEqual(duo.snapshot.keys, []);
     const account = ChatGptAccountStatusSchema.parse(await read("/api/v1/settings/chatgpt-account"));

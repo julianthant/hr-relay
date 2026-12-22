@@ -4,7 +4,6 @@ import { isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { BrowserContext, Page } from "playwright";
 import type { OwnedBrowserProcess } from "../../src/backend/runtime/browser/native-browser.js";
-import type { SeededSignin } from "./seeded-store-signin.js";
 
 export interface BenchBrowserSession {
   readonly workspace: string;
@@ -32,12 +31,12 @@ export async function withBenchmarkCheckout<T>(sha: string, use: (checkout: stri
 }
 
 export async function openBenchmarkBrowser(input: {
-  workspace: string; profileId: string; signal: AbortSignal; seeded: SeededSignin | undefined;
+  workspace: string; profileId: string; signal: AbortSignal;
 } & ({ port: number } | { origin: string; existing: BrowserContext }), acceptBrowser: (browser: OwnedBrowserProcess) => void): Promise<BenchBrowserSession> {
-  const { workspace, profileId, signal, seeded } = input;
+  const { workspace, profileId, signal } = input;
   const origin = "origin" in input ? input.origin : `http://127.0.0.1:${String(input.port)}`;
   const port = "port" in input ? input.port : Number(new URL(input.origin).port);
-  const { proof, sessionToken, resumeKey } = await signInBrowser({ origin, profileId, signal, seeded });
+  const sessionToken = await openSession({ origin, profileId, signal });
   const { DEFAULT_BROWSER_LAUNCHER } = await import("../../src/backend/runtime/browser/native-browser.js");
   const directory = join(workspace, "dashboard-browser");
   const context = "existing" in input ? input.existing : await DEFAULT_BROWSER_LAUNCHER.launch({ headless: true, nativeOnly: true, timeoutMs: 60_000,
@@ -48,40 +47,28 @@ export async function openBenchmarkBrowser(input: {
     if (new URL(socket.url()).origin === origin.replace("http:", "ws:")) socket.connectToServer();
     else void socket.close({ code: 1008 });
   });
-  await context.addInitScript(({ owner, key, value }) => {
-    if (location.origin === owner && localStorage.getItem(key) === null) localStorage.setItem(key, value);
-  }, { owner: origin, key: resumeKey, value: proof });
   return { workspace, port, sessionToken, context, page: context.pages()[0] ?? await context.newPage(), origin, signal };
 }
 
-async function signInBrowser({ origin, profileId, signal, seeded }: {
-  origin: string; profileId: string; signal: AbortSignal; seeded: SeededSignin | undefined;
+async function openSession({ origin, profileId, signal }: {
+  origin: string; profileId: string; signal: AbortSignal;
 }) {
-  const [{ createDashboardClient }, { operatorCredentials, resumeKey }] = await Promise.all([
-    import("../../src/dashboard/client/index.js"), import("../profiles/copy-signin.js"),
-  ]);
-  let proof: string | undefined, sessionToken: string | undefined;
+  const { createDashboardClient } = await import("../../src/dashboard/client/index.js");
+  let sessionToken: string | undefined;
   const client = createDashboardClient({ baseUrl: origin, async fetchImpl(url, init) {
     const response = await fetch(url, { ...init, redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]) });
     if (response.ok) sessionToken = response.headers.get("x-relay-session") ?? sessionToken;
-    if (response.ok) proof = response.headers.get("x-relay-resume") ?? proof;
     return response;
   } });
-  const before = await client.readProfileSession();
-  if (before.state !== "active" && (before.state !== "signed-out" || before.signUpRequired === true || before.logoutIncomplete === true)) throw new Error("bench-browser-session-refused");
-  const signedIn = await client.signInProfile(seeded ?? benchOperatorSignin(operatorCredentials()));
-  if (signedIn.state !== "active") {
-    const reason = signedIn.state === "refused" || signedIn.state === "error" ? signedIn.code : signedIn.state;
-    throw new Error(`bench-browser-sign-in-refused: ${reason}`);
+  const workspaceState = await client.readProfileSession();
+  if (workspaceState.state !== "active") {
+    const reason = workspaceState.state === "refused" || workspaceState.state === "error" ? workspaceState.code : workspaceState.state;
+    throw new Error(`bench-browser-workspace-refused: ${reason}`);
   }
-  if (signedIn.profileId !== profileId) throw new Error("bench-browser-sign-in-profile-mismatch");
-  if (signedIn.duoState !== "ready") throw new Error("bench-browser-sign-in-duo-unavailable");
-  if (proof === undefined) throw new Error("bench-browser-sign-in-proof-missing");
-  return { proof, sessionToken, resumeKey };
-}
-
-function benchOperatorSignin({ RELAY_EMAIL, RELAY_PASSWORD }: { RELAY_EMAIL: string; RELAY_PASSWORD: string }): SeededSignin {
-  return { email: RELAY_EMAIL, password: RELAY_PASSWORD };
+  if (workspaceState.profileId !== profileId) throw new Error("bench-browser-workspace-profile-mismatch");
+  if (workspaceState.duoState !== "ready") throw new Error("bench-browser-workspace-duo-unavailable");
+  if (!sessionToken?.trim()) throw new Error("bench-browser-workspace-session-missing");
+  return sessionToken;
 }
 
 export { benchServeEnvironment } from "./profile-launch.js";
@@ -89,7 +76,7 @@ export { benchServeEnvironment } from "./profile-launch.js";
 export async function withBenchBrowser<T>(input: {
   workspace: string; checkout: string; profileId: string; signal: AbortSignal; retainClone: () => void; probeSocket?: string;
   speed?: import("./speed-profile-session.js").SpeedSession;
-  serveEntry?: string; serveExecArgv?: readonly string[]; seeded?: SeededSignin;
+  serveEntry?: string; serveExecArgv?: readonly string[]; seeded?: true;
 }, use: (session: BenchBrowserSession) => Promise<T>): Promise<T> {
   const { workspace, checkout, profileId, signal, retainClone, probeSocket, serveEntry = "idle-three-tab.ts", serveExecArgv = ["--import", "tsx"], seeded } = input;
   signal.throwIfAborted();
@@ -112,7 +99,7 @@ export async function withBenchBrowser<T>(input: {
   try {
     const target = await ready;
     await input.speed?.connected(child, active);
-    return await use(await openBenchmarkBrowser({ ...target, profileId, signal: active, seeded }, owned => { browser = owned; }));
+    return await use(await openBenchmarkBrowser({ ...target, profileId, signal: active }, owned => { browser = owned; }));
   } finally {
     startup.removeEventListener("abort", expire);
     await closeBenchBrowser({ child, closed, browser, retainClone });

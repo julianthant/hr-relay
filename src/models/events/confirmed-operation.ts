@@ -3,7 +3,7 @@ import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js
 import { sha256Hex } from "../../rules/validation/sha256.js";
 import { lifecycleCommandId } from "../../rules/identity/identifiers.js";
 import { LedgerEntryPayloadSchema, WriteCommittedSpanOutboxPayloadSchema } from "../../rules/runs/ledger.js";
-import { authenticateParkedWriteResolution } from "../../rules/write-safety/parked-resolution.js";
+import { authenticateParkedWriteResolution, confirmsSavedWrite } from "../../rules/write-safety/parked-resolution.js";
 import { TransactionOutcomeSchema } from "../../rules/write-safety/write-safety-primitives.js";
 import { TimelineAppendSchema, timelineCheckpointReference, type TimelineEventRecord } from "./timeline.js";
 import type { WriteAttemptRecord, WriteIntentRecord } from "../../rules/write-safety/write-safety.js";
@@ -113,9 +113,10 @@ function readConfirmation(repositories: ConfirmationRepositories, payload: Confi
   if (attempt.outcome.state === "committed") confirmation = {proof:attempt.outcome.completionProof,confirmedAt:attempt.outcome.confirmedAt};
   else if (attempt.outcome.state === "parked") {
     const intent = repositories.writeIntents.get(attempt.writeIntentId);
-    if (intent?.status !== "committed" || intent.resolution === undefined || facts.proofSource !== "recovery-probe"
+    if (intent?.status !== "committed" || intent.resolution === undefined || facts.proofSource === "normal-output"
       || intent.idempotencyKey !== facts.idempotencyKey || intent.idempotencyKeyDigest !== facts.idempotencyKeyDigest) throw new Error("confirmed-history-parked-resolution-missing");
-    authenticateParkedWriteResolution(intent,attempt,repositories.commands.get(intent.resolution.commandId),repositories.commandAudits.get(intent.resolution.auditId));
+    const { command } = authenticateParkedWriteResolution(intent,attempt,repositories.commands.get(intent.resolution.commandId),repositories.commandAudits.get(intent.resolution.auditId));
+    if (facts.proofSource === "operator-attestation" && !confirmsSavedWrite(command)) throw new Error("confirmed-history-saved-answer-missing");
     confirmation = {proof:intent.completionProof,confirmedAt:intent.confirmedAt};
   } else throw new Error("confirmed-history-attempt-mismatch");
   if (confirmation.confirmedAt !== facts.confirmedAt || sha256Hex(canonicalJsonStringify(confirmation.proof)) !== proofDigest) throw new Error("confirmed-history-attempt-mismatch");

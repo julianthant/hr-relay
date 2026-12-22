@@ -12,9 +12,6 @@ const storageAuthorityReads = new Map<string, Readonly<Record<string, number>>>(
     "commandAudits.get(recheck.auditId)": 1, "commandAudits: {get(id:string)": 1 }],
   ["src/backend/assistant/save-decision-evidence.ts", { '"commandAudits" | "runCheckpoints"': 1,
     "repositories.commandAudits.parkedWriteSelections(intent.runId, intent.currentAttemptId)": 1 }],
-  ["src/backend/runs/decisions/decision-answer.ts", {
-    "commands, commandAudits }: Readonly<{": 1, 'commandAudits: Pick<AuthorityRepositories["commandAudits"], "get">;': 1,
-    "commandAudits.get(resolution.auditId)": 1 }],
 ]);
 export const movedAuthorityCalls = new Map<string, Readonly<Record<string, number>>>([
   [REPLAY_PATH, { "commandAudits.findByCommand(": 2, "startPlans.consume(": 1 }],

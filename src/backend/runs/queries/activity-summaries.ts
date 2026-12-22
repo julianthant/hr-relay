@@ -7,6 +7,7 @@ import { deriveCanonicalPerson } from "../../../rules/runs/summary-derivation.js
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { ActivityReportWire, ActivityPopulationRun } from "../../../models/dashboard/activity.js";
 import type { RunRecord } from "../../../models/run/record.js";
+import type { RunEvidenceReceipt } from "../../../models/trust/evidence.js";
 import { buildActivityReportChunks, type ActivityReportRow } from "./activity-analytics.js";
 import { createActivityDatePartReader } from "../../../rules/activity/activity-volume.js";
 import type { NodeId } from "../../../rules/identity/ids.js";
@@ -138,9 +139,11 @@ function durationOf({ lifecycle, envelope: { runId, enqueuedAt } }: ActivityRun[
   return elapsed >= 0 ? elapsed : null;
 }
 
-function completionOf(warningCount: number | null, receiptResult: string | undefined): ActivityReportRow["completion"] {
-  return warningCount !== null && warningCount > 0 ? "warnings"
-    : warningCount === 0 && receiptResult === "verified-done" ? "readBack" : "warningsUnknown";
+function completionOf(receipt: RunEvidenceReceipt | undefined): ActivityReportRow["completion"] {
+  if (receipt === undefined) return "warningsUnknown";
+  if (receipt.warnings.length > 0) return "warnings";
+  const confirmed = receipt.result === "verified-done" || receipt.actions.some(action => action.proved?.proofSource === "operator-attestation");
+  return confirmed ? "readBack" : "warningsUnknown";
 }
 
 function summaryRow({ run, localDay, delegationWait }: ActivityRun, context: SummaryContext): ActivityReportRow {
@@ -161,7 +164,7 @@ function summaryRow({ run, localDay, delegationWait }: ActivityRun, context: Sum
       terminal: terminal !== undefined, durationMs, receiptResult: receipt?.result ?? null, warningCount,
       readback: receipt === undefined ? null : receipt.result === "verified-done" });
   }
-  const completion = completionOf(warningCount, receipt?.result);
+  const completion = completionOf(receipt);
   return { day: localDay, enqueuedAt, workflowId: availability.workflowId, runId, parentRunId, status, lifecycleState: lifecycle.state, durationMs, completion,
     ...(terminal === undefined ? {} : { terminal }), ...(step === undefined ? {} : { failureStep: step }) };
 }

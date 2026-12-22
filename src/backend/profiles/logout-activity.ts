@@ -1,9 +1,7 @@
 import type { ProfileBusyCounts } from "../../models/profiles/public-profile.js";
 import type { RuntimeAdmission } from "../storage/admission/admission.js";
 import { RuntimeCustodyUncertainError } from "../storage/maintenance/startup-person-stores.js";
-import type { Owned } from "./profile-runtime.js";
-
-export type Resources = ReadonlyMap<string, { ordinary?: Owned; settlement?: Pick<Owned, "admission" | "credentials"> }>;
+import type { Owned, Resources } from "./profile-runtime.js";
 
 export function createLogoutActivity(
   resources: Resources,

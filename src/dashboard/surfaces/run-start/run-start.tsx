@@ -1,3 +1,4 @@
+import { useContext, useRef, type Ref } from "react";
 import { Check } from "lucide-react";
 import type { WorkflowStartWire } from "../../../models/dashboard/bootstrap.js";
 import type { InputRunSurface, UploadRunSurface } from "../../../models/workflow/ingress.js";
@@ -8,6 +9,7 @@ import { BareButton, Button, Dialog, DialogBody, DialogContent, DialogFooter, Em
 import { dsFocus, dsIcon } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import "./launch-presentation.css";
+import { RunAssistantContext, useRunDialogReportRef } from "./run-assistant-model.js";
 import { useRunStartDialog, type RunStartDialogProps } from "./run-start-dialog-model.js";
 import { RunStartFooter } from "./run-start-footer.js";
 import { RunWorkflowPicker } from "./run-start-picker.js";
@@ -66,33 +68,61 @@ function dialogDescription({ isRerun, workflow }: Lifecycle, rerun: RunStartDial
   return workflow ? workflow.label : "Choose a workflow to begin";
 }
 
-function UnavailableWorkflow({ reason, onClose }: { reason: string; onClose: () => void }) {
-  return <><DialogBody><EmptyState title="Workflow unavailable" description={reason} /></DialogBody><DialogFooter><Button onClick={onClose}>Close</Button></DialogFooter></>;
+function UnavailableWorkflow({ reason, onClose, reportRef }: { reason: string; onClose: () => void; reportRef: Ref<HTMLDivElement> }) {
+  return <><DialogBody ref={reportRef}><EmptyState title="Workflow unavailable" description={reason} /></DialogBody><DialogFooter><Button onClick={onClose}>Close</Button></DialogFooter></>;
+}
+
+function focusOpened(event: Event, isRerun: boolean, returning: boolean): void {
+  const dialog = event.currentTarget;
+  if (!(dialog instanceof HTMLElement)) return;
+  const ask = returning ? dialog.querySelector<HTMLElement>("[data-ask-assistant]") : null;
+  if (ask === null && !isRerun) return;
+  event.preventDefault();
+  (ask ?? dialog).focus({ preventScroll: true });
+}
+
+function handleCloseFocus(event: Event, current: { hidden: boolean; focus: (() => void) | undefined; onCloseAutoFocus: ((event: Event) => void) | undefined }): void {
+  if (!current.hidden) {
+    current.onCloseAutoFocus?.(event);
+    return;
+  }
+  event.preventDefault();
+  current.focus?.();
+}
+
+function unavailableReason(catalog: RunStartDialogProps["catalog"], workflowId: string): string | undefined {
+  const launch = catalog.find(entry => entry.id === workflowId)?.launch;
+  return launch?.state === 'unavailable' ? launch.reason : undefined;
 }
 
 export function RunStartDialog(props: RunStartDialogProps) {
   const { catalog, hidden = false, onCloseAutoFocus, rerun } = props;
+  const assistant = useContext(RunAssistantContext);
+  const closeState = useRef({ hidden, focus: assistant?.focus, onCloseAutoFocus });
+  closeState.current = { hidden, focus: assistant?.focus, onCloseAutoFocus };
+  const closeFocus = (event: Event) => handleCloseFocus(event, closeState.current);
   const { lifecycle, checks, fixCheck, submit, gates, dialogView, notice } = useRunStartDialog(props);
   const { isRerun, workflowId, sending, pickerQuery, setPickerQuery, pickWorkflow, drawn, draftKept, closeAndReset, update, setCustomizeSteps, send, authority } = lifecycle;
-  const selectedLaunch = catalog.find(entry => entry.id === workflowId)?.launch;
-  const launchRefusal = selectedLaunch?.state === 'unavailable' ? selectedLaunch.reason : undefined;
+  const launchRefusal = unavailableReason(catalog, workflowId);
+  const reportRef = useRunDialogReportRef(assistant, drawn, launchRefusal === undefined && dialogView.showChecks);
   return (
     <Dialog open={drawn} onOpenChange={closeAndReset}>
       <DialogContent
-        onOpenAutoFocus={event => { if (isRerun) { event.preventDefault(); (event.currentTarget as HTMLElement).focus({ preventScroll: true }); } }}
-        onCloseAutoFocus={event => { if (hidden) event.preventDefault(); else onCloseAutoFocus?.(event); }}
+        onOpenAutoFocus={event => focusOpened(event, isRerun, assistant?.returning() === true)}
+        onCloseAutoFocus={closeFocus}
         size="lg"
         title={isRerun ? "Rerun" : "Start run"}
         description={dialogDescription(lifecycle, rerun)}
         className={cn("launch-design launch-dialog", isRerun && "launch-rerun")}
       >
         {!isRerun && <RunWorkflowPicker catalog={catalog} value={workflowId} locked={sending} onChange={pickWorkflow} query={pickerQuery} onQuery={setPickerQuery} />}
-        {launchRefusal ? <UnavailableWorkflow reason={launchRefusal} onClose={() => closeAndReset(false)} /> : <>
+        {launchRefusal ? <UnavailableWorkflow reason={launchRefusal} onClose={() => closeAndReset(false)} reportRef={reportRef} /> : <>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <StageBar lifecycle={lifecycle} path={gates.gates.path} />
             {notice !== null && <div className="shrink-0 border-b border-ui-stroke px-5 py-3"><FailureNotice {...notice} /></div>}
             {notice === null && draftKept && <p role="status" className="m-0 shrink-0 border-b border-ui-stroke px-5 py-2 text-caption text-ui-muted">Draft kept. Your earlier entries are still here.</p>}
             <RunStartSections
+              reportRef={reportRef}
               view={dialogView}
               actions={{
                 update, setCustomizeSteps, fixCheck, recheck: checks.recheck, retrySource: retrySourceOf(lifecycle),

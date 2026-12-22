@@ -42,7 +42,7 @@ function saveCredentialsFixture(machineRoot: string, profileId: string, entries:
 }
 
 describe("profile session", () => {
-  it("resumes the profile left signed in after a restart without its password, and nothing after logout", async () => {
+  it("resumes the profile left signed in after a restart without its password, and opens again after settlement", async () => {
     const root = await temp();
     const session = createProfileSession({ machineRoot: root });
     const alex = await finishProfileOnboarding(session, session.signUp(withFixtureUcpath({
@@ -51,14 +51,14 @@ describe("profile session", () => {
     assert.equal(alex.state, "active");
     if (alex.state !== "active") return;
     const restarted = createProfileSession({ machineRoot: root });
-    const resumed = restarted.resumeSignedInProfile({ at: "2026-09-06T12:05:00.000Z" });
+    const resumed = restarted.openInstallationPerson({ at: "2026-09-06T12:05:00.000Z" });
     assert.equal(resumed.state, "active");
     if (resumed.state !== "active") return;
     assert.equal(resumed.profileId, alex.profileId);
     assert.ok(resumed.epoch > alex.epoch);
-    assert.equal((await settleLogout(restarted, restarted.logOut(resumed.token, { at: "2026-09-06T12:06:00.000Z" }))).state, "signed-out");
-    const after = createProfileSession({ machineRoot: root }).resumeSignedInProfile({ at: "2026-09-06T12:07:00.000Z" });
-    assert.equal(after.state, "refused");
+    assert.equal((await settleLogout(restarted, restarted.settlement.beginErasure(resumed.token, { at: "2026-09-06T12:06:00.000Z" }))).state, "signed-out");
+    const after = createProfileSession({ machineRoot: root }).openInstallationPerson({ at: "2026-09-06T12:07:00.000Z" });
+    assert.equal(after.state, "active");
   });
 
   it.each([
@@ -71,14 +71,14 @@ describe("profile session", () => {
     const login = { email: "alex@ucsd.edu", password: "secret-one" }, at = "2026-09-06T12:05:00.000Z";
     const alex = await finishProfileOnboarding(session, session.signUp(withFixtureUcpath({ ...login, firstName: "Alex", lastName: "Rivera", createdAt: at })));
     assert.ok(alex.state === "active");
-    assert.equal(machineAdmissions.get(root)?.readProfileRegistry().profiles[0]?.relayEmail, login.email);
+    assert.equal(Object.hasOwn(machineAdmissions.get(root)?.readProfileRegistry().profiles[0] ?? {}, "relayEmail"), false);
     saveCredentialsFixture(root, alex.profileId, entries);
     const path = join(root, "profiles", alex.profileId, "credentials", "protected.json");
     const before = readFileSync(path);
-    assert.equal(session.signIn({ ...login, at }, alex.token).state, "active");
+    assert.equal(session.openInstallationPerson({ at }).state, "active");
     const restarted = createProfileSession({ machineRoot: root });
-    assert.equal(restarted.resumeSignedInProfile({ at }).state, "active");
-    assert.equal(restarted.signIn({ ...login, at }).state, "active");
+    assert.equal(restarted.openInstallationPerson({ at }).state, "active");
+    assert.equal(restarted.openInstallationPerson({ at }).state, "active");
     assert.deepEqual(readFileSync(path), before);
   });
 
@@ -91,7 +91,7 @@ describe("profile session", () => {
     })));
     assert.equal(alex.state, "active");
     if (alex.state !== "active") return;
-    const result = session.logOut(alex.token, { at: "2026-09-06T12:07:00.000Z" });
+    const result = session.settlement.beginErasure(alex.token, { at: "2026-09-06T12:07:00.000Z" });
     assert.equal(result.state === "refused" && result.code, "PROFILE_LOGOUT_BLOCKED");
     assert.equal(readFileSync(join(root, "profiles", alex.profileId, "credentials", "protected.json"), "utf8").includes("secret-one"), false);
   });
@@ -106,15 +106,15 @@ describe("profile session", () => {
     })));
     assert.equal(alex.state, "active");
     if (alex.state !== "active") return;
-    const blocked = session.logOut(alex.token, { at: "2026-09-06T12:06:00.000Z" });
+    const blocked = session.settlement.beginErasure(alex.token, { at: "2026-09-06T12:06:00.000Z" });
     assert.equal(blocked.state, "cancelling");
     assert.ok(blocked.operationId, "Cancelling logout must return an operation ID");
     const restarted = createProfileSession({ machineRoot: root, activity,   });
-    assert.notEqual(restarted.signIn({ email: "alex@ucsd.edu", password: "secret-one", at: "2026-09-06T12:07:00.000Z" }).state, "active");
-    assert.equal(restarted.resumeLogout(alex.profileId).state, "refused");
+    assert.notEqual(restarted.openInstallationPerson({ at: "2026-09-06T12:07:00.000Z" }).state, "active");
+    assert.equal(restarted.settlement.resumeLogout(alex.profileId).state, "refused");
     busy = false;
-    assert.equal(restarted.resumeLogout(blocked.operationId).state, "cancelling");
-    assert.equal((await settleLogout(session, session.resumeLogout(blocked.operationId))).state, "signed-out");
+    assert.equal(restarted.settlement.resumeLogout(blocked.operationId).state, "cancelling");
+    assert.equal((await settleLogout(session, session.settlement.resumeLogout(blocked.operationId))).state, "signed-out");
     assert.equal(readFileSync(join(root, "profiles", alex.profileId, "credentials", "protected.json"), "utf8").includes("secret-one"), false);
   });
 
@@ -124,12 +124,12 @@ describe("profile session", () => {
     assert.ok(alex.state === "active");
     const foreign = createProfileSession({ machineRoot: root });
     const path = join(root, "profiles", alex.profileId, "credentials", "protected.json"), before = readFileSync(path);
-    for (const result of [session.logOut("unissued-token", { at: "2026-09-06T12:07:00.000Z" }), foreign.logOut(alex.token, { at: "2026-09-06T12:07:00.000Z" })]) {
+    for (const result of [session.settlement.beginErasure("unissued-token", { at: "2026-09-06T12:07:00.000Z" }), foreign.settlement.beginErasure(alex.token, { at: "2026-09-06T12:07:00.000Z" })]) {
       assert.equal(result.state === "refused" && result.code, "PROFILE_SESSION_STALE");
     }
     assert.deepEqual(readFileSync(path), before);
     machineAdmissions.get(root)?.release();
-    assert.throws(() => session.logOut(alex.token, { at: "2026-09-06T12:07:00.000Z" }));
+    assert.throws(() => session.settlement.beginErasure(alex.token, { at: "2026-09-06T12:07:00.000Z" }));
   });
 
   it("does not follow an operation symlink", async () => {
@@ -140,7 +140,7 @@ describe("profile session", () => {
     const outside = join(root, "outside.json");
     writeFileSync(outside, "{\"password\":\"secret-one\"}\n", { mode: 0o600 });
     symlinkSync(outside, join(operations, "55555555-5555-4555-8555-555555555555.json"));
-    assert.throws(() => session.resumeLogout("55555555-5555-4555-8555-555555555555"), /profile registry authority is unavailable/);
+    assert.throws(() => session.settlement.resumeLogout("55555555-5555-4555-8555-555555555555"), /profile registry authority is unavailable/);
     assert.equal(readFileSync(outside, "utf8").includes("secret-one"), true);
   });
 
@@ -205,7 +205,7 @@ describe("durable profile authority regressions", () => {
     assert.equal(a.state, "active"); if (a.state !== "active") return;
     assert.equal(existsSync(join(root, "profiles", a.profileId, "state.db")), true);
     const restarted = createProfileSession({ machineRoot: root });
-    const b = restarted.signIn({ ...fields, at });
+    const b = restarted.openInstallationPerson({ at });
     assert.equal(b.state, "active"); if (b.state !== "active") return;
     assert.ok(b.epoch > a.epoch);
     assert.deepEqual(restarted.prepareCurrentStorage(b.token), { state: "available", profileId: b.profileId, epoch: b.epoch });
@@ -241,10 +241,10 @@ describe("durable profile authority regressions", () => {
         assert.equal("state" in stale && stale.state, "refused");
       },
     } });
-    const b = second.signIn({ ...fields, at });
+    const b = second.openInstallationPerson({ at });
     assert.equal(b.state, "active"); if (b.state !== "active") return;
     currentToken = b.token;
-    assert.equal(second.logOut(b.token, { at }).state, "cancelling");
+    assert.equal(second.settlement.beginErasure(b.token, { at }).state, "cancelling");
     const stale = second.readFile(b.token, "state.db");
     assert.equal("state" in stale && stale.state, "refused");
   });
@@ -300,7 +300,7 @@ it("captures and freshly revalidates each independent authority constituent on t
   const fresh = await session.readCurrentAuthority(active.token); assert.equal(fresh.state, "available");
   const priorChild = issuedChildren.at(-1); assert.ok(priorChild);
   priorChild.assertProfileRuntime();
-  const next = session.signIn({ email: "alex@ucsd.edu", password: "secret-one", at: "2026-09-06T12:04:00.000Z" });
+  const next = session.openInstallationPerson({ at: "2026-09-06T12:04:00.000Z" });
   assert.equal(next.state, "active"); if (next.state !== "active") return;
   assert.ok(next.epoch > active.epoch);
   assert.throws(() => priorChild.assertProfileRuntime(), /released admission/);
@@ -334,7 +334,7 @@ it("rechecks profile revocation and settings changes across account awaits", asy
   assert.equal((await session.readCurrentAuthority(active.token)).state, "available");
   gate = new Promise<void>(resolve => { settle = resolve; });
   const revoking = session.readCurrentAuthority(active.token);
-  assert.equal((await settleLogout(session, session.logOut(active.token, { at: "2026-09-06T12:06:00.000Z" }))).state, "signed-out");
+  assert.equal((await settleLogout(session, session.settlement.beginErasure(active.token, { at: "2026-09-06T12:06:00.000Z" }))).state, "signed-out");
   settle(); assert.equal((await revoking).state, "refused");
 });
 
@@ -408,7 +408,7 @@ it("allocates distinct durable activation generations under cross-process exclus
       const activation = await lines.next();
       if (activation.value !== 'activate') throw new Error('activation-barrier-invalid');
       phase = 'activate';
-      const signed = session.signIn({ ...fields, at: '2026-09-06T12:03:00.000Z' });
+      const signed = session.openInstallationPerson({ at: '2026-09-06T12:03:00.000Z' });
       output = { state: signed.state, ...(signed.state === 'active' ? { epoch: signed.epoch } : {}) };
     } catch (error) {
       diagnostic = { state: 'diagnostic', phase, causes: describe(error) };
@@ -547,7 +547,7 @@ it("checks independently changed durable selection, generation and lifecycle bef
     document => ({ ...document, profiles: document.profiles.map(row => ({ ...row, lifecycle: "cancelling" })) }),
   ];
   for (const mutate of mutations) {
-    const active = session.signIn({ ...fields, at: "2026-09-06T12:02:00.000Z" });
+    const active = session.openInstallationPerson({ at: "2026-09-06T12:02:00.000Z" });
     assert.equal(active.state, "active"); if (active.state !== "active") return;
     const path = join(root, "machine", "profiles.json"), before = readFileSync(path);
     const protectedPath = join(root, "profiles", active.profileId, "credentials", "protected.json");
@@ -571,16 +571,16 @@ it("rechecks a registry proof after another async context publishes", async () =
     let entered: () => void = () => undefined, resume: () => void = () => undefined;
     const started = new Promise<void>(resolve => { entered = resolve; });
     const held = new Promise<void>(resolve => { resume = resolve; });
-    const at = IsoInstantSchema.parse("2026-10-30T12:00:00.000Z");
+    const initials = "NX";
     const reader = withOperationProof(async () => {
-      assert.notEqual(registry.read().profiles.find(row => row.profileId === profileId)?.lastSignedInAt, at);
+      assert.notEqual(registry.read().profiles.find(row => row.profileId === profileId)?.initials, initials);
       entered();
       await held;
-      assert.equal(registry.read().profiles.find(row => row.profileId === profileId)?.lastSignedInAt, at);
+      assert.equal(registry.read().profiles.find(row => row.profileId === profileId)?.initials, initials);
     });
     const writer = (async () => {
       await started;
-      try { registry.update(profileId, { lastSignedInAt: at }); }
+      try { registry.update(profileId, { initials }); }
       finally { resume(); }
     })();
     await Promise.all([reader, writer]);

@@ -6,7 +6,7 @@ import { IsoInstantSchema, WriteIntentIdSchema, type ActorId, type IsoInstant, t
 import { JsonValueSchema, type JsonValue } from "../../../../rules/validation/canonical-json.js";
 import { TransactionOutcomeSchema } from "../../../../rules/write-safety/write-safety.js";
 import { taskImplFingerprint } from "../../../../workflow-kit/fingerprints.js";
-import { lifecycleCommandId, requireLifecycleApplied } from "../../../runs/lifecycle/run-record-service.js";
+import { lifecycleCommandId, refuseStoppedRun, requireLifecycleApplied } from "../../../runs/lifecycle/run-record-service.js";
 import { transactionCheckpointProvenance } from "../../../runs/provenance/task-provenance.js";
 import { WriteParkedError, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { flushSettlementDiagnostics } from "../../execution/settlement-diagnostics.js";
@@ -18,7 +18,8 @@ import {
   type CommitSettlementIdentity,
 } from "./write-commit.js";
 import { authorityExceptionDetail, authorityReason, failureMessage, PostFenceWriteFailure } from "./write-failure.js";
-import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
+import { requireNoEarlierAttestation, requireUnclaimedRecord, SavedAnswerRefusedError } from "./saved-answer-recovery.js";
+import type { WriteSequencerDependencies, WriteSequencerRepositories } from "./write-sequencer-ports.js";
 
 type SettlementDeps = Pick<WriteSequencerDependencies,
   "authority" | "clock" | "flushDiagnostics" | "hooks" | "ids" | "lifecycle" | "log" | "sessions">;
@@ -44,9 +45,10 @@ type ParkInput = Readonly<{
 type VerifiedSettlementInput = Readonly<{
   context: WriteSequencerContext;
   intent: CommitSettlementIdentity["intent"];
-  proofSource: "normal-output" | "recovery-probe";
+  proofSource: "normal-output" | "recovery-probe" | "operator-attestation";
   proofValue: JsonValue;
   outputValue: JsonValue;
+  observedRunVersion?: number;
   deliverCommitEnd?: () => void;
 }>;
 
@@ -55,9 +57,12 @@ function settlementNow(deps: Pick<SettlementDeps, "clock">): IsoInstant {
 }
 
 function buildAlreadyPresentCheckpoint(input: AlreadyPresentInput, now: IsoInstant,
-  reusedWrite: RunCheckpointRecord["output"]["reusedWrite"]): RunCheckpointRecord {
+  publication: ReturnType<WriteSequencerRepositories["writeIntents"]["getPublication"]>): RunCheckpointRecord {
   const { context, commitContract } = input;
   const envelope = context.run.envelope;
+  const reusedWrite = publication === undefined ? undefined
+    : { writeIntentId: publication.ledger.writeIntentId, publicationEventId: publication.timeline.eventId };
+  const operatorConfirmed = publication?.ledger.proofSource === "operator-attestation";
   const proofSchemaHash = deriveSchemaHash(commitContract.writeSafety.completion.proofSchema, "output");
   const outputSchemaHash = deriveSchemaHash(commitContract.output, "output");
   const outcome = TransactionOutcomeSchema.parse({
@@ -80,7 +85,7 @@ function buildAlreadyPresentCheckpoint(input: AlreadyPresentInput, now: IsoInsta
     descriptorVersion: context.descriptor.version,
     contractFingerprint: context.descriptor.contractFingerprint,
     implFingerprint: taskImplFingerprint(commitContract),
-    provenance: transactionCheckpointProvenance(outcome, now),
+    provenance: transactionCheckpointProvenance(outcome, now).map(fact => operatorConfirmed ? { ...fact, source: "operator" } : fact),
     writtenAt: now,
   });
 }
@@ -93,6 +98,7 @@ function recordAlreadyPresent(
   const { context, commitContract, reusedIntentId } = input;
   const envelope = context.run.envelope;
   deps.authority.withAuthorityTransaction((repositories) => {
+    refuseStoppedRun(repositories.runs.get(envelope.runId));
     if (input.recordObservedPresent !== undefined) {
       const recorded = repositories.writeIntents.recordObservedPresent(input.recordObservedPresent);
       if (recorded.state !== "recorded-observed-present") {
@@ -104,9 +110,7 @@ function recordAlreadyPresent(
     }
     const publication = reusedIntentId === undefined ? undefined : repositories.writeIntents.getPublication(reusedIntentId);
     if (reusedIntentId !== undefined && publication === undefined) throw new Error(`reused write ${reusedIntentId} has no confirmation publication`);
-    const reusedWrite = publication === undefined ? undefined
-      : { writeIntentId: publication.ledger.writeIntentId, publicationEventId: publication.timeline.eventId };
-    repositories.runCheckpoints.insert(buildAlreadyPresentCheckpoint(input, now, reusedWrite));
+    repositories.runCheckpoints.insert(buildAlreadyPresentCheckpoint(input, now, publication));
     const current = repositories.runs.get(envelope.runId);
     if (current === undefined) throw new Error(`run ${envelope.runId} disappeared during settlement`);
     if (current.lifecycle.state !== "running") {
@@ -186,7 +190,6 @@ function recordPark(deps: SettlementDeps, input: ParkInput, now: IsoInstant): vo
   });
 }
 
-/** Durably park intent then run so the unresolved click stays blocked. */
 async function parkAfterFence(
   deps: SettlementDeps,
   reportDiagnosticFailure: DiagnosticFailure,
@@ -224,7 +227,7 @@ function claimedAtFor(context: WriteSequencerContext): string {
 }
 
 async function settleVerified(deps: SettlementDeps, operator: ActorId, input: VerifiedSettlementInput) {
-  const { context, intent, proofSource, proofValue, outputValue, deliverCommitEnd } = input;
+  const { context, intent, proofSource, proofValue, outputValue, observedRunVersion, deliverCommitEnd } = input;
   try {
     const commitContract = context.node.commit.uses;
     const built = buildCommittedSettlement({
@@ -237,22 +240,31 @@ async function settleVerified(deps: SettlementDeps, operator: ActorId, input: Ve
       const runId = context.run.envelope.runId;
       const current = repositories.runs.get(runId);
       if (current === undefined) throw new Error(`run ${runId} disappeared from authority`);
+      const parkedRead = intent.status === "parked" && intent.recheck !== undefined ? intent : undefined;
+      if (parkedRead !== undefined && observedRunVersion === undefined) throw new Error("parked-write-read-version-required");
+      const saved = { commitContract, intent, proof: proofValue };
+      if (proofSource === "operator-attestation") requireUnclaimedRecord(repositories, saved);
+      else requireNoEarlierAttestation(repositories, saved);
       executeSequencedWriteCommit(deps.authority, {
-        run: { runId, expectedVersion: current.version, claim: context.claim },
+        run: { runId, expectedVersion: parkedRead === undefined ? current.version : observedRunVersion, claim: context.claim },
         checkpoint: built.checkpoint, commit: built.commit,
-      }, { kind: "advance-running", claim: context.claim, claimedAt: claimedAtFor(context), port: deps.lifecycle }, deps.hooks);
+      }, { kind: "advance-running", claim: context.claim, claimedAt: claimedAtFor(context), port: deps.lifecycle,
+        ...(parkedRead === undefined ? {} : { parkedRead }) }, deps.hooks);
     });
     deliverCommitEnd?.();
     await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
     return built.outcome;
   } catch (error) {
+    if (error instanceof SavedAnswerRefusedError) throw error;
+    const attested = proofSource === "operator-attestation";
     throw new PostFenceWriteFailure({
       writeIntentId: intent.writeIntentId,
       generation: intent.generation,
       intentVersion: intent.version,
       parkCode: "unknown",
-      message: `the save was proven but its settlement did not commit: ${failureMessage(error)}`,
-      operatorMessage: "The save was proven but could not be recorded; check again to confirm it",
+      message: `the save was ${attested ? "confirmed by the operator" : "proven"} but its settlement did not commit: ${failureMessage(error)}`,
+      operatorMessage: attested ? "Relay could not record your confirmation. Answer again."
+        : "The save was proven but could not be recorded; check again to confirm it",
       authorityReason: authorityReason(context.run, "post-fence-session-exception", "settlement", authorityExceptionDetail(error)),
       cause: error,
     });

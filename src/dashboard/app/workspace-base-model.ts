@@ -23,7 +23,7 @@ export function useWorkspaceBase({ profile, preferences, workflowComposition, bo
   const dayView = useWorkspaceDay(epoch, route, catalog);
   const rows = useWorkspaceRows(epoch, route, catalog, dayView);
   const workflow = useWorkspaceWorkflow({ catalog, dayView, rows, setRoute, toast });
-  const launch = useWorkspaceLaunch(routing, epoch, rows.activeWorkflowId);
+  const launch = useWorkspaceLaunch(routing, epoch, rows.activeWorkflowId, toast);
   const routeRef = useRef(route);
   routeRef.current = route;
   const commandScope = useWorkspaceScope({ actorId: boot.actor.id, dayView, toast,
@@ -32,6 +32,6 @@ export function useWorkspaceBase({ profile, preferences, workflowComposition, bo
   const commands = useWorkspaceCommands({ commandScope, dayView, rows, workflow, routeRef, setRoute, toast, initialResults: catalog.harness?.commandResults ?? [] });
   const application = useWorkspaceApplication(lifecycle, commandScope, commands.execute, dayView.clock);
   useConfirmCloseDuringRun(confirmCloseDuringRun, application.runsActive);
-  const navigation = useWorkspaceNavigation(routing, dayView);
+  const navigation = useWorkspaceNavigation(routing, dayView, profile.duoSetup !== undefined);
   return { boot, toast, route, setRoute, routeRef, catalog, dayView, rows, workflow, launch, commandScope, commands, application, navigation };
 }

@@ -47,6 +47,21 @@ describe("served log decisions", () => {
     assert.deepEqual(cancel.send, { via: "row-action", actionKey: "cancel" }, "Cancel run sends its own descriptor");
     assert.ok(choiceOptions(served("review-candidates")).every(item => item.id !== cancel.id), "Cancel run is never a dropdown choice");
   });
+  it("leaves a parked write unselected when Relay serves no recommendation", async () => {
+    const original = served("parked-kuali");
+    const options = original.options.map(({ recommended: _recommended, ...option }) => option);
+    const decision = { ...original, options };
+    assert.equal(recommendedOption(decision), undefined);
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root?.render(createElement(LogDecisionBlock, {
+      decision: { ...example("parked-kuali").decision, served: decision },
+      onAnswer: () => assert.fail("An unselected answer must never be sent"),
+    })));
+    assert.ok(button("Choose an answer"));
+    assert.equal(button("Confirm").disabled, true);
+  });
   it("requires only the selected option's answer", () => {
     const saved = option("parked", "saved");
     for (const text of [undefined, " ", "SIM-042", "T"]) assert.equal(decisionAnswerValid(saved, text === undefined ? {} : { text }), false, String(text));

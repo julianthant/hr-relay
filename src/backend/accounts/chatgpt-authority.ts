@@ -82,14 +82,40 @@ export function readAccount(ctx: AccountContext): ChatGptAccountState {
   }
 }
 
-export async function disconnect(ctx: AccountContext): Promise<ChatGptSignedOut> {
+type RevocationPreparation = { kind: "prepared"; request: Parameters<typeof request>[1] } | { kind: "unavailable" };
+
+async function prepareRevocation(ctx: AccountContext, refreshToken: string, clientId: string): Promise<RevocationPreparation> {
+  try {
+    const discovered = await discovery(ctx);
+    return { kind: "prepared", request: { url: discovered.revocation, init: { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token: refreshToken, token_type_hint: "refresh_token", client_id: clientId }) } } };
+  } catch (error) {
+    ctx.retainCredentialClosure(error);
+    return { kind: "unavailable" };
+  }
+}
+
+async function revoke(ctx: AccountContext, prepared: Parameters<typeof request>[1], assertCurrent: () => void): Promise<"confirmed" | "unconfirmed"> {
+  try {
+    const response = await request(ctx, prepared);
+    try {
+      assertCurrent();
+      return response.status === 200 && await boundedEmptyResponse(response) ? "confirmed" : "unconfirmed";
+    } finally { await response.body?.cancel(); }
+  } catch (error) {
+    ctx.retainCredentialClosure(error);
+    return "unconfirmed";
+  }
+}
+
+export async function disconnect(ctx: AccountContext, prepareBoundary?: () => Promise<() => void>): Promise<ChatGptSignedOut> {
   active(ctx);
   const attempt = ctx.lifecycle.phase === "signing-in" ? ctx.lifecycle.attempt : undefined, lifetime = Promise.withResolvers<PromiseSettledResult<ChatGptSignedOut>>();
   ctx.lifecycle = nextChatGptLifecycle(ctx.lifecycle, { kind: "sign-out", lifetime: lifetime.promise });
   const epoch = ctx.lifecycle.epoch;
   const assertCurrent = () => { active(ctx); if (epoch !== ctx.lifecycle.epoch) throw fault("CHATGPT_AUTH_CANCELLED"); };
   const operation = (async (): Promise<ChatGptSignedOut> => {
-    ctx.rejectedSessionToken = undefined; ctx.planFailureToken = undefined;
+    if (prepareBoundary === undefined) { ctx.rejectedSessionToken = undefined; ctx.planFailureToken = undefined; }
     ctx.statusCheck?.controller.abort();
     for (const controller of ctx.requests) controller.abort();
     await attempt?.cancel(); assertCurrent();
@@ -97,23 +123,26 @@ export async function disconnect(ctx: AccountContext): Promise<ChatGptSignedOut>
     await Promise.all([...ctx.inferenceLifetimes]); assertCurrent(); assertResourceClosure(ctx);
     return ctx.repository.withLock(async transaction => {
       assertCurrent();
-      const current = transaction.read(); if (current === undefined || current.registration === null && current.clientId === null) return { state: "signed-out", remoteRevocation: "not-needed" };
-      let remoteRevocation: "confirmed" | "unconfirmed" | "not-needed" = current.session?.refreshToken == null ? "not-needed" : "unconfirmed";
-      try { if (current.session?.refreshToken != null && current.clientId !== null) {
-        const discovered = await discovery(ctx); assertCurrent();
-        const response = await request(ctx, { url: discovered.revocation, init: { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({ token: current.session.refreshToken, token_type_hint: "refresh_token", client_id: current.clientId }) } });
-        try {
-          assertCurrent();
-          remoteRevocation = response.status === 200 && await boundedEmptyResponse(response) ? "confirmed" : "unconfirmed";
-        } finally { await response.body?.cancel(); }
-        assertCurrent();
+      const current = transaction.read();
+      const commit = prepareBoundary === undefined ? undefined : await prepareBoundary();
+      assertCurrent();
+      const refreshToken = current?.session?.refreshToken, clientId = current?.clientId;
+      const renewable = refreshToken != null && clientId != null;
+      const prepared = renewable ? await prepareRevocation(ctx, refreshToken, clientId) : undefined;
+      const replacement = current === undefined || current.registration === null && current.clientId === null
+        ? undefined : { record: forgotten(current), revision: current.revision };
+      assertResourceClosure(ctx); assertCurrent();
+      if (commit !== undefined) {
+        commit();
+        ctx.rejectedSessionToken = undefined;
+        ctx.planFailureToken = undefined;
       }
-      } catch (error) {
-        ctx.retainCredentialClosure(error); assertResourceClosure(ctx); assertCurrent(); remoteRevocation = "unconfirmed";
+      let remoteRevocation: ChatGptSignedOut["remoteRevocation"] = renewable ? "unconfirmed" : "not-needed";
+      if (prepared?.kind === "prepared") {
+        remoteRevocation = await revoke(ctx, prepared.request, assertCurrent);
+        assertCurrent(); assertResourceClosure(ctx);
       }
-      assertCurrent(); assertResourceClosure(ctx);
-      transaction.replace(forgotten(current), current.revision);
+      if (replacement !== undefined) transaction.replace(replacement.record, replacement.revision);
       return { state: "signed-out", remoteRevocation };
     });
   })();

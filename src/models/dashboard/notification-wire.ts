@@ -61,14 +61,18 @@ export function notificationWireOf(
 }
 
 export function notificationTitle(trigger: z.infer<typeof NotificationTriggerSchema>): string {
-  const titles: Record<typeof trigger, string> = { failed: "Run failed", "gate-waiting": "Run waiting", "write-parked": "Write parked", repeating: "Repeating failure", storage: "Storage needs attention", "verified-done": "Verified completion", "backfill-gap": "Notification history is incomplete", command: "Command needs attention" };
+  const titles: Record<typeof trigger, string> = {
+    "operator-confirmed": "Write confirmed by the operator",
+    failed: "Run failed", "gate-waiting": "Run waiting", "write-parked": "Write parked",
+    repeating: "Repeating failure", storage: "Storage needs attention", "verified-done": "Verified completion",
+    "backfill-gap": "Notification history is incomplete", command: "Command needs attention" };
   return titles[trigger];
 }
 
 function notificationSeverity(trigger: z.infer<typeof NotificationTriggerSchema>) {
   return trigger === "failed" || trigger === "write-parked"
     ? "error"
-    : trigger === "verified-done"
+    : trigger === "verified-done" || trigger === "operator-confirmed"
       ? "info"
       : "warning";
 }

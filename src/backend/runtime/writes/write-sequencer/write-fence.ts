@@ -19,7 +19,7 @@ import {
   type WriteIntentRecord,
 } from "../../../../rules/write-safety/write-safety.js";
 import { ExecutorSpanEventSchema } from "../../../logs/span-emitter.js";
-import { RunLifecycleRefusedError } from "../../../runs/lifecycle/run-record-service.js";
+import { refuseStoppedRun, RunLifecycleRefusedError } from "../../../runs/lifecycle/run-record-service.js";
 import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
 import type { createTransactionTaskSteps } from "./transaction-task-steps.js";
 import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
@@ -43,7 +43,6 @@ type FencePreparation = Readonly<{
   durable: WriteIntentRecord | undefined;
 }>;
 
-/** Internal: the fence CAS lost — carries the winner for existing-branch routing. */
 export class FenceLostRaceError extends Error {
   readonly existing: WriteIntentRecord;
 
@@ -55,9 +54,7 @@ export class FenceLostRaceError extends Error {
 }
 
 export function refuseRequestedCancellation(deps: Pick<FenceDeps, "authority">, context: WriteSequencerContext): void {
-  const current = deps.authority.authority.runs.get(context.run.envelope.runId);
-  if (current === undefined) throw new Error("run disappeared before write fence");
-  if (current.cancelRequested === true) throw new Error("run cancellation requested before write fence");
+  refuseStoppedRun(deps.authority.authority.runs.get(context.run.envelope.runId));
 }
 
 function fenceEvent(input: FencePreparation, fencedAt: IsoInstant, stepSpanPath: StepSpanPath) {
