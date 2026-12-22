@@ -7,7 +7,7 @@ import {
   type EvidenceFieldClassification,
 } from "../../../src/models/trust/evidence-classification.js";
 
-const EXPECTED_DIGEST = "e9edb42a0758107eda074bd1672c507ca83bc66a78c1536a373eaba778fb5674";
+const EXPECTED_DIGEST = "8ba4d025df67c3e3fabf108be1aec1e1ecee4abdb0a4a6d194819100aa1ec943";
 
 function classificationDigest(rows: readonly EvidenceFieldClassification[]): string {
   const triples = rows.map(({ scope, path, classification }) =>
@@ -16,7 +16,7 @@ function classificationDigest(rows: readonly EvidenceFieldClassification[]): str
 }
 
 it("pins the number of evidence classification rows", () => {
-  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 3751);
+  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 3773);
 });
 
 it("declares each evidence scope and path only once", () => {
@@ -111,11 +111,13 @@ it("scopes approval evidence to the composed workflow", () => {
 });
 
 it("protects Smart HR search identifiers and free-form action text at every evidence boundary", () => {
-  const input = "workflow-input:ucpath-transaction-lookup";
-  assert.deepEqual(classification(input, "emplId"), identifier);
-  assert.deepEqual(classification(input, "transactionNumber"), identifier);
-  assert.deepEqual(classification(input, "action"), ["sensitive-hr", "drop"]);
-  for (const scope of ["task-output:ucpath/search-transactions", "workflow-result:ucpath-transaction-lookup"]) {
+  for (const scope of ["workflow-input:ucpath-transaction-lookup", "workflow-input:ucpath-transaction-lookup-search"]) {
+    assert.deepEqual(classification(scope, "emplId"), identifier);
+    assert.deepEqual(classification(scope, "transactionNumber"), identifier);
+    assert.deepEqual(classification(scope, "action"), ["sensitive-hr", "drop"]);
+  }
+  for (const scope of ["task-output:ucpath/search-transactions", "workflow-result:ucpath-transaction-lookup",
+    "workflow-result:ucpath-transaction-lookup-search"]) {
     assert.deepEqual(classification(scope, "emplId"), identifier);
     assert.deepEqual(classification(scope, "rows.transactionId"), identifier);
     assert.deepEqual(classification(scope, "rows.action"), ["sensitive-hr", "drop"]);

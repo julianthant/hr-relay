@@ -408,8 +408,8 @@ plan and transaction. Both retain step proofs and schema-owned results.
 The local `ocr.approved-snapshot` and `ocr.review` capabilities are issued by
 `worker/run-resources.ts`; they have no endpoint or configurable provider.
 
-`src/workflows/ucpath-transaction-lookup/workflow.ts` declares the standalone Smart HR lookup.
-Its `steps/search/step.ts` module wires the step and result, and `tasks/search-transactions.ts` binds the UCPath store read.
+`src/workflows/ucpath-transaction-lookup/workflow.ts` composes the Smart HR lookup.
+Its `steps/search/step.ts` module wires the step, result and retained proof, and `tasks/search-transactions.ts` binds the UCPath store read.
 
 `src/workflows/onboarding/` composes snapshot-bound CRM planning, UCPath identity search, delegated I-9 lookup, complete transaction findings and an operator hire-path gate, protected profile/remote-record creation, hire filing and fresh receipt verification, and run-bound master result cells. Its five retained proofs cover CRM data, UCPath search, I-9 search, the write sequence and the roster reference check.
 Onboarding uses served data under the [dashboard workflow source policy](../../config/dashboard-workflow-sources.json).

@@ -28,7 +28,7 @@ export const ucpathTransactionLookupWorkflow = defineWorkflow({
   canonicalInput: defineCanonicalInput(UcpathTransactionLookupInput, UcpathTransactionSearchInput, [ucpathTransactionLookupExample]),
   inputSubject: "eid", surface: { shape: "single" }, enqueue: "reject-active",
   actions: { enabled: ["cancel", "delete"] },
-  role: defineWorkflowRole({ kind: "standalone" }),
+  role: defineWorkflowRole({ kind: "composition" }),
   surfaces: { inputRun: ucpathTransactionLookupSurface },
   identity: { matchKey: lookupMatchKey },
   presentation: { title: ({ emplId }: UcpathTransactionLookupInput) => emplId },

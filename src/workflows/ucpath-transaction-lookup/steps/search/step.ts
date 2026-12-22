@@ -1,6 +1,6 @@
 import { UcpathSearchTransactions } from "../../../../models/systems/ucpath/search-transactions.js";
 import { UcpathTransactionLookupInput, ucpathTransactionLookupReviewExample } from "../../../../models/workflows/ucpath-transaction-lookup/input.js";
-import { defineStep, type WorkflowAuthor } from "../../../../workflow-kit/workflow-definition.js";
+import { defineStep, inheritStepProof, type WorkflowAuthor, type WorkflowDefinition } from "../../../../workflow-kit/workflow-definition.js";
 import { defineWorkflowStep, requireFact } from "../../../../workflow-kit/workflow.js";
 import { searchTransactionsCall } from "../../tasks/search-transactions.js";
 
@@ -85,4 +85,12 @@ function build(author: WorkflowAuthor<typeof UcpathTransactionLookupInput>) {
   };
 }
 
-export const searchTransactionsStep = defineStep({ group, build });
+export const searchTransactionsStep = defineStep({
+  group, build,
+  proof: {
+    id: "ucpath-transaction-lookup-search", order: 43,
+    build: (parent: WorkflowDefinition<typeof UcpathTransactionLookupInput, typeof UcpathSearchTransactions.output>) => ({
+      ...inheritStepProof(parent), code: "us", label: group.label, summary: group.description, steps: build,
+    }),
+  },
+});

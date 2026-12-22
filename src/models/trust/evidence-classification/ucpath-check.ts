@@ -1,14 +1,16 @@
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { open, person, population, privateHr, taskOutput, ucpathReadEvidence, workflowInput, workflowResult } from "./support/row-builders.js";
 
-const lookupInput = workflowInput("ucpath-transaction-lookup");
+const lookupIds = ["ucpath-transaction-lookup", "ucpath-transaction-lookup-search"];
 
 export const check: readonly unknown[] = deepFreeze([
   ...ucpathReadEvidence.check,
-  ...person(lookupInput, "emplId", "transactionNumber"),
-  ...open(lookupInput, "source", "status", "from", "through"),
-  ...privateHr(lookupInput, "action"),
-  ...[taskOutput("ucpath/search-transactions"), workflowResult("ucpath-transaction-lookup")].flatMap(scope => [
+  ...lookupIds.map(workflowInput).flatMap(scope => [
+    ...person(scope, "emplId", "transactionNumber"),
+    ...open(scope, "source", "status", "from", "through"),
+    ...privateHr(scope, "action"),
+  ]),
+  ...[taskOutput("ucpath/search-transactions"), ...lookupIds.map(workflowResult)].flatMap(scope => [
     ...person(scope, "emplId", "rows.transactionId"),
     ...open(scope, "source", "observedAt", "state", "reason", "checkInUcpath", "scannedRowCount",
       "appliedFilters", "excludedByFilter", "rows.approvalStatus", "rows.startDate", "rows.submittedAt"),
