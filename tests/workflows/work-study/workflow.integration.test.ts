@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { RunDecisionWireSchema } from "../../../src/models/dashboard/run-decision.js";
 import { randomUUID } from "node:crypto";
 import { afterEach, it, vi } from "vitest";
 import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
@@ -122,9 +123,9 @@ it("records the transaction as done outside Relay with no PayPath prepare or wri
   assert.match(logPlainText([transaction]), /Done outside Relay/u);
 
   const hint = "Confirmed by the operator. Relay found one matching record but did not prove that this run made it.";
-  const settledSaveDecision = { type: "write-unknown" as const, title: "Did the hire save in UCPath?",
-    options: [{ id: "saved", label: "Saved in UCPath", hint, send: { via: "command" as const, family: "run", type: "recheck-write" } }],
-    answer: { optionId: "saved", label: "Saved in UCPath", at: "2026-08-03T09:00:00.000Z", actor: { kind: "person" as const, name: "Fixture Operator" } } };
+  const settledSaveDecision = RunDecisionWireSchema.parse({ type: "write-unknown", title: "Did the hire save in UCPath?",
+    options: [{ id: "saved", label: "Saved in UCPath", hint, send: { via: "command", family: "run", type: "recheck-write" } }],
+    answer: { optionId: "saved", label: "Saved in UCPath", at: "2026-08-03T09:00:00.000Z", actor: { kind: "person", name: "Fixture Operator" } } });
   const answered = projectRunLogs({ detail: { ...detail, settledSaveDecision }, logs: section.payload, sections: [], unavailableEvidence: [] },
     { artifactUrl: () => "unused" }).steps.flatMap(step => step.entries).flatMap(entry => entry.kind === "decision" ? [entry.decision] : []);
   const shown = answered.filter(decision => decision.answered !== undefined);
