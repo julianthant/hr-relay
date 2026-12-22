@@ -90,11 +90,11 @@ neither proves a live session, successful dry run, or operator sign-off.
 
 Update the entry when you add or change a store task.
 
-_28 registered stores · 111 bound tasks · 0 pending contracts._
+_29 registered stores · 112 bound tasks · 0 pending contracts._
 
 ### `ucpath`
 
-**Kind:** browser store · **Browser system:** `ucpath` · **Driver declaration:** `semantic-ready` · **Tasks:** 33 (23 read · 5 prepare · 5 commit)
+**Kind:** browser store · **Browser system:** `ucpath` · **Driver declaration:** `semantic-ready` · **Tasks:** 34 (24 read · 5 prepare · 5 commit)
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
@@ -127,6 +127,7 @@ _28 registered stores · 111 bound tasks · 0 pending contracts._
 | `ucpath/read-pending-termination-set` | Read Exact Pending UCPath Termination Set | read | read | `ucpath` (read) | — | `emplId`, `expectedName` | `kind`, `emplId`, `eligible`, `protected`, `observedAt`, `source` | 0 (re-read every run) | bound |
 | `ucpath/read-transaction-findings` | Read UCPath Transaction Findings | read | read | `ucpath` (read) | — | `emplId`, `expectedName` | `state`, `emplId`, `rows`, `scannedRowCount`, `completeness`, `observedAt`, `source` | 0 (re-read every run) | bound |
 | `ucpath/read-exact-transaction` | Read exact UCPath transaction | read | read | `ucpath` (read) | — | `emplId`, `transactionNumber` | `state="saved"` / `"not-saved"` / `"withdrawn"` / `"denied"` with `status`, `savedDate`, or `state="transaction-not-found"` | 0 (re-read every run) | bound |
+| `ucpath/search-transactions` | Search SS Smart HR transactions | read | search | `ucpath` (read) | — | `source="smart-hr"`, `emplId`, optional `transactionNumber`, `status`, `action`, `from`, `through` | `state="matched"` or `"no-match"` with `rows`, or `state="unknown"` with `reason`. All include `source`, `emplId` and `observedAt`. | 0 (re-read every run) | bound |
 | `ucpath/match-pending-terminations` | Probe Pending UCPath Terminations | read | match | `ucpath` (read) | — | `emplId`, `expectedName`, `observedSet` | `state="present"` + `proof` / `state="absent"` + `evidence` / `state="ambiguous"` + `matches`, `observedAt`, `queryDigest`, `evidence` / `state="unknown"` + `reason`, `observedAt` | 0 (re-read every run) | bound |
 | `ucpath/stage-pending-termination-sweep` | Select Pending UCPath Terminations | prepare | stage | `ucpath` (transaction) | — | `emplId`, `expectedName`, `observedSet` | `stagedPageState`, `emplId`, `observedName`, `selected`, `observedAt` | — | bound |
 | `ucpath/delete-pending-terminations` | Clear Pending UCPath Terminations | commit | delete | `ucpath` (transaction) | — | `emplId`, `expectedName`, `observedSet` | `cleared` | — | bound |
@@ -135,6 +136,19 @@ _28 registered stores · 111 bound tasks · 0 pending contracts._
 Check in UCPath reports Approved, Pending, and Manually Processed as **Saved**. It reports Error and
 Pushed Back as **Not saved** and shows the original status and Requested date. Denied and Withdrawn
 have their own outcomes.
+
+Search Smart HR Transactions uses workflow ID `ucpath-transaction-lookup`. The Run dialog and
+Assistant `start_session` both accept an employee ID, optionally followed by an exact T-number and
+pipe-delimited filters. For example, an employee ID, then `T1234567 | status=Pending | action=TER | from=2026-07-01`.
+Each filter is optional. `from` and `through` are inclusive start-date bounds in ISO date format.
+`action` matches the entire action label without regard to case.
+
+For worksheet workflows, bind `UcpathSearchTransactions` to the typed fields listed above. Typed
+workflow submissions use those same fields. A matched row contains `transactionId`,
+`approvalStatus`, `action`, `startDate` and `submittedAt` as displayed by Smart HR. Use
+`no-match` only when a complete search yields no matching rows. Treat `unknown` as unresolved. The lookup result
+covers status and dates for Smart HR. The Assistant’s `read_run` returns the lookup state and a
+redacted view of matching rows with approval status, date fields and transaction suffixes.
 
 ### `crm`
 
@@ -399,6 +413,12 @@ _No tasks registered._
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
 | `workflow:ucpath-check/read-job-row` | Read current job row | read | read | — (sessionless) | — | `emplId`, `search` | `state="found"` + `jobStatus`, `terminationDate` / `state="not-found"` / `state="multiple-matches"` | ∞ | bound |
+
+### `workflow:ucpath-transaction-lookup`
+
+**Kind:** workflow mini-store · **Browser system:** none (sessionless) · **Driver declaration:** none · **Tasks:** 0
+
+The workflow uses the UCPath browser store’s `ucpath/search-transactions` read.
 
 ### Pending contracts (declared by a descriptor, no store implementation)
 

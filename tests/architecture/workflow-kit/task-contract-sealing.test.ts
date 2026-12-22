@@ -186,6 +186,7 @@ describe("task contract sealing architecture", () => {
       "src/models/systems/ucpath/save-emergency-contact.ts",
       "src/models/systems/ucpath/search-person-match.ts",
       "src/models/systems/ucpath/search-person-org.ts",
+      "src/models/systems/ucpath/search-transactions.ts",
       "src/models/systems/ucpath/stage-emergency-contact.ts",
       "src/models/systems/ucpath/stage-hire.ts",
       "src/models/systems/ucpath/stage-paypath-work-study.ts",

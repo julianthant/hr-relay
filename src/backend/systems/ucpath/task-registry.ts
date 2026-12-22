@@ -16,6 +16,7 @@ import { readPendingTerminationSetTask } from "./tasks/read-pending-termination-
 import { readTransactionFindingsTask } from "./tasks/read-transaction-findings.js";
 import { readExactTransactionTask } from "./tasks/read-exact-transaction.js";
 import { verifyTerminationFilingPresentTask } from "./tasks/verify-termination-filing-present.js";
+import { searchTransactionsTask } from "./tasks/search-transactions.js";
 
 export const ucpathStore = defineBrowserStore(
   "ucpath",
@@ -34,6 +35,7 @@ export const ucpathStore = defineBrowserStore(
     readPendingTerminationSet: readPendingTerminationSetTask,
     readTransactionFindings: readTransactionFindingsTask,
     readExactTransaction: readExactTransactionTask,
+    searchTransactions: searchTransactionsTask,
     probePendingTerminations: matchPendingTerminationsTask,
     preparePendingTerminationSweep: stagePendingTerminationSweepTask,
     clearPendingTerminations: deletePendingTerminationsTask,

@@ -17,7 +17,11 @@ const served = () => {
 };
 
 it("loads the committed workflow facts for every served workflow", () => {
-  assert.equal(loadAssistantWorkflowFacts(resolve(import.meta.dirname, "../../../../.."), served()).sha256, assistantWorkflowFacts(served()).sha256);
+  const loaded = loadAssistantWorkflowFacts(resolve(import.meta.dirname, "../../../../.."), served());
+  assert.equal(loaded.sha256, assistantWorkflowFacts(served()).sha256);
+  assert.deepEqual(loaded.facts.map(({ id }) => id), [
+    "emergency-contact", "i9-check-start", "onboarding", "person-lookup", "separations", "ucpath-check", "ucpath-transaction-lookup", "work-study",
+  ]);
 });
 
 it.each([
@@ -26,6 +30,8 @@ it.each([
   ["onboarding", "dashboard-input", "unavailable"],
   ["work-study", "dashboard-input", "unavailable"],
   ["person-lookup", "live-read", "check-run"],
+  ["ucpath-check", "live-read", "unavailable"],
+  ["ucpath-transaction-lookup", "live-read", "check-run"],
   ["separations", "dry-run", "check-run"],
 ])("describes %s summary, fresh-start and rerun capability for chat", async (workflow, start, rerun) => {
   const descriptors = served();
