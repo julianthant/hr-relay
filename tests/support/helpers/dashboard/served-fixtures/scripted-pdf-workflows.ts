@@ -26,7 +26,7 @@ import { type UcpathPersonOrgDriver } from "../../../../../src/models/ui/ucpath-
 import contactFixture from "../../../fixtures/ui/ucpath/emergency-contact.fixture.json" with { type: "json" };
 import { catalogModule, childModule, type ScriptedWorkflow, type ScriptWorld } from "./scripted-catalog.js";
 
-const EC_PEOPLE: Readonly<Record<string, string>> = { "10800000": "Example, Avery", "10800001": "Example, Blake" };
+export const EC_PEOPLE: Readonly<Record<string, string>> = { "10800000": "Example, Avery", "10800001": "Example, Blake" };
 const PNG_PAGE = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGvwAAAAASUVORK5CYII=", "base64");
 const renderedPages = new WeakMap<ScriptWorld, Map<string, z.output<typeof ExtractPdfPagesOutputSchema>>>();
 const pagesOf = (world: ScriptWorld): Map<string, z.output<typeof ExtractPdfPagesOutputSchema>> => {
@@ -46,8 +46,6 @@ export const EMERGENCY_CONTACT_SCRIPT: ScriptedWorkflow = {
     if (eid === null) throw new Error("the scripted Emergency Contact member run holds no employee ID");
     return eid;
   },
-  assertedEid: answers => Object.entries(EC_PEOPLE).find(([, name]) => name === answers["employee.name"])?.[0],
-  contactAddress: { kind: "explicit", fields: { address1: null, address2: null, city: null, state: null, postalCode: null, country: "United States" } },
   async prepare(world, subject) {
     const people = subject.split(",").map(eid => ({ eid, name: EC_PEOPLE[eid] }));
     const named = people.flatMap(person => person.name === undefined ? [] : [person.name]);

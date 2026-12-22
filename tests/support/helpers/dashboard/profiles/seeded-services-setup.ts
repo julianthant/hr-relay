@@ -197,6 +197,7 @@ export function createSeededServicesSetup({ createFixtureDashboardApp }: Setup) 
       commands,
       startPlans,
       hub,
+      ...(scripted === undefined ? {} : { ocr: scripted.ocrSources }),
     }, storageRoutes(input, settingsEditor));
     return { app, hub, scripted, lifecycle, notificationInbox: trustNotifications?.inbox };
   }

@@ -1,6 +1,9 @@
 import type { OcrFormType } from "../../../../models/ocr/form-registry.js";
 
-export type ReviewField = Readonly<{ key: string; label: string; value: string; kind?: "date" | "boolean" | "relationship"; section?: string; readOnly?: boolean }>;
+export type ReviewField = Readonly<{
+  key: string; label: string; value: string; description?: string;
+  kind?: "date" | "boolean" | "relationship" | "contact-address-mode"; section?: string; readOnly?: boolean;
+}>;
 export type ReviewRecordView = Readonly<{
   id: string; page: number; kind: OcrFormType | "contact" | "verify" | "separation";
   fields: readonly ReviewField[]; selected: boolean; unknown?: boolean;
@@ -14,7 +17,7 @@ export const REVIEW_RELATIONSHIPS = ["Parent", "Sibling", "Spouse", "Domestic Pa
 export type ReviewSourcePage = Readonly<{ page: number; imageUrl: string; identity?: string; label?: string }>;
 
 export type RecordReviewCard = Readonly<{ record: ReviewRecordView; name: string; original?: ReviewRecordView; pages: readonly ReviewSourcePage[];
-  disposition?: Readonly<{ label: string; tone: "success" | "neutral" }>; approvalError?: string }>;
+  disposition?: Readonly<{ label: string; tone: "success" | "neutral" }>; approvalError?: string; selectionHeld?: boolean }>;
 
 export interface RecordReviewActions {
   readonly onEditField?: (recordId: string, key: string, value: string) => void;
