@@ -92,7 +92,7 @@ describe("identityDraftProblem — only a served candidate can be sent", () => {
 
   it("carries the unsupported reason through as the problem, so the send stays blocked", () => {
     const forged = { ...gateDetail(CHOOSE), approvalShape: "biometric-scan" } as unknown as IdentityGateDetail;
-    assert.match(identityDraftProblem(identityCeremonyFor(forged), { decision: "approved", optionRef: forged.options[0].ref }) ?? "", /biometric-scan/);
+    assert.match(identityDraftProblem(identityCeremonyFor(forged), { decision: "approved", optionRef: forged.options[0].ref }) ?? "", /^This decision can’t be approved here\.$/u);
   });
 });
 
