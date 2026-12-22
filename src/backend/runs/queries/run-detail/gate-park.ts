@@ -158,7 +158,7 @@ function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord)
 function parkedWriteActions(
   authority: RunRecord,
   intent: Extract<WriteIntentRecord, { status: "parked" }>,
-  { canFileAgain, canMarkFailed, needsQueuedCheck, savedStaysParked, batchStopped }: { canFileAgain: boolean; canMarkFailed: boolean; needsQueuedCheck: boolean; savedStaysParked: boolean; batchStopped: boolean },
+  { canFileAgain, canMarkFailed, needsQueuedCheck, savedStaysParked, batchStopped }: Omit<ReturnType<typeof parkedPermissions>, "readBack"> & { needsQueuedCheck: boolean },
 ): unknown[] {
   const writeTarget = publicWriteTarget({ writeIntentId: intent.writeIntentId, intentGeneration: intent.generation,
     writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest, occurrenceKeyDigest: intent.idempotencyKeyDigest });

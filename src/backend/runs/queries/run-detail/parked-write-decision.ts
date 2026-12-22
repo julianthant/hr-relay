@@ -11,7 +11,8 @@ function savedChoiceHint(action: ActionDescriptorWire | undefined, record: Parke
   return hasTransactionId ? { hint: "Relay verifies this number first." } : {};
 }
 
-export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCode: string; readBack: boolean; acceptsTransactionId: boolean; recordId?: string; system?: string; batchStopped?: boolean }>,
+export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCode: string; readBack: boolean; acceptsTransactionId: boolean;
+  recordId?: string; system?: string; batchStopped?: boolean }>,
   actions: readonly ActionDescriptorWire[]): RunDecisionWire {
   const find = (command: string) => actions.find(action => action.kind === "command" && action.command === command);
   const sending = (id: string, action: ActionDescriptorWire | undefined, text: Readonly<{ label?: string; hint?: string }>, input?: DecisionInputWire) => action === undefined ? []

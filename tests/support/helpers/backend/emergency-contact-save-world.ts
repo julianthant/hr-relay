@@ -221,7 +221,8 @@ function stopDuringImport({ h: { authority: { database, clock } }, filing }: Awa
   filing.next.page = { get lostClick() {
     if (!stopped) {
       stopped = true;
-      const run = database.authority.runs.get(runId); assert.ok(run);
+      const run = database.authority.runs.get(runId);
+      assert.ok(run);
       assert.equal(kernel.execute({ commandId: randomUUID(), family: "run", type: "cancel", source: "run-detail", requestedBy: "local-operator",
         requestedAt: clock.now().toISOString(), target: { runId, expectedVersion: run.version } }).state, "applied");
     }

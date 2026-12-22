@@ -121,10 +121,12 @@ it("shared-page-save — a committed Save with no page to file admits no filing 
 });
 it("imports nothing again when Not saved is answered on a filing whose member was stopped", async () => {
   const f = await memberFixture({ stopDuringFiling: true });
-  const [parked] = f.children(); assert.ok(parked?.lifecycle.state === "parked-write");
+  const [parked] = f.children();
+  assert.ok(parked?.lifecycle.state === "parked-write");
   const { runId } = parked.envelope;
   const { runs, writeIntents, writeAttempts } = f.database.authority;
-  const [intent] = writeIntents.listByRun(runId); assert.ok(intent?.status === "parked");
+  const [intent] = writeIntents.listByRun(runId);
+  assert.ok(intent?.status === "parked");
   assert.equal(f.filing.imports(), 1);
   f.filing.next.page = {};
   assert.equal(f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "resolve-write-absent", source: "run-detail",
@@ -137,7 +139,8 @@ it("imports nothing again when Not saved is answered on a filing whose member wa
   assert.deepEqual(stepped.outcome, { state: "abandoned", runId, reason: "cancelled" });
   assert.equal(writeIntents.get(intent.writeIntentId)?.status, "retryable");
   assert.equal(writeAttempts.listByIntent(intent.writeIntentId).length, 1);
-  const runtime = f.database.authority.runtimeConfig.get(); assert.ok(runtime);
+  const runtime = f.database.authority.runtimeConfig.get();
+  assert.ok(runtime);
   const { generation, settingsRevision, settingsFingerprint, configFingerprint } = runtime;
   const { workflow } = f.run.envelope;
   assert.deepEqual(f.execution.lifecycle.claimNext({ commandId: randomUUID(), workflow, workerId: testWorkerLifetime(f.database, workflow, 1).workerId,

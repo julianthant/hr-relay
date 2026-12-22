@@ -32,7 +32,11 @@ async function parkedSave({ descriptor }: Pick<typeof childSaveAndFileBatch, "de
   const { runs, writeIntents, writeAttempts } = database.authority;
   const now = clock.now().toISOString();
   const command = { family: "run", source: "dashboard", requestedBy: "local-operator", requestedAt: now } as const;
-  const current = (id = root.envelope.runId) => { const run = runs.get(id); assert.ok(run); return run; };
+  const current = (id = root.envelope.runId) => {
+    const run = runs.get(id);
+    assert.ok(run);
+    return run;
+  };
   const stop = () => assert.equal(execution.kernel.execute({ ...command, commandId: randomUUID(), type: "cancel",
     target: { runId: root.envelope.runId, expectedVersion: current().version } }).state, "applied");
   const step = () => execution.step(root, world.SIGNAL);
