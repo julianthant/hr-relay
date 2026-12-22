@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, it, vi } from 'vitest';
+import { createDashboardClient } from '../../../../src/dashboard/client/index.js';
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import type { AssistantMessage } from '../../../../src/dashboard/surfaces/assistant/assistant-model.js';
@@ -84,7 +85,7 @@ it('clears a setup command when its local reply arrives beside a served queue', 
 });
 
 function sessionDraft() {
-  const adapter = createSpreadsheetWiringAdapter(client);
+  const adapter = createSpreadsheetWiringAdapter(createDashboardClient({ baseUrl: 'http://localhost', fetchImpl: () => { throw Error('Unused'); } }));
   const { draft } = createHubAssistantSession('chat', adapter);
   const other = createHubAssistantSession('other', adapter).draft;
   draft.retain({ text: 'Check again', files: [] });
