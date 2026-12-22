@@ -1,0 +1,56 @@
+import { flushSettlementDiagnostics } from "./settlement-diagnostics.js";
+import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+import { SAVED_BUILD_CHANGED_MESSAGE } from "../../../rules/write-safety/parked-resolution.js";
+import { deriveWriteAuthorityReason } from "../../../rules/write-safety/write-authority-reason.js";
+import { notSavedHoldMessage } from "../../runs/decisions/decision-catalog.js";
+import { requireLifecycleApplied } from "../../runs/lifecycle/run-record-service.js";
+import type { ExecutionBase } from "./run-claim-control.js";
+import type { RunExecutionContext } from "./run-execution-contract.js";
+import { RunExecutionOutcomeSchema } from "./run-execution-outcome.js";
+import { requestedParkedWriteRecheck } from "./run-execution-write.js";
+
+type Failure = Parameters<RunExecutionContext["terminalizeAsFailure"]>[0];
+type Request = NonNullable<ReturnType<typeof requestedParkedWriteRecheck>>;
+
+function earlierReadFailed({ initial }: ExecutionBase, failure: Failure | undefined) {
+  return failure?.taskId !== undefined && failure.nodeId !== initial.envelope.startAt && failure.code !== "RESUME_VALIDATION_FAILED";
+}
+
+function holdMessage(base: ExecutionBase, { intent, command }: Request, failure: Failure | undefined, cancelled: boolean) {
+  if (cancelled) return "The run stopped before checking the save. Answer again to check it.";
+  if (command.type === "resolve-write-absent") return notSavedHoldMessage(intent.taskId, earlierReadFailed(base, failure));
+  return command.type === "recheck-write" && command.payload.operatorConfirmedSaved === true && failure?.code === "WRITE_BUILD_CHANGED"
+    ? SAVED_BUILD_CHANGED_MESSAGE : "The original evidence could not be verified. Check it before requesting another receipt lookup.";
+}
+
+export function prerequisiteHold(base: ExecutionBase) {
+  const { deps, runId, initial, nodes, envelope, getRun, requireOriginalClaim, checkCancellation, workerTransition, instant, finishTaskStep } = base;
+  const node = nodes.find(candidate => candidate.id === envelope.startAt);
+  if (node?.kind !== "transaction") return;
+  const request = deps.authority.withAuthorityTransaction?.(repositories => requestedParkedWriteRecheck(repositories, initial, node));
+  if (request === undefined) return;
+  const { intent, command } = request;
+  return (failure?: Failure, cancelled = false) => {
+    if (command.type === "fail-read-back" && !cancelled) return;
+    const outcome = deps.authority.withAuthorityTransaction?.(repositories => {
+      const run = getRun();
+      requireOriginalClaim(run);
+      if (!cancelled) checkCancellation(run);
+      const stored = repositories.writeIntents.get(intent.writeIntentId);
+      if (stored?.status === "committed" || stored?.status === "retryable") return;
+      if (command.type === "resolve-write-absent" && stored?.generation !== intent.generation) return;
+      const current = requestedParkedWriteRecheck(repositories, run, node);
+      if (current === undefined || canonicalJsonStringify(current) !== canonicalJsonStringify(request)) throw new Error("recheck-hold-owner-changed");
+      const now = instant();
+      const message = holdMessage(base, request, failure, cancelled);
+      const { writeIntentId, generation } = intent;
+      finishTaskStep(cancelled ? "cancelled" : "failed");
+      repositories.writeIntents.parkRecheck({ writeIntentId, generation, expectedVersion: intent.version, commandId: request.command.commandId,
+        code: "unknown", message, now, authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "authority-row", "recheck-prerequisite-unproved") });
+      requireLifecycleApplied(workerTransition(run, { state: "parked-write", writeIntentId, intentGeneration: generation,
+        parkedAt: now, code: "unknown", message }));
+      return RunExecutionOutcomeSchema.parse({ state: "parked-write", runId, writeIntentId, intentGeneration: generation, code: "unknown" });
+    });
+    if (outcome !== undefined) return flushSettlementDiagnostics(deps.flushDiagnostics, deps.log).then(() => outcome);
+  };
+}

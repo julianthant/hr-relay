@@ -12,7 +12,7 @@ const signal = () => new AbortController().signal;
 const commits = (h: Harness) => [...h.i9.events, ...h.hire.events].filter(event => event.startsWith("commit:"));
 
 function loseHire({ hire }: Harness) {
-  const submit = hire.submitHire;
+  const submit = hire.submitHire.bind(hire);
   hire.submitHire = async capability => {
     hire.submitHire = submit;
     await submit(capability);
@@ -22,7 +22,7 @@ function loseHire({ hire }: Harness) {
 }
 
 function loseRemoteRecord({ i9 }: Harness) {
-  const create = i9.createRemote;
+  const create = i9.createRemote.bind(i9);
   i9.createRemote = async capability => {
     i9.createRemote = create;
     await create(capability);
@@ -86,6 +86,7 @@ describe("Not saved on an Onboarding save behind earlier saves", () => {
     assert.equal(held.lifecycle.writeIntentId, writeIntentId);
     const intent = h.database.authority.writeIntents.get(writeIntentId);
     assert.ok(intent?.status === "parked" && intent.recheck === undefined && intent.generation === 1);
+    assert.equal(intent.message, "Relay cannot confirm the earlier results of this run, so nothing was saved again. Finish this record in UCPath.");
     assert.deepEqual(commits(h), before);
     assert.equal(h.hire.events.filter(event => event === "probe:hire").length, probes);
     delete options.crmEmail;

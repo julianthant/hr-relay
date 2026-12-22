@@ -5,29 +5,33 @@ import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound
 import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/write-safety.js";
 import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
 import { absentProbeEvidence, WRITE_FIXTURE_EID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { failSourceBoundReadCalls } from "../../../support/fixtures/source-bound-read-fixtures.js";
+import { saveAfterReadFixture } from "../../../support/fixtures/write-prerequisite-fixtures.js";
 import { phasedWriteFixture } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 
 const { cleanup, roundTrip, resolutionCommand } = createParkedWriteRoundTripTestWorld();
 afterEach(cleanup);
 const OTHER_EID = "10899999";
-const UNPROVED = "Relay could not verify the earlier results of this run, so it did not check or save again. The write stays parked.";
-const UNCONFIRMED = "Relay could not confirm what the original attempt tried to write, so it did not check. The write stays parked.";
+const READ_AGE_LIMIT_MS = 30_000;
+const UNREAD = "Relay could not check the earlier results of this run, so nothing was saved again. Try again.";
+const UNCONFIRMED = "Relay cannot confirm the earlier results of this run, so nothing was saved again. Finish this record in the target system.";
 
-function submitAbsence() {
-  const absent = absentProbeEvidence(WRITE_FIXTURE_NOW);
+function submitAbsence(observedAt = WRITE_FIXTURE_NOW) {
+  const absent = absentProbeEvidence(observedAt);
   return { ...absent, evidence: { ...absent.evidence,
     idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", `${WRITE_FIXTURE_EID}|fixture-submit`) } };
 }
 
-async function secondSaveWorld(review: false | "bound" = false) {
+async function secondSaveWorld(review: false | "bound" | "read" = false) {
   const eids = { draft: String(WRITE_FIXTURE_EID), submit: String(WRITE_FIXTURE_EID) };
-  const { descriptor, commit } = phasedWriteFixture(review, () => eids.draft, () => eids.submit);
+  const { descriptor, commit } = review === "read" ? saveAfterReadFixture(() => eids.submit)
+    : phasedWriteFixture(review, () => eids.draft, () => eids.submit);
   const h = await roundTrip(descriptor, undefined, descriptor, commit);
   const { runs, writeIntents } = h.database.authority;
   const clicks = () => h.world.events.filter(event => event.startsWith("commit-click:")).length;
   const probes = () => h.world.events.filter(event => event === "probe").length;
-  if (review === false) h.world.verifyResults.push({ state: "present", proof: h.world.commitOutput });
+  if (review !== "bound") h.world.verifyResults.push({ state: "present", proof: h.world.commitOutput });
   h.world.afterCommitClickBeforeTaskSettlement = async () => {
     if (clicks() === 2 || review === "bound" && clicks() === 1) throw new Error("Synthetic lost submission");
   };
@@ -59,8 +63,8 @@ async function secondSaveWorld(review: false | "bound" = false) {
   return { h, eids, clicks, probes, approve, stop, parked, answerSaved: () => answer("recheck-write"), answerNotSaved: () => answer("resolve-write-absent") };
 }
 
-async function parkedSecondSave() {
-  const w = await secondSaveWorld();
+async function parkedSecondSave(review: false | "read" = false) {
+  const w = await secondSaveWorld(review);
   w.h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW), submitAbsence());
   w.h.enqueue();
   await w.h.resume();
@@ -81,16 +85,16 @@ describe("Not saved on a save behind an earlier save", () => {
   });
 
   it.each([
-    { changed: "draft", what: "the earlier save no longer matches its recorded input", message: UNPROVED },
-    { changed: "submit", what: "the save itself would now carry another input", message: UNCONFIRMED },
-  ] as const)("keeps the save waiting when $what", async ({ changed, message }) => {
+    { changed: "draft", what: "the earlier save no longer matches its recorded input" },
+    { changed: "submit", what: "the save itself would now carry another input" },
+  ] as const)("keeps the save waiting when $what", async ({ changed }) => {
     const { h, original, eids, clicks, probes, parked, answerNotSaved } = await parkedSecondSave();
     answerNotSaved();
     eids[changed] = OTHER_EID;
     const before = probes();
     assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
     const held = parked().intent;
-    assert.equal(held.message, message);
+    assert.equal(held.message, UNCONFIRMED);
     assert.equal(held.recheck, undefined);
     assert.equal(held.currentAttemptId, original.currentAttemptId);
     assert.equal(probes(), before);
@@ -100,6 +104,49 @@ describe("Not saved on a save behind an earlier save", () => {
     h.world.probeResults.push(submitAbsence());
     assert.equal((await h.resume()).outcomes[0]?.state, "done");
     assert.equal(clicks(), 3);
+  });
+
+  it("reads an outdated earlier result again and saves once", async () => {
+    const { h, original, clicks, answerNotSaved } = await parkedSecondSave("read");
+    h.clock.advanceWall(READ_AGE_LIMIT_MS + 1);
+    answerNotSaved();
+    h.world.events.length = 0;
+    h.world.probeResults.push(submitAbsence(h.clock.now().toISOString()));
+    h.world.afterCommitClickBeforeTaskSettlement = async () => undefined;
+    assert.equal((await h.resume()).outcomes[0]?.state, "done");
+    assert.deepEqual(h.world.events.slice(0, 2), ["read:absent", "probe"]);
+    assert.equal(clicks(), 1);
+    assert.equal(h.database.authority.writeIntents.get(original.writeIntentId)?.generation, 2);
+  });
+
+  it("asks to try again when an earlier result cannot be read, and saves once after it can", async () => {
+    const { h, clicks, probes, parked, answerNotSaved } = await parkedSecondSave("read");
+    h.clock.advanceWall(READ_AGE_LIMIT_MS + 1);
+    failSourceBoundReadCalls(h.world, [2]);
+    answerNotSaved();
+    const before = probes();
+    assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+    assert.equal(parked().intent.message, UNREAD);
+    assert.equal(probes(), before);
+    assert.equal(clicks(), 2);
+    answerNotSaved();
+    h.world.probeResults.push(submitAbsence(h.clock.now().toISOString()));
+    assert.equal((await h.resume()).outcomes[0]?.state, "done");
+    assert.equal(clicks(), 3);
+  });
+
+  it("keeps the save waiting when a fresh read changes a field that the record key omits", async () => {
+    const { h, eids, original, clicks, probes, parked, answerNotSaved } = await parkedSecondSave("read");
+    h.clock.advanceWall(READ_AGE_LIMIT_MS + 1);
+    eids.submit = OTHER_EID;
+    answerNotSaved();
+    const before = probes();
+    assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+    const held = parked().intent;
+    assert.equal(held.message, UNCONFIRMED);
+    assert.equal(held.idempotencyKeyDigest, original.idempotencyKeyDigest);
+    assert.equal(probes(), before);
+    assert.equal(clicks(), 2);
   });
 
   it("keeps the save waiting when Stop arrives during the look-up", async () => {

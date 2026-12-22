@@ -227,12 +227,14 @@ function childOutput(context: RebuildContext, node: Extract<RuntimeFlowNode, { k
 
 function taskCheckpoint(context: RebuildContext, dependency: Extract<RuntimeFlowNode, { kind: "task" }>, id: string, conditionSource: boolean) {
   const { repositories, run, attempt } = context;
-  if (attempt?.status === "parked" && (context.arm === "operator-confirmed-saved" || dependency.replay === "always-rerun")) {
+  const latest = conditionSource ? originalCheckpoint(repositories, run, id, run.claimGeneration)
+    : readRunCheckpoint(repositories, run.envelope, id, true);
+  const readAgain = dependency.replay === "always-rerun" || latest?.runId === run.envelope.runId && latest.claimGeneration === run.claimGeneration;
+  if (attempt?.status === "parked" && (context.arm === "operator-confirmed-saved" || readAgain)) {
     const original = context.history(attempt).get(id)?.at(-1);
     return original === undefined ? undefined : repositories.runCheckpoints.get(original.checkpoint);
   }
-  return conditionSource ? originalCheckpoint(repositories, run, id, run.claimGeneration)
-    : readRunCheckpoint(repositories, run.envelope, id, true);
+  return latest;
 }
 
 function taskOutput(context: RebuildContext, dependency: Extract<RuntimeFlowNode, { kind: "task" }>, id: string, conditionSource: boolean): JsonValue | undefined {

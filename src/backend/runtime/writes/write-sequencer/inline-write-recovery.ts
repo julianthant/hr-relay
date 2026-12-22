@@ -8,6 +8,7 @@ import { idempotencyKeyDigestReference } from "../../../../rules/redaction/redac
 import { canonicalJsonStringify, JsonValueSchema, type JsonValue } from "../../../../rules/validation/canonical-json.js";
 import { isFreshParkedWriteAbsence, savedAnswerFenceRefusal } from "../../../../rules/write-safety/parked-resolution.js";
 import { deriveWriteBindingProofDigest, type WriteAttemptRecord, type WriteAuthorityReason, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
+import { notSavedHoldMessage } from "../../../runs/decisions/decision-catalog.js";
 import { rethrowIfOwnerLost, RunLifecycleRefusedError } from "../../../runs/lifecycle/run-record-service.js";
 import type { WriteIntentParkCode } from "../../../storage/sqlite/write-commit-contracts.js";
 import { currentBuildId } from "../../build-id.js";
@@ -264,6 +265,14 @@ async function readOriginalAttempt(
   return { verdict, observedRunVersion: observed.version };
 }
 
+function unreadMessage({ commitContract, absenceOperator }: InlineRecoveryInput, error: unknown) {
+  if (error instanceof OriginalInputUnconfirmedError) {
+    return absenceOperator === undefined ? error.message : notSavedHoldMessage(commitContract.id, false);
+  }
+  return error instanceof SavedAnswerRefusedError ? error.message
+    : `recovery probe for ${commitContract.id} failed; the target state remains unknown`;
+}
+
 export async function recoverOwnIntent(deps: RecoveryDeps, services: RecoveryServices, input: InlineRecoveryInput) {
   const { context, commitContract, intent, absenceOperator } = input;
   const { settlement } = services;
@@ -280,8 +289,7 @@ export async function recoverOwnIntent(deps: RecoveryDeps, services: RecoverySer
       generation: intent.generation,
       intentVersion: intent.version,
       parkCode: "unknown",
-      message: error instanceof OriginalInputUnconfirmedError || error instanceof SavedAnswerRefusedError ? error.message
-        : `recovery probe for ${commitContract.id} failed; the target state remains unknown`,
+      message: unreadMessage(input, error),
       authorityReason: authorityReason(context.run, "inline-recovery-probe-exception", "exception", error),
       cause: error,
     });

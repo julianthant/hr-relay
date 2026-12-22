@@ -56,6 +56,12 @@ export const PARKED_WRITE_RECORDS: Readonly<Record<string, ParkedWriteRecord>> =
   "onbase/upload-import": { record: "document", system: "OnBase", act: "Import", check: "the employee's documents", again: "import it again" },
 });
 
+export function notSavedHoldMessage(taskId: string, canTryAgain: boolean): string {
+  if (canTryAgain) return "Relay could not check the earlier results of this run, so nothing was saved again. Try again.";
+  const system = PARKED_WRITE_RECORDS[taskId]?.system ?? "the target system";
+  return `Relay cannot confirm the earlier results of this run, so nothing was saved again. Finish this record in ${system}.`;
+}
+
 export const DECISION_CATALOG: Readonly<Record<RunDecisionType, DecisionDeclaration>> = Object.freeze({
   "identity-mismatch": { choiceLabel: "Next step", title: "Is this the right person?", recommended: ["approve"], options: [
     { id: "approve", label: "Approve match", send: { via: "action", command: "resolve-gate" } },

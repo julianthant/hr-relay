@@ -367,7 +367,7 @@ describe("Separations composition with a reference spreadsheet", () => {
     assert.ok(parked.lifecycle.state === "parked-write", JSON.stringify(parked.lifecycle));
     const { writeIntentId, intentGeneration } = parked.lifecycle;
     assert.equal(c.database.authority.writeIntents.get(writeIntentId)?.taskId, "ucpath/create-termination");
-    assert.deepEqual(c.ucpath.rows, []);
+    assert.equal(c.ucpath.rows.length, 0);
     assert.equal(c.answerNotSaved(parked).state, "applied");
     const done = await c.execute(started);
     assert.ok(done.lifecycle.state === "terminal" && done.lifecycle.outcome === "done", JSON.stringify(done.lifecycle));
