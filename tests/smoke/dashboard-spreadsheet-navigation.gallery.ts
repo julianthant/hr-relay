@@ -24,7 +24,7 @@ async function openSampleWorkbookByKeyboard({ page }: { page: Page }) {
   await expect(page.getByRole("region", { name: "Preview" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button")).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button", { name: "Spreadsheets" })).toBeFocused();
+  await expect(page.getByLabel("Read-only: sample dashboard")).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button")).toBeFocused();
   await page.keyboard.press("Enter");
