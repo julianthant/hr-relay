@@ -1,0 +1,119 @@
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "vitest";
+import { reconcileExitedWorker, reconcileStartupCrash } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
+import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { assertShutdownResourcesClosed } from "../../../../src/backend/storage/maintenance/profile-custody.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
+import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKER_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
+
+const { cleanup, roundTrip, parkedIntent, resolutionCommand } = createParkedWriteRoundTripTestWorld();
+afterEach(cleanup);
+
+type World = Awaited<ReturnType<typeof roundTrip>>;
+const recoveries = ["the next start", "the worker's exit"] as const;
+
+function recover(h: World, at: typeof recoveries[number]) {
+  const lifecycle = new RunRecordService({ database: h.database, clock: h.clock, ids: sequentialIdFactory("f"), publishQueued: () => {} });
+  const input = { machine: h.profile.machine, admission: h.profile.admission, database: h.database, clock: h.clock, lifecycle, lock: h.profile.lifetime };
+  if (at === "the next start") reconcileStartupCrash(input);
+  else reconcileExitedWorker({ ...input, workerId: WRITE_FIXTURE_WORKER_ID });
+}
+
+function storedRun(h: World) {
+  const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(run);
+  return run;
+}
+
+function waitingSave(h: World) {
+  const intent = parkedIntent(h.database);
+  assert.ok(intent.status === "parked", `the save is ${intent.status}`);
+  return intent;
+}
+
+function answer(h: World, type: "recheck-write" | "resolve-write-absent") {
+  const intent = waitingSave(h);
+  assert.equal(h.kernel.execute(resolutionCommand(type, { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: storedRun(h).version,
+    writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {})).state, "applied");
+}
+
+const submissions = (h: World) => h.world.events.filter(event => event.startsWith("commit-click:")).length;
+
+async function endAfterProvedAbsence(at: typeof recoveries[number], beforeEnd?: (h: World) => void) {
+  const h = await roundTrip();
+  await h.park();
+  delete h.world.commitThrows;
+  const original = waitingSave(h);
+  answer(h, "resolve-write-absent");
+  h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
+  let ended = 0;
+  let refusal: unknown;
+  h.world.onPrepare = () => {
+    delete h.world.onPrepare;
+    ended += 1;
+    assert.equal(parkedIntent(h.database).generation, original.generation);
+    beforeEnd?.(h);
+    try { recover(h, at); } catch (error) { refusal = error; }
+    throw new Error("the worker process ended");
+  };
+  await h.resume();
+  assert.equal(ended, 1);
+  assert.ifError(refusal);
+  assert.equal(submissions(h), 0);
+  assert.equal(h.database.authority.writeAttempts.listByIntent(original.writeIntentId).length, 1);
+  return { h, original };
+}
+
+describe.each(recoveries)("a proved absence that never reached its new save, recovered at %s", at => {
+  it("waits for an answer again", async () => {
+    const { h, original } = await endAfterProvedAbsence(at);
+    const run = storedRun(h), intent = waitingSave(h);
+    assert.ok(run.lifecycle.state === "parked-write", `the run is ${run.lifecycle.state}`);
+    assert.equal(run.lifecycle.writeIntentId, original.writeIntentId);
+    assert.equal(run.lifecycle.intentGeneration, original.generation);
+    assert.equal(intent.generation, original.generation);
+    assert.equal(intent.currentAttemptId, original.currentAttemptId);
+    assert.equal(intent.recheck, undefined);
+    assert.deepEqual(h.database.authority.failures.listByRun(WRITE_FIXTURE_RUN_ID), []);
+    assert.doesNotThrow(() => assertShutdownResourcesClosed(h.database.custody.readProfileResourceCustody()));
+    const notices = h.database.authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID);
+    assert.equal(notices.filter(note => note.title === "RUN_CRASH_WRITE_UNRESOLVED").length, 1);
+    recover(h, at);
+    assert.deepEqual(storedRun(h), run);
+    assert.deepEqual(waitingSave(h), intent);
+  });
+
+  it("saves once after a second Not saved", async () => {
+    const { h, original } = await endAfterProvedAbsence(at);
+    answer(h, "resolve-write-absent");
+    h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
+    assert.equal((await h.resume()).outcomes[0]?.state, "done");
+    const saved = parkedIntent(h.database);
+    assert.equal(saved.status, "committed");
+    assert.equal(saved.generation, original.generation + 1);
+    assert.equal(submissions(h), 1);
+  });
+
+  it("takes Saved without saving again", async () => {
+    const { h, original } = await endAfterProvedAbsence(at);
+    answer(h, "recheck-write");
+    h.world.probeResults.push({ state: "present", proof: { transactionId: "T998877" } });
+    assert.equal((await h.resume()).outcomes[0]?.state, "done");
+    const saved = parkedIntent(h.database);
+    assert.equal(saved.status, "committed");
+    assert.equal(saved.generation, original.generation);
+    assert.equal(submissions(h), 0);
+  });
+
+  it("ends as cancelled when a stop was already requested", async () => {
+    const { h } = await endAfterProvedAbsence(at, world => {
+      assert.equal(world.database.authority.runs.requestCancellation({ runId: WRITE_FIXTURE_RUN_ID,
+        expectedVersion: storedRun(world).version, now: world.clock.now().toISOString() }).state, "applied");
+    });
+    const { lifecycle } = storedRun(h);
+    assert.ok(lifecycle.state === "terminal", `the run is ${lifecycle.state}`);
+    assert.equal(lifecycle.outcome, "cancelled");
+  });
+});
