@@ -1,13 +1,12 @@
-import { useContext, useState, type RefObject } from "react";
+import { useContext, useRef, useState, type RefObject } from "react";
 import { ExternalLink } from "lucide-react";
-import { BodySection, Button, ButtonLink, ConfirmDialog, FormGroup, ResultRow, SegmentedChoice, Skeleton } from "../../../ds/ui.js";
+import { BodySection, Button, ButtonLink, ConfirmDialog, FormGroup, Input, ResultRow, SegmentedChoice, Skeleton } from "../../../ds/ui.js";
 import { useToasts } from "../../../ds/primitives/toast-model.js";
 import { DashboardAccessContext } from "../../../state/client-context-model.js";
 import { dsIcon } from "../../../ds/theme/tokens.js";
 import { LoadingRegion, SkeletonText } from "../../shared/loading/loading.js";
 import { type AssistantAccessView } from "../../../../models/dashboard/chatgpt-account.js";
 import { useAccountActions, type AccountActions, type PendingAction } from "./chatgpt-account-actions-model.js";
-import { AssistantKeyRow } from "./assistant-api-key.js";
 import { ASSISTANT_CHANGE_UNCONFIRMED, useAssistantKey, type AssistantKeyEntry } from "./assistant-api-key-model.js";
 import { CHATGPT_USAGE_URL, ChatGptAccountContext, useAssistantAccess, useChatGptAccount, type ChatGptAccountPort, type ChatGptAccountSnapshot } from "./chatgpt-account-model.js";
 
@@ -88,7 +87,43 @@ function accountRow(account: ChatGptAccountSnapshot, port: ChatGptAccountPort, a
     value={<div className="flex min-w-0 max-w-full items-center justify-end gap-3">{!erroring && accountStatus(displayed)}{recovery()}{session()}</div>} />;
 }
 
-function AssistantAccessRow({ access, entry, port, mounted, readOnly }: { access: AssistantAccessView; entry: AssistantKeyEntry; port: ChatGptAccountPort; mounted: RefObject<boolean>; readOnly: boolean }) {
+function KeyField({ entry, disabled }: { entry: AssistantKeyEntry; disabled: boolean }) {
+  const input = useRef<HTMLInputElement>(null);
+  const submit = () => {
+    const field = input.current, key = field?.value.trim() ?? "";
+    if (field === null || key === "") return;
+    field.value = "";
+    entry.save(key);
+  };
+  return <>
+    <div className="w-64 min-w-0">
+      <Input ref={input} type="password" aria-label="API key" aria-invalid={entry.error !== undefined || undefined} autoComplete="new-password" spellCheck={false}
+        autoFocus={entry.saved} disabled={disabled} onKeyDown={event => { if (event.key === "Enter") submit(); }} />
+    </div>
+    <Button variant="secondary" disabled={disabled} loading={entry.pending === "save"} onClick={submit}>Save</Button>
+    {entry.saved && <Button variant="secondary" disabled={disabled} onClick={() => entry.enter(false)}>Cancel</Button>}
+  </>;
+}
+
+function AssistantKeyRow({ entry, readOnly }: { entry: AssistantKeyEntry; readOnly: boolean }) {
+  const disabled = readOnly || entry.pending !== undefined;
+  return <>
+    <ResultRow label="API key" description={rowAlert(entry.error)}
+      value={<div className="flex min-w-0 max-w-full items-center justify-end gap-3">
+        {entry.editing ? <KeyField entry={entry} disabled={disabled} /> : <>
+          <span className="shrink-0">Saved</span>
+          <Button variant="secondary" disabled={disabled} onClick={() => entry.enter(true)}>Replace</Button>
+          <Button variant="secondary" data-destructive disabled={disabled} loading={entry.pending === "remove"} onClick={() => entry.setConfirming(true)}>Remove</Button>
+        </>}
+      </div>} />
+    <ConfirmDialog open={!readOnly && entry.confirming} onOpenChange={entry.setConfirming} title="Remove API key?"
+      description="The Assistant goes back to Subscription." confirmLabel="Remove" destructive onConfirm={entry.remove} />
+  </>;
+}
+
+function AssistantAccessRow({ access, entry, port, mounted, readOnly }: {
+  access: AssistantAccessView; entry: AssistantKeyEntry; port: ChatGptAccountPort; mounted: RefObject<boolean>; readOnly: boolean;
+}) {
   const { toast } = useToasts();
   const [accessDraft, setAccessDraft] = useState<AssistantAccessView["mode"]>();
   const [accessError, setAccessError] = useState(false);
@@ -127,9 +162,10 @@ export function ChatGptAccountSettings({ port: override, grouped = false }: { po
     {access !== undefined && <div ref={entry.connection} className="settings-compact-row">
       <AssistantAccessRow access={access} entry={entry} port={port} mounted={mounted} readOnly={readOnly} />
     </div>}
-    {entry.shown ? <div data-settings-path="chatgpt.account" className="settings-compact-row"><AssistantKeyRow entry={entry} readOnly={readOnly} /></div> : <div ref={region} data-settings-path="chatgpt.account" className="settings-compact-row" onFocusCapture={event => { if (event.target instanceof HTMLElement) actionFocus.current = event.target; }}>
-      {accountRow(account, port, actions, readOnly)}
-    </div>}
+    {entry.shown ? <div data-settings-path="chatgpt.account" className="settings-compact-row"><AssistantKeyRow entry={entry} readOnly={readOnly} /></div>
+      : <div ref={region} data-settings-path="chatgpt.account" className="settings-compact-row" onFocusCapture={event => { if (event.target instanceof HTMLElement) actionFocus.current = event.target; }}>
+        {accountRow(account, port, actions, readOnly)}
+      </div>}
   </>;
   const content = <>
     {grouped ? rows : <FormGroup label="ChatGPT">{rows}</FormGroup>}
