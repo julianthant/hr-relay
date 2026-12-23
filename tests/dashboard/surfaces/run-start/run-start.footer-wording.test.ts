@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act } from "react";
+import { act, createElement, type ComponentProps } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, it } from "vitest";
 import { START_DOOR_ABSENCE } from "../../../../src/dashboard/surfaces/run-start/run-start-model.js";
+import { RunStartNotice } from "../../../../src/dashboard/surfaces/run-start/run-start-sections.js";
 import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
 import { parseWorkflows } from "../../../../src/dashboard/surfaces/shell/shell-model.js";
 import { FIXTURE_START_PICKER_BOOTSTRAP } from "../../../support/helpers/dashboard/mock-world/fixture-day.js";
@@ -50,5 +52,12 @@ describe("Run dialog footer and priority wording", () => {
     assert.equal(dialog.stage(), "Start");
     assert.match(dialog.text(), /Priority/u);
     assert.doesNotMatch(dialog.text(), /Interactive|Bulk/u);
+  });
+  it("gives a refused plan its own row and action beside another failure", () => {
+    const view = { recoveryError: null, error: "Could not start the run", planRefusal: { sentence: "Already in the queue", goesToQueue: true } } as ComponentProps<typeof RunStartNotice>["view"];
+    const host = document.createElement("div");
+    host.innerHTML = renderToStaticMarkup(createElement(RunStartNotice, { view, notice: null, onGoToQueue() {} }));
+    const rows = [...host.querySelectorAll('[role="alert"]')].map(row => [row.querySelector("span")?.textContent, row.querySelector("button")?.textContent]);
+    assert.deepEqual(rows, [["Could not start the run", undefined], ["Already in the queue", "Go to queue"]]);
   });
 });

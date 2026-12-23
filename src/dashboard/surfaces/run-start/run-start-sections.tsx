@@ -164,11 +164,12 @@ export function RunStartNotice({ view, notice, onGoToQueue }: {
   view: RunDialogView; notice: RunStartNoticeText | null; onGoToQueue: () => void;
 }) {
   const { recoveryError, error, planRefusal } = view;
-  const start = recoveryError ?? error ?? planRefusal?.sentence ?? null;
-  if (start === null && notice === null) return null;
+  const failure = recoveryError ?? error;
+  if (failure === null && planRefusal === null && notice === null) return null;
   const queue = planRefusal?.goesToQueue === true ? { label: "Go to queue", onClick: onGoToQueue } : undefined;
   return <div className="flex shrink-0 flex-col gap-2 px-5 py-4">
-    {start !== null && <FailureNotice form="row" sentence={start} {...(queue === undefined ? {} : { action: queue })} />}
+    {failure !== null && <FailureNotice form="row" sentence={failure} />}
+    {planRefusal !== null && <FailureNotice form="row" sentence={planRefusal.sentence} {...(queue === undefined ? {} : { action: queue })} />}
     {notice !== null && <FailureNotice form="row" {...notice} />}
   </div>;
 }
