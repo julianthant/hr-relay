@@ -384,6 +384,8 @@ operator as the source of the confirmation. Its rules are:
 - When a Relay update changed the workflow version, the run input or the saving step, Relay refuses Saved,
   Check again and Not saved with `invalid-state` and names the system to check. The write stays parked, and
   Mark as failed still ends the run. A moved record key, or a mismatch without a contract change, fails as an error.
+  The run page still shows the save and its answers. A check that needs a running worker is unavailable for a
+  save that no longer fits its workflow.
 
 No current contract declares `attemptAttribution`, because no proof carries an identifier that Relay
 issued to the attempt or recorded before the click. Without the operator's Saved answer, a present

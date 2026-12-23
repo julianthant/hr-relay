@@ -38,7 +38,8 @@ const graph = (held: boolean) => flow(UcpathTerminationTargetSchema).transaction
   dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 30_000,
   ...(held ? { onAbsence: "stay-parked" as const } : {}),
 }).build({ schema: UcpathCreateTerminationOutputSchema, dependsOn: ["submit-write"], derive: ({ outputs }) => outputs["submit-write"].output });
-const descriptorOver = (held: boolean) => defineWorkflowDescriptor({ id: WorkflowIdSchema.parse("separations"), version: 1, contractFingerprint: "a".repeat(64),
+const descriptorOver = (held: boolean, updated = false) => defineWorkflowDescriptor({ id: WorkflowIdSchema.parse("separations"),
+  version: updated ? 2 : 1, contractFingerprint: (updated ? "b" : "a").repeat(64),
   code: "sep", label: "Synthetic held check", icon: "ShieldCheck", category: "operations", canonicalInput, inputSubject: "eid",
   surface: { shape: "single" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS, surfaces: {}, details: [],
   identity: { matchKey: input => `eid:${input.emplId}` }, presentation: { title: () => "Synthetic held check" },
@@ -72,7 +73,9 @@ function parkedOccurrence(readBack: boolean) {
   return { run, intent, attempt };
 }
 
-function parkedFixture({ readBack = false, held = false, stale, earlier, latestAt }: { readBack?: boolean; held?: boolean; stale?: Stale; earlier?: Earlier; latestAt?: string } = {}) {
+type FixtureOptions = Readonly<{ readBack?: boolean; held?: boolean; updated?: boolean; stale?: Stale; earlier?: Earlier; latestAt?: string }>;
+
+function parkedFixture({ readBack = false, held = false, updated = false, stale, earlier, latestAt }: FixtureOptions = {}) {
   const { run, intent, attempt } = parkedOccurrence(readBack);
   const { runId, traceId, attempt: runAttempt } = run.envelope;
   const at = intent.updatedAt;
@@ -105,7 +108,7 @@ function parkedFixture({ readBack = false, held = false, stale, earlier, latestA
     authorityIdentity: { installationId: uuidOf(9803), profileId: uuidOf(9804) },
     timeline: { withReadSnapshot: <T>(read: () => T) => read(), highWaterMark: () => 7, page: () => read("run_evidence", live.evidence ? events : []) },
     descriptors: { resolve: () => descriptor },
-    canonical: { descriptors: { resolve: () => held ? descriptorOver(true) : descriptor }, database: { authority: {
+    canonical: { descriptors: { resolve: () => held || updated ? descriptorOver(held, updated) : descriptor }, database: { authority: {
       runs: { listByWorker: (id: string) => read("runs", live.rows.filter(row => runClaim(row)?.workerId === id)),
         get: () => read("runs", stale === "run" ? { ...run, version: run.version + 1 } : run) },
       writeIntents: { get: () => read("write_intents", stale === "intent" ? { ...intent, version: intent.version + 1 } : intent) },
@@ -185,6 +188,16 @@ it.each(["run", "worker", "intent"] as const)("withdraws the held check when the
   assert.deepEqual(payload.check, { state: "unavailable", code: "PARKED_CHECK_UNAVAILABLE" });
   assert.deepEqual(payload.actions.map(action => action.key), ["recheck-write", "confirm-write-saved", "resolve-write-absent", "fail-read-back"]);
   assert.deepEqual(payload.decision?.options.map(option => option.id), ["saved", "not-saved", "mark-as-failed"]);
+});
+
+it.each([
+  { readBack: false, options: ["saved", "not-saved", "mark-as-failed"] },
+  { readBack: true, options: ["check-again", "saved", "mark-as-failed"] },
+])("keeps the answers of a save whose workflow changed with a failed read-back=$readBack", ({ readBack, options }) => {
+  const payload = parkedSection({ updated: true, readBack });
+  assert.deepEqual(payload.check, { state: "unavailable", code: "PARKED_CHECK_UNAVAILABLE" });
+  assert.equal(payload.actions.some(action => action.key === "check-parked-write"), false);
+  assert.deepEqual(payload.decision?.options.map(option => option.id), options);
 });
 
 it("binds read-back and confirmed absence to separate actions after a failed read-back", () => {
