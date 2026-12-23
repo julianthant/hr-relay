@@ -151,7 +151,8 @@ export function parkedCheck({ deps, authority, intent, repositories, native, des
       .map(slot => ({ slot, view: deps.workerMembers?.().find(view => view.member.workerId === slot.workerId) }))
       .find(({ slot, view }) => view?.state === "running" && (view.activity === undefined || view.activity.state === "idle")
         && !repositories.runs.listByWorker(slot.workerId).some(run => ["claimed", "validating", "running"].includes(run.lifecycle.state)));
-    if (worker?.view !== undefined) {
+    if (worker?.view !== undefined
+      && evaluateWriteResolutionBinding({ arm: "recovery-probe", descriptor, run: authority, intent, repositories }).state !== "incompatible") {
       const { slot, view } = worker;
       const target = ParkedWriteCheckTargetSchema.parse({ ...deps.authorityIdentity, workerId: slot.workerId, lifetimeId: view.lifetimeId, expectedVersion: view.version,
       workflowId: authority.envelope.workflow, itemId: authority.envelope.itemId, runId, runVersion: authority.version,
