@@ -79,7 +79,7 @@ function renderGroup(group: ReturnType<typeof reviewFieldGroups>[number], card: 
 }
 
 function RecordCaption({ position, selected, selectionHeld, selectionId }: { position: number; selected: boolean; selectionHeld?: boolean; selectionId: string }) {
-  return <p className="m-0 shrink-0 text-caption leading-5 text-ui-muted">Record {position}{selectionHeld && <> · <span id={selectionId}>{selected ? "Selected" : "Not selected"}</span></>}</p>;
+  return <p className="m-0 text-caption text-ui-muted">Record {position}{selectionHeld && <> · <span id={selectionId}>{selected ? "Selected" : "Not selected"}</span></>}</p>;
 }
 
 function RecordSelection({ card, position, flags, onChange }: {
@@ -101,17 +101,17 @@ function RecordSelection({ card, position, flags, onChange }: {
           onCheckedChange={selected => onChange?.({ ...record, selected: selected === true })} />}</div>
       {record.unconfirmed !== undefined && <Badge tone="warning">Unconfirmed</Badge>}
       {disposition && <Badge tone={disposition.tone}>{disposition.label}</Badge>}
-      <RecordCaption position={position} selected={record.selected} selectionHeld={selectionHeld} selectionId={selectionId} />
     </div>
-    <div className="px-[var(--ds-dialog-pad)] pb-3 empty:hidden">
+    <div className="px-[var(--ds-dialog-pad)] pb-3">
+      <RecordCaption position={position} selected={record.selected} selectionHeld={selectionHeld} selectionId={selectionId} />
       {record.unconfirmed !== undefined && <p role="status" className="m-0 text-caption text-ui-warning">Identity not confirmed: {record.unconfirmed}</p>}
       {record.warnings.length > 0 && <div role="status">{record.warnings.map(warning => <p key={warning} className="m-0 text-caption text-ui-warning">{warning}</p>)}</div>}
       {!readOnly && record.selected && approvalError !== undefined && <p role="status" className="m-0 text-caption text-ui-warning">{approvalError}</p>}
-    {problems > 0 && <p role="status" className="m-0 text-caption text-ui-warning">
-      <BareButton type="button" className={cn("underline underline-offset-2", dsFocus)} onClick={event => focusFirstProblem(event.currentTarget.closest<HTMLElement>("[data-review-record-id]"))}>
-        {problems === 1 ? "1 field to check" : `${problems} fields to check`}
-      </BareButton>
-    </p>}
+      {problems > 0 && <p role="status" className="m-0 text-caption text-ui-warning">
+        <BareButton type="button" className={cn("underline underline-offset-2", dsFocus)} onClick={event => focusFirstProblem(event.currentTarget.closest<HTMLElement>("[data-review-record-id]"))}>
+          {problems === 1 ? "1 field to check" : `${problems} fields to check`}
+        </BareButton>
+      </p>}
     </div>
   </>;
 }
