@@ -139,7 +139,8 @@ const ANSWERED = {
 } satisfies Record<AnsweredKind, Story>;
 
 const commandStory = (title: string, command: LogDecisionCommand): Story => panel(title, { timeline: logTimelineSample("waiting"), initialStepId: "run-decision",
-  steps: decisionSteps("run-decision-entry", RUN_DECISIONS["identity-mismatch"]).map(step => ({ ...step, entries: step.entries.map(entry => entry.kind === "decision" ? { ...entry, command } : entry) })) }, DECISION_READY);
+  steps: decisionSteps("run-decision-entry", RUN_DECISIONS["identity-mismatch"]).map(step => ({ ...step, entries: step.entries.map(entry =>
+    entry.kind === "decision" ? { ...entry, command } : entry) })) }, DECISION_READY);
 const COMMAND = {
   pending: commandStory("An answer being sent", { state: "pending" }),
   uncertain: commandStory("An answer Relay could not confirm", { state: "uncertain", feedback: "Not confirmed yet.", replay: noop }),
@@ -272,6 +273,7 @@ const TIMELINE = {
 } satisfies Record<"hover-card", Story>;
 
 export const RUN_PANEL_STORIES = defineSurface("run-panel", {
-  timeline: TIMELINE, header: HEADER, "log-header": LOG_HEADER, pause: PAUSE, logs: LOGS, decision: DECISION, pick: { "long-values": decisionStory("Several people with long names to pick from", LONG_PICK) }, card: CARD, command: COMMAND, answered: ANSWERED,
+  timeline: TIMELINE, header: HEADER, "log-header": LOG_HEADER, pause: PAUSE, logs: LOGS, decision: DECISION, pick: { "long-values": decisionStory("Several people with long names to pick from", LONG_PICK) }, card: CARD,
+  command: COMMAND, answered: ANSWERED,
   write: WRITE, failure: FAILURE, capture: CAPTURE, "capture-problem": CAPTURE_PROBLEM, entry: ENTRY, note: NOTE, "dry-run": DRY_RUN, review: REVIEW, "review-notice": REVIEW_NOTICE,
 });

@@ -136,7 +136,8 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
     if (retry !== undefined) void onAction?.(retry, { runId: row.runId, expectedVersion: row.rowRevision });
   }, [retry, onAction, row.runId, row.rowRevision]);
   return {
-    decide, navigationDecision: !writable && rerun !== undefined, steps: shown.steps, looseCommand: shown.loose, retry, retryRun, batchRetry, retryEnabled: writable && retryEnabledOf(resource, binding, onAction),
+    decide, navigationDecision: !writable && rerun !== undefined, steps: shown.steps, looseCommand: shown.loose,
+    retry, retryRun, batchRetry, retryEnabled: writable && retryEnabledOf(resource, binding, onAction),
     cancelRun: writable && cancel !== undefined && onAction !== undefined ? () => onAction(withoutConfirm(cancel), target) : undefined,
   };
 }

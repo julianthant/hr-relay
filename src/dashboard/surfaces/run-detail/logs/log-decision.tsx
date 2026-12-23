@@ -72,13 +72,15 @@ export function CommandNote({ command: { state, feedback, replay }, className }:
     action={replay && <LogActionButton label="Replay exact decision" size="sm" variant="link" icon={compact && <RotateCcw aria-hidden className="size-4" />} onClick={replay} />} />;
 }
 
-function ServedDecision({ decision, served, command, onAnswer, onCancel }: { decision: LogDecision; served: RunDecisionWire; command?: LogDecisionCommand; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
+function ServedDecision({ decision, served, command, onAnswer, onCancel }: {
+  decision: LogDecision; served: RunDecisionWire; command?: LogDecisionCommand; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
   const [choices, option, answer, select, setAnswer] = useServedDraft(served);
   const disabled = onAnswer === undefined;
   const valid = option !== undefined && decisionAnswerValid(option, answer);
   return frame(decision, undefined,
     <DecisionCard title={decision.title} context={decisionContext(decision, served)} state={decision.state} inline={option?.input?.kind === "candidate"}
-      confirm={{ none: option === undefined && decision.state === "failed", label: confirmLabel(choices, option), disabled: disabled || !valid, note: command && <CommandNote command={command} className={command.state === "refused" ? "basis-full" : "py-0.5"} /> }}
+      confirm={{ none: option === undefined && decision.state === "failed", label: confirmLabel(choices, option), disabled: disabled || !valid,
+        note: command && <CommandNote command={command} className={command.state === "refused" ? "basis-full" : "py-0.5"} /> }}
       onConfirm={() => { if (option !== undefined && valid) onAnswer?.(option, answer); }} onCancel={onCancel}>
       {decisionBody(decision)}
       {choices.length > 0 && (choices.length > 1 || option === undefined) && served.choiceLabel !== undefined && <DecisionChoice

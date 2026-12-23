@@ -4,7 +4,8 @@ import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js
 import { batchMemberRetryAction, batchMemberRetrySourceMatches, childRetrySourceMatches, composeCommandRequest, type CommandAction, type CommandContext } from "../app/commands/command-dispatch.js";
 import type { IdentityGateAvailable } from "../surfaces/run-detail/identity/identity-ceremony.js";
 import type { LogSelection } from "../surfaces/run-detail/logs/log-selection-model.js";
-import { workbookReferenceChoiceId, workbookReferenceMatchesReplay, workbookWriteMatchesReplay, type WorkbookReferenceChoice, type WorkbookWrite } from "../surfaces/run-detail/logs/workbook-write-model.js";
+import { workbookReferenceChoiceId, workbookReferenceMatchesReplay, workbookWriteMatchesReplay,
+  type WorkbookReferenceChoice, type WorkbookWrite } from "../surfaces/run-detail/logs/workbook-write-model.js";
 import type { CorrectionLaunches, RunCommandAttempt } from "./run-command-model.js";
 import { sameHeldOccurrence, type RunLogSnapshot } from "./run-log-adapter.js";
 

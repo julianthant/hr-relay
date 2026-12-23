@@ -178,5 +178,6 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
   const replay = useReplay(session, facts, shown, dayLoaded);
   const open = answerable && (shown === undefined || !commandBlocksDecision(facts, shown));
   const offered: Partial<RunHandlers> = open ? offeredHandlers(facts, handlers) : {};
-  return { ...value, ...offered, command: shown, commandEntryId: shown === undefined ? undefined : decisionEntryId(placed, shown.envelope), replay: writable ? replay : undefined, failure: facts.failure };
+  return { ...value, ...offered, command: shown,
+    commandEntryId: shown === undefined ? undefined : decisionEntryId(placed, shown.envelope), replay: writable ? replay : undefined, failure: facts.failure };
 }

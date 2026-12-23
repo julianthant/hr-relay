@@ -108,7 +108,8 @@ function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, review
   const checking = command?.state === "pending";
   const findings = projection.ucpathFindings;
   const shownStepId = snapshot !== undefined && !failureMissing ? initialStepId : undefined;
-  const header = useMemo(() => headerOf({ selection, onAction, onOpenLinked, filingAttempts, refreshFailed, links: { linkedRuns, rerun, records }, retry: { retry, batchRetry, retryEnabled, retryRun, looseCommand },
+  const header = useMemo(() => headerOf({ selection, onAction, onOpenLinked, filingAttempts, refreshFailed, links: { linkedRuns, rerun, records },
+    retry: { retry, batchRetry, retryEnabled, retryRun, looseCommand },
     resource: { snapshot, state, onChildRetry, onBatchMemberRetry } }),
   [selection, onAction, onOpenLinked, filingAttempts, snapshot, state, onChildRetry, onBatchMemberRetry,
     retry, batchRetry, retryEnabled, retryRun, looseCommand, linkedRuns, rerun, records, refreshFailed]);
