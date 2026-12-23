@@ -9,7 +9,7 @@ export const EXACT_ENVIRONMENT_READER_OWNERS = deepFreeze(ExactEnvironmentReader
   { key: "ProgramFiles", paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER] },
   { key: "ProgramFiles(x86)", paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER] },
   { key: "LOCALAPPDATA", paths: ["src/models/config/secrets.ts"] },
-  { key: RUNTIME_PROFILE_ENV, paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER, "scripts/dev/relay-start.ts"] },
+  { key: RUNTIME_PROFILE_ENV, paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER, "electron/main.ts", "scripts/dev/relay-start.ts"] },
   { key: BRANCH_BINDING_ENV, paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER] },
   { key: DISPOSABLE_PROFILE_WORKSPACE_ENV, paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER] },
   { key: SEEDED_LAUNCH_ENV, paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER] },

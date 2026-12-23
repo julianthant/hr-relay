@@ -268,24 +268,26 @@ function createKeyFile(options: ApiKeyAccountOptions) {
     closure = new ChatGptResourceClosureUnprovedError(error);
     options.retainOcrClosure?.(closure);
   };
+  const read = (): ApiKeyState => {
+    if (closure !== undefined) return { state: "unavailable" };
+    try { return readApiKey(path); }
+    catch (error) {
+      if (!hasUnprovedSourceClosure(error)) throw error;
+      retainClosure(error);
+      return { state: "unavailable" };
+    }
+  };
   return {
     assertClosed,
-    read: (): ApiKeyState => {
-      if (closure !== undefined) return { state: "unavailable" };
-      try { return readApiKey(path); }
-      catch (error) {
-        if (!hasUnprovedSourceClosure(error)) throw error;
-        retainClosure(error);
-        return { state: "unavailable" };
-      }
-    },
+    read,
     write: (key: string | undefined) => {
       assertClosed();
       try { writeApiKey(path, key); }
       catch (cause) {
         if (hasUnprovedSourceClosure(cause)) retainClosure(cause);
+        const kept = key === undefined && read().state !== "missing";
         assertClosed();
-        throw new ChatGptAccountError("CHATGPT_KEY_UNSAVED", undefined, { cause });
+        throw new ChatGptAccountError(kept ? "CHATGPT_KEY_NOT_REMOVED" : "CHATGPT_KEY_UNSAVED", undefined, { cause });
       }
     },
   };
@@ -316,6 +318,8 @@ function createKeySource(options: ApiKeyAccountOptions) {
     async save(key: string, assertCurrent: () => void, signal?: AbortSignal) {
       if (!isApiKey(key)) throw new ChatGptAccountError("CHATGPT_KEY_REFUSED");
       const before = file.read(), account = createKeyAccount(key, accountOptions);
+      file.assertClosed();
+      if (before.state === "unavailable") throw new ChatGptAccountError("CHATGPT_KEY_FILE_REFUSED");
       await assertKeyWorks(account, signal);
       assertCurrent();
       if (!isDeepStrictEqual(file.read(), before)) throw new ChatGptAccountError("CHATGPT_KEY_UNSAVED");
@@ -336,7 +340,8 @@ function createAccessChoice(keys: ReturnType<typeof createKeySource>, assertCurr
   const read = (): AssistantAccessView => {
     assertCurrent();
     const { state } = keys.read();
-    return { mode: state === "missing" ? "subscription" : mode, apiKeyAvailable: state === "available" };
+    return { mode: state === "missing" ? "subscription" : mode, apiKeyAvailable: state === "available",
+      ...(state === "unavailable" && { apiKeyProblem: "CHATGPT_KEY_FILE_REFUSED" as const }) };
   };
   return {
     read,
