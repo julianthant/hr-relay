@@ -1,5 +1,4 @@
 import { vi } from "vitest";
-/** Queue facts use this shared primitive; a clipped paint must retain its full value. */
 import { default as assert_m0,default as assert_m1 } from "node:assert/strict";
 import { createElement as createElement_m0,createElement as createElement_m1 } from "react";
 import { renderToStaticMarkup as renderToStaticMarkup_m0,renderToStaticMarkup as renderToStaticMarkup_m1 } from "react-dom/server";
@@ -76,15 +75,13 @@ function liveRegionClasses(markup: string, role: "alert" | "status"): string {
   return match[1];
 }
 
-describe_m2("the app-wide storage band", () => {
+describe_m2("Banner", () => {
 
-  it_m2("leaves every ordinary Banner on the bordered, rounded card shape", () => {
+  it_m2("is one quiet line with no box", () => {
     const markup = renderToStaticMarkup_m2(createElement_m2(Banner_m2, { title: "Ordinary message" }));
     const classes = liveRegionClasses(markup, "status");
 
-    assert_m2.match(classes, /(?:^| )border(?: |$)/u);
-    assert_m2.match(classes, /rounded-\[var\(--ds-radius-md\)\]/u);
-    assert_m2.doesNotMatch(classes, /(?:^| )border-b(?: |$)/u);
+    assert_m2.doesNotMatch(classes, /(?:^| )(?:border|rounded|bg)-?/u);
   });
 });
 }

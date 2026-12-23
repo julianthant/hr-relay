@@ -205,7 +205,7 @@ const DUO_KEYS = {
 const NOTICE = {
   sample: scene("Account in a sample", { host: { access: "sample" }, section: "account", story: { ready: '[aria-label="Read-only"]' } }),
   "read-only-failed-read": scene("General unreadable while the environment is unavailable", { host: { access: "unavailable" }, server: { read: "fail" },
-    story: { ready: "#settings-access-notice" } }),
+    story: { ready: 'text="Couldn\'t load settings."' } }),
   "environment-loading": scene("Account while the environment is still being read", { host: { access: "loading" }, section: "account", story: { ready: '[aria-label="Edit timekeeper name"]' } }),
   "restart-required": scene("Restart notice over General", { server: { runtime: "restart-required" }, story: { ready: 'text=/Restart Relay to apply saved settings/' } }),
   "opened-for-check": scene("Opened from a Run dialog's Fix button", { host: { backToRun: true, searchTarget: "protected.ucpathPassword" }, section: "account", story: { ready: 'text=/change the highlighted setting/' } }),
@@ -220,7 +220,7 @@ const PERMISSION = {
 } satisfies Record<"off" | "on", Story>;
 
 const CREDENTIAL_RECOVERY = {
-  "read-failed": scene("Credentials that could not be read", { section: "credentials", server: { read: "fail" }, story: { ready: 'text="Credentials unavailable; reopen Settings to try again."' } }),
+  "read-failed": scene("Credentials that could not be read", { section: "credentials", server: { read: "fail" }, story: { ready: 'text="Credentials unavailable."' } }),
 } satisfies Record<"read-failed", Story>;
 
 export const SETTINGS_STORIES = defineSurface("settings", {

@@ -205,12 +205,8 @@ function UnreadableRecordsFailure({ failure, metadata, exporting, retry }: {
   metadata: DailyRecordsViewModel["metadata"]; exporting?: boolean; retry: () => void;
 }) {
   const { run, label } = useUnreadableRun(failure, metadata);
-  return <div role="alert" className="sv2-card flex items-center gap-2.5 border border-ui-stroke p-3 text-body text-ui-secondary">
-    <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-      Couldn’t {exporting ? "export" : "load"} records for run {run}{label && ` (${label})`}. Open that run’s Logs.
-    </span>
-    <Button size="sm" className="shrink-0" onClick={retry}>{exporting ? "Refresh selection" : "Retry"}</Button>
-  </div>;
+  return <FailureNotice sentence={`Couldn’t ${exporting ? "export" : "load"} records for run ${run}${label ? ` (${label})` : ""}.`} whole detail="Open that run’s Logs."
+    action={{ label: exporting ? "Refresh selection" : "Retry", onClick: retry }} />;
 }
 
 function RecordsFailure({ failure, metadata, exporting, retry }: {

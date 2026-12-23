@@ -109,10 +109,10 @@ function DiscardBanner({ session, onKeep, onChange }: Readonly<{ session: Intake
       title="Changing the layout discards the decisions made under the old one"
       action={
         <span className="flex gap-[var(--ds-space-tight)]">
-          <Button size="sm" variant="ghost" onClick={onKeep}>
+          <Button size="sm" variant="link" onClick={onKeep}>
             Keep this layout
           </Button>
-          <Button size="sm" variant="danger" onClick={onChange}>
+          <Button size="sm" variant="link" className="text-ui-danger" onClick={onChange}>
             Change it anyway
           </Button>
         </span>

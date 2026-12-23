@@ -12,7 +12,6 @@ export function useSheetAccess(adapter: object, mounted: () => boolean, catalogF
   const canEdit = () => current.current === scope && scope.access === 'installed' && mounted();
   return {
     readOnly: access !== 'installed',
-    unavailable: access === 'unavailable',
     canEdit,
     canChange: () => canEdit() && catalogFresh(),
   };

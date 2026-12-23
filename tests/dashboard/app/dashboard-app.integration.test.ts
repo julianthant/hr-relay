@@ -177,7 +177,7 @@ afterEach_m1(_afterEachFixture0);
         return { select() {}, close() {} };
       },
     }, served => servedWorkflowComposition(servedFixtureSources(served)), "installed");
-    const failure = [...document.querySelectorAll('[role="alert"]')].find(node => node.textContent?.includes("Couldn't read which environment is open."));
+    const failure = [...document.querySelectorAll('[role="alert"]')].find(node => node.textContent?.includes("Dashboard environment is unavailable."));
     assert_m1.ok(failure);
     assert_m1.equal(button("Add workers").disabled, true);
     await click(button("Settings"));

@@ -122,14 +122,15 @@ function assertReadOnlyTag(title: string): void {
   assert.equal(tag?.tabIndex, 0, "the tooltip opens from the keyboard");
   assert.equal(tag?.previousElementSibling?.textContent, title, "the tag is beside the page title");
   assert.doesNotMatch(settingsContent().textContent ?? "", /Sample dashboard is read-only/u);
-  assert.equal(settingsContent().querySelector("#settings-access-notice") === null, true);
 }
 
 function assertAccessNotice(shown: boolean): void {
   const content = settingsContent();
-  assert.equal(content.querySelectorAll("#settings-access-notice").length, shown ? 1 : 0);
-  assert.equal(content.getAttribute("aria-describedby"), shown ? "settings-access-notice" : null);
-  assert.equal(content.textContent?.match(/Dashboard environment is unavailable\./gu)?.length ?? 0, shown ? 1 : 0);
+  const reason = content.getAttribute("aria-describedby");
+  assert.equal(reason, shown ? "dashboard-environment-notice" : null);
+  if (reason !== null) assert.match(document.getElementById(reason)?.textContent ?? "", /Dashboard environment is unavailable\./u);
+  const count = (node: Element | null) => node?.textContent?.match(/Dashboard environment is unavailable\./gu)?.length ?? 0;
+  assert.equal(count(document.body) - count(document.querySelector("#hub-shell-assistant")), shown ? 1 : 0);
   assert.equal(content.querySelectorAll('[aria-label="Read-only"]').length, 0, "only a sample shows the tag");
 }
 
@@ -178,7 +179,7 @@ it("leaves settings locked until environment recovery admits installed actions",
   assert.ok(button("Edit UCSD password").disabled);
   await activate(button("Edit UCSD password"));
   await act(async () => pending.reject(new DashboardClientError({ kind: "network", message: "Synthetic environment failure" })));
-  const notice = [...document.querySelectorAll('[role="alert"]')].find(node => node.textContent?.includes("Couldn't read which environment is open."));
+  const notice = [...document.querySelectorAll('[role="alert"]')].find(node => node.textContent?.includes("Dashboard environment is unavailable."));
   assert.ok(notice);
   assertAccessNotice(true);
   assert.ok(button("Edit timekeeper name").disabled);

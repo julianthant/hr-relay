@@ -146,7 +146,7 @@ it("leaves queue controls blocked until an installed environment recovers", asyn
   assert.ok(pause().disabled);
   assert.equal(sentences(), 1);
   assert.equal(document.querySelectorAll('[aria-label="Read-only"]').length, 0);
-  const alert = [...document.querySelectorAll('[role="alert"]')].find(node => node.textContent?.includes("Couldn't read which environment is open."));
+  const alert = [...document.querySelectorAll('[role="alert"]')].find(node => node.textContent?.includes("Dashboard environment is unavailable."));
   assert.ok(alert);
   const retry = alert.querySelector<HTMLButtonElement>("button");
   assert.ok(retry);

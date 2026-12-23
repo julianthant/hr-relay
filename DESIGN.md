@@ -284,20 +284,23 @@ when it changes what the operator should do.
 
 ### Failures, warnings and toasts
 
-- A failure of a list, page or panel is `FailureNotice`: one strip with a small triangle, the first
-  sentence, which wraps and is never cut off (the full text is its hover title), an optional second
-  line with one short detail, at most one small secondary button and an optional dismiss X. A refused
-  file above the Assistant composer shows every sentence, because the next one says which files work.
-  It has no red fill and no code
-  (`ds/primitives/failure-notice.tsx`).
+- Every notice inside a page is one quiet line, drawn by `NoticeLine` (`ds/primitives/failure-notice.tsx`):
+  a 14px icon, normal text, at most one short muted detail in the same line, and its action at the right
+  as a `link` button. It has no border, fill, bold title or code. Facts that help only sometimes sit
+  behind a Details link, closed (`more`).
+- A failure of a list, page or panel is `FailureNotice`: a small triangle, the first sentence, which
+  wraps and is never cut off (the full text is its hover title), at most one action and an optional
+  dismiss X. A refused file above the Assistant composer shows every sentence, because the next one says
+  which files work. A warning, refusal or neutral fact is a `Banner`; only its icon carries the tone.
+- Show one notice for one cause. When a part of a page shows its own failure, the page shows none.
 - A sample dashboard shows one small `ReadOnlyTag` beside the page title: `PageHeading` in Settings,
   the Queue header, and Checks in Start run. Its tooltip says "Sample dashboard" and opens on hover
   and focus. It covers every dimmed control on the page: add no banner, second sentence or list of
   what is off.
-- A dashboard whose environment cannot be read says "Dashboard environment is unavailable." once per
-  page, in an info `Banner`: a band above Queue and Logs, a card below the title of General, Account,
-  Keyboard and Spreadsheets. While the environment is still loading, controls are locked and no notice
-  shows. Every reason comes from `READ_ONLY_REASONS` (`state/dashboard-access-model.ts`).
+- A dashboard whose environment cannot be read says "Dashboard environment is unavailable." once, with
+  Retry, where the runtime label stands (`app/environment-label.tsx`). Settings names that line as the
+  description of its locked page, and Start run repeats it inside its dialog. While the environment is
+  still loading, controls are locked and no notice shows. Every reason comes from `READ_ONLY_REASONS` (`state/dashboard-access-model.ts`).
 - Never give `Banner` or `Notice` a danger tone, and keep their tone a literal
   (`tests/architecture/dashboard/dashboard-consistency.test.ts`).
 - Warnings and one-off results are toasts through `useToasts` or `Notice`: a title and at most one

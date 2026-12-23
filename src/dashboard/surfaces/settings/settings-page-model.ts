@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { PrepareSettingsExit, SettingsExitGuard } from "../../app/navigation/navigation-model.js";
 import { DashboardAccessContext } from "../../state/client-context-model.js";
-import { READ_ONLY_REASONS } from "../../state/dashboard-access-model.js";
+import { ENVIRONMENT_NOTICE_ID } from "../../state/dashboard-access-model.js";
 import type { useEditableSettings } from "./editor/settings-editor-model.js";
 import type { SettingsSearchResult } from "./navigation/settings-search-model.js";
 import { useSettingsSearchArrival } from "./navigation/settings-search-target-model.js";
@@ -11,13 +11,9 @@ import type { SettingsNavigation } from "./settings.js";
 
 type Editor = ReturnType<typeof useEditableSettings>;
 
-const ACCESS_NOTICE_PAGES: ReadonlySet<string> = new Set(["general", "account", "keyboard"]);
-
-export function useSettingsAccess(activeId: string | undefined) {
+export function useSettingsAccess() {
   const access = useContext(DashboardAccessContext);
-  const sample = access === "sample";
-  if (access !== "unavailable" || activeId === undefined || !ACCESS_NOTICE_PAGES.has(activeId)) return { sample, id: undefined } as const;
-  return { sample, id: "settings-access-notice", title: READ_ONLY_REASONS.unavailable } as const;
+  return { sample: access === "sample", id: access === "unavailable" ? ENVIRONMENT_NOTICE_ID : undefined };
 }
 
 function useBeforeUnload(hasDirtyDraft: boolean): void {
