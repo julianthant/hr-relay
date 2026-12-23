@@ -168,7 +168,7 @@ it("gives each workflow in the list one title with its full name", async () => {
   await h.settle();
   const entry = document.body.querySelector<HTMLElement>(`nav[aria-label="Workflow"] button[aria-label="${lookup.label}"]`); assert.ok(entry);
   assert.equal(entry.closest("li")?.getAttribute("data-hover-label"), lookup.label);
-  assert.ok(entry.querySelector("[title]") === null);
+  assert.ok(entry.querySelector("[title], [data-hover-label]") === null);
 });
 
 it("offers only the worksheet that maps the required reference fields", async () => {

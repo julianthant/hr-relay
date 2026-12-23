@@ -31,12 +31,44 @@ const move = (target: Element, pointerType: string) => act(async () => {
   Object.defineProperty(event, "pointerType", { value: pointerType });
   target.dispatchEvent(event);
 });
+const leave = (target: Element) => act(async () => { target.dispatchEvent(new MouseEvent("pointerout", { bubbles: true, relatedTarget: document.body })); });
 const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const draw = () => act(async () => root.render(createElement(TooltipProvider, null,
   createElement(IconButton, { label: "Settings", icon: null }),
   createElement(IconButton, { label: "Close", title: "", icon: null }))));
 
+const drawAssistant = (forcedShut: boolean) => act(async () => root.render(createElement(Tooltip, { content: "Assistant", ...(forcedShut ? { open: false } : {}),
+  children: createElement("button", { type: "button", "aria-label": "Assistant" }) })));
+
 describe("the hover label", () => {
+  it("stays away after a hover while it was forced shut", async () => {
+    await drawAssistant(true);
+    await move(button("Assistant"), "mouse");
+    await wait(520);
+    await leave(button("Assistant"));
+    await drawAssistant(false);
+    await wait(1_000);
+    assert.equal(label(), undefined);
+  });
+
+  it("does not come back when it was open before it was forced shut", async () => {
+    await drawAssistant(false);
+    await move(button("Assistant"), "mouse");
+    await wait(520);
+    assert.equal(label(), "Assistant");
+    await drawAssistant(true);
+    assert.equal(label(), undefined);
+    await leave(button("Assistant"));
+    await drawAssistant(false);
+    await wait(1_000);
+    assert.equal(label(), undefined);
+  });
+
+  it.each([undefined, ""])("adds nothing to a control without words to show: %j", async content => {
+    await act(async () => root.render(createElement(Tooltip, { content, children: createElement("p", null, "Plain") })));
+    assert.equal(host.innerHTML, "<p>Plain</p>");
+  });
+
   it("opens half a second after the pointer rests and closes on any key", async () => {
     await draw();
     await move(button("Settings"), "mouse");
@@ -53,7 +85,7 @@ describe("the hover label", () => {
     await move(button("Settings"), "mouse");
     await wait(520);
     await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift" })); });
-    await act(async () => { button("Settings").dispatchEvent(new MouseEvent("pointerout", { bubbles: true, relatedTarget: document.body })); });
+    await leave(button("Settings"));
     await wait(400);
     await move(button("Settings"), "mouse");
     await wait(480);

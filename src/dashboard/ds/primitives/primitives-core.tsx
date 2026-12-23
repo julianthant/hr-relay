@@ -24,12 +24,12 @@ export function TooltipProvider({ children }: { children?: ReactNode }) {
   if (useContext(InTooltipProvider)) return <>{children}</>;
   return (
     <InTooltipProvider.Provider value>
-      <TooltipPrimitive.Provider delayDuration={500} skipDelayDuration={300}>{children}</TooltipPrimitive.Provider>
+      <TooltipPrimitive.Provider delayDuration={500} skipDelayDuration={300} disableHoverableContent>{children}</TooltipPrimitive.Provider>
     </InTooltipProvider.Provider>
   );
 }
 
-export function Tooltip({ content, side = "bottom", align, collisionBoundary, open, whenCut = false, shortcut, variant, children }: {
+interface TooltipProps {
   content?: ReactNode;
   variant?: "card" | "wrap";
   shortcut?: ReactNode;
@@ -39,17 +39,24 @@ export function Tooltip({ content, side = "bottom", align, collisionBoundary, op
   open?: boolean;
   whenCut?: boolean;
   children: ReactNode;
-}) {
+}
+
+export function Tooltip(props: TooltipProps) {
+  return props.content === undefined || props.content === "" ? <>{props.children}</> : <HoverLabel {...props} />;
+}
+
+function HoverLabel({ content, side = "bottom", align, collisionBoundary, open, whenCut = false, shortcut, variant, children }: TooltipProps) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [shown, setShown] = useState(false);
-  const empty = content === undefined || content === "";
+  const forced = open !== undefined;
+  if (forced && shown) setShown(false);
   const refuse = (event: { preventDefault: () => void }) => {
-    if (empty || (whenCut && !isCutOff(trigger.current))) event.preventDefault();
+    if (forced || (whenCut && !isCutOff(trigger.current))) event.preventDefault();
   };
   return (
     <TooltipProvider>
-      <TooltipPrimitive.Root open={!empty && (open ?? shown)} onOpenChange={setShown}>
-        <TooltipPrimitive.Trigger ref={trigger} asChild data-hover-label={typeof content === "string" && !empty ? content : undefined}
+      <TooltipPrimitive.Root open={open ?? shown} onOpenChange={next => { if (!forced) setShown(next); }}>
+        <TooltipPrimitive.Trigger ref={trigger} asChild data-hover-label={typeof content === "string" ? content : undefined}
           onPointerMove={refuse} onFocus={event => { if (!event.target.matches(":focus-visible")) event.preventDefault(); else refuse(event); }}>
           {children}
         </TooltipPrimitive.Trigger>
@@ -171,7 +178,7 @@ export const IconButton = forwardRef<HTMLButtonElement, DsIconButtonProps>(
         )}
       </ShadcnButton>
     );
-    return hint === "" ? button : <Tooltip content={hint}>{button}</Tooltip>;
+    return <Tooltip content={hint}>{button}</Tooltip>;
   },
 );
 

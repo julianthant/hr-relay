@@ -75,7 +75,7 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, previ
     if (open) focusOnClose.current = false;
     composer.setMenu(open ? kind : null);
   }}>
-    <Tooltip content={kind === 'model' ? undefined : label}><DropdownMenuTrigger asChild><InputGroupButton id={`hub-${kind}-trigger`}
+    <Tooltip content={kind === 'model' ? undefined : label} {...(kind === 'approval' && approvalMode === 'full-access' ? { open: false } : {})}><DropdownMenuTrigger asChild><InputGroupButton id={`hub-${kind}-trigger`}
       size={kind === 'model' || kind === 'approval' && approvalMode === 'full-access' ? 'sm' : 'icon-sm'} aria-label={label}
       className={kind === 'approval' && approvalMode === 'full-access' ? 'hub-full-access' : undefined}
       disabled={disabled || attaching || !preview && kind === 'approval' && modelPreference === undefined}>{trigger}</InputGroupButton></DropdownMenuTrigger></Tooltip>

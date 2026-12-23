@@ -101,7 +101,28 @@ it('shows the captured rows before Send, sends them and lets the operator remove
   } finally { await act(async () => { worksheetCapture.publish(undefined); }); }
 });
 
+async function hoverLabel(target: HTMLElement) {
+  vi.useFakeTimers();
+  try {
+    await act(async () => { target.dispatchEvent(new MouseEvent('pointermove', { bubbles: true })); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    const shown = document.querySelector('[role="tooltip"]')?.textContent;
+    await act(async () => { target.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: document.body })); });
+    return shown;
+  } finally { vi.useRealTimers(); }
+}
+
 describe('served composer menus', () => {
+  it('names the approval icon on hover and stays quiet once the button shows Full access in words', async () => {
+    const preferences = createPersonPreferences('preview', { ...NEUTRAL_PERSON_PREFERENCES, assistantFullAccess: true });
+    const host = await mount({ preview: false, preferences });
+    const ask = button(host, 'Ask before every action')!;
+    expect(await hoverLabel(ask)).toBe('Ask before every action');
+    const menu = await open(ask);
+    const fullAccess = [...menu!.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(item => item.textContent?.startsWith('Full access'));
+    await act(async () => { fullAccess!.click(); });
+    expect(await hoverLabel(button(host, 'Full access')!)).toBeUndefined();
+  });
   it('opens the approval menu with the one choice Ask before every action and no Full access', async () => {
     const host = await mount({ preview: false });
     const trigger = button(host, 'Ask before every action')!;

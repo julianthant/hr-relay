@@ -282,7 +282,10 @@ Compose the primitives exported by `ds/ui.tsx`. Change a shared variant at its o
   label, the text cursor in text fields, the arrow everywhere else and on anything off. Do not add `cursor-*` classes to those elements.
 - `Tooltip` is the only hover label; no native `title`. It opens after 500 ms, at once along neighbours and on keyboard focus,
   fades in over 140 ms, and goes at once on a click, a key or a scroll. Touch never opens it and reduced motion drops the fade.
-- It sits below its control, above when there is no room. Only the workflow rail uses `side="right"`.
+- It never takes the pointer or a click: both reach what is under it, and it goes when the pointer leaves its control. In a
+  dialog the first Escape closes only an open label.
+- It sits below its control, above when there is no room. The workflow rail and rows in a list to pick from use `side="right"`,
+  so the label does not cover the next row.
 - Three things get a label: an icon without words (`IconButton` does it from `label`), a text that is cut off (`whenCut`, only
   while it is), and a reason that shows nowhere else (`variant="wrap"`). Close, Dismiss, Clear search and previous and next
   arrows get none: pass `title=""`; the accessible name stays.

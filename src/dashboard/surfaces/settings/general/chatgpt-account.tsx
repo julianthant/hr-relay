@@ -34,8 +34,9 @@ const ACCOUNT_STATUS = {
 function accountStatus(account: Exclude<ChatGptAccountSnapshot, { state: "loading" }>) {
   if (account.state === "unavailable") return null;
   if (account.state !== "connected") return <span className="shrink-0">{ACCOUNT_STATUS[account.state]}</span>;
+  const shown = account.email || account.name, whole = `${account.name} ${account.email}`.trim();
   return <>
-    <Tooltip content={`${account.name} ${account.email}`.trim()} whenCut variant="wrap"><span className="min-w-0 truncate">{account.email || account.name}</span></Tooltip>
+    <Tooltip content={whole} whenCut={whole === shown} variant="wrap"><span className="min-w-0 truncate">{shown}</span></Tooltip>
     {account.planUsage !== "enabled" && <span className="shrink-0 text-[color:var(--ds-fg)]">{account.planUsage === "limit-reached" ? "Usage limit reached" : "No plan access"}</span>}
   </>;
 }

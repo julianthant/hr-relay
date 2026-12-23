@@ -190,6 +190,7 @@ describe('compact run headers', () => {
     try {
       act(() => root.render(sample({ selection: { row, workflowLabel: 'Person lookup' }, onOpenLinked })));
       const back = host.querySelector<HTMLButtonElement>('header button[aria-label="Back to Spring onboarding"]'); assert.ok(back);
+      assert.equal(back.hasAttribute('title'), false);
       act(() => back.click());
       assert.deepEqual(onOpenLinked.mock.calls.map(call => call[0].runId), [parent.runId]);
     } finally { act(() => root.unmount()); host.remove(); }

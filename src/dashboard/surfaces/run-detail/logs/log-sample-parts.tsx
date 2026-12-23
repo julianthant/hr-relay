@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { ArrowLeft, CircleAlert, Info, RotateCcw } from "lucide-react";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/projection.js";
-import { Banner, FailureNotice, IconButton, Notice } from "../../../ds/ui.js";
+import { Banner, FailureNotice, IconButton, Notice, Tooltip } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
 import { formatDuration } from "../../../lib/date-format.js";
 import { useServedView } from "../../../state/served-clock.js";
@@ -39,9 +39,9 @@ export function RunStatus({ row }: { row: Row }) {
 
 export function RunToolbar({ runId, parentRun, onOpenLinked, filingAttempts }: { runId: string; parentRun: Row["parent"]; onOpenLinked?: (target: LinkedRunWire) => void; filingAttempts?: RunDetail["filingAttempts"] }) {
   return <>{parentRun !== null && onOpenLinked !== undefined && <LogActionButton variant="ghost" label={`Back to ${parentRun.title}`}
-    aria-label={`Back to ${parentRun.title}`} title={`Back to ${parentRun.title}`}
+    aria-label={`Back to ${parentRun.title}`}
     className="max-w-48" icon={<ArrowLeft aria-hidden className="size-4 shrink-0" />}
-    text={<span className="min-w-0 truncate">{parentRun.title}</span>} onClick={() => onOpenLinked(parentRun)} />}
+    text={<Tooltip content={`Back to ${parentRun.title}`} whenCut><span className="min-w-0 truncate">{parentRun.title}</span></Tooltip>} onClick={() => onOpenLinked(parentRun)} />}
     {filingAttempts !== undefined && <FilingAttemptLinks history={filingAttempts} runId={runId} />}</>;
 }
 

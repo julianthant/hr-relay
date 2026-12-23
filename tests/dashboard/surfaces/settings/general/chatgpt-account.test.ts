@@ -223,6 +223,24 @@ describe("ChatGPT card states", () => {
     assert.match(html, /min-w-0 max-w-full items-center/u);
   });
 
+  it.each([
+    ["Operator", "operator@example.com", "Operator operator@example.com"],
+    ["", "operator@example.com", undefined],
+  ])("shows name %j with %s on hover only when the row does not already say it", async (name, email, shown) => {
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root?.render(createElement(ChatGptAccountSettings, { port: controlledPort({ ...connected, name, email }) })));
+    const text = [...host.querySelectorAll("span")].find(node => node.textContent === email && node.childElementCount === 0);
+    assert.ok(text);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { text.dispatchEvent(new MouseEvent("pointermove", { bubbles: true })); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+      assert.equal(document.querySelector('[role="tooltip"]')?.textContent, shown);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("shows the name when the email is missing", () => {
     const html = renderToStaticMarkup(createElement(ChatGptAccountSettings, { port: controlledPort({ ...connected, name: "J", email: "" }) }));
     assert.match(html, /class="min-w-0 truncate" data-state="closed" data-hover-label="J">J</u);
