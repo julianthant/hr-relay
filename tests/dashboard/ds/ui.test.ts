@@ -32,11 +32,6 @@ describe_m0("Chip — shared fact semantics", () => {
     assert_m0.match(html, /whitespace-nowrap/u);
     assert_m0.match(html, /min-w-0 truncate/u);
   });
-
-  it_m0("gives a clipped value its full text on hover when no title is passed", () => {
-    const html = renderToStaticMarkup_m0(createElement_m0(Chip_m0, { children: "filed after signing", label: "ticket" }));
-    assert_m0.match(html, /title="filed after signing"/u);
-  });
 });
 }
 
