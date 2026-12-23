@@ -375,6 +375,10 @@ operator as the source of the confirmation. Its rules are:
   receipts and checkpoint facts name the operator as the source. Reuse treats the write as completed.
 - A write that takes a transaction ID refuses a Saved answer without one. A write parked by an
   earlier Relay build cannot be settled by Saved. It stays parked.
+- A skipped operator gate has no result. After a Relay update with an unchanged workflow contract, the
+  command accepts the original attempt's own `condition-false` step record for that gate, dated at or
+  before the fence, and still evaluates the gate condition. Without that record it refuses the answer,
+  and the write stays parked. Mark as failed needs no such record.
 
 No current contract declares `attemptAttribution`, because no proof carries an identifier that Relay
 issued to the attempt or recorded before the click. Without the operator's Saved answer, a present

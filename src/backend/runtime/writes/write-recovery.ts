@@ -19,6 +19,7 @@ import { WriteIntentRecordSchema } from "../../../rules/write-safety/write-safet
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
 import { rejectCommandRequest } from "../../runs/commands/command-refusal.js";
+import { MARK_READ_BACK_FAILED, savedRecordSystem } from "../../runs/decisions/decision-catalog.js";
 import { lifecycleCommandId, type RunContinuationPort } from "../../runs/lifecycle/run-record-service.js";
 import type { WriteResolutionContext, WriteResolutionExecutor } from "../../runs/commands/write-resolution-command.js";
 import type { WorkflowDescriptorResolver } from "../../runs/commands/run-command-context.js";
@@ -28,7 +29,7 @@ import type { RunConfigFingerprintBinding } from "../workers/worker-sessions.js"
 
 import {
   requireParkedWriteCheckTarget,
-  requireWriteResolutionBinding,
+  evaluateWriteResolutionBinding,
   type TransactionRuntimeNode,
   type WriteBindingRepositories,
   type WriteResolutionArm,
@@ -158,7 +159,7 @@ function requireResolutionTarget(
   if (descriptor === undefined) {
     throw new Error(`workflow ${context.run.envelope.workflow} is not registered; the parked write cannot resolve`);
   }
-  const { node } = requireWriteResolutionBinding({
+  const binding = evaluateWriteResolutionBinding({
     arm,
     descriptor,
     run: context.run,
@@ -166,6 +167,12 @@ function requireResolutionTarget(
     repositories,
   });
   const { command } = context;
+  if (binding.state === "incompatible") {
+    if (!binding.checks.some(check => check.rederiveFailure?.unprovedGate !== undefined)) throw new Error(binding.message);
+    return rejectCommandRequest(command, "invalid-state", "Relay cannot prove what the review step of this run decided, so it cannot use this answer. "
+      + `The write remains parked. Check ${savedRecordSystem(context.intent.taskId)}, then choose ${MARK_READ_BACK_FAILED.label}.`);
+  }
+  const { node } = binding;
   if (command.type === "recheck-write") {
     const completion = node.commit.uses.writeSafety.completion;
     const acceptsId = completion.kind !== "receipt" && completion.verify.taskId === "ucpath/verify-termination";
