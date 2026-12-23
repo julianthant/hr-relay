@@ -1,7 +1,9 @@
+import { createServedClock } from "../../../../../../src/dashboard/state/served-clock.js";
 import type { Page } from "@playwright/test";
 import { sheetsStoryServer, type SheetsStoryServerOptions } from "../../../../fixtures/dashboard/spreadsheets-story-fixtures.js";
 import { withKnownBreaks } from "../known-breaks.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
+import { dailyRecordsFixture, RECORDS_FUTURE, RECORDS_STALE, RECORDS_UNREADABLE } from "../../../../fixtures/dashboard/daily-records-fixture.js";
 import { SpreadsheetsHost } from "./spreadsheets-story-host.js";
 
 interface Scene {
@@ -116,11 +118,69 @@ const IMPORT = {
 } satisfies Record<Import, Story>;
 
 const AUDIT_FIXES = "#532";
+type RecordsState = "loading" | "loaded" | "light" | "empty" | "no-match" | "failed" | "unreadable" | "paged" | "stale" | "export-failed" | "future-date";
+
+const showRecords = async (page: Page): Promise<void> => {
+  await page.getByRole("radio", { name: "References" }).press("ArrowRight");
+  await page.getByRole("region", { name: "Daily records" }).waitFor();
+};
+
+const chooseFailed = async (page: Page): Promise<void> => {
+  await click("All results Result")(page);
+  await page.getByRole("menuitemradio", { name: "Failed" }).press("Enter");
+};
+
+const chooseWorkbook = async (page: Page): Promise<void> => {
+  await page.getByText(/distinct identified|Couldn’t load records/).first().waitFor();
+  await page.getByRole("button", { name: "All workflows Workflow workbook" }).press("Enter");
+  await page.getByRole("menuitemradio", { name: "Person Lookup" }).press("Enter");
+};
+
+function recordsScene(state: RecordsState, ready: string, advance?: (page: Page) => Promise<void>): Story {
+  return {
+    title: `Daily records · ${state}`,
+    render: () => {
+      const server = sheetsStoryServer();
+      return <SpreadsheetsHost clock={createServedClock("2026-12-21T20:00:00Z")} theme={state === "light" ? "light" : undefined}
+        server={{ ...server, client: { ...server.client, dailyRecords: async query => {
+        if (state === "loading") return new Promise<never>(() => {});
+        if (state === "failed") throw new Error("Synthetic records read refusal");
+        if (state === "unreadable" && query.workflow !== undefined) throw RECORDS_UNREADABLE;
+        if (state === "stale" && query.offset === 100) throw RECORDS_STALE;
+        if (query.to > "2026-12-21") throw RECORDS_FUTURE;
+        const population = state === "empty" || (state === "no-match" && query.outcome === "failed") ? state : "records";
+        return dailyRecordsFixture(query, population);
+      }, exportDailyRecords: async () => {
+        throw new Error("Synthetic download refusal");
+      } } }} />;
+    },
+    play: advance === undefined ? showRecords : then(showRecords, advance, still),
+    ready,
+  };
+}
+const RECORDS = {
+  loading: { ...recordsScene("loading", 'text="Loading records…"'), slowFetch: { region: '[aria-label="Daily records"]' } },
+  loaded: recordsScene("loaded", '[aria-label="Daily record worksheet"]'),
+  light: recordsScene("light", '[aria-label="Daily record worksheet"]'),
+  empty: recordsScene("empty", 'text="No retained records yet."'),
+  "no-match": recordsScene("no-match", 'text="Day and range exports need records that match this selection."', then(chooseWorkbook, chooseFailed)),
+  "future-date": recordsScene("future-date", 'text="Choose dates through today (Pacific)."', async page => {
+    await page.getByLabel("To (Pacific)", { exact: true }).fill("2026-12-22");
+  }),
+  failed: recordsScene("failed", "text=/Couldn't load records/"),
+  unreadable: recordsScene("unreadable", "text=/run [0-9]{8} .*Person Lookup.*Open that run’s Logs/", chooseWorkbook),
+  paged: recordsScene("paged", "text=/101–101 of 101/", click("Next page")),
+  stale: recordsScene("stale", 'text="Records changed. Refresh the selection."', click("Next page")),
+  "export-failed": recordsScene("export-failed", "text=/Couldn't download records/", then(
+    async page => page.getByRole("table", { name: "Daily record worksheet" }).waitFor(), chooseWorkbook, click("Export day"),
+  )),
+} satisfies Record<RecordsState, Story>;
+
 const KNOWN_BREAKS = {
   "detail/mapping-menu": ["named-and-focusable"],
   "import/menu": ["named-and-focusable"],
 } as const;
 
 export const SPREADSHEETS_STORIES = withKnownBreaks(
-  defineSurface("spreadsheets", { catalog: CATALOG, table: TABLE, row: ROW, outcome: OUTCOME, detail: DETAIL, import: IMPORT }),
+  defineSurface("spreadsheets", { catalog: CATALOG, table: TABLE, row: ROW, outcome: OUTCOME, detail: DETAIL, import: IMPORT, records: RECORDS }),
   "spreadsheets", AUDIT_FIXES, KNOWN_BREAKS);

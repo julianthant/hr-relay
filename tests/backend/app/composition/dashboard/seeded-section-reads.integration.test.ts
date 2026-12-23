@@ -13,6 +13,7 @@ import { ApplicationLifecycleSchema } from "../../../../../src/models/dashboard/
 import { AssistantActivityWireSchema, AssistantHistoryWireSchema, AssistantM1ConversationWireSchema, AssistantModelPreferenceViewSchema } from "../../../../../src/models/dashboard/assistant.js";
 import { ChatGptAccountStatusSchema } from "../../../../../src/models/dashboard/chatgpt-account.js";
 import { DashboardEnvironmentSchema } from "../../../../../src/models/dashboard/environment.js";
+import { DailyRecordsWireSchema } from "../../../../../src/models/dashboard/daily-records.js";
 import { WorkflowExplorerWireSchema } from "../../../../../src/models/dashboard/explorer.js";
 import { DashboardDayWireSchema } from "../../../../../src/models/dashboard/projection.js";
 import { RerunValuesResponseSchema } from "../../../../../src/models/dashboard/rerun-values.js";
@@ -425,6 +426,54 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
     assert.equal(status.value.value.state, "ready");
     assert.equal((await fetch(`${base}/api/v1/commands`, { method: "POST" })).status, 404);
     assert.deepEqual(storeFiles(directory), before);
+    assert.equal(await seeded.stop(), 0);
+    assert.deepEqual(storeFiles(directory), before);
+  }), 120_000);
+
+async function readDailyRecordPages(read: (path: string) => Promise<unknown>, day: string) {
+  const view = { month: day.slice(0, 7), from: day, to: day };
+  const page = async (paging: Record<string, string>) =>
+    DailyRecordsWireSchema.parse(await read(`/api/v1/records/daily?${String(new URLSearchParams({ ...view, ...paging }))}`));
+  let last = await page({});
+  const rows = [...last.rows];
+  while (last.nextOffset !== null) {
+    assert.equal(last.nextOffset, rows.length);
+    last = await page({ offset: String(last.nextOffset), selectionDigest: last.selectionDigest });
+    assert.ok(last.rows.length > 0);
+    rows.push(...last.rows);
+  }
+  return { ...last, rows };
+}
+
+it("serves a day of sample Records with its workflows, rows and totals and no export", () =>
+  withSeeded(async (start, directory, seed) => {
+    await seed("everyday");
+    const seeded = await start();
+    const before = storeFiles(directory);
+    const { base, read } = seeded;
+    const day = searchPartitionDay(new Date());
+    const queue = DashboardDayWireSchema.parse(await read(`/api/v1/dashboard?day=${day}`));
+    const source = queue.queueSurfaces.find(row => row.status === "done" && row.workflowId === "person-lookup" && row.session.state === "absent");
+    assert.ok(source, "everyday seeded must have a completed standalone Person Lookup run");
+    const records = await readDailyRecordPages(read, day);
+    assert.deepEqual(records.selection, { from: day, to: day });
+    const workbook = records.workflows.find(workflow => workflow.workflowId === "person-lookup");
+    assert.equal(workbook?.label, "Person Lookup");
+    assert.ok(workbook.days.some(sheet => sheet.day === day));
+    assert.ok(records.rows.every(row => row.day === day));
+    assert.equal(records.rows.find(row => row.runId === source.runId)?.outcome, "completed");
+    const { totals } = records;
+    assert.equal(records.nextOffset, null);
+    assert.equal(totals.records, records.rows.length);
+    assert.equal(totals.identified + totals.unidentified + totals.restricted + totals.olderFormat + totals.notVerified, totals.records);
+    assert.equal(totals.distinctPeople, new Set(records.rows.flatMap(row => row.person?.key ?? [])).size);
+    const refused = await fetch(`${base}/api/v1/records/daily/export`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    assert.equal(refused.status, 404);
+    assert.equal(await refusalCode(refused), "ROUTE_NOT_FOUND");
+    const next = searchPartitionDay(new Date(Date.now() + 2 * 86_400_000));
+    const future = await fetch(`${base}/api/v1/records/daily?${String(new URLSearchParams({ month: next.slice(0, 7), from: next, to: next }))}`);
+    assert.equal(future.status, 409);
+    assert.equal(await refusalCode(future), "SECTION_UNAVAILABLE");
     assert.equal(await seeded.stop(), 0);
     assert.deepEqual(storeFiles(directory), before);
   }), 120_000);

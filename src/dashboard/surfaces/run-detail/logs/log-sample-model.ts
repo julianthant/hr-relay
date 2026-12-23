@@ -7,7 +7,7 @@ import { useDashboardClient, useDashboardCommandBinding } from "../../../state/c
 import { projectRunLogs, useRunWiring, type RunWiringConfirm } from "../../../state/run-wiring-adapter.js";
 import type { RunLogSnapshot } from "../../../state/run-log-adapter.js";
 import type { DashboardActionHandler } from "../../shared/actions/actions.js";
-import { SYSTEM_NAME } from "../../shared/status/system-chip-model.js";
+import { SYSTEM_NAME } from "../../../../models/dashboard/status-vocabulary.js";
 import { linkedRunEntries } from "../linked-runs-model.js";
 import { withoutRepeatedFacts, type LogStep } from "./log-feed-model.js";
 import type { LogDecisionHandler } from "./log-feed.js";
