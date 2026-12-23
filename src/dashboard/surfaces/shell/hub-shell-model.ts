@@ -41,6 +41,17 @@ export function chatAge(minutes: number): string {
 }
 const noSubscribe = () => () => {};
 const noVersion = () => undefined;
+type Attempt = { saved: true } | { saved: false; cause: unknown };
+async function attempt(work: () => Promise<void>): Promise<Attempt> {
+  try {
+    await work();
+    return { saved: true };
+  } catch (cause) { return { saved: false, cause }; }
+}
+function refusalText(result: Attempt, fallback: string): string {
+  if (result.saved) return '';
+  return result.cause instanceof Error ? result.cause.message : fallback;
+}
 export function useHubChats(supplied?: HubChatsPort) {
   const port = useMemo(() => supplied ?? createLocalHubChatsPort(), [supplied]);
   useSyncExternalStore(port.subscribe ?? noSubscribe, port.version ?? noVersion);
@@ -50,16 +61,16 @@ export function useHubChats(supplied?: HubChatsPort) {
   const currentId = chats.some(chat => chat.id === openId) ? openId : port.selectedId?.() ?? chats[0]?.id;
   const [error, setError] = useState('');
   const settle = async (work: () => Promise<void>, fallback: string) => {
-    let saved = false;
-    try { await work(); setError(''); saved = true; } catch (cause) { setError(cause instanceof Error ? cause.message : fallback); }
+    const result = await attempt(work);
+    setError(refusalText(result, fallback));
     setSettled(count => count + 1);
-    return saved;
+    return result.saved;
   };
   return { chats, currentId, error, source: port.source,
     select: (id: string) => settle(async () => { await port.select?.(id); setCurrentId(id); }, 'Chat could not be opened.'),
     rename: (id: string, title: string) => settle(() => port.rename(id, title), 'Chat could not be renamed.'),
     nameAutomatically: async (id: string, title: string) => {
-      await port.rename(id, title).catch(() => undefined);
+      await attempt(() => port.rename(id, title));
       setSettled(count => count + 1);
     },
     remove: (id: string) => settle(() => port.remove(id), 'Chat could not be deleted.'),

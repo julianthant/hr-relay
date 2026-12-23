@@ -64,7 +64,7 @@ it('takes the unavailable notice away once the list can be read again', async ()
   const assistantHistory = vi.fn(server.client.assistantHistory.bind(server.client));
   const history = await openWindow({ ...server.client, assistantHistory });
   assistantHistory.mockRejectedValueOnce(new Error('offline'));
-  expect(await history.poll()).toBeUndefined();
+  await expect(history.poll()).rejects.toThrow('offline');
   expect(history.notice()).toBe(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
   expect(await history.poll()).toBe(true);
   expect(history.notice()).toBe('');

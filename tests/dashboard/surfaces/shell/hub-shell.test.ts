@@ -111,7 +111,7 @@ it("opens the assistant with the saved shortcut and stops opening it after remov
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
-it("reads an existing chat history and the model preference at load, and the model catalog only on the first open", async () => {
+it("reads the chat history and model preference at load, the history once more on opening, and the model catalog only then", async () => {
   const { app } = createFixtureBff();
   const paths: string[] = [];
   assistantOpen.set(false);
@@ -146,7 +146,7 @@ it("reads an existing chat history and the model preference at load, and the mod
     await act(async () => assistantNeeds.report(1));
     assert.ok(document.activeElement === launcher);
     await act(async () => assistantNeeds.report(0));
-    assert.deepEqual([count("GET /api/v1/assistant/history"), count("GET /api/v1/assistant/model-preference"), count("GET /api/v1/assistant/models")], [1, 1, 1]);
+    assert.deepEqual([count("GET /api/v1/assistant/history"), count("GET /api/v1/assistant/model-preference"), count("GET /api/v1/assistant/models")], [2, 1, 1]);
     const choose = async (selector: string) => {
       const control = host.querySelector<HTMLButtonElement>(selector);
       assert.ok(control, selector);

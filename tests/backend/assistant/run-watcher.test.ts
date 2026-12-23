@@ -73,7 +73,7 @@ it("watches the active members of the selected batch and removes the requested s
 it("reports a chat each time a run it follows changes state, also when the run parks again", () => {
   const conversationId = randomUUID();
   const other = randomUUID();
-  const { runId } = QUEUED_RUN.envelope;
+  const { runId } = RunRecordSchema.parse(QUEUED_RUN).envelope;
   const states = new Map([[conversationId, "parked-gate"], [other, "queued"]]);
   const changed: string[] = [];
   const watcher = createAssistantRunWatcher({

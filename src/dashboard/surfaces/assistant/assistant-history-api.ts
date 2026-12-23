@@ -86,13 +86,13 @@ export function historyApi(store: HistoryStore) {
     },
     has: (id: string) => conversations.has(id),
     onWatch: store.watch.onWatch,
-    poll: async (): Promise<true | undefined> => {
+    poll: async (): Promise<true> => {
       try {
         await inTurn(store, () => followList(store));
         return true;
-      } catch {
+      } catch (cause) {
         if (!store.signal.aborted) flagUnavailable(store);
-        return undefined;
+        throw cause;
       }
     },
     read: (id: string) => {

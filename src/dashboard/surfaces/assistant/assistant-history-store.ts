@@ -83,8 +83,8 @@ export const readServedList = ({ client, signal }: HistoryStore): Promise<Assist
   readWithDeadline(current => client.assistantHistory(current), 'DASHBOARD_READ_FAILED', undefined, signal);
 
 export function inTurn(store: HistoryStore, readList: () => Promise<void>): Promise<void> {
-  const next = store.lists.then(readList);
-  store.lists = next.catch(() => undefined);
+  const next = Promise.allSettled([store.lists]).then(readList);
+  store.lists = next;
   return next;
 }
 

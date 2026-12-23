@@ -6,6 +6,7 @@ import type { AssistantChainRepository } from "../../../src/backend/storage/sqli
 import { assistantRunWatchPart, AssistantRunWatchEventSchema } from "../../../src/models/dashboard/assistant.js";
 import { aggregateAssistantUsage } from "../../../src/models/dashboard/assistant-usage.js";
 import { ASSISTANT_CHANGED_CHATS_MAX } from "../../../src/models/dashboard/subscription.js";
+import { ActorIdSchema } from "../../../src/rules/identity/ids.js";
 import { assistantHistoryServer } from "../../support/helpers/dashboard/assistant-history-server.js";
 
 afterEach(() => { vi.useRealTimers(); });
@@ -69,7 +70,7 @@ it("reports a new task and each recorded step of it under its chat", () => {
   const recordProgress = vi.fn(() => ({ conversationId }));
   const create = vi.fn(() => ({ conversationId }));
   const store = reportChainChanges({ create, recordProgress } as unknown as AssistantChainRepository, changed);
-  store.create({ id: randomUUID(), conversationId, operatorId: "local-operator", steps: [] });
+  store.create({ id: randomUUID(), conversationId, operatorId: ActorIdSchema.parse("local-operator"), steps: [] });
   expect(create).toHaveBeenCalledTimes(1);
   expect(changed.mock.calls).toEqual([[conversationId]]);
   changed.mockClear();

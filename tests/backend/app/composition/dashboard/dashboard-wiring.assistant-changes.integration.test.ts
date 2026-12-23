@@ -24,6 +24,14 @@ function heldReply(transport: ServedAssistantFixture["transport"]) {
   return { asked, release: release.resolve };
 }
 
+function chatChange(line: string, chatId: string): number | undefined {
+  if (!line.startsWith("data:")) return undefined;
+  const envelope = DashboardStreamEnvelopeSchema.parse(JSON.parse(line.slice("data:".length)));
+  const rows = envelope.type === "snapshot" || envelope.type === "change" ? envelope.rows : [];
+  const changes = rows.flatMap(row => row.model === "assistant" && row.value.state === "available" ? row.value.value.chats : []);
+  return changes.findLast(({ id }) => id === chatId)?.change;
+}
+
 async function followChat({ origin, originalFetch, clock }: ServedAssistantFixture, chatId: string) {
   const closed = new AbortController();
   const day = clock.now().toISOString().slice(0, 10);
@@ -37,15 +45,7 @@ async function followChat({ origin, originalFetch, clock }: ServedAssistantFixtu
       held += decoder.decode(chunk, { stream: true });
       const lines = held.split("\n");
       held = lines.pop() ?? "";
-      for (const line of lines) {
-        if (!line.startsWith("data:")) continue;
-        const envelope = DashboardStreamEnvelopeSchema.parse(JSON.parse(line.slice("data:".length)));
-        const rows = envelope.type === "snapshot" || envelope.type === "change" ? envelope.rows : [];
-        for (const row of rows) {
-          if (row.model !== "assistant" || row.value.state !== "available") continue;
-          latest = row.value.value.chats.find(({ id }) => id === chatId)?.change ?? latest;
-        }
-      }
+      for (const line of lines) latest = chatChange(line, chatId) ?? latest;
     }
   };
   const reading = read(response.body).catch((error: unknown) => {
