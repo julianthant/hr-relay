@@ -97,6 +97,7 @@ async function addImport(adapter: Adapter, toasts: SheetToasts, { importId, docu
 export function useSheetImport(adapter: Adapter, toasts: SheetToasts, { readOnly, canEdit }: SheetAccess) {
   const { draft, read: readImportDraft, update: setImportDraft } = useImportDraft(adapter);
   const [sharePoint, setSharePoint] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
   if (readOnly && sharePoint) setSharePoint(false);
   const onFile = async (file: File) => {
     if (!canEdit()) return;
@@ -134,7 +135,8 @@ export function useSheetImport(adapter: Adapter, toasts: SheetToasts, { readOnly
   };
   return {
     importDraft: !readOnly && draft && { draft, adding: draft.adding === true, onChange: (next: typeof draft) => { if (canEdit()) setImportDraft({ ...next, edited: true }); }, onDiscard, onAdd },
-    importMenu: { onFile: (file: File) => void onFile(file), canEdit, onSharePoint: () => { if (canEdit()) setSharePoint(true); } },
+    importFile: { input, readOnly, onFile: (file: File) => void onFile(file) },
+    importMenu: { onBrowse: () => { if (canEdit()) input.current?.click(); }, onSharePoint: () => { if (canEdit()) setSharePoint(true); } },
     sharePoint: !readOnly && sharePoint && {
       onClose: () => setSharePoint(false),
       onAdd: (source: { url: string; name: string }, current: () => boolean) =>

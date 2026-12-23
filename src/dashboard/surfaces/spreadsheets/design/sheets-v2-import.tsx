@@ -1,4 +1,4 @@
-import { useRef, useState, type MouseEvent } from 'react';
+import { useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { ChevronDown, Link2, Plus, Upload, type LucideIcon } from 'lucide-react';
 import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Field as FormField, Input, PageHeading } from '../../../ds/ui.js';
 import { dsIcon } from '../../../ds/theme/tokens.js';
@@ -14,18 +14,20 @@ import './sheets-v2.css';
 const Option = ({ icon: Icon, title, note }: { icon: LucideIcon; title: string; note: string }) =>
   <span className="flex items-start gap-2.5"><Icon aria-hidden className={`${dsIcon.lg} mt-0.5 shrink-0`} /><span className="grid"><span>{title}</span><Grey>{note}</Grey></span></span>;
 
-export function ImportMenu({ onFile, onSharePoint, canEdit }: { canEdit: () => boolean; onFile: (file: File) => void; onSharePoint: () => void }) {
-  const input = useRef<HTMLInputElement>(null);
-  return <>
-    <input ref={input} hidden type="file" accept=".xlsx,.csv" aria-label="Spreadsheet file" onChange={event => { const picked = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (picked) onFile(picked); }} />
-    <DropdownMenu><DropdownMenuTrigger render={<V2Button look="primary" className="aria-expanded:bg-[var(--ds-accent)]" icon={<Plus aria-hidden className={dsIcon.md} />}
+export function ImportFile({ input, readOnly, onFile }: { input: RefObject<HTMLInputElement | null>; readOnly: boolean; onFile: (file: File) => void }) {
+  if (readOnly) return null;
+  return <input ref={input} hidden type="file" accept=".xlsx,.csv" aria-label="Spreadsheet file" onChange={event => { const picked = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (picked) onFile(picked); }} />;
+}
+
+export function ImportMenu({ onBrowse, onSharePoint }: { onBrowse: () => void; onSharePoint: () => void }) {
+  return <DropdownMenu>
+    <DropdownMenuTrigger render={<V2Button look="primary" className="aria-expanded:bg-[var(--ds-accent)]" icon={<Plus aria-hidden className={dsIcon.md} />}
       iconAfter={<ChevronDown aria-hidden className={dsIcon.md} />}>Import</V2Button>} />
-      <DropdownMenuContent align="end" className="w-[260px]">
-        <DropdownMenuItem onSelect={() => { if (canEdit()) input.current?.click(); }}><Option icon={Upload} title="From this computer" note=".xlsx or .csv" /></DropdownMenuItem>
-        <DropdownMenuItem onSelect={onSharePoint}><Option icon={Link2} title="SharePoint link" note="Sync manually" /></DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  </>;
+    <DropdownMenuContent align="end" className="w-[260px]">
+      <DropdownMenuItem onSelect={onBrowse}><Option icon={Upload} title="From this computer" note=".xlsx or .csv" /></DropdownMenuItem>
+      <DropdownMenuItem onSelect={onSharePoint}><Option icon={Link2} title="SharePoint link" note="Sync manually" /></DropdownMenuItem>
+    </DropdownMenuContent>
+  </DropdownMenu>;
 }
 
 export function DraftDetail({ draft, bank, fields, adding, onChange, onDiscard, onAdd }: { draft: ImportDraft; bank: readonly string[]; fields: readonly Field[]; adding: boolean;

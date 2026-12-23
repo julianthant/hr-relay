@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, it, vi } from 'vitest';
 import { PageTagContext } from '../../../../../src/dashboard/ds/primitives/page-notice-model.js';
 import { ReadOnlyTag, ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
+import type { DashboardClient } from '../../../../../src/dashboard/client/index.js';
 import { DashboardAccessContext } from '../../../../../src/dashboard/state/client-context-model.js';
 import { DashboardClientProvider } from '../../../../../src/dashboard/state/client-context.js';
 import { createServedClock, ServedClockContext } from '../../../../../src/dashboard/state/served-clock.js';
@@ -63,18 +64,22 @@ async function type(input: HTMLInputElement | null, value: string) {
   });
 }
 
-async function openLibrary(access: 'installed' | 'sample' = 'installed') {
-  const { client } = sheetsStoryServer();
+async function renderLibrary(client: DashboardClient, access: 'installed' | 'sample') {
   const page = createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(RouteHost, null, createElement(SheetsV2))));
   await act(async () => root?.render(createElement(DashboardClientProvider, { client: { ...client, dailyRecords: async query => dailyRecordsFixture(query) },
     children: createElement(ServedClockContext.Provider, { value: createServedClock('2026-12-21T20:00:00Z') },
       createElement(DashboardAccessContext.Provider, { value: access },
         createElement(PageTagContext.Provider, { value: access === 'sample' && createElement(ReadOnlyTag) }, page))) })));
+}
+
+async function openLibrary(access: 'installed' | 'sample' = 'installed') {
+  await renderLibrary(sheetsStoryServer().client, access);
   await vi.waitFor(() => assert.ok(host.querySelector('li[aria-label="Onboarding list.xlsx"]')));
 }
 
-async function pickFile() {
-  const input = host.querySelector<HTMLInputElement>('input[type="file"]');
+const fileInput = () => host.querySelector<HTMLInputElement>('input[type="file"]');
+
+async function pickFile(input = fileInput()) {
   assert.ok(input);
   Object.defineProperty(input, 'files', { configurable: true, value: [{ name: 'New hires.csv', size: 90, arrayBuffer: async () => new ArrayBuffer(1) }] });
   await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
@@ -90,6 +95,20 @@ it('keeps an edited import draft while the operator looks at Records', async () 
   await act(async () => navigateTo({ spreadsheetsView: 'references' }));
   assert.equal(draftName()?.value, 'December hires');
   assert.equal(draftName()?.closest('[hidden]') === null, true);
+});
+
+it('keeps a file chosen while an empty library was still loading', async () => {
+  const { client } = sheetsStoryServer({ seed: 'none' });
+  const loaded = Promise.withResolvers<void>();
+  await renderLibrary({ ...client, workbookCatalog: async () => {
+    await loaded.promise;
+    return client.workbookCatalog();
+  } }, 'installed');
+  const input = fileInput();
+  assert.doesNotMatch(host.textContent ?? '', /No spreadsheets yet/u);
+  await act(async () => loaded.resolve());
+  await vi.waitFor(() => assert.match(host.textContent ?? '', /No spreadsheets yet/u));
+  await pickFile(input);
 });
 
 it('shows the References and Records switch only on the main page', async () => {

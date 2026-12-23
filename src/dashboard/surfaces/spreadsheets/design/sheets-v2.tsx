@@ -10,7 +10,7 @@ import { mappingSetup, useOpenSheetActions, useSheetCatalog, useSheetImport, use
 import { useLibraryActions } from './sheets-v2-library-actions.js';
 import { SheetDialog } from './sheets-v2-dialogs.js';
 import { SheetDetail, SheetDetailGrid, SheetDetailGridSkeleton } from './sheets-v2-detail.js';
-import { DraftDetail, ImportMenu, SharePointImport } from './sheets-v2-import.js';
+import { DraftDetail, ImportFile, ImportMenu, SharePointImport } from './sheets-v2-import.js';
 import { SheetCatalogStatus, SheetTable, type RowActions } from './sheets-v2-list.js';
 import { useSheetView } from './sheets-v2-focus-model.js';
 import { useSheetFilter } from './sheets-v2-filter-model.js';
@@ -89,7 +89,7 @@ function References({ onOpenRun, records, views }: { records: boolean; views: Re
   const { adapter, catalogLoading, catalogError, openFailure, draft } = wiring;
   const { sheets, fields, workbookFields, catalogSettled } = useSheetCatalog(wiring);
   const toasts = useSheetToasts();
-  const { importDraft, importMenu: menuProps, sharePoint } = useSheetImport(adapter, toasts, access);
+  const { importDraft, importFile, importMenu: menuProps, sharePoint } = useSheetImport(adapter, toasts, access);
   const { back, resetBack, mapping, repair } = useOpenSheetActions(adapter, openId, { setOpenId, access }, toasts);
   const recovery = useMappingReload(adapter, openId, access.canEdit, toasts);
   const { discard } = recovery;
@@ -121,6 +121,7 @@ function References({ onOpenRun, records, views }: { records: boolean; views: Re
     aria-label={records ? undefined : "Spreadsheets"} className="hub-sheets-library settings-compact-page min-w-0">
     <SpreadsheetsTop records={records} shown={shown} views={views} action={libraryAction(status)} />
     <div hidden={records} inert={records}>
+    <ImportFile {...importFile} />
     {open ? (<SheetDetail key={open.id} sheet={open} onBack={() => {
       focus.leave();
       recovery.leave();
