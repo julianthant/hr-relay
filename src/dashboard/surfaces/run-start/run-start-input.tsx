@@ -17,7 +17,7 @@ import { WorkflowPdfInput } from "./run-start-pdf-input.js";
 import type { usePdfRunInput } from "./run-start-pdfs.js";
 import { localLibraries, newestWorksheet, type useRunStartSpreadsheets, type useRunStartWorkbookRows } from "./run-start-spreadsheets-model.js";
 import type { RunStartWorkflow } from "./run-start.js";
-import { workbookRowLookupText, workbookRowsRunCount, type WorkbookRowChoice } from "./run-workbook-rows-model.js";
+import { rowsFailureSentence, workbookRowLookupText, workbookRowsRunCount, type WorkbookRowChoice } from "./run-workbook-rows-model.js";
 
 export type RunStartInputView = {
   workflow: RunStartWorkflow | undefined;
@@ -136,7 +136,7 @@ function SavedRowsInput({ scope, typeId }: { scope: InputScope; typeId: string }
     {optional && Object.keys(scope.view.draft.checkPicks).length > 1 && <FailureNotice sentence="Choose worksheets from one spreadsheet to start saved rows." />}
     {library.catalogRefreshing && <p role="status">Refreshing reference data. Rows are paused.</p>}
     {workbookRows.state === "loading" && <div className="flex min-h-[var(--ds-row-h-1)] items-center justify-center"><Spinner label="Loading saved rows" /></div>}
-    {workbookRows.state === "error" && <FailureNotice sentence={`Couldn't read the rows of ${rowLibrary?.name ?? "the saved spreadsheet"}: ${workbookRows.error}`}
+    {workbookRows.state === "error" && <FailureNotice sentence={rowsFailureSentence(rowLibrary?.name, workbookRows.error)}
       action={{ label: "Refresh reference data", disabled: sending, onClick: refreshLibrary(scope.view) }} />}
     {workbookRows.state === "ready" && rowChoices.length === 0 && <EmptyState title="No saved data rows" description="This spreadsheet has only headers." />}
     <WorksheetRows rows={rowChoices} preview={preview} worksheetName={worksheetName} />
@@ -145,7 +145,7 @@ function SavedRowsInput({ scope, typeId }: { scope: InputScope; typeId: string }
 
 function InputSource({ scope }: { scope: InputScope }) {
   const { view, update } = scope;
-  const { pdfSurface, pdfInput, inputRun, workflow, busy, sending, savedRows: { rowCapability, workbookRows } } = view;
+  const { pdfSurface, pdfInput, inputRun, workflow, busy, sending, spreadsheets, savedRows: { rowCapability, workbookRows } } = view;
   if (pdfSurface !== undefined) {
     return <WorkflowPdfInput files={pdfInput.draft?.files.map(file => ({ name: file.source.fileName, size: file.source.artifact.bytes })) ?? []}
       busy={busy || sending || pdfInput.loading} onChoose={files => { void pdfInput.choose(pdfSurface, files); }} onRemove={pdfInput.remove} onClear={pdfInput.clear} />;
@@ -164,7 +164,8 @@ function InputSource({ scope }: { scope: InputScope }) {
     inputRef={view.typedInputRef}
     draft={view.typedValues}
     locked={sending}
-    rows={rowCapability === undefined ? undefined : { input: <SavedRowsInput scope={scope} typeId={rowCapability.typeId} />, ownNotice: workbookRows.state === "error" }}
+    rows={rowCapability === undefined ? undefined : { input: <SavedRowsInput scope={scope} typeId={rowCapability.typeId} />,
+      ownNotice: workbookRows.state === "error" || workbookRows.state === "loading" || spreadsheets.library.catalogRefreshing || view.preview.rowProblems !== undefined }}
     onValue={(field, value) => { if (workflow !== undefined) update(current => launchDraft.changeTypedValue(current, workflow, field, value)); }}
   />;
 }
