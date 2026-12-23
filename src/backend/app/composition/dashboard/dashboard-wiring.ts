@@ -126,6 +126,7 @@ function dashboardShell(ctx: DashboardServices) {
       if (person === undefined) throw new Error("PROFILE_AUTHORITY_UNAVAILABLE");
       return person.registration.workspace ? resolved.config.actor.label : `${person.firstName} ${person.lastName}`;
     },
+    onFirstSnapshotSent: () => readLanes.warmRunViews?.(),
     appVersion, descriptorSetHash: setHash, backfillGaps: backfillGapNotifier, readDiagnostics: { writer: debugEvents,
       onLoggingFault: fault => recordStreamLoggingFault({ ...fault, stateRoot, build: appVersion, now: clock.now() }) },
     notificationPublications: composeModelPublications({ notificationInbox, clock, readLanes }),
@@ -164,7 +165,6 @@ async function launchDashboard(ctx: DashboardServices, shell: ReturnType<typeof 
   const reconcileWatches = recoverWatches(mounted);
   const server = await listen(mounted);
   const { gateParkTimer, historyTimer, watchTimer } = observeDashboard(mounted, reconcileWatches);
-  readLanes.warmRunViews?.();
   return composeDashboardShutdown({ profile, selected, requireProducerClosure, notificationObserver, loopDelayMonitor, shutdownRequested, noteWriter, stopTimeline, stopAssistant: composedAssistant.assistant.closeQueuedTurns, readLanes, settingsProcesses, diagnosticRetentionTimer, hub, stopLogWriter, stopWorkerControl: ctx.stopWorkerControl, takeWorkerStopFailures: workers.pool.takeShutdownStopFailures, server, gateParkTimer, historyTimer, watchTimer, custody });
 }
 export async function composeDashboardRuntimeStartup(input: DashboardComposeInput, startupCleanups: StartupCleanup[], custody: StartupCustody): Promise<DashboardRuntime> {

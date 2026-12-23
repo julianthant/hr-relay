@@ -55,6 +55,7 @@ export interface DashboardStreamHubDeps extends StreamSyncRowSources {
   readonly readDiagnostics?: StreamRowContext["readDiagnostics"];
   readonly schedule?: NonNullable<StreamRowContext["schedule"]>;
   readonly clock?: Pick<Clock, "monotonicMs">;
+  readonly onFirstSnapshotSent?: () => void;
 }
 
 type ResumeDecision =
@@ -78,6 +79,7 @@ export class DashboardStreamHub {
   readonly #disposeNotes?: () => void;
   #disposePublications?: () => void;
   #sourcesDisposed = false;
+  #onFirstSnapshotSent: DashboardStreamHubDeps["onFirstSnapshotSent"];
 
   constructor(deps: DashboardStreamHubDeps) {
     this.#projection = deps.projection;
@@ -85,6 +87,7 @@ export class DashboardStreamHub {
     this.#maxPending = z.number().int().positive().parse(deps.maxPending ?? 64);
     this.#backfillGaps = deps.backfillGaps;
     this.#diagnostics = deps.readDiagnostics;
+    this.#onFirstSnapshotSent = deps.onFirstSnapshotSent;
     const rows: StreamRowContext = {
       subscribers: this.#subscribers,
       schedule: deps.schedule,
@@ -212,7 +215,13 @@ export class DashboardStreamHub {
       { projection: this.#projection, change: unstampedChange, diagnostics: this.#diagnostics });
     return Object.freeze({
       initial: Object.freeze(initial),
-      next: read,
+      next: () => {
+        if (subscriber.pending === 0) {
+          this.#onFirstSnapshotSent?.();
+          this.#onFirstSnapshotSent = undefined;
+        }
+        return read();
+      },
       get pending(): number { return subscriber.pending; },
       close: (): void => { this.#closeSubscriber(subscriber); },
     });
