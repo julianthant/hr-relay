@@ -141,7 +141,8 @@ function WorksheetItem({ item, current, total, onPick }: { item: { name: string;
 
 export function WorksheetPicker({ items, current, total, open, onOpen }: Pick<WorksheetControl, 'items' | 'current'> & { total: number; open: boolean; onOpen: (open: boolean) => void }) {
   const partial = items.some(item => item.name === current && item.matched < total);
-  return <Picker aria-label="Worksheet" aria-expanded={open} className="w-full" onClick={() => onOpen(!open)}>
+  return <Picker aria-label="Worksheet" aria-expanded={open} className="w-full" onClick={() => onOpen(!open)}
+    onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}>
     {partial && <span aria-hidden className="mr-1.5 inline-block size-1.5 rounded-full align-middle bg-[var(--warning)]" />}{current}</Picker>;
 }
 

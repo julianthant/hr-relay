@@ -7,5 +7,7 @@ export const PANEL_ROW = `flex min-h-8 w-full items-center justify-between round
 export function leaveWorksheetList(from: HTMLElement, leave: () => void) {
   const view = from.closest('section')?.parentElement;
   flushSync(leave);
-  if (document.activeElement === document.body) view?.querySelector<HTMLElement>('button[aria-label="Worksheet"]')?.focus();
+  if (document.activeElement !== document.body) return;
+  const preventScroll = document.documentElement.dataset.hubInput === 'pointer';
+  view?.querySelector<HTMLElement>('button[aria-label="Worksheet"]')?.focus({ preventScroll });
 }
