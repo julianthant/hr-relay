@@ -1,0 +1,120 @@
+// @vitest-environment jsdom
+import assert from "node:assert/strict";
+import { act } from "react";
+import { it, onTestFinished, vi } from "vitest";
+import { chooseRecordDates, typeRecordDate } from "../../../../support/helpers/dashboard/records-dates.js";
+import { alertText, datesStatus, recordDateValue, withServerDay } from "../../../../support/helpers/dashboard/records-server-day.js";
+
+const SHOWN = "Showing Dec 15 – 21, 2026.";
+const FUTURE = "Choose dates through today (Pacific).";
+
+async function openStartCalendarAndEscape(host: HTMLElement) {
+  await act(async () => host.querySelector<HTMLElement>('[role="group"][aria-label="Custom dates"] button')?.click());
+  assert.ok(document.querySelector('[role="grid"]') !== null, "the Start calendar did not open");
+  const seen = recordDateValue(host, "from");
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
+  return seen;
+}
+
+it.each([
+  { title: "reads once when a typed Start day is finished", part: 1, keys: ["1", "8"], read: ["2026-12-18..2026-12-21"], line: undefined },
+  { title: "reads once when a typed Start day is finished with Enter", part: 1, keys: ["1", "8", "Enter"], read: ["2026-12-18..2026-12-21"], line: undefined },
+  { title: "asks for a four-digit year without reading", part: 5, keys: ["2", "6"], read: [], line: `Enter a four-digit year. ${SHOWN}` },
+  { title: "asks for both dates without reading when one is cleared", part: 1, keys: ["Backspace", "Backspace"], read: [], line: `Choose both dates. ${SHOWN}` },
+  { title: "says End is after today without reading", part: 4, keys: ["2", "2"], read: [], line: `End is after today. ${SHOWN}` },
+  { title: "says Start is after today without reading", part: 1, keys: ["2", "2"], read: [], line: `Start is after today. ${SHOWN}` },
+])("$title", ({ part, keys, read, line }) =>
+  withServerDay("2026-12-21", "2026-12-21", async ({ host, reads }) => {
+    await chooseRecordDates(host, "Last 7 days");
+    await chooseRecordDates(host, "Custom date");
+    await typeRecordDate(host, part, keys, keys.at(-1) !== "Enter");
+    assert.deepEqual(reads().slice(2), read);
+    assert.equal(datesStatus(host), line);
+  }));
+
+it.each([
+  { way: "after Enter", keys: ["1", "8", "Enter"] },
+  { way: "before the date is finished", keys: ["1", "8"] },
+])("keeps a typed Start day and reads it once when the field's own calendar opens $way", ({ keys }) =>
+  withServerDay("2026-12-21", "2026-12-21", async ({ host, reads }) => {
+    await chooseRecordDates(host, "Last 7 days");
+    await chooseRecordDates(host, "Custom date");
+    await typeRecordDate(host, 1, keys, false);
+    assert.equal(await openStartCalendarAndEscape(host), "2026-12-18");
+    await typeRecordDate(host, 1, []);
+    assert.deepEqual(reads().slice(2), ["2026-12-18..2026-12-21"]);
+    assert.equal(recordDateValue(host, "from"), "2026-12-18");
+    assert.equal(datesStatus(host), undefined);
+  }));
+
+it.each([
+  { way: "leaving the field", keys: ["3", "1"] },
+  { way: "Enter", keys: ["3", "1", "Enter"] },
+])("reads through November 30 once when End is typed as November 31 and finished by $way", ({ keys }) =>
+  withServerDay("2026-12-21", "2026-12-21", async ({ host, reads }) => {
+    await chooseRecordDates(host, "Last 30 days");
+    await chooseRecordDates(host, "Custom date");
+    await typeRecordDate(host, 3, ["1", "1"], false);
+    await typeRecordDate(host, 4, keys, keys.at(-1) !== "Enter");
+    assert.deepEqual(reads().slice(2), ["2026-11-22..2026-11-30"]);
+    assert.equal(recordDateValue(host, "to"), "2026-11-30");
+    assert.equal(datesStatus(host), undefined);
+  }));
+
+it("keeps a half-cleared date while the window is not focused and asks for it after the field is left", () =>
+  withServerDay("2026-12-21", "2026-12-21", async ({ host, reads }) => {
+    await chooseRecordDates(host, "Last 7 days");
+    await chooseRecordDates(host, "Custom date");
+    const focused = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    onTestFinished(() => focused.mockRestore());
+    await typeRecordDate(host, 1, ["Backspace", "Backspace"]);
+    assert.equal(datesStatus(host), undefined);
+    assert.deepEqual([...host.querySelectorAll('[role="spinbutton"]')].slice(0, 3).map(part => part.getAttribute("data-placeholder") === "true"), [false, true, false]);
+    focused.mockReturnValue(true);
+    await typeRecordDate(host, 1, []);
+    assert.equal(datesStatus(host), `Choose both dates. ${SHOWN}`);
+    assert.deepEqual(reads().slice(2), []);
+  }));
+
+it("holds typed input for the server's new day until Today reaches it while the clock is stopped", () =>
+  withServerDay("2026-12-20", "2026-12-20", async ({ host, reads, server, press }) => {
+    server("2026-12-21");
+    await chooseRecordDates(host, "Custom date");
+    await typeRecordDate(host, 4, ["2", "1"]);
+    assert.deepEqual(reads(), ["2026-12-20..2026-12-20"]);
+    assert.equal(datesStatus(host), "End is after today. Showing Today.");
+    assert.equal(recordDateValue(host, "to"), "2026-12-21");
+    await press();
+    assert.deepEqual(reads().slice(1), ["2026-12-20..2026-12-20", "2026-12-21..2026-12-21"]);
+    assert.ok(alertText(host) === undefined);
+  }));
+
+it("leaves a typed future date alone, then reaches the server's day in one press", () =>
+  withServerDay("2026-12-22", "2026-12-21", async ({ host, reads, press }) => {
+    await chooseRecordDates(host, "Custom date");
+    await typeRecordDate(host, 4, ["2", "3"]);
+    assert.deepEqual(reads().slice(2), []);
+    assert.equal(datesStatus(host), "End is after today. Showing Today.");
+    assert.equal(recordDateValue(host, "to"), "2026-12-23");
+    assert.ok(alertText(host) === undefined);
+    await press();
+    assert.deepEqual(reads().slice(2), ["2026-12-21..2026-12-21"]);
+    assert.ok(alertText(host) === undefined);
+  }));
+
+it("shows no line beside an alert that has no result under it", () =>
+  withServerDay("2026-12-21", "2026-12-21", async ({ host, reads, server }) => {
+    await chooseRecordDates(host, "Last 7 days");
+    await chooseRecordDates(host, "Custom date");
+    server("2026-12-19");
+    await typeRecordDate(host, 1, ["1", "8"]);
+    assert.deepEqual(reads().slice(2), ["2026-12-18..2026-12-21"]);
+    assert.equal(alertText(host), FUTURE);
+    assert.ok(host.querySelector('[role="alert"] button') === null);
+    await typeRecordDate(host, 1, ["Backspace", "Backspace"]);
+    assert.equal(datesStatus(host), undefined);
+    assert.equal(alertText(host), FUTURE);
+    assert.deepEqual(reads().slice(3), []);
+  }));

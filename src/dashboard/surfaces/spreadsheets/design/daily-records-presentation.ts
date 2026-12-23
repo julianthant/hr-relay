@@ -48,15 +48,20 @@ function customDatesProblem({ from, to }: Dates, today: string): string | undefi
   if (from === "" || to === "") return "Choose both dates.";
   return DailyRecordsSelectionSchema.safeParse({ from, to }).error?.issues[0]?.message;
 }
-export function useRecordDates({ query: { from, to }, today, metadata, snapshot, change, showToday }: DailyRecordsViewModel) {
+function datesLine(finished: Dates, { query, today, snapshot }: DailyRecordsViewModel): string | undefined {
+  const shown = snapshot.value?.selection;
+  if (finished.from === query.from && finished.to === query.to) return undefined;
+  if (!shown && snapshot.failure) return undefined;
+  const problem = customDatesProblem(finished, today);
+  return problem && shown ? `${problem} Showing ${datesLabel(shown.from, shown.to, today)}.` : problem;
+}
+export function useRecordDates(model: DailyRecordsViewModel) {
+  const { query: { from, to }, today, metadata, change, showToday } = model;
   const [custom, setCustom] = useState<{ draft: Dates; finished: Dates }>();
   const shortcuts = dateShortcuts({ from, to }, today, metadata?.coverage.firstDay ?? FIRST_RECORD_DATE);
   const active = shortcuts.find(shortcut => shortcut.active);
   const draft = custom?.draft ?? (active ? undefined : { from, to });
   const finished = custom?.finished ?? { from, to };
-  const unread = finished.from !== from || finished.to !== to;
-  const problem = draft && unread ? customDatesProblem(finished, today) : undefined;
-  const shown = snapshot.value?.selection;
   const select = (dates: Dates) => change({ ...dates, month: dates.from.slice(0, 7) });
   const choose = (label: string) => {
     const shortcut = shortcuts.find(entry => entry.label === label);
@@ -73,7 +78,7 @@ export function useRecordDates({ query: { from, to }, today, metadata, snapshot,
     draft, choose, edit, finish, range: { max: today },
     value: draft ? CUSTOM_DATES : active?.label,
     options: [...shortcuts.map(({ label }) => ({ value: label, label })), { value: CUSTOM_DATES, label: CUSTOM_DATES }],
-    problem: problem && (shown ? `${problem} Showing ${datesLabel(shown.from, shown.to, today)}.` : problem),
+    problem: draft ? datesLine(finished, model) : undefined,
   };
 }
 function datesLabel(from: string, to: string, today: string): string {

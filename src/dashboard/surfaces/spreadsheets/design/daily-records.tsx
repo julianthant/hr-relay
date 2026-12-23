@@ -28,9 +28,9 @@ function RecordDateFields({ dates: { draft, problem, range, edit, finish } }: { 
   return <>
     <div role="group" aria-label="Custom dates" className="record-dates flex items-center gap-2">
       <DateInput name="from" label={{ text: "Start", inline: true }} value={draft.from} range={range}
-        onChange={from => edit({ ...draft, from })} onCommit={from => finish({ ...draft, from })} />
+        onChange={from => edit({ ...draft, from })} text={{ onCommit: from => finish({ ...draft, from }) }} />
       <DateInput name="to" label={{ text: "End", inline: true }} value={draft.to} range={range}
-        onChange={to => edit({ ...draft, to })} onCommit={to => finish({ ...draft, to })} />
+        onChange={to => edit({ ...draft, to })} text={{ onCommit: to => finish({ ...draft, to }) }} />
     </div>
     <p role="status" className={problem ? "m-0 basis-full text-[12px] leading-4 text-ui-secondary" : "sr-only"}>{problem}</p>
   </>;

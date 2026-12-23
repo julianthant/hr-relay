@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { act } from "react";
+import { typeDateKeys } from "./date-keys.js";
 
 const FIELDS = '[role="group"][aria-label="Custom dates"]';
 
@@ -21,18 +22,8 @@ export async function chooseRecordFieldDay(host: HTMLElement, field: "from" | "t
   await act(async () => cell.click());
 }
 
-export async function typeRecordDate(host: HTMLElement, part: number, keys: readonly string[]) {
+export async function typeRecordDate(host: HTMLElement, part: number, keys: readonly string[], leave = true) {
   const target = host.querySelectorAll<HTMLElement>(`${FIELDS} [role="spinbutton"]`)[part];
   assert.ok(target, `date part ${part} is missing`);
-  await act(async () => target.focus());
-  for (const key of keys) {
-    const event = key === "Backspace" ? new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })
-      : new InputEvent("beforeinput", { data: key, inputType: "insertText", bubbles: true, cancelable: true });
-    await act(async () => {
-      target.dispatchEvent(event);
-    });
-  }
-  await act(async () => {
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-  });
+  await typeDateKeys(target, keys, leave);
 }

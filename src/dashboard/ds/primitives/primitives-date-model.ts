@@ -7,7 +7,7 @@ export type TextDateFormat = "M/D/YYYY" | "MM/DD/YYYY";
 export type DateValueFormat = "iso" | "us";
 export type PartialYear = { date: CalendarDate; base: string; text: string };
 export type DateLabel = { text: string; hidden?: boolean; inline?: boolean };
-export type DateText = { entry?: boolean; dateFormat?: TextDateFormat; valueFormat?: DateValueFormat; errorId?: string };
+export type DateText = { entry?: boolean; dateFormat?: TextDateFormat; valueFormat?: DateValueFormat; errorId?: string; onCommit?: (value: string) => void };
 export type DateCalendarOptions = {
   triggerLabel?: string; footer?: ReactNode | ((choose: (value: string) => void) => ReactNode); onOpenChange?: (open: boolean) => void;
 };
