@@ -1,7 +1,7 @@
 import { SkeletonText } from "../../shared/loading/loading.js";
 import { useState, type ReactNode } from "react";
 import { Check, EqualNot, ImageOff } from "lucide-react";
-import { Banner, Button, FailureNotice, Table, THead, TBody, TR, TH, TD, DateInput, Field, Input, Spinner } from "../../../ds/ui.js";
+import { Banner, FailureNotice, Table, THead, TBody, TR, TH, TD, DateInput, Field, Input, Spinner } from "../../../ds/ui.js";
 import type { DecisionOptionWire, RunDecisionWire } from "../../../../models/dashboard/run-decision.js";
 import { routeToSearch } from "../../../app/navigation/url-state.js";
 import { cn } from "../../../lib/class-names.js";
@@ -89,19 +89,17 @@ const frame = (decision: LogDecision, answeredKind: string | undefined, children
   {decision.state === "failed" && decision.screenshots && <LogScreenshots screenshots={decision.screenshots} />}
 </div>;
 
-export function CommandNote({ command: { state, feedback, replay }, className }: { command: LogDecisionCommand; className?: string }) {
+export function CommandNote({ command: { state, feedback }, className }: { command: LogDecisionCommand; className?: string }) {
   if (state === "pending") return <Banner className={className} icon={<Spinner />} title="Pending" />;
   if (state === "refused") return feedback === undefined ? null : <FailureNotice sentence={feedback} className={className} />;
-  if (state === "settled") return feedback === undefined ? null : <Banner title={feedback} className={className} />;
-  return <Banner tone="warning" title={feedback} className={className}
-    action={replay && <Button type="button" size="sm" variant="link" onClick={replay}>Replay exact decision</Button>} />;
+  return feedback === undefined ? null : <Banner title={feedback} className={className} />;
 }
 
 const reveal = (node: HTMLDivElement | null): void => { node?.scrollIntoView({ block: "nearest" }); };
 
 function answerNote(command: LogDecisionCommand | undefined, openedRefused: boolean): ReactNode {
   if (command === undefined) return undefined;
-  if (command.state !== "refused") return <div ref={command.watch} className="py-0.5"><CommandNote command={command} /></div>;
+  if (command.state !== "refused") return <div className="py-0.5"><CommandNote command={command} /></div>;
   return <div ref={openedRefused ? undefined : reveal} className="scroll-mb-12 basis-full"><CommandNote command={command} /></div>;
 }
 

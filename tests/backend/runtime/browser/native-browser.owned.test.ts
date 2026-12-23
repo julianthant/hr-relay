@@ -1,3 +1,4 @@
+import { expectedBrowserOwner } from "../../../support/helpers/browser-owner.js";
 import assert from "node:assert/strict";
 import { ChildProcess, type SpawnOptions } from "node:child_process";
 import { setImmediate as nextTurn } from "node:timers/promises";
@@ -112,6 +113,8 @@ for (const stopped of [true, false]) it(`uses private pipes and requires positiv
     assert.ok(owned); assert.ok(transport);
     const launch = launches.at(-1); assert.ok(launch);
     assert.equal(launch.executable, chromium.executablePath());
+    const owner = expectedBrowserOwner("synthetic-owned-profile");
+    assert.deepEqual(launch.args.slice(0, owner.length + 2), ["--remote-debugging-pipe", ...owner, "--user-data-dir=synthetic-owned-profile"]);
     assert.ok(launch.args.includes("--no-sandbox"));
     assert.ok(launch.args.includes("--remote-debugging-pipe"));
     assert.ok(launch.args.includes("--no-startup-window"));
