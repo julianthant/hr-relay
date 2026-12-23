@@ -19,6 +19,7 @@ import { WriteIntentRecordSchema } from "../../../rules/write-safety/write-safet
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
 import { rejectCommandRequest } from "../../runs/commands/command-refusal.js";
+import { MARK_READ_BACK_FAILED, savedRecordSystem } from "../../runs/decisions/decision-catalog.js";
 import { lifecycleCommandId, type RunContinuationPort } from "../../runs/lifecycle/run-record-service.js";
 import type { WriteResolutionContext, WriteResolutionExecutor } from "../../runs/commands/write-resolution-command.js";
 import type { WorkflowDescriptorResolver } from "../../runs/commands/run-command-context.js";
@@ -262,7 +263,8 @@ export function createWriteResolutionExecutor(deps: WriteResolutionDependencies)
       const { node } = requireResolutionTarget(deps, repositories, context, "operator-confirmed-absent");
       const policy = node.commit.uses.writeSafety.idempotency.recoveryAbsence;
       if (policy.kind === "unprovable") {
-        rejectCommandRequest(context.command, "policy-refused", `${policy.reason} The write remains parked. Check for a saved result.`);
+        rejectCommandRequest(context.command, "policy-refused", `${policy.reason} The write remains parked. `
+          + `If the record is in ${savedRecordSystem(context.intent.taskId)}, answer Saved. Otherwise choose ${MARK_READ_BACK_FAILED.label}.`);
       }
       return requestResolution(deps, repositories, context, String(node.id));
     },
