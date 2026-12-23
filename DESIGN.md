@@ -4,16 +4,16 @@ name: Relay dashboard
 description: Design system of the Relay operator dashboard (src/dashboard). Light theme values; the Themes table holds dark.
 colors:
   primary: "#1b1b1b"
-  ui-canvas: "#f9f9f9"
-  ui-panel: "#fdfdfd"
-  ui-table: "#f6f6f6"
-  ui-field: "#ffffff"
-  ui-hover: "#efefef"
-  ui-stroke: "#e6e6e6"
-  ui-stroke-control: "#8a8a8a"
+  ui-canvas: "#f5f5f7"
+  ui-panel: "#ffffff"
+  ui-raised: "#ffffff"
+  ui-fill: "#efeff2"
+  ui-selected: "#e6e6ea"
+  ui-stroke: "#e1e1e5"
+  ui-stroke-control: "#86868c"
   ui-primary: "#1b1b1b"
-  ui-secondary: "#555555"
-  ui-muted: "#666666"
+  ui-secondary: "#4d4d52"
+  ui-muted: "#66666b"
   ui-info: "#245d9e"
   ui-positive: "#16764a"
   ui-warning: "#865609"
@@ -100,18 +100,19 @@ development checkout, run `npm run web` and open `/kit.html` at the Vite address
 
 ## Colors
 
-- The palette is the fourteen `--ui-*` values in `ds/theme/dashboard-theme.css`. They are also
-  Tailwind utilities (`bg-ui-panel`, `text-ui-secondary`, `border-ui-stroke`).
-- Every `--ds-*` colour in `ds/theme/tokens.css` resolves to that palette. Use the named classes in
-  `ds/theme/tokens.ts`: `dsSurface` (`page`, `bodyPage`, `card`, `recess`, `raised`, `overlay`,
-  `scrim`, `selected`), `dsFg` (`base`, `secondary`, `muted`, `faint`, `inverse`, `link`, `danger`)
-  and `dsBorder` (`subtle`, `base`, `strong`, `loud`).
-- `--ds-accent` is `ui-info`, the one blue: links, the focus ring, Fill values, the selected mark.
-- Status colours come from the `--ds-status-*`, `--ds-info-*`, `--ds-success-*` and `--ds-danger*`
-  groups, which resolve to `ui-warning`, `ui-danger`, `ui-positive` and `ui-info`, so a run's state
-  is one colour on every screen (`ds/theme/DASHBOARD-THEME.md`).
-- `--ds-fg-faint` equals `--ds-fg-muted`; no informative text is paler than `ui-muted`.
-- A dialog's confirm that is off is flat grey (`--ds-button-off-bg`), not a faded accent.
+- The palette is the `--ui-*` values in `ds/theme/dashboard-theme.css`, once per theme. They are also
+  Tailwind utilities (`bg-ui-panel`, `text-ui-secondary`, `border-ui-stroke`). No other file holds a colour.
+- There are five surfaces. The page is `ui-canvas`; a panel, card, table or list is `ui-panel`; a dialog,
+  menu, popover, hover label or toast is `ui-raised`; a field, soft button, table head, well or hovered
+  row is `ui-fill`; the chosen row or tab, and a hovered control, is `ui-selected`.
+- There are two lines: `ui-stroke` for every hairline and `ui-stroke-control` for the edge of a field.
+- `ui-info` is the one blue: the main button, a switch that is on, links, focus and Fill values.
+- A tag, status mark or notice is its hue on a light tint of that hue, never a solid fill, so a run's state
+  is one colour on every screen.
+- No text is paler than `ui-muted`.
+- A main button that is off is flat grey (`--ds-button-off-bg`), not a faded blue.
+- Do not mix, fade or tint a colour in a surface. The `--ds-*` names in `ds/theme/tokens.css` and the classes
+  `dsSurface`, `dsFg` and `dsBorder` in `ds/theme/tokens.ts` resolve to the palette.
 
 ## Themes
 
@@ -119,24 +120,25 @@ development checkout, run `npm run web` and open `/kit.html` at the Vite address
 writes it from the signed-in person's saved preference. Light is the root default (`:root` in `ds/theme/dashboard-theme.css`). A theme change
 is a cut: `data-demo-theme-switching` zeroes every duration for the swap (`ds/theme/tokens.css`).
 
-| Token | Role | Light | Dark |
+| Token | Use it for | Light | Dark |
 | --- | --- | --- | --- |
-| `ui-canvas` | App background | `#f9f9f9` | `#0f0f11` |
-| `ui-panel` | Panels and cards | `#fdfdfd` | `#18181b` |
-| `ui-table` | Opaque table and row fill | `#f6f6f6` | `#1f1f23` |
-| `ui-field` | Input and overlay fill | `#ffffff` | `#1f1f23` |
-| `ui-hover` | Hover fill | `#efefef` | `#222226` |
-| `ui-stroke` | General borders | `#e6e6e6` | `#26262a` |
-| `ui-stroke-control` | Stronger control border | `#8a8a8a` | `#6e6e76` |
+| `ui-canvas` | The page behind everything | `#f5f5f7` | `#0f0f11` |
+| `ui-panel` | Panels, cards, tables and lists | `#ffffff` | `#18181b` |
+| `ui-raised` | Dialogs, menus, popovers, hover labels and toasts | `#ffffff` | `#212125` |
+| `ui-fill` | Fields, soft buttons, table heads, wells and row hover | `#efeff2` | `#212125` |
+| `ui-selected` | The chosen row or tab, and hover on a filled control | `#e6e6ea` | `#2a2a2f` |
+| `ui-stroke` | Every hairline | `#e1e1e5` | `#2a2a2f` |
+| `ui-stroke-control` | The edge of a field and a switch that is off | `#86868c` | `#74747d` |
 | `ui-primary` | Main text | `#1b1b1b` | `#e3e4e6` |
-| `ui-secondary` | Supporting text | `#555555` | `#9d9ea2` |
-| `ui-muted` | Labels, times, metadata, placeholders | `#666666` | `#95959b` |
-| `ui-info` | Accent, links, Fill values | `#245d9e` | `#9dc4ff` |
-| `ui-positive` | Positive results | `#16764a` | `#63d9a2` |
+| `ui-secondary` | Supporting text | `#4d4d52` | `#bcbcc2` |
+| `ui-muted` | Labels, times, metadata and placeholders | `#66666b` | `#9c9ca3` |
+| `ui-info` | Buttons, links, focus and switches that are on | `#245d9e` | `#9dc4ff` |
+| `ui-positive` | Done | `#16764a` | `#63d9a2` |
 | `ui-warning` | Warnings and waits | `#865609` | `#f0bd61` |
 | `ui-danger` | Errors | `#ab3232` | `#f18d8d` |
 
-Dialog cards use `--ds-dialog-bg`: `#ffffff` light, `#202022` dark (`ds/theme/tokens.css`).
+Inside a dark dialog or menu the same names move one step up, so a field stays visible on it
+(`ds/theme/DASHBOARD-THEME.md`).
 
 ## Typography
 
@@ -213,10 +215,10 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
 
 ## Elevation & Depth
 
-- Depth is a surface step plus a hairline border. Elevation 0 is the default and only floating
+- Depth is a surface step plus a hairline. Elevation 0 is the default and only floating
   things take a shadow: `dsElev.low` for a card on a busy background, `dsElev.mid` for menus,
   popovers and tooltips, `dsElev.high` for dialogs and drawers (`ds/theme/tokens.ts`).
-- `dsSurface.recess` is the plane that sits back from a card: wells, chips, footers, table headers.
+- `dsSurface.recess` is `ui-fill`, for a well or a table head on a panel.
 - Border widths are `--ds-border-w` 1px for structure, `--ds-border-w-emphasis` 2px for selection
   and the active tab, and `--ds-border-w-rail` 3px for the left marker on nav and attention rows.
 - A dashed border (`ds-dashed`) belongs to Write parked alone among statuses.
@@ -252,10 +254,36 @@ Compose the primitives exported by `ds/ui.tsx`. Change a shared variant at its o
 | Overlays | `Dialog`, `ConfirmDialog`, `Drawer`, `Popover`, `ContextMenu`, `DropdownMenu`, `Tooltip`, `ToastProvider`, `useToasts`, `Notice` |
 | Data | `Table`, `THead`, `TBody`, `TR`, `TH`, `TD`, `ProgressBar`, `TimelineSteps`, `KeyValueList`, `RankedList` |
 
+### Which part goes where
+
+One job has one part. Use it before drawing anything new.
+
+| Job | Part | Stands on |
+| --- | --- | --- |
+| Page, panel and its header | `Panel`, `PanelHeader`, `PageHeading` | `ui-panel` on `ui-canvas`; the header has no band |
+| Question or form over the page | `Dialog`, `ConfirmDialog` | `ui-raised`, header and footer included |
+| Runs, people and records in a list | `ResultRow` in `TableList` | `ui-panel`; hover `ui-fill`, chosen `ui-selected` |
+| Columns of values | `Table` | `ui-panel` with a `ui-fill` head |
+| Search, filters and commands above a list | `SearchInput`, `Select`, `Button` in one row | The panel, no band |
+| Typing or picking a value | `Field` with `Input`, `Select`, `DateInput` | `ui-fill` with the `ui-stroke-control` edge |
+| Choices behind a button | `DropdownMenu` | `ui-raised` |
+| Main command | `Button variant="primary"`, one per view | `ui-info` |
+| Other command | `Button variant="secondary"`, `ghost` or `IconButton` | `ui-fill`, or no fill |
+| Command that removes | `Button variant="danger"` | Red on its tint |
+| Fact on a row | `Chip` | `ui-fill` |
+| Run status | `StatusPill` | Its hue on its tint |
+| Something failed or needs care | `FailureNotice`, `Banner` | Its hue on its tint |
+| Nothing to show | `EmptyState` | The panel |
+| Something just finished | `useToasts` | `ui-raised` |
+| Name of an icon | `Tooltip` | `ui-raised` |
+| Views of one thing | `Tabs`, `SegmentedChoice` | Chosen `ui-selected` |
+
 ### Status
 
 `DS_STATUS_ORDER` is the reading order. Status uses wording and shape as well as colour
 (`ds/primitives/primitives-status.tsx`; labels in `src/models/dashboard/status-vocabulary.ts`).
+
+Every mark has a light fill at most. The tier names the shape of the dot and the edge: `solid` is a filled dot.
 
 | Key | Label | Tier |
 | --- | --- | --- |
@@ -340,7 +368,7 @@ shows its data with no placeholder frame.
   nothing slides.
 - Date-only values display as MM/DD/YYYY (`formatCalendarDate`); wire values stay ISO dates. A control that
   picks a day names it "Dec 21" (`formatMonthDay`), as the queue's Date option does. Records chooses its dates in a `ChoicePicker` beside the workflow one: Today, Yesterday, Last 7 days, Last 30 days, This month, Last month and Custom date, with the check on the choice the dates equal. A shortcut that ends before the first day with records is left out. Only Custom date shows two `DateInput` fields, Start and End, after the result dropdown, filled with the dates shown before; each takes typed MM/DD/YYYY segments or one day from its own calendar, which closes on the pick. A date is finished when its field loses focus, on Enter, or when a day is picked; Records reads once then, and never while a date is typed. Opening the field's own calendar or switching windows does not finish it. A day the month does not have becomes the month's last day, in the field and in the read. A finished date after today, a year that is not four digits, a missing date, an End before Start or more than 31 days leaves the last result in place under one 12px secondary line that says why and names the dates of the result on screen; no date is swapped or cut. A date left with an empty part is cleared and counts as missing. A range that was read gets the server's answer instead of that line. The line names the result's dates as dates, never as Today. Beside an alert with no result under it the line says only why, and is left out when it would repeat the alert: a date after today beside the alert for dates after today. The line is judged with the day the dates were finished on, so it stays over midnight until the date is finished again, which reads the dates if they can be read then. The date part being typed is `--ui-primary` on `--ds-accent-quiet`. Below 728px of toolbar width the two fields take their own row under the dropdowns, in reading order, and Export stays at the top right.
-- A calendar (`ds-calendar`) is 224px wide: seven 32px columns, two-letter weekdays at 11px muted, 13px day numbers with tabular figures and a 13px medium heading. A range month centres the heading between two 24px arrows; its range is one `--ds-accent-quiet` band 28px high with 8px caps at its start, its end and every row and month edge, and a solid accent start and end. Today is the accent colour, semibold, with a 3px dot under the number. Days of other months are not drawn. A day that cannot be chosen is muted at 45% opacity; nothing else uses that look. Hover is an 8% foreground tint. Transitions use `--ds-dur-1`, so reduced motion removes them.
+- A calendar (`ds-calendar`) is 224px wide: seven 32px columns, two-letter weekdays at 11px muted, 13px day numbers with tabular figures and a 13px medium heading. A range month centres the heading between two 24px arrows; its range is one `--ds-accent-quiet` band 28px high with 8px caps at its start, its end and every row and month edge, and a solid accent start and end. Today is the accent colour, semibold, with a 3px dot under the number. Days of other months are not drawn. A day that cannot be chosen is muted at 45% opacity; nothing else uses that look. Hover is `ui-selected`. Transitions use `--ds-dur-1`, so reduced motion removes them.
 
 ### Time
 
