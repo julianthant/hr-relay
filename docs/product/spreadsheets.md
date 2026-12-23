@@ -21,7 +21,7 @@ My team tracks work in spreadsheets, so Relay keeps them in one library instead 
 
 Records in Settings → Spreadsheets shows what each workflow recorded on each Pacific day.
 Choose a workflow, dates and a result. The dates button offers today, yesterday, the last 7 days,
-this month and last month beside one month. Select two days for a range, or the same day twice for
+this month and last month above one month. Select two days for a range, or the same day twice for
 one day. Choose up to 31 days, from the first day with records through today in Pacific time.
 
 One line shows the number of records and the number of distinct identified people. When some

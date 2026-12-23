@@ -100,20 +100,21 @@
 .queue-header-actions button { width: 28px; height: 28px; background: transparent; box-shadow: none; }
 .queue-header-actions button:hover, .queue-header-actions button[data-popup-open], .queue-header-actions button[aria-expanded="true"] { background: var(--ui-hover); }
 .queue-options-badge { position: absolute; top: -7px; right: -8px; display: inline-flex; min-width: 14px; height: 14px; align-items: center; justify-content: center; padding: 0 4px; border-radius: 9999px; background: var(--ds-switch-on); color: var(--ds-on-signal); font-size: 10px; font-weight: 600; line-height: 1; }
-.queue-options-menu.ds-menu-surface { width: 288px; padding: 6px; }
-.queue-options-menu > .ds-menu-item { min-height: 36px; padding-inline: 10px; gap: 10px; }
-.queue-options-value { display: inline-flex; margin-left: auto; align-items: center; gap: 8px; color: var(--ui-secondary); }
+.queue-options-menu.ds-menu-surface { width: 240px; }
+.queue-options-menu .ds-menu-item > svg:not(.ds-menu-check) { width: 14px; height: 14px; }
+.queue-options-value { display: inline-flex; margin-left: auto; align-items: center; gap: 6px; color: var(--ui-secondary); font-size: 13px; line-height: 18px; }
 .queue-options-value ~ svg { margin-left: 0; }
 .queue-options-dot { width: 6px; height: 6px; border-radius: 9999px; background: var(--ds-switch-on); }
-.queue-options-menu > .queue-options-toggle.ds-menu-item { justify-content: space-between; padding-right: 10px; }
+.queue-options-menu > .queue-options-toggle.ds-menu-item { justify-content: space-between; padding-block: 0; }
 .queue-options-toggle .ds-menu-indicator { display: none; }
 .queue-options-switch { display: inline-flex; flex: none; }
 .queue-options-menu > .queue-options-reset.ds-menu-item { color: var(--ds-fg-link); }
-.queue-options-sub.ds-menu-surface { padding: 6px; }
-.queue-options-sub .ds-menu-item { min-height: 36px; padding-left: 34px; padding-right: 10px; gap: 10px; }
-.queue-options-sub .ds-menu-indicator { left: 10px; right: auto; }
-.queue-options-sub .ds-menu-label { padding: 6px 10px 4px 34px; }
-.queue-options-count { margin-left: auto; color: var(--ui-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.queue-options-sub.ds-menu-surface { width: 216px; }
+.queue-options-sub .ds-menu-item { padding-left: 30px; }
+.queue-options-sub .ds-menu-indicator { left: 8px; right: auto; }
+.queue-options-sub .ds-menu-indicator, .queue-options-sub .ds-menu-check { width: 14px; height: 14px; }
+.queue-options-sub .ds-menu-label { padding: 6px 8px 2px 30px; font-size: 11px; line-height: 16px; font-weight: 500; }
+.queue-options-count { margin-left: auto; color: var(--ui-muted); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
 .queue-date-menu.ds-menu-surface { padding: 8px; }
 .queue-date-menu .ds-calendar { margin-inline: auto; }
 .queue-date-menu .ds-calendar header { padding: 0 0 8px; }
