@@ -81,12 +81,6 @@ const STANDS = [
 
 const HOVERS = [
   {
-    control: "Change beside a folder path",
-    file: "surfaces/shell/permanent-shell.css",
-    rest: /\.ds-path-control > button \{[^}]*background: var\(--([a-z0-9-]+)\)/u,
-    hover: /\.ds-path-control > button:hover \{ background: var\(--([a-z0-9-]+)\)/u,
-  },
-  {
     control: "the Assistant launcher",
     file: "surfaces/shell/assistant-launcher.css",
     rest: /\.assistant-launcher \{[^}]*background: var\(--([a-z0-9-]+)\)/u,

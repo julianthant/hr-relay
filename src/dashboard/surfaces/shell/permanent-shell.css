@@ -62,8 +62,6 @@
 
 @media (max-width: 1100px) { .dashboard-shell .settings-content { padding: 20px; } }
 
-.settings-takeover .ds-path-control > button { border: 0; box-shadow: none; background: var(--ui-hover); border-radius: var(--ds-radius-md); font-weight: 400; }
-.settings-takeover .ds-path-control > button:hover { background: var(--ui-selected); }
 
 
 .settings-search-results { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
