@@ -221,6 +221,7 @@ export interface AuthorityConnection {
   transactionMode(): "authority" | "projection" | "read" | undefined;
   readCommandRow(commandId: string): unknown;
   ownsCredentialCommandId(commandId: string): boolean;
+  readonly bulkReservations: Readonly<{ parentsOf(childId: string): readonly string[]; forget(): void }>;
   assertCommandIdentity(record: z.infer<typeof StoredAuthorityCommandRecordSchema>, parentCommandId?: string): void;
   afterAuthorityCommit(publish: () => void): void;
   repositories(): Pick<AuthorityRepositories, "notifications" | "workerSlots">;

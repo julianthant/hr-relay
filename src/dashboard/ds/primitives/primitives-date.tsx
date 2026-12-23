@@ -1,6 +1,6 @@
 import { DateField, DatePicker as HeroDatePicker, I18nProvider, Label } from "@heroui/react";
 import type { CalendarDate } from "@internationalized/date";
-import { useEffect, useId, useMemo, useRef, useState, type ComponentProps, type RefObject } from "react";
+import { useId, useMemo, useRef, useState, type ComponentProps, type RefObject } from "react";
 import { cn } from "../../lib/class-names.js";
 import { Calendar, RangeCalendar } from "./primitives-calendar.js";
 import {
@@ -17,12 +17,9 @@ function textDateValue(value: string): CalendarDate | null {
   return dateValue(`${year}-${month?.padStart(2, "0")}-${day?.padStart(2, "0")}`);
 }
 
-function useFocusRestore(target: RefObject<HTMLElement | null>): (restore: boolean) => void {
-  const frame = useRef<number | undefined>(undefined);
-  useEffect(() => () => { if (frame.current !== undefined) cancelAnimationFrame(frame.current); }, []);
-  return restore => {
-    if (frame.current !== undefined) cancelAnimationFrame(frame.current);
-    if (restore) frame.current = requestAnimationFrame(() => target.current?.focus({ preventScroll: true }));
+function focusReturn(target: RefObject<HTMLElement | null>): () => void {
+  return () => {
+    if (target.current !== null && document.activeElement?.contains(target.current)) target.current.focus({ preventScroll: true });
   };
 }
 
@@ -59,12 +56,11 @@ function useDateEntry({ value, onChange, onCommit, formats, onOpenChange }: Date
   const [partial, setPartial] = useState<PartialYear | null>(null);
   const calendarTrigger = useRef<HTMLButtonElement | null>(null);
   const live = useRef<{ open: boolean; published: { bases: string[]; next: string } | null }>({ open: false, published: null });
-  const restoreFocus = useFocusRestore(calendarTrigger);
+  const field = useRef<HTMLDivElement | null>(null);
   const selected = useMemo(() => formats.value === "us" ? textDateValue(value) : dateValue(value), [value, formats.value]);
   const pendingYear = partial !== null && (value === partial.base || value === partial.text) ? partial.date : null;
   const setOpen = (open: boolean) => {
     live.current.open = open;
-    restoreFocus(!open);
     setCalendarOpen(open);
     onOpenChange?.(open);
   };
@@ -82,16 +78,21 @@ function useDateEntry({ value, onChange, onCommit, formats, onOpenChange }: Date
     live.current.published = null;
     onCommit?.(next);
   };
-  const finish = (field: Element) => {
-    if (live.current.open || !document.hasFocus()) return;
+  const finish = () => {
+    if (field.current === null || live.current.open || !document.hasFocus()) return;
     const { published } = live.current;
     live.current.published = null;
     const held = pendingYear !== null && partial !== null && value !== partial.text ? partial.text : undefined;
     if (held !== undefined) onChange(held);
-    const unfilled = field.querySelector('[role="spinbutton"][data-placeholder="true"]') !== null;
+    const unfilled = field.current.querySelector('[role="spinbutton"][data-placeholder="true"]') !== null;
     onCommit?.(unfilled ? "" : held ?? (published?.bases.includes(value) ? published.next : value));
   };
-  return { calendarOpen, calendarTrigger, selected, pendingYear, setOpen, setDate, finish };
+  const closed = () => {
+    focusReturn(calendarTrigger)();
+    const focused = document.activeElement;
+    if (field.current !== null && focused !== null && !focused.contains(field.current) && !field.current.contains(focused)) finish();
+  };
+  return { calendarOpen, calendarTrigger, field, selected, pendingYear, setOpen, setDate, closed, finish };
 }
 
 export function DateInput({ name, label, value, onChange, range, text = {}, calendar = {}, className, disabled = false, required = false }: {
@@ -106,8 +107,8 @@ export function DateInput({ name, label, value, onChange, range, text = {}, cale
   const { calendarOpen, selected, setOpen, setDate } = entry;
   const pickerLabel = pickerTriggerLabel(labelText, triggerLabel, textEntry);
   const view = dateInputView({ textEntry, hideLabel, inline, className, name, controls: calendarOpen ? id : undefined });
-  return <I18nProvider locale="en-US"><Popover open={calendarOpen} onOpenChange={setOpen}><PopoverAnchor asChild><HeroDatePicker isOpen={calendarOpen} onOpenChange={setOpen}
-    shouldForceLeadingZeros name={view.pickerName} value={entry.pendingYear ?? selected} onChange={setDate} onBlur={event => entry.finish(event.currentTarget)} minValue={minimum} maxValue={maximum}
+  return <I18nProvider locale="en-US"><Popover open={calendarOpen} onOpenChange={setOpen}><PopoverAnchor asChild><HeroDatePicker ref={entry.field} isOpen={calendarOpen} onOpenChange={setOpen}
+    shouldForceLeadingZeros name={view.pickerName} value={entry.pendingYear ?? selected} onChange={setDate} onBlur={entry.finish} minValue={minimum} maxValue={maximum}
     isInvalid={(value !== "" && selected === null) || undefined} isDisabled={disabled} isRequired={required}
     className={view.pickerClass}>
     <Label className={view.labelClass}>{labelText}</Label>
@@ -118,7 +119,7 @@ export function DateInput({ name, label, value, onChange, range, text = {}, cale
       <DateSuffixTrigger ref={entry.calendarTrigger} aria-label={pickerLabel} aria-controls={view.controls} />
     </DateField.Group>
     </HeroDatePicker></PopoverAnchor>
-    <PopoverContent id={id} title={pickerLabel} hideTitle hideClose align="end" sideOffset={4} className="date-picker__popover ds-calendar-popover !w-auto !max-w-[calc(100vw-24px)]">
+    <PopoverContent id={id} title={pickerLabel} hideTitle hideClose align="end" sideOffset={4} onCloseAutoFocus={entry.closed} className="date-picker__popover ds-calendar-popover !w-auto !max-w-[calc(100vw-24px)]">
       <Calendar label={pickerLabel} value={selected} onChange={setDate} minValue={minimum} maxValue={maximum} autoFocus />
       {footerNode(footer, next => setDate(dateValue(next)))}
     </PopoverContent>
@@ -151,15 +152,10 @@ export function DateRangeInput({ label, value, onChange, onEdit, labels = {}, cl
   const [draft, setDraft] = useSyncedRange(value);
   const opener = useRef<HTMLElement | null>(null);
   const id = useId();
-  const restoreFocus = useFocusRestore(opener);
   const from = useMemo(() => dateValue(draft.from), [draft.from]);
   const to = useMemo(() => dateValue(draft.to), [draft.to]);
   const { minimum, maximum } = boundValues(range);
   const invalid = rangeInvalid(from, to, minimum, maximum);
-  const changeOpen = (next: "from" | "to" | null) => {
-    restoreFocus(!next);
-    setOpen(next);
-  };
   const changeEndpoint = (key: "from" | "to", date: CalendarDate | null) => {
     onEdit?.();
     const next = { ...draft, [key]: date?.toString() ?? "" };
@@ -173,18 +169,25 @@ export function DateRangeInput({ label, value, onChange, onEdit, labels = {}, cl
     onChange: date => changeEndpoint(key, date),
     onOpenChange: next => {
       if (next && document.activeElement instanceof HTMLElement) opener.current = document.activeElement;
-      changeOpen(next ? key : null);
+      setOpen(next ? key : null);
     },
   });
+  const choose = ({ start, end }: { start: CalendarDate; end: CalendarDate }) => {
+    const next = { from: start.toString(), to: end.toString() };
+    setDraft(next);
+    onChange(next);
+    setOpen(null);
+  };
   const onTriggerClick = (event: { currentTarget: unknown }) => { if (event.currentTarget instanceof HTMLButtonElement) opener.current = event.currentTarget; };
   const trigger = { controls: open !== null ? id : undefined, onTriggerClick };
-  return <I18nProvider locale="en-US"><Popover open={open !== null} onOpenChange={next => { if (!next) changeOpen(null); }}><PopoverAnchor asChild><div role="group" aria-label={labels.group ?? label} className={cn("ds-date-range flex min-w-0 items-end gap-2", className)}>
+  return <I18nProvider locale="en-US"><Popover open={open !== null} onOpenChange={next => { if (!next) setOpen(null); }}><PopoverAnchor asChild>
+    <div role="group" aria-label={labels.group ?? label} className={cn("ds-date-range flex min-w-0 items-end gap-2", className)}>
       <RangeEndpoint key="from" picker={pickerFor("from", from)} label={labels.from ?? "Start"} {...trigger} />
       <RangeEndpoint key="to" picker={pickerFor("to", to)} label={labels.to ?? "End"} {...trigger} />
     </div></PopoverAnchor>
-    <PopoverContent id={id} title={label} hideTitle hideClose align="center" className="date-picker__popover ds-calendar-popover !w-auto !max-w-[calc(100vw-24px)]">
+    <PopoverContent id={id} title={label} hideTitle hideClose align="center" onCloseAutoFocus={focusReturn(opener)} className="date-picker__popover ds-calendar-popover !w-auto !max-w-[calc(100vw-24px)]">
       <RangeCalendar label={label} value={rangeSelection(from, to)} focusedValue={from ?? to ?? undefined} minValue={minimum} maxValue={maximum} disabled={disabled}
-        onChange={dates => { const next = { from: dates.start.toString(), to: dates.end.toString() }; setDraft(next); onChange(next); changeOpen(null); }} />
+        onChange={choose} />
     </PopoverContent>
   </Popover></I18nProvider>;
 }
