@@ -113,14 +113,18 @@ export function useIdleSessionRefresh(data: SessionsViewState, operations: Opera
   };
   const operationKey = JSON.stringify(Object.entries(operations).map(([target, operation]) => [target, operation.request.id, operation.request.action, operation.state]));
   useEffect(() => { schedule.current.sync(data, clock.nowMs(), latest.current.operations); publish(); }, [data, operationKey, clock]);
+  const counting = Object.values(countdowns).some(countdown => !countdown.waiting);
   useEffect(() => {
+    if (!counting) return;
     const timer = setInterval(() => {
-      const now = clock.nowMs();
-      schedule.current.sync(latest.current.data, now, latest.current.operations);
-      for (const request of schedule.current.due(now, target => refreshBlocked(latest.current.operations, target))) void latest.current.send(request);
+      for (const request of schedule.current.due(clock.nowMs(), target => refreshBlocked(latest.current.operations, target))) void latest.current.send(request);
       publish();
     }, 1000);
     return () => clearInterval(timer);
-  }, [clock]);
-  return { countdowns, confirmed: (request: SessionPreviewRequest, readback?: SessionsViewState) => { const now = clock.nowMs(); schedule.current.confirm(request, now, readback ?? latest.current.data); } };
+  }, [clock, counting]);
+  const confirmed = (request: SessionPreviewRequest, readback?: SessionsViewState) => {
+    schedule.current.confirm(request, clock.nowMs(), readback ?? latest.current.data);
+    publish();
+  };
+  return { countdowns, confirmed };
 }
