@@ -259,17 +259,26 @@ function closeForShutdown({ database }: Pick<Harness, "database">) {
   assertShutdownResourcesClosed(database.custody.readProfileResourceCustody());
 }
 
+function editStore({ profile }: Harness, edit: (raw: DatabaseSync) => void) {
+  using raw = new DatabaseSync(profile.path);
+  edit(raw);
+}
+
 const BROKEN_PROOFS = [
   ["a command audit that names another version", (harness: Harness, commandId: string) => {
-    shiftAuditedVersion(harness, commandId, -1);
+    editStore(harness, raw => { shiftAuditedVersion(raw, commandId, -1); });
   }],
   ["no record of the queued run", (harness: Harness, commandId: string) => {
-    editStoredProof(harness, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?",
-      [String(lifecycleCommandId("write-recheck", commandId))]);
+    editStore(harness, raw => {
+      editStoredProof(raw, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?",
+        [String(lifecycleCommandId("write-recheck", commandId))]);
+    });
   }],
   ["a save that differs from the audited one", (harness: Harness) => {
-    editStoredProof(harness, undefined, "UPDATE write_intents SET payload_json=json_set(payload_json,'$.message','Synthetic edit') WHERE id=?",
-      [parkedIntent(harness.database).writeIntentId]);
+    editStore(harness, raw => {
+      editStoredProof(raw, undefined, "UPDATE write_intents SET payload_json=json_set(payload_json,'$.message','Synthetic edit') WHERE id=?",
+        [parkedIntent(harness.database).writeIntentId]);
+    });
   }],
 ] as const;
 
@@ -303,8 +312,10 @@ describe("a damaged Mark as failed audit", () => {
 
   it("names no run when the damaged audit points at another run", async () => {
     const error = await reopenDamaged((harness, commandId) => {
-      editStoredProof(harness, "command_audits_immutable",
-        "UPDATE command_audits SET payload_json=json_set(payload_json,'$.request.target.runId',?) WHERE command_id=?", [randomUUID(), commandId]);
+      editStore(harness, raw => {
+        editStoredProof(raw, "command_audits_immutable",
+          "UPDATE command_audits SET payload_json=json_set(payload_json,'$.request.target.runId',?) WHERE command_id=?", [randomUUID(), commandId]);
+      });
     });
 
     assert.match(error.message, /command_audits failed native record validation: parked-write-recheck-binding-mismatch$/u);

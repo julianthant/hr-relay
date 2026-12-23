@@ -167,7 +167,7 @@ it("names the unresolved save when it refuses a deletion", async () => {
 it.each(["PROFILE_DELETION_SAVE_UNRESOLVED", "PROFILE_LOGOUT_BLOCKED"])("names the run whose Mark as failed record is damaged when %s refuses a deletion", async code => {
   const runId = "00000000-0000-4000-8000-000000000001";
   const { requests } = await mount(async () => Response.json({ state: "refused", code, unreadableWriteRunId: runId }, { status: 409 }));
-  await act(async () => button("Erase").click());
+  await act(async () => button("Erase Relay data").click());
   const dialog = document.querySelector('[role="dialog"]');
   assert.ok(dialog);
   await act(async () => button("Erase Relay data", dialog).click());

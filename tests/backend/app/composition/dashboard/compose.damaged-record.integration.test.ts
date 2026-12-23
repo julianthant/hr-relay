@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { copyFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
@@ -48,11 +49,12 @@ it("names the damaged run when the open workspace is asked to quit and to delete
     assert.ok(credential);
     const headers = { origin, "content-type": "application/json", "x-relay-session": credential };
 
-    shiftAuditedVersion(harness, commandId, -1);
+    using raw = new DatabaseSync(profile.path);
+    shiftAuditedVersion(raw, commandId, -1);
     const quit = await fetch(`${origin}/api/v1/application-lifecycle?quit=1`, { headers });
     const deletion = await fetch(`${origin}/api/v1/profile/delete-account`, { method: "POST", headers,
       body: JSON.stringify({ confirmed: true, expectedProfileId: active.profileId, expectedEpoch: active.epoch }) });
-    shiftAuditedVersion(harness, commandId, 1);
+    shiftAuditedVersion(raw, commandId, 1);
 
     assert.deepEqual(QuitCheckSchema.parse(await quit.json()), { unreadableWriteRunId: WRITE_FIXTURE_RUN_ID });
     const denial = PublicProfileStateSchema.parse(await deletion.json());
