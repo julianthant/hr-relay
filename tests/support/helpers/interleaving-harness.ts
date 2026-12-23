@@ -30,7 +30,7 @@ function recordSteps(target?: number) {
   return { calls, reached: reached.promise, release: release.resolve, hold };
 }
 
-async function discoverSteps<Result>(create: CreateScenario<Result>): Promise<string[]> {
+export async function discoverSteps<Result>(create: CreateScenario<Result>): Promise<string[]> {
   const steps = recordSteps();
   const scenario = await create(steps.hold);
   try {
@@ -40,7 +40,7 @@ async function discoverSteps<Result>(create: CreateScenario<Result>): Promise<st
   } finally { await scenario.dispose(); }
 }
 
-async function closeAtStep<Result>(create: CreateScenario<Result>, index: number, name: string): Promise<void> {
+export async function closeAtStep<Result>(create: CreateScenario<Result>, index: number, name: string): Promise<void> {
   const steps = recordSteps(index);
   const scenario = await create(steps.hold);
   const label = `step ${index} (${name})`;
