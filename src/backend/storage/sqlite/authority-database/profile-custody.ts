@@ -13,7 +13,7 @@ import type { AuthorityRepositories } from "../authority-repositories.js";
 import { readIntPragma } from "../authority-connection.js";
 import { readAuthorityUpgradeRecords } from "../authority-upgrades.js";
 import { exclusiveSessionLeaseFromRow } from "../exclusive-session-leases.js";
-import { failedReadBackWriteAttempts, type ApplicationActivity } from "./activity-reads.js";
+import { failedReadBackWriteAttempts, provedAbsentWriteAttempts, type ApplicationActivity } from "./activity-reads.js";
 import { sweepOrdinaryDiagnostics } from "./diagnostic-retention.js";
 import { withReadSnapshot } from "./read-snapshots.js";
 import { authorityWrite, type TransactionState } from "./transaction-scope.js";
@@ -32,6 +32,7 @@ export type ProfileCustodyConnection = Readonly<{
   authorityReadSnapshot<T>(read: () => T): T;
   readActivity(): ApplicationActivity;
   failedReadBackAttempts(activity: ApplicationActivity): string[];
+  provedAbsentAttempts(activity: ApplicationActivity): string[];
   authorityGeneration(): number;
   readUpgrades(): ReturnType<typeof readAuthorityUpgradeRecords>;
   listSlots: AuthorityRepositories["workerSlots"]["list"];
@@ -46,7 +47,7 @@ export type ProfileCustodyConnection = Readonly<{
 
 type CustodyStateKey = Readonly<{ database: DatabaseSync; dataVersion: number; totalChanges: number }>;
 type CustodyFactsConnection = Pick<ProfileCustodyConnection,
-  "readActivity" | "failedReadBackAttempts" | "authorityGeneration" | "readUpgrades" | "listSlots" | "prepare" | "readManagedReferences" | "parseConfigSnapshot">;
+  "readActivity" | "failedReadBackAttempts" | "provedAbsentAttempts" | "authorityGeneration" | "readUpgrades" | "listSlots" | "prepare" | "readManagedReferences" | "parseConfigSnapshot">;
 const custodyReadings = new WeakMap<DatabaseSync, Readonly<{ key: CustodyStateKey; facts: ReturnType<typeof readCustodyFacts> }>>();
 
 function custodyStateKey(database: DatabaseSync, mode: TransactionState["mode"]): CustodyStateKey | undefined {
@@ -59,9 +60,11 @@ function custodyStateKey(database: DatabaseSync, mode: TransactionState["mode"])
 function readCustodyFacts(connection: CustodyFactsConnection) {
   const activity = connection.readActivity();
   const failedReadBackWriteAttempts = connection.failedReadBackAttempts(activity);
+  const provedAbsentAttempts = connection.provedAbsentAttempts(activity);
   return {
     ...activity,
     ...(failedReadBackWriteAttempts.length === 0 ? {} : { failedReadBackWriteAttempts }),
+    ...(provedAbsentAttempts.length === 0 ? {} : { provedAbsentWriteAttempts: provedAbsentAttempts }),
     authorityGeneration: connection.authorityGeneration(),
     upgrades: connection.readUpgrades(),
     slots: connection.listSlots(),
@@ -158,6 +161,7 @@ export function bindProfileCustodyConnection(session: SessionReader<"activityRea
     authorityReadSnapshot: read => session().withAuthorityReadSnapshot(read),
     readActivity: () => session().readApplicationActivity(),
     failedReadBackAttempts: activity => failedReadBackWriteAttempts(session().activityReadConnection, activity),
+    provedAbsentAttempts: ({ writeIntents }) => provedAbsentWriteAttempts(session().activityReadConnection, writeIntents),
     authorityGeneration: () => session().getMeta().authorityGeneration,
     readUpgrades: () => readAuthorityUpgradeRecords(session().database),
     listSlots: () => session().repositories().workerSlots.list(),
