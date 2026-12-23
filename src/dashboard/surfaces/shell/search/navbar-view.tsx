@@ -30,8 +30,10 @@ export function RailSearch({ data, workflows, startKey, onAction, onWorkflow, on
     return () => window.removeEventListener("keydown", onKey);
   }, [preferences, setOpen, setQuery, revealed]);
   return <div className="rail-search">
-    <Tooltip side="bottom" content="Search" shortcut={preferences.bindings.search[0] && shortcutLabel(preferences.bindings.search[0])}><IconButton ref={trigger} variant="ghost" size="sm" label="Search" title="" aria-haspopup="dialog" aria-expanded={open}
-      icon={<Search aria-hidden className="size-4" />} onClick={() => { setQuery(""); setOpen(true); }} /></Tooltip>
+    <Tooltip side="bottom" content="Search" shortcut={preferences.bindings.search[0] && shortcutLabel(preferences.bindings.search[0])}>
+      <IconButton ref={trigger} variant="ghost" size="sm" label="Search" title="" aria-haspopup="dialog" aria-expanded={open}
+        icon={<Search aria-hidden className="size-4" />} onClick={() => { setQuery(""); setOpen(true); }} />
+    </Tooltip>
     <SearchPalette open={open && revealed} onOpenChange={next => { setOpen(next); setQuery(""); if (!next) setNotice(""); }} query={query} onQuery={value => { setQuery(value); setNotice(""); }}
       data={data} workflows={workflows} startKey={startKey} notice={notice}
       handlers={{ onAction, onWorkflow, onRun: result => onResult(result, () => { setOpen(false); setNotice(""); }, setNotice) }}
