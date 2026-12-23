@@ -654,7 +654,8 @@ while the notice and linked run revisions and their display evidence still match
 An `assistant` row says which chats changed. It holds a server start ID, a change number and up to 20
 recently changed chat IDs with their own numbers, and no text or person. Relay sends it at most 100 ms
 after a stored message, reply, queue or chat change, a run notice, a task step or cross-check progress.
-A saved draft does not send it. The dashboard does not act on this row yet.
+A saved draft does not send it. When the number of the open chat changes, the dashboard reads that
+chat, also with the panel closed. A hidden window reads it once on return.
 
 After each authority commit the stream opens the listed row and destination together at one
 model position. It retains the original occurrence even if another arrival folds into the same

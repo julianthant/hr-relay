@@ -68,7 +68,7 @@ it('does not read an idle chat while the panel is closed and reads it at once wh
   expect(await readsDuring(10_000)).toBe(0);
   await render(true);
   expect(reads).toBe(1);
-  expect(await readsDuring(4_000)).toBe(2);
+  expect(await readsDuring(10_000)).toBe(0);
   await render(false);
   expect(await readsDuring(10_000)).toBe(0);
 });
@@ -80,16 +80,20 @@ it('does not read an idle chat while the window is hidden and reads it at once o
   const before = reads;
   await show('visible');
   expect(reads - before).toBe(1);
-  expect(await readsDuring(4_000)).toBe(2);
+  expect(await readsDuring(10_000)).toBe(0);
 });
 
-it('keeps reading a waiting reply every half second with the panel closed and the window hidden', async () => {
+it('reads a waiting reply every two seconds with the panel closed, not while hidden, and once on return', async () => {
   await render(true);
   await act(async () => { await current.queue?.enqueue('Check this', 'ask', []); });
   await render(false);
-  await show('hidden');
   expect(current.state.turnQueue?.items).toHaveLength(1);
-  expect(await readsDuring(2_000)).toBe(4);
+  expect(await readsDuring(8_000)).toBe(4);
+  await show('hidden');
+  expect(await readsDuring(8_000)).toBe(0);
+  const before = reads;
+  await show('visible');
+  expect(reads - before).toBe(1);
 });
 
 it('stops reading and listening after it unmounts', async () => {

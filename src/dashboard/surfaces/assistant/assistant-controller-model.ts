@@ -1,8 +1,9 @@
 import type { DashboardCommandBinding } from '../../app/dashboard-app-model.js';
 import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import type { AssistantQueries } from '../../client/index.js';
+import type { AssistantQueries, RowStore } from '../../client/index.js';
 import type { AssistantRunWatchEvent, AssistantModelCatalog } from '../../../models/dashboard/assistant.js';
-import { TERMINAL_QUEUE_STATUSES } from '../../../models/dashboard/projection.js';
+import { readWithDeadline } from '../../client/read-deadline.js';
+import { createChatReads } from './assistant-chat-reads-model.js';
 import { sessionRunIds } from './assistant-model.js';
 import { originFor } from './assistant-origin-model.js';
 import type { AssistantHistory } from './assistant-history-model.js';
@@ -13,9 +14,10 @@ import { controllerActions } from './assistant-controller-commands.js';
 import type { ProgressTimer } from './assistant-respond-model.js';
 import { accountPresentation, useAccountAccess, type AccountAccess } from './assistant-account-model.js';
 
-const SESSION_POLL_MS = 500;
+const CHAT_READ_MS = 2000;
 const PROGRESS_POLL_MS = 500;
 const WATCH_POLL_MS = 15_000;
+const chatTimer: ProgressTimer = run => setTimeout(run, CHAT_READ_MS);
 const progressTimer: ProgressTimer = run => setTimeout(run, PROGRESS_POLL_MS);
 export function createAssistantController(client: AssistantQueries, initialBinding: Binding, history?: AssistantControllerHistory) {
   return buildAssistantController(client, initialBinding, progressTimer, history);
@@ -73,67 +75,12 @@ function useRunWatch(history: AssistantHistory | undefined, toast: Binding["toas
   }, [history, toast]);
 }
 
-function pollSessions(controller: Controller, runIds: ReadonlySet<string>): () => void {
-  const request = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let incompleteReads = 0;
-  const update = async () => {
-    const views = await controller.refreshSessions(request.signal);
-    if (request.signal.aborted) return;
-    const sessions = views?.filter(view => runIds.has(view.runId));
-    const live = sessions?.some(view => !TERMINAL_QUEUE_STATUSES.has(view.state));
-    if (views === undefined || live === true || (sessions?.length ?? 0) < runIds.size && incompleteReads++ < 2) {
-      timer = setTimeout(() => { void update(); }, SESSION_POLL_MS);
-    }
-  };
-  void update();
-  return () => {
-    request.abort();
-    clearTimeout(timer);
-  };
-}
-
-function useSessionPolling(client: AssistantQueries, controller: Controller, history: AssistantHistory | undefined, sessionIds: string): void {
-  useEffect(() => {
-    if (history === undefined || client.assistantConversation === undefined || sessionIds === '') return;
-    const runIds = new Set(sessionIds.split(','));
-    const shown = controller.snapshot().sessions?.filter(view => runIds.has(view.runId));
-    if (shown?.length === runIds.size && shown.every(view => TERMINAL_QUEUE_STATUSES.has(view.state))) return;
-    return pollSessions(controller, runIds);
-  }, [client, controller, history, sessionIds]);
-}
-
-function isQueueBusy({ turnQueue }: ReturnType<Controller["snapshot"]>): boolean {
-  return turnQueue !== undefined && (turnQueue.activeId !== null || turnQueue.items.length > 0);
-}
-
-function useQueuePolling(controller: Controller, watched: boolean, queueBusy: boolean): void {
-  useEffect(() => {
-    if (!watched) return;
-    const request = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let reading = false;
-    const tick = () => {
-      if (reading || !queueBusy && document.visibilityState === 'hidden') return;
-      reading = true;
-      const scheduleNext = () => {
-        reading = false;
-        if (!request.signal.aborted) timer = setTimeout(tick, queueBusy ? 500 : 2000);
-      };
-      void controller.refreshQueue(request.signal).then(scheduleNext, scheduleNext);
-    };
-    const visibilityChanged = () => {
-      clearTimeout(timer);
-      tick();
-    };
-    document.addEventListener('visibilitychange', visibilityChanged);
-    tick();
-    return () => {
-      document.removeEventListener('visibilitychange', visibilityChanged);
-      request.abort();
-      clearTimeout(timer);
-    };
-  }, [controller, queueBusy, watched]);
+function useChatReads(controller: Controller, chatId: string, served: Readonly<{ reads: boolean; queue: boolean; open: boolean; rows: RowStore | undefined }>): void {
+  const { reads, queue, open, rows } = served;
+  const start = useMemo(() => createChatReads({ chatId, snapshot: controller.snapshot, subscribe: controller.subscribe, timer: chatTimer,
+    read: signal => queue ? readWithDeadline(current => controller.refreshQueue(current), 'DASHBOARD_READ_FAILED', undefined, signal) : controller.refreshSessions(signal),
+  }), [controller, chatId, queue]);
+  useEffect(() => reads ? start(open, rows) : undefined, [start, reads, open, rows]);
 }
 
 function useModelCatalog(client: AssistantQueries, readModels: boolean, accountAvailable: boolean, { accountBinding, checking }: AccountAccess) {
@@ -176,10 +123,9 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   useControllerLifecycle(controller, controllers, liveHistory, writable);
   useRunWatch(liveHistory, toast);
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
-  useSessionPolling(client, controller, liveHistory, sessionRunIds(state));
   const servedQueue = hasServedQueue(client, state, writable);
-  const queueBusy = isQueueBusy(state);
-  useQueuePolling(controller, readModels && servedQueue && (panelOpen || queueBusy), queueBusy);
+  useChatReads(controller, chatId, { reads: liveHistory !== undefined && client.assistantConversation !== undefined && (servedQueue || sessionRunIds(state) !== ''), queue: servedQueue,
+    open: readModels && servedQueue && panelOpen, rows: commands?.authority.dayState.rows });
   const queue: Omit<ReturnType<typeof createTurnQueue>, 'refreshQueue'> | undefined = servedQueue ? controller : undefined;
   const account = accountPresentation(access);
   const models = useModelCatalog(servedClient, readModels, account.accountAvailable, access);

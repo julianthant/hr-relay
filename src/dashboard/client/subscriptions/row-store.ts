@@ -1,4 +1,4 @@
-import type { RunNotesEnvelope, RunPanel, StreamRow } from "../../../models/dashboard/subscription.js";
+import type { AssistantChanges, RunNotesEnvelope, RunPanel, StreamRow } from "../../../models/dashboard/subscription.js";
 import type { z } from "zod";
 import type { NotificationObservationStatusSchema } from "../../../models/notifications/notifications.js";
 import type { EditableSettingsWire } from "../../../models/dashboard/settings-editor.js";
@@ -19,6 +19,7 @@ export interface RowStore {
   notificationStatus(): HeldNotificationStatus | undefined;
   notificationList(actorId: string): HeldNotificationList | undefined;
   settings(): HeldSettings | undefined;
+  assistantChanges(): AssistantChanges | undefined;
   subscribe(listener: () => void): () => void;
 }
 
@@ -44,6 +45,7 @@ interface RowStoreState extends PanelNotes {
   status: HeldNotificationStatus | undefined;
   inbox: { actorId: string; list: HeldNotificationList } | undefined;
   settings: HeldSettings | undefined;
+  assistant: AssistantChanges | undefined;
 }
 
 function notify(state: RowStoreState): void {
@@ -92,7 +94,10 @@ function applyRow(state: RowStoreState, row: StreamRow, rowRevision: RowRevision
     return true;
   }
   if (row.model === "settings") return applySettingsRow(state, row);
-  if (row.model === "assistant") return false;
+  if (row.model === "assistant") {
+    if (row.value.state === "available") state.assistant = row.value.value;
+    return row.value.state === "available";
+  }
   return applyPanelRow(state, row, rowRevision);
 }
 
@@ -123,10 +128,10 @@ function applyNotification(state: RowStoreState, row: NotificationWire): void {
 }
 
 function resetRows(state: RowStoreState): void {
-  if (state.panels.size === 0 && state.committedNotes.size === 0 && state.status === undefined && state.inbox === undefined && state.settings === undefined) return;
+  if (state.panels.size === 0 && state.committedNotes.size === 0 && state.status === undefined && state.inbox === undefined && state.settings === undefined && state.assistant === undefined) return;
   state.panels.clear();
   state.committedNotes.clear();
-  Object.assign(state, { panelBase: undefined, unchecked: undefined, status: undefined, inbox: undefined, settings: undefined });
+  Object.assign(state, { panelBase: undefined, unchecked: undefined, status: undefined, inbox: undefined, settings: undefined, assistant: undefined });
   notify(state);
 }
 
@@ -154,7 +159,7 @@ function openRun(state: RowStoreState, runId: string | undefined): void {
 export function createRowStore(unconfirmedRuns = new Set<string>()): RowStoreWriter {
   const state: RowStoreState = {
     unconfirmedRuns, panels: new Map(), committedNotes: new Map(), behind: new WeakSet(), listeners: new Set(),
-    openRun: undefined, panelBase: undefined, unchecked: undefined, status: undefined, inbox: undefined, settings: undefined,
+    openRun: undefined, panelBase: undefined, unchecked: undefined, status: undefined, inbox: undefined, settings: undefined, assistant: undefined,
   };
   return {
     runPanel: (runId) => state.panels.get(runId),
@@ -165,6 +170,7 @@ export function createRowStore(unconfirmedRuns = new Set<string>()): RowStoreWri
     notificationStatus: () => state.status,
     notificationList: actorId => state.inbox?.actorId === actorId ? state.inbox.list : undefined,
     settings: () => state.settings,
+    assistantChanges: () => state.assistant,
     subscribe: (listener) => {
       state.listeners.add(listener);
       return () => { state.listeners.delete(listener); };
