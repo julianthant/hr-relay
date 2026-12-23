@@ -2397,7 +2397,6 @@
       ],
       "privateImporters": [
         "src/dashboard/surfaces/intake/intake-rerun-model.ts",
-        "src/dashboard/surfaces/intake/intake-row-draft-model.ts",
         "src/dashboard/surfaces/intake/intake.tsx",
         "src/dashboard/surfaces/intake/manifest.tsx",
         "src/dashboard/surfaces/intake/outcome.tsx",

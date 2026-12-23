@@ -1,7 +1,6 @@
 import { useRef, useState } from "react";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
 import type { IntakeCommand } from "./intake-command-model.js";
-import { intakeRowLines, type CheckedSession } from "./intake-stage-model.js";
 
 export type RowEditing = Readonly<{ line: string; sourceRow: number; field?: string; fieldLabel: string; present: string; text: string }>;
 type HeldCommand = Readonly<{ command: IntakeCommand; pendingKey: string }>;
@@ -15,18 +14,16 @@ export function rowEditChanged({ text, present }: RowEditing): boolean {
   return text.trim() !== "" && text !== present;
 }
 
-function stillOpen(editing: RowEditing, session: IntakeSessionWire, checked: CheckedSession | undefined): boolean {
-  if (checked === undefined) return false;
-  const saved = rowEditChanged(editing) && session.corrections.some(row =>
+function correctionSaved(editing: RowEditing, session: IntakeSessionWire): boolean {
+  return rowEditChanged(editing) && session.corrections.some(row =>
     row.sourceRow === editing.sourceRow && row.field === editing.field && row.correctedValue === editing.text);
-  return !saved && intakeRowLines(session, checked, "all").some(line => line.key === editing.line && line.editable);
 }
 
-export function useRowDraft(session: IntakeSessionWire | undefined, checked: CheckedSession | undefined) {
+export function useRowDraft(session: IntakeSessionWire | undefined, isEditable: (line: string) => boolean) {
   const [editing, edit] = useState<RowEditing | null>(null);
   const [leaving, setLeaving] = useState<RowEditing | HeldCommand | "window" | null>(null);
   const openers = useRef(new Map<string, HTMLButtonElement>());
-  if (editing !== null && session !== undefined && !stillOpen(editing, session, checked)) {
+  if (editing !== null && session !== undefined && (correctionSaved(editing, session) || !isEditable(editing.line))) {
     edit(null);
     setLeaving(null);
   }

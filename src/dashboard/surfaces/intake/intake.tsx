@@ -10,7 +10,7 @@ import { returnToEditor } from "./intake-focus-model.js";
 import { sourceLabel } from "./intake-model.js";
 import { useIntakeChoices } from "./intake-review-model.js";
 import { useRowDraft, type RowDraft } from "./intake-row-draft-model.js";
-import { defaultIntakeStep, intakeStep, uncheckedChanges, useCheckedSession, type CheckedSession, type IntakeStep } from "./intake-stage-model.js";
+import { defaultIntakeStep, intakeRowLines, intakeStep, uncheckedChanges, useCheckedSession, type CheckedSession, type IntakeStep } from "./intake-stage-model.js";
 import { StartStepView } from "./manifest.js";
 import { MappingGrid } from "./mapping.js";
 import { IntakeCommandStatus, StepFooter } from "./outcome.js";
@@ -56,6 +56,11 @@ function stepsDone(session: Session, checked: CheckedSession | undefined): Recor
   const { validation } = session;
   const settled = validation.state === "validated" && validation.unresolvedRows.length === 0 && validation.validRows > 0;
   return { columns: started || checked !== undefined, rows: started || settled, start: started };
+}
+
+function lineEditable(session: Session | undefined, checked: CheckedSession | undefined, key: string): boolean {
+  if (session === undefined || checked === undefined) return false;
+  return intakeRowLines(session, checked, "all").some(line => line.key === key && line.editable);
 }
 
 function SessionStatus({ wiring }: Readonly<{ wiring: Wiring }>) {
@@ -124,7 +129,7 @@ function IntakeSessionWorkspace({ workflowLabel, supportsDryRun, sessionId, onCl
   const { resource, session, problem, recovery } = wiring;
   const checked = useCheckedSession(session);
   const choices = useIntakeChoices(session);
-  const draft = useRowDraft(session, checked);
+  const draft = useRowDraft(session, line => lineEditable(session, checked, line));
   const step = session === undefined ? "columns" : chosenStep ?? defaultIntakeStep(session, checked);
   const loading = resource.state === "loading" && recovery === null && session === undefined && problem === null;
   const close = (open: boolean) => {
