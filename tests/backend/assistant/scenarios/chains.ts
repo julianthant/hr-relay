@@ -11,8 +11,10 @@ import { SCENARIO_PERSON, type AssistantScenario } from "../../../support/helper
 import { typedProposalFixture } from "../../../support/helpers/assistant-typed-proposals.js";
 import { first, lookup, pdfBatch, plan, reply, separation, states } from "./chain-steps.js";
 import { chainExecutionScenarios } from "./chain-execution.js";
+import { pdf } from "./pdf-batch.js";
 
 const second = "Second synthetic lookup";
+const contact = { ...pdfBatch, entries: ["[[A1.g1]]"] };
 const completedPdf = "%PDF-1.7\nCompleted fixture\n%%EOF", refusedPdf = "%PDF-1.7\nRefused fixture\n%%EOF";
 
 it.each(["failed", "done"] as const)("Retry checks every claimed read when the second read is %s", async outcome => {
@@ -261,13 +263,14 @@ export const chainScenarios: readonly AssistantScenario[] = [{
     },
   }],
 }, ...[false, true].map(leftOut => ({
-  name: leftOut ? "Retry asks again after a corrected PDF was left out" : "Retry asks again after a corrected PDF arrived",
+  name: leftOut ? "Retry asks for the missing PDF" : "Retry asks which workflow to use for the corrected PDF",
   chain: true,
+  pdfRoster: "saved",
   budget: { largestRequest: 3000, total: 6000 },
   turns: [{
-    message: "Start a dry run for 4502, then look up a person, then file the attached Emergency Contact form.",
-    pdfs: [completedPdf],
-    provider: [plan(separation("4502"), lookup(first), { ...pdfBatch, entries: ["[[A1.g1]]"] })],
+    message: "Dry run the attached form, then look up a person, then file the form. Use Emergency Contact. Skip OnBase.",
+    uploads: [pdf("form.pdf", 1)],
+    provider: [plan({ ...contact, dryRun: true }, lookup(first), contact)],
     check(observation) { assert.deepEqual(states(observation), ["waiting-for-yes", "pending", "waiting-for-yes"]); },
   }, {
     message: "yes", provider: [], failLookup: first,
@@ -277,14 +280,15 @@ export const chainScenarios: readonly AssistantScenario[] = [{
     },
   }, {
     message: "Here is the correction.", provider: ["Noted."],
-    ...(leftOut ? { attachmentsLeftOut: true as const } : { pdfs: [refusedPdf] }),
+    ...(leftOut ? { attachmentsLeftOut: true as const } : { uploads: [pdf("form.pdf", 2)] }),
     check(observation) { assert.equal(observation.proposalStarts, 1); },
   }, {
     message: "Retry", provider: [],
     check(observation) {
       assert.equal(observation.proposalStarts, 1);
-      assert.deepEqual(states(observation), ["done", "done", leftOut ? "failed" : "waiting-for-yes"]);
-      if (!leftOut) assert.match(JSON.stringify(reply(observation)), /form\.pdf.*Reply yes/u);
+      assert.deepEqual(states(observation), ["done", "done", "failed"]);
+      const text = leftOut ? "Attach the PDFs to start Emergency Contact." : "Which workflow should I use for these PDFs?";
+      assert.deepEqual(reply(observation).at(-1), { kind: "text", runs: [{ kind: "plain", text }] });
     },
   }],
 } satisfies AssistantScenario)), ...chainExecutionScenarios];

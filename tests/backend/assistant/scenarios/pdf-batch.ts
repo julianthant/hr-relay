@@ -3,7 +3,7 @@ import { PDFDocument } from "@cantoo/pdf-lib";
 import { SCENARIO_PERSON, type AssistantScenario } from "../../../support/helpers/assistant-scenario.js";
 
 type Observation = Parameters<AssistantScenario["turns"][number]["check"]>[0];
-const pdf = (name: string, pageCount: number) => ({ name, mediaType: "application/pdf", async bytes() {
+export const pdf = (name: string, pageCount: number) => ({ name, mediaType: "application/pdf", async bytes() {
   const document = await PDFDocument.create({ updateMetadata: false });
   for (let index = 0; index < pageCount; index++) document.addPage([100, 100]);
   return document.save();
