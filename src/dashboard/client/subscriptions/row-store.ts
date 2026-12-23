@@ -3,12 +3,12 @@ import type { z } from "zod";
 import type { NotificationObservationStatusSchema } from "../../../models/notifications/notifications.js";
 import type { EditableSettingsWire } from "../../../models/dashboard/settings-editor.js";
 import { upsertListedRow, type NotificationWire } from "../../../models/dashboard/notification-wire.js";
+import { applySettingsRow, type HeldSettings } from "./settings-row.js";
 import { withCommittedNotes, type PanelNotes } from "./run-panel-notes.js";
 
 type NotificationObservationStatus = z.infer<typeof NotificationObservationStatusSchema>;
 export type HeldNotificationStatus = Readonly<{ status?: NotificationObservationStatus; unavailable: boolean; stale?: true }>;
 type HeldNotificationList = Readonly<{ rows?: readonly NotificationWire[]; unavailable: boolean; stale?: true }>;
-export type HeldSettings = Readonly<{ document?: EditableSettingsWire; unavailable: boolean }>;
 
 export interface RowStore {
   runPanel(runId: string): RunPanel | undefined;
@@ -50,14 +50,6 @@ interface RowStoreState extends PanelNotes {
 
 function notify(state: RowStoreState): void {
   for (const listener of [...state.listeners]) listener();
-}
-
-function applySettingsRow(state: RowStoreState, row: Extract<StreamRow, { model: "settings" }>): boolean {
-  const held = state.settings?.document;
-  if (row.value.state === "available" && held !== undefined && row.value.value.revision < held.revision) return false;
-  state.settings = row.value.state === "available" ? { document: row.value.value, unavailable: false }
-    : { ...(held === undefined ? {} : { document: held }), unavailable: true };
-  return true;
 }
 
 function awaitCheck(state: RowStoreState, runId: string, panel: RunPanel): void {

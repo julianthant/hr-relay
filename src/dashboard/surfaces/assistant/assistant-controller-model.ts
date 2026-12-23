@@ -105,8 +105,12 @@ type AssistantControllerOptions = Readonly<Pick<Binding, "subjectRef" | "view" |
   shellMounted?: boolean; chatId?: string; commands?: DashboardCommandBinding; history?: AssistantHistory; readModels?: boolean; panelOpen?: boolean;
 }>;
 
+const hasChatToRead = (state: ReturnType<Controller["snapshot"]>, servedQueue: boolean) => servedQueue || sessionRunIds(state) !== '';
+const opensChat = ({ readModels = true, panelOpen = true }: AssistantControllerOptions) => readModels && panelOpen;
+const servedRows = (commands: DashboardCommandBinding | undefined) => commands?.authority.dayState.rows;
+
 export function useAssistantController(client: AssistantQueries, authority: unknown, options: AssistantControllerOptions = {}) {
-  const { subjectRef, view, runLabel, shellMounted = true, chatId = "default", commands, history, preferenceChanged, readModels = true, panelOpen = true, toast, onNavigation } = options;
+  const { subjectRef, view, runLabel, shellMounted = true, chatId = "default", commands, history, preferenceChanged, readModels = true, toast, onNavigation } = options;
   const access = useAccountAccess();
   const { accountBinding, accountPort, readOnlyReason } = access;
   const writable = readOnlyReason === undefined;
@@ -124,8 +128,9 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   useRunWatch(liveHistory, toast);
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
   const servedQueue = hasServedQueue(client, state, writable);
-  useChatReads(controller, chatId, { reads: liveHistory !== undefined && client.assistantConversation !== undefined && (servedQueue || sessionRunIds(state) !== ''), queue: servedQueue,
-    open: readModels && servedQueue && panelOpen, rows: commands?.authority.dayState.rows });
+  const canRead = liveHistory !== undefined && client.assistantConversation !== undefined;
+  useChatReads(controller, chatId, { reads: canRead && hasChatToRead(state, servedQueue), queue: servedQueue,
+    open: servedQueue && opensChat(options), rows: servedRows(commands) });
   const queue: Omit<ReturnType<typeof createTurnQueue>, 'refreshQueue'> | undefined = servedQueue ? controller : undefined;
   const account = accountPresentation(access);
   const models = useModelCatalog(servedClient, readModels, account.accountAvailable, access);
