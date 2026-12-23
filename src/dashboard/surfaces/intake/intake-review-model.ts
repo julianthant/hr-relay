@@ -80,5 +80,5 @@ export function intakeBlockerLine(session: IntakeSessionWire, step: "columns" | 
   if (count < 2) return `${first.slice(0, 1).toUpperCase()}${first.slice(1)}`;
   if (columns.length === 0) return `${first} in Rows`;
   if (rows.length > 0 || session.headerRowIndex === null) return `${String(count)} things to fix in Columns${rows.length > 0 ? " and Rows" : ""}`;
-  return `${String(count)} required fields have no matched column${step === "columns" ? "" : ". Match them in Columns."}`;
+  return `${String(count)} required fields have no matched column`;
 }

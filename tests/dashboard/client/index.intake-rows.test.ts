@@ -262,7 +262,7 @@ it("keeps every cell of a row on one page and counts rows in the pager", async (
   assert.equal(rowTexts(h.host).length, 100);
   await flush(() => h.host.querySelector<HTMLButtonElement>('[aria-label="Rows pages"] button:last-child')?.click());
   assert.match(h.host.textContent ?? "", /51–60 of 60/u);
-  assert.deepEqual(rowTexts(h.host).slice(0, 2).map(cells => cells.slice(0, 3)), [["51", "Rejected", "Employee ID (EID)"], ["51", "Rejected", "Full Name"]]);
+  assert.deepEqual(rowTexts(h.host).slice(0, 2).map(texts => texts.slice(0, 3)), [["51", "Rejected", "Employee ID (EID)"], ["51", "Rejected", "Full Name"]]);
 });
 
 const escape = (host: HTMLElement) => flush(() => {

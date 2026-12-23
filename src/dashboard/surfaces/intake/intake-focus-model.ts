@@ -29,9 +29,13 @@ function afterEditing(holder: HTMLElement, trigger: Element | null): () => Eleme
     ?? dialog.querySelector(NEXT_PAGE) ?? dialog.querySelector(CHECK_ROWS) ?? undefined;
 }
 
+function hasNews(holder: HTMLElement): boolean {
+  return holder.querySelector("[data-intake-problem]") !== null || Boolean(holder.querySelector('[role="status"]')?.textContent);
+}
+
 function settleFocus(holder: HTMLElement, trigger: Element | null, nextRow: () => Element | undefined): void {
   if (!holder.isConnected || (document.activeElement !== holder && !focusLost())) return;
-  if (holder.querySelector("[data-intake-problem]") !== null || holder.querySelector('[role="status"]')?.textContent) {
+  if (hasNews(holder)) {
     if (focusLost()) holder.focus();
     return;
   }
@@ -53,8 +57,10 @@ export function holdStatusFocus(node: HTMLElement | null): (() => void) | undefi
 }
 
 export function returnToEditor(event: Event): void {
-  const input = document.querySelector<HTMLElement>("[data-intake-edit] input");
-  if (input === null) return;
+  const status = document.querySelector<HTMLElement>("[data-intake-status]");
+  const news = status !== null && hasNews(status) ? status : null;
+  const target = document.querySelector<HTMLElement>("[data-intake-edit] input:not(:disabled)") ?? news;
+  if (target === null) return;
   event.preventDefault();
-  input.focus();
+  target.focus();
 }

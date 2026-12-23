@@ -153,6 +153,10 @@ export function intakeRowLines(session: IntakeSessionWire, checked: CheckedSessi
   });
 }
 
+export function linesByRow(lines: readonly IntakeRowLine[]): readonly (readonly IntakeRowLine[])[] {
+  return [...group(lines).values()];
+}
+
 export function uncheckedChanges(session: IntakeSessionWire, checked: CheckedSession): number {
   if (session.validation.state === "validated") return 0;
   const facts = rowFacts(session, checked);

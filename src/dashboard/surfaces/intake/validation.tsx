@@ -7,7 +7,7 @@ import { formatTime } from "../../lib/date-format.js";
 import { cn } from "../../lib/class-names.js";
 import { useIntakeListPage, type IntakeListPageController } from "./intake-list-page-model.js";
 import { rowEditChanged, rowEditKey, type RowDraft, type RowEditing } from "./intake-row-draft-model.js";
-import { intakeRowLines, type CheckedSession, type IntakeRowLine } from "./intake-stage-model.js";
+import { intakeRowLines, linesByRow, type CheckedSession, type IntakeRowLine } from "./intake-stage-model.js";
 import { correctionEditorLabel, exclusionEditorLabel, INTAKE_REVIEW_CONTROL_NAMES, INTAKE_REVIEW_COPY } from "./intake-review-model.js";
 
 export function ListPager<T>({ label, page }: { label: string; page: IntakeListPageController<T> }) {
@@ -92,7 +92,7 @@ function RowsTable({ owner, lines, lock, draft, onCorrect, onExclude }: RowComma
   owner: string; lines: readonly IntakeRowLine[]; lock: RowsLock; draft: RowDraft;
 }>) {
   const { editing, edit, start, opener, cancel } = draft;
-  const page = useIntakeListPage(owner, lines);
+  const page = useIntakeListPage(owner, linesByRow(lines));
   return <>
     <div key={`${owner}:${String(page.pageIndex)}`} role="group" aria-label={INTAKE_REVIEW_COPY.tableLabel} tabIndex={0} className={cn("min-h-0 overflow-auto", dsFocus)}>
       <Table label={INTAKE_REVIEW_COPY.tableLabel}>
@@ -101,11 +101,11 @@ function RowsTable({ owner, lines, lock, draft, onCorrect, onExclude }: RowComma
             className={index === INTAKE_REVIEW_COPY.columns.length - 1 ? "w-full" : undefined}>{column}</TH>)}
           <TH className={cn(HELD_ACTIONS, "bg-[var(--ds-surface-2)]")}><VisuallyHidden>Actions</VisuallyHidden></TH>
         </TR></THead>
-        <TBody>{page.items.flatMap((line, index) => [
-          <RowLine key={line.key} line={line} shown={line.first || line.status !== page.items[index - 1]?.status} lock={lock} opener={opener} onStart={start} />,
+        <TBody>{page.items.flatMap(row => row.flatMap((line, index) => [
+          <RowLine key={line.key} line={line} shown={line.status !== row[index - 1]?.status} lock={lock} opener={opener} onStart={start} />,
           ...(editing?.line === line.key && line.editable
             ? [<RowEditor key={`${line.key}:edit`} editing={editing} lock={lock} onChange={edit} onCancel={cancel} onCorrect={onCorrect} onExclude={onExclude} />] : []),
-        ])}</TBody>
+        ]))}</TBody>
       </Table>
     </div>
     <ListPager label={INTAKE_REVIEW_COPY.tableLabel} page={page} />

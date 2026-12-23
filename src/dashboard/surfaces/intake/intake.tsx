@@ -20,21 +20,22 @@ import { ValidationReview } from "./validation.js";
 type Wiring = ReturnType<typeof useIntakeWiringAdapter>;
 type Session = NonNullable<Wiring["session"]>;
 type StepProps = Readonly<{ session: Session; wiring: Wiring }>;
+type Ask = Readonly<{ ask: Wiring["issue"] }>;
 
 const STAGE_LABEL = { columns: "Columns", rows: "Rows", start: "Start" } as const satisfies Record<IntakeStep, string>;
 const STAGES = ["columns", "rows", "start"] as const satisfies readonly IntakeStep[];
 
-function ColumnsStep({ session, wiring }: StepProps) {
-  const { busy, pending, issue, setProblem } = wiring;
+function ColumnsStep({ session, wiring, ask }: StepProps & Ask) {
+  const { busy, pending, setProblem } = wiring;
   return <DialogBody><div className="launch-sections">
-    <LayoutPickers session={session} busy={busy} onInspect={selection => issue(session, { type: "inspect-intake", payload: selection }, "inspect")} />
+    <LayoutPickers session={session} busy={busy} onInspect={selection => ask(session, { type: "inspect-intake", payload: selection }, "inspect")} />
     <MappingGrid session={session} busy={busy} pending={pending} onConfirm={(targetFieldId, sourceColumnId) => {
       const { headerFingerprint } = session;
       if (headerFingerprint === null) {
         setProblem({ kind: "not-sent", message: "this file has no settled layout to confirm a binding against" });
         return;
       }
-      issue(session, { type: "confirm-intake-mapping", payload: { targetFieldId, sourceColumnId, headerFingerprint } }, `bind:${targetFieldId}`);
+      ask(session, { type: "confirm-intake-mapping", payload: { targetFieldId, sourceColumnId, headerFingerprint } }, `bind:${targetFieldId}`);
     }} />
   </div></DialogBody>;
 }
@@ -71,7 +72,7 @@ function SessionStatus({ wiring }: Readonly<{ wiring: Wiring }>) {
 type WorkspaceProps = Readonly<{
   workflowLabel: string; actorId: string; supportsDryRun: boolean; sessionId: string; onClose: () => void; onEnqueued: () => void;
 }>;
-type ViewProps = StepProps & Readonly<{ step: IntakeStep; checked: CheckedSession | undefined; choices: ReturnType<typeof useIntakeChoices> }>;
+type ViewProps = StepProps & Ask & Readonly<{ step: IntakeStep; checked: CheckedSession | undefined; choices: ReturnType<typeof useIntakeChoices> }>;
 
 function StageBar({ session, step, checked, onStep }: Readonly<{
   session: Session | undefined; step: IntakeStep; checked: CheckedSession | undefined; onStep: (step: IntakeStep) => void;
@@ -81,11 +82,11 @@ function StageBar({ session, step, checked, onStep }: Readonly<{
     stages={STAGES.map(stage => ({ label: STAGE_LABEL[stage], done: done?.[stage] === true, locked: done === undefined }))} />;
 }
 
-const validate = ({ session, wiring }: StepProps) => () => wiring.issue(session, { type: "validate-intake" }, "validate");
+const validate = ({ session, ask }: Pick<StepProps, "session"> & Ask) => () => ask(session, { type: "validate-intake" }, "validate");
 
 function StepBody({ step, draft, supportsDryRun, ...props }: ViewProps & Readonly<{ draft: RowDraft; supportsDryRun: boolean }>) {
   const { session, wiring, checked, choices: { dryRun, setDryRun } } = props;
-  if (step === "columns") return <ColumnsStep session={session} wiring={wiring} />;
+  if (step === "columns") return <ColumnsStep session={session} wiring={wiring} ask={props.ask} />;
   if (step === "rows") return <RowsStep session={session} wiring={wiring} checked={checked} draft={draft} onValidate={validate(props)} />;
   return <DialogBody><div className="launch-sections [--ds-w-body-content:100%]">
     <StartStepView session={session} dryRun={{ supported: supportsDryRun, checked: dryRun, locked: wiring.busy, onChange: setDryRun }} />
@@ -123,7 +124,7 @@ function IntakeSessionWorkspace({ workflowLabel, supportsDryRun, sessionId, onCl
   const { resource, session, problem, recovery } = wiring;
   const checked = useCheckedSession(session);
   const choices = useIntakeChoices(session);
-  const draft = useRowDraft(session, checked, wiring.pending);
+  const draft = useRowDraft(session, checked);
   const step = session === undefined ? "columns" : chosenStep ?? defaultIntakeStep(session, checked);
   const loading = resource.state === "loading" && recovery === null && session === undefined && problem === null;
   const close = (open: boolean) => {
@@ -131,27 +132,36 @@ function IntakeSessionWorkspace({ workflowLabel, supportsDryRun, sessionId, onCl
     if (draft.unsaved) draft.setLeaving("window");
     else onClose();
   };
+  const ask: Wiring["issue"] = (before, command, pendingKey) => {
+    if (draft.unsaved) draft.setLeaving({ command, pendingKey });
+    else wiring.issue(before, command, pendingKey);
+  };
   const discard = () => {
-    if (draft.leaving === "window") onClose();
-    else draft.edit(draft.leaving);
+    const { leaving } = draft;
     draft.setLeaving(null);
+    if (leaving === "window") onClose();
+    else if (leaving === null || "line" in leaving) draft.edit(leaving);
+    else if (session !== undefined) {
+      draft.edit(null);
+      wiring.issue(session, leaving.command, leaving.pendingKey);
+    }
   };
   return <Dialog open onOpenChange={close}>
     <DialogContent size="lg" title="Spreadsheet intake" description={session === undefined ? workflowLabel : `${workflowLabel} · ${sourceLabel(session)} · ${plural(session.rowCount, "row")}`}
       className="launch-design launch-dialog launch-rerun" onOpenAutoFocus={focusDialog} onCloseAutoFocus={event => event.preventDefault()}
       onEscapeKeyDown={event => {
-        if (draft.editing === null || draft.unsaved) return;
+        if (step !== "rows" || draft.editing === null || draft.unsaved) return;
         event.preventDefault();
         draft.cancel();
       }}>
       <div className="flex min-h-0 min-w-0 flex-col">
         <StageBar session={session} step={step} checked={checked} onStep={setStep} />
         {loading ? <DialogBody><IntakeSkeleton /></DialogBody> : <SessionStatus wiring={wiring} />}
-        {session !== undefined && <StepBody session={session} wiring={wiring} step={step} checked={checked} choices={choices} draft={draft} supportsDryRun={supportsDryRun} />}
+        {session !== undefined && <StepBody session={session} wiring={wiring} ask={ask} step={step} checked={checked} choices={choices} draft={draft} supportsDryRun={supportsDryRun} />}
       </div>
       {session === undefined
         ? <DialogFooter meta={workflowLabel}><Button variant="primary" disabled>Next</Button></DialogFooter>
-        : <SessionFooter session={session} wiring={wiring} step={step} checked={checked} choices={choices} onStep={setStep} onClose={onClose} onEnqueued={onEnqueued} />}
+        : <SessionFooter session={session} wiring={wiring} ask={ask} step={step} checked={checked} choices={choices} onStep={setStep} onClose={() => close(false)} onEnqueued={onEnqueued} />}
       <ConfirmDialog open={draft.leaving !== null} onOpenChange={() => draft.setLeaving(null)} onCloseAutoFocus={returnToEditor} title="Discard changes?"
         description={`What you typed for row ${String(draft.editing?.sourceRow)} will be lost.`} confirmLabel="Discard changes" destructive onConfirm={discard} />
     </DialogContent>
