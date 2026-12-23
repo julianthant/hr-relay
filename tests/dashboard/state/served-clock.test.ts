@@ -146,6 +146,10 @@ function sleepingLaptop(readInstant: () => Promise<string>) {
       return vi.advanceTimersByTimeAsync(ms);
     },
     sleep: (ms: number) => { time.wall += ms; },
+    focus: async () => {
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(0);
+    },
     show: async () => {
       document.dispatchEvent(new Event("visibilitychange"));
       await vi.advanceTimersByTimeAsync(0);
@@ -197,5 +201,46 @@ it("keeps the old instant after a failed read and tries again only when the wind
     await laptop.show();
     assert.equal(laptop.clock.current(), "2026-08-20T23:03:33.000Z");
     assert.equal(read.mock.calls.length, 2);
+  } finally { laptop.end(); }
+});
+
+it("tries a failed read again when a window that stayed visible gets the focus", async () => {
+  const read = vi.fn<() => Promise<string>>().mockRejectedValueOnce(new Error("offline")).mockResolvedValue("2026-08-20T23:03:33.000Z");
+  const laptop = sleepingLaptop(read);
+  try {
+    laptop.sleep(8 * 3_600_000);
+    await laptop.awake(10_000);
+    assert.equal(read.mock.calls.length, 1);
+    await laptop.focus();
+    assert.equal(laptop.clock.current(), "2026-08-20T23:03:33.000Z");
+    await laptop.focus();
+    assert.equal(read.mock.calls.length, 2);
+  } finally { laptop.end(); }
+});
+
+it("reads once more when the laptop slept again during the read", async () => {
+  const first = Promise.withResolvers<string>();
+  const read = vi.fn<() => Promise<string>>().mockReturnValueOnce(first.promise).mockResolvedValue("2026-08-21T07:03:33.000Z");
+  const laptop = sleepingLaptop(read);
+  try {
+    laptop.sleep(8 * 3_600_000);
+    await laptop.awake(1000);
+    laptop.sleep(8 * 3_600_000);
+    first.resolve("2026-08-20T23:03:33.000Z");
+    await laptop.awake(0);
+    assert.equal(laptop.clock.current(), "2026-08-21T07:03:33.000Z");
+    assert.equal(read.mock.calls.length, 2);
+  } finally { laptop.end(); }
+});
+
+it("reads the server instant when the wall time was set back", async () => {
+  const read = vi.fn(async () => "2026-08-20T15:03:33.000Z");
+  const laptop = sleepingLaptop(read);
+  try {
+    laptop.sleep(-3_600_000);
+    await laptop.awake(1000);
+    assert.equal(read.mock.calls.length, 1);
+    await laptop.awake(10_000);
+    assert.equal(read.mock.calls.length, 1);
   } finally { laptop.end(); }
 });

@@ -3,7 +3,7 @@ import { systemClock } from "../../rules/time/clock.js";
 
 const SERVED_CLOCK_TICK_MS = 1000;
 const HIDDEN_CLOCK_TICK_MS = 60_000;
-const SLEEP_GAP_MS = 5000;
+const CLOCK_GAP_MS = 5000;
 
 export function deriveServedNow(servedInstant: string, sinceReceiptMs: number): string {
   const servedMs = Date.parse(servedInstant);
@@ -25,13 +25,36 @@ export interface ServedClock {
   readonly subscribe: (listener: () => void) => () => void;
 }
 
-function servedReading(servedInstant: string) {
-  const origin = systemClock.monotonicMs();
-  const wallOrigin = systemClock.nowMs();
-  const elapsed = () => systemClock.monotonicMs() - origin;
+function clockOrigins() {
+  return { monotonic: systemClock.monotonicMs(), wall: systemClock.nowMs() };
+}
+
+function servedReading(servedInstant: string, origins = clockOrigins()) {
+  const elapsed = () => systemClock.monotonicMs() - origins.monotonic;
   return {
     now: () => deriveServedNow(servedInstant, elapsed()),
-    slept: () => systemClock.nowMs() - wallOrigin - elapsed() >= SLEEP_GAP_MS,
+    drifted: () => Math.abs(systemClock.nowMs() - origins.wall - elapsed()) >= CLOCK_GAP_MS,
+  };
+}
+
+function runTicks(tickMs: number, advance: () => void, returned: () => void): () => void {
+  let handle: ReturnType<typeof setInterval> | undefined;
+  const restart = () => {
+    clearInterval(handle);
+    handle = setInterval(advance, document.visibilityState === "hidden" ? Math.max(tickMs, HIDDEN_CLOCK_TICK_MS) : tickMs);
+  };
+  const visibilityChanged = () => {
+    restart();
+    if (document.visibilityState === "visible") returned();
+    else advance();
+  };
+  restart();
+  document.addEventListener("visibilitychange", visibilityChanged);
+  window.addEventListener("focus", returned);
+  return () => {
+    clearInterval(handle);
+    document.removeEventListener("visibilitychange", visibilityChanged);
+    window.removeEventListener("focus", returned);
   };
 }
 
@@ -45,13 +68,18 @@ export function createServedClock(servedInstant: string, tickMs: number = SERVED
   const advance = (): void => {
     current = now();
     for (const listener of listeners) listener();
-    if (readInstant === undefined || rereading !== "idle" || !reading.slept()) return;
+    if (readInstant === undefined || rereading !== "idle" || !reading.drifted()) return;
     rereading = "pending";
+    const origins = clockOrigins();
     void readInstant().then(instant => {
-      reading = servedReading(instant);
+      reading = servedReading(instant, origins);
       rereading = "idle";
       if (stop !== undefined) advance();
     }, () => { rereading = "failed"; });
+  };
+  const returned = (): void => {
+    if (rereading === "failed") rereading = "idle";
+    advance();
   };
   return {
     now,
@@ -60,22 +88,7 @@ export function createServedClock(servedInstant: string, tickMs: number = SERVED
       listeners.add(listener);
       if (stop === undefined) {
         current = now();
-        let handle: ReturnType<typeof setInterval> | undefined;
-        const restart = () => {
-          clearInterval(handle);
-          handle = setInterval(advance, document.visibilityState === "hidden" ? Math.max(tickMs, HIDDEN_CLOCK_TICK_MS) : tickMs);
-        };
-        const visibilityChanged = () => {
-          restart();
-          if (document.visibilityState === "visible" && rereading === "failed") rereading = "idle";
-          advance();
-        };
-        restart();
-        document.addEventListener("visibilitychange", visibilityChanged);
-        stop = () => {
-          clearInterval(handle);
-          document.removeEventListener("visibilitychange", visibilityChanged);
-        };
+        stop = runTicks(tickMs, advance, returned);
       }
       return () => {
         listeners.delete(listener);
