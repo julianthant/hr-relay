@@ -90,6 +90,7 @@ and URLs, and record the omission count. These summaries do not substitute for a
 `FailureRecordSchema` in `src/models/trust/failure.ts` carries run, trace, attempt, workflow, optional
 node/task, code, summary, cause chain, remediation, fingerprint, and occurrence time. Its write states
 are `not-attempted`, `prepared`, `attempting`, `committed`, `verified`, and `unknown`.
+A run stopped by another run's unresolved save records `EARLIER_SAVE_UNRESOLVED` and that save's intent ID.
 
 The schema requires exactly one primary cause, and the record's `transient` flag must match that
 cause. A subject, page, or action block cannot be empty. `attempting` and `unknown` require an action

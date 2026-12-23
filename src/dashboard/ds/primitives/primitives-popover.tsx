@@ -26,11 +26,11 @@ export function Tooltip({
   side?: "top" | "right" | "bottom" | "left";
   align?: "start" | "center" | "end";
   collisionBoundary?: Element | null;
-  open?: false;
+  open?: boolean;
   children: ReactNode;
 }) {
   return (
-    <TooltipPrimitive.Root {...(open === false ? { open: false } : {})}>
+    <TooltipPrimitive.Root {...(open === undefined ? {} : { open })}>
       <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
       <TooltipPrimitive.Portal>
         <TooltipPrimitive.Content
@@ -39,6 +39,7 @@ export function Tooltip({
           sideOffset={8}
           collisionBoundary={collisionBoundary}
           collisionPadding={8}
+          hideWhenDetached={open === true}
           className={cn("ds-tooltip", variant === "card" && "ds-tooltip--card", variant === "wrap" && "ds-tooltip--wrap", dsLayer.tooltip)}
         >
           {content}{shortcut && <kbd className="ds-tooltip-key">{shortcut}</kbd>}

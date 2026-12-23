@@ -198,7 +198,7 @@ function UnreadableRecordsFailure({ failure, metadata, exporting, retry }: {
   metadata: DailyRecordsViewModel["metadata"]; exporting?: boolean; retry: () => void;
 }) {
   const { run, label } = useUnreadableRun(failure, metadata);
-  return <FailureNotice sentence={`Couldn’t ${exporting ? "export" : "load"} records for run ${run}${label ? ` (${label})` : ""}.`} whole detail="Open that run’s Logs."
+  return <FailureNotice sentence={`Couldn’t ${exporting ? "export" : "load"} records for run ${run}${label ? ` (${label})` : ""}.`} detail="Open that run’s Logs."
     action={{ label: exporting ? "Refresh selection" : "Retry", onClick: retry }} />;
 }
 

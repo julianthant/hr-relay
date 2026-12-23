@@ -190,8 +190,8 @@ it("rebuilds an interrupted write only from the prerequisite checkpoint its atte
   const refused = (error: unknown) => error instanceof WriteCommitInputRebuildError && error.failure.category === "missing-evidence";
 
   assert.deepEqual(rebuild(authority), { eid: WRITE_FIXTURE_EID });
-  const { runCheckpoints, gateResults, runs } = authority;
-  assert.throws(() => rebuild({ runCheckpoints, gateResults, runs }), refused);
+  const { runCheckpoints, gateResults, runs, runStateFacts } = authority;
+  assert.throws(() => rebuild({ runCheckpoints, gateResults, runs, runStateFacts }), refused);
   assert.equal(checkpoint(run.claimGeneration + 1).state, "inserted");
   assert.equal(recordedAt().length, 2);
   assert.throws(() => rebuild(authority), refused);

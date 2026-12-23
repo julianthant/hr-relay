@@ -7,6 +7,7 @@ import { lifecycleCommandId, stopPauseCommandId } from "../../rules/commands/lif
 import { requireLifecycleApplied } from "../runs/lifecycle/run-record-service.js";
 import { requireStoppedPool } from "../runtime/workers/worker-pool.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
+import { strandedSaves } from "../../rules/write-safety/stranded-saves.js";
 import { RuntimeLifetimeLock } from "../storage/admission/lifetime-lock.js";
 import type { RuntimeAdmission } from "../storage/admission/admission.js";
 import { AuthorityWriterBusyError } from "../storage/sqlite/authority-errors.js";
@@ -182,6 +183,18 @@ export async function drainForLogout(state: DrainDependencies, token: string, bo
   await startDrain(state, initializeOwners(profileId, held.admission), profileId, { epoch: selected.epoch, boundary });
 }
 
+function holdLogoutAdmission(entry: Owned, profileId: string, commandId: string): void {
+  const { database } = entry.context!;
+  database.withAuthorityTransaction(repositories => {
+    const { runs, writeIntents } = database.custody.readProfileResourceCustody();
+    const claimed = new Set<string>(runs.filter(run => runClaim(run) !== undefined).map(run => run.envelope.runId));
+    if (strandedSaves(writeIntents, claimed) > 0) throw new DrainBusyRefusal(entry.activity!.busyCounts(profileId));
+    const runtime = repositories.runtimeConfig.get();
+    if (runtime === undefined) throw new Error("application-runtime-unavailable");
+    repositories.runs.holdAdmission({ commandId, runtimeGeneration: runtime.generation, reason: "logout" });
+  });
+}
+
 function startDrain(state: DrainDependencies, entry: Owned, profileId: string, input: { epoch: number; boundary: Boundary; retry?: Extract<NonNullable<Owned["logoutDrain"]>, { state: "busy" }> }): Promise<void> {
   const { machine } = state, { epoch, boundary, retry } = input;
   entry.state = "closing";
@@ -190,11 +203,7 @@ function startDrain(state: DrainDependencies, entry: Owned, profileId: string, i
   const completion = (async () => {
     if (retry !== undefined) await Promise.resolve();
     if (retry === undefined) {
-      entry.context!.database.withAuthorityTransaction(repositories => {
-        const runtime = repositories.runtimeConfig.get();
-        if (runtime === undefined) throw new Error("application-runtime-unavailable");
-        repositories.runs.holdAdmission({ commandId, runtimeGeneration: runtime.generation, reason: "logout" });
-      });
+      holdLogoutAdmission(entry, profileId, commandId);
       admissionHeld = true;
       entry.activity!.requestCancellation(profileId);
       await entry.activity!.awaitCancellation();
@@ -209,13 +218,14 @@ function startDrain(state: DrainDependencies, entry: Owned, profileId: string, i
     }
     await disconnectDrained(machine, entry, profileId, { identity, boundary });
   })().catch((error: unknown) => {
+    if (!admissionHeld && (error instanceof DrainBusyRefusal || error instanceof AuthorityWriterBusyError)) {
+      delete entry.logoutDrain;
+      entry.state = "open";
+      throw error instanceof DrainBusyRefusal ? error : new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED");
+    }
     if (error instanceof DrainBusyRefusal) {
       markBusy(entry, { epoch, commandId }, retry?.disconnected ?? false);
       throw error;
-    }
-    if (!admissionHeld && error instanceof AuthorityWriterBusyError) {
-      delete entry.logoutDrain; entry.state = "open";
-      throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED");
     }
     if (hasUnprovedSourceClosure(error)) { machine.retainSourceClosure(error); entry.admission.retainSourceClosure(error); }
     const failure = error instanceof RuntimeCustodyUncertainError ? error : new RuntimeCustodyUncertainError([error]);

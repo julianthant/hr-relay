@@ -122,7 +122,7 @@ export const TASK_ERRORS = Object.freeze({
     EmptyParametersSchema,
   ),
   ACTIVITY_POPULATION_PAGE_UNAVAILABLE: catalogEntry(
-    "This Analytics page is unavailable.",
+    "This page is unavailable. Return to Analytics and choose a total.",
     EmptyParametersSchema,
   ),
   ACTIVITY_POPULATION_RUN_UNAVAILABLE: catalogEntry(

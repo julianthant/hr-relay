@@ -192,8 +192,8 @@ describe("a write keeps the prerequisites of its original attempt", () => {
       pages += 1;
       return authority.timelineEvents.page(request);
     } };
-    const { runCheckpoints, gateResults, runs } = authority;
-    assert.deepEqual(rebuildCommitInput({ runCheckpoints, gateResults, runs, timelineEvents }, descriptor,
+    const { runCheckpoints, gateResults, runs, runStateFacts } = authority;
+    assert.deepEqual(rebuildCommitInput({ runCheckpoints, gateResults, runs, runStateFacts, timelineEvents }, descriptor,
       writeFixtureTransactionNode(descriptor), { run, intent, originalAttempt: true }), { eid: WRITE_FIXTURE_EID });
     assert.equal(pages, 1);
   });

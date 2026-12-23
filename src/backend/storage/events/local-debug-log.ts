@@ -72,12 +72,14 @@ export function mirrorDebugEvent(record: Pick<TimelineAppend, "recordedAt" | "sc
   options: { development?: boolean; writeStderr?: (line: string) => void } = {}): void {
   if (process.versions.electron !== undefined || process.argv.includes("--prod")
     || !(options.development ?? (developmentDebugMirrorEnabled() || process.execArgv.includes("--conditions=development")))) return;
-  const { category, phase, code, area, reason, correlationId, chatGptInference } = DebugEventSchema.parse(record.event);
+  const { category, phase, code, area, reason, correlationId, chatGptInference, durationMs } = DebugEventSchema.parse(record.event);
   const http = category === "http" ? { method: record.event.method, route: record.event.route, status: record.event.status }
     : category === "client" && record.event.route !== undefined && diagnosticRequestRoute(record.event.route) === record.event.route
       ? { route: record.event.route, status: record.event.status } : {};
   (options.writeStderr ?? (line => { process.stderr.write(line); }))(JSON.stringify({ time: record.recordedAt,
-    level: debugEventLevel(record.event), category, phase, code, area, reason, correlationId, chatGptInference, ...http, scope: record.scope, workflow: record.workflow }) + "\n");
+    level: debugEventLevel(record.event), category, phase, code, area, reason, correlationId, chatGptInference, ...http,
+    durationMs: code === "authority-transaction" && reason === "slow-operation" ? durationMs : undefined,
+    scope: record.scope, workflow: record.workflow }) + "\n");
 }
 
 export function appendLocalDebug(input: { stateRoot: string; build: string; now: Date; correlationId?: string;

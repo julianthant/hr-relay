@@ -41,6 +41,22 @@ it("withholds cancellation and retry while an UNKNOWN write is parked", async ()
   assert.equal(row.pauseControl?.command, undefined);
 });
 
+it.each(["failed", "cancelled"] as const)("offers neither Rerun nor Delete on a %s run while its save is unresolved", async outcome => {
+  const w = await world({ descriptors: { resolve: () => personLookupDescriptor } });
+  let unresolved = true;
+  Object.assign(w.authority, { writeUnresolved: (runId: string) => unresolved && runId === uuidOf(1) });
+  queuedEventOf(w, { seed: 1, descriptor: personLookupDescriptor });
+  w.authority.put(runRecordOf({ seed: 1, descriptor: personLookupDescriptor, version: 3, lifecycle: {
+    state: "terminal", outcome, endedAt: instantOffsetOf(0, 1000), ...(outcome === "failed" ? { failureId: uuidOf(9001) } : {}) } }));
+  const offered = () => {
+    w.projection.rebuildFromTimeline();
+    return w.projection.queueSurface(uuidOf(1))?.actions.map(action => action.key);
+  };
+  assert.deepEqual(offered(), ["rename"]);
+  unresolved = false;
+  assert.deepEqual(offered(), ["rerun", "rename", "delete"]);
+});
+
 it("serves Resume in a paused run's footer with its current revision", async () => {
   const w = await world({ descriptors: { resolve: () => personLookupDescriptor } });
   queuedEventOf(w, { seed: 1, descriptor: personLookupDescriptor });

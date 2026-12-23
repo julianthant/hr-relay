@@ -1,13 +1,16 @@
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import type { RunClaimToken } from "../../../models/run/worker.js";
 import type { DryRunBinding } from "../../../models/workflow/dry-run.js";
+import { TaskError } from "../../../workflow-kit/errors.js";
 import type { TaskLogger } from "../../../workflow-kit/task.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { RunRecord } from "../../../models/run/record.js";
+import type { AnyCommitTaskContract } from "../../../models/task/task-contract.js";
 import type { RuntimeFlowNode, RuntimeScope } from "../../../models/workflow/graph.js";
 import { authenticateStoredParkedWriteRecheck } from "../../storage/sqlite/authority-run-evidence.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { confirmsSavedWrite } from "../../../rules/write-safety/parked-resolution.js";
+import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { WriteIntentParkCode } from "../../storage/sqlite/write-commit-contracts.js";
 
 type TransactionRuntimeNode = Extract<RuntimeFlowNode, { kind: "transaction" }>;
@@ -25,6 +28,14 @@ export function requestedParkedWriteRecheck(
   if (intent?.status !== "parked" || intent.recheck === undefined) return undefined;
   const recheck = authenticateStoredParkedWriteRecheck(repositories, intent, intent.recheck);
   return { ...recheck, savedAnswer: confirmsSavedWrite(recheck.command) };
+}
+
+export function unresolvedSaveRefusal(
+  { taskId, runId }: Readonly<{ taskId: AnyCommitTaskContract["id"]; runId: string }>, saves: readonly WriteIntentRecord[], message: string,
+): Error {
+  const earlier = saves.find(save => save.status === "parked" && save.runId !== runId);
+  return earlier === undefined ? new Error(message)
+    : new TaskError(taskId, "EARLIER_SAVE_UNRESOLVED", message, { earlierWriteIntentId: earlier.writeIntentId });
 }
 
 export interface WriteSequencerContext {
