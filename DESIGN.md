@@ -286,8 +286,9 @@ when it changes what the operator should do.
 
 - A failure of a list, page or panel is `FailureNotice`: one strip with a small triangle, the first
   sentence, which wraps and is never cut off (the full text is its hover title), an optional second
-  line with one short detail, at most one small secondary button and an optional dismiss X. It has no
-  red fill and no code
+  line with one short detail, at most one small secondary button and an optional dismiss X. A refused
+  file above the Assistant composer shows every sentence, because the next one says which files work.
+  It has no red fill and no code
   (`ds/primitives/failure-notice.tsx`).
 - A sample dashboard shows one small `ReadOnlyTag` beside the page title: `PageHeading` in Settings,
   the Queue header, and Checks in Start run. Its tooltip says "Sample dashboard" and opens on hover
@@ -571,13 +572,16 @@ Everything in the panel is conversation: sentences and bullets. Links are blue a
 - **Changed and new values** use medium weight in the primary text color. A changed value shows the old one struck through and muted, then the new one. A source shared by every value is named once in the sentence ("From Kuali SIM-50112."). A value with its own source names it in brackets after the value ("(Scan_0412.pdf · page 2)"). Relay refuses a manual value with no source: a toast "Value needs a source", and a sentence saying what to provide.
 - **Starting a run** (anything that leaves the machine: saves, submits, re-filing, gate answers, starting OCR) is a sentence and bullets with the exact values, then one line: "Reply yes to file it, or tell me what to change." A batch lists every person and says "Reply yes to save all 3, or tell me which to skip or change." A run is real unless the operator asks for a dry run; then the sentence starts "Dry run, saves nothing."
 - **Approval is a typed yes that Relay recognises, never the model.** Relay treats the operator's next message as approval only when it is a short, explicit yes ("yes", "yes file it", "approve", "go ahead", "do it"). Anything else goes to the model as a change request, and it proposes again. The model can never approve. After a yes, the closed row of the frame records it ("You replied yes · 09:31"), or a muted line above the result when the proposal has no frame; whether each row was filed is shown by that row's own result.
-- **Running** is the session chip, which sits in the assistant message column with the assistant avatar to its left, like any reply. It has a spinner aligned to the title line, what is happening ("Checking UCPath…"), a muted line naming the workflow and person, and a fully rounded Stop pill. Read-only sessions (Person Lookup, UCPath or Kuali checks) start without asking and appear in Queue and Logs, with the line "Started by the assistant for <person> · read only". Watching runs uses the same chip; it lasts while any run started today is active, and a decision that needs the operator raises a sticky toast with Open.
+- **Running** is the session chip, which sits in the assistant message column with the assistant avatar to its left, like any reply. It has a spinner aligned to the title line, what is happening ("Checking UCPath…"), a muted line naming the workflow and person, and a fully rounded Stop pill. When the run ends, a mark replaces the spinner: a green check for Done, a red cross for Failed or Interrupted, a muted alert for Partially done and a muted stop sign for Stopped. The muted line then names the outcome and where it happened ("Failed · Step 2 of 3"). Read-only sessions (Person Lookup, UCPath or Kuali checks) start without asking and appear in Queue and Logs, with the line "Started by the assistant for <person> · read only". Watching runs uses the same chip; it lasts while any run started today is active, and a decision that needs the operator raises a sticky toast with Open.
 - **Edits** (spreadsheets, library, settings, run names, filters) apply at once: one sentence with the old value struck through and the new value in medium weight, plus a success toast with no action. To undo, the operator asks ("undo the tracker change"); the assistant finds the change in its Activity, reverts it, and states it the same way ("Changed Separations tracker row 65 back: 04/24/2031 → 04/23/2031.").
 - **A stopped run** is the reason in one sentence (the failure word red), then a question ("Want me to retry from Read timecard?"); the operator replies yes.
 - **A failure** is "Failed: <what>. Nothing was saved." followed by a question ("Want me to try again?"), never a link.
 - **A choice** lists the options as bullets and asks for a reply ("Reply with its number."); ids may link to the record they name.
 - **Refusals and blocks** are one sentence: what was not done, the real reason and one link ("Not started: T00042871 is already pending, filed today 09:33. Open log"). A message with no reply is a danger toast "No reply" with Retry; the message stays in the composer.
 - **Several matches for a navigation** ("Open today's EC failures"): Relay filters the Queue to them and opens the first in Logs, and the chat lists each one as a bullet link.
+
+- **A notice about the chat itself** (not saved, outcome unknown, a change that failed) is a line in the conversation with the alert icon. A notice that blocks the composer (account, plan, refused file) is a `FailureNotice` directly above it.
+- **An attached file** is a pill with its name and remove button. When it fails or stays out of the chat, it fills the composer's width: name, Retry and remove on one row, the reason below.
 
 #### Decisions in Logs
 

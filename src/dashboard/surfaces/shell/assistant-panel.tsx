@@ -1,6 +1,6 @@
 import { ASSISTANT_UNKNOWN_NOTICE, assistantHistoryState, assistantSetupCommand } from "../assistant/assistant-model.js";
 import { originLabel, type AssistantOrigin } from "../assistant/assistant-origin-model.js";
-import { AssistantReplyParts } from "../assistant/assistant-reply-parts.js";
+import { AssistantReplyParts, ThreadNotice } from "../assistant/assistant-reply-parts.js";
 import type { useAssistantController } from "../assistant/assistant-controller-model.js";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
 import { ArrowDown, History, Paperclip, Plus, X } from "lucide-react";
@@ -43,7 +43,7 @@ function transcriptMessage(
     return <div className="hub-message operator"><OriginNote label={origin} />{message.text}<AssistantAttachments files={message.attachments} /></div>;
   }
   if (message.code !== undefined) return message.code === 'ASSISTANT_CANCELLED'
-    ? <AssistantReply><OriginNote label={origin} /><span className="hub-caption">{message.text}</span></AssistantReply> : null;
+    ? <AssistantReply><OriginNote label={origin} /><ThreadNotice role="status">{message.text}</ThreadNotice></AssistantReply> : null;
   if (message.parts === undefined) return <><OriginNote label={origin} /><AssistantText text={message.text} /></>;
   return <><OriginNote label={origin} />
     <AssistantReplyParts parts={message.parts} proposal={message.proposal} sessions={sessions} onOpen={actions.onOpen} onStop={actions.onStop} /></>;
@@ -65,10 +65,10 @@ function turnNotices(served: Served, historyNotice: string | false | undefined, 
   return <>
     {lastMessage?.role === 'assistant' && lastMessage.code !== undefined && lastMessage.code !== 'ASSISTANT_CANCELLED' && <FailureNotice sentence={lastMessage.text} />}
     {turn.state === 'failed' && <FailureNotice sentence="Reply unavailable." action={retry} />}
-    {turn.state === 'unknown' && <p className="hub-footer-status" role="alert">{ASSISTANT_UNKNOWN_NOTICE}</p>}
-    {turn.state === 'cancelled' && <p className="hub-caption" role="status">Reply cancelled. Your request is kept; send it again when ready.</p>}
-    {historyNotice && <p role="status" className="hub-caption">{historyNotice}</p>}
-    {error ? <p role="alert" className="hub-footer-status">{error}</p> : null}
+    {turn.state === 'unknown' && <ThreadNotice role="alert">{ASSISTANT_UNKNOWN_NOTICE}</ThreadNotice>}
+    {turn.state === 'cancelled' && <ThreadNotice role="status">Reply cancelled. Your request is kept.</ThreadNotice>}
+    {historyNotice && <ThreadNotice role="status">{historyNotice}</ThreadNotice>}
+    {error ? <ThreadNotice role="alert">{error}</ThreadNotice> : null}
   </>;
 }
 
@@ -144,7 +144,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
     const historyFailed = assistantHistoryState(loading, historyNotice) === 'failed';
     return <>
       {historyFailed && <FailureNotice sentence="Couldn't load chat history." action={{ label: 'Reload', onClick: () => window.location.reload() }} />}
-      {!historyFailed && messages.length === 0 && !turnQueue?.items.length ? <div className="hub-empty"><strong>How can I help?</strong>Ask about a record or describe what you want to do.</div> : null}
+      {!historyFailed && messages.length === 0 && !turnQueue?.items.length ? <div className="hub-empty"><strong>How can I help?</strong></div> : null}
       {messages.map(message => <Fragment key={message.id}>{transcriptMessage(message, sessions, { onOpen, onStop }, served.currentOrigin)}</Fragment>)}
       {conversation.files.filter(file => file.status !== 'Attached').map(file => <AssistantFileChip key={file.id} file={file} />)}
       {progress()}

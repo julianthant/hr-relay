@@ -13,6 +13,7 @@ CommandRequestSchema,
 CommandResultSchema,
 RunDisplayNameSchema,
 commandEffectClass,
+commandEffectIsWeaker,
 } from "../../../src/rules/commands/commands.js";
 import { COMMAND_FIXTURES } from "../../support/fixtures/phase1c-command-fixtures.js";
 import { HASH_A, NOW, UUID_1, UUID_2, UUID_3 } from "../../support/fixtures/phase1c-contract-fixtures.js";
@@ -169,6 +170,13 @@ describe("authority classification and command families", () => {
     assert.equal(commandEffectClass(CommandRequestSchema.parse(start)), "external-submit");
   });
 
+  it("ranks a destructive command and an external submit alike, above local writes and reads", () => {
+    const weaker = CommandEffectClassSchema.options.flatMap(stated => CommandEffectClassSchema.options
+      .filter(actual => commandEffectIsWeaker(stated, actual)).map(actual => `${stated} < ${actual}`));
+    assert.deepEqual(weaker, ["read < local-write", "read < destructive", "read < external-submit",
+      "local-write < destructive", "local-write < external-submit"]);
+  });
+
   it("keeps priority bump and rename structurally distinct", () => {
     const priority = COMMAND_FIXTURES.find((fixture) => (fixture as { readonly type: string }).type === "bump");
     const rename = COMMAND_FIXTURES.find((fixture) => (fixture as { readonly type: string }).type === "rename");
@@ -176,7 +184,6 @@ describe("authority classification and command families", () => {
     assert.notEqual(rename, undefined);
     assert.equal(CommandRequestSchema.safeParse({ ...priority as object, family: "version-archive" }).success, false);
     assert.equal(CommandRequestSchema.safeParse({ ...priority as object, payload: { targetVersion: "2.0.0" } }).success, false);
-    // The kernel trims the name; an empty result clears it.
     for (const displayName of [" Run name", ""]) assert.equal(CommandRequestSchema.safeParse({ ...rename as object, payload: { displayName } }).success, true);
     assert.equal(CommandRequestSchema.safeParse({ ...rename as object, payload: { displayName: "Run name", alias: "other" } }).success, false);
     assert.equal(RunDisplayNameSchema.safeParse("e\u0301").success, false);

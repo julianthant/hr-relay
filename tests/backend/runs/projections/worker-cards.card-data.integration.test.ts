@@ -128,6 +128,19 @@ describe("worker card data the Sessions panel reads", () => {
       [[workerId, { state: "unavailable", reason: "worker-member-authority-unavailable" }]]);
   });
 
+  it("serves no browser for an open step when the worker reported none", async () => {
+    const w = await world({ descriptors: { resolve: () => personLookupDescriptor } });
+    declareProjectionWorker(w.authority, workerId, 1);
+    queuedEventOf(w, { seed: 8, descriptor: personLookupDescriptor, claimGeneration: 1, version: 2, lifecycle: { state: "running", workerId,
+      claimedAt: startedAt, heartbeatAt: startedAt } });
+    claimEventOf(w, 8);
+    taskEventsOf(w, 8, "crm-dates");
+    w.authority.putWorkerMember(workerMemberOf(w.authority, { workerId, activity: { state: "busy", runId: uuidOf(8) }, browsers: [] }));
+    const card = w.projection.buildDashboardDayWire(DAY).workerCards[0];
+    assert.equal(card?.currentRun.state, "present");
+    assert.deepEqual(card?.browsers, []);
+  });
+
   it("serves needs-duo only for a system whose live Duo lease the worker holds", async () => {
     const w = await world({ descriptors: { resolve: () => personLookupDescriptor } });
     declareProjectionWorker(w.authority, workerId, 1);

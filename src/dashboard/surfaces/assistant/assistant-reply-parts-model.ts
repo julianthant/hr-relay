@@ -9,10 +9,17 @@ export const SESSION_CHIP_STATE = {
   cancelling: "stopping", done: "finished", cancelled: "finished", partial: "finished", failed: "failed", interrupted: "failed",
 } as const satisfies Record<z.infer<typeof QueueStatusSchema>, SessionChipState>;
 
-export const SESSION_STATUS_LABEL = {
+const SESSION_STATUS_LABEL = {
   queued: "Queued", running: "Running", blocked: "Blocked", "awaiting-approval": "Awaiting approval",
   cancelling: "Stopping", done: "Done", cancelled: "Stopped", partial: "Partially done", failed: "Failed", interrupted: "Interrupted",
 } as const satisfies Record<z.infer<typeof QueueStatusSchema>, string>;
+
+const ENDED: ReadonlySet<AssistantSessionView["state"]> = new Set(["done", "partial", "failed", "interrupted", "cancelled"]);
+export function sessionStatus({ state, meta }: Pick<AssistantSessionView, "state" | "meta">): string {
+  const label = SESSION_STATUS_LABEL[state];
+  if (meta === state || meta === label) return label;
+  return ENDED.has(state) ? `${label} · ${meta}` : meta;
+}
 
 export type SessionStop = NonNullable<AssistantSessionView["stop"]>;
 

@@ -72,6 +72,10 @@ async function parkedSave({ descriptor }: Pick<typeof childSaveAndFileBatch, "de
       ...(saved ? { type: "recheck-write", payload: { ...payload, operatorConfirmedSaved: true } } : { type: "resolve-write-absent", payload }) }).state, "applied");
     driver.probeResults.push(saved ? { state: "present", proof: { transactionId: "T123456" } } : absentProbeEvidence(now));
   };
+  const markFailed = () => execution.kernel.execute({ ...command, commandId: randomUUID(), type: "fail-read-back",
+    target: { runId, expectedVersion: current(runId).version, writeIntentId: original.writeIntentId, writeAttemptId: original.currentAttemptId,
+      intentGeneration: original.generation, bindingProofDigest: original.bindingProofDigest },
+    payload: { occurrenceKeyDigest: original.idempotencyKeyDigest } });
   const notSavedChoice = () => {
     const response = buildGateParkSection({ runReader: execution.lifecycle, descriptors: { resolve },
       authority: { getWriteIntent: (id: string) => writeIntents.get(id) }, timeline: database.authority.timelineEvents,
@@ -120,8 +124,8 @@ async function parkedSave({ descriptor }: Pick<typeof childSaveAndFileBatch, "de
     }
     assertCancelled();
   };
-  return { driver, database, clock, path, profile, descriptor, execution, runId, intent: original, current, stop, step, answer, assertCancelled,
-    notSavedChoice, clicks, assertNothingFiledAgain, assertWaitingAfterStop, settleRoot };
+  return { driver, database, clock, path, profile, descriptor, execution, runId, intent: original, current, stop, step, answer, markFailed, assertCancelled,
+    notSavedChoice, clicks, assertNothingFiledAgain, assertWaitingAfterStop, claimRoot, settleRoot };
 }
 
 it("keeps the answered member's receipt and finishes the stopped batch without admitting a filing", async () => {
@@ -228,3 +232,22 @@ it("cancels the member after a crash between its cancel request and its terminal
   f.assertNothingFiledAgain();
   f.settleRoot(2);
 });
+
+it.each([["running", false], ["stopped", true]] as const)(
+  "counts a member marked as failed as failed for its %s batch and saves nothing again", async (_name, stopped) => {
+    const f = await parkedSave(childSaveAndFileBatch, stopped);
+    assert.equal(f.markFailed().state, "applied");
+    assert.deepEqual(f.claimRoot(), { state: "refused", refusal: { reason: "none-eligible", cancellationSettled: true } });
+
+    const { lifecycle } = f.current(f.runId);
+    assert.ok(lifecycle.state === "terminal" && lifecycle.outcome === "failed", JSON.stringify(lifecycle));
+    assert.equal(f.database.authority.writeIntents.get(f.intent.writeIntentId)?.status, "parked");
+    if (stopped) f.settleRoot();
+    else {
+      assert.equal((await f.step()).outcome.state, "failed");
+      const root = f.current().lifecycle;
+      assert.ok(root.state === "terminal" && root.outcome === "failed", JSON.stringify(root));
+    }
+    assert.equal(f.clicks(), 1);
+    assert.deepEqual(f.database.authority.runs.listChildren(f.runId), []);
+  });

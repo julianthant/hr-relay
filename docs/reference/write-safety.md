@@ -493,6 +493,27 @@ blocks the resume. The worker runs the read again for later steps, even within i
 freshness limit. A stale checkpoint still blocks a dependent submission.
 Later steps keep their usual admission checks.
 
+Mark as failed sends `fail-read-back` for any waiting save. The operator is its only source. The command
+binds the exact run version, intent, generation and attempt, and Relay refuses it while a worker holds the
+run, another answer is queued or a `check-parked-write` read is still running. A check without a result
+stops blocking after the worker request deadline. The first recorded action wins; the later one is refused.
+The command records the ending on the parked intent and queues the run. The next worker claim that finds
+this exact recorded ending completes the run as failed in the same transaction. It compares no build or
+workflow contract, binds no input, reads no target and opens no session, so it also ends a run whose
+workflow changed in a Relay update. Every other run, including one with a Saved or Not saved answer, keeps
+those checks. The intent stays `parked` with its original attempt, and the failure record keeps the write
+state `unknown` with the original authority reason. The command audit names the operator and time.
+
+Stop and any later answer are refused once the ending is recorded. A run paused by the operator or by sign-out stays paused
+until Resume; a run Relay paused for closing resumes at the next start only to complete this ending. A
+crash before the ending commits leaves the run queued with the ending recorded. Between the command and the
+claim, the clean-close proof is refused, as it is for a queued Saved or Not saved answer; the recorded
+ending stays and completes after the next start. Once the run has ended, a clean close accepts its
+unresolved intent only with this command, its audit and the matching failure record. Sign-out still
+requires settled writes, so the unresolved intent refuses it. A batch member that ends this way counts as
+failed for its batch. The run cannot be recovered, rerun or deleted. A retry or a later run for the same
+record stops at the unresolved save. A run whose workflow is no longer registered cannot be marked as failed.
+
 A recheck optionally accepts `transactionId` only when the completion verifier is `ucpath/verify-termination`. That verifier searches the exact employee and reads only the requested transaction detail. Proof must match the requested transaction ID and the permanent key's subject and effective date. A missing or mismatched record stays parked.
 
 `requestRecheck`, `parkRecheck`, `commitRecheckedParkedWrite`, and `settleResolvedParkedAbsence`

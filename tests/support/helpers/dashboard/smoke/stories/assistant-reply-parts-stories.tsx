@@ -58,8 +58,8 @@ const INLINE = {
 const CHIP = {
   running: scene("A session running", [SESSION], view("running")),
   stopping: scene("A session stopping", [SESSION], view("cancelling", "Stopping…")),
-  finished: scene("A session finished", [SESSION], view("done", "Checked UCPath")),
-  failed: scene("A session failed", [SESSION], view("failed", "UCPath check failed")),
+  finished: scene("A session finished", [SESSION], { ...view("done", "Checked UCPath"), meta: "done" }),
+  failed: scene("A session failed", [SESSION], { ...view("failed", "Check UCPath"), meta: "Step 2 of 3" }),
 } satisfies Record<SessionChipState, Story>;
 
 const PROPOSED = [say({ kind: "bold", text: "Start Person Lookup" }), list([[{ kind: "value", value: "Sample, Avery" }, plain(" · EID "), { kind: "value", value: "10101010" }]]),
