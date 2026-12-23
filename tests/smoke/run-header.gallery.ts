@@ -71,10 +71,18 @@ for (const width of WIDTHS) {
     await expect(page.getByText("Could not load logs", { exact: true })).toBeVisible();
     expect([await region.boundingBox(), await line.boundingBox()], "Relay reads the logs again").toEqual(before);
     await mount("run-panel/member/unconfirmed");
-    const shown = await region.boundingBox();
+    const row = page.locator("[data-log-notices]");
+    const latest = page.getByRole("button", { name: "Jump to latest", exact: true });
+    await expect(latest).toBeVisible();
+    const [shown, notice] = [await region.boundingBox(), await row.boundingBox()];
+    await region.evaluate(node => { node.scrollTop = 200; });
+    await expect(latest).toBeVisible();
+    expect([await region.boundingBox(), await row.boundingBox()], "the log scrolls").toEqual([shown, notice]);
     await region.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    await expect(latest).toBeHidden();
     await expect(page.getByText("Not confirmed yet.", { exact: true })).toBeInViewport({ ratio: 1 });
-    expect(await region.boundingBox(), "the log scrolls to its end").toEqual(shown);
+    expect(await row.boundingBox(), "the notice stays at the end of the log").toEqual(notice);
+    expect((await region.boundingBox())!.y, "the log lines start at the same place").toBe(shown!.y);
   });
 }
 
