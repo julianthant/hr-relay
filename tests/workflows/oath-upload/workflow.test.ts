@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { InquiryProofSchema, InquiryTargetSchema, inquiryExample, inquiryProofExample, sameInquiry } from "../../../src/models/systems/servicenow/inquiry.js";
 import { SubmitInquiry } from "../../../src/models/systems/servicenow/submit-inquiry.js";
 import { buildApprovedOathSignerInput } from "../../../src/models/workflows/oath-signature/input.js";
-import { EidSchema } from "../../../src/rules/identity/ids.js";
+import { EidSchema, StableRecordIdSchema } from "../../../src/rules/identity/ids.js";
 import { ReadSigners } from "../../../src/models/workflows/oath-upload/read-signers.js";
 import { readSignersTask } from "../../../src/workflows/oath-upload/tasks/read-signers.js";
 import { OcrApprovedSnapshotSchema, ocrSnapshotDigest } from "../../../src/models/ocr/review.js";
@@ -32,7 +32,7 @@ const signed = approvedOathRecord();
 const unreadableDate = approvedOathRecord({ state: "read", raw: "13/45/26", confidence: 1 });
 const unsigned = { ...signed, fields: { ...signed.fields, answers: signed.fields.answers.map(answer =>
   answer.path === "employeeSigned" && answer.state === "read" ? { ...answer, raw: "no", value: false } : answer) } };
-const secondSigner = { ...signed, recordId: `${"b".repeat(64)}#oath#2`, assertedEid: EidSchema.parse("10000002") };
+const secondSigner = { ...signed, recordId: StableRecordIdSchema.parse(`${"b".repeat(64)}#oath#2`), assertedEid: EidSchema.parse("10000002") };
 
 it("releases signed oaths with their own Employee IDs and a readable or blank date", () => {
   const refusal = compileWorkflow(registration.definition).descriptor.approvedOcrRecordsRefusal;
