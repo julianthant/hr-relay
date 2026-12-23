@@ -66,11 +66,25 @@ function reopen(fixture: Harness) {
 }
 
 async function countReads(work: () => unknown) {
-  const reads = [vi.spyOn(StatementSync.prototype, "all"), vi.spyOn(StatementSync.prototype, "get"), vi.spyOn(StatementSync.prototype, "iterate")];
+  const executed: string[] = [];
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- called with the original statement.
+  const { all, get, iterate } = StatementSync.prototype;
+  const reads = [
+    vi.spyOn(StatementSync.prototype, "all").mockImplementation(function (this: StatementSync, ...parameters) {
+      executed.push(this.sourceSQL);
+      return Reflect.apply(all, this, parameters);
+    }),
+    vi.spyOn(StatementSync.prototype, "get").mockImplementation(function (this: StatementSync, ...parameters) {
+      executed.push(this.sourceSQL);
+      return Reflect.apply(get, this, parameters);
+    }),
+    vi.spyOn(StatementSync.prototype, "iterate").mockImplementation(function (this: StatementSync, ...parameters) {
+      executed.push(this.sourceSQL);
+      return Reflect.apply(iterate, this, parameters);
+    }),
+  ];
   try {
     await work();
-    const executed = reads.flatMap(read => read.mock.contexts).filter(statement => statement instanceof StatementSync)
-      .map(statement => statement.sourceSQL);
     const count = (start: string) => executed.filter(sql => sql.startsWith(start)).length;
     return {
       runProofs: count('SELECT * FROM runs ORDER BY "id" LIMIT 256'),
@@ -142,6 +156,10 @@ it("keeps the save proof and the reserved ids right from the first save through 
     assert.deepEqual(await countReads(() => {
       assert.equal(database.authority.commands.insert(undone).state, "inserted");
     }), laterSave);
+    database.withAuthorityTransaction(({ commands }) => {
+      assert.throws(() => commands.insert(WAITING_CHILD), RESERVED);
+      commands.insert(command());
+    });
     const beforeStop = assertFullProof(store, path);
     assert.notEqual(beforeStop, beforeRollback);
 
