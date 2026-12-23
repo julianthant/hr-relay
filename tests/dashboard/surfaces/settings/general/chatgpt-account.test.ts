@@ -49,7 +49,7 @@ describe("General ChatGPT account", () => {
     assert.match(loading, /aria-label="Loading ChatGPT account" aria-busy="true"[^>]* class="invisible"/u, "the row keeps its place, unseen until the read is slow");
     assert.doesNotMatch(loading, />Connect</u);
     const failed = render({ state: "unavailable", message: "Account read failed" });
-    assert.match(failed, /Couldn&#x27;t check ChatGPT\./u);
+    assert.match(failed, /Could not check ChatGPT/u);
     assert.match(failed, />Retry</u);
     assert.doesNotMatch(failed, /Not connected|>Connect</u);
     const limited = render({ state: "connected", name: "Preview operator", email: "operator@example.com", planUsage: "limit-reached" });
@@ -296,7 +296,7 @@ describe("Assistant connection row", () => {
   it("announces a choice it could not confirm and keeps the served one", async () => {
     const mounted = await mountAccess({ mode: "subscription", apiKeyAvailable: true }, () => Promise.reject(new Error("synthetic lost answer")));
     await pick("api-key");
-    assert.equal(mounted.querySelector('[role="alert"]')?.textContent, "Couldn’t confirm the change.");
+    assert.equal(mounted.querySelector('[role="alert"]')?.textContent, "Could not confirm the change");
     assert.equal(mounted.querySelector<HTMLInputElement>('input[value="subscription"]')?.checked, true);
     assert.doesNotMatch(document.body.textContent ?? "", /Saved Connection/u);
   });

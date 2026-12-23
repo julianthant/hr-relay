@@ -15,7 +15,7 @@ const policies = {
   "repeating-failure": { trigger: "repeating", tone: "danger", detail: "This failure keeps repeating." },
   "storage-degraded": { trigger: "storage", tone: "warning", detail: "Relay could not save everything." },
   "operator-confirmed": { trigger: "operator-confirmed", tone: "positive", detail: "The operator confirmed this write." },
-  "verified-done": { trigger: "verified-done", tone: "positive", detail: "Done and verified." },
+  "verified-done": { trigger: "verified-done", tone: "positive", detail: "Done." },
   "command-refused": { trigger: "command", tone: "warning", detail: "Relay did not do this, so nothing changed." },
   "command-unknown": { trigger: "command", tone: "danger", detail: "Relay could not confirm whether this finished. Open it to check before trying again." },
   "bulk-incomplete": { trigger: "command", tone: "warning", detail: "Some items in this batch were not done. Open it to see each one." },

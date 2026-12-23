@@ -145,7 +145,7 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
     const html = `<table>${rows.map(row => `<tr>${row.map(cell => `<td style="${style(cell)}">${esc(cell.text)}</td>`).join('')}</tr>`).join('')}</table>`;
     const text = rows.map(row => row.map(cell => cell.text).join('\t')).join('\n');
     try { await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) })]); toast({ tone: 'success', title: `Copied ${cellCount === 1 ? '1 cell' : `${cellCount} cells`}` }); }
-    catch { toast({ tone: 'danger', title: "Couldn't copy the cells" }); }
+    catch { toast({ tone: 'danger', title: "Could not copy the cells" }); }
   };
   return <section aria-label="Preview" onKeyDown={event => {
     if (!onMap || event.target instanceof HTMLInputElement || !(event.metaKey || event.ctrlKey) || event.key !== 'c' || !box) return;

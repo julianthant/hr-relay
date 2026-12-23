@@ -103,7 +103,7 @@ const CHECK_COMBINATION = {
 } satisfies Record<string, Story>;
 
 const RERUN_LOAD = {
-  loading: stage("A rerun reading its source", () => runDialogClient({ rerunValues: never }), "Steps", { rerun: true }),
+  loading: stage("A rerun reading its source", () => runDialogClient({ rerunValues: never }), "Steps", { rerun: true, slowFetch: { region: '[aria-label="Loading the earlier run"]' } }),
   failed: stage("A rerun whose source could not be read", () => runDialogClient({ rerunValues: async () => { throw new Error("The source run could not be read."); } }), "Steps", { rerun: true }),
   ready: stage("A rerun with its source read", rerunClient(), "Steps", { rerun: true, catalog: RUN_DIALOG_RERUN_CATALOG }),
 } satisfies Record<RerunLoad["state"], Story>;

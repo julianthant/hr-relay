@@ -1,5 +1,5 @@
 import { useContext, useRef, type Ref } from "react";
-import { Check } from "lucide-react";
+import { Check, TriangleAlert } from "lucide-react";
 import type { WorkflowStartWire } from "../../../models/dashboard/bootstrap.js";
 import type { InputRunSurface, UploadRunSurface } from "../../../models/workflow/ingress.js";
 import type { EnqueuePolicy, IconName } from "../../../models/workflow/presentation.js";
@@ -68,7 +68,7 @@ function dialogDescription({ isRerun, workflow }: Lifecycle, rerun: RunStartDial
 }
 
 function UnavailableWorkflow({ reason, onClose, reportRef }: { reason: string; onClose: () => void; reportRef: Ref<HTMLDivElement> }) {
-  return <><DialogBody ref={reportRef}><EmptyState title="Workflow unavailable" description={reason} /></DialogBody><DialogFooter><Button onClick={onClose}>Close</Button></DialogFooter></>;
+  return <><DialogBody ref={reportRef}><EmptyState icon={<TriangleAlert aria-hidden />} title="Workflow unavailable" description={reason} /></DialogBody><DialogFooter><Button onClick={onClose}>Close</Button></DialogFooter></>;
 }
 
 function focusOpened(event: Event, isRerun: boolean, returning: boolean): void {

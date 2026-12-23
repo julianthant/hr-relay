@@ -32,7 +32,7 @@ it("a failed lifecycle read has its own notice and never claims Relay is unreach
   try {
     const text = host.ownerDocument.body.textContent ?? "";
     assert.ok(text.includes("Relay is running, but Pause and Quit are unavailable. Reopen the app."));
-    assert.ok(!text.includes("Can't reach Relay"));
+    assert.ok(!text.includes("Could not reach Relay"));
   } finally { await close(); }
 });
 
@@ -47,6 +47,6 @@ it("an empty queue's Logs pane gives no select-a-run instruction", async () => {
   try {
     const text = host.ownerDocument.body.textContent ?? "";
     assert.ok(text.includes("No run open"));
-    assert.ok(!text.includes("Select a run from the queue to open its logs."));
+    assert.ok(!text.includes("Select a run"));
   } finally { await close(); }
 });

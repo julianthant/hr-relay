@@ -62,7 +62,7 @@ async function recoverFailedWorkbookOpenByKeyboard({ page }: { page: Page }) {
   const row = page.getByRole("listitem", { name, exact: true });
   await row.press("Enter");
   const failure = page.getByRole("alert");
-  await expect(failure).toContainText("This spreadsheet couldn't be opened.");
+  await expect(failure).toContainText("Could not open this spreadsheet");
   const retry = failure.getByRole("button", { name: "Retry", exact: true });
   await expect(retry).toBeFocused();
   await retry.press("Enter");

@@ -65,14 +65,14 @@ it("a run panel crash shows its notice, keeps the queue, and another run renders
   const other = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.runId !== run.runId); assert(other);
   broken.logs = true;
   const host = await mount(`&run=${run.runId}&section=logs`);
-  assert.equal(notice("Couldn't show this run.").length, 1, host.textContent ?? "");
+  assert.equal(notice("Could not show this run").length, 1, host.textContent ?? "");
   assert.equal(reported.length, 1);
   assert.ok(host.querySelector(".dashboard-queue-column") !== null, "the queue stays mounted");
   assert.equal(notice("Page unavailable").length, 0);
   broken.logs = false;
   await act(async () => { window.history.pushState({ hrDashboardRouteCursor: 1 }, "", `/?day=${FIXTURE_DAY_WIRE.day}&run=${other.runId}&section=logs`); window.dispatchEvent(new PopStateEvent("popstate", { state: { hrDashboardRouteCursor: 1 } })); });
   await settle();
-  assert.equal(notice("Couldn't show this run.").length, 0);
+  assert.equal(notice("Could not show this run").length, 0);
 });
 
 it("a Settings crash shows its notice and the sidebar stays", async () => {

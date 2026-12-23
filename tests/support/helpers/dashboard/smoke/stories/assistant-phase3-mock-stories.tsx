@@ -47,7 +47,7 @@ const EVIDENCE = {
     list([plain("UCPath shows T01234567 saved 11/28. "), link("Check in UCPath")]), ask], undefined, { from: 0, state: "open" }),
 };
 const NO_PROOF = {
-  "bullets": reply("A proposal with no proof, in bullets", [say(plain("Can't answer 'Saved in UCPath' for "), bold("Sample, Avery"), plain(" yet.")),
+  "bullets": reply("A proposal with no proof, in bullets", [say(plain("Cannot answer 'Saved in UCPath' for "), bold("Sample, Avery"), plain(" yet.")),
     list([plain("No UCPath check has run for this person today")], [plain("Nothing saved is recorded")]), say(plain("Reply yes to run Check in UCPath."))]),
 };
 const CONFLICT = {

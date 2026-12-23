@@ -39,10 +39,10 @@ function PerformanceRow({ editor, leaf }: { editor: Editor; leaf: EditableSettin
 export function PerformanceSettingsSection({ editor }: { editor: Editor }) {
   const settingsFocus = useSettingsFormFocus<HTMLFormElement>(editor.locked || editor.protectedEditor.locked, editor.onFieldBlur);
   if (editor.editor.state === "loading") return <SettingsSectionSkeleton section="performance" />;
-  if (editor.editor.state === "failed") return <FailureNotice sentence="Settings unavailable; reopen Settings to try again." />;
+  if (editor.editor.state === "failed") return <FailureNotice empty sentence="Could not load settings" detail="Reopen Settings to try again." />;
   const document = editor.editor.document;
   const section = document.sections.find(candidate => candidate.id === "performance");
-  if (section === undefined) return <FailureNotice sentence="Performance unavailable." />;
+  if (section === undefined) return <FailureNotice empty sentence="Performance unavailable." />;
   const groups = performanceSectionGroups(section.leaves);
   const primary = groups.filter(group => ["Navigation", "Work", "Sign-in & Duo"].includes(group.title));
   const additional = groups.filter(group => !primary.includes(group));

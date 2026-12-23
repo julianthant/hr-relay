@@ -15,7 +15,7 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     for (const key of OPENABLE_RUNS) {
       test(`${key} opens its logs`, async ({ dashboard, page }) => {
         await dashboard.open();
-        await expect(page.getByText("No run open")).toBeVisible();
+        await expect(page.getByText("Select a run", { exact: true })).toBeVisible();
         await dashboard.openRun(dashboard.runId(key));
         await expect(dashboard.runPanel.getByRole("heading", { level: 2 })).toBeVisible();
         await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
@@ -50,7 +50,7 @@ test("an open run survives Reload and closes on Back", async ({ dashboard, page 
   await dashboard.expectRunOpen(runId);
   await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
   await page.goBack();
-  await expect(page.getByText("No run open")).toBeVisible();
+  await expect(page.getByText("Select a run", { exact: true })).toBeVisible();
 });
 
 test("switching runs replaces the panel with the newly chosen run", async ({ dashboard }) => {

@@ -45,10 +45,10 @@ export function EditableSettingsSection({ editor, sectionId, appearance }: { edi
   if (sectionId === "performance") return <PerformanceSettingsSection editor={editor} />;
   if (sectionId === "providers") return <Banner tone="info" title="ChatGPT sign-in is in General" />;
   if (editor.editor.state === "loading") return <Spinner label="Reading editable settings" />;
-  if (editor.editor.state === "failed") return <FailureNotice sentence="Settings unavailable; reopen Settings to try again." />;
+  if (editor.editor.state === "failed") return <FailureNotice empty sentence="Could not load settings" detail="Reopen Settings to try again." />;
   const document = editor.editor.document;
   const sections = document.sections.filter(section => section.id === sectionId);
-  if (sections.length === 0) return <FailureNotice sentence="Section unavailable." />;
+  if (sections.length === 0) return <FailureNotice empty sentence="Section unavailable." />;
   const leaves = sections.flatMap(section => section.leaves);
   const pageTitle = sections[0]?.label ?? sectionId;
   return <section className="settings-editor">

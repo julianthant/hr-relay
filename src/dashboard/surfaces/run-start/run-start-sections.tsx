@@ -1,15 +1,16 @@
 import type { ComponentProps } from "react";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
-import { Banner, Button, DialogBody, KeyValueList, Table, TBody, TD, TH, THead, TR } from "../../ds/ui.js";
+import { Banner, Button, DialogBody, KeyValueList, Skeleton, Table, TBody, TD, TH, THead, TR } from "../../ds/ui.js";
 import { SYSTEM_NAME } from "../../../models/dashboard/status-vocabulary.js";
+import { LoadingRegion } from "../shared/loading/loading.js";
 import type { RunCheckRow } from "./run-checks-model.js";
 import { RunChecksStage } from "./run-checks.js";
 import type { RunStartNoticeText } from "./run-start-launch-view.js";
 import type { RunDialogView } from "./run-dialog-view.js";
 import * as launchDraft from "./run-launch-draft-model.js";
 import * as launchOptions from "./run-launch-draft-options.js";
-import { RetryNotice, RunChoice, RunOptionsLayout, RunSwitchRow } from "./run-launch-layout.js";
+import { RunChoice, RunOptionsLayout, RunSwitchRow } from "./run-launch-layout.js";
 import { RunStartInput } from "./run-start-input.js";
 import { workflowById } from "./run-start-model.js";
 import { workbookRowLookupText, workbookRowsRunCount } from "./run-workbook-rows-model.js";
@@ -64,8 +65,10 @@ function SourceNotices({ view, actions }: { view: RunDialogView; actions: Sectio
   const { isRerun, stepsView: { snapshot }, sourceError, readback, workflows, input: { busy, recovery } } = view;
   const { retrySource, replay } = actions;
   return <>
-    {isRerun && snapshot === null && sourceError === null && <p role="status">Loading source…</p>}
-    {sourceError !== null && <RetryNotice sentence={sourceError} onRetry={retrySource ?? undefined} />}
+    {isRerun && snapshot === null && sourceError === null && <LoadingRegion label="Loading the earlier run" className="flex flex-col gap-3">
+      {[0, 1, 2, 3].map(row => <Skeleton key={row} className="h-10" />)}
+    </LoadingRegion>}
+    {sourceError !== null && <FailureNotice empty sentence={sourceError} {...(retrySource === null ? {} : { action: { label: "Retry", onClick: retrySource } })} />}
     {recovery !== null && !readback && !busy && (
       <Banner tone="warning" title="A previous submission needs readback"
         action={<Button size="sm" variant="link" disabled={busy || replay === null} onClick={replay ?? undefined}>Replay exact submission</Button>}>
@@ -95,7 +98,7 @@ function FiledBySource({ view, stepLabel }: { view: RunDialogView; stepLabel: (k
   const filedBySource = snapshot?.transactions.filter(entry => entry.filedBySource) ?? [];
   if (filedBySource.length === 0) return null;
   return <section aria-label="Already submitted by this run" className="launch-section">
-    <RunList title="Already submitted" description="The earlier run filed these." label="Already submitted by this run">{filedBySource.map((entry) => (
+    <RunList title="Already submitted" label="Already submitted by this run">{filedBySource.map((entry) => (
       <RunListRow key={`${entry.nodeId}:${entry.writeIntentId}`} title={stepLabel(entry.stepKey)}>
         <span className="text-[13px] text-ui-secondary">{selectedStepKeys.includes(entry.stepKey) ? "Runs again" : "Not run again"}</span>
       </RunListRow>))}</RunList>
@@ -123,7 +126,7 @@ function StartOptions({ view, actions }: { view: RunDialogView; actions: Section
   return <RunOptionsLayout locked={sending} priority={priority} onPriorityChange={next => update(current => launchOptions.changePriority(current, next))}
     browserMode={browserMode} onBrowserModeChange={next => update(current => launchOptions.changeBrowserMode(current, next))}
     flags={<>
-      {!isRerun && <RunSwitchRow label="Customize steps" description="Choose optional steps." locked={sending} checked={customizeSteps} onChange={changeCustomizeSteps} />}
+      {!isRerun && <RunSwitchRow label="Customize steps" locked={sending} checked={customizeSteps} onChange={changeCustomizeSteps} />}
       {!isRerun && supportsDryRun && <RunSwitchRow label="Dry run" description={dryRunDescription} locked={sending} checked={dryRun}
         onChange={next => update(current => launchOptions.changeDryRun(current, next))} />}
       {launchFields.map(field => <LaunchFieldRow key={field.field} field={field} view={view} />)}

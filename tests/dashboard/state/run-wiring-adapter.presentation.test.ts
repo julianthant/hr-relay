@@ -103,7 +103,7 @@ describe("served Person Lookup Logs operator presentation", () => {
     const unread = { ...source, native: native(6), logId: id(106), sequence: 6, displayFields: [{ direction: "read", label: "Status", unread: true }] };
     const logs = NotePageSchema.parse({ ...original.logs, rows: [...(original.logs.rows ?? []), unread] });
     const fields = projectRunLogs({ ...original, logs }, client).steps.flatMap(step => step.entries).flatMap(entry => entry.kind === "fields" ? entry.fields : []);
-    assert.deepEqual(fields.filter(field => field.label === "Status").map(field => [field.kind, field.value, field.unread]), [["read", "Couldn't read", true]]);
+    assert.deepEqual(fields.filter(field => field.label === "Status").map(field => [field.kind, field.value, field.unread]), [["read", "Could not read", true]]);
   });
   it("keeps an unassociated screenshot explicitly unavailable", () => {
     const original = snapshot();

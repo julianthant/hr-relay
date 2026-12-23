@@ -37,7 +37,7 @@ it.each(["deadline", "unmount"])("cancels a pending startup read on %s", async o
       assert.equal(loadingLabel(app.host), "Starting Relay");
       await act(async () => vi.advanceTimersByTimeAsync(1));
       assert.equal(loadingLabel(app.host), undefined);
-      assert.match(app.host.querySelector('[role="alert"]')?.textContent ?? "", /couldn’t read the workspace status/u);
+      assert.match(app.host.querySelector('[role="alert"]')?.textContent ?? "", /could not read the workspace status/u);
       assert.equal(app.host.querySelector("button")?.textContent, "Reload");
     }
     assert.equal(signal?.aborted, true);
@@ -47,7 +47,7 @@ it.each(["deadline", "unmount"])("cancels a pending startup read on %s", async o
     });
     assert.deepEqual(app.paths, ["/api/v1/profile/state"]);
     assert.equal(app.host.querySelector(".dashboard-shell") === null, true);
-    if (!stopped) assert.match(app.host.querySelector('[role="alert"]')?.textContent ?? "", /couldn’t read the workspace status/u);
+    if (!stopped) assert.match(app.host.querySelector('[role="alert"]')?.textContent ?? "", /could not read the workspace status/u);
   } finally {
     if (!stopped) await app.stop();
     vi.useRealTimers();
@@ -93,14 +93,14 @@ it.each([
   ["PROFILE_TRANSITION_BLOCKED", "untrusted service details", "Relay can’t open the workspace yet. Wait a moment, then reload."],
   ["PROFILE_SESSION_STALE", "untrusted service details", "Workspace access changed. Reload Relay to reconnect."],
   ["PROFILE_AUTHORITY_CHANGED", "untrusted service details", "Workspace access changed. Reload Relay to reconnect."],
-  ["PROFILE_RUNTIME_START_FAILED", "untrusted service details", "The workspace couldn’t start. Quit Relay completely, then reopen it."],
-  ["PROFILE_ACCOUNT_DELETION_REFUSED", "untrusted service details", "Relay couldn’t finish or confirm the account deletion. Quit Relay completely, then reopen it."],
+  ["PROFILE_RUNTIME_START_FAILED", "untrusted service details", "The workspace could not start. Quit Relay completely, then reopen it."],
+  ["PROFILE_ACCOUNT_DELETION_REFUSED", "untrusted service details", "Relay could not finish or confirm the account deletion. Quit Relay completely, then reopen it."],
 ])("shows workspace recovery for %s with %s", async (code, message, expected) => {
   const app = await start({ "/api/v1/profile/state": () => Response.json({ state: "refused", code, message }) });
   try {
     const alerts = app.host.querySelectorAll('[role="alert"]');
     assert.equal(alerts.length, 1);
-    assert.match(alerts[0]?.textContent ?? "", /Couldn.t start Relay/u);
+    assert.match(alerts[0]?.textContent ?? "", /Could not start Relay/u);
     const cause = alerts[0]?.querySelector("[data-start-failure-cause]");
     assert.equal(cause?.textContent, expected);
     const reload = app.host.querySelector("button");
@@ -119,7 +119,7 @@ it("shows the existing failure state, not an endless loader, when the session re
   try {
     assert.equal(loadingLabel(app.host), undefined);
     const cause = app.host.querySelector('[role="alert"] [data-start-failure-cause]');
-    assert.equal(cause?.textContent, "Relay couldn’t read the workspace status. Reload to check again.");
+    assert.equal(cause?.textContent, "Relay could not read the workspace status. Reload to check again.");
     const reload = app.host.querySelector("button");
     assert.equal(reload?.textContent, "Reload");
     assert.equal(reload?.getAttribute("aria-describedby"), cause?.id);

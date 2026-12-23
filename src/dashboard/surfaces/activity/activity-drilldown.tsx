@@ -112,7 +112,7 @@ function DrilldownBody({ result, onRetry, retryAction, logs, locked, ...list }: 
 }
 
 function renderRefreshRefusal(reason: string | undefined, onRetry: MouseEventHandler<HTMLButtonElement> | undefined, retryAction: Ref<HTMLButtonElement>) {
-  return reason && <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence="Could not load Analytics." detail={reason}
+  return reason && <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence="Could not load Analytics" detail={reason}
     {...(onRetry === undefined ? {} : { action: { label: "Retry", onClick: onRetry, ref: retryAction } })} />;
 }
 

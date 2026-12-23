@@ -142,8 +142,7 @@ const refusalReason = (entry: CommandResultFeedEntry): string => {
   if (settlement.code === "invalid-state" && UNRESOLVED_WRITE.test(settlement.message)) return "a write is still unresolved; record whether it landed first";
   return REFUSAL_REASON[settlement.code] ?? "Relay refused it";
 };
-/** A conflict names the row; a refusal says why: "Couldn't cancel: the run already finished or changed." */
 export const commandResultTitle = (entry: CommandResultFeedEntry) => entry.settlement.reason === "conflict"
   ? `${entry.actionLabel}: row changed`
-  : `Couldn't ${entry.actionLabel.replace(/ run$/iu, "").toLowerCase()}: ${refusalReason(entry)}.`;
+  : `Could not ${entry.actionLabel.replace(/ run$/iu, "").toLowerCase()}: ${refusalReason(entry)}`;
 export const commandResultDetail = (entry: CommandResultFeedEntry) => `${entry.subject} · ${refusalReason(entry)}`;

@@ -40,11 +40,11 @@ const button = (label: string) => ({ label, onClick: () => undefined });
 
 it("says a failure in one unboxed line that screen readers hear, with its action as a link button", async () => {
   const retry = vi.fn();
-  const host = await mount(createElement(FailureNotice, { sentence: "Couldn't load runs.", detail: "Relay is busy.", action: { label: "Retry", onClick: retry } }));
+  const host = await mount(createElement(FailureNotice, { sentence: "Could not load runs", detail: "Relay is busy.", action: { label: "Retry", onClick: retry } }));
   const notice = host.querySelector('[role="alert"]');
   assert.ok(notice);
   assert.doesNotMatch(notice.className, /(?:^| )(?:border|rounded|bg)-?/u);
-  assert.match(notice.textContent ?? "", /^Couldn't load runs\. Relay is busy\./u);
+  assert.match(notice.textContent ?? "", /^Could not load runs\. Relay is busy\./u);
   const action = named(host, "Retry");
   assert.equal(action.dataset["variant"], "link");
   await act(async () => action.click());
@@ -69,8 +69,8 @@ it("offers no Details when there is nothing behind the notice", async () => {
 
 it.each([
   ["the next step", { sentence: "A check failed. Fix it in Checks." }, "A check failed. Fix it in Checks."],
-  ["a step without a button", { sentence: "Couldn't read the earlier run. Try again." }, "Couldn't read the earlier run. Try again."],
-  ["no step that Retry repeats", { sentence: "Couldn't read the earlier run. Try again.", action: button("Retry") }, "Couldn't read the earlier run."],
+  ["a step without a button", { sentence: "Could not load the earlier run" }, "Could not load the earlier run"],
+  ["no step that Retry repeats", { sentence: "Could not load the earlier run", action: button("Retry") }, "Could not load the earlier run"],
   ["no step that repeats the button's own words", { sentence: "The last check is out of date. Check again.", action: button("Check again") }, "The last check is out of date."],
   ["the retry step beside a button that does not retry", { sentence: "Reply unavailable. Try again.", action: button("Open Settings") }, "Reply unavailable. Try again."],
   ["a different step beside a button", { sentence: "Settings are unavailable. Reload Settings before checking again.", action: button("Check again") },

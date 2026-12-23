@@ -12,7 +12,7 @@ const retry = RunDecisionWireSchema.parse({ type: "failed-retryable", title: "A 
   options: [{ id: "retry", label: "Retry step", hint: "Nothing was written.", send: { via: "action", actionKey: "retry-failed-step" } }] });
 const noRetry = RunDecisionWireSchema.parse({ type: "failed-retryable", title: "A step failed", options: [] });
 const base: LogDecision = { title: "Read timecard", state: "failed", message: "The page did not load.", footer: "No changes were made.",
-  ...failureCardFacts({ title: "Read timecard", observation: "x", attemptedAction: "Read timecard", lastCompleted: "Read employee ID", field: { label: "Employee ID", value: "field-value-1", outcome: "Read" } }) };
+  ...failureCardFacts({ title: "Read timecard", observation: "x", attemptedAction: "Open timecard", lastCompleted: "Read employee ID", field: { label: "Employee ID", value: "field-value-1", outcome: "Read" } }) };
 
 const mount = async (decision: LogDecision, handlers: { onAnswer?: () => void; onCancel?: () => void } = {}) => {
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
@@ -79,5 +79,13 @@ it("leaves out the rows the backend does not serve", async () => {
   try {
     assert.doesNotMatch(host.textContent ?? "", /While trying to|Last completed/u);
     assert.equal(host.querySelector(".log-failed-field") === null, true);
+  } finally { await done(); }
+});
+
+it("names the failed action once when it is already the card title", async () => {
+  const { host, done } = await mount({ ...base, attemptedAction: base.title, served: retry });
+  try {
+    assert.equal(host.textContent?.split("Read timecard").length, 2);
+    assert.doesNotMatch(host.textContent ?? "", /While trying to/u);
   } finally { await done(); }
 });

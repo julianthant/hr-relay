@@ -282,7 +282,7 @@ Served Logs combines action notes, declared operator observations, fences and de
 Selecting a run opens Logs beside Queue. An explicit step link takes priority. Otherwise, Logs
 opens at the latest unanswered decision with available choices in the first fresh snapshot, or the
 latest unanswered failure with screenshots when no such decision exists. This initial scroll leaves focus alone. Scrolling, jumping, or searching the retained logs takes priority,
-and refreshes and list remounts do not repeat the initial scroll. No selection shows No run open. A run missing from the
+and refreshes and list remounts do not repeat the initial scroll. No selection shows Select a run, or No run open when the queue is empty. A run missing from the
 loaded day shows Run unavailable. The served branch mounts `LogSample`, which reads exact run detail, immutable log pages and capture
 sections through the dashboard client. Failed served reads retain their unavailable or refused state.
 
@@ -427,7 +427,7 @@ confirms a new capture of their current content. Ordinary Onboarding Rerun keeps
 identity. Its
 [trusted input projection](workflow-model.md#56-recovery-and-rerun) removes server-owned roster data.
 
-A Rerun whose source read fails outside the error contract says "Couldn't read the earlier run. Try again." with Retry, which reads the source again. A failure that carries the contract keeps its own sentence and shows Retry only when the server marks it retryable. A reply outside the contract reads "The dashboard could not read the server's reply." everywhere else.
+A Rerun whose source read fails outside the error contract says "Could not load the earlier run" with Retry, which reads the source again. A failure that carries the contract keeps its own sentence and shows Retry only when the server marks it retryable. A reply outside the contract reads "The dashboard could not read the server's reply." everywhere else.
 
 Parsed identifier entries trim and collapse whitespace, follow the declared separators, and deduplicate identities. The two-column preview retains the total count; each remove button updates the textbox and planned population. Normalization on blur preserves typing, while protected Match tuples retain their raw editor values and masked preview.
 
@@ -725,7 +725,7 @@ or read protected Duo keys. Incomplete closure or an erasure refusal requiring r
 operator to quit Relay completely and reopen it. When a refused, failed or pending reply carries
 `deletionRecorded: true`, the message says that Relay tries to finish the deletion at the next start.
 An erasure refusal without it says that the account is not deleted. With `"unknown"`, the message says
-that Relay couldn’t finish or confirm the deletion.
+that Relay could not finish or confirm the deletion.
 Reload checks the workspace through the ordinary startup read.
 The confirmation returns focus to the status or refusal when the erase button is disabled.
 When startup withdraws an unfinished erasure, the workspace shows a notice above every page until the

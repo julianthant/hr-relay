@@ -20,7 +20,7 @@ function accountFailure(account: ChatGptAccountSnapshot, port: ChatGptAccountPor
   const checkFailed = account.state === "unavailable" && account.account === undefined && port.getResource?.().state !== "refused";
   if (error !== undefined) return [error, signIn, checkFailed];
   if (account.state !== "unavailable") return undefined;
-  if (checkFailed) return ["Couldn't check ChatGPT.", refresh, true];
+  if (checkFailed) return ["Could not check ChatGPT", refresh, true];
   return [account.message, held ? refresh : signIn];
 }
 
@@ -150,7 +150,7 @@ function AssistantAccessRow({ access, entry, port, mounted, readOnly }: {
     }).finally(() => { if (mounted.current) setAccessDraft(undefined); });
   };
   const problem = entry.shown || entry.problem === undefined ? undefined : "Relay cannot use the API key file or its folder";
-  return <ResultRow label="Connection" description={accessError ? rowAlert("Couldn’t confirm the change.") : keyNotice(problem, "status")}
+  return <ResultRow label="Connection" description={accessError ? rowAlert("Could not confirm the change") : keyNotice(problem, "status")}
     value={<SegmentedChoice hideLabel label="Connection" value={accessDraft ?? (entry.shown ? "api-key" : access.mode)}
       disabled={readOnly || accessDraft !== undefined || entry.pending !== undefined}
       options={[{ value: "subscription", label: "Subscription" }, { value: "api-key", label: "API key" }]} onChange={choose} />} />;

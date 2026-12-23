@@ -39,7 +39,7 @@ for (const source of ["show", "poll", "initial", "initial-network"] as const) it
   try {
     await act(async () => root.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, {}) })));
     if (source.startsWith("initial")) {
-      assert.match(host.textContent ?? "", /Couldn.t start Relay/u);
+      assert.match(host.textContent ?? "", /Could not start Relay/u);
       if (source === "initial") assert.match(host.querySelector('[data-start-failure-cause]')?.textContent ?? "", /The browser may not have closed\. No file or credential was changed\./);
       assert.equal(host.querySelector("form") === null, true);
       await act(async () => vi.advanceTimersByTimeAsync(1000));
@@ -72,7 +72,7 @@ for (const route of ["/", "/?onboarding=login", "/?onboarding=ready", "/?onboard
   try {
     await act(async () => root.render(createElement(StrictMode, { children: createElement(DashboardClientProvider,
       { client, children: createElement(DashboardApp, {}) }) })));
-    assert.match(host.textContent ?? "", /Couldn.t start Relay/u);
+    assert.match(host.textContent ?? "", /Could not start Relay/u);
     assert.doesNotMatch(host.textContent ?? "", /Demo:|UI mock|Both methods are registered/);
     assert.ok(calls.length > 0);
     assert.ok(calls.every(path => path === "/api/v1/profile/state"));

@@ -197,7 +197,7 @@ async function preservesNewSharePointImport(outcome: 'confirmed' | 'refused' | '
   assert.equal(input('Workbook link')?.value, secondLink);
   assert.equal(input('Name')?.value, 'Second workbook');
   assert.equal(add()?.disabled, true);
-  assert.doesNotMatch(document.body.textContent ?? '', /Added First workbook|Couldn't add the spreadsheet|Earlier import/u);
+  assert.doesNotMatch(document.body.textContent ?? '', /Added First workbook|Could not add the spreadsheet|Earlier import/u);
   await act(async () => { second.resolve({ state: 'confirmed' }); });
   assert.equal(input('Workbook link') === null, true);
   assert.match(document.body.textContent ?? '', /Added Second workbook/u);
@@ -223,7 +223,7 @@ it('says an uncertain change is not confirmed, not that it failed', async () => 
   assert.deepEqual(wiring.adapter.changeLibrary?.mock.calls.map(call => call[1] as unknown), [{ kind: 'remove' }]);
   assert.deepEqual(wiring.adapter.settleLibrary?.mock.calls, [['keys']]);
   const text = document.body.textContent ?? '';
-  assert.match(text, /Not confirmed yet/u); assert.doesNotMatch(text, /Couldn't save the change/u);
+  assert.match(text, /Not confirmed yet/u); assert.doesNotMatch(text, /Could not save the change/u);
 });
 
 it('checks an uncertain change by itself and stays quiet once it is confirmed', async () => {
@@ -263,7 +263,7 @@ it.each(STALE_CATALOG)('refuses a pin visibly but keeps SharePoint import while 
   catalogState(state);
   await render();
   await click(host.querySelector('button[aria-label="Pin Keys.xlsx"]'));
-  assert.match(document.body.textContent ?? '', /Couldn't save the change/u);
+  assert.match(document.body.textContent ?? '', /Could not save the change/u);
   assert.match(document.body.textContent ?? '', UNAVAILABLE);
   assert.equal(wiring.adapter.changeLibrary?.mock.calls.length, 0);
   await click(byText('button', 'Import'));
@@ -314,7 +314,7 @@ it.each(STALE_CATALOG)('refuses a tag change visibly without showing or sending 
   await click(host.querySelector('button[aria-label="Add a tag to Keys.xlsx"]'));
   await type(document.body.querySelector('input[aria-label="Find or create a tag"]'), 'HR');
   await click(byText('[role="menuitem"]', 'Create “HR”'));
-  assert.match(document.body.textContent ?? '', /Couldn't save the tags/u);
+  assert.match(document.body.textContent ?? '', /Could not save the tags/u);
   assert.match(document.body.textContent ?? '', UNAVAILABLE);
   assert.doesNotMatch(host.querySelector('li[aria-label="Keys.xlsx"]')?.textContent ?? '', /HR/u);
   assert.equal(wiring.adapter.changeLibrary?.mock.calls.length, 0);

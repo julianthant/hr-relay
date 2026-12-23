@@ -200,7 +200,7 @@ export function SettingsBody({ page, editor, resolution, isDataSection, saveProb
   return <>
     {failed && active !== undefined && EditableSettingsSectionIdSchema.safeParse(active.id).success && <PageHeading title={active.label} />}
     {failed && (
-      <FailureNotice empty sentence="Could not load settings" action={{ label: "Retry", onClick: editor.reload }} />
+      <FailureNotice empty className="min-h-[60vh]" sentence="Could not load settings" action={{ label: "Retry", onClick: editor.reload }} />
     )}
     {resolution.state === "empty" && <Banner tone="warning" title="No settings sections" />}
     {isDataSection && page.dataContent}

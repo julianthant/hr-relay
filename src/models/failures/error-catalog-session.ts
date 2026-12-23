@@ -85,7 +85,7 @@ export const SESSION_ERRORS = Object.freeze({
     "The data sent was not in the expected form.",
     z.strictObject({ source: BoundarySourceSchema }),
   ),
-  RERUN_SOURCE_READ_FAILED: catalogEntry("Couldn't read the earlier run. Try again.", EmptyParametersSchema),
+  RERUN_SOURCE_READ_FAILED: catalogEntry("Could not load the earlier run", EmptyParametersSchema),
   DASHBOARD_REPLY_UNREADABLE: catalogEntry("The dashboard could not read the server's reply.", EmptyParametersSchema),
   RERUN_SOURCE_INPUT_PROTECTED: catalogEntry(
     "The original input can't be reused; use Start run.",

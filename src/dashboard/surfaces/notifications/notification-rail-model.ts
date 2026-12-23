@@ -71,7 +71,7 @@ function useNotificationIntent({ scope, setOpen, onOpenNotification, served }: N
       refused: message => {
         if (!current()) return;
         ignored();
-        const title = item.kind === "run" ? "Couldn't open this run" : "Couldn't open this notification";
+        const title = item.kind === "run" ? "Could not open this run" : "Could not open this notification";
         setFailure({ ...intent, revision: ++refusalRevision.current, message: message === inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE") ? title : `${title}. ${message}` });
       },
     });

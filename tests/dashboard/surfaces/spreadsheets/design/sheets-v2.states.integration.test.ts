@@ -558,8 +558,8 @@ it('titles a failed sync as a sync', async () => {
   await render();
   await click(host.querySelector('button[aria-label="Actions for Roster.xlsx"]'));
   await click([...document.body.querySelectorAll('[role="menuitem"]')].find(node => node.textContent?.trim() === 'Sync now'));
-  assert.match(document.body.textContent ?? '', /Couldn't sync Roster\.xlsx/);
-  assert.doesNotMatch(document.body.textContent ?? '', /Couldn't save the change/);
+  assert.match(document.body.textContent ?? '', /Could not sync Roster\.xlsx/);
+  assert.doesNotMatch(document.body.textContent ?? '', /Could not save the change/);
 });
 
 it('offers Import inside an empty library', async () => {

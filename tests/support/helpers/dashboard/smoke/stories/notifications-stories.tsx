@@ -108,7 +108,7 @@ const COMBINATION = {
   "read-only": popover("A read-only dashboard: Clear all is off", POPOVER_FEW, {
     render: () => <DashboardAccessContext value="sample"><PopoverScene state={POPOVER_FEW} /></DashboardAccessContext> }),
   gone: popover("A notice whose run was deleted", notificationsReady(POPOVER_GONE)),
-  "open-failed": popover("A run failed to open from Notifications", POPOVER_FEW, {}, { openError: "Couldn't open this run" }),
+  "open-failed": popover("A run failed to open from Notifications", POPOVER_FEW, {}, { openError: "Could not open this run" }),
   "history-gap": popover("Notification history is incomplete", POPOVER_FEW, {}, { notice: "Some earlier notifications could not be loaded." }),
 } satisfies Record<string, Story>;
 
