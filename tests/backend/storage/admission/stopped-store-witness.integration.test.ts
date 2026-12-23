@@ -8,6 +8,8 @@ import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admi
 import { assertConversionStoreWitness, assertReadableStore, bindConversionStoreWitness, commitWithStoreWitness, requireStoreWitness, StoreWitnessRefused, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import * as privatePath from "../../../../src/backend/storage/private-path.js";
 import { readMetaRow } from "../../../../src/backend/storage/sqlite/authority-connection.js";
+import { changeLogHighWater } from "../../../../src/backend/storage/sqlite/authority-change-admission.js";
+import { captureRestoreWriteFenceProof } from "../../../../src/backend/storage/sqlite/restore-write-fences.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 
@@ -216,4 +218,32 @@ it.skipIf(process.platform === "win32").each([
     vi.restoreAllMocks();
     await fixture.close();
   }
+});
+
+it("reads the summary again after a second writer changed a table the first writer did not", async () => {
+  const fixture = await createBoundProfileFixture({ sharedMachine: true });
+  try {
+    const { admission, path } = fixture;
+    const store = storeOwner(admission, admission.profileBinding.profileId);
+    using first = new DatabaseSync(path);
+    using second = new DatabaseSync(path);
+    const save = (database: DatabaseSync, tables: readonly string[], sql: string) => {
+      database.exec("BEGIN IMMEDIATE");
+      const dataVersion = Number(database.prepare("PRAGMA data_version").get()?.data_version);
+      const cursor = changeLogHighWater(database);
+      database.exec(`${sql};
+        UPDATE database_states SET authority_generation=authority_generation+1,search_state='invalid',search_generation=NULL WHERE id=1`);
+      const delta = { cursor, high: changeLogHighWater(database), dataVersion, tables: new Set(tables) };
+      commitWithStoreWitness({ admission, database, path, delta }, () => { database.exec("COMMIT"); });
+      using proof = captureRestoreWriteFenceProof(read => read(database));
+      assert.equal(requireStoreWitness(store, path).fences, proof.digest);
+      return proof.digest;
+    };
+    const generated = (id: string) => `INSERT INTO artifacts(id,kind,sink_id,version,payload_json,created_at)
+      VALUES('${id}','generated','${id}',1,'{}','2026-11-02T12:00:00.000Z')`;
+    const empty = save(first, ["runs"], "SELECT 1");
+    const changed = save(second, ["artifacts"], generated("second-writer"));
+    assert.notEqual(changed, empty);
+    assert.equal(save(first, ["runs"], "SELECT 1"), changed);
+  } finally { await fixture.close(); }
 });
