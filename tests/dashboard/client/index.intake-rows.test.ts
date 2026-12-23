@@ -51,7 +51,7 @@ function rejectedSession(rejected: readonly ReturnType<typeof cellReject>[], row
 const TWO_IN_ONE_ROW = rejectedSession([cellReject(2, "emplId", "10-4567"), cellReject(2, "name", "?"), cellReject(4, "emplId", "10-9999")], 5);
 
 const rowTexts = (host: HTMLElement) => [...host.querySelectorAll('table[aria-label="Rows"] tbody tr')]
-  .map(row => [...row.querySelectorAll("td")].slice(0, 4).map(cell => cell.textContent));
+  .map(row => [...row.querySelectorAll("td")].slice(0, 5).map(cell => cell.textContent));
 
 function named(host: HTMLElement, label: string): HTMLButtonElement {
   const button = [...host.querySelectorAll<HTMLButtonElement>("button")].find(node => node.getAttribute("aria-label")?.startsWith(label));
@@ -69,6 +69,12 @@ async function press(button: HTMLButtonElement): Promise<void> {
   button.focus();
   await flush(() => button.click());
   await settled();
+}
+
+async function keepTyping(host: HTMLElement): Promise<void> {
+  const keep = host.querySelector<HTMLButtonElement>("[data-confirm-cancel]");
+  assert.ok(keep, "no question is open");
+  await press(keep);
 }
 
 const correctedValue = (host: HTMLElement) => host.querySelector<HTMLInputElement>('input[name="intake-corrected-value"]');
@@ -91,7 +97,7 @@ it("keeps the rejected rows listed so several can be settled before one new chec
   await flush(() => h.button("Fix").click());
   await h.type("intake-corrected-value", "10873698");
   await flush(() => h.button("Save").click());
-  assert.deepEqual(rows()[1], ["3", "Corrected", "Employee ID (EID)", "10873698"]);
+  assert.deepEqual(rows()[1], ["3", "Corrected", "Employee ID (EID)", "10873698", ""]);
   await flush(() => h.host.querySelector<HTMLButtonElement>('button[aria-label="Exclude row 1"]')?.click());
   await h.type("intake-exclusion-reason", "Listed twice");
   await flush(() => h.host.querySelector<HTMLButtonElement>('form button[type="submit"]')?.click());
@@ -134,7 +140,10 @@ it("keeps a row Rejected and lists every open cell until each has a correction",
   await flush(() => named(h.host, "Fix row 2, Employee ID").click());
   await h.type("intake-corrected-value", "10873698");
   await flush(() => h.button("Save").click());
-  assert.deepEqual(rowTexts(h.host).slice(0, 2), [["2", "Rejected", "Full Name", "?"], ["2", "Corrected", "Employee ID (EID)", "10873698"]]);
+  assert.deepEqual(rowTexts(h.host).slice(0, 2), [
+    ["2", "Rejected", "Full Name", "?", "Is not a UCPath EID (must be 10xxxxxx, 8 digits) (Employee ID (EID))"],
+    ["2", "Corrected", "Employee ID (EID)", "10873698", ""],
+  ]);
   await flush(() => named(h.host, "Fix row 2, Full Name").click());
   await h.type("intake-corrected-value", "Morrow, Bea");
   await flush(() => h.button("Save").click());
@@ -182,9 +191,7 @@ it("asks before another row's Fix or Exclude discards typed text", async () => {
   await h.type("intake-corrected-value", "10873698");
   await press(named(h.host, "Exclude row 4"));
   assert.match(h.host.textContent ?? "", /Discard changes\?What you typed for row 2 will be lost\./u);
-  const keep = h.host.querySelector<HTMLButtonElement>("[data-confirm-cancel]");
-  assert.ok(keep);
-  await press(keep);
+  await keepTyping(h.host);
   assert.equal(correctedValue(h.host)?.value, "10873698");
   assert.equal(document.activeElement === correctedValue(h.host), true);
   await press(named(h.host, "Fix row 4"));
@@ -207,4 +214,86 @@ it("opens each page of rows at its top", async () => {
   await flush(() => h.host.querySelector<HTMLButtonElement>('[aria-label="Rows pages"] button:last-child')?.click());
   assert.match(h.host.textContent ?? "", /51–100 of 120/u);
   assert.equal(list().scrollTop, 0);
+});
+
+it("asks before Check rows discards a cell that is being corrected again", async () => {
+  const h = await mountIntakeWorkspace(RESERVED, savingServer(RESERVED));
+  await press(named(h.host, "Fix row 3"));
+  await h.type("intake-corrected-value", "10101010");
+  await press(h.button("Save"));
+  await press(named(h.host, "Fix row 3"));
+  await h.type("intake-corrected-value", "10873698");
+  await press(h.button("Check rows"));
+  assert.match(h.host.textContent ?? "", /Discard changes\?What you typed for row 3 will be lost\./u);
+  assert.equal(h.calls.length, 1);
+  await keepTyping(h.host);
+  assert.equal(correctedValue(h.host)?.value, "10873698");
+  assert.equal(h.calls.length, 1);
+  await press(h.button("Check rows"));
+  await press(h.button("Discard changes"));
+  assert.deepEqual(h.calls.map(call => IntakeCommandRequestSchema.parse(call).type), ["correct-intake-row", "validate-intake"]);
+  assert.equal(correctedValue(h.host), null);
+});
+
+it.each(["Check rows again", "Use Employee Name for Full Name"])("asks before %s discards a first correction", async label => {
+  const before = { ...RESERVED, bindings: RESERVED.bindings.filter(binding => binding.targetFieldId === "emplId") };
+  const h = await mountIntakeWorkspace(before);
+  const command = () => [...h.host.querySelectorAll("button")].find(button => button.textContent === label || button.getAttribute("aria-label") === label);
+  await press(named(h.host, "Fix row 3"));
+  await h.type("intake-corrected-value", "10873698");
+  if (label.startsWith("Use")) await h.step("Columns");
+  const button = command();
+  assert.ok(button, `missing ${label}`);
+  await press(button);
+  assert.equal(h.calls.length, 0);
+  await keepTyping(h.host);
+  await h.step("Rows");
+  assert.equal(correctedValue(h.host)?.value, "10873698");
+  if (label.startsWith("Use")) await h.step("Columns");
+  await press(command() ?? button);
+  await press(h.button("Discard changes"));
+  assert.deepEqual(h.calls.map(call => IntakeCommandRequestSchema.parse(call).type), [label.startsWith("Use") ? "confirm-intake-mapping" : "validate-intake"]);
+});
+
+it("keeps every cell of a row on one page and counts rows in the pager", async () => {
+  const cells = Array.from({ length: 60 }, (_, index) => [cellReject(index + 1, "emplId", "10-4567"), cellReject(index + 1, "name", "?")]).flat();
+  const h = await mountIntakeWorkspace(rejectedSession(cells, 60));
+  assert.match(h.host.textContent ?? "", /1–50 of 60/u);
+  assert.equal(rowTexts(h.host).length, 100);
+  await flush(() => h.host.querySelector<HTMLButtonElement>('[aria-label="Rows pages"] button:last-child')?.click());
+  assert.match(h.host.textContent ?? "", /51–60 of 60/u);
+  assert.deepEqual(rowTexts(h.host).slice(0, 2).map(cells => cells.slice(0, 3)), [["51", "Rejected", "Employee ID (EID)"], ["51", "Rejected", "Full Name"]]);
+});
+
+const escape = (host: HTMLElement) => flush(() => {
+  host.querySelector('[role="dialog"]')?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+});
+
+it("closes on Escape from Columns while an untouched editor is open on Rows", async () => {
+  const h = await mountIntakeWorkspace();
+  await flush(() => h.button("Fix").click());
+  await h.step("Columns");
+  await escape(h.host);
+  assert.equal(h.closed, 1);
+});
+
+it("asks before closing while a typed fix is still being saved", async () => {
+  const h = await mountIntakeWorkspace(RESERVED, { post: () => new Promise<Response>(() => undefined) });
+  await flush(() => h.button("Fix").click());
+  await h.type("intake-corrected-value", "10873698");
+  await flush(() => h.button("Save").click());
+  assert.equal(h.calls.length, 1);
+  await close(h.host);
+  assert.equal(h.closed, 0);
+  assert.match(h.host.textContent ?? "", /Discard changes\?/u);
+});
+
+it("asks before the footer's Close discards typed text on an older session", async () => {
+  const h = await mountIntakeWorkspace({ ...FIXTURE_INTAKE_VALIDATED, reservedManifestId: undefined });
+  await flush(() => h.button("Fix").click());
+  await h.type("intake-corrected-value", "10873698");
+  await h.step("Start");
+  await flush(() => h.button("Close").click());
+  assert.equal(h.closed, 0);
+  assert.match(h.host.textContent ?? "", /Discard changes\?/u);
 });

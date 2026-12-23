@@ -152,7 +152,7 @@ describe("Intake renders each step through the workspace", () => {
 
   it.each([
     ["Columns", "before the check", FIXTURE_INTAKE_MAPPING, "23 required fields have no matched column"],
-    ["Start", "before the check", FIXTURE_INTAKE_MAPPING, "23 required fields have no matched column. Match them in Columns."],
+    ["Start", "before the check", FIXTURE_INTAKE_MAPPING, "23 required fields have no matched column"],
     ["Start", "after the check", FIXTURE_INTAKE_VALIDATED, "24 things to fix in Columns and Rows"],
   ] as const)("%s counts many blockers in one line %s", async (step, _when, before, line) => {
     const [target] = before.targets;
