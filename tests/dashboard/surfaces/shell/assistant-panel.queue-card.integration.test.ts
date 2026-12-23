@@ -6,6 +6,9 @@ import { afterEach, beforeEach, it, vi } from 'vitest';
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import type { ComposerDraft } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
+import { PersonPreferencesContext } from '../../../../src/dashboard/lib/person-preferences.js';
+import { createPersonPreferences } from '../../../../src/dashboard/state/person-preferences-model.js';
+import { NEUTRAL_PERSON_PREFERENCES } from '../../../../src/models/config/person-preferences.js';
 import { AssistantPanel } from '../../../../src/dashboard/surfaces/shell/assistant-panel.js';
 import { QueueCard } from '../../../../src/dashboard/surfaces/shell/assistant-thread.js';
 import type { AssistantTurnQueue } from '../../../../src/models/dashboard/assistant.js';
@@ -36,6 +39,8 @@ function memoryDraft(initial: ComposerDraft) {
   };
 }
 
+const FULL_ACCESS = createPersonPreferences('preview', { ...NEUTRAL_PERSON_PREFERENCES, assistantFullAccess: true });
+
 async function mountQueue(historyNotice?: string) {
   const editQueued = vi.fn(async (_messageId: string, _message: string) => {});
   const removeQueued = vi.fn(async (_messageId: string) => {});
@@ -43,7 +48,7 @@ async function mountQueue(historyNotice?: string) {
   const draft = memoryDraft({ text: 'Not sent yet', files: [] });
   function Harness({ items }: { items: AssistantTurnQueue['items'] }) {
     const served = useAssistantController(client, 'profile', { shellMounted: false });
-    return createElement(AssistantPanel, { conversationPort, draft, history: { notice: historyNotice }, served: {
+    return createElement(AssistantPanel, { conversationPort, draft, history: { notice: historyNotice, modelPreference: { slug: 'gpt-6.1-sol', effort: 'medium' } }, served: {
       ...served, canCompose: true, onAction() {},
       state: { ...served.state, messages: [{ id: 'active', role: 'operator', text: 'What changed today?' }], turnQueue: { revision: 1, activeId: 'active', items } },
       queue: { displayedRevision: () => 1, enqueue, editQueued, removeQueued, stopTurn: async () => {} },
@@ -53,12 +58,14 @@ async function mountQueue(historyNotice?: string) {
   const mounted = createRoot(host);
   root = mounted;
   const show = (items: AssistantTurnQueue['items']) => act(async () => {
-    mounted.render(createElement(TooltipProvider, null, createElement(Harness, { items })));
+    mounted.render(createElement(PersonPreferencesContext.Provider, { value: FULL_ACCESS }, createElement(TooltipProvider, null, createElement(Harness, { items }))));
   });
   await show([FIRST, SECOND]);
   const press = (label: string, index = 0) => act(async () => {
-    const button = host.querySelectorAll<HTMLButtonElement>(`button[aria-label="${label}"]`)[index];
+    const button = host.querySelectorAll<HTMLButtonElement>(`button[aria-label="${label}"]`)[index]
+      ?? [...host.querySelectorAll('button')].find(({ textContent }) => textContent === label);
     assert.ok(button, `${label} button ${index}`);
+    button.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
     button.click();
   });
   const type = (text: string) => act(async () => {
@@ -107,13 +114,25 @@ it('leaves the queued message unchanged when editing is cancelled', async () => 
   assert.equal(panel.box()?.value, 'Not sent yet');
 });
 
-it('sends changed text as a new message when the original was sent during the edit', async () => {
+it.each(['Save message', 'Cancel'])('keeps the approval choice of the box after an edit: %s', async finish => {
   const panel = await mountQueue();
+  await panel.press('Ask before every action');
+  const choice = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(item => item.textContent?.startsWith('Full access'));
+  assert.ok(choice);
+  await act(async () => choice.click());
   await panel.press('Edit');
+  await panel.press(finish);
+  assert.ok(panel.host.querySelector('button[aria-label="Full access"]'));
+});
+
+it('says the original left with its files and sends changed text as a new message', async () => {
+  const panel = await mountQueue();
+  await panel.press('Edit', 1);
   await panel.type('Show me the closed requests.');
-  await panel.show([SECOND]);
+  await panel.show([FIRST]);
   assert.equal(panel.box()?.value, 'Show me the closed requests.');
-  await panel.press('Save message');
+  assert.equal(panel.host.querySelector('.hub-queue-left')?.textContent, 'The original already left the queue with requests.pdf. This sends a new message without files.');
+  await panel.press('Send message');
   assert.equal(panel.editQueued.mock.calls.length, 0);
   assert.equal(panel.enqueue.mock.calls[0]?.[0], 'Show me the closed requests.');
 });

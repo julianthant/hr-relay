@@ -13,7 +13,7 @@ import type { QueueEdit } from './assistant-queue-edit-model.js';
 import './composer-input.css';
 import { worksheetCapture } from '../../state/worksheet-capture.js';
 import { usePersonPreferences } from '../../lib/person-preferences.js';
-import { AssistantApprovalModeSchema, type AssistantModelPreferenceView } from '../../../models/dashboard/assistant.js';
+import { AssistantApprovalModeSchema, type AssistantApprovalMode, type AssistantModelPreferenceView } from '../../../models/dashboard/assistant.js';
 import { ASSISTANT_EFFORT_LABELS, AssistantModelPreferenceSchema, assistantModelLabel, type AssistantModelPreference } from '../../../models/config/assistant-model-preference.js';
 
 const optionCopy = (label: string, description?: string) => <span className="hub-option-copy">{description === undefined ? label : <><span>{label}</span><small>{description}</small></>}</span>;
@@ -45,7 +45,7 @@ export function CapturedRows({ preview }: { preview: boolean }) {
     <button className="hub-icon" type="button" aria-label={`Remove ${label}`} onClick={worksheetCapture.dismiss}><X aria-hidden /></button></div>;
 }
 
-type ComposerDraftControls = { port?: ComposerDraftPort; initialText?: string; onEdit?: (value: string) => void };
+type ComposerDraftControls = { port?: ComposerDraftPort; initialText?: string; initialApproval?: AssistantApprovalMode; onEdit?: (value: string) => void };
 type ComposerModelControls = { loading?: boolean; preference?: AssistantModelPreferenceView['preference']; accountNoticeShown?: boolean };
 type ComposerSubmitControls = { onStop?: () => void; sending?: boolean; sendDisabled?: boolean; settlementKey?: string; awaitsReply?: (text: string) => boolean };
 const NO_DRAFT: ComposerDraftControls = {};
@@ -55,7 +55,8 @@ const sendHeld = ({ sending, sendDisabled }: ComposerSubmitControls) => sending 
 
 type ComposerInputProps = Pick<AssistantPorts, 'onAttachFile'> & {
   onSend: (value: ComposerValue) => Promise<boolean>; disabled?: boolean; autoFocus?: boolean; preview?: boolean;
-  draft?: ComposerDraftControls; model?: ComposerModelControls; submission?: ComposerSubmitControls; children?: ReactNode;
+  draft?: ComposerDraftControls; model?: ComposerModelControls; submission?: ComposerSubmitControls;
+  children?: (approvalMode: AssistantApprovalMode) => ReactNode;
 };
 
 type QueuedEditorProps = {
@@ -63,6 +64,9 @@ type QueuedEditorProps = {
   onEdit: (text: string) => void; onSend: (value: ComposerValue) => Promise<boolean>; onCancel: () => void;
 };
 const settlesAtOnce = () => false;
+const leftQueue = (files: readonly string[]) => files.length === 0
+  ? 'The original already left the queue. This sends a new message.'
+  : `The original already left the queue with ${files.join(', ')}. This sends a new message without files.`;
 
 export function QueuedMessageEditor({ edit: { item, queued }, disabled, onEdit, onSend, onCancel, children }: QueuedEditorProps) {
   const { sendShortcut } = usePersonPreferences().value;
@@ -72,26 +76,27 @@ export function QueuedMessageEditor({ edit: { item, queued }, disabled, onEdit, 
   const setText = (next: string) => { composer.setText(next); onEdit(next); };
   return <div className="hub-composer-wrap" onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); onCancel(); } }}>
     {children}
-    <InputGroup aria-label="Edit queued message" onSubmit={event => { event.preventDefault(); send(); }}>
+    <InputGroup aria-label={queued ? 'Edit queued message' : 'New message'} onSubmit={event => { event.preventDefault(); send(); }}>
+      <div role="status" className="hub-queue-left">{!queued && leftQueue(item.attachments.map(({ name }) => name))}</div>
       {queued && item.attachments.map(file => <div key={file.id} className="hub-attachment"><Paperclip aria-hidden /><span>{file.name}</span></div>)}
-      <label className="hub-sr-only" htmlFor={id}>Queued message</label>
-      <InputGroupTextarea id={id} name="queuedMessage" autoFocus ref={textarea} autoComplete="off" rows={1} maxLength={4000} value={text}
+      <label className="hub-sr-only" htmlFor={id}>{queued ? 'Queued message' : 'Message Relay'}</label>
+      <InputGroupTextarea id={id} name="message" autoFocus ref={textarea} autoComplete="off" rows={1} maxLength={4000} value={text}
         onChange={event => setText(event.target.value)} onKeyDown={event => handleEnter(event, sendShortcut, send, setText)} />
       <InputGroupAddon aria-label="Message controls">
         <InputGroupButton type="button" size="sm" className="ml-auto" onClick={onCancel}>Cancel</InputGroupButton>
-        <InputGroupButton type="submit" id="hub-send" aria-label="Save message" disabled={disabled} aria-disabled={empty || undefined}><ArrowUp aria-hidden /></InputGroupButton>
+        <InputGroupButton type="submit" id="hub-send" aria-label={queued ? 'Save message' : 'Send message'} disabled={disabled} aria-disabled={empty || undefined}><ArrowUp aria-hidden /></InputGroupButton>
       </InputGroupAddon>
     </InputGroup>
   </div>;
 }
 
 export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, preview = true, children,
-  draft: { port, initialText = '', onEdit } = NO_DRAFT, model: { loading: modelLoading, preference: modelPreference, accountNoticeShown } = NO_MODEL,
+  draft: { port, initialText = '', initialApproval, onEdit } = NO_DRAFT, model: { loading: modelLoading, preference: modelPreference, accountNoticeShown } = NO_MODEL,
   submission: { onStop, sending, sendDisabled, settlementKey, awaitsReply } = NO_SUBMISSION }: ComposerInputProps) {
   const preferences = usePersonPreferences();
   const { sendShortcut, assistantFullAccess } = preferences.value;
   const fullAccessAllowed = assistantFullAccess && (preferences.state === 'ready' || preferences.state === 'saving');
-  const composer = useComposer({ onSend, initialText, draft: port, settlementKey, awaitsReply, fullAccessAllowed });
+  const composer = useComposer({ onSend, initialText, initialApproval, draft: port, settlementKey, awaitsReply, fullAccessAllowed });
   const { text, files, effort, textarea, fileInput, approvalMode } = composer;
   const id = useId();
   const choice = useAssistantModelChoice();
@@ -168,7 +173,7 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, previ
   </InputGroupButton>;
   return <div className="hub-composer-wrap">
     {error ? <ChatNotice className="hub-composer-error" notice={{ ...noticeWords(error), live: 'alert' }} /> : null}
-    {children}
+    {children?.(approvalMode)}
     <InputGroup aria-label="Message composer" onSubmit={event => { event.preventDefault(); send(); }}>
       <CapturedRows preview={preview} />{files.map(attachment)}
       <label className="hub-sr-only" htmlFor={id}>Message Relay</label>

@@ -14,7 +14,7 @@ import { useAssistantPanel, type AssistantConversationPort, type AssistantFile, 
 import { assistantActivity, focusAssistantPanel } from './assistant-launcher-model.js';
 import { appSymbolSvg } from './app-logo.js';
 import './assistant-panel.css';
-import type { AssistantDataTarget, AssistantModelPreferenceView, AssistantTurnQueue } from '../../../models/dashboard/assistant.js';
+import type { AssistantApprovalMode, AssistantDataTarget, AssistantModelPreferenceView, AssistantTurnQueue } from '../../../models/dashboard/assistant.js';
 
 export function AssistantFileChip({ file }: { file: AssistantFile }) {
   return <div className="hub-file-chip"><Paperclip aria-hidden /><span>{file.name}<small>{file.status} spreadsheet</small></span></div>;
@@ -39,7 +39,7 @@ type OpenTarget = (target: AssistantDataTarget) => void;
 const NO_ITEMS: AssistantTurnQueue['items'] = [];
 
 function queueCard({ queue }: Served, model: Model, { waiting, begin }: ReturnType<typeof useQueueEdit>, panel: RefObject<HTMLElement | null>) {
-  return queue && <QueueCard items={waiting} disabled={model.busy} onEdit={begin} onRemove={({ messageId }) => {
+  return (approvalMode?: AssistantApprovalMode) => queue && <QueueCard items={waiting} disabled={model.busy} onEdit={item => begin(item, approvalMode)} onRemove={({ messageId }) => {
     void model.changeQueue(() => queue.removeQueued(messageId)).then(removed => {
       if (removed) panel.current?.querySelector<HTMLTextAreaElement>('.hub-composer textarea')?.focus();
     });
@@ -57,14 +57,14 @@ type AssistantPanelHistory = { loading?: boolean; notice?: string; retry?: () =>
 type AssistantPanelControls = {
   title?: string; headerProps?: HTMLAttributes<HTMLElement>; onClose?: () => void; onChats?: () => void; onNewChat?: () => void; onRename?: () => void;
   onOpenSettings?: OpenSettings; onOpenTarget?: OpenTarget; onAutomaticTitle?: (title: string) => void;
-  onReturnToRun?: () => void;
+  onReturnToRun?: () => void; shown?: boolean;
 };
 const NO_HISTORY: AssistantPanelHistory = {};
 const NO_CONTROLS: AssistantPanelControls = {};
 
 export function AssistantPanel({ served, conversationPort, draft, onAttachFile, onRegisterSpreadsheet, onSendMessage, initialText,
   history: { loading: historyLoading, notice: historyNotice, retry: onRetryHistory, modelPreference } = NO_HISTORY,
-  controls: { title, headerProps, onClose, onChats, onNewChat, onRename, onOpenSettings, onOpenTarget, onAutomaticTitle, onReturnToRun } = NO_CONTROLS }: AssistantPorts & {
+  controls: { title, headerProps, onClose, onChats, onNewChat, onRename, onOpenSettings, onOpenTarget, onAutomaticTitle, onReturnToRun, shown } = NO_CONTROLS }: AssistantPorts & {
   served: Served; conversationPort: AssistantConversationPort; draft?: ComposerDraftPort; onSendMessage?: () => void; initialText?: string;
   history?: AssistantPanelHistory; controls?: AssistantPanelControls;
 }) {
@@ -90,7 +90,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
     onSendMessage?.();
     return await model.send(value) && !awaitsReply(value.text);
   };
-  const queueEdit = useQueueEdit(turnQueue?.items ?? NO_ITEMS, {
+  const queueEdit = useQueueEdit(conversation.id, turnQueue?.items ?? NO_ITEMS, {
     save: (messageId, message) => queue === undefined ? Promise.resolve(false) : model.changeQueue(() => queue.editQueued(messageId, message)), send: onSend });
   const onScroll = () => {
     model.onScroll();
@@ -111,7 +111,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
     if (element && wasAtLatest.current) element.scrollTop = element.scrollHeight;
     const shell = panel.current?.closest<HTMLElement>("#hub-shell-assistant");
     if (shell && document.activeElement === shell) focusAssistantPanel(shell);
-  }, [conversation, state, transcript, notice?.title, queueEdit.edit]);
+  }, [conversation, state, transcript, notice?.title, queueEdit.edit, shown]);
   const thread = () => <>
     {historyFailed ? <CenteredNotice title="Could not load chat history" action={onRetryHistory && { label: 'Retry', onClick: onRetryHistory }} /> : bare && <EmptyChat />}
     <AssistantTranscript messages={messages} active={waiting || crossCheck !== undefined} sessions={sessions} currentOrigin={served.currentOrigin} onOpen={onOpen} onStop={onStop} />
@@ -127,9 +127,9 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   </header>;
   const card = queueCard(served, model, queueEdit, panel);
   const editor = queueEdit.edit && <QueuedMessageEditor key={queueEdit.edit.item.messageId} edit={queueEdit.edit} disabled={busy}
-    onEdit={queueEdit.change} onSend={queueEdit.submit} onCancel={queueEdit.end}>{card}</QueuedMessageEditor>;
+    onEdit={queueEdit.change} onSend={queueEdit.submit} onCancel={queueEdit.end}>{card()}</QueuedMessageEditor>;
   const composer = () => <ComposerInput key={conversation.id} preview={false} autoFocus={queueEdit.returned} onSend={onSend} onAttachFile={onAttachFile && model.attachFile}
-    model={{ loading, preference: modelPreference, accountNoticeShown: showsAccountNotice(served) }} draft={{ port: draft, initialText, onEdit: value => served.onAction({ type: 'edit', value }) }}
+    model={{ loading, preference: modelPreference, accountNoticeShown: showsAccountNotice(served) }} draft={{ port: draft, initialText, initialApproval: queueEdit.boxApproval, onEdit: value => served.onAction({ type: 'edit', value }) }}
     disabled={turn.state === 'unknown' || !served.canCompose} submission={{ onStop: crossCheck === undefined ? stopTurn : undefined, sending: busy, sendDisabled: turn.state === 'waiting', awaitsReply,
       settlementKey: messages.findLast(message => message.role === 'assistant' && (queue === undefined || message.id.startsWith('assistant-')))?.id }}>{card}</ComposerInput>;
   return <section ref={panel} id="hub-panel-assistant" className="hub-assistant-panel" role="region" aria-label="Relay assistant" data-source="served" data-turn-active={waiting || undefined}>

@@ -86,10 +86,10 @@ function useDraftMount(draft: ComposerDraftPort | undefined, setText: (text: str
 
 type ComposerInput = {
   settlementKey?: string; awaitsReply?: (text: string) => boolean; onSend: (value: ComposerValue) => Promise<boolean>;
-  initialText?: string; draft?: ComposerDraftPort; fullAccessAllowed?: boolean;
+  initialText?: string; initialApproval?: AssistantApprovalMode; draft?: ComposerDraftPort; fullAccessAllowed?: boolean;
 };
 
-export function useComposer({ onSend, draft, initialText = '', settlementKey, awaitsReply = () => true, fullAccessAllowed = false }: ComposerInput) {
+export function useComposer({ onSend, draft, initialText = '', initialApproval = 'ask', settlementKey, awaitsReply = () => true, fullAccessAllowed = false }: ComposerInput) {
   const [text, setText] = useState(() => draft?.read().text ?? initialText);
   const [files, setFiles] = useState<readonly AssistantFile[]>(() => draft?.read().files ?? []);
   const mounted = useDraftMount(draft, setText, setFiles);
@@ -99,7 +99,7 @@ export function useComposer({ onSend, draft, initialText = '', settlementKey, aw
     draft?.retain({ text, files });
   }, [draft, text, files]);
   const effort = 'Medium';
-  const [pickedApproval, setApprovalMode] = useState<AssistantApprovalMode>('ask');
+  const [pickedApproval, setApprovalMode] = useState(initialApproval);
   if (!fullAccessAllowed && pickedApproval !== 'ask') setApprovalMode('ask');
   const approvalMode = fullAccessAllowed ? pickedApproval : 'ask';
   const [menu, setMenu] = useState<ComposerMenu | null>(null);

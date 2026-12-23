@@ -63,6 +63,7 @@ html[data-motion=off] .hub-assistant-menu[data-starting-style]{opacity:1!importa
 @media(prefers-reduced-motion:reduce){.hub-assistant-menu[data-starting-style]{opacity:1!important;transform:none!important}}
 #hub-panel-assistant .hub-composer .hub-attachment{margin:8px 8px 0;padding:0 2px 0 8px;border-color:var(--ds-soft-border);background:transparent;font-size:12px;line-height:16px}
 #hub-panel-assistant .hub-composer .hub-attachment:not(:has(button)){padding:3px 10px 3px 8px}
+#hub-panel-assistant .hub-queue-left:not(:empty){padding:12px 14px 0;color:var(--ui-secondary);font-size:12px;line-height:16px;overflow-wrap:anywhere}
 #hub-panel-assistant .hub-attachment small{flex-basis:100%;font-size:11px}
 #hub-panel-assistant .hub-attachment[data-stage=spreadsheet]{flex-wrap:wrap;align-self:stretch;padding:6px 6px 8px 10px;border-radius:12px}
 #hub-panel-assistant .hub-attachment[data-stage=spreadsheet]>span{flex:1}

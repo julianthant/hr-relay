@@ -1,23 +1,26 @@
 import { useState } from "react";
-import type { AssistantTurnQueue } from "../../../models/dashboard/assistant.js";
+import type { AssistantApprovalMode, AssistantTurnQueue } from "../../../models/dashboard/assistant.js";
 import type { ComposerValue } from "./composer-model.js";
 
 type Item = AssistantTurnQueue["items"][number];
 export type QueueEdit = Readonly<{ item: Item; queued: boolean }>;
 type Ports = Readonly<{ save: (messageId: string, message: string) => Promise<boolean>; send: (value: ComposerValue) => Promise<boolean> }>;
+type Held = Readonly<{ chat: string; item: Item; text: string; boxApproval: AssistantApprovalMode; ended: boolean }>;
 
-export function useQueueEdit(items: readonly Item[], { save, send }: Ports) {
-  const [editing, setEditing] = useState<{ readonly item: Item; readonly text: string } | "ended">();
-  const held = editing === "ended" ? undefined : editing;
-  const queued = held !== undefined && items.some(({ messageId }) => messageId === held.item.messageId);
-  const edit: QueueEdit | undefined = held !== undefined && (queued || held.text !== held.item.message) ? { item: held.item, queued } : undefined;
-  const end = () => setEditing("ended");
+export function useQueueEdit(chat: string, items: readonly Item[], { save, send }: Ports) {
+  const [last, setLast] = useState<Held>();
+  const held = last?.chat === chat ? last : undefined;
+  const open = held?.ended === false ? held : undefined;
+  const queued = open !== undefined && items.some(({ messageId }) => messageId === open.item.messageId);
+  const edit: QueueEdit | undefined = open !== undefined && (queued || open.text !== open.item.message) ? { item: open.item, queued } : undefined;
+  const end = () => setLast(current => current && { ...current, ended: true });
   return {
     edit, end,
-    returned: editing !== undefined,
-    waiting: queued ? items.filter(({ messageId }) => messageId !== held.item.messageId) : items,
-    begin: (item: Item) => setEditing({ item, text: item.message }),
-    change: (text: string) => setEditing(current => current === undefined || current === "ended" ? current : { ...current, text }),
+    returned: held !== undefined,
+    boxApproval: held?.boxApproval,
+    waiting: queued ? items.filter(({ messageId }) => messageId !== open.item.messageId) : items,
+    begin: (item: Item, boxApproval: AssistantApprovalMode = held?.boxApproval ?? "ask") => setLast({ chat, item, text: item.message, boxApproval, ended: false }),
+    change: (text: string) => setLast(current => current && { ...current, text }),
     async submit({ text, files, model, effort, approvalMode }: ComposerValue): Promise<boolean> {
       if (edit === undefined) return false;
       const settled = queued ? await save(edit.item.messageId, text) : await send({ text, files, model, effort, approvalMode });

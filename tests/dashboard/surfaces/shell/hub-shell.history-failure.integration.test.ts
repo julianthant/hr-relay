@@ -27,7 +27,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function shell(downAtStart: boolean) {
+async function shell(downAtStart: boolean, openAtOnce = true) {
   const server = assistantHistoryServer(), { app } = createFixtureBff();
   await server.client.assistantHistoryWrite({ operation: "create", conversationId: CHAT, title: "Saved chat" });
   const state = { down: downAtStart };
@@ -42,7 +42,7 @@ async function shell(downAtStart: boolean) {
   const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
   const children = createElement(TooltipProvider, null, createElement(ToastProvider, null, createElement(HubShell, { settingsOpen: false })));
   await act(async () => root.render(createElement(DashboardClientProvider, { client, children })));
-  await act(async () => assistantOpen.set(true));
+  if (openAtOnce) await act(async () => assistantOpen.set(true));
   await settle();
   await settle();
   const press = async (name: string) => {
@@ -103,4 +103,34 @@ it("hides the rows it already had when a later read fails, and keeps the open ch
     assert.equal(view.composer() === field, true);
     assert.equal(field.value, "Half a question");
   } finally { await view.close(); }
+});
+
+function measureTranscript() {
+  const size = (shown: number) => function (this: Element) { return this.closest("[hidden]") ? 0 : shown; };
+  const heights = [vi.spyOn(Element.prototype, "scrollHeight", "get"), vi.spyOn(Element.prototype, "clientHeight", "get")] as const;
+  heights[0].mockImplementation(size(500));
+  heights[1].mockImplementation(size(200));
+  return () => heights.forEach(spy => spy.mockRestore());
+}
+
+it("opens a chat that loaded while closed at its latest message, and keeps a reading position when reopened", async () => {
+  const restore = measureTranscript();
+  const view = await shell(false, false);
+  try {
+    const transcript = view.host.querySelector<HTMLElement>(".hub-transcript");
+    assert.ok(transcript, "the chat is ready before it is opened");
+    assert.equal(transcript.scrollTop, 0);
+    await act(async () => assistantOpen.set(true));
+    assert.equal(transcript.scrollTop, 500);
+    await act(async () => {
+      transcript.scrollTop = 40;
+      transcript.dispatchEvent(new Event("scroll", { bubbles: true }));
+    });
+    await act(async () => assistantOpen.set(false));
+    await act(async () => assistantOpen.set(true));
+    assert.equal(transcript.scrollTop, 40);
+  } finally {
+    await view.close();
+    restore();
+  }
 });
