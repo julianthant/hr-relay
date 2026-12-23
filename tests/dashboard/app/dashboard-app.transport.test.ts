@@ -86,6 +86,17 @@ describe("real mounted dashboard through the typed mock transport", () => {
     assert.equal(h.host.querySelectorAll('[aria-label="Session Panel"]').length, 1);
     assert.equal(h.host.querySelectorAll('button[data-assistant-launcher]').length, 1);
   });
+  it("opens an available workflow from a launch link whose workflow is gone", async () => {
+    const view = encodeURIComponent(JSON.stringify({ launchServed: "removed-workflow", workflow: "removed-workflow" }));
+    const h = await mount({ workflowComposition: servedSessionMocks, search: `start=1&view=${view}` });
+    const recover = [...h.host.querySelectorAll("button")].find(button => button.textContent === "Open dashboard");
+    assert(recover);
+    await act(async () => recover.click());
+    await settle();
+    assert.doesNotMatch(h.host.textContent ?? "", /Workflow unavailable/u);
+    assert.equal(h.host.querySelector('[aria-label="Queue header"] h2')?.textContent, "Person Lookup");
+    assert.equal(new URLSearchParams(window.location.search).has("view"), false);
+  });
   it('keeps slow bootstrap in loading geometry until a parsed response arrives', async () => {
     let resolve!: (response: Response) => void;
     const boot = new Promise<Response>(done => { resolve = done; });
