@@ -498,7 +498,10 @@ escalation policy, then observes owned child exits. Failure to observe exit is a
 Run recovery follows an observed child exit once the worker's shared-browser tabs are proved
 closed, even if log reconciliation fails. A tab closure failure holds the worker's runs and leases.
 Either failure still refuses custody. On uncertain dashboard shutdown, Relay reports the named refusal
-and exits nonzero. Each surviving worker keeps its inherited listener until it exits.
+and exits nonzero. Each reported cause includes an allowlisted reason or the first checked source
+location when available. Slow authority transactions in the development boot output include the duration
+and the invocation result in the existing `phase` field. A failed invocation can include an error after
+the database committed. Each surviving worker keeps its inherited listener until it exits.
 Each quiet check and closure check reads the profile's resource custody twice and refuses a
 change between the two. The store hands back the same reading while its database is unchanged:
 no commit from this or another connection, no open write transaction and no run deletion
