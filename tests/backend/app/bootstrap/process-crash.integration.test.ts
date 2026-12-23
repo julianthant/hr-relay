@@ -218,7 +218,10 @@ it.each(["dashboard", "worker"])("keeps the %s process running and its debug log
     assert.ok(local.state === "present");
     assert.deepEqual(local.records.map(record => record.payload.kind === "debug" ? record.payload.event.reason : undefined),
       ["after-closed-output", "still-running"]);
-  } finally { await owned.stop(); rmSync(root, { recursive: true, force: true }); }
+  } finally {
+    await owned.stop();
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 it.each(["stdout", "stderr"])("still ends the process on a %s error other than a closed pipe", stream => {
