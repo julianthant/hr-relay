@@ -242,7 +242,7 @@ Compose the primitives exported by `ds/ui.tsx`. Change a shared variant at its o
 | Family | Exports |
 | --- | --- |
 | Commands and short facts | `Button`, `BareButton`, `ButtonLink`, `IconButton`, `Badge`, `CountBadge`, `Chip`, `Kbd`, `Spinner`, `DelayedSpinner`, `Skeleton`, `Separator`, `VisuallyHidden`, `NavRow` |
-| Status | `StatusPill`, `StatusDot`, `StatusIcon`, `DS_STATUS`, `DS_STATUS_ORDER`, `DS_ATTENTION_STATUSES` |
+| Status | `StatusPill`, `StatusDot`, `DS_STATUS`, `DS_STATUS_ORDER`, `DS_ATTENTION_STATUSES` |
 | Frames | `Panel`, `PanelHeader`, `PanelToolbar`, `PanelBody`, `PanelBase`, `PanelFooter`, `CompareGrid`, `CompareCard`, `TakeoverFrame`, `FloatingSurface`. Use `variant="card"` on `Panel`, `PanelHeader`, `PanelBody` and `PanelFooter` for cards. |
 | Product bodies | `DsBodyScope`, `PageHeading`, `PageHeader`, `PageBreadcrumbs`, `BodySection`, `TableList`, `TableToolbar`, `FormGroup`, `ResultRow`, `SectionLabel`, `ActionBar`, `ActionBarRow` |
 | State and disclosure | `FailureNotice`, `Banner`, `Refusal`, `EmptyState`, `Disclosure`, `Well`, `MetaLine`, `ChipRow`, `BulletList`, `Collapsible`, `Tabs`, `TabList`, `Tab`, `TabPanel` |
@@ -656,10 +656,15 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
 - The bell's outline opens at the upper right around one blue dot while something is unread, and shows no
   number. With nothing unread the outline is closed at the same size. It opens Notifications in its own
   popover and leaves the workflow rail in place. Storage
-  notices keep their details in Notifications. Items of the same kind and subject fold into one with a count
-  and the latest time. Every item names its workflow and run and shows a relative time. The unread dot
-  stands before the title and the count beside it; the read toggle and Clear take the time's place on
-  hover and focus.
+  notices keep their details in Notifications. A row says what happened on its first line, with a short time at
+  the right, and names who and where on the second. It has no icon, dot or colour: unread is a heavier
+  first line. The same event on one day is one row that names up to three people, or two and how many
+  more. A row with several people opens in place, and each person links to their own run. Read and
+  unread, live and dry run, and runs whose mode is unknown never share a row. Unclear saves, reviews
+  and sign-in stand first under Needs you. An unknown kind keeps its own title. A row of a dry run says Dry run
+  after who and where. Erase, a small bin, takes the time's place on hover and focus. A row with several people
+  names it Erase all and how many, and erases exactly those people. When its notices still wait on you, the
+  row has no bin and keeps its time; each one is erased on its own in the opened row.
 
 ### Motion
 

@@ -43,7 +43,7 @@ export const ERROR = WireErrorSchema.parse({ state: "error", code: "DASHBOARD_RE
 
 type NotificationCommand = ReturnType<typeof NotificationCommandRequestSchema.parse>;
 type MembersTarget = Extract<NotificationCommand["target"], { members: unknown }>;
-type ListedNotification = Extract<NotificationWire, { kind: "notification" }>;
+type ListedNotification = Exclude<NotificationWire, { kind: "backfill-gap" }>;
 type DayState = DashboardCommandBinding["authority"]["dayState"];
 
 interface FixtureServer {
@@ -79,6 +79,15 @@ export async function unmountInboxHarness(): Promise<void> {
 
 export const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 export const firstItem = (wiring: InboxWiring) => { assert(wiring.state.state === "ready"); const item = wiring.state.items[0]; assert(item); return item; };
+export async function openItem(wiring: InboxWiring, item = firstItem(wiring)): Promise<readonly string[]> {
+  const steps: string[] = [];
+  await act(async () => {
+    wiring.open(item, { current: () => true, ignored: () => { steps.push("ignored"); }, refused: message => { steps.push(message); },
+      opened: () => { steps.push("opened"); }, navigate: (_target, opened) => opened() });
+    for (let turn = 0; turn < 10; turn += 1) await tick();
+  });
+  return steps;
+}
 export const shownIds = (inbox: InboxWiring) => inbox.state.state === "ready" ? inbox.state.items.map(item => item.id) : [];
 
 function targetReply(server: FixtureServer, path: string): Response {
@@ -104,32 +113,21 @@ function clearReply(server: FixtureServer, command: NotificationCommand, target:
     notificationReceipt: { actorId: target.actorId, changes: target.members.map(member => ({ notificationId: member.notificationId, revision: member.expectedVersion + 1 })) } });
 }
 
-function readStateAfter(type: NotificationCommand["type"], item: ListedNotification): string {
-  if (type === "notification-read" || type === "notification-read-all") return "read";
-  return type === "notification-unread" ? "unread" : item.readState;
+function readRow(item: ListedNotification): NotificationWire {
+  return NotificationWireSchema.parse({ ...item, revision: item.revision + 1, readState: "read", state: "read", ...(item.kind === "command" ? { priority: false } : {}) });
 }
 
-function stateAfter(type: NotificationCommand["type"], item: ListedNotification): string {
-  if (type === "notification-snooze") return "snoozed";
-  if (type === "notification-unsnooze") return item.readState;
-  if (type === "notification-read" || type === "notification-read-all") return "read";
-  return type === "notification-unread" ? "unread" : item.state;
-}
-
-function changedRow(type: NotificationCommand["type"], item: ListedNotification): NotificationWire {
-  return NotificationWireSchema.parse({ ...item, revision: item.revision + 1, readState: readStateAfter(type, item), state: stateAfter(type, item),
-    snoozedUntil: type === "notification-snooze" ? "2026-08-03T18:00:00.000Z" : undefined });
-}
-
-function changeReply(server: FixtureServer, command: NotificationCommand): Response {
+function readReply(server: FixtureServer, command: NotificationCommand): Response {
+  assert(command.type === "notification-read" || command.type === "notification-read-all", command.type);
   const target = command.target;
-  const affected = server.rows.filter(item => item.kind === "notification" && ("members" in target ? target.members.some(member => member.notificationId === item.notificationId) && item.readState === "unread" : item.notificationId === target.notificationId));
-  server.rows = server.rows.map(item => item.kind !== "notification" || !affected.some(row => row.notificationId === item.notificationId) ? item : changedRow(command.type, item));
+  const affected = server.rows.filter(item => item.kind !== "backfill-gap" && ("members" in target
+    ? target.members.some(member => member.notificationId === item.notificationId) && item.readState === "unread"
+    : item.notificationId === target.notificationId));
+  server.rows = server.rows.map(item => item.kind === "backfill-gap" || !affected.some(row => row.notificationId === item.notificationId) ? item : readRow(item));
   if (server.lose) { server.lose = false; throw new Error("response lost after commit"); }
   return Response.json({ state: "applied", commandId: command.commandId, affectedTargets: affected.map(row => ({ family: "notification", notificationId: row.notificationId })),
     ...(affected.length === 0 ? { noChange: "no-matching-notifications" } : {}),
-    notificationReceipt: { actorId: target.actorId, changes: affected.flatMap(row => row.kind === "notification" ? [{ notificationId: row.notificationId, revision: row.revision + 1 }] : []),
-      ...(command.type === "notification-snooze" ? { snoozedUntil: "2026-08-03T18:00:00.000Z" } : {}) } });
+    notificationReceipt: { actorId: target.actorId, changes: affected.flatMap(row => row.kind !== "backfill-gap" ? [{ notificationId: row.notificationId, revision: row.revision + 1 }] : []) } });
 }
 
 async function commandReply(server: FixtureServer, init: RequestInit | undefined): Promise<Response> {
@@ -138,7 +136,7 @@ async function commandReply(server: FixtureServer, init: RequestInit | undefined
   await server.postWait;
   const target = command.target;
   if (command.type === "notification-clear" && "members" in target) return clearReply(server, command, target);
-  return changeReply(server, command);
+  return readReply(server, command);
 }
 
 async function fixtureFetch(server: FixtureServer, url: string, init: RequestInit | undefined): Promise<Response> {
