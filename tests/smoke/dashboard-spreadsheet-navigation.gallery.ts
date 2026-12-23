@@ -59,6 +59,21 @@ async function openInstalledWorkbookByKeyboard({ page }: { page: Page }) {
   await expect(row).toBeFocused();
 }
 
+async function standsInTheMiddle(page: Page, story: string) {
+  await mount(page, story);
+  if (story === "spreadsheets/detail/open-failed") await page.getByRole("listitem", { name, exact: true }).press("Enter");
+  const failure = page.getByRole("alert");
+  await expect(failure.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+  const area = await failure.boundingBox();
+  const content = await failure.locator("> :first-child").boundingBox();
+  const height = page.viewportSize()?.height;
+  if (area === null || content === null || height === undefined) throw new Error("the failure notice has no place on the page");
+  expect(area.height).toBeGreaterThan(height / 2);
+  expect(content.width).toBeLessThan(area.width / 2);
+  expect(Math.abs(area.x + area.width / 2 - content.x - content.width / 2)).toBeLessThanOrEqual(1);
+  expect(Math.abs(area.y + area.height / 2 - content.y - content.height / 2)).toBeLessThanOrEqual(1);
+}
+
 async function recoverFailedWorkbookOpenByKeyboard({ page }: { page: Page }) {
   await mount(page, "spreadsheets/detail/open-failed");
   const row = page.getByRole("listitem", { name, exact: true });
@@ -215,6 +230,9 @@ for (const viewport of VIEWPORTS) {
     test("finds a worksheet by keyboard and gives focus back when the list closes", findWorksheetByKeyboard);
     for (const floating of FLOATING) {
       test(`moves nothing on the page when the list opens, filters or closes (${floating.story})`, ({ page }) => keepSheetInPlace(page, floating));
+    }
+    for (const story of ["spreadsheets/catalog/error", "spreadsheets/detail/open-failed"]) {
+      test(`shows what could not be loaded in the middle of the page (${story})`, ({ page }) => standsInTheMiddle(page, story));
     }
     test("announces a failed workbook open and keeps keyboard recovery available after Retry", recoverFailedWorkbookOpenByKeyboard);
   });
