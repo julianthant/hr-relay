@@ -107,11 +107,7 @@ it("describes the selected OnBase filing option in a PDF dry run without promisi
   ]);
 });
 
-it.each([
-  { name: "a stored message without a mark still uses the earlier PDF", kept: false, marked: false, batch: ["earlier.pdf"] },
-  { name: "a marked message without a PDF has none", kept: false, marked: true, batch: undefined },
-  { name: "a marked message uses only the PDF it kept", kept: true, marked: true, batch: ["kept.pdf"] },
-])("chooses the PDFs of a start: $name", ({ kept, marked, batch }) => {
+function chosenPdfs({ kept, marked }: Readonly<{ kept: boolean; marked: boolean }>) {
   const storage = assistantM1HistoryFixture({ now: at, acceptedAt: at });
   onTestFinished(() => storage.database.close());
   const conversationId = storage.create();
@@ -132,8 +128,19 @@ it.each([
   };
   send(["earlier.pdf"], false)();
   const settle = send(kept ? ["kept.pdf"] : [], marked);
-  expect(batchNames()).toEqual(batch);
+  const chosen = batchNames();
   settle();
   send([], false);
-  expect(batchNames()).toEqual(batch);
+  return { chosen, afterNextMessage: batchNames() };
+}
+
+it("chooses no PDF for a message that lost its only PDF, nor for the message after it", () => {
+  expect(chosenPdfs({ kept: false, marked: true })).toEqual({ chosen: undefined, afterNextMessage: undefined });
+});
+
+it.each([
+  { name: "a stored message without a mark uses the earlier PDF", kept: false, marked: false, pdfs: ["earlier.pdf"] },
+  { name: "a marked message uses only the PDF it kept", kept: true, marked: true, pdfs: ["kept.pdf"] },
+])("chooses the PDFs of a start: $name", ({ kept, marked, pdfs }) => {
+  expect(chosenPdfs({ kept, marked })).toEqual({ chosen: pdfs, afterNextMessage: pdfs });
 });
