@@ -46,7 +46,7 @@ Employee names and job numbers appear in Records and its downloads.
 
 ## Intake
 
-Intake turns a roster into runs in three steps:
+Intake turns a roster into runs in a dialog with three steps. Its address reopens it after a reload:
 
 1. **Columns:** choose the sheet and header row, match columns to fields, then **Check rows**.
 2. **Rows:** **Rejected** lists each refused row with its value and reason, and **All** lists every row.
