@@ -94,6 +94,7 @@ it("shows Retry in a row as an icon at the right end, named Retry", async () => 
 it("keeps the words of any other action in a row", async () => {
   const host = await mount(createElement(FailureNotice, { form: "row", sentence: "Already in the queue", action: button("Go to queue") }));
   assert.equal(named(host, "Go to queue").dataset["variant"], "link");
+  assert.ok(named(host, "Go to queue").previousElementSibling?.classList.contains("flex-1"));
 });
 
 it("fills an empty page with an icon, one line and a button that says Retry", async () => {

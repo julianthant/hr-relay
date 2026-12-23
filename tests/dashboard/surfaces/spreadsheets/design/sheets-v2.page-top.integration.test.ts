@@ -179,7 +179,7 @@ it('caps a long menu at 280px and scrolls the rest', async () => {
 it('mentions the tag filter in the no-match text only while one is set', async () => {
   await openLibrary();
   await type(host.querySelector<HTMLInputElement>('input[aria-label="Search spreadsheets"]'), 'zzz');
-  assert.match(host.textContent ?? '', /No spreadsheets match/u);
+  assert.match(host.textContent ?? '', /No spreadsheets match(?!\.)/u);
   assert.doesNotMatch(host.textContent ?? '', /clear the tag filter/u);
 });
 
