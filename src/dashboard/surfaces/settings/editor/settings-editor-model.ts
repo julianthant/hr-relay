@@ -183,7 +183,7 @@ export function useEditableSettings(input: EditorInput) {
   const submit = (): void => { if (!discardPendingRef.current && ready && !busy.current && document !== undefined) save(document); };
   const autosave = useEffectEvent(submit);
   useEffect(() => {
-    if (discardPending || !ready || savingPaths.length > 0) return;
+    if (discardPending || !ready || savingPaths.length > 0 || saveAtOnce.current === "when-left") return;
     if (saveAtOnce.current) { autosave(); return; }
     const timer = window.setTimeout(() => autosave(), 700);
     return () => window.clearTimeout(timer);

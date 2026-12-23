@@ -1,12 +1,12 @@
 import { Calendar as HeroCalendar, RangeCalendar as HeroRangeCalendar } from "@heroui/react";
 import type { CalendarDate } from "@internationalized/date";
 
-export function Calendar({ label, value, onChange, minValue, maxValue, autoFocus }: {
-  label: string; value?: CalendarDate | null; onChange?: (date: CalendarDate) => void;
+export function Calendar({ label, value, focusedValue, onChange, minValue, maxValue, autoFocus }: {
+  label: string; value?: CalendarDate | null; focusedValue?: CalendarDate | undefined; onChange?: (date: CalendarDate) => void;
   minValue?: CalendarDate; maxValue?: CalendarDate; autoFocus?: boolean;
 }) {
   return <HeroCalendar aria-label={label} className="ds-calendar" {...(autoFocus !== undefined ? { autoFocus } : {})}
-    {...(value !== undefined ? { value } : {})} {...(onChange ? { onChange } : {})}
+    {...(value !== undefined ? { value } : {})} {...(focusedValue ? { defaultFocusedValue: focusedValue } : {})} {...(onChange ? { onChange } : {})}
     {...(minValue ? { minValue } : {})} {...(maxValue ? { maxValue } : {})}>
     <HeroCalendar.Header>
       <HeroCalendar.YearPickerTrigger>
