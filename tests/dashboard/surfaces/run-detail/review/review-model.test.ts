@@ -90,6 +90,19 @@ it("names why an unasserted record's identity is not confirmed and lists it as a
   assert.equal(confirmed.record.unconfirmed, undefined);
 });
 
+it("marks blocking and illegible answers at their field", () => {
+  const page = ocrReviewPageFixture();
+  assert.ok(page.ocr);
+  const { fields } = page.ocr.revision.records[0];
+  const [blocking, illegible] = fields.answers.map(answer => answer.path);
+  Object.assign(fields, { blockingPaths: [blocking], answers: fields.answers.map(answer => answer.path === illegible ? { state: "absent", path: illegible, reason: "illegible" } : answer) });
+  const { record } = ocrReviewCards(page, () => "/source")[0];
+  const problems = record.fields.filter(field => field.problem !== undefined);
+  assert.deepEqual(record.warnings, []);
+  assert.equal(problems.length, 2);
+  assert.deepEqual(Object.fromEntries(problems.map(field => [field.key, field.problem])), { [blocking]: "Needs review", [illegible]: "Illegible" });
+});
+
 it.each(["explicit", "same-as-employee"] as const)("keeps the reviewed %s address on a phone-only correction and reopen", kind => {
   const page = ocrReviewPageFixture();
   assert.ok(page.ocr);
@@ -190,4 +203,11 @@ it("keeps contact address review and corrections out of Oath records", () => {
   assert.equal(card.record.fields.some(field => field.kind === "contact-address-mode"), false);
   assert.equal(approvalSummary(page.ocr, {}).selectedCount, 1);
   assert.throws(() => correctedOcrRecord(page, record.recordId, { "contactAddress.kind": "explicit" }), /RUN_REVIEW_FIELD_UNAVAILABLE/u);
+});
+
+it("keeps a line of its own for a blocking answer that has no field on the card", () => {
+  const page = ocrReviewPageFixture();
+  assert.ok(page.ocr);
+  Object.assign(page.ocr.revision.records[0].fields, { blockingPaths: ["employee.unlisted"] });
+  assert.deepEqual(ocrReviewCards(page, () => "/source")[0].record.warnings, ["employee.unlisted needs review"]);
 });

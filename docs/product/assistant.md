@@ -23,6 +23,10 @@ The example uses sample data from `npm run dashboard -- --seeded`.
    planner.
 6. A read-only session can start directly and shows a Stop control.
 
+A message I send while an answer is running waits as Queued. The answer takes it in after its current
+step and goes on with everything it already found. If the answer ends first, my message starts the next
+one. Relay handles a check of sheet rows or a request to change something, such as a setting, separately.
+
 ## Ask about an open sheet
 
 In Spreadsheets, I open a sheet and choose the floating Assistant button. The Assistant opens
@@ -80,9 +84,11 @@ saved to the library and never become message attachments. Attaching a file chec
 and size. Send uploads the files, then sends the message. A file that is gone at Send is left out
 without a notice, and the sent message lists only the files that went. The send carries a mark
 that a file was left out, without its name, and the model never sees the mark. From that message on, the Assistant
-reads only files sent with it or after it, and a new start never takes an earlier PDF instead. Such a
-message never counts as a yes, as "include them anyway" or as Retry: an open proposal closes, none of
-its rows start, and the Assistant replies to the text as to any other message. When a file cannot be
+reads only files sent with it or after it, and a new start never takes an earlier PDF instead.
+If I attach a file or a file is left out, my message closes any open proposal. It cannot confirm a
+worksheet check, approve a run, include skipped rows or retry a plan. If I later say "Retry", Relay
+asks again before running any remaining step that needed my earlier approval.
+A PDF step stops instead, and I ask for the new file in a new message. When a file cannot be
 read or is refused, one line names it and nothing is sent. Files cannot be removed while a send is in progress, but a running
 reply can still be stopped. If the chat closes during the upload, a notice says that the message was
 not sent. If uploaded files expired, the same Send uploads them again once.
@@ -109,7 +115,8 @@ catalog text.
 - I connect ChatGPT in **Settings → General** and manage university setup in **Settings → Account**.
   The Assistant reads booleans, numbers and whether a setting is set. It edits an ordinary setting
   only when I name it and the change. Starts still require the workflow's readiness checks.
-- With Full access on in General settings, a turn can directly start a supported dry run.
+- With Full access on in General settings, a turn can directly start a supported dry run. After you turn it off, messages
+  you already sent ask first, even if you turn it on again.
 
 ## What it can do per workflow
 
