@@ -6,6 +6,8 @@ import { assertShutdownResourcesClosed } from "../../../../src/backend/storage/m
 import { CommandResultSchema, WorkerBrowserCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { WORKER_REQUEST_DEADLINE_MS } from "../../../../src/models/run/worker-control.js";
 import { resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { operatorAuthority } from "../../../../src/backend/app/composition/dashboard/operator-projection.js";
+import { sqliteRunReader } from "../../../support/helpers/canonical-run-reader.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKER_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import {
@@ -100,6 +102,22 @@ describe("Mark as failed on a waiting save", () => {
     assert.equal(harness.kernel.execute(resolutionCommand("fail-read-back", target, {})).state, "applied");
     await harness.resume();
     assertEndedUnresolved(harness, intent, events);
+  });
+
+  it("reports the save as unresolved after the run ended, as Delete refuses it", async () => {
+    const { harness, intent, target, events } = await lostSave();
+    const { database, clock, kernel } = harness;
+    const authority = operatorAuthority({ database, reader: sqliteRunReader(database, clock), descriptors: { resolve: () => writeFixtureDescriptor } });
+    assert.equal(kernel.execute(resolutionCommand("fail-read-back", target, {})).state, "applied");
+    await harness.resume();
+    const ended = assertEndedUnresolved(harness, intent, events);
+    assert.equal(authority.writeUnresolved?.(WRITE_FIXTURE_RUN_ID), true);
+    const later = randomUUID();
+    harness.enqueue(later, 2);
+    assert.equal(authority.writeUnresolved?.(later), false);
+    const refused = kernel.execute({ commandId: randomUUID(), requestedAt: WRITE_FIXTURE_NOW, requestedBy: "local-operator", source: "dashboard",
+      family: "run", type: "delete", target: { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: ended.version } });
+    assert.ok(refused.state === "rejected" && refused.code === "policy-refused", JSON.stringify(refused));
   });
 
   it("offers Mark as failed last and names what the operator must finish", async () => {

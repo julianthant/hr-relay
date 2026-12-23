@@ -210,7 +210,8 @@ Its single footer also uses `FooterActions` for the explicitly selected person's
 served revision. An accessible person/attempt name and tooltip identify the action scope. With no
 person selected it exposes no run action; it never chooses a representative or claims a batch mutation. Cancel,
 Pause/Resume, Rerun and Delete use their existing dialogs and command paths when
-served. There is no grouping toggle. Queue bands and the finished digest count drawn
+served. An ended run whose external write is unresolved serves no Retry, Rerun or Delete.
+There is no grouping toggle. Queue bands and the finished digest count drawn
 rows; status-filter controls, calendar and Analytics retain their run-based populations.
 
 An operation can carry record-member presentation separately from native member counts. Each record
