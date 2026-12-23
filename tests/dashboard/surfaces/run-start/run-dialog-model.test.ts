@@ -262,7 +262,10 @@ describe("useRunDialogMachine", () => {
         loadSource: () => Promise.reject(new Error("unused")), restoreSource: () => {},
         requestPlan: request => { calls.push(`plan ${String(request.dryRun)}`); return Promise.resolve(plan(PLAN_A)); },
         checkWarnings: () => Promise.reject(new Error("unused")),
-        submit: submitted => { calls.push(`submit ${submitted.target.startPlanId}`); return Promise.resolve(outcome); },
+        submit: submitted => {
+          calls.push(`submit ${submitted.target.startPlanId}`);
+          return Promise.resolve(outcome);
+        },
         feedback: settled => calls.push(`feedback ${settled.kind}`),
         applied: (workflowId, count) => calls.push(`applied ${workflowId} ${String(count)}`),
         closeDialog: () => calls.push("close"), refusalToast: () => calls.push("toast"),

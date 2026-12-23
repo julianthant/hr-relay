@@ -22,7 +22,7 @@ async function readCommandJson(request: HonoRequest): Promise<unknown> {
   }
 }
 
-function registerCommandResultReads(app: DashboardApp, deps: CommandsRouteDeps): void {
+export function registerCommandResultReads(app: DashboardApp, deps: Pick<CommandsRouteDeps, "workerCommandResult" | "resumeCommandResult" | "startCommandResult">): void {
   app.get("/api/v1/worker-commands/:commandId", c => {
     const { commandId } = CommandPathSchema.parse(c.req.param());
     if (deps.workerCommandResult === undefined) throw new Error("worker-command-result-unavailable");
@@ -70,8 +70,6 @@ export function registerCommandsRoutes(app: DashboardApp, deps: CommandsRouteDep
     const status = result.state === "conflict" ? 409 : result.state === "rejected" ? 422 : 200;
     return c.json(result, status);
   });
-
-  registerCommandResultReads(app, deps);
 
   app.post("/api/v1/commands/bulk", async (c) => {
     const body = await readCommandJson(c.req);

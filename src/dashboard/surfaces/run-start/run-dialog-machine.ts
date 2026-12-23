@@ -56,7 +56,9 @@ function runEffect(machine: Machine, fx: RunDialogEffects, effect: RunDialogEffe
         (caught: unknown) => dispatch(machine, { type: "plan-failed", request, message: messageOf(caught) }));
       break;
     }
-    case "submit": submit(machine, fx, effect); break;
+    case "submit":
+      submit(machine, fx, effect);
+      break;
     case "feedback": if (machine.outcome !== undefined) fx.feedback(machine.outcome);
       break;
     case "applied": fx.applied(effect.workflowId, effect.count, effect.workerStartup, effect.runId); break;

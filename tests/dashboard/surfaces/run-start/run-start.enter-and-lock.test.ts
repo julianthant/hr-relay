@@ -194,7 +194,12 @@ describe("a start whose command is held", () => {
     const replies: PromiseWithResolvers<CommandResult>[] = [];
     const dialog = await openFilled(kind, {
       submitStartPlan: async request => { sent.push(request); return planFor(request); },
-      executeCommand: command => { commands.push(command); const reply = Promise.withResolvers<CommandResult>(); replies.push(reply); return reply.promise; },
+      executeCommand: command => {
+        const reply = Promise.withResolvers<CommandResult>();
+        commands.push(command);
+        replies.push(reply);
+        return reply.promise;
+      },
     });
     assert.ok(openControls().length > 0, "the first page is open before the start");
     if (kind === "failed spreadsheets") assert.ok(openControls().some(name => /Retry/u.test(name)), "the failed read offers Retry before the start");

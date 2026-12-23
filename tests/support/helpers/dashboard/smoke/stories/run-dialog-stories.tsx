@@ -26,7 +26,9 @@ import { StoryFrame } from "./story-frame.js";
 
 const noop = () => undefined;
 
-function DialogScene({ client, rerun, catalog = RUN_DIALOG_CATALOG, workflowId = RUN_DIALOG_WORKFLOW }: { client: DashboardClient; rerun?: boolean; catalog?: typeof RUN_DIALOG_CATALOG; workflowId?: string }) {
+function DialogScene({ client, rerun, catalog = RUN_DIALOG_CATALOG, workflowId = RUN_DIALOG_WORKFLOW }: {
+  client: DashboardClient; rerun?: boolean; catalog?: typeof RUN_DIALOG_CATALOG; workflowId?: string;
+}) {
   return <StoryFrame><DashboardClientProvider client={client}><SceneBinding>
     <RunStartDialog open onOpenChange={noop} catalog={catalog} panelWorkflowId={workflowId} actorId={RUN_DIALOG_ACTOR}
       settingsFix={{ open: noop, duoNotSetUp: true }} {...(rerun === true ? { rerun: { source: RUN_DIALOG_RERUN_SOURCE } } : {})} />
