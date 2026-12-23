@@ -8,6 +8,7 @@ const pdf = (name: string, pageCount: number) => ({ name, mediaType: "applicatio
   for (let index = 0; index < pageCount; index++) document.addPage([100, 100]);
   return document.save();
 } });
+const old = pdf("old.pdf", 1);
 const first = pdf("scan-1.pdf", 1), second = pdf("scan-2.pdf", 2);
 const scans = [first, second, ...Array.from({ length: 8 }, (_, index) => pdf(`scan-${String(index + 3)}.pdf`, index + 3))];
 const start = (count: number) => ({ tool: "propose_workflow_start", args: { workflow: "emergency-contact", dryRun: false,
@@ -232,5 +233,17 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
     provider: [start(1)], check: asksForPdfs,
   }, {
     message: "File this as Emergency Contact. Skip OnBase.", approvalMode: "full-access", provider: [start(1)], check: asksForPdfs,
+  }],
+}, {
+  name: "A yes that lost its corrected PDF files nothing and closes the open proposal",
+  budget: { largestRequest: 1900, total: 7200 },
+  pdfRoster: "saved",
+  turns: [{
+    message: "File this as Emergency Contact. Skip OnBase.", uploads: [old], provider: [start(1), "Ready for review."],
+    check(observation) { assert.match(JSON.stringify(parts(observation)), /old\.pdf.*Reply yes to start this run/u); },
+  }, {
+    message: "do it", attachmentsLeftOut: true, repeatSend: true, provider: [start(1)], check: asksForPdfs,
+  }, {
+    message: "yes", provider: [start(1)], check: asksForPdfs,
   }],
 }];

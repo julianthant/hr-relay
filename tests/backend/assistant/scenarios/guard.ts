@@ -9,7 +9,6 @@ function parts({ envelope }: Observation) {
   return envelope.result.reply.parts;
 }
 
-// Round each observed GitHub Actions request budget up after adding 10%.
 export const guardScenarios: readonly AssistantScenario[] = [{
   name: "A filed document is named and skipped before yes",
   budget: { largestRequest: 1440, total: 1440 },
@@ -95,6 +94,30 @@ export const guardScenarios: readonly AssistantScenario[] = [{
       assert.ok(parts(observation).some(part => part.kind === "session"));
       assert.equal(observation.proposalStarts, 2);
     },
+  }],
+}, {
+  name: "Include them anyway sent with a file that was left out proposes nothing and closes the open proposal",
+  budget: { largestRequest: 1600, total: 4800 },
+  guard: { previous: [filed] },
+  turns: [{
+    message: "Start Separations for 4502 and 4503.",
+    provider: [start(["4502", "4503"])],
+    check(observation) {
+      assert.match(JSON.stringify(parts(observation)), /4502.*Reply yes to file it/u);
+      assert.equal(observation.proposalStarts, 0);
+    },
+  }, {
+    message: "Include them anyway",
+    attachmentsLeftOut: true,
+    provider: ["Which documents should I include?"],
+    check(observation) {
+      assert.deepEqual(parts(observation), [{ kind: "text", runs: [{ kind: "plain", text: "Which documents should I include?" }] }]);
+      assert.equal(observation.proposalStarts, 0);
+    },
+  }, {
+    message: "yes",
+    provider: ["There is no open proposal."],
+    check(observation) { assert.equal(observation.proposalStarts, 0); },
   }],
 }, {
   name: "Failed preflight replaces yes and an immediate yes starts nothing",
