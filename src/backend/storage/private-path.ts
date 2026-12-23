@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, renameSync, writeFileSync, type BigIntStats } from "node:fs";
+import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, renameSync, writeFileSync, type BigIntStats, type Stats } from "node:fs";
 import { dirname } from "node:path";
 import { createRequire } from "node:module";
 import { NATIVE_BRIDGE_VERSION, assertWindowsNoReparse, assertWindowsPrivateParent, createWindowsPrivateDirectory, flushWindowsPath, windowsPrivatePathRejects } from "./windows-private-path.js";
@@ -66,19 +66,31 @@ export function syncPrivateDescriptor(fd: number, mode?: WitnessSync): void {
   if (darwinWitness.fcntl(fd, F_FULLFSYNC) !== 0) throw new Error("witness-full-flush-refused");
 }
 
-export function fsyncPath(path: string, mode?: WitnessSync): void {
-  if (process.platform === "win32") { flushWindowsPath(path); return; }
-  const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+function withDescriptor(path: string, flags: number, use: (descriptor: number, stat: Stats) => void): void {
+  const descriptor = openSync(path, flags | constants.O_NOFOLLOW);
   let primary: { error: unknown } | undefined;
-  let descriptorIdentity: ReturnType<typeof fstatSync> | undefined;
+  let descriptorIdentity: Stats | undefined;
   try {
     descriptorIdentity = fstatSync(descriptor);
-    syncPrivateDescriptor(descriptor, mode);
+    use(descriptor, descriptorIdentity);
   } catch (error) { primary = { error }; }
   try { closeSync(descriptor); }
   catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error],
     { descriptor: { descriptor, ...(descriptorIdentity === undefined ? {} : { identity: descriptorIdentity }) } }); }
   if (primary !== undefined) throw primary.error;
+}
+
+export function fsyncPath(path: string, mode?: WitnessSync): void {
+  if (process.platform === "win32") { flushWindowsPath(path); return; }
+  withDescriptor(path, constants.O_RDONLY, descriptor => syncPrivateDescriptor(descriptor, mode));
+}
+
+export function makeOwnFilePrivate(path: string): void {
+  if (process.platform === "win32") return;
+  withDescriptor(path, constants.O_RDONLY | constants.O_NONBLOCK, (descriptor, stat) => {
+    if (!stat.isFile() || stat.nlink !== 1 || privatePathRejects(path, stat, "owner")) throw new Error("private-file-not-own");
+    if (privatePathRejects(path, stat, "file-0600")) fchmodSync(descriptor, 0o600);
+  });
 }
 
 export function writePrivateStage(path: string, bytes: Uint8Array, mode?: WitnessSync): void {

@@ -5,14 +5,18 @@ import { Hono } from "hono";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createCopyAssistantAccess } from "../../../../../src/backend/accounts/assistant-api-key-account.js";
 import type { ChatGptAccountAuthority } from "../../../../../src/backend/accounts/chatgpt-account-service.js";
+import { createDebugEventWriter } from "../../../../../src/backend/logs/debug-events.js";
 import type { DashboardApp } from "../../../../../src/backend/transports/http/routes/api-types.js";
 import { registerChatGptAccountRoutes } from "../../../../../src/backend/transports/http/routes/chatgpt-account.js";
+import { registerDebugResponses } from "../../../../../src/backend/transports/http/routes/debug-responses.js";
 import { systemClock } from "../../../../../src/rules/time/clock.js";
+import { debugTimelineFixture } from "../../../../support/helpers/backend/debug-timeline-fixture.js";
 
 const first = "synthetic-first-operator-key", second = "synthetic-second-operator-key";
 const model = "gpt-fixture";
 const inference = { model, reasoning: { effort: "medium" as const }, input: [{ role: "user" as const, content: "Say hello" }], tools: [] };
 const NO_KEY = { mode: "subscription", apiKeyAvailable: false }, USING_KEY = { mode: "api-key", apiKeyAvailable: true };
+const FILE_REFUSED = { apiKeyAvailable: false, apiKeyProblem: "CHATGPT_KEY_FILE_REFUSED" };
 let directory: string, keyFile: string;
 
 beforeEach(() => {
@@ -45,14 +49,15 @@ function provider(models: () => Response | Promise<Response> = () => Response.js
 function dashboard(fetchApi = provider()) {
   const access = createCopyAssistantAccess("development", () => {}, subscription(), { keyFile, fetch: fetchApi });
   if (access === undefined) throw new Error("development copy access was refused");
-  const app: DashboardApp = new Hono();
+  const app: DashboardApp = new Hono(), { records, repository } = debugTimelineFixture();
+  registerDebugResponses(app, createDebugEventWriter({ repository, clock: systemClock, build: "test" }));
   registerChatGptAccountRoutes(app, { clock: systemClock, assistantAccess: access });
   const change = (body: unknown, origin = "http://127.0.0.1") => app.request("http://127.0.0.1/api/v1/settings/chatgpt-account/assistant-key", { method: "POST",
     headers: { host: "127.0.0.1", origin, "content-type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) });
   const save = (key: string) => change({ action: "save", key });
   const remove = () => change({ action: "remove" });
   const status = async () => (await app.request("/api/v1/settings/chatgpt-account")).text();
-  return { access, change, save, remove, status };
+  return { access, change, save, remove, status, records };
 }
 
 it("saves, replaces and removes a key without a restart and never serves it", async () => {
@@ -136,6 +141,23 @@ it.each([
   expect(fetchApi).not.toHaveBeenCalled();
 });
 
+it.each([
+  ["a key the provider refused", { action: "save", key: second }, "CHATGPT_KEY_REFUSED"],
+  ["a body that is not JSON", `{"action":"save","key":"${second}`, "CHATGPT_KEY_REFUSED"],
+])("keeps the key out of the event log after %s", async (_name, body, code) => {
+  const { change, records } = dashboard(provider(() => Response.json({ error: { message: second } }, { status: 401 })));
+  expect((await change(body)).ok).toBe(false);
+  expect(records.map(record => record.payload)).toMatchObject([{ kind: "debug", event: { category: "http", code } }]);
+  expect(JSON.stringify(records)).not.toContain(second);
+});
+
+it("refuses a turn whose authority it did not issue", async () => {
+  const { access, save } = dashboard();
+  await save(first);
+  const { authority } = await access.account.listAssistantModels();
+  await expect(access.account.inferAssistant(inference, undefined, undefined, { ...authority })).rejects.toMatchObject({ code: "CHATGPT_AUTH_INVALID" });
+});
+
 it("refuses another origin before it reads the key", async () => {
   const fetchApi = provider(), { change } = dashboard(fetchApi);
   expect((await change({ action: "save", key: first }, "http://example.com")).status).toBe(403);
@@ -167,13 +189,28 @@ it("keeps the other dashboard's key when it changed during the check", async () 
   expect(readFileSync(keyFile, "utf8")).toBe(`OPENAI_API_KEY=${first}\n`);
 });
 
-it("refuses key turns when the saved file stops being private", async () => {
-  const { access, save } = dashboard();
+it("refuses key turns and saves when the saved file stops being private, and removes that key", async () => {
+  const { access, save, remove } = dashboard();
   await save(first);
   rmSync(keyFile);
   writeFileSync(keyFile, `OPENAI_API_KEY=${first}\n`, { mode: 0o644 });
-  expect(access.read()).toEqual({ mode: "api-key", apiKeyAvailable: false });
+  expect(access.read()).toEqual({ mode: "api-key", ...FILE_REFUSED });
   await expect(access.account.inferAssistant(inference)).rejects.toMatchObject({ code: "CHATGPT_AUTH_UNAVAILABLE" });
   const refused = await save(second);
-  expect(await refused.json()).toMatchObject({ code: "CHATGPT_KEY_UNSAVED" });
+  expect(await refused.json()).toMatchObject({ code: "CHATGPT_KEY_FILE_REFUSED" });
+  expect(await (await remove()).json()).toEqual(NO_KEY);
+  expect(existsSync(keyFile)).toBe(false);
+});
+
+it("tells a key file it cannot use or edit apart from no saved key", async () => {
+  const text = `OPENAI_API_KEY="${first}\n${second}"\n`;
+  writeFileSync(keyFile, text, { mode: 0o600 });
+  const fetchApi = provider(), { save, remove, status } = dashboard(fetchApi);
+  expect(JSON.parse(await status())).toMatchObject({ assistantAccess: { mode: "subscription", ...FILE_REFUSED } });
+  expect(await (await save(second)).json()).toMatchObject({ code: "CHATGPT_KEY_FILE_REFUSED" });
+  expect(fetchApi).not.toHaveBeenCalled();
+  const kept = await (await remove()).text();
+  expect(JSON.parse(kept)).toMatchObject({ code: "CHATGPT_KEY_NOT_REMOVED" });
+  expect(kept).not.toContain(first);
+  expect(readFileSync(keyFile, "utf8")).toBe(text);
 });

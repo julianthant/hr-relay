@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { readdirSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual, parseEnv } from "node:util";
 import { noSymlinkAncestry, PrivateFileReadTransitionError, readPrivateFile, removeExactPath, sameDirectory, statDirectory } from "../storage/configuration/credential-safe-file.js";
-import { createPrivateDirectory, fsyncPath, replacePrivateFile, writePrivateStage } from "../storage/private-path.js";
+import { createPrivateDirectory, fsyncPath, makeOwnFilePrivate, replacePrivateFile, writePrivateStage } from "../storage/private-path.js";
 import { hasUnprovedSourceClosure } from "../storage/source-closure.js";
 
 const KEY_NAME = "OPENAI_API_KEY";
-const KEY_LINE = /^[^\S\r\n]*(?:export[^\S\r\n]+)?OPENAI_API_KEY[^\S\r\n]*=/u;
+const KEY_LINE = /^([^\S\r\n]*(?:export[^\S\r\n]+)?)OPENAI_API_KEY[^\S\r\n]*=/u;
 const STAGE_NAME = /^\.openai-api-key\.[0-9a-f-]{36}\.tmp$/u;
 const MAX_BYTES = 8192;
 const READ_ATTEMPTS = 3;
@@ -65,10 +65,11 @@ function withKeyLine(text: string, key: string | undefined): string {
   assertKeyLinesEditable(text, current);
   let placed = false;
   const lines = current.flatMap(line => {
-    if (!KEY_LINE.test(line)) return [line];
+    const prefix = KEY_LINE.exec(line)?.[1];
+    if (prefix === undefined) return [line];
     if (entry === undefined || placed) return [];
     placed = true;
-    return [`${entry}${/\r?\n$/u.exec(line)?.[0] ?? "\n"}`];
+    return [`${prefix}${entry}${/\r?\n$/u.exec(line)?.[0] ?? "\n"}`];
   });
   const kept = lines.join("");
   const next = placed || entry === undefined ? kept : `${kept}${kept === "" || kept.endsWith("\n") ? "" : "\n"}${entry}\n`;
@@ -119,6 +120,7 @@ export function writeApiKey(path: string, key: string | undefined): void {
   if (key === undefined && !noSymlinkAncestry(directory, new Map())) return;
   prepareDirectory(directory);
   clearStages(directory);
+  if (key === undefined && existsSync(path)) makeOwnFilePrivate(path);
   const before = readKeyFile(path);
   const text = before === undefined ? "" : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(before.bytes);
   const next = withKeyLine(text, key);
