@@ -11,6 +11,7 @@ export type CheckRuns<Result> = Readonly<{
 }>;
 export type CheckObservation<Row, Result> = Readonly<{ row: Row; run: RunRecord;
   result: Result | Readonly<{ state: "unavailable"; code: AssistantFailureCode }> }>;
+export type CheckProgress = NonNullable<AssistantM1ConversationWire["crossCheck"]>;
 export type CheckTurn = Readonly<{
   accepted: AssistantAcceptedTurn;
   start: ReturnType<typeof createAssistantSessionAuthorization>["start"] | undefined;
@@ -18,7 +19,7 @@ export type CheckTurn = Readonly<{
   stopped(): boolean;
   assertOwner(): void;
   assertCurrent(): void;
-  progress(read: (() => NonNullable<AssistantM1ConversationWire["crossCheck"]>) | undefined): void;
+  progress(read: (() => CheckProgress) | undefined): void;
 }>;
 export type CheckBatchInput<Row, Result> = Readonly<{
   rows: readonly Row[];

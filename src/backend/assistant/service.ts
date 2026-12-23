@@ -107,6 +107,7 @@ export type AssistantService = Pick<ReturnType<typeof createAssistantM1Service>,
 export interface AssistantM1ServiceOptions extends Omit<AssistantServiceOptions, "debugEvents"> {
   readonly history: () => AssistantM1HistoryRepository;
   readonly atomic?: <T>(work: () => T) => T;
+  readonly changed?: (conversationId: string) => void;
   readonly debugEvents: NonNullable<AssistantServiceOptions["debugEvents"]>;
   readonly proposals?: Pick<AssistantTypedProposals, "open" | "marks" | "supersede" | "issue" | "answer" | "needsYou">;
   readonly chains?: AssistantChains;
