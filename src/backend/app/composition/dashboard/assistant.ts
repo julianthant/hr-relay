@@ -91,6 +91,7 @@ function proposalPorts(options: AssistantOptions) {
 function composeProposals(options: AssistantOptions, common: ReturnType<typeof proposalPorts>) {
   const { database, service } = options, store = database.authority.assistantProposals;
   return createAssistantTypedProposals({ ...common, store, chainAnswerTurn: store.answerTurn, chainStore: options.chainStore,
+    chainHistory: database.authority.assistantHistory,
     saveDecision: (runId, checkId) => database.withAuthorityReadSnapshot(() => {
       service.owner();
       const run = liveAssistantRun(options.starts.runs, runId);

@@ -13,7 +13,7 @@ import { PreflightAdmissionRefusal } from "../../rules/preflight/preflight-admis
 import { AssistantReferenceError, createAssistantReferences, maskOperatorText } from "./references.js";
 import { AssistantAuthorizationError } from "./authorization.js";
 import { AssistantToolRefusal, type AssistantProposalDraft } from "./plugins/plugin.js";
-import { assistantProposalParts, isIncludeAnyway, isTypedYes } from "./typed-proposals.js";
+import { assistantProposalParts, changesFiles, isIncludeAnyway, isTypedYes } from "./typed-proposals.js";
 import { isChainRetry, type AssistantChains } from "./chains.js";
 import { answersProposal, CHECK_MODEL_TEXT, createCheckMemory, planWorksheetCheck, PROPOSAL_ENDED, PROPOSED_MODEL_TEXT } from "./worksheet-check-plan.js";
 import type { CheckStage } from "./worksheet-check-reply.js";
@@ -122,7 +122,7 @@ function plannedCheck(ctx: ReturnType<typeof turnOwner>) {
   const { options, checks, conversationId, history, now, owner, queued, request } = ctx;
   if (options.crossCheck === undefined) return undefined;
   const memory = checks.read(conversationId, owner);
-  const answerable = memory?.proposal !== undefined && queued?.mayAnswer !== false && request.attachmentsLeftOut !== true && latestMessage(ctx)?.id === memory.proposal.replyId;
+  const answerable = memory?.proposal !== undefined && queued?.mayAnswer !== false && !changesFiles(request) && latestMessage(ctx)?.id === memory.proposal.replyId;
   const plan = planWorksheetCheck(request, memory, answerable);
   if (plan !== undefined || memory?.proposal !== undefined || !answersProposal(request.message)) return plan;
   const latest = history.replay(conversationId, history.nextOrdinal(conversationId, now()), now()).at(-1);
@@ -151,8 +151,8 @@ function answerIntent(ctx: ReturnType<typeof prepareRequest>) {
   const { options, conversationId, queued, answerCommand, request, liveAnswers, messageId } = ctx;
   const open = options.proposals?.open(conversationId), shown = open?.snapshot;
   const lostAnswer = queued !== undefined && answerCommand(request.message) && liveAnswers.get(conversationId) !== messageId;
-  const mayAnswer = queued?.mayAnswer !== false && !lostAnswer && request.attachmentsLeftOut !== true;
-  const retryChain = mayAnswer && !request.attachments?.length && isChainRetry(request.message);
+  const mayAnswer = queued?.mayAnswer !== false && !lostAnswer && !changesFiles(request);
+  const retryChain = mayAnswer && isChainRetry(request.message);
   const typedYes = mayAnswer && options.proposals !== undefined && isTypedYes(request.message, shown);
   const includeAnyway = mayAnswer && options.proposals !== undefined && isIncludeAnyway(request.message);
   return { shown, lostAnswer, retryChain, typedYes, includeAnyway };
