@@ -135,3 +135,51 @@ it("keeps polling while a run is paused so row Resume follows retry availability
     assert.ok(reads >= 3);
   } finally { await act(async () => root.unmount()); vi.useRealTimers(); }
 });
+
+it("pauses its reads while the window is hidden and shows an update that finished meanwhile at once on return", async () => {
+  vi.useFakeTimers();
+  let visibility: DocumentVisibilityState = "visible";
+  const visible = vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
+  let reads = 0;
+  let update: "pending" | "installer-unavailable" = "pending";
+  const transport = createDashboardClient({ baseUrl: "http://fixture.test" });
+  const client = { ...transport, async applicationLifecycle() {
+    reads++;
+    return ApplicationLifecycleSchema.parse({ runtimeGeneration: 2, state: "ready", pause: "running", targets: [], update });
+  } };
+  const authority = {};
+  let result: ReturnType<typeof useApplicationLifecycle> | undefined;
+  function Probe() {
+    result = useApplicationLifecycle(client, authority);
+    return null;
+  }
+  const shown = () => result?.resource.state === "loaded" && result.resource.value.update;
+  const show = (next: DocumentVisibilityState) => act(async () => {
+    visibility = next;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  const root = createRoot(document.createElement("div"));
+  try {
+    await act(async () => root.render(createElement(Probe)));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    assert.equal(reads, 2);
+    await show("hidden");
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    assert.equal(reads, 2);
+    update = "installer-unavailable";
+    await show("visible");
+    assert.equal(reads, 3);
+    assert.equal(shown(), "installer-unavailable");
+    update = "pending";
+    await act(async () => result?.refresh());
+    const pending = reads;
+    await act(async () => root.unmount());
+    await show("visible");
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    assert.equal(reads, pending);
+  } finally {
+    await act(async () => root.unmount());
+    visible.mockRestore();
+    vi.useRealTimers();
+  }
+});
