@@ -126,7 +126,7 @@ describe("Separations composition with a reference spreadsheet", () => {
   const OMIT_KRONOS = [{ step: "kronos-timecard", facts: { lastDayWorked: "06/12/2026", separationDate: "06/19/2026" } }];
 
   async function composition(options: Readonly<{ documentEid?: string; searchOutcome?: PersonOrgSearchPageOutcome; beforeKualiFinalization?: () => void;
-    loseTermination?: () => boolean }> = {}) {
+    loseTermination?: () => boolean; personMissing?: () => boolean }> = {}) {
     const clock = manualClock(new Date(COMPOSITION_NOW));
     const kuali = createKualiFakeWorld({ actionId: COMPOSITION_ACTION_ID, documentNumber: COMPOSITION_DOCUMENT, displayedEid: COMPOSITION_EID });
     kuali.separationForm = { formType: KUALI_SEPARATION_FORM_TYPE, employeeName: COMPOSITION_DOCUMENT_NAME, eid: options.documentEid ?? COMPOSITION_EID, employeeType: "Student",
@@ -156,6 +156,9 @@ describe("Separations composition with a reference spreadsheet", () => {
             ucpath.events.push(`commit:${UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON}`);
             throw new Error("Synthetic lost UCPath submission");
           },
+          readJobSummary: async (input: Parameters<typeof person.readJobSummary>[0]) => options.personMissing?.() === true
+            ? { state: "employee-not-found" as const, emplId: input.emplId, observedMarker: "No matching values were found." }
+            : person.readJobSummary(input),
           searchPersonOrg: (input: typeof searches[number]) => {
             searches.push(input);
             const outcome = options.searchOutcome;
@@ -422,6 +425,26 @@ describe("Separations composition with a reference spreadsheet", () => {
     assert.deepEqual(c.nodeSpans(wrong, "pending-set"), [], "the run stops at the approval, before UCPath is touched");
     const bound = await c.execute(c.begin([], false, review(COMPOSITION_EID)));
     assert.ok(bound.lifecycle.state === "terminal" && bound.lifecycle.outcome === "done", JSON.stringify(bound.lifecycle));
+  });
+
+  it.each([
+    { answer: { decision: "approved", eid: COMPOSITION_EID, chosenFrom: "checked" }, label: "Approve match" },
+    { answer: { decision: "rejected", reason: "Rejected in Logs" }, label: "Reject match" },
+  ] as const)("keeps who answered the person review once it is $answer.decision", async ({ answer, label }) => {
+    let missing = true;
+    const c = await composition({ personMissing: () => missing });
+    const stopped = await c.execute(c.begin([], true));
+    assert.ok(stopped.lifecycle.state === "terminal" && stopped.lifecycle.outcome === "failed" && stopped.lifecycle.failureId !== undefined, JSON.stringify(stopped.lifecycle));
+    missing = false;
+    const selectedStepKeys = separationsDescriptor.timeline.map(step => step.key).filter(key => key !== "kronos-timecard");
+    const started = c.start({ operatorEmployeeId: COMPOSITION_EID }, [], true, { selectedStepKeys,
+      rerunSource: { runId: stopped.envelope.runId, expectedVersion: stopped.version, intent: "rerun", selectedStepKeys,
+        failureCorrection: { failureId: stopped.lifecycle.failureId, inputField: "operatorEmployeeId" } } });
+    assert.equal(c.parkedAt(await c.execute(started)), "identity-approval");
+    assert.equal(c.answerIdentity(started, answer).state, "applied");
+    const gate = GateDecisionWireSchema.parse(buildRunGate({ ...c.gateDeps, operatorName: () => "Fixture Operator" }, started.envelope.runId, undefined, c.current(started)));
+    assert.ok(gate.state === "resolved", JSON.stringify(gate));
+    assert.deepEqual(gate.answer, { optionId: answer.decision, label, at: gate.resolvedAt, actor: { kind: "person", name: "Fixture Operator" } });
   });
 
   it("skips identity approval when the document carries the Employee ID and the Kronos timecard is omitted", async () => {
