@@ -114,6 +114,9 @@ date produces Choose a valid date. Date changes clear the served run selection. 
 values use `state/served-clock.ts`, calibrated from the bootstrap server instant with monotonic
 browser time. A completed duration uses its terminal bound rather than advancing with now.
 While the window is hidden the clock ticks once a minute, which still moves the day at midnight.
+The browser's monotonic time stops while the computer sleeps. When the clock finds itself 5 seconds
+or more behind the browser's wall time, it reads the server instant again. A failed read keeps the
+old instant and is tried again when the window next becomes visible.
 
 `app/navigation/url-state.ts` is the single public route owner. Top-level coordinates include
 `day`, `run`, `section`, `start`, `intake`, `explore`, `activity`, and `settings`. `view` serializes

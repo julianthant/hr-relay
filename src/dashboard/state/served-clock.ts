@@ -3,6 +3,7 @@ import { systemClock } from "../../rules/time/clock.js";
 
 const SERVED_CLOCK_TICK_MS = 1000;
 const HIDDEN_CLOCK_TICK_MS = 60_000;
+const SLEEP_GAP_MS = 5000;
 
 export function deriveServedNow(servedInstant: string, sinceReceiptMs: number): string {
   const servedMs = Date.parse(servedInstant);
@@ -24,15 +25,33 @@ export interface ServedClock {
   readonly subscribe: (listener: () => void) => () => void;
 }
 
-export function createServedClock(servedInstant: string, tickMs: number = SERVED_CLOCK_TICK_MS): ServedClock {
+function servedReading(servedInstant: string) {
   const origin = systemClock.monotonicMs();
-  const now = (): string => deriveServedNow(servedInstant, systemClock.monotonicMs() - origin);
+  const wallOrigin = systemClock.nowMs();
+  const elapsed = () => systemClock.monotonicMs() - origin;
+  return {
+    now: () => deriveServedNow(servedInstant, elapsed()),
+    slept: () => systemClock.nowMs() - wallOrigin - elapsed() >= SLEEP_GAP_MS,
+  };
+}
+
+export function createServedClock(servedInstant: string, tickMs: number = SERVED_CLOCK_TICK_MS, readInstant?: () => Promise<string>): ServedClock {
+  let reading = servedReading(servedInstant);
+  let rereading: "idle" | "pending" | "failed" = "idle";
+  const now = (): string => reading.now();
   let current = now();
   const listeners = new Set<() => void>();
   let stop: (() => void) | undefined;
   const advance = (): void => {
     current = now();
     for (const listener of listeners) listener();
+    if (readInstant === undefined || rereading !== "idle" || !reading.slept()) return;
+    rereading = "pending";
+    void readInstant().then(instant => {
+      reading = servedReading(instant);
+      rereading = "idle";
+      if (stop !== undefined) advance();
+    }, () => { rereading = "failed"; });
   };
   return {
     now,
@@ -48,6 +67,7 @@ export function createServedClock(servedInstant: string, tickMs: number = SERVED
         };
         const visibilityChanged = () => {
           restart();
+          if (document.visibilityState === "visible" && rereading === "failed") rereading = "idle";
           advance();
         };
         restart();
