@@ -5,8 +5,8 @@ import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { DashboardClient } from "../client/index.js";
 import type { HeldNotificationStatus } from "../client/subscriptions/row-store.js";
 import type { NotificationItem, NotificationsState } from "../surfaces/notifications/notifications-view-model.js";
-import { clearAllNotices, clearNotice, type ClearedRows, type InboxAction, type InboxLive, type InboxRequest, type InboxSession } from "./inbox-commands.js";
-import { controlNotice, openNotice, readAllNotices, type NoticeNavigation } from "./inbox-control.js";
+import { clearAllNotices, clearNotice, type ClearedRows, type InboxLive, type InboxRequest, type InboxSession } from "./inbox-commands.js";
+import { openNotice, readAllNotices, type NoticeNavigation } from "./inbox-control.js";
 import { foldRows, inboxMessage, inboxProjection, notificationItem, notificationTargetMatches, shownRows } from "./inbox-rows.js";
 import type { RunModes } from "./notice-events.js";
 
@@ -17,7 +17,6 @@ export type InboxArrival = Readonly<{ sourceId: string; item: NotificationItem }
 export interface InboxWiring {
   readonly state: NotificationsState;
   readonly notice: string;
-  control(id: string, action: InboxAction): Promise<boolean>;
   canAct(id: string): boolean;
   canClear(id: string): boolean;
   readAll(): Promise<void>;
@@ -141,7 +140,6 @@ export function useInboxWiring({ client, enabled, binding }: { client: Dashboard
   return {
     state: inboxState(served, binding, { gone, cleared, modes }),
     notice: inboxNotice(served, enabled, [commandNotice, arrivals.notice]),
-    control: (id, action) => controlNotice(session, id, action),
     canAct: () => usable,
     canClear: () => clearsNow,
     clear: (...ids) => clearNotice(session, ids),

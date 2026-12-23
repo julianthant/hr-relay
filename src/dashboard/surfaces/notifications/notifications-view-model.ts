@@ -49,7 +49,6 @@ export function noticeTime(at: string, nowIso: string): string {
 export type NotificationPinned = Readonly<{ id: string; title: string; detail: string }>;
 export type NotificationsState = Readonly<{ state: "ready"; items: readonly NotificationItem[]; pinned: readonly NotificationPinned[] }>
   | Readonly<{ state: "loading" }> | Readonly<{ state: "unavailable"; reason: string }>;
-export type NotificationControl = "read" | "unread";
 export function withCommandNotices(state: NotificationsState, notices: readonly NotificationItem[]): NotificationsState {
   if (notices.length === 0) return state;
   return state.state === "ready" ? { ...state, items: [...notices, ...state.items] } : { state: "ready", items: notices, pinned: [] };

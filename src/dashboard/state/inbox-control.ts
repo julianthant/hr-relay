@@ -3,14 +3,14 @@ import type { NotificationCollectionTarget } from "../../models/notifications/no
 import type { CommandOutcome } from "../app/commands/command-executor.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { NotificationDestination, NotificationItem } from "../surfaces/notifications/notifications-view-model.js";
-import { executeNotification, heldAttempt, notificationCommand, ownsInbox, publishAction, usableInbox, type InboxAction, type InboxSession } from "./inbox-commands.js";
+import { executeNotification, heldAttempt, notificationCommand, ownsInbox, publishRead, usableInbox, type InboxSession } from "./inbox-commands.js";
 import { foldRows, inboxMessage, noticeTargetKey, notificationTargetMatches, shownRows, type ListedRow } from "./inbox-rows.js";
 
 type RowRevision = Readonly<{ notificationId: string; revision: number }>;
 
-function actionMembers({ live, modes }: InboxSession, row: ListedRow, action: InboxAction): readonly RowRevision[] {
+function readMembers({ live, modes }: InboxSession, row: ListedRow): readonly RowRevision[] {
   const { rows, cleared } = live.current;
-  const group = action === "read" ? foldRows(shownRows(rows ?? [], cleared), modes).find(members => members.includes(row)) ?? [] : [];
+  const group = foldRows(shownRows(rows ?? [], cleared), modes).find(members => members.includes(row)) ?? [];
   const repeats = group.flatMap(other => other.kind === "notification" && other !== row && other.readState !== "read" ? [{ notificationId: other.notificationId, revision: other.revision }] : []);
   const grouped = row.kind === "notification" ? row.group?.members : undefined;
   return [...(grouped ?? [{ notificationId: row.notificationId, revision: row.revision }]), ...repeats];
@@ -25,13 +25,13 @@ function heldNotice(session: InboxSession, members: readonly RowRevision[]): str
   return undefined;
 }
 
-async function sendActions(session: InboxSession, owner: DashboardCommandBinding, members: readonly RowRevision[], action: InboxAction): Promise<CommandOutcome | undefined> {
+async function sendReads(session: InboxSession, owner: DashboardCommandBinding, members: readonly RowRevision[]): Promise<CommandOutcome | undefined> {
   let outcome: CommandOutcome | undefined;
   for (const member of members) {
-    const command = notificationCommand(session, owner, `notification-${action}`,
+    const command = notificationCommand(session, owner, "notification-read",
       { notificationId: member.notificationId, actorId: session.request.scope.actorId, expectedVersion: member.revision });
     outcome = await executeNotification(session, owner, command, settled => {
-      publishAction(session, owner, action, settled);
+      publishRead(session, owner, settled);
       if (settled.kind === "conflict") session.refresh();
     });
     if (outcome.kind !== "confirmed") break;
@@ -45,26 +45,24 @@ function refreshReplacement({ live, request }: InboxSession, owner: DashboardCom
     && binding.scope.actorId === owner.scope.actorId && binding.scope.authority === owner.scope.authority) binding.authority.dayState.refresh();
 }
 
-export async function controlNotice(session: InboxSession, id: string, action: InboxAction): Promise<boolean> {
-  if (!usableInbox(session) || session.live.current.binding.scope.readOnlyReason !== undefined) return false;
+async function readNotice(session: InboxSession, id: string): Promise<void> {
+  if (!usableInbox(session) || session.live.current.binding.scope.readOnlyReason !== undefined) return;
   const { binding: owner, rows } = session.live.current;
   const row = rows?.find(row => row.notificationId === id);
   if (row === undefined || row.kind === "backfill-gap" || row.actorId !== session.request.scope.actorId) {
     session.notify(inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE"));
-    return false;
+    return;
   }
-  if (row.readOnlyHistory === true) return false;
-  const members = actionMembers(session, row, action);
+  if (row.readOnlyHistory === true) return;
+  const members = readMembers(session, row);
   const held = heldNotice(session, members);
   if (held !== undefined) {
     session.notify(held);
-    return false;
+    return;
   }
   session.notify(inboxMessage("NOTIFICATION_COMMAND_PENDING"));
-  const outcome = await sendActions(session, owner, members, action);
-  if (outcome === undefined) return false;
-  refreshReplacement(session, owner);
-  return ownsInbox(session) && outcome.kind === "confirmed";
+  const outcome = await sendReads(session, owner, members);
+  if (outcome !== undefined) refreshReplacement(session, owner);
 }
 
 export async function readAllNotices(session: InboxSession): Promise<void> {
@@ -85,7 +83,7 @@ export async function readAllNotices(session: InboxSession): Promise<void> {
   if (!usableInbox(session) || heldAttempt(session) !== undefined || target.actorId !== scope.actorId) return;
   const command = notificationCommand(session, owner, "notification-read-all", target);
   session.notify(inboxMessage("NOTIFICATION_COMMAND_PENDING"));
-  await executeNotification(session, owner, command, outcome => publishAction(session, owner, "read", outcome));
+  await executeNotification(session, owner, command, outcome => publishRead(session, owner, outcome));
 }
 
 export interface NoticeNavigation {
@@ -118,7 +116,7 @@ function openTarget(session: InboxSession, item: NotificationItem, target: Notif
       return;
     }
     opened();
-    if (row.kind !== "backfill-gap" && !item.read) void controlNotice(session, item.id, "read");
+    if (row.kind !== "backfill-gap" && !item.read) void readNotice(session, item.id);
   }, refused, { current, ignored });
 }
 

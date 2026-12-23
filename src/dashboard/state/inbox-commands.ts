@@ -6,11 +6,9 @@ import type { CommandExecutionScope, CommandOutcome } from "../app/commands/comm
 import { attemptUnresolved } from "../app/commands/command-outcome.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { DashboardClient } from "../client/index.js";
-import type { NotificationControl } from "../surfaces/notifications/notifications-view-model.js";
 import { inboxMessage, type ListedRow } from "./inbox-rows.js";
 import type { RunModes } from "./notice-events.js";
 
-export type InboxAction = NotificationControl | "snooze" | "unsnooze";
 export type ClearedRows = ReadonlyMap<string, number>;
 type ClearEntry = readonly [string, number];
 type RowGroup = readonly ListedRow[];
@@ -49,15 +47,12 @@ export function usableInbox(session: InboxSession): boolean {
   return session.request.enabled && ownsInbox(session) && session.live.current.usable;
 }
 
-function receiptRow(row: ListedRow, action: InboxAction, revision: number, snoozeUntil: string | undefined): NotificationWire {
-  const readState = action === "read" || action === "unread" ? action : row.readState;
-  const snoozedUntil = action === "snooze" ? snoozeUntil : action === "unsnooze" ? undefined : row.snoozedUntil;
-  return NotificationWireSchema.parse({ ...row, revision, readState, snoozedUntil,
-    state: snoozedUntil === undefined ? readState : "snoozed",
-    ...(row.kind === "command" ? { priority: readState === "unread" && snoozedUntil === undefined } : {}) });
+function readRow(row: ListedRow, revision: number): NotificationWire {
+  return NotificationWireSchema.parse({ ...row, revision, readState: "read", state: row.snoozedUntil === undefined ? "read" : "snoozed",
+    ...(row.kind === "command" ? { priority: false } : {}) });
 }
 
-function overlayReceipt(session: InboxSession, evidence: unknown, action: InboxAction): void {
+function overlayRead(session: InboxSession, evidence: unknown): void {
   const { live, overlay } = session;
   const receipt = NotificationCommandReceiptSchema.parse(evidence);
   const revisions = new Map(receipt.changes.map(change => [change.notificationId, change.revision]));
@@ -65,7 +60,7 @@ function overlayReceipt(session: InboxSession, evidence: unknown, action: InboxA
     if (row.kind === "backfill-gap" || row.readOnlyHistory === true || row.actorId !== receipt.actorId
       || row.kind === "notification" && row.group !== undefined) return [];
     const revision = revisions.get(row.notificationId);
-    return revision === undefined || revision !== row.revision + 1 ? [] : [receiptRow(row, action, revision, receipt.snoozedUntil)];
+    return revision === undefined || revision !== row.revision + 1 ? [] : [readRow(row, revision)];
   });
   if (changed.length === 0) return;
   live.current = { ...live.current, rows: changed.reduce(upsertListedRow, live.current.rows ?? []) };
@@ -111,9 +106,9 @@ export function executeNotification(
     publish: outcome => { if (ownsInbox(session)) publish(outcome); } });
 }
 
-export function publishAction(session: InboxSession, owner: DashboardCommandBinding, action: InboxAction, outcome: CommandOutcome): void {
+export function publishRead(session: InboxSession, owner: DashboardCommandBinding, outcome: CommandOutcome): void {
   if (outcome.kind === "confirmed") {
-    overlayReceipt(session, outcome.readback, action);
+    overlayRead(session, outcome.readback);
     session.notify("");
     return;
   }

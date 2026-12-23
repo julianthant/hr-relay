@@ -40,7 +40,6 @@ function useLocalNotices(inbox: InboxWiring, recovery: readonly CommandRecoveryE
   const [cleared, setCleared] = useState<ReadonlySet<string>>(() => new Set());
   const notices = localNotices(recovery, commandResults, bulk).filter(notice => !cleared.has(notice.id));
   const ids = new Set(notices.map(notice => notice.id));
-  const mark = (id: string, isRead: boolean): void => setRead(previous => isRead ? withId(previous, id) : new Set([...previous].filter(entry => entry !== id)));
   return { ...inbox,
     state: withCommandNotices(inbox.state, notices.map(notice => read.has(notice.id) ? { ...notice, read: true } : notice)),
     open: (item, navigation) => {
@@ -48,17 +47,11 @@ function useLocalNotices(inbox: InboxWiring, recovery: readonly CommandRecoveryE
       else if (item.destination.kind === "none") navigation.refused(inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE"));
       else navigation.navigate(item.destination, () => {
         navigation.opened();
-        if (writable) mark(item.id, true);
+        if (writable) setRead(previous => withId(previous, item.id));
       }, navigation.refused, navigation);
     },
     canAct: id => ids.has(id) || inbox.canAct(id),
     canClear: id => writable && (ids.has(id) || inbox.canClear(id)),
-    control: async (id, action) => {
-      if (!writable) return false;
-      if (!ids.has(id)) return inbox.control(id, action);
-      if (action === "read" || action === "unread") mark(id, action === "read");
-      return true;
-    },
     readAll: async () => {
       if (!writable) return;
       setRead(previous => withId(previous, ...ids));

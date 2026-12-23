@@ -10,7 +10,8 @@ import { NotificationTargetSchema } from "../../../src/models/notifications/noti
 import { CommandIdSchema } from "../../../src/rules/identity/ids.js";
 import { NotificationCommandRequestSchema, CommandResultSchema } from "../../../src/rules/commands/commands.js";
 import { verifyShellCommandEffect } from "../../../src/dashboard/app/commands/command-dispatch.js";
-import { commandId, commandRow, ERROR, firstItem, harness, id, now, publication, row, runId, shownIds, tick, unmountInboxHarness } from "../../support/helpers/dashboard/inbox-wiring-harness.js";
+import { commandId, commandRow, ERROR, firstItem, harness, id, now, openItem, publication, row, runId, shownIds, tick,
+  unmountInboxHarness } from "../../support/helpers/dashboard/inbox-wiring-harness.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 afterEach(unmountInboxHarness);
@@ -79,7 +80,7 @@ it("takes a replacement snapshot whose storage group holds more members than a h
 it("keeps a confirmed readback over a later day snapshot frozen before the command, and yields once the day catches up", async () => {
   const h = await harness();
   const before = h.value.state.state === "ready" ? h.value.state.items : [];
-  await act(async () => { assert(await h.value.control(id, "read")); });
+  assert.deepEqual(await openItem(h.value), ["opened"]);
   assert.equal(firstItem(h.value).read, true);
   h.serveDay([row()]);
   await h.render();
@@ -92,13 +93,16 @@ it("keeps a confirmed readback over a later day snapshot frozen before the comma
 
 for (const replacement of ["actor", "client", "authority"] as const) it(`does not reconcile an old command into a replacement ${replacement}`, async () => {
   const h = await harness(), release = h.holdCommands();
-  let result: Promise<boolean> | undefined;
-  await act(async () => { result = h.value.control(id, "read"); });
+  assert.deepEqual(await openItem(h.value), ["opened"]);
+  assert.equal(h.commands.length, 1);
   const client = replacement === "client" ? { ...h.client } : h.client;
   const scope = { ...h.binding.scope, dayRequest: {}, client, ...(replacement === "actor" ? { actorId: "replacement-operator" } : {}), ...(replacement === "authority" ? { authority: {} } : {}) };
   await h.render(true, { ...h.binding, scope }, client);
-  await act(async () => { release(); await result; await new Promise(resolve => setTimeout(resolve, 0)); });
-  assert.deepEqual(h.requests, ["/api/v1/commands"]);
+  await act(async () => {
+    release();
+    for (let turn = 0; turn < 10; turn += 1) await tick();
+  });
+  assert.deepEqual(h.requests, [`/api/v1/notifications/${id}/target`, "/api/v1/commands"]);
   assert.equal(h.refreshes, 0);
   assert.equal(h.commands.length, 1);
 });
@@ -107,13 +111,15 @@ it("retains a lost collection response and blocks overlapping single-row or coll
   const h = await harness(); h.lose();
   await act(async () => h.value.readAll());
   const retained = h.binding.executor.retainedAttempts()[0]; assert.equal(retained.outcome?.kind, "uncertain");
-  await act(async () => { await h.value.readAll(); assert.equal(await h.value.control(id, "read"), false); });
+  await act(async () => h.value.readAll());
+  assert.deepEqual(await openItem(h.value), ["opened"]);
+  assert.equal(firstItem(h.value).read, false);
   assert.equal(h.commands.length, 1);
   assert.equal(h.binding.executor.retainedAttempts()[0].request.commandId, retained.request.commandId);
 });
 it("does not start read-all while an overlapping single-row response is unknown", async () => {
   const h = await harness(); h.lose();
-  await act(async () => h.value.control(id, "read"));
+  assert.deepEqual(await openItem(h.value), ["opened"]);
   await act(async () => h.value.readAll());
   assert.equal(h.commands.length, 1); assert.equal(h.commands[0].type, "notification-read");
 });

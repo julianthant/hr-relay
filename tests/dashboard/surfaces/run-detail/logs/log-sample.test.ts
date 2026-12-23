@@ -306,7 +306,8 @@ describe('compact run headers', () => {
     useRunWiring.mockReturnValue({ state: 'loaded', snapshot: { detail: { header: { title: 'Dry run' }, availableSections: ['logs'] }, logs: { dryRunPreview }, unavailableEvidence: [] } });
     projectRunLogs.mockReturnValue({ steps: [], timeline: [] });
     const listeners = new Set<(arrival: Arrival) => void>();
-    const inbox: InboxWiring = { state: { state: 'ready', items: [], pinned: [] }, notice: '', control: async () => true, canAct: () => true, canClear: () => true, readAll: async () => undefined, clear: async () => true, clearAll: async () => undefined, open: () => undefined,
+    const inbox: InboxWiring = { state: { state: 'ready', items: [], pinned: [] }, notice: '',
+      canAct: () => true, canClear: () => true, readAll: async () => undefined, clear: async () => true, clearAll: async () => undefined, open: () => undefined,
       onPublication: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } };
     const emissions: string[] = [];
     const session: { setOpen: (open: boolean) => void } = { setOpen: () => undefined };
