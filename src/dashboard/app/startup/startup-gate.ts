@@ -33,6 +33,10 @@ export function startupProblem(code: string, message?: string): string {
   }
 }
 
+function damagedRunOf(profile: PublicProfileState | undefined): string | undefined {
+  return profile?.state === "error" || profile?.state === "refused" ? profile.unreadableWriteRunId : undefined;
+}
+
 export function startupFailureSentence(profile: PublicProfileState | undefined, failed: boolean, refusal: string | undefined): string | undefined {
   if ((profile === undefined && failed) || (profile?.state === "error" && profile.code === "DASHBOARD_READ_FAILED")) {
     return "Relay couldn’t read the workspace status. Reload to check again.";
@@ -40,9 +44,8 @@ export function startupFailureSentence(profile: PublicProfileState | undefined, 
   if (profile?.state === "signed-out" && !profile.logoutIncomplete) {
     return startupProblem("PROFILE_AUTHORITY_UNAVAILABLE");
   }
-  if ((profile?.state === "error" || profile?.state === "refused") && profile.unreadableWriteRunId !== undefined) {
-    return unreadableSaveMessage("open the workspace", profile.unreadableWriteRunId);
-  }
+  const damagedRunId = damagedRunOf(profile);
+  if (damagedRunId !== undefined) return unreadableSaveMessage("open the workspace", damagedRunId);
   if (profile?.state === "error") return startupProblem(profile.code);
   if (refusal === undefined) return undefined;
   return startupProblem(refusal, profile?.state === "refused" ? profile.message : undefined);

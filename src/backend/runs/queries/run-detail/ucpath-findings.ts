@@ -72,7 +72,11 @@ export function retainedUcpathFindings(deps: RunDetailQueryDeps, run: RunRecord,
   const { node } = requireWriteResolutionBinding({ arm: "recovery-probe", descriptor, run, intent, repositories: canonical.database.authority });
   if (node.id !== target.nodeId) throw new LogIdentityRefusedError("UCPATH_FINDINGS_NODE_MISMATCH");
   const detail = projectUcpathFindings(parsed.data, rebuildCommitInput(canonical.database.authority, descriptor, node, { run, intent }));
-  return identity.implFingerprint === taskImplFingerprint(UcpathReadTransactionFindings) ? detail : { state: "unavailable" };
+  return currentFindings(identity.implFingerprint, detail);
+}
+
+function currentFindings(implFingerprint: string, detail: UcpathFindingsDetail): UcpathFindingsDetail {
+  return implFingerprint === taskImplFingerprint(UcpathReadTransactionFindings) ? detail : { state: "unavailable" };
 }
 
 type Check = NonNullable<CommandAuditRecord["parkedWriteCheck"]>;

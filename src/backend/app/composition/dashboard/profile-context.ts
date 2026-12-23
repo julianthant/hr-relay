@@ -18,7 +18,7 @@ import { requireRuntimeAdmission } from "../../../storage/admission/admission-id
 import { PROFILE_ONBOARDING_BROWSER_DIRECTORY } from "../../../storage/browser-root-contract.js";
 import { createBrowserRoots } from "../../../storage/browser-roots.js";
 import { ensureChildDirectory } from "../../../storage/configuration/credential-safe-file.js";
-import { unreadableWriteRun } from "../../../storage/sqlite/authority-errors.js";
+import { unreadableWriteRun } from "../../../storage/sqlite/unreadable-write-run.js";
 import { failureStatus } from "../../../transports/http/routes/failure-status.js";
 import { probePrimaryDisplay } from "../../host/primary-display.js";
 import { runtimeBranch } from "../../config/launch-workspace.js";

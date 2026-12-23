@@ -55,7 +55,8 @@ export function useProfileAccountActions(core: SessionCore, active: ActiveProfil
               else core.fail();
             });
           }
-          else if (failedState(value)) publish({ state: "refused", code: value.code, unreadableWriteRunId: value.unreadableWriteRunId,
+          else if (failedState(value)) publish({ state: "refused", code: value.code,
+            ...(value.unreadableWriteRunId !== undefined && { unreadableWriteRunId: value.unreadableWriteRunId }),
             ...(value.deletionRecorded && { recorded: value.deletionRecorded }) });
           else if (value.state === "cancelling") publish({ state: "uncertain", reason: "pending", ...(value.deletionRecorded && { recorded: true }) });
           else if (value.state === "signed-out" && value.logoutIncomplete) publish({ state: "uncertain", reason: "incomplete" });

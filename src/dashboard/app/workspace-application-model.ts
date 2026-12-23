@@ -20,13 +20,17 @@ function quitHeld(attempt: RetainedCommandAttempt): boolean {
   return attempt.request.type === "pause-all-and-quit" && (attemptUnresolved(attempt) || attempt.outcome?.kind === "confirmed");
 }
 
+function quitCheckOutcome(check: AsyncResource<QuitCheck> | undefined): { passed: boolean; problem?: string } {
+  if (check?.state === "failed") return { passed: false, problem: "Could not check the saves." };
+  if (check?.state !== "loaded") return { passed: false };
+  return "unreadableWriteRunId" in check.value ? { passed: false, problem: unreadableSaveMessage("quit", check.value.unreadableWriteRunId) } : { passed: true };
+}
+
 export function useWorkspaceApplication(lifecycle: ReturnType<typeof useApplicationLifecycle>, { executor, scope }: WorkspaceScope, execute: WorkspaceCommands["execute"], clock: WorkspaceDay["clock"]) {
   const [quitRequested, setQuitRequested] = useState(false);
   const [check, setCheck] = useState<AsyncResource<QuitCheck>>();
   const { readQuit } = lifecycle;
-  const unreadable = check?.state === "loaded" && "unreadableWriteRunId" in check.value ? check.value.unreadableWriteRunId : undefined;
-  const quitProblem = unreadable !== undefined ? unreadableSaveMessage("quit", unreadable)
-    : check?.state === "failed" ? "Could not check the saves." : undefined;
+  const { problem: quitProblem, passed } = quitCheckOutcome(check);
   const application = lifecycle.resource.state === "loaded" ? lifecycle.resource.value : undefined;
   const attempts = executor.retainedAttempts().filter(attempt => changesApplication(attempt, scope));
   const quitting = attempts.some(quitHeld) || application?.state === "quitting";
@@ -44,7 +48,7 @@ export function useWorkspaceApplication(lifecycle: ReturnType<typeof useApplicat
     window.addEventListener("keydown", requestQuit);
     return () => window.removeEventListener("keydown", requestQuit);
   }, [idle, readQuit]);
-  const quittable = idle && check?.state === "loaded" && quitProblem === undefined && application?.state === "ready"
+  const quittable = idle && passed && application?.state === "ready"
     && application.quitUnavailable !== true ? application : undefined;
   const quit = (): void => {
     if (quittable === undefined) return;
