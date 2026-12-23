@@ -348,6 +348,11 @@ function stagePreview(deps: PreviewDeps, services: PreviewServices, input: Previ
   } });
 }
 
+function reusableIntent({ source, durable, commitContract }: PreviewState): SettledIntent | undefined {
+  if (durable?.status !== "committed" && durable?.status !== "observed-present") return undefined;
+  return source === undefined || observedWithoutWrite(commitContract, durable) ? durable : undefined;
+}
+
 export async function executeTransactionPreview(
   deps: PreviewDeps, services: PreviewServices, context: WriteSequencerContext,
 ): Promise<TransactionDryRunPreview> {
@@ -355,10 +360,8 @@ export async function executeTransactionPreview(
   const state = readPreviewState(deps, services, input);
   const { source, durable, usesSamples, node, envelope, commitContract } = state;
   refuseUnsafePreview(state);
-  if ((durable?.status === "committed" || durable?.status === "observed-present")
-    && (source === undefined || observedWithoutWrite(commitContract, durable))) {
-    return previewFromDurable(deps, services, state, durable);
-  }
+  const reusable = reusableIntent(state);
+  if (reusable !== undefined) return previewFromDurable(deps, services, state, reusable);
   const mustProbe = !usesSamples && (source !== undefined || node.probePolicy === "always"
     || durable !== undefined || envelope.attempt > 1);
   if (!mustProbe) {
