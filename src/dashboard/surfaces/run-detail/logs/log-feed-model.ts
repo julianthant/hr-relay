@@ -1,4 +1,3 @@
-import type { RefCallback } from "react";
 import type { LogDecision } from "./log-decision-model.js";
 
 export type LogField = Readonly<{
@@ -24,7 +23,9 @@ export type LogScreenshot = Readonly<{
   system?: string;
 }>;
 
-export type LogDecisionCommand = Readonly<{ state: "pending" | "uncertain" | "refused" | "settled"; feedback?: string; replay?: () => void; watch?: RefCallback<HTMLElement> }>;
+export type LogDecisionCommand = Readonly<{ state: "pending" | "refused" | "settled"; feedback?: string }>;
+
+export type UnconfirmedAnswer = Readonly<{ feedback?: string; replay?: () => void }>;
 
 export type LogEntry = Readonly<{
   kind: "fields";

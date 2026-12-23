@@ -9,7 +9,7 @@ import type { RunLogSnapshot } from "../../../state/run-log-adapter.js";
 import type { DashboardActionHandler } from "../../shared/actions/actions.js";
 import { SYSTEM_NAME } from "../../../../models/dashboard/status-vocabulary.js";
 import { linkedRunEntries } from "../linked-runs-model.js";
-import { withoutRepeatedFacts, type LogDecisionCommand, type LogStep } from "./log-feed-model.js";
+import { withoutRepeatedFacts, type LogDecisionCommand, type LogStep, type UnconfirmedAnswer } from "./log-feed-model.js";
 import type { LogDecisionHandler } from "./log-feed.js";
 import { isCancelOption } from "./log-decision-model.js";
 import { claimedLogView, type ClaimedLogView } from "./duo-wait-model.js";
@@ -105,14 +105,6 @@ function placeCommand(steps: readonly LogStep[], entryId: string | undefined, co
   return placed ? { steps: marked, loose: undefined } : { steps, loose: command };
 }
 
-export type AnswerMark = "in-view" | "out-of-view";
-
-function answerMarkOf(command: RunResource["command"], placed: boolean, { seen, left }: Pick<ReturnType<typeof useWatchedNote>, "seen" | "left">): AnswerMark | undefined {
-  if (command?.state !== "uncertain" || !placed) return undefined;
-  if (!seen) return "out-of-view";
-  return left ? "in-view" : undefined;
-}
-
 function cancelRunOf(row: Row, writable: boolean, onAction: DashboardActionHandler | undefined, target: { runId: string; expectedVersion: number }) {
   const cancel = row.actions.find(action => action.kind === "command" && action.command === "cancel");
   return writable && cancel !== undefined && onAction !== undefined ? () => onAction(withoutConfirm(cancel), target) : undefined;
@@ -124,26 +116,6 @@ export function useFailedRefresh(runId: string, { state, snapshot }: Pick<RunRes
   const next = state === "failed" || kept ? runId : undefined;
   if (next !== failedRun) setFailedRun(next);
   return next !== undefined && snapshot !== undefined;
-}
-
-function useWatchedNote(commandId: string | undefined) {
-  const [seen, setSeen] = useState(false);
-  const [leftId, setLeftId] = useState<string>();
-  const watch = useCallback((node: HTMLElement | null) => {
-    if (node === null) return undefined;
-    setSeen(true);
-    const observer = new IntersectionObserver(entries => {
-      const inView = entries.at(-1)?.isIntersecting === true;
-      setSeen(inView);
-      if (!inView) setLeftId(commandId);
-    });
-    observer.observe(node);
-    return () => {
-      observer.disconnect();
-      setSeen(false);
-    };
-  }, [commandId]);
-  return { seen, left: commandId !== undefined && leftId === commandId, watch };
 }
 
 export function useRunCommands({ selection, resource, binding, onAction, steps }: {
@@ -160,10 +132,10 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
   const visibleSteps = useMemo(() => writable ? disableRetry(steps, blocked) : disableCommands(steps, rerun === undefined ? undefined : failure?.failureId),
     [steps, blocked, writable, rerun, failure?.failureId]);
   const { command, commandEntryId, replay } = resource;
-  const { seen, left, watch } = useWatchedNote(command?.envelope.commandId);
-  const shown = useMemo(() => placeCommand(visibleSteps, commandEntryId, command === undefined ? undefined
-    : { state: command.state, feedback: command.feedback, replay, watch: command.state === "uncertain" ? watch : undefined }),
-    [visibleSteps, commandEntryId, command, replay, watch]);
+  const unconfirmed = useMemo((): UnconfirmedAnswer | undefined => command?.state === "uncertain" ? { feedback: command.feedback, replay } : undefined, [command, replay]);
+  const shown = useMemo(() => placeCommand(visibleSteps, commandEntryId, command === undefined || command.state === "uncertain" ? undefined
+    : { state: command.state, feedback: command.feedback }),
+    [visibleSteps, commandEntryId, command]);
   const decide = useCallback<LogDecisionHandler>((id, option, answer) => {
     if (failure?.failureId === id) {
       if (option.send.via === "action" && option.send.actionKey === failure.retry?.key) rerun?.run();
@@ -179,7 +151,7 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
     if (retry !== undefined) void onAction?.(retry, { runId: row.runId, expectedVersion: row.rowRevision });
   }, [retry, onAction, row.runId, row.rowRevision]);
   return {
-    decide, navigationDecision: !writable && rerun !== undefined, steps: shown.steps, looseCommand: shown.loose, answerMark: answerMarkOf(command, shown.loose === undefined, { seen, left }),
+    decide, navigationDecision: !writable && rerun !== undefined, steps: shown.steps, looseCommand: shown.loose, unconfirmed,
     retry, retryRun, batchRetry, retryEnabled: writable && retryEnabledOf(resource, binding, onAction),
     cancelRun: cancelRunOf(row, writable, onAction, target),
   };

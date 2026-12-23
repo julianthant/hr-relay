@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 
 const WIDTHS = [1024, 1280, 1440] as const;
-const STATES = ["refreshing", "refresh-failed", "evidence-missing", "answer-in-view", "answer-out-of-view", "all-notices", "unconfirmed"] as const;
+const STATES = ["refreshing", "refresh-failed", "evidence-missing", "unconfirmed", "all-notices"] as const;
 const CONTROLS = ["Back to Emergency Contact batch", "Pause Alex Morgan", "Stop Alex Morgan", "Search logs", "More actions"] as const;
 
 async function controlsAt(page: Page) {
@@ -26,25 +26,39 @@ for (const width of WIDTHS) {
     }
   });
 
-  test(`every header notice reads without hovering at ${width}`, async ({ mount, page }) => {
+  test(`every notice reads without hovering at ${width}`, async ({ mount, page }) => {
     await page.setViewportSize({ width, height: 720 });
     await mount("run-panel/member/all-notices");
-    for (const words of ["Couldn't refresh logs", "Decision details unavailable", "Not confirmed"]) {
+    for (const words of ["Could not load logs", "Decision details unavailable", "Not confirmed yet."]) {
       const notice = page.getByText(words, { exact: true });
       await expect(notice).toBeInViewport({ ratio: 1 });
       expect(await notice.evaluate(node => node.scrollWidth <= node.clientWidth || getComputedStyle(node).display === "inline"), words).toBe(true);
     }
   });
 
-  test(`the log lines hold still when an unconfirmed answer scrolls out of view at ${width}`, async ({ mount, page }) => {
+  test(`the notices above the log lines share one steady row at ${width}`, async ({ mount, page }) => {
     await page.setViewportSize({ width, height: 720 });
-    await mount("run-panel/member/answer-in-view");
-    await expect(page.getByText("Not confirmed", { exact: true })).toBeHidden();
     const region = page.getByRole("region", { name: "Run logs", exact: true });
-    const before = await region.boundingBox();
-    await mount("run-panel/member/answer-out-of-view");
-    await expect(page.getByText("Not confirmed", { exact: true })).toBeVisible();
-    expect(await region.boundingBox()).toEqual(before);
+    const top = async (state: string) => {
+      await mount(`run-panel/member/${state}`);
+      const box = await region.boundingBox();
+      expect(box, state).not.toBeNull();
+      return box!.y;
+    };
+    const quiet = await top("loaded");
+    const failed = await top("refresh-failed");
+    expect(failed - quiet, "one short row").toBeLessThanOrEqual(48);
+    const header = page.locator("header", { has: page.getByRole("heading", { name: "Alex Morgan" }) });
+    expect((await header.boundingBox())?.height, "the header stays one line").toBeLessThanOrEqual(45);
+    const notice = page.getByRole("alert").filter({ hasText: "Could not load logs" });
+    const [alone, logs] = [await notice.boundingBox(), await region.boundingBox()];
+    expect(Math.abs(alone!.x + alone!.width / 2 - logs!.x - logs!.width / 2), "centered over the log lines").toBeLessThanOrEqual(1);
+    await top("all-notices");
+    const replay = page.getByRole("button", { name: "Replay exact decision", exact: true });
+    await region.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    await expect(replay).toBeInViewport({ ratio: 1 });
+    const [answer, below] = [await replay.boundingBox(), await notice.boundingBox()];
+    expect(below!.y, "two lines, never side by side").toBeGreaterThanOrEqual(answer!.y + answer!.height);
   });
 }
 

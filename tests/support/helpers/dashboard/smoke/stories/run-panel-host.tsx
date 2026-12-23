@@ -15,11 +15,13 @@ export const DECISION_READY = "[data-decision-state]";
 interface PanelProps {
   steps: readonly LogStep[];
   timeline: readonly LogTimelineStage[];
+  name?: string;
   status?: ReactNode;
   subtitle?: ReactNode;
   operator?: string;
   toolbar?: ReactNode;
   notices?: ReactNode;
+  logNotices?: ReactNode;
   refreshing?: boolean;
   headerActions?: ReactNode;
   linkedRuns?: readonly LinkedRunEntry[];
@@ -30,9 +32,9 @@ interface PanelProps {
   rerun?: { label: string; run: () => void };
 }
 
-function PanelStory({ steps, timeline, operator, status, subtitle, toolbar, notices, refreshing, headerActions, linkedRuns, rerun, content, trailingContent, timeNote, initialStepId }: PanelProps) {
-  const logPanel = <LogPanel title="Alex Morgan" steps={withInlineCaptures(steps)} timeline={timeline} onDecision={noop} onCancelRun={saveWaits(steps) ? undefined : noop}
-    header={{ status, subtitle, notices, refreshing, toolbar: <>{toolbar}{headerActions}</>, linkedRuns, rerun }} body={{ content, trailingContent, timeNote, initialStepId }} />;
+function PanelStory({ steps, timeline, name = "Alex Morgan", operator, status, subtitle, toolbar, notices, logNotices, refreshing, headerActions, linkedRuns, rerun, content, trailingContent, timeNote, initialStepId }: PanelProps) {
+  const logPanel = <LogPanel title={name} steps={withInlineCaptures(steps)} timeline={timeline} onDecision={noop} onCancelRun={saveWaits(steps) ? undefined : noop}
+    header={{ status, subtitle, notices, refreshing, toolbar: <>{toolbar}{headerActions}</>, linkedRuns, rerun }} body={{ notices: logNotices, content, trailingContent, timeNote, initialStepId }} />;
   return <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
     <div className="dashboard-queue-column" />
     <div className="dashboard-log-column">

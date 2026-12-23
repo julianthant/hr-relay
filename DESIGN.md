@@ -299,10 +299,11 @@ when it changes what the operator should do.
 - A failure of a list, page or panel is `FailureNotice`: a small triangle, one short sentence that says
   what failed and, without a button, one next step. The whole text shows and wraps, with no hover
   title. It can add one action and a dismiss X. A button replaces the step it repeats: Retry drops "Try
-  again." "Couldn't load logs." needs no step, because Relay retries by itself. "Couldn't load the
+  again." "Could not load logs" needs no step, because Relay retries by itself. "Couldn't load the
   review." has Retry, which only repeats the read; a final refusal has none. A warning, refusal or
   neutral fact is a `Banner`; only its icon carries the tone.
-- A failed refresh that keeps the loaded logs says "Couldn't refresh logs" under the run's title until the next good read.
+- A failed read of the logs says only "Could not load logs", centered: in its own row between the timeline strip and the log lines
+  until the next good read, or in the middle of the empty log area when nothing has loaded yet.
 - Show one notice for one cause. When a part of a page shows its own failure, the page shows none.
 - Nothing carries a read-only tag. A control that cannot be used is dimmed, and keeps its accessible
   reason where it has one.
@@ -478,7 +479,7 @@ Shared by every workflow's served Logs (`projectRunLogs`); display only, so evid
 - Show declared operator fields as aligned rows (label, eye or pencil icon, time, value). A value Relay failed to read reads "Couldn't read" in a muted danger tone.
 - Hide browser gestures whose label comes only from the UI registry; a gesture appears only through a declared operator label or field.
 - Hide task diagnostics: an info note with structured fields repeats the labelled rows. Warnings and errors still show.
-- Nothing sits between the timeline strip and the log lines. A notice about the run or its logs ("Couldn't refresh logs", "Decision details unavailable", why the run cannot start) is words on one line under the title, at every width. The Refreshing spinner takes no width, so no notice moves or shrinks a header control. A screenshot Relay cannot read is said where it would stand: "Screenshot unavailable." on its log line, and in the card of a review that offers no answers because of it.
+- One row between the timeline strip and the log lines holds two notices and stays while the lines scroll: an unconfirmed answer at the left, "Not confirmed yet." with Replay exact decision, and "Could not load logs" centered, on its own line below when both show. The row goes when neither shows. Any other notice about the run ("Decision details unavailable", why the run cannot start) is words on one line under the title, at every width. The Refreshing spinner takes no width, so no notice moves or shrinks a header control. A screenshot Relay cannot read is said where it would stand: "Screenshot unavailable." on its log line, and in the card of a review that offers no answers because of it.
 - The timeline strip sits under the header: one equal-width bar per planned step, labelled below. It shows the moment a worker claims the run, with the first step's heading, before any step logs; a queued run keeps Queued.
 - Leave stage state to the timeline strip: no Pending, In progress, Completed or Failed lines. Skipped keeps one line, "Skipped · Not needed for this run"; a wait or cancel keeps its line.
 - Never write a "<step> completed" line for a step with no rows.
@@ -519,7 +520,7 @@ Every manual choice or input is one `DecisionCard` (`surfaces/run-detail/logs/de
 - An unconfirmed write (parked, or uncertain after a restart) asks "Did the <record> save in <system>?". The note says what did not confirm and where to check. The dropdown offers "Saved in <system>" (preselected; with a number input when that system issues one) and "Not saved, <what Relay does next>".
 - An Emergency Contact batch is one parent run for the PDF plus one member run per person, each with its own log. The queue row is titled with the PDF file name ("Scan_0412.pdf") and shows the standard member list with each person's status; there is no summary line. A failed member’s Logs body shows the failure and Retry. A rejected value adds the fix-and-retry input. The parent log reads the document, records the approval and lists the records handed to members.
 - A cancel in progress is one line with a loading icon. It has no actions.
-- A refused answer is one `FailureNotice` line under the buttons of its own card, brought into view once when it arrives, and always a toast with the same sentence. Pending and "Not confirmed yet." stand beside the buttons; the header says "Not confirmed", before every other notice, while that card is out of view. A question that is still open never says its answer is confirmed: a sent answer reads "Answer sent.", and a finished check says what it found in the neutral tone, or "Checked. Still unclear." when it could not tell. The transcript does not change.
+- A refused answer is one `FailureNotice` line under the buttons of its own card, brought into view once when it arrives, and always a toast with the same sentence. Pending stands beside the buttons. "Not confirmed yet." stands only in the row above the log lines, never at the card. A question that is still open never says its answer is confirmed: a sent answer reads "Answer sent.", and a finished check says what it found in the neutral tone, or "Checked. Still unclear." when it could not tell. The transcript does not change.
 - Buttons are standard size: Confirm, then Cancel run. Cancel run is secondary, never ghost text.
 - No left rails, tinted bands, status pills inside the step, icon plus bold title plus grey subtitle, or helper paragraphs.
 

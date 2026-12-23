@@ -13,7 +13,7 @@ import { RunStateChips, StartedByLine } from "../../../../../../src/dashboard/su
 import { LogFeedPadding, LogSkeleton } from "../../../../../../src/dashboard/surfaces/shared/loading/loading.js";
 import { FullDryRunPreview } from "../../../../../../src/dashboard/surfaces/run-detail/logs/full-dry-run-preview.js";
 import type { DryRunPreviewStage } from "../../../../../../src/dashboard/surfaces/run-detail/logs/dry-run-preview-model.js";
-import { RunNotices } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-sample-parts.js";
+import { LogNotices, LogsNotLoaded, RunNotices } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-sample-parts.js";
 import type { AnsweredKind, LogDecision } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
 import type { LogDecisionCommand, LogEntry, LogScreenshot, LogStep } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import { claimedLogView } from "../../../../../../src/dashboard/surfaces/run-detail/logs/duo-wait-model.js";
@@ -42,7 +42,7 @@ type CaptureKind = NonNullable<LogScreenshot["kind"]> | "plain";
 type PauseState = "paused" | "pause-pending";
 type FailureCase = "SUBJECT_MISMATCH" | "EMPLOYMENT_RECORD_MISMATCH" | "PROTECTED_SUBJECT_DISPLAY_REFUSED" | "DOCUMENT_READ_TIMEOUT" | "other";
 type CaptureProblem = "load-error" | "dimension-mismatch" | "unavailable";
-type LogsResource = "loading" | "refreshing" | "refresh-failed" | "answer-unclear" | "captures-missing" | "answers-withheld" | "not-starting" | "load-failed" | "unavailable" | "empty" | "needs-duo" | "claimed";
+type LogsResource = "loading" | "refreshing" | "refresh-failed" | "refresh-failed-empty" | "answer-unclear" | "captures-missing" | "answers-withheld" | "not-starting" | "load-failed" | "unavailable" | "empty" | "needs-duo" | "claimed";
 type ReviewCase = keyof typeof REVIEW_CARDS;
 type DryRunState = DryRunPreviewStage["state"];
 
@@ -143,7 +143,6 @@ const commandStory = (title: string, command: LogDecisionCommand): Story => pane
     entry.kind === "decision" ? { ...entry, command } : entry) })) }, DECISION_READY);
 const COMMAND = {
   pending: commandStory("An answer being sent", { state: "pending" }),
-  uncertain: commandStory("An answer Relay could not confirm", { state: "uncertain", feedback: "Not confirmed yet.", replay: noop }),
   refused: commandStory("A refused answer", { state: "refused", feedback: "This answer was refused. The run no longer waits for it." }),
   settled: commandStory("A check that found a state it could not tie to the attempt", { state: "settled", feedback: ERROR_CATALOG.PARKED_CHECK_OCCURRENCE_UNPROVED.text }),
 } satisfies Record<LogDecisionCommand["state"], Story>;
@@ -197,15 +196,17 @@ const duoWaitView = claimedLogView({ steps: [], timeline: logTimelineSample("emp
 const LOGS = {
   loading: { ...panel("Logs still loading", { steps: [], timeline: [], content: <LogFeedPadding><LogSkeleton /></LogFeedPadding> }), slowFetch: { region: READY } },
   refreshing: panel("Logs refreshing", { steps: readingSteps, timeline: reading, refreshing: true }),
-  "refresh-failed": panel("Logs that could not refresh", { steps: readingSteps, timeline: reading, notices: <RunNotices refreshFailed /> }),
+  "refresh-failed": panel("Logs that could not refresh", { steps: readingSteps, timeline: reading, logNotices: <LogNotices refreshFailed /> }),
+  "refresh-failed-empty": panel("Logs that could not refresh in a run with no steps", { steps: [], timeline: [], logNotices: <LogNotices refreshFailed /> }),
   "captures-missing": panel("Logs whose screenshots could not be read", { timeline: reading, initialStepId: "entry",
     steps: [...readingSteps, entryStep({ id: "note", kind: "note", time: "09:31:03", message: "Screenshot unavailable." })] }),
   "answers-withheld": decisionStory("A review whose screenshots could not be read",
     { ...exampleDecision("review-identity"), served: undefined, screenshots: undefined, unavailableCapture: "Screenshot unavailable." }),
   "not-starting": panel("A run that cannot start", { steps: separationLogs, timeline: logTimelineSample("empty"), notices: <RunNotices setupProblem="Add your UCPath sign-in in Settings." /> }),
-  "answer-unclear": panel("Logs of a run whose answer may not have arrived", { steps: readingSteps, timeline: reading,
-    notices: <RunNotices command={{ state: "uncertain", feedback: "Not confirmed yet.", replay: noop }} /> }),
-  "load-failed": panel("Logs that could not load", { steps: [], timeline: [], content: <div className="p-[var(--ds-space-section)]"><FailureNotice sentence={ERROR_CATALOG.LOGS_READ_FAILED_TITLE.text} /></div> }),
+  "answer-unclear": panel("Logs of a run whose answer may not have arrived", { timeline: logTimelineSample("waiting"), initialStepId: "run-decision",
+    steps: decisionSteps("run-decision-entry", RUN_DECISIONS["identity-mismatch"]),
+    logNotices: <LogNotices unconfirmed={{ feedback: "Not confirmed yet.", replay: noop }} /> }, DECISION_READY),
+  "load-failed": panel("Logs that could not load", { steps: [], timeline: [], content: <div className="flex min-h-64 items-center p-[var(--ds-space-section)]"><LogsNotLoaded /></div> }),
   unavailable: panel("Logs for a step that is gone", { steps: [], timeline: [], content: <div className="p-[var(--ds-space-section)]"><FailureNotice sentence="This run or step no longer exists." /></div> }),
   empty: panel("A run that has logged nothing yet", { steps: [], timeline: logTimelineSample("empty") }),
   "needs-duo": panel("A run waiting for the Duo sign-in", { steps: duoWaitView.steps, timeline: duoWaitView.timeline, timeNote: id => id === duoWaitView.waitStepId ? <span className="mt-0.5 block text-ui-warning">Duo · 2m 10s</span> : undefined }),

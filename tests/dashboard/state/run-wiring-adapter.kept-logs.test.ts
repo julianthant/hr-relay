@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
-import { describe, it, vi } from "vitest";
+import { describe, it } from "vitest";
 import type { DashboardCommandBinding } from "../../../src/dashboard/app/dashboard-app-model.js";
 import type { DashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../src/dashboard/state/client-context.js";
@@ -26,8 +26,8 @@ const readFailure = () => refused("DASHBOARD_READ_FAILED", true);
 const alerts = () => [...document.querySelectorAll('[role="alert"]')].map(alert => alert.textContent);
 const shows = (text: string) => spokenText(document.body).includes(text);
 const shownLogs = () => [alerts(), shows("Authoritative note 0")];
-const REFRESH_FAILED = [["Couldn't refresh logs"], true];
-const LOAD_FAILED = [["Couldn't load logs."], false];
+const REFRESH_FAILED = [["Could not load logs"], true];
+const LOAD_FAILED = [["Could not load logs"], false];
 
 const FINAL_REFUSALS = [
   ["an identity refusal", () => refused("LOGS_IDENTITY_REFUSED", false)],
@@ -142,7 +142,7 @@ describe("logs kept after a failed refresh", () => {
     } else await h.update(both, 2);
     assert.deepEqual([shownLogs(), shows("Second read"), shows("Refreshing")], [[[], false], true, true]);
     await h.serve(readFailure());
-    assert.deepEqual([shownLogs(), shows("Second read")], [[["Couldn't refresh logs"], false], true]);
+    assert.deepEqual([shownLogs(), shows("Second read")], [[["Could not load logs"], false], true]);
   });
   it.each([
     ["shown", "a note that fails the check", undefined, LOAD_FAILED],
@@ -270,31 +270,53 @@ describe("logs kept after a failed refresh", () => {
     const answered = () => [alerts(), shows(text), button("Replay exact decision").length];
     assert.deepEqual(answered(), [[], true, replays]);
     await act(() => serveRows(binding.authority.dayState.rows, client, RUN, readFailure()));
-    assert.deepEqual(answered(), [["Couldn't refresh logs"], true, replays]);
+    assert.deepEqual(answered(), [["Could not load logs"], true, replays]);
   });
-  it("marks an unclear answer in the header while its question is out of view", async () => {
-    let report: ((entries: { isIntersecting: boolean }[]) => void) | undefined;
-    vi.stubGlobal("IntersectionObserver", class {
-      constructor(callback: typeof report) { report = callback; }
-      observe() {}
-      disconnect() {}
-    });
+  it("holds an unclear answer once, above the log lines, and keeps it there after a failed refresh", async () => {
     const { gate, selected, bind } = prepareGate("ONE_CLICK");
-    const { serve, panel } = bind({ executeCommand: () => Promise.reject(new Error("reply lost")) });
-    const marks = () => [...document.querySelectorAll("header [data-run-notices] > span")].filter(span => span.textContent === "Not confirmed")
-      .map(span => span.classList.contains("invisible") ? "reserved" : "shown");
+    const sent: unknown[] = [];
+    const { client, binding, serve, panel } = bind({ executeCommand: envelope => {
+      sent.push(envelope);
+      return Promise.reject(new Error("reply lost"));
+    } });
+    const row = () => document.querySelector("[data-log-notices]");
+    const said = () => [row()?.textContent, spokenText(document.body).split("Not confirmed yet.").length - 1, document.querySelectorAll("[aria-label='Run logs'] [role=status]").length];
     await serve();
     await mount(panel(selected));
+    assert.equal(row(), null);
     const approve = [...document.querySelectorAll("button")].find(control => control.textContent === gate.decision!.options[0].label);
     assert.ok(approve);
     await act(async () => approve.click());
-    assert.deepEqual(marks(), []);
-    await act(async () => report?.([{ isIntersecting: true }]));
-    assert.deepEqual(marks(), []);
-    await act(async () => report?.([{ isIntersecting: false }]));
-    assert.deepEqual(marks(), ["shown"]);
-    await act(async () => report?.([{ isIntersecting: true }]));
-    assert.deepEqual(marks(), ["reserved"]);
+    assert.deepEqual(said(), ["Not confirmed yet.Replay exact decision", 1, 0]);
+    assert.ok(row()?.previousElementSibling?.matches("nav[aria-label='Run timeline']"));
+    assert.ok(row()?.nextElementSibling?.querySelector("[aria-label='Run logs']"));
+    const answer = row()?.firstElementChild;
+    await act(() => serveRows(binding.authority.dayState.rows, client, RUN, readFailure()));
+    assert.deepEqual([...row()?.children ?? []].map(notice => notice.textContent), ["Not confirmed yet.Replay exact decision", "Could not load logs"]);
+    assert.ok(row()?.firstElementChild === answer);
+    const replay = row()?.querySelector("button");
+    assert.ok(replay);
+    await act(async () => replay.click());
+    assert.equal(sent.length, 2);
+    assert.deepEqual(sent[1], sent[0]);
+  });
+  it("announces a failed refresh once, keeps the reading position and leaves the header alone", async () => {
+    const h = await loadedLogs();
+    const logs = document.querySelector("[aria-label='Run logs']");
+    assert.ok(logs);
+    logs.scrollTop = 120;
+    const header = document.querySelector("header")?.textContent;
+    await h.serve(readFailure());
+    const [alert] = document.querySelectorAll('[role="alert"]');
+    await h.serve(readFailure());
+    assert.deepEqual([...document.querySelectorAll('[role="alert"]')].map(shown => shown === alert), [true]);
+    assert.ok(alert.closest("[data-log-notices]"));
+    assert.equal(document.querySelector("header")?.textContent, header);
+    assert.ok(document.querySelector("[aria-label='Run logs']") === logs);
+    assert.equal(logs.scrollTop, 120);
+    await h.serve(undefined);
+    assert.equal(document.querySelector("[data-log-notices]"), null);
+    assert.equal(logs.scrollTop, 120);
   });
   it("reports a linked step as gone only from loaded logs, never from old ones", async () => {
     const h = commandBindingFixture();

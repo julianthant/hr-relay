@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
-import { ArrowLeft, CircleAlert, Info, RotateCcw } from "lucide-react";
+import { ArrowLeft, Info, RotateCcw } from "lucide-react";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/projection.js";
-import { Banner, FailureNotice, IconButton, Notice } from "../../../ds/ui.js";
-import { cn } from "../../../lib/class-names.js";
+import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
+import { Badge, Banner, Button, FailureNotice, IconButton, Notice } from "../../../ds/ui.js";
 import { formatDuration } from "../../../lib/date-format.js";
 import { useServedView } from "../../../state/served-clock.js";
 import type { DashboardActionHandler } from "../../shared/actions/actions.js";
@@ -11,12 +11,14 @@ import type { LinkedRunWire } from "../../queue/queue-model.js";
 import { RunStateChips } from "../run-state-chips.js";
 import { LogActionButton } from "./log-action-button.js";
 import { CommandNote } from "./log-decision.js";
-import type { LogDecisionCommand } from "./log-feed-model.js";
+import type { LogDecisionCommand, UnconfirmedAnswer } from "./log-feed-model.js";
 import { FilingAttemptLinks, MemberRunControls } from "./log-member-controls.js";
 import type { LogSelection } from "./log-selection-model.js";
-import type { AnswerMark, RunCommands, RunDetail, RunResource } from "./log-sample-model.js";
+import type { RunCommands, RunDetail, RunResource } from "./log-sample-model.js";
 
 type Row = LogSelection["row"];
+
+const WRAPPED = "h-auto min-h-[var(--ds-h-xs)] max-w-full shrink py-px leading-4! whitespace-normal [overflow-wrap:anywhere]";
 
 type RetryControls = Readonly<{
   action?: Readonly<{ label: string }>;
@@ -45,20 +47,33 @@ export function RunToolbar({ runId, parentRun, onOpenLinked, filingAttempts }: {
     {filingAttempts !== undefined && <FilingAttemptLinks history={filingAttempts} runId={runId} />}</>;
 }
 
-function RunFact({ icon, className, children }: { icon: ReactNode; className?: string; children: ReactNode }) {
-  return <span className={cn("flex min-w-0 items-center gap-2 text-[13px] leading-6 text-ui-secondary [&>svg]:size-3.5 [&>svg]:shrink-0", className)}>{icon}{children}</span>;
+function RunFact({ icon, children }: { icon: ReactNode; children: ReactNode }) {
+  return <span className="flex min-w-0 items-center gap-2 text-[13px] leading-6 text-ui-secondary [&>svg]:size-3.5 [&>svg]:shrink-0">{icon}{children}</span>;
 }
 
-export function RunNotices({ setupProblem, refreshFailed = false, evidence = [], answerMark, command }: {
-  setupProblem?: string; refreshFailed?: boolean; evidence?: readonly string[]; answerMark?: AnswerMark; command?: LogDecisionCommand;
+export function RunNotices({ setupProblem, evidence = [], command }: {
+  setupProblem?: string; evidence?: readonly string[]; command?: LogDecisionCommand;
 }) {
   const answer = command === undefined || command.state === "refused" ? undefined : command;
   return <div data-run-notices className="flex flex-wrap items-center gap-x-4 empty:hidden">
     {setupProblem !== undefined && <Banner tone="warning" title={setupProblem} className="basis-full" />}
     {answer && <CommandNote command={answer} className={answer.state === "settled" ? "sr-only" : "basis-full text-ui-secondary"} />}
-    {answerMark && <RunFact icon={<CircleAlert aria-hidden className="text-[color:var(--ds-status-waiting-fg)]" />} className={answerMark === "in-view" ? "invisible order-last" : undefined}>Not confirmed</RunFact>}
-    {refreshFailed && <FailureNotice sentence="Couldn't refresh logs" className="text-ui-secondary" />}
     {evidence.length > 0 && <RunFact icon={<Info aria-hidden className="text-ui-muted" />}>{evidence.join(" · ")}</RunFact>}
+  </div>;
+}
+
+export function LogsNotLoaded({ sentence = ERROR_CATALOG.LOGS_READ_FAILED_TITLE.text }: { sentence?: string }) {
+  return <FailureNotice sentence={sentence} className="mx-auto w-fit max-w-full" />;
+}
+
+export function LogNotices({ unconfirmed, refreshFailed = false }: { unconfirmed?: UnconfirmedAnswer; refreshFailed?: boolean }) {
+  if (unconfirmed === undefined && !refreshFailed) return null;
+  return <div data-log-notices className="flex shrink-0 flex-col gap-1 border-b border-ui-stroke px-4 py-1.5">
+    {unconfirmed && <div className="flex flex-wrap items-center gap-2">
+      <Badge role="status" tone="neutral" className={WRAPPED}>{unconfirmed.feedback}</Badge>
+      {unconfirmed.replay && <Button size="sm" onClick={unconfirmed.replay}>Replay exact decision</Button>}
+    </div>}
+    {refreshFailed && <LogsNotLoaded />}
   </div>;
 }
 

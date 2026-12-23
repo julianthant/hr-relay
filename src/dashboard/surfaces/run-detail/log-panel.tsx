@@ -70,6 +70,7 @@ export type LogPanelHeader = Readonly<{
 }>;
 
 export type LogPanelBody = Readonly<{
+  notices?: ReactNode;
   content?: ReactNode;
   initialStepId?: string;
   openingReady?: boolean;
@@ -105,10 +106,11 @@ function PanelHead({ title, header, searching, onSearching, tools }: PanelHeadPr
   </LogHeader>;
 }
 
-function feedNavigation(head: PanelHeadProps, timeline: readonly LogTimelineStage[]) {
+function feedNavigation(head: PanelHeadProps, timeline: readonly LogTimelineStage[], notices: ReactNode) {
   return (jump: (stepId: string) => void, tools: LogTools): ReactNode => <>
     <PanelHead {...head} tools={tools} />
     <LogTimeline stages={timeline} onJump={stepId => jump(stepId)} />
+    {notices}
   </>;
 }
 
@@ -123,11 +125,11 @@ export const LogPanel = memo(function LogPanel({ title, steps, timeline, onDecis
   regionRef?: Ref<HTMLElement>;
 }) {
   const [searching, setSearching] = useState(false);
-  const { content, initialStepId, openingReady, searchNotes, afterStep, timeNote, trailingContent } = body;
+  const { notices, content, initialStepId, openingReady, searchNotes, afterStep, timeNote, trailingContent } = body;
   const head: PanelHeadProps = { title, header, searching, onSearching: setSearching };
   return <section ref={regionRef} id={DASHBOARD_LOGS_REGION_ID} tabIndex={-1} aria-label="Selected run logs" className={cn("ui-theme-scope flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-ui-stroke bg-ui-panel font-ui text-ui-primary [--ds-control-bg:var(--ui-table)] [--ds-control-fg:var(--ui-primary)] [--ds-control-bg-hover:var(--ui-hover)] [--ds-border-strong:var(--ui-stroke-control)] [--ds-focus-ring:var(--ui-info)]", regionRef && dsFocus)}>
-    {content ? <><PanelHead {...head} />{content}</> : <LogFeed steps={steps} afterStep={afterStep} timeNote={timeNote}
+    {content ? <><PanelHead {...head} />{notices}{content}</> : <LogFeed steps={steps} afterStep={afterStep} timeNote={timeNote}
       trailingContent={trailingContent} initialStepId={initialStepId} openingReady={openingReady} onDecision={onDecision} onCancelRun={onCancelRun}
-      searchNotes={searchNotes} navigation={feedNavigation(head, timeline)} />}
+      searchNotes={searchNotes} navigation={feedNavigation(head, timeline, notices)} />}
   </section>;
 });

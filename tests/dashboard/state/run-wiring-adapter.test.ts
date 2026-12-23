@@ -65,7 +65,7 @@ describe("served Logs wiring", () => {
     assert.equal(retry.disabled, true);
     assert.match(document.querySelector("header")?.textContent ?? "", /Pending/u);
     await act(async () => { assert.ok(release); release(); await pending; root.render(render()); });
-    const replay = [...document.querySelectorAll<HTMLButtonElement>("header button")].find(button => button.textContent === "Replay exact decision");
+    const replay = [...document.querySelectorAll<HTMLButtonElement>("[data-log-notices] button")].find(button => button.textContent === "Replay exact decision");
     assert.ok(replay);
     assert.equal(retry.disabled, true);
     await act(async () => replay.click());
@@ -277,13 +277,13 @@ describe("served Logs wiring", () => {
     const panel = (preview?: true) => createElement(TipClient, { client,
       children: createElement(DashboardCommandBindingProvider, { binding: h.binding, children: createElement(preview ? LogPreview : LogSample, { selection: selected }) }) });
     const root = await mount(panel());
-    assert.match(document.body.textContent ?? "", /Couldn't load logs\./);
+    assert.match(document.body.textContent ?? "", /Could not load logs/);
     assert.doesNotMatch(document.body.textContent ?? "", /Separation request verified/);
     await act(async () => root.render(panel(true)));
     assert.match(document.body.textContent ?? "", /Separation request verified/);
-    assert.doesNotMatch(document.body.textContent ?? "", /Couldn't (?:load|refresh) logs|cross-source chronology unavailable/);
+    assert.doesNotMatch(document.body.textContent ?? "", /Could not load logs|cross-source chronology unavailable/);
     await act(async () => root.render(panel()));
-    assert.match(document.body.textContent ?? "", /Couldn't load logs\./);
+    assert.match(document.body.textContent ?? "", /Could not load logs/);
     assert.doesNotMatch(document.body.textContent ?? "", /Separation request verified/);
     assert.deepEqual(reads, []);
   });
