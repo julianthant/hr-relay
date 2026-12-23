@@ -10,6 +10,8 @@ import { createDashboardAppMount } from "./dashboard-app-mount.js";
 import { journeyRequests } from "./journey-requests.js";
 import { loadLazyPages } from "./lazy-pages.js";
 
+Reflect.set(globalThis, "IntersectionObserver", class { observe() {} disconnect() {} });
+
 const POLL_MS = 25;
 
 async function seen<T>(read: () => T | undefined | null, what: string, diagnostics: () => Promise<string>): Promise<T> {

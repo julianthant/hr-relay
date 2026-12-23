@@ -40,8 +40,9 @@ export function journeyUcpathControls(controls: string) {
 }
 
 export function journeySeparationsUcpath(controls: string, clock: Clock) {
-  const { ucpath, ucpathDriver } = createSeparationsSessionDrivers(clock);
-  const driver = ucpathDriver();
+  const sessions = createSeparationsSessionDrivers(clock);
+  const { ucpath } = sessions;
+  const driver = sessions.ucpathDriver();
   const load = () => { Object.assign(ucpath, readTransactions(controls)); };
   const submit = async (id: never, capability: never) => {
     const proof = await driver.commit(id, capability);
