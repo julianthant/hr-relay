@@ -90,7 +90,7 @@ const RESOLUTION = {
 
 const RUNTIME = {
   current: scene("Settings running as saved", { play: loaded }),
-  "restart-required": scene("Saved settings waiting on a restart", { server: { runtime: "restart-required" }, story: { ready: 'text=/Restart required/' } }),
+  "restart-required": scene("Saved settings waiting on a restart", { server: { runtime: "restart-required" }, story: { ready: 'text=/Restart Relay to apply saved settings/' } }),
 } satisfies Record<RuntimeState, Story>;
 
 const CREDENTIALS = {
@@ -207,7 +207,7 @@ const NOTICE = {
   "read-only-failed-read": scene("General unreadable while the environment is unavailable", { host: { access: "unavailable" }, server: { read: "fail" },
     story: { ready: "#settings-access-notice" } }),
   "environment-loading": scene("Account while the environment is still being read", { host: { access: "loading" }, section: "account", story: { ready: '[aria-label="Edit timekeeper name"]' } }),
-  "restart-required": scene("Restart notice over General", { server: { runtime: "restart-required" }, story: { ready: 'text=/Saved settings apply after Relay restarts/' } }),
+  "restart-required": scene("Restart notice over General", { server: { runtime: "restart-required" }, story: { ready: 'text=/Restart Relay to apply saved settings/' } }),
   "opened-for-check": scene("Opened from a Run dialog's Fix button", { host: { backToRun: true, searchTarget: "protected.ucpathPassword" }, section: "account", story: { ready: 'text=/change the highlighted setting/' } }),
   "setting-unavailable": scene("A search target that is not on the page", { host: { searchTarget: "nothing.here" }, play: loaded, story: { ready: 'text=/Setting unavailable/' } }),
 } satisfies Record<Notice, Story>;

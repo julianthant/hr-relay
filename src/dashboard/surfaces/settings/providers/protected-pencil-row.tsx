@@ -30,8 +30,8 @@ function explicitSet(operation: Editor["protectedEditor"]["draft"][Name]): boole
   return operation?.kind === "set" && operation.explicit === true;
 }
 
-export function ProtectedPencilRow({ editor, name, label, description }: {
-  editor: Editor; name: Name; label: string; description: string;
+export function ProtectedPencilRow({ editor, name, label }: {
+  editor: Editor; name: Name; label: string;
 }) {
   const [open, setOpen] = useState(false);
   const readOnly = useContext(DashboardAccessContext) !== "installed";
@@ -64,7 +64,7 @@ export function ProtectedPencilRow({ editor, name, label, description }: {
     </span>} />
     <Dialog open={!readOnly && open} onOpenChange={next => { if (!next) close(); }}>
       <DialogContent size="sm" className="settings-edit-dialog" title={`Edit ${label}`} onCloseAutoFocus={event => { event.preventDefault(); pencil.current?.focus({ preventScroll: true }); }}>
-        <DialogBody><ProtectedSettingField editor={editor} name={name} description={description} inDialog /></DialogBody>
+        <DialogBody><ProtectedSettingField editor={editor} name={name} inDialog /></DialogBody>
         <DialogFooter>
           <Button variant="secondary" onClick={close}>Cancel</Button>
           <Button variant="primary" disabled={disabled || !changed || credentials.errors[name] !== undefined} onClick={() => {

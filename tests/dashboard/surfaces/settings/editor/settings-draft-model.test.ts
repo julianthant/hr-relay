@@ -1,5 +1,5 @@
-import { vi } from "vitest";
 // @vitest-environment jsdom
+import { vi } from "vitest";
 import { default as assert_m0,default as assert_m1 } from 'node:assert/strict';
 import { act as act_m0 } from 'react';
 import { afterEach as afterEach_m0,describe as describe_m0,describe as describe_m1,it as it_m0,it as it_m1 } from 'vitest';
@@ -52,16 +52,19 @@ function performanceLeaf(path: string): EditableSettingsLeafWire_m1 {
 }
 
 describe_m1("Performance timeout presentation", () => {
-  it_m1("shows all ten timeout settings with descriptions and purpose groups", () => {
+  it_m1("shows all ten timeout settings with their short notes and purpose groups", () => {
     assert_m1.equal(timeouts.length, 10);
     assert_m1.deepEqual(settingsSectionGroups_m1("performance", performance.leaves).slice(0, 3).map(group => [group.title, group.leaves.length]), [
       ["Navigation", 3], ["Work", 3], ["Sign-in & Duo", 4],
     ]);
     for (const item of timeouts) {
       assert_m1.ok(settingTitle_m1(item).length > 0);
-      assert_m1.ok((settingNote_m1(item) ?? "").length > 0);
       assert_m1.equal(valueFromSettingInput_m1(item, settingInput_m1(item)), item.effectiveValue);
     }
+    assert_m1.deepEqual(Object.fromEntries(timeouts.flatMap(item => settingNote_m1(item) === undefined ? [] : [[item.path, settingNote_m1(item)]])), {
+      "timeouts.longNavigationMs": "Slow pages", "timeouts.taskMs": "One worker task",
+      "timeouts.sessionAcquireMs": "Browser sign-in", "timeouts.duoCeremonyLeaseGraceMs": "Duo cleanup",
+    });
     assert_m1.equal(settingTitle_m1(leaf("timeouts.navigationMs")), "Standard navigation");
     assert_m1.equal(settingTitle_m1(leaf("timeouts.duoApprovalCrmSeconds")), "CRM Duo approval");
   });
@@ -115,8 +118,12 @@ describe_m1("Performance timeout presentation", () => {
     assert_m1.deepEqual(groups.flatMap(group => group.leaves.map(item => item.path)).sort(), performance.leaves.map(item => item.path).sort());
     for (const item of performance.leaves.filter(candidate => !candidate.path.startsWith("timeouts."))) {
       assert_m1.ok(performancePresentation_m1(item.path), `missing presentation: ${item.path}`);
-      assert_m1.ok((settingNote_m1(item) ?? "").length > 0, `missing description: ${item.path}`);
     }
+    assert_m1.deepEqual(Object.fromEntries(performance.leaves.filter(candidate => !candidate.path.startsWith("timeouts."))
+      .flatMap(item => settingNote_m1(item) === undefined ? [] : [[item.path, settingNote_m1(item)]])), {
+      "browser.closeProofMs": "Time allowed to verify a browser session closed.",
+      "daemon.idleRepollMs": "Maximum time between worker queue checks while idle.",
+    });
     for (const [path, display, stored] of [
       ["daemon.idleMs", "900", 900_000], ["daemon.idleRepollMs", "30", 30_000],
       ["ocr.pageMaxWaitMs", "120", 120_000], ["ocr.tier1PatienceMs", "90", 90_000],
