@@ -150,7 +150,7 @@ describe('compact run headers', () => {
     assert.doesNotMatch(markup, /Retry/);
   });
 
-  it.each([true, false])('renders the served child retry in the log body with current availability (%s)', available => {
+  it.each([true, false])('renders the served child retry in the header with current availability (%s)', available => {
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
     const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
     useRunWiring.mockReturnValue({ state: 'loaded', snapshot: { detail: { header: { title: 'Failed lookup' }, availableSections: ['logs'], childRetry: { label: 'Retry' } },
@@ -158,7 +158,7 @@ describe('compact run headers', () => {
     projectRunLogs.mockReturnValue({ steps: [], timeline: [] });
     const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
     const header = markup.slice(markup.indexOf('<header'), markup.indexOf('</header>'));
-    assert.doesNotMatch(header, /aria-label="Retry"/);
+    assert.match(header, /aria-label="Retry"/);
     const body = document.createElement('div');
     body.innerHTML = markup;
     const retry = body.querySelector<HTMLButtonElement>('[aria-label="Run actions"] button[aria-label="Retry"]');

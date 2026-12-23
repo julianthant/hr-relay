@@ -12,14 +12,14 @@ import { RunReview } from "../review/review.js";
 import { ReviewDialog } from "../review/review-dialog.js";
 import { DryRunPreviewRegion } from "./full-dry-run-preview.js";
 import { dryRunPreviewShown, reviewSectionAvailable, useRunCommands, useRunLinks, useRunLogData, type DryRunPreview, type RunCommands, type RunDetail, type RunResource } from "./log-sample-model.js";
-import { DuoWaitTime, RunActionControls, RunFeedback, RunStatus, RunToolbar } from "./log-sample-parts.js";
+import { DuoWaitTime, RunActionControls, RunMarks, RunStatus, RunToolbar } from "./log-sample-parts.js";
 import type { LogSelection } from "./log-selection-model.js";
 import { UcpathFoundTransactions } from "./ucpath-found-transactions.js";
 
 type ServedNavigation = Readonly<{ reviewOpen?: boolean; reviewFocus?: DelegatedRecordRef; onReview?: () => void; onLogs?: () => void; onAction?: DashboardActionHandler; onOpenLinked?: (target: LinkedRunWire) => void }>;
 type LogData = ReturnType<typeof useRunLogData>;
 
-const logsReadFailedTitle = (): string => formatErrorCatalogFailure(createErrorCatalogFailure("LOGS_READ_FAILED_TITLE", {})).text;
+const logsRefreshFailed = (): string => formatErrorCatalogFailure(createErrorCatalogFailure("LOGS_READ_FAILED_TITLE", {})).text;
 const logsUnavailableTitle = (): string => formatErrorCatalogFailure(createErrorCatalogFailure("LOGS_UNAVAILABLE_TITLE", {})).text;
 
 function placeholderFor({ failureMissing, snapshot, state, retryable, error, unavailableTitle }: {
@@ -51,22 +51,22 @@ function afterStepFor({ findings, runId, checking, onUcpathDecision, lastStepId,
 }
 
 type HeaderInput = Readonly<{
-  selection: LogSelection; onAction?: DashboardActionHandler; onOpenLinked?: (target: LinkedRunWire) => void; filingAttempts: RunDetail["filingAttempts"] | undefined; failedTitle: string;
-  links: Pick<LogPanelHeader, "linkedRuns" | "rerun" | "records">; retry: Pick<RunCommands, "retry" | "batchRetry" | "retryEnabled" | "retryRun">;
-  resource: Pick<RunResource, "snapshot" | "command" | "replay" | "state" | "onChildRetry" | "onBatchMemberRetry">;
+  selection: LogSelection; onAction?: DashboardActionHandler; onOpenLinked?: (target: LinkedRunWire) => void; filingAttempts: RunDetail["filingAttempts"] | undefined; refreshFailed: string;
+  links: Pick<LogPanelHeader, "linkedRuns" | "rerun" | "records">; retry: Pick<RunCommands, "retry" | "batchRetry" | "retryEnabled" | "retryRun" | "looseCommand">;
+  resource: Pick<RunResource, "snapshot" | "state" | "onChildRetry" | "onBatchMemberRetry">;
 }>;
 
-function headerOf({ selection, onAction, onOpenLinked, filingAttempts, failedTitle, links, retry, resource }: HeaderInput): LogPanelHeader {
+function headerOf({ selection, onAction, onOpenLinked, filingAttempts, refreshFailed, links, retry, resource }: HeaderInput): LogPanelHeader {
   const { row } = selection;
-  const { snapshot, command, replay, state, onChildRetry, onBatchMemberRetry } = resource;
+  const { snapshot, state, onChildRetry, onBatchMemberRetry } = resource;
   return {
     status: <RunStatus row={row} />,
     subtitle: <StartedByLine surface={row} wrap className="mt-0.5" />,
-    toolbar: <RunToolbar runId={row.runId} parentRun={row.parent} onOpenLinked={onOpenLinked} filingAttempts={filingAttempts} />,
+    toolbar: <><RunMarks command={retry.looseCommand} state={state} evidence={snapshot?.unavailableEvidence} refreshFailed={refreshFailed} />
+      <RunToolbar runId={row.runId} parentRun={row.parent} onOpenLinked={onOpenLinked} filingAttempts={filingAttempts} />
+      <RunActionControls selection={selection} onAction={onAction} filingAttempts={filingAttempts} detail={snapshot?.detail}
+        retry={{ action: retry.retry, batch: retry.batchRetry, enabled: retry.retryEnabled, run: retry.retryRun, onChild: onChildRetry, onBatchMember: onBatchMemberRetry }} /></>,
     linkedRuns: links.linkedRuns, onOpenLinkedRun: onOpenLinked, rerun: links.rerun, records: links.records,
-    runActions: <RunActionControls selection={selection} onAction={onAction} filingAttempts={filingAttempts} detail={snapshot?.detail}
-      retry={{ action: retry.retry, batch: retry.batchRetry, enabled: retry.retryEnabled, run: retry.retryRun, onChild: onChildRetry, onBatchMember: onBatchMemberRetry }}
-      feedback={<RunFeedback command={command} replay={replay} state={state} snapshot={snapshot} failedTitle={failedTitle} />} />,
   };
 }
 
@@ -78,12 +78,13 @@ type BodyInput = Readonly<{
 
 function bodyOf(input: BodyInput): LogPanelBody {
   const { setupProblem, content, searchNotes, initialStepId, lastStepId, preview } = input;
+  const setup = setupProblem !== undefined && <Banner tone="warning" title={setupProblem} />;
+  const loosePreview = lastStepId === undefined && dryRunPreviewShown(preview) && <div className="mt-4 min-w-0"><DryRunPreviewRegion preview={preview} /></div>;
   return {
-    navigation: setupProblem !== undefined ? <div className="px-3 py-2"><Banner tone="warning" title={setupProblem} /></div> : undefined,
-    content, searchNotes, initialStepId, openingReady: input.openingReady,
+    content: content && setup ? <>{content}<div className="px-[var(--ds-space-section)]">{setup}</div></> : content, searchNotes, initialStepId, openingReady: input.openingReady,
     afterStep: afterStepFor(input),
     timeNote: timeNoteFor(input.duoWait, input.waitStepId, input.updatedAt),
-    trailingContent: lastStepId === undefined && dryRunPreviewShown(preview) ? <div className="mt-4 min-w-0"><DryRunPreviewRegion preview={preview} /></div> : undefined,
+    trailingContent: setup || loosePreview ? <>{setup}{loosePreview}</> : undefined,
   };
 }
 
@@ -94,12 +95,12 @@ export function LogSample({ selection, initialStepId, confirm, ...navigation }: 
 function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, reviewFocus, onReview, onLogs, onAction, onOpenLinked }: { selection: LogSelection; initialStepId?: string; confirm?: RunWiringConfirm } & ServedNavigation) {
   const data = useRunLogData(selection, confirm, initialStepId);
   const { resource, projection, shown, duoWait, failureMissing, setupProblem, searchNotes } = data;
-  const { snapshot, command, replay, state, retryable, error, onChildRetry, onBatchMemberRetry, onUcpathDecision } = resource;
+  const { snapshot, command, state, retryable, error, onChildRetry, onBatchMemberRetry, onUcpathDecision } = resource;
   const commands = useRunCommands({ selection, resource, binding: data.binding, onAction, steps: shown.steps });
-  const { retry, batchRetry, retryEnabled, retryRun } = commands;
+  const { retry, batchRetry, retryEnabled, retryRun, looseCommand } = commands;
   const { linkedRuns, rerun, records } = useRunLinks(selection, onAction, onReview, snapshot);
   const filingAttempts = snapshot?.detail.filingAttempts;
-  const failedTitle = logsReadFailedTitle();
+  const refreshFailed = logsRefreshFailed();
   const unavailableTitle = logsUnavailableTitle();
   const { runId, updatedAt } = selection.row;
   const lastStepId = projection.steps.at(-1)?.id;
@@ -107,10 +108,10 @@ function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, review
   const checking = command?.state === "pending";
   const findings = projection.ucpathFindings;
   const shownStepId = snapshot !== undefined && !failureMissing ? initialStepId : undefined;
-  const header = useMemo(() => headerOf({ selection, onAction, onOpenLinked, filingAttempts, failedTitle, links: { linkedRuns, rerun, records }, retry: { retry, batchRetry, retryEnabled, retryRun },
-    resource: { snapshot, command, replay, state, onChildRetry, onBatchMemberRetry } }),
-  [selection, onAction, onOpenLinked, filingAttempts, snapshot, command, replay, state, onChildRetry, onBatchMemberRetry,
-    retry, batchRetry, retryEnabled, retryRun, linkedRuns, rerun, records, failedTitle]);
+  const header = useMemo(() => headerOf({ selection, onAction, onOpenLinked, filingAttempts, refreshFailed, links: { linkedRuns, rerun, records }, retry: { retry, batchRetry, retryEnabled, retryRun, looseCommand },
+    resource: { snapshot, state, onChildRetry, onBatchMemberRetry } }),
+  [selection, onAction, onOpenLinked, filingAttempts, snapshot, state, onChildRetry, onBatchMemberRetry,
+    retry, batchRetry, retryEnabled, retryRun, looseCommand, linkedRuns, rerun, records, refreshFailed]);
   const content = useMemo(() => placeholderFor({ failureMissing, snapshot, state, retryable, error, unavailableTitle }), [failureMissing, unavailableTitle, snapshot, state, retryable, error]);
   const body = useMemo(() => bodyOf({
     setupProblem, content, searchNotes, initialStepId: shownStepId, openingReady: state === "loaded", findings, runId, checking, onUcpathDecision,

@@ -10,7 +10,7 @@ import type { createRunLaunchService } from "../surfaces/run-start/run-launch-mo
 import type { LogSelection } from "../surfaces/run-detail/logs/log-selection-model.js";
 import type { createRowWait } from "./row-wait.js";
 import { commandRowRevision, runCommandRefreshesDay, runCommandState, type CorrectionLaunches, type RunCommandAttempt, type RunCommandOwner } from "./run-command-model.js";
-import { commandBlocksDecision, matchesDecision, replayMatches, type RunDecisionFacts } from "./run-decision-match.js";
+import { commandBlocksDecision, decisionEntryId, matchesDecision, replayMatches, type RunDecisionFacts } from "./run-decision-match.js";
 
 export interface RunCommandSession {
   readonly client: DashboardClient;
@@ -58,6 +58,13 @@ function settledAttempt(owner: RunCommandOwner, envelope: DashboardCommandReques
     feedback: outcome.kind === "confirmed" ? "Decision confirmed" : "feedback" in outcome ? outcome.feedback.text : undefined };
 }
 
+function shownAtQuestion(facts: RunDecisionFacts, envelope: DashboardCommandRequest, outcome: CommandOutcome): boolean {
+  if (outcome.kind !== "refused" || outcome.feedback.code === "SAMPLE_RUN_REFUSED") return false;
+  const view = commandAttemptView(outcome);
+  return runCommandState(view) === "refused" && !runCommandRefreshesDay(view, envelope.type)
+    && matchesDecision(facts, envelope) && decisionEntryId(facts, envelope) !== undefined;
+}
+
 function refreshAfter(session: RunCommandSession, binding: DashboardCommandBinding, envelope: DashboardCommandRequest, outcome: CommandOutcome): void {
   const { live, mounted, row, rowWait } = session;
   const view = commandAttemptView(outcome), current = live.current;
@@ -89,7 +96,8 @@ export async function sendRunCommand(session: RunCommandSession, envelope: Dashb
     const settled = settledAttempt(owner, envelope, outcome);
     setCommand(current => current?.owner === owner ? settled : current);
     if (!ownsLiveRun(session)) return;
-    live.current?.session.binding?.feedback(outcome);
+    const current = live.current;
+    if (current !== undefined && !shownAtQuestion(current.facts, envelope, outcome)) current.session.binding?.feedback(outcome);
     refreshAfter(session, binding, envelope, outcome);
   };
   const options: CommandExecutionOptions = { scope: binding.scope, publish,

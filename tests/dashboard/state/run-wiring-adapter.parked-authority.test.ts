@@ -267,6 +267,8 @@ describe("served parked-write Logs decisions", () => {
     await act(async () => confirms[0]()); assert.equal(sent.length, 1);
     await act(async () => release?.(CommandResultSchema.parse({ state: result, commandId: sent[0].commandId, message: "No longer parked", ...(result === "rejected" ? { code: "invalid-state" } : { currentVersion: 4 }) })));
     assert.equal(h.state?.command?.state, "refused"); assert.ok(h.state?.command?.feedback); assert.ok(h.state?.onDecision);
+    assert.equal(h.state?.commandEntryId, write.writeIntentId);
+    assert.deepEqual(h.outcomes.map(outcome => outcome.kind), result === "conflict" ? ["conflict"] : []);
     await h.render(selectionAt(3), 1);
     assert.equal(h.state?.command?.state, "refused"); assert.ok(h.state?.command?.feedback); assert.ok(h.state?.onDecision);
     await act(async () => h.state?.onDecision?.(write.writeIntentId, action, SAVED)); assert.equal(confirms.length, 2);

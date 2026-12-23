@@ -57,16 +57,15 @@ describe("served Logs wiring", () => {
       } }) }) });
     const root = await mount(render());
     const retry = document.querySelector<HTMLButtonElement>('button[aria-label="Retry child"]'); assert.ok(retry);
-    assert.ok(retry.closest("header") === null);
+    assert.ok(retry.closest("header"));
     assert.equal(retry.disabled, false);
     await act(async () => retry.click());
     assert.equal(sent.length, 1);
     await act(async () => root.render(render()));
     assert.equal(retry.disabled, true);
-    assert.match(document.querySelector('[aria-label="Run actions"]')?.textContent ?? "", /Pending/u);
+    assert.match(document.querySelector("header")?.textContent ?? "", /Pending/u);
     await act(async () => { assert.ok(release); release(); await pending; root.render(render()); });
-    const replay = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Run actions"] button')].find(button => button.textContent === "Replay exact decision"); assert.ok(replay);
-    assert.ok(replay.closest("header") === null);
+    const replay = [...document.querySelectorAll<HTMLButtonElement>("header button")].find(button => button.textContent === "Replay exact decision"); assert.ok(replay);
     assert.equal(retry.disabled, true);
     await act(async () => replay.click());
     assert.equal(sent.length, 2); assert.deepEqual(sent[1], sent[0]);
@@ -273,7 +272,7 @@ describe("served Logs wiring", () => {
     assert.doesNotMatch(document.body.textContent ?? "", /Separation request verified/);
     await act(async () => root.render(panel(true)));
     assert.match(document.body.textContent ?? "", /Separation request verified/);
-    assert.doesNotMatch(document.body.textContent ?? "", /Could not load logs|Couldn't load logs|cross-source chronology unavailable/);
+    assert.doesNotMatch(document.body.textContent ?? "", /Couldn't (?:load|refresh) logs|cross-source chronology unavailable/);
     await act(async () => root.render(panel()));
     assert.match(document.body.textContent ?? "", /Couldn't load logs\./);
     assert.doesNotMatch(document.body.textContent ?? "", /Separation request verified/);

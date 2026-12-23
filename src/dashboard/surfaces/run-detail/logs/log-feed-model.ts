@@ -23,6 +23,8 @@ export type LogScreenshot = Readonly<{
   system?: string;
 }>;
 
+export type LogDecisionCommand = Readonly<{ state: "pending" | "uncertain" | "refused" | "settled"; feedback?: string; replay?: () => void }>;
+
 export type LogEntry = Readonly<{
   kind: "fields";
   id: string;
@@ -52,6 +54,7 @@ export type LogEntry = Readonly<{
   time: string;
   decision: LogDecision;
   disabled?: true;
+  command?: LogDecisionCommand;
 }>;
 
 export type LogStep = Readonly<{

@@ -9,7 +9,7 @@ import type { RunLogSnapshot } from "../../../state/run-log-adapter.js";
 import type { DashboardActionHandler } from "../../shared/actions/actions.js";
 import { SYSTEM_NAME } from "../../../../models/dashboard/status-vocabulary.js";
 import { linkedRunEntries } from "../linked-runs-model.js";
-import { withoutRepeatedFacts, type LogStep } from "./log-feed-model.js";
+import { withoutRepeatedFacts, type LogDecisionCommand, type LogStep } from "./log-feed-model.js";
 import type { LogDecisionHandler } from "./log-feed.js";
 import { isCancelOption } from "./log-decision-model.js";
 import { claimedLogView, type ClaimedLogView } from "./duo-wait-model.js";
@@ -93,6 +93,17 @@ function disableRetry(steps: readonly LogStep[], id: string | undefined): readon
     entry.kind === "decision" && entry.id === id ? { ...entry, disabled: true } : entry) });
 }
 
+function placeCommand(steps: readonly LogStep[], entryId: string | undefined, command: LogDecisionCommand | undefined) {
+  if (command === undefined) return { steps, loose: undefined };
+  let placed = false;
+  const marked = steps.map(step => ({ ...step, entries: step.entries.map(entry => {
+    if (entry.kind !== "decision" || entry.id !== entryId || entry.decision.served === undefined || entry.decision.answered !== undefined) return entry;
+    placed = true;
+    return { ...entry, command };
+  }) }));
+  return placed ? { steps: marked, loose: undefined } : { steps, loose: command };
+}
+
 export function useRunCommands({ selection, resource, binding, onAction, steps }: {
   selection: LogSelection; resource: RunResource; binding: Binding; onAction?: DashboardActionHandler; steps: readonly LogStep[];
 }) {
@@ -107,6 +118,9 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
   const blocked = rerun === undefined ? failure?.failureId : undefined;
   const visibleSteps = useMemo(() => writable ? disableRetry(steps, blocked) : disableCommands(steps, rerun === undefined ? undefined : failure?.failureId),
     [steps, blocked, writable, rerun, failure?.failureId]);
+  const { command, commandEntryId, replay } = resource;
+  const shown = useMemo(() => placeCommand(visibleSteps, commandEntryId, command === undefined ? undefined : { state: command.state, feedback: command.feedback, replay }),
+    [visibleSteps, commandEntryId, command, replay]);
   const decide = useCallback<LogDecisionHandler>((id, option, answer) => {
     if (failure?.failureId === id) {
       if (option.send.via === "action" && option.send.actionKey === failure.retry?.key) rerun?.run();
@@ -122,7 +136,7 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
     if (retry !== undefined) void onAction?.(retry, { runId: row.runId, expectedVersion: row.rowRevision });
   }, [retry, onAction, row.runId, row.rowRevision]);
   return {
-    decide, navigationDecision: !writable && rerun !== undefined, steps: visibleSteps, retry, retryRun, batchRetry, retryEnabled: writable && retryEnabledOf(resource, binding, onAction),
+    decide, navigationDecision: !writable && rerun !== undefined, steps: shown.steps, looseCommand: shown.loose, retry, retryRun, batchRetry, retryEnabled: writable && retryEnabledOf(resource, binding, onAction),
     cancelRun: writable && cancel !== undefined && onAction !== undefined ? () => onAction(withoutConfirm(cancel), target) : undefined,
   };
 }

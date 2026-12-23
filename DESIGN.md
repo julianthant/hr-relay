@@ -465,6 +465,7 @@ Shared by every workflow's served Logs (`projectRunLogs`); display only, so evid
 - Show declared operator fields as aligned rows (label, eye or pencil icon, time, value). A value Relay failed to read reads "Couldn't read" in a muted danger tone.
 - Hide browser gestures whose label comes only from the UI registry; a gesture appears only through a declared operator label or field.
 - Hide task diagnostics: an info note with structured fields repeats the labelled rows. Warnings and errors still show.
+- Nothing sits between the timeline strip and the log lines. A notice about the logs themselves ("Couldn't refresh logs", "Captures unavailable") is a quiet mark in the header, left of search; when the header is narrow only its icon shows, with the text on hover. A run that cannot start says why in the log area.
 - The timeline strip sits under the header: one equal-width bar per planned step, labelled below. It shows the moment a worker claims the run, with the first step's heading, before any step logs; a queued run keeps Queued.
 - Leave stage state to the timeline strip: no Pending, In progress, Completed or Failed lines. Skipped keeps one line, "Skipped · Not needed for this run"; a wait or cancel keeps its line.
 - Never write a "<step> completed" line for a step with no rows.
@@ -505,7 +506,7 @@ Every manual choice or input is one `DecisionCard` (`surfaces/run-detail/logs/de
 - An unconfirmed write (parked, or uncertain after a restart) asks "Did the <record> save in <system>?". The note says what did not confirm and where to check. The dropdown offers "Saved in <system>" (preselected; with a number input when that system issues one) and "Not saved, <what Relay does next>".
 - An Emergency Contact batch is one parent run for the PDF plus one member run per person, each with its own log. The queue row is titled with the PDF file name ("Scan_0412.pdf") and shows the standard member list with each person's status; there is no summary line. A failed member’s Logs body shows the failure and Retry. A rejected value adds the fix-and-retry input. The parent log reads the document, records the approval and lists the records handed to members.
 - A cancel in progress is one line with a loading icon. It has no actions.
-- A refused command is a toast (title and one line). The transcript does not change.
+- A refused answer is one `FailureNotice` line under the buttons of its own card; Pending and "Not confirmed yet." stand beside them. When that question is gone, the refusal is a toast with the same sentence. The transcript does not change.
 - Buttons are standard size: Confirm, then Cancel run. Cancel run is secondary, never ghost text.
 - No left rails, tinted bands, status pills inside the step, icon plus bold title plus grey subtitle, or helper paragraphs.
 

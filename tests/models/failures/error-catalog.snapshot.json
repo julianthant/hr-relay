@@ -234,7 +234,7 @@
   {"code":"LEAVE_DATE_OUTSIDE_WINDOW","text":"A leave date falls outside the timecard date range.","parameterKeys":[]},
   {"code":"LOGGING_UNAVAILABLE","text":"Debug logging is unavailable. Check the local fault log.","parameterKeys":[]},
   {"code":"LOGS_IDENTITY_REFUSED","text":"Logs could not be ordered because some entries are missing or inconsistent.","parameterKeys":[]},
-  {"code":"LOGS_READ_FAILED_TITLE","text":"Could not load logs","parameterKeys":[]},
+  {"code":"LOGS_READ_FAILED_TITLE","text":"Couldn't refresh logs","parameterKeys":[]},
   {"code":"LOGS_UNAVAILABLE_TITLE","text":"Logs unavailable","parameterKeys":[]},
   {"code":"NEW_KRONOS_SIGN_IN_FAILED","text":"New Kronos sign-in failed.","parameterKeys":[]},
   {"code":"NEW_KRONOS_UNAVAILABLE","text":"Kronos could not be reached. Check the connection.","parameterKeys":[]},

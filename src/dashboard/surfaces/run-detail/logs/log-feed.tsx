@@ -137,7 +137,7 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, trailingConte
           initialScrollTop={scroll.scroller.current?.scrollTop} data={visual} context={ctx} computeItemKey={(_, step) => step.id} increaseViewportBy={600}
           itemContent={feedItemContent} />
         : visual.map((step, index) => feedStep(index, step, ctx))}
-      {!visual.length && <EmptyState className="min-h-64" title="No actions yet" />}
+      {!visual.length && !trailingContent && <EmptyState className="min-h-64" title="No actions yet" />}
       {trailingContent}
       <div />
     </div>

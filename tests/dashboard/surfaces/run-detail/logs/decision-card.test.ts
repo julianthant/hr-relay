@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, it } from "vitest";
+import { TooltipProvider } from "../../../../../src/dashboard/ds/ui.js";
 import { DecisionCard } from "../../../../../src/dashboard/surfaces/run-detail/logs/decision-card.js";
+import { LogDecisionBlock } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-decision.js";
+import type { LogDecisionCommand } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
+import { exampleDecision } from "../../../../support/fixtures/dashboard/run-panel-story-fixtures.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 let root: Root | undefined;
@@ -16,6 +20,24 @@ async function draw(props: Parameters<typeof DecisionCard>[0]) {
   await act(async () => root!.render(createElement(DecisionCard, props)));
   return host;
 }
+
+const replay = () => undefined;
+const ANSWERS: readonly [LogDecisionCommand, string, string][] = [
+  [{ state: "pending" }, "status", "Pending"],
+  [{ state: "uncertain", feedback: "Not confirmed yet.", replay }, "status", "Not confirmed yet.Replay exact decision"],
+  [{ state: "refused", feedback: "The run changed. Read the newest question." }, "alert", "The run changed. Read the newest question."],
+  [{ state: "settled", feedback: "Decision confirmed" }, "status", "Decision confirmed"],
+];
+
+describe("the answer's state at its question", () => {
+  it.each(ANSWERS)("says $state inside the decision form", async (command, role, text) => {
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    await act(async () => root!.render(createElement(TooltipProvider, null, createElement(LogDecisionBlock, { decision: exampleDecision("review-identity"), command }))));
+    const notice = host.querySelector(`form [role="${role}"]`);
+    assert.equal(notice?.textContent, text);
+  });
+});
 
 describe("DecisionCard", () => {
   it("confirms on Enter, refuses while disabled, cancels only from Cancel run, and ignores Escape", async () => {

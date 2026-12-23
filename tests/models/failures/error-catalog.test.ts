@@ -178,7 +178,7 @@ describe("error catalog", () => {
   it("registers the exact Logs integration messages through the catalog types", () => {
     const expected = {
       DASHBOARD_READ_FAILED: "This could not load. Try again.",
-      LOGS_READ_FAILED_TITLE: "Could not load logs",
+      LOGS_READ_FAILED_TITLE: "Couldn't refresh logs",
       LOGS_UNAVAILABLE_TITLE: "Logs unavailable",
     } as const;
     for (const code of Object.keys(expected) as (keyof typeof expected)[]) {

@@ -14,7 +14,7 @@ import { composeAnswer, type ComposeExtras, type RunWiringConfirm } from "./run-
 import { correctionLaunchesFor, type RunCommandAttempt, type RunCommandOwner } from "./run-command-model.js";
 import { decisionHeld, dispatchIfDecisionCurrent, sendRunCommand, type LiveRun, type RunCommandSession } from "./run-command-send.js";
 import { answerDecision } from "./run-decision-answer.js";
-import { commandBlocksDecision, runDecisionFacts, type RunDecisionFacts } from "./run-decision-match.js";
+import { commandBlocksDecision, decisionEntryId, runDecisionFacts, type RunDecisionFacts } from "./run-decision-match.js";
 import { keepRunLogs, keptRunLogsState, projectRunLogs, runPanelSnapshot, type RowIdentity, type RunLogAuthority, type RunLogSnapshot } from "./run-log-adapter.js";
 import { RunLogIdentityError } from "./run-log-identity.js";
 import { identityRefusalReason } from "./run-log-notes.js";
@@ -34,16 +34,19 @@ function catalogText(code: "RUN_LOG_DISPLAY_VALUE_UNMAPPED" | "DASHBOARD_READ_FA
   return formatErrorCatalogFailure(createErrorCatalogFailure(code, {})).text;
 }
 
-function refusedPanelState(error: Extract<RunPanel, { state: "refused" }>["error"]): RunWiringState {
-  if (error.code === "LOGS_IDENTITY_REFUSED") return failedState(error, identityRefusalReason(undefined));
-  return failedState(error, catalogText(error.code === "RUN_LOG_DISPLAY_VALUE_UNMAPPED" ? "RUN_LOG_DISPLAY_VALUE_UNMAPPED" : "DASHBOARD_READ_FAILED"), error.retryable);
-}
-
 type StreamedRun = Readonly<{ client: Pick<DashboardClient, "artifactUrl">; authority: RunLogAuthority; row: RowIdentity; panel: RunPanel | undefined; behind: boolean }>;
 
-function streamedRunState({ client, authority, row, panel, behind }: StreamedRun): RunWiringState {
+function refusedPanelState({ client, authority, row }: StreamedRun, error: Extract<RunPanel, { state: "refused" }>["error"]): RunWiringState {
+  if (error.code === "LOGS_IDENTITY_REFUSED") return failedState(error, identityRefusalReason(undefined));
+  const kept = error.retryable ? keptRunLogsState(client, authority, row)?.snapshot : undefined;
+  return { ...failedState(error, catalogText(error.code === "RUN_LOG_DISPLAY_VALUE_UNMAPPED" ? "RUN_LOG_DISPLAY_VALUE_UNMAPPED" : "DASHBOARD_READ_FAILED"), error.retryable),
+    ...(kept === undefined ? {} : { snapshot: kept }) };
+}
+
+function streamedRunState(run: StreamedRun): RunWiringState {
+  const { client, authority, row, panel, behind } = run;
   if (panel === undefined) return keptRunLogsState(client, authority, row) ?? { state: "loading" };
-  if (panel.state === "refused") return refusedPanelState(panel.error);
+  if (panel.state === "refused") return refusedPanelState(run, panel.error);
   try {
     if (behind) throw new RunLogIdentityError("RUN_DETAIL_IDENTITY_MISMATCH");
     const snapshot = runPanelSnapshot(row, panel);
@@ -166,6 +169,7 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
   const { snapshot } = value, { corrections, live } = session;
   const loaded = value.state === "loaded", dayLoaded = binding?.authority.dayState.day.state === "loaded";
   const facts = useMemo(() => runDecisionFacts({ row, snapshot, loaded, corrections }), [row, snapshot, loaded, corrections]);
+  const placed = useMemo(() => loaded ? facts : runDecisionFacts({ row, snapshot, loaded: true, corrections }), [loaded, facts, row, snapshot, corrections]);
   const writable = binding?.scope.readOnlyReason === undefined;
   const answerable = writable && facts.workflowAvailable && loaded && facts.detail?.rowRevision.valueOf() === row.rowRevision.valueOf() && dayLoaded;
   live.current = { session, facts, answerable, command };
@@ -174,5 +178,5 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
   const replay = useReplay(session, facts, shown, dayLoaded);
   const open = answerable && (shown === undefined || !commandBlocksDecision(facts, shown));
   const offered: Partial<RunHandlers> = open ? offeredHandlers(facts, handlers) : {};
-  return { ...value, ...offered, command: shown, replay: writable ? replay : undefined, failure: facts.failure };
+  return { ...value, ...offered, command: shown, commandEntryId: shown === undefined ? undefined : decisionEntryId(placed, shown.envelope), replay: writable ? replay : undefined, failure: facts.failure };
 }
