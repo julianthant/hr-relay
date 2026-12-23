@@ -118,7 +118,7 @@ it("Back after closing Start run reopens it for the same workflow", async () => 
   await step(() => button("Start run").click());
   await vi.waitFor(() => assert(launch()));
   await step(() => button("Close launch").click());
-  assert.equal(launch(), null);
+  assert.equal(launch() === null, true);
   assert.equal(parseRoute(window.location.search).view?.launchServed, undefined);
   await step(() => window.history.back());
   await vi.waitFor(() => assert(launch()));
@@ -132,7 +132,7 @@ it("Forward returns to the queue of the workflow that was started", async () => 
   await vi.waitFor(() => assert(launch()));
   await step(() => button("Launch Separations").click());
   await vi.waitFor(() => assert.equal(title(), "Separations"));
-  assert.equal(launch(), null);
+  assert.equal(launch() === null, true);
   await step(() => window.history.back());
   await vi.waitFor(() => assert.equal(title(), "Person Lookup"));
   await step(() => window.history.forward());
