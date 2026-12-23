@@ -22,8 +22,8 @@ export function TableDiffers() {
   return <><EqualNot aria-hidden className="ds-table-differs" /><span className="sr-only">Differs: </span></>;
 }
 
-export function TableMessage({ columns, icon, title, action }: { columns: number; icon: ReactNode; title: string; action?: ReactNode }) {
-  return <TR><TD colSpan={columns} className="ds-table-message"><div role="status">{icon}<span>{title}</span>{action}</div></TD></TR>;
+export function TableMessage({ icon, title, action }: { icon: ReactNode; title: string; action?: ReactNode }) {
+  return <div role="status" className="ds-table-message">{icon}<span>{title}</span>{action}</div>;
 }
 
 export function TableScroll({ ref, on = "page", region, className, children }: {

@@ -100,8 +100,8 @@ export function TablesSection() {
       </div>
       <div className="grid grid-cols-3 gap-14">
         <Specimen title="Loading"><StateTable><TableSkeleton columns={3} rows={4} /></StateTable></Specimen>
-        <Specimen title="Empty"><StateTable><TableMessage columns={3} icon={<SearchX aria-hidden />} title="No people match" /></StateTable></Specimen>
-        <Specimen title="Could not load"><StateTable><TableMessage columns={3} icon={<CircleAlert aria-hidden />} title="Couldn’t load people" action={<Button size="sm">Retry</Button>} /></StateTable></Specimen>
+        <Specimen title="Empty"><TableMessage icon={<SearchX aria-hidden />} title="No people match" /></Specimen>
+        <Specimen title="Could not load"><TableMessage icon={<CircleAlert aria-hidden />} title="Could not load people" action={<Button size="sm">Retry</Button>} /></Specimen>
       </div>
     </div>
   </Section>;

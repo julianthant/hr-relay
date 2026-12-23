@@ -99,7 +99,7 @@ function WorkflowDetails({ row, onOpenRuns, openRunsState }: Readonly<{ row: Ana
         {Array.from({ length: cols - detail.values.length }, (_, index) => <dd key={index} aria-hidden />)}
       </Fragment>)}
     </dl>
-    {onOpenRuns && <Button variant="ghost" size="sm" className={`mt-3 ${unavailableActionClass}`} disabled={openRunsState === "held-period"}
+    {onOpenRuns && <Button variant="ghost" size="sm" className={`-ml-2 mt-3 ${unavailableActionClass}`} disabled={openRunsState === "held-period"}
       aria-disabled={unavailable || undefined} iconAfter={<ArrowUpRight aria-hidden className={dsIcon.md} />}
       onKeyDown={unavailable ? preventRunActivation : undefined}
       onClick={openRunsState === "current" ? () => onOpenRuns(row.failed ? "failed" : "completed", row.id) : undefined}>Open runs</Button>}

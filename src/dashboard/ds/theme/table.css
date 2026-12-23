@@ -75,24 +75,30 @@
 .ds-table-status > [aria-hidden] { flex: none; }
 .ds-table-dot { display: flex; width: 8px; justify-content: center; pointer-events: none; }
 
-.ds-table-message { height: 160px; background-image: none; color: var(--ui-secondary); text-align: center; vertical-align: middle; }
-.ds-table-message > div { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.ds-table-message { display: flex; min-height: 160px; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--ui-secondary); font-size: var(--text-control); line-height: 18px; text-align: center; }
 .ds-table-message svg { width: 16px; height: 16px; color: var(--ui-muted); }
 
-.ds-table-scroll { margin-inline: -8px; overflow: auto hidden; overscroll-behavior-x: contain; scroll-timeline: --ds-table-scroll inline; scrollbar-width: thin; }
+.ds-table-scroll { margin-inline: -8px; overflow: auto hidden; overscroll-behavior-x: contain; scroll-padding-left: var(--table-hold, 160px); scroll-snap-type: x mandatory; scroll-timeline: --ds-table-scroll inline; scrollbar-width: thin; }
+.ds-table-scroll::before { display: block; width: 0; height: 0; content: ""; scroll-snap-align: start; }
+.ds-table-scroll:has(.ds-table-mark.ds-table-held) { scroll-padding-left: calc(36px + var(--table-hold, 160px)); scroll-snap-type: none; }
+@media (max-width: 1100px) { .ds-table-scroll:has(.ds-table-mark.ds-table-held) { --table-hold: 112px; } }
 .ds-table-scroll[data-on="card"] { margin-inline: 0; }
 .ds-table-scroll > .ds-table { width: 100%; margin-inline: 0; }
 .ds-table-scroll > .ds-table[data-kind="sheet"] { width: max-content; min-width: 100%; }
-.ds-table[data-kind="sheet"] .ds-table-cell { white-space: nowrap; }
+.ds-table[data-kind="sheet"] .ds-table-cell:not(.ds-table-held) { white-space: nowrap; }
+.ds-table-scroll .ds-table-header .ds-table-cell:not(.ds-table-held) { scroll-margin-left: 8px; scroll-snap-align: start; }
+.ds-table-scroll .ds-table-held:not(.ds-table-mark) { width: var(--table-hold, 160px); min-width: var(--table-hold, 160px); white-space: normal; }
 .ds-table-scroll .ds-table-held { position: sticky; left: 0; z-index: 1; background-color: var(--table-plane); }
-.ds-table-scroll .ds-table-mark.ds-table-held { width: 36px; min-width: 36px; }
+.ds-table-scroll .ds-table-mark.ds-table-held { width: 36px; min-width: 36px; padding-right: 8px; }
 .ds-table-scroll .ds-table-mark + .ds-table-held { left: 36px; }
 .ds-table-scroll .ds-table-header .ds-table-held { z-index: 11; }
+.ds-table-scroll .ds-table-held:not(.ds-table-mark) + .ds-table-cell { padding-left: 20px; }
 .ds-table-scroll .ds-table-held:not(.ds-table-mark)::after {
   position: absolute;
-  inset: 0 0 0 auto;
-  width: 1px;
-  background: var(--ui-stroke);
+  inset: 0 -18px 1px auto;
+  width: 19px;
+  background: linear-gradient(var(--ui-stroke) 0 0) 0 0 / 1px 100% no-repeat, linear-gradient(to right, var(--table-held, var(--table-plane)) 10px, transparent);
+  pointer-events: none;
   content: "";
   opacity: 0;
   animation: ds-table-held linear both;
@@ -101,6 +107,8 @@
 }
 .ds-table .ds-table-row[data-interactive]:is(:hover, :has(:focus-visible)):not(:has(> [data-several]:hover)) > .ds-table-cell:not([data-several]) { background-color: var(--ui-fill); }
 .ds-table .ds-table-row[data-selected] > .ds-table-cell:not([data-several]) { background-color: var(--ui-selected); }
+.ds-table .ds-table-row[data-interactive]:is(:hover, :has(:focus-visible)) { --table-held: var(--ui-fill); }
+.ds-table .ds-table-row[data-selected] { --table-held: var(--ui-selected); }
 @keyframes ds-table-held { from { opacity: 0; } to { opacity: 1; } }
 
 .ds-table-fit { max-width: 640px; container-type: inline-size; }
