@@ -15,6 +15,8 @@ class AssistantTurnDeliveryUnknown extends Error {
   constructor() { super(ASSISTANT_UNKNOWN_NOTICE); }
 }
 
+export class AssistantFilesRecalled extends Error {}
+
 const progressOf = ({ chain, sessions, crossCheck, proposals }: AssistantM1ConversationWire) => JSON.stringify([chain, sessions, crossCheck, proposals]);
 
 function queueViewChanged(last: AssistantM1ConversationWire | undefined, view: AssistantM1ConversationWire): boolean {
@@ -69,9 +71,13 @@ async function readBackChange(operation: AssistantTurnOperation, reading: Promis
   if (readback === undefined || !readbackSettled(operation, readback)) throw new AssistantTurnDeliveryUnknown();
 }
 
-type SendContext = Readonly<{ revision: number | undefined; spreadsheets: readonly string[]; worksheet?: AssistantWorksheetScope | undefined }>;
+export type CheckedQueue = { revision?: number | undefined };
+type SendContext = Readonly<{ revision: number | undefined; spreadsheets: readonly string[]; worksheet?: AssistantWorksheetScope | undefined;
+  attachmentsLeftOut?: true | undefined; filesRecalled?: true | undefined; checked?: CheckedQueue }>;
 
-function newEnqueue(ctx: ControllerContext, request: Pick<Enqueue['request'], 'message' | 'approvalMode' | 'attachments' | 'screen' | 'subjectRef' | 'worksheet'>, revisions: Revisions): Enqueue {
+type EnqueueContent = Omit<Enqueue['request'], 'conversationId' | 'expectedRevision' | 'messageId'>;
+
+function newEnqueue(ctx: ControllerContext, request: EnqueueContent, revisions: Revisions): Enqueue {
   const { conversationId, state: { turnQueue } } = ctx;
   const { conversation: expectedRevision, queue } = revisions;
   if (turnQueue === undefined || expectedRevision === undefined) throw new Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
@@ -106,18 +112,19 @@ function finishEnqueue(tracking: QueueTracking, messageId: string, settled: bool
 function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: Change, served: ServedQueue) {
   const { pending, origins, unresolved } = tracking;
   return async (message: string, approvalMode: ApprovalMode, attachments: string[],
-    { revision: conversation, spreadsheets, worksheet }: SendContext = { revision: served.displayedRevision(), spreadsheets: [] }): Promise<void> => {
+    { revision: conversation, spreadsheets, worksheet, attachmentsLeftOut, filesRecalled, checked = {} }: SendContext = { revision: served.displayedRevision(), spreadsheets: [] }): Promise<void> => {
     const { screen, subjectRef, origin } = ctx;
     const request = { message, approvalMode, ...(screen === undefined ? {} : { screen }), ...(subjectRef === undefined ? {} : { subjectRef }), ...(attachments.length === 0 ? {} : { attachments }),
-      ...(worksheet === undefined ? {} : { worksheet }) };
+      ...(worksheet === undefined ? {} : { worksheet }), ...(attachmentsLeftOut && { attachmentsLeftOut }) };
     const previous = unresolved.current;
     const scope = worksheet === undefined ? undefined : [worksheet.kind, worksheet.libraryId, worksheet.sheetId, worksheet.rowIds];
     const key = JSON.stringify([message, attachments, spreadsheets, scope]);
     const sameRequest = previous?.key === key;
-    const queue = previous === undefined ? undefined : await resolveUnresolved(previous.operation, sameRequest, served, settled => {
+    if (previous !== undefined) checked.revision = await resolveUnresolved(previous.operation, sameRequest, served, settled => {
       finishEnqueue(tracking, previous.operation.request.messageId, settled);
     });
-    const submitted = newEnqueue(ctx, request, { conversation, queue });
+    if (filesRecalled) throw new AssistantFilesRecalled();
+    const submitted = newEnqueue(ctx, request, { conversation, queue: checked.revision });
     const { messageId } = submitted.request;
     unresolved.current = { operation: submitted, key };
     pending.add(messageId);

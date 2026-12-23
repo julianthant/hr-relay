@@ -19,7 +19,7 @@ import { assistantAccountPort, assistantChatsPort, assistantStoryClient, type As
 import { StoryFrame } from "./story-frame.js";
 
 const noop = () => undefined;
-const attached = (file?: File): Promise<AssistantFile> => Promise.resolve({ id: "00000000-0000-4000-8000-0000000000b1", name: file?.name ?? "file", status: "Attached" });
+const attached = (file?: File): Promise<AssistantFile> => Promise.resolve({ id: crypto.randomUUID(), name: file?.name ?? "file", status: "Attached" });
 const CONVERSATION: AssistantConversationPort = { initial: () => ({ id: "story-chat", title: "New chat", files: [] }) };
 const ACTIVE = "00000000-0000-4000-8000-0000000000c1", QUEUED = "00000000-0000-4000-8000-0000000000c2";
 export const CONNECTED: Extract<ChatGptAccountSnapshot, { state: "connected" }> = { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage: "enabled" };
