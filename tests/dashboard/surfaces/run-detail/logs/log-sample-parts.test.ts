@@ -58,6 +58,12 @@ describe("LogNotices", () => {
     assert.equal(host.querySelectorAll("button").length, 0);
   });
 
+  it("says Pending without a button while a replay is being sent", () => {
+    const host = row({ unconfirmed: { replaying: true } });
+    assert.equal(host.textContent, "Pending");
+    assert.equal(host.querySelectorAll("button").length, 0);
+  });
+
   it("puts an unconfirmed answer on its own line before the failed refresh", () => {
     const host = row({ unconfirmed: { feedback: "Not confirmed yet.", replay }, refreshFailed: true });
     assert.deepEqual([...host.firstElementChild?.children ?? []].map(notice => notice.textContent),

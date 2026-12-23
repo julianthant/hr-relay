@@ -209,7 +209,7 @@ const LOGS = {
   loading: { ...panel("Logs still loading", { steps: [], timeline: [], content: <LogFeedPadding><LogSkeleton /></LogFeedPadding> }), slowFetch: { region: READY } },
   refreshing: panel("Logs refreshing", { steps: readingSteps, timeline: reading, refreshing: true }),
   "refresh-failed": panel("Logs that could not refresh", { steps: readingSteps, timeline: reading, logNotices: <LogNotices refreshFailed /> }),
-  "refresh-failed-empty": panel("Logs that could not refresh in a run with no steps", { steps: [], timeline: [], logNotices: <LogNotices refreshFailed /> }),
+  "refresh-failed-empty": panel("Logs that could not refresh in a run with no steps", { steps: [], timeline: [], logNotices: <LogNotices refreshFailed />, hideEmpty: true }),
   "captures-missing": panel("Logs whose screenshots could not be read", { timeline: reading, initialStepId: "entry",
     steps: [...readingSteps, entryStep({ id: "note", kind: "note", time: "09:31:03", message: "Screenshot unavailable." })] }),
   "answers-withheld": decisionStory("A review whose screenshots could not be read",

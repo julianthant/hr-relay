@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 
 const WIDTHS = [1024, 1280, 1440] as const;
-const STATES = ["refreshing", "refresh-failed", "refresh-retrying", "evidence-missing", "unconfirmed", "all-notices"] as const;
+const STATES = ["refreshing", "refresh-failed", "refresh-retrying", "evidence-missing", "unconfirmed", "replaying", "all-notices"] as const;
 const CONTROLS = ["Back to Emergency Contact batch", "Pause Alex Morgan", "Stop Alex Morgan", "Search logs", "More actions"] as const;
 
 async function controlsAt(page: Page) {
@@ -83,6 +83,9 @@ for (const width of WIDTHS) {
     await expect(page.getByText("Not confirmed yet.", { exact: true })).toBeInViewport({ ratio: 1 });
     expect(await row.boundingBox(), "the notice stays at the end of the log").toEqual(notice);
     expect((await region.boundingBox())!.y, "the log lines start at the same place").toBe(shown!.y);
+    await mount("run-panel/member/replaying");
+    await expect(page.getByText("Pending", { exact: true })).toBeInViewport({ ratio: 1 });
+    expect([await region.boundingBox(), await row.boundingBox()], "a replay is being sent").toEqual([shown, notice]);
   });
 }
 

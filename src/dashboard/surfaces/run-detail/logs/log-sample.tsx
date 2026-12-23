@@ -79,7 +79,7 @@ function bodyOf(input: BodyInput): LogPanelBody {
   const { content, searchNotes, initialStepId, lastStepId, preview } = input;
   return {
     notices: <LogNotices unconfirmed={input.unconfirmed} refreshFailed={input.refreshFailed} />,
-    content, searchNotes, initialStepId, openingReady: input.openingReady,
+    content, searchNotes, initialStepId, openingReady: input.openingReady, hideEmpty: input.refreshFailed,
     afterStep: afterStepFor(input),
     timeNote: timeNoteFor(input.duoWait, input.waitStepId, input.updatedAt),
     trailingContent: lastStepId === undefined && dryRunPreviewShown(preview) ? <div className="mt-4 min-w-0"><DryRunPreviewRegion preview={preview} /></div> : undefined,

@@ -292,14 +292,14 @@ More offers log exports and, when available, opens Rerun or Records. Opening eit
 The header also holds member Pause and Stop and Retry. An answer that is pending or refused says so beside the buttons
 of its own decision card, and the header holds a pending answer whose card is gone. An unconfirmed answer says "Not
 confirmed yet." with Replay exact decision in the row between the timeline strip and the log lines, which stays in view
-while the lines scroll. Every refusal is also a toast. A finished check says what it found,
+while the lines scroll. While the replay is being sent, that row says "Pending" without a button. Every refusal is also a toast. A finished check says what it found,
 or "Checked. Still unclear." when it could not tell. A screenshot that cannot be read is said on its log line, and in the card
 of an identity review that offers no answers because of it.
 A run that cannot start says why under its title.
 Decision cards hold the actions for their steps. Opening a decision never approves it.
 The server sends a refused log panel again, so Logs has no Retry button. When a read fails after a good one,
 the loaded lines stay, decisions are off, and the same row says "Could not load logs", centered, until the next good read.
-When no read has succeeded, those words stand in the middle of the empty log area.
+When no read has succeeded, those words stand centered near the top of the empty log area.
 
 `LogFeed` displays steps and chronological `fields`, `click`, `note`, and `decision` entries.
 A field has `id`, `time`, `kind` (`read`, `fill`, or `compute`), `label`, and `value`.

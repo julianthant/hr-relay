@@ -12,6 +12,7 @@ import type { LogSelection } from "../../../src/dashboard/surfaces/run-detail/lo
 import { RowRevisionSchema } from "../../../src/models/dashboard/primitives.js";
 import { NotePageSchema } from "../../../src/models/dashboard/run-detail.js";
 import { DashboardStreamEnvelopeSchema, type RunPanel } from "../../../src/models/dashboard/subscription.js";
+import { CommandResultSchema, DashboardCommandRequestSchema, type CommandResult } from "../../../src/rules/commands/commands.js";
 import { WorkflowIdSchema } from "../../../src/rules/identity/ids.js";
 import { OTHER, RUN, clientFor, detail, nativeOf, page, selection } from "../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
 import { TipClient, bound, commandBindingFixture, openStore, refused, serveRows, unreadable } from "../../support/helpers/dashboard/run-wiring-logs-harness.js";
@@ -299,6 +300,53 @@ describe("logs kept after a failed refresh", () => {
     await act(async () => replay.click());
     assert.equal(sent.length, 2);
     assert.deepEqual(sent[1], sent[0]);
+  });
+  it("holds the row at Pending without a button until a replay has a result, also after leaving the run", async () => {
+    const { gate, selected, bind } = prepareGate("ONE_CLICK");
+    const sends: { commandId: string; resolve: (reply: CommandResult) => void; reject: (cause: Error) => void }[] = [];
+    const { binding, serve, panel } = bind({ executeCommand: envelope => new Promise((resolve, reject) => {
+      sends.push({ commandId: DashboardCommandRequestSchema.parse(envelope).commandId, resolve, reject });
+    }) });
+    const row = () => document.querySelector("[data-log-notices]");
+    const said = () => [row()?.textContent, row()?.querySelectorAll("button").length, spokenText(document.body).split("Pending").length - 1];
+    const press = async (label: string) => {
+      const button = [...document.querySelectorAll("button")].find(control => control.textContent === label);
+      assert.ok(button);
+      await act(async () => button.click());
+    };
+    await serve();
+    const root = await mount(panel(selected));
+    await press(gate.decision!.options[0].label);
+    assert.ok(row() === null);
+    await act(async () => sends[0].reject(new Error("reply lost")));
+    const kept = row();
+    await press("Replay exact decision");
+    assert.equal(sends.length, 2);
+    assert.deepEqual(said(), ["Pending", 0, 1]);
+    assert.ok(row() === kept);
+    await act(async () => sends[1].reject(new Error("reply lost")));
+    assert.deepEqual(said(), ["Not confirmed yet.Replay exact decision", 1, 0]);
+    assert.ok(row() === kept);
+    await press("Replay exact decision");
+    await act(async () => root.render(panel(selected, binding, "opened again")));
+    assert.deepEqual(said(), ["Pending", 0, 1]);
+    const { commandId, resolve } = sends[2];
+    await act(async () => resolve(CommandResultSchema.parse({ state: "rejected", commandId, code: "policy-refused", message: "Refused" })));
+    await act(async () => root.render(panel(selected, binding, "opened again")));
+    assert.ok(row() === null);
+  });
+  it("never calls a run empty while its logs could not be read", async () => {
+    const h = commandBindingFixture();
+    const { rows } = h.binding.authority.dayState;
+    const emptyRun = clientFor(path => path.endsWith("/logs") ? { section: "logs", payload: { ...page(), rows: [], notes: [] } } : detail());
+    const empty = () => [alerts(), shows("No actions yet")];
+    await serveRows(rows, emptyRun, RUN);
+    await mount(bound(emptyRun, h.binding, selection()));
+    assert.deepEqual(empty(), [[], true]);
+    await act(() => serveRows(rows, emptyRun, RUN, readFailure()));
+    assert.deepEqual(empty(), [["Could not load logs"], false]);
+    await act(() => serveRows(rows, emptyRun, RUN));
+    assert.deepEqual(empty(), [[], true]);
   });
   it("announces a failed refresh once, keeps the reading position and leaves the header alone", async () => {
     const h = await loadedLogs();

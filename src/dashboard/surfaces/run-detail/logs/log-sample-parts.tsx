@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { ArrowLeft, Info, RotateCcw } from "lucide-react";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/projection.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
-import { Badge, Banner, Button, FailureNotice, IconButton, Notice } from "../../../ds/ui.js";
+import { Banner, Button, FailureNotice, IconButton, Notice, Spinner } from "../../../ds/ui.js";
 import { formatDuration } from "../../../lib/date-format.js";
 import { useServedView } from "../../../state/served-clock.js";
 import type { DashboardActionHandler } from "../../shared/actions/actions.js";
@@ -17,8 +17,6 @@ import type { LogSelection } from "./log-selection-model.js";
 import type { RunCommands, RunDetail, RunResource } from "./log-sample-model.js";
 
 type Row = LogSelection["row"];
-
-const WRAPPED = "h-auto min-h-[var(--ds-h-xs)] max-w-full shrink py-px leading-4! whitespace-normal [overflow-wrap:anywhere]";
 
 type RetryControls = Readonly<{
   action?: Readonly<{ label: string }>;
@@ -47,7 +45,7 @@ export function RunToolbar({ runId, parentRun, onOpenLinked, filingAttempts }: {
     {filingAttempts !== undefined && <FilingAttemptLinks history={filingAttempts} runId={runId} />}</>;
 }
 
-function RunFact({ icon, children }: { icon: ReactNode; children: ReactNode }) {
+function RunFact({ icon, children }: { icon?: ReactNode; children: ReactNode }) {
   return <span className="flex min-w-0 items-center gap-2 text-[13px] leading-6 text-ui-secondary [&>svg]:size-3.5 [&>svg]:shrink-0">{icon}{children}</span>;
 }
 
@@ -69,8 +67,8 @@ export function LogsNotLoaded({ sentence = ERROR_CATALOG.LOGS_READ_FAILED_TITLE.
 export function LogNotices({ unconfirmed, refreshFailed = false }: { unconfirmed?: UnconfirmedAnswer; refreshFailed?: boolean }) {
   if (unconfirmed === undefined && !refreshFailed) return null;
   return <div data-log-notices className="flex shrink-0 flex-col gap-1 border-b border-ui-stroke px-4 py-1.5">
-    {unconfirmed && <div className="flex flex-wrap items-center gap-2">
-      <Badge role="status" tone="neutral" className={WRAPPED}>{unconfirmed.feedback}</Badge>
+    {unconfirmed && <div className="flex min-h-[var(--ds-h-sm)] flex-wrap items-center gap-2">
+      <RunFact icon={unconfirmed.replaying && <Spinner />}><span role="status">{unconfirmed.replaying ? "Pending" : unconfirmed.feedback}</span></RunFact>
       {unconfirmed.replay && <Button size="sm" onClick={unconfirmed.replay}>Replay exact decision</Button>}
     </div>}
     {refreshFailed && <LogsNotLoaded />}

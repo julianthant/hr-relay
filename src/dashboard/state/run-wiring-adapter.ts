@@ -120,9 +120,9 @@ function useShownCommand(session: RunCommandSession, facts: RunDecisionFacts, co
   const { owner, binding } = session;
   const newest = newestDecision(binding, facts);
   const kept = retainedDecision(newest, facts);
-  const envelope = kept?.envelope, state = kept?.state, feedback = kept?.feedback;
-  const retained = useMemo<RunCommandAttempt | undefined>(() => envelope === undefined || state === undefined ? undefined : { owner, envelope, state, feedback },
-    [owner, envelope, state, feedback]);
+  const envelope = kept?.envelope, state = kept?.state, replaying = kept?.replaying, feedback = kept?.feedback;
+  const retained = useMemo<RunCommandAttempt | undefined>(() => envelope === undefined || state === undefined ? undefined : { owner, envelope, state, replaying, feedback },
+    [owner, envelope, state, replaying, feedback]);
   return shownCommand({ owner, command, retained, newest }, facts);
 }
 

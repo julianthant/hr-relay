@@ -25,7 +25,7 @@ export type LogScreenshot = Readonly<{
 
 export type LogDecisionCommand = Readonly<{ state: "pending" | "refused" | "settled"; feedback?: string }>;
 
-export type UnconfirmedAnswer = Readonly<{ feedback?: string; replay?: () => void }>;
+export type UnconfirmedAnswer = Readonly<{ feedback?: string; replay?: () => void; replaying?: boolean }>;
 
 export type LogEntry = Readonly<{
   kind: "fields";

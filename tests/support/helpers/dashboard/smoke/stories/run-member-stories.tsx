@@ -35,5 +35,6 @@ export const MEMBER = {
     { name: "Alexandria Montgomery-Rivera de la Cruz Hernandez", status: "done" }),
   "evidence-missing": member("A running child run without its decision details", { evidence: MISSING }),
   unconfirmed: member("A running child run whose answer may not have arrived", { unconfirmed: UNCONFIRMED }),
+  replaying: member("A running child run whose answer is being sent again", { unconfirmed: { replaying: true } }),
   "all-notices": member("A running child run with every notice, while its logs refresh", { unconfirmed: UNCONFIRMED, refreshFailed: true, evidence: MISSING }, { refreshing: true }),
 } satisfies Record<string, Story>;
