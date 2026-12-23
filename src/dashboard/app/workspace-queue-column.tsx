@@ -1,9 +1,9 @@
-import { useMemo, type ReactNode } from "react";
+import { useContext, useMemo, type ReactNode } from "react";
 import { DelayedSpinner, EmptyState, FailureNotice, Panel, PanelBody } from "../ds/ui.js";
 import { FocusQueueHeader } from "../surfaces/queue/queue-focus.js";
 import { QueueHeader } from "../surfaces/queue/queue-header.js";
 import { QueuePanel } from "../surfaces/queue/queue.js";
-import { inMacWindow } from "../surfaces/shell/mac-window-model.js";
+import { MacWindowContext } from "../surfaces/shell/mac-window-model.js";
 import { WorkflowMenu } from "../surfaces/shell/mac-window.js";
 import { QueueSkeleton } from "../surfaces/shared/loading/loading.js";
 import { RUN_START_DOOR_ID } from "./dashboard-app-model.js";
@@ -46,7 +46,7 @@ function WorkspaceQueue({ workspace }: { workspace: Workspace }) {
 
 export function WorkspaceQueueColumn({ workspace }: { workspace: Workspace }) {
   const { dayView: { kept, day, today }, catalog, rows, route, setRoute, workflow, launch, activeLabel, queueView } = workspace;
-  const menu = inMacWindow()
+  const menu = useContext(MacWindowContext)
     ? <WorkflowMenu label={activeLabel} workflows={catalog.workflowCatalog} counts={workflow.servedCounts} active={rows.activeWorkflowId} onSelect={workflow.select} />
     : undefined;
   return <div className="dashboard-queue-column" aria-busy={kept === undefined ? undefined : true}>

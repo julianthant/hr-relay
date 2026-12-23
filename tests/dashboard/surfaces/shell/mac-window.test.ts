@@ -9,7 +9,7 @@ import { TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { createPersonPreferences } from "../../../../src/dashboard/state/person-preferences-model.js";
 import { MacSidebar, WorkflowMenu } from "../../../../src/dashboard/surfaces/shell/mac-window.js";
-import { inMacWindow } from "../../../../src/dashboard/surfaces/shell/mac-window-model.js";
+import { inMacWindow, MacWindowContext } from "../../../../src/dashboard/surfaces/shell/mac-window-model.js";
 import type { WorkflowCatalogEntry } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
 import { WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { createFixtureBff } from "../../../support/helpers/dashboard/fixture-bff.js";
@@ -41,7 +41,6 @@ afterEach(async () => {
 });
 
 async function openDashboard(agent: string) {
-  vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(agent);
   const { app } = createFixtureBff();
   const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
   const client: DashboardClient = { ...transport, subscribeDay: input => {
@@ -54,7 +53,8 @@ async function openDashboard(agent: string) {
   window.history.replaceState(null, "", `/?day=${FIXTURE_DAY_WIRE.day}`);
   root = createRoot(document.body.appendChild(document.createElement("div")));
   const dashboard = createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION, previewPreferences: createPersonPreferences("preview") });
-  await act(async () => root?.render(createElement(DashboardClientProvider, { client, children: dashboard })));
+  const shown = createElement(MacWindowContext.Provider, { value: inMacWindow(agent) }, dashboard);
+  await act(async () => root?.render(createElement(DashboardClientProvider, { client, children: shown })));
   await vi.waitFor(() => assert(document.querySelector(".workspace-rail")));
 }
 
@@ -81,6 +81,7 @@ async function render(element: ReactElement) {
 
 it("hides the whole sidebar from the row and brings the bell into it", async () => {
   await openDashboard(MAC);
+  assert.equal(document.querySelectorAll("[data-app-root][data-mac-window]").length, 1);
   assert.deepEqual(labels(".window-controls"), ["Collapse sidebar", "Back", "Forward"]);
   assert.equal(labels(".workspace-rail-header").includes("Collapse sidebar"), false);
   assert.equal(document.querySelectorAll(".workspace-rail .notice-bell").length, 1);
@@ -96,6 +97,7 @@ it("hides the whole sidebar from the row and brings the bell into it", async () 
 
 it("keeps the toggle in the sidebar header and a plain title in a browser", async () => {
   await openDashboard(BROWSER);
+  assert.equal(document.querySelectorAll("[data-mac-window]").length, 0);
   assert.equal(document.querySelector(".window-controls") === null, true);
   assert.equal(document.querySelector(".window-sidebar") === null, true);
   assert.equal(document.querySelector(".workflow-menu-trigger") === null, true);

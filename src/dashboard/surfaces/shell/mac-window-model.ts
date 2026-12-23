@@ -1,6 +1,8 @@
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { createContext, useCallback, useState, useSyncExternalStore } from "react";
 
-export function inMacWindow(agent = window.navigator.userAgent): boolean {
+export const MacWindowContext = createContext(false);
+
+export function inMacWindow(agent: string): boolean {
   return /\bMacintosh\b.*\bElectron\//u.test(agent);
 }
 

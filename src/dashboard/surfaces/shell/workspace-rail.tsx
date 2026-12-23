@@ -1,6 +1,6 @@
 import type { NoticeNavigation } from "../../state/inbox-control.js";
 import type { InboxWiring } from "../../state/inbox-wiring-adapter.js";
-import { memo, useState, type ReactNode } from "react";
+import { memo, useContext, useState, type ReactNode } from "react";
 import { PanelLeft, Settings } from "lucide-react";
 import { dsText } from "../../ds/theme/tokens.js";
 import type { NavbarData, NavbarSearchResult } from "./search/navbar-view-model.js";
@@ -14,7 +14,7 @@ import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.j
 import { WorkflowRail } from "./workflow-rail.js";
 import { useRailCollapsed } from "./workflow-rail-model.js";
 import { MacSidebar, RailButton } from "./mac-window.js";
-import { inMacWindow } from "./mac-window-model.js";
+import { MacWindowContext } from "./mac-window-model.js";
 import { SETTINGS_GEAR_ID } from "../settings/settings-model.js";
 
 type WorkspaceRailWorkflows = Readonly<{
@@ -42,7 +42,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({ rail, profile, settin
   const notificationRail = useNotificationRailModel({ open, onAlert, setOpen, onOpenNotification, scope: notificationScope, served: inbox });
   const start = useShortcutPreferences().bindings.start[0];
   const [collapsed, setCollapsed] = useRailCollapsed();
-  const mac = inMacWindow();
+  const mac = useContext(MacWindowContext);
   const bell = <NotificationsPopover state={notificationRail.state} notice={inbox.notice} openError={notificationRail.openError}
     view={{ open, onOpenChange: notificationRail.changeOpen, show, onShow: setShow }}
     actions={{ onReadAll: notificationRail.onReadAll, onClear: notificationRail.onClear, onClearAll: () => notificationRail.onClearAll(show), onOpen: notificationRail.onOpenItem,
