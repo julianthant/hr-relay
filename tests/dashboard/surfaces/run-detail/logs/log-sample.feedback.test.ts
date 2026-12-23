@@ -17,7 +17,6 @@ vi.mock("../../../../../src/dashboard/surfaces/run-detail/review/review.js", () 
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 const row = FIXTURE_DAY_WIRE.queueSurfaces.find(candidate => candidate.status === "running")!;
-const snapshot = { detail: { header: { title: "Lookup" }, availableSections: ["logs"] }, logs: {}, unavailableEvidence: [] };
 let host: HTMLDivElement;
 
 beforeEach(() => {
@@ -36,10 +35,6 @@ async function alertsOf(resource: object): Promise<(string | null)[]> {
   await act(async () => root.unmount());
   return alerts;
 }
-
-it("says a failed refresh once, as a tag above the logs it kept", async () => {
-  assert.deepEqual(await alertsOf({ state: "failed", snapshot, error: ERROR_CATALOG.LOGS_READ_FAILED_TITLE.text }), ["Couldn't refresh logs"]);
-});
 
 it("shows the next step of a refused read", async () => {
   assert.deepEqual(await alertsOf({ state: "failed", retryable: false, error: ERROR_CATALOG.RUN_LOG_DISPLAY_VALUE_UNMAPPED.text }), ["A saved value has no display text. Update the workflow first."]);

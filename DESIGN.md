@@ -287,8 +287,9 @@ when it changes what the operator should do.
 - A failure of a list, page or panel is `FailureNotice`: one strip with a small triangle, one short
   sentence that says what failed and, without a button, one next step. The whole text shows and
   wraps, with no hover title. It can add one short detail line, one small secondary button and a
-  dismiss X. A button replaces the step it repeats: Retry drops "Try again." It has no red fill and
-  no code (`ds/primitives/failure-notice.tsx`).
+  dismiss X. A button replaces the step it repeats: Retry drops "Try again." "Couldn't load logs."
+  needs no step, because Relay retries by itself. It has no red fill and no code
+  (`ds/primitives/failure-notice.tsx`).
 - A failed refresh that keeps the loaded logs is a small warning tag, "Couldn't refresh logs", where
   the Refreshing tag shows.
 - A sample dashboard shows one small `ReadOnlyTag` beside the page title: `PageHeading` in Settings,

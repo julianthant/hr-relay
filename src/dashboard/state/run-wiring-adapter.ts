@@ -34,16 +34,17 @@ function catalogText(code: "RUN_LOG_DISPLAY_VALUE_UNMAPPED" | "LOGS_READ_FAILED_
   return formatErrorCatalogFailure(createErrorCatalogFailure(code, {})).text;
 }
 
-function refusedPanelState(error: Extract<RunPanel, { state: "refused" }>["error"]): RunWiringState {
+function refusedPanelState(error: Extract<RunPanel, { state: "refused" }>["error"], kept: RunLogSnapshot | undefined): RunWiringState {
   if (error.code === "LOGS_IDENTITY_REFUSED") return failedState(error, identityRefusalReason(undefined));
-  return failedState(error, catalogText(error.code === "RUN_LOG_DISPLAY_VALUE_UNMAPPED" ? "RUN_LOG_DISPLAY_VALUE_UNMAPPED" : "LOGS_READ_FAILED_TITLE"), error.retryable);
+  if (error.code === "RUN_LOG_DISPLAY_VALUE_UNMAPPED") return failedState(error, catalogText("RUN_LOG_DISPLAY_VALUE_UNMAPPED"), error.retryable);
+  return { ...failedState(error, catalogText("LOGS_READ_FAILED_TITLE"), error.retryable), snapshot: kept };
 }
 
 type StreamedRun = Readonly<{ client: Pick<DashboardClient, "artifactUrl">; authority: RunLogAuthority; row: RowIdentity; panel: RunPanel | undefined; behind: boolean }>;
 
 function streamedRunState({ client, authority, row, panel, behind }: StreamedRun): RunWiringState {
   if (panel === undefined) return keptRunLogsState(client, authority, row) ?? { state: "loading" };
-  if (panel.state === "refused") return refusedPanelState(panel.error);
+  if (panel.state === "refused") return refusedPanelState(panel.error, keptRunLogsState(client, authority, row)?.snapshot);
   try {
     if (behind) throw new RunLogIdentityError("RUN_DETAIL_IDENTITY_MISMATCH");
     const snapshot = runPanelSnapshot(row, panel);

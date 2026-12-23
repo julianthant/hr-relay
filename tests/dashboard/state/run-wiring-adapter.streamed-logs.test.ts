@@ -6,6 +6,7 @@ import { useRunWiring } from "../../../src/dashboard/state/run-wiring-adapter.js
 import type { DashboardCommandBinding } from "../../../src/dashboard/app/dashboard-app-model.js";
 import { RowRevisionSchema } from "../../../src/models/dashboard/primitives.js";
 import type { LogSelection } from "../../../src/dashboard/surfaces/run-detail/logs/log-selection-model.js";
+import { WorkflowIdSchema } from "../../../src/rules/identity/ids.js";
 import { OTHER, RUN, clientFor, detail, page, selection } from "../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
 import { bound, commandBindingFixture, openStore, refused, serveRows, unreadable } from "../../support/helpers/dashboard/run-wiring-logs-harness.js";
 import { mountRunWiring } from "../../support/helpers/dashboard/run-wiring-harness.js";
@@ -107,5 +108,44 @@ describe("served Logs wiring", () => {
     await serveRows(binding.authority.dayState.rows, panelAt(5), RUN);
     assert.equal(current?.state, "loaded"); assert.equal(current?.snapshot?.detail.rowRevision, 5);
     assert.equal(refreshed, 0); assert.deepEqual(reads, []);
+  });
+  it("keeps the loaded logs under one tag after a failed refresh, and hides them for an identity refusal", async () => {
+    const h = commandBindingFixture();
+    const { client, reads } = unreadable();
+    const rows = h.binding.authority.dayState.rows;
+    const served = clientFor(path => path.endsWith("/logs") ? { section: "logs", payload: page() } : detail());
+    const shown = () => [[...document.querySelectorAll('[role="alert"]')].map(alert => alert.textContent), (document.body.textContent ?? "").includes("Authoritative note 0")];
+    await serveRows(rows, served, RUN);
+    await mount(bound(client, h.binding, selection()));
+    assert.deepEqual(shown(), [[], true]);
+    await serveRows(rows, client, RUN, refused("DASHBOARD_READ_FAILED", true));
+    assert.deepEqual(shown(), [["Couldn't refresh logs"], true]);
+    await serveRows(rows, client, RUN, refused("LOGS_IDENTITY_REFUSED", false));
+    assert.deepEqual(shown(), [["These logs don't match this run."], false]);
+    await serveRows(rows, served, RUN);
+    assert.deepEqual(shown(), [[], true]);
+    assert.deepEqual(reads, []);
+  });
+  it.each(["run", "attempt", "trace", "workflow", "operator"] as const)("keeps logs after a failed refresh for the same run only, and never for another %s", async other => {
+    const h = commandBindingFixture();
+    const { client } = unreadable();
+    const rows = h.binding.authority.dayState.rows;
+    const served = clientFor(path => path.endsWith("/logs") ? { section: "logs", payload: page() } : detail());
+    const same = selection();
+    const changed: Record<typeof other, LogSelection> = { run: selection(OTHER), operator: same,
+      attempt: { ...same, row: { ...same.row, attempt: same.row.attempt + 1 } },
+      trace: { ...same, row: { ...same.row, traceId: selection(OTHER).row.traceId } },
+      workflow: { ...same, row: { ...same.row, workflowId: WorkflowIdSchema.parse("separations") } } };
+    const nextBinding = other === "operator" ? { ...h.binding, scope: { ...h.binding.scope, actorId: "other-operator" } } : h.binding;
+    let current: ReturnType<typeof useRunWiring> | undefined;
+    function Probe({ selected, binding }: { selected: LogSelection; binding: DashboardCommandBinding }) { current = useRunWiring(client, selected, binding); return null; }
+    await serveRows(rows, served, RUN);
+    const root = await mount(createElement(Probe, { selected: same, binding: h.binding }));
+    assert.equal(typeof current?.onDecision, "function");
+    await serveRows(rows, client, RUN, refused("DASHBOARD_READ_FAILED", true));
+    assert.deepEqual([current?.state, current?.snapshot?.logs.rows?.length, current?.onDecision], ["failed", 1, undefined]);
+    if (other === "run") await serveRows(rows, client, OTHER, refused("DASHBOARD_READ_FAILED", true));
+    await act(async () => root.render(createElement(Probe, { selected: changed[other], binding: nextBinding })));
+    assert.deepEqual([current?.state, current?.snapshot], ["failed", undefined]);
   });
 });
