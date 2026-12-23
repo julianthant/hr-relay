@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import { usePersonPreferences } from "../lib/person-preferences.js";
 import { DUO_SECURITY_TARGET } from "../surfaces/settings/preflight/preflight-remedy-model.js";
 import { DASHBOARD_MAIN_REGION_ID } from "../surfaces/settings/settings-model.js";
 import { queueMemberSelection } from "../surfaces/queue/queue-members-model.js";
@@ -61,8 +62,9 @@ export function useWorkspaceLaunch({ route, setRoute }: WorkspaceNavigationInput
   return { controller: { ...controller, openRerun }, openStart, openStartFor, aside };
 }
 
-export function useWorkspaceNavigation({ route, setRoute, onPopstateRef, nativeHistory }: WorkspaceNavigationInput, { day, served }: WorkspaceDay, showingDuoSetup: boolean) {
-  const { leaveSettings, onSettingsExitGuardChange, popstateRevision } = useDashboardNavigation({ route, onPopstateRef, nativeHistory, showingDuoSetup });
+export function useWorkspaceNavigation({ route, setRoute, onPopstateRef, nativeHistory }: WorkspaceNavigationInput, { day, served }: WorkspaceDay, activeWorkflowId: string, showingDuoSetup: boolean) {
+  const workflow = usePersonPreferences().state === "loading" ? undefined : activeWorkflowId;
+  const { leaveSettings, onSettingsExitGuardChange, popstateRevision } = useDashboardNavigation({ route, onPopstateRef, nativeHistory, showingDuoSetup, workflow });
   const openRunAt = useCallback((runId: string, partitionDay: string, section = "logs") => {
     leaveSettings(() => setRoute(current => {
       const next = routeForCrossDateSearchResult(current, { runId, partitionDay });
