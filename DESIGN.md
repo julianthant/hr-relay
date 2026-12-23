@@ -148,6 +148,9 @@ Dialog cards use `--ds-dialog-bg`: `#ffffff` light, `#202022` dark (`ds/theme/to
 - `dsText.groupLabel` is the sentence-case group and column label: 11px, medium, muted, no tracking
   and no uppercase. `dsText.caps` is its alias.
 - `dsText.pageTitle` is every page title: the 20px display size at regular weight.
+- `dsText.brand` is the word Relay in the sidebar header, the loader and the setup title: the title face `--ds-font-title`,
+  Instrument Sans SemiBold (SIL OFL 1.1) cut to the letters of that word in `ds/theme/relay-title.woff2`. Its licence
+  ships as `public/licenses/instrument-sans.txt`. Page and panel titles keep the platform face.
 - `dsText.nums` sets tabular figures in the data face. `dsText.flush` collapses the line box of a
   one-line label beside an icon or taller control; compose it after the size class.
 - Weights are 400, 500 and 600 only; px sizes are 10, 11, 12, 13, 14, 16, 20 and 27 only
@@ -426,7 +429,7 @@ the last item is passive text. Wizard Back changes stages, while dismissal close
 `DsBodyScope` supplies a shared content width and body rhythm. Tables hold dense records, grids
 hold aligned peer facts, and short chips carry facts that tolerate truncation.
 The workflow rail groups workflows under category headings, each with its own icon, and keeps a heading even over a single workflow of the same name. A row is plain text. Each row's start button is named `Start run: <workflow>`, matching its tooltip. Collapsed, each workflow shows its initials with its full name as accessible name. A short accent line beside the current workflow stays visible when focus moves to another tile.
-The Baton mark appears in the setup title and in an empty chat. In the setup title it is the 24 px accent symbol, then "Relay" at 23 px medium. Larger setup headers scale that pair together. The sidebar header is the Relay wordmark alone, at 23 px medium, beside the notifications bell and search. `favicon.svg` and the desktop icon sources come from `surfaces/shell/app-logo.ts`.
+The Baton mark appears in the loader, the setup title and an empty chat. In the setup title it is the 24 px accent symbol, then "Relay" at 16 px in the title face. The sidebar header is the word Relay alone at 20 px in the title face and the list text colour (`--ds-fg-list`), at the left edge and not clickable, beside the sidebar toggle, the notifications bell and search: 16 px icons with a 1.5 stroke in 28 px buttons, 8 px apart, on one hover fill. `favicon.svg` and the desktop icon sources come from `surfaces/shell/app-logo.ts`.
 
 ### Page top
 
