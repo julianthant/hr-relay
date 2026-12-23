@@ -70,9 +70,11 @@ export type LogPanelHeader = Readonly<{
 }>;
 
 export type LogPanelBody = Readonly<{
+  notices?: ReactNode;
   content?: ReactNode;
   initialStepId?: string;
   openingReady?: boolean;
+  cover?: ReactNode;
   searchNotes?: SearchLogNotes;
   afterStep?: (id: string) => ReactNode;
   timeNote?: (id: string) => ReactNode;
@@ -105,10 +107,13 @@ function PanelHead({ title, header, searching, onSearching, tools }: PanelHeadPr
   </LogHeader>;
 }
 
-function feedNavigation(head: PanelHeadProps, timeline: readonly LogTimelineStage[]) {
+function feedNavigation(head: PanelHeadProps, timeline: readonly LogTimelineStage[], { notices, cover }: Pick<LogPanelBody, "notices" | "cover">) {
+  const covered = cover !== undefined;
   return (jump: (stepId: string) => void, tools: LogTools): ReactNode => <>
-    <PanelHead {...head} tools={tools} />
-    <LogTimeline stages={timeline} onJump={stepId => jump(stepId)} />
+    <PanelHead {...head} tools={covered ? { ...tools, canCopy: false, total: 0, searchBlocked: true } : tools} />
+    <LogTimeline stages={timeline} covered={covered} onJump={stepId => jump(stepId)} />
+    {notices}
+    {covered && <div data-log-cover className="col-start-1 row-start-3 row-end-5">{cover}</div>}
   </>;
 }
 
@@ -123,11 +128,11 @@ export const LogPanel = memo(function LogPanel({ title, steps, timeline, onDecis
   regionRef?: Ref<HTMLElement>;
 }) {
   const [searching, setSearching] = useState(false);
-  const { content, initialStepId, openingReady, searchNotes, afterStep, timeNote, trailingContent } = body;
+  const { notices, content, initialStepId, openingReady, cover, searchNotes, afterStep, timeNote, trailingContent } = body;
   const head: PanelHeadProps = { title, header, searching, onSearching: setSearching };
   return <section ref={regionRef} id={DASHBOARD_LOGS_REGION_ID} tabIndex={-1} aria-label="Selected run logs" className={cn("ui-theme-scope flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-ui-stroke bg-ui-panel font-ui text-ui-primary [--ds-control-bg:var(--ui-table)] [--ds-control-fg:var(--ui-primary)] [--ds-control-bg-hover:var(--ui-hover)] [--ds-border-strong:var(--ui-stroke-control)] [--ds-focus-ring:var(--ui-info)]", regionRef && dsFocus)}>
-    {content ? <><PanelHead {...head} />{content}</> : <LogFeed steps={steps} afterStep={afterStep} timeNote={timeNote}
-      trailingContent={trailingContent} initialStepId={initialStepId} openingReady={openingReady} onDecision={onDecision} onCancelRun={onCancelRun}
-      searchNotes={searchNotes} navigation={feedNavigation(head, timeline)} />}
+    {content ? <><PanelHead {...head} />{notices}{content}</> : <LogFeed steps={steps} afterStep={afterStep} timeNote={timeNote}
+      area={{ trailingContent, covered: cover !== undefined }} initialStepId={initialStepId} openingReady={openingReady} onDecision={onDecision} onCancelRun={onCancelRun}
+      searchNotes={searchNotes} navigation={feedNavigation(head, timeline, { notices, cover })} />}
   </section>;
 });
