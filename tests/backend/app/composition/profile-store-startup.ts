@@ -123,7 +123,7 @@ async function measureShell(deps: Measurement, workspace: string, bootOnly: bool
     const beforeBoot = admission.readProfileRegistry();
     assertStartupSelection({ phase: "before-boot", fixtureKeys, profileId: beforeBoot.activeProfileId });
     app = await composeDashboardApplication({ admission, isolation: rebuildRuntimeIsolation, repoRoot, lifetimeLock: lifetime,
-      backendPortOverride: 0, frontendPortOverride: 0, loopDelay: false, env: {}, shutdownBackup: async () => {},
+      backendPortOverride: 0, frontendPortOverride: 0, loopDelay: false, env: {},
       onInitialPreflight: report => {
         if (!readingState) throw new Error("profile-startup-opened-before-state-read");
         authorityReady = report.results.some(result => result.check === "authority.health" && result.status === "pass");

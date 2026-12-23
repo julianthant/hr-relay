@@ -376,8 +376,11 @@ the field in that explanation. Unavailable spreadsheets cannot be selected.
 
 The shared layouts provide Input or Values, Options, and Checks. The stage rail
 contains only reachable stages. The same live region announces Checking and the result.
+Each check has its own line with its mark at the right. While Relay checks, UCSD sign-in, Browser tools,
+Relay settings and Other checks each show a spinner; the one answer replaces them all together.
 Problems come first, then the sign-in, browser and settings checks that passed, then Other checks for
 every other passed check. When every check passes the region announces All checks passed.
+After Check again on a failed check, focus moves from the dialog to that check's new result.
 When a workflow check fails for UCSD sign-in or Duo, Start and Rerun open Settings → Account
 once at review for confirmed missing setup. A failed Duo check uses current workspace-bound key
 inventory, including verified empty inventory after removal of the last key. The first missing username, password or Duo control
@@ -519,8 +522,9 @@ Closing the Records dialog returns to the same Logs panel.
 ### Emergency Contact filing
 
 A finished Emergency Contact batch with an unresolved OnBase filing shows **Done with a filing
-exception** in Queue. Each affected person has the Save result and a link to their current filing
-attempt in the same row. The filing's Logs show its failure or decision and link to earlier and
+exception** in Queue. Each person's row has one status that covers the Save and the filing, and that
+status links to the current filing attempt. An unfinished or troubled filing keeps the person out of
+the finished count. A stopped filing whose document is proved in OnBase counts as finished. The filing's Logs show its failure or decision and link to earlier and
 current attempts, including attempts started on another day. An attempt opened on another day keeps
 its batch's workflow as the Queue scope.
 
@@ -532,7 +536,7 @@ completion time and receipt.
 
 ## Notifications
 
-The bell names loading, unavailable, or unread count and opens the inbox popover. A blue dot on it means something is unread.
+The bell names loading, unavailable, or unread count and opens the inbox popover. A blue dot in the bell's open outline means something is unread.
 The inbox has All/Unread tabs, Mark all read, Clear all, individual read/unread controls, and exact destination actions.
 A row leads with the person or run (else the notice title) beside a status icon, with workflow and reason under it, and the age. Ages use whole elapsed days starting at 24 hours.
 The read/unread control and Clear, where a row can be cleared, take the place of the age on hover or focus. A cleared notice stays
@@ -659,9 +663,17 @@ before a later send. Absent sends recover with the read revision and failed read
 When the earlier message is present and the text, message attachments and spreadsheet identities
 match, the notice keeps the draft for a deliberate repeat, including after a run or approval mode
 change. Spreadsheets are saved to the library. Attached files upload when Send is pressed, never in
-the background, and a file that is gone or refused stops the send with one line. An unknown send
-keeps its uploaded copies for the comparison above. A received earlier message or an unavailable
-copy releases them, so the next Send uploads the files again. The server still refuses a copy that
+the background. A file whose read fails with `NotFoundError` is left out, and the request carries
+`attachmentsLeftOut: true` without a name. Chromium gives the same error for a file in a folder that
+cannot be opened, so that file is left out too. Any other read failure or a refusal stops the send with
+one line. The mark is stored in the accepted turn. File reads, new PDF starts and replay ignore
+files from messages before the latest marked one. A marked message never answers a proposal or repeats a
+chain, so an open proposal is superseded. An unknown send keeps its uploaded copies and its
+left-out files for the comparison above. A received earlier message releases them, so the next Send
+reads the files again. When the earlier message is absent or different, the same Send reads the
+left-out files again before its one new request. That request keeps the queue revision of the check, so
+it is refused if the earlier message arrives in the meantime. A refusal for an unavailable copy releases them too, and the same Send uploads
+the files again once with a new request. The server still refuses a copy that
 another message holds.
 A refused or unknown send keeps the draft and its file list. A successful queued send clears the
 unchanged sent draft, even when the chat is reopened before the send finishes. Any later edit to
@@ -730,7 +742,15 @@ with plan-use state separate from identity. An expired session reads `Session ex
 which signs the expired account out and then starts sign-in. Where the runtime refuses renewal (staging
 and development copies) it offers Disconnect instead, and the question says that this copy can't renew
 the session. A copy also shows the Connection row. Choosing Subscription there toasts that it lasts until
-Relay restarts. A failed check reads `ChatGPT unavailable` with Retry; unknown unavailable state never implies stored credentials. OCR diagnostics
+Relay restarts. Choosing API key replaces the ChatGPT row with an API key row. Without a key it has a private field and Save,
+and the connection switches when the key is saved. The field empties on Save and Relay never shows the key again: a saved key reads
+`Saved` with Replace and Remove. Remove asks once and returns to Subscription. A refused key reads `This key did not work`
+in small neutral text with a thin icon. When Relay cannot use the key file or its folder, the row says so with
+Remove only; if that fails, it says to delete the key in the API key file or check its folder. On Subscription a line under
+Connection names the problem without the instruction. A failure message leaves when the operator types.
+Text with white space inside is refused in the browser and not sent.
+Focus returns to the field, Replace, Remove or the chosen connection after each action, unless the operator clicked elsewhere.
+A failed check reads `ChatGPT unavailable` with Retry; unknown unavailable state never implies stored credentials. OCR diagnostics
 live in Preflight, outside the account panel. Sign-out requires acknowledgment. Usage links to
 `https://chatgpt.com/settings/usage`. OAuth, consent, eligibility, usage limits, and secure token
 persistence require the backend account adapter. A displayed preview identity never proves plan access.

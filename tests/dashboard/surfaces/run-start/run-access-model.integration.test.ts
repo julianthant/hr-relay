@@ -11,6 +11,7 @@ import { WorkflowBootstrapPrimitiveSchema } from "../../../../src/models/dashboa
 import { RerunWarningRequestSchema, RerunWarningWireSchema } from "../../../../src/models/dashboard/rerun-warning.js";
 import { PreflightRerunCommandRequestSchema } from "../../../../src/models/preflight/preflight-contract.js";
 import { FIXTURE_BOOTSTRAP } from "../../../support/fixtures/dashboard/fixture-bootstrap.js";
+import { FIXTURE_LAUNCH_SETTINGS } from "../../../support/fixtures/dashboard/fixture-settings.js";
 import { RUN_DIALOG_RERUN_SOURCE } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
 import { launchSettingsFixture, settingsStoryServer } from "../../../support/fixtures/dashboard/settings-story-fixtures.js";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
@@ -348,6 +349,7 @@ it("does not offer to fix Duo when its setup status is unknown", async () => {
   await dialog.press("Next");
   assert.match(dialog.text(), /couldn’t verify the Duo security key/u);
   assert.ok(h.buttons().some(button => h.buttonName(button) === "Check again: Duo security key"));
+  assert.equal(document.querySelectorAll('[aria-label="Check results"] .ds-run-row:first-child [role="img"][aria-label="Failed"] svg').length, 1);
   assert.ok(document.querySelector("[data-run-check-fix]") === null);
   assert.equal(dialog.disabled("Start run"), true);
   assert.equal(await dialog.enter({ on: document.body }), false);
@@ -362,6 +364,38 @@ it("does not offer to fix Duo when its setup status is unknown", async () => {
   assert.deepEqual(h.closed, []);
 });
 
+it.each([
+  { answer: "fail", landing: "Duo security key" },
+  { answer: "pass", landing: "Other checks" },
+] as const)("moves keyboard focus to $landing when Check again answers $answer", async ({ answer, landing }) => {
+  const pending = Promise.withResolvers<void>();
+  let report = h.readiness([duo]);
+  const dialog = await h.openDialog(h.stubClient({
+    readPreflight: async () => report,
+    launchSettings: async () => FIXTURE_LAUNCH_SETTINGS,
+    preflightScopes: async () => WorkflowBootstrapPrimitiveSchema.array().parse(FIXTURE_BOOTSTRAP.workflows),
+    rerunPreflight: async request => {
+      const command = PreflightRerunCommandRequestSchema.parse(request);
+      await pending.promise;
+      assert.equal(h.READY.state, "present");
+      return { state: "completed" as const, commandId: command.commandId, report: {
+        ...h.READY.report, configFingerprint: command.target.expectedConfigFingerprint, descriptorFingerprint: command.target.expectedDescriptorFingerprint,
+      } };
+    },
+  }));
+  await dialog.rerender({ settingsFix: { open: vi.fn() } });
+  await dialog.type(h.TYPED);
+  await dialog.press("Next");
+  const button = h.buttons().find(candidate => h.buttonName(candidate) === "Check again: Duo security key");
+  assert.ok(button);
+  button.focus();
+  await dialog.press("Check again: Duo security key");
+  assert.equal(document.activeElement?.matches(".launch-dialog"), true);
+  report = h.readiness([{ ...duo, status: answer }]);
+  await act(async () => pending.resolve());
+  await settleAll();
+  assert.equal(document.activeElement?.textContent, landing);
+});
 
 it.each([false, true].flatMap(rerun => ["empty", "foreign", "stale", "unavailable", "nonempty"].map(inventoryState => ({ rerun, inventoryState }))))(
   "checks current Duo inventory ($inventoryState), rerun = $rerun", async ({ rerun, inventoryState }) => {

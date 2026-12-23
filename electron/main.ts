@@ -1,30 +1,34 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createWriteStream, mkdirSync, realpathSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { app, BrowserWindow, dialog } from "electron";
+import { app, dialog, type BrowserWindow } from "electron";
 import { z } from "zod";
 import { DashboardFailedSchema, DashboardStopSchema, DashboardStoppedSchema } from "../src/models/runtime/dashboard-control.ts";
 import { currentGeneration, startPinned } from "../scripts/build/output-lock.ts";
+import { confirmQuit, countActiveRuns, noticePage, openDashboardWindow } from "./dashboard-window.ts";
 
 const STOP_TIMEOUT_MS = 5 * 60_000;
-const LIFECYCLE_TIMEOUT_MS = 5_000;
 const LISTENING = /^dashboard BFF listening on (127\.0\.0\.1:\d+)/u;
 
 const DashboardReadySchema = z.strictObject({ type: z.literal("hrauto-dashboard-ready") });
 
+const CHECKOUT_PROFILE = /^(?:staging|development|branch:.+)$/u;
+
+const installedData = join(app.getPath("appData"), "Relay", "electron");
+const refused = !app.isPackaged && !(CHECKOUT_PROFILE.test(process.env.RELAY_RUNTIME_PROFILE ?? "") && hasOwnData());
+
 app.setName("Relay");
-if (!app.commandLine.hasSwitch("user-data-dir")) {
-  const userData = join(app.getPath("appData"), "Relay", "electron");
-  mkdirSync(userData, { recursive: true, mode: 0o700 });
-  app.setPath("userData", userData);
+if (app.isPackaged && !app.commandLine.hasSwitch("user-data-dir")) {
+  mkdirSync(installedData, { recursive: true, mode: 0o700 });
+  app.setPath("userData", installedData);
 }
 
 const bootLog = join(app.getPath("userData"), "backend.log");
 const mac = app.isPackaged && process.platform === "darwin" ? await import("./update/mac-updater.js") : undefined;
 const readinessAddress = mac !== undefined && app.commandLine.hasSwitch(mac.UPDATE_READY_SWITCH)
   ? app.commandLine.getSwitchValue(mac.UPDATE_READY_SWITCH) : undefined;
-const updateStartup = app.requestSingleInstanceLock() ? mac?.macUpdateStartup(app.getPath("userData"), readinessAddress) ?? "normal" : "blocked";
+const updateStartup = refused ? "refused" : claimStartup();
 let trialBoot = updateStartup === "trial";
 let updater: InstanceType<NonNullable<typeof mac>["MacUpdater"]> | undefined;
 let window: BrowserWindow | undefined;
@@ -35,23 +39,26 @@ let stopping = false;
 let exiting = false;
 let sessionCredential: string | undefined;
 
-function page(title: string, detail: string): string {
-  const escape = (text: string) => text.replace(/[&<>"]/gu, character => `&#${String(character.charCodeAt(0))};`);
-  return `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><meta charset="utf-8"><title>Relay</title>
-<body style="font:14px system-ui;margin:40px;max-width:640px"><h1 style="font-size:18px">${escape(title)}</h1>
-<p style="white-space:pre-wrap">${escape(detail)}</p></body>`)}`;
+function hasOwnData(): boolean {
+  const folder = app.commandLine.getSwitchValue("user-data-dir");
+  return folder !== "" && resolve(folder) !== installedData;
+}
+
+function claimStartup() {
+  if (!app.requestSingleInstanceLock()) return "blocked";
+  return mac?.macUpdateStartup(app.getPath("userData"), readinessAddress) ?? "normal";
 }
 
 function showFailure(reason: string): void {
   if (trialBoot) { stopTrial(); return; }
   if (window === undefined || window.isDestroyed()) return;
-  void window.loadURL(page("Relay stopped", `${reason}\n\nBoot log: ${bootLog}`));
+  void window.loadURL(noticePage("Relay stopped", `${reason}\n\nBoot log: ${bootLog}`));
   window.show();
 }
 
 function showBackupNotice(line: string): void {
   if (origin !== undefined || window === undefined || window.isDestroyed() || !line.startsWith("[dashboard] finishing the last quit-time backup")) return;
-  void window.loadURL(page("Relay is saving a backup", "The last quit did not finish its backup. Relay opens when the backup is done."));
+  void window.loadURL(noticePage("Relay is saving a backup", "The last quit did not finish its backup. Relay opens when the backup is done."));
 }
 
 function sidecar(): { node: string; root: string } {
@@ -160,17 +167,8 @@ function stopTrial(): void {
 }
 
 async function activeRuns(): Promise<number | undefined> {
-  if (window === undefined || window.isDestroyed() || origin === undefined || sessionCredential === undefined) return undefined;
-  const { session } = window.webContents;
-  const credential = sessionCredential;
-  const read = async () => {
-    const response = await session.fetch(`${origin}/api/v1/application-lifecycle`, { headers: { "x-relay-session": credential } });
-    if (!response.ok) return undefined;
-    const body: unknown = await response.json();
-    return typeof body === "object" && body !== null && "targets" in body && Array.isArray(body.targets) ? body.targets.length : undefined;
-  };
-  const stalled = new Promise<undefined>(resolve => { setTimeout(() => { resolve(undefined); }, LIFECYCLE_TIMEOUT_MS).unref(); });
-  return await Promise.race([read().catch(() => undefined), stalled]);
+  if (sessionCredential === undefined) return undefined;
+  return await countActiveRuns(window, origin, sessionCredential);
 }
 
 async function quit(): Promise<void> {
@@ -179,13 +177,7 @@ async function quit(): Promise<void> {
   asking = true;
   try {
     if (await updater?.tryInstallOnQuit()) { stopping = true; return; }
-    const runs = await activeRuns();
-    if (runs !== 0 && window !== undefined && !window.isDestroyed()) {
-      const { response } = await dialog.showMessageBox(window, { type: "warning",
-        message: runs === undefined ? "Relay could not confirm that no run is active." : "A run is in progress.",
-        detail: "Quitting stops any active run after its current step.", buttons: ["Quit", "Cancel"], defaultId: 1, cancelId: 1 });
-      if (response === 1) return;
-    }
+    if (!await confirmQuit(window, await activeRuns())) return;
   } finally { asking = false; }
   const child = backend;
   if (child === undefined) { await finishShutdown(false); return; }
@@ -199,7 +191,10 @@ async function restartForUpdate(): Promise<void> {
   finally { asking = false; }
 }
 
-if (updateStartup === "blocked") app.exit(0);
+if (updateStartup === "refused") {
+  process.stderr.write("A checkout never opens the installed Relay's data. Start this checkout's window with npm run app.\n");
+  app.exit(1);
+} else if (updateStartup === "blocked") app.exit(0);
 else {
   if (trialBoot) process.once("SIGTERM", stopTrial);
   app.on("second-instance", () => {
@@ -212,22 +207,13 @@ else {
   app.on("before-quit", event => { if (backend !== undefined || updater !== undefined) { event.preventDefault(); void quit(); } });
   app.on("window-all-closed", () => { void quit(); });
   void app.whenReady().then(() => {
-    window = new BrowserWindow({ width: 1280, height: 800, title: "Relay", show: !trialBoot,
-      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
+    window = openDashboardWindow({ show: !trialBoot, origin: () => origin, onCredential: credential => {
+      if (credential === sessionCredential) return;
+      sessionCredential = credential;
+      updater?.offer();
+    } });
     window.on("close", event => { if (backend !== undefined) { event.preventDefault(); void quit(); } });
-    const guard = (event: Electron.Event, url: string) => { if (origin === undefined || new URL(url).origin !== origin) event.preventDefault(); };
-    window.webContents.on("will-navigate", guard);
-    window.webContents.on("will-redirect", guard);
-    window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    window.webContents.session.webRequest.onSendHeaders(({ url, requestHeaders }) => {
-      if (origin === undefined || new URL(url).origin !== origin) return;
-      const credential = Object.entries(requestHeaders).find(([name]) => name.toLowerCase() === "x-relay-session")?.[1];
-      if (credential !== undefined && credential !== sessionCredential) {
-        sessionCredential = credential;
-        updater?.offer();
-      }
-    });
-    void window.loadURL(page("Relay is starting", "This takes a few seconds."));
+    void window.loadURL(noticePage("Relay is starting", "This takes a few seconds."));
     startBackend().catch((error: unknown) => { showFailure(error instanceof Error ? error.message : String(error)); });
     if (mac !== undefined) {
       const restored = app.commandLine.hasSwitch(mac.UPDATE_ROLLBACK_SWITCH);
