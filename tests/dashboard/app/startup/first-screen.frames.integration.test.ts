@@ -271,7 +271,7 @@ it(`shows the dashboard while a startup chat history write is still unanswered, 
     const panelText = () => app.host.querySelector('[aria-label="Assistant panel"]')?.textContent ?? "";
     assert.doesNotMatch(panelText(), /chat history/u, "the write is still pending, not expired as a read failure");
     await act(async () => { answer(new Response("refused", { status: 500 })); });
-    await vi.waitFor(() => assert.match(panelText(), /Couldn't load chat history\./u), { timeout: 5_000, interval: 50 });
+    await vi.waitFor(() => assert.match(panelText(), /Could not load chat history/u), { timeout: 5_000, interval: 50 });
     await act(async () => { pressCommandJ(); });
     assert.equal(assistant()?.hidden, false, "Command+J opens the assistant once the dashboard shows");
     assert.deepEqual(app.frames, ["loading", "dashboard"]);

@@ -91,6 +91,7 @@ export async function reload(store: HistoryStore, all = false): Promise<void> {
   signal.throwIfAborted();
   conversations.clear();
   for (const conversation of loaded) conversations.set(conversation.id, conversation);
+  if (!store.blocked && store.notice === ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE) store.notice = '';
   changed(store);
 }
 

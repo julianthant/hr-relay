@@ -34,7 +34,8 @@ export function HubShell(props: HubShellProps) {
   const [everOpened, setEverOpened] = useState(canRead);
   if (canRead && !everOpened) setEverOpened(true);
   const history = useAssistantHistory(client, true, props.authority);
-  return <HubShellBody key={history.store?.profileId ?? (history.pending ? 'loading' : 'session')} shell={props} history={history} everOpened={everOpened} restoreFocus={focus.restore} />;
+  const listed = useState(false);
+  return <HubShellBody key={history.session ?? (history.pending ? 'loading' : 'session')} shell={props} history={history} everOpened={everOpened} listed={listed} restoreFocus={focus.restore} />;
 }
 const assistantPanel = preloadable(() => import("./assistant-panel.js").then(module => module.AssistantPanel));
 const AssistantPanel = assistantPanel.Component;
@@ -62,10 +63,12 @@ function closeHubPanel(runAside: HubRunAside | undefined, leave: () => void, res
   focusAssistantLauncher();
 }
 
-function HubShellBody({ shell, history, everOpened, restoreFocus }: { shell: HubShellProps; history: ShellHistory; everOpened: boolean; restoreFocus: () => void }) {
+function HubShellBody({ shell, history, everOpened, listed, restoreFocus }: {
+  shell: HubShellProps; history: ShellHistory; everOpened: boolean; listed: Parameters<typeof useHistoryList>[0]; restoreFocus: () => void;
+}) {
   const { onOpenSettings, onOpenTarget, runAside, settingsOpen } = shell;
   const [opened, panel, resetPosition] = useShellPanel(settingsOpen, runAside);
-  const [list, setList, listHeading, back, filter] = useHistoryList();
+  const [list, setList, listHeading, back, filter] = useHistoryList(listed);
   const [model, assistant] = useShellChats(shell.chatsPort, history.store);
   const [editor, edit, announcement, setAnnouncement] = useChatEditing(model);
   const hidden = assistantHidden(settingsOpen, opened, runAside);
@@ -76,6 +79,11 @@ function HubShellBody({ shell, history, everOpened, restoreFocus }: { shell: Hub
   const current = currentChatOf(model);
   const currentSession = current ? assistant.session(current.id, current.title) : undefined;
   const leave = () => setList(false);
+  const retryChats = () => {
+    listed[1](true);
+    listHeading.current?.focus();
+    history.retry();
+  };
   const closePanel = () => closeHubPanel(runAside, leave, resetPosition);
   const newChat = () => {
     if (!writable) return;
@@ -95,12 +103,13 @@ function HubShellBody({ shell, history, everOpened, restoreFocus }: { shell: Hub
         }
       }}>
         {list ? <ChatHistory heading={listHeading} filter={filter} model={model} edit={edit} onBack={back} onNewChat={newChat} onClose={closePanel} onLeave={leave}
+          reads={{ failed: history.failed, onRetry: retryChats }}
           onOpenTarget={onOpenTarget} /> : null}
         <div className="hub-assistant-slot" data-hub-assistant-slot="" hidden={list} inert={list}>
           {current && currentSession && <PanelBoundary resetKey={current.id} sentence="Couldn't open the assistant.">
             <Suspense fallback={<CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS} />}>
             <AssistantPanel key={current.id} served={served} conversationPort={currentSession.conversationPort} draft={currentSession.draft} {...assistant.ports(current.id)}
-              history={{ loading: history.pending, notice: history.notice || model.error, modelPreference: history.preference }}
+              history={{ loading: history.pending, notice: history.notice || model.error, retry: history.retry, modelPreference: history.preference }}
               controls={{ title: current.title, onOpenSettings, onOpenTarget, onReturnToRun: returnToRunOf(runAside), onClose: closePanel, onChats: () => { setList(true); }, onNewChat: newChat,
                 onRename: historyPending ? undefined : () => edit("rename", current.id), onAutomaticTitle: title => { if (writable) currentSession.autoTitle(title); } }} /></Suspense></PanelBoundary>}
         </div>

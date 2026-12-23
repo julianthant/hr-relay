@@ -57,15 +57,16 @@ export function useShellPanel(settingsOpen: boolean, runAside?: HubRunAside) {
   return [opened, element, reset] as const;
 }
 
-export function useHistoryList() {
-  const [list, setList] = useState(false);
+export function useHistoryList([listed, keepListed]: readonly [boolean, (listed: boolean) => void]) {
+  const [list, setList] = useState(listed);
   const listHeading = useRef<HTMLDivElement>(null);
   const leavingToTrigger = useRef(false);
   useLayoutEffect(() => {
     if (list) listHeading.current?.focus();
     else if (leavingToTrigger.current) document.querySelector<HTMLElement>('#hub-shell-assistant .hub-panel-header [aria-label="History"]')?.focus();
     leavingToTrigger.current = false;
-  }, [list]);
+    if (!list) keepListed(false);
+  }, [list, keepListed]);
   const [tab, setTab] = useState<"chats" | "activity">("chats");
   const [query, setQuery] = useState("");
   const back = () => {
