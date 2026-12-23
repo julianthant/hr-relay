@@ -280,6 +280,8 @@ it.each(["linked", "chosen"] as const)("explains a %s future Records date withou
   const dailySelection = input === "linked" ? { ...selection, month: "2026-12", from: "2026-12-21", to: "2026-12-22" }
     : { ...selection, month: "2026-12", from: "2026-12-21", to: "2026-12-21" };
   const monotonic = vi.spyOn(performance, "now").mockReturnValue(0);
+  const wallStart = Date.now();
+  const wall = vi.spyOn(Date, "now").mockImplementation(() => wallStart + performance.now());
   const root = await mountSpreadsheets({ spreadsheetsView: "records", dailyRecords: dailySelection }, { ...transport, dailyRecords }, host);
   try {
     if (input === "chosen") {
@@ -299,6 +301,7 @@ it.each(["linked", "chosen"] as const)("explains a %s future Records date withou
     await vi.waitFor(() => expect(dailyRecords.mock.lastCall?.[0]).toMatchObject({ from: "2026-12-21", to: "2026-12-21" }));
     expect(alert()).toBeNull();
   } finally {
+    wall.mockRestore();
     monotonic.mockRestore();
     await act(async () => root.unmount());
     host.remove();
