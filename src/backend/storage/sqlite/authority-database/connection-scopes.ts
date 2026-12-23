@@ -31,7 +31,7 @@ export function bindReadSnapshotConnection(session: SessionReader<"assertOpen" |
   };
 }
 
-export function bindTransactionConnection(session: SessionReader<"admission" | "admitMutation" | "assertOpen" | "bulkReservations" | "changePosition" | "clock" | "database" | "delegationReads" | "getMeta" | "historyLanes" | "logoutCustody" | "nativeClosure" | "now" | "owner" | "path" | "readSnapshotConnection" | "readSnapshotState" | "slowOperation" | "transactionState">): TransactionConnection {
+export function bindTransactionConnection(session: SessionReader<"admission" | "admitMutation" | "assertOpen" | "changePosition" | "clock" | "database" | "delegationReads" | "getMeta" | "historyLanes" | "logoutCustody" | "nativeClosure" | "now" | "owner" | "path" | "readSnapshotConnection" | "readSnapshotState" | "repositoryConnection" | "slowOperation" | "transactionState">): TransactionConnection {
   return {
     database: () => session().database,
     get state() { return session().transactionState; },
@@ -67,7 +67,7 @@ export function bindTransactionConnection(session: SessionReader<"admission" | "
     hasChangeReader: () => session().changePosition.reader !== undefined,
     closeTransactionReads: () => {
       session().delegationReads.closeTransaction();
-      session().bulkReservations.forget();
+      session().repositoryConnection().bulkReservations.forget();
     },
   };
 }
