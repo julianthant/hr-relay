@@ -51,7 +51,7 @@ async function openDayStream(refuseCounts = false) {
   projection.rebuildFromAuthority();
   const panels = heldReader();
   const hub = createDashboardStreamHub({ projection, backfillGaps: { detected: () => assert.fail("unexpected backfill gap") },
-    runPanels: { read: panels.read, describeRefusal: failureStatus } });
+    runPanels: { read: (runId, signal) => panels.read(runId, signal), describeRefusal: failureStatus } });
   cleanups.push(() => hub.close());
   const app: DashboardApp = new Hono();
   registerShellEventRoute(app, { hub });
