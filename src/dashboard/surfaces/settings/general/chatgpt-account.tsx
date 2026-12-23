@@ -7,7 +7,7 @@ import { dsIcon } from "../../../ds/theme/tokens.js";
 import { LoadingRegion, SkeletonText } from "../../shared/loading/loading.js";
 import { type AssistantAccessView } from "../../../../models/dashboard/chatgpt-account.js";
 import { useAccountActions, type AccountActions, type PendingAction } from "./chatgpt-account-actions-model.js";
-import { CHATGPT_USAGE_URL, ChatGptAccountContext, useAssistantAccess, useChatGptAccount, type ChatGptAccountPort, type ChatGptAccountSnapshot } from "./chatgpt-account-model.js";
+import { ASSISTANT_API_KEY_UNAVAILABLE, CHATGPT_USAGE_URL, ChatGptAccountContext, useAssistantAccess, useChatGptAccount, type ChatGptAccountPort, type ChatGptAccountSnapshot } from "./chatgpt-account-model.js";
 
 const FIT = "!grid-cols-[fit-content(50%)_minmax(0,1fr)] [&_.ds-result-row-value]:max-w-full [&_.ds-result-row-value]:min-w-0";
 
@@ -79,8 +79,8 @@ function accountRow(account: ChatGptAccountSnapshot, port: ChatGptAccountPort, a
     </>}
   </>;
   const session = () => <>
-    {(plan !== undefined && displayed === account || expired && renewalRefused) && button("Disconnect", actions.confirm, "sign-out")}
     {connect()}
+    {(plan !== undefined && displayed === account || expired && renewalRefused) && button("Disconnect", actions.confirm, "sign-out")}
   </>;
   return <ResultRow className={FIT} label="ChatGPT" description={rowAlert(sentence())}
     value={<div className="flex min-w-0 max-w-full items-center justify-end gap-3">{!erroring && accountStatus(displayed)}{recovery()}{session()}</div>} />;
@@ -104,7 +104,7 @@ function AssistantAccessRow({ access, port, mounted, readOnly }: { access: Assis
     value={access.apiKeyAvailable
       ? <SegmentedChoice hideLabel label="Connection" value={accessDraft ?? access.mode} disabled={readOnly || accessDraft !== undefined}
         options={[{ value: "subscription", label: "Subscription" }, { value: "api-key", label: "API key" }]} onChange={choose} />
-      : "Subscription, no usable API key file"} />;
+      : <span title={ASSISTANT_API_KEY_UNAVAILABLE}>No API key</span>} />;
 }
 
 function disconnectEffect(account: ChatGptAccountSnapshot, access: AssistantAccessView | undefined) {

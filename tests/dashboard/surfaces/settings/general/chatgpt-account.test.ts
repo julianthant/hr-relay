@@ -225,7 +225,7 @@ describe("ChatGPT card states", () => {
 
   it("shows the name when the email is missing", () => {
     const html = renderToStaticMarkup(createElement(ChatGptAccountSettings, { port: controlledPort({ ...connected, name: "J", email: "" }) }));
-    assert.match(html, /title="J">J</u);
+    assert.match(html, /class="min-w-0 truncate" title="J">J</u);
   });
 
   it("uses the disconnect sentence in the card for a failed disconnect and keeps Disconnect as the retry", async () => {
@@ -288,6 +288,11 @@ describe("Assistant connection row", () => {
     assert.equal(document.body.textContent?.includes("Until Relay restarts."), ends);
   });
 
+  it("puts Disconnect last when the plan offers Connect too", async () => {
+    const mounted = await mountAccess({ mode: "subscription", apiKeyAvailable: true }, () => Promise.resolve(), { ...connected, planUsage: "disabled" });
+    assert.deepEqual([...mounted.querySelectorAll("button")].map(node => node.textContent), ["Connect", "Disconnect"]);
+  });
+
   it("announces a choice it could not confirm and keeps the served one", async () => {
     const mounted = await mountAccess({ mode: "subscription", apiKeyAvailable: true }, () => Promise.reject(new Error("synthetic lost answer")));
     await pick("api-key");
@@ -298,7 +303,7 @@ describe("Assistant connection row", () => {
 
   it("names the missing key file instead of offering a choice", async () => {
     const mounted = await mountAccess({ mode: "subscription", apiKeyAvailable: false }, () => Promise.resolve());
-    assert.match(mounted.textContent ?? "", /Subscription, no usable API key file/u);
+    assert.equal(mounted.querySelector('[title="No usable API key file."]')?.textContent, "No API key");
     assert.equal(mounted.querySelectorAll('input[type="radio"]').length, 0);
   });
 

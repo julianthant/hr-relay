@@ -143,7 +143,7 @@ const connection = (title: string, assistantAccess: AssistantAccessView, ready: 
 const CONNECTION = {
   subscription: connection("Assistant on the subscription", { mode: "subscription", apiKeyAvailable: true }, 'input[value="subscription"]:checked'),
   "api-key": connection("Assistant on the API key", { mode: "api-key", apiKeyAvailable: true }, 'input[value="api-key"]:checked'),
-  "no-key-file": connection("Assistant without a usable API key file", { mode: "subscription", apiKeyAvailable: false }, 'text="Subscription, no usable API key file"'),
+  "no-key-file": connection("Assistant without a usable API key file", { mode: "subscription", apiKeyAvailable: false }, 'text="No API key"'),
   unconfirmed: connection("A connection choice Relay could not confirm", { mode: "subscription", apiKeyAvailable: true }, 'text="Couldn’t confirm the change."',
     async page => { await page.getByText("API key", { exact: true }).click(); }),
 } satisfies Record<AssistantAccessView["mode"] | "no-key-file" | "unconfirmed", Story>;
