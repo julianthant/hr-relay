@@ -3,7 +3,6 @@ import type { BulkRunCommandOutcome } from "../../../rules/commands/commands.js"
 import type { ProposedStatus } from "../shared/status/status-model.js";
 import { BULK_RESULT_OUTCOMES, bulkResultCounts, type BulkBatchOutcome } from "../../app/commands/bulk-dispatch.js";
 
-/** What one run's child command settled as, as the standard status chip and its plain count word. */
 export const OUTCOME_CHIP: Record<BulkRunCommandOutcome["outcome"] | "not-attempted", { readonly status: ProposedStatus; readonly label: string; readonly className?: string; readonly count: (n: number) => string }> = {
   applied: { status: "verifiedDone", label: "Applied", className: "bg-[var(--ds-success-bg)] border-[color:var(--ds-success-border)] text-[color:var(--ds-success-fg)] font-normal", count: n => `${n} applied` },
   conflict: { status: "doneWarnings", label: "Conflict", count: n => `${n} ${n === 1 ? "conflict" : "conflicts"}` },
@@ -24,8 +23,7 @@ export function bulkSummary(outcome: BulkBatchOutcome) {
   return { title: `${outcome.plan.label}: partial result`, tone: "warning" as const, counts, detail: counts };
 }
 
-/** The Priority notification item that opens the per-run review. */
 export function bulkResultNotice(outcome: BulkBatchOutcome): NotificationItem {
   const { title, tone, detail } = bulkSummary(outcome);
-  return { id: `bulk-result:${outcome.commandId}`, kind: "command", priority: true, title, subject: "", workflow: "", detail: detail ?? "", tone, age: "Just now", read: false, action: "Review", destination: { kind: "local-bulk-result" } };
+  return { id: `bulk-result:${outcome.commandId}`, kind: "command", priority: true, title, subject: "", workflow: "", detail: detail ?? "", tone, age: "now", read: false, action: "Review", destination: { kind: "local-bulk-result" } };
 }

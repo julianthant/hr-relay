@@ -19,14 +19,6 @@ import { QueueSurfaceWireSchema } from "../../../../src/models/dashboard/project
 import { notificationTargetRow } from "../../fixtures/dashboard/notification-target-row.js";
 import { loadLazyPages } from "./lazy-pages.js";
 
-export function rowAction(title: string, label: string): HTMLButtonElement {
-  const row = [...document.querySelectorAll<HTMLElement>("li.notice-row")].find(item => item.querySelector(".notice-title")?.textContent === title);
-  assert(row, title);
-  const found = row.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
-  assert(found, label);
-  return found;
-}
-
 type Intercept = (path: string, respond: () => Promise<Response>, init?: RequestInit) => Promise<Response>;
 
 async function editSettings(beforeEdit?: () => void) {

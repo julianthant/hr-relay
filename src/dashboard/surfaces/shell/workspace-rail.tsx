@@ -46,9 +46,9 @@ export const WorkspaceRail = memo(function WorkspaceRail({ rail, profile, settin
   const bell = <NotificationsPopover state={notificationRail.state} notice={inbox.notice} openError={notificationRail.openError}
     view={{ open, onOpenChange: notificationRail.changeOpen, show, onShow: setShow }}
     actions={{ onReadAll: notificationRail.onReadAll, onClear: notificationRail.onClear, onClearAll: () => notificationRail.onClearAll(show), onOpen: notificationRail.onOpenItem,
-      onControl: (id, control) => { void notificationRail.onControl(id, control); }, canAct: notificationRail.canAct, canClear: notificationRail.canClear }} />;
+      canAct: notificationRail.canAct, canClear: notificationRail.canClear }} />;
   const tiles = collapsed && !mac;
-  const sidebar = <aside aria-label="Workspace" className="workspace-rail ui-theme-scope" data-settings-open={settingsOpen} data-collapsed={tiles || undefined}>
+  const sidebar = <aside aria-label="Workspace" className="workspace-rail" data-settings-open={settingsOpen} data-collapsed={tiles || undefined}>
     <header className="workspace-rail-header">
       <h2 className={dsText.brand}>Relay</h2>
       <div className="workspace-rail-actions">
