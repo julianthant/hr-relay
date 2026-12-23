@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { act, createElement } from "react";
 import { DashboardApp } from "../../../../src/dashboard/app/dashboard-app.js";
-import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
+import { createDashboardClient, type DashboardClient } from "../../../../src/dashboard/client/index.js";
+import { projectRunLogs, readRunLogs } from "../../../../src/dashboard/state/run-log-adapter.js";
 import { StartPlanWireSchema, type StartPlanRequest } from "../../../../src/models/dashboard/start-plan.js";
 import { CommandResultSchema } from "../../../../src/rules/commands/commands.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
@@ -13,13 +14,26 @@ import { loadLazyPages } from "./lazy-pages.js";
 
 const POLL_MS = 25;
 
-async function seen<T>(read: () => T | undefined | null, what: string, diagnostics: () => string): Promise<T> {
+async function seen<T>(read: () => T | undefined | null, what: string, diagnostics: () => Promise<string>): Promise<T> {
   const deadline = systemClock.monotonicMs() + scaledMs(30_000);
   for (;;) {
     const value = read();
     if (value !== undefined && value !== null) return value;
-    if (systemClock.monotonicMs() > deadline) throw new Error(`timed out waiting for ${what}\n${diagnostics()}`);
+    if (systemClock.monotonicMs() > deadline) throw new Error(`timed out waiting for ${what}\n${await diagnostics()}`);
     await act(async () => { await new Promise(resolve => setTimeout(resolve, POLL_MS)); });
+  }
+}
+
+async function rereadLogs(client: DashboardClient, runId: string): Promise<string> {
+  try {
+    const day = await client.dashboardDay(systemClock.todayLocal());
+    const row = day.queueSurfaces.find(candidate => candidate.runId === runId);
+    if (row === undefined) return "the run has no Queue row";
+    const snapshot = await readRunLogs(client, { row, workflowLabel: "" }, AbortSignal.timeout(scaledMs(10_000)));
+    projectRunLogs(snapshot, client);
+    return `readable at revision ${snapshot.detail.rowRevision}`;
+  } catch (error) {
+    return String(error);
   }
 }
 
@@ -69,8 +83,10 @@ export function createRunJourneyWorld() {
   async function open() {
     const dashboard = await startDashboardJourneyProcess(cleanups);
     const { origin } = dashboard;
+    let shown: Readonly<{ client: DashboardClient; runId: string }> | undefined;
     const diagnostics = () => JSON.stringify({ screen: document.body.textContent, runs: dashboard.stored.runs(), failures: dashboard.stored.failures(), output: dashboard.output().slice(-6_000) });
-    const waitFor = <T>(read: () => T | undefined | null, what: string) => seen(read, what, diagnostics);
+    const waitFor = <T>(read: () => T | undefined | null, what: string) => seen(read, what, async () =>
+      `logs read again: ${shown === undefined ? "no run is open" : await rereadLogs(shown.client, shown.runId)}\n${diagnostics()}`);
     const press = async (scope: () => ParentNode | null, name: RegExp) => {
       const button = await waitFor(() => enabledButton(scope(), name), `an enabled ${String(name)} button`);
       await act(async () => { button.click(); });
@@ -99,6 +115,7 @@ export function createRunJourneyWorld() {
           headers.set("origin", origin);
           return fetch(url, { ...init, headers });
         } });
+        shown = { client, runId };
         await screen.mountSurface(client, createElement(DashboardApp));
         await loadLazyPages();
       } };

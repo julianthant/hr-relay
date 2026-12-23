@@ -140,9 +140,9 @@ describe("Separations composition with a reference spreadsheet", () => {
             ucpath.events.push(`commit:${UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON}`);
             throw new Error("Synthetic lost UCPath submission");
           },
-          readJobSummary: async (input: Parameters<typeof person.readJobSummary>[0]) => options.personMissing?.() === true
+          readJobSummary: async (input: Parameters<typeof driver.readJobSummary>[0]) => options.personMissing?.() === true
             ? { state: "employee-not-found" as const, emplId: input.emplId, observedMarker: "No matching values were found." }
-            : person.readJobSummary(input),
+            : driver.readJobSummary(input),
           searchPersonOrg: (input: typeof searches[number]) => {
             searches.push(input);
             const outcome = options.searchOutcome;
