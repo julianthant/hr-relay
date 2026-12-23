@@ -20,6 +20,10 @@ window.
 
 - The backend needs Node 26, which is newer than the Node inside Electron, so it runs beside the
   shell as a separate process.
+- On a Mac the window has no separate title bar. The window buttons sit at the top of the
+  sidebar, and the empty parts along the top of the window drag it. Collapse the sidebar to hide it
+  completely. Move the pointer to the left edge of the window to see it again, or select the
+  workflow name above the queue to change workflow.
 - The window is sandboxed, with context isolation on and Node integration off. It is the same
   dashboard, loaded from the local backend.
 - The shell holds a single-instance lock, so a second launch exits immediately.
