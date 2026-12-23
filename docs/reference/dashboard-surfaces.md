@@ -253,8 +253,8 @@ failure shows no write attempt and both actions match the current run revision. 
 review sends no command. Child retries, batch retries and value corrections keep their own controls.
 When another run's unresolved save stopped the run, the failure links that run if it still exists. While
 the save waits for an answer there, Retry step stays. Once that run has ended with the save unresolved,
-Retry step is not served and the failure names the system in which to finish the record. If the stopped run
-had already saved another change, the failure says so separately.
+Retry step is not served and the failure names the system in which to finish the record. If another
+change was already saved, the failure says so separately.
 Deletion clears the deleted run's Logs and Records selection after acknowledgment.
 
 The served branch uses `useDashboardDay` only when the composition has served data sources.

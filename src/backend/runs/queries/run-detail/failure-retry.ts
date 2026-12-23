@@ -35,15 +35,11 @@ export function earlierSaveOf(deps: RunDetailQueryDeps, failure: FailureRecord):
   });
 }
 
-const OWN_SAVE: Partial<Record<FailureDetailWire["writeState"], string>> = {
-  committed: "This run saved another change but did not confirm it.",
-  verified: "This run saved another change.",
-};
-
 export function earlierSaveContext(earlier: EarlierSave, failure: Pick<FailureDetailWire, "retry" | "writeState">): string {
   const answer = failure.retry === undefined ? "Answer the save in that run." : "Answer the save in that run, then retry.";
   const next = earlier.state === "ended" ? `Check and finish it in ${earlier.system}.` : answer;
-  return [earlier.sentence, earlier.state === "settled" ? undefined : next, OWN_SAVE[failure.writeState]].filter(part => part !== undefined).join(" ");
+  const saved = failure.writeState === "committed" || failure.writeState === "verified" ? "Another change was already saved." : undefined;
+  return [earlier.sentence, earlier.state === "settled" ? undefined : next, saved].filter(part => part !== undefined).join(" ");
 }
 
 export function failureRetry(deps: RunDetailQueryDeps, run: RunRecord, failure: FailureRecord): FailureDetailWire["retry"] {

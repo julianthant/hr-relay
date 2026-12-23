@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { FailureDetailWireSchema } from "../../../../../src/models/dashboard/run-detail.js";
 import { failureDecision } from "../../../../../src/backend/runs/queries/run-detail/receipts-failures.js";
+import { LocalDateSchema, RunIdSchema } from "../../../../../src/rules/identity/ids.js";
 import { failureDetailWireFixture } from "../../../../support/helpers/trust/trust-wire-fixtures.js";
 
 const RUN = "00000000-0000-4000-8000-000000000001", FAILURE = "00000000-0000-4000-8000-000000000004";
@@ -22,16 +23,16 @@ function corrected(prefill?: string) {
     } });
 }
 
-const earlierRun = { runId: "00000000-0000-4000-8000-000000000009", day: "2026-11-07" };
+const earlierRun = { runId: RunIdSchema.parse("00000000-0000-4000-8000-000000000009"), day: LocalDateSchema.parse("2026-11-07") };
 const waiting = { sentence: "An earlier run may already have saved this record.", state: "waiting" as const, run: earlierRun };
 const EARLIER = { waiting, ended: { ...waiting, state: "ended" as const, system: "UCPath" } };
 
 describe("failureDecision", () => {
   it.each([
-    ["committed", "waiting", "Answer the save in that run. This run saved another change but did not confirm it."],
-    ["committed", "ended", "Check and finish it in UCPath. This run saved another change but did not confirm it."],
-    ["verified", "waiting", "Answer the save in that run. This run saved another change."],
-    ["verified", "ended", "Check and finish it in UCPath. This run saved another change."],
+    ["committed", "waiting", "Answer the save in that run. Another change was already saved."],
+    ["committed", "ended", "Check and finish it in UCPath. Another change was already saved."],
+    ["verified", "waiting", "Answer the save in that run. Another change was already saved."],
+    ["verified", "ended", "Check and finish it in UCPath. Another change was already saved."],
   ] as const)("keeps the earlier run apart from the run's own %s save when the earlier run is %s", (writeState, state, next) => {
     const decision = failureDecision(FailureDetailWireSchema.parse({ ...base, ...capable, writeState }), EARLIER[state]);
     assert.equal(decision.type, "failed-after-write");
