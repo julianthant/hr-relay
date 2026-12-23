@@ -10,7 +10,7 @@ import {
   BodySection, Button, DateInput, Dialog, DialogBody, DialogContent, DialogFooter, FailureNotice, Field, FormGroup, IconButton, Input, Notice, PageHeading, ResultRow, Select, Switch,
 } from "../../../ds/ui.js";
 import { useSettingsFormFocus } from "../editor/settings-autosave-model.js";
-import { settingInput,type SettingsDraftOperation } from "../editor/settings-draft-model.js";
+import { draftError,settingInput,type SettingsDraftOperation } from "../editor/settings-draft-model.js";
 import type { useEditableSettings } from "../editor/settings-editor-model.js";
 import { settingTitle } from "../settings-presentation.js";
 import { SettingsSectionSkeleton } from "../settings-loading.js";
@@ -38,18 +38,28 @@ function ScalarRow({ editor, leaf, wide = false, note }: { editor: Editor; leaf:
   const error = editor.errors[leaf.path];
   const title = settingTitle(leaf);
   const description = note ?? undefined;
+  const erasing = useRef(false);
+  const noteErasing = ({ key }: { key: string }) => { erasing.current = key === "Backspace" || key === "Delete"; };
+  const finishDate = (value: string) => {
+    if (draftError(leaf, { kind: "set", raw: value }) !== undefined) editor.reset(leaf.path);
+    else if (value === raw) {
+      editor.fieldLeft();
+      editor.submit();
+    } else editor.update(leaf.path, value, true);
+  };
   if (leaf.input === "boolean") return <div data-settings-path={leaf.path} className="settings-compact-row">
     <Switch name={leaf.path} label={title} description={description} checked={raw === "true"} disabled={editor.locked} onCheckedChange={value => editor.update(leaf.path, String(value), true)} /><SavingMark editor={editor} path={leaf.path} />
   </div>;
-  return <div data-settings-path={leaf.path} className="settings-compact-row" onKeyDown={event => {
+  return <div data-settings-path={leaf.path} className="settings-compact-row" onKeyDownCapture={noteErasing} onKeyDown={event => {
     if (leaf.input !== "date" || editor.draft[leaf.path] === undefined || event.defaultPrevented || event.repeat
       || event.altKey || event.shiftKey || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z"
       || (event.target instanceof HTMLElement && event.target.closest('[role="dialog"]'))) return;
     event.preventDefault(); editor.reset(leaf.path);
   }}>
-    <Field orientation="horizontal" controlWidth={wide ? "wide" : "standard"} label={title} description={description} error={error} disabled={editor.locked}>
+    <Field orientation="horizontal" controlWidth={wide ? "wide" : "standard"} label={title} description={description} error={leaf.input === "date" ? undefined : error} disabled={editor.locked}>
       <div className="settings-compact-control">{leaf.input === "date"
-        ? <DateInput name={leaf.path} label={{ text: title, hidden: true }} value={raw} onChange={value => editor.update(leaf.path, value)} text={{ valueFormat: "us" }} disabled={editor.locked} />
+        ? <DateInput name={leaf.path} label={{ text: title, hidden: true }} value={raw} onChange={value => editor.update(leaf.path, value, erasing.current && "when-left")} disabled={editor.locked}
+          text={{ valueFormat: "us", onCommit: finishDate }} />
         : <Input type="text" name={leaf.path} autoComplete="off" value={raw} disabled={editor.locked} onChange={event => editor.update(leaf.path, event.target.value)} />}
       </div>
     </Field>
