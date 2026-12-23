@@ -108,6 +108,7 @@ it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session afte
     const linked = controller.snapshot().sessions?.[0]; assert.ok(linked);
     const { runId } = linked;
     assert.deepEqual(linked.target, { kind: 'run', runId, day: linked.target.day, section: 'logs' });
+    assert.deepEqual(Object.keys(linked).sort(), ['label', 'runId', 'target', 'workflow']);
 
     const assertConversationProjection = async () => {
       const projectOnMain = vi.spyOn(RunQueueProjection.prototype, 'queueSurface');

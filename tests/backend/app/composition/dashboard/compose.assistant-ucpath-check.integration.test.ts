@@ -144,6 +144,7 @@ it('serves no run of a cross-check and stops admitted UCPath rows without starti
       await vi.waitFor(async () => {
         const view = await conversation(conversationId);
         assert.deepEqual(view.sessions, []);
+        assert.equal('crossCheck' in view, false);
         assert.equal(authority.runSessions.list().flatMap(session => authority.runs.listBySession(session.sessionId)).length, 20);
       }, { timeout: 12_000, interval: 50 });
     } finally {
