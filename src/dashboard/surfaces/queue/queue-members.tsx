@@ -5,12 +5,12 @@ import { cn } from "../../lib/class-names.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import { StartedByLine } from "../run-detail/run-state-chips.js";
 import { plural } from "../shared/status/format.js";
-import { dsStatusOf } from "../shared/status/status-model.js";
+import { dsStatusOf, NEEDS_YOU_STATUSES } from "../shared/status/status-model.js";
 import { CutTitleButton } from "./queue-focus.js";
 import { LinkedRunChip, QueueAttemptSelector } from "./queue-chips.js";
+import { allMembersKey, memberWord, recordOf, shownMembers, type MembersFold } from "./queue-members-fold-model.js";
 import {
-  allMembersKey, canViewAllMembers, memberWord, queueMemberKey, queueMemberLines, queueMemberPresentation, queueMemberRollup, recordOf, shownMembers,
-  type MembersFold, type QueueMemberLine, type RecordMember,
+  canViewAllMembers, queueMemberKey, queueMemberLines, queueMemberPresentation, queueMemberRollup, type QueueMemberLine, type RecordMember,
 } from "./queue-members-model.js";
 import { queueRowTitle, type OperationSurfaceWire, type QueueSurfaceWire } from "./queue-model.js";
 import type { QueueBatch } from "./queue-batches-model.js";
@@ -32,9 +32,9 @@ function MemberLine({ line, groupWaits, workflowLabel, selectedRunId, selected, 
   const record = recordOf(line);
   return <tr data-demo-row-id={view.key}
     data-queue-record-id={record?.record.recordId}
-    title={`${view.title} — ${view.statusAccessibleLabel.toLowerCase()}${record?.filing === undefined ? "" : `, ${FILING_LABELS[record.filing.state].toLowerCase()}`}`}
+    title={`${view.title} — ${view.statusAccessibleLabel.toLowerCase()}`}
     onClick={onSelect === undefined ? undefined : event => { event.stopPropagation(); onSelect(); }}
-    className={cn(dsText.meta, dsMotion.fast, "h-[var(--ds-h-member-line)] cursor-pointer hover:bg-[var(--ds-surface-3)]", selected && "bg-[var(--ds-surface-selected)]")}
+    className={cn(dsText.meta, dsMotion.fast, "group/member h-[var(--ds-h-member-line)] cursor-pointer hover:bg-[var(--ds-surface-3)]", selected && "bg-[var(--ds-surface-selected)]")}
   >
     <td className="max-w-0 px-[var(--ds-space-tight)] py-[var(--ds-space-hair)]">
       <div className="flex min-w-0 items-center gap-[var(--ds-space-snug)]">
@@ -47,62 +47,51 @@ function MemberLine({ line, groupWaits, workflowLabel, selectedRunId, selected, 
       </div>
       {view.native !== undefined && <StartedByLine surface={view.native.surface} className="block" />}
     </td>
-    <MemberStatusCell view={view} word={word} record={record} onOpenMember={onOpenMember} />
+    <MemberStatusCell view={view} word={word} selected={selected} record={record} onOpenMember={onOpenMember} />
   </tr>;
 }
 
-type FilingState = NonNullable<RecordMember["filing"]>["state"];
-const FILING_LABELS: Record<FilingState, string> = {
-  queued: "OnBase queued", filing: "Filing to OnBase", "retry-queued": "OnBase retry queued", retrying: "Retrying OnBase",
-  failed: "OnBase filing failed", review: "OnBase needs review", verification: "OnBase Import needs verification",
-  cancelled: "OnBase filing stopped", filed: "Filed to OnBase", "filed-after-stop": "Filed to OnBase · Stopped", previewed: "OnBase previewed",
-};
-const FILING_TONES: Record<FilingState, string> = {
-  queued: "text-ui-info", filing: "text-ui-info", "retry-queued": "text-ui-info", retrying: "text-ui-info",
-  failed: "text-ui-danger", review: "text-ui-warning", verification: "text-ui-warning", cancelled: "text-ui-warning",
-  filed: "text-ui-muted", "filed-after-stop": "text-ui-muted", previewed: "text-ui-muted",
-};
+type MemberView = ReturnType<typeof queueMemberPresentation>;
 
-function savedLabel(record: RecordMember | undefined): string | undefined {
-  return record?.filing?.saveLabel === "Already present" ? undefined : record?.filing?.saveLabel;
-}
+const QUIET_LINK = "opacity-0 focus-visible:opacity-100 group-hover/member:opacity-100";
 
-export function SoloFiling({ record, onOpenMember }: { record: RecordMember | undefined; onOpenMember: QueueHandlers["onOpenMember"] }) {
-  if (record?.filing === undefined) return null;
-  const saved = savedLabel(record);
-  return <span data-queue-solo-filing className="flex shrink-0 items-center gap-[var(--ds-space-tight)]">
-    {saved !== undefined && <span>{saved} ·</span>}
-    <FilingStatus record={record} filing={record.filing} onOpenMember={onOpenMember} />
+export function SoloFiling({ line, onOpenMember }: { line: QueueMemberLine | undefined; onOpenMember: QueueHandlers["onOpenMember"] }) {
+  const record = recordOf(line);
+  if (line === undefined || record?.filing === undefined) return null;
+  const view = queueMemberPresentation(line);
+  return <span data-queue-solo-filing className="-my-[var(--ds-space-tight)] flex shrink-0 items-center whitespace-nowrap">
+    {onOpenMember === undefined ? <span className={view.tone}>{view.statusLabel}</span>
+      : <FilingStatus view={view} text={view.statusLabel} record={record} filing={record.filing} onOpenMember={onOpenMember} />}
   </span>;
 }
 
-function MemberStatusCell({ view, word, record, onOpenMember }: {
-  view: ReturnType<typeof queueMemberPresentation>; word?: string; record?: RecordMember; onOpenMember?: QueueHandlers["onOpenMember"];
+function MemberStatusCell({ view, word, selected, record, onOpenMember }: {
+  view: MemberView; word?: string; selected: boolean; record?: RecordMember; onOpenMember?: QueueHandlers["onOpenMember"];
 }) {
   const Icon = view.icon;
   const filing = record?.filing;
-  const saveLabel = savedLabel(record);
-  return <td className={cn(dsText.meta, "px-[var(--ds-space-tight)] py-[var(--ds-space-hair)] text-right",
-    filing === undefined ? ["w-px whitespace-nowrap", view.tone] : "w-1/2")}>
-    {(word ?? saveLabel) !== undefined && <span data-queue-member-word title={view.warning} className={cn("inline-flex items-center justify-end gap-[var(--ds-space-tight)]", view.tone)}>
-      {word !== undefined && <Icon aria-hidden className={view.iconClass} />}{saveLabel ?? word}
+  const linked = record !== undefined && filing !== undefined && onOpenMember !== undefined;
+  return <td className={cn(dsText.meta, "w-px whitespace-nowrap px-[var(--ds-space-tight)] py-[var(--ds-space-hair)] text-right", view.tone)}>
+    {(word !== undefined || linked) && <span data-queue-member-word={word === undefined ? undefined : ""} title={view.warning} className="inline-flex items-center justify-end gap-[var(--ds-space-tight)]">
+      {word !== undefined && <Icon aria-hidden className={view.iconClass} />}
+      {linked ? <FilingStatus view={view} text={word ?? view.statusLabel} record={record} filing={filing} onOpenMember={onOpenMember}
+        className={word === undefined && !selected ? QUIET_LINK : undefined} /> : word}
     </span>}
-    {record !== undefined && filing !== undefined && <FilingStatus record={record} filing={filing} onOpenMember={onOpenMember} />}
     {view.native?.surface.workflowUnavailable === true && <span className="ml-2">{UNAVAILABLE_WORKFLOW_LABEL}</span>}
   </td>;
 }
 
-function FilingStatus({ record, filing, onOpenMember }: {
-  record: RecordMember; filing: NonNullable<RecordMember["filing"]>; onOpenMember?: QueueHandlers["onOpenMember"];
+function FilingStatus({ view, text, record, filing, onOpenMember, className }: {
+  view: MemberView; text: string; record: RecordMember; filing: NonNullable<RecordMember["filing"]>; onOpenMember: NonNullable<QueueHandlers["onOpenMember"]>; className?: string;
 }) {
-  const label = FILING_LABELS[filing.state];
+  const destination = `Open OnBase attempt ${filing.current.attempt} in Logs`;
   const open = (event: React.MouseEvent) => {
     event.stopPropagation();
-    onOpenMember?.({ ...record, target: filing.current });
+    onOpenMember({ ...record, target: filing.current });
   };
-  return <BareButton type="button" className={cn("text-right underline underline-offset-2", FILING_TONES[filing.state], dsFocus)}
-    aria-label={`${label} for ${record.title}. Open OnBase attempt ${filing.current.attempt} in Logs`}
-    disabled={onOpenMember === undefined} onClick={open}>{label}</BareButton>;
+  const trouble = NEEDS_YOU_STATUSES.includes(view.status);
+  return <BareButton type="button" className={cn("relative underline-offset-2", trouble ? "underline" : "hover:underline", view.tone, dsFocus, className)}
+    title={destination} aria-label={`${text} for ${record.title}. ${destination}`} onClick={open}>{text}</BareButton>;
 }
 
 const disclosureLink = cn(

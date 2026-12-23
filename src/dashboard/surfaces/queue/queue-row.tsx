@@ -5,9 +5,9 @@ import { dsFocus, dsMotion } from "../../ds/theme/tokens.js";
 import { statusText, type ProposedStatus, type QueueBusinessOutcome } from "../shared/status/status-model.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import type { QueueBatch } from "./queue-batches-model.js";
+import { allMembersKey, memberNeed, recordOf, soloMember, type MembersFold } from "./queue-members-fold-model.js";
 import {
-  allMembersKey, memberNeed, NO_ACTIONS, NO_MEMBERS, queueMemberKey, queueMemberPresentation, queueMemberRollup, soloMember, recordOf,
-  type MembersFold, type QueueActionsOf, type QueueMemberLine,
+  NO_ACTIONS, NO_MEMBERS, queueMemberKey, queueMemberPresentation, queueMemberRollup, type QueueActionsOf, type QueueMemberLine,
 } from "./queue-members-model.js";
 import { queueRowTitle, useAttentionAnnounce, useQueueRowName, type QueueItemGroup, type QueueSurfaceWire } from "./queue-model.js";
 import { CutTitleButton } from "./queue-focus.js";
@@ -53,15 +53,23 @@ function rowSelected({ surface, batch, itemGroup, state }: QueueRowProps, solo: 
 
 const REASONED: ReadonlySet<ProposedStatus> = new Set(["failed", "interrupted", "doneWarnings"]);
 
-function rowLine({ surface, batch, membersOf }: QueueRowProps, members: readonly QueueSurfaceWire[], solo: QueueMemberLine | undefined, view: RowView): Pick<RowDerived, "line" | "rollup"> {
+function reasonedGroup({ surface, batch, outcome = surface.outcome }: QueueRowProps, view: RowView): boolean {
+  if (batch !== undefined || view.line === "") return false;
+  const { status } = view.badge;
+  if (outcome !== undefined && outcome.tone !== "success" && ["done", "partial"].includes(surface.status)) return true;
+  return REASONED.has(status) && (surface.liveMessage.state === "present" || surface.warnings.state === "present");
+}
+
+function rowLine(row: QueueRowProps, members: readonly QueueSurfaceWire[], solo: QueueMemberLine | undefined, view: RowView): Pick<RowDerived, "line" | "rollup"> {
+  const { surface, batch, membersOf } = row;
   const group = batch ?? (surface.surfaceKind === "operation" ? surface : undefined);
-  if (group === undefined || solo !== undefined) return { line: view.line };
+  const stated = view.memberStatus !== undefined && recordOf(solo)?.filing !== undefined && surface.warnings.state !== "present";
+  if (group === undefined || solo !== undefined) return { line: stated ? "" : view.line };
   const counts = queueMemberRollup(group, members, membersOf);
   if (counts.total === 0) return { line: view.line };
   const keeps = view.badge.status === "waiting" || view.badge.status === "parked" || view.badge.paused;
   const { done, rest } = rollupLine(counts);
-  const reasoned = batch === undefined && !keeps && REASONED.has(view.badge.status)
-    && (surface.liveMessage.state === "present" || surface.warnings.state === "present");
+  const reasoned = !keeps && reasonedGroup(row, view);
   return { line: keeps ? view.line : "", rollup: { done, rest: reasoned ? [...rest, view.line] : rest } };
 }
 
@@ -95,13 +103,15 @@ function openRow({ surface, handlers }: QueueRowProps, solo: QueueMemberLine | u
   else handlers.onSelect(solo?.kind === "run" ? String(solo.item.representative.runId) : surface.runId);
 }
 
-function QueueRowGroup({ surface, nowIso, ...props }: ComponentPropsWithoutRef<"div"> & { surface: QueueSurfaceWire; nowIso: string }) {
-  const name = useQueueRowName(surface, nowIso);
+type RowName = Readonly<{ surface: QueueSurfaceWire; nowIso: string; status?: ProposedStatus }>;
+
+function QueueRowGroup({ surface, nowIso, status, ...props }: ComponentPropsWithoutRef<"div"> & RowName) {
+  const name = useQueueRowName(surface, nowIso, status);
   return <div aria-label={name} {...props} />;
 }
 
-function QueueRowOpen({ surface, nowIso, ...props }: ComponentPropsWithoutRef<typeof BareButton> & { surface: QueueSurfaceWire; nowIso: string }) {
-  return <CutTitleButton {...props} fullTitle={queueRowTitle(surface)} aria-label={useQueueRowName(surface, nowIso)} />;
+function QueueRowOpen({ surface, nowIso, status, ...props }: ComponentPropsWithoutRef<typeof BareButton> & RowName) {
+  return <CutTitleButton {...props} fullTitle={queueRowTitle(surface)} aria-label={useQueueRowName(surface, nowIso, status)} />;
 }
 
 export function QueueRow(row: QueueRowProps) {
@@ -118,7 +128,7 @@ export function QueueRow(row: QueueRowProps) {
           else row.handlers.onToggleWell?.(derived.group?.key ?? batch.key);
         }}
         role="group"
-        surface={surface} nowIso={state.nowIso}
+        surface={surface} nowIso={state.nowIso} status={derived.view.memberStatus}
         {...(batch === undefined ? {} : { "aria-label": `${derived.title} batch — ${statusText(derived.view.badge.status).toLowerCase()}` })}
         data-demo-row-id={batch === undefined ? surface.runId : undefined}
         data-queue-batch-id={batch?.id}
@@ -133,7 +143,7 @@ export function QueueRow(row: QueueRowProps) {
         )}
       >
         {batch === undefined && <QueueRowOpen type="button" data-queue-open
-          surface={surface} nowIso={state.nowIso}
+          surface={surface} nowIso={state.nowIso} status={derived.view.memberStatus}
           aria-pressed={selected}
           onClick={event => {
             event.stopPropagation();

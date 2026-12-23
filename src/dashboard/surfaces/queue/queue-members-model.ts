@@ -4,7 +4,6 @@ import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js"
 import { dsIcon } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { dsStatusOf, PROPOSED_STATUS, statusAccessibleName, statusText, type ProposedStatus } from "../shared/status/status-model.js";
-import type { MemberNeed } from "./queue-bands-model.js";
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
 import type { QueueBatch } from "./queue-batches-model.js";
 import { groupQueueAttempts } from "./queue-items-model.js";
@@ -61,23 +60,67 @@ export function queueMemberKey(selection: QueueMemberSelection): string {
   return JSON.stringify([selection.kind, selection.ownerRunId, selection.sourcePage]);
 }
 
-function lineStatus(line: QueueMemberLine): QueueSurfaceWire["status"] {
-  return line.kind === "run" ? line.item.representative.status : line.member.status;
+export type RecordMember = Extract<QueueRecordMember, { kind: "record" }>;
+type MemberFiling = NonNullable<RecordMember["filing"]>;
+type MemberStatus = Readonly<{ status: QueueSurfaceWire["status"]; label: string; warning?: ProposedStatus }>;
+type FilingTrouble = Readonly<{ alone: string; afterSave: string }> & Omit<MemberStatus, "label">;
+
+const FILING_TROUBLE: Partial<Record<MemberFiling["state"], FilingTrouble>> = {
+  failed: { alone: "OnBase failed", afterSave: "OnBase failed", status: "failed" },
+  review: { alone: "Review OnBase", afterSave: "review OnBase", status: "awaiting-approval", warning: "waiting" },
+  verification: { alone: "Check OnBase", afterSave: "check OnBase", status: "blocked", warning: "parked" },
+  cancelled: { alone: "OnBase stopped", afterSave: "OnBase stopped", status: "blocked", warning: "cancelling" },
+};
+const FILING_PROGRESS: Partial<Record<MemberFiling["state"], MemberStatus>> = {
+  queued: { label: "Waiting for OnBase", status: "queued" },
+  filing: { label: "Filing to OnBase", status: "running" },
+  "retry-queued": { label: "Waiting for OnBase", status: "queued" },
+  retrying: { label: "Retrying OnBase", status: "running" },
+};
+const SETTLED_SAVE: Partial<Record<QueueRecordMember["statusLabel"], string>> = {
+  Saved: "Saved", Previewed: "Previewed", Done: "Done", "Done outside Relay": "Done",
+};
+
+const ENDED_WORDS: Partial<Record<QueueSurfaceWire["status"], string>> = { cancelled: "stopped", failed: "failed", interrupted: "interrupted" };
+const OWN_STATUS_WINS: readonly QueueSurfaceWire["status"][] = ["cancelled", "failed", "interrupted", "blocked", "awaiting-approval"];
+
+function settledSave({ statusLabel, filing }: RecordMember): string | undefined {
+  if (filing?.saveLabel === "Saved") return "Saved";
+  if (filing?.saveLabel === "Save previewed") return "Previewed";
+  return SETTLED_SAVE[statusLabel] ?? (filing?.saveLabel === "Already present" ? "Saved" : undefined);
 }
 
-function filingState(line: QueueMemberLine) {
-  return recordOf(line)?.filing?.state;
+function filedStatus({ status, statusLabel, filing }: RecordMember, save: string | undefined): MemberStatus {
+  if (status === "done") return { status, label: filing?.saveLabel === undefined ? statusLabel : save ?? statusLabel };
+  if (status === "running") return { status, label: statusLabel };
+  if (save !== undefined) return { status, label: `${save}, then ${ENDED_WORDS[status] ?? statusLabel.toLowerCase()}` };
+  const ended = filing?.state === "previewed" ? undefined : ENDED_WORDS[status];
+  return { status, label: ended === undefined ? statusLabel : `Filed, then ${ended}` };
 }
 
-function lineTier(line: QueueMemberLine): number {
-  const own = MEMBER_TIER[dsStatusOf(lineStatus(line))];
-  const filing = filingState(line);
-  if (filing === "failed") return MEMBER_TIER.failed;
-  return filing === "review" || filing === "verification" ? Math.min(own, MEMBER_TIER.waiting) : own;
+export function queueMemberStatus(member: QueueRecordMember): MemberStatus {
+  const own = { status: member.status, label: member.statusLabel };
+  if (member.kind !== "record" || member.filing === undefined) return own;
+  const { state } = member.filing;
+  const save = settledSave(member);
+  const stoppedBeforeSave = save === undefined && member.status === "cancelled";
+  const progress = FILING_PROGRESS[state];
+  if (progress !== undefined) {
+    if (save === undefined && OWN_STATUS_WINS.includes(member.status)) return own;
+    return save === "Previewed" || member.statusLabel === "Previewing" ? { status: "running", label: "Previewing" } : progress;
+  }
+  const trouble = FILING_TROUBLE[state];
+  if (trouble === undefined) return filedStatus(member, save);
+  if (stoppedBeforeSave && state === "cancelled") return own;
+  return { status: trouble.status, warning: trouble.warning, label: save === undefined ? trouble.alone : `${save}, ${trouble.afterSave}` };
+}
+
+export function memberLineStatus(line: QueueMemberLine): QueueSurfaceWire["status"] {
+  return line.kind === "run" ? line.item.representative.status : queueMemberStatus(line.member).status;
 }
 
 function byTier(a: QueueMemberLine, b: QueueMemberLine): number {
-  return lineTier(a) - lineTier(b);
+  return MEMBER_TIER[dsStatusOf(memberLineStatus(a))] - MEMBER_TIER[dsStatusOf(memberLineStatus(b))];
 }
 
 export function queueMemberLines(surface: MemberOwner, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): readonly QueueMemberLine[] {
@@ -102,11 +145,17 @@ function memberStatusPresentation(status: ProposedStatus, paused: boolean) {
   };
 }
 
+function recordStatusPresentation({ status, warning }: MemberStatus) {
+  if (warning === undefined) return memberStatusPresentation(dsStatusOf(status), false);
+  return { icon: PROPOSED_STATUS[warning].icon, iconClass: cn(dsIcon.sm, "shrink-0 text-ui-warning"), tone: "text-ui-warning" };
+}
+
 function recordPresentation(line: Extract<QueueMemberLine, { kind: "record" }>, workflowLabel: string) {
-  return { key: line.key, title: line.member.title, status: line.member.status,
-    ...memberStatusPresentation(dsStatusOf(line.member.status), false),
-    statusLabel: line.member.statusLabel, statusAccessibleLabel: line.member.statusLabel, paused: false, buttonTitle: line.member.title, warning: undefined,
-    accessibleName: accessibleName(line.member.title, workflowLabel, line.member.statusLabel), native: undefined };
+  const { title } = line.member;
+  const shown = queueMemberStatus(line.member);
+  return { key: line.key, title, status: shown.status, ...recordStatusPresentation(shown),
+    statusLabel: shown.label, statusAccessibleLabel: shown.label, paused: false, buttonTitle: title, warning: undefined,
+    accessibleName: accessibleName(title, workflowLabel, shown.label), native: undefined };
 }
 
 function runPresentation(line: Extract<QueueMemberLine, { kind: "run" }>, selectedRunId: string | undefined, workflowLabel: string) {
@@ -125,59 +174,8 @@ export function queueMemberPresentation(line: QueueMemberLine, selectedRunId?: s
   return line.kind === "record" ? recordPresentation(line, workflowLabel) : runPresentation(line, selectedRunId, workflowLabel);
 }
 
-export function soloMember(surface: OperationSurfaceWire, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): QueueMemberLine | undefined {
-  const [line, ...others] = queueMemberLines(surface, members, membersOf);
-  if (line === undefined || others.length > 0 || queueMemberRollup(surface, members, membersOf).total !== 1) return undefined;
-  return line.kind === "run" || line.member.kind === "record" ? line : undefined;
-}
-
-export type RecordMember = Extract<QueueRecordMember, { kind: "record" }>;
-
-export function recordOf(line: QueueMemberLine | undefined): RecordMember | undefined {
-  return line?.kind === "record" && line.member.kind === "record" ? line.member : undefined;
-}
-
-function unclearSave(line: QueueMemberLine): boolean {
-  return dsStatusOf(lineStatus(line)) === "parked" || filingState(line) === "verification";
-}
-
-function waitsForReview(line: QueueMemberLine): boolean {
-  return dsStatusOf(lineStatus(line)) === "waiting" || filingState(line) === "review";
-}
-
-export type MembersFold = "folded" | "open" | "all";
-
-export function allMembersKey(key: string): string {
-  return `${key}:all`;
-}
-
-export function shownMembers(lines: readonly QueueMemberLine[], fold: MembersFold, running: boolean, isSelected: (line: QueueMemberLine) => boolean): readonly QueueMemberLine[] {
-  if (fold === "all" || (fold === "open" && lines.length <= MEMBER_WELL_LINES + 1)) return lines;
-  const failed = (line: QueueMemberLine) => filingState(line) === "failed" || ["failed", "interrupted"].includes(dsStatusOf(lineStatus(line)));
-  const always = (line: QueueMemberLine) => unclearSave(line) || isSelected(line);
-  const pool = fold === "open" ? lines : lines.filter(line => always(line) || waitsForReview(line) || (running && failed(line)));
-  return pool.filter((line, index) => index < MEMBER_WELL_LINES || always(line));
-}
-
-export function memberWord(line: QueueMemberLine, groupWaits: boolean, label: string): string | undefined {
-  if (unclearSave(line)) return "Unclear save";
-  if (waitsForReview(line)) return "Needs you";
-  const status = dsStatusOf(lineStatus(line));
-  const outcome = line.kind === "run" ? line.item.representative.outcome : undefined;
-  if (status === "verifiedDone" && outcome !== undefined && outcome.tone !== "success") return label;
-  return status === (groupWaits ? "queued" : "verifiedDone") ? undefined : label;
-}
-
-export function memberNeed(surface: QueueSurfaceWire, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): MemberNeed | undefined {
-  if (surface.surfaceKind !== "operation") return undefined;
-  const lines = queueMemberLines(surface, members, membersOf);
-  const unclear = lines.filter(unclearSave).length;
-  const count = unclear + lines.filter(line => !unclearSave(line) && waitsForReview(line)).length;
-  return count === 0 ? undefined : { count, status: unclear > 0 ? "parked" : "waiting" };
-}
-
 export function queueMemberRollup(surface: MemberOwner, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): OperationSurfaceWire["memberRollup"] & { cancelled?: number } {
-  const statuses = queueMemberLines(surface, members, membersOf).map(lineStatus);
+  const statuses = queueMemberLines(surface, members, membersOf).map(memberLineStatus);
   if (!("kind" in surface) && surface.recordMembers === undefined && statuses.length !== surface.memberRollup.total) return surface.memberRollup;
   return { total: statuses.length, terminal: statuses.filter(status => ["done", "failed", "cancelled", "partial"].includes(status)).length,
     failed: statuses.filter(status => status === "failed").length,

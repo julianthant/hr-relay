@@ -375,8 +375,11 @@ the field in that explanation. Unavailable spreadsheets cannot be selected.
 
 The shared layouts provide Input or Values, Options, and Checks. The stage rail
 contains only reachable stages. The same live region announces Checking and the result.
+Each check has its own line with its mark at the right. While Relay checks, UCSD sign-in, Browser tools,
+Relay settings and Other checks each show a spinner; the one answer replaces them all together.
 Problems come first, then the sign-in, browser and settings checks that passed, then Other checks for
 every other passed check. When every check passes the region announces All checks passed.
+After Check again on a failed check, focus moves from the dialog to that check's new result.
 When a workflow check fails for UCSD sign-in or Duo, Start and Rerun open Settings → Account
 once at review for confirmed missing setup. A failed Duo check uses current workspace-bound key
 inventory, including verified empty inventory after removal of the last key. The first missing username, password or Duo control
@@ -518,8 +521,9 @@ Closing the Records dialog returns to the same Logs panel.
 ### Emergency Contact filing
 
 A finished Emergency Contact batch with an unresolved OnBase filing shows **Done with a filing
-exception** in Queue. Each affected person has the Save result and a link to their current filing
-attempt in the same row. The filing's Logs show its failure or decision and link to earlier and
+exception** in Queue. Each person's row has one status that covers the Save and the filing, and that
+status links to the current filing attempt. An unfinished or troubled filing keeps the person out of
+the finished count. A stopped filing whose document is proved in OnBase counts as finished. The filing's Logs show its failure or decision and link to earlier and
 current attempts, including attempts started on another day. An attempt opened on another day keeps
 its batch's workflow as the Queue scope.
 
@@ -531,7 +535,7 @@ completion time and receipt.
 
 ## Notifications
 
-The bell names loading, unavailable, or unread count and opens the inbox popover. A blue dot on it means something is unread.
+The bell names loading, unavailable, or unread count and opens the inbox popover. A blue dot in the bell's open outline means something is unread.
 The inbox has All/Unread tabs, Mark all read, Clear all, individual read/unread controls, and exact destination actions.
 A row leads with the person or run (else the notice title) beside a status icon, with workflow and reason under it, and the age. Ages use whole elapsed days starting at 24 hours.
 The read/unread control and Clear, where a row can be cleared, take the place of the age on hover or focus. A cleared notice stays
@@ -666,9 +670,13 @@ A refused or unknown send keeps the draft and its file list. A successful queued
 unchanged sent draft, even when the chat is reopened before the send finishes. Any later edit to
 the text or files is preserved, including text changed back to its original value. Other chats
 retain their own drafts.
-The open chat is read every half second while a reply runs or waits, even when the panel is closed.
-An idle chat is read every two seconds only while the panel is shown in a visible window, and at once
-when either returns.
+The open chat is read when the server reports a change to it, when the panel opens and when the window
+returns. While a reply waits or a run from the chat is live, it is also read two seconds after the
+last read, even when the panel is closed. An idle chat has no timer, and a hidden window reads nothing.
+The chat list, run notices and attention count are read when the server reports a change to any chat,
+when the panel opens and when the window returns with the panel open or a change waiting. Each window
+keeps its own open chat. If that chat was deleted, the window opens the last selected chat. The list
+leaves out a chat whose served expiry has passed. An expired open chat stays until the next list read.
 A typed yes uses the displayed conversation revision captured before spreadsheet registration.
 The help tool uses the screen identifier to disambiguate close matches. Navigation, sessions and
 proposals use their separate action checks.

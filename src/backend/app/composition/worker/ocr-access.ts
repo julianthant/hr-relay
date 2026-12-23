@@ -66,7 +66,6 @@ interface WorkerOcrInput {
 
 function createWorkerOcrAccount(input: WorkerOcrInput) {
   let subscription: Subscription | undefined;
-  let keyAccount: ReturnType<typeof createAssistantApiKeyAccount>;
   let closureFailure: { readonly error: unknown } | undefined;
   const retainClosure = (error: unknown) => { closureFailure ??= { error }; };
   const useSubscription = (factory: typeof createChatGptAccountService) => subscription ??= input.createSubscription(factory);
@@ -83,15 +82,14 @@ function createWorkerOcrAccount(input: WorkerOcrInput) {
       assertCurrent();
       if (mode === "subscription") return useSubscription(createChatGptAccountService).withOcrOperation(readPage, signal, check);
       if (mode !== "api-key") throw new ChatGptAccountError("CHATGPT_AUTH_UNAVAILABLE");
-      if (keyAccount === undefined) {
-        const { createAssistantApiKeyAccount } = await import("../../../accounts/assistant-api-key-account.js");
-        assertCurrent();
-        try { keyAccount ??= createAssistantApiKeyAccount({ ...input.keyOptions, retainOcrClosure: retainClosure }); }
-        catch (error) {
-          if (!hasUnprovedSourceClosure(error)) throw error;
-          retainClosure(error);
-          throw new ChatGptResourceClosureUnprovedError(error);
-        }
+      const { createAssistantApiKeyAccount } = await import("../../../accounts/assistant-api-key-account.js");
+      assertCurrent();
+      let keyAccount: ReturnType<typeof createAssistantApiKeyAccount>;
+      try { keyAccount = createAssistantApiKeyAccount({ ...input.keyOptions, retainOcrClosure: retainClosure }); }
+      catch (error) {
+        if (!hasUnprovedSourceClosure(error)) throw error;
+        retainClosure(error);
+        throw new ChatGptResourceClosureUnprovedError(error);
       }
       if (keyAccount === undefined) throw new ChatGptAccountError("CHATGPT_AUTH_UNAVAILABLE");
       return keyAccount.withOcrOperation(readPage, signal, check);

@@ -1,6 +1,4 @@
 import { readStoredGateRecords, readStoredRunWorkflow } from "../stored-run-read.js";
-import { ONBOARDING_WRITE_REVIEW_GATE } from "../../../../models/workflows/onboarding/read-write-plan.js";
-import { referenceComparisonForGate } from "../../../../models/processing/workbooks/reference-fields.js";
 import type { GateResultRecord } from "../../../../models/workflow/gates.js";
 import { evidenceLeaves } from "../../../../models/trust/evidence-classification.js";
 import { findGateDecision } from "../../../../models/trust/gate-decisions.js";
@@ -61,7 +59,7 @@ function settledGateWire(
     resolvedBy: stored.resolvedBy,
     resolvedAt: stored.resolvedAt,
     revision: 2,
-    ...(answer === undefined || (gateId !== ONBOARDING_WRITE_REVIEW_GATE && referenceComparisonForGate(gateId) === undefined) ? {} : { answer: answer(stored.commandId, { id: arm.value, label: arm.label }, stored.resolvedAt) }),
+    ...(answer === undefined ? {} : { answer: answer(stored.commandId, { id: arm.value, label: arm.label }, stored.resolvedAt) }),
   };
 }
 

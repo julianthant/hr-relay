@@ -98,7 +98,7 @@ function statusLine(surface: QueueSurfaceWire, status: ProposedStatus, { actions
   const message = surface.liveMessage.state === "present" ? surface.liveMessage.value : undefined;
   if (isNeedsDuo(surface)) return [NEEDS_DUO_MEANING];
   if (queuePauseLabel(surface) !== undefined) return [queuePauseLabel(surface), message];
-  if (need !== undefined) return [`${plural(need.count, "person", "people")} to check`];
+  if (need !== undefined) return need.count > 0 ? [`${plural(need.count, "person", "people")} to check`] : finishedLine(surface, warningChip(surface, status, undefined), outcome);
   if (status === "running") return [stepPrefix(surface), message];
   if (status === "verifiedDone" || status === "doneWarnings") return finishedLine(surface, warningChip(surface, status, undefined), outcome);
   if (status === "parked") return [message ?? (actions.some(action => PARKED_WITHHELD.has(action.key)) ? PROPOSED_STATUS.parked.meaning : PARKED_NOTE)];
@@ -128,6 +128,7 @@ export function rowPresentation(surface: QueueSurfaceWire, {
   const starting = batch === undefined && isStarting(surface);
   return {
     badge: badgePresentation(surface, status, starting),
+    memberStatus: need === undefined ? undefined : status,
     tag: rowTag(surface, batch),
     line: batch === undefined ? statusLine(surface, status, { actions, need, outcome }).filter(part => part !== undefined).join(" · ") : "",
     linkedRuns: batch === undefined ? surface.linkedRuns.map(linkedRunPresentation) : [],

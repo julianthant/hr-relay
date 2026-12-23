@@ -4,7 +4,7 @@ import { queueItemLayout, type QueueBatch } from "./queue-batches-model.js";
 import { bandOf, type QueueOrder, type QueueSortKey } from "./queue-bands-model.js";
 import { partition } from "./queue-items-model.js";
 import { queueBands } from "./queue-lines-model.js";
-import { queueMemberLines } from "./queue-members-model.js";
+import { memberLineStatus, queueMemberLines } from "./queue-members-model.js";
 import type { QueueItemGroup, QueueSurfaceWire } from "./queue-model.js";
 
 type QueueKeyboardEntry = Readonly<{ key: string; status: QueueSurfaceWire["status"] } & (
@@ -18,7 +18,7 @@ function runEntries(surface: QueueSurfaceWire, item: QueueItemGroup, membersOf: 
   if (surface.surfaceKind !== "operation") return own;
   return [...own, ...queueMemberLines(surface, membersOf.get(surface.runId) ?? [], membersOf).flatMap((line): QueueKeyboardEntry[] =>
     line.kind === "run" ? runEntries(line.item.representative, line.item, membersOf)
-      : [{ kind: "record", key: line.key, member: line.member, status: line.member.status }])];
+      : [{ kind: "record", key: line.key, member: line.member, status: memberLineStatus(line) }])];
 }
 
 function displayEntries(surface: QueueSurfaceWire | QueueBatch, itemByRunId: ReadonlyMap<string, QueueItemGroup>, membersOf: MembersOf): QueueKeyboardEntry[] {

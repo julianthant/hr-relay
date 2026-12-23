@@ -191,7 +191,7 @@ for a workflow. Malformed JSON never selects general readiness.
 | Run detail, attempts | `queries/detail-queries.ts` | `run-detail.ts`: `GET /api/v1/runs/:runId`, `/attempt-history` |
 | Lazy run sections and rerun values | `queries/detail-queries.ts`, `queries/rerun-queries.ts` | `data.ts`, `trust.ts`: `GET /api/v1/runs/:runId/:section`; `data.ts`: `/rerun-values` |
 | Verified diagnostic bytes | `queries/detail-queries.ts` | `diagnostic-bundles.ts` serves `GET /api/v1/diagnostic-bundles/:bundleId/manifest` and `/attachments/:artifactId` under the bundle path. `trust.ts` serves `GET /artifacts/v1/:artifactId` |
-| ChatGPT account | `queries/chatgpt-account-queries.ts` | `chatgpt-account.ts`: `GET /api/v1/settings/chatgpt-account`, `/sign-in/:attemptId`; `POST /check`, `/sign-in`, `/sign-in/:attemptId/cancel` under the account path |
+| ChatGPT account | `queries/chatgpt-account-queries.ts` | `chatgpt-account.ts`: `GET /api/v1/settings/chatgpt-account`, `/sign-in/:attemptId`; `POST /assistant-key`, `/check`, `/sign-in`, `/sign-in/:attemptId/cancel` under the account path |
 | Settings | `queries/settings-queries.ts`, `commands/settings-commands.ts` | `settings.ts`: `GET /api/v1/settings/editable`, with `?view=launch` for runtime status and presence only; `POST /api/v1/settings/path-picker`; commands through `/api/v1/commands` |
 | Preflight | `queries/preflight-queries.ts`, `queries/chatgpt-account-queries.ts` | `settings-preflight.ts`: `GET /api/v1/preflight`, `POST /api/v1/preflight/rerun`; explicit diagnostic through the existing `chatgpt-account.ts`: `POST /api/v1/settings/chatgpt-account/test-ocr` |
 | Clear run history | `commands/settings-commands.ts` | `storage.ts`: confirmed `POST /api/v1/storage/run-history/clear`, result-only `POST /api/v1/storage/run-history/result` (never starts an unrecorded command); requires the selected-person `runHistory` service in composition; Clear/result carry the confirmed profile ID and session epoch, admitted before effects and stripped from the internal journal request |
@@ -653,8 +653,14 @@ while the notice and linked run revisions and their display evidence still match
 
 An `assistant` row says which chats changed. It holds a server start ID, a change number and up to 20
 recently changed chat IDs with their own numbers, and no text or person. Relay sends it at most 100 ms
-after a stored message, reply, queue or chat change, a run notice, a task step or cross-check progress.
-A saved draft does not send it. The dashboard does not act on this row yet.
+after a stored message, reply, queue or chat change, a run notice, a new task, a task step, a stop or
+cross-check progress. A run that a chat started or watches also reports the chat within about a second
+of a state change. A saved draft or an expired chat does not send it. When the change number moves, the
+dashboard reads the chat list with the attention count. When the number of the open chat changes, it
+also reads that chat, even with the panel closed. A hidden window reads once on return. A new server ID
+makes the dashboard read the list and the open chat again. When the row lists 20 chats and the open
+one is not among them, the dashboard reads the open chat after every change, because a dropped chat has
+no number to compare.
 
 After each authority commit the stream opens the listed row and destination together at one
 model position. It retains the original occurrence even if another arrival folds into the same

@@ -1,7 +1,8 @@
 import { dsStatusOf } from "../shared/status/status-model.js";
 import { placedGroups, queueDisplayGroups, rowBand, type QueueBandKey, type QueueOrder, type QueueSortKey } from "./queue-bands-model.js";
 import type { QueueBatch } from "./queue-batches-model.js";
-import { memberNeed, NO_MEMBERS } from "./queue-members-model.js";
+import { memberNeed } from "./queue-members-fold-model.js";
+import { NO_MEMBERS } from "./queue-members-model.js";
 import type { QueueItemGroup, QueueSurfaceWire } from "./queue-model.js";
 import type { QueueRowProps } from "./queue-row.js";
 

@@ -163,17 +163,78 @@ it("shows the outcome handed to a run and opens its linked run without selecting
   assert.deepEqual(opened, [`link ${uuid(90)}`]);
 });
 
-it("keeps a failed OnBase filing in view on a group of one record", async () => {
-  const [parent] = group(10, "Contact form", "done", [["Avery", "done"]]);
-  assert.ok(parent);
-  const child = { partitionDay: "2026-08-03", panelKind: "member", section: "logs", runId: uuid(11), workflowId: "sections-fixture", label: "Contacts", status: "done" };
-  const recordId = `${"a".repeat(64)}#emergency-contact#1`;
-  const member = { kind: "record", record: { runId: uuid(10), recordId }, title: "Avery", status: "done", statusLabel: "Done", childRunIds: [uuid(11)], target: child,
-    filing: { state: "failed", saveLabel: "Saved", current: { ...child, workflowId: "onbase", label: "OnBase Emergency Contact", status: "failed", attempt: 1, version: 1 } } };
-  await render([QueueSurfaceWireSchema.parse({ ...parent, recordMembers: { runIds: [uuid(11)], members: [member] } })]);
-  assert.match(host.querySelector("[data-queue-solo-filing]")?.textContent ?? "", /Saved/u);
-  assert.ok(host.querySelector('[data-queue-solo-filing] button[aria-label*="for Avery"]'));
-  assert.ok(host.querySelector(`[data-queue-record-id="${recordId}"]`));
+type Person = Readonly<{ title: string; status?: string; statusLabel?: string; saveLabel?: string; filing?: string }>;
+
+function filingGroup(status: string, people: readonly Person[], extra: Record<string, unknown> = {}): QueueSurfaceWire {
+  const [parent] = group(10, "Contact form", status, people.map(person => [person.title, person.status ?? "done"] as const));
+  assert.ok(parent && parent.surfaceKind === "operation");
+  const members = people.map((person, index) => {
+    const own = person.status ?? "done";
+    const child = { partitionDay: "2026-08-03", panelKind: "member", section: "logs", runId: uuid(11 + index), workflowId: "sections-fixture", label: "Contacts", status: own };
+    return { kind: "record", record: { runId: uuid(10), recordId: `${"a".repeat(64)}#emergency-contact#${String(index + 1)}` }, title: person.title,
+      status: own, statusLabel: person.statusLabel ?? "Saved", childRunIds: [child.runId], target: child,
+      ...(person.filing === undefined ? {} : { filing: { state: person.filing, saveLabel: person.saveLabel ?? "Saved",
+        current: { ...child, workflowId: "onbase", label: "OnBase Emergency Contact", status: "done", attempt: 1, version: 1 } } }) };
+  });
+  return QueueSurfaceWireSchema.parse({ ...parent, recordMembers: { runIds: parent.memberRunIds, members }, ...extra });
+}
+
+const openedRuns: string[] = [];
+const renderFiling = (surface: QueueSurfaceWire, wells: readonly string[] = []) => act(async () => root.render(createElement(QueuePanel, {
+  surfaces: [surface], panel: { panelLabel: "Sections fixture" }, state: { nowIso: NOW, openWells: new Set<string>(wells), panelWorkflowId: "sections-fixture" },
+  handlers: { onSelect: () => undefined, onToggleWell: () => undefined, onOpenMember: member => { openedRuns.push(member.target.runId); } }, workflowLabelOf: () => "Sections fixture",
+})));
+const wordOf = (title: string) => [...host.querySelectorAll("tbody tr")].find(row => row.textContent?.startsWith(title))?.querySelector("[data-queue-member-word]")?.textContent;
+const markOf = () => host.querySelector("[data-queue-mark]")?.getAttribute("data-queue-mark");
+
+it("states a one-person group with a failed OnBase filing once and never as done", async () => {
+  await renderFiling(filingGroup("done", [{ title: "Avery", filing: "failed" }]));
+  assert.deepEqual(sections(), ["# failed", "Avery"]);
+  assert.equal(markOf(), "failed");
+  assert.equal(host.querySelector("[data-queue-solo-filing]")?.textContent, "Saved, OnBase failed");
+  assert.match(host.querySelector("[data-queue-open]")?.getAttribute("aria-label") ?? "", / — failed$/u);
+  const link = host.querySelector<HTMLButtonElement>('[data-queue-solo-filing] button[aria-label^="Saved, OnBase failed for Avery"]');
+  assert.ok(link);
+  await act(async () => link.click());
+  assert.deepEqual(openedRuns.splice(0), [uuid(11)]);
+});
+
+it("counts, orders and names the people of a group by the one status of Save and filing", async () => {
+  const surface = filingGroup("running", [{ title: "Filed", filing: "filed" }, { title: "Stopped", filing: "cancelled" }, { title: "Waiting", filing: "queued" },
+    { title: "Failed", filing: "failed" }, { title: "Unclear import", filing: "verification" }]);
+  await renderFiling(surface);
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "2 people to check · 1 of 5 done · 1 failed");
+  await renderFiling(surface, [String(surface.itemId)]);
+  const names = [...host.querySelectorAll("tbody tr")].map(row => row.querySelector("button")?.textContent);
+  assert.deepEqual(names, ["Failed", "Stopped", "Unclear import", "Waiting", "Filed"]);
+  assert.equal(wordOf("Failed"), "Saved, OnBase failed");
+  assert.equal(wordOf("Stopped"), "Saved, OnBase stopped");
+  assert.equal(wordOf("Unclear import"), "Saved, check OnBase");
+  assert.equal(wordOf("Waiting"), "Waiting for OnBase");
+  assert.equal(wordOf("Filed"), undefined);
+  assert.ok(host.querySelector('tbody button[aria-label^="Saved for Filed. Open OnBase attempt 1"]'));
+});
+
+it("keeps the words Unclear save and Write parked for a Save that is not proved", async () => {
+  await renderFiling(filingGroup("done", [{ title: "Ann", filing: "verification" }, { title: "Ben", filing: "filed" }]));
+  assert.equal(sections()[0], "# attention");
+  assert.equal(markOf(), "waiting");
+  assert.equal(wordOf("Ann"), "Saved, check OnBase");
+  assert.doesNotMatch(host.textContent ?? "", /Unclear save|Write parked/u);
+  await renderFiling(filingGroup("done", [{ title: "Ann", status: "blocked", statusLabel: "Blocked" }, { title: "Ben", filing: "filed" }]));
+  assert.equal(markOf(), "parked");
+  assert.equal(wordOf("Ann"), "Unclear save");
+});
+
+it.each([
+  ["failed", "failed", "1 failed · "],
+  ["retrying", "active", ""],
+  ["retry-queued", "queued", ""],
+])("does not list a finished group with a %s filing under Done", async (filing, band, failed) => {
+  const outcome = { label: "Done with a filing exception", tone: "warning" };
+  await renderFiling(filingGroup("done", [{ title: "Ann", filing }, { title: "Ben", filing: "filed" }], { outcome }));
+  assert.deepEqual(sections(), [`# ${band}`, "Contact form"]);
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, `1 of 2 done · ${failed}Done with a filing exception`);
 });
 
 it("keeps the reason and the warnings of a group beside its count", async () => {
