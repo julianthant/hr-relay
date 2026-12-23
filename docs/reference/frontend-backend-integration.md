@@ -458,7 +458,8 @@ planning. Start confirmation and live row choices check that revision. Old run r
 keep their original bytes for historical evidence.
 
 Runs with captured workbook references advertise the lazy `workbook-writes` section. Native receipt
-events order its existing Logs decision rows. Row choices carry the original receipt digest and live
+events order its existing Logs decision rows. Their `order` is the cursor in `timeline.db`, the same
+sequence as the run's Logs rows. An event that `timeline.db` does not hold follows every stored row. Row choices carry the original receipt digest and live
 workbook revision; confirmations send only worksheet/row identity through `resolve-workbook-row`.
 Readback requires both the resolved original receipt and the applied command-derived operation.
 Refused live revalidation refreshes the served choices without changing the retained write values.
