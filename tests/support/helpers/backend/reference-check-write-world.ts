@@ -37,14 +37,15 @@ import { bindFixtureLogFiles } from "../storage/captured-logs.js";
 export const CANCEL_ROW_ACTION = { kind: "command", key: "cancel", label: "Cancel run", command: "cancel", expectedVersion: 1,
   intent: "neutral", icon: "cancel", placement: ["row"] } as unknown as ActionDescriptorWire;
 
-function parkedWriteAnswer(database: Awaited<ReturnType<typeof prepareWrite>>["database"], parked: RunRecord, saved: boolean) {
+function parkedWriteAnswer(database: Awaited<ReturnType<typeof prepareWrite>>["database"], parked: RunRecord, saved: boolean, transactionId?: string) {
   assert.ok(parked.lifecycle.state === "parked-write");
   const intent = database.authority.writeIntents.get(parked.lifecycle.writeIntentId);
   assert.ok(intent?.status === "parked");
   return { source: "dashboard", family: "run", type: saved ? "recheck-write" : "resolve-write-absent",
     target: { runId: parked.envelope.runId, expectedVersion: parked.version, writeIntentId: intent.writeIntentId,
       intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest },
-    payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest, ...(saved ? { operatorConfirmedSaved: true } : {}) } };
+    payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest, ...(saved ? { operatorConfirmedSaved: true } : {}),
+      ...(transactionId === undefined ? {} : { transactionId }) } };
 }
 
 function reviewActions({ database, clock, execution, h, descriptor, resolve }: Awaited<ReturnType<typeof prepareWrite>>) {
@@ -70,7 +71,7 @@ function reviewActions({ database, clock, execution, h, descriptor, resolve }: A
   };
   const cancel = (run: RunRecord) => command(run, { source: "queue-row", family: "run", type: "cancel", target: { runId: run.envelope.runId, expectedVersion: current(run).version } });
   const retry = (run: RunRecord) => command(run, { source: "queue-row", family: "run", type: "retry", target: { runId: run.envelope.runId, expectedVersion: current(run).version } });
-  const answerSaved = (run: RunRecord) => command(run, parkedWriteAnswer(database, current(run), true));
+  const answerSaved = (run: RunRecord, transactionId?: string) => command(run, parkedWriteAnswer(database, current(run), true, transactionId));
   const answerNotSaved = (run: RunRecord) => command(run, parkedWriteAnswer(database, current(run), false));
   const events = (run: RunRecord) => {
     using logs = bindFixtureLogFiles(database, h.authority.profile, true);

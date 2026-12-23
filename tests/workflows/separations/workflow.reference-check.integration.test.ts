@@ -22,7 +22,7 @@ import { createDeterministicUcpathPersonOrgDriver } from "../../../src/backend/s
 import { parsePersonOrgGridRows, searchPersonOrgWithPagePort, type PersonOrgSearchPageOutcome } from "../../../src/backend/systems/ucpath/driver/person-org-operation.js";
 import { UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON } from "../../../src/models/ui/ucpath-smart-hr-termination.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
-import { COMPOSITION_DOCUMENT, COMPOSITION_EID, COMPOSITION_NOW, COMPOSITION_RECEIPT, COMPOSITION_UCPATH_NAME } from "../../support/helpers/separations-composition-fixtures.js";
+import { COMPOSITION_DOCUMENT, COMPOSITION_EFFECTIVE_DATE, COMPOSITION_EID, COMPOSITION_NOW, COMPOSITION_RECEIPT, COMPOSITION_UCPATH_NAME } from "../../support/helpers/separations-composition-fixtures.js";
 
 const world = createReferenceCheckWriteWorld();
 afterEach(world.cleanup);
@@ -361,6 +361,32 @@ describe("Separations composition with a reference spreadsheet", () => {
       UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON].map(button => `commit:${button}`));
     assert.deepEqual(c.ucpath.rows.map(row => row.transactionId), [COMPOSITION_RECEIPT]);
     assert.equal(c.database.authority.writeIntents.get(writeIntentId)?.generation, Number(intentGeneration) + 1);
+  });
+
+  it("finalizes Kuali after Saved on a termination behind a committed pending sweep, without filing again", async () => {
+    const c = await composition({ loseTermination: () => true });
+    c.ucpath.rows.push({ transactionId: "T009000777", emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending", startDate: "06/15/2026",
+      displayedName: COMPOSITION_UCPATH_NAME });
+    c.ucpath.employmentRecords.push({ transactionId: "T009000777", emplRecord: "0" });
+    c.systemClock.setWall(c.clock.now());
+    const started = c.begin([]);
+    const parked = await c.execute(started);
+    assert.ok(parked.lifecycle.state === "parked-write", JSON.stringify(parked.lifecycle));
+    const { writeIntentId, intentGeneration } = parked.lifecycle;
+    assert.equal(c.database.authority.writeIntents.get(writeIntentId)?.taskId, "ucpath/create-termination");
+    const filed = c.ucpath.events.filter(event => event.startsWith("commit:"));
+    c.ucpath.rows.push({ transactionId: COMPOSITION_RECEIPT, emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending",
+      startDate: COMPOSITION_EFFECTIVE_DATE, displayedName: COMPOSITION_UCPATH_NAME });
+    c.ucpath.employmentRecords.push({ transactionId: COMPOSITION_RECEIPT, emplRecord: "0" });
+    c.clock.advanceWall(60_000);
+    c.systemClock.setWall(c.clock.now());
+    assert.equal(c.answerSaved(parked, COMPOSITION_RECEIPT).state, "applied");
+    const done = await c.execute(started);
+    const settled = c.database.authority.writeIntents.get(writeIntentId);
+    assert.ok(done.lifecycle.state === "terminal" && done.lifecycle.outcome === "done", JSON.stringify([done.lifecycle, settled]));
+    assert.ok(settled?.status === "committed" && settled.generation === intentGeneration);
+    assert.deepEqual(c.ucpath.events.filter(event => event.startsWith("commit:")), filed);
+    assert.ok(c.kuali.persistedFinalization);
   });
 
   it("reruns unfinished steps after an interruption with the pending sweep done by hand, without filing again", async () => {
