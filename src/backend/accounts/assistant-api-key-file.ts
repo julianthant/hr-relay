@@ -47,10 +47,24 @@ function otherValues(text: string) {
   return Object.entries(parseEnv(text)).filter(([name]) => name !== KEY_NAME);
 }
 
+function endsOnItsLine(line: string, rest: string): boolean {
+  const probe = "RELAY_KEY_PROBE";
+  const [alone, inFile] = [line, rest].map(text => parseEnv(text.replace(KEY_LINE, `${probe}=`))[probe]);
+  return alone === inFile;
+}
+
+function assertKeyLinesEditable(text: string, lines: readonly string[]): void {
+  const editable = !/\r(?!\n)/u.test(text)
+    && lines.every((line, index) => !KEY_LINE.test(line) || endsOnItsLine(line, lines.slice(index).join("")));
+  if (!editable) throw new Error("assistant-key-file-not-editable");
+}
+
 function withKeyLine(text: string, key: string | undefined): string {
   const entry = key === undefined ? undefined : `${KEY_NAME}=${key}`;
+  const current = text.split(/(?<=\n)/u);
+  assertKeyLinesEditable(text, current);
   let placed = false;
-  const lines = text.split(/(?<=\n)/u).flatMap(line => {
+  const lines = current.flatMap(line => {
     if (!KEY_LINE.test(line)) return [line];
     if (entry === undefined || placed) return [];
     placed = true;

@@ -125,10 +125,15 @@ it.each([
   expect(existsSync(keyFile)).toBe(false);
 });
 
-it("keeps a broken request body out of the reply", async () => {
-  const refused = await dashboard().change(`{"action":"save","key":"${second}`);
-  expect(refused.status).toBe(503);
+it.each([
+  ["a broken", `{"action":"save","key":"${second}`],
+  ["an oversized", JSON.stringify({ action: "save", key: second.padEnd(8192, "x") })],
+])("refuses %s request body without repeating it", async (_name, body) => {
+  const fetchApi = provider(), { change } = dashboard(fetchApi);
+  const refused = await change(body);
+  expect(refused.status).toBe(400);
   expect(await refused.text()).not.toContain(second);
+  expect(fetchApi).not.toHaveBeenCalled();
 });
 
 it("refuses another origin before it reads the key", async () => {

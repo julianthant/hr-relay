@@ -12,7 +12,10 @@ import { AssistantAccessChangeSchema, AssistantAccessViewSchema, type AssistantA
 import { operatorMutationIngressGuard } from "./operator-mutation-ingress.js";
 import type { DashboardApp } from "./api-types.js";
 import type { ShellRouteDeps } from "./shell-types.js";
+import { readBoundedUpload } from "./bounded-upload.js";
 import { wireError } from "./failure-status.js";
+
+const KEY_REQUEST_MAX_BYTES = 8 * 1024;
 
 export interface ChatGptAccountRouteDeps {
   readonly debugEvents?: ShellRouteDeps["debugEvents"];
@@ -135,8 +138,14 @@ async function saveAccess(c: Context, deps: AccountDeps) {
 async function changeKey(c: Context, deps: AccountDeps) {
   c.header("Cache-Control", "no-store");
   if (deps.assistantAccess === undefined) return c.notFound();
+  const unreadable = wireError("CHATGPT_KEY_REFUSED", ERROR_CATALOG.CHATGPT_KEY_REFUSED.text, false);
   try {
-    const change = AssistantKeyChangeSchema.safeParse(await c.req.json());
+    const bytes = await readBoundedUpload(c.req.raw.body, KEY_REQUEST_MAX_BYTES);
+    if (bytes === undefined) return c.json(unreadable, 400);
+    let input: unknown;
+    try { input = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
+    catch { return c.json(unreadable, 400); }
+    const change = AssistantKeyChangeSchema.safeParse(input);
     if (!change.success) throw new ChatGptAccountError("CHATGPT_KEY_REFUSED");
     return c.json(AssistantAccessViewSchema.parse(await deps.assistantAccess.changeKey(change.data, c.req.raw.signal)));
   } catch (error) {
