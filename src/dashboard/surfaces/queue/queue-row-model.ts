@@ -62,7 +62,7 @@ export type RowView = ReturnType<typeof rowPresentation>;
 function badgePresentation(surface: QueueSurfaceWire, status: ProposedStatus, starting: boolean) {
   const needsDuo = isNeedsDuo(surface);
   return {
-    status,
+    status: needsDuo ? "waiting" as const : status,
     paused: surface.pauseControl?.state === "paused",
     label: needsDuo ? NEEDS_DUO_LABEL : starting ? STARTING_LABEL : undefined,
     meaning: needsDuo ? NEEDS_DUO_MEANING : undefined,

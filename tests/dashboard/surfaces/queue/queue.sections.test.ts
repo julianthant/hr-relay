@@ -48,7 +48,7 @@ afterEach(async () => {
 });
 
 const render = (surfaces: readonly QueueSurfaceWire[], selectedRunId?: string, wells: readonly string[] = []) => act(async () => root.render(createElement(QueuePanel, {
-  surfaces, panel: { panelLabel: "Sections fixture" }, state: { selectedRunId, nowIso: NOW, openWells: new Set<string>(wells) },
+  surfaces, panel: { panelLabel: "Sections fixture" }, state: { selectedRunId, nowIso: NOW, openWells: new Set<string>(wells), panelWorkflowId: "sections-fixture" },
   handlers: { onSelect: () => undefined, onToggleWell: () => undefined }, actionsOf: surface => surface.actions, workflowLabelOf: () => "Sections fixture",
 })));
 
@@ -174,4 +174,19 @@ it("keeps a failed OnBase filing in view on a group of one record", async () => 
   assert.match(host.querySelector("[data-queue-solo-filing]")?.textContent ?? "", /Saved/u);
   assert.ok(host.querySelector('[data-queue-solo-filing] button[aria-label*="for Avery"]'));
   assert.ok(host.querySelector(`[data-queue-record-id="${recordId}"]`));
+});
+
+it("keeps the reason and the warnings of a group beside its count", async () => {
+  const [failed, ...people] = group(10, "Week 31", "failed", [["Ann", "done"], ["Ben", "failed"]]);
+  await render([QueueSurfaceWireSchema.parse({ ...failed, liveMessage: { state: "present", value: "The page did not load." } }), ...people]);
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "1 of 2 done · 1 failed · The page did not load.");
+  const [warned, ...others] = group(20, "Week 32", "partial", [["Cy", "done"], ["Di", "done"]]);
+  await render([QueueSurfaceWireSchema.parse({ ...warned, warnings: { state: "present", count: 2, first: "Check the dates" } }), ...others]);
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "2 of 2 done · 2 warnings: Check the dates");
+});
+
+it("marks a run that waits for Duo as waiting while its worker still runs", async () => {
+  await render([run(1, "Ann", "running", { operatorWait: { state: "present", kind: "duo", system: "ucpath", since: NOW } })]);
+  assert.equal(host.querySelector("[data-queue-mark]")?.getAttribute("data-queue-mark"), "waiting");
+  assert.equal(host.querySelector("[data-queue-mark]")?.textContent, "Needs Duo");
 });

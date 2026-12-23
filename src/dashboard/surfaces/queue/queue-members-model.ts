@@ -163,6 +163,8 @@ export function memberWord(line: QueueMemberLine, groupWaits: boolean, label: st
   if (unclearSave(line)) return "Unclear save";
   if (waitsForReview(line)) return "Needs you";
   const status = dsStatusOf(lineStatus(line));
+  const outcome = line.kind === "run" ? line.item.representative.outcome : undefined;
+  if (status === "verifiedDone" && outcome !== undefined && outcome.tone !== "success") return label;
   return status === (groupWaits ? "queued" : "verifiedDone") ? undefined : label;
 }
 

@@ -2,7 +2,7 @@ import type { ComponentPropsWithoutRef } from "react";
 import { cn } from "../../lib/class-names.js";
 import type { BareButton } from "../../ds/ui.js";
 import { dsFocus, dsMotion } from "../../ds/theme/tokens.js";
-import { statusText, type QueueBusinessOutcome } from "../shared/status/status-model.js";
+import { statusText, type ProposedStatus, type QueueBusinessOutcome } from "../shared/status/status-model.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import type { QueueBatch } from "./queue-batches-model.js";
 import {
@@ -51,13 +51,18 @@ function rowSelected({ surface, batch, itemGroup, state }: QueueRowProps, solo: 
   return itemGroup?.attempts.some(attempt => String(attempt.runId) === selectedRunId) ?? selectedRunId === surface.runId;
 }
 
+const REASONED: ReadonlySet<ProposedStatus> = new Set(["failed", "interrupted", "doneWarnings"]);
+
 function rowLine({ surface, batch, membersOf }: QueueRowProps, members: readonly QueueSurfaceWire[], solo: QueueMemberLine | undefined, view: RowView): Pick<RowDerived, "line" | "rollup"> {
   const group = batch ?? (surface.surfaceKind === "operation" ? surface : undefined);
   if (group === undefined || solo !== undefined) return { line: view.line };
   const counts = queueMemberRollup(group, members, membersOf);
   if (counts.total === 0) return { line: view.line };
   const keeps = view.badge.status === "waiting" || view.badge.status === "parked" || view.badge.paused;
-  return { line: keeps ? view.line : "", rollup: rollupLine(counts) };
+  const { done, rest } = rollupLine(counts);
+  const reasoned = batch === undefined && !keeps && REASONED.has(view.badge.status)
+    && (surface.liveMessage.state === "present" || surface.warnings.state === "present");
+  return { line: keeps ? view.line : "", rollup: { done, rest: reasoned ? [...rest, view.line] : rest } };
 }
 
 function deriveRow(row: QueueRowProps): RowDerived {
