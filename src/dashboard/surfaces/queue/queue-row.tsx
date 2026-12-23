@@ -75,10 +75,9 @@ export function QueueRow(row: QueueRowProps) {
         data-demo-row-id={batch === undefined ? surface.runId : undefined}
         data-queue-batch-id={batch?.id}
         className={cn(
-          "group relative flex min-w-0 flex-1 cursor-pointer flex-col overflow-hidden border has-[[data-queue-open]:focus-visible]:outline has-[[data-queue-open]:focus-visible]:outline-2",
+          "group relative flex min-w-0 flex-1 cursor-pointer flex-col overflow-hidden border",
           dsRadius.lg,
           dsMotion.base,
-          dsFocus,
           dsSurface.card,
           selected ? dsBorder.loud : dsBorder.base,
           announcing && cn(dsMotion.move, "-translate-y-[var(--ds-travel-sm)]"),
@@ -91,7 +90,7 @@ export function QueueRow(row: QueueRowProps) {
             event.stopPropagation();
             handlers.onSelect(surface.runId);
           }}
-          className="pointer-events-none absolute inset-0 rounded-[inherit] outline-none" />}
+          className={cn("pointer-events-none absolute inset-0 rounded-[inherit] [--ds-focus-ring-offset:-2px]", dsFocus)} />}
         <div data-queue-body className="flex min-w-0 flex-col gap-[var(--ds-space-base)] px-[var(--ds-space-cozy)] pb-[var(--ds-space-cozy)] pt-[var(--ds-space-queue-top)]">
           <RowHeading row={row} derived={derived} />
           <RowDetails row={row} derived={derived} />

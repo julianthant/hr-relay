@@ -632,7 +632,8 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
 ### Focus
 
 Keyboard focus is `dsFocus`: a 2px `--ds-focus-ring` outline (the info blue) with a 1px offset, on
-`:focus-visible` only. A container that owns focus for a child uses `dsFocusWithin`. A pointer
+`:focus-visible` only. A control that fills a clipped card, such as a Queue card, draws the ring 2px inside its
+edge. A container that owns focus for a child uses `dsFocusWithin`. A pointer
 press on a button, link or select blurs it, so pointer focus draws nothing (`ds/theme/motion.ts`).
 
 ## Do's and Don'ts

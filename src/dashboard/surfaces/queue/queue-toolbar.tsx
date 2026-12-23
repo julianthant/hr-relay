@@ -28,10 +28,10 @@ function OutcomeChip({ outcome }: { outcome: keyof typeof OUTCOME_CHIP }) {
 
 function BulkResultRow({ outcome, subject, reason, onOpen }: { outcome: keyof typeof OUTCOME_CHIP; subject: string; reason?: string | undefined; onOpen: () => void }) {
   return <BareButton type="button" onClick={onOpen}
-    className={cn("flex min-w-0 cursor-pointer items-center text-left h-[var(--ds-h-md)] gap-[var(--ds-space-snug)] px-[var(--ds-space-tight)]", dsRadius.sm, dsText.meta, dsFocus, dsMotion.fast, "hover:bg-[var(--ds-surface-3)]")}>
+    className={cn("flex min-w-0 shrink-0 cursor-pointer items-start whitespace-normal py-1.5 text-left gap-[var(--ds-space-snug)] px-[var(--ds-space-tight)]", dsRadius.sm, dsText.meta, dsFocus, dsMotion.fast, "hover:bg-[var(--ds-surface-3)]")}>
     <OutcomeChip outcome={outcome} />
-    <span className="w-40 shrink-0 truncate text-[color:var(--ds-fg-secondary)]">{subject}</span>
-    <span className="min-w-0 flex-1 truncate text-[color:var(--ds-fg-muted)]">{reason}</span>
+    <span className="w-40 shrink-0 break-words pt-0.5 text-[color:var(--ds-fg-secondary)]">{subject}</span>
+    <span className="min-w-0 flex-1 break-words pt-0.5 text-[color:var(--ds-fg-muted)]">{reason}</span>
   </BareButton>;
 }
 

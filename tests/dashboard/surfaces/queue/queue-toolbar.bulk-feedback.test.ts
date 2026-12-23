@@ -85,3 +85,25 @@ it("names the historical Resume verb when a stale saved selection is refused", (
   assert.equal(notice.tone, "danger");
   assert.equal(notice.detail, message);
 });
+
+it("wraps the person and the reason of a result instead of cutting them", async () => {
+  const host = document.createElement("div"), root = createRoot(host);
+  document.body.append(host);
+  const reason = "The run could not be stopped because its browser had already sent the last page";
+  const response = BulkRunCommandResponseSchema.parse({ state: "vector", bulkCommandId: BULK_COMMAND_ID, type: "cancel", requestedCount: 1,
+    results: [{ runId: runId(1), commandId: "1f3b6d5a-2e5a-4b8f-9a4e-1c2d3e4f5a6b", outcome: "errored", detail: reason }] });
+  const bulkOutcome: BulkBatchOutcome = { commandId: BULK_COMMAND_ID, plan: { verb: "cancel", label: "Cancel", eligible: [], skipped: [], unavailable: [] },
+    subjects: new Map([[runId(1), "Jordan Reyes"]]), response };
+  try {
+    await act(async () => root.render(createElement(BulkCommandFeedback, { bulkOutcome, reviewing: true, onReviewed: () => undefined, onSelectRun: () => undefined })));
+    const row = document.querySelector("[data-queue-bulk-result] button");
+    assert.ok(row?.textContent?.includes(reason));
+    const texts = [...row.children].slice(1);
+    assert.equal(texts.length, 2);
+    assert.equal(texts.some(text => text.classList.contains("truncate")), false);
+    assert.equal([...row.classList].some(name => name.startsWith("h-")), false);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
