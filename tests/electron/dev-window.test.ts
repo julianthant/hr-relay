@@ -102,7 +102,8 @@ it("asks when the server refuses the read", async () => {
 it("closes without a question when the launcher stops it", async () => {
   const ready = Promise.withResolvers<undefined>();
   const { app, question } = await start({ ready: ready.promise });
-  const added = () => process.listeners("SIGTERM").filter(listener => before.get("SIGTERM")?.includes(listener) !== true);
+  const known: readonly unknown[] = before.get("SIGTERM") ?? [];
+  const added = () => process.listeners("SIGTERM").filter(listener => !known.includes(listener));
   expect(added(), "Electron replaces a handler registered before it is ready").toEqual([]);
   ready.resolve(undefined);
   await vi.waitFor(() => { expect(added()).toHaveLength(1); });
