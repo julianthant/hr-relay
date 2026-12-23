@@ -3,7 +3,7 @@ import { IsoInstantSchema } from "../../../../rules/identity/ids.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import type { ServicenowDriver } from "../driver-declaration.js";
-import { chooseInquiryField, description, inquiryRoute, subject } from "./ui-registry.js";
+import { chooseInquiryField, chosenInquiryValue, description, inquiryRoute, subject } from "./ui-registry.js";
 
 export function createServicenowDriver(page: Page, clock: Clock, assertCurrent: () => void): ServicenowDriver {
   let attachment: string | undefined;
@@ -19,14 +19,18 @@ export function createServicenowDriver(page: Page, clock: Clock, assertCurrent: 
         throw new Error("The HR inquiry or reviewed PDF is unavailable.");
       }
       const title = "HDH New Hire Oaths", body = "Please see attached oaths for employees hired under HDH.";
+      const topic = "Signing Ceremony (Oath)", category = "Payroll";
       assertCurrent();
       await subject(page).fill(title);
       assertCurrent();
       await description(page).fill(body);
-      await chooseInquiryField(page, "Specifically", "Signing Ceremony (Oath)", assertCurrent);
-      await chooseInquiryField(page, "Category", "Payroll", assertCurrent);
+      await chooseInquiryField(page, "Specifically", topic, assertCurrent);
+      await chooseInquiryField(page, "Category", category, assertCurrent);
       assertCurrent();
-      if (await subject(page).inputValue() !== title || await description(page).inputValue() !== body) throw new Error("HR inquiry readback failed.");
+      if (await subject(page).inputValue() !== title || await description(page).inputValue() !== body
+        || await chosenInquiryValue(page, "Specifically") !== topic || await chosenInquiryValue(page, "Category") !== category) {
+        throw new Error("HR inquiry readback failed.");
+      }
     },
     async lookup() {
       assertCurrent();

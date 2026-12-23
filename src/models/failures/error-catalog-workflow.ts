@@ -91,6 +91,7 @@ export const WORKFLOW_ERRORS = Object.freeze({
   TOO_MANY_PAGES: catalogEntry("This PDF has over 120 pages. Split it into smaller files.", EmptyParametersSchema),
   OCR_SOURCE_REFUSED: catalogEntry("This PDF is a duplicate or unreadable. Choose another under 25 MB.", EmptyParametersSchema),
   OCR_UPLOAD_FAILED: catalogEntry("The PDF did not upload. Check your connection and choose it again.", EmptyParametersSchema),
+  OATH_RELEASE_INCOMPLETE: catalogEntry("Each oath needs a signature, a readable date and its own Employee ID.", EmptyParametersSchema),
   OATH_SIGNERS_UNVERIFIED: catalogEntry("A signer needs an Employee ID, a signature and a saved oath.", EmptyParametersSchema),
   OATH_INQUIRY_UNPROVED: catalogEntry("ServiceNow did not confirm the ticket and its PDF.", EmptyParametersSchema),
   OCR_REVIEW_REFUSED: catalogEntry("The saved review changed or could not be checked. Reload it.", EmptyParametersSchema),

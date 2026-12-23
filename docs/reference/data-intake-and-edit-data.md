@@ -243,7 +243,8 @@ keeps their original numeric type. Boolean, date, fractional and invalid EID val
 #### Oath Upload
 
 Review one oath PDF and release its approved records. Release refuses a record without an Employee ID
-or employee signature, and two records with the same Employee ID.
+or employee signature, a date that Relay cannot read, and two records with the same Employee ID.
+A blank date is allowed, because Relay reads it from CRM.
 Relay starts one Oath Signature child for every approved record and waits for all results.
 A skipped, missing or unverified signer stops the inquiry. A dry run stops at the signer preview
 because the inquiry needs the completed signer results. Live starts and resumes are blocked before

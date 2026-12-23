@@ -44,12 +44,14 @@ type ApprovedRecord = OcrApprovedSnapshot["records"][number];
 
 function signerReady(record: ApprovedRecord): boolean {
   const signed = record.fields.answers.filter(answer => answer.path === "employeeSigned");
-  return EidSchema.safeParse(record.assertedEid).success && signed.length === 1 && signed[0]?.state === "read" && signed[0].value === true;
+  const dates = record.fields.answers.filter(answer => answer.path === "signatureDate");
+  return EidSchema.safeParse(record.assertedEid).success && signed.length === 1 && signed[0]?.state === "read" && signed[0].value === true
+    && dates.length === 1 && dates[0]?.state !== "unreadable";
 }
 
 export function oathUploadApprovalRefusal(records: readonly ApprovedRecord[]) {
   const distinct = new Set(records.map(record => record.assertedEid)).size === records.length;
-  return records.length > 0 && distinct && records.every(signerReady) ? undefined : "OATH_SIGNERS_UNVERIFIED" as const;
+  return records.length > 0 && distinct && records.every(signerReady) ? undefined : "OATH_RELEASE_INCOMPLETE" as const;
 }
 
 function buildSigners(author: Author) {

@@ -12,12 +12,18 @@ export function inquiryRoute(raw: string) {
 export const subject = (page: Page) => page.getByRole("textbox", { name: "Subject", exact: true });
 export const description = (page: Page) => page.getByRole("textbox", { name: "Description", exact: true });
 
-export async function chooseInquiryField(page: Page, label: "Specifically" | "Category", value: string, assertCurrent: () => void) {
-  const choice = page.getByRole("combobox", { name: `${label}:`, exact: true })
-    .locator('xpath=ancestor::div[contains(concat(" ",normalize-space(@class)," ")," select2-container ")][1]//a[contains(concat(" ",normalize-space(@class)," ")," select2-choice ")]');
+type InquiryChoice = "Specifically" | "Category";
+const inquiryChoice = (page: Page, label: InquiryChoice) => page.getByRole("combobox", { name: `${label}:`, exact: true })
+  .locator('xpath=ancestor::div[contains(concat(" ",normalize-space(@class)," ")," select2-container ")][1]//a[contains(concat(" ",normalize-space(@class)," ")," select2-choice ")]');
+
+export async function chosenInquiryValue(page: Page, label: InquiryChoice) {
+  return (await inquiryChoice(page, label).innerText()).trim();
+}
+
+export async function chooseInquiryField(page: Page, label: InquiryChoice, value: string, assertCurrent: () => void) {
   const search = page.getByRole("combobox", { name: `Select ${label}:`, exact: true });
   assertCurrent();
-  await choice.click();
+  await inquiryChoice(page, label).click();
   assertCurrent();
   await search.fill(value);
   const option = search
@@ -26,5 +32,5 @@ export async function chooseInquiryField(page: Page, label: "Specifically" | "Ca
   if ((await option.innerText()).trim() !== value) throw new Error("The inquiry option did not match.");
   assertCurrent();
   await option.click();
-  if ((await choice.innerText()).trim() !== value) throw new Error("The chosen inquiry option did not persist.");
+  if (await chosenInquiryValue(page, label) !== value) throw new Error("The chosen inquiry option did not persist.");
 }
