@@ -75,15 +75,19 @@ it("brings a requested record to the top of the list and leaves the list in plac
   assert.equal(list.scrollTop, 640);
 });
 
-it.each([
+it.each<{ problem?: string; unconfirmed?: string; approvalError?: string; expected: string; lands: string }>([
   { problem: "Needs review", expected: FIELD, lands: "the first field to check" },
   { problem: undefined, expected: HEADING, lands: "the name when no field has a problem" },
-])("opens a blocked record from beside Approve at $lands", async ({ problem, expected }) => {
+  { problem: "Illegible", expected: HEADING, lands: "the name when the only field problem does not block approval" },
+  { problem: "Illegible", unconfirmed: "Several UCPath matches", expected: HEADING, lands: "the name above an unconfirmed identity, not an illegible field" },
+  { problem: "Needs review", unconfirmed: "Several UCPath matches", expected: HEADING, lands: "the name above an unconfirmed identity, not a field to check" },
+  { problem: "Illegible", approvalError: "Choose one contact address", expected: HEADING, lands: "the name above an address reason, not an illegible field" },
+])("opens a blocked record from beside Approve at $lands", async ({ problem, unconfirmed, approvalError, expected }) => {
   vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockReturnValue(640);
   const second = await mount(false);
   const props = view(false);
   const blocked = props.cards.map(card => card.record.id === "first" ? card
-    : { ...card, record: { ...card.record, blockers: ["Not looked up"], fields: card.record.fields.map(field => ({ ...field, problem })) } });
+    : { ...card, approvalError, record: { ...card.record, unconfirmed, blockers: ["Not looked up"], fields: card.record.fields.map(field => ({ ...field, problem })) } });
   await act(async () => root?.render(createElement(RecordReview, { ...props, cards: blocked, actions: { onApprove: () => {} } })));
   const open = document.querySelector<HTMLButtonElement>('[aria-label="Blocking records"] button');
   assert.equal(open?.textContent, "Record 2 needs review");

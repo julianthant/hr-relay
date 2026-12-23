@@ -493,8 +493,8 @@ names. A blank Address 2 stays explicitly blank.
 Approval remains blocked until the selected records have consistent, complete address evidence.
 Review uses the workflow's contact selection rule. Selected records for one employee block approval
 if they specify different contact changes, including different address modes with identical address
-fields. The footer names each blocking record by position and opens it at its first problem. The reason
-stays on the record. The affected cards stay editable. Deselect a conflicting record or save a correction to resolve the conflict. Draft
+fields. The footer names each blocking record by position and opens it at its name when the identity or address
+reason stands below it, and otherwise at the first field that needs review. The reason stays on the record. The affected cards stay editable. Deselect a conflicting record or save a correction to resolve the conflict. Draft
 corrections keep approval blocked until saved and confirmed.
 
 Selected valid records contribute to the approval count. Delegated OCR requires explicit approval

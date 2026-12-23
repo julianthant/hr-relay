@@ -9,8 +9,8 @@ function reviewCard(body: HTMLElement | null, id: string | undefined): HTMLEleme
   return [...body?.querySelectorAll<HTMLElement>("[data-review-record-id]") ?? []].find(node => node.dataset.reviewRecordId === id);
 }
 
-export function focusFirstProblem(card: HTMLElement | null | undefined): void {
-  const field = card?.querySelector<HTMLElement>("[data-review-problem]");
+export function focusFirstProblem(card: HTMLElement | null | undefined, problem = "[data-review-problem]"): void {
+  const field = card?.querySelector<HTMLElement>(problem);
   const target = field?.querySelector<HTMLElement>(CONTROL) ?? field ?? card?.querySelector<HTMLElement>(HEADING);
   target?.focus();
 }
@@ -20,6 +20,11 @@ function focusRecord(body: HTMLElement | null, id: string | undefined, selector:
   const target = card?.querySelector<HTMLElement>(selector);
   target?.focus({ preventScroll: true });
   if (body !== null && card !== undefined && target && !keepScroll) body.scrollTop = card.offsetTop;
+}
+
+function focusBlocker(body: HTMLElement | null, { record, approvalError }: RecordReviewCard): void {
+  focusRecord(body, record.id, HEADING);
+  if (record.unconfirmed === undefined && approvalError === undefined) focusFirstProblem(reviewCard(body, record.id), '[data-review-problem="Needs review"]');
 }
 
 export function refocusRecord(review: HTMLElement | null, id: string | undefined): void {
@@ -70,9 +75,8 @@ export function useReviewFocus(runId: string, cards: readonly RecordReviewCard[]
     setFullscreen: setFullscreenId,
     trackFocus: (id: string) => { focusId.current = id; },
     openProblem: (id: string) => {
-      const card = reviewCard(body.current, id);
-      if (body.current !== null && card !== undefined) body.current.scrollTop = card.offsetTop;
-      focusFirstProblem(card);
+      const card = cards.find(candidate => candidate.record.id === id);
+      if (card !== undefined) focusBlocker(body.current, card);
     },
     refocus: () => refocusRecord(body.current, focusId.current),
   };
