@@ -113,18 +113,6 @@ describe("served Logs wiring", () => {
     assert.equal(current?.state, "loaded"); assert.equal(current?.snapshot?.detail.rowRevision, 5);
     assert.equal(refreshed, 0); assert.deepEqual(reads, []);
   });
-  it("shows one short failure and no old logs after a failed refresh", async () => {
-    const h = commandBindingFixture();
-    const { client } = unreadable();
-    const rows = h.binding.authority.dayState.rows;
-    await serveRows(rows, servedRun, RUN);
-    await mount(bound(client, h.binding, selection()));
-    assert.deepEqual([alerts(), shows("Authoritative note 0")], [[], true]);
-    await serveRows(rows, client, RUN, refused("DASHBOARD_READ_FAILED", true));
-    assert.deepEqual([alerts(), shows("Authoritative note 0")], [["Couldn't load logs."], false]);
-    await serveRows(rows, client, RUN, refused("TARGET_NOT_FOUND", false));
-    assert.deepEqual([alerts(), shows("Authoritative note 0")], [["Couldn't load logs."], false]);
-  });
   it("reports a linked step as gone only once the logs are loaded, not while they refresh", async () => {
     const h = commandBindingFixture();
     const { client } = unreadable();

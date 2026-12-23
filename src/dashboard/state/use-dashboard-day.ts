@@ -61,6 +61,14 @@ export function keptDayFrame(client: object, authorityEpoch: object | undefined,
   return keptDays.get(client, [authorityEpoch, actorId], day)?.value;
 }
 
+const unconfirmedRuns = new WeakMap<object, Set<string>>();
+
+function unconfirmedRunsOf(client: object): Set<string> {
+  const runs = unconfirmedRuns.get(client) ?? new Set<string>();
+  unconfirmedRuns.set(client, runs);
+  return runs;
+}
+
 interface DayRequest extends Pick<DashboardDayState, "subscribePublications"> {
   readonly rows: RowStoreWriter;
   readonly client: DashboardClient;
@@ -77,7 +85,7 @@ interface DayRequest extends Pick<DashboardDayState, "subscribePublications"> {
 function createDayRequest(input: Pick<DayRequest, "client" | "day" | "revision" | "authorityEpoch" | "actorId" | "refresh">): DayRequest {
   const { client, day, authorityEpoch, actorId } = input;
   const listeners = new Set<(arrival: NotificationArrival) => void>();
-  return { ...input, rows: createRowStore(), queueRows: createQueueRowRevisions(),
+  return { ...input, rows: createRowStore(unconfirmedRunsOf(client)), queueRows: createQueueRowRevisions(),
     kept: day === undefined ? undefined : keptDays.get(client, [authorityEpoch, actorId], day),
     subscribePublications: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     publishPublication: arrival => { for (const listener of listeners) listener(arrival); } };
