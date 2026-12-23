@@ -148,7 +148,7 @@ it("replies with the proposal parts and leaves the chat's proposal open, returni
     assert.ok(kinds.includes("bullets"));
     const json = JSON.stringify(reply.parts);
     assert.ok(json.includes('"kind":"bold"'));
-    assert.ok(json.includes("Reply yes to start all 2 read-only runs, or tell me which to skip or change."));
+    assert.ok(json.includes("Reply yes to start all 2, or tell me which to skip or change."));
     assert.equal(open.snapshot.rows.length, 2);
     assert.equal(w.typed().submitted.length, 0);
   } finally {

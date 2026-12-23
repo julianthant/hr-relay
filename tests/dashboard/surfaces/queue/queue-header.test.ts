@@ -21,8 +21,7 @@ function setup({ days: dayInput = {}, options: optionInput = {} }: { days?: Part
   const days: QueueHeaderDays = { day: TODAY, today: TODAY, onDay: vi.fn(), ...dayInput };
   const options: QueueHeaderOptions = { sort: "attention", order: "newest", onSort: vi.fn(), active: ["all"], counts: [], onFilter: vi.fn(), ...optionInput };
   const onStartRun = vi.fn();
-  const ask = createElement("button", { type: "button", "aria-label": "Ask the assistant" }, "Ask");
-  return { days, options, onStartRun, element: createElement(QueueHeader, { title: "Person Lookup", ask, startId: "test-start-run", onStartRun, days, options }) };
+  return { days, options, onStartRun, element: createElement(QueueHeader, { title: "Person Lookup", startId: "test-start-run", onStartRun, days, options }) };
 }
 
 async function render(element: ReturnType<typeof setup>["element"]) {
@@ -50,14 +49,14 @@ const menuItem = (role: string, text: string) => {
   return found;
 };
 
-it("keeps the assistant launcher and the keyboard-reachable Start run inside the queue header", async () => {
+it("keeps the keyboard-reachable Start run inside the queue header and leaves no room for another control", async () => {
   const { element, onStartRun } = setup();
   await render(element);
   const header = document.querySelector('header[aria-label="Queue header"]');
   assert(header);
   assert.equal(header.querySelector("h2")?.textContent, "Person Lookup");
   assert.equal(header.querySelector("h2")?.title, "Person Lookup", "a clipped title keeps its full name");
-  assert(header.querySelector('button[aria-label="Ask the assistant"]'));
+  assert.equal(header.querySelectorAll(".queue-header-actions > *").length, 2);
   const start = header.querySelector<HTMLButtonElement>("#test-start-run");
   assert(start);
   assert.equal(start.getAttribute("aria-label"), "Start run");

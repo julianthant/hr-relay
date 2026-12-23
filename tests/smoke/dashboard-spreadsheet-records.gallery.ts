@@ -29,12 +29,16 @@ function brokenWords(cell: Element, name: string) {
 
 test("keeps the column names and the person's name in view inside 96 records", async ({ mount, page }) => {
   await openRecords(page, mount, "loaded");
-  await expect(page.locator(".records-group").first()).toHaveText(/^Synthetic person96 records$/u);
+  const names = page.locator(".records-person");
+  await expect(names).toHaveText(["Synthetic person", "Identified, name unavailable", "Not identified, older evidence", "Identity not verified", "Identity restricted"]);
+  await expect(names.last()).toHaveCSS("border-bottom-width", "0px");
+  await expect(page.getByRole("row", { name: /Synthetic person, Position 001234/u })).toHaveCount(96);
   await page.locator("main").evaluate(main => { main.scrollTop = 1_800; });
   const head = await place(page, ".records-frame thead th");
-  const person = await place(page, ".records-group th");
+  const person = await place(page, ".records-person > span");
   expect(head.top).toBe(0);
-  expect(Math.abs(person.top - head.bottom)).toBeLessThanOrEqual(1);
+  expect(person.top).toBeGreaterThanOrEqual(head.bottom);
+  expect(person.top - head.bottom).toBeLessThanOrEqual(12);
 });
 
 test("opens the next page at its first rows with the focus on the pager", async ({ mount, page }) => {
@@ -58,7 +62,7 @@ test("shows a failed page change without scrolling", async ({ mount, page }) => 
 test("breaks a long name between words and lets the keyboard reach a wide table", async ({ mount, page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
   await openRecords(page, mount, "long-names");
-  const split = await page.locator(".records-frame tbody td:nth-child(2)").first().evaluate(brokenWords, LONG_RECORD_NAME);
+  const split = await page.locator(".records-person > span").first().evaluate(brokenWords, LONG_RECORD_NAME);
   expect(split).toEqual([]);
   const frame = page.locator(".records-frame");
   await expect(page.getByText(UNBROKEN_RECORD_NAME, { exact: true })).toBeVisible();
@@ -100,4 +104,18 @@ test("puts Start and End under the dropdowns on a narrow window and keeps a type
   await page.keyboard.press("Enter");
   await expect(page.getByRole("status").filter({ hasText: "Select up to 31 consecutive days in order." })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Custom date Dates" })).toBeVisible();
+});
+
+test("shows the pin of an unpinned spreadsheet on hover and focus only", async ({ mount, page }) => {
+  await mount("spreadsheets/table/Spreadsheets");
+  const pin = page.getByRole("button", { name: "Pin Onboarding list.xlsx" });
+  await page.mouse.move(1, 1);
+  await expect(page.getByRole("button", { name: "Unpin Department roster.xlsx" })).toHaveCSS("opacity", "1");
+  await expect(pin).toHaveCSS("opacity", "0");
+  await page.locator('li[aria-label="Onboarding list.xlsx"]').hover();
+  await expect(pin).toHaveCSS("opacity", "1");
+  await page.mouse.move(1, 1);
+  await expect(pin).toHaveCSS("opacity", "0");
+  await pin.focus();
+  await expect(pin).toHaveCSS("opacity", "1");
 });

@@ -26,7 +26,7 @@ function logNote(entry: EntryOf<"note">) {
 function decisionEntry(entry: EntryOf<"decision">, timeInStep: boolean, onDecision?: DecisionHandler, onCancelRun?: CancelHandler) {
   const { decision } = entry;
   if (decision.title === "Screenshot" && decision.state === "recorded" && decision.screenshots) return <LogScreenshots screenshots={decision.screenshots} presentation={submitPresentation(decision.screenshots)} />;
-  const block = <LogDecisionBlock decision={decision}
+  const block = <LogDecisionBlock decision={decision} command={entry.command}
     onAnswer={onDecision && !entry.disabled ? (option, answer) => onDecision(entry.id, option, answer) : undefined}
     onCancel={onCancelRun ? () => onCancelRun(entry.id) : undefined} />;
   if (timeInStep) return block;

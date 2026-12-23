@@ -7,7 +7,7 @@ import type { WorkbookLibraryService } from "../workbooks/workbook-library-servi
 import { normalizeCheckText, selectCheckWorkbook, WORKBOOK_NOT_FOUND, worksheetRowPosition } from "./check-workbook.js";
 import { describesRows, namedCheckIntent, UNCLEAR_CHECK, type NamedCheckIntent } from "./worksheet-check-intent.js";
 
-export const CHECK_SCOPE_CHANGED = "The workbook or this request changed after you pressed Send, so I checked nothing. Ask again to check the current content.";
+export const CHECK_SCOPE_CHANGED = "The workbook or request changed after you pressed Send, so I checked nothing. Ask again.";
 const UNREADABLE = "I couldn't read a mapped Employee ID column in that worksheet.";
 
 export type CheckLibrary = Pick<WorkbookLibraryService, "catalog" | "createReferenceCapture" | "read" | "create">;

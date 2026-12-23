@@ -65,9 +65,10 @@ export type TypedProposalDraft = AssistantProposalDraft & Readonly<{ pdfReview?:
 
 function confirmation(draft: TypedProposalDraft) {
   const count = draft.rows.length;
-  const mode = draft.dryRun ? "dry run" : draft.effect === READ_ONLY_EFFECT ? "read-only run" : undefined;
-  if (mode !== undefined) return count === 1 ? `Reply yes to start this ${mode}, or tell me what to change.`
-    : `Reply yes to start all ${String(count)} ${mode}s, or tell me which to skip or change.`;
+  if (draft.dryRun) return count === 1 ? "Reply yes to start this dry run, or tell me what to change."
+    : `Reply yes to start all ${String(count)} dry runs, or tell me which to skip or change.`;
+  if (draft.effect === READ_ONLY_EFFECT) return count === 1 ? "Reply yes to start, or tell me what to change."
+    : `Reply yes to start all ${String(count)}, or tell me which to skip or change.`;
   if (draft.pdfReview !== undefined) return `Reply yes to start ${count === 1 ? "this run" : `all ${String(count)} runs`}.`;
   if (draft.options === null) return "Reply yes to make this change, or tell me what to change.";
   return count === 1 ? "Reply yes to file it, or tell me what to change." : `Reply yes to save all ${String(count)}, or tell me which to skip or change.`;

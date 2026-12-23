@@ -1,6 +1,5 @@
 import type { Page } from "@playwright/test";
 import { ArrowLeft, Pause, Square } from "lucide-react";
-import type { ReactNode } from "react";
 import type { z } from "zod";
 import { WriteStateSchema } from "../../../../../../src/models/trust/failure.js";
 import { projectFailureDisplay } from "../../../../../../src/models/dashboard/failure-display.js";
@@ -9,19 +8,16 @@ import { QueueMemberTargetSchema, type QueueStatusSchema } from "../../../../../
 import { ERROR_CATALOG } from "../../../../../../src/models/failures/error-catalog.js";
 import { ErrorCodeSchema, IsoInstantSchema, StableRecordIdSchema } from "../../../../../../src/rules/identity/ids.js";
 import { Button, FailureNotice, Notice } from "../../../../../../src/dashboard/ds/ui.js";
-import { LogPanel } from "../../../../../../src/dashboard/surfaces/run-detail/log-panel.js";
 import { LogActionButton, LogHeaderButton } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-action-button.js";
-import type { LinkedRunEntry } from "../../../../../../src/dashboard/surfaces/run-detail/linked-runs-model.js";
-import { OperatorLabelContext } from "../../../../../../src/dashboard/state/operator-label.js";
 import { RunStateChips, StartedByLine } from "../../../../../../src/dashboard/surfaces/run-detail/run-state-chips.js";
 import { LogFeedPadding, LogSkeleton } from "../../../../../../src/dashboard/surfaces/shared/loading/loading.js";
 import { FullDryRunPreview } from "../../../../../../src/dashboard/surfaces/run-detail/logs/full-dry-run-preview.js";
 import type { DryRunPreviewStage } from "../../../../../../src/dashboard/surfaces/run-detail/logs/dry-run-preview-model.js";
+import { RunNotices } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-sample-parts.js";
 import type { AnsweredKind, LogDecision } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
-import type { LogEntry, LogScreenshot, LogStep } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
-import { RunFeedback } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-sample-parts.js";
+import type { LogDecisionCommand, LogEntry, LogScreenshot, LogStep } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import { claimedLogView } from "../../../../../../src/dashboard/surfaces/run-detail/logs/duo-wait-model.js";
-import { pauseTimeline, type LogTimelineStage } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
+import { pauseTimeline } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
 import { RecordReview, RunReview } from "../../../../../../src/dashboard/surfaces/run-detail/review/review.js";
 import type { RecordReviewProps } from "../../../../../../src/dashboard/surfaces/run-detail/review/review-record-model.js";
 import { createDashboardClient } from "../../../../../../src/dashboard/client/index.js";
@@ -32,9 +28,11 @@ import { ocrReviewPageFixture } from "../../../../fixtures/dashboard/ocr-review.
 import { RunDetailWireSchema } from "../../../../../../src/models/dashboard/run-detail.js";
 import { queueStoryRow } from "../../../../fixtures/dashboard/queue-row-story-surfaces.js";
 import {
-  LONG_PICK, REVIEW_CARDS, RUN_DECISIONS, withInlineCaptures, captureImage, captureOf, captureStep, decisionSteps, exampleDecision, exampleScenario,
+  LONG_PICK, REVIEW_CARDS, RUN_DECISIONS, captureImage, captureOf, captureStep, decisionSteps, exampleDecision, exampleScenario,
 } from "../../../../fixtures/dashboard/run-panel-story-fixtures.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
+import { DECISION_READY, noop, panel, READY } from "./run-panel-host.js";
+import { MEMBER } from "./run-member-stories.js";
 import { StoryFrame } from "./story-frame.js";
 
 type QueueStatus = z.infer<typeof QueueStatusSchema>;
@@ -44,44 +42,10 @@ type CaptureKind = NonNullable<LogScreenshot["kind"]> | "plain";
 type PauseState = "paused" | "pause-pending";
 type FailureCase = "SUBJECT_MISMATCH" | "EMPLOYMENT_RECORD_MISMATCH" | "PROTECTED_SUBJECT_DISPLAY_REFUSED" | "DOCUMENT_READ_TIMEOUT" | "other";
 type CaptureProblem = "load-error" | "dimension-mismatch" | "unavailable";
-type LogsResource = "loading" | "refreshing" | "refresh-failed" | "answer-unclear" | "load-failed" | "unavailable" | "empty" | "needs-duo" | "claimed";
+type LogsResource = "loading" | "refreshing" | "refresh-failed" | "answer-unclear" | "captures-missing" | "answers-withheld" | "not-starting" | "load-failed" | "unavailable" | "empty" | "needs-duo" | "claimed";
 type ReviewCase = keyof typeof REVIEW_CARDS;
 type DryRunState = DryRunPreviewStage["state"];
 
-const noop = () => undefined;
-const READY = "section[aria-label='Selected run logs']";
-const DECISION_READY = "[data-decision-state]";
-
-interface PanelProps {
-  steps: readonly LogStep[];
-  timeline: readonly LogTimelineStage[];
-  status?: ReactNode;
-  subtitle?: ReactNode;
-  operator?: string;
-  toolbar?: ReactNode;
-  headerActions?: ReactNode;
-  linkedRuns?: readonly LinkedRunEntry[];
-  navigation?: ReactNode;
-  content?: ReactNode;
-  trailingContent?: ReactNode;
-  timeNote?: (id: string) => ReactNode;
-  initialStepId?: string;
-  rerun?: { label: string; run: () => void };
-}
-
-function PanelStory({ steps, timeline, operator, status, subtitle, toolbar, headerActions, linkedRuns, rerun, navigation, content, trailingContent, timeNote, initialStepId }: PanelProps) {
-  const logPanel = <LogPanel title="Alex Morgan" steps={withInlineCaptures(steps)} timeline={timeline} onDecision={noop} onCancelRun={saveWaits(steps) ? undefined : noop}
-    header={{ status, subtitle, toolbar, linkedRuns, runActions: headerActions, rerun }} body={{ navigation, content, trailingContent, timeNote, initialStepId }} />;
-  return <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
-    <div className="dashboard-queue-column" />
-    <div className="dashboard-log-column">
-      {operator === undefined ? logPanel : <OperatorLabelContext.Provider value={operator}>{logPanel}</OperatorLabelContext.Provider>}
-    </div>
-  </div></main></StoryFrame>;
-}
-
-const panel = (title: string, props: PanelProps, ready = READY): Story => ({ title, ready, render: () => <PanelStory {...props} /> });
-const saveWaits = (steps: readonly LogStep[]) => steps.some(({ entries }) => entries.some(entry => entry.kind === "decision" && entry.decision.state === "parked"));
 const reading = logTimelineSample("reading");
 const readingSteps = separationLogs.slice(0, 6);
 
@@ -174,6 +138,16 @@ const ANSWERED = {
   cancelled: decisionStory("A cancelled run", answered("cancel-run", "Cancel run")),
 } satisfies Record<AnsweredKind, Story>;
 
+const commandStory = (title: string, command: LogDecisionCommand): Story => panel(title, { timeline: logTimelineSample("waiting"), initialStepId: "run-decision",
+  steps: decisionSteps("run-decision-entry", RUN_DECISIONS["identity-mismatch"]).map(step => ({ ...step, entries: step.entries.map(entry =>
+    entry.kind === "decision" ? { ...entry, command } : entry) })) }, DECISION_READY);
+const COMMAND = {
+  pending: commandStory("An answer being sent", { state: "pending" }),
+  uncertain: commandStory("An answer Relay could not confirm", { state: "uncertain", feedback: "Not confirmed yet.", replay: noop }),
+  refused: commandStory("A refused answer", { state: "refused", feedback: "This answer was refused. The run no longer waits for it." }),
+  settled: commandStory("A check that found a state it could not tie to the attempt", { state: "settled", feedback: ERROR_CATALOG.PARKED_CHECK_OCCURRENCE_UNPROVED.text }),
+} satisfies Record<LogDecisionCommand["state"], Story>;
+
 const writeStory = (state: WriteState, id: string): Story => {
   const { steps, timeline } = exampleScenario(id);
   return panel(`A failure while the write is ${state}`, { steps, timeline }, DECISION_READY);
@@ -220,12 +194,17 @@ const ENTRY = {
 } satisfies Record<LogEntry["kind"], Story>;
 
 const duoWaitView = claimedLogView({ steps: [], timeline: logTimelineSample("empty") }, { time: "09:31:00", duoSystem: "UCPath" });
-const SHOWN_LOGS = { unavailableEvidence: [] };
 const LOGS = {
   loading: { ...panel("Logs still loading", { steps: [], timeline: [], content: <LogFeedPadding><LogSkeleton /></LogFeedPadding> }), slowFetch: { region: READY } },
-  refreshing: panel("Logs refreshing", { steps: readingSteps, timeline: reading, headerActions: <RunFeedback state="loading" snapshot={SHOWN_LOGS} /> }),
-  "answer-unclear": panel("Logs of a run whose answer may not have arrived", { steps: readingSteps, timeline: reading, headerActions: <RunFeedback state="loaded" snapshot={SHOWN_LOGS} command={{ state: "uncertain", feedback: ERROR_CATALOG.COMMAND_OUTCOME_UNCERTAIN.text }} /> }),
-  "refresh-failed": panel("Logs that could not refresh", { steps: readingSteps, timeline: reading, headerActions: <RunFeedback state="failed" snapshot={SHOWN_LOGS} /> }),
+  refreshing: panel("Logs refreshing", { steps: readingSteps, timeline: reading, refreshing: true }),
+  "refresh-failed": panel("Logs that could not refresh", { steps: readingSteps, timeline: reading, notices: <RunNotices refreshFailed /> }),
+  "captures-missing": panel("Logs whose screenshots could not be read", { timeline: reading, initialStepId: "entry",
+    steps: [...readingSteps, entryStep({ id: "note", kind: "note", time: "09:31:03", message: "Screenshot unavailable." })] }),
+  "answers-withheld": decisionStory("A review whose screenshots could not be read",
+    { ...exampleDecision("review-identity"), served: undefined, screenshots: undefined, unavailableCapture: "Screenshot unavailable." }),
+  "not-starting": panel("A run that cannot start", { steps: separationLogs, timeline: logTimelineSample("empty"), notices: <RunNotices setupProblem="Add your UCPath sign-in in Settings." /> }),
+  "answer-unclear": panel("Logs of a run whose answer may not have arrived", { steps: readingSteps, timeline: reading,
+    notices: <RunNotices command={{ state: "uncertain", feedback: "Not confirmed yet.", replay: noop }} /> }),
   "load-failed": panel("Logs that could not load", { steps: [], timeline: [], content: <div className="p-[var(--ds-space-section)]"><FailureNotice sentence={ERROR_CATALOG.LOGS_READ_FAILED_TITLE.text} /></div> }),
   unavailable: panel("Logs for a step that is gone", { steps: [], timeline: [], content: <div className="p-[var(--ds-space-section)]"><FailureNotice sentence="This run or step no longer exists." /></div> }),
   empty: panel("A run that has logged nothing yet", { steps: [], timeline: logTimelineSample("empty") }),
@@ -295,6 +274,7 @@ const TIMELINE = {
 } satisfies Record<"hover-card", Story>;
 
 export const RUN_PANEL_STORIES = defineSurface("run-panel", {
-  timeline: TIMELINE, header: HEADER, "log-header": LOG_HEADER, pause: PAUSE, logs: LOGS, decision: DECISION, pick: { "long-values": decisionStory("Several people with long names to pick from", LONG_PICK) }, card: CARD, answered: ANSWERED,
+  timeline: TIMELINE, header: HEADER, "log-header": LOG_HEADER, pause: PAUSE, logs: LOGS, decision: DECISION, pick: { "long-values": decisionStory("Several people with long names to pick from", LONG_PICK) }, card: CARD,
+  command: COMMAND, member: MEMBER, answered: ANSWERED,
   write: WRITE, failure: FAILURE, capture: CAPTURE, "capture-problem": CAPTURE_PROBLEM, entry: ENTRY, note: NOTE, "dry-run": DRY_RUN, review: REVIEW, "review-notice": REVIEW_NOTICE,
 });

@@ -69,7 +69,7 @@ export const helpTopics: readonly Topic[] = [
       `(Command-J when unclaimed) and Send shortcut. The Assistant launcher tooltip shows the assigned shortcut.` },
   { title: "ChatGPT and model settings", source: "Settings → General → Assistant",
     terms: "settings general chatgpt account openai api key subscription access model effort assistant model",
-    detail: `In Settings → General → Assistant, connect or disconnect your ChatGPT account and choose Assistant access (Subscription, or API key when available on ` +
+    detail: `In Settings → General → Assistant, connect or disconnect your ChatGPT account and choose the Connection (Subscription, or API key when available on ` +
       `this copy). Use the model picker in the Assistant composer or ${ASSISTANT_MODEL_COMMAND} to choose the model and thinking effort.` },
   { title: "Action approval", source: "Assistant composer → Approval",
     terms: "full access ask before every action approval permissions consent yes proposal stop",

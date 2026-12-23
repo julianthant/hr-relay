@@ -34,7 +34,7 @@ function chatRow({ id, title, minutes }: ChatModel["chats"][number], current: bo
 
 function chatGroups(model: ChatModel, query: string, edit: EditChat | undefined, onLeave: () => void) {
   const chatList = chatListView(model.chats, query);
-  if (chatList === "empty") return <div className="hub-empty"><strong>No chats yet</strong>{edit === undefined ? undefined : "Start a new chat to ask Relay for help."}</div>;
+  if (chatList === "empty") return <div className="hub-empty"><strong>No chats yet</strong></div>;
   if (chatList === "no-match") return <div className="hub-empty">No matching chats.</div>;
   return (["Today", "Yesterday", "Earlier"] as const).map(group => {
     const rows = model.chats.filter(chat => chat.group === group && chat.title.toLowerCase().includes(query.toLowerCase()));

@@ -34,10 +34,10 @@ type DecisionCardProps = {
 
 export function DecisionCard({ title, context, state, confirm = {}, answered, preview, inline, onConfirm, onCancel, children }: DecisionCardProps) {
   const { label = "Confirm", disabled = false, none, extra } = confirm;
-  const actions = answered ? answeredLine(answered) : !preview && <div className="flex flex-wrap gap-2">
+  const actions = answered ? answeredLine(answered) : !preview && <div className="flex flex-wrap items-start gap-2">
     {!none && <Button type="submit" variant="primary" disabled={disabled}>{label}</Button>}
-    {extra}
     {onCancel && <Button type="button" variant="secondary" onClick={onCancel}>Cancel run</Button>}
+    {extra}
   </div>;
   const submit = (event: FormEvent) => {
     event.preventDefault();
