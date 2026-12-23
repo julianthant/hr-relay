@@ -165,7 +165,7 @@ it('checks each employee once, applies the worksheet filter and separates uncert
       [`EID ${eid(2)}`, ' · worksheet 2 data row 3', ' · ', 'link'],
       [`EID ${eid(3)}`, ' · worksheet 2 data row 4', ' · ', 'link'],
     ]);
-    assert.match(JSON.stringify(reply.parts), /Skipped rows without a valid Employee ID: worksheet 2 data row 6\./u);
+    assert.match(JSON.stringify(reply.parts), /Skipped, no valid Employee ID: worksheet 2 data row 6\./u);
     const unmapped = prepare(ports, message.replace('Full Name', 'Status'), references);
     assert.ok(unmapped && 'modelText' in unmapped);
     assert.match(unmapped.modelText, /one mapped column with that header/u);
@@ -321,8 +321,8 @@ it('asks which records to use, then checks only the captured rows and never send
     assert.match(proposal, /Check 1 person \(2 selected rows\) in worksheet Roster 1 of workbook Fixture roster for Emergency Contact documents filed by Relay\?"\}\]\},\{"kind":"text","runs":\[\{"kind":"plain","text":"Reply yes to start\."/u);
     assert.equal(outbound.length, 0);
     const answered = await chat({ message: 'yes' });
-    assert.match(answered, /Checked 1 employees from 2 rows in worksheet 1/u);
-    assert.match(answered, /Skipped rows without a valid Employee ID: worksheet 1 data row 3\./u);
+    assert.match(answered, /Checked 1 employee from 2 rows in worksheet 1/u);
+    assert.match(answered, /Skipped, no valid Employee ID: worksheet 1 data row 3\./u);
     assert.match(answered, /Roster 1.*Fixture roster/u);
     assert.equal(outbound.length, 1);
     assert.match(await chat({ message: 'Emergency Contact documents filed by Relay', worksheet }), /Reply yes to start/u);

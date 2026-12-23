@@ -113,7 +113,7 @@ it('checks only the operator-selected workbook and conflicting tracker row', asy
     const chosen = prepare(trackerMessage + ' using worksheet 1 data row 2');
     await assert.rejects(chosen.execute(chosen.alternate), /ASSISTANT_PROPOSAL_REFUSED/u);
     assert.equal(start.mock.calls.length, 0);
-    assert.equal((await chosen.execute(chosen.token)).modelText, 'Checked 1 rows against UCPath. 1 match. 0 differ. 0 not found.');
+    assert.equal((await chosen.execute(chosen.token)).modelText, 'Checked 1 row against UCPath. 1 match. 0 differ. 0 not found.');
     assert.equal(start.mock.calls.length, 1);
     sameWorkbook();
   });

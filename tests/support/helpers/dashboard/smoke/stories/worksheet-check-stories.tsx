@@ -20,12 +20,12 @@ export const WORKSHEET_CHECK = {
   done: scene("Every result state", [say(`Checked 4 employees from 6 rows in worksheet 1 ${AGAINST}`), say("1 on file in OnBase."),
     say("1 not on file in OnBase.", "bold"), people(person(1, "worksheet 1 data row 2")), say("1 uncertain. Open each run to review it.", "bold"),
     people(person(2, "worksheet 1 data row 3")), say("1 failed to check.", "bold"), people(person(3, "worksheet 1 data row 4")),
-    say("Skipped rows without a valid Employee ID: worksheet 1 data row 5.")]),
+    say("Skipped, no valid Employee ID: worksheet 1 data row 5.")]),
   empty: scene("A filter that matches no row", [say("No rows in that worksheet match, so there is nothing to check.")]),
-  refused: scene("A workbook that changed after Send", [say("The workbook or this request changed after you pressed Send, so I checked nothing. Ask again to check the current content.")]),
+  refused: scene("A workbook that changed after Send", [say("The workbook or request changed after you pressed Send, so I checked nothing. Ask again.")]),
   stopped: scene("A stopped check", [say(`Stopped. Checked 1 of 2 employees from 2 rows in worksheet 1 ${AGAINST}`), say("1 on file in OnBase."), say("1 unchecked.", "bold"),
-    people(person(4, "worksheet 1 data row 2")), say("Stop could not be confirmed for 1 runs.")]),
-  error: scene("Lookups that could not start", [say(`Checked 0 of 1 employees from 1 rows in worksheet 1 ${AGAINST}`), say("1 unchecked.", "bold"),
+    people(person(4, "worksheet 1 data row 2")), say("Stop not confirmed for 1 run.")]),
+  error: scene("Lookups that could not start", [say(`Checked 0 of 1 employee from 1 row in worksheet 1 ${AGAINST}`), say("1 unchecked.", "bold"),
     people(person(5, "worksheet 1 data row 1")), say("Could not start the remaining checks.")]),
 } satisfies Record<string, Story>;
 

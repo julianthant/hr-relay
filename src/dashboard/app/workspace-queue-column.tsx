@@ -4,7 +4,6 @@ import { FocusQueueHeader } from "../surfaces/queue/queue-focus.js";
 import { QueueHeader } from "../surfaces/queue/queue-header.js";
 import { QueuePanel } from "../surfaces/queue/queue.js";
 import { QueueSkeleton } from "../surfaces/shared/loading/loading.js";
-import { AssistantLauncher } from "../surfaces/shell/assistant-launcher.js";
 import { RUN_START_DOOR_ID } from "./dashboard-app-model.js";
 import type { Workspace } from "./workspace-model.js";
 
@@ -47,7 +46,7 @@ export function WorkspaceQueueColumn({ workspace }: { workspace: Workspace }) {
   const { dayView: { kept, day, today }, route, setRoute, workflow, launch, activeLabel, queueView } = workspace;
   return <div className="dashboard-queue-column" aria-busy={kept === undefined ? undefined : true}>
     <h1 className="sr-only">{activeLabel} queue</h1>
-    <QueueHeader title={activeLabel} ask={<AssistantLauncher />} startId={RUN_START_DOOR_ID} onStartRun={launch.openStart}
+    <QueueHeader title={activeLabel} startId={RUN_START_DOOR_ID} onStartRun={launch.openStart}
       dayMark={kept !== undefined ? <KeptDayMark /> : undefined}
       days={{ day, today, onDay: next => setRoute({ ...route, day: next, run: undefined }) }}
       options={{ sort: queueView.sort, order: queueView.order, onSort: queueView.onSort, active: queueView.filter, counts: workflow.statusBuckets, onFilter: queueView.onFilter }} />

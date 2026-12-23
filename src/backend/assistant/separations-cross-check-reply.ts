@@ -5,6 +5,9 @@ import type { RunRecord } from "../../models/run/record.js";
 import { LocalDateSchema } from "../../rules/identity/ids.js";
 import type { CrossCheckObservation, CrossCheckReply } from "./separations-cross-check.js";
 
+export const counted = (count: number, one: string, many: string) => `${String(count)} ${count === 1 ? one : many}`;
+export const stopUnconfirmedText = (count: number) => `Stop not confirmed for ${counted(count, "run", "runs")}.`;
+
 const plain = (text: string) => ({ kind: "plain" as const, text });
 const bold = (text: string) => ({ kind: "bold" as const, text });
 const text = (...runs: AssistantInline[]) => ({ kind: "text" as const, runs });
@@ -50,7 +53,7 @@ export function renderSeparationsCrossCheck(result: Readonly<{ observations: rea
   startRefusal: AssistantFailureCode | undefined; stopUnconfirmed: number }>, total: number): CrossCheckReply {
   const { matches, unavailable, differences, missing } = compareRows(result.observations);
   const checked = matches + differences.length + missing.length;
-  const lead = `${result.stopped ? "Stopped. " : ""}Checked ${String(checked)}${checked === total ? "" : ` of ${String(total)}`} rows against UCPath.`;
+  const lead = `${result.stopped ? "Stopped. " : ""}Checked ${checked === total ? "" : `${String(checked)} of `}${counted(total, "row", "rows")} against UCPath.`;
   const parts: AssistantReplyPart[] = [text(plain(lead))];
   if (differences.length > 0) {
     parts[0] = text(plain(`${lead} `), bold(`${String(differences.length)} differ`), plain(" from UCPath."));
@@ -64,6 +67,6 @@ export function renderSeparationsCrossCheck(result: Readonly<{ observations: rea
   if (checked < total) parts.push(text(plain(`${String(total - checked)} unchecked.`)));
   if (unavailable > 0) parts.push(text(plain(`Verified UCPath results were unavailable for ${String(unavailable)} ${unavailable === 1 ? "row" : "rows"}.`)));
   if (result.startRefusal !== undefined) parts.push(text(plain(`Could not start the remaining checks. ${ASSISTANT_FAILURES[result.startRefusal]}`)));
-  if (result.stopUnconfirmed > 0) parts.push(text(plain(`Stop could not be confirmed for ${String(result.stopUnconfirmed)} runs.`)));
+  if (result.stopUnconfirmed > 0) parts.push(text(plain(stopUnconfirmedText(result.stopUnconfirmed))));
   return { parts, modelText: `${lead} ${String(matches)} match. ${String(differences.length)} differ. ${String(missing.length)} not found.` };
 }
