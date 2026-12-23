@@ -1,3 +1,4 @@
+import { Tooltip } from "../../../ds/ui.js";
 import { useId, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode, type UIEventHandler } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { dsFocus, dsIcon, dsLayer } from '../../../ds/theme/tokens.js';
@@ -33,12 +34,13 @@ function GridHead({ grid: { windowed, columns, marked, heads, headerReview }, he
       const trimmed = original.trim();
       const label = trimmed ? original + header.slice(trimmed.length) : header;
       const issue = headerReview?.competing?.get(c);
-      return <th key={header} ref={windowed ? undefined : element => { heads.current[c] = element; }} scope="col" data-marked={c === marked || undefined}
-        aria-colindex={windowed ? c + 2 : undefined} title={original || header}
+      return <Tooltip key={header} content={original || header} whenCut variant="wrap"><th
+        ref={windowed ? undefined : element => { heads.current[c] = element; }} scope="col" data-marked={c === marked || undefined}
+        aria-colindex={windowed ? c + 2 : undefined}
         className="whitespace-nowrap px-2.5 py-1.5 text-left align-top ds-text-meta font-medium text-ui-muted">
         <span className={windowed ? 'block truncate whitespace-pre' : 'whitespace-pre'}>{label}</span>
         {issue && <span className="block truncate text-[color:var(--warning)]">{issue}</span>}
-      </th>;
+      </th></Tooltip>;
     })}
     {columns.after > 0 && <th aria-hidden="true" />}
   </tr></thead>;
