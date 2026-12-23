@@ -32,7 +32,7 @@ it('exports CSV exactly once while pending and retains refusal feedback', async 
   assert.equal(button().getAttribute('aria-busy'), 'true');
   await act(async () => button().click()); assert.deepEqual(onExport.mock.calls, [['csv']]);
   await act(async () => reject());
-  assert.match(document.body.textContent, /Couldn't export the report\./);
+  assert.match(document.body.textContent, /Could not export report/);
   assert.equal(button().hasAttribute('aria-disabled'), false);
 });
 it('ignores a late refusal from a replaced report and disables missing authority', async () => {
@@ -41,7 +41,7 @@ it('ignores a late refusal from a replaced report and disables missing authority
   await act(async () => button().click());
   await render(activitySample(ACTIVITY_SAMPLE_RANGE, 'empty'));
   await act(async () => reject());
-  assert.doesNotMatch(document.body.textContent, /Couldn't export the report\./);
+  assert.doesNotMatch(document.body.textContent, /Could not export report/);
   for (const report of [{ state: 'loading' }, { state: 'unavailable', reason: 'Unavailable' }, data] as const) {
     await render(report);
     assert.equal(button().getAttribute('aria-disabled'), 'true');
@@ -55,7 +55,7 @@ it('the mock report refuses export visibly without starting a download', async (
   await render();
   await act(async () => root?.render(createElement(ActivityReport, { useReport: useActivitySampleReport, today: ACTIVITY_SAMPLE_TODAY, range: activityRangeValue(ACTIVITY_SAMPLE_RANGE), onRange() {} })));
   await act(async () => button().click());
-  assert.match(document.body.textContent, /Couldn't export the report\./);
+  assert.match(document.body.textContent, /Could not export report/);
   assert.equal(document.querySelectorAll('a[download]').length, 0);
 });
 it('resets the workflow filter to All when the selected workflow leaves the period', async () => {
@@ -126,7 +126,7 @@ it('offers one Retry beneath a plain sentence when the report cannot be shown', 
   await act(async () => view.render(createElement(ActivityView, { data: { state: 'unavailable', reason: 'x' }, period: samplePeriod(ACTIVITY_SAMPLE_RANGE), onRetry })));
   const retries = [...document.querySelectorAll('button')].filter(item => item.textContent === 'Retry');
   assert.equal(retries.length, 1);
-  assert.match(document.body.textContent, /Couldn't load Analytics\./);
+  assert.match(document.body.textContent, /Could not load Analytics/);
   assert.doesNotMatch(document.body.textContent, /Copy details/);
   await act(async () => retries[0]?.click()); assert.equal(onRetry.mock.calls.length, 1);
 });
@@ -290,7 +290,7 @@ const assertPassiveRefusal = async (probe: RetryFocusProbe) => {
   assert.equal(probe.reads.length, 0, "a passive refresh started");
   await act(async () => probe.refresh.reject(new Error("synthetic passive failure")));
   assert.equal(document.activeElement === probe.region, true);
-  assert.match(analyticsAlert(probe.host), /Couldn't load Analytics/);
+  assert.match(analyticsAlert(probe.host), /Could not load Analytics/);
   assert.equal(retryButton(probe.host).tabIndex, 0);
 };
 const assertRecoveredRetryFocus = async (probe: RetryFocusProbe) => {
@@ -326,7 +326,7 @@ it.each([
   root = createRoot(host);
   await act(async () => root?.render(createElement(ActivityReport, { client, range: activityRangeValue(selected.report), today: selected.report.to, onRange() {} })));
   await act(async () => first.reject(new Error("synthetic initial failure")));
-  assert.match(analyticsAlert(host), /Couldn't load Analytics/);
+  assert.match(analyticsAlert(host), /Could not load Analytics/);
   await pressRetry(host);
   const region = host.querySelector('[aria-label="Analytics results"]');
   assert.ok(region);
@@ -334,7 +334,7 @@ it.each([
   const period = host.querySelector<HTMLButtonElement>('[aria-label="Previous period"]')!;
   focusBeforeRepeatedFailure(mode, period);
   await act(async () => second.reject(new Error("synthetic repeated failure")));
-  assert.match(analyticsAlert(host), /Couldn't load Analytics/);
+  assert.match(analyticsAlert(host), /Could not load Analytics/);
   assert.equal(document.activeElement === repeatedFailureFocus(mode, period, () => retryButton(host)), true);
   await pressRetry(host);
   const leaving = refocusAfterRetry(mode, period, outside);
@@ -384,7 +384,7 @@ it.each(["stay in results", "move outside", "focus temporary toolbar"] as const)
   await act(async () => root?.render(createElement(ViewNavigationContext.Provider, { value: navigation },
     createElement(ActivityReport, { client, range: activityRangeValue(selected.report), today: selected.report.to, onRange() {} }))));
   await act(async () => first.reject(new Error("synthetic population failure")));
-  assert.match(analyticsAlert(host), /Couldn't load Analytics/);
+  assert.match(analyticsAlert(host), /Could not load Analytics/);
   assert.equal(host.querySelector('[aria-label="Analytics runs"]') === null, true);
   await pressRetry(host);
   const region = host.querySelector('[aria-label="Analytics results"]');

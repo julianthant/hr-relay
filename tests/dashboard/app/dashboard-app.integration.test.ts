@@ -554,7 +554,7 @@ try {
 
   const {DashboardClientError}=await import("../../../src/dashboard/client/index.js");
   await mount(`?day=${FIXTURE_DAY_WIRE_m1.day}`,{subscribeDay(input){input.onState({state:"stopped",error:new DashboardClientError({kind:"network",message:"Queue transport failed"})});return { select() {}, close(){} };}});
-  assert_m1.equal((document.body.textContent??"").split("Couldn't load the queue.").length-1,1,"one queue failure notice");
+  assert_m1.equal((document.body.textContent??"").split("Could not load the queue").length-1,1,"one queue failure notice");
   assert_m1.doesNotMatch(document.body.textContent??"",/Run unavailable/);
   assert_m1.ok([...document.querySelectorAll("button")].some(button => button.textContent?.trim()==="Retry"),"the queue notice offers Retry");
   assert_m1.doesNotMatch(document.body.textContent ?? "", /Queue transport failed/);

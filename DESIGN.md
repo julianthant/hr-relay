@@ -305,12 +305,11 @@ when it changes what the operator should do.
 - `NoticeLine` (`ds/primitives/failure-notice.tsx`) draws the centered line and the row: a 14px muted icon,
   normal text and at most one short muted detail. Facts that help only sometimes sit behind a Details link,
   closed (`more`).
-- `FailureNotice` says what failed in one short sentence that starts "Could not", with no full stop when it
-  stands alone, and, without a button, one next step. The whole text shows and wraps, with no hover title. A
+- `FailureNotice` says what failed in one short sentence. A lone "Could not …" has no full stop. Without a button it adds one next step. The whole text shows and wraps, with no hover title. A
   button replaces the step it repeats: Retry drops "Try again." "Could not load review" has Retry, which only
   repeats the read; a final refusal has none. A warning or neutral fact is a `Banner`.
-- A settings save that fails is a row at the top of the page it was made on, until the next save or another
-  page. With Settings closed it is a toast.
+- A settings save that fails is a row at the top of the page it was made on, until a later save works or
+  the page changes. With Settings closed it is a toast.
 - A start whose answer never arrived is a row at the top of Start run: "Your last Person Lookup run may not
   have started". Its Retry sends the same command again, so it cannot start a second run.
 - A failed refresh that keeps the loaded logs says "Couldn't refresh logs" under the run's title until the next good read.

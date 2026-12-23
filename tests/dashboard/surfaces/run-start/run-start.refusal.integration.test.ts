@@ -20,9 +20,7 @@ afterEach(async () => { vi.restoreAllMocks(); await cleanup(); });
 
 for (const rerun of [false, true]) {
   const warned = 0;
-  /** A rerun keeps its live source's mode; a run chooses a dry run. The first press of a rerun consents to its warning. */
   const start = rerun ? "Start live run" : "Start dry run", firstStart = rerun ? `${start} again` : start;
-  /** Reaches the last stage with a dry run chosen; the plan the first Start requests expires before it is submitted. */
   async function review(h: Awaited<ReturnType<typeof setup>>, client: DashboardClient = h.client, expireAfterPlan = true) {
     let planned = false;
     const expiring = { ...client, submitStartPlan: async (request: unknown) => {
@@ -133,7 +131,7 @@ for (const rerun of [false, true]) {
     assert.equal(window.sessionStorage.length, 1); assert.equal(h.submissions.length, 1 + warned);
     await unmount(); document.body.replaceChildren();
     await mount(h, rerun ? h.database.authority.runs.listByWorkflow(h.descriptor.id)[0] : undefined);
-    await press("Replay exact submission");
+    await press("Retry");
     assert.equal(document.querySelector('[role="dialog"]') === null, true);
     assert.deepEqual(h.finalCommands[1], h.finalCommands[0]);
     assert.equal(h.submissions.length, 1 + warned); assert.equal(window.sessionStorage.length, 0);

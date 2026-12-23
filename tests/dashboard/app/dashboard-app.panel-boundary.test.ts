@@ -78,35 +78,35 @@ it("a run panel crash shows its notice, keeps the queue, and another run renders
 it("a Settings crash shows its notice and the sidebar stays", async () => {
   broken.settings = true;
   const host = await mount("&settings=display");
-  assert.equal(notice("Couldn't open Settings.").length, 1, host.textContent ?? "");
+  assert.equal(notice("Could not open Settings").length, 1, host.textContent ?? "");
   assert.equal(reported.length, 1);
   assert.equal(notice("Page unavailable").length, 0);
   broken.settings = false;
-  await act(async () => retry("Couldn't open Settings.")?.click()); await settle();
-  assert.equal(notice("Couldn't open Settings.").length, 0);
+  await act(async () => retry("Could not open Settings")?.click()); await settle();
+  assert.equal(notice("Could not open Settings").length, 0);
 });
 
 it("an assistant crash shows its notice, keeps the queue, and reopening resets it", async () => {
   broken.assistant = true;
   const host = await mount("");
-  assert.equal(notice("Couldn't open the assistant.").length, 1, host.textContent ?? "");
+  assert.equal(notice("Could not open the assistant").length, 1, host.textContent ?? "");
   assert.equal(reported.length, 1);
   assert.equal(notice("Page unavailable").length, 0);
   assert.ok(host.querySelector(".dashboard-queue-column") !== null, "the queue stays mounted");
   broken.assistant = false;
   await act(async () => assistantOpen.set(true)); await settle();
-  assert.equal(notice("Couldn't open the assistant.").length, 0);
+  assert.equal(notice("Could not open the assistant").length, 0);
 });
 
 it("a run dialog crash shows its notice, keeps the queue, and reopening resets it", async () => {
   broken.dialog = true;
   const host = await mount("&start=1");
-  assert.equal(notice("Couldn't open Start run.").length, 1, host.textContent ?? "");
+  assert.equal(notice("Could not open Start run").length, 1, host.textContent ?? "");
   assert.equal(reported.length, 1);
   assert.equal(notice("Page unavailable").length, 0);
   assert.ok(host.querySelector(".dashboard-queue-column") !== null, "the queue stays mounted");
   broken.dialog = false;
   await act(async () => { window.history.pushState({ hrDashboardRouteCursor: 1 }, "", `/?day=${FIXTURE_DAY_WIRE.day}`); window.dispatchEvent(new PopStateEvent("popstate", { state: { hrDashboardRouteCursor: 1 } })); });
   await settle();
-  assert.equal(notice("Couldn't open Start run.").length, 0);
+  assert.equal(notice("Could not open Start run").length, 0);
 });

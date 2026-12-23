@@ -156,7 +156,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   const thread = () => {
     const historyFailed = assistantHistoryState(loading, historyNotice) === 'failed';
     return <>
-      {historyFailed && <FailureNotice sentence="Could not load chat history." action={{ label: 'Reload', onClick: () => window.location.reload() }} />}
+      {historyFailed && <FailureNotice sentence="Could not load chat history" action={{ label: 'Reload', onClick: () => window.location.reload() }} />}
       {!historyFailed && messages.length === 0 && !turnQueue?.items.length ? <EmptyChat /> : null}
       {messages.map(message => <Fragment key={message.id}>{transcriptMessage(message, sessions, { onOpen, onStop }, served.currentOrigin)}</Fragment>)}
       {conversation.files.filter(file => file.status !== 'Attached').map(file => <AssistantFileChip key={file.id} file={file} />)}

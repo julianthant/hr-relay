@@ -18,7 +18,7 @@ describe("mounted Rerun uses source authority and the ordinary launch host", () 
     const h = await setup(); const source = await h.completeSource(); await mount(h, source); await press("Next");
     h.loseResponse(); await press("Start live run"); assert.match(text(), /Not confirmed yet/u); const roots = h.queueRoots;
     await unmount(); document.body.replaceChildren();
-    await mount(h, source); assert.match(text(), /needs readback/u); await press("Replay exact submission");
+    await mount(h, source); assert.match(text(), /may not have started/u); await press("Retry");
     assert.equal(document.querySelector('[role="dialog"]') === null, true, 'exact replay must close the launch dialog'); assert.match(text(), /Run submission confirmed/u); assert.deepEqual(h.queueRoots, roots);
   });
   it("a slow Start that the server applies shows no readback banner and closes as started", async () => {
@@ -27,9 +27,9 @@ describe("mounted Rerun uses source authority and the ordinary launch host", () 
     const client = { ...h.client, executeCommand: async (input: unknown) => { const result = await h.client.executeCommand(input); await pending; return result; } };
     await mount(h, source, client); await press("Next");
     await press("Start live run");
-    assert.equal(h.queueRoots.length, 2); assert.doesNotMatch(text(), /needs readback/u);
+    assert.equal(h.queueRoots.length, 2); assert.doesNotMatch(text(), /may not have started/u);
     await act(async () => release());
-    assert.equal(document.querySelector('[role="dialog"]') === null, true); assert.doesNotMatch(text(), /needs readback/u);
+    assert.equal(document.querySelector('[role="dialog"]') === null, true); assert.doesNotMatch(text(), /may not have started/u);
     assert.equal(window.sessionStorage.length, 0); assert.equal(h.finalCommands.length, 1);
   });
   it("rapid clicks share one envelope and a delayed response cannot overwrite a reopened launch", async () => {
@@ -40,8 +40,8 @@ describe("mounted Rerun uses source authority and the ordinary launch host", () 
     await reachChecks("Start live run"); await act(async () => { button("Start live run again").click(); button("Start live run again").click(); });
     assert.equal(h.finalCommands.length, 1); assert.equal(h.queueRoots.length, 2);
     await press("Close"); await press("Rerun source"); await act(async () => release());
-    assert.ok(!text().includes("Start applied")); assert.match(text(), /needs readback/u);
-    await press("Replay exact submission"); assert.equal(h.finalCommands.length, 2);
+    assert.ok(!text().includes("Start applied")); assert.match(text(), /may not have started/u);
+    await press("Retry"); assert.equal(h.finalCommands.length, 2);
     assert.deepEqual(h.finalCommands[1], h.finalCommands[0]); assert.equal(h.queueRoots.length, 2);
   });
   it("the started toast is text only", async () => {
@@ -78,7 +78,7 @@ describe("mounted Rerun uses source authority and the ordinary launch host", () 
     await press("Start live run");
     assert.equal(document.querySelector('[role="dialog"]') !== null, true);
     assert.equal(window.sessionStorage.length, 1); assert.equal(h.queueRoots.length, 2);
-    assert.equal(text().includes("Rerun queued"), false); assert.match(text(), /readback/u);
+    assert.equal(text().includes("Rerun queued"), false); assert.match(text(), /may not have started/u);
     await press("Close"); assert.equal(window.sessionStorage.length, 1);
   });
   for (const replacement of ["client", "actor", "day ABA"] as const) {
@@ -99,7 +99,7 @@ describe("mounted Rerun uses source authority and the ordinary launch host", () 
       assert.equal(document.querySelector('[role="dialog"]') !== null, true);
       assert.equal(text().includes("Rerun queued"), false); assert.equal(window.sessionStorage.length, 1);
       assert.equal(h.finalCommands.length, 1);
-      if (replacement !== "actor") assert.equal(button("Replay exact submission").disabled, false);
+      if (replacement !== "actor") assert.equal(button("Retry").disabled, false);
     });
   }
   it("offers no way back while the final command is out and publishes its late result", async () => {

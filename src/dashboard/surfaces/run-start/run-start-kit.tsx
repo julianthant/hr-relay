@@ -78,7 +78,7 @@ export function RunSpreadsheets({ reference, check, busy: reading, locked = fals
   useNewestWorksheetPick(reference);
   const title = "References";
   const description = referenceDescription(reference);
-  if (catalogError) return <div className="flex min-w-0 flex-col gap-3"><RunSection title={title} description={description}><RetryNotice sentence="Could not load spreadsheets." onRetry={locked ? undefined : onRefresh} /></RunSection></div>;
+  if (catalogError) return <div className="flex min-w-0 flex-col gap-3"><RunSection title={title} description={description}><RetryNotice sentence="Could not load spreadsheets" onRetry={locked ? undefined : onRefresh} /></RunSection></div>;
   return <div className="flex min-w-0 flex-col gap-3">
     <SpreadsheetSection title={title} description={description} picker={inspectWorksheets ? null : <ReferencePicker reference={reference} check={check} chosen={chosen} busy={busy} />}>
       {rowsShown(reference, chosen, check) && <>

@@ -268,7 +268,7 @@ const SAVED_ROWS = {
   loading: reference("Saved rows still loading", { ...RUN_DIALOG_REFERENCE_READS, workbookOpen: never }, RUN_DIALOG_SAVED_ROWS_CATALOG, {
     then: chooseRoster, ready: '[role="status"][aria-label="Loading saved rows"]',
   }),
-  unavailable: reference("Saved rows that could not be read", rowsFailing(), RUN_DIALOG_SAVED_ROWS_CATALOG, { then: chooseRoster, ready: 'text="Couldn\'t read the rows of Roster."' }),
+  unavailable: reference("Saved rows that could not be read", rowsFailing(), RUN_DIALOG_SAVED_ROWS_CATALOG, { then: chooseRoster, ready: 'text="Could not read Roster"' }),
 } satisfies Record<"loading" | "unavailable", Story>;
 
 const SEPARATIONS_FLOW = { catalog: RUN_DIALOG_SEPARATIONS_CATALOG, workflowId: RUN_DIALOG_SEPARATIONS, typed: RUN_DIALOG_SEPARATIONS_TYPED } as const;

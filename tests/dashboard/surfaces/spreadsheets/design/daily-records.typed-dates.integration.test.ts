@@ -131,7 +131,7 @@ it("says End is after today beside a failed load, without reading", () =>
     server("2026-12-21", true);
     await typeRecordDate(host, 1, ["1", "8"]);
     assert.deepEqual(reads().slice(2), ["2026-12-18..2026-12-21"]);
-    assert.match(alertText(host) ?? "", /^Couldn't load records\./u);
+    assert.match(alertText(host) ?? "", /^Could not load records/u);
     await typeRecordDate(host, 4, ["2", "5", "Enter"], false);
     assert.equal(datesStatus(host), "End is after today.");
     assert.deepEqual(reads().slice(3), []);

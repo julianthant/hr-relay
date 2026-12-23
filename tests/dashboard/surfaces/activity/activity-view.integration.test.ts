@@ -14,7 +14,7 @@ import { changeRunData, clientOf, selection } from "../../../support/helpers/das
 const refusal = httpError(503, {
   state: "error", code: "DASHBOARD_READ_FAILED", message: "Population unavailable", retryable: true,
 });
-const failureText = `Couldn't load Analytics. ${ERROR_CATALOG.DASHBOARD_READ_FAILED.text}`;
+const failureText = `Could not load Analytics. ${ERROR_CATALOG.DASHBOARD_READ_FAILED.text}`;
 
 function summaryAlerts(host: HTMLElement) {
   return [...host.querySelectorAll('[role="alert"]')];
@@ -271,7 +271,7 @@ it.each([
     const [alert] = summaryAlerts(host);
     assert.ok(results && previousPeriod && retry && alert);
     assert.equal(results.contains(alert) && alert.contains(retry), true);
-    assert.match(alert.textContent ?? "", /Couldn't load Analytics\./u);
+    assert.match(alert.textContent ?? "", /Could not load Analytics/u);
     assert.equal(shownPeriod(), analyticsPeriodLabel(requested.report));
     retry.focus();
     await act(async () => dropKeptResults(client));

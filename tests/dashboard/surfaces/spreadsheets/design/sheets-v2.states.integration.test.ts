@@ -547,7 +547,7 @@ it('retains an unconfirmed import when reopened and adds the next file after Dis
 
 it('shows a failure notice with one Retry button when the list cannot be read', async () => {
   wiring.error = 'down'; await render();
-  assert.match(host.textContent ?? '', /Couldn't load spreadsheets\./);
+  assert.match(host.textContent ?? '', /Could not load spreadsheets/);
   const retry = [...host.querySelectorAll('button')].filter(node => node.textContent?.trim() === 'Retry');
   assert.equal(retry.length, 1);
   await click(retry[0]);

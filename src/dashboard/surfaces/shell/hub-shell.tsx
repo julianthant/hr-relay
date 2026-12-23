@@ -97,7 +97,7 @@ function HubShellBody({ shell, history, everOpened, restoreFocus }: { shell: Hub
         {list ? <ChatHistory heading={listHeading} filter={filter} model={model} edit={edit} onBack={back} onNewChat={newChat} onClose={closePanel} onLeave={leave}
           onOpenTarget={onOpenTarget} /> : null}
         <div className="hub-assistant-slot" data-hub-assistant-slot="" hidden={list} inert={list}>
-          {current && currentSession && <PanelBoundary resetKey={current.id} sentence="Could not open the assistant.">
+          {current && currentSession && <PanelBoundary resetKey={current.id} sentence="Could not open the assistant">
             <Suspense fallback={<CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS} />}>
             <AssistantPanel key={current.id} served={served} conversationPort={currentSession.conversationPort} draft={currentSession.draft} {...assistant.ports(current.id)}
               history={{ loading: history.pending, notice: history.notice || model.error, modelPreference: history.preference }}

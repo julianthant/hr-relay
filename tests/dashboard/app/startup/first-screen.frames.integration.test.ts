@@ -71,11 +71,11 @@ it.each([
   try {
     await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 10_000, interval: 50 });
     assert.deepEqual(app.frames, ["loading", "dashboard"]);
-    assert.match(app.firstDashboard(), /Couldn't load Analytics\./u);
+    assert.match(app.firstDashboard(), /Could not load Analytics/u);
     const region = app.host.querySelector<HTMLElement>('[aria-label="Analytics results"]');
     assert.ok(region);
     assert.equal(region.hasAttribute("aria-busy"), false);
-    assert.match(region.querySelector('[role="alert"]')?.textContent ?? "", /Couldn't load Analytics\./u);
+    assert.match(region.querySelector('[role="alert"]')?.textContent ?? "", /Could not load Analytics/u);
     assert.doesNotMatch(region.textContent ?? "", /No runs/u);
     assert.equal(reads, 1);
     assert.equal(app.paths.includes(browsePath), false);
@@ -271,7 +271,7 @@ it(`shows the dashboard while a startup chat history write is still unanswered, 
     const panelText = () => app.host.querySelector('[aria-label="Assistant panel"]')?.textContent ?? "";
     assert.doesNotMatch(panelText(), /chat history/u, "the write is still pending, not expired as a read failure");
     await act(async () => { answer(new Response("refused", { status: 500 })); });
-    await vi.waitFor(() => assert.match(panelText(), /Couldn't load chat history\./u), { timeout: 5_000, interval: 50 });
+    await vi.waitFor(() => assert.match(panelText(), /Could not load chat history/u), { timeout: 5_000, interval: 50 });
     await act(async () => { pressCommandJ(); });
     assert.equal(assistant()?.hidden, false, "Command+J opens the assistant once the dashboard shows");
     assert.deepEqual(app.frames, ["loading", "dashboard"]);

@@ -41,9 +41,9 @@ const CATALOG = {
   sample: scene("A read-only sample library", { sample: true }),
   loaded: scene("The library with spreadsheets"),
   loading: scene("The library being read", { server: { catalog: "never" }, story: { ready: 'text="Spreadsheets"', slowFetch: { region: '[aria-label="Loading spreadsheets"]' } } }),
-  error: scene("The library could not be read", { server: { catalog: "fail" }, story: { ready: 'text="Couldn\'t load spreadsheets."' } }),
+  error: scene("The library could not be read", { server: { catalog: "fail" }, story: { ready: 'text="Could not load spreadsheets"' } }),
   empty: scene("A library with nothing in it", { server: { seed: "none" }, story: { ready: 'text="No spreadsheets yet"' } }),
-  "no-match": scene("A search that matches nothing", { play: then(loaded, fill("Search spreadsheets", "zzz")), story: { ready: 'text="No spreadsheets match."' } }),
+  "no-match": scene("A search that matches nothing", { play: then(loaded, fill("Search spreadsheets", "zzz")), story: { ready: 'text="No spreadsheets match"' } }),
   "tag-filter": scene("The All tags filter open with its search", { play: then(loaded, click("Filter by tag")), story: { ready: 'input[aria-label="Find a tag"]' } }),
 } satisfies Record<Catalog, Story>;
 
@@ -133,7 +133,7 @@ const chooseFailed = async (page: Page): Promise<void> => {
 };
 
 const chooseWorkbook = async (page: Page): Promise<void> => {
-  await page.getByText(/\d+ records? ·|Couldn’t load records/).first().waitFor();
+  await page.getByText(/\d+ records? ·|Could not load records/).first().waitFor();
   await page.getByRole("button", { name: "All workflows Workflow" }).press("Enter");
   await page.getByRole("menuitemradio", { name: "Person Lookup" }).press("Enter");
 };
@@ -175,11 +175,11 @@ const RECORDS = {
     await page.getByRole("button", { name: /^Choose end date/u }).click();
     await page.getByRole("button", { name: /December 22, 2026/ }).click();
   }),
-  failed: recordsScene("failed", "text=/Couldn't load records/"),
+  failed: recordsScene("failed", "text=/Could not load records/"),
   unreadable: recordsScene("unreadable", "text=/run [0-9]{8} .*Person Lookup.*Open that run’s Logs/", chooseWorkbook),
   paged: recordsScene("paged", "text=/101–101 of 101/", click("Next")),
   stale: recordsScene("stale", 'text="Records changed. Refresh the selection."', click("Next")),
-  "export-failed": recordsScene("export-failed", "text=/Couldn't download records/", then(
+  "export-failed": recordsScene("export-failed", "text=/Could not download records/", then(
     async page => page.getByRole("table", { name: "Daily record worksheet" }).waitFor(), chooseWorkbook, click("Export"), async page => page.getByRole("menuitem", { name: "Excel (.xlsx)" }).first().click(),
   )),
 } satisfies Record<RecordsState, Story>;

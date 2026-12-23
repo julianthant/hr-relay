@@ -113,7 +113,7 @@ it("shows one plain notice with Retry when the read fails, never an empty day", 
   const view = await mount(async () => { throw new Error("down"); });
   try {
     await view.openActivity();
-    assert.ok(view.text().includes("Couldn't load activity."));
+    assert.ok(view.text().includes("Could not load activity"));
     assert.equal(view.text().includes("No activity today"), false);
     assert.equal(view.text().includes("down"), false);
     const reads = view.assistantActivity.mock.calls.length;

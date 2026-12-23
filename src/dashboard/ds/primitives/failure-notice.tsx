@@ -40,15 +40,6 @@ function withoutButtonStep(sentence: string, label: string): string {
   return step === undefined ? sentence : sentence.slice(0, -step.length);
 }
 
-function withoutLoneStop(sentence: string): string {
-  return /^[^.!?]+\.$/u.test(sentence) ? sentence.slice(0, -1) : sentence;
-}
-
-function failureTitle(sentence: string, detail: string | undefined, label: string | undefined): string {
-  const words = label === undefined ? sentence : withoutButtonStep(sentence, label);
-  return detail === undefined ? withoutLoneStop(words) : words;
-}
-
 type NoticeAction = { label: string; onClick: MouseEventHandler<HTMLButtonElement>; icon?: ReactNode; disabled?: boolean; ref?: Ref<HTMLButtonElement> };
 
 function noticeButton({ label, icon, ...button }: NoticeAction, { empty, form }: { empty: boolean; form: NoticeForm | undefined }) {
@@ -67,7 +58,7 @@ export function FailureNotice({ sentence, detail, action, onDismiss, empty = fal
   form?: NoticeForm;
   className?: string;
 }) {
-  const title = failureTitle(sentence, detail, action?.label);
+  const title = action ? withoutButtonStep(sentence, action.label) : sentence;
   const button = action && noticeButton(action, { empty, form });
   if (empty) return <div role="alert" data-notice="" className={cn("grid h-full min-h-60 place-content-center", className)}>
     <EmptyState icon={<TriangleAlert aria-hidden />} title={title} description={detail} action={button} />

@@ -533,7 +533,7 @@ it('retains the installed search and pinned menu through a failed post-write ref
   await openMenu('Department roster.xlsx');
   await act(async () => { pending.reject(new DashboardClientError({ kind: 'http', status: 503, message: 'synthetic catalog failure' })); });
   await vi.waitFor(() => {
-    assert.match(host.textContent ?? '', /Couldn't load spreadsheets\./u);
+    assert.match(host.textContent ?? '', /Could not load spreadsheets/u);
     assert.match(document.body.textContent ?? '', /Not confirmed yet/u);
     assert.equal(status.mock.calls.length, 1);
   });

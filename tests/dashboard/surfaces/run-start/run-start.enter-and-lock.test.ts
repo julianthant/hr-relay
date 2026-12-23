@@ -214,7 +214,7 @@ describe("a start whose command is held", () => {
     await settleLong();
     await dialog.press(`1 ${firstStage(kind)}`);
     assert.equal(dialog.stage(), firstStage(kind));
-    await dialog.press("Replay exact submission");
+    await dialog.press("Retry");
     await settleAll();
     assert.equal(replies.length, 2, `the replay is out: ${dialog.text()}`);
     assert.deepEqual(openControls(), [], firstStage(kind));
