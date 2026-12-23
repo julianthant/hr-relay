@@ -3,7 +3,7 @@ import { SavedWorkbookSchema } from "../../../../src/models/dashboard/workbooks.
 import assert from "node:assert/strict";
 import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, it } from "vitest";
+import { afterEach, it, vi } from "vitest";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { projectStartSteps } from "../../../../src/backend/runs/start/step-selection.js";
@@ -140,16 +140,35 @@ it("uses saved rows only, requires a common explicit mode and preserves duplicat
   assert.doesNotMatch(dialog.text(), /Duplicate email refused/u, "the refusal notice is one plain sentence, never the server text");
 });
 
-it("retains the original issued envelope after an unknown result and later mode edits", async () => {
+it("sends the original envelope again after an unknown result and plans again after a later mode edit", async () => {
   const commands: unknown[] = [];
-  const dialog = await h.openDialog(h.stubClient({ ...libraryReads, submitStartPlan: async input => proposal(StartPlanRequestSchema.parse(input)),
-    executeCommand: async input => { commands.push(input); throw new Error("Reply lost after dispatch"); },
-  }), { workflows: [workflow], panelWorkflowId: descriptor.id });
-  await h.settle(); await chooseCurrent(); await mode("new-hire"); await dialog.press("Next"); await dialog.press("Start live run");
-  const retained = window.sessionStorage.getItem(window.sessionStorage.key(0) ?? ""); assert.ok(retained);
-  await dialog.press("1 Input"); await mode("rehire");
-  assert.equal(window.sessionStorage.getItem(window.sessionStorage.key(0) ?? ""), retained);
-  assert.equal(commands.length, 1); assert.equal(dialog.disabled("Next"), true);
+  const planned: StartPlanRequest[] = [];
+  const dialog = await h.openDialog(h.stubClient({ ...libraryReads, submitStartPlan: async input => {
+    planned.push(StartPlanRequestSchema.parse(input));
+    return proposal(StartPlanRequestSchema.parse(input));
+  }, executeCommand: async input => {
+    commands.push(input);
+    throw new Error("Reply lost after dispatch");
+  } }), { workflows: [workflow], panelWorkflowId: descriptor.id });
+  const startAgain = () => vi.waitFor(() => assert.equal(dialog.disabled("Start live run"), false), { timeout: 10_000 });
+  await h.settle();
+  await chooseCurrent();
+  await mode("new-hire");
+  await dialog.press("Next");
+  await dialog.press("Start live run");
+  await startAgain();
+  assert.equal(window.sessionStorage.length, 0);
+  await dialog.press("Start live run");
+  await startAgain();
+  assert.equal(commands.length, 2);
+  assert.deepEqual(commands[1], commands[0]);
+  assert.equal(planned.length, 1);
+  await dialog.press("1 Input");
+  await mode("rehire");
+  await dialog.press("Next");
+  await dialog.press("Start live run");
+  await startAgain();
+  assert.deepEqual(planned.map(request => request.submissions), ["new-hire", "rehire"].map(chosen => [{ email: "duplicate@example.test", mode: chosen }, { email: "duplicate@example.test", mode: chosen }]));
 });
 
 it("runs every row of both selected sheets and pins each row to its own sheet", async () => {

@@ -3,7 +3,7 @@ import { describe, it } from "vitest";
 import { shownRepeatWarning } from "../../../../src/dashboard/surfaces/run-start/run-dialog-state.js";
 import type { RunDialogEvent, RunDialogState } from "../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
 import {
-  FP, OLD, HASH, DIGEST, WORKFLOW, PLAN_A, PLAN_B, plan, REQUEST, EXPIRY_REQUEST, command, RERUN_PLAN_SOURCE,
+  FP, OLD, HASH, kinds, DIGEST, WORKFLOW, PLAN_A, PLAN_B, plan, REQUEST, EXPIRY_REQUEST, command, RERUN_PLAN_SOURCE,
   REPEAT, WARNING, ANSWER, applied, feedback, authorityText, at, rerunReady, shownA, startEvent, submitting, moved,
   refusal, settled,
 } from "../../../support/fixtures/dashboard/run-dialog-machine-fixtures.js";
@@ -13,7 +13,6 @@ describe("planning", () => {
 
   it("a plan whose rerun warnings are unacknowledged is dropped and its warning shows on Start", () => {
     const rerunPlan = plan(PLAN_A, { rerun: { source: RERUN_PLAN_SOURCE, warnings: [REPEAT], warningDigest: DIGEST } });
-    const prepared = command(PLAN_A);
     const result = moved(planning({ source: rerunReady() }),
       { type: "plan-settled", request: 3, plan: rerunPlan, planRequest: REQUEST });
     assert.equal(result.next.stage, "Start");

@@ -51,8 +51,17 @@ function accountRoutes(ctx: Http) {
   return routes;
 }
 
+function commandResultRoutes({ database, descriptors }: Pick<Http, "database" | "descriptors">) {
+  return {
+    intakeCommandResult: createIntakeCommandResultQuery(database),
+    workerCommandResult: createWorkerCommandResultQuery(database, descriptors),
+    resumeCommandResult: createResumeCommandResultQuery(database),
+    startCommandResult: createStartCommandResultQuery(database, descriptors),
+  };
+}
+
 export function dashboardApp(ctx: Http) {
-  const { shell, projection, runDetailDeps, dataQueries, trustReads, commands, composedAssistant, database, samples, protectedSettingsAuthority, assertCurrent, startPlans, applicationLifecycle, intake, ocrSources, descriptors, workbookLibrary, workbookReadPosition, settingsBoundary, context, admission, repoRoot, stateRoot, backupDirectory, clock, backupServiceState, runHistory, confirmedHistoryCommand, explorerBoundary, activity, activityPopulation } = ctx;
+  const { shell, projection, runDetailDeps, dataQueries, trustReads, commands, composedAssistant, database, samples, protectedSettingsAuthority, assertCurrent, startPlans, applicationLifecycle, intake, ocrSources, workbookLibrary, workbookReadPosition, settingsBoundary, context, admission, repoRoot, stateRoot, backupDirectory, clock, backupServiceState, runHistory, confirmedHistoryCommand, explorerBoundary, activity, activityPopulation } = ctx;
   const app = createDashboardApp({
     ...accountRoutes(ctx),
     ...shell,
@@ -83,10 +92,7 @@ export function dashboardApp(ctx: Http) {
     applicationLifecycle,
     intake,
     ocr: ocrSources,
-    intakeCommandResult: createIntakeCommandResultQuery(database),
-    workerCommandResult: createWorkerCommandResultQuery(database, descriptors),
-    resumeCommandResult: createResumeCommandResultQuery(database),
-    startCommandResult: createStartCommandResultQuery(database, descriptors),
+    ...commandResultRoutes(ctx),
     workbooks: { library: workbookLibrary, workflows: shell.bootstrap.modules.map(module => module.descriptor),
       withReadPosition: serve => database.withAuthorityReadSnapshot(() => {
         assertCurrent(); const response = serve(workbookReadPosition()); assertCurrent(); return response; }),

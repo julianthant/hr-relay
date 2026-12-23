@@ -4,6 +4,7 @@ import type { DashboardCommandBinding } from "../../../../src/dashboard/app/dash
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { lookUpStart } from "../../../../src/dashboard/surfaces/run-start/run-launch-lookup.js";
 import type { StartCommandResultWire } from "../../../../src/models/dashboard/start-command-result.js";
+import { StartCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { launchHarness } from "../../../support/fixtures/run-launch-fixtures.js";
 
 const disposers: (() => void | Promise<void>)[] = [];
@@ -64,7 +65,7 @@ describe("looking up a lost start", () => {
   it("refuses a record of another plan", async () => {
     const { h, command, sent } = await lostStart();
     await h.client.executeCommand(command);
-    const other = { ...command, target: { ...command.target, startPlanId: h.ids.uuid() } };
+    const other = StartCommandRequestSchema.parse({ ...command, target: { ...command.target, startPlanId: h.ids.uuid() } });
     await assert.rejects(lookUpStart({ command: other, sent, binding: () => h.binding }), /RUN_LAUNCH_RECORD_MISMATCH/u);
   });
 });

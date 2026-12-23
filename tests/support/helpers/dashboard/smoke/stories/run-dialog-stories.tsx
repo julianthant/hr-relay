@@ -26,8 +26,7 @@ import { StoryFrame } from "./story-frame.js";
 
 const noop = () => undefined;
 
-function DialogScene({ client, rerun, before, catalog = RUN_DIALOG_CATALOG, workflowId = RUN_DIALOG_WORKFLOW }: { client: DashboardClient; rerun?: boolean; before?: () => void; catalog?: typeof RUN_DIALOG_CATALOG; workflowId?: string }) {
-  before?.();
+function DialogScene({ client, rerun, catalog = RUN_DIALOG_CATALOG, workflowId = RUN_DIALOG_WORKFLOW }: { client: DashboardClient; rerun?: boolean; catalog?: typeof RUN_DIALOG_CATALOG; workflowId?: string }) {
   return <StoryFrame><DashboardClientProvider client={client}><SceneBinding>
     <RunStartDialog open onOpenChange={noop} catalog={catalog} panelWorkflowId={workflowId} actorId={RUN_DIALOG_ACTOR}
       settingsFix={{ open: noop, duoNotSetUp: true }} {...(rerun === true ? { rerun: { source: RUN_DIALOG_RERUN_SOURCE } } : {})} />
@@ -54,10 +53,10 @@ async function reach(page: Page, stage: RunStartStage, rerun: boolean, typed = R
   }
 }
 
-interface SceneOptions { readonly catalog?: typeof RUN_DIALOG_CATALOG; readonly workflowId?: string; readonly typed?: string; readonly rerun?: boolean; readonly then?: (page: Page) => Promise<void>; readonly before?: () => void }
+interface SceneOptions { readonly catalog?: typeof RUN_DIALOG_CATALOG; readonly workflowId?: string; readonly typed?: string; readonly rerun?: boolean; readonly then?: (page: Page) => Promise<void> }
 const scene = (title: string, client: () => DashboardClient, stage: RunStartStage, extra: Partial<Story> & SceneOptions = {}): Story => {
-  const { rerun = false, then, before, catalog, workflowId, typed, ...story } = extra;
-  return { title, render: () => <DialogScene client={client()} rerun={rerun} {...(catalog === undefined ? {} : { catalog })} {...(workflowId === undefined ? {} : { workflowId })} {...(before === undefined ? {} : { before })} />, ready: '[role="dialog"]',
+  const { rerun = false, then, catalog, workflowId, typed, ...story } = extra;
+  return { title, render: () => <DialogScene client={client()} rerun={rerun} {...(catalog === undefined ? {} : { catalog })} {...(workflowId === undefined ? {} : { workflowId })} />, ready: '[role="dialog"]',
     play: async page => { await reach(page, stage, rerun, typed); await then?.(page);
       await page.mouse.move(0, 0); }, ...story };
 };

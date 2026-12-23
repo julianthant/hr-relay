@@ -24,6 +24,7 @@ it("starts another workflow while the first start has no answer", async () => {
   await dialog.press("Start live run");
   await settleAll();
   assert.deepEqual(started, [typed.workflowId]);
+  await dialog.press("Close");
   await dialog.rerender({ open: false });
   await dialog.rerender({ open: true, panelWorkflowId: other.workflowId });
   assert.doesNotMatch(dialog.text(), /not confirmed|readback|Replay/iu);
