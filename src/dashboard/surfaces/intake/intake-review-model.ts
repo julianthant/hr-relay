@@ -1,32 +1,19 @@
-import type { z } from "zod";
-import type { RowRejectSchema } from "../../../models/intake/manifest.js";
-import type { IntakeRowCorrectionSchema } from "../../../models/intake/session.js";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
 import { plural } from "../shared/status/format.js";
 
-type IntakeRowCorrection = z.infer<typeof IntakeRowCorrectionSchema>;
-type RowReject = z.infer<typeof RowRejectSchema>;
-
 export const INTAKE_REVIEW_COPY = Object.freeze({
-  tableLabel: "Rejected rows",
-  columns: Object.freeze(["Row", "Kind", "Field / column", "Why", "Resolve"]),
-  noRejectionsTitle: "No rejections",
-  noRejectionsDescription: "Every row can run.",
-  fixCell: "Fix cell",
-  exclude: "Exclude…",
+  tableLabel: "Rows",
+  columns: Object.freeze(["Row", "Status", "Field", "Value", "Reason"]),
+  notChecked: "Rows not checked yet",
+  noRejections: "No rejected rows",
+  fixCell: "Fix",
+  exclude: "Exclude",
   correctedValue: "Corrected value",
-  correctionDescription: "Your file is not changed.",
   cancel: "Cancel",
-  reCoerce: "Save and recheck",
+  save: "Save",
   reason: "Reason",
-  exclusionError: "Enter a reason to exclude this row.",
-  exclusionDescription: "Saved in the run record.",
-  exclusionPlaceholder: "Duplicate line, already filed last week",
-  excludeWithReason: "Exclude with this reason",
-  corrections: "Corrections",
-  exclusions: "Exclusions",
-  reviewDescription: "Includes corrected and excluded rows.",
-  unresolvedBlocker: "rejection history has not been reviewed",
+  uncheckedBlocker: "rows not checked",
+  unresolvedBlocker: "rejected rows not read",
 });
 
 export const INTAKE_REVIEW_CONTROL_NAMES = Object.freeze({
@@ -99,45 +86,14 @@ export function startRunsLabel(validRows: number): string {
   return `Start ${String(validRows)} ${validRows === 1 ? "run" : "runs"}`;
 }
 
-export function correctionText(correction: IntakeRowCorrection, fieldLabel: string): string {
-  return `${fieldLabel} → “${correction.correctedValue}”`;
-}
-
-export function rejectRawText(reject: RowReject): string | undefined {
-  if (reject.kind !== "cell-coercion" && reject.kind !== "field-schema") return undefined;
-  const raw = reject.raw;
-  if (raw.state === "redacted") return `In the file: hidden (${raw.classification})`;
-  if (raw.state === "transformed") return `In the file: ${String(raw.value)} (${raw.transform})`;
-  if (typeof raw.value === "object" && raw.value !== null) return "In the file: a value with several parts";
-  return `In the file: ${String(raw.value) || "empty"}`;
-}
-
-export const REJECT_KIND_LABEL: Record<RowReject["kind"], string> = {
-  "unmapped-required": "No matched column",
-  "cell-coercion": "Cell could not be read",
-  "field-schema": "Value not accepted",
-  "workflow-schema": "Row rejected by the workflow",
-  "duplicate-identity": "Duplicate person",
-  "cross-field": "Fields disagree",
-};
-
-export const REJECT_KIND_NEXT_STEP: Record<RowReject["kind"], string | undefined> = {
-  "unmapped-required": "Match a column on Mapping, then check the rows again.",
-  "cell-coercion": undefined,
-  "field-schema": undefined,
-  "workflow-schema": "Exclude it, or correct the file and upload it again.",
-  "duplicate-identity": "Exclude all but one.",
-  "cross-field": "Exclude it, or correct the file and upload it again.",
-};
-
 export function intakeReadinessBlockers(session: IntakeSessionWire): string[] {
   const assigned = new Set([...session.bindings.map(row => row.targetFieldId), ...session.constants.map(row => row.targetFieldId)]);
   const missing = session.targets.filter(target => target.required && !assigned.has(target.targetFieldId));
   const blockers = missing.map(target => `${target.label} has no matched column`);
   if (session.headerRowIndex === null) blockers.push("no header row is chosen");
-  if (session.validation.state === "none") blockers.push("rows have not been checked");
+  if (session.validation.state === "none") blockers.push(INTAKE_REVIEW_COPY.uncheckedBlocker);
   else {
-    if (session.validation.unresolvedRows.length > 0) blockers.push(plural(session.validation.unresolvedRows.length, "unresolved source row"));
+    if (session.validation.unresolvedRows.length > 0) blockers.push(`${plural(session.validation.unresolvedRows.length, "rejected row")} to fix or exclude`);
     if (session.validation.validRows === 0) blockers.push("no valid rows");
   }
   return blockers;

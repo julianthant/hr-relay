@@ -32,7 +32,6 @@ afterEach(async () => {
   window.history.replaceState(null, "", "/");
 });
 
-/** The takeover's own root — the `section` the frame renders and names. */
 function frameOf(label: string): HTMLElement {
   const node = document.querySelector(`section[aria-label="${label}"]`);
   assert.ok(node instanceof HTMLElement, `no takeover frame is labelled "${label}"`);
@@ -50,7 +49,6 @@ async function mountSurface(client: DashboardClient, children: ReactNode): Promi
   });
 }
 
-// jsdom does not implement Tab navigation; assert the first enabled descendant order directly.
 function takeFirstTab(frame: HTMLElement): HTMLElement {
   const first = frame.querySelector<HTMLElement>(
     "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex='-1'])",
@@ -95,7 +93,7 @@ describe("Intake uses the desktop control sizes", () => {
   });
 
   it("keeps each parsed value on one line, truncated, with the full value as its title", () => {
-    const source = readFileSync("src/dashboard/surfaces/intake/manifest.tsx", "utf8");
-    assert.match(source, /className="min-w-0 flex-1 truncate" title=\{row\.parsedInput\}>\{row\.parsedInput\}/);
+    const source = readFileSync("src/dashboard/surfaces/intake/rerun.tsx", "utf8");
+    assert.match(source, /className="truncate" title=\{row\.value\}>\{row\.value\}/);
   });
 });

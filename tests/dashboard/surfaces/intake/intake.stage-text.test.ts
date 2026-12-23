@@ -74,16 +74,33 @@ function withUnresolvedRow(session: IntakeSessionWire): IntakeSessionWire {
   return { ...session, validation: { ...session.validation, unresolvedRows: session.validation.unresolvedRows.slice(0, 1) } };
 }
 
-describe("Intake renders each stage through the workspace", () => {
-  it("source shows the settled header explanation and locks the enqueued session", async () => {
+const rowsOf = (host: HTMLElement) => [...host.querySelectorAll('table[aria-label="Rows"] tbody tr')]
+  .map(row => [...row.querySelectorAll("td")].slice(0, 5).map(cell => cell.textContent));
+
+const IDENTIFIERS = [
+  FIXTURE_INTAKE_MANIFEST.artifact.id,
+  FIXTURE_INTAKE_MANIFEST.artifact.sha256,
+  FIXTURE_INTAKE_MANIFEST.headerFingerprint,
+  FIXTURE_INTAKE_MANIFEST.intakeManifestId,
+  FIXTURE_INTAKE_MANIFEST.manifest?.validRows[0]?.itemId,
+].map(value => String(value).slice(0, 8));
+
+describe("Intake renders each step through the workspace", () => {
+  it("names the file, its workflow and its rows in the header", async () => {
     const host = await mountWorkspace(FIXTURE_INTAKE_MANIFEST);
-    const source = host.querySelector('section[aria-label="Source file"]');
-    assert.ok(source !== null);
-    assert.match(source.textContent ?? "", /Chosen by Relay\./u);
-    assert.ok(source.querySelector('[title="This file already became runs."]') !== null);
+    assert.equal(host.querySelector("h2")?.textContent, "cohort-7-onboarding.csv");
+    assert.match(host.textContent ?? "", /Fixture workflow · 7 rows/u);
   });
 
-  it("mapping names the visible action, column and field of a suggestion", async () => {
+  it("locks the header row of an enqueued session", async () => {
+    const host = await mountWorkspace(FIXTURE_INTAKE_MANIFEST);
+    await openStage(host, "Columns");
+    const layout = host.querySelector('section[aria-label="File layout"]');
+    assert.ok(layout !== null);
+    assert.ok(layout.querySelector('[title="This file already became runs."]') !== null);
+  });
+
+  it("columns names the column and field of a suggestion", async () => {
     const [eid, name, ...rest] = FIXTURE_INTAKE_MAPPING.columns;
     assert.ok(eid !== undefined && name !== undefined);
     const host = await mountWorkspace(IntakeSessionWireSchema.parse({
@@ -91,58 +108,62 @@ describe("Intake renders each stage through the workspace", () => {
       columns: [eid, { ...name, header: "  " }, ...rest],
     }));
     const field = FIXTURE_INTAKE_MAPPING.targets.find(target => target.targetFieldId === "name")?.label;
-    assert.ok(field !== undefined && host.querySelector(`[aria-label="Use it: (blank header) for ${field}"]`) !== null);
+    assert.ok(field !== undefined && host.querySelector(`[aria-label="Use (blank header) for ${field}"]`) !== null);
   });
 
-  it("validation shows the rejected cell beside the served reason", async () => {
+  it("rows shows each rejected row with its field, value and reason", async () => {
     const host = await mountWorkspace(FIXTURE_INTAKE_VALIDATED);
-    const text = host.textContent ?? "";
-    assert.match(text, /In the file: 10-4567/u);
-    assert.match(text, /is not a UCPath EID \(must be 10xxxxxx, 8 digits\)/u);
+    assert.deepEqual(rowsOf(host), [
+      ["1", "Rejected", "", "", "Same person as row 5"],
+      ["3", "Rejected", "Employee ID (EID)", "10-4567", "Is not a UCPath EID (must be 10xxxxxx, 8 digits)"],
+      ["5", "Rejected", "", "", "Same person as row 1"],
+      ["6", "Rejected", "", "", "Fields disagree"],
+    ]);
   });
 
-  it("manifest shows source row dispositions", async () => {
-    const host = await mountWorkspace(FIXTURE_INTAKE_MANIFEST);
-    await openStage(host, "Plan");
-    assert.ok(host.querySelector('table[aria-label="Source row dispositions"]') !== null);
-  });
-
-  it("rerun shows changed input hashes for an earlier import", async () => {
+  it("start repeats the earlier import by date and lists the rows that differ", async () => {
     const host = await mountWorkspace(FIXTURE_INTAKE_RERUN);
-    await openStage(host, "Rerun diff");
-    assert.ok(host.querySelector('table[aria-label="Changed input hashes"]') !== null);
+    await openStage(host, "Start");
+    assert.match(host.textContent ?? "", /Earlier import, Aug 3/u);
+    assert.match(host.textContent ?? "", /1 new · 1 changed · 1 not in this file · 1 unchanged/u);
+    assert.equal(host.querySelectorAll('table[aria-label="Rows that differ from the earlier import"] tbody tr').length, 2);
   });
 
-  it("outcome reports how many rows would run after validation", async () => {
-    const host = await mountWorkspace(FIXTURE_INTAKE_VALIDATED);
-    assert.match(host.textContent ?? "", /\d+ of \d+ rows would run/u);
+  it("start warns that an unchanged file repeats runs", async () => {
+    const { rerun } = FIXTURE_INTAKE_RERUN;
+    assert.ok(rerun !== undefined);
+    const host = await mountWorkspace({ ...FIXTURE_INTAKE_RERUN, rerun: { ...rerun, diff: { kind: "same-plan" } } });
+    await openStage(host, "Start");
+    assert.match(host.textContent ?? "", /These rows already ran\. Starting repeats them\./u);
   });
 
-  it("outcome states each blocker once before validation", async () => {
-    const host = await mountWorkspace(FIXTURE_INTAKE_MAPPING);
-    const blockers = intakeReadinessBlockers(FIXTURE_INTAKE_MAPPING);
-    assert.ok(blockers.length > 0);
-    assert.deepEqual(blockers.map(blocker => (host.textContent ?? "").split(blocker).length - 1), blockers.map(() => 1));
+  it("start says that a session without a reserved plan cannot start runs", async () => {
+    const host = await mountWorkspace({ ...FIXTURE_INTAKE_VALIDATED, reservedManifestId: undefined });
+    await openStage(host, "Start");
+    assert.match(host.textContent ?? "", /This older session cannot start runs/u);
+    assert.doesNotMatch(host.textContent ?? "", /Start \d+ runs?/u);
   });
 
-  it("validation names a rejected field by its operator label", async () => {
-    const host = await mountWorkspace(FIXTURE_INTAKE_VALIDATED);
-    const target = FIXTURE_INTAKE_VALIDATED.targets.find(entry => entry.targetFieldId === "emplId");
-    assert.ok(target !== undefined);
-    const row = [...host.querySelectorAll('table[aria-label="Rejected rows"] tbody tr')].find(node => node.textContent?.includes("In the file: 10-4567"));
-    const field = row?.querySelectorAll("td")[2]?.textContent ?? "";
-    assert.ok(field.startsWith(target.label), field);
-    assert.doesNotMatch(field, /emplId/u);
-  });
-
-  it.each([
-    ["source columns", { ...FIXTURE_INTAKE_MAPPING, columns: FIXTURE_INTAKE_MAPPING.columns.slice(0, 1) }, undefined, /1 column(?!s)/u],
-    ["outcome rows", { ...FIXTURE_INTAKE_VALIDATED, rowCount: 1 }, undefined, /of 1 row would run/u],
-    ["unresolved rows", withUnresolvedRow(FIXTURE_INTAKE_VALIDATED), undefined, /1 unresolved source row(?!s)/u],
-    ["changes", FIXTURE_INTAKE_RERUN, "Rerun diff", /1 change(?!s)/u],
-  ] as const)("uses the singular for one of the %s", async (_name, session, stage, expected) => {
+  it("start states each blocker once before the rows are checked", async () => {
+    const session = { ...FIXTURE_INTAKE_MAPPING, reservedManifestId: FIXTURE_INTAKE_MANIFEST.intakeManifestId };
     const host = await mountWorkspace(session);
-    if (stage !== undefined) await openStage(host, stage);
-    assert.match(host.textContent ?? "", expected);
+    await openStage(host, "Start");
+    const blockers = intakeReadinessBlockers(session);
+    const text = (host.textContent ?? "").toLowerCase();
+    assert.ok(blockers.length > 0);
+    assert.deepEqual(blockers.map(blocker => text.split(blocker.toLowerCase()).length - 1), blockers.map(() => 1));
+  });
+
+  it.each(["Columns", "Rows", "Start"])("shows no internal identifier on %s", async stage => {
+    const host = await mountWorkspace(FIXTURE_INTAKE_MANIFEST);
+    await openStage(host, stage);
+    assert.equal(IDENTIFIERS.length, 5);
+    for (const identifier of IDENTIFIERS) assert.ok(!host.outerHTML.includes(identifier), identifier);
+  });
+
+  it("uses the singular for one rejected row left", async () => {
+    const host = await mountWorkspace({ ...withUnresolvedRow(FIXTURE_INTAKE_VALIDATED), reservedManifestId: FIXTURE_INTAKE_MANIFEST.intakeManifestId });
+    await openStage(host, "Start");
+    assert.match(host.textContent ?? "", /1 rejected row to fix or exclude/u);
   });
 });

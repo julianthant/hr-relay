@@ -69,5 +69,25 @@ export async function mountIntakeWorkspace(wire = FIXTURE_INTAKE_VALIDATED, opti
     assert.ok(element, `Missing ${text}: ${host.textContent}`);
     return element;
   };
-  return { host, button, calls, bodies, readUrls, render, get enqueued() { return enqueued; } };
+  const step = async (name: string) => {
+    const tab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(node => node.textContent === name);
+    assert.ok(tab, `Missing step ${name}`);
+    await flush(() => tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })));
+    assert.equal(tab.getAttribute("aria-selected"), "true");
+    return tab;
+  };
+  const tick = async (label: string) => {
+    const text = [...host.querySelectorAll("label")].find(node => node.textContent?.includes(label));
+    assert.ok(text, `Missing ${label}`);
+    await flush(() => text.click());
+  };
+  const type = async (name: string, value: string) => {
+    const input = host.querySelector<HTMLInputElement>(`input[name="${name}"]`);
+    assert.ok(input, `Missing ${name}`);
+    await flush(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  return { host, button, step, tick, type, calls, bodies, readUrls, render, get enqueued() { return enqueued; } };
 }

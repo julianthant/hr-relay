@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-const INTAKE_LIST_PAGE_SIZE = 10;
+const INTAKE_LIST_PAGE_SIZE = 50;
 
 export type IntakeListPage<T> = Readonly<{
   items: readonly T[];

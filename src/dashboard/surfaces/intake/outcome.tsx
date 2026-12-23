@@ -1,42 +1,30 @@
-import { Play } from "lucide-react";
+import { CircleAlert, Play } from "lucide-react";
+import type { ReactNode } from "react";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
-import { Banner, Button, Disclosure, KeyValueList, MetaLine, Switch } from "../../ds/ui.js";
-import { dsFocus, dsIcon, dsRadius, dsText } from "../../ds/theme/tokens.js";
+import { FailureNotice } from "../../ds/primitives/failure-notice.js";
+import { Button, Checkbox, PanelFooter, Switch } from "../../ds/ui.js";
+import { dsFocus, dsIcon, dsText } from "../../ds/theme/tokens.js";
+import { formatDayTime } from "../../lib/date-format.js";
 import { cn } from "../../lib/class-names.js";
-import { plural, shortHash } from "../shared/status/format.js";
-import {
-  holdStatusFocus, INTAKE_STATUS_COPY, intakeProblemView, intakeStatusAnnouncement, layoutFingerprint, layoutMetaItems, type CommandProblem,
-} from "./intake-model.js";
-import { INTAKE_REVIEW_COPY, intakeReadinessBlockers, startRunsLabel, type RejectionReviewEligibility } from "./intake-review-model.js";
-import { IdentifierPopover } from "./manifest.js";
+import { plural } from "../shared/status/format.js";
+import { holdStatusFocus, INTAKE_STATUS_COPY, intakeProblemView, intakeStatusAnnouncement, type CommandProblem } from "./intake-model.js";
+import { INTAKE_REVIEW_COPY, intakeReadinessBlockers, rejectionReviewLabel, startRunsLabel, type RejectionReviewEligibility } from "./intake-review-model.js";
+import type { IntakeStep } from "./intake-stage-model.js";
 
 type Recovery = Readonly<{ busy: boolean; waiting: boolean; onCheck: (() => void) | undefined; onReload: () => void }>;
 
-function ProblemBanner({ problem, recovery }: Readonly<{ problem: CommandProblem | null; recovery: Recovery }>) {
-  if (recovery.waiting) {
-    return <div><Button size="sm" variant="secondary" disabled>{INTAKE_STATUS_COPY.check}</Button></div>;
-  }
+function ProblemNotice({ problem, recovery }: Readonly<{ problem: CommandProblem | null; recovery: Recovery }>) {
+  if (recovery.waiting) return <div><Button size="sm" variant="secondary" disabled>{INTAKE_STATUS_COPY.check}</Button></div>;
   const awaitingResult = problem?.kind === "lost-reply" || problem?.kind === "unverified";
-  const shown: CommandProblem | null = recovery.onCheck !== undefined && !awaitingResult
-    ? { kind: "unverified", message: "" } : problem;
+  const shown: CommandProblem | null = recovery.onCheck !== undefined && !awaitingResult ? { kind: "unverified", message: "" } : problem;
   if (shown === null) return null;
   const view = intakeProblemView(shown);
-  const label = view.action === "check" ? INTAKE_STATUS_COPY.check : INTAKE_STATUS_COPY.reload;
   const run = view.action === "check" ? recovery.onCheck : recovery.onReload;
   const action = view.action === undefined || run === undefined ? undefined
-    : <Button size="sm" variant="secondary" disabled={recovery.busy} onClick={run}>{label}</Button>;
-  return (
-    <div data-intake-problem="" className="flex flex-col gap-[var(--ds-space-tight)]">
-      <Banner tone="warning" title={view.title} action={action}>
-        {view.body}
-        {view.facts.length > 0 && (
-          <Disclosure summary={INTAKE_STATUS_COPY.details}>
-            <KeyValueList items={view.facts} />
-          </Disclosure>
-        )}
-      </Banner>
-    </div>
-  );
+    : { label: view.action === "check" ? INTAKE_STATUS_COPY.check : INTAKE_STATUS_COPY.reload, disabled: recovery.busy, onClick: run };
+  return <div data-intake-problem="">
+    <FailureNotice whole sentence={view.reason === undefined ? view.title : `${view.title}: ${view.reason}`} detail={view.body} action={action} />
+  </div>;
 }
 
 export function IntakeCommandStatus({ problem, pending, reloading, readFailed, checkPending, onCheck, onReload }: Readonly<{
@@ -46,135 +34,94 @@ export function IntakeCommandStatus({ problem, pending, reloading, readFailed, c
   const waiting = checkPending && (pending === null || (problem?.kind !== "lost-reply" && problem?.kind !== "unverified"));
   const statusPending = pending ?? (checkPending ? "check" : null);
   const announcement = intakeStatusAnnouncement(statusPending, readFailed, reloading);
-  return (
-    <div
-      data-intake-status=""
-      tabIndex={-1}
-      className={cn(
-        "flex flex-col gap-[var(--ds-space-tight)]",
-        dsFocus,
-        announcement === undefined && problem === null && onCheck === undefined && "sr-only",
-      )}
-    >
-      <div className={cn(readFailed && cn(dsRadius.md, "flex items-center gap-[var(--ds-space-base)] border border-[color:var(--ds-border)] p-[var(--ds-space-cozy)]"))}>
-        <span role="status" className={cn(dsText.meta, "min-w-0 flex-1 text-[color:var(--ds-fg-muted)]")}>
-          {announcement !== undefined && <span key={announcement} ref={holdStatusFocus}>{announcement}</span>}
-        </span>
-        {readFailed && (
-          <Button size="sm" variant="secondary" disabled={pending !== null} onClick={onReload}>
-            {INTAKE_STATUS_COPY.retry}
-          </Button>
-        )}
-      </div>
-      <ProblemBanner problem={problem} recovery={{ busy: statusPending !== null || reloading, waiting, onCheck, onReload }} />
-    </div>
-  );
-}
-
-type DryRunControl = Readonly<{ supported: boolean; checked: boolean; onChange: (next: boolean) => void }>;
-type Confirmation = Readonly<{ confirmed: boolean; onConfirm: (next: boolean) => void }>;
-
-function OutcomeSummary({ session, blockers, rejectedRows }: Readonly<{ session: IntakeSessionWire; blockers: readonly string[]; rejectedRows: number }>) {
-  const validation = session.validation;
-  const fingerprint = layoutFingerprint(session);
-  return (
-    <span className="flex min-w-0 flex-col gap-[var(--ds-space-hair)]">
-      {validation.state === "validated" ? (
-        <span className="flex items-center gap-[var(--ds-space-snug)]">
-          <span className={cn(dsText.body, "font-medium text-[color:var(--ds-fg)]")}>
-            {`${String(validation.validRows)} of ${plural(session.rowCount, "row")} would run`}
-          </span>
-          <MetaLine
-            items={[
-              `${String(validation.unresolvedRows.length)} unresolved`,
-              `${String(rejectedRows)} in rejection history`,
-              `${String(validation.excluded.length)} excluded`,
-            ]}
-          />
-        </span>
-      ) : (
-        <span className={cn(dsText.body, "text-[color:var(--ds-fg-secondary)]")}>
-          {`Not ready: ${blockers.join(" and ")}.`}
-        </span>
-      )}
-      {validation.state === "validated" && blockers.length > 0 && (
-        <span className={cn(dsText.meta, "text-[color:var(--ds-status-waiting-fg)]")}>
-          {`Run is blocked: ${blockers.join("; ")}.`}
-        </span>
-      )}
-      <span className="flex items-center gap-[var(--ds-space-snug)]">
-        <MetaLine tone="faint" items={layoutMetaItems(session)} />
-        {fingerprint !== undefined && (
-          <IdentifierPopover
-            label="Show full layout ID"
-            title="Layout ID"
-            facts={[{ key: "layout", value: fingerprint }]}
-          />
-        )}
+  const quiet = announcement === undefined && problem === null && onCheck === undefined;
+  return <div data-intake-status="" tabIndex={-1} className={cn(
+    "mx-[var(--ds-space-loose)] mt-[var(--ds-space-cozy)] flex shrink-0 flex-col gap-[var(--ds-space-tight)]", dsFocus, quiet && "sr-only")}>
+    <div className="flex items-center gap-[var(--ds-space-base)]">
+      <span role="status" className={cn(dsText.body, "text-[color:var(--ds-fg-secondary)]")}>
+        {announcement !== undefined && <span key={announcement} ref={holdStatusFocus}>{announcement}</span>}
       </span>
-    </span>
-  );
+      {readFailed && <Button size="sm" variant="secondary" disabled={pending !== null} onClick={onReload}>{INTAKE_STATUS_COPY.retry}</Button>}
+    </div>
+    <ProblemNotice problem={problem} recovery={{ busy: statusPending !== null || reloading, waiting, onCheck, onReload }} />
+  </div>;
 }
 
-function ConfirmSwitch({ session, busy, blocked, confirmation }: Readonly<{ session: IntakeSessionWire; busy: boolean; blocked: boolean; confirmation: Confirmation }>) {
-  if (session.reviewBinding === undefined || session.state !== "validated") return null;
-  return <Switch checked={confirmation.confirmed} disabled={busy || blocked} className="!min-h-0 !w-auto !py-0"
-    label={session.rerun === undefined ? "I confirm this reviewed plan" : `I confirm comparison with ${shortHash(session.rerun.intakeManifestId)}`}
-    onCheckedChange={confirmation.onConfirm} />;
-}
-
-type ActionProps = Readonly<{
-  session: IntakeSessionWire; busy: boolean; pending: string | null; blocked: boolean; validationBlocked: boolean;
-  dryRun: DryRunControl; confirmation: Confirmation; onValidate: () => void; onRun: () => void;
+type Toggle = Readonly<{ checked: boolean; onChange: (next: boolean) => void }>;
+type FooterProps = Readonly<{
+  session: IntakeSessionWire; busy: boolean; pending: string | null; review: RejectionReviewEligibility; unchecked: number;
+  choices: Readonly<{ reviewed: Toggle; dryRun: Toggle & Readonly<{ supported: boolean }>; confirmed: Toggle }>;
+  actions: Readonly<{ goTo: (step: IntakeStep) => void; onValidate: () => void; onRun: () => void; onEnqueued: () => void }>;
 }>;
 
-function RunActions({ session, busy, pending, blocked, validationBlocked, dryRun, confirmation, onValidate, onRun }: ActionProps) {
-  const validation = session.validation;
-  const validated = validation.state === "validated";
-  const closed = session.state === "enqueued" || session.state === "discarded";
-  return <>
-    {dryRun.supported && (
-      <Switch label="Dry run" checked={dryRun.checked} disabled={busy} onCheckedChange={dryRun.onChange} className="!min-h-0 !w-auto !py-0" />
-    )}
-    <Button
-      variant="secondary"
-      loading={pending === "validate"}
-      disabled={busy || validationBlocked || closed}
-      onClick={onValidate}
-    >
-      {validated ? "Check rows again" : "Check rows"}
-    </Button>
-    <ConfirmSwitch session={session} busy={busy} blocked={blocked} confirmation={confirmation} />
-    <Button
-      variant="primary"
-      icon={<Play aria-hidden className={dsIcon.md} />}
-      loading={pending === "run"}
-      disabled={busy || !validated || !confirmation.confirmed || session.reviewBinding === undefined || blocked || closed}
-      onClick={onRun}
-    >
-      {validation.state === "validated" ? startRunsLabel(validation.validRows) : "Start runs"}
-    </Button>
-  </>;
+function Footer({ note, attention = false, children }: Readonly<{ note?: string; attention?: boolean; children?: ReactNode }>) {
+  return <PanelFooter className="min-h-[52px] flex-wrap gap-x-[var(--ds-space-section)] px-[var(--ds-space-loose)]">
+    <span className={cn(dsText.body, "flex min-w-0 flex-1 items-center gap-[var(--ds-space-snug)]", attention ? "text-[color:var(--ds-status-waiting-fg)]" : "text-[color:var(--ds-fg-muted)]")}>
+      {attention && <CircleAlert aria-hidden className={cn(dsIcon.sm, "shrink-0")} />}{note}
+    </span>
+    {children}
+  </PanelFooter>;
 }
 
-export function OutcomeBand({ session, busy, pending, rejectionReview, dryRun, confirmation, onValidate, onRun }: Readonly<{
-  session: IntakeSessionWire; busy: boolean; pending: string | null; rejectionReview: RejectionReviewEligibility;
-  dryRun: DryRunControl; confirmation: Confirmation; onValidate: () => void; onRun: () => void;
-}>) {
-  const validationBlocked = session.headerRowIndex === null || (session.bindings.length === 0 && session.constants.length === 0);
-  const blockers = [...intakeReadinessBlockers(session), ...(rejectionReview.kind === "required" && !rejectionReview.reviewed ? [INTAKE_REVIEW_COPY.unresolvedBlocker] : [])];
-  return (
-    <div
-      className={cn(
-        "sticky bottom-0 flex flex-wrap items-center gap-[var(--ds-space-base)]",
-        "border-t border-[color:var(--ds-border)] bg-[var(--ds-surface-1)]",
-        "px-[var(--ds-space-loose)] py-[var(--ds-space-base)]",
-      )}
-    >
-      <OutcomeSummary session={session} blockers={blockers} rejectedRows={rejectionReview.rejectedRows} />
-      <span className="flex-1" />
-      <RunActions session={session} busy={busy} pending={pending} blocked={blockers.length > 0} validationBlocked={validationBlocked}
-        dryRun={dryRun} confirmation={confirmation} onValidate={onValidate} onRun={onRun} />
-    </div>
-  );
+function CheckButton({ session, busy, pending, actions, again = false }: FooterProps & Readonly<{ again?: boolean }>) {
+  const blocked = session.headerRowIndex === null || (session.bindings.length === 0 && session.constants.length === 0);
+  return <Button variant={again ? "secondary" : "primary"} loading={pending === "validate"} disabled={busy || blocked} onClick={actions.onValidate}>
+    {again ? "Check rows again" : "Check rows"}
+  </Button>;
+}
+
+function sentence(blockers: readonly string[]): string {
+  const text = blockers.join("; ");
+  return `${text.slice(0, 1).toUpperCase()}${text.slice(1)}`;
+}
+
+function ColumnsFooter(props: FooterProps) {
+  const { session, actions } = props;
+  const missing = intakeReadinessBlockers(session).filter(blocker => blocker.endsWith("has no matched column") || blocker.endsWith("header row is chosen"));
+  return <Footer note={sentence(missing)} attention={missing.length > 0}>
+    {session.validation.state === "none" ? <CheckButton {...props} /> : <Button variant="primary" onClick={() => actions.goTo("rows")}>Continue</Button>}
+  </Footer>;
+}
+
+function RowsFooter(props: FooterProps) {
+  const { session, busy, review, unchecked, choices, actions } = props;
+  const { validation } = session;
+  if (validation.state === "none") return <Footer note={unchecked === 0 ? undefined : `${plural(unchecked, "row")} changed since the last check`}><CheckButton {...props} /></Footer>;
+  const unresolved = validation.unresolvedRows.length;
+  const ready = `${String(validation.validRows)} of ${plural(session.rowCount, "row")} ready`;
+  return <Footer note={unresolved === 0 ? ready : `${ready} · ${String(unresolved)} to fix or exclude`}>
+    {review.kind === "required" && <Checkbox checked={review.reviewed} disabled={busy} label={rejectionReviewLabel(review.rejectedRows)}
+      onCheckedChange={next => choices.reviewed.onChange(next === true)} />}
+    <CheckButton {...props} again />
+    <Button variant="primary" disabled={unresolved > 0 || validation.validRows === 0 || (review.kind === "required" && !review.reviewed)} onClick={() => actions.goTo("start")}>Continue</Button>
+  </Footer>;
+}
+
+function StartFooter({ session, busy, pending, review, choices, actions }: FooterProps) {
+  const { validation, rerun } = session;
+  const { dryRun, confirmed } = choices;
+  if (session.reservedManifestId === undefined) return <Footer />;
+  const open = intakeReadinessBlockers(session);
+  const blockers = open.length === 0 && review.kind === "required" && !review.reviewed ? [INTAKE_REVIEW_COPY.unresolvedBlocker] : open;
+  const blocked = blockers.length > 0;
+  const notes = blockers.filter(blocker => blocker !== INTAKE_REVIEW_COPY.uncheckedBlocker);
+  return <Footer note={sentence(notes)} attention={notes.length > 0}>
+    {dryRun.supported && <Switch label="Dry run" checked={dryRun.checked} disabled={busy} onCheckedChange={dryRun.onChange} className="!min-h-0 !w-auto !py-0" />}
+    {session.reviewBinding !== undefined && <Checkbox checked={confirmed.checked} disabled={busy || blocked}
+      label={rerun === undefined ? "I confirm this reviewed plan" : `I confirm the comparison with the import from ${formatDayTime(rerun.createdAt)}`}
+      onCheckedChange={next => confirmed.onChange(next === true)} />}
+    <Button variant="primary" icon={<Play aria-hidden className={dsIcon.md} />} loading={pending === "run"}
+      disabled={busy || validation.state === "none" || !confirmed.checked || session.reviewBinding === undefined || blocked} onClick={actions.onRun}>
+      {validation.state === "validated" ? startRunsLabel(validation.validRows) : "Start runs"}
+    </Button>
+  </Footer>;
+}
+
+const STEP_FOOTER = { columns: ColumnsFooter, rows: RowsFooter, start: StartFooter } as const;
+
+export function StepFooter({ step, ...props }: FooterProps & Readonly<{ step: IntakeStep }>) {
+  if (props.session.state === "discarded") return <Footer note="This session was discarded" attention />;
+  if (props.session.state === "enqueued") return <Footer><Button variant="primary" onClick={props.actions.onEnqueued}>Show the runs</Button></Footer>;
+  const View = STEP_FOOTER[step];
+  return <View {...props} />;
 }

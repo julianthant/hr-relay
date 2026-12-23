@@ -295,7 +295,7 @@ describe("mounted Intake shares retained executor attempts", () => {
         workflowLabel: "Fixture workflow", actorId: ACTOR, supportsDryRun: true,
         sessionId: session.intakeSessionId, onClose: () => undefined, onEnqueued: () => undefined,
       }) }) }) }));
-    const suggested = () => [...host.querySelectorAll("button")].filter(button => button.textContent === "Use it");
+    const suggested = () => [...host.querySelectorAll("button")].filter(button => button.textContent?.startsWith("Use ") === true);
     assert.equal(suggested().length, 2);
     await act(async () => { suggested()[1].click(); });
     assert.deepEqual(suggested().map(button => button.getAttribute("aria-busy")), [null, "true"]);

@@ -38,18 +38,6 @@ async function bind(authority: Authority, session: IntakeSessionWire, targetFiel
   });
 }
 
-async function priorManifest(authority: Authority) {
-  let session = (await authority.upload()).session;
-  session = await bind(authority, session, "emplId", 0);
-  session = await bind(authority, session, "effectiveDate", 1);
-  session = await send(authority, session, "exclude-intake-row", { sourceRow: 2, reason: "Synthetic invalid row" });
-  session = await send(authority, session, "validate-intake");
-  session = await send(authority, session, "enqueue-intake-manifest", { dryRun: false, reviewBinding: session.reviewBinding });
-  assert.ok(session.intakeManifestId);
-  authority.clock.advanceWall(1_000);
-  return session.intakeManifestId;
-}
-
 async function receiptAt(authority: Authority, url: string): Promise<Receipt> {
   const receipt = IntakeCommandResultWireSchema.parse(await (await authority.app.request(url)).json());
   assert.ok(receipt.state === "recorded");
@@ -62,11 +50,11 @@ function assertReceiptMismatch(session: IntakeSessionWire, receipt: Receipt) {
   assert.deepEqual(outcome.cause.cause, { state: "mismatch", evidence: { session, reply: receipt.result } });
 }
 
-it("releases an audited stale comparison to Reload and keeps edits locked through a failed read", async () => {
+it("releases an audited stale check to Reload and keeps edits locked through a failed read", async () => {
   const authority = await createIntakeAuthority();
   authorities.push(authority);
-  const comparisonManifestId = await priorManifest(authority);
-  const firstView = (await authority.upload("Employee ID#,Effective Date,Dept\n10456712,07/01/2026,Housing\n")).session;
+  const uploaded = (await authority.upload("Employee ID#,Effective Date,Dept\n10456712,07/01/2026,Housing\n")).session;
+  const firstView = await bind(authority, uploaded, "emplId", 0);
   let result: unknown;
   const workspace = await mountIntakeWorkspace(firstView, {
     nowIso: authority.clock.now().toISOString(),
@@ -79,23 +67,11 @@ it("releases an audited stale comparison to Reload and keeps edits locked throug
       return authority.app.request(url);
     },
   });
-  const latest = await bind(authority, firstView, "emplId", 0);
-  const tab = [...workspace.host.querySelectorAll('[role="tab"]')].find(node => node.textContent === "Rerun diff");
-  assert.ok(tab instanceof HTMLButtonElement);
-  await flush(() => tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })));
-  assert.equal(tab.getAttribute("aria-selected"), "true");
-  const label = [...workspace.host.querySelectorAll("label")].find(value => value.textContent === "Earlier plan ID");
-  const input = label?.control;
-  assert.ok(input instanceof HTMLInputElement);
-  await flush(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, comparisonManifestId);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await flush(() => workspace.button("Compare import").click());
+  const latest = await bind(authority, firstView, "effectiveDate", 1);
+  await flush(() => workspace.button("Check rows").click());
   const sent = IntakeCommandRequestSchema.parse(workspace.calls[0]);
-  assert.ok(sent.type === "inspect-intake");
+  assert.ok(sent.type === "validate-intake");
   assert.deepEqual(sent.target, { intakeSessionId: firstView.intakeSessionId, expectedVersion: firstView.expectedVersion });
-  assert.deepEqual(sent.payload, { comparisonManifestId });
   const reply = CommandResultSchema.parse(result);
   assert.ok(reply.state === "conflict");
   assert.equal(reply.currentVersion, latest.expectedVersion);
@@ -108,11 +84,11 @@ it("releases an audited stale comparison to Reload and keeps edits locked throug
   const receipt = await receiptAt(authority, receiptUrl);
   assert.deepEqual(receipt, { state: "recorded", request: { ...sent, requestedAt: receipt.request.requestedAt }, result: reply, appliedVersion: null });
   assert.equal(workspace.host.textContent?.includes("Check what happened"), false);
-  assert.equal(workspace.button("Compare import").disabled, true);
+  assert.equal(workspace.button("Check rows").disabled, true);
   await flush(() => workspace.button("Reload the session").click());
-  assert.equal(workspace.button("Compare import").disabled, true);
+  assert.equal(workspace.button("Check rows").disabled, true);
   await flush(() => workspace.button("Retry reading the session").click());
-  assert.equal(workspace.button("Compare import").disabled, false);
+  assert.equal(workspace.button("Check rows").disabled, false);
   assert.deepEqual(workspace.readUrls, [sessionUrl, receiptUrl, sessionUrl, sessionUrl]);
   assert.equal(workspace.calls.length, 1);
   assert.equal(workspace.enqueued, 0);

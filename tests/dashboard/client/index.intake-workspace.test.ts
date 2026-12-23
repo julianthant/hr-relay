@@ -5,7 +5,7 @@ import { IntakeCommandResultWireSchema } from "../../../src/models/dashboard/wor
 import { IntakeCommandRequestSchema, CommandResultSchema } from "../../../src/rules/commands/commands.js";
 import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
 import { DashboardDayWireSchema } from "../../../src/models/dashboard/projection.js";
-import { FIXTURE_INTAKE_VALIDATED } from "../../support/fixtures/dashboard/fixture-intake.js";
+import { FIXTURE_INTAKE_MANIFEST, FIXTURE_INTAKE_VALIDATED } from "../../support/fixtures/dashboard/fixture-intake.js";
 import { createIntakeAuthority } from "../../support/fixtures/dashboard/fixture-intake-authority.js";
 import { INTAKE_FIXTURE_WORKFLOW_ID } from "../../support/fixtures/intake-workflow-fixture.js";
 
@@ -17,22 +17,32 @@ afterEach(async () => {
   for (const authority of authorities.splice(0)) await authority.close();
 });
 
-it("acknowledging rejection history cannot enable unresolved rows", async () => {
-  const h = await mount(); const checkbox = [...h.host.querySelectorAll<HTMLElement>('[role="switch"]')].find(node => node.closest("label")?.textContent?.includes("I have read")); assert.ok(checkbox);
-  await flush(() => checkbox.click()); assert.equal(h.button(`Start ${String(FIXTURE_INTAKE_VALIDATED.validation.state === "validated" ? FIXTURE_INTAKE_VALIDATED.validation.validRows : 0)} runs`).disabled, true);
-  assert.match(h.host.textContent ?? "", /unresolved/);
+it("asks for the rejected rows to be read before Start, even when every one is settled", async () => {
+  if (FIXTURE_INTAKE_VALIDATED.validation.state !== "validated") throw new Error("fixture validation absent");
+  const h = await mount({ ...readyWire(), validation: { ...FIXTURE_INTAKE_VALIDATED.validation, unresolvedRows: [] } });
+  assert.equal(h.button("Continue").disabled, true);
+  await h.step("Start");
+  assert.match(h.host.textContent ?? "", /Rejected rows not read/u);
+  await h.step("Rows");
+  await h.tick("I have read");
+  await flush(() => h.button("Continue").click());
+  assert.equal(h.button("Start 3 runs").disabled, true);
+  await h.tick("I confirm");
+  assert.equal(h.button("Start 3 runs").disabled, false);
 });
 it("zero valid rows stay blocked even without rejection history", async () => {
-  assert.equal(FIXTURE_INTAKE_VALIDATED.validation.state, "validated");
   if (FIXTURE_INTAKE_VALIDATED.validation.state !== "validated") throw new Error("fixture validation absent");
-  const h = await mount({ ...FIXTURE_INTAKE_VALIDATED, validation: { ...FIXTURE_INTAKE_VALIDATED.validation, validRows: 0, unresolvedRows: [], rejected: [], excluded: [] } });
+  const h = await mount({ ...readyWire(), validation: { ...FIXTURE_INTAKE_VALIDATED.validation, validRows: 0, unresolvedRows: [], rejected: [], excluded: [] } });
+  assert.equal(h.button("Continue").disabled, true);
+  await h.step("Start");
   assert.equal(h.button("Start 0 runs").disabled, true);
 });
 it("a failed correction preserves the editor draft", async () => {
-  const h = await mount(); await flush(() => h.button("Fix cell").click());
+  const h = await mount();
+  await flush(() => h.button("Fix").click());
   const input = h.host.querySelector<HTMLInputElement>('input[name="intake-corrected-value"]'); assert.ok(input);
   await flush(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "10456712"); input.dispatchEvent(new Event("input", { bubbles: true })); });
-  await flush(() => h.button("Save and recheck").click());
+  await flush(() => h.button("Save").click());
   assert.equal(h.calls.length, 1); assert.equal(input.value, "10456712"); assert.equal(input.isConnected, true);
 });
 
@@ -79,14 +89,14 @@ it.each([false, true])("retries a failed conflict read with the correction draft
     button.focus();
     await flush(() => button.click());
   };
-  await press(h.button("Fix cell"));
+  await press(h.button("Fix"));
   const input = h.host.querySelector<HTMLInputElement>('input[name="intake-corrected-value"]');
   assert.ok(input);
   await flush(() => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "10456712");
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  const save = h.button("Save and recheck");
+  const save = h.button("Save");
   await press(save);
   assert.equal(save.disabled, true);
   assert.equal(h.button("Check rows again").disabled, true);
@@ -135,7 +145,10 @@ it.each([false, true])("retries a failed conflict read with the correction draft
 
 function readyWire() {
   if (FIXTURE_INTAKE_VALIDATED.validation.state !== "validated") throw new Error("fixture validation absent");
-  return { ...FIXTURE_INTAKE_VALIDATED, reviewBinding: FingerprintSchema.parse("a".repeat(64)), validation: { ...FIXTURE_INTAKE_VALIDATED.validation, unresolvedRows: [], rejected: [], validRows: 2 } };
+  return {
+    ...FIXTURE_INTAKE_VALIDATED, reservedManifestId: FIXTURE_INTAKE_MANIFEST.intakeManifestId, reviewBinding: FingerprintSchema.parse("a".repeat(64)),
+    validation: { ...FIXTURE_INTAKE_VALIDATED.validation, unresolvedRows: [], rejected: [], validRows: 2 },
+  };
 }
 async function readyAuthority() {
   const authority = await createIntakeAuthority(); authorities.push(authority);
@@ -155,7 +168,8 @@ async function readyAuthority() {
   return { authority, wire: await authority.intake.read(session.intakeSessionId) };
 }
 async function confirm(h: Awaited<ReturnType<typeof mount>>) {
-  const checkbox = [...h.host.querySelectorAll<HTMLElement>('[role="switch"]')].find(node => node.closest("label")?.textContent?.includes("I confirm")); assert.ok(checkbox); await flush(() => checkbox.click());
+  await h.step("Start");
+  await h.tick("I confirm");
 }
 it("requires explicit confirmation, then guards duplicate clicks and reads the exact receipt after a lost reply", async () => {
   const { authority, wire } = await readyAuthority();
@@ -164,7 +178,10 @@ it("requires explicit confirmation, then guards duplicate clicks and reads the e
     if (n === 1) throw new Error("lost response");
     return response;
   }, read: async (_count, url) => authority.app.request(url) });
-  assert.equal(h.button("Start 2 runs").disabled, true); await confirm(h); assert.equal(h.button("Start 2 runs").disabled, false);
+  await h.step("Start");
+  assert.equal(h.button("Start 2 runs").disabled, true);
+  await confirm(h);
+  assert.equal(h.button("Start 2 runs").disabled, false);
   await flush(() => { h.button("Start 2 runs").click(); h.button("Start 2 runs").click(); });
   assert.equal(h.calls.length, 1); assert.equal(h.button("Start 2 runs").disabled, true);
   const minted = authority.mintedIds;
@@ -222,13 +239,15 @@ it("after an applied response, recovery reads the exact journaled command and re
 it("a served required target without a binding stays visible and blocks Start", async () => {
   const base = readyWire(); const target = base.targets[0];
   const h = await mount({ ...base, targets: [{ ...target, required: true }], bindings: [], constants: [] });
+  await h.step("Start");
   assert.ok(h.host.textContent?.includes(`${target.label} has no matched column`));
   assert.equal(h.button("Start 2 runs").disabled, true);
 });
 
 it("rejection row actions name their row and Cancel returns focus to the opener", async () => {
   const h = await mount();
-  const fix = h.host.querySelector<HTMLButtonElement>('button[aria-label^="Fix cell, row "]'); assert.ok(fix, "Fix cell must name its row");
+  const fix = h.host.querySelector<HTMLButtonElement>('button[aria-label^="Fix row "]');
+  assert.ok(fix, "Fix must name its row");
   await flush(() => fix.click());
   await flush(() => h.button("Cancel").click());
   assert.equal(document.activeElement === fix, true);
@@ -274,7 +293,7 @@ it("restores a retained lost reply in the remounted intake workspace and checks 
   assert.equal(oldCheck.isConnected, false);
   await h.render();
 
-  const announcement = h.host.querySelector('[data-intake-problem] [role="status"]');
+  const announcement = h.host.querySelector('[data-intake-problem] [role="alert"]');
   assert.match(announcement?.textContent ?? "", /May or may not be saved/u);
   assert.doesNotMatch(h.host.textContent ?? "", /Synthetic private delivery detail/u);
   assert.equal(h.button("Check rows again").disabled, true);
@@ -358,7 +377,7 @@ it("offers a session reload when intake validation was saved and superseded", as
   await flush(() => h.button("Check rows again").click());
   assert.match(h.host.textContent ?? "", /Saved, but the session changed again/u);
   assert.equal(h.host.textContent?.includes("Check what happened"), false);
-  assert.equal(h.button("Fix cell").disabled, true);
+  assert.equal(h.button("Fix").disabled, true);
   assert.equal(h.button("Check rows again").disabled, true);
   await flush(() => h.button("Check rows again").click());
   assert.equal(h.calls.length, 1);
@@ -367,7 +386,7 @@ it("offers a session reload when intake validation was saved and superseded", as
   assert.equal(h.readUrls.length, 3);
   assert.ok(h.readUrls.every(url => url === h.readUrls[0]));
   assert.equal(h.button("Check rows again").disabled, false);
-  assert.equal(h.button("Fix cell").disabled, false);
+  assert.equal(h.button("Fix").disabled, false);
 });
 
 it("reports when intake validation was never sent and offers no receipt check", async () => {

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { columnLabel, headerReasonSentence, lockReason } from "../../../../src/dashboard/surfaces/intake/intake-model.js";
-import { rejectRawText } from "../../../../src/dashboard/surfaces/intake/intake-review-model.js";
+import { columnLabel, headerMissingText, lockReason, rejectRawText } from "../../../../src/dashboard/surfaces/intake/intake-model.js";
 import {
   FIXTURE_INTAKE_MANIFEST,
   FIXTURE_INTAKE_MAPPING,
@@ -16,12 +15,10 @@ describe("Intake stage text", () => {
     assert.equal(lockReason({ ...FIXTURE_INTAKE_MAPPING, state: "discarded" }, true), "This session was discarded.");
   });
 
-  it("explains why the header row is settled or still needs a choice", () => {
-    assert.equal(headerReasonSentence("preselected", 1), "Chosen by Relay.");
-    assert.equal(headerReasonSentence("no-confident-candidate", 0), "Chosen by you.");
-    assert.equal(headerReasonSentence("no-rows", null), "This sheet has no filled rows.");
-    assert.equal(headerReasonSentence("ambiguous-candidates", null), "Pick the row with the column names.");
-    assert.equal(headerReasonSentence("no-confident-candidate", null), "Pick the row with the column names.");
+  it("says what is missing while no header row is settled", () => {
+    assert.equal(headerMissingText("no-rows"), "This sheet has no filled rows");
+    assert.equal(headerMissingText("ambiguous-candidates"), "Choose the header row");
+    assert.equal(headerMissingText("no-confident-candidate"), "Choose the header row");
   });
 
   it("names columns using the header, a duplicate ordinal, or the blank placeholder", () => {
@@ -39,11 +36,11 @@ describe("Intake stage text", () => {
     const cell = validation.rejected.find((reject) => reject.kind === "cell-coercion");
     assert.ok(cell !== undefined);
     const { classification } = cell.raw;
-    assert.equal(rejectRawText(cell), "In the file: 10-4567");
-    assert.equal(rejectRawText({ ...cell, raw: { state: "allowed", classification, transform: "allow", value: "" } }), "In the file: empty");
-    assert.equal(rejectRawText({ ...cell, raw: { state: "allowed", classification, transform: "allow", value: { a: 1 } } }), "In the file: a value with several parts");
-    assert.equal(rejectRawText({ ...cell, raw: { state: "redacted", classification, transform: "drop" } }), `In the file: hidden (${classification})`);
-    assert.equal(rejectRawText({ ...cell, raw: { state: "transformed", classification, transform: "last4", value: "4567" } }), "In the file: 4567 (last4)");
+    assert.equal(rejectRawText(cell), "10-4567");
+    assert.equal(rejectRawText({ ...cell, raw: { state: "allowed", classification, transform: "allow", value: "" } }), "Empty");
+    assert.equal(rejectRawText({ ...cell, raw: { state: "allowed", classification, transform: "allow", value: { a: 1 } } }), "A value with several parts");
+    assert.equal(rejectRawText({ ...cell, raw: { state: "redacted", classification, transform: "drop" } }), `Hidden (${classification})`);
+    assert.equal(rejectRawText({ ...cell, raw: { state: "transformed", classification, transform: "last4", value: "4567" } }), "4567 (last4)");
   });
 
   it("omits the raw-cell text for a rejection without a source cell", () => {

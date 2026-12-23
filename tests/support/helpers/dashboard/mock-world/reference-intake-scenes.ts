@@ -13,12 +13,9 @@ export const SCENES: readonly ReferenceScene[] = [
   { id: "intake-rerun", route: { day: FIXTURE_DAY, intake: FIXTURE_INTAKE_IDS.rerun } }];
 export const ANCHORS: SceneAnchors = {
   "intake-rerun": async (page) => {
-    const rerunTab = page.getByRole("tab", { name: "Rerun diff" });
-    await rerunTab.click();
-    await expect(rerunTab).toHaveAttribute("aria-selected", "true");
-    await expect(page.getByText(
-      "This plan differs from the earlier import.",
-      { exact: true },
-    )).toBeVisible();
-    await expect(page.getByRole("table", { name: "Changed input hashes" })).toBeVisible();
+    const startStep = page.getByRole("tab", { name: "Start" });
+    await startStep.click();
+    await expect(startStep).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("heading", { name: /^Earlier import, / })).toBeVisible();
+    await expect(page.getByRole("table", { name: "Rows that differ from the earlier import" })).toBeVisible();
   }};

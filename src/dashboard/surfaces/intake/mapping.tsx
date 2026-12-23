@@ -1,232 +1,72 @@
 import { Table2 } from "lucide-react";
-import { useMemo, useState } from "react";
-import type { z } from "zod";
-import type { ColumnBindingSchema } from "../../../models/intake/mapping.js";
-import type { IntakeTargetSchema } from "../../../models/intake/projection.js";
-import type { SuggestionSchema } from "../../../models/intake/suggestions.js";
+import { useState } from "react";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
-import {
-  Badge,
-  Button,
-  EmptyState,
-  LockedValue,
-  MetaLine,
-  Select,
-  Table,
-  TBody,
-  TD,
-  TH,
-  THead,
-  TR,
-} from "../../ds/ui.js";
+import { Button, EmptyState, LockedValue, Select, Table, TBody, TD, TH, THead, TR } from "../../ds/ui.js";
 import { dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
-import { columnLabel, lockReason, sourceLabel, suggestionProposalText, type DetectedColumn } from "./intake-model.js";
+import { columnLabel, headerMissingText, lockReason, sourceLabel, type DetectedColumn } from "./intake-model.js";
 
-type ColumnBinding = z.infer<typeof ColumnBindingSchema>;
-type IntakeTarget = z.infer<typeof IntakeTargetSchema>;
-type Suggestion = z.infer<typeof SuggestionSchema>;
+type IntakeTarget = IntakeSessionWire["targets"][number];
+type GridProps = Readonly<{
+  session: IntakeSessionWire; busy: boolean; pending: string | null; onConfirm: (targetFieldId: string, sourceColumnId: string) => void;
+}>;
 
-export function MappingGrid({
-  session,
-  busy,
-  pending,
-  onConfirm,
-}: {
-  session: IntakeSessionWire;
-  busy: boolean;
-  pending: string | null;
-  onConfirm: (targetFieldId: string, sourceColumnId: string) => void;
-}) {
-  const bindingOf = useMemo(
-    () => new Map<string, ColumnBinding>(session.bindings.map((binding) => [binding.targetFieldId, binding])),
-    [session.bindings],
-  );
-  const columnOf = useMemo(
-    () => new Map<string, DetectedColumn>(session.columns.map((column) => [column.sourceColumnId, column])),
-    [session.columns],
-  );
-  const suggestionsFor = useMemo(() => {
-    const grouped = new Map<string, Suggestion[]>();
-    for (const suggestion of session.suggestions) {
-      grouped.set(suggestion.targetFieldId, [...(grouped.get(suggestion.targetFieldId) ?? []), suggestion]);
-    }
-    return grouped;
-  }, [session.suggestions]);
-
-  if (session.headerFingerprint === null) {
-    return (
-      <EmptyState
-        icon={<Table2 aria-hidden className={dsIcon.lg} />}
-        title="Choose the header row first"
-      />
-    );
-  }
-
-  const pickerLock = lockReason(session, busy);
-  const locked = pickerLock !== undefined;
-
-  return (
-    <div className="overflow-x-auto">
-      <Table label={`Column mapping for ${sourceLabel(session)}`}>
-        <THead>
-          <TR>
-            <TH>Field</TH>
-            <TH>Column in your file</TH>
-            <TH>Suggested column</TH>
-          </TR>
-        </THead>
-        <TBody>
-          {session.targets.map((target) => {
-            const binding = bindingOf.get(target.targetFieldId);
-            const bound = binding === undefined ? undefined : columnOf.get(binding.sourceColumnId);
-            const proposals = (suggestionsFor.get(target.targetFieldId) ?? [])
-              .filter((suggestion) => suggestion.sourceColumnId !== binding?.sourceColumnId);
-            return (
-              <TR key={target.targetFieldId}>
-                <TD className="align-top">
-                  <TargetCell target={target} />
-                </TD>
-                <TD className="align-top">
-                  <BoundColumnCell
-                    target={target}
-                    bound={bound}
-                    columns={session.columns}
-                    locked={pickerLock}
-                    onPick={(sourceColumnId) => onConfirm(target.targetFieldId, sourceColumnId)}
-                  />
-                </TD>
-                <TD className="align-top">
-                  <SuggestionCell
-                    fieldLabel={target.label}
-                    proposals={proposals}
-                    columnOf={columnOf}
-                    locked={locked}
-                    accepting={pending === `bind:${target.targetFieldId}`}
-                    onAccept={(sourceColumnId) => onConfirm(target.targetFieldId, sourceColumnId)}
-                  />
-                </TD>
-              </TR>
-            );
-          })}
-        </TBody>
-      </Table>
-    </div>
-  );
+function ColumnPicker({ target, bound, columns, locked, onPick }: Readonly<{
+  target: IntakeTarget; bound: DetectedColumn | undefined; columns: readonly DetectedColumn[]; locked: string | undefined; onPick: (sourceColumnId: string) => void;
+}>) {
+  if (locked !== undefined) return <LockedValue value={bound === undefined ? "Not matched" : columnLabel(bound)} reason={locked} />;
+  return <Select aria-label={`Source column for ${target.label}`} value={bound?.sourceColumnId ?? ""}
+    onChange={event => { if (event.currentTarget.value !== "") onPick(event.currentTarget.value); }}>
+    <option value="">Not matched</option>
+    {columns.map(column => <option key={column.sourceColumnId} value={column.sourceColumnId}>{columnLabel(column)}</option>)}
+  </Select>;
 }
 
-function TargetCell({ target }: { target: IntakeTarget }) {
-  return (
-    <span className="flex flex-col">
-      <span className="flex items-baseline gap-[var(--ds-space-snug)]">
-        <span className={cn(dsText.ui, "font-medium text-[color:var(--ds-fg)]")}>{target.label}</span>
-        {target.required && <Badge tone="warning">Required</Badge>}
-      </span>
-    </span>
-  );
-}
-
-function BoundColumnCell({
-  target,
-  bound,
-  columns,
-  locked,
-  onPick,
-}: {
-  target: IntakeTarget;
-  bound: DetectedColumn | undefined;
-  columns: readonly DetectedColumn[];
-  locked: string | undefined;
-  onPick: (sourceColumnId: string) => void;
-}) {
-  return (
-    <span className="flex min-w-[var(--ds-w-member-detail)] flex-col gap-[var(--ds-space-tight)]">
-      {locked === undefined ? (
-        <Select
-          aria-label={`Source column for ${target.label}`}
-          value={bound?.sourceColumnId ?? ""}
-          onChange={(event) => {
-            const next = event.currentTarget.value;
-            if (next.length === 0) return;
-            onPick(next);
-          }}
-        >
-          <option value="">Not matched</option>
-          {columns.map((column) => (
-            <option key={column.sourceColumnId} value={column.sourceColumnId}>
-              {columnLabel(column)}
-            </option>
-          ))}
-        </Select>
-      ) : <LockedValue value={bound === undefined ? "Not matched" : columnLabel(bound)} reason={locked} />}
-      {bound !== undefined && bound.samples.length > 0 && (
-        <span className={cn(dsText.meta, dsText.nums, "text-[color:var(--ds-fg-muted)]")}>
-          {bound.samples.slice(0, 3).join(" · ")}
-        </span>
-      )}
-    </span>
-  );
-}
-
-function SuggestionCell({
-  fieldLabel,
-  proposals,
-  columnOf,
-  locked,
-  accepting,
-  onAccept,
-}: {
-  fieldLabel: string;
-  proposals: readonly Suggestion[];
-  columnOf: ReadonlyMap<string, DetectedColumn>;
-  locked: boolean;
-  accepting: boolean;
-  onAccept: (sourceColumnId: string) => void;
-}) {
+function SuggestedColumns({ field, columns, locked, accepting, onAccept }: Readonly<{
+  field: string; columns: readonly DetectedColumn[]; locked: boolean; accepting: boolean; onAccept: (sourceColumnId: string) => void;
+}>) {
   const [pressed, setPressed] = useState<string>();
-  if (proposals.length === 0) {
-    return <span className={cn(dsText.meta, "text-[color:var(--ds-fg-faint)]")}>No suggestion</span>;
+  return <span className="flex flex-wrap gap-[var(--ds-space-tight)]">
+    {columns.map(column => <Button key={column.sourceColumnId} size="sm" variant="outline" disabled={locked}
+      loading={accepting && pressed === column.sourceColumnId} aria-label={`Use ${columnLabel(column)} for ${field}`}
+      onClick={() => {
+        setPressed(column.sourceColumnId);
+        onAccept(column.sourceColumnId);
+      }}>
+      {`Use ${columnLabel(column)}`}
+    </Button>)}
+  </span>;
+}
+
+function MappingRow({ target, session, busy, pending, onConfirm }: GridProps & Readonly<{ target: IntakeTarget }>) {
+  const columnOf = (id: string | undefined) => session.columns.find(column => column.sourceColumnId === id);
+  const bound = columnOf(session.bindings.find(binding => binding.targetFieldId === target.targetFieldId)?.sourceColumnId);
+  const suggested = session.suggestions.flatMap(suggestion =>
+    suggestion.targetFieldId === target.targetFieldId ? columnOf(suggestion.sourceColumnId) ?? [] : []);
+  const locked = lockReason(session, busy);
+  const pick = (sourceColumnId: string) => onConfirm(target.targetFieldId, sourceColumnId);
+  return <TR>
+    <TD className={cn(dsText.ui, "text-[color:var(--ds-fg)]")}>
+      {target.label}
+      {target.required && <span className={cn(dsText.body, "ml-[var(--ds-space-base)]",
+        bound === undefined ? "text-[color:var(--ds-status-waiting-fg)]" : "text-[color:var(--ds-fg-muted)]")}>Required</span>}
+    </TD>
+    <TD><ColumnPicker target={target} bound={bound} columns={session.columns} locked={locked} onPick={pick} /></TD>
+    <TD className="truncate">
+      {bound === undefined
+        ? <SuggestedColumns field={target.label} columns={suggested} locked={locked !== undefined} accepting={pending === `bind:${target.targetFieldId}`} onAccept={pick} />
+        : bound.samples.slice(0, 3).join(" · ")}
+    </TD>
+  </TR>;
+}
+
+export function MappingGrid(props: GridProps) {
+  const { session } = props;
+  if (session.headerFingerprint === null) {
+    return <EmptyState icon={<Table2 aria-hidden className={dsIcon.lg} />} title={headerMissingText(session.headerDiscoveryReason)} />;
   }
-  return (
-    <span className="flex flex-col gap-[var(--ds-space-tight)]">
-      {proposals.map((proposal) => {
-        const column = columnOf.get(proposal.sourceColumnId);
-        return (
-          <span
-            key={proposal.sourceColumnId}
-            className={cn(
-              "flex flex-col gap-[var(--ds-space-hair)] rounded-[var(--ds-radius-md)]",
-              "border border-dashed border-[color:var(--ds-recess-border)] bg-[var(--ds-recess-bg)]",
-              "px-[var(--ds-space-base)] py-[var(--ds-space-tight)]",
-            )}
-          >
-            <span className="flex items-center gap-[var(--ds-space-snug)]">
-              <span className={cn(dsText.body, "min-w-0 flex-1 truncate text-[color:var(--ds-recess-fg)]")}>
-                {column === undefined ? proposal.sourceColumnId : columnLabel(column)}
-              </span>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={locked}
-                loading={accepting && pressed === proposal.sourceColumnId}
-                onClick={() => {
-                  setPressed(proposal.sourceColumnId);
-                  onAccept(proposal.sourceColumnId);
-                }}
-                aria-label={`Use it: ${column === undefined ? proposal.sourceColumnId : columnLabel(column)} for ${fieldLabel}`}
-              >
-                Use it
-              </Button>
-            </span>
-            <MetaLine
-              items={[
-                suggestionProposalText(proposal),
-                proposal.ambiguous ? "Another column fits equally well. Check both." : undefined,
-              ]}
-            />
-          </span>
-        );
-      })}
-    </span>
-  );
+  return <Table label={`Columns in ${sourceLabel(session)}`} layout="fixed">
+    <THead><TR><TH className="w-1/4">Field</TH><TH className="w-1/3">Column</TH><TH>In the file</TH></TR></THead>
+    <TBody>{session.targets.map(target => <MappingRow key={target.targetFieldId} target={target} {...props} />)}</TBody>
+  </Table>;
 }

@@ -1,43 +1,30 @@
-
 import assert from "node:assert/strict";
 import { describe,it } from "vitest";
-import { headerCandidateOptionLabel, layoutFingerprint, layoutMetaItems, suggestionProposalText } from "../../../../src/dashboard/surfaces/intake/intake-model.js";
+import { headerCandidateOptionLabel, REJECT_KIND_LABEL } from "../../../../src/dashboard/surfaces/intake/intake-model.js";
 import {
-  correctionEditorLabel, correctionText, exclusionEditorLabel, INTAKE_REVIEW_CONTROL_NAMES, INTAKE_REVIEW_COPY,
-  REJECT_KIND_LABEL, rejectionReviewEligibility, rejectionReviewLabel, startRunsLabel,
+  correctionEditorLabel, exclusionEditorLabel, INTAKE_REVIEW_CONTROL_NAMES, INTAKE_REVIEW_COPY,
+  rejectionReviewEligibility, rejectionReviewLabel, startRunsLabel,
 } from "../../../../src/dashboard/surfaces/intake/intake-review-model.js";
 import { intakeListPage, intakeListPageForSelection } from "../../../../src/dashboard/surfaces/intake/intake-list-page-model.js";
 import { RowRejectSchema } from "../../../../src/models/intake/manifest.js";
-import { IntakeRowCorrectionSchema } from "../../../../src/models/intake/session.js";
-import { SuggestionSchema } from "../../../../src/models/intake/suggestions.js";
-import { IntakeSessionWireSchema,type IntakeSessionWire } from "../../../../src/models/intake/wire.js";
-import {
-FIXTURE_INTAKE_MAPPING,
-FIXTURE_INTAKE_VALIDATED,
-} from "../../../support/fixtures/dashboard/fixture-intake.js";
+import { IntakeSessionWireSchema } from "../../../../src/models/intake/wire.js";
+import { FIXTURE_INTAKE_VALIDATED } from "../../../support/fixtures/dashboard/fixture-intake.js";
 
 describe("rejection review uses the demo's one vocabulary and one eligibility door", () => {
   it("pins every visible label in the table, editors, review acknowledgement and Well summaries", () => {
     assert.deepEqual(INTAKE_REVIEW_COPY, {
-      tableLabel: "Rejected rows",
-      columns: ["Row", "Kind", "Field / column", "Why", "Resolve"],
-      noRejectionsTitle: "No rejections",
-      noRejectionsDescription: "Every row can run.",
-      fixCell: "Fix cell",
-      exclude: "Exclude…",
+      tableLabel: "Rows",
+      columns: ["Row", "Status", "Field", "Value", "Reason"],
+      notChecked: "Rows not checked yet",
+      noRejections: "No rejected rows",
+      fixCell: "Fix",
+      exclude: "Exclude",
       correctedValue: "Corrected value",
-      correctionDescription: "Your file is not changed.",
       cancel: "Cancel",
-      reCoerce: "Save and recheck",
+      save: "Save",
       reason: "Reason",
-      exclusionError: "Enter a reason to exclude this row.",
-      exclusionDescription: "Saved in the run record.",
-      exclusionPlaceholder: "Duplicate line, already filed last week",
-      excludeWithReason: "Exclude with this reason",
-      corrections: "Corrections",
-      exclusions: "Exclusions",
-      reviewDescription: "Includes corrected and excluded rows.",
-      unresolvedBlocker: "rejection history has not been reviewed",
+      uncheckedBlocker: "rows not checked",
+      unresolvedBlocker: "rejected rows not read",
     });
     assert.equal(rejectionReviewLabel(1), "I have read all 1 rejected row");
     assert.equal(rejectionReviewLabel(4), "I have read all 4 rejected rows");
@@ -100,15 +87,12 @@ describe("rejection review uses the demo's one vocabulary and one eligibility do
 
 describe("intake evidence lists stay locally bounded without hiding rows", () => {
   it("bounds every page while preserving exact access to every source row", () => {
-    const sourceRows = Array.from({ length: 23 }, (_, index) => index + 1);
+    const sourceRows = Array.from({ length: 120 }, (_, index) => index + 1);
 
     const pages = [0, 1, 2].map((pageIndex) => intakeListPage(sourceRows, pageIndex));
 
-    assert.deepEqual(pages.map((page) => page.items), [
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
-      [11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
-      [21, 22, 23],
-    ]);
+    assert.deepEqual(pages.map((page) => page.items.length), [50, 50, 20]);
+    assert.deepEqual(pages.flatMap((page) => page.items), sourceRows);
   });
 
   it("refuses an out-of-range page instead of rendering a false empty state", () => {
@@ -123,7 +107,7 @@ describe("intake evidence lists stay locally bounded without hiding rows", () =>
 
     const page = intakeListPageForSelection(remainingRows, "rerun:prior:added", {
       owner: "rerun:prior:added",
-      totalItems: 12,
+      totalItems: 52,
       pageIndex: 1,
     });
 
@@ -154,76 +138,7 @@ describe("header row choices", () => {
   });
 });
 
-describe("a suggested column gives its reasons", () => {
-  it("lists the reasons in the order Relay served them", () => {
-    assert.equal(
-      suggestionProposalText(
-        SuggestionSchema.parse({
-          targetFieldId: "emplId",
-          sourceColumnId: "ZW1wbG95ZWUtaWQ",
-          score: 0.9412,
-          why: ["alias-exact", "samples-parse"],
-          ambiguous: false,
-        }),
-      ),
-      "Known column name · Values fit this field",
-    );
-  });
-});
-
-describe("the layout every decision on the screen is fenced against", () => {
-  it("names the header row 1-based", () => {
-    assert.deepEqual(layoutMetaItems(FIXTURE_INTAKE_MAPPING), [
-      `Header row ${String((FIXTURE_INTAKE_MAPPING.headerRowIndex ?? 0) + 1)}`,
-    ]);
-  });
-
-  it("keeps the full fenced fingerprint available behind the compact footer value", () => {
-    assert.equal(layoutFingerprint(FIXTURE_INTAKE_MAPPING), FIXTURE_INTAKE_MAPPING.headerFingerprint);
-  });
-
-  it("is ABSENT before a header row is settled — there is no layout to name yet", () => {
-    const unsettled: IntakeSessionWire = {
-      ...FIXTURE_INTAKE_MAPPING,
-      headerRowIndex: null,
-      headerFingerprint: null,
-    };
-    assert.deepEqual(layoutMetaItems(unsettled), []);
-    assert.equal(layoutFingerprint(unsettled), undefined);
-  });
-});
-
-describe("a correction is listed, and the half nothing serves is not invented", () => {
-  it("names the field the operator corrected and the value they put there", () => {
-    assert.equal(
-      correctionText(
-        IntakeRowCorrectionSchema.parse({
-          sourceRow: 7,
-          field: "emplId",
-          correctedValue: "10012345",
-          correctedAt: "2026-08-21T18:04:00.000Z",
-        }),
-        "Employee ID (EID)",
-      ),
-      "Employee ID (EID) → “10012345”",
-    );
-  });
-
-  it("never spells an ORIGINAL — `IntakeRowCorrectionSchema` carries none", () => {
-    const text = correctionText(
-      IntakeRowCorrectionSchema.parse({
-        sourceRow: 2,
-        field: "name",
-        correctedValue: "Ada Lovelace",
-        correctedAt: "2026-08-21T18:04:00.000Z",
-      }),
-      "Legal name",
-    );
-    assert.equal(text.split("“").length - 1, 1);
-  });
-});
-
-describe("the rejection badge names what an operator can act on", () => {
+describe("the rejection reason names what an operator can act on", () => {
 
   const servedKinds = RowRejectSchema.options.map((option) => option.shape.kind.value);
 
@@ -234,8 +149,8 @@ describe("the rejection badge names what an operator can act on", () => {
   it("never falls back to the wire's own discriminant", () => {
     for (const kind of servedKinds) {
       const label = REJECT_KIND_LABEL[kind];
-      assert.notEqual(label, kind, `the ${kind} badge still prints the wire discriminant`);
-      assert.ok(!label.includes("-"), `the ${kind} badge reads like an identifier: ${label}`);
+      assert.notEqual(label, kind, `the ${kind} reason still prints the wire discriminant`);
+      assert.ok(!label.includes("-"), `the ${kind} reason reads like an identifier: ${label}`);
     }
   });
 });

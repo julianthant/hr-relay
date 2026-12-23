@@ -4,8 +4,8 @@ import type { DashboardClient } from "../../../../../../src/dashboard/client/ind
 import type { IntakeResource } from "../../../../../../src/dashboard/state/intake-wiring-adapter.js";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
 import { IntakeWorkspace } from "../../../../../../src/dashboard/surfaces/intake/intake.js";
-import type { CommandProblem, IntakeTab } from "../../../../../../src/dashboard/surfaces/intake/intake-model.js";
-import type { ManifestStage } from "../../../../../../src/dashboard/surfaces/intake/intake-stage-model.js";
+import type { CommandProblem } from "../../../../../../src/dashboard/surfaces/intake/intake-model.js";
+import type { IntakeStep } from "../../../../../../src/dashboard/surfaces/intake/intake-stage-model.js";
 import type { RerunStage } from "../../../../../../src/dashboard/surfaces/intake/intake-rerun-model.js";
 import type { IntakeSessionWire } from "../../../../../../src/models/intake/wire.js";
 import { CommandResultSchema, DashboardCommandRequestSchema } from "../../../../../../src/rules/commands/commands.js";
@@ -27,7 +27,6 @@ const served = (session: IntakeSessionWire, extra: Partial<DashboardClient> = {}
 const tab = (page: Page, name: string) => page.getByRole("tab", { name: new RegExp(`^${name}`, "u") }).click();
 const press = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).click();
 
-
 const startKeyboardAtTop = (page: Page) => page.evaluate(() => {
   const { body } = document;
   body.setAttribute("tabindex", "-1");
@@ -38,47 +37,78 @@ const startKeyboardAtTop = (page: Page) => page.evaluate(() => {
 
 interface Options { readonly then?: (page: Page) => Promise<void>; readonly extra?: Partial<Story> }
 const scene = (title: string, client: () => DashboardClient, sessionId: string, { then, extra }: Options = {}): Story => ({
-  title, render: () => <IntakeScene client={client()} sessionId={sessionId} />, ready: 'text="Spreadsheet intake"',
+  title, render: () => <IntakeScene client={client()} sessionId={sessionId} />, ready: '[aria-label="Spreadsheet intake"]',
   play: async page => { await then?.(page); await page.mouse.move(0, 0); await startKeyboardAtTop(page); }, ...extra,
 });
 const MAPPING = intakeSession("mapping");
 const VALIDATED = intakeSession("validated");
 const of = (session: IntakeSessionWire, title: string, options?: Options) => scene(title, () => served(session), session.intakeSessionId, options);
 
+const CLEAN = intakeSession("validated", {
+  validation: { ...(VALIDATED.validation as object), validRows: 7, unresolvedRows: [], rejected: [], excluded: [] }, reviewBinding: "b".repeat(64), reservedManifestId: "d94663c1-8b04-48d7-abfa-d78fa46fd2cf",
+});
+const EARLIER = intakeSession("rerun");
+
+const answer = (reply: object) => async (request: unknown) =>
+  CommandResultSchema.parse({ ...reply, commandId: DashboardCommandRequestSchema.parse(request).commandId });
+const correct = async (page: Page, value: string) => {
+  await page.getByRole("button", { name: /^Fix row /u }).first().click();
+  await page.getByRole("textbox", { name: "Corrected value" }).fill(value);
+  await press(page, "Save");
+};
+const saving = () => {
+  let session = VALIDATED;
+  const change = (next: Partial<IntakeSessionWire>) => {
+    session = { ...session, ...next, state: "mapping", validation: { state: "none" }, expectedVersion: session.expectedVersion + 1 };
+  };
+  return runDialogClient({
+    intakeSession: async () => session,
+    executeCommand: async request => {
+      const command = DashboardCommandRequestSchema.parse(request);
+      if (command.type === "correct-intake-row") change({ corrections: [...session.corrections, { ...command.payload, correctedAt: VALIDATED.updatedAt }] });
+      if (command.type === "exclude-intake-row") change({ exclusions: [...session.exclusions, { ...command.payload, excludedAt: VALIDATED.updatedAt }] });
+      return answer({ state: "applied", affectedTargets: [{ family: "intake", intakeSessionId: session.intakeSessionId }] })(request);
+    },
+  });
+};
+
 const RESOURCE = {
   loading: scene("The session being read", () => runDialogClient({ intakeSession: never }), MAPPING.intakeSessionId, { extra: { slowFetch: { region: '[aria-label="Spreadsheet intake"]' } } }),
   failed: scene("A session that could not be read", () => runDialogClient({ intakeSession: async () => { throw new Error("read failed"); } }), MAPPING.intakeSessionId),
-  loaded: of(MAPPING, "A session read, mapping open"),
+  loaded: of(MAPPING, "A session read, columns open"),
 } satisfies Record<IntakeResource["state"], Story>;
 
 const SESSION = {
   mapping: of(MAPPING, "A file being mapped"),
   validated: of(VALIDATED, "A file validated, rejections to review"),
-  enqueued: of(intakeSession("manifest"), "A file that already became runs", { then: page => tab(page, "Plan") }),
+  enqueued: of(intakeSession("manifest"), "A file that already became runs"),
   discarded: of(intakeSession("validated", { state: "discarded" }), "A session discarded"),
 } satisfies Record<SessionState, Story>;
 
-const TAB = {
-  mapping: of(MAPPING, "Mapping tab", { then: page => tab(page, "Mapping") }),
-  review: of(VALIDATED, "Review tab, rejections listed", { then: page => tab(page, "Review") }),
-  manifest: of(VALIDATED, "Manifest tab before any run", { then: page => tab(page, "Plan") }),
-  rerun: of(VALIDATED, "Rerun diff tab", { then: page => tab(page, "Rerun diff") }),
-} satisfies Record<IntakeTab, Story>;
+const STEP = {
+  columns: of(VALIDATED, "Columns step, all matched", { then: page => tab(page, "Columns") }),
+  rows: of(VALIDATED, "Rows step, rejections listed"),
+  start: of(CLEAN, "Start step, ready to start", { then: page => tab(page, "Start") }),
+} satisfies Record<IntakeStep, Story>;
 
-const MANIFEST = {
-  unavailable: of(intakeSession("mapping", { reservedManifestId: undefined }), "A manifest the session never reserved", { then: page => tab(page, "Plan") }),
-  reserved: of(VALIDATED, "A manifest reserved and not yet written", { then: page => tab(page, "Plan") }),
-  terminal: of(intakeSession("manifest"), "A manifest written", { then: page => tab(page, "Plan") }),
-} satisfies Record<ManifestStage["kind"], Story>;
+const ROWS = {
+  all: of(VALIDATED, "Every row", { then: page => page.getByText(/^All \d/u).click() }),
+  fixing: of(VALIDATED, "A cell being corrected", { then: page => page.getByRole("button", { name: /^Fix row /u }).first().click() }),
+  changed: scene("Rows corrected and excluded, not checked again", saving, VALIDATED.intakeSessionId, { then: async page => {
+    await correct(page, "10104567");
+    await page.getByRole("button", { name: "Exclude row 1" }).click();
+    await page.getByRole("textbox", { name: "Reason" }).fill("Listed twice");
+    await press(page, "Exclude");
+  } }),
+  unreserved: of(intakeSession("mapping", { reservedManifestId: undefined }), "An older session that cannot start runs", { then: page => tab(page, "Start") }),
+};
 
 const RERUN = {
-  none: of(VALIDATED, "A file never run before", { then: page => tab(page, "Rerun diff") }),
-  "same-plan": of(intakeSession("manifest"), "A file run before, nothing changed", { then: page => tab(page, "Rerun diff") }),
-  changed: of(intakeSession("rerun"), "A file run before, mapping and rows changed", { then: page => tab(page, "Rerun diff") }),
+  none: of(CLEAN, "A file never run before", { then: page => tab(page, "Start") }),
+  "same-plan": of(intakeSession("rerun", { rerun: { ...EARLIER.rerun, diff: { kind: "same-plan" } } }), "A file run before, nothing changed", { then: page => tab(page, "Start") }),
+  changed: of(EARLIER, "A file run before, columns and rows changed", { then: page => tab(page, "Start") }),
 } satisfies Record<RerunStage["kind"], Story>;
 
-const answer = (reply: object) => async (request: unknown) =>
-  CommandResultSchema.parse({ ...reply, commandId: DashboardCommandRequestSchema.parse(request).commandId });
 const COMMAND = "3a000000-0000-4000-8000-0000000000bb";
 const validate = (title: string, extra: Partial<DashboardClient>): Story => scene(title, () => served(VALIDATED, extra), VALIDATED.intakeSessionId, { then: page => press(page, "Check rows again") });
 const refusedBeforeSending = new DashboardClientError({ kind: "http", status: 403, code: "OPERATOR_MUTATION_ORIGIN_REFUSED", message: "refused" });
@@ -119,19 +149,24 @@ const RELOAD = {
 
 type IntakeCommand = "confirm-intake-mapping" | "correct-intake-row" | "exclude-intake-row" | "inspect-intake" | "enqueue-intake-manifest";
 const MAPPING_LAYOUT = MAPPING;
-const CLEAN = intakeSession("validated", { validation: { ...(VALIDATED.validation as object), validRows: 7, unresolvedRows: [], rejected: [], excluded: [] }, reviewBinding: "b".repeat(64) });
 const driven = (command: IntakeCommand, extra: Partial<DashboardClient>): Story => {
-  const mapping = { confirm: (page: Page) => page.getByRole("button", { name: /^Use it: /u }).click() };
-  const fix = async (page: Page) => {
-    await tab(page, "Review");
-    await page.getByRole("button", { name: /^Fix cell, row / }).first().click();
-    await page.getByRole("textbox", { name: "Corrected value" }).fill("10873698");
-    await press(page, "Save and recheck");
+  const mapping = { confirm: (page: Page) => page.getByRole("button", { name: /^Use .* for /u }).first().click() };
+  const fix = (page: Page) => correct(page, "10873698");
+  const exclude = async (page: Page) => {
+    await page.getByRole("button", { name: /^Exclude row /u }).first().click();
+    await page.getByRole("textbox", { name: "Reason" }).fill("duplicate export line");
+    await press(page, "Exclude");
   };
-  const exclude = async (page: Page) => { await tab(page, "Review"); await page.getByRole("button", { name: /^Exclude row / }).first().click();
-    await page.getByRole("textbox", { name: "Reason" }).fill("duplicate export line"); await press(page, "Exclude with this reason"); };
-  const inspect = async (page: Page) => { await page.getByRole("combobox", { name: "Header row" }).click(); await page.getByRole("option").nth(1).click(); await press(page, "Change it anyway"); };
-  const enqueue = async (page: Page) => { await page.getByRole("switch", { name: "I confirm this reviewed plan" }).check(); await page.getByRole("button", { name: /^Start \d+ runs?$/u }).click(); };
+  const inspect = async (page: Page) => {
+    await page.getByRole("combobox", { name: "Header row" }).click();
+    await page.getByRole("option").nth(1).click();
+    await press(page, "Change");
+  };
+  const enqueue = async (page: Page) => {
+    await tab(page, "Start");
+    await page.getByRole("checkbox", { name: "I confirm this reviewed plan" }).check();
+    await page.getByRole("button", { name: /^Start \d+ runs?$/u }).click();
+  };
   const plays = { "confirm-intake-mapping": mapping.confirm, "correct-intake-row": fix, "exclude-intake-row": exclude, "inspect-intake": inspect, "enqueue-intake-manifest": enqueue } as const;
   const session = command === "enqueue-intake-manifest" ? CLEAN : command === "confirm-intake-mapping" || command === "inspect-intake" ? MAPPING_LAYOUT : VALIDATED;
   return scene(`${command} sent`, () => served(session, extra), session.intakeSessionId, { then: plays[command] });
@@ -149,6 +184,6 @@ const COMMAND_REFUSED = {
 } satisfies Record<IntakeCommand, Story>;
 
 export const INTAKE_STORIES = defineSurface("intake", {
-  resource: RESOURCE, session: SESSION, tab: TAB, manifest: MANIFEST,
+  resource: RESOURCE, session: SESSION, step: STEP, rows: ROWS,
   rerun: RERUN, problem: PROBLEM, reload: RELOAD, pending: PENDING, refused: COMMAND_REFUSED
 });

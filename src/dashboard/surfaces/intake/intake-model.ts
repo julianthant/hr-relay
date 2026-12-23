@@ -1,14 +1,13 @@
 import type { z } from "zod";
 import type { ServedHeaderCandidateSchema } from "../../../rules/intake/header-discovery.js";
+import type { RowReject } from "../../../models/intake/manifest.js";
 import type { DetectedColumnSchema } from "../../../models/intake/mapping.js";
-import type { SuggestionSchema } from "../../../models/intake/suggestions.js";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
 import { commandAttemptView } from "../../app/commands/command-outcome.js";
 import type { CommandExecutionReply, CommandOutcome } from "../../app/commands/command-executor.js";
 
 type ServedHeaderCandidate = z.infer<typeof ServedHeaderCandidateSchema>;
 export type DetectedColumn = z.infer<typeof DetectedColumnSchema>;
-type Suggestion = z.infer<typeof SuggestionSchema>;
 type UnsettledOutcome = Exclude<CommandOutcome, { kind: "confirmed" }>;
 
 export type CommandProblem =
@@ -22,7 +21,7 @@ type IntakeProblemView = Readonly<{
   title: string;
   body: string;
   action: "check" | "reload" | undefined;
-  facts: { key: string; value: string }[];
+  reason: string | undefined;
 }>;
 
 export const INTAKE_STATUS_COPY = Object.freeze({
@@ -32,7 +31,6 @@ export const INTAKE_STATUS_COPY = Object.freeze({
   check: "Check what happened",
   reload: "Reload the session",
   retry: "Retry reading the session",
-  details: "Details",
 });
 
 export function intakeStatusAnnouncement(pending: string | null, readFailed: boolean, reloading: boolean): string | undefined {
@@ -44,8 +42,8 @@ export function intakeStatusAnnouncement(pending: string | null, readFailed: boo
 const CHECK_BODY = "May or may not be saved. Check from the original session before repeating it. If you can’t, ask for help.";
 
 const PROBLEM_TEXT = {
-  rejected: ["Relay refused this step", "Nothing was saved. Open Details to read Relay’s reason."],
-  "confirmation-required": ["Relay asked for a confirmation", "Nothing was saved. See Details."],
+  rejected: ["Relay refused this step", "Nothing was saved."],
+  "confirmation-required": ["Relay asked for a confirmation", "Nothing was saved."],
   conflict: ["The session changed elsewhere", "Nothing was saved. Reload the session to see the latest version, then repeat your step if it still applies."],
   superseded: ["Saved, but the session changed again", "Your step was saved, then another change followed. Reload the session to see the latest version."],
   "not-sent": ["This step was not sent", "Nothing was saved. You can do the step again."],
@@ -78,26 +76,16 @@ export function intakeCommandProblem(outcome: UnsettledOutcome): CommandProblem 
   }
 }
 
-function problemFacts(problem: CommandProblem): IntakeProblemView["facts"] {
-  const facts: { key: string; value: string }[] = [];
-  if ("detail" in problem && problem.detail !== undefined) facts.push({ key: "Relay’s reason", value: problem.detail });
-  if (problem.kind === "rejected") facts.push({ key: "Reason code", value: problem.code });
-  if (problem.kind === "conflict" && problem.currentVersion !== undefined) {
-    facts.push({ key: "Latest session version", value: String(problem.currentVersion) });
-  }
-  return facts;
-}
-
 export function intakeProblemView(problem: CommandProblem): IntakeProblemView {
   if (problem.kind === "unverified" && problem.checkBlocked) return {
     title: "This dashboard session can’t check the earlier step",
     body: "Check from the session that sent it before repeating the step. If you can’t, ask for help.",
     action: "check",
-    facts: [],
+    reason: undefined,
   };
   const [title, body] = PROBLEM_TEXT[problem.kind === "conflict" && problem.applied ? "superseded" : problem.kind];
   const action = problem.kind === "conflict" ? "reload" : problem.kind === "lost-reply" || problem.kind === "unverified" ? "check" : undefined;
-  return { title, body, action, facts: problemFacts(problem) };
+  return { title, body, action, reason: "detail" in problem ? problem.detail : undefined };
 }
 
 function canRestoreFocus(element: Element | null): element is HTMLElement {
@@ -130,20 +118,6 @@ export function holdStatusFocus(node: HTMLElement | null): (() => void) | undefi
   };
 }
 
-export const INTAKE_STATE_LABEL: Record<IntakeSessionWire["state"], string> = {
-  mapping: "Matching columns",
-  validated: "Rows checked",
-  enqueued: "Runs started",
-  discarded: "Discarded",
-};
-
-const SUGGESTION_WHY_LABEL: Record<Suggestion["why"][number], string> = {
-  "alias-exact": "Known column name",
-  "label-exact": "Same as the field name",
-  "token-overlap": "Similar name",
-  "samples-parse": "Values fit this field",
-};
-
 export function lockReason(session: IntakeSessionWire, busy: boolean): string | undefined {
   if (session.state === "enqueued") return "This file already became runs.";
   if (session.state === "discarded") return "This session was discarded.";
@@ -154,11 +128,8 @@ export function sourceLabel(session: IntakeSessionWire): string {
   return session.sourceName ?? "File name not saved";
 }
 
-export function headerReasonSentence(reason: IntakeSessionWire["headerDiscoveryReason"], settled: number | null): string {
-  if (settled === null) {
-    return reason === "no-rows" ? "This sheet has no filled rows." : "Pick the row with the column names.";
-  }
-  return reason === "preselected" ? "Chosen by Relay." : "Chosen by you.";
+export function headerMissingText(reason: IntakeSessionWire["headerDiscoveryReason"]): string {
+  return reason === "no-rows" ? "This sheet has no filled rows" : "Choose the header row";
 }
 
 export function headerCandidateOptionLabel(candidate: ServedHeaderCandidate): string {
@@ -171,24 +142,36 @@ export function columnLabel(column: DetectedColumn): string {
   return column.occurrence === 1 ? header : `${header} (#${String(column.occurrence)})`;
 }
 
-export function suggestionProposalText(proposal: Suggestion): string {
-  return proposal.why.map((entry) => SUGGESTION_WHY_LABEL[entry]).join(" · ");
+export function rejectRawText(reject: RowReject): string | undefined {
+  if (reject.kind !== "cell-coercion" && reject.kind !== "field-schema") return undefined;
+  const raw = reject.raw;
+  if (raw.state === "redacted") return `Hidden (${raw.classification})`;
+  if (raw.state === "transformed") return `${String(raw.value)} (${raw.transform})`;
+  if (typeof raw.value === "object" && raw.value !== null) return "A value with several parts";
+  return String(raw.value) || "Empty";
 }
 
-export function layoutMetaItems(session: IntakeSessionWire): string[] {
-  const fingerprint = layoutFingerprint(session);
-  if (session.headerRowIndex === null || fingerprint === undefined) return [];
-  return [`Header row ${String(session.headerRowIndex + 1)}`];
+export const REJECT_KIND_LABEL: Record<RowReject["kind"], string> = {
+  "unmapped-required": "No matched column",
+  "cell-coercion": "Cell could not be read",
+  "field-schema": "Value not accepted",
+  "workflow-schema": "Row rejected by the workflow",
+  "duplicate-identity": "Duplicate person",
+  "cross-field": "Fields disagree",
+};
+
+function sentenceStart(text: string): string {
+  return `${text.slice(0, 1).toUpperCase()}${text.slice(1)}`;
 }
 
-export function layoutFingerprint(session: IntakeSessionWire): string | undefined {
-  if (session.headerRowIndex === null || session.headerFingerprint === null) return undefined;
-  return session.headerFingerprint;
-}
-
-export type IntakeTab = "mapping" | "review" | "manifest" | "rerun";
-
-export function intakeTab(value: string): IntakeTab {
-  if (value === "mapping" || value === "review" || value === "manifest" || value === "rerun") return value;
-  throw new Error(`intake workspace received an undeclared tab value: ${value}`);
+export function rejectReasonText(reject: RowReject, fieldLabel: string): string {
+  if (reject.kind === "duplicate-identity") {
+    return `Same person as ${reject.collidingSourceRows.length > 2 ? "rows" : "row"} ${reject.collidingSourceRows.filter(row => row !== reject.sourceRow).join(", ")}`;
+  }
+  if (reject.kind === "unmapped-required") return REJECT_KIND_LABEL[reject.kind];
+  const suffix = ` (${fieldLabel})`;
+  const reason = fieldLabel !== "" && reject.reason.endsWith(suffix) ? reject.reason.slice(0, -suffix.length) : reject.reason;
+  if (reason === "Invalid input") return REJECT_KIND_LABEL[reject.kind];
+  return reject.kind === "cross-field" || reject.kind === "workflow-schema"
+    ? `${REJECT_KIND_LABEL[reject.kind]}: ${reason}` : sentenceStart(reason);
 }

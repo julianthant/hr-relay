@@ -1,184 +1,55 @@
-import { Info } from "lucide-react";
+import type { ReactNode } from "react";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
-import {
-  Badge,
-  Banner,
-  Button,
-  EmptyState,
-  IconButton,
-  KeyValueList,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-  Table,
-  TBody,
-  TD,
-  TH,
-  THead,
-  TR,
-} from "../../ds/ui.js";
-import { dsIcon, dsText } from "../../ds/theme/tokens.js";
+import { Button, EmptyState } from "../../ds/ui.js";
+import { dsText } from "../../ds/theme/tokens.js";
+import { formatDayTime } from "../../lib/date-format.js";
 import { cn } from "../../lib/class-names.js";
-import { abbreviated, manifestIdentifierFacts, manifestRowDetailFacts, manifestStage, type ManifestStageRow } from "./intake-stage-model.js";
-import { useIntakeListPage, type IntakeListPageController } from "./intake-list-page-model.js";
+import type { IntakeListPageController } from "./intake-list-page-model.js";
+import { RerunComparison } from "./rerun.js";
 
-export function EvidencePager<T>({
-  label,
-  page,
-}: {
-  label: string;
-  page: IntakeListPageController<T>;
-}) {
+export function ListPager<T>({ label, page }: { label: string; page: IntakeListPageController<T> }) {
   if (page.pageCount === 1) return null;
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-[var(--ds-space-tight)]">
-      <span aria-live="polite" className={cn(dsText.meta, dsText.nums, "text-[color:var(--ds-fg-muted)]")}>
-        {`Showing ${String(page.firstItem)}–${String(page.lastItem)} of ${String(page.totalItems)}`}
-      </span>
-      <div role="group" aria-label={`${label} pages`} className="flex gap-[var(--ds-space-tight)]">
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={page.pageIndex === 0}
-          onClick={() => page.goToPage(page.pageIndex - 1)}
-        >
-          Previous
-        </Button>
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={page.pageIndex === page.pageCount - 1}
-          onClick={() => page.goToPage(page.pageIndex + 1)}
-        >
-          Next
-        </Button>
-      </div>
+  return <div className="flex items-center justify-between gap-[var(--ds-space-tight)]">
+    <span aria-live="polite" className={cn(dsText.body, "tabular-nums text-[color:var(--ds-fg-muted)]")}>
+      {`${String(page.firstItem)}–${String(page.lastItem)} of ${String(page.totalItems)}`}
+    </span>
+    <div role="group" aria-label={`${label} pages`} className="flex gap-[var(--ds-space-tight)]">
+      <Button size="sm" variant="secondary" disabled={page.pageIndex === 0} onClick={() => page.goToPage(page.pageIndex - 1)}>Previous</Button>
+      <Button size="sm" variant="secondary" disabled={page.pageIndex === page.pageCount - 1} onClick={() => page.goToPage(page.pageIndex + 1)}>Next</Button>
     </div>
-  );
+  </div>;
 }
 
-const DISPOSITION_LABEL: Record<ManifestStageRow["disposition"], string> = { valid: "Valid", rejected: "Rejected", excluded: "Excluded" };
-
-function ManifestRow({ row }: { row: ManifestStageRow }) {
-  return (
-    <TR>
-      <TD numeric align="right">{String(row.sourceRow)}</TD>
-      <TD><Badge tone={row.tone}>{DISPOSITION_LABEL[row.disposition]}</Badge></TD>
-      <TD numeric>{row.itemId === undefined ? "—" : abbreviated(row.itemId)}</TD>
-      <TD numeric>{row.inputHash === undefined ? "—" : row.inputHash.slice(0, 10)}</TD>
-      <TD className="max-w-[var(--ds-w-member-detail)]">
-        <div className="flex min-w-0 items-center gap-[var(--ds-space-tight)]">
-          <span className="min-w-0 flex-1 truncate" title={row.parsedInput}>{row.parsedInput}</span>
-          <IdentifierPopover
-            label={`Show full evidence for source row ${String(row.sourceRow)}`}
-            title={`Source row ${String(row.sourceRow)} evidence`}
-            facts={manifestRowDetailFacts(row)}
-          />
-        </div>
-      </TD>
-    </TR>
-  );
+export function PlanFact({ label, children }: { label: string; children: ReactNode }) {
+  return <div className="flex gap-[var(--ds-space-cozy)] py-[var(--ds-space-snug)]">
+    <dt className={cn(dsText.ui, "w-40 shrink-0 text-[color:var(--ds-fg-muted)]")}>{label}</dt>
+    <dd className={cn(dsText.ui, "m-0 min-w-0 text-[color:var(--ds-fg)]")}>{children}</dd>
+  </div>;
 }
 
-function ManifestRows({ manifestId, rows }: { manifestId: string; rows: readonly ManifestStageRow[] }) {
-  const page = useIntakeListPage(`manifest:${manifestId}:source-rows`, rows);
-  return (
-    <div className="flex min-w-0 flex-col gap-[var(--ds-space-tight)]">
-      <div className="max-w-full overflow-x-auto">
-        <Table label="Source row dispositions">
-          <THead>
-            <TR>
-              <TH align="right">Row</TH>
-              <TH>Disposition</TH>
-              <TH>Item</TH>
-              <TH>Input hash</TH>
-              <TH>Parsed input</TH>
-            </TR>
-          </THead>
-          <TBody>
-            {page.items.map((row) => <ManifestRow key={row.sourceRow} row={row} />)}
-          </TBody>
-        </Table>
-      </div>
-      <EvidencePager label="Source row dispositions" page={page} />
-    </div>
-  );
+function startedCounts({ manifest }: IntakeSessionWire) {
+  return manifest === undefined ? undefined
+    : { runs: manifest.totals.valid, excluded: manifest.totals.excluded, corrected: manifest.totals.corrected, at: manifest.createdAt };
 }
 
-export function ManifestStageView({ session }: { session: IntakeSessionWire }) {
-  const stage = manifestStage(session);
-  if (stage.kind === "unavailable") {
-    return (
-      <EmptyState
-        title="This older session cannot start runs"
-        description="Upload the file again."
-      />
-    );
+function plannedCounts({ validation, corrections }: IntakeSessionWire) {
+  return validation.state === "none" ? undefined
+    : { runs: validation.validRows, excluded: validation.excluded.length, corrected: corrections.length, at: undefined };
+}
+
+export function StartStepView({ session }: { session: IntakeSessionWire }) {
+  if (session.state !== "enqueued" && session.reservedManifestId === undefined) {
+    return <EmptyState title="This older session cannot start runs" description="Upload the file again." />;
   }
-  if (stage.kind === "reserved") {
-    return (
-      <section className="flex flex-col gap-[var(--ds-space-cozy)]">
-        <Banner tone="info" title="No runs started yet">
-          Nothing runs until you press Start.
-        </Banner>
-        <div className="flex min-w-0 items-start gap-[var(--ds-space-snug)]">
-          <KeyValueList items={[{ key: "reserved plan id", value: stage.manifestId }]} className="min-w-0 flex-1" />
-          <IdentifierPopover
-            label="Show full reserved plan identifier"
-            title="Reserved plan identifier"
-            facts={manifestIdentifierFacts(session)}
-          />
-        </div>
-      </section>
-    );
-  }
-  return (
-    <section className="flex flex-col gap-[var(--ds-space-cozy)]">
-      <Banner tone="success" title={`${String(stage.rows.filter((row) => row.disposition === "valid").length)} of ${String(stage.rows.length)} source rows will run`} />
-      <div className="flex min-w-0 items-start gap-[var(--ds-space-snug)]">
-        <KeyValueList items={stage.facts} className="min-w-0 flex-1" />
-        <IdentifierPopover
-          label="Show full plan identifiers"
-          title="Plan identifiers"
-          facts={manifestIdentifierFacts(session)}
-        />
-      </div>
-      <ManifestRows manifestId={stage.manifestId} rows={stage.rows} />
-    </section>
-  );
-}
-
-export function IdentifierPopover({
-  label,
-  title,
-  facts,
-}: {
-  label: string;
-  title: string;
-  facts: readonly { key: string; value: string }[];
-}) {
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <IconButton
-          size="xs"
-          className="shrink-0"
-          label={label}
-          icon={<Info aria-hidden className={dsIcon.sm} />}
-        />
-      </PopoverTrigger>
-      <PopoverContent title={title} width="lg" align="start">
-        <dl className="flex flex-col gap-[var(--ds-space-base)]">
-          {facts.map((fact) => (
-            <div key={fact.key} className="flex min-w-0 flex-col gap-[var(--ds-space-hair)]">
-              <dt className={cn(dsText.meta, "text-[color:var(--ds-fg-muted)]")}>{fact.key}</dt>
-              <dd className={cn(dsText.body, dsText.nums, "min-w-0 break-words text-[color:var(--ds-fg)]")}>
-                {fact.value}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </PopoverContent>
-    </Popover>
-  );
+  const counts = startedCounts(session) ?? plannedCounts(session);
+  if (counts === undefined) return <EmptyState title="Rows not checked yet" />;
+  return <div className="flex min-w-0 flex-col gap-[var(--ds-space-section)]">
+    <dl className="m-0 flex flex-col">
+      <PlanFact label={counts.at === undefined ? "Runs to start" : "Runs started"}>{String(counts.runs)}</PlanFact>
+      {counts.at !== undefined && <PlanFact label="Started">{formatDayTime(counts.at)}</PlanFact>}
+      {counts.excluded > 0 && <PlanFact label="Excluded rows">{String(counts.excluded)}</PlanFact>}
+      {counts.corrected > 0 && <PlanFact label="Corrected cells">{String(counts.corrected)}</PlanFact>}
+    </dl>
+    <RerunComparison session={session} />
+  </div>;
 }

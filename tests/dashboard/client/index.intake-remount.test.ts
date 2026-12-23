@@ -50,10 +50,7 @@ it.each(["confirmed", "rejected", "failed readback"] as const)(
       assert.ok(h.readUrls.every(url => !url.includes("/commands/")));
     }
 
-    const mapping = h.host.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="false"]');
-    assert.ok(mapping);
-    await flush(() => mapping.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })));
-    assert.equal(mapping.getAttribute("aria-selected"), "true");
+    const mapping = await h.step("Columns");
     const close = h.host.querySelector<HTMLButtonElement>('button[aria-label="Close"]');
     assert.ok(close);
     close.focus();
@@ -68,6 +65,7 @@ it.each(["confirmed", "rejected", "failed readback"] as const)(
     assert.doesNotMatch(h.host.textContent ?? "", /This step was not sent/u);
     assert.ok(h.readUrls.every(url => !url.includes("/commands/")));
     if (settlement === "failed readback") {
+      await h.step("Rows");
       assert.match(h.host.textContent ?? "", /Relay’s answer could not be confirmed/u);
       assert.equal(h.button("Check rows again").disabled, true);
       assert.equal(h.button("Check what happened").disabled, false);
@@ -76,12 +74,10 @@ it.each(["confirmed", "rejected", "failed readback"] as const)(
       assert.equal(h.readUrls.filter(url => url.includes("/commands/")).length, 1);
       assert.equal(h.button("Check rows again").disabled, true);
     } else {
+      await h.step("Rows");
       assert.equal(h.host.textContent?.includes("Check what happened"), false);
       assert.equal(h.button("Check rows again").disabled, false);
       if (settlement === "confirmed") {
-        const review = [...h.host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(tab => tab.textContent?.includes("Review"));
-        assert.ok(review);
-        await flush(() => review.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })));
         assert.ok(h.host.textContent?.includes(`Checked ${formatTime(validatedAt)}`));
       } else {
         assert.match(h.host.textContent ?? "", /Relay refused this step/u);
@@ -149,7 +145,7 @@ it.each(["newer read after command", "failed read after command", "failed read b
   }
   assert.equal(h.button("Check rows again").disabled, false);
   assert.doesNotMatch(h.host.textContent ?? "", /Check what happened/u);
-  await flush(() => h.button("Fix cell").click());
+  await flush(() => h.button("Fix").click());
   const draft = h.host.querySelector<HTMLInputElement>('input[name="intake-corrected-value"]');
   assert.ok(draft);
   draft.focus();
@@ -327,14 +323,14 @@ async function reopenDuringCorrectionCheck() {
       return Response.json(reload);
     },
   });
-  await flush(() => h.button("Fix cell").click());
+  await flush(() => h.button("Fix").click());
   const input = h.host.querySelector<HTMLInputElement>('input[name="intake-corrected-value"]');
   assert.ok(input);
   await flush(() => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "10456712");
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await flush(() => h.button("Save and recheck").click());
+  await flush(() => h.button("Save").click());
   const request = IntakeCommandRequestSchema.parse(h.calls[0]);
   assert.ok(request.type === "correct-intake-row");
   const correctedAt = "2026-08-03T17:10:00.000Z";
@@ -363,7 +359,7 @@ it.each([[true, false], [false, false], [true, true], [false, true]] as const)("
   }
   const status = () => h.host.querySelector('[data-intake-status] [role="status"]')?.textContent;
   assert.equal(status(), "Could not read the latest session.");
-  assert.match(h.host.textContent ?? "", new RegExp(`(?<!\\d)${checked.rowCount} rows read\\b`, "u"));
+  assert.match(h.host.textContent ?? "", new RegExp(`(?<!\\d)${checked.rowCount} rows\\b`, "u"));
   assert.equal(h.button("Check rows").disabled, true);
   const stale = FIXTURE_INTAKE_VALIDATED;
   for (const response of [stale, contradictory, new Error("Synthetic Retry failure"), stale]) {
@@ -371,7 +367,7 @@ it.each([[true, false], [false, false], [true, true], [false, true]] as const)("
     await flush(() => h.button("Retry reading the session").click());
     assert.equal(h.button("Check rows").disabled, true);
     assert.equal(status(), "Could not read the latest session.");
-    assert.match(h.host.textContent ?? "", new RegExp(`(?<!\\d)${checked.rowCount} rows read\\b`, "u"));
+    assert.match(h.host.textContent ?? "", new RegExp(`(?<!\\d)${checked.rowCount} rows\\b`, "u"));
   }
   serveReload(stale);
   await h.render(false);
@@ -384,7 +380,7 @@ it.each([[true, false], [false, false], [true, true], [false, true]] as const)("
   await flush(() => h.button("Retry reading the session").click());
   assert.equal(h.button("Check rows").disabled, false);
   assert.equal(status(), "");
-  assert.match(h.host.textContent ?? "", new RegExp(`(?<!\\d)${fresh.rowCount} rows read\\b`, "u"));
+  assert.match(h.host.textContent ?? "", new RegExp(`(?<!\\d)${fresh.rowCount} rows\\b`, "u"));
   assert.equal(h.calls.length, 1);
   assert.deepEqual(h.readUrls.slice(4), Array<string>(6).fill(sessionUrl));
 });
@@ -394,7 +390,7 @@ it("accepts same-version correction reads with different fetched overlays", asyn
   await flush(() => check.resolve(Response.json(checked)));
   await flush(() => reopen.resolve(Response.json({ ...checked, rowCount: checked.rowCount + 1, suggestions: [] })));
   assert.equal(h.button("Check rows").disabled, false);
-  assert.match(h.host.textContent ?? "", new RegExp(`(?<!\\d)${checked.rowCount + 1} rows read\\b`, "u"));
+  assert.match(h.host.textContent ?? "", new RegExp(`(?<!\\d)${checked.rowCount + 1} rows\\b`, "u"));
   assert.equal(h.readUrls.length, 4);
   assert.equal(h.calls.length, 1);
 });
