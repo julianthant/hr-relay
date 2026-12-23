@@ -9,7 +9,7 @@ type NavigationEvent = Extract<RunDialogEvent, { type: "open" | "source-loaded" 
 type RequestEvent = Exclude<RunDialogEvent, NavigationEvent>;
 
 function openDialog(state: RunDialogState, event: Extract<RunDialogEvent, { type: "open" }>): RunDialogStep {
-  const base = { ...cleared(state, ["shown", "problem", "prepared", "unattended"]), activity: IDLE, detached: [] };
+  const base = { ...cleared(state, ["shown", "problem", "prepared", "sent", "unattended"]), activity: IDLE, detached: [] };
   if (event.rerun === undefined) return step({ ...base, stage: "Input", source: { kind: "start" } });
   const request = state.nextRequest;
   return step({ ...base, nextRequest: request + 1, ...(event.unattended === true ? { stage: "Start", unattended: "waiting" } : { stage: "Steps" }),

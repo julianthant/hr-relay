@@ -18,10 +18,13 @@ export type RunDialogState = Readonly<{
   problem?: string;
   warningsFor?: string;
   prepared?: LaunchFinalCommand;
+  sent?: readonly SentStart[];
   unattended?: "waiting" | "started";
   detached: readonly DetachedRequest[];
   activity: LaunchActivity;
 }>;
+
+export type SentStart = Readonly<{ command: LaunchFinalCommand; items: readonly string[] }>;
 
 export type LaunchSource =
   | { readonly kind: "start" }
@@ -94,7 +97,7 @@ export type RunDialogStep =
 export type RunDialogEffect =
   | { kind: "load-source"; request: number }
   | { kind: "request-plan"; request: number; planRequest: StartPlanRequest }
-  | { kind: "submit"; request: number; command: LaunchFinalCommand; plan: StartPlanResponse }
+  | { kind: "submit"; request: number; command: LaunchFinalCommand; plan: StartPlanResponse; earlier?: readonly LaunchFinalCommand[] }
   | { kind: "feedback" }
   | { kind: "applied"; workflowId: string; count: number; runId?: string; workerStartup?: RunWorkerStartupFailure }
   | { kind: "close-dialog" } | { kind: "refusal-toast" }
@@ -105,7 +108,7 @@ export type RunDialogEffects = Readonly<{
   loadSource: (source: RerunLaunchSource) => Promise<RerunValuesSnapshot>;
   restoreSource: (snapshot: RerunValuesSnapshot) => void;
   requestPlan: (planRequest: StartPlanRequest) => Promise<StartPlanResponse>;
-  submit: (command: LaunchFinalCommand, plan: StartPlanResponse) => Promise<CommandOutcome>;
+  submit: (start: Extract<RunDialogEffect, { kind: "submit" }>, wanted: () => boolean) => Promise<CommandOutcome>;
   feedback: (outcome: CommandOutcome) => void;
   applied: (workflowId: string, count: number, workerStartup?: RunWorkerStartupFailure, runId?: string) => void;
   closeDialog: () => void;

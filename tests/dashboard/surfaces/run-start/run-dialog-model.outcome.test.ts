@@ -80,6 +80,36 @@ describe("start and the outcome", () => {
     assert.equal(refusal(at({ stage: "Start", shown: refused }), startEvent()), "blocked");
   });
 
+  it("a new plan names the unanswered starts that share one of its items", () => {
+    const first = command(PLAN_B);
+    const others = [
+      { command: command(PLAN_B, "c3000000-0000-4000-8000-000000000003"), items: ["eid:E7654321"] },
+      { command: { ...first, commandId: "c4000000-0000-4000-8000-000000000004", target: { ...first.target, workflowId: "separations" } }, items: ["eid:E1234567"] },
+    ];
+    const state = at({ stage: "Start", shown: shownA, prepared: first, sent: [{ command: first, items: ["eid:E7654321", "eid:E1234567"] }, ...others] });
+    const result = moved(state, startEvent({}, "ok", []));
+    const next = command(PLAN_A, "c2000000-0000-4000-8000-000000000002");
+    assert.deepEqual(result.effects, [{ kind: "submit", request: 1, command: next, plan: shownA.plan, earlier: [first] }]);
+    assert.deepEqual(result.next.sent?.map(entry => entry.command.commandId), [first.commandId, ...others.map(entry => entry.command.commandId), next.commandId]);
+    assert.equal(moved(result.next, { type: "close" }).next.sent, undefined);
+  });
+
+  it("reports the earlier start that ran instead of the new plan with its own number of items", () => {
+    const first = command(PLAN_B, "c3000000-0000-4000-8000-000000000003");
+    const sent = [{ command: first, items: ["eid:E1234567"] }, { command: command(PLAN_A), items: ["eid:E1234567", "eid:E7654321"] }];
+    const result = moved(at({ stage: "Start", shown: shownA, sent, activity: submitting({ plannedCount: 2 }) }),
+      { type: "submit-settled", request: 7, view: { view: "landed", replayed: false }, reply: applied(first.commandId) });
+    assert.deepEqual(result.effects, [{ kind: "feedback" }, { kind: "applied", workflowId: WORKFLOW, count: 1 }, { kind: "close-dialog" }]);
+  });
+
+  it("an answered start is no longer looked up", () => {
+    const state = at({ stage: "Start", shown: shownA, sent: [{ command: command(PLAN_A), items: ["eid:E1234567"] }], activity: submitting() });
+    for (const view of [{ view: "confirmation-required", feedback, warningDigest: HASH }, { view: "rejected", feedback, code: "RUN_START_PLAN_EXPIRED" }] as const) {
+      assert.deepEqual(moved(state, settled(view)).next.sent, []);
+    }
+    assert.equal(moved(state, settled({ view: "unknown", feedback })).next.sent, state.sent);
+  });
+
   it("submit-threw sets the problem; the prepared command stays", () => {
     const sent = command(PLAN_A);
     const result = moved(at({ activity: submitting(), prepared: sent }), { type: "submit-threw", request: 7, message: "failed" });

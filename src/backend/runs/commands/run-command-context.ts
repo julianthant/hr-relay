@@ -84,7 +84,7 @@ export function refuseRunAfterPlan(repositories: AuthorityRepositories, request:
   const plannedAt = Date.parse(plan.plannedAt);
   const ranSince = plan.planned.some(entry => repositories.runs.listByItem({ workflow: plan.workflowId, itemId: entry.itemId })
     .some(run => isTerminalRunState(run.lifecycle) && Date.parse(run.createdAt) > plannedAt));
-  if (ranSince) reject(request, "replan-required", "This item ran again after the plan was reviewed; review a fresh plan before starting");
+  if (ranSince) reject(request, "RUN_START_ITEM_RAN_AGAIN", ERROR_CATALOG.RUN_START_ITEM_RAN_AGAIN.text);
 }
 
 export function lifecycleRefusal(request: CommandRequest, refusal: RunRecordRefusal): never {

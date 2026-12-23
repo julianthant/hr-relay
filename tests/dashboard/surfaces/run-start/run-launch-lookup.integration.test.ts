@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
+import { READBACK_WAITS_MS } from "../../../../src/dashboard/app/commands/command-readback.js";
 import type { DashboardCommandBinding } from "../../../../src/dashboard/app/dashboard-app-model.js";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
-import { lookUpStart } from "../../../../src/dashboard/surfaces/run-start/run-launch-lookup.js";
-import type { StartCommandResultWire } from "../../../../src/models/dashboard/start-command-result.js";
+import { lookUpStart, startedEarlier } from "../../../../src/dashboard/surfaces/run-start/run-launch-lookup.js";
 import { StartCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { launchHarness } from "../../../support/fixtures/run-launch-fixtures.js";
 
@@ -21,12 +21,14 @@ async function lostStart() {
   const reading = (startCommandResult: DashboardClient["startCommandResult"], actorId = h.binding.scope.actorId): DashboardCommandBinding => ({ ...h.binding,
     scope: { ...h.binding.scope, actorId },
     authority: { ...h.binding.authority, epoch: { ...h.binding.authority.epoch, client: { ...h.client, startCommandResult } } } });
-  return { h, command, sent, reading };
+  return { h, command, reading };
 }
+
+const wanted = () => true;
 
 describe("looking up a lost start", () => {
   it("confirms a start that arrives while it looks, through the binding of that moment", async () => {
-    const { h, command, sent, reading } = await lostStart();
+    const { h, command, reading } = await lostStart();
     let reads = 0;
     const binding = () => {
       reads += 1;
@@ -36,36 +38,107 @@ describe("looking up a lost start", () => {
         return h.client.startCommandResult(id);
       });
     };
-    const found = await lookUpStart({ command, sent, binding });
-    assert.ok(found.kind === "confirmed");
+    const found = await lookUpStart(command, { binding, wanted });
+    assert.ok(found?.kind === "confirmed");
     assert.equal(found.commandId, command.commandId);
     assert.equal(reads, 3);
     assert.equal(h.queueRoots.length, 1);
   });
 
-  it.each(["unavailable", "pending"] as const)("gives the unclear outcome back when the record stays %s, and sends nothing", async state => {
-    const { h, command, sent, reading } = await lostStart();
-    const answer: StartCommandResultWire = { state };
-    assert.equal(await lookUpStart({ command, sent, binding: () => reading(async () => answer) }), sent);
-    assert.equal(h.finalCommands.length, 1);
-    assert.equal(h.queueRoots.length, 0);
-  });
-
-  it("reads nothing for another operator", async () => {
-    const { command, sent, reading } = await lostStart();
+  it("finds nothing once Relay still does not know the command after every wait, and sends nothing", async () => {
+    const { h, command, reading } = await lostStart();
     let reads = 0;
     const binding = reading(async () => {
       reads += 1;
       return { state: "unavailable" };
+    });
+    assert.equal(await lookUpStart(command, { binding: () => binding, wanted }), undefined);
+    assert.equal(reads, READBACK_WAITS_MS.length);
+    assert.equal(h.finalCommands.length, 1);
+    assert.equal(h.queueRoots.length, 0);
+  });
+
+  it.each(["pending", "unreadable"] as const)("keeps looking past the last wait while the record is %s, until the start is recorded", async answer => {
+    const { h, command, reading } = await lostStart();
+    let reads = 0;
+    const binding = reading(async id => {
+      reads += 1;
+      if (reads === 1) return { state: "unavailable" };
+      if (reads > READBACK_WAITS_MS.length) {
+        await h.client.executeCommand(command);
+        return h.client.startCommandResult(id);
+      }
+      if (answer === "unreadable") throw new Error("connection lost");
+      return { state: "pending" };
+    });
+    const found = await lookUpStart(command, { binding: () => binding, wanted });
+    assert.equal(found?.kind, "confirmed");
+    assert.equal(reads, READBACK_WAITS_MS.length + 1);
+    assert.equal(h.queueRoots.length, 1);
+  });
+
+  it("stops looking when nobody waits for the answer any more", async () => {
+    const { command, reading } = await lostStart();
+    let reads = 0;
+    const binding = reading(async () => {
+      reads += 1;
+      return { state: "pending" };
+    });
+    assert.equal(await lookUpStart(command, { binding: () => binding, wanted: () => reads < 2 }), undefined);
+    assert.equal(reads, 2);
+  });
+
+  it("reads nothing for another operator", async () => {
+    const { command, reading } = await lostStart();
+    let reads = 0;
+    let looks = 0;
+    const binding = reading(async () => {
+      reads += 1;
+      return { state: "unavailable" };
     }, "other-operator");
-    assert.equal(await lookUpStart({ command, sent, binding: () => binding }), sent);
+    const lookup = { wanted: () => looks < 2, binding: () => {
+      looks += 1;
+      return binding;
+    } };
+    assert.equal(await lookUpStart(command, lookup), undefined);
+    assert.equal(looks, 2);
     assert.equal(reads, 0);
   });
 
   it("refuses a record of another plan", async () => {
-    const { h, command, sent } = await lostStart();
+    const { h, command } = await lostStart();
     await h.client.executeCommand(command);
     const other = StartCommandRequestSchema.parse({ ...command, target: { ...command.target, startPlanId: h.ids.uuid() } });
-    await assert.rejects(lookUpStart({ command: other, sent, binding: () => h.binding }), /RUN_LAUNCH_RECORD_MISMATCH/u);
+    await assert.rejects(lookUpStart(other, { binding: () => h.binding, wanted }), /RUN_LAUNCH_RECORD_MISMATCH/u);
+  });
+});
+
+describe("looking for a start that ran before an edited plan", () => {
+  it("finds the started one, and only after Relay has decided it", async () => {
+    const { h, command, reading } = await lostStart();
+    let reads = 0;
+    const binding = reading(async id => {
+      reads += 1;
+      if (reads < 3) return { state: "pending" };
+      if (reads === 3) await h.client.executeCommand(command);
+      return h.client.startCommandResult(id);
+    });
+    const found = await startedEarlier([command], { binding: () => binding, wanted });
+    assert.equal(found?.commandId, command.commandId);
+    assert.equal(reads, 3);
+  });
+
+  it("finds none when Relay refused one and does not know the other, with one read each", async () => {
+    const { h, command, reading } = await lostStart();
+    const refused = h.launch.prepareFinal(h.proposal());
+    h.clock.advanceWall(601_000);
+    assert.equal((await h.client.executeCommand(refused)).state, "rejected");
+    const read: string[] = [];
+    const binding = reading(async id => {
+      read.push(id);
+      return h.client.startCommandResult(id);
+    });
+    assert.equal(await startedEarlier([refused, command], { binding: () => binding, wanted }), undefined);
+    assert.deepEqual(read, [refused.commandId, command.commandId]);
   });
 });

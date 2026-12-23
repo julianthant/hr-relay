@@ -4,7 +4,7 @@ import type { CommandOutcome } from "../../app/commands/command-executor.js";
 import { commandAttemptView } from "../../app/commands/command-outcome.js";
 import type { RunDialogEffect, RunDialogEffects, RunDialogEvent, RunDialogState, RunDialogStep, RunStartStage } from "./run-dialog-model.js";
 import { runDialogTransition } from "./run-dialog-transition.js";
-import { catalogText, heldFingerprint, initialRunDialogState } from "./run-dialog-state.js";
+import { catalogText, heldFingerprint, initialRunDialogState, stillSubmitting } from "./run-dialog-state.js";
 import { sourceFailure } from "./run-source-failure.js";
 
 type MachineInput = Readonly<{ stage: RunStartStage; setStage: (stage: RunStartStage) => void; fingerprint: string; effects: RunDialogEffects }>;
@@ -14,6 +14,7 @@ type Machine = {
   latest: MachineInput;
   outcome: CommandOutcome | undefined;
   autoStart: boolean;
+  mounted: boolean;
   readonly setState: (state: RunDialogState) => void;
 };
 
@@ -33,8 +34,9 @@ function sourceLoaded(machine: Machine, request: number, snapshot: RerunValuesSn
   dispatch(machine, { type: "source-loaded", request, snapshot });
 }
 
-function submit(machine: Machine, fx: RunDialogEffects, { request, command, plan }: Extract<RunDialogEffect, { kind: "submit" }>): void {
-  void fx.submit(command, plan).then(settled => {
+function submit(machine: Machine, fx: RunDialogEffects, effect: Extract<RunDialogEffect, { kind: "submit" }>): void {
+  const { request } = effect;
+  void fx.submit(effect, () => machine.mounted && stillSubmitting(machine.live, request)).then(settled => {
     const reply = settled.reply !== undefined && "state" in settled.reply && "commandId" in settled.reply ? settled.reply : undefined;
     machine.outcome = settled;
     try { dispatch(machine, { type: "submit-settled", request, view: commandAttemptView(settled), ...(reply === undefined ? {} : { reply }) }); }
@@ -89,11 +91,16 @@ function dispatch(machine: Machine, event: RunDialogEvent): RunDialogStep {
 export function useRunDialogMachine(input: MachineInput): { readonly state: RunDialogState; readonly send: (event: RunDialogEvent) => RunDialogStep } {
   const [state, setState] = useState<RunDialogState>(() => ({ ...initialRunDialogState, stage: input.stage }));
   const held = useRef<Machine | null>(null);
-  held.current ??= { live: state, latest: input, outcome: undefined, autoStart: false, setState };
+  held.current ??= { live: state, latest: input, outcome: undefined, autoStart: false, mounted: true, setState };
   const machine = held.current;
   machine.latest = input;
   if (machine.live.stage !== input.stage) machine.live = { ...machine.live, stage: input.stage };
   const send = useCallback((event: RunDialogEvent): RunDialogStep => dispatch(machine, event), [machine]);
+
+  useEffect(() => {
+    machine.mounted = true;
+    return () => { machine.mounted = false; };
+  }, [machine]);
 
   useEffect(() => {
     if (!machine.autoStart) return;

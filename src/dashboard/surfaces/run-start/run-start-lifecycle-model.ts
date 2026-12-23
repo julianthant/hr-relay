@@ -7,7 +7,7 @@ import type { AuthorityCheck, RunDialogEffects } from "./run-dialog-model.js";
 import { heldFingerprint, visibleRunDialog } from "./run-dialog-state.js";
 import * as launchDraft from "./run-launch-draft-model.js";
 import * as launchRestore from "./run-launch-draft-restore.js";
-import { lookUpStart } from "./run-launch-lookup.js";
+import { lookUpStart, startedEarlier, type StartLookup } from "./run-launch-lookup.js";
 import { useRunStartDraft, type RunStartLifecycleOptions } from "./run-start-lifecycle-draft.js";
 import { workflowById } from "./run-start-model.js";
 import { openRunStartDialog, useOpenRefs, type OpenContext } from "./run-start-open-model.js";
@@ -56,11 +56,14 @@ function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: 
       return launchService.previewWarnings({ workflowId, source: { runId: snapshot.source.runId,
         expectedVersion: snapshot.source.version, intent: "rerun", selectedStepKeys } });
     },
-    submit: async (command, plan) => {
+    submit: async ({ command, plan, earlier }, wanted) => {
+      const lookup: StartLookup = { binding: () => commandBindingRef.current, wanted };
+      const started = earlier === undefined ? undefined : await startedEarlier(earlier, lookup);
+      if (started !== undefined) return started;
       const binding = commandBindingRef.current;
-      if (binding === undefined || binding.scope.readOnlyReason !== undefined) throw new Error("RUN_LAUNCH_AUTHORITY_UNAVAILABLE");
+      if (!wanted() || binding === undefined || binding.scope.readOnlyReason !== undefined) throw new Error("RUN_LAUNCH_AUTHORITY_UNAVAILABLE");
       const sent = await launchService.submit(command, binding, plan);
-      return commandAttemptView(sent).view === "unknown" ? lookUpStart({ command, sent, binding: () => commandBindingRef.current }) : sent;
+      return commandAttemptView(sent).view === "unknown" ? await lookUpStart(command, lookup) ?? sent : sent;
     },
     feedback: outcome => commandBindingRef.current?.feedback(outcome),
     applied: (applied, count, _workerStartup, runId) => options.onApplied?.(applied, count, runId),

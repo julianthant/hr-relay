@@ -15,6 +15,9 @@ const sending = (request: DetachedRequest) => request.kind === "submitting" || r
 
 export const sendingExists = (state: RunDialogState) => requests(state).some(sending);
 
+export const stillSubmitting = (state: RunDialogState, request: number) =>
+  requests(state).some(entry => entry.kind === "submitting" && entry.request === request);
+
 export function heldFingerprint(state: RunDialogState, fingerprint: string): string {
   return requests(state).find(sending)?.for ?? fingerprint;
 }
@@ -27,10 +30,15 @@ export function shownRepeatWarning(state: RunDialogState, fingerprint: string): 
 
 export function step(next: RunDialogState, effects: readonly RunDialogEffect[] = []): RunDialogStep { return { next, effects }; }
 
-export function cleared(state: RunDialogState, keys: readonly ("shown" | "problem" | "prepared" | "unattended")[]): RunDialogState {
+export function cleared(state: RunDialogState, keys: readonly ("shown" | "problem" | "prepared" | "sent" | "unattended")[]): RunDialogState {
   const next: { -readonly [K in keyof RunDialogState]: RunDialogState[K] } = { ...state };
   for (const key of keys) delete next[key];
   return next;
+}
+
+export function answered(state: RunDialogState, commandId: string): RunDialogState {
+  const next = cleared(state, ["shown", "prepared"]);
+  return next.sent === undefined ? next : { ...next, sent: next.sent.filter(({ command }) => command.commandId !== commandId) };
 }
 
 export function withWarning(source: LaunchSource, warning: RerunWarningWire, warningFor: string, acknowledgment?: string): LaunchSource {
@@ -39,7 +47,7 @@ export function withWarning(source: LaunchSource, warning: RerunWarningWire, war
 }
 
 export function closeState(state: RunDialogState): RunDialogState {
-  return { ...cleared(state, ["shown", "problem", "prepared", "unattended"]), stage: "Input", activity: IDLE, detached: [] };
+  return { ...cleared(state, ["shown", "problem", "prepared", "sent", "unattended"]), stage: "Input", activity: IDLE, detached: [] };
 }
 
 export function visibleRunDialog(state: RunDialogState, fingerprint: string): RunDialogState {

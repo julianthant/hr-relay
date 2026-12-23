@@ -3,7 +3,7 @@ import type { StartPlanRequest } from "../../../models/dashboard/start-plan.js";
 import type { CommandResult } from "../../../rules/commands/commands.js";
 import type { StartPlanResponse } from "../../client/commands/start-commands.js";
 import type { DetachedRequest, Planned, RunDialogEffect, RunDialogEvent, RunDialogState, RunDialogStep } from "./run-dialog-model.js";
-import { IDLE, closeState, cleared, step, withWarning } from "./run-dialog-state.js";
+import { IDLE, answered, closeState, cleared, step, withWarning } from "./run-dialog-state.js";
 
 type Submitting = Extract<DetachedRequest, { kind: "submitting" }>;
 type SubmitSettled = Extract<RunDialogEvent, { type: "submit-settled" }>;
@@ -71,11 +71,11 @@ export function settledFailure(state: RunDialogState, event: Extract<RunDialogEv
     released => step({ ...released, problem: event.message }));
 }
 
-function appliedEffect(request: Submitting, reply: CommandResult | undefined): RunDialogEffect {
+function appliedEffect({ sent }: RunDialogState, request: Submitting, reply: CommandResult | undefined): RunDialogEffect {
   const applied = reply !== undefined && (reply.state === "applied" || reply.state === "already-applied") ? reply : undefined;
   const workerStartup = applied?.workerStartup;
   const runId = applied?.affectedTargets.find(target => target.family === "run")?.runId;
-  return { kind: "applied", workflowId: request.command.target.workflowId, count: request.plannedCount,
+  return { kind: "applied", workflowId: request.command.target.workflowId, count: sent?.find(({ command }) => command.commandId === applied?.commandId)?.items.length ?? request.plannedCount,
     ...(runId === undefined ? {} : { runId }), ...(workerStartup === undefined ? {} : { workerStartup }) };
 }
 
@@ -84,11 +84,11 @@ function settledSubmit(released: RunDialogState, event: SubmitSettled, request: 
   const { view } = event;
   switch (view.view) {
     case "landed":
-      return step(closed, [{ kind: "feedback" }, appliedEffect(request, event.reply), { kind: "close-dialog" }]);
+      return step(closed, [{ kind: "feedback" }, appliedEffect(released, request, event.reply), { kind: "close-dialog" }]);
     case "rejected": case "conflict":
       return step(closed, [{ kind: "feedback" }, { kind: "close-dialog" }]);
     case "confirmation-required":
-      return step({ ...cleared(released, ["shown", "prepared"]), problem: view.feedback.text }, [{ kind: "feedback" }]);
+      return step({ ...answered(released, request.command.commandId), problem: view.feedback.text }, [{ kind: "feedback" }]);
     case "unknown":
       return step(released);
     case "superseded": case "call-refused": case "not-sent":
@@ -105,7 +105,7 @@ export function submitSettled(state: RunDialogState, event: SubmitSettled, finge
   if (owner.for === fingerprint && view.view === "rejected" && view.code === "RUN_START_PLAN_EXPIRED") {
     const planRequest = owner.expiryRequest;
     const replanning: DetachedRequest = { kind: "replanning", request: event.request, for: owner.for, planRequest };
-    return step(cleared(replaceOwner(state, owner, replanning), ["shown", "prepared"]), [{ kind: "request-plan", request: event.request, planRequest }]);
+    return step(answered(replaceOwner(state, owner, replanning), owner.command.commandId), [{ kind: "request-plan", request: event.request, planRequest }]);
   }
   return settle(state, [event.request, fingerprint], ["submitting"], released => settledSubmit(released, event, owner));
 }

@@ -300,6 +300,10 @@ describe("registered Person Lookup and Separations served launch", () => {
       const run = assertQueued(h, entry);
       assert.equal(h.database.authority.startPlans.get(h.finalRequest().target.startPlanId)?.consumedBy?.commandId, h.finalRequest().commandId);
       assert.equal(run.lifecycle.state, "queued");
+      const retained = h.retained(run);
+      assert.equal((await h.client.executeCommand(h.finalRequest())).state, "already-applied");
+      assertQueued(h, entry);
+      assert.deepEqual(h.retained(run), retained);
     });
 
     it(`reruns a genuinely settled pre-write ${entry.workflowId} failure as fresh work and preserves its source`, async () => {

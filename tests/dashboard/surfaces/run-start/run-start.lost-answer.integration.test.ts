@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import { act } from "react";
 import { afterAll, afterEach, describe, it, vi } from "vitest";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
+import { READBACK_WAITS_MS } from "../../../../src/dashboard/app/commands/command-readback.js";
+import { StartCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { createMountedRerunWorld } from "../../../support/helpers/dashboard/mounted-rerun-world.js";
+import { heldStartReadiness } from "../../../support/helpers/held-start-readiness.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
@@ -15,6 +18,7 @@ afterEach(world.cleanup);
 type Harness = Awaited<ReturnType<typeof setup>>;
 
 const START = "Start dry run";
+const EDITED_START = "Start live run";
 const WAIT = { timeout: 10_000 };
 const MESSAGE = /not confirmed|readback|Replay|previous submission|Run not started/iu;
 const typed = () => {
@@ -36,6 +40,37 @@ async function openWith(h: Harness, client: DashboardClient = h.client) {
 }
 const unlocked = () => vi.waitFor(() => assert.equal(button(START).disabled, false), WAIT);
 const closed = () => vi.waitFor(() => assert.equal(drawn(), false), WAIT);
+
+function counted(h: Harness, read: DashboardClient["startCommandResult"] = h.client.startCommandResult) {
+  const seen = { reads: 0 };
+  const startCommandResult: DashboardClient["startCommandResult"] = (id, signal) => {
+    seen.reads += 1;
+    return read(id, signal);
+  };
+  return { seen, client: { ...h.client, startCommandResult } };
+}
+async function stillLocked(seen: Readonly<{ reads: number }>, start = START) {
+  const past = seen.reads + READBACK_WAITS_MS.length + 1;
+  await vi.waitFor(() => assert.ok(seen.reads >= past), WAIT);
+  assert.equal(button(start).disabled, true);
+  assert.equal(button("1 Input").disabled, true);
+  assert.equal(button("Close").disabled, false);
+  assert.doesNotMatch(text(), MESSAGE);
+}
+function runOf(h: Harness) {
+  const runs = h.database.authority.runs.listByWorkflow(h.descriptor.id);
+  assert.equal(runs.length, 1);
+  return runs[0];
+}
+function end(h: Harness) {
+  const run = runOf(h);
+  const ended = h.kernel.execute({ commandId: h.ids.uuid(), requestedAt: h.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
+    family: "run", type: "cancel", target: { runId: run.envelope.runId, expectedVersion: run.version } });
+  assert.equal(ended.state, "applied");
+}
+async function edit() {
+  await act(async () => checkbox("Dry run").click());
+}
 
 describe("a Start whose answer is lost", () => {
   it("closes as after a normal start when the start was recorded", async () => {
@@ -181,5 +216,154 @@ describe("a Start whose answer is lost", () => {
     assert.equal(h.submissions.length, 1);
     assert.equal(h.finalCommands.length, 1);
     assert.equal(h.queueRoots.length, 1);
+  });
+});
+
+describe("a Start that Relay cannot answer for yet", () => {
+  it.each(["runs", "is refused"] as const)("stays locked while the start is undecided, and closes when it %s", async result => {
+    const readiness = heldStartReadiness();
+    const h = await setup(readiness.create);
+    const release = Promise.withResolvers<() => void>();
+    const { seen, client } = counted(h);
+    await openWith(h, { ...client, executeCommand: async input => {
+      release.resolve(readiness.holdNext());
+      void h.client.executeCommand(input);
+      throw new Error("connection lost");
+    } });
+    await press(START);
+    await stillLocked(seen);
+    assert.equal(h.queueRoots.length, 0);
+    if (result === "is refused") h.clock.advanceWall(601_000);
+    (await release.promise)();
+    await closed();
+    assert.equal(h.finalCommands.length, 1);
+    assert.equal(h.queueRoots.length, result === "runs" ? 1 : 0);
+  });
+
+  it("stays locked while no answer can be read, also after an early answer that the start is not known", async () => {
+    const h = await setup();
+    let reachable = false;
+    const { seen, client } = counted(h, async (id, signal) => {
+      if (reachable) return h.client.startCommandResult(id, signal);
+      if (seen.reads === 1) return { state: "unavailable" };
+      throw new Error("connection lost");
+    });
+    await openWith(h, client);
+    h.loseResponse();
+    await press(START);
+    await stillLocked(seen);
+    reachable = true;
+    await closed();
+    assert.equal(h.finalCommands.length, 1);
+    assert.equal(h.queueRoots.length, 1);
+  });
+
+  it("unlocks with the same command once Relay is back and does not know the start", async () => {
+    const h = await setup();
+    let reachable = false;
+    const { seen, client } = counted(h, async (id, signal) => {
+      if (!reachable) throw new Error("connection lost");
+      return h.client.startCommandResult(id, signal);
+    });
+    await openWith(h, client);
+    h.loseRequest();
+    await press(START);
+    await stillLocked(seen);
+    reachable = true;
+    await unlocked();
+    await press(START);
+    await closed();
+    assert.deepEqual(h.finalCommands[1], h.finalCommands[0]);
+    assert.equal(h.queueRoots.length, 1);
+  });
+
+  it("can be closed while it is locked, and a start that arrives later gets its run", async () => {
+    const h = await setup();
+    const { seen, client } = counted(h, () => Promise.reject(new Error("connection lost")));
+    await openWith(h, client);
+    h.loseRequest();
+    await press(START);
+    await stillLocked(seen);
+    await press("Close");
+    assert.equal(drawn(), false);
+    assert.equal((await h.client.executeCommand(h.finalCommands[0])).state, "applied");
+    assert.equal(h.queueRoots.length, 1);
+    assert.doesNotMatch(text(), MESSAGE);
+    await press("Run workflow");
+    await enter("10812346");
+    await press(START);
+    await closed();
+    assert.equal(h.queueRoots.length, 2);
+  });
+});
+
+describe("an edited plan after an unanswered Start", () => {
+  async function unanswered(createPreflight?: Parameters<typeof setup>[0]) {
+    const h = await setup(createPreflight);
+    const sent: unknown[] = [];
+    const { seen, client } = counted(h);
+    await openWith(h, { ...client, executeCommand: input => {
+      sent.push(input);
+      return h.client.executeCommand(input);
+    } });
+    h.loseRequest();
+    await press(START);
+    await unlocked();
+    assert.equal(sent.length, 1);
+    return { h, sent, seen };
+  }
+
+  it.each(["still runs", "already ended"] as const)("sends no second start when the first one arrived meanwhile and %s", async state => {
+    const { h, sent } = await unanswered();
+    await edit();
+    assert.equal((await h.client.executeCommand(sent[0])).state, "applied");
+    if (state === "already ended") end(h);
+    await press(EDITED_START);
+    if (state === "already ended") await closed();
+    else await vi.waitFor(() => assert.match(text(), /already has a run in progress/iu), WAIT);
+    assert.equal(sent.length, 1);
+    assert.equal(h.queueRoots.length, 1);
+  });
+
+  it("waits while Relay still decides the first start, and then sends no second one", async () => {
+    const readiness = heldStartReadiness();
+    const { h, sent, seen } = await unanswered(readiness.create);
+    await edit();
+    const release = readiness.holdNext();
+    const late = h.client.executeCommand(sent[0]);
+    await vi.waitFor(async () => assert.equal((await h.client.startCommandResult(StartCommandRequestSchema.parse(sent[0]).commandId)).state, "pending"), WAIT);
+    await press(EDITED_START);
+    await stillLocked(seen, EDITED_START);
+    assert.equal(sent.length, 1);
+    release();
+    assert.equal((await late).state, "applied");
+    await closed();
+    assert.equal(sent.length, 1);
+    assert.equal(h.queueRoots.length, 1);
+  });
+
+  it("starts once when Relay still does not know the first start, which is refused when it arrives", async () => {
+    const { h, sent } = await unanswered();
+    await edit();
+    await press(EDITED_START);
+    await closed();
+    assert.equal(sent.length, 2);
+    assert.equal(h.queueRoots.length, 1);
+    end(h);
+    assert.equal((await h.client.executeCommand(sent[0])).state, "rejected");
+    assert.equal(h.queueRoots.length, 1);
+  });
+
+  it("starts another item at once", async () => {
+    const { h, sent, seen } = await unanswered();
+    const { reads } = seen;
+    await press("1 Input");
+    await enter("10812346");
+    await press(START);
+    await closed();
+    assert.equal(seen.reads, reads, "the first start is not looked up for another item");
+    assert.equal(sent.length, 2);
+    assert.equal((await h.client.executeCommand(sent[0])).state, "applied");
+    assert.equal(h.queueRoots.length, 2);
   });
 });

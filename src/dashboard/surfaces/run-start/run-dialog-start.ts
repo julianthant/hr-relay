@@ -1,4 +1,4 @@
-import type { DetachedRequest, Planned, RunDialogEvent, RunDialogState, RunDialogStep } from "./run-dialog-model.js";
+import type { DetachedRequest, Planned, RunDialogEvent, RunDialogState, RunDialogStep, SentStart } from "./run-dialog-model.js";
 import { startRefusal } from "./run-dialog-refusals.js";
 import { IDLE, REFERENCES_UNAVAILABLE, catalogText, cleared, shownRepeatWarning, step, withWarning } from "./run-dialog-state.js";
 
@@ -25,13 +25,20 @@ function planFresh(state: RunDialogState, event: StartEvent, fingerprint: string
     [{ kind: "request-plan", request, planRequest: event.planRequest() }]);
 }
 
+function sharesItem({ command, items }: SentStart, next: SentStart): boolean {
+  return command.target.workflowId === next.command.target.workflowId && items.some(item => next.items.includes(item));
+}
+
 function submitShown(state: RunDialogState, event: StartEvent, current: Planned, fingerprint: string): RunDialogStep {
   if (event.authority.state === "replaced") return step({ ...state, problem: catalogText("DASHBOARD_AUTHORITY_REPLACED") });
   const command = state.prepared?.target.startPlanId === current.plan.startPlanId ? state.prepared : event.prepare(current.plan);
+  const start: SentStart = { command, items: current.plan.planned.map(({ matchKey }) => matchKey) };
+  const others = (state.sent ?? []).filter(entry => entry.command.commandId !== command.commandId);
+  const earlier = others.filter(entry => sharesItem(entry, start)).map(entry => entry.command);
   const request = state.nextRequest;
-  return step({ ...cleared(state, ["problem"]), nextRequest: request + 1, prepared: command,
+  return step({ ...cleared(state, ["problem"]), nextRequest: request + 1, prepared: command, sent: [...others, start],
     activity: { kind: "submitting", request, for: fingerprint, command, plannedCount: current.plan.planned.length, expiryRequest: current.request } },
-  [{ kind: "submit", request, command, plan: current.plan }]);
+  [{ kind: "submit", request, command, plan: current.plan, ...(earlier.length === 0 ? {} : { earlier }) }]);
 }
 
 export function startTransition(state: RunDialogState, event: StartEvent, fingerprint: string): RunDialogStep {
