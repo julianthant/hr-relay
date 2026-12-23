@@ -40,12 +40,10 @@ function refusedPanelState(error: Extract<RunPanel, { state: "refused" }>["error
   return { ...failedState(error, catalogText("LOGS_READ_FAILED_TITLE"), error.retryable), snapshot: kept };
 }
 
-type StreamedRun = Readonly<{ client: Pick<DashboardClient, "artifactUrl">; authority: RunLogAuthority; row: RowIdentity; panel: RunPanel | undefined; behind: boolean; confirmed: boolean }>;
+type StreamedRun = Readonly<{ client: Pick<DashboardClient, "artifactUrl">; authority: RunLogAuthority; row: RowIdentity;
+  panel: RunPanel | undefined; candidate: Extract<RunPanel, { state: "available" }> | undefined; behind: boolean; confirmed: boolean }>;
 
-function streamedRunState({ client, authority, row, panel, behind, confirmed }: StreamedRun): RunWiringState {
-  const kept = confirmed ? keptRunLogsState(client, authority, row) : undefined;
-  if (panel === undefined) return kept ?? { state: "loading" };
-  if (panel.state === "refused") return refusedPanelState(panel.error, kept?.snapshot);
+function checkedPanelState({ client, row, behind }: StreamedRun, panel: NonNullable<StreamedRun["candidate"]>): RunWiringState {
   try {
     if (behind) throw new RunLogIdentityError("RUN_DETAIL_IDENTITY_MISMATCH");
     const snapshot = runPanelSnapshot(row, panel);
@@ -56,21 +54,31 @@ function streamedRunState({ client, authority, row, panel, behind, confirmed }: 
   }
 }
 
+function streamedRunState(run: StreamedRun): RunWiringState {
+  const { client, authority, row, panel, candidate, confirmed } = run;
+  const checked = candidate === undefined ? undefined : checkedPanelState(run, candidate);
+  if (checked !== undefined && panel === candidate) return checked;
+  const snapshot = confirmed ? keptRunLogsState(client, authority, row)?.snapshot : checked?.snapshot;
+  if (panel?.state === "refused") return refusedPanelState(panel.error, snapshot);
+  return snapshot === undefined ? { state: "loading" } : { state: "loading", snapshot };
+}
+
 function useStreamedRun(client: DashboardClient, row: LogSelection["row"], binding: DashboardCommandBinding | undefined): RunWiringState {
   const rows = binding?.authority.dayState.rows, epoch = binding?.authority.epoch, actorId = binding?.scope.actorId;
   const subscribeRows = useCallback((listener: () => void) => rows?.subscribe(listener) ?? (() => undefined), [rows]);
   const panel = useSyncExternalStore(subscribeRows, () => rows?.runPanel(row.runId));
   const authority = useMemo<RunLogAuthority>(() => ({ epoch, actorId }), [epoch, actorId]);
   const { runId, attempt, traceId, workflowId, rowRevision } = row;
-  const behind = panel !== undefined && rows?.deliveredBehindRow(panel) === true;
+  const candidate = panel?.state === "available" ? panel : rows?.uncheckedPanel(runId);
+  const behind = candidate !== undefined && rows?.deliveredBehindRow(candidate) === true;
   const confirmed = panel?.state === "available" || rows?.logsConfirmed(runId) === true;
-  const value = useMemo(() => streamedRunState({ client, authority, row: { runId, attempt, traceId, workflowId, rowRevision }, panel, behind, confirmed }),
-    [client, authority, runId, attempt, traceId, workflowId, rowRevision, panel, behind, confirmed]);
+  const value = useMemo(() => streamedRunState({ client, authority, row: { runId, attempt, traceId, workflowId, rowRevision }, panel, candidate, behind, confirmed }),
+    [client, authority, runId, attempt, traceId, workflowId, rowRevision, panel, candidate, behind, confirmed]);
   useEffect(() => {
-    if (value.snapshot === undefined || panel?.state !== "available") return;
-    if (value.state === "loaded") keepRunLogs(client, authority, value.snapshot);
-    rows?.confirmLogs(runId, panel);
-  }, [client, authority, rows, runId, panel, value]);
+    if (value.snapshot === undefined || candidate === undefined) return;
+    keepRunLogs(client, authority, value.snapshot);
+    rows?.confirmLogs(runId, candidate);
+  }, [client, authority, rows, runId, candidate, value]);
   return value;
 }
 

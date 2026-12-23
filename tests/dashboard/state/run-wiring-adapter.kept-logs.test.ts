@@ -9,9 +9,11 @@ import { useRunWiring } from "../../../src/dashboard/state/run-wiring-adapter.js
 import { useDashboardDay } from "../../../src/dashboard/state/use-dashboard-day.js";
 import { LogSample } from "../../../src/dashboard/surfaces/run-detail/logs/log-sample.js";
 import type { LogSelection } from "../../../src/dashboard/surfaces/run-detail/logs/log-selection-model.js";
-import type { RunPanel } from "../../../src/models/dashboard/subscription.js";
+import { RowRevisionSchema } from "../../../src/models/dashboard/primitives.js";
+import { NotePageSchema } from "../../../src/models/dashboard/run-detail.js";
+import { DashboardStreamEnvelopeSchema, type RunPanel } from "../../../src/models/dashboard/subscription.js";
 import { WorkflowIdSchema } from "../../../src/rules/identity/ids.js";
-import { OTHER, RUN, clientFor, detail, page, selection } from "../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
+import { OTHER, RUN, clientFor, detail, nativeOf, page, selection } from "../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
 import { TipClient, bound, commandBindingFixture, openStore, refused, serveRows, unreadable } from "../../support/helpers/dashboard/run-wiring-logs-harness.js";
 import { mountRunWiring, mountedGateHarness } from "../../support/helpers/dashboard/run-wiring-harness.js";
 import { serveRunPanel } from "../../support/helpers/dashboard/serve-run-panel.js";
@@ -32,12 +34,27 @@ const FINAL_REFUSALS = [
   ["a run that is gone", () => refused("TARGET_NOT_FOUND", false)],
 ] as const;
 
+const rowAt = (runId = RUN, ahead = 0): LogSelection => {
+  const { row, ...rest } = selection(runId);
+  return { ...rest, row: { ...row, rowRevision: RowRevisionSchema.parse(row.rowRevision + ahead) } };
+};
+const secondPanel = (): RunPanel => ({ state: "available", detail: detail(rowAt(RUN, 1)), sections: [],
+  logs: NotePageSchema.parse(JSON.parse(JSON.stringify(page()).replaceAll("Authoritative note 0", "Second read"))) });
+const openPanel = (): RunPanel => ({ state: "available", detail: detail(), logs: page(), logsPosition: 1, sections: [] });
+
+function runNotes(spanPath: string | undefined) {
+  const [note] = page(RUN, 1).notes;
+  const update = DashboardStreamEnvelopeSchema.parse({ type: "run-notes", runId: RUN, projectionGeneration: 1, notes: [{ ...note, native: { ...note.native, spanPath } }] });
+  assert.ok(update.type === "run-notes");
+  return update;
+}
+
 async function loadedLogs() {
   const h = commandBindingFixture();
   const { client } = unreadable();
   const rows = openStore();
   const binding: DashboardCommandBinding = { ...h.binding, authority: { ...h.binding.authority, dayState: { ...h.binding.authority.dayState, rows } } };
-  const logs = (runId?: string) => bound(client, binding, selection(runId));
+  const logs = (runId?: string, ahead?: number) => bound(client, binding, rowAt(runId, ahead));
   const serve = (...panels: readonly (RunPanel | undefined)[]) => act(async () => {
     for (const panel of panels) await serveRows(rows, servedRun, RUN, panel);
   });
@@ -46,10 +63,14 @@ async function loadedLogs() {
     rows.open(runId);
     root.render(logs(runId));
   });
+  const update = (change: () => void, ahead = 0) => act(async () => {
+    change();
+    root.render(logs(RUN, ahead));
+  });
   const closeLogs = () => act(async () => root.render(null));
   await serve(undefined);
   assert.deepEqual(shownLogs(), [[], true]);
-  return { serve, openRun, closeLogs, openLogs: () => openRun(RUN) };
+  return { rows, serve, update, openRun, closeLogs, openLogs: () => openRun(RUN) };
 }
 
 async function recovers({ serve }: Awaited<ReturnType<typeof loadedLogs>>) {
@@ -96,6 +117,76 @@ describe("logs kept after a failed refresh", () => {
     assert.deepEqual([shownLogs(), shows("Refreshing")], [[[], true], true]);
     await h.serve(readFailure());
     assert.deepEqual(shownLogs(), REFRESH_FAILED);
+  });
+  it.each(["while Logs is closed", "in one update"])("keeps the good read after a refusal, never the logs before it, %s", async when => {
+    const h = await loadedLogs();
+    const both = () => {
+      void serveRows(h.rows, servedRun, RUN, refused("LOGS_IDENTITY_REFUSED", false));
+      void serveRows(h.rows, servedRun, RUN, secondPanel());
+    };
+    if (when === "while Logs is closed") {
+      await h.closeLogs();
+      await act(async () => both());
+      await h.update(() => undefined, 2);
+    } else await h.update(both, 2);
+    assert.deepEqual([shownLogs(), shows("Second read"), shows("Refreshing")], [[[], false], true, true]);
+    await h.serve(readFailure());
+    assert.deepEqual([shownLogs(), shows("Second read")], [[["Couldn't refresh logs"], false], true]);
+  });
+  it.each([
+    ["shown", "a note that fails the check", undefined, LOAD_FAILED],
+    ["in one update", "a note that fails the check", undefined, LOAD_FAILED],
+    ["while Logs is closed", "a note that fails the check", undefined, LOAD_FAILED],
+    ["shown", "a good note", "first/span", REFRESH_FAILED],
+    ["in one update", "a good note", "first/span", REFRESH_FAILED],
+    ["while Logs is closed", "a good note", "first/span", REFRESH_FAILED],
+  ] as const)("checks the logs a new note makes, %s, for %s, before a failure", async (when, _note, spanPath, expected) => {
+    const h = await loadedLogs();
+    await h.serve(openPanel());
+    await h.serve(readFailure());
+    assert.deepEqual(shownLogs(), REFRESH_FAILED);
+    await h.serve(openPanel());
+    const note = () => h.rows.applyRunNotes(runNotes(spanPath));
+    const failure = () => { void serveRows(h.rows, servedRun, RUN, readFailure()); };
+    if (when === "while Logs is closed") await h.closeLogs();
+    if (when === "in one update") {
+      await h.update(() => {
+        note();
+        failure();
+      });
+    } else {
+      await act(async () => note());
+      if (when === "shown") assert.deepEqual(shownLogs(), spanPath === undefined ? [["These logs don't match this run."], false] : [[], true]);
+      await act(async () => failure());
+    }
+    await h.openLogs();
+    assert.deepEqual([shownLogs(), shows("Authoritative note 1")], [expected, spanPath !== undefined]);
+  });
+  it("stays loaded through every good note, and keeps them all after a failure", async () => {
+    const h = commandBindingFixture();
+    const { client } = unreadable();
+    const rows = openStore();
+    const binding: DashboardCommandBinding = { ...h.binding, authority: { ...h.binding.authority, dayState: { ...h.binding.authority.dayState, rows } } };
+    const states: string[] = [];
+    let current: ReturnType<typeof useRunWiring> | undefined;
+    function Probe() {
+      current = useRunWiring(client, selection(), binding);
+      states.push(current.state);
+      return null;
+    }
+    await serveRows(rows, client, RUN, openPanel());
+    await mount(createElement(Probe));
+    for (const order of [2, 3, 4]) {
+      const [note] = page(RUN, 1).notes;
+      const noteId = `00000000-0000-4000-8000-${String(order).padStart(12, "9")}`;
+      const update = DashboardStreamEnvelopeSchema.parse({ type: "run-notes", runId: RUN, projectionGeneration: 1, notes: [{ ...note, noteId, native: nativeOf(RUN, order) }] });
+      assert.ok(update.type === "run-notes");
+      await act(async () => rows.applyRunNotes(update));
+    }
+    assert.deepEqual([...new Set(states)], ["loaded"]);
+    assert.equal(current?.snapshot?.logs.rows?.length, 4);
+    await act(() => serveRows(rows, client, RUN, readFailure()));
+    assert.deepEqual([current?.state, current?.snapshot?.logs.rows?.length], ["failed", 4]);
   });
   it("hides refused logs after the day changes", async () => {
     const h = commandBindingFixture();

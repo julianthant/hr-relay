@@ -14,7 +14,8 @@ export interface RowStore {
   runPanel(runId: string): RunPanel | undefined;
   deliveredBehindRow(panel: RunPanel): boolean;
   logsConfirmed(runId: string): boolean;
-  confirmLogs(runId: string, panel: RunPanel): void;
+  uncheckedPanel(runId: string): AvailablePanel | undefined;
+  confirmLogs(runId: string, panel: AvailablePanel): void;
   notificationStatus(): HeldNotificationStatus | undefined;
   notificationList(actorId: string): HeldNotificationList | undefined;
   settings(): HeldSettings | undefined;
@@ -31,6 +32,7 @@ export interface RowStoreWriter extends RowStore {
 }
 
 const FINAL_REFUSALS: ReadonlySet<string> = new Set(["LOGS_IDENTITY_REFUSED", "TARGET_NOT_FOUND"]);
+type AvailablePanel = Extract<RunPanel, { state: "available" }>;
 type RowRevision = ((runId: string) => number | undefined) | undefined;
 interface RowStoreState extends PanelNotes {
   readonly panels: Map<string, RunPanel>;
@@ -38,6 +40,7 @@ interface RowStoreState extends PanelNotes {
   readonly listeners: Set<() => void>;
   openRun: string | undefined;
   panelBase: RunPanel | undefined;
+  unchecked: AvailablePanel | undefined;
   status: HeldNotificationStatus | undefined;
   inbox: { actorId: string; list: HeldNotificationList } | undefined;
   settings: HeldSettings | undefined;
@@ -55,13 +58,23 @@ function applySettingsRow(state: RowStoreState, row: Extract<StreamRow, { model:
   return true;
 }
 
+function awaitCheck(state: RowStoreState, runId: string, panel: RunPanel): void {
+  if (panel.state === "refused" && !FINAL_REFUSALS.has(panel.error.code)) return;
+  state.unconfirmedRuns.add(runId);
+  if (runId === state.openRun) state.unchecked = panel.state === "available" ? panel : undefined;
+}
+
 function applyPanelRow(state: RowStoreState, row: Extract<StreamRow, { model: "run-panel" }>, rowRevision: RowRevision): boolean {
-  if (row.value.state === "available" || FINAL_REFUSALS.has(row.value.error.code)) state.unconfirmedRuns.add(row.key);
-  if (row.key !== state.openRun) return false;
+  if (row.key !== state.openRun) {
+    awaitCheck(state, row.key, row.value);
+    return false;
+  }
   const revision = rowRevision?.(row.key);
   if (row.value.state === "available" && revision !== undefined && row.value.detail.rowRevision < revision) state.behind.add(row.value);
   state.panelBase = row.value;
-  state.panels.set(row.key, withCommittedNotes(state, row.value));
+  const panel = withCommittedNotes(state, row.value);
+  state.panels.set(row.key, panel);
+  awaitCheck(state, row.key, panel);
   return true;
 }
 
@@ -95,6 +108,7 @@ function applyRunNotes(state: RowStoreState, { runId, notes }: RunNotesEnvelope)
   const panel = withCommittedNotes(state, state.panelBase);
   if (panel === state.panels.get(runId)) return;
   state.panels.set(runId, panel);
+  awaitCheck(state, runId, panel);
   notify(state);
 }
 
@@ -111,7 +125,7 @@ function resetRows(state: RowStoreState): void {
   if (state.panels.size === 0 && state.committedNotes.size === 0 && state.status === undefined && state.inbox === undefined && state.settings === undefined) return;
   state.panels.clear();
   state.committedNotes.clear();
-  Object.assign(state, { panelBase: undefined, status: undefined, inbox: undefined, settings: undefined });
+  Object.assign(state, { panelBase: undefined, unchecked: undefined, status: undefined, inbox: undefined, settings: undefined });
   notify(state);
 }
 
@@ -128,6 +142,7 @@ function openRun(state: RowStoreState, runId: string | undefined): void {
   if (runId !== state.openRun) {
     state.committedNotes.clear();
     state.panelBase = undefined;
+    state.unchecked = undefined;
   }
   state.openRun = runId;
   const stale = [...state.panels.keys()].filter(key => key !== runId);
@@ -138,13 +153,14 @@ function openRun(state: RowStoreState, runId: string | undefined): void {
 export function createRowStore(unconfirmedRuns = new Set<string>()): RowStoreWriter {
   const state: RowStoreState = {
     unconfirmedRuns, panels: new Map(), committedNotes: new Map(), behind: new WeakSet(), listeners: new Set(),
-    openRun: undefined, panelBase: undefined, status: undefined, inbox: undefined, settings: undefined,
+    openRun: undefined, panelBase: undefined, unchecked: undefined, status: undefined, inbox: undefined, settings: undefined,
   };
   return {
     runPanel: (runId) => state.panels.get(runId),
     deliveredBehindRow: (panel) => state.behind.has(panel),
     logsConfirmed: runId => !state.unconfirmedRuns.has(runId),
-    confirmLogs: (runId, panel) => { if (state.panels.get(runId) === panel) state.unconfirmedRuns.delete(runId); },
+    uncheckedPanel: runId => runId === state.openRun && state.unconfirmedRuns.has(runId) ? state.unchecked : undefined,
+    confirmLogs: (runId, panel) => { if (runId === state.openRun && state.unchecked === panel) state.unconfirmedRuns.delete(runId); },
     notificationStatus: () => state.status,
     notificationList: actorId => state.inbox?.actorId === actorId ? state.inbox.list : undefined,
     settings: () => state.settings,
