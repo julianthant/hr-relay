@@ -509,7 +509,11 @@ Closing the terminal window sends `SIGHUP`, which stops Relay as Ctrl+C does.
 A second signal does not shorten the stop.
 On macOS and Linux, neither signal ends a browser that Relay opened for a workflow or a command.
 Relay closes each browser during its own stop.
-A browser also ends when the backend ends.
+If the desktop quit deadline expires, Electron pauses the backend group before the parents
+can reap their browsers. It checks the detached group leader, parent, start time and command twice.
+The launch argument binds the parent's process identity to the exact browser profile directory.
+Electron ends each proved browser group, reports `BROWSER_CLOSURE_UNPROVED` with the process ID
+for uncertain ownership, including a marked browser whose parent died, then ends the backend. It leaves save recovery to the next startup.
 Windows is not covered: a workflow's browser gets no process group of its own there, and Relay registers no `SIGHUP` handler.
 Each quiet check and closure check reads the profile's resource custody twice and refuses a
 change between the two. The store hands back the same reading while its database is unchanged:
@@ -559,8 +563,8 @@ updates while run, worker, browser, write, Duo, control or artifact owners remai
 installation primitive holds admission before awaiting an injected host and retains the hold on
 failure. There is no production idle/quit installer dispatch or native installer integration.
 
-`src/backend/storage/admission/process-identity.ts` owns OS process-birth checks: a platform start
-token per pid, so a reused pid with a different start token is a different process. No current
+`src/backend/storage/admission/process-identity.ts` checks process identity for desktop shutdown and runtime admission. A platform start
+token distinguishes processes that use the same ID. No current
 process writes records to the fixed lock root; any file there is an old build's and refuses startup
 and stopped maintenance with `RUNTIME_OLD_BUILD_ARTIFACTS`.
 
@@ -826,7 +830,7 @@ do not authorize effects. One row remains excluded through native closure, the a
 settlement. Only the scoped remover can delete that profile, and it expires when the effect returns.
 Unknown files, ownership changes, unsafe paths and unproved closure hold the operation.
 
-`runtime/browser/native-browser.ts` owns Playwright launch and page/context closure. Probes run
+`runtime/browser/native-browser.ts` owns Chromium launch arguments, Playwright launch and page/context closure. Probes run
 asynchronously under the registry owner. Read-only stopped inventory without a preparing receipt
 must prove an empty browser census; a nonempty census requires recorded native preparation.
 Unsupported credential envelopes refuse before preparation publishes its receipt. The stopped control converter records
