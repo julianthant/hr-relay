@@ -71,7 +71,7 @@
   --color-ring: var(--ring);
 
   --font-sans: var(--font-sans);
-  --font-mono: var(--font-data);
+  --default-mono-font-family: var(--font-sans);
   --font-serif: var(--font-serif);
 
   --radius-sm: calc(var(--radius) - 4px);
@@ -212,7 +212,7 @@
 .settings-compact-control { display: flex; width: 100%; min-width: 0; align-items: center; gap: var(--ds-space-tight); }
 .settings-compact-control > :first-child { flex: 1; min-width: 0; }
 .ds-path-control { display: flex; width: 100%; min-width: 0; align-items: center; gap: var(--ds-space-snug); }
-.ds-path-value { display: flex; flex: 1; min-width: 0; overflow: hidden; color: var(--ds-fg-muted); font-family: var(--ds-font-mono); font-size: var(--ds-text-body-description); white-space: nowrap; }
+.ds-path-value { display: flex; flex: 1; min-width: 0; overflow: hidden; color: var(--ds-fg-muted); font-size: var(--ds-text-body-description); white-space: nowrap; }
 .ds-path-text { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settings-path-picker { flex: 1; min-width: 0; }
 .settings-path-picker-error { margin: var(--ds-space-tight) 0 0; color: var(--ds-danger); font-size: var(--ds-text-body-description); }

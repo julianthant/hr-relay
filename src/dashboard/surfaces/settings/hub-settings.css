@@ -47,7 +47,7 @@
 
 .settings-tab-body .ds-form-group .ds-body-row:has(.ds-path-control) { grid-template-columns:fit-content(50%) minmax(0,1fr); }
 .settings-takeover .ds-path-control { gap:12px;justify-content:flex-end; }
-.settings-takeover .ds-path-value { justify-content:flex-end;color:var(--ui-secondary);font-family:var(--ds-font-mono);font-size:12px; }
+.settings-takeover .ds-path-value { justify-content:flex-end;color:var(--ui-secondary);font-size:12px; }
 .settings-keyboard-page > .ds-form-group { margin-top:16px; }
 .settings-takeover [data-settings-path^="annualDates."] .settings-compact-control { width:153px;margin-left:auto; }
 .settings-university-access > .ds-form-group { margin-top:var(--ds-settings-card-gap); }

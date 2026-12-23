@@ -290,16 +290,21 @@ sections through the dashboard client. Failed served reads retain their unavaila
 `LogPanel` receives selected-run header data, ordered `LogStep[]`, timeline stages, status,
 and decision callbacks. The header shows the row’s status, navigation, search and More.
 More offers log exports and, when available, opens Rerun or Records. Opening either dialog leaves the run unchanged.
-The header also holds member Pause and Stop and Retry. Nothing sits between the timeline strip and the log lines.
-An answer that is pending, unconfirmed or refused says so beside the buttons of its own decision card, with Replay
-exact decision for an unconfirmed one. The header says "Not confirmed" while that card is out of view, and holds a pending or
-unconfirmed answer whose card is gone. Every refusal is also a toast. A finished check says what it found,
+The header also holds member Pause and Stop and Retry. An answer that is pending or refused says so beside the buttons
+of its own decision card, and the header holds a pending answer whose card is gone. An unconfirmed answer says "Answer
+not confirmed yet" with the repeat icon "Send the same answer again" in the row between the timeline strip and the log
+lines, which stays in view while the lines scroll. While the replay is being sent, that row says "Pending" without a button. Every refusal is also a toast. A finished check says what it found,
 or "Checked. Still unclear." when it could not tell. A screenshot that cannot be read is said on its log line, and in the card
 of an identity review that offers no answers because of it.
 A run that cannot start says why under its title.
 Decision cards hold the actions for their steps. Opening a decision never approves it.
-The server sends a refused log panel again, so Logs has no Retry button. When a read fails after a good one,
-the loaded lines stay, decisions are off, and the header says "Couldn't refresh logs" until the next good read.
+The server reads a failed log panel again every 5 seconds, so Logs has no Retry button. When one read fails after a good one,
+the loaded lines stay with decisions off. When the next read fails too, or when the server will not read again by itself,
+`LogPanel` covers the timeline strip and the log lines, which come from the same read, and shows only "Could not load logs"
+under its icon, in the middle of the panel below the header. The covered `LogFeed` stays mounted, so the next good read brings back the reading
+position and every typed or chosen value. A run whose last two reads failed shows the message at once when it is opened again,
+also from another day, until a read works. Search and log exports are off while it is covered. An unconfirmed answer keeps its row.
+When no read has succeeded, the first failure shows the same words in the same place.
 
 `LogFeed` displays steps and chronological `fields`, `click`, `note`, and `decision` entries.
 A field has `id`, `time`, `kind` (`read`, `fill`, or `compute`), `label`, and `value`.
@@ -459,7 +464,8 @@ is live. Only Sessions Add workers adds more.
 ## OCR Records
 
 Records opens in a dialog over Logs. Each record card pairs its source PDF page with
-included/excluded state and grouped fields. Source page selection, zoom out/in, and Fit page keep
+included/excluded state and grouped fields. The page stays in view while the record's fields scroll,
+and a field that blocks approval or could not be read says so below its control. Source page selection, zoom out/in, and Fit page keep
 actual page identity. Missing or failed source images say so. Aspect ratio comes from loaded image
 dimensions. The record heading receives arrival focus. Served Add record creates a blank, unselected
 operator-added record through a revision-bound command and focuses its Employee ID. Approval freezes
@@ -492,8 +498,8 @@ names. A blank Address 2 stays explicitly blank.
 Approval remains blocked until the selected records have consistent, complete address evidence.
 Review uses the workflow's contact selection rule. Selected records for one employee block approval
 if they specify different contact changes, including different address modes with identical address
-fields. The footer identifies blocking records by position and source page. The affected cards stay
-editable. Deselect a conflicting record or save a correction to resolve the conflict. Draft
+fields. The footer names each blocking record by position and opens it at its name when the identity or address
+reason stands below it, and otherwise at the first field that needs review. The reason stays on the record. The affected cards stay editable. Deselect a conflicting record or save a correction to resolve the conflict. Draft
 corrections keep approval blocked until saved and confirmed.
 
 Selected valid records contribute to the approval count. Delegated OCR requires explicit approval
@@ -668,8 +674,9 @@ the background. A file whose read fails with `NotFoundError` is left out, and th
 `attachmentsLeftOut: true` without a name. Chromium gives the same error for a file in a folder that
 cannot be opened, so that file is left out too. Any other read failure or a refusal stops the send with
 one line. The mark is stored in the accepted turn. File reads, new PDF starts and replay ignore
-files from messages before the latest marked one. A marked message never answers a proposal or repeats a
-chain, so an open proposal is superseded. An unknown send keeps its uploaded copies and its
+files from messages before the latest marked one. A message with attachments or the mark supersedes
+an open proposal and cannot approve, include skipped rows, confirm a worksheet check or retry a chain.
+A later Retry cannot reuse an approval from before that message. An unknown send keeps its uploaded copies and its
 left-out files for the comparison above. A received earlier message releases them, so the next Send
 reads the files again. When the earlier message is absent or different, the same Send reads the
 left-out files again before its one new request. That request keeps the queue revision of the check, so
@@ -1122,7 +1129,26 @@ canonical command authorization. `src/backend/assistant/service.ts` runs one too
   A response carries at most one call. An unknown tool or malformed arguments end the turn as a typed refusal.
 - A tool refusal (stale reference, unavailable read, oversized output) returns its catalog code and text to the model.
   If no later call of that tool succeeds, the turn ends `refused` with that code; model prose never replaces it.
-- At most eight model calls run per turn, each tool output is at most 16 KB, and the history stays under 80,000 bytes.
+- `turn-steering.ts` takes waiting messages into the running answer. Before each further model call the answer checks the
+  queue. If a message waits, the first message is stored as answered and the waiting one is accepted in the same
+  transaction. The next model call gets the tool results so far and the new message. Runs already started stay in the
+  chat above the new message. The same start call then returns `already-started` and starts nothing.
+- A message taken in keeps the strictest access of the answer: one Ask message keeps every later start at Ask. The files
+  of earlier messages are read from storage again. Earlier reasoning goes along only for the same model and account.
+- A message taken in keeps the workflow the operator named and the selected run of the answer. A message that names another
+  workflow or selects another run gets its own answer, and `steer` ends the running one first.
+- A waiting message that does not fit in the input stays queued, and the running answer goes on without it.
+- A request that changes something in Relay, such as a setting, an undo or a watch, is never joined with another message.
+  It finishes first, or `steer` ends it as `ASSISTANT_CANCELLED` before it applies.
+- If a joined answer stops, fails or is lost in a restart, later model input leaves out the messages it had taken over. An
+  instruction whose answer started a run and then failed is left out too. The reply that names the started run stays.
+- `steer` closes the current model request at once. A tool call always finishes and is recorded first, and the served
+  queue names the message in `steerId` until then. A proposal the operator has not seen is withdrawn.
+- An answer that carries out a yes, a chain, a retry or a confirmed check takes in no message. A message that Relay answers
+  itself, such as a worksheet check, waits for the answer to end. `steer` ends the running answer and starts it. A message
+  taken in never counts as a yes.
+- Stop ends the answer even when it names an earlier message of the same answer.
+- At most eight model calls run per turn, including those that `steer` closed. Each tool output is at most 16 KB, and the history stays under 80,000 bytes.
 - The answer's references of the current generation are replaced by the served values before it leaves the backend.
 
 Read tools wrap the dashboard's own query owners (`src/backend/app/composition/dashboard/assistant-reads.ts`): cross-date search
@@ -1137,9 +1163,13 @@ strictly later generation, so an old token returns "reference expired" instead o
 
 Inference runs under the selected profile's account and current model preference. The account operation rechecks currentness before the Responses request and during streaming.
 
-`src/backend/assistant/typed-proposals.ts` prepares workflow starts, reruns, run actions and spreadsheet proposals. Relay resolves an open proposal from the next explicit typed answer bound to its rendered message and digest. Each eligible row is claimed once, rechecked against current authority, and settled independently. Unproved effects stay unknown. `src/backend/assistant/chains.ts` runs ordered operations through the same owners, stops on failure and checks eligibility before accepting a retry.
+`src/backend/assistant/typed-proposals.ts` prepares workflow starts, reruns, run actions and spreadsheet proposals. Relay binds a typed answer to the rendered message and digest only when the operator sends no files and none were left out. Each eligible row is claimed once, rechecked against current authority, and settled independently. Unproved effects stay unknown. `src/backend/assistant/chains.ts` runs ordered operations through the same owners, stops on failure and checks eligibility before accepting a retry.
 
 To answer a waiting UCPath save decision, Relay requires a unique prior operator transaction selection audited against the parked write attempt and a finished Check in UCPath run that reports that exact transaction saved. A chain can run the check and then request a separate typed yes. Relay verifies the binding again at yes and queues the existing read-only recheck. Run Detail serves the assistant’s attribution and a reference to the check run after the recheck proves the save.
+
+Turning Full access on or off sets every waiting message to Ask in the same transaction as the settings save. A running
+answer keeps Full access only while it stays on. `authorization.ts` compares settings revisions, so two other saves
+between two checks also end it.
 
 `start_session` uses a durable claim and the canonical start command. It permits transaction-free reads and supported
 dry runs when the turn and profile allow Full access. A single-run chip links to the run and can send the eligible cancel
@@ -1169,7 +1199,8 @@ and the evidence source. Only a plain `yes` starts it, and only while that propo
 was visible at Send, as for typed proposals. A yes with other words shows the proposal again. A new request
 replaces it. A yes sent with a different capture, or after the workbook changed, is refused. A yes sent
 without a capture still counts, so changing screens does not cancel it. The pending check sits beside the
-retained result in `src/backend/assistant/worksheet-check-plan.ts` and ends when Relay restarts or the chat is
+retained result in `src/backend/assistant/worksheet-check-plan.ts`. A yes with a file attached or left out
+closes the proposal and marks it superseded. The pending check also ends when Relay restarts or the chat is
 cleared. If the latest reply is a proposal and no check is pending, Relay answers a yes locally and asks for a new request.
 Follow-ups and exports of a finished result start no lookups and need no yes.
 

@@ -33,7 +33,7 @@ describe("served Logs wiring", () => {
     const { client, reads } = unreadable();
     const root = await mount(bound(client, h.binding, selection()));
     const text = document.body.textContent ?? "";
-    assert.doesNotMatch(text, /Couldn't load logs|No actions yet|Approve match|Reading the employment record/);
+    assert.doesNotMatch(text, /Could not load logs|No actions yet|Approve match|Reading the employment record/);
     let current: ReturnType<typeof useRunWiring> | undefined;
     function Probe({ activeBinding }: { activeBinding: DashboardCommandBinding | undefined }) { current = useRunWiring(client, selection(), activeBinding); return null; }
     await act(async () => root.render(createElement(Probe, { activeBinding: h.binding })));
@@ -47,7 +47,7 @@ describe("served Logs wiring", () => {
     await serveRows(h.binding.authority.dayState.rows, client, RUN, refused("DASHBOARD_READ_FAILED", true));
     await mount(bound(client, h.binding, selection()));
     const text = document.body.textContent ?? "";
-    assert.ok(text.includes("Couldn't load logs."));
+    assert.ok(text.includes("Could not load logs"));
     assert.doesNotMatch(text, /private native mismatch|unclassified failure/);
     assert.doesNotMatch(text, /No actions yet|Approve match|Reading the employment record/);
     assert.deepEqual(reads, []);

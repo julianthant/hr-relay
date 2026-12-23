@@ -1,3 +1,4 @@
+import { expectedBrowserOwner } from "../../../support/helpers/browser-owner.js";
 import { admitFixtureSlot } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -116,7 +117,7 @@ for (const { mode: failure, name } of [
       return nativeLaunch(input);
     });
     vi.spyOn(chromium, "launchPersistentContext").mockImplementation((directory, options) => {
-      assert.deepEqual(options?.args, ["--disable-extensions"]);
+      assert.deepEqual(options?.args, [...expectedBrowserOwner(directory), "--disable-extensions"]);
       beforeLaunch = context.database.authority.workerSlots.get("person-lookup-worker-1"); assert.ok(beforeLaunch);
       launches += 1; launchedDirectory = directory; launchFailure = Promise.reject(new Error("uncertain launch failure")); return launchFailure;
     });
