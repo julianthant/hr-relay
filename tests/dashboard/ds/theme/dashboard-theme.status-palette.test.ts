@@ -32,6 +32,12 @@ function ui(css: string, opener: string): Record<string, string> {
   );
 }
 
+function named(colors: Record<string, string>, name: string): string {
+  const color = colors[name];
+  assert.ok(color, `ui-${name} has no value`);
+  return color;
+}
+
 function mix(hue: string, surface: string, share: number): string {
   const channels = [1, 3, 5].map((i) => {
     const front = Number.parseInt(hue.slice(i, i + 2), 16);
@@ -76,7 +82,7 @@ describe("dashboard status palette", () => {
   it.each(STANDS)("keeps text at 4.5:1 on every surface of a $mode", ({ mode, colors }) => {
     for (const name of TEXT) {
       for (const surface of SURFACES) {
-        const ratio = contrast(colors[name] ?? "#000000", colors[surface] ?? "#000000");
+        const ratio = contrast(named(colors, name), named(colors, surface));
         assert.ok(ratio >= 4.5, `${mode} ui-${name} on ${surface} is ${ratio.toFixed(2)}:1`);
       }
     }
@@ -84,15 +90,15 @@ describe("dashboard status palette", () => {
 
   it.each(STANDS)("keeps a tag's text at 4.5:1 on its own tint on a $mode", ({ colors, tint }) => {
     for (const name of ["info", "positive", "warning", "danger"]) {
-      const hue = colors[name] ?? "#000000";
-      const ratio = contrast(hue, mix(hue, colors.panel ?? "#000000", tint));
+      const hue = named(colors, name);
+      const ratio = contrast(hue, mix(hue, named(colors, "panel"), tint));
       assert.ok(ratio >= 4.5, `ui-${name} on its tint is ${ratio.toFixed(2)}:1`);
     }
   });
 
   it.each(STANDS)("draws a control edge at 3:1 on a $mode", ({ colors }) => {
     for (const surface of ["canvas", "panel", "fill"]) {
-      const ratio = contrast(colors["stroke-control"] ?? "#000000", colors[surface] ?? "#000000");
+      const ratio = contrast(named(colors, "stroke-control"), named(colors, surface));
       assert.ok(ratio >= 3, `ui-stroke-control on ui-${surface} is ${ratio.toFixed(2)}:1`);
     }
   });
