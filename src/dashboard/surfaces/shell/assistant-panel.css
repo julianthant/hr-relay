@@ -38,6 +38,7 @@
 @media (hover:none){#hub-panel-assistant .hub-file-remove{opacity:1}}
 @media (forced-colors:active){#hub-panel-assistant :is(.hub-file,.hub-file-remove){border:1px solid CanvasText}}
 #hub-panel-assistant .hub-sent .hub-files>:first-child{margin-left:auto}
+#hub-panel-assistant .hub-sent .hub-file:not([data-picture]){width:auto;max-width:min(240px,100%)}
 #hub-panel-assistant .hub-message{padding:8px 12px;border-radius:16px;overflow-wrap:anywhere}
 #hub-panel-assistant .hub-message.operator{align-self:flex-end;max-width:88%;background:var(--ds-soft-bg)}
 #hub-panel-assistant .hub-assistant-line{display:flex;transition:opacity var(--ds-dur-enter) var(--hub-ease)}

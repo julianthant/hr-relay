@@ -5,7 +5,7 @@ import { useTranscript } from './assistant-scroll-model.js';
 import { importSpreadsheetInWorker } from '../spreadsheets/spreadsheet-import-client.js';
 import type { EditableWorkbook } from '../../../rules/spreadsheets/workbook-io.js';
 import type { ComposerValue } from './composer-model.js';
-import { catalogedError, CatalogedError } from '../../../models/failures/cataloged-error.js';
+import { catalogedError } from '../../../models/failures/cataloged-error.js';
 import { FileNotSent, fileProblem, filePreview, type FilePreview, type FileProblem } from './assistant-file-model.js';
 import { isDeliveryUnknown } from '../assistant/assistant-turn-queue-model.js';
 import { ASSISTANT_ATTACHMENT_TYPES, ASSISTANT_ATTACHMENTS_PER_SEND, ASSISTANT_FAILURES, type AssistantAttachmentMediaType } from '../../../models/dashboard/assistant.js';
@@ -83,6 +83,7 @@ async function uploadAll(files: readonly AssistantFile[], served: Served): Promi
   return staged;
 }
 
+const SOLVED_BY_SEND: ReadonlySet<string | undefined> = new Set(['ASSISTANT_CONVERSATION_STALE', 'ASSISTANT_ATTACHMENT_UNAVAILABLE']);
 const RELEASING_REFUSALS: ReadonlySet<string | undefined> = new Set(['ASSISTANT_ATTACHMENT_UNAVAILABLE', 'ASSISTANT_EARLIER_MESSAGE_RECEIVED']);
 
 async function enqueueWork(queue: NonNullable<Served['queue']>, value: ComposerValue, staged: string[], revision: number | undefined): Promise<void> {
@@ -93,7 +94,6 @@ async function enqueueWork(queue: NonNullable<Served['queue']>, value: ComposerV
     const code = catalogedError(error)?.code;
     if (RELEASING_REFUSALS.has(code)) releaseUploads(value.files);
     if (code === 'ASSISTANT_EARLIER_MESSAGE_RECEIVED') return;
-    if (code === 'ASSISTANT_ATTACHMENT_UNAVAILABLE') throw new CatalogedError(code, { disposition: 'refused', retryable: true, wireText: 'catalog' }, 'Files expired. Send again.', { cause: error });
     throw error;
   }
 }
@@ -153,7 +153,7 @@ export function useAssistantPanel({ conversationPort, ports, served }: { served:
     finally { pending.current = false; if (identity === generation.current) setBusy(false); }
     return committed;
   }
-  const notSent = (description: string | undefined) => served.toast?.({ tone: 'warning', title: 'Message not sent', description });
+  const notSent = (description?: string) => served.toast?.({ tone: 'warning', title: 'Message not sent', description });
   function refuseAttachments(value: Pick<ComposerValue, 'text' | 'files'>) {
     const refusal = attachmentRefusal(value);
     if (refusal !== undefined) notSent(refusal);
@@ -180,8 +180,8 @@ export function useAssistantPanel({ conversationPort, ports, served }: { served:
       if (!progress.requested || catalogedError(failure) !== undefined) notSent('Open the chat and send it again.');
     } else if (failure instanceof FileNotSent) {
       setUnsentFile({ id: failure.fileId, ...fileProblem(failure) });
-      notSent(undefined);
-    } else if (failure !== undefined) notSent(failureSentence(failure));
+      notSent();
+    } else if (failure !== undefined) notSent(SOLVED_BY_SEND.has(catalogedError(failure)?.code) ? undefined : failureSentence(failure));
     return progress.dispatched;
   }
   const changeQueue = (work: () => Promise<void>) => perform(async () => { await work(); return conversation; });

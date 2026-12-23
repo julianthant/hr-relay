@@ -86,6 +86,9 @@ it("turns the approved table into links to the started runs, with no second tabl
   const link = host.querySelector<HTMLAnchorElement>("tbody a") ?? assert.fail();
   await act(async () => link.click());
   assert.deepEqual(opened, [RUN_TARGET]);
+  await act(async () => host.querySelector("td")?.click());
+  assert.deepEqual(opened, [RUN_TARGET, RUN_TARGET], "the whole row opens the run");
+  assert.equal(host.querySelectorAll("td:last-child .lucide-chevron-right").length, 1);
 });
 
 it("names a started run as a link to that run in the dashboard and nothing else", async () => {
@@ -100,7 +103,7 @@ it("names a started run as a link to that run in the dashboard and nothing else"
 it("links no run the server has not described", async () => {
   const { host } = await draw([SESSION], { sessions: new Map() });
   assert.deepEqual(texts(host, ".reply-heading"), ["Started a run"]);
-  assert.equal(host.querySelectorAll("a, button").length, 0);
+  assert.equal(host.querySelectorAll("a, button, [data-interactive], .lucide-chevron-right").length, 0);
 });
 
 it("shows the first eight rows and opens the rest in place", async () => {

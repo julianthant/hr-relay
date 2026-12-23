@@ -115,7 +115,7 @@ it('asks for another Send when the uploaded copies expired, and uploads them aga
   let refuse = true;
   const panel = await mountPanel(async name => staged(name), async () => { if (refuse) throw expired; });
   await panel.press('Send message');
-  expect(panel.toast).toHaveBeenLastCalledWith(notSent('Files expired. Send again.'));
+  expect(panel.toast).toHaveBeenLastCalledWith(notSent());
   expect(panel.host.querySelector('.hub-chat-notice')).toBeNull();
   expect(panel.host.querySelector('textarea')?.value).toBe('Check these');
   expect(panel.uploaded).toHaveLength(2);
@@ -131,7 +131,7 @@ it('keeps new text and the files when a message surely did not reach Relay', asy
   await panel.press('Send message');
   await type(panel.host, 'Check these today');
   await act(async () => { gate.reject(new CatalogedError('ASSISTANT_CONVERSATION_STALE', { disposition: 'refused', retryable: false, wireText: 'catalog' })); });
-  expect(panel.toast).toHaveBeenCalledTimes(1);
+  expect(panel.toast.mock.calls).toEqual([[notSent()]]);
   expect(panel.host.querySelector('textarea')?.value).toBe('Check these today');
   expect(panel.host.querySelectorAll('.hub-file')).toHaveLength(2);
 });

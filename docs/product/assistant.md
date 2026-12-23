@@ -80,7 +80,7 @@ saved to the library and never become message attachments. Attaching a file chec
 and size. Send uploads the files, then sends the message. When a file is gone or refused, its
 tile says why, a toast says that the message was not sent, and the text and files stay in the message box. Files cannot be removed while a send is in progress, but a running
 reply can still be stopped. If the chat closes during the upload, a toast says that the message was
-not sent. If uploaded files expired, the toast asks to send again, and Send uploads them again.
+not sent. If uploaded files expired, the toast says that the message was not sent, and Send uploads them again.
 A refused or unknown send keeps the draft and its file list.
 A successful queued send clears the unchanged sent draft, even when the chat is reopened before
 the send finishes. Any later edit to the text or files is preserved, including text changed back

@@ -24,6 +24,16 @@ ol.reply-bullets li::before{content:counter(list-item) ".";left:0;top:0;width:au
 .reply-list .ds-table-row:last-child>.ds-table-cell:not([scope=col]){background-image:none}
 .reply-list .ds-table-body th{font-weight:500}
 .reply-list .ds-table-held{position:sticky;left:0;z-index:1;max-width:168px;background-color:var(--ui-panel)}
+.reply-list .ds-table-row>:first-child{border-radius:6px 0 0 6px}
+.reply-list .ds-table-row>:last-child{border-radius:0 6px 6px 0}
+.reply-list .ds-table-row>:only-child{border-radius:6px}
+.reply-list [data-interactive]{cursor:pointer}
+.reply-list [data-interactive]:is(:hover,:has(:focus-visible))>.ds-table-cell{background-color:var(--ui-hover)}
+.reply-list [data-interactive]>.ds-table-cell:last-child{padding-right:30px}
+.reply-list [data-interactive]>td:last-child{position:relative}
+.reply-open{position:absolute;top:9px;right:8px;width:14px;height:14px;color:var(--ui-muted)}
+.reply-list .reply-link{color:inherit;text-decoration-line:none}
+.reply-list :is([data-interactive]:hover th .reply-link,.reply-link:hover,.reply-link:focus-visible){text-decoration-line:underline}
 .reply-list .ds-table-held::after{position:absolute;inset:0 0 0 auto;width:1px;background:var(--ui-stroke);content:"";opacity:0;animation:reply-held linear both;animation-timeline:--ds-table-scroll;animation-range:0 8px}
 @keyframes reply-held{from{opacity:0}to{opacity:1}}
 .reply-more{height:32px;padding:0;border:0;background:none;color:var(--ui-secondary);font:inherit;cursor:pointer}

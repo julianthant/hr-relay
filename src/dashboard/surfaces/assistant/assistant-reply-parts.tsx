@@ -1,5 +1,5 @@
-import { Fragment, useId, useState } from "react";
-import { Ban, Check, CircleAlert, Copy, Hourglass } from "lucide-react";
+import { Fragment, useId, useState, type MouseEvent } from "react";
+import { Ban, Check, ChevronRight, CircleAlert, Copy, Hourglass } from "lucide-react";
 import type { AssistantDataTarget, AssistantInline, AssistantReplyPart } from "../../../models/dashboard/assistant.js";
 import { formatTime } from "../../lib/date-format.js";
 import { systemClock } from "../../../rules/time/clock.js";
@@ -38,9 +38,12 @@ function Facts({ facts, onOpen }: { facts: readonly ReplyFact[]; onOpen: OnOpen 
 const FIRST_ROWS = 8;
 
 function AnswerRow({ cells: [first, ...others], onOpen }: { cells: ReplyTable["rows"][number]; onOpen: OnOpen }) {
-  return <tr className="ds-table-row">
-    <th scope="row" className="ds-table-cell ds-table-held"><Runs runs={first} onOpen={onOpen} /></th>
-    {others.map((value, column) => <td key={column} className="ds-table-cell"><Runs runs={value} onOpen={onOpen} /></td>)}
+  const target = first.find(run => run.kind === "link")?.target;
+  const open = target && ((event: MouseEvent) => { if (!event.defaultPrevented) onOpen(target); });
+  const arrow = target && <ChevronRight aria-hidden className="reply-open" />;
+  return <tr className="ds-table-row" data-interactive={target && ""} onClick={open}>
+    <th scope="row" className="ds-table-cell ds-table-held"><Runs runs={first} onOpen={onOpen} />{others.length === 0 && arrow}</th>
+    {others.map((value, column) => <td key={column} className="ds-table-cell"><Runs runs={value} onOpen={onOpen} />{column === others.length - 1 && arrow}</td>)}
   </tr>;
 }
 
