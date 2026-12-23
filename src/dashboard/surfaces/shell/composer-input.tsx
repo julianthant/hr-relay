@@ -27,7 +27,7 @@ function handleEnter(event: KeyboardEvent<HTMLTextAreaElement>, sendShortcut: Pa
   field.setSelectionRange(start + 1, start + 1);
 }
 
-function attachmentRow({ id, name, stage }: AssistantFile, sending: boolean, remove: () => void) {
+function attachmentRow({ id, name, stage }: AssistantFile, sending: boolean | undefined, remove: () => void) {
   return <div key={id} className="hub-attachment" data-stage={stage?.state}><Paperclip aria-hidden /><span>{name}</span>
     <button className="hub-icon" type="button" aria-label={`Remove attachment ${name}`} disabled={sending} onClick={remove}><X aria-hidden /></button>
     {stage?.state === 'spreadsheet' && <small className="hub-caption">Added to Spreadsheets only.</small>}</div>;
@@ -48,6 +48,7 @@ type ComposerSubmitControls = { onStop?: () => void; sending?: boolean; sendDisa
 const NO_DRAFT: ComposerDraftControls = {};
 const NO_MODEL: ComposerModelControls = {};
 const NO_SUBMISSION: ComposerSubmitControls = {};
+const sendHeld = ({ sending, sendDisabled }: ComposerSubmitControls) => sending === true || sendDisabled === true;
 
 type ComposerInputProps = Pick<AssistantPorts, 'onAttachFile'> & {
   onSend: (value: ComposerValue) => Promise<boolean>; disabled?: boolean; autoFocus?: boolean; preview?: boolean;
@@ -56,7 +57,7 @@ type ComposerInputProps = Pick<AssistantPorts, 'onAttachFile'> & {
 
 export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, preview = true,
   draft: { port, initialText = '', onEdit } = NO_DRAFT, model: { loading: modelLoading, preference: modelPreference } = NO_MODEL,
-  submission: { onStop, sending = false, sendDisabled, settlementKey, awaitsReply } = NO_SUBMISSION }: ComposerInputProps) {
+  submission: { onStop, sending, sendDisabled, settlementKey, awaitsReply } = NO_SUBMISSION }: ComposerInputProps) {
   const preferences = usePersonPreferences();
   const { sendShortcut, assistantFullAccess } = preferences.value;
   const fullAccessAllowed = assistantFullAccess && (preferences.state === 'ready' || preferences.state === 'saving');
@@ -68,7 +69,7 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, previ
   const focusOnClose = useRef(false);
   const [error, attaching, attach] = useAttachments(composer);
   const empty = !text.trim(), stop = onStop !== undefined && empty;
-  const blocked = disabled || sending || sendDisabled || attaching || picked !== undefined;
+  const blocked = disabled || sendHeld({ sending, sendDisabled }) || attaching || picked !== undefined;
   const send = () => { if (!blocked && !empty) void composer.send(); };
   const setText = (next: string) => { composer.setText(next); onEdit?.(next); };
   const menu = (kind: ComposerMenu, label: string, trigger: ReactNode, children: ReactNode) => <DropdownMenu open={composer.menu === kind} onOpenChange={open => {
