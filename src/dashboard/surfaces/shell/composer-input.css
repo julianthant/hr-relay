@@ -18,7 +18,7 @@
 #hub-panel-assistant #hub-send:enabled:not([aria-disabled]):hover{opacity:.85}
 #hub-panel-assistant #hub-send[aria-disabled]{cursor:default}
 #hub-panel-assistant #hub-send:focus-visible{background:var(--ui-primary)!important;color:var(--ui-panel)!important}
-#hub-panel-assistant .hub-attachment{display:inline-flex;max-width:calc(100% - 16px);align-self:flex-start;align-items:center;gap:6px;padding:3px 7px;background:var(--ui-table);border:1px solid var(--ui-stroke);border-radius:999px;font-size:11px;margin:8px 7px 6px}
+#hub-panel-assistant .hub-attachment{display:inline-flex;max-width:calc(100% - 16px);align-self:flex-start;align-items:center;gap:6px;padding:3px 7px;background:var(--ui-fill);border:1px solid var(--ui-stroke);border-radius:999px;font-size:11px;margin:8px 7px 6px}
 #hub-panel-assistant .hub-attachment .hub-icon{height:26px;width:26px;min-width:26px;padding:0;border:0;border-radius:6px;background:transparent}
 #hub-panel-assistant .hub-attachment>span{min-width:0;overflow-wrap:anywhere}
 #hub-panel-assistant .hub-attachment .hub-icon svg{width:16px;height:16px}

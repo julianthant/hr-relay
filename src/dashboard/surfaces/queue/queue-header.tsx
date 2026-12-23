@@ -89,15 +89,15 @@ export type QueueHeaderOptions = Readonly<{
   active: readonly StatusBucket[]; counts: readonly StatusCountWire[]; onFilter: (next: readonly StatusBucket[]) => void;
 }>;
 
-export function QueueHeader({ title, startId, onStartRun, dayMark, days: { day, today, onDay }, options: { sort, order: grouped, onSort, active, counts, onFilter } }: Readonly<{
-  title: string; startId: string; onStartRun: () => void; dayMark?: ReactNode;
+export function QueueHeader({ title, titleMenu, startId, onStartRun, dayMark, days: { day, today, onDay }, options: { sort, order: grouped, onSort, active, counts, onFilter } }: Readonly<{
+  title: string; titleMenu?: ReactNode; startId: string; onStartRun: () => void; dayMark?: ReactNode;
   days: QueueHeaderDays; options: QueueHeaderOptions;
 }>) {
   const order = sort === "attention" ? grouped : sort;
   const changed = nonDefaultOptionCount({ day, today, sort, order, active });
   const reset = () => { if (day !== today) onDay(today); onFilter(["all"]); onSort("attention", "newest"); };
   return <header aria-label="Queue header" className="queue-header">
-    <h2 className="queue-header-title" title={title}>{title}</h2>
+    <h2 className="queue-header-title" title={titleMenu === undefined ? title : undefined}>{titleMenu ?? title}</h2>
     <div className="queue-header-actions">
       {dayMark}
       <DropdownMenu>

@@ -111,26 +111,3 @@ export function StatusDot({
     />
   );
 }
-
-export function StatusIcon({
-  status,
-  className,
-}: {
-  status: DsStatus;
-  className?: string;
-}) {
-  const spec = DS_STATUS[status];
-  const Icon = spec.icon;
-  return (
-    <Icon
-      aria-hidden
-      className={cn(
-        dsIcon.md,
-        "shrink-0",
-        spec.soloTone,
-        spec.spin && "animate-spin motion-reduce:animate-none",
-        className,
-      )}
-    />
-  );
-}

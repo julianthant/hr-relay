@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, it, vi } from "vitest";
-import { Button } from "../../../../../src/dashboard/ds/ui.js";
+import { IconButton } from "../../../../../src/dashboard/ds/ui.js";
 import { DeleteAccountControl } from "../../../../../src/dashboard/surfaces/settings/general/ui-settings-records-general-paths.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -16,27 +16,31 @@ async function mount(node: ReturnType<typeof createElement>): Promise<void> {
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   await act(async () => root?.render(node));
 }
+const names = (row: Element | null | undefined) => [...(row?.querySelectorAll("a, button") ?? [])].map(control => control.getAttribute("aria-label") ?? control.textContent);
 const triggers = () => [...(host?.querySelectorAll("button") ?? [])];
 
 describe("Settings > Account erasure", () => {
-  it("shows local data in one row with a destructive Erase button", async () => {
+  it("shows local data in one row with a quiet Erase Relay data icon", async () => {
     await mount(createElement("div", null,
       createElement(DeleteAccountControl, { presentation: { state: "ready", onConfirm: () => {} } }),
-      createElement("span", { id: "reference" }, createElement(Button, { variant: "danger" }, "Erase"))));
+      createElement("span", { id: "reference" }, createElement(IconButton, { label: "Reference", size: "sm", icon: null }))));
     const section = host?.firstElementChild as HTMLElement;
     assert.equal(section.querySelector("h1, h2, h3, h4")?.textContent, "Local data");
-    assert.match(section.textContent ?? "", /^Local dataRuns, history and settingsErase/u);
+    assert.match(section.textContent ?? "", /^Local dataRuns, history and settings$/u);
     const card = section.querySelector<HTMLElement>('[role="group"]') as HTMLElement;
-    assert.equal(card.textContent, "Runs, history and settingsErase");
+    assert.equal(card.textContent, "Runs, history and settings");
+    assert.deepEqual(names(card), ["Erase Relay data"]);
     const button = card.querySelector("button");
-    assert.equal(button?.textContent, "Erase");
+    assert.equal(button?.textContent, "");
+    assert.equal(button?.getAttribute("data-hover-label"), "Erase Relay data");
     assert.equal(button?.getAttribute("aria-label"), "Erase Relay data");
     assert.equal(button?.className, host?.querySelector("#reference button")?.className);
   });
 
   it("shows only the disabled button when erasing is not available", async () => {
     await mount(createElement(DeleteAccountControl, { presentation: { state: "unavailable" } }));
-    assert.equal(host?.querySelector('[role="group"]')?.textContent, "Runs, history and settingsErase");
+    assert.equal(host?.querySelector('[role="group"]')?.textContent, "Runs, history and settings");
+    assert.deepEqual(names(host?.querySelector('[role="group"]')), ["Erase Relay data"]);
     assert.equal(triggers()[0]?.disabled, true);
   });
 
@@ -56,7 +60,7 @@ describe("Settings > Account erasure", () => {
     assert.deepEqual(confirmed, []);
     await act(async () => { document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     assert.equal(document.body.querySelector('[role="dialog"]') === null, true);
-    await vi.waitFor(() => assert.equal(document.activeElement === triggers()[0], true, "Escape restores focus to Erase"));
+    await vi.waitFor(() => assert.equal(document.activeElement === triggers()[0], true, "Escape restores focus to Erase Relay data"));
     assert.deepEqual(confirmed, []);
     await act(async () => triggers()[0]?.click());
     const reopened = document.body.querySelector('[role="dialog"]');
@@ -67,7 +71,7 @@ describe("Settings > Account erasure", () => {
 
   it("keeps the deleting and failure notes visible and the button off", async () => {
     await mount(createElement(DeleteAccountControl, { presentation: { state: "deleting" } }));
-    assert.equal(triggers()[0]?.textContent, "Erasing…");
+    assert.equal(triggers()[0]?.getAttribute("aria-busy"), "true");
     assert.equal(triggers()[0]?.getAttribute("aria-label"), "Erasing Relay data");
     assert.equal(triggers()[0]?.disabled, true);
     assert.match(host?.textContent ?? "", /Erasing Relay data…/u);

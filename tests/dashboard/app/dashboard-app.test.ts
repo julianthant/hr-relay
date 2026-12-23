@@ -297,6 +297,17 @@ describe("Settings exits share the page-owned draft guard", () => {
     assert.ok(document.getElementById("dashboard-main-region"));
   });
 
+  it("keeps the focus in the open discard dialog and returns it to the Settings button after the page closes", async () => {
+    await mountDashboard("?settings=display");
+    await dirtyBrowserSettings();
+    await press(buttonNamed("Close settings"));
+    const dialog = document.querySelector('[role="dialog"]');
+    assert.equal(dialog?.contains(document.activeElement), true);
+    await press(buttonNamed("Discard changes"));
+    assert.equal(document.querySelector('section[aria-label="Settings"]') === null, true);
+    assert.equal(document.activeElement?.id, "settings-gear");
+  });
+
   it("allows persistent rail navigation immediately when the Settings draft is clean", async () => {
     await mountDashboard("?settings=display");
     await press(buttonNamed("Close settings"));

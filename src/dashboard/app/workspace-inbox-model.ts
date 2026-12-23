@@ -19,8 +19,8 @@ const noHarnessInbox = (): undefined => undefined;
 const withId = (ids: ReadonlySet<string>, ...added: readonly string[]): ReadonlySet<string> => new Set([...ids, ...added]);
 
 function recoveryNotice(entry: CommandRecoveryEntry): NotificationItem {
-  return { id: `command:${entry.inFlightKey}`, kind: "command", priority: true, standing: true, title: recoveryTitle(entry), subject: "", workflow: "",
-    detail: recoveryDetail(entry), tone: "warning", age: "Just now", read: false, action: "", destination: { kind: "none" } };
+  return { id: `command:${entry.inFlightKey}`, kind: "command", priority: true, standing: true, first: true, title: recoveryTitle(entry), subject: "", workflow: "",
+    detail: recoveryDetail(entry), tone: "warning", age: "now", read: false, action: "", destination: { kind: "none" } };
 }
 
 function resultNotice(entry: CommandResultFeedEntry): NotificationItem {
@@ -40,33 +40,28 @@ function useLocalNotices(inbox: InboxWiring, recovery: readonly CommandRecoveryE
   const [cleared, setCleared] = useState<ReadonlySet<string>>(() => new Set());
   const notices = localNotices(recovery, commandResults, bulk).filter(notice => !cleared.has(notice.id));
   const ids = new Set(notices.map(notice => notice.id));
-  const mark = (id: string, isRead: boolean): void => setRead(previous => isRead ? withId(previous, id) : new Set([...previous].filter(entry => entry !== id)));
   return { ...inbox,
     state: withCommandNotices(inbox.state, notices.map(notice => read.has(notice.id) ? { ...notice, read: true } : notice)),
     open: (item, navigation) => {
       if (!ids.has(item.id)) inbox.open(item, navigation);
       else if (item.destination.kind === "none") navigation.refused(inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE"));
-      else navigation.navigate(item.destination, navigation.opened, navigation.refused, navigation);
+      else navigation.navigate(item.destination, () => {
+        navigation.opened();
+        if (writable) setRead(previous => withId(previous, item.id));
+      }, navigation.refused, navigation);
     },
     canAct: id => ids.has(id) || inbox.canAct(id),
     canClear: id => writable && (ids.has(id) || inbox.canClear(id)),
-    control: async (id, action) => {
-      if (!writable) return false;
-      if (!ids.has(id)) return inbox.control(id, action);
-      if (action === "read" || action === "unread") mark(id, action === "read");
-      return true;
-    },
     readAll: async () => {
       if (!writable) return;
       setRead(previous => withId(previous, ...ids));
       await inbox.readAll();
     },
-    clear: async id => {
-      if (!writable) return false;
-      if (!ids.has(id)) return inbox.clear(id);
-      if (notices.some(notice => notice.id === id && notice.standing === true)) return false;
-      setCleared(previous => withId(previous, id));
-      return true;
+    clear: async (...chosen) => {
+      if (!writable || notices.some(notice => notice.standing === true && chosen.includes(notice.id))) return false;
+      setCleared(previous => withId(previous, ...chosen.filter(id => ids.has(id))));
+      const served = chosen.filter(id => !ids.has(id));
+      return served.length === 0 || inbox.clear(...served);
     },
     clearAll: async show => {
       if (!writable) return;

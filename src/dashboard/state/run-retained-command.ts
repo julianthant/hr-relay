@@ -31,7 +31,8 @@ export function retainedDecision(newest: RetainedDecision | undefined, facts: Ru
   const { attempt, envelope } = newest, { outcome } = attempt;
   const view = commandAttemptView(attempt);
   const kept = attemptUnresolved(attempt) || outcome !== undefined && (view.view !== "landed" || envelope.family === "start") && matchesDecision(facts, envelope);
-  return kept ? { envelope, state: runCommandState(view), feedback: outcome !== undefined && "feedback" in outcome ? outcome.feedback.text : undefined } : undefined;
+  return kept ? { envelope, state: runCommandState(view), replaying: view.view === "pending" && outcome !== undefined,
+    feedback: outcome !== undefined && "feedback" in outcome ? outcome.feedback.text : undefined } : undefined;
 }
 
 function sampleRefused(newest: RetainedDecision | undefined): boolean {

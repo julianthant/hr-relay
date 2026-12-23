@@ -8,7 +8,7 @@ ol.reply-bullets{list-style:decimal}
 .reply-refusal,.reply-proposal-confirm{display:flex;align-items:flex-start;gap:8px}
 .reply-refusal svg,.reply-proposal-confirm svg{width:14px;height:14px;flex:none;margin-top:3px}
 .reply-refusal svg{color:var(--ui-danger)}
-.reply-proposal{overflow:hidden;border:1px solid var(--ui-stroke);border-radius:12px;background:var(--ui-table)}
+.reply-proposal{overflow:hidden;border:1px solid var(--ui-stroke);border-radius:12px;background:var(--ui-fill)}
 .reply-proposal-said{display:flex;flex-direction:column;gap:4px;padding:12px 14px}
 .reply-proposal-confirm{padding:10px 14px}
 .reply-proposal-said+.reply-proposal-confirm{border-top:1px solid var(--ui-stroke)}
@@ -30,7 +30,7 @@ ol.reply-bullets{list-style:decimal}
 .reply-link{cursor:pointer;text-decoration:underline;text-decoration-color:var(--ui-stroke-control);text-underline-offset:3px}
 .reply-link:hover{text-decoration-color:currentColor}
 .reply-link:focus-visible,.reply-stop:focus-visible{outline:2px solid var(--ui-primary);outline-offset:2px}
-.reply-session{display:flex;align-items:center;gap:12px;padding:10px 10px 10px 14px;border:1px solid var(--ui-stroke);border-radius:12px;background:var(--ui-table)}
+.reply-session{display:flex;align-items:center;gap:12px;padding:10px 10px 10px 14px;border:1px solid var(--ui-stroke);border-radius:12px;background:var(--ui-fill)}
 .reply-spinner{width:12px;height:12px;flex:none;align-self:flex-start;margin-top:3px;border:2px solid var(--ui-info);border-right-color:transparent;border-radius:50%;animation:reply-spin .8s linear infinite}
 .reply-session-mark{width:14px;height:14px;flex:none;align-self:flex-start;margin-top:2px;color:var(--ui-muted)}
 .reply-session-mark[data-outcome=done]{color:var(--ui-positive)}

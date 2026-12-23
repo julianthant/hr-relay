@@ -18,7 +18,7 @@ async function mount(port: ChatGptAccountPort) {
 }
 
 function button(name: string): HTMLButtonElement {
-  const found = [...document.querySelectorAll("button")].find(node => node.textContent?.trim() === name);
+  const found = [...document.querySelectorAll("button")].find(node => (node.getAttribute("aria-label") ?? node.textContent?.trim()) === name);
   if (!found) throw new Error(`missing-account-button:${name}`);
   return found;
 }
@@ -45,7 +45,7 @@ describe("General ChatGPT account", () => {
     assert.doesNotMatch(host?.textContent ?? "", /Using ChatGPT plan|Preview/u);
     const focused = document.activeElement;
     assert.ok(focused instanceof HTMLAnchorElement && host?.contains(focused), "focus recovers inside the account region after Connect");
-    assert.equal(focused.textContent, "Manage usage", "the first control of the connected account takes focus");
+    assert.equal(focused.getAttribute("aria-label"), "Manage usage", "the first control of the connected account takes focus");
   });
 
   it("requests plan access directly for a disabled account", async () => {
@@ -108,7 +108,7 @@ describe("General ChatGPT account", () => {
     ] as const satisfies readonly ChatGptAccountSnapshot[]) {
       await mount(controlledPort(snapshot));
       assert.doesNotMatch(host?.textContent ?? "", /Use a different account/u, snapshot.state);
-      assert.equal(/Disconnect/u.test(host?.textContent ?? ""), snapshot.state === "connected", snapshot.state);
+      assert.equal(/Disconnect/u.test(host?.innerHTML ?? ""), snapshot.state === "connected", snapshot.state);
       act(() => root?.unmount()); root = undefined; host?.remove();
     }
   });

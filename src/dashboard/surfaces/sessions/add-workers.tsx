@@ -3,12 +3,13 @@ import { Minus, Plus, UserPlus } from "lucide-react";
 import { Button, Dialog, DialogBody, DialogContent, DialogFooter, DialogTrigger, Field, IconButton, Select, Tooltip } from "../../ds/ui.js";
 import { useViewState } from "../../app/navigation/view-route-model.js";
 import { FirstScreenRevealedContext } from "../../app/startup/first-screen.js";
+import { visibleFocusTarget } from "../shell/mac-window-model.js";
 import type { SessionsViewState } from "./sessions-view-model.js";
 import type { SessionPreviewOperation } from "./session-preview-contract.js";
 
 type WorkflowOption = { id: string; label: string };
 
-const STEP_BUTTON = "grid h-full w-8 place-items-center text-ui-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ui-info hover:bg-ui-hover disabled:text-ui-muted disabled:hover:bg-transparent";
+const STEP_BUTTON = "grid h-full w-8 place-items-center text-ui-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ui-info hover:bg-ui-selected disabled:text-ui-muted disabled:hover:bg-transparent";
 
 function addWorkersBlocked(data: SessionsViewState, workflows: readonly WorkflowOption[]): string | undefined {
   if (data.state === "loading") return "Sessions are loading";
@@ -35,8 +36,16 @@ function addLabel(count: string): string {
 function restoreAddFocus(origin: Element | null, trigger: HTMLButtonElement | null): boolean {
   if (origin === null || trigger === null || trigger.disabled) return false;
   const active = document.activeElement;
-  if (active === null || active === document.body || !active.isConnected || active === trigger || origin.contains(active)) trigger.focus({ preventScroll: true });
+  if (active === null || active === document.body || !active.isConnected || active === trigger || origin.contains(active)) visibleFocusTarget(trigger).focus({ preventScroll: true });
   return true;
+}
+
+function returnFocus(event: Event, trigger: HTMLButtonElement | null): void {
+  if (trigger === null) return;
+  const next = visibleFocusTarget(trigger);
+  if (next === trigger) return;
+  event.preventDefault();
+  next.focus({ preventScroll: true });
 }
 
 function AddTrigger({ addOff, addLocked, triggerRef }: { addOff: string | undefined; addLocked: boolean; triggerRef: RefObject<HTMLButtonElement | null> }) {
@@ -90,7 +99,7 @@ export function AddWorkers({ data, workflows, operations = {}, onAdd, onAdded }:
   };
   return <Dialog open={addOpen && firstScreenRevealed} onOpenChange={setAddOpen}>
     <AddTrigger addOff={addWorkersBlocked(data, workflows)} addLocked={addLocked} triggerRef={addTriggerRef} />
-    <DialogContent title="Add workers" className="ui-theme-scope overflow-visible bg-ui-panel font-ui text-ui-primary [--ds-control-bg:var(--ui-field)] [--ds-control-bg-hover:var(--ui-hover)] [--ds-control-fg:var(--ui-primary)] [--ds-border-strong:var(--ui-stroke-control)] [--ds-focus-ring:var(--ui-info)]" size="sm">
+    <DialogContent title="Add workers" onCloseAutoFocus={event => returnFocus(event, addTriggerRef.current)} className="overflow-visible bg-ui-panel font-ui text-ui-primary [--ds-control-bg:var(--ui-field)] [--ds-control-bg-hover:var(--ui-hover)] [--ds-control-fg:var(--ui-primary)] [--ds-border-strong:var(--ui-stroke-control)] [--ds-focus-ring:var(--ui-info)]" size="sm">
       <DialogBody><div className="grid grid-cols-[1fr_auto] items-end gap-3 [--ds-row-control-h:var(--ds-h-lg)]">
         <Field label="Workflow" className="gap-[var(--ds-space-cozy)]!"><Select value={selectedWorkflowId} onChange={event => setWorkflow(event.target.value)}>
           {workflows.map(item => <option key={item.id} value={item.id}>{item.label} · {workersNow(data, item.id)} now</option>)}

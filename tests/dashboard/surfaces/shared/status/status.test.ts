@@ -7,7 +7,7 @@ import { StatusBadge } from "../../../../../src/dashboard/surfaces/shared/status
 import { PositiveIntSchema } from "../../../../../src/rules/identity/ids.js";
 
 describe("approved mixed queue presentation", () => {
-  it("uses recorded pause authority with the queued outline, a pause icon and truthful copy", () => {
+  it("uses recorded pause authority with the queued pill, a pause icon and truthful copy", () => {
     const markup = renderToStaticMarkup(createElement(StatusBadge, { status: "running", presentation: "queue",
       pauseControl: { state: "paused", expectedVersion: PositiveIntSchema.parse(7), command: "resume" } }));
     assert.match(markup, /Paused/u);

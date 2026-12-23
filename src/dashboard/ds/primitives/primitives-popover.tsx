@@ -21,7 +21,7 @@ const POPOVER_WIDTH: Record<DsPopoverWidth, string> = {
 
 const POPOVER_ORIGIN = "origin-[var(--radix-popover-content-transform-origin)]";
 
-type PopoverContentProps = Pick<ComponentProps<typeof PopoverPrimitive.Content>, "side" | "align" | "sideOffset" | "onOpenAutoFocus" | "onCloseAutoFocus" | "onEscapeKeyDown"> & {
+type PopoverContentProps = Pick<ComponentProps<typeof PopoverPrimitive.Content>, "side" | "align" | "sideOffset" | "onOpenAutoFocus" | "onCloseAutoFocus" | "onEscapeKeyDown" | "onBlur"> & {
   id?: string;
   title: string;
   description?: ReactNode;
@@ -69,6 +69,7 @@ function PopoverSurface({
   onOpenAutoFocus,
   onCloseAutoFocus,
   onEscapeKeyDown,
+  onBlur,
   sideOffset = 6,
   children,
 }: PopoverContentProps) {
@@ -76,7 +77,7 @@ function PopoverSurface({
   useRegisterModal("layer");
   return (
     <PopoverPrimitive.Content asChild side={side} align={align} sideOffset={sideOffset} collisionPadding={8} aria-label={title}
-      onOpenAutoFocus={onOpenAutoFocus} onCloseAutoFocus={onCloseAutoFocus} onEscapeKeyDown={onEscapeKeyDown}>
+      onOpenAutoFocus={onOpenAutoFocus} onCloseAutoFocus={onCloseAutoFocus} onEscapeKeyDown={onEscapeKeyDown} onBlur={onBlur}>
       <FloatingSurface
         id={id}
         className={cn(
