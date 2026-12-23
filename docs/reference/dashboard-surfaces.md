@@ -514,10 +514,10 @@ completion time and receipt.
 
 ## Notifications
 
-The bell names loading, unavailable, or unread count and opens the inbox popover.
+The bell names loading, unavailable, or unread count and opens the inbox popover. A blue dot on it means something is unread.
 The inbox has All/Unread tabs, Mark all read, Clear all, individual read/unread controls, and exact destination actions.
 A row leads with the person or run (else the notice title) beside a status icon, with workflow and reason under it, and the age. Ages use whole elapsed days starting at 24 hours.
-A row that can be cleared always shows its Clear button; the read/unread control appears on hover or focus. A cleared notice stays
+The read/unread control and Clear, where a row can be cleared, take the place of the age on hover or focus. A cleared notice stays
 cleared after a reload until it repeats. Clearing a notice never changes its run, gate, write or storage state. Clear all skips notices
 still waiting on the operator. An unsettled recovery-command notice and read-only archive notices have no Clear.
 No notifications and no unread notifications are separate empty states.

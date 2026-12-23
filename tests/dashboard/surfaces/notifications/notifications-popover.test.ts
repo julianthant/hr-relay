@@ -53,14 +53,14 @@ async function draw(state: NotificationsState, show: "all" | "unread" = "all", c
   return { host, calls, groups, row, rerender };
 }
 
-it("lists unread failures and waits under Needs you and everything read under Earlier, with the unread count on the bell", async () => {
+it("lists unread failures and waits under Needs you and everything read under Earlier, with a dot on the bell", async () => {
   const view = await draw({ state: "ready", items: ITEMS, pinned: [] });
   assert.deepEqual(view.groups(), [["Needs you", ["failed", "storage"]], ["Earlier", ["read", "gone"]]]);
   assert(view.host.querySelector('button[aria-label="Notifications, 2 unread"]'));
-  assert.equal(view.host.querySelector(".notice-bell-count")?.textContent, "2");
   assert.equal(view.row(0).dataset.unread, "true");
   assert.equal(view.row(2).dataset.unread, undefined);
-  assert(view.host.querySelector(".notice-bell-dot"), "an unread dot sits with the count");
+  assert(view.host.querySelector(".notice-bell-dot"), "a dot marks unread notifications");
+  assert.equal(view.host.querySelector(".notice-bell")?.textContent, "");
 });
 
 it("keeps a standing notice under Needs you and archive rows out of Earlier, and clears an Earlier row by keyboard through the served command", async () => {
@@ -136,16 +136,16 @@ it("distinguishes a loading or unavailable inbox from an empty inbox", async () 
   assert.deepEqual(view.groups(), []);
 });
 
-it("draws no dot and no number on the bell with nothing unread", async () => {
+it("draws no dot on the bell with nothing unread", async () => {
   const view = await draw({ state: "ready", items: [item("read", { read: true })], pinned: [] });
   assert(view.host.querySelector('button[aria-label="Notifications, 0 unread"]'));
-  assert.ok(view.host.querySelector(".notice-bell-dot, .notice-bell-count") === null);
+  assert.ok(view.host.querySelector(".notice-bell-dot") === null);
 });
 
-it("reads 99+ on the bell above 99 and keeps the exact count in its name", async () => {
+it("shows no number on the bell and keeps the exact count in its name", async () => {
   const view = await draw({ state: "ready", items: Array.from({ length: 140 }, (_, index) => item(`n${String(index)}`)), pinned: [] });
   assert(view.host.querySelector('button[aria-label="Notifications, 140 unread"]'));
-  assert.equal(view.host.querySelector(".notice-bell-count")?.textContent, "99+");
+  assert.equal(view.host.querySelector(".notice-bell")?.textContent, "");
 });
 
 it("shows repeats as one row with a count, and a storage notice with its title leading and no workflow", async () => {
