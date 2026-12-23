@@ -2,14 +2,15 @@ import assert from "node:assert/strict";
 import { it } from "vitest";
 import { namedTable, replyFacts, replyTable, startedTables } from "../../../../src/dashboard/surfaces/assistant/assistant-table-model.js";
 import { AssistantSessionViewSchema, type AssistantInline } from "../../../../src/models/dashboard/assistant.js";
+import { RunIdSchema, type RunId } from "../../../../src/rules/identity/ids.js";
 
-const RUN = "00000000-0000-4000-8000-000000000051", OTHER = "00000000-0000-4000-8000-000000000052";
+const RUN = RunIdSchema.parse("00000000-0000-4000-8000-000000000051"), OTHER = RunIdSchema.parse("00000000-0000-4000-8000-000000000052");
 const plain = (text: string): AssistantInline => ({ kind: "plain", text });
 const bold = (text: string): AssistantInline => ({ kind: "bold", text });
 const value = (text: string): AssistantInline => ({ kind: "value", value: text });
 const row = (person: string, step: string) => [plain(`Person: ${person} · Step: ${step}`)];
 const target = (runId: string) => ({ kind: "run" as const, runId, day: "2026-11-26", section: "logs" as const });
-const session = (runId: string, label: string) => ({ kind: "session" as const, runId, label, meta: "queued" });
+const session = (runId: RunId, label: string) => ({ kind: "session" as const, runId, label, meta: "queued" });
 const view = (runId: string, label: string, workflow: string) => [runId, AssistantSessionViewSchema.parse({ runId, label, workflow, target: target(runId) })] as const;
 
 it("reads a list of labelled values as facts and keeps every word", () => {

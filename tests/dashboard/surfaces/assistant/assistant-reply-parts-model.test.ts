@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { it } from "vitest";
 import { handOver, isHeading, replyBlocks, replyText, splitProposal } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
 import { AssistantReplyPartsSchema, type AssistantInline } from "../../../../src/models/dashboard/assistant.js";
+import { RunIdSchema, type RunId } from "../../../../src/rules/identity/ids.js";
 
-const RUN = "00000000-0000-4000-8000-000000000041", OTHER = "00000000-0000-4000-8000-000000000042";
+const RUN = RunIdSchema.parse("00000000-0000-4000-8000-000000000041"), OTHER = RunIdSchema.parse("00000000-0000-4000-8000-000000000042");
 const plain = (text: string): AssistantInline => ({ kind: "plain", text });
 const bold = (text: string): AssistantInline => ({ kind: "bold", text });
 const text = (...runs: AssistantInline[]) => ({ kind: "text" as const, runs });
-const session = (runId: string, label: string) => ({ kind: "session" as const, runId, label, meta: "Person Lookup" });
+const session = (runId: RunId, label: string) => ({ kind: "session" as const, runId, label, meta: "Person Lookup" });
 const plan = (...states: string[]) => AssistantReplyPartsSchema.parse([{ kind: "plan", steps: states.map(state => ({ state, runs: [plain(`Step ${state}`)] })) }])[0];
 
 it("copies every cell of a table with its column name and a run by its name", () => {

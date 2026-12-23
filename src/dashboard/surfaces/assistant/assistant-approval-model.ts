@@ -100,7 +100,7 @@ function approvalBlocks(said: readonly SaidPart[], proposal: ReplyProposal, pool
 
 export function approvalView(said: readonly SaidPart[], request: SaidPart | undefined, proposal: ReplyProposal, sessions: Sessions | undefined) {
   const lines = said.map(plainLine), asked = plainLine(request);
-  const named = asked === undefined ? undefined : nameEffect(asked, lines.filter(line => line !== undefined && isEffect(line)));
+  const named = asked === undefined ? undefined : nameEffect(asked, lines.filter(line => line !== undefined).filter(line => isEffect(line)));
   const shown = said.filter((_, at) => {
     const line = lines[at];
     return line === undefined || !BROWSER_LINE.test(line) && (named === undefined || !isEffect(line));

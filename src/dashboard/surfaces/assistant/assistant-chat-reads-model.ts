@@ -28,7 +28,7 @@ function startedRunIds({ parts, proposal }: AssistantMessage): string[] {
 }
 
 function missingRunIds(state: AssistantState): string {
-  const served = new Set(state.sessions?.map(view => view.runId));
+  const served = new Set<string>(state.sessions?.map(view => view.runId));
   return state.messages.flatMap(startedRunIds).filter(runId => !served.has(runId)).join(',');
 }
 

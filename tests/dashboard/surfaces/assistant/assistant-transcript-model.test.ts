@@ -4,6 +4,7 @@ import { it } from "vitest";
 import { restoredState, withStartedRuns } from "../../../../src/dashboard/surfaces/assistant/assistant-transcript-model.js";
 import type { AssistantMessage } from "../../../../src/dashboard/surfaces/assistant/assistant-model.js";
 import { AssistantM1ConversationWireSchema, AssistantReplyPartSchema, type AssistantReplyPart } from "../../../../src/models/dashboard/assistant.js";
+import { RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { assistantM1HistoryFixture } from "../../../support/helpers/assistant-m1-history-fixture.js";
 
 const T = "2026-11-09T12:00:00.000Z";
@@ -70,7 +71,7 @@ it("carries the time of each stored message, but none for an imported message", 
   storage.database.close();
 });
 
-const RUN = "00000000-0000-4000-8000-000000000051";
+const RUN = RunIdSchema.parse("00000000-0000-4000-8000-000000000051");
 const run = { kind: "session" as const, runId: RUN, label: "Sample, Avery", meta: "Emergency Contact" };
 const note: AssistantReplyPart = { kind: "text", runs: [{ kind: "plain", text: "One request is still open." }] };
 const asking: AssistantMessage = { id: "asking", role: "assistant", text: "", parts: [note], proposal: { from: 0, state: "answered", answer: { messageId: "yes", at: T } } };

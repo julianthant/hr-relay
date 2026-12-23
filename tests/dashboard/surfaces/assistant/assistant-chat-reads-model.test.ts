@@ -5,6 +5,7 @@ import { createRowStore } from '../../../../src/dashboard/client/index.js';
 import { createChatReads, createListReads } from '../../../../src/dashboard/surfaces/assistant/assistant-chat-reads-model.js';
 import type { AssistantState } from '../../../../src/dashboard/surfaces/assistant/assistant-model.js';
 import { AssistantSessionViewSchema } from '../../../../src/models/dashboard/assistant.js';
+import { RunIdSchema } from '../../../../src/rules/identity/ids.js';
 
 const chatId = randomUUID();
 const firstServer = randomUUID();
@@ -91,7 +92,7 @@ it.each(['silent', 'lost'])('reads a waiting reply every 2 seconds on a %s strea
 
 it('reads a started run until its link is served, then keeps no timer', async () => {
   const chat = world();
-  const runId = randomUUID();
+  const runId = RunIdSchema.parse(randomUUID());
   chat.open(false);
   chat.publish({ messages: [{ id: 'reply', role: 'assistant', text: '', parts: [{ kind: 'session', runId, label: 'Sample, Avery', meta: 'Person Lookup' }] }] });
   await pass(2000);

@@ -3,11 +3,12 @@ import type { ReactNode } from "react";
 import { AssistantReplyParts } from "../../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
 import type { ReplyProposal } from "../../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
 import { AssistantReplyPartsSchema, AssistantSessionViewSchema, type AssistantDataTarget, type AssistantInline, type AssistantReplyPart } from "../../../../../../src/models/dashboard/assistant.js";
+import { LocalDateSchema, RunIdSchema } from "../../../../../../src/rules/identity/ids.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
 
 const noop = () => undefined;
-const ID = "00000000-0000-4000-8000-0000000000c1";
+const ID = RunIdSchema.parse("00000000-0000-4000-8000-0000000000c1");
 const AT = "2026-11-26T09:31:00.000Z";
 const TARGET: AssistantDataTarget = { kind: "queue", query: { q: "separations", scope: "all", facets: {} } };
 
@@ -16,7 +17,7 @@ const say = (...runs: AssistantInline[]) => ({ kind: "text", runs });
 const list = (items: AssistantInline[][]) => ({ kind: "bullets", items });
 const LINK: AssistantInline = { kind: "link", label: "Ortega, Lin", target: TARGET };
 const SESSION = { kind: "session", runId: ID, label: "Ortega, Lin", meta: "Person Lookup" } as const;
-const RUN: AssistantDataTarget = { kind: "run", runId: ID, day: "2026-11-26", section: "logs" };
+const RUN: AssistantDataTarget = { kind: "run", runId: ID, day: LocalDateSchema.parse("2026-11-26"), section: "logs" };
 const view = (label: string = SESSION.label) => ({ runId: ID, label, workflow: "Person Lookup", target: RUN });
 
 type SceneExtras = Readonly<{ proposal?: ReplyProposal; footer?: ReactNode }>;

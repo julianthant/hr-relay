@@ -3,8 +3,9 @@ import { it } from "vitest";
 import { approvalView } from "../../../../src/dashboard/surfaces/assistant/assistant-approval-model.js";
 import type { ReplyProposal, SaidPart } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
 import { AssistantSessionViewSchema, type AssistantInline } from "../../../../src/models/dashboard/assistant.js";
+import { RunIdSchema } from "../../../../src/rules/identity/ids.js";
 
-const RUNS = ["00000000-0000-4000-8000-000000000061", "00000000-0000-4000-8000-000000000062"];
+const RUNS = ["00000000-0000-4000-8000-000000000061", "00000000-0000-4000-8000-000000000062"].map(id => RunIdSchema.parse(id));
 const AT = "2026-11-26T09:31:00.000Z";
 const OPEN: ReplyProposal = { from: 0, state: "open" };
 const plain = (text: string): AssistantInline => ({ kind: "plain", text });
