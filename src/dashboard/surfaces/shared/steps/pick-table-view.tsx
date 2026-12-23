@@ -1,7 +1,7 @@
 import type { KeyboardEvent, ReactNode } from "react";
 import { Circle, CircleCheck } from "lucide-react";
 import { Input, Table, TBody, TD, TH, THead, TR } from "../../../ds/ui.js";
-import { dsFocus } from "../../../ds/theme/tokens.js";
+import { dsFocus, dsLayer } from "../../../ds/theme/tokens.js";
 import { cn } from "../../../lib/class-names.js";
 import { PageCard } from "./page-card.js";
 
@@ -10,8 +10,8 @@ export type PickCell = Readonly<{ value: string; attention?: boolean }>;
 export type PickRow = Readonly<{ id: string; label: string; cells: readonly PickCell[] }>;
 export type PickTyped = Readonly<{ id: string; label: string; placeholder?: string; value: string }>;
 
-const HELD_RADIO = "sticky left-0 z-[1] w-9 min-w-9 bg-inherit pr-1 pl-3";
-const HELD_NAME = "sticky left-9 z-[1] bg-inherit pr-2 pl-1";
+const HELD_RADIO = cn("sticky left-0 w-9 min-w-9 bg-inherit pr-1 pl-3", dsLayer.sticky);
+const HELD_NAME = cn("sticky left-9 bg-inherit pr-2 pl-1", dsLayer.sticky);
 const NAME = "block w-max max-w-44 whitespace-normal font-medium text-ui-primary";
 
 function moveChoice(event: KeyboardEvent<HTMLButtonElement>) {
@@ -26,6 +26,14 @@ function moveChoice(event: KeyboardEvent<HTMLButtonElement>) {
   const next = options[(index + (forward ? 1 : -1) + options.length) % options.length];
   next.focus();
   next.click();
+}
+
+function TypedCell({ typed, span, disabled, onText }: { typed: PickTyped; span: number; disabled: boolean; onText: (value: string) => void }) {
+  return <TD colSpan={span} className="px-0"><div className="sticky left-9 flex w-[calc(100cqw-2.25rem)] items-center justify-between gap-2 pr-3 pl-1">
+    <span className="whitespace-normal font-medium text-ui-primary">{typed.label}</span>
+    <Input aria-label={typed.label} value={typed.value} placeholder={typed.placeholder} disabled={disabled}
+      onChange={event => onText(event.target.value)} className="h-7 w-32 shrink-0 text-right font-medium text-ui-info tabular-nums" />
+  </div></TD>;
 }
 
 export function PickTableView({ title, columns, rows, typed, chosen, onChoose, onText, disabled = false }: {
@@ -60,13 +68,7 @@ export function PickTableView({ title, columns, rows, typed, chosen, onChoose, o
               className={cn("tabular-nums", index === 0 ? HELD_NAME : index === last ? "pr-3 pl-2" : "px-2",
                 cell?.attention ? "text-ui-warning" : "text-ui-secondary")}>{index === 0 ? <span className={NAME}>{cell?.value}</span> : cell?.value}</TD>;
           })))}
-          {typed && row(typed.id, typed.label, <>
-            <TD colSpan={columns.length} className="px-0"><div className="sticky left-9 flex w-[calc(100cqw-2.25rem)] items-center justify-between gap-2 pr-3 pl-1">
-              <span className="whitespace-normal font-medium text-ui-primary">{typed.label}</span>
-              <Input aria-label={typed.label} value={typed.value} placeholder={typed.placeholder} disabled={disabled}
-                onChange={event => onText(event.target.value)} className="h-7 w-32 shrink-0 text-right font-medium text-ui-info tabular-nums" />
-            </div></TD>
-          </>)}
+          {typed && row(typed.id, typed.label, <TypedCell typed={typed} span={columns.length} disabled={disabled} onText={onText} />)}
         </TBody>
       </Table>
     </div>
