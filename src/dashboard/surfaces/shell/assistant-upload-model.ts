@@ -1,4 +1,5 @@
 import type { useAssistantController } from '../assistant/assistant-controller-model.js';
+import { AssistantFilesRecalled } from '../assistant/assistant-turn-queue-model.js';
 import type { AssistantFile } from './assistant-panel-model.js';
 import type { ComposerValue } from './composer-model.js';
 import { catalogedError } from '../../../models/failures/cataloged-error.js';
@@ -73,16 +74,21 @@ export async function uploadFiles(files: readonly AssistantFile[], served: Serve
   return { staged, sent, gone };
 }
 
-export async function enqueueUpload(queue: AssistantSendQueue, value: ComposerValue, upload: AssistantUpload, revision: number | undefined): Promise<{ readonly state: 'queued' | 'expired' }> {
+type EnqueueOutcome = { readonly state: 'queued' | 'expired' | 'recalled' };
+export async function enqueueUpload(queue: AssistantSendQueue, value: ComposerValue, upload: AssistantUpload, revision: number | undefined): Promise<EnqueueOutcome> {
   const spreadsheets = value.files.filter(file => file.workbook !== undefined).map(file => file.id);
+  const filesRecalled = upload.gone.some(source => uploads.get(source) === null);
   for (const source of upload.gone) uploads.set(source, null);
   try {
-    await queue.enqueue(value.text, value.approvalMode, upload.staged, { revision, spreadsheets, worksheet: value.worksheet, ...leftOutMark(upload) });
+    await queue.enqueue(value.text, value.approvalMode, upload.staged,
+      { revision, spreadsheets, worksheet: value.worksheet, ...leftOutMark(upload), ...(filesRecalled && { filesRecalled }) });
   } catch (error) {
+    const recalled = error instanceof AssistantFilesRecalled;
     const code = catalogedError(error)?.code;
-    if (code === undefined) throw error;
+    if (code === undefined && !recalled) throw error;
     for (const source of upload.gone) uploads.delete(source);
-    if (RELEASING_REFUSALS.has(code)) releaseUploads(value.files);
+    if (recalled) return { state: 'recalled' };
+    if (code !== undefined && RELEASING_REFUSALS.has(code)) releaseUploads(value.files);
     if (code === 'ASSISTANT_ATTACHMENT_UNAVAILABLE') return { state: 'expired' };
     throw error;
   }

@@ -137,11 +137,14 @@ describe('assistant attachments', () => {
     expect(controller().state.messages.find(({ role }) => role === 'operator')?.attachments).toBeUndefined();
   });
   it('stops the send with one line when a file exists but cannot be read', async () => {
-    const { client, requests } = recordingClient(async name => stagedResult(name, 8));
+    const { client, staged, requests } = recordingClient(async name => stagedResult(name, 8));
     await mountServed(client);
-    const locked = await attach(failing('locked.pdf', 'NotReadableError'));
-    await act(async () => { expect(await model.send(sendValue('Check this', [locked]))).toBe(false); });
-    expect(model.error).toBe('locked.pdf: Could not read the file. Attach it again.');
+    const value = sendValue('Check these', [await attach(upload('kept.pdf', '%PDF-1.4')), await attach(failing('locked.pdf', 'NotReadableError'))]);
+    for (let press = 1; press <= 2; press++) {
+      await act(async () => { expect(await model.send(value)).toBe(false); });
+      expect(model.error).toBe('locked.pdf: Could not read the file. Attach it again.');
+    }
+    expect(staged.map(({ name }) => name)).toEqual(['kept.pdf']);
     expect(requests).toEqual([]);
   });
   it('sends no mark when every file is present', async () => {
@@ -244,6 +247,7 @@ async function mountUnknownDelivery() {
   const sent: AssistantTurnOperation[] = [];
   const uploaded: string[] = [];
   const reads = { failing: false };
+  const sends = { lost: false };
   const client = resultClient({
     ...server.client,
     async assistantStageAttachment(conversationId: string, { name, bytes }: Readonly<{ name: string; bytes: Uint8Array }>): Promise<AssistantStageResult> {
@@ -258,6 +262,7 @@ async function mountUnknownDelivery() {
     async assistantChangeTurn(operation: AssistantTurnOperation) {
       sent.push(operation);
       assert.ok(operation.operation === 'enqueue');
+      if (sends.lost) throw new TypeError('lost request');
       server.repository.changeQueue(operation, server.now(), { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT });
       if (reads.failing) throw new TypeError('lost mutation response');
       return { state: 'updated' as const };
@@ -277,7 +282,7 @@ async function mountUnknownDelivery() {
   document.body.append(host);
   root = createRoot(host);
   await act(async () => root?.render(createElement(Harness)));
-  return { server, sent, uploaded, reads, id };
+  return { server, sent, uploaded, reads, sends, id };
 }
 
 it.each(['text', 'same spreadsheet', 'different spreadsheet'])('reconciles the composer draft after unknown delivery with %s', async scenario => {
@@ -371,6 +376,78 @@ it('never sends a message twice when its reply was lost after a file was left ou
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ request: { attachmentsLeftOut: true } });
     expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
+  } finally {
+    await act(async () => root?.unmount());
+    root = undefined;
+    server.close();
+  }
+});
+
+function attachedPdf(name: string) {
+  const source = new File(['%PDF-1.4'], name);
+  const attached: AssistantFile = { id: name, name, status: 'Attached', stage: { state: 'ready', source } };
+  return { source, attached };
+}
+
+function goneFile(source: File) {
+  return vi.spyOn(source, 'arrayBuffer').mockRejectedValue(new DOMException('The file could not be found.', 'NotFoundError'));
+}
+
+it.each([
+  { name: 'the same text with the file back', text: 'yes', back: true },
+  { name: 'an edited text with the file back', text: 'File these', back: true },
+  { name: 'the same text with the file still gone', text: 'yes', back: false },
+])('reads a left-out file again when the earlier message never arrived: $name', async ({ text, back }) => {
+  const { server, sent, uploaded, sends, id } = await mountUnknownDelivery();
+  try {
+    const kept = attachedPdf('kept.pdf');
+    const gone = attachedPdf('gone.pdf');
+    const read = goneFile(gone.source);
+    await act(async () => composer.setFiles([kept.attached, gone.attached]));
+    sends.lost = true;
+    await act(async () => { await composer.send(); });
+    expect(model.error).toBe(ASSISTANT_UNKNOWN_NOTICE);
+    expect(uploaded).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ request: { attachments: uploaded, attachmentsLeftOut: true } });
+    if (back) read.mockRestore();
+    sends.lost = false;
+    await act(async () => composer.setText(text));
+    await act(async () => { await composer.send(); });
+    expect(model.error).toBeNull();
+    expect(composer.files).toEqual([]);
+    expect(uploaded).toHaveLength(back ? 2 : 1);
+    expect(sent).toHaveLength(2);
+    assert.ok(sent[1]?.operation === 'enqueue');
+    expect(sent[1].request).toMatchObject({ message: text, attachments: uploaded });
+    expect(sent[1].request.attachmentsLeftOut).toBe(back ? undefined : true);
+    expect(model.conversation.files.map(({ name }) => name)).toEqual(back ? ['kept.pdf', 'gone.pdf'] : ['kept.pdf']);
+    expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
+  } finally {
+    await act(async () => root?.unmount());
+    root = undefined;
+    server.close();
+  }
+});
+
+it('reads a left-out file again for a different message after the earlier one arrived', async () => {
+  const { server, sent, uploaded, reads, id } = await mountUnknownDelivery();
+  try {
+    const gone = attachedPdf('gone.pdf');
+    const read = goneFile(gone.source);
+    await act(async () => composer.setFiles([gone.attached]));
+    reads.failing = true;
+    await act(async () => { await composer.send(); });
+    expect(model.error).toBe(ASSISTANT_UNKNOWN_NOTICE);
+    read.mockRestore();
+    reads.failing = false;
+    await act(async () => composer.setText('File this'));
+    await act(async () => { await composer.send(); });
+    expect(model.error).toBeNull();
+    expect(uploaded).toHaveLength(1);
+    assert.ok(sent[1]?.operation === 'enqueue');
+    expect(sent[1].request).toMatchObject({ message: 'File this', attachments: uploaded });
+    expect(sent[1].request).not.toHaveProperty('attachmentsLeftOut');
+    expect(server.repository.queueView(id, server.now())?.items).toHaveLength(2);
   } finally {
     await act(async () => root?.unmount());
     root = undefined;
