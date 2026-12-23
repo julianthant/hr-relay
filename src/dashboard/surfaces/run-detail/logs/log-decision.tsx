@@ -72,7 +72,7 @@ function decisionBody(decision: LogDecision, fieldLabel?: string) {
   const strip = decision.served?.strip;
   const field = strip ? undefined : decision.field;
   return <>
-    {decision.attemptedAction && <p className="log-attempted">While trying to <strong>{decision.attemptedAction}</strong></p>}
+    {decision.attemptedAction && decision.attemptedAction !== decision.title && <p className="log-attempted">While trying to <strong>{decision.attemptedAction}</strong></p>}
     {decision.lastCompleted && <p className="log-last-completed"><Check aria-hidden className="size-3" />Last completed · {decision.lastCompleted}</p>}
     {strip && compareStrip(fieldLabel === undefined ? strip : { ...strip, label: fieldLabel })}
     {field && <div className="log-failed-field"><span>{fieldLabel ?? field.label}</span><strong>{field.value}</strong><span>{field.outcome}</span></div>}
@@ -115,7 +115,7 @@ function ServedDecision({ decision, served, command, onAnswer, onCancel }: {
   const valid = option !== undefined && decisionAnswerValid(option, answer);
   const inline = option?.input?.kind === "candidate";
   return frame(decision, undefined,
-    <DecisionCard title={decision.title} context={openContext(decision, served, inline)} state={decision.state} inline={inline}
+    <DecisionCard title={decision.title} context={openContext(decision, served, inline)} state={served.type === "stalled" ? "interrupted" : decision.state} inline={inline}
       confirm={{ none: option === undefined && decision.state === "failed", label: confirmLabel(choices, option), disabled: disabled || !valid,
         extra: answerNote(command, openedRefused) }}
       onConfirm={() => { if (option !== undefined && valid) onAnswer?.(option, answer); }} onCancel={onCancel}>

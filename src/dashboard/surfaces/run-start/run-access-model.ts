@@ -11,8 +11,8 @@ const SSO = "secrets.ucpath-sso";
 const DUO = "browser.duo-key";
 
 export const UNIVERSITY_CHECK_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
-  [SSO]: "Relay couldn’t verify UCSD sign-in.",
-  [DUO]: "Relay couldn’t verify the Duo security key.",
+  [SSO]: "Relay could not verify UCSD sign-in.",
+  [DUO]: "Relay could not verify the Duo security key.",
 });
 
 const MISSING_DESCRIPTION = {
@@ -34,7 +34,7 @@ async function readAccess(client: Pick<SettingsQueries, "launchSettings">, signa
     return await readWithDeadline(abort => client.launchSettings({ retry: true, signal: abort }), "PREFLIGHT_SETTINGS_UNAVAILABLE", BOUNDED_READ_BUDGET_MS, signal);
   } catch (error) {
     if (!(error instanceof DashboardClientError)) throw error;
-    return { state: "unavailable", message: "Relay couldn’t check UCSD or Duo settings." };
+    return { state: "unavailable", message: "Relay could not check UCSD or Duo settings." };
   }
 }
 
@@ -48,7 +48,7 @@ export async function resolveRunAccess(
   const settings = await readAccess(client, signal);
   if ("state" in settings) return settings;
   if (settings.runtimeStatus.state !== "current" || settings.protectedSettings.state !== "available") {
-    return { state: "unavailable", message: "Relay couldn’t verify UCSD sign-in settings. Check again." };
+    return { state: "unavailable", message: "Relay could not verify UCSD sign-in settings. Check again." };
   }
   const entries = settings.protectedSettings.entries;
   const usernamePresent = entries.some(entry => entry.name === "ucpathUserId" && entry.present);

@@ -65,9 +65,9 @@ export type RunDialogView = ReturnType<typeof runDialogView>;
 
 type Reasons = readonly [blocked: string | null, steps: string | null, options: string | null];
 
-function stageHint(stage: RunDialogState["stage"], onLastStage: boolean, [blocked, steps, options]: Reasons, hideInput: boolean): string | null {
+function stageHint(stage: RunDialogState["stage"], onLastStage: boolean, [blocked, steps, options]: Reasons, { hideInput, rowFailure }: { hideInput: boolean; rowFailure: boolean }): string | null {
   if (stage === "Input") return hideInput ? null : blocked;
-  if (stage === "Steps") return steps;
+  if (stage === "Steps") return steps !== null && rowFailure ? "Finish the marked step." : steps;
   return options ?? (onLastStage ? steps : null);
 }
 
@@ -96,9 +96,12 @@ export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerpr
   const onLastStage = gates.next === null;
   const stages = visibleStages(currentStage, display);
   const plan = view.shown?.plan ?? null;
-  const planRefusal = onLastStage && plan !== null ? planRefusalNotice(plan.refused, submittedPreviewEntries(input.preview), isRerun) : null;
+  const planRefusal = onLastStage && plan !== null ? planRefusalNotice(plan.refused, submittedPreviewEntries(input.preview), isRerun, failedCheckSentence(checks) !== undefined) : null;
   const reasons: Reasons = [blockedReason, stepsBlockedReason, optionsBlockedReason];
-  const hint = stageHint(currentStage, onLastStage, reasons, input.spreadsheets.compatibilityMissing || nothingEntered(input));
+  const hint = stageHint(currentStage, onLastStage, reasons, {
+    hideInput: input.spreadsheets.compatibilityMissing || input.savedRows.workbookRows.state === "error" || nothingEntered(input),
+    rowFailure: (display.stepsView.stepsFailure?.rowKey ?? "") !== "",
+  });
   const { primary } = runDialogControls(view, gates, fingerprint);
   return {
     ...display, currentStage, onLastStage, ...stages, plan, planRefusal,

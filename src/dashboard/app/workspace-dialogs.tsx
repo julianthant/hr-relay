@@ -16,7 +16,7 @@ type DialogsProps = { workspace: Workspace; duoNotSetUp?: boolean | undefined; d
 
 function LaunchDialog({ workspace, duoNotSetUp, duoKeys }: DialogsProps) {
   const { launch: { controller, aside }, route, setRoute, routeRef, revealed, catalog, rows: { activeWorkflowId }, boot, navigation, workflow } = workspace;
-  return <PanelBoundary resetKey={`${activeWorkflowId}:${controller.open}`} sentence="Couldn't open Start run." className="fixed left-1/2 top-4 z-50 -translate-x-1/2">
+  return <PanelBoundary resetKey={`${activeWorkflowId}:${controller.open}`} sentence="Could not open Start run" className="fixed left-1/2 top-4 z-50 -translate-x-1/2">
     <RunAssistantContext.Provider value={aside.assistant}><Suspense fallback={null}><RunLaunchHost
       controller={controller}
       hidden={route.settings !== undefined || !revealed || aside.active}

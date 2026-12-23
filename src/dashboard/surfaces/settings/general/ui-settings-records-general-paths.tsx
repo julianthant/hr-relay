@@ -7,7 +7,7 @@ import { useContext,useRef,useState,type ReactNode } from "react";
 import type { NativePathField } from "../../../../models/dashboard/native-path-picker.js";
 import type { EditableSettingsLeafWire } from "../../../../models/dashboard/settings-editor.js";
 import {
-  BodySection, Button, DateInput, Dialog, DialogBody, DialogContent, DialogFooter, FailureNotice, Field, FormGroup, IconButton, Input, Notice, PageHeading, ResultRow, Select, Switch,
+  Banner, BodySection, Button, DateInput, Dialog, DialogBody, DialogContent, DialogFooter, FailureNotice, Field, FormGroup, IconButton, Input, PageHeading, ResultRow, Select, Switch,
 } from "../../../ds/ui.js";
 import { useSettingsFormFocus } from "../editor/settings-autosave-model.js";
 import { draftError,settingInput,type SettingsDraftOperation } from "../editor/settings-draft-model.js";
@@ -117,7 +117,7 @@ export function CompactSettingsSection({ editor, appearance }: { editor: Editor;
   return <section className="settings-compact-page">
     <PageHeading title="General" />
     <AssistantSettings />
-    {editor.editor.state === "failed" && <FailureNotice sentence="Settings unavailable; reopen Settings to try again." />}
+    {editor.editor.state === "failed" && <FailureNotice empty sentence="Could not load settings" detail="Reopen Settings to try again." />}
     {editor.editor.state === "loaded" ? <CompactSettingsForm editor={editor} appearance={appearance} />
       : editor.editor.state === "loading" && <SettingsSectionSkeleton section="general" contentOnly />}
   </section>;
@@ -128,8 +128,7 @@ function CompactSettingsForm({ editor, appearance }: { editor: Editor; appearanc
   if (editor.editor.state !== "loaded") throw new Error("settings-form-document-unavailable");
   const document = editor.editor.document;
   return <Form validationBehavior="aria" className="settings-compact-form" ref={settingsFocus} onSubmit={event => { event.preventDefault(); editor.submit(); }}>
-      {document.runtimeStatus.state === "restart-required" && <Notice sticky tone="warning" title="Restart Relay to apply saved settings." />}
-      {editor.readProblem !== undefined && <Notice sticky tone="warning" title="Current settings unavailable" description="Reopen Settings to refresh." />}
+      {document.runtimeStatus.state === "restart-required" && <Banner form="row" tone="warning" title="Restart Relay to apply saved settings." />}
       <div className="ds-body-stack"><GeneralContent editor={editor} year={document.currentFiscalYear} appearance={appearance} /><RunGroups editor={editor} /></div>
     </Form>;
 }
@@ -153,7 +152,7 @@ export function DeleteAccountControl({ presentation }: { presentation: DeleteAcc
       </span>} />
     <Dialog open={!readOnly && confirming && presentation.state === "ready"} onOpenChange={setConfirming}>
       <DialogContent title="Erase Relay data" size="sm"
-        description="This permanently erases your local runs, history, settings, saved UCSD credentials and Duo keys. You can’t undo this."
+        description="This permanently erases your local runs, history, settings, saved UCSD credentials and Duo keys. You cannot undo this."
         onOpenAutoFocus={event => {
           event.preventDefault();
           cancel.current?.focus();

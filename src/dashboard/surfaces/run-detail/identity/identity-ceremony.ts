@@ -18,7 +18,7 @@ export type IdentityGateAnswer = { readonly decision: "approved"; readonly optio
 function unsupportedShape(_shape: never): IdentityCeremony {
   return {
     kind: "unsupported",
-    reason: "This decision can’t be approved here. Update Relay, then try again.",
+    reason: "This decision cannot be approved here. Update Relay, then try again.",
   };
 }
 

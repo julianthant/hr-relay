@@ -61,7 +61,7 @@ function rowScreenshots(row: LogRowWire, { snapshot, client }: RowContext): read
 function observedFields(row: ObservedRow, time: string, observedCauses: Set<string>): readonly LogField[] {
   return (row.displayFields ?? []).flatMap((field, index): LogField[] => {
     const id = `${row.logId}:${index}`;
-    if ("unread" in field) return [{ id, time, kind: "read", label: field.label, value: "Couldn't read", unread: true }];
+    if ("unread" in field) return [{ id, time, kind: "read", label: field.label, value: "Could not read", unread: true }];
     if (field.causal !== undefined) {
       const key = canonicalJsonStringify([field.direction, field.causal]);
       if (observedCauses.has(key)) return [];

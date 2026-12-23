@@ -146,8 +146,8 @@ function workbookReadFailureCode(error: unknown): ErrorCatalogCode {
 }
 
 export function rowsFailureSentence(name: string | undefined, error: string | null): string {
-  const failed = `Couldn't read the rows of ${name ?? "the saved spreadsheet"}.`;
-  return error === null || error === ERROR_CATALOG.DASHBOARD_READ_FAILED.text ? failed : `${failed} ${error}`;
+  const failed = `Could not read ${name ?? "the saved spreadsheet"}`;
+  return error === null || error === ERROR_CATALOG.DASHBOARD_READ_FAILED.text ? failed : `${failed}. ${error}`;
 }
 
 function workbookRowsState(enabled: boolean, ready: boolean, loaded: WorkbookRowsLoad | undefined, token: object) {

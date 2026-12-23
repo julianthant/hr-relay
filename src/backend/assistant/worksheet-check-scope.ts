@@ -8,7 +8,7 @@ import { normalizeCheckText, selectCheckWorkbook, WORKBOOK_NOT_FOUND, worksheetR
 import { describesRows, namedCheckIntent, UNCLEAR_CHECK, type NamedCheckIntent } from "./worksheet-check-intent.js";
 
 export const CHECK_SCOPE_CHANGED = "The workbook or request changed after you pressed Send, so I checked nothing. Ask again.";
-const UNREADABLE = "I couldn't read a mapped Employee ID column in that worksheet.";
+const UNREADABLE = "I could not read a mapped Employee ID column in that worksheet.";
 
 export type CheckLibrary = Pick<WorkbookLibraryService, "catalog" | "createReferenceCapture" | "read" | "create">;
 type Sheet = ReturnType<CheckLibrary["read"]>["workbook"]["sheets"][number];
@@ -47,7 +47,7 @@ function namedRowIds(library: CheckLibrary, workbook: WorkbookLibraryEntry, shee
   const sheet = library.read(workbook.libraryId).workbook.sheets.find(candidate => candidate.id === sheetId);
   if (sheet === undefined) return CHECK_SCOPE_CHANGED;
   const field = filter === undefined ? undefined : filterField(sheet, filter.header);
-  if (filter !== undefined && field === undefined) return "I couldn't find one mapped column with that header in the worksheet. Ask again with a mapped column header.";
+  if (filter !== undefined && field === undefined) return "I could not find one mapped column with that header in the worksheet. Ask again with a mapped column header.";
   return worksheetRows(library, workbook, sheetId, field)
     .filter(row => filter === undefined || field === undefined || cellText(row.values[field]) === filter.value).map(row => row.rowId);
 }

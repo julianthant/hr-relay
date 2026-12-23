@@ -1,4 +1,3 @@
-import { serializeErrorCauses } from "../../../models/failures/error-origins.js";
 import { fileURLToPath } from "node:url";
 import { profileBrowserClosure } from "../../runtime/browser/profile-browser-closure.js";
 import { acquireRuntimeLifetimeLock, receiveRuntimeLifetimeLock, RuntimeAlreadyRunningError, RuntimeLifetimeLock, WorkerRuntimeLifetimeLock } from "../../storage/admission/lifetime-lock.js";
@@ -11,15 +10,18 @@ import { systemClock } from "../../../rules/time/clock.js";
 import { acquireExclusiveRuntimeAdmission,RuntimeAdmission } from "../../storage/admission/admission.js";
 import { acquireDashboardEntrypointAdmission, acquireEntrypointAdmission } from "../../storage/admission/bootstrap-admission.js";
 import type { DashboardComposeInput } from "../composition/dashboard/runtime-contracts.js";
-import { registerDashboardStopSignal } from "../composition/runtime-composition.js";
+import { processShutdownSignals, registerDashboardStopSignal } from "../composition/runtime-composition.js";
 import { FINISH_SHUTDOWN_BACKUP, hasPendingShutdownBackup, readPendingShutdownBackup, removePendingShutdownBackup, writePendingShutdownBackup } from "../../storage/maintenance/shutdown-backup-launch.js";
 import { RuntimeCustodyUncertainError } from "../../storage/maintenance/startup-person-stores.js";
 import { applicationDataWorkspace, rebuildRuntimeIsolation, runtimeProfile } from "../config/runtime-isolation.js";
 import { probePrimaryDisplayAsync } from "../host/primary-display.js";
-import { WORKER_GRACEFUL_STOP_TIMEOUT_MS, WorkerPoolError } from "../../runtime/workers/worker-pool.js";
-import { dashboardStopCauses, installProcessCrashHandlers } from "./process-crash.js";
-import { ignoreClosedStandardOutputs, TERMINAL_CLOSE_SIGNALS } from "../host/closed-terminal.js";
+import { dashboardStopCauses, installProcessCrashHandlers, workerExitCauses } from "./process-crash.js";
+import { ignoreClosedStandardOutputs } from "../host/closed-terminal.js";
 
+import {
+  BACKEND_STOP_MS, clearStopMarker, reportIncompleteStop, SHUTDOWN_BACKUP_WAIT_MS, STOP_TIMEOUT_EXIT, WORKER_ORPHAN_EXIT_MS, workerExitCustodyUnproved,
+} from "./stop-limit.js";
+import { noteWorkspaceStop, stopMarker } from "./workspace-stop.js";
 import { backendListening, finishBackup, prepareLayout, validateBundle } from "./startup-maintenance.js";
 
 export type SecureEnvironmentEntrypoint = "cli" | "test-target-document-number";
@@ -43,15 +45,6 @@ export interface SecureEnvironmentBootstrapDependencies {
   readonly exit?: (code: number) => never;
 }
 
-export const WORKER_ORPHAN_EXIT_MS = WORKER_GRACEFUL_STOP_TIMEOUT_MS;
-
-function workerExitCustodyUnproved(error: unknown, depth = 0): boolean {
-  if (depth > 8 || typeof error !== "object" || error === null) return false;
-  if (error instanceof WorkerPoolError && (error.code === "WORKER_EXIT_UNOBSERVED" || error.code === "WORKER_EXIT_SETTLEMENT_FAILED")) return true;
-  const nested: unknown[] = [...(error instanceof AggregateError ? error.errors as unknown[] : []), ..."cause" in error ? [error.cause] : []];
-  return nested.some(inner => workerExitCustodyUnproved(inner, depth + 1));
-}
-
 export function secureEnvironmentEntrypoint(
   selector: string | undefined,
 ): SecureEnvironmentEntrypoint {
@@ -61,7 +54,7 @@ export function secureEnvironmentEntrypoint(
   );
 }
 
-export const SHUTDOWN_BACKUP_WAIT_MS = 600_000;
+export { SHUTDOWN_BACKUP_WAIT_MS, WORKER_ORPHAN_EXIT_MS };
 
 export interface ShutdownBackupLockWait {
   readonly acquire: (port: number) => Promise<RuntimeLifetimeLock>;
@@ -144,7 +137,7 @@ async function runWorker(args: readonly string[], dependencies: SecureEnvironmen
   });
   try { await runAdmittedEnvironmentBootstrap(args, dependencies, { lock, parentSignal: controller.signal }, hostFacts); }
   catch (error) {
-    process.stderr.write(`${JSON.stringify({ code: "WORKER_EXIT_FAILED", causes: serializeErrorCauses(error).map(({ name, code }) => ({ name, code })) })}\n`);
+    process.stderr.write(`${JSON.stringify({ code: "WORKER_EXIT_FAILED", causes: workerExitCauses(error) })}\n`);
     return exit(1);
   }
   return exit(typeof process.exitCode === "number" ? process.exitCode : 0);
@@ -177,17 +170,43 @@ export async function runSecureEnvironmentBootstrap(
   return runRoot(args, dependencies, hostFacts, { dashboard, controller, exit });
 }
 
+function writeStopNotice(message: string): void {
+  process.stderr.write(`${message}\n`);
+}
+
+function dashboardStop(lock: RuntimeLifetimeLock, controller: AbortController, exit: (status: number) => never) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let marker: string | undefined;
+  const begin = () => {
+    if (timer !== undefined) return;
+    timer = setTimeout(() => {
+      try { lock.terminateOwnedChildren(); }
+      finally { exit(STOP_TIMEOUT_EXIT); }
+    }, BACKEND_STOP_MS);
+    marker = noteWorkspaceStop(applicationDataWorkspace(), writeStopNotice);
+  };
+  const dispose = processShutdownSignals(undefined).subscribe(() => {
+    begin();
+    controller.abort(new Error("dashboard-stop-requested"));
+  });
+  const unregister = registerDashboardStopSignal(controller.signal, begin);
+  return () => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+      if (marker !== undefined) clearStopMarker(marker, writeStopNotice);
+    }
+    unregister();
+    dispose();
+  };
+}
+
 async function runRoot(args: readonly string[], dependencies: SecureEnvironmentBootstrapDependencies,
   hostFacts: () => Promise<HostConfigFacts>, { dashboard, controller, exit }: { dashboard: boolean; controller: AbortController; exit: (code: number) => never },
 ): Promise<void> {
   const lock = await acquireRoot(args, dependencies, dashboard);
   let retain = false;
-  const latchStop = (): void => { controller.abort(new Error("dashboard-stop-requested")); };
-  const stopSignals = ["SIGINT", "SIGTERM", ...TERMINAL_CLOSE_SIGNALS] as const;
-  if (dashboard) {
-    for (const signal of stopSignals) process.on(signal, latchStop);
-    registerDashboardStopSignal(controller.signal);
-  }
+  const stop = dashboard ? dashboardStop(lock, controller, exit) : undefined;
   try { await runAdmittedEnvironmentBootstrap(args, dependencies, { lock, parentSignal: controller.signal, copySignin: dependencies.copySignin }, hostFacts); }
   catch (error) {
     const workerExitFailed = workerExitCustodyUnproved(error);
@@ -196,12 +215,14 @@ async function runRoot(args: readonly string[], dependencies: SecureEnvironmentB
       const survivors = await lock.abandonUnexitedChildren(error);
       if (survivors.length > 0) {
         process.stderr.write(`${JSON.stringify({ code: "WORKER_EXIT_UNOBSERVED", survivors })}\n`);
+        stop?.();
         return exit(1);
       }
     }
     if (dashboard && retain) {
       process.stderr.write(`${JSON.stringify({ code: "RUNTIME_CUSTODY_UNCERTAIN",
         causes: dashboardStopCauses(error) })}\n`);
+      stop?.();
       return exit(1);
     }
     throw error;
@@ -209,7 +230,7 @@ async function runRoot(args: readonly string[], dependencies: SecureEnvironmentB
     try {
       if (!retain) await lock.close();
       if (dashboard) await new Promise<void>(resolve => setImmediate(resolve));
-    } finally { for (const signal of stopSignals) process.removeListener(signal, latchStop); }
+    } finally { stop?.(); }
   }
 }
 
@@ -227,7 +248,8 @@ function lifetimeReaders(lifetime: RuntimeLifetime) {
   return { workerLifetime, rootLifetime };
 }
 
-export async function initializeDashboard(workspace: string, rootLifetime: () => RuntimeLifetimeLock, hostFacts: () => Promise<HostConfigFacts>) {
+export async function initializeDashboard(workspace: string, rootLifetime: () => RuntimeLifetimeLock, hostFacts: () => Promise<HostConfigFacts>, stopping = false) {
+  if (!stopping) reportIncompleteStop(stopMarker(workspace), writeStopNotice);
   const { initializeRegisteredPersonStores } = await import("../composition/startup-person-stores.js");
   await initializeRegisteredPersonStores(workspace, rootLifetime(), await hostFacts());
   const { backupRegisteredPeopleAtCleanShutdown } = await import("../composition/shutdown-backup.js");
@@ -293,7 +315,7 @@ async function runAdmittedEnvironmentBootstrap(
     await prepareLayout(repoRoot, workspace, rootLifetime, hostFacts);
   }
   if (entrypoint === "cli" && entrypointArgs[0] === "dashboard" && dependencies.acquireAdmission === undefined) {
-    await initializeDashboard(workspace, rootLifetime, hostFacts);
+    await initializeDashboard(workspace, rootLifetime, hostFacts, lifetime.parentSignal.aborted);
   }
   if (isStorage(args, "cancel-queued-runs")) {
     const { runOfflineQueuedRunCancellation } = await import("../../storage/maintenance/cancel-queued-runs.js");

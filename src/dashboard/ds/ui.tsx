@@ -42,7 +42,7 @@ export type { DsStatusPillSize } from "./primitives/primitives-status.js";
 
 export { ActionBar, ActionBarRow, SectionLabel, DsBodyScope, PageHeading, PageTop, FormGroup, BodySection, ResultRow, PageHeader } from "./primitives/primitives-layout.js";
 export { Disclosure, TakeoverFrame, Well, FloatingSurface } from "./primitives/primitives-surface.js";
-export { Banner, Refusal } from "./primitives/primitives-banner.js";
+export { Banner } from "./primitives/primitives-banner.js";
 export { MetaLine, ChipRow, BulletList, EmptyState, CompareGrid, CompareCard } from "./primitives/primitives-list.js";
 export { Tabs, TabList, Tab, TabPanel } from "./primitives/primitives-tabs.js";
 

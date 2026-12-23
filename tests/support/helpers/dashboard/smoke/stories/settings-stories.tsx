@@ -55,7 +55,7 @@ const type = (label: string, value: string) => async (page: Page): Promise<void>
 
 const LOAD = {
   loading: scene("Settings reading, nothing back yet", { server: { read: "never" }, story: { slowFetch: { region: ".settings-content" } } }),
-  failed: scene("Settings could not be read", { server: { read: "fail" }, story: { ready: 'text="Couldn\'t load settings."' } }),
+  failed: scene("Settings could not be read", { server: { read: "fail" }, story: { ready: 'text="Could not load settings"' } }),
   loaded: scene("General, every setting read", { play: loaded }),
 } satisfies Record<EditableSettingsState["state"], Story>;
 
@@ -144,7 +144,7 @@ const KEY_FILE_REFUSED: AssistantAccessView = { mode: "api-key", apiKeyAvailable
 const CONNECTION = {
   subscription: connection("Assistant on the subscription", { mode: "subscription", apiKeyAvailable: true }, 'input[value="subscription"]:checked'),
   "api-key": connection("Assistant on the API key", { mode: "api-key", apiKeyAvailable: true }, 'input[value="api-key"]:checked'),
-  unconfirmed: connection("A connection choice Relay could not confirm", { mode: "subscription", apiKeyAvailable: true }, 'text="Couldn’t confirm the change."',
+  unconfirmed: connection("A connection choice Relay could not confirm", { mode: "subscription", apiKeyAvailable: true }, 'text="Could not confirm the change"',
     async page => { await page.getByText("API key", { exact: true }).click(); }),
   "key-entry": connection("Assistant waiting for an API key", { mode: "subscription", apiKeyAvailable: false }, 'input[type="password"]',
     async page => { await page.getByText("API key", { exact: true }).click(); }),
@@ -179,8 +179,8 @@ const DELETE = {
   unavailable: deleting("Erase Relay data not available", { state: "unavailable" }, 'button[aria-label="Erase Relay data"]:disabled'),
   ready: deleting("Erase Relay data ready", { state: "ready", onConfirm: () => undefined }, 'button[aria-label="Erase Relay data"]:enabled'),
   deleting: deleting("Erasing Relay data", { state: "deleting" }, 'text="Erasing Relay data…"'),
-  refused: deleting("Account deletion refused", { state: "refused", message: "Relay couldn’t finish or confirm the account deletion. Reload Relay to check the workspace." }, 'text="Relay couldn’t finish or confirm the account deletion. Reload Relay to check the workspace."'),
-  uncertain: deleting("Account deletion not confirmed", { state: "uncertain", message: "Relay couldn’t confirm data erasure. Reload Relay to check the workspace." }, 'text="Relay couldn’t confirm data erasure. Reload Relay to check the workspace."'),
+  refused: deleting("Account deletion refused", { state: "refused", message: "Relay could not finish or confirm the account deletion. Reload Relay to check the workspace." }, 'text="Relay could not finish or confirm the account deletion. Reload Relay to check the workspace."'),
+  uncertain: deleting("Account deletion not confirmed", { state: "uncertain", message: "Relay could not confirm data erasure. Reload Relay to check the workspace." }, 'text="Relay could not confirm data erasure. Reload Relay to check the workspace."'),
 } satisfies Record<DeleteAccountPresentation["state"], Story>;
 
 const find = (query: string): ((page: Page) => Promise<void>) => then(type("Search settings", query), async page => { await page.getByRole("heading", { name: "Settings", exact: true }).click(); });
@@ -210,7 +210,7 @@ const DIALOG = {
 
 const ACTION = {
   "timekeeper-name-not-saved": onAccount("A name change whose answer was lost", then(click("Edit timekeeper name"), type("Timekeeper name", "Jordan Q Lee"), click("Save")), 'text="Timekeeper name not saved"', { host: { account: { details: { state: "refused", code: "PROFILE_DETAILS_CHANGE_UNKNOWN" } } } }),
-  "duo-not-opened": onAccount("Duo setup could not be opened", click("Set up again"), 'text=/Duo setup not opened/', { host: { account: { duo: "Couldn't open Duo setup." } } }),
+  "duo-not-opened": onAccount("Duo setup could not be opened", click("Set up again"), 'text=/Duo setup not opened/', { host: { account: { duo: "Could not open Duo setup" } } }),
   "duo-key-removed": onAccount("A security key removed", then(click("Remove Work security key"), click("Remove")), 'text="Security key removed"'),
   "duo-key-not-removed": onAccount("A security key removal that was refused", then(click("Remove Work security key"), click("Remove")), 'text="Security key not removed"', { host: { account: { duoChange: { state: "refused", code: "DUO_CREDENTIAL_UNAVAILABLE" } } } }),
 } satisfies Record<AccountAction, Story>;
@@ -239,7 +239,7 @@ const DUO_KEYS = {
 const NOTICE = {
   sample: scene("Account in a sample", { host: { access: "sample" }, section: "account", story: { ready: '[aria-label="Edit timekeeper name"]' } }),
   "read-only-failed-read": scene("General unreadable while the environment is unavailable", { host: { access: "unavailable" }, server: { read: "fail" },
-    story: { ready: 'text="Couldn\'t load settings."' } }),
+    story: { ready: 'text="Could not load settings"' } }),
   "environment-loading": scene("Account while the environment is still being read", { host: { access: "loading" }, section: "account", story: { ready: '[aria-label="Edit timekeeper name"]' } }),
   "restart-required": scene("Restart notice over General", { server: { runtime: "restart-required" }, story: { ready: 'text=/Restart Relay to apply saved settings/' } }),
   "opened-for-check": scene("Opened from a Run dialog's Fix button", { host: { backToRun: true, searchTarget: "protected.ucpathPassword" }, section: "account", story: { ready: 'text=/change the highlighted setting/' } }),
