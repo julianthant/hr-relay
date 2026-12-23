@@ -1,36 +1,28 @@
 import { DateField, DatePicker as HeroDatePicker, I18nProvider, Label } from "@heroui/react";
 import type { CalendarDate } from "@internationalized/date";
-import { useId, useMemo, useRef, useState, type ComponentProps, type RefObject } from "react";
+import { useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { cn } from "../../lib/class-names.js";
 import { Calendar, RangeCalendar } from "./primitives-calendar.js";
+import { focusReturn, useDateEntry } from "./primitives-date-entry.js";
 import {
-  boundValues, dateInputOptions, dateInputView, dateValue, footerNode, formatDate, pickerTriggerLabel, rangeCommittable, rangeInvalid, rangeSelection, useSyncedRange,
-  type DateBounds, type DateCalendarOptions, type DateLabel, type DateRangeLabels, type DateText, type DateValueFormat, type PartialYear, type TextDateFormat,
+  boundValues, dateInputOptions, dateInputView, dateValue, footerNode, pickerTriggerLabel, rangeCommittable, rangeInvalid, rangeSelection, useSyncedRange,
+  type DateBounds, type DateCalendarOptions, type DateLabel, type DateRangeLabels, type DateText, type TextDateFormat,
 } from "./primitives-date-model.js";
 import { Input } from "./primitives-text-input.js";
 import { Popover, PopoverAnchor, PopoverContent } from "./primitives-popover.js";
 
-function textDateValue(value: string): CalendarDate | null {
-  const match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/u.exec(value);
-  if (match === null) return null;
-  const [, month, day, year] = match;
-  return dateValue(`${year}-${month?.padStart(2, "0")}-${day?.padStart(2, "0")}`);
+type DatePartProps = ComponentProps<typeof DateField.Segment> & { onShown: () => void };
+
+function DatePart({ onShown, ...part }: DatePartProps) {
+  const shown = useEffectEvent(onShown);
+  useLayoutEffect(() => {
+    shown();
+  }, [part.segment.text]);
+  return <DateField.Segment {...part} />;
 }
 
-function focusReturn(target: RefObject<HTMLElement | null>): () => void {
-  return () => {
-    if (target.current !== null && document.activeElement?.contains(target.current)) target.current.focus({ preventScroll: true });
-  };
-}
-
-function leaveOnEnter({ key, target }: { key: string; target: EventTarget }) {
-  if (key !== "Enter" || !(target instanceof HTMLElement) || target.getAttribute("role") !== "spinbutton") return;
-  target.blur();
-  target.focus();
-}
-
-function DateSegments() {
-  return <DateField.Input className="ds-date-segments">{segment => <DateField.Segment segment={segment} />}</DateField.Input>;
+function DateSegments({ onShown = () => undefined }: { onShown?: () => void }) {
+  return <DateField.Input className="ds-date-segments">{segment => <DatePart segment={segment} onShown={onShown} />}</DateField.Input>;
 }
 
 function DateSuffixTrigger(props: ComponentProps<typeof HeroDatePicker.Trigger>) {
@@ -46,55 +38,6 @@ function DateTextInput({ name, label, value, onChange, textDateFormat, required,
     required={required} disabled={disabled} value={value} onChange={event => onChange(event.target.value)} className="ds-date-text-input" />;
 }
 
-type DateEntryOptions = {
-  value: string; onChange: (value: string) => void; onCommit: ((value: string) => void) | undefined;
-  formats: { text: TextDateFormat; value: DateValueFormat }; onOpenChange: ((open: boolean) => void) | undefined;
-};
-
-function useDateEntry({ value, onChange, onCommit, formats, onOpenChange }: DateEntryOptions) {
-  const [calendarOpen, setCalendarOpen] = useState(false);
-  const [partial, setPartial] = useState<PartialYear | null>(null);
-  const calendarTrigger = useRef<HTMLButtonElement | null>(null);
-  const live = useRef<{ open: boolean; published: { bases: string[]; next: string } | null }>({ open: false, published: null });
-  const field = useRef<HTMLDivElement | null>(null);
-  const selected = useMemo(() => formats.value === "us" ? textDateValue(value) : dateValue(value), [value, formats.value]);
-  const pendingYear = partial !== null && (value === partial.base || value === partial.text) ? partial.date : null;
-  const setOpen = (open: boolean) => {
-    live.current.open = open;
-    setCalendarOpen(open);
-    onOpenChange?.(open);
-  };
-  const setDate = (date: CalendarDate | null) => {
-    if (date !== null && date.year < 1000) {
-      setPartial({ date, base: value, text: formatDate(date, String(date.year), formats) });
-      return;
-    }
-    setPartial(null);
-    const next = date === null ? "" : formats.value === "us" ? formatDate(date, String(date.year), formats) : date.toString();
-    live.current.published = { bases: [live.current.published?.bases[0] ?? value, value], next };
-    onChange(next);
-    if (!live.current.open) return;
-    setOpen(false);
-    live.current.published = null;
-    onCommit?.(next);
-  };
-  const finish = () => {
-    if (field.current === null || live.current.open || !document.hasFocus()) return;
-    const { published } = live.current;
-    live.current.published = null;
-    const held = pendingYear !== null && partial !== null && value !== partial.text ? partial.text : undefined;
-    if (held !== undefined) onChange(held);
-    const unfilled = field.current.querySelector('[role="spinbutton"][data-placeholder="true"]') !== null;
-    onCommit?.(unfilled ? "" : held ?? (published?.bases.includes(value) ? published.next : value));
-  };
-  const closed = () => {
-    focusReturn(calendarTrigger)();
-    const focused = document.activeElement;
-    if (field.current !== null && focused !== null && !focused.contains(field.current) && !field.current.contains(focused)) finish();
-  };
-  return { calendarOpen, calendarTrigger, field, selected, pendingYear, setOpen, setDate, closed, finish };
-}
-
 export function DateInput({ name, label, value, onChange, range, text = {}, calendar = {}, className, disabled = false, required = false }: {
   name?: string; label: string | DateLabel; value: string; onChange: (value: string) => void;
   range?: DateBounds; text?: DateText; calendar?: DateCalendarOptions; className?: string; disabled?: boolean; required?: boolean;
@@ -104,24 +47,24 @@ export function DateInput({ name, label, value, onChange, range, text = {}, cale
   const { minimum, maximum } = boundValues(range);
   const id = useId();
   const entry = useDateEntry({ value, onChange, onCommit: text.onCommit, formats: { text: textDateFormat, value: valueFormat }, onOpenChange });
-  const { calendarOpen, selected, setOpen, setDate } = entry;
+  const { calendarOpen, selected, setOpen, pick } = entry;
   const pickerLabel = pickerTriggerLabel(labelText, triggerLabel, textEntry);
   const view = dateInputView({ textEntry, hideLabel, inline, className, name, controls: calendarOpen ? id : undefined });
   return <I18nProvider locale="en-US"><Popover open={calendarOpen} onOpenChange={setOpen}><PopoverAnchor asChild><HeroDatePicker ref={entry.field} isOpen={calendarOpen} onOpenChange={setOpen}
-    shouldForceLeadingZeros name={view.pickerName} value={entry.pendingYear ?? selected} onChange={setDate} onBlur={entry.finish} minValue={minimum} maxValue={maximum}
+    shouldForceLeadingZeros name={view.pickerName} value={entry.drawn} onChange={entry.draw} onBlur={entry.finish} minValue={minimum} maxValue={maximum}
     isInvalid={(value !== "" && selected === null) || undefined} isDisabled={disabled} isRequired={required}
     className={view.pickerClass}>
     <Label className={view.labelClass}>{labelText}</Label>
-    <DateField.Group fullWidth className={view.groupClass} onKeyDownCapture={leaveOnEnter}>
+    <DateField.Group fullWidth className={view.groupClass} onKeyDownCapture={entry.keyed} onFocus={entry.enter} onBlur={entry.leavePart}>
       {textEntry
         ? <DateTextInput name={name} label={labelText} value={value} onChange={onChange} textDateFormat={textDateFormat} required={required} disabled={disabled} errorId={errorId} />
-        : <DateSegments />}
+        : <DateSegments onShown={entry.publishShown} />}
       <DateSuffixTrigger ref={entry.calendarTrigger} aria-label={pickerLabel} aria-controls={view.controls} />
     </DateField.Group>
     </HeroDatePicker></PopoverAnchor>
-    <PopoverContent id={id} title={pickerLabel} hideTitle hideClose align="end" sideOffset={4} onCloseAutoFocus={entry.closed} className="date-picker__popover ds-calendar-popover !w-auto !max-w-[calc(100vw-24px)]">
-      <Calendar label={pickerLabel} value={selected} onChange={setDate} minValue={minimum} maxValue={maximum} autoFocus />
-      {footerNode(footer, next => setDate(dateValue(next)))}
+    <PopoverContent id={id} title={pickerLabel} hideTitle hideClose align="end" sideOffset={4} onBlur={entry.leaveCalendar} onCloseAutoFocus={entry.closed} className="date-picker__popover ds-calendar-popover !w-auto !max-w-[calc(100vw-24px)]">
+      <Calendar label={pickerLabel} value={selected} focusedValue={entry.month} onChange={pick} minValue={minimum} maxValue={maximum} autoFocus />
+      {footerNode(footer, next => pick(dateValue(next)))}
     </PopoverContent>
   </Popover></I18nProvider>;
 }

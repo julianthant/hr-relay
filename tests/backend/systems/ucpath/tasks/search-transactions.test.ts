@@ -89,6 +89,14 @@ it("counts a row with an impossible start date under each applied date filter", 
     ] });
 });
 
+it("still reads a UCPath start date with a year below 1000 as an earlier date", async () => {
+  const old = { ...finding, startDate: "08/03/0020" };
+  assert.deepEqual(await search(complete([old]), { from: "2026-07-01" }), {
+    state: "filtered-no-match", source: "smart-hr", emplId, observedAt, rows: [],
+    scannedRowCount: 1, appliedFilters: ["from"], excludedByFilter: [{ filter: "from", excludedCount: 1 }],
+  });
+});
+
 it("counts each date bound separately when both exclude rows", async () => {
   const later = { ...finding, transactionId: "T12345678", startDate: "08/01/2026" };
   assert.deepEqual(await search(complete([finding, later]), { from: "2026-07-15", through: "2026-07-31" }), {
