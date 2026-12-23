@@ -65,11 +65,6 @@ export const manualFinish = (taskId: string): string => {
     : `Check ${system}. If nothing was saved, ${saved.byHand}. If it was saved, file any other ${saved.record} for this person there.`;
 };
 
-export const reviewEarlierSave = (taskId: string): string => {
-  const record = PARKED_WRITE_RECORDS[taskId]?.record ?? "record";
-  return `Start the run again to review it. If the review does not show it, find the saved ${record} in ${savedRecordSystem(taskId)}. File only a different ${record} there.`;
-};
-
 export const finishByHand = (system: string): string => `Finish this record in ${system}, then choose ${MARK_READ_BACK_FAILED.label}.`;
 
 export const otherTransactionHoldMessage = (taskId: string): string =>

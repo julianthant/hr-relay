@@ -157,7 +157,8 @@ export function createOnboardingWriteWorld() {
       const runId = randomUUID(), now = clock.now().toISOString();
       const attempt = database.authority.runs.nextItemAttempt({ workflow: descriptor.id, itemId });
       const ports = testWorkerPorts(database, clock, { path: profile.path, descriptor, poolIndex });
-      const worker = database.authority.workerSlots.list(descriptor.id).find(row => row.poolIndex === poolIndex); assert.ok(worker);
+      const worker = database.authority.workerSlots.list(descriptor.id).find(row => row.poolIndex === poolIndex);
+      assert.ok(worker);
       const record = queuedRun({ descriptor, runId, itemId, attempt, dryRun, input, now, withUcpath: hireOptions !== undefined });
       assert.equal(database.authority.runs.enqueue(record).state, "inserted");
       await runWorkerLoop({ ...ports, workflowId: WorkflowIdSchema.parse(descriptor.id), workerId: WorkerIdSchema.parse(worker.workerId),

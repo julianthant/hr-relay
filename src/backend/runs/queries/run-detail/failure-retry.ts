@@ -8,7 +8,7 @@ import type { FailureRecord } from "../../../../models/trust/failure.js";
 import { LocalDateSchema } from "../../../../rules/identity/ids.js";
 import type { WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { finishedEmergencyContactFilingAncestors } from "../../../storage/sqlite/emergency-contact-filing-retry.js";
-import { manualFinish, PARKED_WRITE_RECORDS, reviewEarlierSave } from "../../decisions/decision-catalog.js";
+import { manualFinish, PARKED_WRITE_RECORDS, savedRecordSystem } from "../../decisions/decision-catalog.js";
 import { ocrChildRetryAvailable } from "../../lifecycle/ocr-review-authority.js";
 import type { RunDetailQueryDeps } from "../run-detail-types.js";
 import { aggregateMemberRetryAvailable } from "../run-retry.js";
@@ -16,6 +16,11 @@ import { hasRunDescriptorDrift } from "../run-timeline-compatibility.js";
 
 export type EarlierSave = Readonly<{ sentence: string; run?: RunDecisionWire["earlierRun"] }>
   & (Readonly<{ state: "waiting" | "settled" }> | Readonly<{ state: "ended"; next: string }>);
+
+const reviewEarlierSave = (taskId: string): string => {
+  const record = PARKED_WRITE_RECORDS[taskId]?.record ?? "record";
+  return `Start the run again to review it. If the review does not show it, find the saved ${record} in ${savedRecordSystem(taskId)}. File only a different ${record} there.`;
+};
 
 function earlierRunOf({ reader }: NonNullable<RunDetailQueryDeps["canonical"]>, save: WriteIntentRecord) {
   if (!("runId" in save)) return undefined;

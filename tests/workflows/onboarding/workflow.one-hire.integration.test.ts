@@ -5,7 +5,7 @@ import { createOnboardingWriteWorld } from "../../support/helpers/backend/onboar
 import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 import { workflowModuleOf } from "../../../src/backend/app/registries/workflow-registry.js";
 import { manualFinish } from "../../../src/backend/runs/decisions/decision-catalog.js";
-import { refuseOpenSubjectWrite } from "../../../src/backend/runtime/writes/write-sequencer/open-subject-write.js";
+import { refuseOpenSubjectWrite } from "../../../src/backend/runtime/writes/write-sequencer.js";
 import { UcpathCreateHire } from "../../../src/models/systems/ucpath/create-hire.js";
 import type { WriteIntentRecord } from "../../../src/rules/write-safety/write-safety.js";
 import { UCPATH_HIRE_PROOF_EXAMPLE } from "../../../src/models/ui/ucpath-hire.js";

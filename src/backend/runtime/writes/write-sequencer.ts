@@ -27,6 +27,7 @@ import type { SequencerRuntime } from "./write-runtime.js";
 export { assertMintedMutationCapability as assertSequencerMintedMutationCapability };
 
 export { WriteParkedError };
+export { refuseOpenSubjectWrite } from "./write-sequencer/write-fence.js";
 
 export class StagedPageDiscardedError extends Error {
   constructor(message: string) {

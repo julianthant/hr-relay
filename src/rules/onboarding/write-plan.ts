@@ -44,6 +44,10 @@ function approvedHire(data: WriteInput) {
   return { hire, person };
 }
 
+function linksFiledHire(lookup: WriteInput["lookup"], profileId: string | null): boolean {
+  return lookup.state === "checked" && "profileId" in lookup.result && lookup.result.profileId !== undefined && lookup.result.profileId === profileId;
+}
+
 function verifyHire(hire: z.output<typeof UcpathHireQuerySchema>, { lookup, findings }: WriteInput) {
   if (hire.mode === "new-hire" && (lookup.state !== "checked" || lookup.result.i9Status === "unable-to-access")) throw new Error("i9-lookup-unverified");
   const existing = ucpathHireVerdict(hire, findings);
@@ -52,8 +56,7 @@ function verifyHire(hire: z.output<typeof UcpathHireQuerySchema>, { lookup, find
   }
   if (existing.state === "unknown" || existing.state === "ambiguous") throw new Error("hire-findings-unresolved");
   if (existing.state !== "present") return;
-  if (hire.mode === "new-hire" && (lookup.state !== "checked" || !("profileId" in lookup.result)
-    || lookup.result.profileId === undefined || existing.proof.profileId !== lookup.result.profileId)) throw new Error("filed-hire-profile-link-unverified");
+  if (hire.mode === "new-hire" && !linksFiledHire(lookup, existing.proof.profileId)) throw new Error("filed-hire-profile-link-unverified");
   if (hire.mode === "rehire" && existing.proof.profileId !== null) throw new Error("concurrent-hire-profile-link-unexpected");
 }
 

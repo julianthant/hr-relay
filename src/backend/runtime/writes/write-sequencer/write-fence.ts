@@ -1,6 +1,8 @@
-import { refuseOpenSubjectWrite, type SubjectWrite } from "./open-subject-write.js";
+import { z } from "zod";
 import type { RunRecord } from "../../../../models/run/record.js";
 import { WorkerControlRefusal } from "../../../../models/run/worker-control.js";
+import { EarlierWriteEvidenceSchema, type EarlierWriteEvidence } from "../../../../models/task/competing-write.js";
+import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
 import { hasProtectedTransactionInput } from "../../../../models/write-safety/protected-input.js";
 import {
   IsoInstantSchema,
@@ -21,14 +23,17 @@ import {
   type WriteIntentRecord,
 } from "../../../../rules/write-safety/write-safety.js";
 import { ExecutorSpanEventSchema } from "../../../logs/span-emitter.js";
+import { savedRecordSystem } from "../../../runs/decisions/decision-catalog.js";
 import { refuseStoppedRun, RunLifecycleRefusedError } from "../../../runs/lifecycle/run-record-service.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { TaskError } from "../../../../workflow-kit/errors.js";
 import { WorkerLogChannelError } from "../../../storage/events/log-mutations.js";
 import { RunAbandonedError, RunCancellationRequestedError } from "../../execution/run-execution-outcome.js";
 import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
+import type { TransactionRuntimeNode } from "../write-resolution-binding.js";
 import type { createTransactionTaskSteps } from "./transaction-task-steps.js";
 import { settleProvedAbsence, type ProvedAbsence, type WriteSequencerDependencies, type WriteSequencerRepositories } from "./write-sequencer-ports.js";
+import { normalizeSubjectIdentifier, readInputPath, subjectBindingDigest } from "./write-staging.js";
 
 type FenceDeps = Pick<WriteSequencerDependencies, "authority" | "clock" | "ids">;
 type StepSpanPath = ReturnType<typeof createTransactionTaskSteps>["transactionTaskSpanPath"];
@@ -48,6 +53,57 @@ type FencePreparation = Readonly<{
   refenceExpectedVersion: number | undefined;
   durable: WriteIntentRecord | undefined;
 }>;
+
+type SubjectWrite = Readonly<{ commitContract: AnyCommitTaskContract; commitInput: unknown; system: string; key: string }>;
+type OpenWriteRepositories = Readonly<{ writeIntents: Pick<WriteSequencerRepositories["writeIntents"], "listBySystem"> }>
+  & Pick<WriteSequencerRepositories, "writeAttempts" | "runCheckpoints">;
+
+function savedEffect(write: WriteIntentRecord): EarlierWriteEvidence["saved"] {
+  if (write.status === "committed") return { proof: write.completionProof.value };
+  return write.status === "observed-present" ? { proof: write.observedProof.value } : undefined;
+}
+
+function subjectNameMatches({ writeAttempts }: OpenWriteRepositories, { commitContract, commitInput }: SubjectWrite,
+  earlier: WriteIntentRecord): boolean | undefined {
+  const proof = "currentAttemptId" in earlier ? writeAttempts.get(earlier.currentAttemptId)?.bindingProof : undefined;
+  const { subject } = commitContract;
+  if (proof?.kind !== "subject-match" || subject.kind !== "person") return undefined;
+  const name = readInputPath(commitInput, subject.expected.fromInput, commitContract.id);
+  return proof.expected.bindingDigest === subjectBindingDigest(subject.expected.identity,
+    normalizeSubjectIdentifier(subject.expected.identity, name, commitContract.id));
+}
+
+export function refuseOpenSubjectWrite(repositories: OpenWriteRepositories, write: SubjectWrite): void {
+  const { commitContract, commitInput, system, key } = write;
+  const policy = commitContract.writeSafety.idempotency.oneOpenWrite;
+  if (policy === undefined) return;
+  const recorded = repositories.writeIntents.listBySystem(system, "recorded").filter(other => other.taskId === commitContract.id);
+  if (recorded.some(own => own.idempotencyKey === key && savedEffect(own) !== undefined)) return;
+  const earlier = recorded.find(other => {
+    if (other.idempotencyKey === key) return false;
+    const storedInputs = !("runId" in other) ? []
+      : repositories.runCheckpoints.listByRunAttempt(other.workflowId, other.itemId, other.runId, other.runAttempt)
+        .filter(row => row.nodeId === policy.sourceNode).map(row => row.output.value);
+    return z.boolean().parse(Reflect.apply(policy.blocks, undefined, [commitInput,
+      EarlierWriteEvidenceSchema.parse({ idempotencyKey: other.idempotencyKey, storedInputs,
+        subjectNameMatches: subjectNameMatches(repositories, write, other), saved: savedEffect(other) })]));
+  });
+  if (earlier === undefined) return;
+  const [code, message] = savedEffect(earlier) === undefined
+    ? ["EARLIER_SAVE_UNRESOLVED", "An earlier save for this person is not settled, so Relay will not submit another one."] as const
+    : ["EARLIER_SAVE_NOT_REVIEWED", "An earlier save for this person was not in this run's review, so Relay will not submit another one."] as const;
+  throw new TaskError(commitContract.id, code, message, { earlierWriteIntentId: earlier.writeIntentId });
+}
+
+export function refuseStoredAbsence({ node, commitContract }: Readonly<{ node: TransactionRuntimeNode; commitContract: AnyCommitTaskContract }>,
+  durable: WriteIntentRecord | undefined): void {
+  if (durable?.status !== "retryable") return;
+  const policy = commitContract.writeSafety.idempotency.recoveryAbsence;
+  if (policy.kind === "unprovable") throw new Error(policy.reason);
+  if (node.onAbsence !== "stay-parked") return;
+  const system = savedRecordSystem(commitContract.id);
+  throw new Error(`An earlier save of this record in ${system} had an unclear result, so Relay will not submit it again. Check ${system}.`);
+}
 
 export class FenceLostRaceError extends Error {
   readonly existing: WriteIntentRecord;
