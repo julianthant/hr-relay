@@ -168,10 +168,11 @@ describe("Queue consumes the served day boundary", () => {
     assert.ok(save && filed);
     const link = { partitionDay: FIXTURE_DAY, panelKind: "member", section: "logs" };
     const current = { ...link, runId: filed, workflowId: "onbase", label: "OnBase Emergency Contact", status: "failed", attempt: 1, version: 5 };
-    const surface = QueueSurfaceWireSchema.parse({ ...source, recordMembers: { runIds: source.memberRunIds, members: [{ kind: "record",
-      record: { runId: source.runId, recordId: `${"a".repeat(64)}#emergency-contact#1` }, title: "Example, Avery", status: "done", statusLabel: "Saved",
+    const served = { kind: "record", record: { runId: source.runId, recordId: `${"a".repeat(64)}#emergency-contact#1` }, title: "Example, Avery", status: "done", statusLabel: "Saved",
       childRunIds: [save, filed], target: { ...link, runId: save, workflowId: "emergency-contact-member", label: "Emergency Contact", status: "done" },
-      filing: { state: "failed", saveLabel: "Saved", current } }] } });
+      filing: { state: "failed", saveLabel: "Saved", current } };
+    const finished = { ...served, record: { ...served.record, recordId: `${"b".repeat(64)}#emergency-contact#2` }, title: "Sample, Blake", filing: { ...served.filing, state: "filed" } };
+    const surface = QueueSurfaceWireSchema.parse({ ...source, recordMembers: { runIds: source.memberRunIds, members: [served, finished] } });
     if (surface.surfaceKind !== "operation" || surface.recordMembers === undefined) throw new Error("record fixture missing");
     const [member] = surface.recordMembers.members;
     const host = document.createElement("div"); document.body.append(host);
@@ -190,7 +191,9 @@ describe("Queue consumes the served day boundary", () => {
       const filing = line.querySelector<HTMLButtonElement>('button[aria-label^="Saved, OnBase failed for Example, Avery"]');
       assert.ok(filing);
       assert.match(filing.className, /text-ui-danger/u);
-      assert.equal(line.lastElementChild?.childElementCount, 1);
+      const fine = host.querySelector('tr[data-queue-record-id$="#emergency-contact#2"]');
+      assert.equal(fine?.lastElementChild?.textContent, "Saved");
+      assert.doesNotMatch(fine.outerHTML, /text-ui-danger|--ds-status-failed/u);
       await act(async () => filing.click());
       assert.deepEqual(selected, [{ ...member, target: current }]);
       selected.length = 0;
