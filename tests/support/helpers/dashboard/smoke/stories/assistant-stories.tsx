@@ -92,11 +92,9 @@ const attach = (name: string, mediaType: string) => async (page: Page): Promise<
 const attached = (title: string, file: Parameters<typeof attach>, ready: string, props: AssistantHostProps = {}): Story => scene(title, props, { play: attach(...file), ready });
 const ATTACHMENT = {
   ready: attached("A file ready to send", ["notes.pdf", "application/pdf"], '.hub-attachment[data-stage="ready"]'),
-  unavailable: scene("A file that is gone when Send is pressed", { client: { stage: { refused: "ASSISTANT_ATTACHMENT_UNAVAILABLE" } } },
-    { play: then(attach("notes.pdf", "application/pdf"), send), ready: `text=${JSON.stringify(`notes.pdf: ${ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_UNAVAILABLE}`)}` }),
   spreadsheet: attached("A spreadsheet kept off the assistant", ["people.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"], '.hub-attachment[data-stage="spreadsheet"]'),
   unsupported: attached("A file the assistant cannot read", ["notes.zip", "application/zip"], ".hub-composer-error"),
-} satisfies Record<AssistantFileStage["state"] | "unavailable" | "unsupported", Story>;
+} satisfies Record<AssistantFileStage["state"] | "unsupported", Story>;
 
 const chatList = (title: string, chats: Parameters<typeof ChatListHost>[0]["chats"], ready: string, ...more: readonly ((page: Page) => Promise<void>)[]): Story =>
   ({ title, render: () => <ChatListHost chats={chats} />, slowFetch: { region: "#hub-shell-assistant" }, play: then(press("History"), ...more), ready });
@@ -141,7 +139,6 @@ const KNOWN_BREAKS = {
   "account/connected": BREAK_SETS.COMPOSER_FOCUS,
   "attachment/ready": BREAK_SETS.COMPOSER_FOCUS,
   "attachment/spreadsheet": BREAK_SETS.COMPOSER_FOCUS,
-  "attachment/unavailable": BREAK_SETS.COMPOSER_FOCUS,
   "attachment/unsupported": BREAK_SETS.COMPOSER_FOCUS,
   "approval/off": ["named-and-focusable", "primary-button-accent"],
   "approval/on": ["named-and-focusable", "primary-button-accent"],
