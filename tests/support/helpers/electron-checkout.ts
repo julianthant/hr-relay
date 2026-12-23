@@ -12,7 +12,7 @@ export async function electronCheckout(): Promise<{ root: string; main: string; 
   const root = mkdtempSync(join(repository, "dist", "electron-test-"));
   mkdirSync(join(root, "electron"));
   const main = join(root, "electron", "main.ts");
-  for (const name of ["main.ts", "dashboard-window.ts"]) copyFileSync(join(repository, "electron", name), join(root, "electron", name));
+  for (const name of ["main.ts", "dashboard-window.ts", "forced-stop.ts"]) copyFileSync(join(repository, "electron", name), join(root, "electron", name));
   const launchEntry = join(root, "electron", "fixture-main.mjs");
   writeFileSync(launchEntry, `import process from "node:process";
 const options = process.env.${ELECTRON_FIXTURE_NODE_OPTIONS};

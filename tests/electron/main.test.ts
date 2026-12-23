@@ -102,11 +102,12 @@ async function shell(failed = false, isPackaged = false) {
     UPDATE_READY_SWITCH: "trial", UPDATE_ROLLBACK_SWITCH: "rollback", macUpdateStartup: () => "normal", MacUpdater: class {},
   }));
   vi.doMock("node:child_process", () => ({ spawn }));
-  vi.doMock("node:fs", () => ({ mkdirSync: vi.fn(), createWriteStream: () => new PassThrough(), rmSync: remove, realpathSync: (path: string) => path }));
+  const log = new PassThrough();
+  vi.doMock("node:fs", () => ({ mkdirSync: vi.fn(), createWriteStream: () => log, rmSync: remove, realpathSync: (path: string) => path }));
   vi.doMock("../../scripts/build/output-lock.js", () => ({ currentGeneration: () => "initial", startPinned: pin }));
   await import("../../electron/main.js");
   await vi.waitFor(() => { expect(child.listenerCount("exit")).toBe(1); });
-  return { app, child, question, loadURL, kill, pin, spawn, remove, generation, fetch, onSendHeaders };
+  return { app, child, question, loadURL, kill, pin, spawn, remove, generation, fetch, onSendHeaders, log };
 }
 
 it("waits for backend exit after a confirmed quit and a clean receipt", async () => {
@@ -200,4 +201,23 @@ it.each([
   if (detail === undefined) expect(question).not.toHaveBeenCalled();
   else expect(question).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ detail }));
   child.emit("exit", 1, null);
+});
+
+it("pauses the backend group only at the force deadline and reports an unavailable browser census", async () => {
+  const { app, child, kill, log } = await shell();
+  const written = vi.spyOn(log, "write");
+  vi.useFakeTimers();
+  try {
+    app.emit("window-all-closed");
+    await vi.advanceTimersByTimeAsync(299_999);
+    expect(child.send).toHaveBeenCalledOnce();
+    expect(kill).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(kill).toHaveBeenCalledExactlyOnceWith(-12345, "SIGSTOP");
+    expect(child.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL");
+    child.emit("exit", null, "SIGKILL");
+    expect(written).toHaveBeenCalledWith(JSON.stringify({ code: "BROWSER_CLOSURE_UNPROVED", pid: 12345 }) + "\n");
+  } finally {
+    vi.useRealTimers();
+  }
 });
