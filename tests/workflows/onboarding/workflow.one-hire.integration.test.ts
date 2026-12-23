@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { afterEach, describe, it } from "vitest";
 import { createOnboardingWriteWorld } from "../../support/helpers/backend/onboarding-write-world.js";
 import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
@@ -8,6 +9,7 @@ import { refuseOpenSubjectWrite } from "../../../src/backend/runtime/writes/writ
 import { UcpathCreateHire } from "../../../src/models/systems/ucpath/create-hire.js";
 import type { WriteIntentRecord } from "../../../src/rules/write-safety/write-safety.js";
 import { UCPATH_HIRE_PROOF_EXAMPLE } from "../../../src/models/ui/ucpath-hire.js";
+import { RunRecordService } from "../../../src/backend/runs/lifecycle/run-record-service.js";
 import { earlierSaveOf } from "../../../src/backend/runs/queries/run-detail/failure-retry.js";
 import type { RunDetailQueryDeps } from "../../../src/backend/runs/queries/run-detail-types.js";
 import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
@@ -97,8 +99,22 @@ describe("one hire Submit per person", () => {
     const earlier = earlierSaveOf(deps, failure);
     assert.ok(earlier?.state === "ended");
     assert.equal(earlier.run?.runId, first.envelope.runId);
-    assert.equal(`${earlier.sentence} ${earlier.next}`, "An earlier run saved a hire for this person that this run did not review. "
-      + "Start the run again to review it. If the review does not show it, check UCPath and hire the person there.");
+    assert.equal(`${earlier.sentence} ${earlier.next}`, "UCPath already has a hire for this person that this run did not review. "
+      + "Start the run again to review it. If the review does not show it, find the saved hire in UCPath. File only a different hire there.");
+  });
+
+  it("refuses a corrected first name and email after the run of the saved hire was deleted", async () => {
+    const h = await world.harness({}, {});
+    const { envelope: { runId }, version } = await h.run();
+    const service = new RunRecordService({ database: h.database, clock: h.clock, ids: { uuid: randomUUID },
+      publishQueued: () => { throw new Error("deletion must not publish"); } });
+    assert.equal(service.delete({ runId, commandId: randomUUID(), expectedVersion: version }).state, "deleted");
+    h.hire.rows.length = 0;
+    h.driver.profiles.length = 0;
+    h.driver.records.length = 0;
+    const second = await h.run(false, { ...h.example, firstName: "Corrected", expectedName: `Corrected ${h.example.lastName}`, email: "corrected@example.test" });
+    assert.equal(submits(h), 1);
+    assert.deepEqual(failureCodes(h, second), ["EARLIER_SAVE_NOT_REVIEWED"]);
   });
 
   it("allows a concurrent hire after a saved hire that the operator reviewed", async () => {

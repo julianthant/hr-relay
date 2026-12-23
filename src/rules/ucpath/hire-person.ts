@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { EarlierWriteEvidence } from "../../models/task/competing-write.js";
 import { ucpathHireKey, UcpathHireFindingSchema, type UcpathHireFinding, type UcpathHireQuery, type UcpathHireScan } from "../../models/ui/ucpath-hire.js";
-import { isHireNameForm } from "./hire-name.js";
 
 const StoredHireSchema = z.object({ hire: z.object({
   emplId: z.string().nullable(),
@@ -22,10 +21,22 @@ function isSameHirePerson(left: HirePerson, right: HirePerson): boolean {
     || left.employee.dob === right.employee.dob && personName(left) === personName(right);
 }
 
+function sharesName({ employee }: HirePerson, earlier: HirePerson): boolean {
+  return normalizedHireName(employee.firstName) === normalizedHireName(earlier.employee.firstName)
+    || normalizedHireName(employee.lastName) === normalizedHireName(earlier.employee.lastName);
+}
+
+function sharesDisplayedName({ employee }: HirePerson, displayedName: string): boolean {
+  const first = normalizedHireName(employee.firstName), last = normalizedHireName(employee.lastName);
+  const [family = "", given] = displayedName.split(",").map(normalizedHireName);
+  return given === undefined ? family.startsWith(`${first} `) || family.endsWith(` ${last}`)
+    : family === last || `${given} `.startsWith(`${first} `);
+}
+
 function isSavedForPerson(input: UcpathHireQuery, saved: z.infer<typeof SavedHireSchema>): boolean {
   return input.emplId !== null && input.emplId === saved.emplId
     || input.employee.email.toLowerCase() === saved.email.toLowerCase()
-    || input.employee.dob === saved.dob && isHireNameForm(input.employee, saved.displayedName);
+    || input.employee.dob === saved.dob && sharesDisplayedName(input, saved.displayedName);
 }
 
 function mayBeSameHirePerson(input: UcpathHireQuery, { idempotencyKey, storedInputs, subjectNameMatches, saved }: EarlierWriteEvidence): boolean {
@@ -37,7 +48,8 @@ function mayBeSameHirePerson(input: UcpathHireQuery, { idempotencyKey, storedInp
     return parsed.success ? [parsed.data.hire] : [];
   }).filter(({ employee }) => employee.email.toLowerCase() === email && employee.effectiveDate === effectiveDate
     && employee.positionNumber === positionNumber);
-  if (stored.length > 0) return stored.some(earlier => isSameHirePerson(input, earlier) || saved === undefined && earlier.employee.dob === input.employee.dob);
+  if (stored.length > 0) return stored.some(earlier => isSameHirePerson(input, earlier)
+    || earlier.employee.dob === input.employee.dob && (saved === undefined || sharesName(input, earlier)));
   if (proof.success) return false;
   if (system !== ucpathHireKey(input).split("|")[0] || !email || subjectNameMatches === undefined) return true;
   return subjectNameMatches || email === input.employee.email.toLowerCase();

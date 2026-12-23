@@ -43,8 +43,27 @@ describe("hire person", () => {
     const jon = other({ firstName: "Jon", lastName: "Sample", ssn: null });
     const john = { ...hire, expectedName: "John Sample", employee: { ...hire.employee, firstName: "John", lastName: "Sample", ssn: "123456789" } };
     assert.equal(hireBlocksAnother(john, evidence(jon)), true);
-    const saved = { proof: { ...finding, displayedName: "Jon Sample", email: jon.employee.email } };
-    assert.equal(hireBlocksAnother(john, { ...evidence(jon), saved }), false);
+  });
+
+  it.each([
+    ["Jon", "Sample", "Jon Sample", true],
+    ["Jon", "Sample", "Sample, Jon", true],
+    ["John", "Example", "John Quinn Example", true],
+    ["John", "Example", "Example, John Quinn", true],
+    ["Avery", "Example", "Avery Example", false],
+    ["Avery", "Example", "Example, Avery", false],
+  ])("compares John Sample with a saved %s %s shown as %s on one birth date", (firstName, lastName, displayedName, expected) => {
+    const john = { ...hire, expectedName: "John Sample", employee: { ...hire.employee, firstName: "John", lastName: "Sample" } };
+    const earlier = other({ firstName, lastName, ssn: null });
+    const saved = { proof: { ...finding, displayedName, email: earlier.employee.email, dob: hire.employee.dob } };
+    assert.equal(hireBlocksAnother(john, { ...evidence(earlier), saved }), expected);
+    assert.equal(hireBlocksAnother(john, { ...evidence(earlier, false, []), saved }), expected);
+  });
+
+  it("matches the stored name of a saved hire when UCPath shows another one", () => {
+    const john = { ...hire, employee: { ...hire.employee, firstName: "John", lastName: "Sample" } };
+    const saved = { proof: { ...finding, displayedName: "Avery Example", email: "other@example.test" } };
+    assert.equal(hireBlocksAnother(john, { ...evidence(other({ firstName: "Jon", lastName: "Sample", ssn: null })), saved }), true);
   });
 
   it("blocks after a saved hire of the person until its transaction was reviewed", () => {
