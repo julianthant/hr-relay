@@ -673,8 +673,9 @@ the background. A file whose read fails with `NotFoundError` is left out, and th
 `attachmentsLeftOut: true` without a name. Chromium gives the same error for a file in a folder that
 cannot be opened, so that file is left out too. Any other read failure or a refusal stops the send with
 one line. The mark is stored in the accepted turn. File reads, new PDF starts and replay ignore
-files from messages before the latest marked one. A marked message never answers a proposal or repeats a
-chain, so an open proposal is superseded. An unknown send keeps its uploaded copies and its
+files from messages before the latest marked one. A message with attachments or the mark supersedes
+an open proposal and cannot approve, include skipped rows, confirm a worksheet check or retry a chain.
+A later Retry cannot reuse an approval from before that message. An unknown send keeps its uploaded copies and its
 left-out files for the comparison above. A received earlier message releases them, so the next Send
 reads the files again. When the earlier message is absent or different, the same Send reads the
 left-out files again before its one new request. That request keeps the queue revision of the check, so
@@ -1141,7 +1142,7 @@ strictly later generation, so an old token returns "reference expired" instead o
 
 Inference runs under the selected profile's account and current model preference. The account operation rechecks currentness before the Responses request and during streaming.
 
-`src/backend/assistant/typed-proposals.ts` prepares workflow starts, reruns, run actions and spreadsheet proposals. Relay resolves an open proposal from the next explicit typed answer bound to its rendered message and digest. Each eligible row is claimed once, rechecked against current authority, and settled independently. Unproved effects stay unknown. `src/backend/assistant/chains.ts` runs ordered operations through the same owners, stops on failure and checks eligibility before accepting a retry.
+`src/backend/assistant/typed-proposals.ts` prepares workflow starts, reruns, run actions and spreadsheet proposals. Relay binds a typed answer to the rendered message and digest only when the operator sends no files and none were left out. Each eligible row is claimed once, rechecked against current authority, and settled independently. Unproved effects stay unknown. `src/backend/assistant/chains.ts` runs ordered operations through the same owners, stops on failure and checks eligibility before accepting a retry.
 
 To answer a waiting UCPath save decision, Relay requires a unique prior operator transaction selection audited against the parked write attempt and a finished Check in UCPath run that reports that exact transaction saved. A chain can run the check and then request a separate typed yes. Relay verifies the binding again at yes and queues the existing read-only recheck. Run Detail serves the assistant’s attribution and a reference to the check run after the recheck proves the save.
 
@@ -1173,7 +1174,8 @@ and the evidence source. Only a plain `yes` starts it, and only while that propo
 was visible at Send, as for typed proposals. A yes with other words shows the proposal again. A new request
 replaces it. A yes sent with a different capture, or after the workbook changed, is refused. A yes sent
 without a capture still counts, so changing screens does not cancel it. The pending check sits beside the
-retained result in `src/backend/assistant/worksheet-check-plan.ts` and ends when Relay restarts or the chat is
+retained result in `src/backend/assistant/worksheet-check-plan.ts`. A yes with a file attached or left out
+closes the proposal and marks it superseded. The pending check also ends when Relay restarts or the chat is
 cleared. If the latest reply is a proposal and no check is pending, Relay answers a yes locally and asks for a new request.
 Follow-ups and exports of a finished result start no lookups and need no yes.
 
