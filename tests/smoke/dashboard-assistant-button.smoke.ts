@@ -41,6 +41,30 @@ test("the assistant button moves by dragging, stays put after a reload and opens
   expect(await boxOf(page, "#hub-shell-assistant")).toEqual(opensAt);
 });
 
+test("a quick drag moves the assistant button and not the link under it", async ({ dashboard, page }) => {
+  await dashboard.open();
+  await dashboard.openDataPage("Spreadsheets");
+  const link = await boxOf(page, 'nav[aria-label="Settings sections"] >> role=link[name="General"]');
+  const corner = await boxOf(page, LAUNCHER);
+  const over = { x: link.x + link.width / 2, y: link.y + link.height / 2 };
+  await dragBy(page, over.x - corner.x - corner.width / 2, over.y - corner.y - corner.height / 2);
+  const parked = await boxOf(page, LAUNCHER);
+  expect(parked.x + parked.width / 2).toBeCloseTo(over.x, 0);
+  expect(parked.y + parked.height / 2).toBeCloseTo(over.y, 0);
+
+  await page.mouse.move(over.x, over.y);
+  await page.mouse.down();
+  await page.mouse.move(over.x + 40, over.y);
+  await page.mouse.move(over.x + 400, over.y + 200, { steps: 6 });
+  await expect(page.locator(LAUNCHER)).toHaveAttribute("data-held", "true");
+  await page.mouse.up();
+  await page.locator(LAUNCHER).evaluate(button => Promise.all(button.getAnimations().map(animation => animation.finished)));
+  const moved = await boxOf(page, LAUNCHER);
+  expect(moved.x - parked.x).toBeCloseTo(400, 0);
+  expect(moved.y - parked.y).toBeCloseTo(200, 0);
+  await expect(page.locator("#hub-shell-assistant")).toBeHidden();
+});
+
 test("the held assistant button lifts, and does not with reduced motion", async ({ dashboard, page }) => {
   await dashboard.open();
   const launcher = page.locator(LAUNCHER);

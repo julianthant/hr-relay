@@ -45,17 +45,22 @@ function button(): HTMLButtonElement {
 
 const spot = () => drawnAt(button()).map(Math.round);
 
-async function mount(profileId = PROFILE) {
-  const host = document.body.appendChild(document.createElement("div"));
-  root = createRoot(host);
-  const counted = createElement(Profiler, { id: "launcher", onRender: () => { renders += 1; } }, createElement(AssistantLauncher, { profileId }));
+async function show(profileId: string) {
+  const launcher = createElement(AssistantLauncher, { key: profileId, profileId });
+  const counted = createElement(Profiler, { id: "launcher", onRender: () => { renders += 1; } }, launcher);
   await act(async () => root?.render(createElement(TooltipProvider, { children: counted })));
 }
 
-async function reload(profileId = PROFILE) {
+async function mount() {
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await show(PROFILE);
+}
+
+async function reload() {
   await act(async () => root?.unmount());
   document.body.replaceChildren();
-  await mount(profileId);
+  await mount();
 }
 
 function pointer(type: string, [x, y]: readonly [number, number], pointerType = "mouse", init: MouseEventInit = {}) {
@@ -172,6 +177,25 @@ it("ends the press where it began when a move arrives with no button down", asyn
   assert.equal(localStorage.getItem(PLACE_KEY), null);
 });
 
+it("ends the press where it began when the browser takes the pointer away, and not after a normal release", async () => {
+  await pointer("pointerdown", [1236, 756]);
+  await pointer("pointermove", [900, 500]);
+  await pointer("lostpointercapture", [900, 500]);
+  assert.deepEqual(spot(), CORNER);
+  assert.equal(button().hasAttribute("data-held"), false);
+  await pointer("pointerdown", [1236, 756]);
+  await pointer("pointermove", [900, 500]);
+  await pointer("pointerup", [900, 500]);
+  await pointer("lostpointercapture", [900, 500]);
+  assert.deepEqual(spot(), [880, 480]);
+});
+
+it("leaves the browser no drag of its own on a mouse press", async () => {
+  const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 });
+  await act(async () => { button().dispatchEvent(down); });
+  assert.equal(down.defaultPrevented, true);
+});
+
 it("does not start a press on Ctrl+click, and that click still opens after an earlier drag", async () => {
   await drag([1236, 756], [640, 400]);
   assert.deepEqual(spot(), [620, 380]);
@@ -196,12 +220,15 @@ it("reads its size at the start of a press and not on the moves", async () => {
   await pointer("pointerup", [1100, 600]);
 });
 
-it("keeps a place for each profile", async () => {
+it("takes the place of the profile that is switched to", async () => {
   await drag([1236, 756], [640, 400]);
-  await reload(OTHER_PROFILE);
+  await show(OTHER_PROFILE);
   assert.deepEqual(spot(), CORNER);
-  await reload();
+  await drag([1236, 756], [300, 200]);
+  await show(PROFILE);
   assert.deepEqual(spot(), [620, 380]);
+  await show(OTHER_PROFILE);
+  assert.deepEqual(spot(), [280, 180]);
 });
 
 it("keeps its place after a reload and inside a smaller window", async () => {

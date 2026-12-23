@@ -94,6 +94,10 @@ function placeAfterKey(launcher: Launcher, step: Point | "corner"): Place {
   return placeAt(launcher, [x + step[0], y + step[1]], 1);
 }
 
+function preventNativeDrag(event: MouseEvent): void {
+  event.preventDefault();
+}
+
 export function createLauncherPlace(profileId: string | undefined, onHeld: (held: boolean) => void) {
   let place = readPlace(profileId), glide: Animation | undefined;
   let press: Press | undefined, dragged = false;
@@ -110,6 +114,7 @@ export function createLauncherPlace(profileId: string | undefined, onHeld: (held
     settle(launcher, next(from), from);
     onHeld(false);
   };
+  const putBack = (event: PointerEvent<Launcher>) => { release(event, () => place); };
   return {
     style: placeStyle(place),
     onPointerDown(this: void, event: PointerEvent<Launcher>) {
@@ -123,16 +128,14 @@ export function createLauncherPlace(profileId: string | undefined, onHeld: (held
     },
     onPointerMove(this: void, event: PointerEvent<Launcher>) {
       if (press?.id !== event.pointerId) return;
-      if (event.buttons === 0) return release(event, () => place);
+      if (event.buttons === 0) return putBack(event);
       follow(event.currentTarget, [event.clientX - press.grip[0], event.clientY - press.grip[1]], press.room);
       if (dragged || !leavesPress(event, press.start)) return;
       dragged = true;
       onHeld(true);
     },
-    onPointerUp(this: void, event: PointerEvent<Launcher>) {
-      release(event, from => dragged ? placeAt(event.currentTarget, from, CORNER_REACH) : place);
-    },
-    onPointerCancel(this: void, event: PointerEvent<Launcher>) { release(event, () => place); },
+    onPointerUp(this: void, event: PointerEvent<Launcher>) { release(event, from => dragged ? placeAt(event.currentTarget, from, CORNER_REACH) : place); },
+    onPointerCancel: putBack, onLostPointerCapture: putBack, onMouseDown: preventNativeDrag,
     onKeyDown(this: void, event: KeyboardEvent<Launcher>) {
       const step = keyStep(event);
       if (step === undefined) return;
