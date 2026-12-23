@@ -67,6 +67,15 @@ export function recordedFailure(repositories: AuthorityRepositories, run: RunRec
     : { intent, commandId: command.commandId, reason: attempt.outcome.authorityReason };
 }
 
+export function recordedEndingWriteAttempts(repositories: AuthorityRepositories, writeIntents: readonly WriteIntentRecord[]): string[] {
+  return writeIntents.flatMap(intent => {
+    if (intent.status !== "parked" || intent.recheck === undefined) return [];
+    const run = repositories.runs.get(intent.runId);
+    return run !== undefined && recordedFailure(repositories, run)?.intent.currentAttemptId === intent.currentAttemptId
+      ? [intent.currentAttemptId] : [];
+  });
+}
+
 export function actsOnNotSaved(repositories: AuthorityRepositories, run: RunRecord, intent: WriteIntentRecord): boolean {
   if (intent.status !== "parked" || intent.recheck === undefined || runClaim(run) === undefined) return false;
   const { commandId } = intent.recheck;

@@ -31,6 +31,12 @@ import { writeFixtureDescriptor, writeFixtureQueuedRun } from "../../fixtures/wr
 import { duoCeremonyGatesOver } from "../duo-ceremony-fixtures.js";
 import { ManualScheduler, recordingEmitter, recordingLogger, type RecordingEmitter } from "../phase1f-executor-harness.js";
 import { AuthorityDatabase } from "../synthetic-storage-admission.js";
+import { join } from "node:path";
+import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
+import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
+import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
+import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/sqlite/offline-restore.js";
+import { registerBoundFixtureWorker } from "../synthetic-database-admission.js";
 
 interface RoundTrip {
   readonly profile: Awaited<ReturnType<typeof createBoundProfileFixture>>;
@@ -43,6 +49,7 @@ interface RoundTrip {
   readonly park: (failCommit?: boolean) => Promise<WorkerLoopReport>;
   readonly resume: (gateSources?: GateSourceRuntime, flushDiagnostics?: () => Promise<void>, beforeFence?: () => Promise<void>) => Promise<WorkerLoopReport>;
   readonly restart: (updated?: typeof writeFixtureDescriptor) => { database: AuthorityDatabase; resume: (gateSources?: GateSourceRuntime) => Promise<WorkerLoopReport> };
+  readonly restoreBackup: () => Promise<{ database: AuthorityDatabase; resume: () => Promise<WorkerLoopReport> }>;
   readonly spans: RecordingEmitter["events"];
 }
 
@@ -86,6 +93,23 @@ function resolutionCommands(openDatabases: AuthorityDatabase[]) {
     };
   }
   return { nextCommandId, resolutionCommand };
+}
+
+type BoundProfile = Awaited<ReturnType<typeof createBoundProfileFixture>>;
+
+async function backUpAndRestore(profile: BoundProfile, database: AuthorityDatabase, clock: TestClock) {
+  const { admission, path, stateRoot, workspace } = profile;
+  const directory = join(stateRoot, "backups", "authority");
+  const { manifests: [manifest] } = await new AuthorityBackupService(admission, database.backup, { directory }, clock)
+    .request({ trigger: "graceful-drain", requiredGeneration: database.getMeta().authorityGeneration });
+  assert.ok(manifest);
+  database.close();
+  await new OfflineAuthorityRestoreService(profileBrowserClosure, admission, { authorityPath: path, busyTimeoutMs: 250,
+    suspectDirectory: join(stateRoot, "backups", "suspects"), processLockRoot: join(workspace, rebuildRuntimeIsolation.processLockRoot) },
+  async () => undefined, clock, undefined, boundProfileCredentials(admission))
+    .restore({ manifestPath: join(directory, `${manifest.backupFileName}.manifest.json`) }, admission.machine.acquireOfflineMaintenance());
+  const { credentials } = profile.renewAfterRestore();
+  return AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, { clock, credentials });
 }
 
 function fixtureResources() {
@@ -134,7 +158,19 @@ function fixtureResources() {
     openDatabases[openDatabases.indexOf(database)] = successor;
     return successor;
   }
-  return { roots, openDatabases, cleanup, open, reopen };
+  async function reopenFromBackup(database: AuthorityDatabase, clock: TestClock) {
+    const profile = profiles.get(database);
+    assert.ok(profile);
+    const successor = await backUpAndRestore(profile, database, clock);
+    profiles.delete(database);
+    profiles.set(successor, profile);
+    openDatabases[openDatabases.indexOf(database)] = successor;
+    for (const { workerId } of successor.authority.workerSlots.active(WRITE_FIXTURE_WORKFLOW_ID)) {
+      registerBoundFixtureWorker({ database: successor, path: profile.path, workerId, clock });
+    }
+    return successor;
+  }
+  return { roots, openDatabases, cleanup, open, reopen, reopenFromBackup };
 }
 
 function prepareWorker({ database, clock, profile, active }: Awaited<ReturnType<ReturnType<typeof fixtureResources>["open"]>>,
@@ -219,7 +255,7 @@ function workerResume({ database, clock, profile, stores, sessions, scheduler, i
 }
 
 export function createParkedWriteRoundTripTestWorld() {
-  const { roots, openDatabases, cleanup, open, reopen } = fixtureResources();
+  const { roots, openDatabases, cleanup, open, reopen, reopenFromBackup } = fixtureResources();
   async function roundTrip(resolutionDescriptor: AnyWorkflowDescriptor = writeFixtureDescriptor, resolutionHooks?: WriteSequencerHooks, executionDescriptor = writeFixtureDescriptor,
     commit?: Parameters<typeof buildWriteFixtureRegistry>[1]): Promise<RoundTrip> {
     const prepared = prepareWorker(await open(), resolutionDescriptor, resolutionHooks, commit);
@@ -246,7 +282,11 @@ export function createParkedWriteRoundTripTestWorld() {
       const successor = reopen(database, clock);
       return { database: successor, resume: workerResume({ ...prepared, database: successor }, updated) };
     };
-    return { profile, database, clock, world, kernel, scheduler, enqueue, park, resume, restart, spans: recorded.events };
+    const restoreBackup = async () => {
+      const successor = await reopenFromBackup(database, clock);
+      return { database: successor, resume: workerResume({ ...prepared, database: successor }, executionDescriptor) };
+    };
+    return { profile, database, clock, world, kernel, scheduler, enqueue, park, resume, restart, restoreBackup, spans: recorded.events };
   }
 
   return { roots, openDatabases, cleanup, roundTrip, parkedIntent, ...resolutionCommands(openDatabases) };

@@ -85,6 +85,12 @@ function endedWithProof(facts: Pick<CredentialMembershipCustody, "failedReadBack
     && facts.failedReadBackWriteAttempts?.includes(intent.currentAttemptId) === true;
 }
 
+function endsAtNextClaim(facts: Pick<CredentialMembershipCustody, "recordedEndingWriteAttempts">,
+  { lifecycle, pause }: CredentialMembershipCustody["runs"][number], intent: CredentialMembershipCustody["writeIntents"][number]): boolean {
+  return lifecycle.state === "queued" && pause?.state === "paused" && intent.status === "parked" && intent.recheck !== undefined
+    && facts.recordedEndingWriteAttempts?.includes(intent.currentAttemptId) === true;
+}
+
 export function assertShutdownResourcesClosed(facts: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>) {
   assertStoppedProfileResourcesClosed(facts);
   const unresolved = facts.writeIntents.filter(intent => intent.status !== "committed" && intent.status !== "observed-present");
@@ -93,7 +99,7 @@ export function assertShutdownResourcesClosed(facts: ReturnType<AuthorityDatabas
     && run.envelope.itemId === intent.itemId && run.envelope.attempt === intent.runAttempt
     && ((run.lifecycle.state === "parked-write" && run.lifecycle.writeIntentId === intent.writeIntentId
       && run.lifecycle.intentGeneration === intent.generation)
-      || endedWithProof(facts, run, intent));
+      || endedWithProof(facts, run, intent) || endsAtNextClaim(facts, run, intent));
   if (facts.pendingArtifacts.length > 0 || facts.runs.some(run => runClaim(run) !== undefined
     || run.lifecycle.state !== "terminal" && run.pause?.state !== "paused" && run.lifecycle.state !== "parked-write"
     || run.lifecycle.state === "parked-write" && !unresolved.some(intent => owns(run, intent)))
