@@ -65,7 +65,8 @@ describe("served Logs wiring", () => {
     assert.equal(retry.disabled, true);
     assert.match(document.querySelector("header")?.textContent ?? "", /Pending/u);
     await act(async () => { assert.ok(release); release(); await pending; root.render(render()); });
-    const replay = [...document.querySelectorAll<HTMLButtonElement>("header button")].find(button => button.textContent === "Replay exact decision"); assert.ok(replay);
+    const replay = [...document.querySelectorAll<HTMLButtonElement>("header button")].find(button => button.textContent === "Replay exact decision");
+    assert.ok(replay);
     assert.equal(retry.disabled, true);
     await act(async () => replay.click());
     assert.equal(sent.length, 2); assert.deepEqual(sent[1], sent[0]);
