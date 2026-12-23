@@ -35,7 +35,7 @@ function runEvent(row: QueueSurfaceWire): Pick<NotificationItem, "event" | "firs
     case "failed": return { ...told, event: { kind: "run-failed", text: runDetail(row).replace(/\.$/u, "") } };
     case "awaiting-approval": return { ...told, first: true, event: { kind: "gate-opened", text: "Waiting for review" } };
     case "blocked": return { ...told, first: true, event: { kind: "write-parked", text: "Save not confirmed" } };
-    case "done": return { ...told, event: { kind: "verified-done", text: "Completed and verified" } };
+    case "done": return { ...told, event: { kind: "verified-done", text: "Done and verified" } };
     default: return told;
   }
 }

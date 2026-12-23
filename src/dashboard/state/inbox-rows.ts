@@ -16,7 +16,7 @@ const policies = {
   "repeating-failure": { trigger: "repeating", tone: "danger", detail: "This failure keeps repeating." },
   "storage-degraded": { trigger: "storage", tone: "warning", detail: "Relay could not save everything." },
   "operator-confirmed": { trigger: "operator-confirmed", tone: "positive", detail: "The operator confirmed this write." },
-  "verified-done": { trigger: "verified-done", tone: "positive", detail: "Completed and verified." },
+  "verified-done": { trigger: "verified-done", tone: "positive", detail: "Done and verified." },
   "command-refused": { trigger: "command", tone: "warning", detail: "Relay did not do this, so nothing changed." },
   "command-unknown": { trigger: "command", tone: "danger", detail: "Relay could not confirm whether this finished. Open it to check before trying again." },
   "bulk-incomplete": { trigger: "command", tone: "warning", detail: "Some items in this batch were not done. Open it to see each one." },
@@ -83,7 +83,9 @@ function runMode(row: ListedRow, modes: RunModes): NotificationItem["mode"] {
 function foldKey(row: ListedRow, modes: RunModes): string | undefined {
   if (row.kind !== "notification" || row.link === undefined) return undefined;
   if (row.link.kind === "storage") return `${row.trigger}\u0000${row.title}\u0000storage`;
-  if (row.trigger === "failed" && row.context.state === "available" && row.context.workflow !== UNAVAILABLE_WORKFLOW_LABEL) return `failed\u0000${row.title}\u0000${row.context.workflow}\u0000${row.context.subject}\u0000${runMode(row, modes) ?? ""}\u0000${notificationDetail(row) ?? ""}`;
+  if (row.trigger === "failed" && row.context.state === "available" && row.context.workflow !== UNAVAILABLE_WORKFLOW_LABEL) {
+    return ["failed", row.title, row.context.workflow, row.context.subject, runMode(row, modes) ?? "", notificationDetail(row) ?? ""].join("\u0000");
+  }
   return `${row.trigger}\u0000${row.title}\u0000${row.link.runId}`;
 }
 

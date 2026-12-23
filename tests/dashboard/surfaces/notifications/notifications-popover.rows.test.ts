@@ -11,8 +11,8 @@ Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 let root: Root | undefined;
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); });
 
-const person = (id: string): NotificationItem => ({ id, kind: "run", title: "Run completed", subject: `Person ${id}`, workflow: "Onboarding", detail: "Completed and verified.", tone: "positive",
-  age: "", at: "2026-08-03T19:00:00.000Z", read: false, action: "Open log", destination: { kind: "none" }, mode: "live", event: { kind: "verified-done", text: "Completed and verified" } });
+const person = (id: string): NotificationItem => ({ id, kind: "run", title: "Run completed", subject: `Person ${id}`, workflow: "Onboarding", detail: "Done and verified.", tone: "positive",
+  age: "", at: "2026-08-03T19:00:00.000Z", read: false, action: "Open log", destination: { kind: "none" }, mode: "live", event: { kind: "verified-done", text: "Done and verified" } });
 
 async function draw() {
   const calls: string[] = [];

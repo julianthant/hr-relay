@@ -96,12 +96,12 @@ it("ten minutes of ticks re-render LoadedApp never, while the open inbox's age a
   await act(async () => { root?.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, { workflowComposition: () => workflowComposition(PRODUCT_WORKFLOW_COMPOSITION.sources) }) })); await new Promise(resolve => setTimeout(resolve, 20)); });
   const bell = document.querySelector<HTMLButtonElement>('button[aria-label^="Notifications,"]'); assert(bell);
   await act(async () => { bell.click(); await new Promise(resolve => setTimeout(resolve, 10)); });
-  const age = () => document.querySelector(".notice-age")?.textContent;
-  assert.equal(age(), "5m");
+  const age = () => [document.querySelector(".notice-age")?.textContent, document.querySelector(".notice-age")?.getAttribute("aria-label")];
+  assert.deepEqual(age(), ["5m", "5 min ago"]);
   const drawn = appRenders.count;
   assert.ok(drawn > 0);
   for (let minute = 0; minute < 10; minute += 1) await tick(60_000);
-  assert.equal(age(), "15m");
+  assert.deepEqual(age(), ["15m", "15 min ago"]);
   assert.equal(appRenders.count, drawn, "a tick re-rendered LoadedApp");
 });
 
@@ -140,15 +140,15 @@ it("an updated notification shows its new age at once, even when the label it ha
   const draw = (occurredAt: string) => act(async () => root?.render(createElement(ServedClockContext.Provider, { value: clock }, createElement(TooltipProvider, null,
     createElement(NotificationsPopover, { state: { state: "ready", items: [item(occurredAt)], pinned: [] }, view: { open: true, onOpenChange() {}, show: "all", onShow() {} },
       actions: { canAct: () => true, canClear: () => true, onReadAll() {}, onClear() {}, onClearAll() {}, onOpen() {} } })))));
-  const age = () => document.querySelector(".notice-age")?.textContent;
+  const age = () => [document.querySelector(".notice-age")?.textContent, document.querySelector(".notice-age")?.getAttribute("aria-label")];
   await draw(at(-70));
-  assert.equal(age(), "1m");
+  assert.deepEqual(age(), ["1m", "1 min ago"]);
   await tick(40_000);
-  assert.equal(age(), "1m");
+  assert.deepEqual(age(), ["1m", "1 min ago"]);
   await draw(at(-30));
-  assert.equal(age(), "1m");
+  assert.deepEqual(age(), ["1m", "1 min ago"]);
   await tick(10_000);
-  assert.equal(age(), "1m");
+  assert.deepEqual(age(), ["1m", "1 min ago"]);
   await tick(40_000);
-  assert.equal(age(), "2m");
+  assert.deepEqual(age(), ["2m", "2 min ago"]);
 });

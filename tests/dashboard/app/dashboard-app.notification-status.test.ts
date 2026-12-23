@@ -209,6 +209,9 @@ it("shows a first snapshot whose status could not be read as display-only rows, 
   assert.deepEqual(m.listed(), ["Served subject"], "the day's rows show while the status is unavailable");
   assert.match(m.notice(), /could not load/u);
   assert.equal(m.open().disabled, true, "Open cannot act or take focus while the status is unavailable");
+  await act(async () => m.readAll().click());
+  assert.deepEqual(m.commands, [], "nothing can be marked read while the status is unavailable");
+  assert.equal(m.unread(), true);
 
   await m.change(READY);
 
@@ -231,6 +234,9 @@ it("turns the controls off when a status update cannot be read, and back on when
   assert.deepEqual(m.listed(), ["Served subject"], "the held rows stay");
   assert.match(m.notice(), /could not load/u);
   assert.equal(m.open().disabled, true, "Open cannot act or take focus while the status is unavailable");
+  await act(async () => m.readAll().click());
+  assert.deepEqual(m.commands, [], "nothing can be marked read while the status is unavailable");
+  assert.equal(m.unread(), true);
   const clearAll = () => document.querySelector<HTMLButtonElement>('button[aria-label="Clear all"]');
   assert.equal(m.control("Erase").disabled, true);
   assert.equal(clearAll()?.disabled, true, "Clear all has nothing it may clear");

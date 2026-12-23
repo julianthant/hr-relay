@@ -4,8 +4,8 @@ import { noticeSections } from "../../../../src/dashboard/surfaces/notifications
 import type { NotificationItem } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
 
 const done = (id: string, subject: string, extra: Partial<NotificationItem> = {}): NotificationItem => ({
-  id, kind: "run", title: "Run completed", subject, workflow: "Onboarding", detail: "Completed and verified.", tone: "positive", age: "", at: "2026-08-03T19:00:00.000Z",
-  read: false, action: "Open log", destination: { kind: "none" }, event: { kind: "verified-done", text: "Completed and verified" }, mode: "live", ...extra });
+  id, kind: "run", title: "Run completed", subject, workflow: "Onboarding", detail: "Done and verified.", tone: "positive", age: "", at: "2026-08-03T19:00:00.000Z",
+  read: false, action: "Open log", destination: { kind: "none" }, event: { kind: "verified-done", text: "Done and verified" }, mode: "live", ...extra });
 const rows = (...items: readonly NotificationItem[]) => noticeSections(items).flatMap(section => section.rows);
 const ids = (...items: readonly NotificationItem[]) => rows(...items).map(row => row.items.map(item => item.id));
 const PEOPLE = ["Morrow, Bea", "Okafor, Ines", "Abara, Femi", "Castellan, Rui", "Lind, Nora"];
@@ -17,11 +17,11 @@ describe("one row for one event", () => {
     [3, "Bea Morrow, Ines Okafor and Femi Abara in Onboarding"],
     [5, "Bea Morrow, Ines Okafor and 3 more in Onboarding"],
   ])("names %i people and counts everyone not shown", (count, expected) => {
-    assert.deepEqual(rows(...PEOPLE.slice(0, count).map(name => done(name, name))).map(row => [row.text, row.detail]), [["Completed and verified", expected]]);
+    assert.deepEqual(rows(...PEOPLE.slice(0, count).map(name => done(name, name))).map(row => [row.text, row.detail]), [["Done and verified", expected]]);
   });
 
   it.each([
-    ["another kind", { event: { kind: "run-failed", text: "Completed and verified" } }],
+    ["another kind", { event: { kind: "run-failed", text: "Done and verified" } }],
     ["another text", { event: { kind: "verified-done", text: "Saved" } }],
     ["a read event", { read: true }],
     ["a dry run", { mode: "dry-run" as const }],
@@ -36,7 +36,7 @@ describe("one row for one event", () => {
     const { event: _event, ...unknownKind } = done("c", "Morrow, Bea");
     assert.deepEqual(ids(unknownMode, { ...unknownMode, id: "b" }), [["a"], ["b"]]);
     const found = rows(unknownKind, { ...unknownKind, id: "d" });
-    assert.deepEqual(found.map(row => [row.text, row.detail]), Array(2).fill(["Run completed", "Bea Morrow in Onboarding · Completed and verified."]));
+    assert.deepEqual(found.map(row => [row.text, row.detail]), Array(2).fill(["Run completed", "Bea Morrow in Onboarding · Done and verified."]));
   });
 
   it("counts repeats of one person and drops the workflow when people differ in it", () => {
