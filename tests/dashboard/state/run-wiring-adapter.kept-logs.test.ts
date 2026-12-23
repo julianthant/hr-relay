@@ -297,7 +297,7 @@ describe("logs kept after a failed refresh", () => {
       return Promise.reject(new Error("reply lost"));
     } });
     const row = () => document.querySelector("[data-log-notices]");
-    const said = () => [row()?.textContent, row()?.querySelector("button")?.title, spokenText(document.body).split("Answer not confirmed yet").length - 1,
+    const said = () => [row()?.textContent, row()?.querySelector("button")?.dataset.hoverLabel, spokenText(document.body).split("Answer not confirmed yet").length - 1,
       document.querySelectorAll("[aria-label='Run logs'] [role=status]").length];
     await serve();
     await mount(panel(selected));
