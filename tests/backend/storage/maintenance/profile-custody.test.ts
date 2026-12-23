@@ -109,7 +109,7 @@ it("accepts shutdown custody for a save proved absent only for its exact ended o
   assert.ok(intent.status === "retryable");
   const envelope = { ...queued.envelope, workflow: intent.workflowId, itemId: intent.itemId, runId: intent.runId, attempt: intent.runAttempt };
   const cancelled = RunRecordSchema.parse({ ...queued, envelope, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: LATEST } });
-  const failed = RunRecordSchema.parse({ ...queued, envelope, version: 2, claimGeneration: 1,
+  const failed = RunRecordSchema.parse({ ...queued, envelope, version: 2, claimGeneration: 1, updatedAt: LATEST,
     lifecycle: { state: "terminal", outcome: "failed", endedAt: LATEST, failureId: UUID_6 },
     completion: { schemaVersion: 1, kind: "failed", expectedVersion: 1, authorizedAt: LATEST, failureId: UUID_6,
       claim: { workerId: "worker-1", claimGeneration: 1 } } });
