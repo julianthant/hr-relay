@@ -75,7 +75,7 @@ describe("transaction screenshots in Logs", () => {
     const shown = (section.payload.rows ?? []).flatMap(row => row.kind === "note" && row.note.screenshot !== undefined
       ? [{ nodeId: row.native?.nodeId, bundleId: row.note.screenshot.bundleId }] : []);
     const saved = shown.map(({ bundleId }) => ({ bundleId,
-      nodeId: database.authority.diagnosticBundles.get(bundleId)?.fields.find(field => field.key === "nodeId")?.value }));
+      nodeId: database.authority.diagnosticBundles.get(bundleId)?.redaction.fields.filter(field => field.state === "allowed").find(field => field.key === "nodeId")?.value }));
     assert.deepEqual(shown.map(({ nodeId, bundleId }) => ({ bundleId, nodeId })), saved);
     assert.ok(shown.some(({ nodeId }) => nodeId === FINALIZATION_NODE));
     assert.equal(value.world.events.filter(event => event.startsWith("commit:")).length, dryRun ? 0 : 1);
