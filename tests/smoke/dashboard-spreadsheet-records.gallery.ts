@@ -101,4 +101,3 @@ test("puts Start and End under the dropdowns on a narrow window and keeps a type
   await expect(page.getByRole("status").filter({ hasText: "Select up to 31 consecutive days in order." })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Custom date Dates" })).toBeVisible();
 });
-
