@@ -56,7 +56,7 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
       started.once("close", (code, signal) => { exited.resolve({ code, signal }); });
       origin = await listeningOrigin(started, output);
     },
-  });
+  }).catch((cause: unknown) => { throw new Error(`the dashboard did not start\n${output.join("")}`, { cause }); });
   cleanups.push(stop, async () => {
     child.kill("SIGINT");
     assert.deepEqual(await exited.promise, { code: 0, signal: null }, output.join(""));

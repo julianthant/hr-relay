@@ -22,6 +22,7 @@ const SHARED_RESOURCE_HARNESSES = new Set([
   "tests/support/helpers/backend/storage-restore-world.ts",
   "tests/support/helpers/backend/emergency-contact-retry-world.ts",
   'tests/support/helpers/backend/dashboard-port-world.ts',
+  "tests/support/helpers/backend/dashboard-journey-process.ts",
   "tests/support/helpers/credential-persistence-fixtures.ts",
   "tests/support/helpers/credential-source-retention.ts",
   "tests/support/helpers/synthetic-database-admission.ts",
