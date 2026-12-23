@@ -6,9 +6,10 @@ import { afterEach, beforeEach, it, vi } from "vitest";
 import { createDashboardClient, DashboardClientError } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
 import { RunReview } from "../../../src/dashboard/surfaces/run-detail/review/review.js";
+import { QueueSurfaceWireSchema } from "../../../src/models/dashboard/projection.js";
 import { ocrReviewPageFixture } from "../../support/fixtures/dashboard/ocr-review.js";
 import { SOURCE_RUN_ID } from "../../support/fixtures/ocr/source-pages.js";
-import { button, changeInput, detail, editorWorld, mountEditorHost, parentRow, saveEdits, stubEditorGlobals } from "../../support/helpers/dashboard/ocr-review-editor-world.js";
+import { button, changeInput, detail, editorWorld, hostedReviewRow, mountEditorHost, parentRow, saveEdits, stubEditorGlobals } from "../../support/helpers/dashboard/ocr-review-editor-world.js";
 
 let root: Root | undefined;
 beforeEach(stubEditorGlobals);
@@ -90,4 +91,24 @@ it("offers no Retry when the dashboard client refuses the review of another run"
   await act(async () => root?.render(createElement(DashboardClientProvider, { client, children: createElement(RunReview, { selection: parent }) })));
   await vi.waitFor(() => assert.match(host.textContent ?? "", /This run has no review to show\./u));
   assert.equal([...host.querySelectorAll("button")].some(candidate => candidate.textContent === "Retry"), false);
+});
+
+it("offers no Retry before the scan publishes its reading, and shows the review once the scan row changes", async () => {
+  const parent = parentRow(), scan = hostedReviewRow(parent);
+  const hosted = { parent, lag: 0, surface: QueueSurfaceWireSchema.parse({ ...scan, availableSections: ["logs"] }) };
+  const h = editorWorld(false, true, hosted);
+  const refusing = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async () => Response.json(
+    { state: "error", code: "SECTION_UNAVAILABLE", message: "OCR review has no published source reading", retryable: false }, { status: 409 }) });
+  const section = vi.spyOn(h.client, "runSection").mockImplementation((...args) => refusing.runSection(...args));
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root?.render(createElement(h.Harness)));
+  await vi.waitFor(() => assert.match(host.textContent ?? "", /This run has no review to show\./u));
+  assert.equal([...host.querySelectorAll("button")].some(candidate => candidate.textContent === "Retry"), false);
+  section.mockRestore();
+  hosted.surface = scan;
+  await act(async () => h.externalChange());
+  await vi.waitFor(() => assert.equal(host.querySelectorAll("[data-review-record-id]").length, 2));
+  assert.doesNotMatch(host.textContent ?? "", /This run has no review to show/u);
 });

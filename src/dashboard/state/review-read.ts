@@ -7,7 +7,7 @@ const OTHER_RUN = "RUN_SECTION_IDENTITY_MISMATCH";
 export function reviewRefusal(cause: unknown): string | undefined {
   if (!(cause instanceof DashboardClientError)) return undefined;
   if (cause.code === "TARGET_NOT_FOUND") return "This run no longer exists.";
-  return cause.code === OTHER_RUN ? "This run has no review to show." : undefined;
+  return cause.code === OTHER_RUN || cause.code === "SECTION_UNAVAILABLE" ? "This run has no review to show." : undefined;
 }
 
 const reopenPages = new WeakMap<DashboardClient, Map<string, ReviewPage>>();
