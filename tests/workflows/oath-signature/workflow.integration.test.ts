@@ -226,6 +226,7 @@ it("rejects operator absence resolution when a missing row cannot prove a lost S
   const result = requestOathResolution({ database: f.database, clock: f.clock, parked, descriptor: oathCompiled.descriptor }, "resolve-write-absent");
   if (result.state !== "rejected") throw new Error("Oath absence resolution must be rejected");
   expect(result.code).toBe("policy-refused");
+  expect(result.message).toContain("An empty Oath Signature row cannot prove");
   expect(result.message).toBe("An empty Oath Signature row cannot prove that a previous Save failed. The write remains parked. "
     + "If the record is in UCPath, answer Saved. Otherwise choose Mark as failed.");
   expect(f.events.filter(event => event === "save")).toHaveLength(1);
@@ -351,20 +352,36 @@ it("changes nothing when an answer is repeated or arrives after Saved settled", 
   }
 });
 
+async function markFailedAfterUpdate(f: OathRun) {
+  expect(answerSave(f, "fail-read-back").state).toBe("applied");
+  await finishAnswer(f);
+  expect(f.database.authority.runs.get(f.runId)?.lifecycle).toMatchObject({ state: "terminal", outcome: "failed" });
+  expect(f.database.authority.writeIntents.get(parkedSave(f).writeIntentId)?.status).toBe("parked");
+}
+
 it("keeps a Save from an earlier Relay build parked under Saved and lets Mark as failed end the run", async () => {
   const f = await world.run({ failSave: "after" });
   const before = f.events.length;
+  expect(answerSave(f, "Saved").state).toBe("applied");
   const updatedBuild = vi.spyOn(buildId, "currentBuildId").mockReturnValue(FingerprintSchema.parse("b".repeat(64)));
   try {
-    expect(answerSave(f, "Saved").state).toBe("applied");
     await finishAnswer(f);
     expectStillParked(f, "Saved cannot confirm a write parked by an earlier Relay build.");
-    expect(answerSave(f, "fail-read-back").state).toBe("applied");
-    await finishAnswer(f);
+    await markFailedAfterUpdate(f);
   } finally {
     updatedBuild.mockRestore();
   }
   expect(f.events.slice(before)).toEqual([]);
-  expect(f.database.authority.runs.get(f.runId)?.lifecycle).toMatchObject({ state: "terminal", outcome: "failed" });
-  expect(f.database.authority.writeIntents.get(parkedSave(f).writeIntentId)?.status).toBe("parked");
+});
+
+it("ends the run when Mark as failed is the first answer after a Relay update", async () => {
+  const f = await world.run({ failSave: "after" });
+  const before = f.events.length;
+  const updatedBuild = vi.spyOn(buildId, "currentBuildId").mockReturnValue(FingerprintSchema.parse("b".repeat(64)));
+  try {
+    await markFailedAfterUpdate(f);
+  } finally {
+    updatedBuild.mockRestore();
+  }
+  expect(f.events.slice(before)).toEqual([]);
 });
