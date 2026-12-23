@@ -9,7 +9,7 @@ import { hasReviewDraft, publishReview, type ReviewMemory } from "./ocr-review-c
 import { reviewFresh } from "./review-draft.js";
 import type { DashboardDayState } from "./use-dashboard-day.js";
 
-export type ReviewState = Readonly<{ state: "loading" | "loaded" | "failed"; page?: ReviewPage }>;
+export type ReviewState = Readonly<{ state: "loading" | "loaded" | "failed"; page?: ReviewPage; refusal?: string }>;
 
 export function servedRunRevision(page: ReviewPage | undefined, { row }: LogSelection, day: DashboardDayState["day"] | undefined): number | undefined {
   if (page === undefined || page.runId === row.runId) return row.rowRevision;

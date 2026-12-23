@@ -282,7 +282,8 @@ export function createWriteResolutionExecutor(deps: WriteResolutionDependencies)
       const { node } = requireResolutionTarget(deps, repositories, context, "operator-confirmed-absent");
       const policy = node.commit.uses.writeSafety.idempotency.recoveryAbsence;
       if (policy.kind === "unprovable") {
-        rejectCommandRequest(context.command, "policy-refused", `${policy.reason} The write remains parked. Check for a saved result.`);
+        rejectCommandRequest(context.command, "policy-refused", `${policy.reason} The write remains parked. `
+          + `If the record is in ${savedRecordSystem(context.intent.taskId)}, answer Saved. Otherwise choose ${MARK_READ_BACK_FAILED.label}.`);
       }
       return requestResolution(deps, repositories, context, String(node.id));
     },

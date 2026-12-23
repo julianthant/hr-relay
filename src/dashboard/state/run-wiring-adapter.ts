@@ -24,7 +24,7 @@ export { projectRunLogs };
 export { commandRowRevision, runCommandRefreshesDay, runCommandState } from "./run-command-model.js";
 export type { RunWiringConfirm } from "./run-answer-send.js";
 
-export type RunWiringState = Readonly<{ state: "loading" | "loaded" | "failed"; snapshot?: RunLogSnapshot; error?: string; retryable?: boolean; diagnostic?: unknown }>;
+export type RunWiringState = Readonly<{ state: "loading" | "loaded" | "failed"; snapshot?: RunLogSnapshot; error?: string; retryable?: boolean; missing?: true; diagnostic?: unknown }>;
 
 function failedState(diagnostic: unknown, error: string, retryable = false): RunWiringState {
   return { state: "failed", retryable, diagnostic, error };
@@ -37,6 +37,7 @@ function catalogText(code: "RUN_LOG_DISPLAY_VALUE_UNMAPPED" | "LOGS_READ_FAILED_
 function refusedPanelState(error: Extract<RunPanel, { state: "refused" }>["error"], kept: RunLogSnapshot | undefined): RunWiringState {
   if (error.code === "LOGS_IDENTITY_REFUSED") return failedState(error, identityRefusalReason(undefined));
   if (error.code === "RUN_LOG_DISPLAY_VALUE_UNMAPPED") return failedState(error, catalogText("RUN_LOG_DISPLAY_VALUE_UNMAPPED"), error.retryable);
+  if (error.code === "TARGET_NOT_FOUND") return { ...failedState(error, catalogText("LOGS_READ_FAILED_TITLE")), missing: true };
   return { ...failedState(error, catalogText("LOGS_READ_FAILED_TITLE"), error.retryable), snapshot: kept };
 }
 

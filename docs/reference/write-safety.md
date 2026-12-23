@@ -398,7 +398,7 @@ recovery probe therefore parks for:
 | `ucpath/submit-paypath-work-study` | Stays parked because the read does not identify the reviewed position. |
 | `ucpath/delete-pending-terminations` | Stays parked because absence of selected rows is set evidence. |
 | `ucpath/save-emergency-contact` | Complete persisted contact set, employee and matching contact effect. An indistinguishable prior effect keeps it parked. |
-| `ucpath/save-oath-signature` | Stays parked because the contract does not declare Saved eligibility. |
+| `ucpath/save-oath-signature` | Complete persisted profile, employee and signature date. An indistinguishable earlier date keeps it parked. |
 | `i9/create-profile` | Stays parked because search completeness and stable membership are unproved. |
 | `i9/create-remote-record` | Stays parked because membership and remote mode are unproved. |
 | `kuali/save-separation-finalization` | Exact action document, employee and finalization fields. |
@@ -526,13 +526,14 @@ state `unknown` with the original authority reason. The command audit names the 
 Stop and any later answer are refused once the ending is recorded. A run paused by the operator or by sign-out stays paused
 until Resume; a run Relay paused for closing resumes at the next start only to complete this ending. A
 crash before the ending commits leaves the run queued with the ending recorded. Between the command and the
-claim, the clean-close proof is refused, as it is for a queued Saved or Not saved answer; the recorded
-ending stays and completes after the next start. Once the run has ended, a clean close accepts its
+claim, a clean close accepts the paused run only with this exact recorded ending, authenticated against the
+command, its audit, the run's transition and the original attempt. The ending completes after the next start.
+Anything missing or different refuses the close, and so does a queued Saved or Not saved answer. Once the run has ended, a clean close accepts its
 unresolved intent only with this command, its audit and the matching failure record. Sign-out still
 requires settled writes, so the unresolved intent refuses it. A batch member that ends this way counts as
 failed for its batch. The run cannot be recovered, rerun or deleted,
 and its row offers none of those actions. A retry or a later run for the same
-record stops at the unresolved save. A run whose workflow is no longer registered cannot be marked as failed.
+record stops at the unresolved save, and its failure record keeps that intent's ID. A run whose workflow is no longer registered cannot be marked as failed.
 
 A recheck optionally accepts `transactionId` only when the completion verifier is `ucpath/verify-termination`. That verifier searches the exact employee and reads only the requested transaction detail. Proof must match the requested transaction ID and the permanent key's subject and effective date. A missing or mismatched record stays parked.
 

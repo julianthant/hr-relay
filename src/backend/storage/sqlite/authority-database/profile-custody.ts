@@ -20,7 +20,7 @@ import { authorityWrite, type TransactionState } from "./transaction-scope.js";
 import { DiagnosticBundleSchema } from "../../../../models/trust/diagnostic.js";
 import { readManagedArtifactReferencesFromDatabase } from "../authority-stopped-reads.js";
 import type { SessionReader } from "./session.js";
-
+import { recordedEndingWriteAttempts } from "../write-answer-authority.js";
 
 export type ProfileCustodyConnection = Readonly<{
   ownsAdmission(admission: RuntimeAdmission): boolean;
@@ -33,6 +33,7 @@ export type ProfileCustodyConnection = Readonly<{
   readActivity(): ApplicationActivity;
   failedReadBackAttempts(activity: ApplicationActivity): string[];
   provedAbsentAttempts(activity: ApplicationActivity): string[];
+  recordedEndingAttempts(activity: ApplicationActivity): string[];
   authorityGeneration(): number;
   readUpgrades(): ReturnType<typeof readAuthorityUpgradeRecords>;
   listSlots: AuthorityRepositories["workerSlots"]["list"];
@@ -47,7 +48,7 @@ export type ProfileCustodyConnection = Readonly<{
 
 type CustodyStateKey = Readonly<{ database: DatabaseSync; dataVersion: number; totalChanges: number }>;
 type CustodyFactsConnection = Pick<ProfileCustodyConnection,
-  "readActivity" | "failedReadBackAttempts" | "provedAbsentAttempts" | "authorityGeneration" | "readUpgrades" | "listSlots" | "prepare" | "readManagedReferences" | "parseConfigSnapshot">;
+  "readActivity" | "failedReadBackAttempts" | "provedAbsentAttempts" | "recordedEndingAttempts" | "authorityGeneration" | "readUpgrades" | "listSlots" | "prepare" | "readManagedReferences" | "parseConfigSnapshot">;
 const custodyReadings = new WeakMap<DatabaseSync, Readonly<{ key: CustodyStateKey; facts: ReturnType<typeof readCustodyFacts> }>>();
 
 function custodyStateKey(database: DatabaseSync, mode: TransactionState["mode"]): CustodyStateKey | undefined {
@@ -61,10 +62,12 @@ function readCustodyFacts(connection: CustodyFactsConnection) {
   const activity = connection.readActivity();
   const failedReadBackWriteAttempts = connection.failedReadBackAttempts(activity);
   const provedAbsentAttempts = connection.provedAbsentAttempts(activity);
+  const recordedEndingAttempts = connection.recordedEndingAttempts(activity);
   return {
     ...activity,
     ...(failedReadBackWriteAttempts.length === 0 ? {} : { failedReadBackWriteAttempts }),
     ...(provedAbsentAttempts.length === 0 ? {} : { provedAbsentWriteAttempts: provedAbsentAttempts }),
+    ...(recordedEndingAttempts.length === 0 ? {} : { recordedEndingWriteAttempts: recordedEndingAttempts }),
     authorityGeneration: connection.authorityGeneration(),
     upgrades: connection.readUpgrades(),
     slots: connection.listSlots(),
@@ -162,6 +165,7 @@ export function bindProfileCustodyConnection(session: SessionReader<"activityRea
     readActivity: () => session().readApplicationActivity(),
     failedReadBackAttempts: activity => failedReadBackWriteAttempts(session().activityReadConnection, activity),
     provedAbsentAttempts: ({ writeIntents }) => provedAbsentWriteAttempts(session().activityReadConnection, writeIntents),
+    recordedEndingAttempts: ({ writeIntents }) => recordedEndingWriteAttempts(session().repositories(), writeIntents),
     authorityGeneration: () => session().getMeta().authorityGeneration,
     readUpgrades: () => readAuthorityUpgradeRecords(session().database),
     listSlots: () => session().repositories().workerSlots.list(),

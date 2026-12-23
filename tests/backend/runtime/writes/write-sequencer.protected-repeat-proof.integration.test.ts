@@ -7,6 +7,7 @@ import { validateReviewCheckpoint, WriteParkedError } from "../../../../src/back
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { repeatEvidenceDigest } from "../../../../src/models/run/rerun.js";
 import { ProtectedInputBindingsSchema } from "../../../../src/models/write-safety/protected-input.js";
+import { TaskError } from "../../../../src/workflow-kit/errors.js";
 import { absentProbeEvidence, WriteFixtureCommit, WRITE_FIXTURE_EID, WRITE_FIXTURE_KEY, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { oneTimeWriteDescriptor, unprovableWriteFixture, writeFixtureDescriptor, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
@@ -120,6 +121,57 @@ it("rejects an immutable retired key before probing a new one-time transaction",
   assert.deepEqual(h.world.events, []);
   assert.deepEqual(h.database.authority.writeIntents.listByRun(repeat.run.envelope.runId), []);
   assert.deepEqual(intentByKey(h.database), baseline);
+});
+
+async function parkedSave() {
+  const h = await harness();
+  const { run, claim } = claimRunning(h.database, h.clock);
+  h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+  h.world.commitThrows = new Error("browser crashed mid-click");
+  await assert.rejects(h.execute(contextFor(run, claim)), WriteParkedError);
+  return { h, runId: run.envelope.runId };
+}
+
+async function parkedRepeat() {
+  const { h, repeat, proof } = await authorizedRepeat();
+  h.world.commitOutput = proof;
+  await assert.rejects(h.execute(contextFor(repeat.run, repeat.claim)), WriteParkedError);
+  return { h, runId: repeat.run.envelope.runId };
+}
+
+function withRetiredKey(context: ReturnType<typeof contextFor>) {
+  const { commit } = context.node;
+  const { writeSafety } = commit.uses;
+  const idempotency = { ...writeSafety.idempotency, key: () => "replacement-fixture-key",
+    retiredKeys: [{ key: writeSafety.idempotency.key, reason: "The earlier target is incomplete." }] };
+  return { ...context, node: { ...context.node, commit: { ...commit, uses: { ...commit.uses, writeSafety: { ...writeSafety, idempotency } } } } };
+}
+
+const sameContext = (context: ReturnType<typeof contextFor>) => context;
+
+it.each([
+  { run: "real run", key: "the same key", dryRun: false, park: parkedSave, prepare: sameContext, message: /parked/u },
+  { run: "dry run", key: "the same key", dryRun: true, park: parkedSave, prepare: sameContext, message: /parked/u },
+  { run: "real run", key: "a retired key", dryRun: false, park: parkedSave, prepare: withRetiredKey, message: /immutable retired-key intent/u },
+  { run: "dry run", key: "a retired key", dryRun: true, park: parkedSave, prepare: withRetiredKey, message: /immutable retired-key intent/u },
+  { run: "real run", key: "a repeat of the record", dryRun: false, park: parkedRepeat, prepare: sameContext, message: /unresolved write occurrence/u },
+  { run: "dry run", key: "a repeat of the record", dryRun: true, park: parkedRepeat, prepare: sameContext, message: /unresolved write occurrence/u },
+] as const)("names the earlier save when a $run meets one that waits under $key", async ({ dryRun, park, prepare, message }) => {
+  const { h, runId } = await park();
+  const [earlier] = h.database.authority.writeIntents.listByRun(runId);
+  assert.ok(earlier?.status === "parked");
+  const { run, claim } = claimRunning(h.database, h.clock, writeFixtureQueuedRun({ runId: randomUUID(), itemId: randomUUID(), dryRun }));
+  h.world.events.length = 0;
+  await assert.rejects((dryRun ? h.executeDryRun : h.execute)(prepare(contextFor(run, claim, undefined, dryRun))), (error: unknown) => {
+    assert.ok(error instanceof TaskError, String(error));
+    assert.equal(error.code, "EARLIER_SAVE_UNRESOLVED");
+    assert.equal(error.earlierWriteIntentId, earlier.writeIntentId);
+    assert.match(error.message, message);
+    return true;
+  });
+  assert.deepEqual(h.world.events, []);
+  assert.deepEqual(h.database.authority.writeIntents.listByRun(run.envelope.runId), []);
+  assert.deepEqual(h.database.authority.writeIntents.get(earlier.writeIntentId), earlier);
 });
 
 it("refuses a repeat of a one-time transaction while planning and before an acknowledged replay can prepare", async () => {
