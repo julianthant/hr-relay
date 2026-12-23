@@ -137,17 +137,21 @@ async function stageAttachments({ service, conversationId, signal, privateValues
   return { attachmentIds, firstRequest };
 }
 
+function prepareTurnHooks(state: State, chat: Conversation, turn: Turn) {
+  let preflight = 0;
+  const { duringPreflight } = turn;
+  state.proposals.knobs.beforePreflight = duringPreflight === undefined ? undefined : () => duringPreflight(chat, ++preflight);
+  state.controls.duringRun = turn.duringRun?.bind(turn, chat);
+  state.controls.duringLookup = turn.duringLookup?.bind(turn, chat);
+}
+
 async function sendTurn(state: State, chat: Conversation, provider: Provider, turn: Turn) {
   const { proposals, scenario, chainLookups, pdfUploads, proposalStore } = state;
   const { service, respond, conversationId, composed, privateValues } = chat;
   const view = await service.conversation(conversationId);
   assert.ok(view);
   prepareTurn(state, turn);
-  let preflight = 0;
-  const { duringPreflight } = turn;
-  proposals.knobs.beforePreflight = duringPreflight === undefined ? undefined : () => duringPreflight(chat, ++preflight);
-  state.controls.duringRun = turn.duringRun?.bind(turn, chat);
-  state.controls.duringLookup = turn.duringLookup?.bind(turn, chat);
+  prepareTurnHooks(state, chat, turn);
   const { attachmentIds, firstRequest } = await stageAttachments(chat, turn, provider);
   const request = {
     expectedRevision: view.revision, messageId: randomUUID(), message: turn.message, approvalMode: turn.approvalMode,

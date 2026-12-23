@@ -182,6 +182,16 @@ it("asks again on Retry when a file is removed after stopping the approved step"
 
 it("asks again for every unfinished saving step on Retry after a file stop", () => saveStop("multiple"));
 
+function assertFileStop(chains: ReturnType<typeof createAssistantChains>, conversationId: string, at: string, parts: readonly AssistantReplyPart[]) {
+  const stopped = chains.latest(conversationId);
+  assert.ok(stopped?.state === "stopped");
+  assert.deepEqual(stopped.steps[0]?.events.map(event => event.phase), ["proposal", "approved", "stopped"]);
+  assert.deepEqual(stopped.steps[0]?.events.at(-1), { phase: "stopped", reason: "files-changed", at });
+  assert.equal(stopped.steps[0]?.failureReason, null);
+  assert.deepEqual(chains.render(stopped), parts);
+  return stopped;
+}
+
 async function saveStop(timing: "completed" | "approval" | "result" | "correction" | "multiple") {
   const fixture = chainFixture();
   using _database = fixture.database;
@@ -246,18 +256,14 @@ async function saveStop(timing: "completed" | "approval" | "result" | "correctio
   }
   const result = await chains.answer(chain, yes, { ...context, operatorText: "Yes" });
   if (correction) {
-    const stopped = chains.latest(conversationId);
-    assert.ok(stopped?.state === "stopped");
-    assert.deepEqual(stopped.steps[0]?.events.map(event => event.phase), ["proposal", "approved", "stopped"]);
-    assert.deepEqual(stopped.steps[0]?.events.at(-1), { phase: "stopped", reason: "files-changed", at });
-    assert.equal(stopped.steps[0]?.failureReason, null);
-    assert.deepEqual(chains.render(stopped), result.parts);
+    const stopped = assertFileStop(chains, conversationId, at, result.parts);
     assert.ok(history.history.changeQueue({ operation: "remove", conversationId, messageId, expectedQueueRevision: 1 }, at));
     assert.ok(history.history.settle(yes, { delivery: "answered", usage: { state: "measured", callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 },
       reply: { id: randomUUID(), kind: "answer", parts: result.parts, modelText: result.modelText } }, at));
     const retry = history.history.accept(history.input(conversationId, "Retry"));
     assert.ok(retry.state === "accepted");
-    const review = await chains.retry(stopped, retry, { ...context, operatorText: "Retry" });
+    const review: { modelText: string; drafts?: Parameters<typeof chains.issue>[1] } =
+      await chains.retry(stopped, retry, { ...context, operatorText: "Retry" });
     assert.equal(review.modelText, "Prepared chain steps for typed yes.");
     assert.ok("drafts" in review);
     assert.deepEqual(review.drafts?.map(draft => draft.stepId), stopped.steps.map(step => step.id));
