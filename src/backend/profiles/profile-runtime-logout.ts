@@ -11,6 +11,7 @@ import type { RuntimeAdmission } from "../storage/admission/admission.js";
 import { RuntimeLifetimeLock } from "../storage/admission/lifetime-lock.js";
 import { readPrivateFile } from "../storage/configuration/credential-safe-file.js";
 import { appendLocalDebug } from "../storage/events/local-debug-log.js";
+import { savesWithoutProof } from "../storage/maintenance/profile-custody.js";
 import { buildVersion, RuntimeCustodyUncertainError } from "../storage/maintenance/startup-person-stores.js";
 import { hasUnprovedSourceClosure } from "../storage/source-closure.js";
 import { AuthorityDatabase } from "../storage/sqlite/authority-database.js";
@@ -38,9 +39,13 @@ function logDrainRefusal(stateRoot: string, reason: () => string, clock: Clock):
   } catch { return; }
 }
 
-export function profileResourceCustodyHolds(before: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>): ProfileBusyCounts {
+export type CountedSaves = "unproved" | "all";
+
+export function profileResourceCustodyHolds(before: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>,
+  saves: CountedSaves = "unproved"): ProfileBusyCounts {
   return { runs: before.runs.filter(run => run.lifecycle.state !== "terminal" && run.pause?.state !== "paused").length,
-    writes: before.writeIntents.filter(intent => intent.status !== "committed" && intent.status !== "observed-present").length,
+    writes: saves === "unproved" ? savesWithoutProof(before).length
+      : before.writeIntents.filter(intent => intent.status !== "committed" && intent.status !== "observed-present").length,
     duo: before.duoLeases.filter(lease => lease.state === "held").length, artifacts: before.pendingArtifacts.length, children: 0, commands: 0 };
 }
 

@@ -21,7 +21,7 @@ import type { AuthorityDatabase } from "../storage/sqlite/authority-database.js"
 import { AuthorityWriterBusyError } from "../storage/sqlite/authority-errors.js";
 import type { ProfileOnboardingDuoProvider } from "./onboarding-duo.js";
 import { ProfileSessionRefusedError } from "./profile-errors.js";
-import { activeCustodyCounts, createProfileRuntimeLogout, custodyHoldsReason, profileResourceCustodyHolds } from "./profile-runtime-logout.js";
+import { activeCustodyCounts, createProfileRuntimeLogout, custodyHoldsReason, profileResourceCustodyHolds, type CountedSaves } from "./profile-runtime-logout.js";
 import { createProfileSessionPorts, type ProfileIdleFence } from "./profile-session.js";
 import { openSelectedAuthority, prepareSelectedContext, type OpenedSelectedAuthority, type ProfileStorageDependencies } from "./selected-context-preparation.js";
 import { checkDrainCustody, drainForLogout, drainProfileWork } from "./profile-runtime-drain.js";
@@ -56,16 +56,18 @@ type ActivityInput = Readonly<{
 }>;
 
 function custodyObserver(input: ActivityInput, profileId: string, shuttingDown: () => boolean) {
-  return (includeCommands = true, workerCustody: "all" | "claimed" = "all") => {
+  return ({ commands = true, workers = "all", saves = "unproved" }: Readonly<{
+    commands?: boolean; workers?: "all" | "claimed"; saves?: CountedSaves;
+  }> = {}) => {
     input.admission.assertLive();
     const before = input.database.custody.readProfileResourceCustody();
     const holds = profileResourceCustodyHolds(shuttingDown() ? { ...before, runs: before.runs.filter(run => run.pause?.state !== "paused" && run.lifecycle.state !== "parked-write"),
-      writeIntents: before.writeIntents.filter(intent => intent.status === "attempting" && !("runId" in intent && before.runs.some(run => run.envelope.runId === intent.runId && run.lifecycle.state === "parked-write"))) } : before);
+      writeIntents: before.writeIntents.filter(intent => intent.status === "attempting" && !("runId" in intent && before.runs.some(run => run.envelope.runId === intent.runId && run.lifecycle.state === "parked-write"))) } : before, saves);
     if (!("state" in input.supervisor)) holds.children = input.supervisor.snapshot().filter(member => member.state !== "exited"
-      && (workerCustody === "all" || member.activity?.runId !== undefined)).length;
+      && (workers === "all" || member.activity?.runId !== undefined)).length;
     const after = input.database.custody.readProfileResourceCustody();
     if (before !== after && canonicalJsonStringify(before) !== canonicalJsonStringify(after)) throw new Error("profile-resource-custody-changed");
-    if (includeCommands) for (const activity of input.commandActivities ?? []) if (activity.hasUnquiescedWork(profileId)) holds.commands++;
+    if (commands) for (const activity of input.commandActivities ?? []) if (activity.hasUnquiescedWork(profileId)) holds.commands++;
     return holds;
   };
 }
@@ -79,7 +81,7 @@ export function composeProfileActivity(input: ActivityInput) {
     if (requestedProfileId !== profileId) throw new Error("profile-resource-owner-mismatch");
     if (drain !== undefined) return;
     if (forShutdown) shutdown = true;
-    const completion = drainProfileWork(input, profileId, forShutdown, () => activeCustodyCounts(observe(false)) !== undefined);
+    const completion = drainProfileWork(input, profileId, forShutdown, () => activeCustodyCounts(observe({ commands: false })) !== undefined);
     drain = { state: "pending", completion };
     void completion.then(() => { drain = { state: "complete" }; }, error => { drain = { state: "failed", error }; });
   };
@@ -92,10 +94,14 @@ export function composeProfileActivity(input: ActivityInput) {
       if (requestedProfileId !== profileId) throw new Error("profile-resource-owner-mismatch");
       return activeCustodyCounts(observe());
     },
+    deletionBusyCounts(requestedProfileId: string): ProfileBusyCounts | undefined {
+      if (requestedProfileId !== profileId) throw new Error("profile-resource-owner-mismatch");
+      return activeCustodyCounts(observe({ saves: "all" }));
+    },
     assertDuoSwitchIdle(requestedProfileId: string): void {
       if (requestedProfileId !== profileId) throw new Error("profile-resource-owner-mismatch");
       if (drain?.state === "failed") throw drain.error;
-      const busyCounts = activeCustodyCounts(observe(true, "claimed"));
+      const busyCounts = activeCustodyCounts(observe({ workers: "claimed", saves: "all" }));
       if (drain?.state === "pending" || busyCounts !== undefined) throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_BUSY", { busyCounts });
     },
     hasUnquiescedWork(requestedProfileId: string): boolean {
@@ -142,8 +148,8 @@ export interface ProfileRuntimeLogout {
 
 type Preparation = { state: "pending"; completion: Promise<void> } | { state: "ready" } | { state: "failed"; error: unknown };
 type LogoutDrain = { epoch: number } & ({ state: "pending"; completion: Promise<void> }
-  | { state: "ready"; commandId: string; custody: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]> }
-  | { state: "busy"; commandId: string; disconnected: boolean }
+  | { state: "ready"; commandId: string; deletion: boolean; custody: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]> }
+  | { state: "busy"; commandId: string; deletion: boolean; disconnected: boolean }
   | { state: "failed"; error: unknown });
 type Supervision = { state: "not-constructed" } | { state: "constructing" } | { state: "bound"; owner: ProfileWorkerPool };
 type LogoutClosure = { epoch: number; source: ReturnType<AuthorityDatabase["logout"]["capturePendingLogoutSource"]>;

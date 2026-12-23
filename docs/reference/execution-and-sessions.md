@@ -520,15 +520,20 @@ membership while retaining paused runs and their exact parked write intents. A r
 keeps its parked intent, and the proof accepts it only with the recorded command. An ended run can also keep a
 save proved absent, and the proof accepts it only with the [stored evidence](write-safety.md#4-crash-recovery-and-unknown-refusal). A failed profile
 activation closes the same way. Credential-copy closure requires settled writes and terminal runs;
-logout closure requires settled writes and accepts paused runs. Settings saves cannot advance
+logout closure accepts paused runs and an unresolved write only when its run has ended with that same
+proof. Settings saves cannot advance
 the runtime generation while update or shutdown admission is held. Startup recovery classifies an
 interrupted read as failed with structured failure evidence; an unfinished submit remains parked
 UNKNOWN and is never automatically retried.
 
-Logout first refuses with its busy counts when an unresolved write belongs to a run that no worker
-holds, because stopping work cannot settle it. That refusal holds no admission, pauses no run and stops
+Logout first refuses with its busy counts when an unresolved write without that proof belongs to a run
+that no worker holds, because stopping work cannot settle it. That refusal holds no admission, pauses no run and stops
 no worker, and logout can be tried again. A write whose run a worker still holds may settle while the
 worker stops.
+
+Every logout check uses the shutdown proof, including the check of the stopped database. Logout keeps the
+proved write, its evidence and its run record. After Mark as failed, the write still stops a later run for
+the same record. Account deletion and Duo re-enrollment refuse every unresolved write, proved or not.
 
 Logout then holds new-run admission and drains workers, command activity and account resources before
 publishing the logout operation or revoking the profile epoch. The drain cancels a claimed run that
@@ -537,8 +542,8 @@ run, including claimed members of an operation or delegation, so never-claimed w
 resume after the next sign-in; each worker settles its paused claim at a step boundary before it
 exits, as on quit. Worker cleanup and lease settlement retain their admitted
 generation throughout that drain. Revocation requires the completed controller-owned proof of the
-exact epoch and native custody snapshot; changed or unproved custody and UNKNOWN writes refuse
-logout. The hold stays bound to its runtime generation, and fresh dashboard activation advances
+exact epoch and native custody snapshot; changed or unproved custody and UNKNOWN writes without the
+stored proof refuse logout. The hold stays bound to its runtime generation, and fresh dashboard activation advances
 that generation before admitting new work.
 
 The application lifecycle query reports `installer-unavailable` without an update host and defers
