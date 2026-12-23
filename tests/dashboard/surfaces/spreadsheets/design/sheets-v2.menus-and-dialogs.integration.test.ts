@@ -507,7 +507,7 @@ it('preserves background focus through open failures and discards a retry that s
   assert.equal(host.querySelector('[aria-label="Preview"]') === null, true);
 });
 
-it('retains the installed search and pinned menu through a failed post-write refresh and requires fresh authority', async () => {
+it('shows only the failure after a failed post-write refresh, keeps an open rename and requires fresh authority', async () => {
   wiring.actual = true;
   const { client, actions } = sheetsStoryServer();
   const pending = Promise.withResolvers<Awaited<ReturnType<typeof client.workbookCatalog>>>();
@@ -526,30 +526,26 @@ it('retains the installed search and pinned menu through a failed post-write ref
   const search = () => host.querySelector<HTMLInputElement>('input[aria-label="Search spreadsheets"]');
   await render(served);
   await vi.waitFor(() => assert.ok(pin()));
-  const originalSearch = search();
-  await type(originalSearch, 'Department');
+  await type(search(), 'Department');
   catalog.mockImplementation(() => pending.promise);
   await click(pin());
   assert.deepEqual(actions.map(action => action.change), [{ kind: 'unpin' }]);
   await openMenu('Department roster.xlsx');
+  assert.ok(items().includes('Unpin'));
+  await click(byText('[role="menuitem"]', 'Rename'));
+  await type(document.body.querySelector('input[aria-label="Name"]'), 'Draft rename');
   await act(async () => { pending.reject(new DashboardClientError({ kind: 'http', status: 503, message: 'synthetic catalog failure' })); });
   await vi.waitFor(() => {
     assert.match(host.textContent ?? '', /Could not load spreadsheets/u);
     assert.match(document.body.textContent ?? '', /Not confirmed yet/u);
     assert.equal(status.mock.calls.length, 1);
   });
-  assert.equal(search() === originalSearch, true);
-  assert.equal(search()?.value, 'Department');
-  assert.ok(pin());
-  assert.equal(host.querySelector('li[aria-label="Imported contacts.xlsx"]') === null, true);
-  assert.ok(items().includes('Unpin'));
-  await click(byText('[role="menuitem"]', 'Rename'));
-  await type(document.body.querySelector('input[aria-label="Name"]'), 'Draft rename');
+  assert.equal(search() === null, true);
+  assert.equal(host.querySelector('li[data-sheet]') === null, true);
   await click(byText('button', 'Rename'));
   assert.match(dialogText(), UNAVAILABLE);
   assert.equal(document.body.querySelector<HTMLInputElement>('input[aria-label="Name"]')?.value, 'Draft rename');
   await click(byText('button', 'Cancel'));
-  await click(pin());
   assert.deepEqual(actions.map(action => action.change), [{ kind: 'unpin' }]);
   const picker = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => undefined);
   try {

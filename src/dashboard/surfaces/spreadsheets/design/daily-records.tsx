@@ -203,23 +203,23 @@ function RecordsSkeleton() {
   </div></LoadingRegion>;
 }
 
-function UnreadableRecordsFailure({ failure, metadata, exporting, stale, retry }: {
+function UnreadableRecordsFailure({ failure, metadata, exporting, retry }: {
   failure: Extract<NonNullable<DailyRecordsViewModel["snapshot"]["failure"]>, { kind: "unreadable" }>;
-  metadata: DailyRecordsViewModel["metadata"]; exporting?: boolean; stale: boolean; retry: () => void;
+  metadata: DailyRecordsViewModel["metadata"]; exporting?: boolean; retry: () => void;
 }) {
   const { run, label } = useUnreadableRun(failure, metadata);
-  return <FailureNotice sentence={`Could not ${exporting ? "export" : "load"} records for run ${run}${label ? ` (${label})` : ""}.`} empty={!stale} detail="Open that run’s Logs."
+  return <FailureNotice sentence={`Could not ${exporting ? "export" : "load"} records for run ${run}${label ? ` (${label})` : ""}.`} empty={!exporting} detail="Open that run’s Logs."
     action={{ label: exporting ? "Refresh selection" : "Retry", onClick: retry }} />;
 }
 
-function RecordsFailure({ failure, metadata, exporting, stale, retry }: {
+function RecordsFailure({ failure, metadata, exporting, retry }: {
   failure: NonNullable<DailyRecordsViewModel["snapshot"]["failure"]>; metadata: DailyRecordsViewModel["metadata"];
-  exporting?: boolean; stale: boolean; retry: () => void;
+  exporting?: boolean; retry: () => void;
 }) {
-  if (failure.kind === "unreadable") return <UnreadableRecordsFailure failure={failure} metadata={metadata} exporting={exporting} stale={stale} retry={retry} />;
+  if (failure.kind === "unreadable") return <UnreadableRecordsFailure failure={failure} metadata={metadata} exporting={exporting} retry={retry} />;
   const { sentence, action } = failureText(failure, exporting === true);
   if (exporting && failure.kind !== "stale") return <Notice tone="warning" title={sentence} />;
-  return <FailureNotice empty={!stale} className={stale ? undefined : "min-h-[calc(100vh-14rem)]"} sentence={sentence} action={action === undefined ? undefined : { label: action, onClick: retry }} />;
+  return <FailureNotice empty={!exporting} className={exporting ? undefined : "min-h-[calc(100vh-14rem)]"} sentence={sentence} action={action === undefined ? undefined : { label: action, onClick: retry }} />;
 }
 
 export function DailyRecords({ onOpenRun }: { onOpenRun?: OpenRun }) {
@@ -233,9 +233,9 @@ export function DailyRecords({ onOpenRun }: { onOpenRun?: OpenRun }) {
   return <section ref={section} tabIndex={-1} aria-label="Daily records" className="hub-sheets-library settings-compact-page ds-table-list !gap-3 min-w-0 scroll-mt-4">
     <RecordsToolbar model={model} />
     {!valid && <FailureNotice sentence={query.from && query.to ? "Select up to 31 consecutive days in order." : "Choose both dates."} />}
-    {snapshot.failure && <RecordsFailure failure={snapshot.failure} metadata={metadata} stale={snapshot.value !== undefined && snapshot.value !== null} retry={retry} />}
-    {snapshot.exportFailure && <RecordsFailure failure={snapshot.exportFailure} metadata={metadata} exporting stale retry={retry} />}
+    {snapshot.failure && <RecordsFailure failure={snapshot.failure} metadata={metadata} retry={retry} />}
+    {snapshot.exportFailure && <RecordsFailure failure={snapshot.exportFailure} metadata={metadata} exporting retry={retry} />}
     {snapshot.exporting && <p role="status" className="sr-only">Preparing download…</p>}
-    {snapshot.value ? <RecordsTable model={model} value={snapshot.value} onOpenRun={onOpenRun} /> : snapshot.loading && <RecordsSkeleton />}
+    {!snapshot.failure && (snapshot.value ? <RecordsTable model={model} value={snapshot.value} onOpenRun={onOpenRun} /> : snapshot.loading && <RecordsSkeleton />)}
   </section>;
 }

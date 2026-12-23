@@ -361,6 +361,7 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
     assert.doesNotMatch(host.querySelector('[role="alert"]')?.textContent ?? '', /Synthetic person|001234/u);
     assert.equal(downloads.mock.calls.length, 0);
     assert.equal(host.querySelector('[aria-label="Loading records"]') === null, state !== "loading");
+    assert.equal(host.querySelector('[aria-label="Daily record worksheet"]') !== null, state === "paged" || state.includes("export"));
     await verifyPageState();
     await verifyStaleState();
     await verifyUnreadableState();
