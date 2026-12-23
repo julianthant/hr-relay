@@ -112,3 +112,32 @@ it("offers no Retry before the scan publishes its reading, and shows the review 
   await vi.waitFor(() => assert.equal(host.querySelectorAll("[data-review-record-id]").length, 2));
   assert.doesNotMatch(host.textContent ?? "", /This run has no review to show/u);
 });
+
+it("offers no Retry for a run whose detail offers no review", async () => {
+  const parent = parentRow();
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async input => Response.json(String(input).endsWith("/review")
+    ? { section: "review", payload: ocrReviewPageFixture(parent.row.runId) } : { ...detail(parent), availableSections: ["logs"] }) });
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root?.render(createElement(DashboardClientProvider, { client, children: createElement(RunReview, { selection: parent }) })));
+  await vi.waitFor(() => assert.match(host.textContent ?? "", /This run has no review to show\./u));
+  assert.equal([...host.querySelectorAll("button")].some(candidate => candidate.textContent === "Retry"), false);
+});
+
+it("keeps Retry while the run is ahead of its row, and shows the review once the row arrives", async () => {
+  let shown = parentRow(1);
+  const ahead = parentRow(2);
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async input => Response.json(
+    String(input).endsWith("/review") ? { section: "review", payload: ocrReviewPageFixture(ahead.row.runId) } : detail(ahead)) });
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  const render = () => createElement(DashboardClientProvider, { client, children: createElement(RunReview, { selection: shown }) });
+  await act(async () => root?.render(render()));
+  await vi.waitFor(() => assert.ok(button(host, "Retry")));
+  assert.match(host.textContent ?? "", /Couldn't load the review\./u);
+  shown = ahead;
+  await act(async () => root?.render(render()));
+  await vi.waitFor(() => assert.equal(host.querySelectorAll("[data-review-record-id]").length, 2));
+});

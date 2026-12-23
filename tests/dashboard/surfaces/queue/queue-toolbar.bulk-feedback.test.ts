@@ -97,7 +97,8 @@ it("wraps the person and the reason of a result instead of cutting them", async 
   try {
     await act(async () => root.render(createElement(BulkCommandFeedback, { bulkOutcome, reviewing: true, onReviewed: () => undefined, onSelectRun: () => undefined })));
     const row = document.querySelector("[data-queue-bulk-result] button");
-    assert.ok(row?.textContent?.includes(reason));
+    assert.ok(row);
+    assert.ok((row.textContent ?? "").includes(reason));
     const texts = [...row.children].slice(1);
     assert.equal(texts.length, 2);
     assert.equal(texts.some(text => text.classList.contains("truncate")), false);
