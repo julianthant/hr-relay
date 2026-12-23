@@ -27,8 +27,8 @@ function RecordDates({ model }: { model: DailyRecordsViewModel }) {
   return <>
     <ChoicePicker hideLabel label="Dates" className="min-w-[136px]" value={value} options={options} onChange={choose} />
     {draft && <div role="group" aria-label="Custom dates" className="record-dates flex items-center gap-2">
-      <DateInput label={{ text: "Start", inline: true }} value={draft.from} range={range} onChange={from => edit({ ...draft, from })} />
-      <DateInput label={{ text: "End", inline: true }} value={draft.to} range={range} onChange={to => edit({ ...draft, to })} />
+      <DateInput name="from" label={{ text: "Start", inline: true }} value={draft.from} range={range} onChange={from => edit({ ...draft, from })} />
+      <DateInput name="to" label={{ text: "End", inline: true }} value={draft.to} range={range} onChange={to => edit({ ...draft, to })} />
     </div>}
     {draft && <p role="status" className={problem ? "order-last m-0 basis-full text-[12px] leading-4 text-ui-secondary" : "sr-only"}>{problem}</p>}
   </>;
@@ -197,7 +197,7 @@ function RecordsTable({ model, value, onOpenRun }: { model: DailyRecordsViewMode
 }
 
 function RecordsSkeleton() {
-  return <LoadingRegion label="Loading records"><div aria-hidden className="ds-table-list-frame">
+  return <LoadingRegion label="Loading records"><span className="sr-only">Loading records…</span><div aria-hidden className="ds-table-list-frame">
     {Array.from({ length: 8 }, (_, row) => <div key={row} className="flex h-[41px] items-center gap-8 border-b border-ui-stroke px-4 text-control last:border-b-0">
       <SkeletonText className={row % 2 ? "w-1/4" : "w-1/3"} /><SkeletonText className="w-1/5" /><SkeletonText className="ml-auto w-16" /></div>)}
   </div></LoadingRegion>;

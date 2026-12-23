@@ -5,7 +5,7 @@ import { BareButton, Calendar, IconButton, Tooltip } from "../../ds/ui.js";
 import { dsFocus } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel,
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuItemCopy, DropdownMenuLabel,
   DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from "../../ds/primitives/dropdown-menu.js";
 import { DropdownMenuCheckboxItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "../../ds/primitives/dropdown-menu-selection.js";
@@ -77,7 +77,7 @@ function StatusMenu({ active, counts, onFilter }: Readonly<{ active: readonly St
 function AttentionToggle({ sort, order, onSort }: SortProps) {
   const on = sort === "attention";
   return <DropdownMenuCheckboxItem closeOnClick={false} className="queue-options-toggle" checked={on} onCheckedChange={checked => onSort(checked ? "attention" : order, order)}>
-    Attention first
+    <DropdownMenuItemCopy title="Attention first" />
     <span aria-hidden className="ds-switch-row queue-options-switch"><span className={cn("ds-switch-control inline-flex items-center rounded-full", on && "ds-switch-control-checked")}><span className={cn("ds-switch-thumb rounded-full", on && "ds-switch-thumb-checked")} /></span></span>
   </DropdownMenuCheckboxItem>;
 }

@@ -1927,11 +1927,11 @@ body[data-demo-theme="light"] {
 .ds-calendar .calendar__header-cell,
 .ds-calendar .range-calendar__header-cell { height: 20px; padding: 0; font-size: 11px; line-height: 16px; font-weight: 400; color: var(--ui-muted); }
 .ds-calendar .calendar__cell { width: 32px; height: 32px; aspect-ratio: auto; border-radius: 8px; font-size: 13px; line-height: 20px; font-weight: 400; }
-.ds-calendar .range-calendar__cell { --ds-range-start: 0px; --ds-range-end: 0px; height: 28px; margin: 1px 0; border-radius: var(--ds-range-start) var(--ds-range-end) var(--ds-range-end) var(--ds-range-start); transition: background-color var(--ds-dur-1) var(--ds-ease-out); }
+.ds-calendar .range-calendar__cell { --range-start: 0px; --range-end: 0px; height: 28px; margin: 1px 0; border-radius: var(--range-start) var(--range-end) var(--range-end) var(--range-start); transition: background-color var(--ds-dur-1) var(--ds-ease-out); }
 .ds-calendar .range-calendar__cell-button { position: relative; width: 100%; height: 28px; aspect-ratio: auto; border-radius: 8px; font-size: 13px; line-height: 18px; font-weight: 400; font-variant-numeric: tabular-nums; transition: background-color var(--ds-dur-1) var(--ds-ease-out), color var(--ds-dur-1) var(--ds-ease-out); }
-.ds-calendar .range-calendar__cell[data-selected="true"]:not([data-outside-month="true"]) { border-radius: var(--ds-range-start) var(--ds-range-end) var(--ds-range-end) var(--ds-range-start); background: var(--ds-accent-quiet); }
-.ds-calendar .range-calendar__cell:is([data-selection-start="true"], td:first-child > *, td:has(> [data-outside-month="true"]) + td > *) { --ds-range-start: 8px; }
-.ds-calendar .range-calendar__cell:is([data-selection-end="true"], td:last-child > *, td:has(+ td > [data-outside-month="true"]) > *) { --ds-range-end: 8px; }
+.ds-calendar .range-calendar__cell[data-selected="true"]:not([data-outside-month="true"]) { border-radius: var(--range-start) var(--range-end) var(--range-end) var(--range-start); background: var(--ds-accent-quiet); }
+.ds-calendar .range-calendar__cell:is([data-selection-start="true"], td:first-child > *, td:has(> [data-outside-month="true"]) + td > *) { --range-start: 8px; }
+.ds-calendar .range-calendar__cell:is([data-selection-end="true"], td:last-child > *, td:has(+ td > [data-outside-month="true"]) > *) { --range-end: 8px; }
 .ds-calendar .range-calendar__cell-button[data-selected="true"] { font-weight: 500; }
 .ds-calendar .range-calendar__cell[data-today="true"] .range-calendar__cell-button:not([data-selected="true"]) { background: transparent; }
 .ds-calendar .calendar__cell[data-today="true"]:not([data-selected="true"]),

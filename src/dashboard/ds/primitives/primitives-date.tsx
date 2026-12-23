@@ -27,7 +27,7 @@ function useFocusRestore(target: RefObject<HTMLElement | null>): (restore: boole
 }
 
 function DateSegments() {
-  return <DateField.Input>{segment => <DateField.Segment segment={segment} />}</DateField.Input>;
+  return <DateField.Input className="ds-date-segments">{segment => <DateField.Segment segment={segment} />}</DateField.Input>;
 }
 
 function DateSuffixTrigger(props: ComponentProps<typeof HeroDatePicker.Trigger>) {

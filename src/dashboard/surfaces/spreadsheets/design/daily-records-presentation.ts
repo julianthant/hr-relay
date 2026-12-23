@@ -9,7 +9,7 @@ import { formatCalendarDate, formatDay, formatDayTime } from "../../../lib/date-
 type Dates = { from: string; to: string };
 type Coverage = DailyRecordsWire["coverage"];
 
-export const FIRST_RECORD_DATE = "2000-01-01";
+const FIRST_RECORD_DATE = "2000-01-01";
 
 export const RESULT_STATUS: Readonly<Record<DailyRecord["outcome"], DsStatus>> = Object.freeze({
   pending: "queued", completed: "verifiedDone", failed: "failed", cancelled: "cancelled", rejected: "cancelled", preview: "queued",
@@ -45,8 +45,7 @@ function customDatesProblem({ from, to }: Dates, today: string, firstDay: string
   if (to > today) return "End is after today.";
   if (from !== "" && from < firstDay) return `Records start ${formatCalendarDate(firstDay)}.`;
   if (from === "" || to === "") return undefined;
-  if (to < from) return "End is before Start.";
-  return DailyRecordsSelectionSchema.safeParse({ from, to }).success ? undefined : "Choose up to 31 days.";
+  return DailyRecordsSelectionSchema.safeParse({ from, to }).error?.issues[0]?.message;
 }
 export function useRecordDates({ query: { from, to }, today, metadata, change, showToday }: DailyRecordsViewModel) {
   const firstDay = metadata?.coverage.firstDay ?? FIRST_RECORD_DATE;
