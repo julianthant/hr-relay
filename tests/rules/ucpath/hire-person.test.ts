@@ -28,7 +28,7 @@ describe("hire person", () => {
   });
 
   it("keeps two people with one name apart by birth date", () => {
-    assert.equal(mayBeSameHirePerson(hire, evidence(other({ dob: "1999-02-03", ssn: null }), true)), false);
+    assert.equal(mayBeSameHirePerson(hire, evidence(other({ dob: hire.employee.dob.replace(/\d$/u, "9"), ssn: null }), true)), false);
   });
 
   it.each([[true, true], [false, false], [undefined, true]])("without a checkpoint and with name match %s decides %s", (nameMatches, expected) => {

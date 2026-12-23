@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { createOnboardingWriteWorld } from "../../support/helpers/backend/onboarding-write-world.js";
+import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
+import { workflowModuleOf } from "../../../src/backend/app/registries/workflow-registry.js";
 import { EidSchema } from "../../../src/rules/identity/ids.js";
 
 const world = createOnboardingWriteWorld();
@@ -13,6 +15,11 @@ const corrected = (h: Harness) => ({ ...h.example, email: "corrected@example.tes
 const concurrentEmplId = EidSchema.parse("10000001");
 
 describe("one hire Submit per person", () => {
+  it("keeps every hire parked after Not saved", () => {
+    const entries = descriptorRuntimeNodes(workflowModuleOf("onboarding").descriptor).filter(node => node.kind === "transaction" && node.commit.uses.id === "ucpath/create-hire");
+    assert.deepEqual(entries.map(node => "onAbsence" in node ? node.onAbsence : undefined), ["stay-parked", "stay-parked"]);
+  });
+
   it("submits a normal first hire exactly once", async () => {
     const h = await world.harness({}, {});
     await h.run();
