@@ -1,16 +1,24 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement, type ReactNode } from "react";
+import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { PageHeading, PageRowHeader, TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
-import { MacWindow } from "../../../../src/dashboard/surfaces/shell/mac-window.js";
+import { DashboardApp } from "../../../../src/dashboard/app/dashboard-app.js";
+import { createDashboardClient, type DashboardClient } from "../../../../src/dashboard/client/index.js";
+import { TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
+import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
+import { createPersonPreferences } from "../../../../src/dashboard/state/person-preferences-model.js";
+import { MacWindowControls } from "../../../../src/dashboard/surfaces/shell/mac-window.js";
 import { inMacWindow } from "../../../../src/dashboard/surfaces/shell/mac-window-model.js";
+import { createFixtureBff } from "../../../support/helpers/dashboard/fixture-bff.js";
+import { FIXTURE_DAY_WIRE } from "../../../support/helpers/dashboard/mock-world/fixture-queue.js";
+import { MOCK_WORKFLOW_COMPOSITION } from "../../../support/helpers/dashboard/mock-world/workflow-composition.js";
 
 const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/150.0.0.0 Electron/45.5.0 Safari/537.36";
 const BROWSER = MAC.replace("Electron/45.5.0 ", "");
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+Element.prototype.scrollIntoView = () => {};
 
 let root: Root | undefined;
 let history: EventTarget & { canGoBack: boolean; canGoForward: boolean };
@@ -24,26 +32,37 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
   document.body.replaceChildren();
+  localStorage.clear();
+  window.history.replaceState(null, "", "/");
   Reflect.deleteProperty(window, "navigation");
   vi.restoreAllMocks();
 });
 
-async function open(agent: string, page: ReactNode, { collapsed = false, railCovered = false } = {}) {
+async function openDashboard(agent: string) {
   vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(agent);
-  const setCollapsed = vi.fn();
+  const { app } = createFixtureBff();
+  const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
+  const client: DashboardClient = { ...transport, subscribeDay: input => {
+    queueMicrotask(() => {
+      input.onDay(FIXTURE_DAY_WIRE);
+      input.onState({ state: "live" });
+    });
+    return { select() {}, close: () => undefined };
+  } };
+  window.history.replaceState(null, "", `/?day=${FIXTURE_DAY_WIRE.day}`);
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  const frame = createElement(MacWindow, { collapse: [collapsed, setCollapsed], railCovered, children: createElement("main", null, page) });
-  await act(async () => root?.render(createElement(TooltipProvider, { children: frame })));
-  return setCollapsed;
+  const dashboard = createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION, previewPreferences: createPersonPreferences("preview") });
+  await act(async () => root?.render(createElement(DashboardClientProvider, { client, children: dashboard })));
+  await vi.waitFor(() => assert(document.querySelector(".workspace-rail")));
 }
 
+const labels = (area: string) => [...document.querySelectorAll(`${area} button`)].map(button => button.getAttribute("aria-label"));
+
 const button = (label: string) => {
-  const found = document.querySelector<HTMLButtonElement>(`.window-row button[aria-label="${label}"]`);
+  const found = document.querySelector<HTMLButtonElement>(`.window-controls button[aria-label="${label}"]`);
   assert(found, label);
   return found;
 };
-
-const heading = createElement(PageHeading, { title: "Analytics", description: "Last seven days", actions: createElement("button", null, "Export") });
 
 it.each([
   ["the Mac window", MAC, true],
@@ -53,34 +72,25 @@ it.each([
   assert.equal(inMacWindow(agent), expected);
 });
 
-it("puts a page's title and actions into the window row and keeps its description on the page", async () => {
-  await open(MAC, heading);
-  assert.equal(document.querySelector(".window-row-title h1, .window-row-title h2")?.textContent, "Analytics");
-  assert.equal(document.querySelector(".window-row-actions")?.textContent, "Export");
-  assert.equal(document.querySelector("main")?.textContent, "Last seven days");
-});
-
-it("keeps the page heading and a labelled header in the page in a browser", async () => {
-  const queue = createElement(PageRowHeader, { label: "Queue header", className: "queue-header", title: createElement("h2", null, "Person Lookup"), actions: createElement("button", null, "Start run") });
-  await open(BROWSER, [createElement("div", { key: "heading" }, heading), createElement("div", { key: "queue" }, queue)]);
-  assert.equal(document.querySelector(".window-row"), null);
-  assert.equal(document.querySelector("main .ds-page-heading")?.textContent?.includes("Analytics"), true);
-  assert.equal(document.querySelector('main header[aria-label="Queue header"]')?.textContent, "Person LookupStart run");
-});
-
-it("collapses the sidebar from the row and rests while Settings covers it", async () => {
-  const setCollapsed = await open(MAC, heading);
+it("puts the sidebar toggle, Back and Forward beside the window buttons and collapses the sidebar from there", async () => {
+  await openDashboard(MAC);
+  assert.deepEqual(labels(".window-controls"), ["Collapse sidebar", "Back", "Forward"]);
+  assert.equal(labels(".workspace-rail-header").includes("Collapse sidebar"), false);
   await act(async () => button("Collapse sidebar").click());
-  expect(setCollapsed).toHaveBeenCalledWith(true);
-  await act(async () => root?.unmount());
-  await open(MAC, heading, { collapsed: true, railCovered: true });
-  assert.equal(button("Expand sidebar").disabled, true);
-  assert.equal(document.querySelector(".window-row")?.hasAttribute("data-collapsed"), false);
+  assert.deepEqual(labels(".window-controls"), ["Expand sidebar", "Back", "Forward"]);
+  assert.equal(document.querySelector(".workspace-rail")?.hasAttribute("data-collapsed"), true);
+});
+
+it("keeps the toggle in the sidebar header in a browser", async () => {
+  await openDashboard(BROWSER);
+  assert.equal(document.querySelector(".window-controls"), null);
+  assert.equal(labels(".workspace-rail-header")[0], "Collapse sidebar");
 });
 
 it("enables Back and Forward only while the history has that step", async () => {
   const back = vi.spyOn(window.history, "back").mockImplementation(() => undefined);
-  await open(MAC, heading);
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root?.render(createElement(TooltipProvider, { children: createElement(MacWindowControls, { children: null }) })));
   assert.equal(button("Back").disabled, true);
   assert.equal(button("Forward").disabled, true);
   history.canGoBack = true;
