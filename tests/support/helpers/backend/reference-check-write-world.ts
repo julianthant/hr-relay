@@ -60,10 +60,11 @@ function reviewActions({ database, clock, execution, h, descriptor, resolve }: A
     return execution.kernel.execute(resolution.request);
   };
 
-  const approveIdentity = (run: RunRecord, eid: string, chosenFrom: "checked" | "name-search" | "manual") => {
+  const answerIdentity = (run: RunRecord, answer: Readonly<{ decision: "approved"; eid: string; chosenFrom: "checked" | "name-search" | "manual" }>
+    | Readonly<{ decision: "rejected"; reason: string }>) => {
     const comparison = database.authority.runCheckpoints.latest(descriptor.id, current(run).envelope.itemId, "comparison");
     assert.ok(comparison);
-    const approval = IdentityApprovalResultSchema.parse({ decision: "approved", eid, chosenFrom, evidenceDigest: MatchIdentityOutputSchema.parse(comparison.output.value).evidenceDigest });
+    const approval = IdentityApprovalResultSchema.parse({ ...answer, evidenceDigest: MatchIdentityOutputSchema.parse(comparison.output.value).evidenceDigest });
     return command(run, { source: "dashboard", family: "gate", type: "resolve-gate", target: { runId: run.envelope.runId, gateId: "identity-approval", expectedVersion: current(run).version },
       payload: { result: { schemaHash: deriveSchemaHash(IdentityApprovalResultSchema, "output"), value: approval } } });
   };
@@ -83,7 +84,7 @@ function reviewActions({ database, clock, execution, h, descriptor, resolve }: A
   const gateDeps = { runReader: reader, authority: { listGateResults: (runId: string) => database.authority.gateResults.listByRun(runId) },
     projection: { queueSurface: () => ({ actions: [CANCEL_ROW_ACTION] }) },
     canonical: { reader, database, descriptors: { resolve } } } as unknown as RunDetailQueryDeps;
-  return { current, continueAnyway, approveIdentity, cancel, retry, answerSaved, answerNotSaved, events, checkLines, nodeSpans, gateDeps };
+  return { current, continueAnyway, answerIdentity, cancel, retry, answerSaved, answerNotSaved, events, checkLines, nodeSpans, gateDeps };
 }
 
 async function prepareWrite(world: ReturnType<typeof createRunExecutorTestWorld>, descriptor: AnyWorkflowDescriptor,
