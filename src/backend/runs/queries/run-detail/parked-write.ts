@@ -95,11 +95,12 @@ function parkedEvent({ deps, authority, intent, runId, lifecycle }: ParkedSource
 }
 
 type TransactionNode = Extract<RuntimeFlowNode, { kind: "transaction" }>;
+type ParkedIntent = Extract<WriteIntentRecord, { status: "parked" }>;
 
-const preparedBy = (authority: RunRecord, intent: WriteIntentRecord, node: TransactionNode) =>
+const preparedBy = (authority: RunRecord, intent: ParkedIntent, node: TransactionNode) =>
   intent.bindingProof.afterPrepareSpanPath === `${authority.envelope.traceId}/${node.id}/prepare`;
 
-function savedStaysParked(authority: RunRecord, intent: Extract<WriteIntentRecord, { status: "parked" }>,
+function savedStaysParked(authority: RunRecord, intent: ParkedIntent,
   transactions: readonly TransactionNode[]) {
   return !transactions.some(node => preparedBy(authority, intent, node)
     && savedAnswerFenceRefusal({ writeSafety: node.commit.uses.writeSafety, intent, probePolicy: node.probePolicy,
