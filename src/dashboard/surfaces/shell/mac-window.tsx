@@ -11,7 +11,9 @@ import { useHistorySteps, useSidebarPeek } from "./mac-window-model.js";
 import { statusCount, workflowStatusCounts, type WorkflowCountWire } from "./shell-model.js";
 import { workflowNavigationGroups } from "./workflow-rail-model.js";
 
-export function RailButton({ label, icon: Icon, side = "right", ...button }: { label: string; icon: LucideIcon; side?: "right" | "bottom" } & Omit<ComponentProps<typeof IconButton>, "label" | "icon">) {
+type RailButtonProps = { label: string; icon: LucideIcon; side?: "right" | "bottom" } & Omit<ComponentProps<typeof IconButton>, "label" | "icon">;
+
+export function RailButton({ label, icon: Icon, side = "right", ...button }: RailButtonProps) {
   return <Tooltip side={side} content={label}><IconButton {...button} variant="ghost" size="sm" label={label} title="" icon={<Icon aria-hidden className="size-4" />} /></Tooltip>;
 }
 

@@ -12,7 +12,8 @@ interface DashboardWindowOptions {
 export function noticePage(title: string, detail: string): string {
   const escape = (text: string) => text.replace(/[&<>"]/gu, character => `&#${String(character.charCodeAt(0))};`);
   return `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><meta charset="utf-8"><title>Relay</title>
-<body style="font:14px system-ui;margin:68px 40px 40px;max-width:640px"><div style="position:fixed;inset:0 0 auto;height:56px;-webkit-app-region:drag"></div><h1 style="font-size:18px">${escape(title)}</h1>
+<body style="font:14px system-ui;margin:68px 40px 40px;max-width:640px"><div style="position:fixed;inset:0 0 auto;height:56px;-webkit-app-region:drag"></div>
+<h1 style="font-size:18px">${escape(title)}</h1>
 <p style="white-space:pre-wrap">${escape(detail)}</p></body>`)}`;
 }
 
