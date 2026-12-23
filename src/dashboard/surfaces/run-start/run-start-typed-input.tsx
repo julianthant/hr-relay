@@ -4,7 +4,7 @@ import { startTransition, useId } from "react";
 import type { InputRunSurface, TypedDateControl, TypedInputDraft } from "../../../models/workflow/ingress.js";
 import { cn } from "../../lib/class-names.js";
 import { DateInput, IconButton, Textarea } from "../../ds/ui.js";
-import { dsIcon } from "../../ds/theme/tokens.js";
+import { dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow, RunSection } from "../../ds/primitives/run-list.js";
 import { RunChoice, RunSwitchRow } from "./run-launch-layout.js";
@@ -70,7 +70,7 @@ function ParsedInput({ preview, editable, locked, onRemove }: {
 }) {
   if (preview.entries.length === 0) return null;
   return <RunList title="Parsed input" label="Parsed input" aside={`${preview.entries.length} ${preview.entries.length === 1 ? "run" : "runs"}`}>
-    {preview.entries.map(entry => <RunListRow key={entry.index} title={<span className={cn("font-mono", refusedEntry(preview, entry.index) && "text-ui-danger")}>{entry.sourceText}</span>}>
+    {preview.entries.map(entry => <RunListRow key={entry.index} title={<span className={cn(dsText.nums, refusedEntry(preview, entry.index) && "text-ui-danger")}>{entry.sourceText}</span>}>
       {preview.problem !== null && preview.refusedIndexes?.includes(entry.index) === true && <span className="flex items-center gap-2 text-body text-ui-secondary"><CircleAlert aria-hidden className={`${dsIcon.md} text-ui-danger`} />Not valid</span>}
       {editable && <IconButton size="xs" label={`Remove ${entry.sourceText}`} disabled={locked} icon={<X aria-hidden className={dsIcon.md} />} onClick={() => onRemove(entry.index)} />}
     </RunListRow>)}
