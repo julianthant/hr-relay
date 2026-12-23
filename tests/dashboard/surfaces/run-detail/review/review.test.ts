@@ -68,3 +68,12 @@ it("marks an unconfirmed card and identifies each blocking record beside the dis
   expect(markup).toContain("Record 1 · Page 3: No UCPath match");
   expect(markup).not.toContain("Page 3 · Example, Avery");
 });
+
+it("says what is wrong at the field as well as beside the record", () => {
+  const view: RecordReviewProps = { runId: "synthetic-run", subject: "Synthetic document", readOnly: false, discarded: false, approval: { selectedCount: 1 },
+    cards: [{ name: "Example, Avery", pages: [], record: { id: "synthetic-record", page: 1, kind: "emergency-contact", selected: true, warnings: ["Cell Phone is illegible"],
+      fields: [{ key: "contact.cellPhone", label: "Cell Phone", value: "", problem: "Illegible" }] } }] };
+  const markup = renderToStaticMarkup(createElement(RecordReview, view));
+  expect(markup).toContain("Cell Phone is illegible");
+  expect(markup).toContain(">Illegible</span>");
+});

@@ -90,6 +90,16 @@ it("names why an unasserted record's identity is not confirmed and lists it as a
   assert.equal(confirmed.record.unconfirmed, undefined);
 });
 
+it("marks blocking and illegible answers at their field", () => {
+  const page = ocrReviewPageFixture();
+  assert.ok(page.ocr);
+  const { fields } = page.ocr.revision.records[0];
+  const [blocking, illegible] = fields.answers.map(answer => answer.path);
+  Object.assign(fields, { blockingPaths: [blocking], answers: fields.answers.map(answer => answer.path === illegible ? { state: "absent", path: illegible, reason: "illegible" } : answer) });
+  const problems = ocrReviewCards(page, () => "/source")[0].record.fields.filter(field => field.problem !== undefined);
+  assert.deepEqual(problems.map(field => [field.key, field.problem]), [[blocking, "Needs review"], [illegible, "Illegible"]]);
+});
+
 it.each(["explicit", "same-as-employee"] as const)("keeps the reviewed %s address on a phone-only correction and reopen", kind => {
   const page = ocrReviewPageFixture();
   assert.ok(page.ocr);

@@ -4,9 +4,11 @@ import type { RecordReviewCard } from "./review-record-model.js";
 
 const HEADING = "[data-ocr-review-heading]";
 
-function focusRecord(body: HTMLElement | null, id: string | undefined, selector: string, preventScroll = false): void {
+function focusRecord(body: HTMLElement | null, id: string | undefined, selector: string, keepScroll = false): void {
   const card = [...body?.querySelectorAll<HTMLElement>("[data-review-record-id]") ?? []].find(node => node.dataset.reviewRecordId === id);
-  card?.querySelector<HTMLElement>(selector)?.focus({ preventScroll });
+  const target = card?.querySelector<HTMLElement>(selector);
+  target?.focus({ preventScroll: true });
+  if (body !== null && card !== undefined && target && !keepScroll) body.scrollTop = card.offsetTop;
 }
 
 export function refocusRecord(review: HTMLElement | null, id: string | undefined): void {

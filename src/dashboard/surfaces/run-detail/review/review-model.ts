@@ -47,11 +47,16 @@ function fieldLabel(spec: OcrFieldSpec): string {
   return canonical?.label ?? localLabel[0].toUpperCase() + localLabel.slice(1);
 }
 
+function fieldProblem(answer: Answer, blockingPaths: readonly string[]): string | undefined {
+  if (blockingPaths.includes(answer.path)) return "Needs review";
+  return answer.state === "absent" && answer.reason === "illegible" ? "Illegible" : undefined;
+}
+
 function reviewField(spec: OcrFieldSpec, record: RevisionRecord, draft: FieldValues | undefined): ReviewField {
   const answer = record.fields.answers.find(candidate => candidate.path === spec.path);
   if (answer === undefined) throw new Error("RUN_REVIEW_FIELD_UNAVAILABLE");
   const assertedEid = spec.canonicalFieldId === "eid" && record.assertedEid !== null ? record.assertedEid : undefined;
-  return { key: spec.path, label: fieldLabel(spec), section: spec.path.startsWith("contact.") ? "Emergency Information" : "Employee", kind: fieldKind(spec),
+  return { key: spec.path, label: fieldLabel(spec), section: spec.path.startsWith("contact.") ? "Emergency Information" : "Employee", kind: fieldKind(spec), problem: fieldProblem(answer, record.fields.blockingPaths),
     readOnly: answer.state === "absent" && answer.reason === "not-on-form", value: draft?.[spec.path] ?? assertedEid ?? answerText(answer) };
 }
 

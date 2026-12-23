@@ -21,6 +21,7 @@ afterEach(async () => {
   root = undefined;
   document.body.replaceChildren();
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -28,8 +29,8 @@ const view = (selectionHeld: boolean): RecordReviewProps => ({ runId: "synthetic
   approval: { selectedCount: 2 }, cards: ["first", "second"].map(id => ({ name: `Example, ${id}`, pages: [], selectionHeld,
     record: { id, page: 1, kind: "emergency-contact", selected: true, warnings: [], fields: [{ key: "contact.name", label: "Full Name", value: "Example" }] } })) });
 
-async function show(selectionHeld: boolean) {
-  await act(async () => root?.render(createElement(RecordReview, view(selectionHeld))));
+async function show(selectionHeld: boolean, requestedFocus?: string) {
+  await act(async () => root?.render(createElement(RecordReview, { ...view(selectionHeld), requestedFocus })));
   await act(async () => vi.advanceTimersByTimeAsync(20));
 }
 
@@ -61,4 +62,15 @@ it.each([{ change: "starts", held: false }, { change: "ends", held: true }])("le
   await act(async () => second(FIELD).focus());
   await show(!held);
   assert.equal(document.activeElement === second(FIELD), true);
+});
+
+it("brings a requested record to the top of the list and leaves the list in place otherwise", async () => {
+  vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockReturnValue(640);
+  const second = await mount(false);
+  const list = second(HEADING).closest<HTMLElement>('[aria-label="Record review cards"]');
+  assert.ok(list);
+  assert.equal(list.scrollTop, 0);
+  await show(false, "second");
+  assert.equal(document.activeElement === second(HEADING), true);
+  assert.equal(list.scrollTop, 640);
 });

@@ -30,7 +30,7 @@ function ReviewReadFailed({ refusal, onReread }: { refusal?: string; onReread: (
 function renderNotices(resource: OcrEditor) {
   const recover = resource.check ?? resource.reload, { repairRecordId } = resource;
   return <>
-    {resource.state === "failed" ? <ReviewReadFailed refusal={resource.refusal} onReread={resource.reread} /> : resource.state === "loading" ? <Badge tone="neutral">Refreshing</Badge> : undefined}
+    {resource.state === "failed" && <ReviewReadFailed refusal={resource.refusal} onReread={resource.reread} />}
     {resource.feedback && <Notice tone="warning" title={resource.feedback} />}
     {resource.feedback && recover && <Button variant="secondary" className="self-start" onClick={event => {
       recover();
@@ -58,6 +58,7 @@ export function RunReview({ selection, focus }: { selection: LogSelection; focus
         disposition: resource.readOnly ? card.disposition : discarded ? { label: "Discarded", tone: "neutral" } : undefined }))}
       disabled={resource.disabled} actionsDisabled={resource.actionsDisabled} focusId={focus?.recordId}
       approval={approval} actions={reviewActions(resource, cards, resource.page?.ocr)} />
+    {resource.state === "loading" && <Badge tone="neutral" className="absolute right-14 top-4">Refreshing</Badge>}
   </>;
 }
 
@@ -81,15 +82,15 @@ function ReviewFooter({ cards, approval, disabled, actions, refocus }: {
     act();
     refocus();
   };
-  return <footer className="flex shrink-0 flex-wrap items-center gap-3 border-t border-ui-stroke bg-ui-table px-3 py-3">
+  return <footer data-slot="dialog-footer" className="flex shrink-0 items-center gap-3 border-t border-ui-stroke bg-ui-table px-[var(--ds-dialog-pad)] py-3">
     {onApprove && <div className="min-w-0 flex-1 text-caption">
       <span className="text-ui-muted">{count} selected for approval</span>
       {error && <p role="status" className="m-0 mt-1 text-ui-warning">{error}</p>}
-      {blocked.length > 0 && <ul aria-label="Blocking records" className="m-0 mt-1 list-none space-y-0.5 p-0 text-ui-warning">
+      {blocked.length > 0 && <ul aria-label="Blocking records" className="m-0 mt-1 max-h-20 list-none space-y-0.5 overflow-y-auto p-0 text-ui-warning">
         {blocked.map(({ record, row, reasons }) => <li key={record.id}>Record {row} · Page {record.page}: {reasons.join(". ")}</li>)}
       </ul>}
     </div>}
-    <div className="ml-auto flex flex-wrap items-center gap-2">
+    <div className="ml-auto flex shrink-0 items-center gap-[var(--ds-dialog-footer-gap)]">
       {onDiscard && <Button disabled={disabled} onClick={settle(onDiscard)}>Discard</Button>}
       {onApprove && <Button variant="primary" disabled={disabled || count === 0 || Boolean(error)} onClick={settle(onApprove)}>Approve records</Button>}
     </div>
@@ -120,12 +121,13 @@ export function RecordReview({ runId, subject, cards, readOnly, discarded, appro
     event.preventDefault();
     restore();
     focus.refocus();
-  }} className="flex min-h-0 min-w-0 flex-1 flex-col text-ui-primary">
+  }} className={cn("-mx-[var(--ds-dialog-pad)] -mb-[var(--ds-dialog-body-pb)] mt-3 flex min-h-0 min-w-0 flex-1 flex-col border-t border-ui-stroke text-ui-primary",
+    "first:-mt-[var(--ds-dialog-body-pt)] first:border-t-0")}>
     {fullscreen && <ReviewSourcePreview key={`full:${fullscreen.record.id}`} recordId={`${runId}:${fullscreen.record.id}`}
       subject={subject} pages={fullscreen.pages} recordPage={fullscreen.record.page}
       fullscreen onFullscreenChange={() => focus.setFullscreen(undefined)}
       onPageChange={reviewPageChange(fullscreen.record, readOnly, onChange)} />}
-    <div ref={focus.body} aria-label="Record review cards" tabIndex={0} className={cn("min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto p-3", dsFocus, fullscreen && "hidden")}>
+    <div ref={focus.body} aria-label="Record review cards" tabIndex={0} className={cn("relative min-h-0 min-w-0 flex-1 scroll-pb-4 scroll-pt-24 divide-y divide-ui-stroke overflow-y-auto [container-type:size]", dsFocus, "-outline-offset-2", fullscreen && "hidden")}>
       {records.length === 0
         ? <div role="status" className="flex h-full items-center justify-center text-body text-ui-muted">No records extracted</div>
         : cards.slice(0, shown).map((card, index) => <ReviewRecordCard key={card.record.id} runId={runId} subject={subject} card={card} position={index + 1} flags={flags}
