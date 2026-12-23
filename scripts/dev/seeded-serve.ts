@@ -4,13 +4,15 @@ import { z } from "zod";
 import { defineSeededLaunch } from "../../src/models/config/define-runtime-isolation.js";
 import { runDevDashboard } from "./dashboard.js";
 
-const SeededServeArgumentsSchema = z.tuple([z.string().min(1), z.string().min(1), z.enum(["development", "staging"])]);
+const SeededServeArgumentsSchema = z.tuple([z.string().min(1), z.string().min(1), z.enum(["development", "staging"]),
+  z.literal("window").optional()]);
 
-const [bundle, binding, profile] = SeededServeArgumentsSchema.parse(process.argv.slice(2));
+const [bundle, binding, profile, window] = SeededServeArgumentsSchema.parse(process.argv.slice(2));
 const signals = new EventEmitter();
 const done = runDevDashboard({
   seeded: defineSeededLaunch(JSON.parse(binding)),
   profile, signals,
+  ...(window === undefined ? {} : { window: true }),
   webArgs: [join(process.cwd(), "node_modules/vite/bin/vite.js"), "preview",
     "--config", "vite.dashboard.config.ts", "--outDir", bundle],
 });

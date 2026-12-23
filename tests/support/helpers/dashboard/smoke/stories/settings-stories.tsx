@@ -140,13 +140,29 @@ const connection = (title: string, assistantAccess: AssistantAccessView, ready: 
   ...(play === undefined ? {} : { play }),
   story: { ready },
 });
+const KEY_FILE_REFUSED: AssistantAccessView = { mode: "api-key", apiKeyAvailable: false, apiKeyProblem: "CHATGPT_KEY_FILE_REFUSED" };
 const CONNECTION = {
   subscription: connection("Assistant on the subscription", { mode: "subscription", apiKeyAvailable: true }, 'input[value="subscription"]:checked'),
   "api-key": connection("Assistant on the API key", { mode: "api-key", apiKeyAvailable: true }, 'input[value="api-key"]:checked'),
-  "no-key-file": connection("Assistant without a usable API key file", { mode: "subscription", apiKeyAvailable: false }, '[title="No usable API key file."]'),
   unconfirmed: connection("A connection choice Relay could not confirm", { mode: "subscription", apiKeyAvailable: true }, 'text="Couldn’t confirm the change."',
     async page => { await page.getByText("API key", { exact: true }).click(); }),
-} satisfies Record<AssistantAccessView["mode"] | "no-key-file" | "unconfirmed", Story>;
+  "key-entry": connection("Assistant waiting for an API key", { mode: "subscription", apiKeyAvailable: false }, 'input[type="password"]',
+    async page => { await page.getByText("API key", { exact: true }).click(); }),
+  "key-refused": connection("An API key that did not work", { mode: "subscription", apiKeyAvailable: false }, 'text="This key did not work"', async page => {
+    await page.getByText("API key", { exact: true }).click();
+    await page.locator('input[type="password"]').fill("synthetic-story-key");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+  }),
+  "key-removal": connection("Removing the saved API key", { mode: "api-key", apiKeyAvailable: true }, 'text="Remove API key?"',
+    async page => { await page.getByRole("button", { name: "Remove", exact: true }).click(); }),
+  "key-file-refused": connection("A saved key file Relay cannot use", KEY_FILE_REFUSED, 'text="Relay cannot use the key file or its folder; remove the key"'),
+  "key-file-unused": connection("A key file Relay cannot use while on the subscription", { ...KEY_FILE_REFUSED, mode: "subscription" },
+    'text="Relay cannot use the API key file or its folder"'),
+  "key-not-removed": connection("An API key Relay could not remove", KEY_FILE_REFUSED, 'text=/Could not remove the key/', async page => {
+    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Remove", exact: true }).click();
+  }),
+} satisfies Record<AssistantAccessView["mode"] | "unconfirmed" | "key-entry" | "key-refused" | "key-removal" | "key-file-refused" | "key-file-unused" | "key-not-removed", Story>;
 
 const plan = (title: string, planUsage: PlanUsage, ready: string): Story => chatGpt(title, { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage }, ready);
 const PLAN = {
