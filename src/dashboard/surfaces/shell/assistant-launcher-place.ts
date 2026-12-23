@@ -67,6 +67,16 @@ function glideFrom(launcher: Launcher, [fromX, fromY]: Point): Animation | undef
     { duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)", composite: "add" });
 }
 
+function leavesPress(event: PointerEvent<Launcher>, [x, y]: Point): boolean {
+  const slack = event.pointerType === "touch" ? PRESS_SLACK.touch : PRESS_SLACK.mouse;
+  return Math.hypot(event.clientX - x, event.clientY - y) > slack;
+}
+
+function keyStep(event: KeyboardEvent<Launcher>): Point | "corner" | undefined {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  return KEY_STEPS[event.key];
+}
+
 function placeAfterKey(launcher: Launcher, step: Point | "corner"): Place {
   if (step === "corner") return;
   const [x, y] = spotOf(launcher);
@@ -104,8 +114,7 @@ export function createLauncherPlace(onHeld: (held: boolean) => void) {
       if (press?.id !== event.pointerId) return;
       const { grip, start } = press;
       follow(event.currentTarget, [event.clientX - grip[0], event.clientY - grip[1]]);
-      const slack = event.pointerType === "touch" ? PRESS_SLACK.touch : PRESS_SLACK.mouse;
-      if (dragged || Math.hypot(event.clientX - start[0], event.clientY - start[1]) <= slack) return;
+      if (dragged || !leavesPress(event, start)) return;
       dragged = true;
       onHeld(true);
     },
@@ -114,8 +123,8 @@ export function createLauncherPlace(onHeld: (held: boolean) => void) {
     },
     onPointerCancel(this: void, event: PointerEvent<Launcher>) { release(event, () => place); },
     onKeyDown(this: void, event: KeyboardEvent<Launcher>) {
-      const step = KEY_STEPS[event.key];
-      if (step === undefined || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const step = keyStep(event);
+      if (step === undefined) return;
       event.preventDefault();
       const launcher = event.currentTarget, from = spotOf(launcher);
       glide?.cancel();
