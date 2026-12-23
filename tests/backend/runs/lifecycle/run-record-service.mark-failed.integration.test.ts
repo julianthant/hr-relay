@@ -107,15 +107,14 @@ describe("Mark as failed on a waiting save", () => {
   it("reports the save as unresolved after the run ended, as Delete refuses it", async () => {
     const { harness, intent, target, events } = await lostSave();
     const { database, clock, kernel } = harness;
-    const { writeUnresolved } = operatorAuthority({ database, reader: sqliteRunReader(database, clock), descriptors: { resolve: () => writeFixtureDescriptor } });
-    assert.ok(writeUnresolved);
+    const authority = operatorAuthority({ database, reader: sqliteRunReader(database, clock), descriptors: { resolve: () => writeFixtureDescriptor } });
     assert.equal(kernel.execute(resolutionCommand("fail-read-back", target, {})).state, "applied");
     await harness.resume();
     const ended = assertEndedUnresolved(harness, intent, events);
-    assert.equal(writeUnresolved(WRITE_FIXTURE_RUN_ID), true);
+    assert.equal(authority.writeUnresolved?.(WRITE_FIXTURE_RUN_ID), true);
     const later = randomUUID();
     harness.enqueue(later, 2);
-    assert.equal(writeUnresolved(later), false);
+    assert.equal(authority.writeUnresolved?.(later), false);
     const refused = kernel.execute({ commandId: randomUUID(), requestedAt: WRITE_FIXTURE_NOW, requestedBy: "local-operator", source: "dashboard",
       family: "run", type: "delete", target: { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: ended.version } });
     assert.ok(refused.state === "rejected" && refused.code === "policy-refused", JSON.stringify(refused));

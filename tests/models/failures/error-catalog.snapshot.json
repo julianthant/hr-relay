@@ -328,6 +328,7 @@
   {"code":"PROFILE_BROWSER_SESSION_AHEAD","text":"The browser session is newer than the profile.","parameterKeys":[]},
   {"code":"PROFILE_CONNECTION_FAILED","text":"Could not connect to Relay. Check that it is running.","parameterKeys":[]},
   {"code":"PROFILE_CREDENTIAL_CONVERSION_REQUIRED","text":"This profile’s credentials must be fully replaced before sign-in can continue.","parameterKeys":[]},
+  {"code":"PROFILE_DELETION_SAVE_UNRESOLVED","text":"Your account can't be deleted while a save is unresolved.","parameterKeys":[]},
   {"code":"PROFILE_DETAILS_CHANGE_UNKNOWN","text":"Save unconfirmed. Check the saved value. Leave it if right.","parameterKeys":[]},
   {"code":"PROFILE_DISPLAY_NAME_REFUSED","text":"Use a first and last name that each start with a letter.","parameterKeys":[]},
   {"code":"PROFILE_DUO_REENROL_BUSY","text":"The new Duo setup can only switch in while idle. Try later.","parameterKeys":[]},

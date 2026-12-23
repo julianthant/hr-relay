@@ -249,9 +249,19 @@ async function signedInWithWaitingSave() {
   return { world, intent, runtime, active, context, stops, close };
 }
 
-it("refuses a sign-out over a waiting save before it holds admission, pauses a run or stops a worker", async () => {
+it("refuses account deletion over a waiting save before it holds admission, pauses a run or stops a worker", async () => {
   const f = await signedInWithWaitingSave();
   const { authority } = f.context.database;
+  const effects: string[] = [];
+  const deletion = {
+    close: async () => {
+      effects.push("log writer closed");
+    },
+    commit: () => {
+      effects.push("intent published");
+      return () => undefined;
+    },
+  };
   try {
     const config = authority.runtimeConfig.get();
     assert.ok(config);
@@ -260,14 +270,14 @@ it("refuses a sign-out over a waiting save before it holds admission, pauses a r
     assert.equal(authority.runs.enqueue(queued).state, "inserted");
     const before = authority.runs.get(queued.envelope.runId);
     for (const attempt of ["first", "second"]) {
-      await assert.rejects(f.runtime.logout.drainForLogout(f.active.token), { name: "ProfileSessionRefusedError", code: "PROFILE_LOGOUT_BLOCKED",
+      await assert.rejects(f.runtime.logout.drainForLogout(f.active.token, deletion), { name: "ProfileSessionRefusedError", code: "PROFILE_LOGOUT_BLOCKED",
         busyCounts: { runs: 2, writes: 1, duo: 0, artifacts: 0, children: 0, commands: 0 } }, attempt);
       assert.equal(authority.runs.admission().state, "open", attempt);
       assert.deepEqual(authority.runs.get(queued.envelope.runId), before, attempt);
       assert.equal(f.runtime.logout.logoutHeld(f.active.profileId), false, attempt);
       assert.equal(f.runtime.storage.selectedContext(f.active.token), f.context, attempt);
     }
-    assert.deepEqual(f.stops, []);
+    assert.deepEqual([...f.stops, ...effects], []);
     assert.deepEqual(f.world.parkedIntent(f.context.database), f.intent);
     assert.deepEqual(f.runtime.storage.settlement.logoutOperations(), []);
   } finally { await f.close(); }
