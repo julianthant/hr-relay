@@ -113,6 +113,7 @@ shows `MM/DD/YYYY`, includes Today, and is capped at the served local Today. A f
 date produces Choose a valid date. Date changes clear the served run selection. Live elapsed
 values use `state/served-clock.ts`, calibrated from the bootstrap server instant with monotonic
 browser time. A completed duration uses its terminal bound rather than advancing with now.
+While the window is hidden the clock ticks once a minute, which still moves the day at midnight.
 
 `app/navigation/url-state.ts` is the single public route owner. Top-level coordinates include
 `day`, `run`, `section`, `start`, `intake`, `explore`, `activity`, and `settings`. `view` serializes

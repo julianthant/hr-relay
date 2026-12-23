@@ -15,6 +15,7 @@ import type { SessionPreviewRequest } from "../../../../src/dashboard/surfaces/s
 import { sessionsSample } from '../../../support/fixtures/dashboard/sessions-sample.js';
 import type { SessionsViewState } from '../../../../src/dashboard/surfaces/sessions/sessions-view-model.js';
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
+import { createServedClock, ServedClockContext } from '../../../../src/dashboard/state/served-clock.js';
 import { WorkerCard } from '../../../../src/dashboard/surfaces/sessions/worker-card.js';
 import { manualClock } from '../../../../src/rules/time/clock.js';
 
@@ -139,7 +140,8 @@ it('ticks only the ring while a countdown runs: no panel or worker card re-rende
   }
   const host = document.createElement('div'), root = createRoot(host);
   try {
-    await act(async () => root.render(createElement(Panel)));
+    const clock = createServedClock('2026-08-20T15:03:32.000Z');
+    await act(async () => root.render(createElement(ServedClockContext.Provider, { value: clock }, createElement(Panel))));
     const [panelAfterMount, cardAfterMount] = [panel, card];
     const ring = () => host.querySelector('[role="img"]')?.getAttribute('aria-label');
     const before = ring(); assert(before?.startsWith('Refreshes in'));
