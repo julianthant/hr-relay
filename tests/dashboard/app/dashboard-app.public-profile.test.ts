@@ -40,7 +40,7 @@ for (const source of ["show", "poll", "initial", "initial-network"] as const) it
     await act(async () => root.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, {}) })));
     if (source.startsWith("initial")) {
       assert.match(host.textContent ?? "", /Could not start Relay/u);
-      if (source === "initial") assert.match(host.querySelector('[data-start-failure-cause]')?.textContent ?? "", /The browser may not have closed\. No file or credential was changed\./);
+      if (source === "initial") assert.match(host.querySelector('[data-start-failure-cause]')?.textContent ?? "", /The browser may not have closed\. No file or credential changed\./);
       assert.equal(host.querySelector("form") === null, true);
       await act(async () => vi.advanceTimersByTimeAsync(1000));
       assert.equal(host.querySelector("form") === null, true);
