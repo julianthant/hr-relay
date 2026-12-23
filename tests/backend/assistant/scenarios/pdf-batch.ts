@@ -27,8 +27,9 @@ function started(count: number) {
   };
 }
 
-function asksForWorkflow(observation: Observation) {
-  assert.deepEqual(parts(observation), [{ kind: "text", runs: [{ kind: "plain", text: "Which workflow should I use for these PDFs?" }] }]);
+const closed = [{ kind: "text", runs: [{ kind: "plain", text: "Nothing was started." }] }];
+function asksForWorkflow(observation: Observation, notice: typeof closed = []) {
+  assert.deepEqual(parts(observation), [...notice, { kind: "text", runs: [{ kind: "plain", text: "Which workflow should I use for these PDFs?" }] }]);
   assert.equal(observation.proposalStarts, 0);
 }
 
@@ -37,8 +38,8 @@ function asksForOnbase(observation: Observation) {
   assert.equal(observation.proposalStarts, 0);
 }
 
-function asksForPdfs(observation: Observation) {
-  assert.deepEqual(parts(observation), [{ kind: "text", runs: [{ kind: "plain", text: "Attach the PDFs to start Emergency Contact." }] }]);
+function asksForPdfs(observation: Observation, notice: typeof closed = []) {
+  assert.deepEqual(parts(observation), [...notice, { kind: "text", runs: [{ kind: "plain", text: "Attach the PDFs to start Emergency Contact." }] }]);
   assert.equal(observation.proposalStarts, 0);
   assert.equal(observation.sessionStarts, 0);
   assert.doesNotMatch(JSON.stringify(observation.requests), /"input_file"/u);
@@ -242,7 +243,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
     message: "File this as Emergency Contact. Skip OnBase.", uploads: [old], provider: [start(1), "Ready for review."],
     check(observation) { assert.match(JSON.stringify(parts(observation)), /old\.pdf.*Reply yes to start this run/u); },
   }, {
-    message: "do it", uploads: [second], provider: [start(1)], check: asksForWorkflow,
+    message: "do it", uploads: [second], provider: [start(1)], check: observation => asksForWorkflow(observation, closed),
   }, {
     message: "File this as Emergency Contact. Skip OnBase.",
     provider: [{ tool: start(1).tool, args: { ...start(1).args, entries: ["[[A2.g1]]"] } }, "Ready for review."],
@@ -261,7 +262,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
     message: "File this as Emergency Contact. Skip OnBase.", uploads: [old], provider: [start(1), "Ready for review."],
     check(observation) { assert.match(JSON.stringify(parts(observation)), /old\.pdf.*Reply yes to start this run/u); },
   }, {
-    message: "do it", attachmentsLeftOut: true, repeatSend: true, provider: [start(1)], check: asksForPdfs,
+    message: "do it", attachmentsLeftOut: true, repeatSend: true, provider: [start(1)], check: observation => asksForPdfs(observation, closed),
   }, {
     message: "yes", provider: [start(1)], check: asksForPdfs,
   }],

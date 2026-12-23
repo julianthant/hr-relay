@@ -28,6 +28,7 @@ import { proposalPlugin } from "./proposal-tools.js";
 import { type SkippedStart, attribution, createRowCustody, runRow } from "./proposal-execution.js";
 
 export { acceptedAnswer, assistantProposalMarks };
+export const FILE_STOP = "Stopped because a newer message changes the files.";
 
 const TYPED_YES = new Set(["yes", "yes file it", "approve", "go ahead", "do it"]);
 const normalizedAnswer = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[.,!]/gu, " ").replace(/\s+/gu, " ").trim();
@@ -52,7 +53,7 @@ export const canAnswerProposal = (draft: AssistantProposalDraft): boolean => dra
 export interface AssistantTypedProposalPorts {
   readonly store: Pick<AssistantProposalRepository, "issue" | "open" | "read" | "rendered" | "claimAnswer" | "supersede" | "claimRow" | "settleRow" | "hasRowCommand" | "needsYou">;
   readonly chainAnswerTurn?: AssistantProposalRepository["answerTurn"];
-  readonly chainHistory?: Pick<AssistantM1HistoryRepository, "conversation">;
+  readonly chainHistory: Pick<AssistantM1HistoryRepository, "conversation" | "queuedTurns">;
   readonly chainStore?: Pick<AssistantChainRepository, "byStep">;
   readonly descriptors: { resolve(workflowId: string): AnyWorkflowDescriptor | undefined };
   served(workflowId: string): boolean;
@@ -142,7 +143,7 @@ const answerIsCurrent = (ports: AssistantTypedProposalPorts, turn: AssistantAcce
 const currentChainAnswer = (ports: AssistantTypedProposalPorts, proposalId: string, stepId: string) => {
   const turn = ports.chainAnswerTurn?.(proposalId);
   if (turn === undefined || !answerIsCurrent(ports, turn)) return undefined;
-  const chat = ports.chainHistory?.conversation(turn.conversationId, ports.clock.now().toISOString());
+  const chat = ports.chainHistory.conversation(turn.conversationId, ports.clock.now().toISOString());
   if (chat === undefined || chat.messages.some(message => message.ordinal >= turn.ordinal && changesFiles(message))) return undefined;
   const chain = ports.chainStore?.byStep(stepId);
   const step = chain?.steps.find(step => step.id === stepId);
@@ -224,6 +225,7 @@ async function runChainStep(custody: Custody, proposalId: string, stepId: string
     if (state === undefined) refuse();
     if (state.state === "not-started") {
       const duplicate = await runRow(custody, { turn, snapshot: record.snapshot, row, check, signal, options: step });
+      if (duplicate === "files-changed") return { stopped: true as const, runIds };
       if (duplicate !== undefined) duplicateParts.push({ kind: "text", runs: skippedRuns(row, duplicate.match) });
     }
     const result = rowResult(ports, proposalId, row.id);
@@ -286,11 +288,21 @@ async function answer(custody: Custody, attempt: AssistantM1Attempt, signal: Abo
     }
   }
   const skipped = new Map<string, SkippedStart>();
+  const settledReply = () => answerReply(ports, turn, ports.store.read(snapshot.id) ?? refuse(), skipped);
   for (const row of snapshot.rows) {
     const duplicate = await runRow(custody, { turn, snapshot, row, check, signal });
+    if (duplicate === "files-changed") {
+      if (row.operation.kind === "run-action" && row.operation.action === "recheck-write") {
+        const modelText = `${FILE_STOP} I left it unanswered.`;
+        return { modelText, parts: [{ kind: "text" as const, runs: [{ kind: "plain" as const, text: modelText }] }] };
+      }
+      const reply = settledReply();
+      return { modelText: reply.modelText + " " + FILE_STOP,
+        parts: [...reply.parts, { kind: "text" as const, runs: [{ kind: "plain" as const, text: FILE_STOP }] }] };
+    }
     if (duplicate !== undefined) skipped.set(row.id, duplicate);
   }
-  const reply = answerReply(ports, turn, ports.store.read(snapshot.id) ?? refuse(), skipped);
+  const reply = settledReply();
   if (skipped.size === 0) return reply;
   if (workflowId === undefined) refuse("ASSISTANT_PROPOSAL_CHANGED");
   return { ...reply, include: includeSkipped(ports, snapshot, workflowId, skipped) };
@@ -308,7 +320,8 @@ function issueChain(ports: AssistantTypedProposalPorts, drafts: readonly ChainDr
 }
 
 export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts) {
-  const custody = createRowCustody(ports);
+  const hasQueuedFiles = (id: string) => ports.chainHistory.queuedTurns(id, ports.clock.now().toISOString()).some(({ request }) => changesFiles(request));
+  const custody = createRowCustody(ports, hasQueuedFiles);
   const { active } = custody;
   return Object.freeze({
     plugin: proposalPlugin(ports, AssistantProposalToolOutputSchema),
@@ -325,6 +338,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       const record = ports.store.read(id);
       return record?.snapshot.chainSteps === undefined ? undefined : record;
     },
+    hasQueuedFiles,
     hasCurrentChainAnswer: (proposalId: string, stepId: string) => currentChainAnswer(ports, proposalId, stepId) !== undefined,
     answerChain(attempt: AssistantM1Attempt, signal: AbortSignal, check: () => void, approveStep: (stepId: string) => void) {
       return answerChain(ports, attempt, { signal, check }, approveStep);

@@ -25,6 +25,8 @@ type CarriedTurn = Readonly<{
 }>;
 export type SelectedRun = Readonly<{ runId: string; revision: number }>;
 export type Carry = Readonly<{
+  closedProposal: boolean;
+  pdfChoiceSource: string | undefined;
   ordinal: number;
   approvalMode: NonNullable<AssistantM1Request["approvalMode"]>;
   turns: readonly CarriedTurn[];
@@ -123,6 +125,8 @@ function carryOf(tools: Tools, workflows: WorkflowRequest): Carry {
   const steps = input.slice(firstStep)
     .map(item => "type" in item && item.type === "function_call_output" && unshown.has(item.call_id) ? { ...item, output: WITHDRAWN } : item);
   return {
+    pdfChoiceSource: ctx.pdfChoiceSource,
+    closedProposal: ctx.yesWithFiles || ctx.carry?.closedProposal === true,
     ordinal: ctx.carry?.ordinal ?? ctx.acceptance.ordinal, unrecovered, startedLinks, workflows, selectedRun,
     approvalMode: reads.sessions?.fullAccessHeld() === true ? ctx.approvalMode : "ask",
     turns: [...ctx.carry?.turns ?? [], { messageId: ctx.messageId, text: ctx.masked, steps, model: ctx.selected.preference.slug, authority }],

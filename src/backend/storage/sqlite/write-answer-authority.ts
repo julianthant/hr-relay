@@ -76,6 +76,10 @@ export function readWriteAudit<T>(read: () => T) {
   }
 }
 
+export function hasUnreadableEnding(repositories: AuthorityRepositories, run: RunRecord): boolean {
+  return readWriteAudit(() => recordedFailure(repositories, run)).state === "audit-mismatch";
+}
+
 export function recordedEndingWriteAttempts(repositories: AuthorityRepositories, writeIntents: readonly WriteIntentRecord[], unreadable: Set<string>): string[] {
   return writeIntents.flatMap(intent => {
     if (intent.status !== "parked" || intent.recheck === undefined) return [];

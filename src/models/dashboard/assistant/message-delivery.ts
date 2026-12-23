@@ -69,7 +69,7 @@ export const AssistantChainProgressSchema = z.strictObject({
     z.strictObject({ kind: z.literal("plan"), steps: z.array(z.strictObject({ runs: ChainTextRuns, state: AssistantPlanStepStateSchema })).min(1).max(5) }),
     z.strictObject({ kind: z.literal("text"), runs: ChainTextRuns }),
     AssistantSessionPartSchema,
-  ])).min(1).max(1 + ASSISTANT_START_ROWS_MAX),
+  ])).min(1).max(3 + ASSISTANT_START_ROWS_MAX),
 });
 const ProposalMarkPlace = { messageId: z.uuid(), from: z.number().int().nonnegative() };
 export const AssistantProposalMarkSchema = z.discriminatedUnion("state", [
