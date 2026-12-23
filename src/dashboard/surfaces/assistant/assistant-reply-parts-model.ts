@@ -67,6 +67,69 @@ function partLines(part: AssistantReplyPart): string[] {
     default: return part satisfies never;
   }
 }
+
+export function isHeading(part: SaidPart): boolean {
+  return part.kind === "text" && part.runs.every(run => run.kind === "bold");
+}
+
+type Runs = readonly Inline[];
+export type ReplyFact = Readonly<{ label: string; value: Runs }>;
+const LABELLED = /^([^:·\n]{1,28}): +(.*)$/su;
+const SHORT_LABEL = /^\S+(?: \S+){0,2} $/u;
+
+function fact(runs: Runs): ReplyFact | undefined {
+  const [first, ...rest] = runs;
+  if (first?.kind !== "plain") return undefined;
+  const labelled = LABELLED.exec(first.text);
+  if (labelled === null) return rest.length === 1 && rest[0].kind !== "plain" && first.text.length <= 28 && SHORT_LABEL.test(first.text)
+    ? { label: first.text.trimEnd(), value: rest } : undefined;
+  const value: Runs = labelled[2] === "" ? rest : [{ kind: "plain", text: labelled[2] }, ...rest];
+  return value.length === 0 || lineText(value).includes(" · ") ? undefined : { label: labelled[1], value };
+}
+
+const every = <T>(values: readonly (T | undefined)[]): T[] | undefined => {
+  const read = values.filter(value => value !== undefined);
+  return read.length > 1 && read.length === values.length ? read : undefined;
+};
+
+export function replyFacts(items: readonly Runs[]): ReplyFact[] | undefined {
+  return every(items.map(fact));
+}
+
+export type ReplyField = Readonly<{ label: string; value: string }>;
+function fields(runs: Runs): ReplyField[] | undefined {
+  if (runs.length !== 1 || runs[0].kind !== "plain") return undefined;
+  return every(runs[0].text.split(" · ").map(cell => {
+    const read = LABELLED.exec(cell);
+    return read === null || read[2] === "" ? undefined : { label: read[1], value: read[2] };
+  }));
+}
+
+export function replyRecords(items: readonly Runs[]): ReplyField[][] | undefined {
+  const records = every(items.map(fields));
+  const names = (record: readonly ReplyField[]) => record.map(({ label }) => label).join("\n");
+  return records?.every(record => names(record) === names(records[0])) ? records : undefined;
+}
+
+export function proposalTitle(part: SaidPart | undefined): { title: string; lead: string } | undefined {
+  if (part?.kind !== "text") return undefined;
+  const title = part.runs.at(-1), lead = part.runs.slice(0, -1);
+  return title?.kind === "bold" && lead.every(run => run.kind === "plain") ? { title: title.text, lead: lineText(lead).trim() } : undefined;
+}
+
+export function proposalRow(runs: Runs): { name: Inline; rest: Runs } | undefined {
+  const [name, next, ...others] = runs;
+  if (name?.kind !== "value") return undefined;
+  if (next === undefined) return { name, rest: [] };
+  return next.kind === "plain" && next.text.startsWith(" · ") ? { name, rest: [{ kind: "plain", text: next.text.slice(3) }, ...others] } : undefined;
+}
+
+export function requestLead(part: SaidPart): [lead: string, rest: string] | undefined {
+  if (part.kind !== "text" || part.runs.length !== 1 || part.runs[0].kind !== "plain") return undefined;
+  const { text } = part.runs[0], lead = /^Reply yes to [^,.]+/u.exec(text)?.[0];
+  return lead === undefined ? undefined : [lead, text.slice(lead.length)];
+}
+
 export function replyText(parts: readonly AssistantReplyPart[]): string {
   return parts.flatMap(partLines).join("\n");
 }

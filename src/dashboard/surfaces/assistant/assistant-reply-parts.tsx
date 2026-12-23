@@ -1,11 +1,12 @@
 import { useDashboardReadOnlyReason } from "../../state/client-context-model.js";
-import { useId, type ReactNode } from "react";
+import { Fragment, useId, type ReactNode } from "react";
 import { Ban, Check, Circle, CircleAlert, Hourglass, TriangleAlert, X } from "lucide-react";
 import type { AssistantDataTarget, AssistantInline, AssistantM1ConversationWire, AssistantPlanStepState, AssistantReplyPart, AssistantSessionView } from "../../../models/dashboard/assistant.js";
 import { NoticeLine } from "../../ds/ui.js";
 import { formatTime } from "../../lib/date-format.js";
 import { AssistantReply } from "../shell/assistant-thread.js";
-import { isRefusal, replyBlocks, SESSION_CHIP_STATE, sessionStatus, splitProposal, type ReplyProposal, type SaidPart, type SessionStop } from "./assistant-reply-parts-model.js";
+import { isHeading, isRefusal, proposalRow, proposalTitle, replyBlocks, replyFacts, replyRecords, requestLead, SESSION_CHIP_STATE, sessionStatus, splitProposal,
+  type ReplyProposal, type SaidPart, type SessionStop } from "./assistant-reply-parts-model.js";
 import "./assistant-reply-parts.css";
 
 interface ReplyActions {
@@ -61,14 +62,23 @@ export function ThreadNotice({ role, children }: { role: "alert" | "status"; chi
   return <NoticeLine live={role} icon={<TriangleAlert className="text-ui-muted" />} title={children} />;
 }
 
+type Bullets = Extract<AssistantReplyPart, { kind: "bullets" }>;
+
+function Bullets({ part, onOpen }: { part: Bullets; onOpen: ReplyActions["onOpen"] }) {
+  const facts = part.start === undefined ? replyFacts(part.items) : undefined;
+  if (facts) return <dl className="reply-facts">{facts.map(({ label, value }, row) => <Fragment key={row}><dt>{label}</dt><dd><Runs runs={value} onOpen={onOpen} /></dd></Fragment>)}</dl>;
+  const records = part.start === undefined ? replyRecords(part.items) : undefined;
+  if (records) return <ul className="reply-rows">{records.map((record, row) => <li key={row} className="reply-record">{record.map(({ label, value }) =>
+    <span key={label}><span className="reply-label">{label}: </span>{value}</span>)}</li>)}</ul>;
+  const items = part.items.map((runs, item) => <li key={item}><Runs runs={runs} onOpen={onOpen} /></li>);
+  return part.start === undefined ? <ul className="reply-bullets">{items}</ul> : <ol className="reply-bullets" start={part.start}>{items}</ol>;
+}
+
 function Said({ part, onOpen }: { part: SaidPart; onOpen: ReplyActions["onOpen"] }) {
   if (part.kind === "plan") return <PlanSteps part={part} onOpen={onOpen} />;
-  if (part.kind === "bullets") {
-    const items = part.items.map((runs, item) => <li key={item}><Runs runs={runs} onOpen={onOpen} /></li>);
-    return part.start === undefined ? <ul className="reply-bullets">{items}</ul> : <ol className="reply-bullets" start={part.start}>{items}</ol>;
-  }
+  if (part.kind === "bullets") return <Bullets part={part} onOpen={onOpen} />;
   if (isRefusal(part)) return <p className="reply-text reply-refusal"><CircleAlert aria-hidden /><span><Runs runs={part.runs} onOpen={onOpen} /></span></p>;
-  return <p className="reply-text"><Runs runs={part.runs} onOpen={onOpen} /></p>;
+  return <p className={isHeading(part) ? "reply-text reply-heading" : "reply-text"}><Runs runs={part.runs} onOpen={onOpen} /></p>;
 }
 
 function SaidParts({ parts, onOpen }: { parts: readonly SaidPart[]; onOpen: ReplyActions["onOpen"] }) {
@@ -78,12 +88,30 @@ function SaidParts({ parts, onOpen }: { parts: readonly SaidPart[]; onOpen: Repl
 const PROPOSAL_ICON = { open: Hourglass, answered: Check, superseded: Ban } as const satisfies Record<ReplyProposal["state"], unknown>;
 const repliedYes = (at: string) => `You replied yes · ${formatTime(at)}`;
 
+function ProposalSaid({ part, onOpen }: { part: SaidPart; onOpen: ReplyActions["onOpen"] }) {
+  const rows = part.kind === "bullets" ? part.items.map(proposalRow) : [];
+  if (rows.length === 0 || rows.includes(undefined)) return <Said part={part} onOpen={onOpen} />;
+  return <ul className="reply-rows">{rows.map((row, index) => row && <li key={index} className="reply-person">
+    <Run run={row.name} onOpen={onOpen} />
+    {row.rest.length > 0 && <span><span className="sr-only"> · </span><Runs runs={row.rest} onOpen={onOpen} /></span>}
+  </li>)}</ul>;
+}
+
+function ProposalRequest({ part, onOpen }: { part: SaidPart; onOpen: ReplyActions["onOpen"] }) {
+  const request = requestLead(part);
+  return request ? <p className="reply-text"><span className="reply-ask">{request[0]}</span>{request[1]}</p> : <Said part={part} onOpen={onOpen} />;
+}
+
 function Proposal({ said, request, proposal, onOpen }: { said: readonly SaidPart[]; request: SaidPart | undefined; proposal: ReplyProposal; onOpen: ReplyActions["onOpen"] }) {
-  const Icon = PROPOSAL_ICON[proposal.state];
-  const line = proposal.state === "open" ? request && <Said part={request} onOpen={onOpen} />
+  const Icon = PROPOSAL_ICON[proposal.state], heading = proposalTitle(said[0]);
+  const line = proposal.state === "open" ? request && <ProposalRequest part={request} onOpen={onOpen} />
     : <p className="reply-text">{proposal.state === "answered" ? repliedYes(proposal.answer.at) : "Closed without a yes"}</p>;
   return <AssistantReply><div className="reply-proposal" data-state={proposal.state}>
-    {said.length > 0 && <div className="reply-proposal-said"><SaidParts parts={said} onOpen={onOpen} /></div>}
+    {said.length > 0 && <div className="reply-proposal-said">
+      {heading && <p className="reply-text reply-proposal-title">{heading.title}</p>}
+      {heading?.lead && <p className="reply-text reply-proposal-mode">{heading.lead}</p>}
+      {(heading ? said.slice(1) : said).map((part, at) => <ProposalSaid key={at} part={part} onOpen={onOpen} />)}
+    </div>}
     {line && <div className="reply-proposal-confirm"><Icon aria-hidden />{line}</div>}
   </div></AssistantReply>;
 }
