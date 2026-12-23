@@ -49,7 +49,7 @@ afterEach(async () => {
 
 const render = (surfaces: readonly QueueSurfaceWire[], selectedRunId?: string, wells: readonly string[] = []) => act(async () => root.render(createElement(QueuePanel, {
   surfaces, panel: { panelLabel: "Sections fixture" }, state: { selectedRunId, nowIso: NOW, openWells: new Set<string>(wells) },
-  handlers: { onSelect: () => undefined, onToggleWell: () => undefined }, workflowLabelOf: () => "Sections fixture",
+  handlers: { onSelect: () => undefined, onToggleWell: () => undefined }, actionsOf: surface => surface.actions, workflowLabelOf: () => "Sections fixture",
 })));
 
 function sections(): readonly string[] {
@@ -120,4 +120,58 @@ it("moves through the runs by keyboard in the order they are drawn", async () =>
   await render(surfaces);
   assert.deepEqual(sections(), ["# attention", "Group with an unclear save", "# active", "Newest running"]);
   assert.deepEqual(visibleQueueKeys(surfaces).filter(key => [uuid(1), uuid(20)].includes(key)), [uuid(20), uuid(1)]);
+});
+
+const cancel = { key: "cancel", label: "Cancel run", intent: "destructive", placement: ["footer"], kind: "command", command: "cancel", expectedVersion: 1 };
+
+function lookupBatch(): readonly QueueSurfaceWire[] {
+  const session = { state: "present", itemScope: "workflow", sessionId: uuid(700),
+    presentation: { layout: "batch", groupInQueue: true, version: 1, startedAt: NOW } };
+  return [run(1, "Ann", "running", { session, actions: [cancel] }), run(2, "Ben", "done", { session, endedAt: absent("No recorded end") })];
+}
+
+it("gives the selected person of a Lookup batch their own actions on the batch row", async () => {
+  await render(lookupBatch());
+  assert.equal(host.querySelector("[data-queue-member-actions]")?.getAttribute("aria-label"), "Person actions — no person selected");
+  assert.equal(host.querySelectorAll("[data-queue-member-actions] button").length, 0);
+  await render(lookupBatch(), uuid(1));
+  const actions = host.querySelector("[data-queue-member-actions]");
+  assert.equal(actions?.getAttribute("aria-label"), "Actions for Ann, attempt 1");
+  assert.ok(actions?.querySelector('button[aria-label^="Cancel run"]'));
+});
+
+it("counts the people of a batch and keeps the count apart from what went wrong", async () => {
+  await render(group(10, "Week 31", "failed", [["Ann", "done"], ["Ben", "failed"], ["Cy", "cancelled"]]));
+  assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "1 of 3 done");
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "1 of 3 done · 1 failed · 1 cancelled");
+  const [unloaded] = group(10, "Week 31", "failed", [["Ann", "done"], ["Ben", "failed"], ["Cy", "cancelled"]]);
+  assert.ok(unloaded);
+  await render([unloaded]);
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "3 of 3 finished · 1 failed");
+});
+
+it("shows the outcome handed to a run and opens its linked run without selecting it first", async () => {
+  const linked = { runId: uuid(90), workflowId: "sections-fixture", label: "Review", partitionDay: "2026-08-03", status: "awaiting-approval", panelKind: "review" };
+  const opened: string[] = [];
+  await act(async () => root.render(createElement(QueuePanel, {
+    surfaces: [run(1, "Ann", "done", { linkedRuns: [linked] })], outcomes: new Map([[uuid(1), { label: "Not found", tone: "neutral" }]]),
+    panel: { panelLabel: "Sections fixture" }, state: { nowIso: NOW, openWells: new Set<string>() }, workflowLabelOf: () => "Sections fixture",
+    handlers: { onSelect: id => { opened.push(`select ${id}`); }, onOpenLinked: link => { opened.push(`link ${link.runId}`); } },
+  })));
+  assert.match(host.querySelector("[data-queue-line]")?.textContent ?? "", /Not found/u);
+  await act(async () => host.querySelector<HTMLButtonElement>("[data-demo-row-link]")?.click());
+  assert.deepEqual(opened, [`link ${uuid(90)}`]);
+});
+
+it("keeps a failed OnBase filing in view on a group of one record", async () => {
+  const [parent] = group(10, "Contact form", "done", [["Avery", "done"]]);
+  assert.ok(parent);
+  const child = { partitionDay: "2026-08-03", panelKind: "member", section: "logs", runId: uuid(11), workflowId: "sections-fixture", label: "Contacts", status: "done" };
+  const recordId = `${"a".repeat(64)}#emergency-contact#1`;
+  const member = { kind: "record", record: { runId: uuid(10), recordId }, title: "Avery", status: "done", statusLabel: "Done", childRunIds: [uuid(11)], target: child,
+    filing: { state: "failed", saveLabel: "Saved", current: { ...child, workflowId: "onbase", label: "OnBase Emergency Contact", status: "failed", attempt: 1, version: 1 } } };
+  await render([QueueSurfaceWireSchema.parse({ ...parent, recordMembers: { runIds: [uuid(11)], members: [member] } })]);
+  assert.match(host.querySelector("[data-queue-solo-filing]")?.textContent ?? "", /Saved/u);
+  assert.ok(host.querySelector('[data-queue-solo-filing] button[aria-label*="for Avery"]'));
+  assert.ok(host.querySelector(`[data-queue-record-id="${recordId}"]`));
 });

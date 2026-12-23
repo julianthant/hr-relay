@@ -2,15 +2,15 @@ import { ArrowRight } from "lucide-react";
 import { BareButton } from "../../ds/ui.js";
 import { dsFocus, dsIcon, dsMotion, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
-import { UNAVAILABLE_WORKFLOW_LABEL, type QueueRecordMember } from "../../../models/dashboard/projection.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import { StartedByLine } from "../run-detail/run-state-chips.js";
 import { plural } from "../shared/status/format.js";
 import { dsStatusOf } from "../shared/status/status-model.js";
 import { CutTitleButton } from "./queue-focus.js";
 import { LinkedRunChip, QueueAttemptSelector } from "./queue-chips.js";
 import {
-  allMembersKey, canViewAllMembers, memberWord, queueMemberKey, queueMemberLines, queueMemberPresentation, queueMemberRollup, shownMembers,
-  type MembersFold, type QueueMemberLine,
+  allMembersKey, canViewAllMembers, memberWord, queueMemberKey, queueMemberLines, queueMemberPresentation, queueMemberRollup, recordOf, shownMembers,
+  type MembersFold, type QueueMemberLine, type RecordMember,
 } from "./queue-members-model.js";
 import { queueRowTitle, type OperationSurfaceWire, type QueueSurfaceWire } from "./queue-model.js";
 import type { QueueBatch } from "./queue-batches-model.js";
@@ -29,7 +29,7 @@ function MemberLine({ line, groupWaits, workflowLabel, selectedRunId, selected, 
 }) {
   const view = queueMemberPresentation(line, selectedRunId, workflowLabel);
   const word = memberWord(line, groupWaits, view.statusLabel);
-  const record = line.kind === "record" && line.member.kind === "record" ? line.member : undefined;
+  const record = recordOf(line);
   return <tr data-demo-row-id={view.key}
     data-queue-record-id={record?.record.recordId}
     title={`${view.title} — ${view.statusAccessibleLabel.toLowerCase()}${record?.filing === undefined ? "" : `, ${FILING_LABELS[record.filing.state].toLowerCase()}`}`}
@@ -51,7 +51,6 @@ function MemberLine({ line, groupWaits, workflowLabel, selectedRunId, selected, 
   </tr>;
 }
 
-type RecordMember = Extract<QueueRecordMember, { kind: "record" }>;
 type FilingState = NonNullable<RecordMember["filing"]>["state"];
 const FILING_LABELS: Record<FilingState, string> = {
   queued: "OnBase queued", filing: "Filing to OnBase", "retry-queued": "OnBase retry queued", retrying: "Retrying OnBase",
@@ -63,15 +62,29 @@ const FILING_TONES: Record<FilingState, string> = {
   failed: "text-ui-danger", review: "text-ui-warning", verification: "text-ui-warning", cancelled: "text-ui-warning",
   filed: "text-ui-muted", "filed-after-stop": "text-ui-muted", previewed: "text-ui-muted",
 };
+
+function savedLabel(record: RecordMember | undefined): string | undefined {
+  return record?.filing?.saveLabel === "Already present" ? undefined : record?.filing?.saveLabel;
+}
+
+export function SoloFiling({ record, onOpenMember }: { record: RecordMember | undefined; onOpenMember: QueueHandlers["onOpenMember"] }) {
+  if (record?.filing === undefined) return null;
+  const saved = savedLabel(record);
+  return <span data-queue-solo-filing className="flex shrink-0 items-center gap-[var(--ds-space-tight)]">
+    {saved !== undefined && <span>{saved} ·</span>}
+    <FilingStatus record={record} filing={record.filing} onOpenMember={onOpenMember} />
+  </span>;
+}
+
 function MemberStatusCell({ view, word, record, onOpenMember }: {
   view: ReturnType<typeof queueMemberPresentation>; word?: string; record?: RecordMember; onOpenMember?: QueueHandlers["onOpenMember"];
 }) {
   const Icon = view.icon;
   const filing = record?.filing;
-  const saveLabel = filing?.saveLabel === "Already present" ? undefined : filing?.saveLabel;
+  const saveLabel = savedLabel(record);
   return <td className={cn(dsText.meta, "px-[var(--ds-space-tight)] py-[var(--ds-space-hair)] text-right",
     filing === undefined ? ["w-px whitespace-nowrap", view.tone] : "w-1/2")}>
-    {(word ?? saveLabel) !== undefined && <span data-queue-member-word className={cn("inline-flex items-center justify-end gap-[var(--ds-space-tight)]", view.tone)}>
+    {(word ?? saveLabel) !== undefined && <span data-queue-member-word title={view.warning} className={cn("inline-flex items-center justify-end gap-[var(--ds-space-tight)]", view.tone)}>
       {word !== undefined && <Icon aria-hidden className={view.iconClass} />}{saveLabel ?? word}
     </span>}
     {record !== undefined && filing !== undefined && <FilingStatus record={record} filing={filing} onOpenMember={onOpenMember} />}

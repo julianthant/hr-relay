@@ -6,7 +6,7 @@ import { statusText, type QueueBusinessOutcome } from "../shared/status/status-m
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import type { QueueBatch } from "./queue-batches-model.js";
 import {
-  allMembersKey, memberNeed, NO_ACTIONS, NO_MEMBERS, queueMemberKey, queueMemberLines, queueMemberPresentation, queueMemberRollup, soloMember,
+  allMembersKey, memberNeed, NO_ACTIONS, NO_MEMBERS, queueMemberKey, queueMemberPresentation, queueMemberRollup, soloMember, recordOf,
   type MembersFold, type QueueActionsOf, type QueueMemberLine,
 } from "./queue-members-model.js";
 import { queueRowTitle, useAttentionAnnounce, useQueueRowName, type QueueItemGroup, type QueueSurfaceWire } from "./queue-model.js";
@@ -37,6 +37,7 @@ export interface RowDerived {
   readonly selected: boolean;
   readonly solo?: QueueMemberLine;
   readonly line: string;
+  readonly rollup?: ReturnType<typeof rollupLine>;
   readonly group?: Readonly<{ key: string; fold: MembersFold }>;
   readonly title: string;
   readonly view: RowView;
@@ -50,11 +51,13 @@ function rowSelected({ surface, batch, itemGroup, state }: QueueRowProps, solo: 
   return itemGroup?.attempts.some(attempt => String(attempt.runId) === selectedRunId) ?? selectedRunId === surface.runId;
 }
 
-function rowLineText({ surface, batch, membersOf }: QueueRowProps, members: readonly QueueSurfaceWire[], solo: QueueMemberLine | undefined, view: RowView): string {
+function rowLine({ surface, batch, membersOf }: QueueRowProps, members: readonly QueueSurfaceWire[], solo: QueueMemberLine | undefined, view: RowView): Pick<RowDerived, "line" | "rollup"> {
   const group = batch ?? (surface.surfaceKind === "operation" ? surface : undefined);
-  if (group === undefined || solo !== undefined || queueMemberLines(group, members, membersOf).length === 0) return view.line;
-  const progress = rollupLine(queueMemberRollup(group, members, membersOf));
-  return view.line !== "" && (view.badge.status === "waiting" || view.badge.status === "parked") ? `${view.line} · ${progress}` : progress;
+  if (group === undefined || solo !== undefined) return { line: view.line };
+  const counts = queueMemberRollup(group, members, membersOf);
+  if (counts.total === 0) return { line: view.line };
+  const keeps = view.badge.status === "waiting" || view.badge.status === "parked" || view.badge.paused;
+  return { line: keeps ? view.line : "", rollup: rollupLine(counts) };
 }
 
 function deriveRow(row: QueueRowProps): RowDerived {
@@ -67,11 +70,12 @@ function deriveRow(row: QueueRowProps): RowDerived {
   const view = rowPresentation(surface, {
     actions,
     batch,
+    ...(row.outcome === undefined ? {} : { outcome: row.outcome }),
     ...(batch === undefined ? { need: memberNeed(surface, members, row.membersOf) } : {}),
     ...(itemGroup === undefined ? {} : { bandStatus: itemGroup.representative.status }),
   });
   const title = solo !== undefined ? queueMemberPresentation(solo, row.state.selectedRunId, workflowLabel).title : batch === undefined ? queueRowTitle(surface) : workflowLabel;
-  return { members, actionsOf, actions, workflowLabel, view, title, solo, selected: rowSelected(row, solo), line: rowLineText(row, members, solo, view), group: rowGroup(row, solo) };
+  return { members, actionsOf, actions, workflowLabel, view, title, solo, selected: rowSelected(row, solo), ...rowLine(row, members, solo, view), group: rowGroup(row, solo) };
 }
 
 function rowGroup({ surface, batch, itemGroup, state: { openWells } }: QueueRowProps, solo: QueueMemberLine | undefined): RowDerived["group"] {
@@ -113,6 +117,7 @@ export function QueueRow(row: QueueRowProps) {
         {...(batch === undefined ? {} : { "aria-label": `${derived.title} batch — ${statusText(derived.view.badge.status).toLowerCase()}` })}
         data-demo-row-id={batch === undefined ? surface.runId : undefined}
         data-queue-batch-id={batch?.id}
+        data-queue-record-id={recordOf(solo)?.record.recordId}
         data-selected={selected ? "" : undefined}
         className={cn(
           "group relative flex min-w-0 cursor-pointer flex-col rounded-[10px]",

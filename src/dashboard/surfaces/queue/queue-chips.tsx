@@ -24,18 +24,26 @@ const linkChip = cn(
   "border-[color:var(--ds-recess-border)] bg-[var(--ds-recess-bg)] text-[color:var(--ds-fg-muted)] hover:text-[color:var(--ds-fg)]",
 );
 
+const textLink = cn(
+  dsText.meta,
+  dsFocus,
+  "relative inline-flex min-w-0 max-w-full cursor-pointer items-center gap-[var(--ds-space-tight)] rounded-sm",
+  "text-[color:var(--ds-fg-secondary)] hover:text-[color:var(--ds-fg)]",
+);
 
 function PanelRedirectChip({
   label,
   status,
   title,
   name,
+  quiet = false,
   onOpen,
 }: {
   label: string;
   status: ProposedStatus;
   title?: string | undefined;
   name?: string | undefined;
+  quiet?: boolean;
   onOpen: () => void;
 }) {
   return (
@@ -48,7 +56,7 @@ function PanelRedirectChip({
       }}
       title={title}
       aria-label={name ?? title}
-      className={cn(linkChip, "min-w-max flex-1 justify-start")}
+      className={quiet ? cn(textLink, "shrink-0") : cn(linkChip, "min-w-max flex-1 justify-start")}
     >
       <span className="whitespace-nowrap">
         {label} · {statusText(status).toLowerCase()}
@@ -79,17 +87,15 @@ export function GroupRunChip({ title, onOpen }: { title: string; onOpen: () => v
   return <BareButton type="button" title={`Open ${title}`} onClick={event => {
     event.stopPropagation();
     onOpen();
-  }} className={cn(dsText.meta, dsFocus,
-    "relative inline-flex min-w-0 max-w-full cursor-pointer items-center gap-[var(--ds-space-tight)] rounded-sm",
-    "text-[color:var(--ds-fg-secondary)] hover:text-[color:var(--ds-fg)]")}>
+  }} className={textLink}>
     <span className="truncate">{title}</span>
     <ArrowUpRight aria-hidden className={dsIcon.sm} />
   </BareButton>;
 }
 
-export function LinkedRunChip({ view, onOpen }: { view: ReturnType<typeof linkedRunPresentation>; onOpen: () => void }) {
+export function LinkedRunChip({ view, quiet, onOpen }: { view: ReturnType<typeof linkedRunPresentation>; quiet?: boolean; onOpen: () => void }) {
   const name = `${view.link.label} · ${statusText(view.status).toLowerCase()}`;
-  return <PanelRedirectChip label={view.link.label} status={view.status} title={view.title} name={name} onOpen={onOpen} />;
+  return <PanelRedirectChip label={view.link.label} status={view.status} title={view.title} name={name} quiet={quiet} onOpen={onOpen} />;
 }
 
 export function FactChip({ fact, grow }: { fact: { label: string; value: string }; grow: boolean }) {

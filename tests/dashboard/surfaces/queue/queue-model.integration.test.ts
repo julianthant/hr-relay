@@ -23,7 +23,7 @@ import { queueMemberLines } from "../../../../src/dashboard/surfaces/queue/queue
 import { attentionQueueKeys, visibleQueueKeys as visibleQueueKeys_m1 } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
 import { QueuePanel as QueuePanel_m1,type QueueViewState, type QueueHandlers as QueueHandlers_m1 } from "../../../../src/dashboard/surfaces/queue/queue.js";
 import { QueueSurfaceWireSchema as QueueSurfaceWireSchema_m1,type QueueSurfaceWire as QueueSurfaceWire_m1 } from "../../../../src/models/dashboard/projection.js";
-import { FIXTURE_DAY as FIXTURE_DAY_m1,FIXTURE_NOW as FIXTURE_NOW_m1,uuidOf as uuidOf_m1 } from "../../../support/fixtures/dashboard/fixture-identity.js";
+import { FIXTURE_NOW as FIXTURE_NOW_m1,uuidOf as uuidOf_m1 } from "../../../support/fixtures/dashboard/fixture-identity.js";
 import { FIXTURE_DAY_WIRE as FIXTURE_DAY_WIRE_m1 } from "../../../support/fixtures/dashboard/fixture-queue.js";
 
 
@@ -109,7 +109,7 @@ async function render(rows: readonly QueueSurfaceWire_m1[], handlers: QueueHandl
   await act_m1(async () => root?.render(createElement_m1(QueuePanel_m1, { surfaces: rows, handlers,
     state: { nowIso: FIXTURE_NOW_m1, openWells: new Set<string>(), ...(selectedRunId === undefined ? {} : { selectedRunId }), ...view },
     actionsOf: surface => surface.actions,
-    workflowLabelOf: id => id === "person-lookup" ? "Person Lookup" : "Separations", panel: { panelLabel: rows[0]?.workflowId === "person-lookup" ? "Person Lookup" : "Separations"},
+    workflowLabelOf: id => id === "person-lookup" ? "Person Lookup" : "Separations", panel: { panelLabel: rows[0]?.workflowId === "person-lookup" ? "Person Lookup" : "Separations" },
   })));
 }
 

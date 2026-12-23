@@ -11,7 +11,7 @@ import { splitRowTitle, type RowTag } from "./queue-row-model.js";
 import type { QueueRowProps, RowDerived } from "./queue-row.js";
 
 function QueueTag({ tag }: { tag: RowTag }) {
-  return <span data-queue-tag title={tag.title}
+  return <span data-queue-labels title={tag.title}
     className={cn(dsText.meta, "inline-flex h-5 shrink-0 items-center rounded-md border border-[color:var(--ds-border)] px-1.5 text-[color:var(--ds-fg-secondary)]")}>
     {tag.label}
   </span>;

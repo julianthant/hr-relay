@@ -1,6 +1,6 @@
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import { isTerminalQueueStatus } from "../../../models/dashboard/projection.js";
-import { dsStatusOf, PROPOSED_STATUS, type ProposedStatus, type QueueStatus } from "../shared/status/status-model.js";
+import { dsStatusOf, PROPOSED_STATUS, type ProposedStatus, type QueueBusinessOutcome, type QueueStatus } from "../shared/status/status-model.js";
 import { testInstanceHazardTitle, testInstanceSystems } from "../shared/status/test-instance-hazard.js";
 import { plural } from "../shared/status/format.js";
 import { isNeedsDuo, isStarting, NEEDS_DUO_LABEL, NEEDS_DUO_MEANING, queuePauseLabel, STARTING_LABEL, type LinkedRunWire, type QueueSurfaceWire } from "./queue-model.js";
@@ -16,7 +16,8 @@ export function splitRowTitle(title: string): { head: string; tail: string } {
 
 const PARKED_WITHHELD: ReadonlySet<string> = new Set(["rerun", "delete", "cancel", "cancel-tree"]);
 const PARKED_NOTE = "Open the run to check the write.";
-function queueWarningTitle(surface: QueueSurfaceWire): string | undefined {
+
+export function queueWarningTitle(surface: QueueSurfaceWire): string | undefined {
   if (surface.warnings.state !== "present") return undefined;
   return dsStatusOf(surface.status) === "failed" && surface.liveMessage.state === "present" ? surface.liveMessage.value : surface.warnings.first;
 }
@@ -56,7 +57,6 @@ function rehearsalChip(surface: QueueSurfaceWire, batch: QueueBatch | undefined)
     ? { title: "Includes dry-run people. Nothing is written for them." } : undefined;
 }
 
-
 export type RowView = ReturnType<typeof rowPresentation>;
 
 function badgePresentation(surface: QueueSurfaceWire, status: ProposedStatus, starting: boolean) {
@@ -88,26 +88,27 @@ function stepPrefix(surface: QueueSurfaceWire): string | undefined {
   return `Step ${String(current)} of ${String(total)}`;
 }
 
-function finishedLine(surface: QueueSurfaceWire, warning: ReturnType<typeof warningChip>): readonly (string | undefined)[] {
-  return [surface.outcome?.label, warning === undefined ? undefined : `${plural(warning.count, "warning")}: ${warning.title}`];
+function finishedLine(surface: QueueSurfaceWire, warning: ReturnType<typeof warningChip>, outcome: QueueBusinessOutcome | undefined): readonly (string | undefined)[] {
+  return [(outcome ?? surface.outcome)?.label, warning === undefined ? undefined : `${plural(warning.count, "warning")}: ${warning.title}`];
 }
 
-function statusLine(surface: QueueSurfaceWire, status: ProposedStatus, actions: readonly Pick<ActionDescriptorWire, "key">[], need: MemberNeed | undefined): readonly (string | undefined)[] {
+function statusLine(surface: QueueSurfaceWire, status: ProposedStatus, { actions, need, outcome }: {
+  actions: readonly Pick<ActionDescriptorWire, "key">[]; need?: MemberNeed; outcome?: QueueBusinessOutcome;
+}): readonly (string | undefined)[] {
   const message = surface.liveMessage.state === "present" ? surface.liveMessage.value : undefined;
   if (isNeedsDuo(surface)) return [NEEDS_DUO_MEANING];
   if (queuePauseLabel(surface) !== undefined) return [queuePauseLabel(surface), message];
   if (need !== undefined) return [`${plural(need.count, "person", "people")} to check`];
   if (status === "running") return [stepPrefix(surface), message];
-  if (status === "verifiedDone" || status === "doneWarnings") return finishedLine(surface, warningChip(surface, status, undefined));
+  if (status === "verifiedDone" || status === "doneWarnings") return finishedLine(surface, warningChip(surface, status, undefined), outcome);
   if (status === "parked") return [message ?? (actions.some(action => PARKED_WITHHELD.has(action.key)) ? PROPOSED_STATUS.parked.meaning : PARKED_NOTE)];
   if (status === "interrupted") return ["Interrupted", message];
   return [message ?? (status === "queued" ? undefined : PROPOSED_STATUS[status].meaning)];
 }
 
-export function rollupLine({ total, terminal, failed, cancelled = 0 }: { total: number; terminal: number; failed: number; cancelled?: number }): string {
-  return [`${String(terminal - failed - cancelled)} of ${String(total)} done`,
-    ...(failed > 0 ? [`${String(failed)} failed`] : []),
-    ...(cancelled > 0 ? [`${String(cancelled)} cancelled`] : [])].join(" · ");
+export function rollupLine({ total, terminal, failed, cancelled }: { total: number; terminal: number; failed: number; cancelled?: number }): { done: string; rest: readonly string[] } {
+  return { done: cancelled === undefined ? `${String(terminal)} of ${String(total)} finished` : `${String(terminal - failed - cancelled)} of ${String(total)} done`,
+    rest: [...(failed > 0 ? [`${String(failed)} failed`] : []), ...(cancelled === undefined || cancelled === 0 ? [] : [`${String(cancelled)} cancelled`])] };
 }
 
 export function rowPresentation(surface: QueueSurfaceWire, {
@@ -115,18 +116,20 @@ export function rowPresentation(surface: QueueSurfaceWire, {
   batch,
   bandStatus,
   need,
+  outcome,
 }: {
   actions?: readonly Pick<ActionDescriptorWire, "key">[];
   batch?: QueueBatch;
   bandStatus?: QueueStatus;
   need?: MemberNeed;
+  outcome?: QueueBusinessOutcome;
 } = {}) {
   const status = batch === undefined ? rowStatus(bandStatus === undefined ? surface : { ...surface, status: bandStatus }, need) : dsStatusOf(batch.status);
   const starting = batch === undefined && isStarting(surface);
   return {
     badge: badgePresentation(surface, status, starting),
     tag: rowTag(surface, batch),
-    line: batch === undefined ? statusLine(surface, status, actions, need).filter(part => part !== undefined).join(" · ") : "",
+    line: batch === undefined ? statusLine(surface, status, { actions, need, outcome }).filter(part => part !== undefined).join(" · ") : "",
     linkedRuns: batch === undefined ? surface.linkedRuns.map(linkedRunPresentation) : [],
   };
 }

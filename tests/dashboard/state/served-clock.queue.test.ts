@@ -6,7 +6,7 @@ import { it, vi } from "vitest";
 import { createServedClock, ServedClockContext, useServedView } from "../../../src/dashboard/state/served-clock.js";
 import { useQueueWiring } from "../../../src/dashboard/state/queue-wiring-adapter.js";
 import { QueuePanel } from "../../../src/dashboard/surfaces/queue/queue.js";
-import { FIXTURE_DAY, FIXTURE_DAY_WIRE, FIXTURE_NOW } from "../../support/fixtures/dashboard/fixture-day.js";
+import { FIXTURE_DAY_WIRE, FIXTURE_NOW } from "../../support/fixtures/dashboard/fixture-day.js";
 
 const controlRenders = vi.hoisted(() => ({ footer: 0, header: 0 }));
 vi.mock("../../../src/dashboard/surfaces/shared/actions/actions.js", async importOriginal => {
@@ -33,7 +33,7 @@ it("ten ticks re-render no queue row while the running rows' elapsed text advanc
   const input: Parameters<typeof useQueueWiring>[0] = { allRows: rows, rows, activeWorkflowId: running.workflowId, filter: ["all"], selectedRunId: undefined,
     openWells: new Set<string>(), now: clock.now, selectRun: () => undefined, openRelatedRun: () => undefined, onWells: () => undefined,
     setBatchGrouping: async () => undefined, runQueueAction: () => undefined };
-  const panel = { panelLabel: "Workflow", day: FIXTURE_DAY };
+  const panel = { panelLabel: "Workflow" };
   let parentRenders = 0;
   function Queue() {
     useServedView(FIXTURE_NOW, now => now);

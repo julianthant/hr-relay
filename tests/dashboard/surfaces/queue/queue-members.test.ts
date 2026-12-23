@@ -19,8 +19,8 @@ function memberListMarkup(open: boolean, onOpenRoster?: () => void): string {
   const surface = QueueSurfaceWireSchema.parse({ ...source, recordMembers: { runIds: [runId], members } });
   assert.ok(surface.surfaceKind === "operation");
   return renderToStaticMarkup(createElement(GroupMemberList, {
-    surface, itemKey: "group", members: [], workflowLabelOf: () => "Emergency Contact",
-    state: { nowIso: FIXTURE_NOW, openWells: new Set(open ? ["group"] : []) },
+    surface, group: { key: "group", fold: open ? "all" : "open" }, members: [], workflowLabelOf: () => "Emergency Contact",
+    state: { nowIso: FIXTURE_NOW, openWells: new Set<string>() },
     handlers: { onSelect: () => undefined, onToggleWell: () => undefined, onOpenRoster },
   }));
 }
