@@ -1,7 +1,7 @@
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, ArrowUpRight, ChevronDown, ChevronRight } from "lucide-react";
 import {
-  Button, ChoicePicker, DateInput, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger, EmptyState,
+  Button, ChoicePicker, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger, EmptyState,
   FailureNotice, IconButton, KeyValueList, Popover, PopoverContent, PopoverTrigger, Spinner, StatusDot,
 } from "../../../ds/ui.js";
 import { dsFocus, dsIcon } from "../../../ds/theme/tokens.js";
@@ -10,6 +10,7 @@ import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/queue-f
 import { WorkflowIdSchema } from "../../../../rules/identity/ids.js";
 import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
 import { formatCalendarDate } from "../../../lib/date-format.js";
+import { DateRangeChoice, DateRangeProblem } from "../../shared/date-range-choice.js";
 import { LoadingRegion, SkeletonText } from "../../shared/loading/loading.js";
 import { useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { READ_ONLY_REASONS } from "../../../state/dashboard-access-model.js";
@@ -23,19 +24,6 @@ import {
 type OpenRun = (runId: string, day: string) => void;
 type RecordsValue = NonNullable<DailyRecordsViewModel["snapshot"]["value"]>;
 
-function RecordDateFields({ dates: { draft, problem, range, edit, finish } }: { dates: ReturnType<typeof useRecordDates> }) {
-  if (!draft) return null;
-  return <>
-    <div role="group" aria-label="Custom dates" className="record-dates flex items-center gap-2">
-      <DateInput name="from" label={{ text: "Start", inline: true }} value={draft.from} range={range}
-        onChange={from => edit({ ...draft, from })} text={{ onCommit: from => finish({ ...draft, from }) }} />
-      <DateInput name="to" label={{ text: "End", inline: true }} value={draft.to} range={range}
-        onChange={to => edit({ ...draft, to })} text={{ onCommit: to => finish({ ...draft, to }) }} />
-    </div>
-    <p role="status" className={problem ? "m-0 basis-full text-[12px] leading-4 text-ui-secondary" : "sr-only"}>{problem}</p>
-  </>;
-}
-
 function RecordsToolbar({ model }: { model: DailyRecordsViewModel }) {
   const { query, metadata, change } = model;
   const dates = useRecordDates(model);
@@ -47,13 +35,13 @@ function RecordsToolbar({ model }: { model: DailyRecordsViewModel }) {
       : bootstrap?.find(workflow => workflow.id === query.workflow)?.label ?? "Selected workflow";
     options.push({ value: query.workflow, label });
   }
-  return <div className="ds-toolbar-row flex items-start gap-2"><div className="records-choices flex min-w-0 flex-1 flex-wrap items-center gap-2">
+  return <div className="ds-toolbar-row flex items-start gap-2"><div className="flex min-w-0 flex-1 flex-wrap items-end gap-2">
     <ChoicePicker hideLabel label="Workflow" value={query.workflow ?? ""} options={options}
       onChange={value => change({ workflow: value === "" ? undefined : WorkflowIdSchema.parse(value) })} />
-    <ChoicePicker hideLabel label="Dates" className="min-w-[136px]" value={dates.value} options={dates.options} onChange={dates.choose} />
+    <DateRangeChoice dates={dates} />
     <ChoicePicker hideLabel label="Result" value={query.outcome ?? ""} options={RESULTS}
       onChange={value => change({ outcome: value === "" ? undefined : DailyRecordSchema.shape.outcome.parse(value) })} />
-    <RecordDateFields dates={dates} />
+    <DateRangeProblem dates={dates} problem={dates.problem} />
   </div><div className="self-start"><RecordExport model={model} /></div></div>;
 }
 

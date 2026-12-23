@@ -53,7 +53,7 @@ it.each([
       client, range: activityRangeValue(selected.report), today: selected.report.to, onRange() {},
     })));
     const action = exportButton();
-    const previous = host.querySelector<HTMLButtonElement>('[aria-label="Previous period"]');
+    const previous = host.querySelector<HTMLButtonElement>('button[aria-label$=" Dates"]');
     assert.ok(action && previous);
     assert.equal(action.hasAttribute("aria-disabled"), false);
     action.focus();
@@ -266,7 +266,7 @@ it.each([
     assert.equal(shownPeriod(), analyticsPeriodLabel(initial.report));
     await render(requested.report);
     const results = host.querySelector<HTMLElement>('[aria-label="Analytics results"]');
-    const previousPeriod = host.querySelector<HTMLButtonElement>('[aria-label="Previous period"]');
+    const previousPeriod = host.querySelector<HTMLButtonElement>('button[aria-label$=" Dates"]');
     const [retry] = retryActions();
     const [alert] = summaryAlerts(host);
     assert.ok(results && previousPeriod && retry && alert);

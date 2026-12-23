@@ -1,20 +1,22 @@
-import { ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronRight } from "lucide-react";
 import { Fragment, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import {
   BodySection, Button, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator,
-  DropdownMenuTrigger, DelayedSpinner, IconButton, PageHeading, SegmentedChoice, StatusDot, type DsStatus,
+  DropdownMenuTrigger, DelayedSpinner, IconButton, PageHeading, StatusDot, type DsStatus,
 } from "../../ds/ui.js";
 import { dsIcon, dsText } from "../../ds/theme/tokens.js";
+import { DateRangeChoice, DateRangeProblem } from "../shared/date-range-choice.js";
+import { customDatesProblem, useDateRangeChoice } from "../shared/date-range-choice-model.js";
 import { ChartHeading, SmallLine, StackedBars, type ChartDay } from "./analytics-charts.js";
 import { isActivityCalendarDate, type ActivityDateRange } from "./activity-model.js";
 import {
-  analyticsBuckets, analyticsClock, analyticsPeriodLabel, bucketCounts, finished, rowTypicalSeconds, shiftDate, shiftRange,
+  analyticsBuckets, analyticsClock, analyticsPeriodLabel, bucketCounts, finished, rowTypicalSeconds, shiftDate,
   type AnalyticsBucket, type AnalyticsData, type AnalyticsWorkflow,
 } from "./analytics-model.js";
 
-const QUICK = [{ value: "7d", label: "7d" }, { value: "30d", label: "30d" }, { value: "90d", label: "90d" }] as const;
-type Quick = (typeof QUICK)[number]["value"];
-const quickRange = (quick: Quick, today: string): ActivityDateRange => ({ from: shiftDate(today, 1 - Number.parseInt(quick, 10)), to: today });
+const PRESET_DAYS = [7, 30, 90] as const;
+const presetRanges = (today: string) => PRESET_DAYS.map(days => ({ label: `Last ${days} days`, from: shiftDate(today, 1 - days), to: today }));
+const periodProblem = (dates: ActivityDateRange, today: string) => customDatesProblem(dates, today) ?? (dates.from > dates.to ? "Start is after End." : undefined);
 const NUMBER = "!text-right tabular-nums";
 const OUTCOMES: readonly { key: "done" | "failed" | "attention"; label: string; status: DsStatus; color: string }[] = [
   { key: "done", label: "Done", status: "verifiedDone", color: "var(--ds-status-verified-done-mark)" },
@@ -36,16 +38,18 @@ export function AnalyticsToolbar({ range, shown = range, reading = false, today,
   exportButton: ReactNode;
   toolbarFocus?: { row: Ref<HTMLDivElement>; menu: Ref<HTMLDivElement> };
 }) {
-  const quick = QUICK.find(option => { const candidate = quickRange(option.value, today); return candidate.from === range.from && candidate.to === range.to; })?.value;
+  const dates = useDateRangeChoice({ range, today, shortcuts: presetRanges(today), problemOf: periodProblem, onRange });
+  const { draft, finished } = dates;
+  const told = draft?.from === shown.from && draft.to === shown.to;
   return <>
     <PageHeading title="Analytics" actions={exportButton} />
-    <div ref={toolbarFocus?.row} className="ds-toolbar-row flex flex-wrap items-center gap-x-3 gap-y-2">
-      <SegmentedChoice hideLabel label="Report period" value={(quick ?? "") as Quick} options={QUICK} onChange={value => onRange(quickRange(value, today))} />
-      {isActivityCalendarDate(shown.from) && isActivityCalendarDate(shown.to) && shown.from <= shown.to && <span className="flex items-center gap-2"><span className="flex items-center gap-1">
-        <IconButton size="xs" label="Previous period" icon={<ChevronLeft aria-hidden className={dsIcon.md} />} onClick={() => onRange(shiftRange(range, -1))} />
-        <span data-analytics-period className="text-control tabular-nums text-ui-primary">{analyticsPeriodLabel(shown)}</span>
-        <IconButton size="xs" label="Next period" disabled={range.to >= today} icon={<ChevronRight aria-hidden className={dsIcon.md} />} onClick={() => onRange(shiftRange(range, 1))} />
-      </span><ReadingSpinner reading={reading} /></span>}
+    <div ref={toolbarFocus?.row} className="ds-toolbar-row flex flex-wrap items-end gap-x-3 gap-y-2">
+      <DateRangeChoice dates={dates} />
+      <span className="flex min-h-8 items-center gap-2">
+        {isActivityCalendarDate(shown.from) && isActivityCalendarDate(shown.to) && shown.from <= shown.to
+          && <span data-analytics-period className={told ? "sr-only" : "text-control tabular-nums text-ui-secondary"}>{analyticsPeriodLabel(shown)}</span>}
+        <ReadingSpinner reading={reading} />
+      </span>
       <span className="ml-auto flex items-center gap-2"><DropdownMenu>
         <DropdownMenuTrigger asChild><Button variant="outline" className="ds-filter-trigger" iconAfter={<ChevronDown aria-hidden className="size-3.5 text-ui-muted" />}>{workflow === "all" ? "All workflows" : workflows.find(row => row.id === workflow)?.label}</Button></DropdownMenuTrigger>
         <DropdownMenuContent ref={toolbarFocus?.menu} align="end" className="w-[220px]"><DropdownMenuRadioGroup value={workflow} onValueChange={onWorkflow}>
@@ -53,6 +57,7 @@ export function AnalyticsToolbar({ range, shown = range, reading = false, today,
           {workflows.map(row => <DropdownMenuRadioItem key={row.id} value={row.id}>{row.label}</DropdownMenuRadioItem>)}
         </DropdownMenuRadioGroup></DropdownMenuContent>
       </DropdownMenu></span>
+      <DateRangeProblem dates={dates} problem={periodProblem(finished, finished.day)} />
     </div>
   </>;
 }

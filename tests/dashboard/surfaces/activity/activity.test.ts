@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { chooseRecordDates } from "../../../support/helpers/dashboard/records-dates.js";
 import { vi } from "vitest";
 import { default as assert_m0,default as assert_m1 } from 'node:assert/strict';
 import { act as act_m0,createElement as createElement_m0,createElement as createElement_m1 } from 'react';
@@ -53,15 +54,27 @@ afterEach_m0(_afterEachFixture1);
       assert_m0(host.querySelector('button[aria-label="Show Separations details"]'));
     } finally { await act_m0(async () => root.unmount()); host.remove(); }
   });
-  it_m0('opens served Analytics on the 7-day preset with no custom range or date fields', async () => {
+  it_m0('opens served Analytics on Last 7 days without date fields', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot_m0(host);
     try {
       await act_m0(async () => { root.render(createElement_m0(TooltipProvider_m1, null, createElement_m0(ActivityReport_m0, { today: "2026-09-10", range: '', onRange: () => {} }))); });
-      const period = host.querySelector<HTMLInputElement>('fieldset input[type="radio"]:checked');
-      assert_m0.equal(period?.value, '7d', 'the 7d preset is pressed');
-      assert_m0.equal([...host.querySelectorAll('button')].filter(button => /Custom/.test(button.textContent ?? '')).length, 0, 'no Custom range menu');
-      assert_m0.equal(host.querySelector('[aria-label="Report date range"], input[type="date"], [aria-label^="Choose start date"]') === null, true, 'no date fields');
+      assert_m0(host.querySelector('button[aria-label="Last 7 days Dates"]'), 'the dates menu shows Last 7 days');
+      assert_m0.equal(host.querySelector('[role="group"][aria-label="Custom dates"]') === null, true, 'no date fields');
+    } finally { await act_m0(async () => root.unmount()); host.remove(); }
+  });
+  it_m0('reads the days a dates choice names and opens Start and End for Custom date', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot_m0(host);
+    const ranges: string[] = [];
+    try {
+      await act_m0(async () => { root.render(createElement_m0(TooltipProvider_m1, null, createElement_m0(ActivityReport_m0, { today: "2026-09-10", range: '', onRange: range => { ranges.push(range); } }))); });
+      await chooseRecordDates(host, 'Last 30 days');
+      await chooseRecordDates(host, 'Last 90 days');
+      assert_m0.deepEqual(ranges, ['2026-08-12..2026-09-10', '2026-06-13..2026-09-10']);
+      await chooseRecordDates(host, 'Custom date');
+      assert_m0.equal(host.querySelectorAll('[role="group"][aria-label="Custom dates"] .ds-date-picker').length, 2);
+      assert_m0.equal(ranges.length, 2);
     } finally { await act_m0(async () => root.unmount()); host.remove(); }
   });
 });

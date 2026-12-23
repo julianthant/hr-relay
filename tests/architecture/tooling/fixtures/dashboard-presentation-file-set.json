@@ -158,6 +158,8 @@
   "src/dashboard/surfaces/shared/actions/footer-action-button.tsx",
   "src/dashboard/surfaces/shared/actions/icon-action-button.tsx",
   "src/dashboard/surfaces/shared/codex-text.css",
+  "src/dashboard/surfaces/shared/date-range-choice.css",
+  "src/dashboard/surfaces/shared/date-range-choice.tsx",
   "src/dashboard/surfaces/shared/loading/loading.tsx",
   "src/dashboard/surfaces/shared/panel-boundary.tsx",
   "src/dashboard/surfaces/shared/rename/renameable-title.tsx",
