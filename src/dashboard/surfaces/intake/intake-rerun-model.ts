@@ -1,7 +1,7 @@
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
-import { parsedValueText } from "./intake-stage-model.js";
+import { changedFieldsText, parsedValueText } from "./intake-stage-model.js";
 
-export type RerunRowChange = Readonly<{ key: string; change: "New" | "Not in this file"; sourceRow: number; value: string }>;
+export type RerunRowChange = Readonly<{ key: string; change: "New" | "Changed" | "Not in this file"; sourceRow: number; value: string }>;
 
 export type RerunStage =
   | Readonly<{ kind: "none" }>
@@ -41,6 +41,8 @@ export function rerunStage(session: IntakeSessionWire): RerunStage {
   return {
     kind: "changed", createdAt, counts: rerunCounts(session, diff),
     alsoChanged: diff.changes.map(change => RERUN_AXIS_LABEL[change.what]).join(" · "),
-    rows: [...rowsOf("New", diff.added), ...rowsOf("Not in this file", diff.removed)],
+    rows: [...rowsOf("New", diff.added), ...diff.changedInputs.map(row => ({
+      key: `Changed:${row.itemId}`, change: "Changed" as const, sourceRow: row.sourceRow, value: changedFieldsText(session, row.beforeInput, row.afterInput),
+    })), ...rowsOf("Not in this file", diff.removed)],
   };
 }

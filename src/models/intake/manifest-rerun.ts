@@ -22,8 +22,11 @@ export const RerunDiffSchema = z.discriminatedUnion("kind", [
     removed: z.array(ValidRowSchema),
     changedInputs: z.array(z.strictObject({
       itemId: ItemIdSchema,
+      sourceRow: ValidRowSchema.shape.sourceRow,
       beforeInputHash: FingerprintSchema,
       afterInputHash: FingerprintSchema,
+      beforeInput: JsonValueSchema,
+      afterInput: JsonValueSchema,
     }).refine(
       (change) => change.beforeInputHash !== change.afterInputHash,
       { message: "a changed input names different before and after hashes" },

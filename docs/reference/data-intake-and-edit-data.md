@@ -411,7 +411,7 @@ Manifest insert, run inserts, and session transition to `enqueued` share the out
 
 `resolveIntakeComparison` accepts an explicit earlier same-workflow manifest, including a different source digest. Without an explicit choice it selects the unique latest same-digest manifest no later than session creation. The current reservation and future manifests are ineligible; tied latest timestamps throw.
 
-`rerunDiff` compares source artifact, mapping snapshot, intake projection, workflow contract, and canonical-input schema. Membership uses stable `itemId`, not row positions. Same-item input changes appear in `changedInputs` as before/after hashes. Missing facts refuse rather than producing an empty diff. The wire's terminal manifest uses the exact committed id even when newer imports exist.
+`rerunDiff` compares source artifact, mapping snapshot, intake projection, workflow contract, and canonical-input schema. Membership uses stable `itemId`, not row positions. Same-item input changes appear in `changedInputs` with the source row, both hashes and both parsed inputs. The comparison is derived on each read and never stored. Missing facts refuse rather than producing an empty diff. The wire's terminal manifest uses the exact committed id even when newer imports exist.
 
 ## 6. Context Data and values for Rerun
 

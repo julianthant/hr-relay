@@ -292,8 +292,11 @@ describe("ref data-intake-and-edit-data §5 manifest invariants", () => {
       removed: [],
       changedInputs: [{
         itemId: priorRow.itemId,
+        sourceRow: currentRow.sourceRow,
         beforeInputHash: priorRow.inputHash,
         afterInputHash: currentRow.inputHash,
+        beforeInput: priorRow.parsedInput,
+        afterInput: currentRow.parsedInput,
       }],
     });
   });

@@ -51,6 +51,15 @@ export function parsedValueText(session: IntakeSessionWire, parsedInput: JsonVal
   return session.targets.map(target => valueAt(parsedInput, target.targetFieldId.split("."))).filter(text => text !== "").join(" · ");
 }
 
+export function changedFieldsText(session: IntakeSessionWire, before: JsonValue, after: JsonValue): string {
+  const changed = session.targets.flatMap(target => {
+    const path = target.targetFieldId.split(".");
+    const [was, now] = [valueAt(before, path), valueAt(after, path)];
+    return was === now ? [] : [`${target.label}: ${was || "Empty"} → ${now || "Empty"}`];
+  });
+  return changed.join(" · ") || "Input outside the listed fields";
+}
+
 function valueAt(input: JsonValue, path: readonly string[]): string {
   let current: JsonValue | undefined = input;
   for (const segment of path) {

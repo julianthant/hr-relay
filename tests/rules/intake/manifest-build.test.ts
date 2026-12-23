@@ -182,7 +182,10 @@ describe("rerunDiff", () => {
       changes: [],
       added: [added],
       removed: [removed],
-      changedInputs: [{ itemId: THIRD_ITEM, beforeInputHash: before.inputHash, afterInputHash: after.inputHash }],
+      changedInputs: [{
+        itemId: THIRD_ITEM, sourceRow: 1, beforeInputHash: before.inputHash, afterInputHash: after.inputHash,
+        beforeInput: before.parsedInput, afterInput: after.parsedInput,
+      }],
     });
   });
 });

@@ -145,7 +145,8 @@ export function rerunDiff(
   const changedInputs = currentState.validRows.flatMap((row) => {
     const prior = priorByItemId.get(row.itemId);
     return prior !== undefined && prior.inputHash !== row.inputHash
-      ? [{ itemId: row.itemId, beforeInputHash: prior.inputHash, afterInputHash: row.inputHash }]
+      ? [{ itemId: row.itemId, sourceRow: row.sourceRow, beforeInputHash: prior.inputHash, afterInputHash: row.inputHash,
+        beforeInput: prior.parsedInput, afterInput: row.parsedInput }]
       : [];
   });
 

@@ -1248,8 +1248,11 @@
      "changedInputs": [
       {
        "itemId": "e8b68575-86b3-55a5-bd97-a48142caee29",
+       "sourceRow": 7,
        "beforeInputHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-       "afterInputHash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+       "afterInputHash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+       "beforeInput": { "emplId": "10221844", "name": "Okonkwo, A." },
+       "afterInput": { "emplId": "10221844", "name": "Okonkwo, Amara" }
       }
      ]
     }

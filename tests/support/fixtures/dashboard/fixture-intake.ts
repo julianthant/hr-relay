@@ -222,8 +222,11 @@ export const FIXTURE_INTAKE_RERUN = IntakeSessionWireSchema.parse({
       removed: [{ ...SECOND_VALID, inputHash: "19a6750440132371e5250611020b20f39659744004927b35b8b699a1d98c6904" }],
       changedInputs: [{
         itemId: THIRD_VALID.itemId,
+        sourceRow: 7,
         beforeInputHash: "c".repeat(64),
         afterInputHash: "d".repeat(64),
+        beforeInput: { emplId: "10221844", name: "Okonkwo, A." },
+        afterInput: { emplId: "10221844", name: "Okonkwo, Amara" },
       }],
     },
   },

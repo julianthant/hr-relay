@@ -119,7 +119,7 @@ describe("ref data-intake-and-edit-data §5 manifest invariants", () => {
         changes: [],
         added: [],
         removed: [],
-        changedInputs: [{ itemId, beforeInputHash: inputHash, afterInputHash: inputHash }],
+        changedInputs: [{ itemId, sourceRow: 1, beforeInputHash: inputHash, afterInputHash: inputHash, beforeInput: {}, afterInput: {} }],
       }),
       /different before and after hashes/u,
     );
