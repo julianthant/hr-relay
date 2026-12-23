@@ -92,7 +92,7 @@ function feedItemContent(index: number, step: LogStep, ctx: FeedContext) {
 type FeedArea = Readonly<{ trailingContent?: ReactNode; covered?: boolean }>;
 
 function FeedLayer({ covered, children }: Pick<FeedArea, "covered"> & Readonly<{ children: ReactNode }>) {
-  return <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", covered && "invisible order-1")}>{children}</div>;
+  return <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", covered && "invisible col-start-1 row-start-4")}>{children}</div>;
 }
 
 function FeedEnd({ empty, trailingContent }: Pick<FeedArea, "trailingContent"> & Readonly<{ empty: boolean }>) {
@@ -136,7 +136,8 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigat
     download: name => downloadLog(visual, name),
   };
   const ctx: FeedContext = [id, visual.length, windowed, scroll, search, timeNote, afterStep, onDecision, onCancelRun];
-  return <ServedDraftsContext.Provider value={drafts}><div className={cn("ui-theme-scope flex min-h-0 min-w-0 flex-1 flex-col bg-ui-panel font-ui text-body text-ui-primary")}>
+  return <ServedDraftsContext.Provider value={drafts}><div className={cn("ui-theme-scope min-h-0 min-w-0 flex-1 bg-ui-panel font-ui text-body text-ui-primary",
+    area?.covered ? "grid grid-cols-1 grid-rows-[auto_auto_auto_minmax(0,1fr)]" : "flex flex-col")}>
     {navigation?.(scroll.jump, tools)}
     <FeedLayer {...area}>
     {!scroll.atEnd && visual.length > 0 && <div className="order-last flex flex-none justify-center border-t border-ui-stroke px-4 py-1.5">

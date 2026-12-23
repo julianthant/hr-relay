@@ -53,6 +53,9 @@ for (const width of WIDTHS) {
     expect((await header.boundingBox())?.height, "the header stays one line").toBeLessThanOrEqual(45);
     const alone = await notice.boundingBox();
     expect(Math.abs(alone!.x + alone!.width / 2 - panel!.x - panel!.width / 2), "centered in the log area").toBeLessThanOrEqual(1);
+    const [head, whole] = [await header.boundingBox(), await page.getByRole("region", { name: "Selected run logs", exact: true }).boundingBox()];
+    const middle = (head!.y + head!.height + whole!.y + whole!.height) / 2;
+    expect(Math.abs(alone!.y + alone!.height / 2 - middle), "in the middle between the header and the end of the panel").toBeLessThanOrEqual(1);
     expect(await height(), "the hidden lines keep their size, so the reading position holds").toBe(reading);
     await mount("run-panel/member/refresh-retrying");
     expect(await notice.boundingBox(), "Relay reads the logs again").toEqual(alone);

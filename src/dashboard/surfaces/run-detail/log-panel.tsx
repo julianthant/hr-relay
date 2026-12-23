@@ -113,7 +113,7 @@ function feedNavigation(head: PanelHeadProps, timeline: readonly LogTimelineStag
     <PanelHead {...head} tools={covered ? { ...tools, canCopy: false, total: 0, searchBlocked: true } : tools} />
     <LogTimeline stages={timeline} covered={covered} onJump={stepId => jump(stepId)} />
     {notices}
-    {covered && <div data-log-cover className="h-0">{cover}</div>}
+    {covered && <div data-log-cover className="col-start-1 row-start-3 row-end-5">{cover}</div>}
   </>;
 }
 

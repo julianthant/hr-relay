@@ -7,7 +7,7 @@ import type { RunDecisionType } from "../../../../../../src/models/dashboard/run
 import { QueueMemberTargetSchema, type QueueStatusSchema } from "../../../../../../src/models/dashboard/projection.js";
 import { ERROR_CATALOG } from "../../../../../../src/models/failures/error-catalog.js";
 import { ErrorCodeSchema, IsoInstantSchema, StableRecordIdSchema } from "../../../../../../src/rules/identity/ids.js";
-import { Button, FailureNotice, Notice } from "../../../../../../src/dashboard/ds/ui.js";
+import { Button, Notice } from "../../../../../../src/dashboard/ds/ui.js";
 import { LogActionButton, LogHeaderButton } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-action-button.js";
 import { RunStateChips, StartedByLine } from "../../../../../../src/dashboard/surfaces/run-detail/run-state-chips.js";
 import { LogFeedPadding, LogSkeleton } from "../../../../../../src/dashboard/surfaces/shared/loading/loading.js";
@@ -219,7 +219,7 @@ const LOGS = {
     steps: decisionSteps("run-decision-entry", RUN_DECISIONS["identity-mismatch"]),
     logNotices: <LogNotices unconfirmed={{ feedback: "Not confirmed yet.", replay: noop }} /> }, DECISION_READY),
   "load-failed": panel("Logs that could not load", { steps: [], timeline: [], content: <LogsNotLoaded /> }),
-  unavailable: panel("Logs for a step that is gone", { steps: [], timeline: [], content: <div className="p-[var(--ds-space-section)]"><FailureNotice sentence="This run or step no longer exists." /></div> }),
+  unavailable: panel("Logs for a step that is gone", { steps: [], timeline: [], content: <LogsNotLoaded sentence="This run or step no longer exists." /> }),
   empty: panel("A run that has logged nothing yet", { steps: [], timeline: logTimelineSample("empty") }),
   "needs-duo": panel("A run waiting for the Duo sign-in", { steps: duoWaitView.steps, timeline: duoWaitView.timeline, timeNote: id => id === duoWaitView.waitStepId ? <span className="mt-0.5 block text-ui-warning">Duo · 2m 10s</span> : undefined }),
   claimed: panel("A claimed run before its first step logs", claimedLogView({ steps: [], timeline: logTimelineSample("empty") }, { time: "09:31:00" })),

@@ -26,7 +26,7 @@ const servedRun = clientFor(path => path.endsWith("/logs") ? { section: "logs", 
 const readFailure = () => refused("DASHBOARD_READ_FAILED", true);
 const alerts = () => [...document.querySelectorAll('[role="alert"]')].map(alert => alert.textContent);
 function shows(text: string): boolean | "covered" {
-  const covered = [...document.querySelectorAll(".invisible.order-1")].map(layer => spokenText(layer));
+  const covered = [...document.querySelectorAll(".invisible.col-start-1")].map(layer => spokenText(layer));
   const whole = spokenText(document.body);
   if (!whole.includes(text)) return false;
   return covered.reduce((rest, layer) => rest.replace(layer, ""), whole).includes(text) || "covered";

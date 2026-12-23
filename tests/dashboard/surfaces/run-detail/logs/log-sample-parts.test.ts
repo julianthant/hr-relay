@@ -38,11 +38,11 @@ describe("LogNotices", () => {
     assert.equal(row({}).childElementCount, 0);
   });
 
-  it("announces logs that did not load in four words, centered and without a button", () => {
+  it("announces logs that did not load in four words under an icon, without a button", () => {
     const host = draw(createElement(LogsNotLoaded));
     const alert = host.querySelector('[role="alert"]');
     assert.equal(alert?.textContent, "Could not load logs");
-    assert.match(alert?.className ?? "", /\bmx-auto\b/u);
+    assert.equal(alert?.querySelectorAll("svg").length, 1);
     assert.equal(host.querySelectorAll("button").length, 0);
   });
 

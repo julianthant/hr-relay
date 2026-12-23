@@ -1,6 +1,5 @@
 import { useMemo, type ReactNode } from "react";
 import type { DelegatedRecordRef } from "../../../../models/workflow/delegated-record.js";
-import { FailureNotice } from "../../../ds/ui.js";
 import type { RunWiringConfirm } from "../../../state/run-wiring-adapter.js";
 import type { DashboardActionHandler } from "../../shared/actions/actions.js";
 import { LogFeedPadding, LogSkeleton, LogTimelineSkeleton } from "../../shared/loading/loading.js";
@@ -21,7 +20,7 @@ type LogData = ReturnType<typeof useRunLogData>;
 function placeholderFor({ failureMissing, snapshot, state, retryable, error }: {
   failureMissing: boolean; snapshot: RunResource["snapshot"]; state: RunResource["state"]; retryable: RunResource["retryable"]; error: RunResource["error"];
 }): ReactNode {
-  if (failureMissing) return <div className="p-[var(--ds-space-section)]"><FailureNotice sentence="This run or step no longer exists." /></div>;
+  if (failureMissing) return <LogsNotLoaded sentence="This run or step no longer exists." />;
   if (snapshot !== undefined) return undefined;
   if (state === "loading") return <><LogTimelineSkeleton /><LogFeedPadding><LogSkeleton /></LogFeedPadding></>;
   if (state === "failed") return <LogsNotLoaded sentence={retryable === false ? error : undefined} />;

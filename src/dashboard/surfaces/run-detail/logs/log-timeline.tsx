@@ -45,7 +45,7 @@ function TimelineCell({ stage, align, panel, onJump }: { stage: LogTimelineStage
 export function LogTimeline({ stages, covered, onJump }: { stages: readonly LogTimelineStage[]; covered?: boolean; onJump: (stepId: string) => void }) {
   const [panel, setPanel] = useState<HTMLElement | null>(null);
   if (stages.length === 0) return null;
-  return <nav ref={setPanel} aria-label="Run timeline" className={cn("shrink-0 border-b border-ui-stroke bg-ui-panel px-4 py-2", covered && "invisible order-1")}>
+  return <nav ref={setPanel} aria-label="Run timeline" className={cn("shrink-0 border-b border-ui-stroke bg-ui-panel px-4 py-2", covered && "invisible col-start-1 row-start-3")}>
     <ol className="m-0 grid auto-cols-fr grid-flow-col list-none gap-1 p-0">
       {stages.map((stage, index) => <TimelineCell key={stage.id} stage={stage} align={index >= stages.length - 2 ? "end" : "start"} panel={panel} onJump={onJump} />)}
     </ol>

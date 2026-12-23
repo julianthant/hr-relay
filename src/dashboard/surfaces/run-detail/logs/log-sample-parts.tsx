@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
-import { ArrowLeft, Info, RotateCcw } from "lucide-react";
+import { ArrowLeft, Info, RotateCcw, TriangleAlert } from "lucide-react";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/projection.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
-import { Banner, Button, FailureNotice, IconButton, Notice, Spinner } from "../../../ds/ui.js";
+import { Banner, Button, EmptyState, IconButton, Notice, Spinner } from "../../../ds/ui.js";
 import { formatDuration } from "../../../lib/date-format.js";
 import { useServedView } from "../../../state/served-clock.js";
 import type { DashboardActionHandler } from "../../shared/actions/actions.js";
@@ -61,8 +61,8 @@ export function RunNotices({ setupProblem, evidence = [], command }: {
 }
 
 export function LogsNotLoaded({ sentence = ERROR_CATALOG.LOGS_READ_FAILED_TITLE.text }: { sentence?: string }) {
-  return <div className="flex min-h-64 items-center p-[var(--ds-space-section)]">
-    <FailureNotice sentence={sentence} className="mx-auto w-fit max-w-full" />
+  return <div className="grid h-full flex-1 place-content-center">
+    <div role="alert"><EmptyState icon={<TriangleAlert aria-hidden />} title={sentence} /></div>
   </div>;
 }
 

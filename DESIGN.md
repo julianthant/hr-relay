@@ -305,7 +305,7 @@ when it changes what the operator should do.
   again." "Could not load logs" needs no step, because Relay retries by itself. "Couldn't load the
   review." has Retry, which only repeats the read; a final refusal has none. A warning, refusal or
   neutral fact is a `Banner`; only its icon carries the tone.
-- Logs that cannot be read show only "Could not load logs", centered near the top of the log area, whether or not an earlier read worked: no log line,
+- Logs that cannot be read show only "Could not load logs" under its icon, in the middle of the panel below the header, whether or not an earlier read worked: no log line,
   card, screenshot or timeline strip from that read. The run's header stays. The next good read brings the same place and every typed or chosen value back.
   After a good read, one failed read shows nothing yet; the message comes when the next read fails too, about 5 seconds later.
   Coming back to such a run shows the message at once, until a read works.
