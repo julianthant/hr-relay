@@ -17,7 +17,7 @@ import { RuntimeCustodyUncertainError } from "../../storage/maintenance/startup-
 import { applicationDataWorkspace, rebuildRuntimeIsolation, runtimeProfile } from "../config/runtime-isolation.js";
 import { probePrimaryDisplayAsync } from "../host/primary-display.js";
 import { WORKER_GRACEFUL_STOP_TIMEOUT_MS, WorkerPoolError } from "../../runtime/workers/worker-pool.js";
-import { dashboardStopCauses, installProcessCrashHandlers } from "./process-crash.js";
+import { dashboardStopCauses, ignoreClosedStandardOutputs, installProcessCrashHandlers } from "./process-crash.js";
 
 import { backendListening, finishBackup, prepareLayout, validateBundle } from "./startup-maintenance.js";
 
@@ -170,9 +170,9 @@ export async function runSecureEnvironmentBootstrap(
   validateLaunch(selector, entrypointArgs, dependencies);
   const controller = new AbortController();
   const exit = dependencies.exit ?? ((code: number): never => process.exit(code));
-  if (selector === "cli" && entrypointArgs[0] === "worker") {
-    return runWorker(args, dependencies, hostFacts, { controller, exit });
-  }
+  const worker = selector === "cli" && entrypointArgs[0] === "worker";
+  if (dashboard || worker) ignoreClosedStandardOutputs();
+  if (worker) return runWorker(args, dependencies, hostFacts, { controller, exit });
   return runRoot(args, dependencies, hostFacts, { dashboard, controller, exit });
 }
 

@@ -115,7 +115,18 @@ export function recordDashboardStopFailure(stateRoot: string, reason: string, er
       code: "INTERNAL_FAILURE", ...rejectionDetails(error), pinned: true } });
 }
 
+function ignoreClosedPipe(error: NodeJS.ErrnoException): void {
+  if (error.code !== "EPIPE") throw error;
+}
+
+export function ignoreClosedStandardOutputs(): void {
+  for (const stream of [process.stdout, process.stderr]) {
+    if (!stream.listeners("error").includes(ignoreClosedPipe)) stream.on("error", ignoreClosedPipe);
+  }
+}
+
 export function installProcessCrashHandlers(input: { stateRoot: string; processKind: "dashboard" | "worker"; build?: string }): void {
+  ignoreClosedStandardOutputs();
   const build = input.build ?? processBuild();
   const fail = (reason: "uncaught-exception" | "unhandled-rejection", error: unknown): never => {
     try {

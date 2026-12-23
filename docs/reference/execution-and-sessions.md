@@ -502,6 +502,9 @@ and exits nonzero. Each reported cause includes an allowlisted reason or the fir
 location when available. Slow authority transactions in the development boot output include the duration
 and the invocation result in the existing `phase` field. A failed invocation can include an error after
 the database committed. Each surviving worker keeps its inherited listener until it exits.
+The dashboard and each worker keep running when the reader of their standard output or error closes.
+Only that closed-pipe error (`EPIPE`) is ignored; any other output error ends the process as an uncaught
+exception. Debug events still reach the debug log.
 Each quiet check and closure check reads the profile's resource custody twice and refuses a
 change between the two. The store hands back the same reading while its database is unchanged:
 no commit from this or another connection, no open write transaction and no run deletion
