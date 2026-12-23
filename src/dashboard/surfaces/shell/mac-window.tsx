@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { useHistorySteps, useSidebarPeek } from "./mac-window-model.js";
 import { RailButton } from "./rail-button.js";
 
-export function MacWindowHistory() {
+function MacWindowHistory() {
   const { back, forward, goBack, goForward } = useHistorySteps();
   return <div className="window-history">
     <RailButton side="bottom" label="Back" icon={ChevronLeft} disabled={!back} onClick={goBack} />

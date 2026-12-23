@@ -28,6 +28,7 @@
 [data-mac-window] .queue-header-actions { gap: 8px; }
 [data-mac-window] .queue-header-actions button svg { width: 16px; height: 16px; stroke-width: 1.5; }
 .workflow-menu-trigger { display: flex; min-width: 0; height: 28px; align-items: center; gap: 4px; padding: 0 4px 0 6px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.dashboard-workspace:has(> .window-sidebar[data-peek]) .workflow-menu-trigger { opacity: 0; transition: opacity 0s 200ms; }
 .workflow-menu-trigger:is(:hover, [data-popup-open]) { background: var(--ui-hover); }
 .workflow-menu-trigger svg { width: 14px; height: 14px; flex: none; color: var(--ui-muted); stroke-width: 1.5; }
 .workflow-menu.ds-menu-surface { width: 260px; }
