@@ -39,6 +39,7 @@ export function Tooltip({
           sideOffset={8}
           collisionBoundary={collisionBoundary}
           collisionPadding={8}
+          hideWhenDetached={open === true}
           className={cn("ds-tooltip", variant === "card" && "ds-tooltip--card", variant === "wrap" && "ds-tooltip--wrap", dsLayer.tooltip)}
         >
           {content}{shortcut && <kbd className="ds-tooltip-key">{shortcut}</kbd>}

@@ -10,7 +10,7 @@ import { bindReviewOwner, oweRowRefresh, publishReview, reviewMemory, watchRevie
 import { acceptConfirmedReview, approvalRequest, draftRequest, reviewAttemptState, sendableDraft } from "./review-draft.js";
 import { reviewActions, reviewControls, reviewFacts, servedRunRevision, type ReviewState } from "./review-edit.js";
 import { sameOcrIntent, verifyOcrReviewEffect } from "./review-effect.js";
-import { readRunReview, rememberReview, rememberedReview } from "./review-read.js";
+import { readRunReview, rememberReview, rememberedReview, reviewRefusal } from "./review-read.js";
 
 export { reviewAttemptState, verifyOcrReviewEffect };
 
@@ -56,9 +56,9 @@ function useRunReview(client: DashboardClient, selection: LogSelection, binding:
       if (!owns()) return;
       rememberReview(client, request.selection, page);
       setSettled({ request, value: { state: "loaded", page } });
-    }, () => {
+    }, (cause: unknown) => {
       if (!owns()) return;
-      setSettled(previous => ({ request, value: { state: "failed",
+      setSettled(previous => ({ request, value: { state: "failed", refusal: reviewRefusal(cause),
         ...(sameReviewScope(previous.request, request) && previous.value.page ? { page: previous.value.page } : {}) } }));
     });
     return () => controller.abort();

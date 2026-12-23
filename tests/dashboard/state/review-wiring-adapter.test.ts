@@ -128,7 +128,7 @@ it.each(["inline", "without a served review section"] as const)("refuses the hos
     ? { parent: { ...hosted.parent, visibility: "inline" } }
     : { availableSections: ["logs"] }) });
   const host = await mountParentRecords(parent, candidate);
-  await vi.waitFor(() => assert.match(host.textContent ?? "", /Couldn't load the review\./u));
+  await vi.waitFor(() => assert.match(host.textContent ?? "", /This run has no review to show\./u));
   assert.equal(host.querySelectorAll("[data-review-record-id]").length, 0);
 });
 

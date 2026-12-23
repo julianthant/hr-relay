@@ -288,7 +288,7 @@ when it changes what the operator should do.
   sentence that says what failed and, without a button, one next step. The whole text shows and
   wraps, with no hover title. It can add one short detail line, one small secondary button and a
   dismiss X. A button replaces the step it repeats: Retry drops "Try again." "Couldn't load logs."
-  and "Couldn't load the review." have Retry, which only repeats the read. It has no red fill and no
+  and "Couldn't load the review." have Retry, which only repeats the read. A final refusal, such as a deleted run, has no Retry. It has no red fill and no
   code (`ds/primitives/failure-notice.tsx`).
 - A failed refresh that keeps the loaded logs is a small warning tag, "Couldn't refresh logs", where
   the Refreshing tag shows, with a small Refresh button. Retry there would read as a run retry.

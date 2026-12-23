@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, it, vi } from "vitest";
+import { DashboardClientError } from "../../../src/dashboard/client/index.js";
 import { button, changeInput, editorWorld, mountEditorHost, saveEdits, stubEditorGlobals } from "../../support/helpers/dashboard/ocr-review-editor-world.js";
 
 let root: Root | undefined;
@@ -61,4 +62,15 @@ it("keeps the shown review and an unconfirmed edit on Retry, and sends nothing a
   assert.equal([...host.querySelectorAll("button")].some(candidate => candidate.textContent === "Retry"), false);
   assert.equal(nameInput(host)?.value, "Retained Edit");
   assert.equal(h.commands.length, 1);
+});
+
+it("names a deleted run and offers no Retry", async () => {
+  const h = editorWorld();
+  vi.spyOn(h.client, "runSection").mockRejectedValue(new DashboardClientError({ kind: "http", status: 404, code: "TARGET_NOT_FOUND", message: "fixture" }));
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root?.render(createElement(h.Harness)));
+  await vi.waitFor(() => assert.match(host.textContent ?? "", /This run no longer exists\./u));
+  assert.equal([...host.querySelectorAll("button")].some(candidate => candidate.textContent === "Retry"), false);
 });

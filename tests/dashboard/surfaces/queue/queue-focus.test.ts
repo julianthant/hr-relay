@@ -82,3 +82,22 @@ it.each([["run card", runCard], ["member", memberList]] as const)("shows nothing
   await focusTitle();
   assert.equal(tooltip(), "");
 });
+
+it("hides the full title while its card is scrolled out of the list", async () => {
+  let top = 10;
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(700);
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(() =>
+    ({ x: 0, y: top, left: 0, top, right: 50, bottom: top + 20, width: 50, height: 20, toJSON: () => undefined }));
+  const visibility = () => document.querySelector<HTMLElement>("[data-radix-popper-content-wrapper]")?.style.visibility;
+  const scrollTo = (next: number) => act(async () => {
+    top = next;
+    window.dispatchEvent(new Event("scroll"));
+  });
+  await act(async () => root.render(runCard()));
+  await focusTitle();
+  await vi.waitFor(() => assert.equal(visibility(), ""));
+  await scrollTo(-60);
+  await vi.waitFor(() => assert.equal(visibility(), "hidden"));
+  await scrollTo(10);
+  await vi.waitFor(() => assert.equal(visibility(), ""));
+});
