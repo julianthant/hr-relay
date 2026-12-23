@@ -576,9 +576,9 @@ A day subscription can request `deferMonthCounts=true`. Its first snapshot sets
 Reading past that snapshot starts the full month-count proof. The stream sends the result in a
 later `change.monthCountResult` with `state: "available"` and the count array as `value`. A proof refusal
 reports `state: "unavailable"` with code `DASHBOARD_READ_FAILED`. A resumed subscription requests
-the counts again. The proof starts once the connection has sent everything it holds, so an opened run's
-logs never wait for it. Later full snapshots carry proved counts in their payload. The ordinary day
-subscription supplies month counts in its first snapshot.
+the counts again. The proof starts only once the connection has sent everything it holds. An opened run's
+logs can still wait for a count read that is already running. Later full snapshots carry proved counts in
+their payload. The ordinary day subscription supplies month counts in its first snapshot.
 
 The dashboard client always requests `deferMonthCounts=true` and renders the day from the first snapshot.
 `onDay` reports a `monthCounts` state: `pending` for a snapshot with `monthCountsPending`, `ready` once
