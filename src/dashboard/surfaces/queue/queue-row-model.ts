@@ -103,12 +103,18 @@ function statusLine(surface: QueueSurfaceWire, status: ProposedStatus, { actions
   const message = surface.liveMessage.state === "present" ? surface.liveMessage.value : undefined;
   if (isNeedsDuo(surface)) return [NEEDS_DUO_MEANING];
   if (queuePauseLabel(surface) !== undefined) return pausedLine(surface, message);
-  if (need !== undefined) return need.count > 0 ? [`${plural(need.count, "person", "people")} to check`] : finishedLine(surface, warningChip(surface, status, undefined), outcome);
+  if (need !== undefined) return needLine(surface, status, need, outcome);
   if (status === "running") return [stepPrefix(surface), message];
   if (status === "verifiedDone" || status === "doneWarnings") return finishedLine(surface, warningChip(surface, status, undefined), outcome);
   if (status === "parked") return [message ?? (actions.some(action => PARKED_WITHHELD.has(action.key)) ? PROPOSED_STATUS.parked.meaning : PARKED_NOTE)];
   if (status === "interrupted") return ["Interrupted", message];
   return [message ?? (status === "queued" ? undefined : PROPOSED_STATUS[status].meaning)];
+}
+
+function needLine(surface: QueueSurfaceWire, status: ProposedStatus, need: MemberNeed, outcome: QueueBusinessOutcome | undefined): readonly (string | undefined)[] {
+  if (need.count > 0) return [`${plural(need.count, "person", "people")} to check`];
+  const person = need.person === undefined ? [] : statusLine(need.person, status, { actions: need.person.actions });
+  return [...person, ...finishedLine(surface, warningChip(surface, status, undefined), outcome)];
 }
 
 export function rollupLine({ total, terminal, failed, cancelled }: { total: number; terminal: number; failed: number; cancelled?: number }): { done: string; rest: readonly string[] } {

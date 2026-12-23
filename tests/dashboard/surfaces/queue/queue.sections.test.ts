@@ -129,6 +129,45 @@ it("moves through the runs by keyboard in the order they are drawn", async () =>
   assert.deepEqual(visibleQueueKeys(surfaces).filter(key => [uuid(1), uuid(20)].includes(key)), [uuid(20), uuid(1)]);
 });
 
+it.each([
+  ["queued", "running", "active", "running"],
+  ["queued", "failed", "failed", "failed"],
+  ["running", "failed", "failed", "failed"],
+  ["done", "failed", "failed", "failed"],
+  ["queued", "interrupted", "failed", "interrupted"],
+  ["queued", "done", "queued", "queued"],
+  ["cancelled", "failed", "cancelled", "cancelled"],
+])("shows a %s group whose only person is %s under %s", async (status, person, band, mark) => {
+  await render(group(10, "Contact form", status, [["Avery", person]]));
+  assert.deepEqual(sections(), [`# ${band}`, "Avery"]);
+  assert.equal(host.querySelector("[data-queue-mark]")?.getAttribute("data-queue-mark"), mark);
+});
+
+it("says why the only person of a group failed", async () => {
+  const [parent, person] = group(10, "Contact form", "queued", [["Avery", "failed"]]);
+  assert.ok(parent && person);
+  await render([parent, QueueSurfaceWireSchema.parse({ ...person, liveMessage: { state: "present", value: "The page did not load." } })]);
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "The page did not load.");
+});
+
+it("lists a queued group under Running while one of its people runs", async () => {
+  await render(group(10, "Week 31", "queued", [["Ann", "done"], ["Ben", "running"]]));
+  assert.deepEqual(sections(), ["# active", "Week 31"]);
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "1 of 2 done");
+});
+
+it("opens the group's own run from the row of its only person, and that person's run from the link", async () => {
+  const surfaces = group(10, "Contact form", "done", [["Avery", "done"]]);
+  const opened: string[] = [];
+  await act(async () => root.render(createElement(QueuePanel, {
+    surfaces, panel: { panelLabel: "Sections fixture" }, state: { selectedRunId: uuid(10), nowIso: NOW, openWells: new Set<string>() },
+    workflowLabelOf: () => "I-9 Lookup", handlers: { onSelect: id => { opened.push(id); } },
+  })));
+  await act(async () => host.querySelector<HTMLButtonElement>("[data-queue-open]")?.click());
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-queue-links] button[title="Open I-9 Lookup"]')?.click());
+  assert.deepEqual(opened, [uuid(10), uuid(11)]);
+});
+
 const cancel = { key: "cancel", label: "Cancel run", intent: "destructive", placement: ["footer"], kind: "command", command: "cancel", expectedVersion: 1 };
 
 function lookupBatch(): readonly QueueSurfaceWire[] {

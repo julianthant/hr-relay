@@ -58,10 +58,23 @@ function openFiling(surface: OperationSurfaceWire, lines: readonly QueueMemberLi
   return status === "failed" || status === "running" || status === "queued" ? { count: 0, status } : undefined;
 }
 
+const FOLLOWS_ONLY_PERSON: ReadonlySet<string> = new Set(["queued", "running", "verifiedDone", "doneWarnings"]);
+
+function personNeed(surface: OperationSurfaceWire, lines: readonly QueueMemberLine[], solo: QueueMemberLine | undefined): MemberNeed | undefined {
+  const own = dsStatusOf(surface.status);
+  const person = solo?.kind === "run" ? solo.item.representative : surface;
+  if (solo !== undefined && FOLLOWS_ONLY_PERSON.has(own) && surface.pauseControl?.state !== "paused") {
+    const status = dsStatusOf(memberLineStatus(solo));
+    if (status === "failed" || status === "interrupted") return { count: 0, status, person };
+  }
+  if (own !== "queued" || !lines.some(line => dsStatusOf(memberLineStatus(line)) === "running")) return undefined;
+  return { count: 0, status: "running", ...(solo === undefined ? {} : { person }) };
+}
+
 export function memberNeed(surface: QueueSurfaceWire, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): MemberNeed | undefined {
   if (surface.surfaceKind !== "operation") return undefined;
   const lines = queueMemberLines(surface, members, membersOf);
   const waiting = lines.filter(waitsForOperator);
-  if (waiting.length === 0) return openFiling(surface, lines);
+  if (waiting.length === 0) return openFiling(surface, lines) ?? personNeed(surface, lines, soloMember(surface, members, membersOf));
   return { count: waiting.length, status: waiting.some(unclearSave) ? "parked" : "waiting" };
 }

@@ -5,7 +5,7 @@ import { isTerminalQueueStatus, UNAVAILABLE_WORKFLOW_LABEL } from "../../../mode
 import { OutcomeActionButton } from "../shared/actions/actions.js";
 import { StartedByLine } from "../run-detail/run-state-chips.js";
 import { runTiming } from "../shared/status/format.js";
-import { GroupRunChip, LinkedRunChip, ParentBackChip } from "./queue-chips.js";
+import { LinkedRunChip, OpenRunChip, ParentBackChip } from "./queue-chips.js";
 import { GroupMemberList, SoloFiling } from "./queue-members.js";
 import { queueGateAge, queueRowTitle } from "./queue-model.js";
 import type { QueueRowProps, RowDerived } from "./queue-row.js";
@@ -41,14 +41,16 @@ function selectedFacts({ surface, batch }: QueueRowProps, { selected }: RowDeriv
 }
 
 function RowLinks({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
-  const { surface, batch, handlers } = row;
+  const { surface, batch, state, handlers, workflowLabelOf } = row;
   const { solo, view: { linkedRuns } } = derived;
+  const child = solo?.kind === "run" && state.selectedRunId === String(surface.runId) ? solo.item.representative : undefined;
   const selected = derived.selected && batch === undefined;
   const parent = selected ? surface.parent : null;
   if (linkedRuns.length === 0 && parent === null && !(selected && solo !== undefined)) return null;
   return <span data-queue-links className="-my-[var(--ds-space-tight)] flex max-w-[60%] min-w-0 items-center gap-[var(--ds-space-base)]">
     {linkedRuns.map(redirect => <LinkedRunChip key={redirect.link.runId} quiet view={redirect} onOpen={() => handlers.onOpenLinked?.(redirect.link)} />)}
-    {selected && solo !== undefined && <GroupRunChip title={queueRowTitle(surface)} onOpen={() => handlers.onSelect(surface.runId)} />}
+    {selected && solo !== undefined && <OpenRunChip title={child === undefined ? queueRowTitle(surface) : workflowLabelOf(child.workflowId)}
+      onOpen={() => handlers.onSelect(child?.runId ?? surface.runId)} />}
     {parent !== null && <ParentBackChip parent={parent} onOpen={() => handlers.onOpenParent?.(parent)} />}
   </span>;
 }
@@ -74,7 +76,7 @@ function StatusLine({ row, derived }: { row: QueueRowProps; derived: RowDerived 
       {rollup === undefined ? shown.join(" · ") : <>
         {lead.map(part => `${part} · `)}<span data-queue-member-count>{rollup.done}</span>{[...rollup.rest, ...facts].map(part => ` · ${part}`)}
       </>}
-      {started && <>{shown.length > 0 && " · "}<StartedByLine surface={surface} /></>}
+      {started && <>{shown.length > 0 && " · "}<StartedByLine surface={surface} wrap className="inline" /></>}
     </span>
     <RowLinks row={row} derived={derived} />
     <OutcomeActionButton

@@ -84,7 +84,7 @@ export function ParentBackChip({
   );
 }
 
-export function GroupRunChip({ title, onOpen }: { title: string; onOpen: () => void }) {
+export function OpenRunChip({ title, onOpen }: { title: string; onOpen: () => void }) {
   return <BareButton type="button" title={`Open ${title}`} onClick={event => {
     event.stopPropagation();
     onOpen();

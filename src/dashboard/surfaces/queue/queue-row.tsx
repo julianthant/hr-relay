@@ -100,7 +100,7 @@ function rowGroup({ surface, batch, itemGroup, state: { openWells } }: QueueRowP
 
 function openRow({ surface, handlers }: QueueRowProps, solo: QueueMemberLine | undefined): void {
   if (solo?.kind === "record" && handlers.onOpenMember !== undefined) handlers.onOpenMember(solo.member);
-  else handlers.onSelect(solo?.kind === "run" ? String(solo.item.representative.runId) : surface.runId);
+  else handlers.onSelect(surface.runId);
 }
 
 type RowName = Readonly<{ surface: QueueSurfaceWire; nowIso: string; status?: ProposedStatus }>;

@@ -249,6 +249,7 @@ test("Work-Study: Cancel on a run parked at its gate ends it as Cancelled and wr
   await expect(row).toContainText("Review");
   await dashboard.clearToasts();
   const cancel = await dashboard.holdCommands("cancel");
+  await row.hover();
   await page.getByRole("button", { name: "Cancel run" }).click();
   const confirm = page.getByRole("dialog", { name: "Cancel this run?" });
   const cancelButton = confirm.getByRole("button", { name: "Cancel the run", exact: true });
