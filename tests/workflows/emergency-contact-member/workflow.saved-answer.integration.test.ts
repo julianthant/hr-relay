@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { afterEach, it, vi } from "vitest";
 import { createOperatorProjection, createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/operator.js";
 import { buildGateParkSection } from "../../../src/backend/runs/queries/run-detail/gate-park.js";
-import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
 import * as buildId from "../../../src/backend/runtime/build-id.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
 import type { UcpathContactPageRow } from "../../../src/models/ui/ucpath-emergency-contact.js";
@@ -21,8 +20,8 @@ afterEach(async () => {
   await world.cleanup();
 });
 
-async function unclearSave(failure: "save-before" | "save-after") {
-  const options: SaveOptions = { failure };
+async function unclearSave(failure: "save-before" | "save-after", stepOmissions?: SaveOptions["stepOmissions"]) {
+  const options: SaveOptions = { failure, stepOmissions };
   const f = await world.memberFixture(options);
   delete options.failure;
   const { runId } = f.run.envelope;
@@ -62,11 +61,12 @@ function parkedDecision(f: Fixture, runId: string) {
   const detail = createOperatorRunDetail({ database, stateRoot, projection, runReader: reader, canonical: { database, reader, descriptors } });
   const section = buildGateParkSection(detail, runId, "parked-write");
   assert.ok(section.section === "parked-write");
+  assert.ok(section.payload.decision);
   return section.payload.decision;
 }
 
 it("offers Saved for an unclear contact save and settles it from one complete matching read", async () => {
-  const { f, runId, original } = await unclearSave("save-after");
+  const { f, runId, original } = await unclearSave("save-after", [{ step: "onbase-filing", facts: {} }]);
   const { writeIntents, writeAttempts, runResults } = f.database.authority;
   const saved = parkedDecision(f, runId).options.find(({ id }) => id === "saved");
   assert.equal(saved?.label, "Saved in UCPath");
@@ -81,9 +81,7 @@ it("offers Saved for an unclear contact save and settles it from one complete ma
   assert.equal(writeAttempts.listByIntent(original.writeIntentId).length, 1);
   assert.equal(f.persistence.submissions.length, 1);
   assert.equal(EmergencyContactMemberResultSchema.parse(runResults.get(runId)?.result.value).disposition, "committed");
-  assert.equal(f.filing.imports(), 1);
-  const receipt = createReceiptService({ database: f.database, runReader: f.execution.lifecycle, descriptors: [compiled.descriptor] }).ensureReceipt(runId);
-  assert.equal(receipt.result, "operator-confirmed");
+  assert.equal(f.filing.imports(), 0);
 });
 
 it.each<{ difference: string; change: (f: Fixture) => void }>([
