@@ -639,6 +639,7 @@ Missing context is refused, not replaced with an empty object or contract exampl
 called `reachableCommits`, `auditCheckpointFreshness`, and
 `assertCheckpointFreshness`. The walk follows static dependency edges and branch or parallel
 targets. It checks each replayed fact that can reach a transaction scheduled in this run.
+During a `recheck-write`, the walk stops at the transaction being checked and at earlier settled ones.
 A derived fact ages from `originalObservedAt`, not the time its transformation ran.
 
 A stale fact names its checkpoint, task, field, age, limit, consuming transaction, and graph path.
