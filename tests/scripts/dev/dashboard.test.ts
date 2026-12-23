@@ -144,6 +144,7 @@ describe("dashboard launcher", () => {
       signals.emit("SIGINT");
       assert.deepEqual(children[0].kill.mock.calls, [["SIGTERM"]]);
       await vi.advanceTimersByTimeAsync(1);
+      await done;
       assert.deepEqual(children[0].kill.mock.calls, [["SIGTERM"], ["SIGKILL"]]);
       assert.deepEqual(children[1].kill.mock.calls, [["SIGTERM"]]);
       assert.equal(await done, 1);

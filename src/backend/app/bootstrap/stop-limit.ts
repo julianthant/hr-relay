@@ -1,7 +1,4 @@
 import { lstatSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { rebuildRuntimeIsolation } from "../config/runtime-isolation.js";
-import { fixedLayoutUnfinished, readFixedLayoutIntent } from "../../storage/maintenance/fixed-layout.js";
 import { WorkerPoolError, WORKER_EXIT_OBSERVATION_TIMEOUT_MS, WORKER_GRACEFUL_STOP_TIMEOUT_MS, WORKER_SIGTERM_TIMEOUT_MS } from "../../runtime/workers/worker-pool.js";
 import { WORKER_EXIT_SETTLEMENT_TIMEOUT_MS } from "../../runtime/workers/worker-pool-settlement.js";
 
@@ -23,21 +20,6 @@ export const INCOMPLETE_STOP_NOTICE = "The last stop did not finish.";
 export const STOP_NOTICE_FAILURE = "Relay could not clear the stop notice.";
 export const STOP_RECORD_FAILURE = "Relay could not save the stop notice.";
 export const STOP_CHECK_FAILURE = "Relay could not check the last stop.";
-
-export function stopMarker(workspace: string): string {
-  return join(workspace, rebuildRuntimeIsolation.stateRoot, "stop-incomplete");
-}
-
-export function noteWorkspaceStop(workspace: string, write: (message: string) => void): string | undefined {
-  try {
-    if (!lstatSync(join(workspace, ".tracker", "control", "installation.json"), { throwIfNoEntry: false })?.isFile()) return;
-    if (fixedLayoutUnfinished(readFixedLayoutIntent(workspace)?.phase ?? "absent")) return;
-  } catch {
-    write(STOP_RECORD_FAILURE);
-    return;
-  }
-  return noteIncompleteStop(stopMarker(workspace), write);
-}
 
 export function noteIncompleteStop(path: string, write: (message: string) => void): string | undefined {
   try {

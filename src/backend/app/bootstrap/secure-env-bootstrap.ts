@@ -20,8 +20,9 @@ import { dashboardStopCauses, installProcessCrashHandlers } from "./process-cras
 import { ignoreClosedStandardOutputs } from "../host/closed-terminal.js";
 
 import {
-  BACKEND_STOP_MS, clearStopMarker, noteWorkspaceStop, reportIncompleteStop, stopMarker, SHUTDOWN_BACKUP_WAIT_MS, STOP_TIMEOUT_EXIT, WORKER_ORPHAN_EXIT_MS, workerExitCustodyUnproved,
+  BACKEND_STOP_MS, clearStopMarker, reportIncompleteStop, SHUTDOWN_BACKUP_WAIT_MS, STOP_TIMEOUT_EXIT, WORKER_ORPHAN_EXIT_MS, workerExitCustodyUnproved,
 } from "./stop-limit.js";
+import { noteWorkspaceStop, stopMarker } from "./workspace-stop.js";
 import { backendListening, finishBackup, prepareLayout, validateBundle } from "./startup-maintenance.js";
 
 export type SecureEnvironmentEntrypoint = "cli" | "test-target-document-number";

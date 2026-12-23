@@ -512,8 +512,9 @@ process. That backup runs outside the stop deadline and keeps its pending record
 The launcher allows one more worker exit observation interval for the backend to exit. A stop queued
 during startup gets its full limit when the launcher delivers it to the ready backend.
 At the limit each process ends only its own remaining children and reports failure. In an installed
-workspace with no layout migration in progress, the backend records a stop as soon as it begins.
-It clears its own notice when the stop finishes, even if it refused a clean close. The command-line
+workspace the backend records a stop as soon as it begins. Both the backend and the launchers
+skip the notice during a layout migration or while `state.db` sits directly in the state root.
+The backend clears its own notice when the stop finishes, even if it refused a clean close. The command-line
 launchers also record the notice before forcing a live backend to exit. The next start reports
 “The last stop did not finish.” The Mac app can miss this notice if synchronous work prevents the
 backend from reading the stop request before the app ends it. An unclear save stays with normal

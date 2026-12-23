@@ -1,7 +1,8 @@
 import { createInterface } from "node:readline";
 import {
-  INCOMPLETE_STOP_NOTICE, LAUNCHER_STOP_MS, noteIncompleteStop, noteWorkspaceStop, reportIncompleteStop, STOP_CHECK_FAILURE, STOP_NOTICE_FAILURE, STOP_RECORD_FAILURE,
+  INCOMPLETE_STOP_NOTICE, LAUNCHER_STOP_MS, reportIncompleteStop, STOP_CHECK_FAILURE, STOP_NOTICE_FAILURE, STOP_RECORD_FAILURE,
 } from "../../src/backend/app/bootstrap/stop-limit.js";
+import { forceLauncherStop } from "./launcher-stop.js";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
@@ -102,14 +103,12 @@ class Launcher {
     this.deadline ??= setTimeout(() => {
       this.failures.push(new Error("relay-stop-closure-unproved"));
       const child = this.child;
-      if (child === undefined) noteIncompleteStop(join(this.directory, "stop-incomplete"), this.writeError);
-      if (child && child.exitCode === null && child.signalCode === null) {
-        noteWorkspaceStop(dirname(this.directory), this.writeError);
-        child.kill("SIGKILL");
-      }
       this.phase = "stopped";
-      this.readiness.resolve(false);
-      this.expired.resolve();
+      const target = child ? { workspace: dirname(this.directory) } : { marker: join(this.directory, "stop-incomplete") };
+      void forceLauncherStop(child ? [child] : [], child, target, this.writeError).finally(() => {
+        this.readiness.resolve(false);
+        this.expired.resolve();
+      });
     }, LAUNCHER_STOP_MS);
   }
 
