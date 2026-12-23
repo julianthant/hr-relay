@@ -83,7 +83,7 @@ it('disables sample keyboard changes and emits no saved notice', async () => {
   const saved: string[] = [];
   const { port, host, done } = await mountKeyboard(saved, createPersonPreferences('sample'));
   try {
-    expect(host.textContent).not.toMatch(/read-only/iu);
+    expect(host.textContent).not.toContain('Sample dashboard is read-only.');
     const edit = byLabel(host, 'Edit Search shortcut 1');
     const remove = byLabel(host, 'Remove Search shortcut 1');
     const send = byLabel(host, 'Send shortcut');
@@ -100,6 +100,13 @@ it('disables sample keyboard changes and emits no saved notice', async () => {
     });
     expect(port.snapshot().value.sendShortcut).toBe('enter');
     expect(saved).toEqual([]);
+  } finally { done(); }
+});
+
+it('shows no read-only words in a sample', async () => {
+  const { host, done } = await mountKeyboard([], createPersonPreferences('sample'));
+  try {
+    expect(host.textContent).not.toMatch(/read-only/iu);
   } finally { done(); }
 });
 

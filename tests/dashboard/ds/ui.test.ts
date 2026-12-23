@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { vi } from "vitest";
 import { default as assert_m0,default as assert_m1 } from "node:assert/strict";
 import { createElement as createElement_m0,createElement as createElement_m1 } from "react";
@@ -10,7 +11,6 @@ import { createElement as createElement_m2 } from "react";
 import { renderToStaticMarkup as renderToStaticMarkup_m2 } from "react-dom/server";
 import { describe as describe_m2,it as it_m2 } from "vitest";
 import { Banner as Banner_m2 } from "../../../src/dashboard/ds/ui.js";
-// @vitest-environment jsdom
 import assert_m3 from 'node:assert/strict';
 import { act as act_m3,createElement as createElement_m3 } from 'react';
 import { createRoot as createRoot_m3 } from 'react-dom/client';
@@ -70,9 +70,11 @@ describe_m1("IconButton semantics", () => {
 
 
 function liveRegionClasses(markup: string, role: "alert" | "status"): string {
-  const match = new RegExp(`<div class="([^"]+)"(?: [^>]*)? role="${role}"`, "u").exec(markup);
-  assert_m2.ok(match?.[1] !== undefined, markup);
-  return match[1];
+  const region = new RegExp(`<div\\b[^>]*\\brole="${role}"[^>]*>`, "u").exec(markup)?.[0];
+  assert_m2.ok(region !== undefined, markup);
+  const classes = /\bclass="([^"]+)"/u.exec(region)?.[1];
+  assert_m2.ok(classes !== undefined, markup);
+  return classes;
 }
 
 describe_m2("Banner", () => {
