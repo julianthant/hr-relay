@@ -21,7 +21,11 @@ export const assistantOpen = {
   init(initial: boolean) { if (opened === undefined) opened = initial; },
   get: () => opened ?? false,
   set(next: boolean) { opened = next; emit(); },
-  toggle() { opener = LAUNCHER; opened = !(opened ?? false); emit(); },
+  toggle() {
+    opener = LAUNCHER;
+    opened = !(opened ?? false);
+    emit();
+  },
 };
 
 export function useAssistantOpen(): boolean {
