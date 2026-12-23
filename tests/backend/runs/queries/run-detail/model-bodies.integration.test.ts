@@ -5,7 +5,7 @@ import { afterAll, afterEach, it } from "vitest";
 import { createOperatorRunDetail, detailDescriptors } from "../../../../../src/backend/app/composition/dashboard/run-detail.js";
 import { createOperatorProjection } from "../../../../../src/backend/app/composition/dashboard/queue.js";
 import { createRunReadLaneReader } from "../../../../../src/backend/runs/queries/item-attempt-history.js";
-import { buildRunDetail } from "../../../../../src/backend/runs/queries/run-detail.js";
+import { buildRunDetail, buildRunSection } from "../../../../../src/backend/runs/queries/run-detail.js";
 import { buildOcrReviewSection } from "../../../../../src/backend/runs/queries/ocr-review.js";
 import { LanePanelSchema } from "../../../../../src/backend/runs/queries/run-detail/read-lane.js";
 import { runDetailView } from "../../../../../src/backend/runs/projections/read-model/run-detail-view.js";
@@ -20,6 +20,7 @@ import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { FingerprintSchema } from "../../../../../src/rules/identity/ids.js";
 import type { Clock } from "../../../../../src/rules/time/clock.js";
 import { uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
+import { openHarnessLogs } from "../../../../support/helpers/backend/http-route-logs.js";
 import { createOnboardingRunWorld } from "../../../../support/helpers/backend/onboarding-run-world.js";
 import { createOcrReviewWorld } from "../../../../support/helpers/backend/ocr-review-world.js";
 import { trustWorld } from "../../../../support/helpers/backend/trust-authority-fixture.js";
@@ -31,13 +32,13 @@ afterAll(onboarding.close);
 afterEach(onboarding.cleanup);
 afterEach(ocr.cleanup);
 
-function detailDeps(database: AuthorityDatabase, stateRoot: string, clock: Clock) {
+function detailDeps(database: AuthorityDatabase, stateRoot: string, clock: Clock, timeline = database.authority.timelineEvents) {
   const reader = createRunReadLaneReader(database);
   const projection = createOperatorProjection({ database, stateRoot, clock, reader, appVersion: "0.1.0",
     descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), descriptors: detailDescriptors,
     ledger: createTransactionHistory(database.authority) });
   projection.rebuildFromTimeline();
-  return createOperatorRunDetail({ database, stateRoot, projection, runReader: reader,
+  return createOperatorRunDetail({ database, stateRoot, projection, timeline, runReader: reader,
     canonical: { database, reader, descriptors: detailDescriptors } });
 }
 
@@ -184,6 +185,36 @@ it.each([
   ["active peer attempt", () => failedPeer(false)],
   ["workbook-only edit", workbookEdit],
 ] as const)("refreshes the pinned panel after a %s", async (_name, exercise) => { await exercise(); });
+
+it("numbers a waiting and an answered roster row by the run's log", async () => {
+  const f = await onboarding.fixture();
+  const logs = openHarnessLogs(f.database, f.stateRoot);
+  try {
+    const started = f.start();
+    const { timelineEvents } = f.database.authority;
+    const { runId, traceId, attempt, workflow } = started.envelope;
+    const at = f.clock.now().toISOString();
+    timelineEvents.append({ schemaVersion: 1, eventId: randomUUID(), workflow, scope: { kind: "run", runId },
+      occurredAt: at, recordedAt: at, retentionDate: at.slice(0, 10), source: { kind: "native" },
+      payload: { kind: "note", note: { pid: 999, workflow, runId, traceId, spanPath: traceId, attempt, ts: at, level: "step", message: "Read the roster", fields: [] } } });
+    const run = f.park(started);
+    const { page, highWaterMark, withReadSnapshot } = logs.timelineLog;
+    const deps = detailDeps(f.database, f.stateRoot, f.clock, { ...timelineEvents, page, highWaterMark, withReadSnapshot });
+    const expectLogOrder = (state: string) => {
+      const { section, payload } = buildRunSection(deps, runId, "workbook-writes");
+      assert.ok(section === "workbook-writes");
+      const choice = payload.referenceChoices?.[0];
+      assert.equal(choice?.resolution.state, state);
+      const logged = page({ runId }).find(record => record.eventId === choice.native.eventId);
+      assert.ok(logged);
+      assert.notEqual(logged.cursor, timelineEvents.get(logged.eventId)?.cursor);
+      assert.equal(choice.native.order, logged.cursor);
+    };
+    expectLogOrder("available");
+    assert.equal(f.kernel.execute(f.choice(run)).state, "applied");
+    expectLogOrder("resolved");
+  } finally { logs.close(); }
+});
 
 it("refreshes rendered OCR records from revision and approval keys independently", async () => {
   const f = await ocr.fixture({ record: true, release: true, pageCount: 2 });
