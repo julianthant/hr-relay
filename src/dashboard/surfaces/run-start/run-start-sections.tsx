@@ -68,7 +68,7 @@ function SourceNotices({ view, actions }: { view: RunDialogView; actions: Sectio
     {recoveryError !== null && <FailureNotice sentence={recoveryError} />}
     {recovery !== null && !readback && !busy && (
       <Banner tone="warning" title="A previous submission needs readback"
-        action={<Button size="sm" variant="secondary" disabled={busy || replay === null} onClick={replay ?? undefined}>Replay exact submission</Button>}>
+        action={<Button size="sm" variant="link" disabled={busy || replay === null} onClick={replay ?? undefined}>Replay exact submission</Button>}>
         {workflowById(workflows, recovery.target.workflowId)?.label ?? "An earlier start"}
       </Banner>
     )}

@@ -116,24 +116,12 @@ const BELL_STATE: Readonly<Record<BellState, NotificationsState>> = { read: noti
 const BELL_LABEL: Readonly<Record<BellState, string>> = { read: "Notifications, 0 unread", unread: "Notifications, 2 unread", loading: "Notifications loading", unavailable: "Notifications unavailable" };
 const bell = (title: string, state: BellState): Story => ({ title, ready: `button[aria-label="${BELL_LABEL[state]}"]`, render: () => <PopoverScene state={BELL_STATE[state]} open={false} /> });
 const BELL = {
-  read: bell("The bell, everything read", "read"), unread: bell("The bell with its unread count", "unread"),
+  read: bell("The bell, everything read", "read"), unread: bell("The bell with unread notifications", "unread"),
   loading: bell("The bell while notifications load", "loading"), unavailable: bell("The bell when notifications cannot be read", "unavailable"),
 } satisfies Record<BellState, Story>;
 
-const countClearOfSearch: NonNullable<Story["play"]> = async page => {
-  const count = await page.locator(".notice-bell-count").boundingBox();
-  const search = await page.getByRole("button", { name: "Search", exact: true }).boundingBox();
-  if (count === null || search === null) throw new Error("the bell's count or the search button is not drawn");
-  if (count.x < search.x + search.width && search.x < count.x + count.width && count.y < search.y + search.height && search.y < count.y + count.height) {
-    throw new Error("the bell's count covers the search button");
-  }
-};
-const counted = (unread: number, collapsed: boolean): Story => ({
-  title: `The bell with ${String(unread)} unread, sidebar ${collapsed ? "minimized" : "open"}`, ready: `button[aria-label="Notifications, ${String(unread)} unread"]`, play: countClearOfSearch,
-  render: () => <PopoverScene state={notificationsReady(...Array.from({ length: unread }, (_, index) => ({ ...NOTICE_BY_TONE.info, id: `unread-${String(index)}`, read: false })))} open={false} collapsed={collapsed} />,
-});
-type BellCount = 1 | 14 | 66 | 140;
-const BELL_COUNT = { 1: counted(1, false), 14: counted(14, false), 66: counted(66, false), 140: counted(140, false) } satisfies Record<BellCount, Story>;
-const BELL_COUNT_COLLAPSED = { 1: counted(1, true), 14: counted(14, true), 66: counted(66, true), 140: counted(140, true) } satisfies Record<BellCount, Story>;
+const BELL_COLLAPSED = {
+  unread: { ...BELL.unread, title: "The bell with unread notifications, sidebar minimized", render: () => <PopoverScene state={BELL_STATE.unread} open={false} collapsed /> },
+} satisfies Record<"unread", Story>;
 
-export const NOTIFICATIONS_STORIES = defineSurface("notifications", { popover: POPOVER_STATE, tone: TONE, kind: KIND, combination: COMBINATION, bell: BELL, "bell-count": BELL_COUNT, "bell-count-collapsed": BELL_COUNT_COLLAPSED, toast: TOAST });
+export const NOTIFICATIONS_STORIES = defineSurface("notifications", { popover: POPOVER_STATE, tone: TONE, kind: KIND, combination: COMBINATION, bell: BELL, "bell-collapsed": BELL_COLLAPSED, toast: TOAST });

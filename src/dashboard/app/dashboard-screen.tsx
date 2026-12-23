@@ -36,13 +36,13 @@ export function BootFailureNotice({ reason, restart = false }: { reason: string;
       data-mock-ready="failed"
       className="flex min-h-screen items-center justify-center bg-[color:var(--ds-surface-page)] p-[var(--ds-space-loose)]"
     >
-      <div className="flex w-full max-w-[560px] items-start gap-2.5 rounded-[10px] border border-ui-stroke bg-ui-panel px-3 py-2 text-[12px] leading-[18px] text-ui-secondary">
+      <div className="flex w-full max-w-[560px] items-start gap-2 text-[13px] leading-5 text-ui-primary">
         <TriangleAlert aria-hidden width={14} height={14} className="mt-0.5 shrink-0 text-ui-muted" />
         <div role="alert" aria-atomic="true" className="min-w-0 flex-1">
           <p>Couldn't start Relay.</p>
-          <p id={causeId} data-start-failure-cause="" className="mt-1 text-ui-muted">{reason}</p>
+          <p id={causeId} data-start-failure-cause="" className="text-ui-secondary">{reason}</p>
         </div>
-        {!restart && <Button size="sm" variant="secondary" className="shrink-0" aria-describedby={causeId} onClick={() => window.location.reload()}>Reload</Button>}
+        {!restart && <Button size="sm" variant="link" aria-describedby={causeId} onClick={() => window.location.reload()}>Reload</Button>}
       </div>
     </main>
   );

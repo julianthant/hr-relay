@@ -92,7 +92,7 @@ function setupProbe({ host, button }: SetupView, { save }: ReplyFixture) {
 }
 
 async function leaveAndReopen(view: SetupView, probe: ReplyProbe) {
-  await returnToLibrary(view, view.button('Back'));
+  await returnToLibrary(view, view.button('Spreadsheets'));
   await view.click(probe.row());
   probe.assertHeld();
 }
@@ -114,7 +114,7 @@ async function assertReconciledAndReopened(view: SetupView, probe: ReplyProbe, f
   hidden(probe.reload(), 'Reload saved columns after reconciliation');
   assert.equal(save.mock.calls.length, 1);
   assert.deepEqual(proof.mock.calls, lost ? [] : [[initial.libraryId]]);
-  await view.click(view.button('Back'));
+  await view.click(view.button('Spreadsheets'));
   gone(probe.preview(), 'Preview after Back');
   await view.click(probe.row());
   await vi.waitFor(() => assert.ok(probe.preview(), 'Preview reopens'));
@@ -181,17 +181,17 @@ async function dropMappingSave(view: SetupView, client: DashboardClient, probe: 
 }
 
 async function visitOtherWorkbook(view: SetupView, probe: DroppedProbe) {
-  await returnToLibrary(view, view.button('Back'));
+  await returnToLibrary(view, view.button('Spreadsheets'));
   await view.click(libraryRow(view.host, other));
   await vi.waitFor(() => assert.ok(view.host.querySelector(`[role="group"][aria-label="${other}"] section[aria-label="Preview"]`), `${other} preview opens`));
   hidden(probe.reload(), `Reload saved columns on ${other}`);
-  await returnToLibrary(view, view.button('Back'), other);
+  await returnToLibrary(view, view.button('Spreadsheets'), other);
 }
 
 async function reloadUnchanged(view: SetupView, probe: DroppedProbe, reads: readonly string[]) {
   await view.click(probe.reload());
   probe.assertHeld();
-  focused(view.button('Back'), 'Back after Reload');
+  focused(view.button('Spreadsheets'), 'Back after Reload');
   assert.match(pageText(), /The earlier column save is still unconfirmed/u);
   assert.deepEqual(reads, ['', '', '', '']);
 }
@@ -227,7 +227,7 @@ export async function exerciseDroppedSave(view: SetupView) {
   await visitOtherWorkbook(view, probe);
   await view.click(libraryRow(view.host));
   probe.assertHeld();
-  focused(view.button('Back'), 'Back after reopening the held workbook');
+  focused(view.button('Spreadsheets'), 'Back after reopening the held workbook');
   assert.deepEqual(requests.reads, ['', '', '']);
   await reloadUnchanged(view, probe, requests.reads);
   await refuseDeletion(view);

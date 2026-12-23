@@ -1,11 +1,12 @@
-import { forwardRef, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
-import { Check, ChevronDown, Loader2, LogOut, MoreHorizontal, Pin, Plus, Search, UserPlus, Users, type LucideIcon } from 'lucide-react';
+import { forwardRef, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { Check, ChevronDown, ChevronRight, Loader2, LogOut, MoreHorizontal, Pin, Plus, Search, UserPlus, Users, type LucideIcon } from 'lucide-react';
 import { Button, Chip, IconButton, SearchInput, Tooltip, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../../../ds/ui.js';
 import { dsFocus, dsIcon, dsRadius, dsText } from '../../../ds/theme/tokens.js';
 import { DropdownMenuCheckboxItem } from '../../../ds/primitives/dropdown-menu-selection.js';
 import { askAssistant } from '../../shell/assistant-launcher-model.js';
-import { type Sheet, addTag, searchProps, stamp, syncFailureWhy, tagsOf, MAX_TAG_LENGTH } from './sheets-v2-model.js';
-import { MENU } from './sheets-v2-menu.js';
+import { type Field, type Sheet, addTag, searchProps, stamp, syncFailureWhy, tagsOf, MAX_TAG_LENGTH } from './sheets-v2-model.js';
+import { MENU, PANEL_ROW } from './sheets-v2-menu.js';
+import { matchedCount, type Mapping } from './sheets-v2-dataset-model.js';
 
 const VARIANT = { soft: 'secondary', line: 'outline', plain: 'ghost', primary: 'primary', danger: 'danger' } as const;
 export type Look = keyof typeof VARIANT;
@@ -20,14 +21,15 @@ export const Picker = forwardRef<HTMLButtonElement, Omit<ComponentProps<typeof B
 });
 
 export function SheetToolbar({ query, onQuery, onCopy, saved }: { query: string; onQuery: (query: string) => void; onCopy?: () => void; saved: boolean }) {
-  return <div className="ds-toolbar-row mb-2 flex items-center gap-2">
-    <SearchInput aria-label="Search this sheet" placeholder="Search this sheet" {...searchProps(query, onQuery)} className="min-w-0 flex-1" />
+  return <div className="ds-toolbar-row mb-3 flex items-center gap-2">
+    <SearchInput aria-label="Search this sheet" placeholder="Search this sheet" {...searchProps(query, onQuery)} className="w-[280px]" />
     {onCopy && <V2Button onClick={onCopy}>Copy</V2Button>}
-    {saved && <V2Button data-assistant-launcher="" onClick={askAssistant}>Ask Relay</V2Button>}
+    {saved && <V2Button className="ml-auto" data-assistant-launcher="" onClick={askAssistant}>Ask Relay</V2Button>}
   </div>;
 }
 
 export const Grey = ({ children, className = '' }: { children: ReactNode; className?: string }) => <span className={`${dsText.body} text-ui-muted ${className}`}>{children}</span>;
+const UnmappedFields = ({ labels }: { labels: readonly string[] }) => labels.length > 0 && <Grey className="block px-2 py-1">Not mapped: {labels.join(', ')}</Grey>;
 const WORKFLOW_ICONS: Readonly<Record<string, LucideIcon>> = { 'Person Lookup': Search, Separations: LogOut, Onboarding: UserPlus, 'Emergency Contact': Users };
 export const WorkflowIcon = ({ name }: { name: string }) => { const Icon = WORKFLOW_ICONS[name]; return Icon ? <Icon aria-hidden className={`${dsIcon.md} shrink-0`} /> : null; };
 export const Tag = ({ children, onRemove, workflow }: { children: string; onRemove?: () => void; workflow?: boolean }) => {
@@ -60,7 +62,9 @@ export function TagsFit({ sheet, after }: { sheet: Sheet; after?: ReactNode }) {
   </div>;
 }
 
-export function TagMenu({ name, tags, bank, onChange }: { name: string; tags: readonly string[]; bank: readonly string[]; onChange: (tags: readonly string[]) => void }) {
+export function TagMenu({ name, tags, bank, onChange, text: buttonText }: {
+  text?: string; name: string; tags: readonly string[]; bank: readonly string[]; onChange: (tags: readonly string[]) => void;
+}) {
   const [query, setQuery] = useState('');
   const text = query.trim(), all = [...new Set([...bank, ...tags])].toSorted((a, b) => a.localeCompare(b));
   const shown = all.filter(tag => tag.toLowerCase().includes(text.toLowerCase()));
@@ -68,7 +72,8 @@ export function TagMenu({ name, tags, bank, onChange }: { name: string; tags: re
   const create = () => { const next = addTag(tags, text); if (next) { onChange(next); setQuery(''); } };
   const toggle = (tag: string) => (checked: boolean) => { const next = checked ? addTag(tags, tag) : tags.filter(item => item !== tag); if (next) onChange(next); };
   return <DropdownMenu onOpenChange={open => { if (!open) setQuery(''); }}>
-    <DropdownMenuTrigger render={<IconButton variant="outline" size="xs" label={`Add a tag to ${name}`} icon={<Plus aria-hidden className={dsIcon.sm} />} onClick={event => event.stopPropagation()} />} />
+    <DropdownMenuTrigger render={buttonText ? <V2Button size="sm" className="-ml-2" look="plain" aria-label={`Add a tag to ${name}`} icon={<Plus aria-hidden className={dsIcon.sm} />}>{buttonText}</V2Button>
+      : <IconButton variant="outline" size="xs" label={`Add a tag to ${name}`} icon={<Plus aria-hidden className={dsIcon.sm} />} onClick={event => event.stopPropagation()} />} />
     <DropdownMenuContent align="start" className="flex w-[232px] flex-col overflow-hidden" onClick={event => event.stopPropagation()}>
       <div className="mb-1 shrink-0" onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); create(); } if (!['Escape', 'ArrowDown', 'ArrowUp'].includes(event.key)) event.stopPropagation(); }}>
         <SearchInput aria-label="Find or create a tag" placeholder="Find or create a tag" maxLength={MAX_TAG_LENGTH} value={query} onChange={event => setQuery(event.target.value)} onClear={() => setQuery('')} /></div>
@@ -115,4 +120,61 @@ export function SheetMenu({ sheet, onAction, label }: { sheet: Sheet; onAction: 
     <DropdownMenuSeparator />
     <DropdownMenuItem variant="destructive" onSelect={() => onAction('delete')}>Delete</DropdownMenuItem>
   </DropdownMenuContent></DropdownMenu>;
+}
+
+export type MappingNotice = { reason: string; readOnly?: boolean; repair?: () => void; keepFields?: boolean };
+export interface WorksheetControl { items: readonly { name: string; matched: number }[]; current: string; onSelect: (name: string) => void }
+export interface CopyControl { count: number; busy: boolean; onCopy: () => void }
+function WorksheetItem({ item, current, total, onPick }: { item: { name: string; matched: number }; current: string; total: number; onPick: () => void }) {
+  const selected = item.name === current;
+  return <li><button type="button" aria-current={selected || undefined} onClick={onPick}
+    className={`${PANEL_ROW} gap-3 hover:bg-ui-hover ${selected ? 'bg-ui-hover' : ''}`}>
+    <span className="min-w-0 truncate">{item.name}</span>
+    <span className="inline-flex shrink-0 items-center gap-2"><Grey className={`tabular-nums ${item.matched < total ? 'text-[color:var(--warning)]' : ''}`}>{item.matched} of {total}</Grey>
+      <span className={`${dsIcon.md} inline-flex`}>{selected && <Check aria-hidden className={dsIcon.md} />}</span></span>
+  </button></li>;
+}
+
+export function WorksheetPicker({ items, current, total, open, onOpen }: Pick<WorksheetControl, 'items' | 'current'> & { total: number; open: boolean; onOpen: (open: boolean) => void }) {
+  const partial = items.some(item => item.name === current && item.matched < total);
+  return <Picker aria-label="Worksheet" aria-expanded={open} className="w-full" onClick={() => onOpen(!open)}>
+    {partial && <span aria-hidden className="mr-1.5 inline-block size-1.5 rounded-full align-middle bg-[var(--warning)]" />}{current}</Picker>;
+}
+
+export function WorksheetList({ items, current, onSelect, total, onClose, className = '' }: WorksheetControl & { total: number; onClose: () => void; className?: string }) {
+  const [query, setQuery] = useState('');
+  const shown = items.filter(item => item.name.toLowerCase().includes(query.trim().toLowerCase()));
+  return <div>
+    <SearchInput aria-label="Find a worksheet" placeholder="Find a worksheet" {...searchProps(query, setQuery)} />
+    <ul aria-label="Worksheets" className={`mt-1 ${className}`}>{shown.map(item => <WorksheetItem key={item.name} item={item} current={current} total={total} onPick={() => {
+      onSelect(item.name);
+      onClose();
+    }} />)}</ul>
+  </div>;
+}
+
+export function ReadOnlyColumns({ fields, existing, mapping, reason, worksheets }: {
+  fields: readonly Field[]; existing: readonly Field[]; mapping: Mapping; reason: string; worksheets?: WorksheetControl;
+}) {
+  const [open, setOpen] = useState(false), [listing, setListing] = useState(false), names = useId();
+  const total = fields.length;
+  return <aside aria-label="Columns" className="mb-3 grid gap-2" onKeyDown={event => {
+    if (event.key !== 'Escape' || !listing) return;
+    event.stopPropagation();
+    setListing(false);
+  }}>
+    <div className="flex flex-wrap items-center gap-2">
+      {worksheets && worksheets.items.length > 1 && <div className="w-[280px]"><WorksheetPicker {...worksheets} total={total} open={listing} onOpen={setListing} /></div>}
+      <h3 className="m-0"><V2Button look="plain" size="sm" className={worksheets && worksheets.items.length > 1 ? '' : '-ml-2'} aria-expanded={open} aria-controls={open ? names : undefined}
+        icon={<ChevronRight aria-hidden className={`${dsIcon.sm} transition-transform motion-reduce:transition-none ${open ? 'rotate-90' : ''}`} />}
+        onClick={() => setOpen(!open)}>Columns <Grey className="tabular-nums">{matchedCount(fields, mapping)} of {total}</Grey></V2Button></h3>
+      {reason && <Grey>{reason}</Grey>}
+    </div>
+    {listing && worksheets && <div className="max-w-[304px]"><WorksheetList {...worksheets} total={total} onClose={() => setListing(false)} className={MENU} /></div>}
+    {open && <div id={names} className="sv2-card border border-ui-stroke p-2">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-x-4">{[...fields, ...existing].filter(item => mapping[item.key]).map(item =>
+        <div key={item.key} className={`${PANEL_ROW} gap-3`}><span>{item.label}</span><Grey className="truncate">{mapping[item.key]}</Grey></div>)}</div>
+      <UnmappedFields labels={fields.filter(item => !mapping[item.key]).map(item => item.label)} />
+    </div>}
+  </aside>;
 }

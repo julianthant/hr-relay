@@ -116,10 +116,14 @@ it('offers column setup only with installed access and keeps the selected previe
   wiring.compatibility = { workflows: [{ requiredWorkbookFields: ['email'] }] };
   await render(undefined, 'sample');
   await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
-  assert.match(host.textContent ?? '', /Sample dashboard is read-only/u);
+  assert.doesNotMatch(host.textContent ?? '', /Sample dashboard is read-only/u);
+  const columns = () => host.querySelector('aside[aria-label="Columns"]')?.textContent ?? '';
+  assert.match(columns(), /0 of 1/u);
+  assert.doesNotMatch(columns(), /Email/u);
+  await click(host.querySelector('aside[aria-label="Columns"] h3 button'));
+  assert.match(columns(), /Not mapped: Email/u);
   assert.equal(button('Set up column mapping') === undefined, true);
   await render(undefined, 'unavailable');
-  assert.match(host.textContent ?? '', /Dashboard environment is unavailable/u);
   assert.equal(button('Set up column mapping') === undefined, true);
   await render();
   assert.match(host.textContent ?? '', /Column mapping has not been set up/u);
@@ -155,6 +159,19 @@ function workbookWithReservedColumns(rowCount: number): EditableWorkbook {
   return { name: 'Roster.xlsx', themes: [], hasFormulas: false, sheets: [sheet] };
 }
 
+it('keeps a long worksheet list of a read-only spreadsheet in a short scrolling list', async () => {
+  const sheets = Array.from({ length: 40 }, (_, index) => ({ ...workbookWithReservedColumns(1).sheets[0], id: `sheet-${index}`, name: `Sheet ${index + 1}` }));
+  const workbook = { ...workbookWithReservedColumns(1), sheets };
+  wiring.draft = { document: workbook, opened: { workbook } };
+  await render(undefined, 'sample');
+  await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
+  await click(host.querySelector('aside[aria-label="Columns"] button[aria-label="Worksheet"]'));
+  const list = host.querySelector('ul[aria-label="Worksheets"]');
+  assert.equal(list?.querySelectorAll('li').length, 40);
+  assert.ok(list.classList.contains('max-h-[280px]'));
+  assert.ok(list.classList.contains('overflow-y-auto'));
+});
+
 it.each([1, 40])('reserves existing mappings outside the workflow until explicitly cleared with %i preview rows', async rowCount => {
   const workbook = workbookWithReservedColumns(rowCount);
   const settling = Promise.withResolvers<{ state: 'confirmed' }>();
@@ -181,18 +198,20 @@ it.each([1, 40])('reserves existing mappings outside the workflow until explicit
 
   await render(undefined, 'sample');
   await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
-  const panel = host.querySelector('aside[aria-label="Columns"]');
+  let panel = host.querySelector('aside[aria-label="Columns"]');
   assert.ok(panel);
+  await click(panel.querySelector('h3 button'));
   for (const access of ['sample', 'unavailable', 'loading'] as const) {
     await render(undefined, access);
     assert.match(panel.textContent ?? '', /NotesNotes/u);
     assert.match(panel.textContent ?? '', /roster\.projectCodeProject code/u);
     assert.ok(panel.querySelector('button[data-mapping-field]') === null, `mapping controls should be absent with ${access} access`);
   }
-  assert.doesNotMatch(host.textContent ?? '', /Dashboard environment is unavailable/u);
   assert.equal(wiring.adapter.change.mock.calls.length, 0);
 
   await render();
+  panel = host.querySelector('aside[aria-label="Columns"]');
+  assert.ok(panel);
   const employee = pickField('Employee ID column, Employee ID');
   assert.ok(employee);
   employee.focus();
@@ -316,7 +335,7 @@ it('opens a picked file as a draft page whose grid waits for the read, with Add 
   await render();
   await pick('Large roster.csv');
   assert.equal(host.querySelector<HTMLInputElement>('input[aria-label="Name"]')?.value, 'Large roster');
-  assert.match(host.textContent ?? '', /Not in the library yet/u);
+  assert.ok(host.querySelector('input[type="radio"][value="records"]') === null);
   assert.ok(host.querySelector('[role="status"][aria-busy="true"][aria-label="Opening Large roster"]'));
   assert.equal(button('Add to library')?.disabled, true);
   await click(button('Discard'));
@@ -495,7 +514,7 @@ it('locks Discard while Add saves, and adds the next file as itself after an unc
   await pick('A.csv');
   await click(button('Add to library'));
   assert.equal(button('Discard')?.disabled, true, 'a discarded draft cannot still join the library');
-  assert.equal(button('Spreadsheets') === undefined, true, 'nor leave through the breadcrumb');
+  assert.equal(button('Spreadsheets')?.disabled, true, 'nor leave through the Spreadsheets link');
   await act(async () => { release({ state: 'uncertain', message: 'lost' }); });
   assert.match(document.body.textContent ?? '', /Still confirming A/u);
   await click(button('Discard'));
@@ -558,7 +577,7 @@ it('returns to a nearby row when the opened spreadsheet leaves the library', asy
   wiring.catalog = [make('roster', 'Roster.xlsx', { pinned: true }), make('keys', 'Keys.xlsx')];
   await render();
   await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
-  assert.equal(document.activeElement === button('Back'), true);
+  assert.equal(document.activeElement === button('Spreadsheets'), true);
   wiring.catalog = [make('keys', 'Keys.xlsx')];
   await render();
   assert.equal(host.querySelector('li[aria-label="Roster.xlsx"]') === null, true);

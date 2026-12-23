@@ -39,7 +39,7 @@ export const helpTopics: readonly Topic[] = [
   { title: "Run checks", source: "Run dialog → Checks",
     terms: "preflight checks checking check again fix ready start failed warning",
     detail: `Checks appears on the Start stage of the Start run or Rerun dialog. If results are unavailable, choose Check again. A fixable failure shows a button ` +
-      `that opens the matching Settings field, and Ask Assistant opens Assistant while keeping your run. Start run stays disabled until checks finish with no failing check.` },
+      `that opens the matching Settings field. Start run stays disabled until checks finish with no failing check.` },
   { title: "Unknown write", source: "Queue → Run → Logs → Decision",
     terms: "unknown write unknown submit parked save not saved transaction check again read back failed mark as failed",
     detail: `If a write is parked or unknown, open its decision in Logs. The title names the record and system, such as Did the ${EXAMPLE_WRITE.record} save in ` +

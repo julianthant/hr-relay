@@ -17,7 +17,10 @@ export interface Sheet {
   readonly sync?: WorkbookLibrarySyncStatus;
   readonly updatedAt: string; readonly version: number;
 }
-export interface ImportDraft { readonly id: string; readonly name: string; readonly tags: readonly string[]; readonly document?: EditableWorkbook; readonly adding?: boolean }
+export interface ImportDraft {
+  readonly id: string; readonly name: string; readonly tags: readonly string[];
+  readonly document?: EditableWorkbook; readonly adding?: boolean; readonly edited?: boolean;
+}
 
 function createImportDraftStore() {
   let draft: ImportDraft | undefined;

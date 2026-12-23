@@ -1,2 +1,4 @@
-/** Every dropdown in the mock: 13px, 28px rows, capped at 280px tall and scrolling after that. */
+import { dsFocus } from '../../../ds/theme/tokens.js';
+
 export const MENU = 'max-h-[280px] overflow-y-auto';
+export const PANEL_ROW = `flex min-h-8 w-full items-center justify-between rounded-md pl-2 pr-1 text-left ds-text-ui ${dsFocus}`;

@@ -1,10 +1,10 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { ChevronDown, Link2, Plus, Upload, type LucideIcon } from 'lucide-react';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Field as FormField, Input, PageBreadcrumbs, PageHeading } from '../../../ds/ui.js';
+import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Field as FormField, Input, PageHeading } from '../../../ds/ui.js';
 import { dsIcon } from '../../../ds/theme/tokens.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { copyColumnMapping } from '../../../../rules/spreadsheets/column-mapping.js';
-import { SheetDetailGridSkeleton, WorkbookGrid } from './sheets-v2-detail.js';
+import { LibraryLink, SheetDetailGridSkeleton, WorkbookGrid } from './sheets-v2-detail.js';
 import { SpreadsheetDialog } from './sheets-v2-dialogs.js';
 import type { Field, ImportDraft } from './sheets-v2-model.js';
 import { withSheetMapping } from './sheets-v2-dataset-model.js';
@@ -14,36 +14,53 @@ import './sheets-v2.css';
 const Option = ({ icon: Icon, title, note }: { icon: LucideIcon; title: string; note: string }) =>
   <span className="flex items-start gap-2.5"><Icon aria-hidden className={`${dsIcon.lg} mt-0.5 shrink-0`} /><span className="grid"><span>{title}</span><Grey>{note}</Grey></span></span>;
 
-export function ImportMenu({ onFile, onSharePoint, canEdit }: { canEdit: () => boolean; onFile: (file: File) => void; onSharePoint: () => void }) {
-  const input = useRef<HTMLInputElement>(null);
-  return <>
-    <input ref={input} hidden type="file" accept=".xlsx,.csv" aria-label="Spreadsheet file" onChange={event => { const picked = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (picked) onFile(picked); }} />
-    <DropdownMenu><DropdownMenuTrigger render={<V2Button icon={<Plus aria-hidden className={dsIcon.md} />} iconAfter={<ChevronDown aria-hidden className={`${dsIcon.md} text-ui-muted`} />}>Import</V2Button>} />
-      <DropdownMenuContent align="end" className="w-[260px]">
-        <DropdownMenuItem onSelect={() => { if (canEdit()) input.current?.click(); }}><Option icon={Upload} title="From this computer" note=".xlsx or .csv" /></DropdownMenuItem>
-        <DropdownMenuItem onSelect={onSharePoint}><Option icon={Link2} title="SharePoint link" note="Sync manually" /></DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  </>;
+export function ImportFile({ input, readOnly, onFile }: { input: RefObject<HTMLInputElement | null>; readOnly: boolean; onFile: (file: File) => void }) {
+  if (readOnly) return null;
+  return <input ref={input} hidden type="file" accept=".xlsx,.csv" aria-label="Spreadsheet file" onChange={event => { const picked = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (picked) onFile(picked); }} />;
+}
+
+export function ImportMenu({ onBrowse, onSharePoint }: { onBrowse: () => void; onSharePoint: () => void }) {
+  return <DropdownMenu>
+    <DropdownMenuTrigger render={<V2Button look="primary" className="aria-expanded:bg-[var(--ds-accent)]" icon={<Plus aria-hidden className={dsIcon.md} />}
+      iconAfter={<ChevronDown aria-hidden className={dsIcon.md} />}>Import</V2Button>} />
+    <DropdownMenuContent align="end" className="w-[260px]">
+      <DropdownMenuItem onSelect={onBrowse}><Option icon={Upload} title="From this computer" note=".xlsx or .csv" /></DropdownMenuItem>
+      <DropdownMenuItem onSelect={onSharePoint}><Option icon={Link2} title="SharePoint link" note="Sync manually" /></DropdownMenuItem>
+    </DropdownMenuContent>
+  </DropdownMenu>;
 }
 
 export function DraftDetail({ draft, bank, fields, adding, onChange, onDiscard, onAdd }: { draft: ImportDraft; bank: readonly string[]; fields: readonly Field[]; adding: boolean;
   onChange: (draft: ImportDraft) => void; onDiscard: () => void; onAdd: () => void }) {
   const { document } = draft;
+  const [asking, setAsking] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const discard = ({ currentTarget }: MouseEvent<HTMLButtonElement>) => {
+    opener.current = currentTarget;
+    if (draft.edited) setAsking(true);
+    else onDiscard();
+  };
   const edit = (next: EditableWorkbook) => onChange({ ...draft, document: next });
   return <div className="min-w-0">
-    <PageBreadcrumbs items={[{ label: 'Spreadsheets', onClick: adding ? undefined : onDiscard }, { label: draft.name || 'New spreadsheet' }]} />
+    <LibraryLink disabled={adding} onClick={discard} />
     <PageHeading className="mb-[var(--ds-space-page-heading-content)]"
       title={<input aria-label="Name" value={draft.name} placeholder="Name" onChange={event => onChange({ ...draft, name: event.target.value })} className="w-full min-w-0 rounded-sm border border-transparent bg-transparent font-[inherit] text-[length:inherit] leading-[inherit] outline-none placeholder:text-ui-muted focus-visible:border-[color:var(--ds-field-focus-edge)]" />}
       description={<span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
         {draft.tags.map(tag => <Tag key={tag} onRemove={() => onChange({ ...draft, tags: draft.tags.filter(item => item !== tag) })}>{tag}</Tag>)}
-        <TagMenu name={draft.name || 'the new spreadsheet'} tags={draft.tags} bank={bank} onChange={tags => onChange({ ...draft, tags })} />
-        <span aria-hidden>·</span><span>Not in the library yet</span></span>}
-      actions={<><V2Button look="plain" disabled={adding} onClick={onDiscard}>Discard</V2Button><V2Button look="primary" disabled={!document || !draft.name.trim() || adding} onClick={onAdd}>Add to library</V2Button></>} />
+        <TagMenu name={draft.name || 'the new spreadsheet'} text="Add tag" tags={draft.tags} bank={bank} onChange={tags => onChange({ ...draft, tags })} /></span>}
+      actions={<><V2Button look="plain" disabled={adding} onClick={discard}>Discard</V2Button>
+        <V2Button look="primary" disabled={!document || !draft.name.trim() || adding} onClick={onAdd}>Add to library</V2Button></>} />
     {document ? <WorkbookGrid document={document} fields={fields}
       onMap={(worksheet, patch) => edit(withSheetMapping(document, worksheet, patch))}
       onCopy={worksheet => edit(copyColumnMapping(document, worksheet))} />
       : <SheetDetailGridSkeleton name={draft.name} />}
+    <ConfirmDialog open={asking} onOpenChange={setAsking} title="Discard this import?"
+      description="Your changes to its name, tags and columns will be lost. The file you picked is unchanged."
+      confirmLabel="Discard import" destructive onConfirm={onDiscard}
+      onCloseAutoFocus={event => {
+        event.preventDefault();
+        opener.current?.focus();
+      }} />
   </div>;
 }
 

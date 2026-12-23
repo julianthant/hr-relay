@@ -142,8 +142,8 @@ const PLAN = {
 const deleting = (title: string, deleteAccount: DeleteAccountPresentation, ready: string): Story =>
   scene(title, { section: "account", host: { deleteAccount }, story: { ready } });
 const DELETE = {
-  unavailable: deleting("Erase Relay data not available", { state: "unavailable" }, 'text="Not available right now."'),
-  ready: deleting("Erase Relay data ready", { state: "ready", onConfirm: () => undefined }, 'button:has-text("Erase Relay data")'),
+  unavailable: deleting("Erase Relay data not available", { state: "unavailable" }, 'button[aria-label="Erase Relay data"]:disabled'),
+  ready: deleting("Erase Relay data ready", { state: "ready", onConfirm: () => undefined }, 'button[aria-label="Erase Relay data"]:enabled'),
   deleting: deleting("Erasing Relay data", { state: "deleting" }, 'text="Erasing Relay data…"'),
   refused: deleting("Account deletion refused", { state: "refused", message: "Relay couldn’t finish or confirm the account deletion. Reload Relay to check the workspace." }, 'text="Relay couldn’t finish or confirm the account deletion. Reload Relay to check the workspace."'),
   uncertain: deleting("Account deletion not confirmed", { state: "uncertain", message: "Relay couldn’t confirm data erasure. Reload Relay to check the workspace." }, 'text="Relay couldn’t confirm data erasure. Reload Relay to check the workspace."'),
@@ -203,9 +203,9 @@ const DUO_KEYS = {
 } satisfies Record<DuoKeysStory, Story>;
 
 const NOTICE = {
-  sample: scene("Account in a sample", { host: { access: "sample" }, section: "account", story: { ready: '[aria-label="Read-only"]' } }),
+  sample: scene("Account in a sample", { host: { access: "sample" }, section: "account", story: { ready: '[aria-label="Edit timekeeper name"]' } }),
   "read-only-failed-read": scene("General unreadable while the environment is unavailable", { host: { access: "unavailable" }, server: { read: "fail" },
-    story: { ready: "#settings-access-notice" } }),
+    story: { ready: 'text="Couldn\'t load settings."' } }),
   "environment-loading": scene("Account while the environment is still being read", { host: { access: "loading" }, section: "account", story: { ready: '[aria-label="Edit timekeeper name"]' } }),
   "restart-required": scene("Restart notice over General", { server: { runtime: "restart-required" }, story: { ready: 'text=/Restart Relay to apply saved settings/' } }),
   "opened-for-check": scene("Opened from a Run dialog's Fix button", { host: { backToRun: true, searchTarget: "protected.ucpathPassword" }, section: "account", story: { ready: 'text=/change the highlighted setting/' } }),
@@ -220,7 +220,7 @@ const PERMISSION = {
 } satisfies Record<"off" | "on", Story>;
 
 const CREDENTIAL_RECOVERY = {
-  "read-failed": scene("Credentials that could not be read", { section: "credentials", server: { read: "fail" }, story: { ready: 'text="Credentials unavailable; reopen Settings to try again."' } }),
+  "read-failed": scene("Credentials that could not be read", { section: "credentials", server: { read: "fail" }, story: { ready: 'text="Credentials unavailable."' } }),
 } satisfies Record<"read-failed", Story>;
 
 export const SETTINGS_STORIES = defineSurface("settings", {

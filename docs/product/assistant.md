@@ -63,7 +63,7 @@ The Assistant uses help shipped with this build and the current served workflow 
 names the relevant dashboard location or help section. If several topics fit or it needs more
 detail, it asks which screen, workflow or error I mean. The current visible Run Checks, Logs,
 Queue, Spreadsheets, Explorer or Analytics surface can resolve a close match. From a drawn Run
-dialog, choosing Ask Assistant in Checks or pressing the Open assistant shortcut sets the dialog
+dialog, pressing the Open assistant shortcut sets the dialog
 aside while keeping my run and opens the Assistant; closing the Assistant or choosing Back to run
 restores the dialog and focus. Changing screens never stops or cancels work in progress; instead,
 each question and its answer show a local origin label (such as Asked from Logs, including the

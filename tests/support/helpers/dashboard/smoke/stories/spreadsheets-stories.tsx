@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 import { sheetsStoryServer, type SheetsStoryServerOptions } from "../../../../fixtures/dashboard/spreadsheets-story-fixtures.js";
 import { withKnownBreaks } from "../known-breaks.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
-import { dailyRecordsFixture, RECORDS_FUTURE, RECORDS_STALE, RECORDS_UNREADABLE } from "../../../../fixtures/dashboard/daily-records-fixture.js";
+import { dailyRecordsFixture, longNameRecordsFixture, RECORDS_FUTURE, RECORDS_STALE, RECORDS_UNREADABLE } from "../../../../fixtures/dashboard/daily-records-fixture.js";
 import { SpreadsheetsHost } from "./spreadsheets-story-host.js";
 
 interface Scene {
@@ -83,7 +83,7 @@ const OUTCOME = {
 } satisfies Record<Outcome, Story>;
 
 const OPEN = (play = then(loaded, openRow(SHEET))): Pick<Scene, "play"> => ({ play });
-type Detail = "grid" | "opening" | "open-failed" | "mapping-menu" | "mapping-saved" | "mapping-failed" | "worksheets" | "copied" | "back";
+type Detail = "grid" | "sample" | "opening" | "open-failed" | "mapping-menu" | "mapping-saved" | "mapping-failed" | "worksheets" | "copied" | "back";
 const pickColumn = async (page: Page): Promise<void> => {
   await page.getByRole("button", { name: /column, not mapped/ }).first().click();
   await page.getByRole("menuitemradio").first().click();
@@ -91,6 +91,7 @@ const pickColumn = async (page: Page): Promise<void> => {
 const mapped = '[aria-label="Columns"] >> text="1 of 1"';
 const DETAIL = {
   grid: scene("A spreadsheet opened", { ...OPEN(), story: { ready: '[aria-label="Preview"]' } }),
+  sample: scene("A spreadsheet opened in a read-only sample", { sample: true, ...OPEN(), story: { ready: '[aria-label="Preview"]' } }),
   opening: scene("A spreadsheet being opened", { server: { open: "never" }, ...OPEN(), story: { ready: '[aria-label="Opening Onboarding list.xlsx"]', slowFetch: { region: '[aria-label="Opening Onboarding list.xlsx"]' } } }),
   "open-failed": scene("A spreadsheet that could not be opened", { server: { open: "fail" }, ...OPEN(), story: { ready: `text="This spreadsheet couldn't be opened."` } }),
   "mapping-menu": scene("A field's column list open beside the grid", { ...OPEN(then(loaded, openRow("Imported contacts.xlsx"), click(/column, not mapped/))), story: { ready: 'role=menu' } }),
@@ -101,7 +102,7 @@ const DETAIL = {
   back: scene("Back to the library", { ...OPEN(then(loaded, openRow(SHEET), backToLibrary)), story: { ready: 'ul[aria-label="Spreadsheets"]' } }),
 } satisfies Record<Detail, Story>;
 
-type Import = "menu" | "draft" | "draft-tags" | "added" | "sharepoint" | "sharepoint-refused";
+type Import = "menu" | "draft" | "draft-discard" | "draft-tags" | "added" | "sharepoint" | "sharepoint-refused";
 const CSV = "Employee ID,Name\n10000001,\"Sample, Person 1\"\n10000002,\"Sample, Person 2\"\n";
 const pickFile = then(loaded, async page => {
   await page.locator('input[type="file"]').first().setInputFiles({ name: "New hires.csv", mimeType: "text/csv", buffer: Buffer.from(CSV) });
@@ -111,6 +112,7 @@ const LINK = "https://relay-audit-fixture-two-1.sharepoint.com/sites/people/Rost
 const IMPORT = {
   menu: scene("The Import menu", { play: then(loaded, click("Import")), story: { ready: 'role=menu' } }),
   draft: scene("A picked file as a draft page", { play: pickFile, story: { ready: '[aria-label="Preview"]' } }),
+  "draft-discard": scene("The question before an edited draft is discarded", { play: then(pickFile, fill("Name", "December hires"), click("Discard")), story: { ready: 'role=dialog' } }),
   "draft-tags": scene("A draft's tag menu", { play: then(pickFile, click("Add a tag to New hires")), story: { ready: 'role=menu' } }),
   added: scene("A draft added to the library", { play: then(pickFile, async page => { await page.locator('[aria-label="Preview"]').waitFor(); }, click("Add to library")), story: { ready: 'text="Added New hires"' } }),
   sharepoint: scene("A SharePoint workbook added", { play: importSharePoint(LINK), story: { ready: 'text="Added Roster.xlsx"' } }),
@@ -118,7 +120,7 @@ const IMPORT = {
 } satisfies Record<Import, Story>;
 
 const AUDIT_FIXES = "#532";
-type RecordsState = "loading" | "loaded" | "light" | "empty" | "no-match" | "failed" | "unreadable" | "paged" | "stale" | "export-failed" | "future-date";
+type RecordsState = "loading" | "loaded" | "light" | "empty" | "no-match" | "failed" | "unreadable" | "paged" | "stale" | "export-failed" | "future-date" | "long-names";
 
 const showRecords = async (page: Page): Promise<void> => {
   await page.getByRole("radio", { name: "References" }).press("ArrowRight");
@@ -131,8 +133,8 @@ const chooseFailed = async (page: Page): Promise<void> => {
 };
 
 const chooseWorkbook = async (page: Page): Promise<void> => {
-  await page.getByText(/distinct identified|Couldn’t load records/).first().waitFor();
-  await page.getByRole("button", { name: "All workflows Workflow workbook" }).press("Enter");
+  await page.getByText(/\d+ records? ·|Couldn’t load records/).first().waitFor();
+  await page.getByRole("button", { name: "All workflows Workflow" }).press("Enter");
   await page.getByRole("menuitemradio", { name: "Person Lookup" }).press("Enter");
 };
 
@@ -148,8 +150,10 @@ function recordsScene(state: RecordsState, ready: string, advance?: (page: Page)
         if (state === "unreadable" && query.workflow !== undefined) throw RECORDS_UNREADABLE;
         if (state === "stale" && query.offset === 100) throw RECORDS_STALE;
         if (query.to > "2026-12-21") throw RECORDS_FUTURE;
+        if (state === "long-names") return longNameRecordsFixture(query);
         const population = state === "empty" || (state === "no-match" && query.outcome === "failed") ? state : "records";
-        return dailyRecordsFixture(query, population);
+        const records = dailyRecordsFixture(query, population);
+        return state === "future-date" ? { ...records, today: "2026-12-22" } : records;
       }, exportDailyRecords: async () => {
         throw new Error("Synthetic download refusal");
       } } }} />;
@@ -159,20 +163,24 @@ function recordsScene(state: RecordsState, ready: string, advance?: (page: Page)
   };
 }
 const RECORDS = {
-  loading: { ...recordsScene("loading", 'text="Loading records…"'), slowFetch: { region: '[aria-label="Daily records"]' } },
+  loading: { ...recordsScene("loading", '[aria-label="Loading records"]'), slowFetch: { region: '[aria-label="Daily records"]' } },
   loaded: recordsScene("loaded", '[aria-label="Daily record worksheet"]'),
+  "long-names": recordsScene("long-names", '[aria-label="Daily record worksheet"]'),
   light: recordsScene("light", '[aria-label="Daily record worksheet"]'),
-  empty: recordsScene("empty", 'text="No retained records yet."'),
-  "no-match": recordsScene("no-match", 'text="Day and range exports need records that match this selection."', then(chooseWorkbook, chooseFailed)),
+  empty: recordsScene("empty", 'text="No retained records yet"'),
+  "no-match": recordsScene("no-match", 'text="No records match this selection."', then(chooseWorkbook, chooseFailed)),
   "future-date": recordsScene("future-date", 'text="Choose dates through today (Pacific)."', async page => {
-    await page.getByLabel("To (Pacific)", { exact: true }).fill("2026-12-22");
+    await page.getByRole("button", { name: / Dates$/u }).click();
+    await page.getByRole("menuitemradio", { name: "Custom date", exact: true }).click();
+    await page.getByRole("button", { name: /^Choose end date/u }).click();
+    await page.getByRole("button", { name: /December 22, 2026/ }).click();
   }),
   failed: recordsScene("failed", "text=/Couldn't load records/"),
   unreadable: recordsScene("unreadable", "text=/run [0-9]{8} .*Person Lookup.*Open that run’s Logs/", chooseWorkbook),
-  paged: recordsScene("paged", "text=/101–101 of 101/", click("Next page")),
-  stale: recordsScene("stale", 'text="Records changed. Refresh the selection."', click("Next page")),
+  paged: recordsScene("paged", "text=/101–101 of 101/", click("Next")),
+  stale: recordsScene("stale", 'text="Records changed. Refresh the selection."', click("Next")),
   "export-failed": recordsScene("export-failed", "text=/Couldn't download records/", then(
-    async page => page.getByRole("table", { name: "Daily record worksheet" }).waitFor(), chooseWorkbook, click("Export day"),
+    async page => page.getByRole("table", { name: "Daily record worksheet" }).waitFor(), chooseWorkbook, click("Export"), async page => page.getByRole("menuitem", { name: "Excel (.xlsx)" }).first().click(),
   )),
 } satisfies Record<RecordsState, Story>;
 

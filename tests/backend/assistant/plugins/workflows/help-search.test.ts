@@ -104,7 +104,7 @@ it.each([
   ["Run logs", "run-detail/logs/log-actions-menu.tsx", ["More actions"]],
   ["Start or rerun", "queue/queue-header.tsx", ["Start run"]],
   ["Start or rerun", "run-start/run-start.tsx", ["Rerun"]],
-  ["Run checks", "run-start/run-checks.tsx", ["Checks", "Check again", "Ask Assistant"]],
+  ["Run checks", "run-start/run-checks.tsx", ["Checks", "Check again"]],
   ["Dry run", "run-start/run-start-sections.tsx", ["Dry run"]],
   ["Notifications", "notifications/notifications-popover.tsx", ["Notifications", "All", "Unread"]],
   ["Sessions", "sessions/session-rail-controls.tsx", ["Sessions console"]],

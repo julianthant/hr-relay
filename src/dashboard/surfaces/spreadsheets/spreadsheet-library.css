@@ -1,6 +1,21 @@
 .hub-sheets-library { color:var(--ui-primary); font-family:var(--font-sans); font-size:13px; }
 
-html[data-motion=off] .hub-sheets-library * { transition:none!important; animation:none!important; transform:none!important; }
-@media (prefers-reduced-motion:reduce) { .hub-sheets-library * { transition:none!important; animation:none!important; transform:none!important; } }
+html[data-motion=off] .hub-sheets-library * { transition:none!important; animation:none!important; }
+@media (prefers-reduced-motion:reduce) { .hub-sheets-library * { transition:none!important; animation:none!important; } }
+html[data-motion=off] .hub-sheets-library :not(.ds-segment-thumb) { transform:none!important; }
+@media (prefers-reduced-motion:reduce) { .hub-sheets-library :not(.ds-segment-thumb) { transform:none!important; } }
 html[data-motion=off] .hub-sheets-library button { translate:none!important; }
 @media (prefers-reduced-motion:reduce) { .hub-sheets-library button { translate:none!important; } }
+
+.records-frame thead th, .records-frame .records-group th { position:sticky; border-bottom:0; box-shadow:inset 0 -1px var(--ds-soft-border); }
+.records-frame { --records-top:0px; }
+.records-frame:not([tabindex]) { --records-top:calc(-1 * var(--ds-space-page)); }
+.records-frame thead th { top:var(--records-top); z-index:10; background:var(--ds-card-bg); }
+.records-frame .records-group { border-bottom:0; }
+.records-frame tbody:not(:last-child) > tr:last-child { border-bottom:1px solid var(--ui-stroke); }
+.records-frame .records-group th { top:calc(var(--records-top) + var(--ds-row-head-h)); z-index:1; background:linear-gradient(var(--ds-soft-bg), var(--ds-soft-bg)), var(--ds-card-bg); }
+.records-frame tbody button { scroll-margin-top:calc(var(--ds-row-head-h) + 48px); }
+.record-dates.record-dates .ds-date-picker--inline { width:auto; padding-block:0; gap:4px; }
+.record-dates .ds-date-picker .ds-date-segments { padding-inline:6px 0; }
+.records-choices { container-type:inline-size; }
+@container (max-width: 728px) { .record-dates { flex-basis:100%; } }
