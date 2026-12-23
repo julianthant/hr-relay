@@ -61,7 +61,7 @@ export function FailureNotice({ sentence, detail, action, onDismiss, empty = fal
   const title = action ? withoutButtonStep(sentence, action.label) : sentence;
   const button = action && noticeButton(action, { empty, form });
   if (empty) return <div role="alert" data-notice="" className={cn("grid h-full min-h-60 place-content-center", className)}>
-    <EmptyState icon={<TriangleAlert aria-hidden />} title={title} description={detail} action={button} />
+    <EmptyState icon={<TriangleAlert aria-hidden />} title={detail === undefined ? title : `${title} `} description={detail} action={button} />
   </div>;
   return <NoticeLine live="alert" {...(form === undefined ? {} : { form })} className={className} icon={<TriangleAlert className="text-ui-muted" />}
     title={title} detail={detail}

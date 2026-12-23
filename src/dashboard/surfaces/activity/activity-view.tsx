@@ -70,7 +70,7 @@ function ReportToolbar({ period: { range, today, onRange }, reading, loaded, hel
 function ReportNotices({ exportFailure, notice, blocked, reading }: Readonly<{ exportFailure?: string; notice?: string; blocked: boolean; reading: boolean }>) {
   const refused = blocked && !reading;
   return <>
-    {exportFailure !== undefined && <Notice tone="warning" title="Could not export report" />}
+    {exportFailure !== undefined && <Notice tone="warning" title={exportFailure} />}
     {notice && <p role={refused ? "alert" : "status"} className="m-0 text-body text-ui-secondary">{refused ? "Could not load Analytics. " : ""}{notice}</p>}
   </>;
 }

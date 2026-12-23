@@ -107,7 +107,7 @@ export function useCsvExport(data: ActivityViewState, onExport: ((format: "csv" 
       await onExport("csv");
     } catch {
       if (requestRef.current === request && latest.current.data === report) {
-        setExportError({ report, reason: "Try again." });
+        setExportError({ report, reason: "Could not export report" });
       }
     } finally {
       if (requestRef.current === request) {

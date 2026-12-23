@@ -72,7 +72,7 @@ export function usePreferenceConnection(preferences: PersonPreferencesOwner, { c
   useEffect(() => { preferences.streamChanged(); }, [preferences, state.rows, state.connection.state]);
   const { value, problem } = usePersonPreferences();
   const shownInSettings = useRef(settingsOpen);
-  useEffect(() => { shownInSettings.current = settingsOpen; }, [settingsOpen]);
+  shownInSettings.current = settingsOpen;
   useEffect(() => { if (problem && !shownInSettings.current) toast({ ...settingsSaveFailure(), title: problem }); }, [problem, toast]);
   return value;
 }

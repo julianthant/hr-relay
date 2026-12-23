@@ -63,7 +63,9 @@ export function ChatHistory({ heading, filter: [tab, setTab, query, setQuery], m
       {model.error && <p role="alert" className="hub-caption">{model.error}</p>}
       {chatGroups(model, query, reason === undefined ? edit : undefined, onLeave)}
     </div> : <div className="hub-transcript">
-      {client.assistantActivity ? <AssistantServedActivity query={query} read={signal => client.assistantActivity!(signal)} onOpen={onOpenTarget} /> : <EmptyState icon={<History aria-hidden />} title="No activity today" />}
+      {client.assistantActivity
+        ? <AssistantServedActivity query={query} read={signal => client.assistantActivity!(signal)} onOpen={onOpenTarget} />
+        : <EmptyState icon={<History aria-hidden />} title="No activity today" />}
     </div>}
   </div></>;
 }

@@ -82,7 +82,8 @@ it("a Settings crash shows its notice and the sidebar stays", async () => {
   assert.equal(reported.length, 1);
   assert.equal(notice("Page unavailable").length, 0);
   broken.settings = false;
-  await act(async () => retry("Could not open Settings")?.click()); await settle();
+  await act(async () => retry("Could not open Settings")?.click());
+  await settle();
   assert.equal(notice("Could not open Settings").length, 0);
 });
 

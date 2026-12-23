@@ -56,7 +56,8 @@ export function AccountSettings({ page, ucpath, credentialsNotice, credentialsRe
   const base = JSON.stringify(page.values);
   const values = saved?.base === base ? saved.values : page.values;
   const { toast } = useToasts();
-  const problem = useSaveProblem(toast);
+  const pageRef = useRef<HTMLElement>(null);
+  const problem = useSaveProblem(pageRef, toast);
   const save = async (request: ProfileDetailsChangeRequest, title: string): Promise<string | undefined> => {
     problem.clear();
     let result: ProfileDetailsChangeResult;
@@ -75,7 +76,7 @@ export function AccountSettings({ page, ucpath, credentialsNotice, credentialsRe
       Form={EditTextDialog} formProps={{ label, value: value ?? "", onSave: (next: string) => save(request(next), label) }} />;
     return settingsPath === undefined ? row : <div data-settings-path={settingsPath}>{row}</div>;
   };
-  return <section className="settings-compact-page settings-account-page">
+  return <section ref={pageRef} className="settings-compact-page settings-account-page">
     <PageHeading title="Account" />
     {problem.title !== undefined && <FailureNotice form="row" sentence={problem.title} />}
     <BodySection title="University access" className="settings-university-access">

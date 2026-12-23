@@ -94,7 +94,8 @@ function showMissingTarget(searchTarget: string | undefined, document: EditableS
 export function SettingsPage(page: SettingsPageProps) {
   const { section, searchTarget: requestedTarget, onClose, onSection, onExitGuardChange, backToRun = false } = page.navigation;
   const { actorId, descriptorFingerprint } = page.profile;
-  const problem = useSettingsSaveProblem(section, page.save?.onSaveProblem);
+  const content = useRef<HTMLDivElement>(null);
+  const problem = useSettingsSaveProblem(content, section, page.save?.onSaveProblem);
   const onSaved: SettingsSaveListener = notice => {
     problem.clear();
     page.save?.onSaved?.(notice);
@@ -111,7 +112,6 @@ export function SettingsPage(page: SettingsPageProps) {
   const check = openedCheck(backToRun, requestedTarget);
   const selected = index.find(result => result.target === searchTarget && result.entry.id === activeId);
   const target = selected?.target;
-  const content = useRef<HTMLDivElement>(null);
   const { searchContext, onVisit } = useSectionArrival(content, {
     activeId, searchTarget, requestedTarget, backToRun, selected, hold: check.hold, duoReturnFocus: page.profile.accountPage?.returnFocus,
   });
