@@ -194,6 +194,7 @@ test("Work-Study: Rerun after a failed step opens the dialog and writes once", a
 
   await dashboard.clearToasts();
   const rerun = await dashboard.holdCommands("start-run");
+  await row.hover();
   await row.getByRole("button", { name: "Rerun", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Rerun", exact: true });
   await dialog.getByRole("button", { name: "Next", exact: true }).click();

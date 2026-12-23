@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, it } from "vitest";
+import { queueItemKey } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
 import { visibleQueueKeys } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
 import { QueuePanel } from "../../../../src/dashboard/surfaces/queue/queue.js";
 import { QueueSurfaceWireSchema, type QueueSurfaceWire } from "../../../../src/models/dashboard/projection.js";
@@ -18,7 +19,7 @@ function run(index: number, title: string, status: string, extra: Record<string,
   return QueueSurfaceWireSchema.parse({
     runId: uuid(index), itemId: uuid(index), workflowId: "sections-fixture", traceId: `wf-100001-${String(index).padStart(4, "0")}`, attempt: 1, parent: null,
     actorId: "fixture", appVersion: { state: "present", value: "0.1.0" }, descriptorVersion: 1, descriptorHash: "a".repeat(64), configFingerprint: "b".repeat(64),
-    resolvedInstances: [], dryRun: false, priority: "interactive", runNumber: { state: "present", value: index }, session: absent("No session"), linkedRuns: [], facts: absent("No result"),
+    resolvedInstances: [], dryRun: false, priority: "interactive", runNumber: { state: "present", value: index + 1 }, session: absent("No session"), linkedRuns: [], facts: absent("No result"),
     startedAt: new Date(Date.parse(NOW) - index * 60_000).toISOString(), updatedAt: NOW, endedAt: ENDED.has(status) ? { state: "present", value: NOW } : absent("Not ended"),
     operatorWait: { state: "absent" }, gateOpenedAt: absent("No gate"), displayName: absent("Not renamed"), title, subtitle: absent("No subtitle"), status,
     liveMessage: absent("No message"), warnings: absent("No warnings"), pipeline: [], panelKind: "run", availableSections: ["logs"], actions: [], rowRevision: 1, surfaceKind: "single", ...extra,
@@ -30,7 +31,7 @@ function parentRun(index: number, title: string, status: string, label = "Sectio
 }
 
 function group(index: number, title: string, status: string, people: readonly (readonly [string, string])[]): readonly QueueSurfaceWire[] {
-  const parent = parentRun(index, title, status);
+  const parent = { ...parentRun(index, title, status), visibility: "inline" };
   const members = people.map(([name, state], offset) => run(index + offset + 1, name, state, { parent }));
   const count = (state: string) => people.filter(person => person[1] === state).length;
   return [run(index, title, status, {
@@ -87,8 +88,9 @@ it("shows an unclear save while its ended group is folded and past the first fiv
   assert.deepEqual(people(), ["Unclear PersonUnclear save"]);
   assert.match(host.querySelector("[data-queue-line]")?.textContent ?? "", /1 person to check/u);
   await act(async () => root.render(null));
-  const key = String(surfaces[0]?.itemId);
-  await render(surfaces, undefined, [key, String(surfaces[0]?.runId)]);
+  const [parent] = surfaces;
+  assert.ok(parent);
+  await render(surfaces, undefined, [queueItemKey(parent)]);
   assert.equal(people().length, 6);
   assert.equal(people().at(-1), "Unclear PersonUnclear save");
   assert.match(host.textContent ?? "", /Show 2 more/u);
@@ -264,7 +266,7 @@ it("counts, orders and names the people of a group by the one status of Save and
     { title: "Failed", filing: "failed" }, { title: "Unclear import", filing: "verification" }]);
   await renderFiling(surface);
   assert.equal(host.querySelector("[data-queue-line]")?.textContent, "2 people to check · 1 of 5 done · 1 failed");
-  await renderFiling(surface, [String(surface.itemId)]);
+  await renderFiling(surface, [queueItemKey(surface)]);
   const names = [...host.querySelectorAll("tbody tr")].map(row => row.querySelector("button")?.textContent);
   assert.deepEqual(names, ["Failed", "Stopped", "Unclear import", "Waiting", "Filed"]);
   assert.equal(wordOf("Failed"), "Saved, OnBase failed");

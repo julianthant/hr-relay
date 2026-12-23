@@ -42,7 +42,7 @@ it('describes the lifecycle done count as done without claiming receipt verifica
   const selected: string[] = [];
   try {
     await act(async () => root.render(createElement(QueuePanel, { surfaces: [surface], state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set<string>() }, handlers: { onSelect(id) { selected.push(id); } }, workflowLabelOf: () => 'Person Lookup', panel: { panelLabel: 'Person Lookup'} })));
-    assert.match(host.textContent ?? '', /Finished today\s*1\s*Today:\s*1 done/u);
+    assert.match(host.querySelector('[data-queue-band="finished"]')?.textContent ?? '', /^Done\s*1$/u);
     assert.doesNotMatch(host.textContent ?? '', /1 verified/u);
     assert.equal(host.querySelectorAll('[data-demo-row-id]').length, 1);
     await act(async () => host.querySelector<HTMLElement>('[data-demo-row-id]')?.click());
@@ -61,9 +61,8 @@ it('updates an outcome-only QueuePanel change and preserves partial warning fact
     assert(host.textContent?.includes('Active'));
     await act(async () => root.render(createElement(QueuePanel, { ...props, outcomes: new Map([[String(surface.runId), { label: 'Undetermined', tone: 'warning' as const }]]) })));
     assert(host.textContent?.includes('Undetermined')); assert(!host.textContent?.includes('Active'));
-    assert.equal(host.querySelector('[title="Three observations need review"]')?.textContent, '3');
-    const outcome = [...host.querySelectorAll('span')].find(node => node.textContent === 'Undetermined' && node.parentElement?.getAttribute('data-slot') === 'badge');
-    assert(outcome); assert(outcome.parentElement?.className.includes('--ds-status-done-warnings-bg'));
+    assert.equal(host.querySelector('[data-queue-line]')?.textContent, 'Person Lookup · Undetermined · 3 warnings: Three observations need review');
+    assert(host.querySelector('[data-queue-mark="doneWarnings"] svg')?.getAttribute('class')?.includes('--ds-status-done-warnings-fg'));
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 it('says one thing on an empty day: a title and a Start run button, with no finished-today box', async () => {
@@ -87,8 +86,8 @@ it('names a past day plainly and totals finished runs only without a filter', ()
     return host;
   };
   const all = draw();
-  assert.match(all.querySelector('[data-queue-band="finished"]')?.textContent ?? '', /^Finished\s*1$/u);
-  assert.equal(all.querySelectorAll('[data-queue-digest]').length, 1);
+  assert.match(all.querySelector('[data-queue-band="finished"]')?.textContent ?? '', /^Done\s*1$/u);
+  assert.equal(all.querySelectorAll('[data-queue-digest]').length, 0);
   const filtered = draw({ filter: { kind: 'status', word: 'done' } });
   assert.equal(filtered.querySelectorAll('[data-queue-band="finished"]').length, 1);
   assert.equal(filtered.querySelectorAll('[data-queue-digest]').length, 0);

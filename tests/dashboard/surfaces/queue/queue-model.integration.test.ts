@@ -107,7 +107,7 @@ const _afterEachFixture0 = async () => { if (root !== undefined) await act_m1(as
 async function render(rows: readonly QueueSurfaceWire_m1[], handlers: QueueHandlers_m1 = { onSelect: () => undefined }, selectedRunId?: string, view: Partial<QueueViewState> = {}): Promise<void> {
   if (root === undefined) { const host = document.createElement("div"); document.body.append(host); root = createRoot_m1(host); }
   await act_m1(async () => root?.render(createElement_m1(QueuePanel_m1, { surfaces: rows, handlers,
-    state: { nowIso: FIXTURE_NOW_m1, openWells: new Set<string>(), ...(selectedRunId === undefined ? {} : { selectedRunId }), ...view },
+    state: { nowIso: FIXTURE_NOW_m1, openWells: new Set([`batch:${uuidOf_m1(700)}`]), ...(selectedRunId === undefined ? {} : { selectedRunId }), ...view },
     actionsOf: surface => surface.actions,
     workflowLabelOf: id => id === "person-lookup" ? "Person Lookup" : "Separations", panel: { panelLabel: rows[0]?.workflowId === "person-lookup" ? "Person Lookup" : "Separations" },
   })));
@@ -197,7 +197,7 @@ afterEach_m1(_afterEachFixture0);
     const first = row(1);
     const standalone = QueueSurfaceWireSchema_m1.parse({ ...row(3), session: { state: "absent", reason: "historical run" }, status: "running" });
     const second = QueueSurfaceWireSchema_m1.parse({ ...row(2), status: "failed" });
-    assert_m1.deepEqual(visibleQueueKeys_m1([first, standalone, second]), [second.runId, standalone.runId, first.runId]);
+    assert_m1.deepEqual(visibleQueueKeys_m1([first, standalone, second]), [standalone.runId, first.runId, second.runId]);
   });
   it_m1("keeps unavailable historical grouping separate and refuses conflicting batch facts", () => {
     const old = QueueSurfaceWireSchema_m1.parse({ ...row(1), session: { state: "present", itemScope: "workflow", sessionId: uuidOf_m1(700) } });
@@ -220,9 +220,9 @@ describe_m1("nondelegated Lookup batch presentation", () => {
   afterEach_m1(_afterEachFixture0);
 
   it_m1.each([
-    { status: "done", digest: ["1 done"], warning: false },
-    { status: "partial", digest: ["0 done", "1 with warnings"], warning: true },
-  ] as const)("keeps the $status outcome when another person is cancelled", async ({ status, digest, warning }) => {
+    { status: "done", band: "Done1", warning: false },
+    { status: "partial", band: "Done1· 1 with warnings", warning: true },
+  ] as const)("keeps the $status outcome when another person is cancelled", async ({ status, band, warning }) => {
     const rows = [
       lookupRow(1, { status, ...(warning ? { warnings: { state: "present", count: 1, first: "Review the result" } } : {}) }),
       lookupRow(2, { status: "cancelled" }),
@@ -237,7 +237,7 @@ describe_m1("nondelegated Lookup batch presentation", () => {
     assert_m1.equal(group.querySelector('[data-queue-member-count]')?.textContent, "1 of 2 done");
     assert_m1.match(group.querySelector(`tr[data-demo-row-id="${rows[1].runId}"]`)?.textContent ?? "", /Cancelled/u);
     assert_m1.equal(group.querySelector('[title="Review the result"]') !== null, warning);
-    assert_m1.deepEqual([...document.querySelectorAll('[data-queue-digest] > span')].slice(1).map(span => span.textContent), digest);
+    assert_m1.equal(document.querySelector('[data-queue-band="finished"]')?.textContent, band);
   });
 
   it_m1("uses session identity and aggregate timing as members change, preserving independent overlapping starts", () => {
@@ -248,7 +248,7 @@ describe_m1("nondelegated Lookup batch presentation", () => {
     assert_m1.equal(initial.length, 1);
     const batch = initial[0]; assert_m1.ok("kind" in batch);
     assert_m1.equal(batch.id, uuidOf_m1(700));
-    assert_m1.equal(batch.status, "failed");
+    assert_m1.equal(batch.status, "running");
     assert_m1.equal(batch.startedAt, alice.session.state === "present" ? alice.session.presentation?.startedAt : undefined);
     assert_m1.deepEqual(queueMemberLines(batch, []).map(line => line.kind === "run" ? line.item.representative.runId : undefined), [failed.runId, ben.runId, alice.runId]);
     const retry = lookupRow(4, { itemId: ben.itemId, attempt: 2, startedAt: "2026-08-03T16:00:00.000Z" });
@@ -275,13 +275,14 @@ describe_m1("nondelegated Lookup batch presentation", () => {
     assert_m1.deepEqual(batch.endedAt, rows[2].endedAt);
     await render(rows);
     const group = document.querySelector(`[data-queue-batch-id="${batch.id}"]`); assert_m1.ok(group);
-    assert_m1.equal(group.querySelector('[data-queue-member-count]')?.textContent?.trim(), "3/3");
+    assert_m1.equal(group.querySelector('[data-queue-member-count]')?.textContent?.trim(), "3 of 3 done");
     assert_m1.equal(group.querySelectorAll('tr[data-demo-row-id]').length, 3);
-    assert_m1.match(group.textContent ?? "", /3 people on this day/u);
+    assert_m1.equal(group.querySelectorAll('[data-queue-member-word]').length, 2);
     const footer = group.querySelector('[data-queue-row-footer]'); assert_m1.ok(footer);
     for (const row of rows) assert_m1.ok(!footer.textContent?.includes(row.traceId));
     assert_m1.equal(footer.querySelectorAll('button').length, 0);
-    for (const label of ["Active", "Inactive", "Not found"]) assert_m1.ok(group.textContent?.includes(label));
+    for (const label of ["Inactive", "Not found"]) assert_m1.ok(group.textContent?.includes(label));
+    assert_m1.match(group.querySelector(`tr[data-demo-row-id="${rows[0].runId}"] button`)?.getAttribute("aria-label") ?? "", /, active$/u);
     const failed = lookupRow(2, { status: "failed" });
     assert_m1.deepEqual(filterQueueSurfaces([rows[0], failed, rows[2]], "failed"), [rows[0], failed, rows[2]]);
     await render([lookupRow(1, { status: "done" }), rows[1], rows[2]]);
@@ -341,7 +342,8 @@ describe_m1("nondelegated Lookup batch presentation", () => {
     await render(rows, handlers);
     assert_m1.match(document.querySelector('[data-queue-member-actions]')?.textContent ?? "", /Select a person for run actions/u);
     assert_m1.ok(memberButton() === null);
-    const identity = document.querySelector('[data-queue-row-footer] > div')?.textContent;
+    const identity = document.querySelector('[data-queue-batch-id] [data-queue-row-footer]')?.textContent;
+    assert_m1.match(identity ?? "", /\d of \d done/u);
     for (const row of rows) {
       await render(rows, handlers, row.runId);
       const footer = document.querySelector('[data-queue-member-actions]'); assert_m1.ok(footer);
@@ -350,9 +352,10 @@ describe_m1("nondelegated Lookup batch presentation", () => {
       const button = memberButton(); assert_m1.ok(button);
       await act_m1(async () => button.click());
       assert_m1.deepEqual(sent.at(-1), [row.actions[0], { runId: row.runId, expectedVersion: row.rowRevision }]);
-      assert_m1.equal(document.querySelector('[data-queue-row-footer] > div')?.textContent, identity);
-      assert_m1.equal(document.querySelectorAll('[data-queue-batch-id] > [data-queue-row-footer]').length, 1);
-      assert_m1.ok(footer.closest('[data-queue-row-footer]'));
+      assert_m1.equal(document.querySelector('[data-queue-batch-id] [data-queue-row-footer]')?.textContent, identity);
+      assert_m1.equal(document.querySelectorAll('[data-queue-batch-id] [data-queue-row-footer]').length, 1);
+      assert_m1.equal(footer.closest('[data-queue-batch-id]')?.getAttribute('data-queue-batch-id'), document.querySelector('[data-queue-batch-id]')?.getAttribute('data-queue-batch-id'));
+      assert_m1.equal(document.querySelectorAll('[data-queue-member-actions]').length, 1);
     }
     assert_m1.deepEqual(selected, []);
     const retry = lookupRow(6, { itemId: rows[0].itemId, attempt: 2, rowRevision: 16, actions: [] });
@@ -407,7 +410,8 @@ describe_m1("nondelegated Lookup batch presentation", () => {
     const rows = Array.from({ length: 7 }, (_, index) => lookupRow(index + 1));
     const toggled: string[] = [];
     await render(rows, { onSelect: () => undefined, onToggleWell: key => { toggled.push(key); } });
-    const expand = [...document.querySelectorAll('button')].find(button => button.textContent === "Expand"); assert_m1.ok(expand);
+    const expand = document.querySelector<HTMLButtonElement>("[data-queue-chevron]");
+    assert_m1.ok(expand);
     await act_m1(async () => expand.click());
     assert_m1.deepEqual(toggled, [`batch:${uuidOf_m1(700)}`]);
   });

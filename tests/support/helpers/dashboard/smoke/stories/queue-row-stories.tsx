@@ -28,6 +28,7 @@ function QueueStory({ surfaces, selectedRunId }: { surfaces: readonly QueueSurfa
 }
 
 const row = (title: string, surface: QueueSurfaceWire): Story => ({ title, render: () => <QueueStory surfaces={[surface]} /> });
+const openRow = (title: string, surface: QueueSurfaceWire): Story => ({ title, render: () => <QueueStory surfaces={[surface]} selectedRunId={surface.runId} /> });
 
 const STATUS = {
   queued: row("A run waiting for a worker", queueStoryRow("queued", 1)),
@@ -58,8 +59,8 @@ const ROW = {
     title: "Alexandria Montgomery-Rivera — rehire eligibility and prior employment verification",
     dryRun: true,
   })),
-  "assistant-started": row("A run the assistant started, read only", queueStoryRow("done", 16, { startedBy: { kind: "assistant", readOnly: true } })),
-  "assistant-started-live": row("A run the assistant started that writes", queueStoryRow("running", 17, { startedBy: { kind: "assistant", readOnly: false } })),
+  "assistant-started": openRow("A run the assistant started, read only", queueStoryRow("done", 16, { startedBy: { kind: "assistant", readOnly: true } })),
+  "assistant-started-live": openRow("A run the assistant started that writes", queueStoryRow("running", 17, { startedBy: { kind: "assistant", readOnly: false } })),
   paused: row("A paused run, its current step still", queueStoryRow("running", 15, { pauseControl: { state: "paused", expectedVersion: 1 } })),
 } satisfies Record<"group" | "member" | "long-title-dry-run" | "paused" | "assistant-started" | "assistant-started-live", Story>;
 

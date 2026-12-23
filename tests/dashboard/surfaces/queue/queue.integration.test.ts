@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe,it,vi } from "vitest";
 import { queryQueueSummaries } from "../../../../src/backend/runs/queries/queue-summaries.js";
-import { groupQueueAttempts, partition, queueScopeWorkflow } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
+import { groupQueueAttempts, partition, queueItemKey, queueScopeWorkflow } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
 import { queueMemberLines, queueMemberKey, queueMemberSelection } from "../../../../src/dashboard/surfaces/queue/queue-members-model.js";
 import { queueRowAccessibleName, queueRowTitle, rowInfoFacts } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
 import { visibleQueueKeys, queueKeyboardEntries } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
@@ -38,10 +38,10 @@ function rowWhere(predicate: (row: QueueSurfaceWire) => boolean): QueueSurfaceWi
   return row;
 }
 
-function panelMarkup(surfaces: readonly QueueSurfaceWire[]): string {
+function panelMarkup(surfaces: readonly QueueSurfaceWire[], open: readonly string[] = []): string {
   return renderToStaticMarkup(createElement(QueuePanel, {
     surfaces,
-    state: { nowIso: FIXTURE_NOW, openWells: new Set<string>(), panelWorkflowId: "person-lookup" },
+    state: { nowIso: FIXTURE_NOW, openWells: new Set(open), panelWorkflowId: "person-lookup" },
     handlers: { onSelect: () => undefined },
     actionsOf: (surface: QueueSurfaceWire) => surface.actions,
     workflowLabelOf: () => "Person Lookup",
@@ -89,7 +89,7 @@ describe("Queue consumes the served day boundary", () => {
     const selected: QueueRecordMember[] = [], native: string[] = [];
     try {
       await act(async () => root.render(createElement(QueuePanel, {
-        surfaces: served, state: { nowIso: FIXTURE_NOW, openWells: new Set<string>(), selectedMember: queueMemberSelection(recordMembers.members[1]) },
+        surfaces: served, state: { nowIso: FIXTURE_NOW, openWells: new Set([queueItemKey(surface)]), selectedMember: queueMemberSelection(recordMembers.members[1]) },
         handlers: { onSelect: runId => native.push(runId), onOpenMember: member => selected.push(member) },
         workflowLabelOf: () => "Fixture", panel: { panelLabel: "Fixture" },
       })));
@@ -130,12 +130,14 @@ describe("Queue consumes the served day boundary", () => {
     );
     assert.deepEqual(new Set(visibleQueueKeys(selected)), new Set([operation.runId, ...operation.memberRunIds]));
 
-    const markup = panelMarkup(selected);
+    const markup = panelMarkup(selected, [queueItemKey(operation)]);
     assert.equal((markup.match(new RegExp(`data-demo-row-id="${operation.runId}"`, "gu")) ?? []).length, 1);
     for (const memberRunId of operation.memberRunIds) {
       assert.equal((markup.match(new RegExp(`data-demo-row-id="${memberRunId}"`, "gu")) ?? []).length, 1);
     }
-    assert.match(markup, new RegExp(`${operation.memberRollup.terminal} of ${operation.memberRollup.total} finished; ${operation.memberRollup.failed} failed`, "u"));
+    const { failed, terminal, total } = operation.memberRollup;
+    assert.match(markup, new RegExp(`${terminal - failed} of ${total} done`, "u"));
+    assert.equal(markup.includes(`${failed} failed`), failed > 0);
   });
 
   it("retains nested inline context, failure lines, linked gates and keyboard traversal", () => {
@@ -155,7 +157,8 @@ describe("Queue consumes the served day boundary", () => {
     assert.equal(queueScopeWorkflow(nested, served), parent.workflowId);
     assert.deepEqual(visibleQueueKeys(served), [parent.runId, failed.runId]);
     const markup = panelMarkup(served);
-    for (const row of [parent, failed]) assert.equal((markup.match(new RegExp(`data-demo-row-id="${row.runId}"`, "gu")) ?? []).length, 1);
+    assert.equal((markup.match(new RegExp(`data-demo-row-id="${parent.runId}"`, "gu")) ?? []).length, 1);
+    assert.equal((markup.match(new RegExp(`data-demo-row-id="${failed.runId}"`, "gu")) ?? []).length, 0);
     assert.doesNotMatch(markup, /Members of Inner group|Inner group/u);
     assert.match(markup, /Page 9/u);
   });
@@ -181,7 +184,7 @@ describe("Queue consumes the served day boundary", () => {
     try {
       await act(async () => root.render(createElement(QueuePanel, {
         surfaces: [surface, ...source.memberRunIds.map(runId => rowWhere(row => row.runId === runId))],
-        state: { nowIso: FIXTURE_NOW, openWells: new Set<string>() }, handlers: { onSelect: () => undefined, onOpenMember: opened => selected.push(opened) },
+        state: { nowIso: FIXTURE_NOW, openWells: new Set([queueItemKey(surface)]) }, handlers: { onSelect: () => undefined, onOpenMember: opened => selected.push(opened) },
         workflowLabelOf: () => "Emergency Contact", panel: { panelLabel: "Emergency Contact" },
       })));
       const line = host.querySelector<HTMLTableRowElement>("tr[data-queue-record-id]");
@@ -228,7 +231,7 @@ describe("Queue consumes the served day boundary", () => {
     assert.equal(operation.surfaceKind, "operation");
     if (operation.surfaceKind !== "operation") throw new Error("operation fixture changed shape");
     const members = operation.memberRunIds.map(runId => rowWhere(row => row.runId === runId));
-    const member = members[0];
+    const member = members[1];
     assert.ok(member);
     const host = document.createElement("div");
     document.body.append(host);
@@ -237,7 +240,7 @@ describe("Queue consumes the served day boundary", () => {
     try {
       await act(async () => root.render(createElement(QueuePanel, {
         surfaces: [operation, ...members],
-        state: { nowIso: FIXTURE_NOW, selectedRunId: operation.runId, openWells: new Set<string>() },
+        state: { nowIso: FIXTURE_NOW, selectedRunId: operation.runId, openWells: new Set([queueItemKey(operation)]) },
         handlers: { onSelect: runId => opened.push(runId) },
         workflowLabelOf: () => "Fixture",
         panel: { panelLabel: "Fixture" },
@@ -447,8 +450,8 @@ describe("Queue consumes the served day boundary", () => {
     const warned = rowWhere((row) => row.warnings.state === "present");
     const running = rowWhere((row) => row.status === "running" && row.endedAt.state === "absent");
     const warningMarkup = rowMarkup(warned);
-    assert.match(warningMarkup, /lucide-triangle-alert/u);
-    assert.match(warningMarkup, new RegExp(`>${String(warned.warnings.state === "present" ? warned.warnings.count : 0)}</span>`, "u"));
+    assert.match(warningMarkup, /data-queue-mark="doneWarnings"/u);
+    assert.match(warningMarkup, new RegExp(`${String(warned.warnings.state === "present" ? warned.warnings.count : 0)} warnings: `, "u"));
     assert.match(queueRowAccessibleName(running, FIXTURE_NOW), /running/u);
     const unavailable = QueueSurfaceWireSchema.parse({ ...running, subtitle: { state: "absent", reason: "Summary subtitle unavailable" } });
     assert.deepEqual(rowInfoFacts(unavailable).find((fact) => fact.label === "Subtitle"), {
@@ -519,12 +522,12 @@ describe("queue and run panel loading and status", () => {
   const single = () => rowWhere(row => row.surfaceKind === "single");
   const live = (status: QueueSurfaceWire["status"], liveMessage: QueueSurfaceWire["liveMessage"]) => QueueSurfaceWireSchema.parse({ ...single(), status, liveMessage });
 
-  it("draws the queue skeleton with the loaded bands and no workflow heading", () => {
+  it("draws the queue skeleton as quiet rows with no words and no workflow heading", () => {
     const html = renderToStaticMarkup(createElement(QueueSkeleton));
-    assert.match(html, /Needs you/);
-    assert.match(html, /Active/);
+    assert.match(html, /aria-label="Loading queue"/);
     assert.doesNotMatch(html, /Person Lookup/);
-    assert.equal(html.match(/border-t/g)?.length, 4);
+    assert.doesNotMatch(html, /Active|Finished today/);
+    assert.equal(html.match(/border-t/g), null);
   });
 
   it("draws the run panel skeleton with a header and the padded feed", () => {
