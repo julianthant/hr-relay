@@ -7,7 +7,7 @@ import { ExclusiveSessionLeaseSchema } from "../../../../src/models/sessions/exc
 import { WriteAttemptIdSchema } from "../../../../src/rules/identity/ids.js";
 import { deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-authority-reason.js";
 import { WriteIntentRecordSchema } from "../../../../src/rules/write-safety/write-safety.js";
-import { NOW, UUID_1, UUID_6, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { ABSENCE_1, ABSENCE_2, LATEST, NOW, UUID_1, UUID_6, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 
 const empty: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]> = {
@@ -97,6 +97,44 @@ it("accepts shutdown custody only for the exact authenticated terminal read-back
     "different workflow": { runs: [wrongOwner({ workflow: "other-workflow" })] },
     "different item": { runs: [wrongOwner({ itemId: UUID_6 })] },
     "different run attempt": { runs: [wrongOwner({ attempt: run.envelope.attempt + 1 })] },
+  })) {
+    assert.throws(() => assertShutdownResourcesClosed({ ...facts, ...overrides }), /profile-shutdown-custody-unproved/u, condition);
+  }
+});
+
+it("accepts shutdown custody for a save proved absent only for its exact ended owner", () => {
+  const { writeIntentId, generation } = WRITE_INTENT_ATTEMPTING;
+  const intent = WriteIntentRecordSchema.parse({ ...WRITE_INTENT_ATTEMPTING, status: "retryable", resolvedAt: LATEST,
+    settlement: { state: "safe-to-retry", writeIntentId, generation, decidedAt: LATEST, evidence: [ABSENCE_1, ABSENCE_2] } });
+  assert.ok(intent.status === "retryable");
+  const envelope = { ...queued.envelope, workflow: intent.workflowId, itemId: intent.itemId, runId: intent.runId, attempt: intent.runAttempt };
+  const cancelled = RunRecordSchema.parse({ ...queued, envelope, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: LATEST } });
+  const failed = RunRecordSchema.parse({ ...queued, envelope, version: 2, claimGeneration: 1, updatedAt: LATEST,
+    lifecycle: { state: "terminal", outcome: "failed", endedAt: LATEST, failureId: UUID_6 },
+    completion: { schemaVersion: 1, kind: "failed", expectedVersion: 1, authorizedAt: LATEST, failureId: UUID_6,
+      claim: { workerId: "worker-1", claimGeneration: 1 } } });
+  const facts = { ...empty, runs: [cancelled], writeIntents: [intent], provedAbsentWriteAttempts: [intent.currentAttemptId] };
+  assert.doesNotThrow(() => assertShutdownResourcesClosed(facts));
+  assert.doesNotThrow(() => assertShutdownResourcesClosed({ ...facts, runs: [failed] }));
+  assert.throws(() => assertCredentialCopyResourcesClosed(facts), /credential-maintenance-custody-unproved/u);
+  assert.throws(() => assertLogoutResourcesClosed(facts), /credential-maintenance-custody-unproved/u);
+
+  const owner = (fields: object) => RunRecordSchema.parse({ ...cancelled, envelope: { ...envelope, ...fields } });
+  const waiting = WriteIntentRecordSchema.parse({ ...WRITE_INTENT_ATTEMPTING, status: "parked", parkedCode: "unknown", message: "Synthetic lost answer",
+    authorityReason: deriveWriteAuthorityReason("post-click-verifier-unknown", "probe", "Synthetic lost answer") });
+  for (const [condition, overrides] of Object.entries({
+    "missing proof": { provedAbsentWriteAttempts: [] },
+    "proof of a different attempt": { provedAbsentWriteAttempts: [WriteAttemptIdSchema.parse(UUID_6)] },
+    "proof of the other kind": { provedAbsentWriteAttempts: [], failedReadBackWriteAttempts: [intent.currentAttemptId] },
+    "paused run": { runs: [RunRecordSchema.parse({ ...paused, envelope })] },
+    "queued run": { runs: [RunRecordSchema.parse({ ...queued, envelope })] },
+    "missing run": { runs: [] },
+    "different run ID": { runs: [owner({ runId: UUID_6 })] },
+    "different workflow": { runs: [owner({ workflow: "other-workflow" })] },
+    "different item": { runs: [owner({ itemId: UUID_6 })] },
+    "different run attempt": { runs: [owner({ attempt: intent.runAttempt + 1 })] },
+    "submitting save": { writeIntents: [WriteIntentRecordSchema.parse(WRITE_INTENT_ATTEMPTING)] },
+    "waiting save": { writeIntents: [waiting] },
   })) {
     assert.throws(() => assertShutdownResourcesClosed({ ...facts, ...overrides }), /profile-shutdown-custody-unproved/u, condition);
   }
