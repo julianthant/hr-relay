@@ -26,6 +26,13 @@ function assistantRunLookup(database: AuthorityDatabase) {
   };
 }
 
+function writeFacts(database: AuthorityDatabase): Pick<ProjectionAuthority, "writeInFlight" | "writeUnresolved"> {
+  return {
+    writeInFlight: runId => database.authority.writeIntents.listByRun(runId).some(intent => intent.status === "attempting"),
+    writeUnresolved: runId => hasUnresolvedWrite(database.authority.writeIntents.listByRun(runId)),
+  };
+}
+
 export function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader: Pick<RunRecordService, "read" | "list" | "withRunTreeSnapshot">;
   descriptors: ProjectionInput["descriptors"]; workerMembers?: () => readonly WorkerMemberView[]; workerStartupPending?: (workflowId: string) => boolean;
   samples?: Pick<CopySamples, "slots" | "leases"> }>): ProjectionAuthority {
@@ -64,8 +71,7 @@ export function operatorAuthority(input: Readonly<{ database: AuthorityDatabase;
     listRunBatches: () => database.authority.runSessions.list(),
     getRunBatch: (id) => database.authority.runSessions.get(id),
     getFailure: (failureId) => database.authority.failures.get(failureId),
-    writeInFlight: runId => database.authority.writeIntents.listByRun(runId).some(intent => intent.status === "attempting"),
-    writeUnresolved: runId => hasUnresolvedWrite(database.authority.writeIntents.listByRun(runId)),
+    ...writeFacts(database),
     changeKey, workerTablesKey,
     checkDaySources: (day, previous) => database.dashboard.checkQueueDaySources(day, previous),
     nextDuoLeaseExpiry: nowMs => database.custody.nextDuoLeaseExpiry(nowMs),
