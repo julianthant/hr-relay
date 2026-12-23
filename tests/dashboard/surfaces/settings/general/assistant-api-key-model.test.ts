@@ -31,7 +31,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function mount(first: AssistantAccessView, answer: (change: AssistantKeyChange) => Promise<AssistantAccessView>, access: "installed" | "sample" = "installed") {
+async function mount(first: AssistantAccessView, answer: (change: AssistantKeyChange) => Promise<AssistantAccessView>, access: "installed" | "sample" = "installed",
+  read?: () => Promise<AssistantAccessView>) {
   const changes: AssistantKeyChange[] = [], choices: string[] = [], listeners = new Set<() => void>();
   let view = first;
   const publish = (next: AssistantAccessView) => {
@@ -46,6 +47,7 @@ async function mount(first: AssistantAccessView, answer: (change: AssistantKeyCh
     },
     signIn: () => Promise.resolve(), cancelSignIn: () => Promise.resolve(), signOut: () => Promise.resolve(undefined),
     chooseAssistantAccess: async mode => { choices.push(mode); },
+    refresh: async () => publish(await (read?.() ?? view)),
     changeAssistantKey: async change => {
       changes.push(change);
       publish(await answer(change));
@@ -180,7 +182,9 @@ it("removes the key only after the confirmation and returns to ChatGPT", async (
 
 it.each(["subscription", "api-key"] as const)("names an unusable key file on %s and offers only Remove", async mode => {
   const { changes } = await mount({ ...FILE_REFUSED, mode }, async () => NO_KEY);
-  assert.equal(labels().find(label => label.includes("cannot use"))?.startsWith(mode === "subscription" ? "Connection" : "API key"), true);
+  const line = labels().find(label => label.includes("cannot use")) ?? "";
+  if (mode === "api-key") assert.match(line, /^API key/u);
+  else assert.match(line, /^ConnectionRelay cannot use the API key file or its folder(?!;)/u);
   await pick("api-key");
   assert.equal(labels().filter(label => label.includes("cannot use")).length, 1);
   assert.equal(host.querySelector('[role="status"]')?.textContent, "Relay cannot use the key file or its folder; remove the key");
@@ -277,12 +281,48 @@ it("ties the message to the field, blames the key only when it was refused, and 
   assert.equal(field()?.hasAttribute("aria-invalid"), false);
 });
 
-it("joins a key that was pasted over two lines", async () => {
+it.each([
+  ["plain words", "please call me tomorrow"],
+  ["a key broken over two lines", `${key.slice(0, 9)} ${key.slice(9)}`],
+  ["two keys", `${key}\t${key}`],
+])("refuses %s in the browser and sends nothing", async (_name, pasted) => {
   const { changes } = await mount(NO_KEY, async () => USING_KEY);
   await pick("api-key");
-  type(`${key.slice(0, 9)} ${key.slice(9)} `);
+  type(pasted);
   await press("Save");
-  assert.deepEqual(changes, [{ action: "save", key }]);
+  assert.deepEqual(changes, []);
+  assert.equal(alertText(), "This key did not work");
+  assert.equal(field()?.value, "");
+});
+
+it("moves focus to Remove when the field leaves after a refused save", async () => {
+  const read = Promise.withResolvers<AssistantAccessView>();
+  await mount(NO_KEY, () => Promise.reject(failure("CHATGPT_KEY_FILE_REFUSED")), "installed", () => read.promise);
+  await pick("api-key");
+  type(key);
+  await press("Save");
+  assert.ok(focused(field()));
+  await act(async () => read.resolve(FILE_REFUSED));
+  assert.ok(focused(button("Remove")));
+});
+
+it.each(["the check", "the account read"])("leaves focus alone after a click on the empty page during %s", async during => {
+  const reply = Promise.withResolvers<AssistantAccessView>(), read = Promise.withResolvers<AssistantAccessView>();
+  const clickEmptyPage = () => {
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    dropFocusAsBrowsersDo();
+  };
+  await mount(NO_KEY, () => reply.promise, "installed", () => read.promise);
+  await pick("api-key");
+  type(key).focus();
+  await press("Save");
+  dropFocusAsBrowsersDo();
+  if (during === "the check") clickEmptyPage();
+  await act(async () => reply.reject(failure("CHATGPT_KEY_REFUSED")));
+  assert.equal(focused(field()), during === "the account read");
+  if (during === "the account read") clickEmptyPage();
+  await act(async () => read.resolve(NO_KEY));
+  assert.ok(focused(document.body));
 });
 
 it("turns every control off on a sample dashboard", async () => {

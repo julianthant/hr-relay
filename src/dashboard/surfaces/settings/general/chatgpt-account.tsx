@@ -90,7 +90,7 @@ function accountRow(account: ChatGptAccountSnapshot, port: ChatGptAccountPort, a
 function KeyField({ entry, disabled, notice }: { entry: AssistantKeyEntry; disabled: boolean; notice: string }) {
   const input = useRef<HTMLInputElement>(null);
   const submit = () => {
-    const field = input.current, key = field?.value.replace(/\s+/gu, "") ?? "";
+    const field = input.current, key = field?.value.trim() ?? "";
     if (field === null || key === "") return;
     field.value = "";
     entry.save(key);
@@ -149,7 +149,7 @@ function AssistantAccessRow({ access, entry, port, mounted, readOnly }: {
       if (mounted.current) { setAccessError(true); void port.refresh?.(); }
     }).finally(() => { if (mounted.current) setAccessDraft(undefined); });
   };
-  const problem = entry.shown ? undefined : entry.problem;
+  const problem = entry.shown || entry.problem === undefined ? undefined : "Relay cannot use the API key file or its folder";
   return <ResultRow label="Connection" description={accessError ? rowAlert("Couldn’t confirm the change.") : keyNotice(problem, "status")}
     value={<SegmentedChoice hideLabel label="Connection" value={accessDraft ?? (entry.shown ? "api-key" : access.mode)}
       disabled={readOnly || accessDraft !== undefined || entry.pending !== undefined}

@@ -119,6 +119,8 @@ it.each([
 
 it.each([
   ["a malformed key", { action: "save", key: "has a space inside it" }],
+  ["plain words", { action: "save", key: "please call me tomorrow" }],
+  ["a key broken over two lines", { action: "save", key: `${second.slice(0, 9)}\n${second.slice(9)}` }],
   ["an empty key", { action: "save", key: " " }],
   ["an unknown field", { action: "save", key: second, note: "x" }],
 ])("refuses %s without asking the provider", async (_name, body) => {

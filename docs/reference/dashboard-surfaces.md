@@ -733,8 +733,9 @@ Relay restarts. Choosing API key replaces the ChatGPT row with an API key row. W
 and the connection switches when the key is saved. The field empties on Save and Relay never shows the key again: a saved key reads
 `Saved` with Replace and Remove. Remove asks once and returns to Subscription. A refused key reads `This key did not work`
 in small neutral text with a thin icon. When Relay cannot use the key file or its folder, the row says so with
-Remove only; if that fails, it names the file to edit. On Subscription the same line stands under Connection. A failure message
-leaves when the operator types. Focus returns to the field, Replace, Remove or the chosen connection after each action.
+Remove only; if that fails, it names the file to edit. On Subscription a line under
+Connection names the problem without the instruction. A failure message leaves when the operator types. Text with white space inside is refused in the browser and not sent.
+Focus returns to the field, Replace, Remove or the chosen connection after each action, unless the operator clicked elsewhere.
 A failed check reads `ChatGPT unavailable` with Retry; unknown unavailable state never implies stored credentials. OCR diagnostics
 live in Preflight, outside the account panel. Sign-out requires acknowledgment. Usage links to
 `https://chatgpt.com/settings/usage`. OAuth, consent, eligibility, usage limits, and secure token

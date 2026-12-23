@@ -157,7 +157,7 @@ const CONNECTION = {
     async page => { await page.getByRole("button", { name: "Remove", exact: true }).click(); }),
   "key-file-refused": connection("A saved key file Relay cannot use", KEY_FILE_REFUSED, 'text="Relay cannot use the key file or its folder; remove the key"'),
   "key-file-unused": connection("A key file Relay cannot use while on the subscription", { ...KEY_FILE_REFUSED, mode: "subscription" },
-    'text="Relay cannot use the key file or its folder; remove the key"'),
+    'text="Relay cannot use the API key file or its folder"'),
   "key-not-removed": connection("An API key Relay could not remove", KEY_FILE_REFUSED, 'text=/Could not remove the key/', async page => {
     await page.getByRole("button", { name: "Remove", exact: true }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Remove", exact: true }).click();

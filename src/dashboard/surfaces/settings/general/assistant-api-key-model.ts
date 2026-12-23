@@ -10,6 +10,7 @@ const KEY_FAILURES = ["CHATGPT_KEY_REFUSED", "CHATGPT_KEY_UNCHECKED", "CHATGPT_K
 type KeyFailure = (typeof KEY_FAILURES)[number] | "unconfirmed";
 
 const FIRST_CONTROL = "input,button", REMOVE = "button[data-destructive]";
+const AFTER_FAILURE = { save: FIRST_CONTROL, remove: REMOVE } as const;
 
 function keyFailure(error: unknown): KeyFailure {
   const code = error instanceof DashboardClientError ? KEY_FAILURES.find(known => known === error.code) : undefined;
@@ -19,6 +20,12 @@ function keyFailure(error: unknown): KeyFailure {
 function failureText(failure: KeyFailure | undefined): string | undefined {
   if (failure === undefined) return undefined;
   return failure === "unconfirmed" ? "Could not confirm the change" : ERROR_CATALOG[failure].text;
+}
+
+async function sendChange(send: NonNullable<ChatGptAccountPort["changeAssistantKey"]>, request: AssistantKeyChange): Promise<KeyFailure | undefined> {
+  try { await send(request); }
+  catch (error) { return keyFailure(error); }
+  return undefined;
 }
 
 function useLostFocus() {
@@ -31,7 +38,26 @@ function useLostFocus() {
     const next = control === undefined ? undefined : find(row, control);
     (next ?? find(connection, "input:checked"))?.focus();
   };
-  return { connection, row, restore };
+  const follow = () => {
+    let clicked = false;
+    const click = () => { clicked = true; };
+    document.addEventListener("pointerdown", click, true);
+    return {
+      restore: (control?: string) => { if (!clicked) restore(control); },
+      stop: () => document.removeEventListener("pointerdown", click, true),
+    };
+  };
+  return { connection, row, restore, follow };
+}
+
+async function settleFocus(focus: ReturnType<ReturnType<typeof useLostFocus>["follow"]>, control: string | undefined, refresh: ChatGptAccountPort["refresh"]) {
+  try {
+    focus.restore(control);
+    if (control === undefined) return;
+    await refresh?.();
+    flushSync(() => undefined);
+    focus.restore(control);
+  } finally { focus.stop(); }
 }
 
 export function useAssistantKey(port: ChatGptAccountPort, access: AssistantAccessView | undefined, readOnly: boolean) {
@@ -39,7 +65,7 @@ export function useAssistantKey(port: ChatGptAccountPort, access: AssistantAcces
   const [pending, setPending] = useState<AssistantKeyChange["action"]>();
   const [failure, setFailure] = useState<KeyFailure>();
   const [confirming, setConfirming] = useState(false);
-  const { connection, row, restore } = useLostFocus();
+  const { connection, row, restore, follow } = useLostFocus();
   const usesKey = access?.mode === "api-key";
   const problem = access?.apiKeyProblem;
   const enter = (open: boolean) => {
@@ -50,18 +76,13 @@ export function useAssistantKey(port: ChatGptAccountPort, access: AssistantAcces
     if (readOnly || pending !== undefined || port.changeAssistantKey === undefined) return;
     setPending(request.action);
     setFailure(undefined);
-    let failed: KeyFailure | undefined;
-    try { await port.changeAssistantKey(request); }
-    catch (error) { failed = keyFailure(error); }
+    const focus = follow(), failed = await sendChange(port.changeAssistantKey, request);
     flushSync(() => {
       setPending(undefined);
       setFailure(failed);
       if (failed === undefined) setEntering(false);
     });
-    if (failed === undefined) return restore();
-    const control = request.action === "remove" ? REMOVE : FIRST_CONTROL;
-    restore(control);
-    void port.refresh?.().then(() => restore(control));
+    await settleFocus(focus, failed && AFTER_FAILURE[request.action], port.refresh);
   };
   return {
     connection, row, pending, error: failureText(failure), refused: failure === "CHATGPT_KEY_REFUSED",
@@ -75,7 +96,10 @@ export function useAssistantKey(port: ChatGptAccountPort, access: AssistantAcces
     shown: access !== undefined && (usesKey || entering),
     saved: usesKey && access.apiKeyAvailable,
     editing: problem === undefined && (entering || !(usesKey && access.apiKeyAvailable)),
-    save: (key: string) => { void change({ action: "save", key }); },
+    save: (key: string) => {
+      if (/\s/u.test(key)) setFailure("CHATGPT_KEY_REFUSED");
+      else void change({ action: "save", key });
+    },
     remove: () => {
       setConfirming(false);
       void change({ action: "remove" });

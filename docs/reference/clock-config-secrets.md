@@ -236,7 +236,8 @@ the process using it. Production uses the ChatGPT account service.
 
 `POST /api/v1/settings/chatgpt-account/assistant-key` saves, replaces or removes the key. It is
 write-only: replies carry the current choice, whether a usable key exists and whether the key file is refused, never
-the key, a part of it or a hash. A save first lists the models with the new key. A refused key (`CHATGPT_KEY_REFUSED`) and a check without
+the key, a part of it or a hash. A save trims both ends and refuses text with white space inside
+without a request to OpenAI. It then lists the models with the new key. A refused key (`CHATGPT_KEY_REFUSED`) and a check without
 an answer (`CHATGPT_KEY_UNCHECKED`) keep the earlier key. `CHATGPT_KEY_UNSAVED` means that the change was not
 confirmed. The earlier key stays when the write fails before the rename. When the folder sync or the readback
 fails after it, the file already holds the change. A body that is not JSON or is over 8 KiB gets status 400.
