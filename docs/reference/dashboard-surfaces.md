@@ -358,7 +358,8 @@ the field in that explanation. Unavailable spreadsheets cannot be selected.
 
 The shared layouts provide Input or Values, Options, and Checks. The stage rail
 contains only reachable stages. The same live region announces Checking and the result.
-When every check passes it announces All checks passed, and the visible row says Ready to start.
+Problems come first, then the sign-in, browser and settings checks that passed, then Other checks for
+every other passed check. When every check passes the region announces All checks passed.
 When a workflow check fails for UCSD sign-in or Duo, Start and Rerun open Settings → Account
 once at review for confirmed missing setup. A failed Duo check uses current workspace-bound key
 inventory, including verified empty inventory after removal of the last key. The first missing username, password or Duo control
@@ -371,7 +372,7 @@ again. Even a one-click rerun now waits for an explicit launch. If setup is stil
 the failed check’s button to return to Account. Failed or unverified sign-in and key checks without
 confirmed missing setup keep Start blocked and offer Check again. They do not offer an Account fix.
 
-Read-only sample readiness shows the Read-only tag beside Checks in Start and Rerun with no repair or Check again action. Both live and dry-run Start remain disabled.
+Sample readiness shows Not checked in Start and Rerun with no repair or Check again action. Both live and dry-run Start remain disabled.
 Rerun shows source outcomes and retains lineage while creating a
 new attempt. Input methods follow declared workflow capability: typed identifiers, saved workbook rows,
 PDF documents or parent-only delegation. Served spreadsheet intake uploads in the launcher before opening a
@@ -513,10 +514,10 @@ completion time and receipt.
 
 ## Notifications
 
-The bell names loading, unavailable, or unread count and opens the inbox popover.
+The bell names loading, unavailable, or unread count and opens the inbox popover. A blue dot on it means something is unread.
 The inbox has All/Unread tabs, Mark all read, Clear all, individual read/unread controls, and exact destination actions.
 A row leads with the person or run (else the notice title) beside a status icon, with workflow and reason under it, and the age. Ages use whole elapsed days starting at 24 hours.
-A row that can be cleared always shows its Clear button; the read/unread control appears on hover or focus. A cleared notice stays
+The read/unread control and Clear, where a row can be cleared, take the place of the age on hover or focus. A cleared notice stays
 cleared after a reload until it repeats. Clearing a notice never changes its run, gate, write or storage state. Clear all skips notices
 still waiting on the operator. An unsettled recovery-command notice and read-only archive notices have no Clear.
 No notifications and no unread notifications are separate empty states.
@@ -552,9 +553,9 @@ The mounted inbox reads the canonical notification snapshot and resolves targets
 
 ## Sessions and workers
 
-The read-only sample shows retained session cards with worker actions and idle refreshes unavailable. Workflow selection stays local while navigating through Settings and the queue. Sample keyboard, appearance, General and Account changes are unavailable. A Read-only tag beside the page title says why. Account and connection controls, credential editors, and native path selection require a confirmed installed environment. A failed environment read leaves these controls unavailable until Retry succeeds.
+The read-only sample shows retained session cards with worker actions and idle refreshes unavailable. Workflow selection stays local while navigating through Settings and the queue. Sample keyboard, appearance, General and Account changes are unavailable. Account and connection controls, credential editors, and native path selection require a confirmed installed environment. A failed environment read leaves these controls unavailable until Retry succeeds.
 
-Queue and Logs expose the retained runs and decision details in a sample. Run commands and decision answers are unavailable until the environment is confirmed installed. Opening related runs, searching, filtering and opening Start or Rerun for review remain available. Start and Rerun launch and readiness preparation require a confirmed installed environment, including when readiness or a plan is already available. Notifications can open a linked run without marking it read, and their read and clear commands are unavailable. Assistant History opens saved conversations without saving the selection. New chats, changes to saved chats and sending are unavailable. The unavailable environment state uses its own notice.
+Queue and Logs expose the retained runs and decision details in a sample. Run commands and decision answers are unavailable until the environment is confirmed installed. Opening related runs, searching, filtering and opening Start or Rerun for review remain available. Start and Rerun launch and readiness preparation require a confirmed installed environment, including when readiness or a plan is already available. Notifications can open a linked run without marking it read, and their read and clear commands are unavailable. Assistant History opens saved conversations without saving the selection. New chats, changes to saved chats and sending are unavailable, and Export in Records is off. The unavailable environment state uses its own notice.
 
 `SessionPanel` mounts `SessionsView` with the served day and `createSessionPreviewPort`; a harness may replace both through `sessionsHarness`.
 Catalog IDs resolve worker labels. Unknown worker workflows throw. Loading, unavailable, ready
@@ -623,7 +624,7 @@ operator topics, public readiness error messages and served workflow facts. Ever
 origin. Run Checks, Logs, Queue, Spreadsheets, Explorer and Analytics each have a closed screen
 identifier, and only those six identifiers travel with a send, including queued requests. Records,
 Intake, the Run dialog and "another view" are local names, and a send from them carries no screen
-identifier. From a drawn modal Run dialog, Ask Assistant in Checks or the Open assistant shortcut
+identifier. From a drawn modal Run dialog, the Open assistant shortcut
 sets the dialog aside while preserving its draft and stage, opens and focuses the Assistant, and
 restores the dialog and focus on Escape, Close, the shortcut or Back to run; starting or rerunning a different run while one is
 set aside resumes the kept dialog with a notice. Changing screens, days or the selected run never

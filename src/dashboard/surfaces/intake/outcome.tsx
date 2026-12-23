@@ -1,7 +1,7 @@
 import { Play } from "lucide-react";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
-import { Banner, Button, Disclosure, KeyValueList, MetaLine, Switch } from "../../ds/ui.js";
-import { dsFocus, dsIcon, dsRadius, dsText } from "../../ds/theme/tokens.js";
+import { Banner, Button, KeyValueList, MetaLine, Switch } from "../../ds/ui.js";
+import { dsFocus, dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { plural, shortHash } from "../shared/status/format.js";
 import {
@@ -24,17 +24,10 @@ function ProblemBanner({ problem, recovery }: Readonly<{ problem: CommandProblem
   const label = view.action === "check" ? INTAKE_STATUS_COPY.check : INTAKE_STATUS_COPY.reload;
   const run = view.action === "check" ? recovery.onCheck : recovery.onReload;
   const action = view.action === undefined || run === undefined ? undefined
-    : <Button size="sm" variant="secondary" disabled={recovery.busy} onClick={run}>{label}</Button>;
+    : <Button size="sm" variant="link" disabled={recovery.busy} onClick={run}>{label}</Button>;
   return (
     <div data-intake-problem="" className="flex flex-col gap-[var(--ds-space-tight)]">
-      <Banner tone="warning" title={view.title} action={action}>
-        {view.body}
-        {view.facts.length > 0 && (
-          <Disclosure summary={INTAKE_STATUS_COPY.details}>
-            <KeyValueList items={view.facts} />
-          </Disclosure>
-        )}
-      </Banner>
+      <Banner tone="warning" title={view.title} action={action} more={view.facts.length > 0 && <KeyValueList items={view.facts} />}>{view.body}</Banner>
     </div>
   );
 }
@@ -56,12 +49,12 @@ export function IntakeCommandStatus({ problem, pending, reloading, readFailed, c
         announcement === undefined && problem === null && onCheck === undefined && "sr-only",
       )}
     >
-      <div className={cn(readFailed && cn(dsRadius.md, "flex items-center gap-[var(--ds-space-base)] border border-[color:var(--ds-border)] p-[var(--ds-space-cozy)]"))}>
+      <div className={cn(readFailed && "flex items-center gap-[var(--ds-space-base)]")}>
         <span role="status" className={cn(dsText.meta, "min-w-0 flex-1 text-[color:var(--ds-fg-muted)]")}>
           {announcement !== undefined && <span key={announcement} ref={holdStatusFocus}>{announcement}</span>}
         </span>
         {readFailed && (
-          <Button size="sm" variant="secondary" disabled={pending !== null} onClick={onReload}>
+          <Button size="sm" variant="link" disabled={pending !== null} onClick={onReload}>
             {INTAKE_STATUS_COPY.retry}
           </Button>
         )}

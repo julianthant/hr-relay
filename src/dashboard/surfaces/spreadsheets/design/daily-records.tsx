@@ -53,8 +53,7 @@ function RecordsToolbar({ model }: { model: DailyRecordsViewModel }) {
 }
 
 function ExportChoices({ model }: { model: DailyRecordsViewModel }) {
-  const { snapshot, query, metadata, readOnly, change, download } = model;
-  if (readOnly) return <DropdownMenuGroup><DropdownMenuLabel>{readOnly}</DropdownMenuLabel></DropdownMenuGroup>;
+  const { snapshot, query, metadata, change, download } = model;
   if (!query.workflow) return <DropdownMenuGroup><DropdownMenuLabel>Export which workflow?</DropdownMenuLabel>
     {metadata?.workflows.map(({ workflowId, label }) => <DropdownMenuItem key={workflowId} closeOnClick={false} onSelect={() => change({ workflow: workflowId })}>{label}</DropdownMenuItem>)}
   </DropdownMenuGroup>;
@@ -68,9 +67,9 @@ function ExportChoices({ model }: { model: DailyRecordsViewModel }) {
 }
 
 function RecordExport({ model }: { model: DailyRecordsViewModel }) {
-  const { exporting } = model.snapshot;
+  const { snapshot: { exporting }, readOnly } = model;
   return <DropdownMenu>
-    <DropdownMenuTrigger asChild><Button className="ds-menu-trigger" disabled={exporting} iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button></DropdownMenuTrigger>
+    <DropdownMenuTrigger asChild><Button className="ds-menu-trigger" disabled={exporting || readOnly !== undefined} title={readOnly} iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button></DropdownMenuTrigger>
     <DropdownMenuContent align="end" aria-label="Export records" className="min-w-[220px]"><ExportChoices model={model} /></DropdownMenuContent>
   </DropdownMenu>;
 }
@@ -205,12 +204,8 @@ function UnreadableRecordsFailure({ failure, metadata, exporting, retry }: {
   metadata: DailyRecordsViewModel["metadata"]; exporting?: boolean; retry: () => void;
 }) {
   const { run, label } = useUnreadableRun(failure, metadata);
-  return <div role="alert" className="sv2-card flex items-center gap-2.5 border border-ui-stroke p-3 text-body text-ui-secondary">
-    <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-      Couldn’t {exporting ? "export" : "load"} records for run {run}{label && ` (${label})`}. Open that run’s Logs.
-    </span>
-    <Button size="sm" className="shrink-0" onClick={retry}>{exporting ? "Refresh selection" : "Retry"}</Button>
-  </div>;
+  return <FailureNotice sentence={`Couldn’t ${exporting ? "export" : "load"} records for run ${run}${label ? ` (${label})` : ""}.`} whole detail="Open that run’s Logs."
+    action={{ label: exporting ? "Refresh selection" : "Retry", onClick: retry }} />;
 }
 
 function RecordsFailure({ failure, metadata, exporting, retry }: {

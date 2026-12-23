@@ -37,11 +37,11 @@ function NoticeRow({ item, handlers }: { item: NotificationItem; handlers: RowHa
   const { lead, parts } = notificationLead(item);
   const text = <>
     <span className="notice-head">
+      {!item.read && <><span aria-hidden className="notice-unread" /><span className="sr-only">Unread </span></>}
       <ToneIcon item={item} />
       {lead !== item.title && <span className="sr-only">{item.title}: </span>}
       <span className="notice-title">{lead}</span>
-      {item.count !== undefined && <span className="notice-count"><span className="sr-only">{item.count} times</span><span aria-hidden>{item.count > 999 ? "999+" : item.count}</span></span>}
-      {!item.read && <><span aria-hidden className="notice-unread" /><span className="sr-only">Unread</span></>}
+      {item.count !== undefined && <span className="notice-count"><span className="sr-only">{item.count} times</span><span aria-hidden>×{item.count > 999 ? "999+" : item.count}</span></span>}
       <Age item={item} />
     </span>
     <span className="notice-detail">{parts.join(" · ")}</span>
@@ -89,8 +89,7 @@ function NoticeList({ state, all, items, show, handlers }: Readonly<{
 }
 
 function BellIcon({ unread }: Readonly<{ unread: number }>) {
-  return <><Bell aria-hidden className="size-4" />
-    {unread > 0 && <span aria-hidden className="notice-bell-status"><span className="notice-bell-dot" /><span className="notice-bell-count">{unread > 99 ? "99+" : unread}</span></span>}</>;
+  return <><Bell aria-hidden className="size-4" />{unread > 0 && <span aria-hidden className="notice-bell-dot" />}</>;
 }
 
 type FocusMove = { cleared: readonly string[]; after?: readonly (string | undefined)[] };

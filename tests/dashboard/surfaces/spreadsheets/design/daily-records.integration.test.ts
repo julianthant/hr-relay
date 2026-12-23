@@ -237,8 +237,8 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     }));
     assert.equal(downloads.mock.calls.length, 4);
     assert.equal((await exportItems(host)).length, 0);
-    assert.match(document.querySelector('[role="menu"]')?.textContent ?? '', /Sample dashboard is read-only/u);
-    await click(button('Export'));
+    assert.ok(button('Export')?.disabled);
+    assert.equal(button('Export')?.title, 'Sample dashboard is read-only.');
     assert.equal(exportDailyRecords.mock.calls.length, 5);
 
     await verifyWorksheetFailureAndRetry();

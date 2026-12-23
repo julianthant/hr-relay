@@ -41,8 +41,8 @@ const LONG_PEOPLE: CandidateTableWire = {
   typed: { label: "Enter employee ID", placeholder: "8 digits", pattern: "^\\d{8}$" },
 };
 
-export const LONG_PICK = decision("Several people with long names", "review", projectDecision("pick-person",
-  [action("confirm", { input: { kind: "candidate", table: LONG_PEOPLE } })], { context: "UCPath found 3 people." }));
+export const LONG_PICK = decision("Which Alex Morgan is this run about?", "review", projectDecision("pick-person",
+  [action("confirm", { input: { kind: "candidate", table: LONG_PEOPLE } })], { title: "Which Alex Morgan is this run about?", context: "3 UCPath name matches" }));
 
 export const RUN_DECISIONS: Readonly<Record<RunDecisionType, LogDecision>> = {
   "identity-mismatch": exampleDecision("review-identity"),

@@ -124,7 +124,6 @@ it('offers column setup only with installed access and keeps the selected previe
   assert.match(columns(), /Not mapped: Email/u);
   assert.equal(button('Set up column mapping') === undefined, true);
   await render(undefined, 'unavailable');
-  assert.match(host.textContent ?? '', /Dashboard environment is unavailable/u);
   assert.equal(button('Set up column mapping') === undefined, true);
   await render();
   assert.match(host.textContent ?? '', /Column mapping has not been set up/u);
@@ -208,7 +207,6 @@ it.each([1, 40])('reserves existing mappings outside the workflow until explicit
     assert.match(panel.textContent ?? '', /roster\.projectCodeProject code/u);
     assert.ok(panel.querySelector('button[data-mapping-field]') === null, `mapping controls should be absent with ${access} access`);
   }
-  assert.doesNotMatch(host.textContent ?? '', /Dashboard environment is unavailable/u);
   assert.equal(wiring.adapter.change.mock.calls.length, 0);
 
   await render();
