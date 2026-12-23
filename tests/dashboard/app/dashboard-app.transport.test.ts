@@ -22,7 +22,7 @@ function servedSessionMocks(workflows: Parameters<typeof MOCK_WORKFLOW_COMPOSITI
 it("renders an authenticated child workflow without a public launch source", async () => {
   const parent = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.surfaceKind === "operation" && row.memberRunIds.length === 3);
   assert.ok(parent?.surfaceKind === "operation");
-  const member = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.runId === parent.memberRunIds[0]);
+  const member = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.runId === parent.memberRunIds[1]);
   assert.ok(member);
 
   const rows = [parent, { ...member, workflowId: "ocr-page", status: member.status === "queued" ? "blocked" as const : "queued" as const }];
