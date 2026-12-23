@@ -37,7 +37,8 @@ export function SheetRow({ sheet, actions }: { sheet: Sheet; actions: RowActions
     className={`${COLS} sv2-row cursor-pointer border-t border-ui-stroke ds-text-ui hover:bg-ui-hover`}>
     <div className="min-w-0">
       <Tooltip content={sheet.name} whenCut variant="wrap"><div className="sv2-row-title truncate">{sheet.run
-        ? <button type="button" className="max-w-full truncate bg-transparent p-0 text-left hover:underline" aria-label={`${sheet.name}, open run logs`} onClick={event => { stop(event); actions.logs(sheet); }}>{sheet.name}</button> : sheet.name}</div></Tooltip>
+        ? <button type="button" className="max-w-full truncate bg-transparent p-0 text-left hover:underline" aria-label={`${sheet.name}, open run logs`}
+          onClick={event => { stop(event); actions.logs(sheet); }}>{sheet.name}</button> : sheet.name}</div></Tooltip>
       <div className="sv2-row-desc truncate tabular-nums text-ui-muted"><span>Updated {stamp(sheet.updatedAt)}</span></div>
     </div>
     <TagsFit sheet={sheet} after={!actions.readOnly && <TagMenu name={sheet.name} tags={sheet.tags} bank={actions.bank} onChange={tags => actions.tags(sheet.id, tags)} />} />

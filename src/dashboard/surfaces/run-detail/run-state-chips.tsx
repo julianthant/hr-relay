@@ -17,7 +17,8 @@ export function StartedByLine({ surface, className, wrap = false }: { surface: P
   const operator = useContext(OperatorLabelContext);
   if (surface.startedBy === undefined) return null;
   const text = `Started by the assistant for ${operator}${surface.startedBy.readOnly ? " · read only" : ""}`;
-  return <Tooltip content={text} whenCut><span data-started-by className={cn(dsText.meta, "min-w-0 text-[color:var(--ds-fg-muted)]", wrap ? "block break-words" : "truncate", className)}>{text}</span></Tooltip>;
+  return <Tooltip content={text} whenCut><span data-started-by
+    className={cn(dsText.meta, "min-w-0 text-[color:var(--ds-fg-muted)]", wrap ? "block break-words" : "truncate", className)}>{text}</span></Tooltip>;
 }
 
 function heldResumeReason({ pauseControl, liveMessage }: QueueSurfaceWire): string | undefined {

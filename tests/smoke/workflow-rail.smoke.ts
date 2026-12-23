@@ -1,6 +1,10 @@
 import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
+const wrongPointers = (found: Element[]) => found
+  .filter(element => getComputedStyle(element).cursor !== (element.matches(":disabled, [aria-disabled=true]") ? "default" : "pointer"))
+  .map(element => element.getAttribute("aria-label") ?? element.textContent);
+
 for (const viewport of DESKTOP_VIEWPORTS) {
   test.describe(`workflow sidebar at ${viewport.width}x${viewport.height}`, () => {
     test.use({ viewport, scenario: "live-lifecycle" });
@@ -26,9 +30,7 @@ for (const viewport of DESKTOP_VIEWPORTS) {
 
     test("everything clickable shows the hand and everything else the arrow", async ({ dashboard, page }) => {
       await dashboard.open();
-      const wrong = await page.locator("button, a[href], summary, select, [role=button], [role=tab]").evaluateAll(found => found
-        .filter(element => getComputedStyle(element).cursor !== (element.matches(":disabled, [aria-disabled=true]") ? "default" : "pointer"))
-        .map(element => element.getAttribute("aria-label") ?? element.textContent));
+      const wrong = await page.locator("button, a[href], summary, select, [role=button], [role=tab]").evaluateAll(wrongPointers);
       expect(wrong).toEqual([]);
       await expect(page.locator("body")).toHaveCSS("cursor", "default");
     });

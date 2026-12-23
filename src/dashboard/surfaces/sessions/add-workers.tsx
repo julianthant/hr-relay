@@ -46,7 +46,8 @@ function AddTrigger({ addOff, addLocked, triggerRef }: { addOff: string | undefi
       <IconButton ref={triggerRef} variant="ghost" size="sm" label="Add workers" title="" disabled={addLocked} aria-busy={addLocked || undefined} icon={icon} />
     </DialogTrigger></Tooltip>;
   }
-  return <Tooltip content={addOff}><span role="group" tabIndex={0} aria-label={addOff} className="inline-flex rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-ui-info"><DialogTrigger asChild>
+  return <Tooltip content={addOff}><span role="group" tabIndex={0} aria-label={addOff}
+    className="inline-flex rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-ui-info"><DialogTrigger asChild>
     <IconButton ref={triggerRef} variant="ghost" size="sm" label="Add workers" title="" disabled icon={icon} />
   </DialogTrigger></span></Tooltip>;
 }

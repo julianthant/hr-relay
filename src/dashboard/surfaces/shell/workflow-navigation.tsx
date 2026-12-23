@@ -9,13 +9,18 @@ import { WorkflowHarnessTag } from "./workflow-harness-tag.js";
 const WorkflowNavigationRow = memo(function WorkflowNavigationRow({ node, selected, onSelect, metadata, unavailable, description, onStart }: {
   node: WorkflowGroupEntry<WorkflowNavigationEntry>; selected: boolean; onSelect: (id: string) => void; metadata?: ReactNode; unavailable?: string; description?: string; onStart?: (id: string) => void;
 }) {
-  const button = <button type="button" aria-current={selected ? "page" : undefined} aria-label={node.entry.label} className={`${dsFocus} disabled:pointer-events-none disabled:text-ui-muted`} disabled={unavailable !== undefined} aria-description={unavailable ?? description} onClick={() => onSelect(node.entry.id)}>
+  const button = <button type="button" aria-current={selected ? "page" : undefined} aria-label={node.entry.label}
+    className={`${dsFocus} disabled:pointer-events-none disabled:text-ui-muted`} disabled={unavailable !== undefined}
+    aria-description={unavailable ?? description} onClick={() => onSelect(node.entry.id)}>
     <span className="truncate">{node.entry.label}</span>{node.harness && <WorkflowHarnessTag harness={node.harness} />}{metadata}
   </button>;
   const row = unavailable === undefined ? <Tooltip side="right" content={node.entry.label} whenCut>{button}</Tooltip>
     : <Tooltip side="right" variant="wrap" content={unavailable}><span className="flex min-w-0">{button}</span></Tooltip>;
   if (onStart === undefined || unavailable !== undefined) return row;
-  return <div className="workflow-rail-item">{row}<Tooltip content={`Start run: ${node.entry.label}`}><button type="button" className={`workflow-rail-start ${dsFocus}`} aria-label={`Start run: ${node.entry.label}`} onClick={() => onStart(node.entry.id)}><Plus aria-hidden className="size-3.5" /></button></Tooltip></div>;
+  return <div className="workflow-rail-item">{row}<Tooltip content={`Start run: ${node.entry.label}`}>
+    <button type="button" className={`workflow-rail-start ${dsFocus}`} aria-label={`Start run: ${node.entry.label}`}
+      onClick={() => onStart(node.entry.id)}><Plus aria-hidden className="size-3.5" /></button>
+  </Tooltip></div>;
 });
 
 const WorkflowTile = memo(function WorkflowTile({ node, selected, onSelect, metadata, description }: {

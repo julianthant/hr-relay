@@ -34,7 +34,8 @@ function GridHead({ grid: { windowed, columns, marked, heads, headerReview }, he
       const trimmed = original.trim();
       const label = trimmed ? original + header.slice(trimmed.length) : header;
       const issue = headerReview?.competing?.get(c);
-      return <Tooltip key={header} content={original || header} whenCut variant="wrap"><th ref={windowed ? undefined : element => { heads.current[c] = element; }} scope="col" data-marked={c === marked || undefined}
+      return <Tooltip key={header} content={original || header} whenCut variant="wrap"><th
+        ref={windowed ? undefined : element => { heads.current[c] = element; }} scope="col" data-marked={c === marked || undefined}
         aria-colindex={windowed ? c + 2 : undefined}
         className="whitespace-nowrap px-2.5 py-1.5 text-left align-top ds-text-meta font-medium text-ui-muted">
         <span className={windowed ? 'block truncate whitespace-pre' : 'whitespace-pre'}>{label}</span>
