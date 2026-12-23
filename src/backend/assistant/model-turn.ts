@@ -151,7 +151,7 @@ function modelTools(ctx: ActiveTurn, ready: Ready, setup: { sessionParts: Assist
   };
   const workflowLabel = (id: string) => facts.facts.find(entry => entry.id === id)?.label ?? id;
   const context = { signal, references: table, actorId: options.actorId, conversationId, operatorText: masked, screen: ctx.request.screen, assertCurrent: assertAuthority,
-    acceptedTurn: acceptance.acceptedTurn, editReads: new Map<string, string>(), ...(selectedRun === undefined ? {} : { selectedRunId: selectedRun.runId }),
+    pdfChoiceSource: ctx.pdfChoiceSource, acceptedTurn: acceptance.acceptedTurn, editReads: new Map<string, string>(), ...(selectedRun === undefined ? {} : { selectedRunId: selectedRun.runId }),
     assertRetainedCurrent: () => { assertOwner(); modelCurrent(); if (!options.account.revalidateAuthority(authority)) throw new AssistantModelChangedError(); } };
   return { tools: { ...ready, ...selection, ctx, sessionParts, assertAuthority, authority, input, firstStep, selectedRun, outcomes, unshown, callIds, startedCalls, unrecovered, startedLinks,
     startSession, propose, context, get proposal() { return proposal; } } };

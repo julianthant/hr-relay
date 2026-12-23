@@ -13,7 +13,7 @@ import { PreflightAdmissionRefusal } from "../../rules/preflight/preflight-admis
 import { AssistantReferenceError, createAssistantReferences, maskOperatorText } from "./references.js";
 import { AssistantAuthorizationError } from "./authorization.js";
 import { AssistantToolRefusal, type AssistantProposalDraft } from "./plugins/plugin.js";
-import { assistantProposalParts, changesFiles, isIncludeAnyway, isTypedYes } from "./typed-proposals.js";
+import { assistantProposalParts, changesFiles, isIncludeAnyway, isPlainYes, isTypedYes } from "./typed-proposals.js";
 import { isChainRetry, type AssistantChains } from "./chains.js";
 import { answersProposal, CHECK_MODEL_TEXT, createCheckMemory, planWorksheetCheck, PROPOSAL_ENDED, PROPOSED_MODEL_TEXT } from "./worksheet-check-plan.js";
 import type { CheckStage } from "./worksheet-check-reply.js";
@@ -162,7 +162,13 @@ function answerIntent(ctx: ReturnType<typeof prepareRequest>) {
   const retryChain = mayAnswer && isChainRetry(request.message);
   const typedYes = mayAnswer && options.proposals !== undefined && isTypedYes(request.message, shown);
   const includeAnyway = mayAnswer && options.proposals !== undefined && isIncludeAnyway(request.message);
-  return { shown, lostAnswer, retryChain, typedYes, includeAnyway, yesWithFiles: files && isTypedYes(request.message) };
+  return { shown, lostAnswer, retryChain, typedYes, includeAnyway, files };
+}
+
+function replacementIntent({ files, shown }: ReturnType<typeof answerIntent>, message: string) {
+  const yesWithFiles = files && shown !== undefined && isTypedYes(message);
+  const pdfChoiceSource = yesWithFiles && isPlainYes(message) ? shown.sourceMessageId : undefined;
+  return { yesWithFiles, pdfChoiceSource };
 }
 
 function bindAnswer(ctx: ReturnType<typeof prepareRequest>) {
@@ -175,7 +181,7 @@ function bindAnswer(ctx: ReturnType<typeof prepareRequest>) {
   const proposalAnswer = typedYes && shown !== undefined && latest?.id === shown.renderedMessageId
     ? { proposalId: shown.id, proposalRevision: shown.revision, renderedMessageId: shown.renderedMessageId, renderedDigest: shown.renderedDigest } : null;
   const failedReply = latest?.payload.recording.kind === "reply" && latest.payload.parts.some(part => part.kind === "text" && part.runs[0]?.kind === "failure");
-  return { ...intent, include, proposalAnswer, failedReply };
+  return { ...intent, ...replacementIntent(intent, ctx.request.message), include, proposalAnswer, failedReply };
 }
 
 export function acceptTurn(state: ServiceState, incoming: Incoming) {

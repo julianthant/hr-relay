@@ -11,8 +11,8 @@ import {
 import type { AssistantModelPreference } from "../../../models/config/assistant-model-preference.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { createAssistantAttachmentStore } from "./assistant-attachments.js";
-import { changeQueuedTurn, queuedRequest, QueuedTurnSchema, queueTarget, TurnQueuePayloadSchema, withoutFullAccess, type AssistantQueuedTurn, type QueueOperation, type TurnQueuePayload } from "./assistant-queued-turns.js";
-
+import { changeQueuedTurn, hasQueuedAttachment, queuedRequest, QueuedTurnSchema, queueTarget, TurnQueuePayloadSchema, withoutFullAccess,
+  type AssistantQueuedTurn, type QueueOperation, type TurnQueuePayload } from "./assistant-queued-turns.js";
 export const ASSISTANT_HISTORY_MIGRATION = Object.freeze({ version: 26, statements: Object.freeze([
   `CREATE TABLE assistant_conversations (
     id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>0), selected_at TEXT,
@@ -369,7 +369,7 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
           items.push(QueuedTurnSchema.parse({ request, preference, mayAnswer }));
         } else {
           if (queue.revision !== operation.expectedQueueRevision || index === -1) refuse("ASSISTANT_CONVERSATION_STALE");
-          if (operation.operation === "edit" && requiresAnswerable) refuse("ASSISTANT_CONVERSATION_BUSY");
+          if (operation.operation === "edit" && requiresAnswerable && !hasQueuedAttachment(items[index])) refuse("ASSISTANT_CONVERSATION_BUSY");
           changeQueuedTurn(items, index, operation);
         }
         writeConversationPayload(id, record.title, { revision: queue.revision + 1, items });

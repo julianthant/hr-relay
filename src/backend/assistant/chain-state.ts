@@ -8,6 +8,7 @@ import type { createAssistantSessionAuthorization } from "./authorization.js";
 import { AssistantToolRefusal, type AssistantPlugin, type AssistantProposalDraft } from "./plugins/plugin.js";
 import type { AssistantPluginDeps } from "./plugins/registry.js";
 import { assistantSessionPart } from "./replies.js";
+import { FILE_STOP } from "./proposal-execution.js";
 import type { AssistantTypedProposals } from "./typed-proposals.js";
 
 export const plain = (text: string): AssistantReplyPart => ({ kind: "text", runs: [{ kind: "plain", text }] });
@@ -51,7 +52,7 @@ function renderChain(ports: ChainPorts, runIds: (step: Step) => string[], chain:
       : halted && (step.state === "pending" || step.state === "waiting-for-yes") ? "skipped" : step.state,
   }));
   const parts: AssistantReplyPart[] = [{ kind: "plan", steps }];
-  for (const step of chain.steps.filter(step => step.state === "running")) {
+  for (const step of chain.steps.filter(step => step.state === "running" || failed?.failureReason === FILE_STOP && (step.state === "done" || step.id === failed.id))) {
     for (const id of runIds(step)) {
       const record = ports.runs.read(id);
       if (record.state === "present") parts.push({ ...assistantSessionPart(record.run, caption(step.operation)),
@@ -86,14 +87,14 @@ export function chainState(ports: ChainPorts) {
       ...(step === undefined ? {} : { step: { id: step.id, state: next, ...(event === undefined ? {} : { event }),
         ...(failureReason === undefined ? {} : { failureReason }) } }) });
   };
+  const stopForFiles = (chain: AssistantChain, step: Step) =>
+    progress(chain, "stopped", step, { next: "stopped", event: { phase: "stopped" }, failureReason: FILE_STOP });
   const startSaving = (chain: AssistantChain, step: Step) => ports.atomic(() => {
-    if (ports.proposals.hasQueuedFiles(chain.conversationId)) {
-      return progress(chain, "stopped", step, { next: "stopped", event: { phase: "stopped" }, failureReason: "Stopped because a newer message changes the files." });
-    }
+    if (ports.proposals.hasQueuedFiles(chain.conversationId)) return stopForFiles(chain, step);
     return progress(chain, "running", step, { next: "running", event: { phase: "started" } });
   });
   const render = (chain: AssistantChain, includeNotice = true) => renderChain(ports, runIds, chain, includeNotice);
-  return { ports, live, now, get, run, runIds, progress, startSaving, render };
+  return { ports, live, now, get, run, runIds, progress, startSaving, stopForFiles, render };
 }
 
 export type ChainState = ReturnType<typeof chainState>;

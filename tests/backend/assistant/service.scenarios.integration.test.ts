@@ -152,14 +152,16 @@ it("finishes an approved save before cancellation queued after its result", () =
 it("enters the approved step before a nested stop from approval", () => saveStop("approval"));
 it("records a successful save when the turn aborts before resumption", () => saveStop("result"));
 
-async function saveStop(timing: "completed" | "approval" | "result") {
+it("asks again on Retry when a file is removed after stopping the approved step", () => saveStop("correction"));
+
+async function saveStop(timing: "completed" | "approval" | "result" | "correction") {
   const fixture = chainFixture();
   using _database = fixture.database;
   const { repository, controller, conversationId, accepted, sessions, history, clock, owner, at } = fixture;
   let stateAtStop: string | undefined;
   const chains = createAssistantChains({
     store: repository, clock, readClaim: id => sessions.byAction(id), atomic: history.outer,
-    proposals: { ...owner, hasCurrentChainAnswer: () => true, hasQueuedFiles: () => false,
+    proposals: { ...owner, hasCurrentChainAnswer: () => true,
       answerChain(attempt, signal, check, approve) {
         if (timing !== "approval") return owner.answerChain(attempt, signal, check, approve);
         return owner.answerChain(attempt, signal, check, approve).then(failure => {
@@ -205,7 +207,27 @@ async function saveStop(timing: "completed" | "approval" | "result") {
   const yes = history.history.accept({ ...history.input(conversationId, "Yes"), proposalAnswer: {
     proposalId: shown.id, proposalRevision: shown.revision, renderedMessageId, renderedDigest: shown.renderedDigest } });
   assert.ok(yes.state === "accepted");
+  const messageId = randomUUID();
+  if (timing === "correction") {
+    assert.ok(history.history.changeQueue({ operation: "enqueue", expectedQueueRevision: 0, request: {
+      conversationId, messageId, message: "Correction", attachmentsLeftOut: true, expectedRevision: history.revision(conversationId),
+    } }, at, { slug: "gpt-6.1-sol", effort: "medium" }));
+  }
   const result = await chains.answer(chain, yes, { ...context, operatorText: "Yes" });
+  if (timing === "correction") {
+    const stopped = chains.latest(conversationId);
+    assert.ok(stopped?.state === "stopped");
+    assert.deepEqual(stopped.steps[0]?.events.map(event => event.phase), ["proposal", "approved", "stopped"]);
+    assert.ok(history.history.changeQueue({ operation: "remove", conversationId, messageId, expectedQueueRevision: 1 }, at));
+    assert.ok(history.history.settle(yes, { delivery: "answered", usage: { state: "measured", callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+      reply: { id: randomUUID(), kind: "answer", parts: result.parts, modelText: result.modelText } }, at));
+    const retry = history.history.accept(history.input(conversationId, "Retry"));
+    assert.ok(retry.state === "accepted");
+    const review = await chains.retry(stopped, retry, { ...context, operatorText: "Retry" });
+    assert.equal(review.modelText, "Prepared chain steps for typed yes.");
+    assert.equal(fixture.submitted.length, 0);
+    return;
+  }
   assert.equal(stateAtStop, timing === "completed" ? "done" : "running");
   assert.equal(stepAtStop, stateAtStop);
   assert.equal(chains.latest(conversationId)?.state, "done");

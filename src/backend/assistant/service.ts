@@ -205,10 +205,6 @@ async function answerTurn(ctx: ActiveTurn): Promise<Turn> {
 
 function executeTurn(ctx: ActiveTurn): Promise<Turn | Handover> {
   const { proposalAnswer, shown, retryChain, priorChain, includeAnyway, typedYes, failedReply, include } = ctx;
-  if (ctx.yesWithFiles) {
-    const text = "Nothing was started.";
-    return Promise.resolve<Turn>({ modelText: text, parts: [{ kind: "text", runs: [{ kind: "plain", text }] }], assertCurrent: ctx.assertCurrent });
-  }
   if (proposalAnswer !== null && shown?.chainSteps !== undefined) return chainTurn(ctx, "answer");
   if (retryChain && priorChain !== undefined) return chainTurn(ctx, "retry");
   if (proposalAnswer !== null) return answerTurn(ctx);

@@ -112,10 +112,12 @@ export const attribution = (ports: AssistantTypedProposalPorts, turn: AssistantA
 const refusalCode = (error: unknown) => ErrorCatalogCodeSchema.safeParse(error instanceof AssistantToolRefusal || error instanceof AssistantAuthorizationError ? error.code : undefined).data
   ?? "ASSISTANT_PROPOSAL_REFUSED";
 
-export function createRowCustody(ports: AssistantTypedProposalPorts) {
+export const FILE_STOP = "Stopped because a newer message changes the files.";
+
+export function createRowCustody(ports: AssistantTypedProposalPorts, hasQueuedFiles: (conversationId: string) => boolean) {
   const active = new Map<string, Readonly<{ command: CommandRequest; check: () => void }>>();
   const activeSubjects = new Set<string>();
-  return { ports, active, activeSubjects };
+  return { ports, active, activeSubjects, hasQueuedFiles };
 }
 type Custody = ReturnType<typeof createRowCustody>;
 type RowRequest = {
@@ -178,6 +180,7 @@ export async function runRow(custody: Custody, request: RowRequest) {
   let duplicate: SkippedStart | undefined;
   let result: CommandResult;
   try {
+    if (custody.hasQueuedFiles(turn.conversationId)) return "files-changed" as const;
     if (!ports.store.claimRow(snapshot.id, row.id, commandId)) return;
     if (subjectKey !== undefined) activeSubjects.add(subjectKey);
     active.set(commandId, { command, check: effectCheck(check, command, checkDuplicates, value => { duplicate = value; }) });
