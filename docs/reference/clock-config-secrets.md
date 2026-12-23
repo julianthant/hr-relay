@@ -227,12 +227,32 @@ mismatch, not a requirement on every ordinary save.
 ### Assistant model choice
 
 On development and staging copies, **Settings › General › Assistant › Connection** switches the next
-Assistant turn and OCR operation between Subscription and API key. At startup the dashboard reads `OPENAI_API_KEY` from the
-operator's `openai-api-key.env` under `~/.config/relay/`. The file must have mode `600`.
+Assistant turn and OCR operation between Subscription and API key. `OPENAI_API_KEY` in the
+operator's `openai-api-key.env` under `~/.config/relay/` is the key's only home. The file must have mode `600`.
 Each restart selects API key when the file contains a usable key and Subscription otherwise.
 The choice stays in dashboard process memory. A copy worker reads the current choice over its
 parent IPC channel and reads the key file locally when it needs the API key. The key stays in
 the process using it. Production uses the ChatGPT account service.
+
+`POST /api/v1/settings/chatgpt-account/assistant-key` saves, replaces or removes the key. It is
+write-only: replies carry the current choice and whether a usable key exists, never the key, a part of it or a
+hash. A save first lists the models with the new key. A refused key (`CHATGPT_KEY_REFUSED`) and a check without
+an answer (`CHATGPT_KEY_UNCHECKED`) keep the earlier key. `CHATGPT_KEY_UNSAVED` means that the change was not
+confirmed. The earlier key stays when the write fails before the rename. When the folder sync or the readback
+fails after it, the file already holds the change. A body that is not JSON or is over 8 KiB gets status 400.
+
+The file is replaced in one rename and keeps its other lines. A save stops when another copy changed the key during
+the check. When two copies write at the same moment, the last rename wins. A crash before the rename can leave the
+new key in a hidden draft with mode `600` beside the file, and the next save or removal deletes it. A key that runs
+over more than one line, and a file with bare carriage returns, are refused and stay unchanged, because an edit could
+leave a part of the key behind. Linked files, linked folders, other owners and a file with wider permissions are
+refused. A new folder gets mode `700`. An existing folder is accepted unless others can write to it.
+Saving selects API key and removing selects Subscription.
+
+The dashboard and its workers read the file at the start of each turn and OCR operation, so a change needs
+no restart and reaches every running copy. Work already running finishes with the key it started with. A copy using
+the API key moves to Subscription when the key is removed elsewhere, and refuses new work when the
+file exists but cannot be trusted.
 
 The `assistant_model_preference` singleton is separate from Settings, grants and account
 credentials. Its repository authenticates the current row against command/audit history. Only a
