@@ -115,6 +115,8 @@ function observeLinuxIdentity(parsedPid: number): ProcessIdentityObservation {
 function observeDarwinIdentity(parsedPid: number): ProcessIdentityObservation {
   const result = spawnSync("/bin/ps", ["-o", "lstart=", "-p", String(parsedPid)], {
     encoding: "utf8",
+    timeout: 5000,
+    killSignal: "SIGKILL",
     env: { LANG: "C", LC_ALL: "C", TZ: "UTC" },
   });
   const rawStart = result.stdout.trim();

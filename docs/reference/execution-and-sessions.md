@@ -513,7 +513,7 @@ If the desktop quit deadline expires, Electron pauses the backend group before t
 can reap their browsers. It checks the detached group leader, parent, start time and command twice.
 The launch argument binds the parent's process identity to the exact browser profile directory.
 Electron ends each proved browser group, reports `BROWSER_CLOSURE_UNPROVED` with the process ID
-for uncertain ownership, then ends the backend. It leaves save recovery to the next startup.
+for uncertain ownership, including a marked browser whose parent died, then ends the backend. It leaves save recovery to the next startup.
 Windows is not covered: a workflow's browser gets no process group of its own there, and Relay registers no `SIGHUP` handler.
 Each quiet check and closure check reads the profile's resource custody twice and refuses a
 change between the two. The store hands back the same reading while its database is unchanged:

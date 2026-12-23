@@ -6,8 +6,9 @@ type Failure = { code: "BROWSER_CLOSURE_UNPROVED"; pid: number };
 type Observation = { pid: number; parent: number; group: number; stopped: boolean; started: string; command: string };
 
 function readProcesses() {
+  const locale = process.platform === "darwin" ? "en_US.UTF-8" : "C.UTF-8";
   const result = spawnSync("/bin/ps", ["-axww", "-o", "pid=,ppid=,pgid=,stat=,lstart=,command="], {
-    encoding: "utf8", timeout: 5000, maxBuffer: 32 * 1024 * 1024, env: { LANG: "C", LC_ALL: "C", TZ: "UTC" },
+    encoding: "utf8", timeout: 5000, killSignal: "SIGKILL", maxBuffer: 32 * 1024 * 1024, env: { LANG: locale, LC_ALL: locale, TZ: "UTC" },
   });
   if (result.error || result.status !== 0 || result.stderr !== "") throw new Error("BROWSER_CLOSURE_UNPROVED", { cause: result.error });
   return result.stdout;
@@ -61,7 +62,9 @@ export function forceStop(child: Pick<ChildProcess, "pid" | "kill">, ops = syste
     const current = snapshot(ops.read(), backend, ops.parent);
     for (const browser of first.values()) {
       const owner = first.get(browser.parent);
-      if (owner?.group !== backend || !browser.command.includes(" --relay-browser-owner=") && !browser.command.includes(" --remote-debugging-pipe")) continue;
+      const marked = browser.command.includes(" --relay-browser-owner=");
+      if (browser.parent === 1 && marked) failures.push({ code: "BROWSER_CLOSURE_UNPROVED", pid: browser.pid });
+      if (owner?.group !== backend || !marked && !browser.command.includes(" --remote-debugging-pipe")) continue;
       try {
         stopBrowser(browser, owner, current, ops);
       } catch {
