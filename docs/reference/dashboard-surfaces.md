@@ -701,7 +701,7 @@ Settings sidebar has no Advanced or Status group, and no Preflight, Storage or c
 
 ### General and ChatGPT account
 
-General composes ChatGPT account, appearance, ordinary General fields and annual dates. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a row at the top of the page if saving fails. The Full access setting governs whether the assistant can directly start supported dry runs.
+General composes ChatGPT account, appearance, ordinary General fields and annual dates. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a row that stays in view at the top of the page if saving fails. The Full access setting governs whether the assistant can directly start supported dry runs.
 
 **Erase Relay data** in Account uses the active ready profile's session owner and the typed delete client. Its confirmation
 is keyed to the profile and session epoch, and the request carries both as expected authority. The server
@@ -761,7 +761,7 @@ pseudonym field. Storage credential checks list only the three current protected
 Ordinary typing saves after 700 ms and credential typing after 1200 ms, or when focus leaves the
 whole field. Moving between segments of a composite does not flush. Invalid drafts keep inline
 validation. Pending saves lock controls. Matching acknowledgment and readback produce the shared
-value-free toast; a refusal, conflict or save that did not land is one row at the top of the page, or a toast once Settings is closed. Save recovery remains
+value-free toast; a refusal, conflict or save that did not land is one row that stays in view at the top of the page and is announced on every failed try, or a toast once Settings is closed. Save recovery remains
 after toast expiry. Blur never retries a failed/uncertain attempt. Text fields keep native undo,
 while unsaved date/folder choices revert within their field.
 
@@ -1014,9 +1014,10 @@ are decorative. Pending filter reads retain
 controls and settled rows, mark stale authority, and refuse row navigation and export until settlement.
 A same-authority reset keeps the last complete report and browse together, including the focused
 Runs or Logs control. The browser reads the current population before refreshing its browse.
-If a population or browse refresh fails, loaded Runs and Logs keep the retained pair visible with
-the failure reason and one Retry. Paging, opening Logs from stale rows, and exporting retained data
-remain blocked until a fresh read succeeds. An authority change clears the retained pair.
+If a population or browse refresh fails, the report, Runs or Logs leave the screen and one centered
+message with Retry takes their place. Focus inside them moves to Analytics results or the Runs heading.
+The old report stays hidden while Retry reads, and exporting remains blocked until a fresh read
+succeeds. An authority change clears the retained pair.
 Successful root runs supply workflow averages; all terminal runs supply duration tiles. Measured
 zero, empty known zero and unavailable measurements remain distinct. Unknown readback evidence stays
 unavailable; production and test transactions remain separate from run counts.

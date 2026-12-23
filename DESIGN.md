@@ -296,7 +296,8 @@ when it changes what the operator should do.
   1. **Toast**: an action failed and is harmless to repeat (a failed export or download), or it finished.
   2. **Centered**: a page, list or panel has nothing to show. `FailureNotice empty` and `EmptyState` share
      one look: a 24px icon, one line, and at most one `secondary` button under it. When loaded content
-     stays on screen, one centered line stands above it instead.
+     stays on screen, one centered line stands above it instead. Analytics keeps no old content: a read that
+     fails shows only the centered message, never the old report or the old run list under it.
   3. **Row** (`form="row"`): a neutral outline at the top of a dialog or form, or 8px under the one item it
      speaks about. Text stands at the left, actions at the far right. Retry in a row is only its icon, named
      "Retry" with the shared tooltip; any other action keeps its words as a `link` button.
@@ -309,7 +310,8 @@ when it changes what the operator should do.
   button replaces the step it repeats: Retry drops "Try again." "Could not load review" has Retry, which only
   repeats the read; a final refusal has none. A warning or neutral fact is a `Banner`.
 - A settings save that fails is a row at the top of the page it was made on, until a later save works or
-  the page changes. With Settings closed it is a toast.
+  the page changes. It stays in view while the page scrolls, and each failed try is a new row, so a screen
+  reader hears it again. An account detail uses the same row. With Settings closed it is a toast.
 - A failed refresh that keeps the loaded logs says "Couldn't refresh logs" under the run's title until the next good read.
 - Show one notice for one cause. When a part of a page shows its own failure, the page shows none.
 - Nothing carries a read-only tag. A control that cannot be used is dimmed, and keeps its accessible
@@ -638,7 +640,7 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
   library. Reopening in the same dashboard session restores the held draft. Reload saved columns
   checks the earlier write. Later edits stay visible as unsaved when Reload confirms the earlier write.
 - Analytics: Export sits beside the page title because it exports the whole report; the period and workflow filters stay in the toolbar. A failed export is a toast. Runs is the one chart, stacked bars in the Done, Failed and Needs attention status colours, under five figures that double as its legend. Each Workflows row carries a thin result bar in the same colours; Messages and Proposed actions are small neutral lines. Counts and times in one row come from the same runs.
-- Analytics refresh keeps the active refusal or the loaded Runs and Logs controls mounted during a same-authority reset. Actions that depend on the old result stay blocked until the current read settles.
+- Analytics refresh keeps the active refusal or the loaded Runs and Logs controls mounted while a same-authority reset reads. Actions that depend on the old result stay blocked until the read settles. If it fails, the report or run list goes away and the centered message with Retry takes its place until a good read.
 - The bell carries one blue dot while something is unread, and no number. It opens Notifications in its
   own popover and leaves the workflow rail in place. Storage
   notices keep their details in Notifications. Items of the same kind and subject fold into one with a count
