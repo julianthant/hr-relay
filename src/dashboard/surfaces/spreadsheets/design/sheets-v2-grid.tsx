@@ -25,7 +25,7 @@ type HeaderReview = Readonly<{ original: readonly string[]; competing?: Readonly
 type GridView = Readonly<{ dataset: Dataset; windowed: boolean; rowCount: number; columnWidth: number; columns: PreviewWindow; rows: PreviewWindow; marked: number;
   rowIndex: (index: number) => number; heads: { current: (HTMLTableCellElement | null)[] }; viewport: { current: HTMLDivElement | null }; pick: CellPick; query: string; headerReview?: HeaderReview }>;
 function GridHead({ grid: { windowed, columns, marked, heads, headerReview }, headers }: { grid: GridView; headers: readonly string[] }) {
-  return <thead className={`sticky top-0 ${dsLayer.sticky} bg-ui-table`}><tr aria-rowindex={windowed ? 1 : undefined}><th className={`w-9 px-2 py-1.5 ${headerReview?.competing?.size ? 'h-12' : ''}`} />
+  return <thead className={`sticky top-0 ${dsLayer.sticky} bg-ui-panel`}><tr aria-rowindex={windowed ? 1 : undefined}><th className={`w-9 px-2 py-1.5 ${headerReview?.competing?.size ? 'h-12' : ''}`} />
     {columns.before > 0 && <th aria-hidden="true" />}
     {headers.map((header, offset) => {
       const c = columns.start + offset;
@@ -35,7 +35,7 @@ function GridHead({ grid: { windowed, columns, marked, heads, headerReview }, he
       const issue = headerReview?.competing?.get(c);
       return <th key={header} ref={windowed ? undefined : element => { heads.current[c] = element; }} scope="col" data-marked={c === marked || undefined}
         aria-colindex={windowed ? c + 2 : undefined} title={original || header}
-        className="whitespace-nowrap px-2.5 py-1.5 text-left align-top ds-text-meta font-medium text-ui-muted">
+        className="whitespace-nowrap px-2.5 py-1.5 text-left align-top font-normal text-ui-muted">
         <span className={windowed ? 'block truncate whitespace-pre' : 'whitespace-pre'}>{label}</span>
         {issue && <span className="block truncate text-[color:var(--warning)]">{issue}</span>}
       </th>;
@@ -46,7 +46,7 @@ function GridHead({ grid: { windowed, columns, marked, heads, headerReview }, he
 function GridRow({ grid: { windowed, columns, marked, dataset, viewport, pick, query }, r, i }: { grid: GridView; r: number; i: number }) {
   const line = 'border-t border-ui-stroke', gap = <td aria-hidden="true" className={line} />;
   return <tr {...windowed ? { 'aria-rowindex': r + 2, style: { height: PREVIEW_ROW_HEIGHT } } : { className: line }}>
-    <td className={`px-2 text-right ds-text-meta tabular-nums text-ui-muted ${windowed ? line : 'py-1'}`}>{i + 1}</td>
+    <td className={`px-2 text-right tabular-nums text-ui-muted ${windowed ? line : 'py-1'}`}>{i + 1}</td>
     {columns.before > 0 && gap}
     {dataset.rows[i].slice(columns.start, columns.end).map((cell, offset) => {
       const c = columns.start + offset, on = pick.inside(r, c);
@@ -84,7 +84,6 @@ function GridTable({ grid }: { grid: GridView }) {
         <span className={windowed ? 'sticky left-2.5 inline-block whitespace-nowrap' : undefined}>No rows match.</span>
       </td></tr>}
       <SpacerRow height={rows.before} columns={bodyWidth} />
-      {rows.before > 0 && rows.start % 2 === 0 && <tr aria-hidden="true" hidden />}
       {Array.from({ length: rows.end - rows.start }, (_, offset) => {
         const r = rows.start + offset, i = grid.rowIndex(r);
         return <GridRow key={i} grid={grid} r={r} i={i} />;

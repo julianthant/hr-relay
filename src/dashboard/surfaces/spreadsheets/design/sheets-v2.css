@@ -1,7 +1,7 @@
 
 .hub-sheets-library.settings-compact-page { gap:0; }
 .hub-sheets-library .ds-body-section { margin-bottom:var(--ds-space-cozy); }
-.sv2-card { border-radius:var(--ds-row-radius); }
+.sv2-card { border-radius:var(--ds-row-radius); background:var(--ui-panel); }
 .sv2-head { height:var(--ds-row-head-h); padding-inline:var(--ds-row-pad-x); font-size:12px; line-height:16px; }
 .sv2-row { min-height:var(--ds-row-h-2); padding:var(--ds-row-pad-y) var(--ds-row-pad-x); }
 .sv2-row-title { font-size:var(--ds-row-title); line-height:var(--ds-row-title-lh); }
@@ -10,14 +10,16 @@
 .sv2-grid tbody tr > td[data-fill] { background: color-mix(in srgb, var(--sv2-fill) 18%, transparent); }
 [data-demo-theme="light"] .sv2-grid tbody tr > td[data-fill] { background: var(--sv2-fill); color: rgb(31 41 55); }
 
-.sv2-grid { --sv2-stripe: 3%; }
-[data-demo-theme="dark"] .sv2-grid, :root[data-demo-theme="dark"] .sv2-grid { --sv2-stripe: 4%; }
-.sv2-grid tbody tr:nth-child(even) > * { background: color-mix(in srgb, var(--ds-fg) var(--sv2-stripe), transparent); }
-.sv2-grid thead th[data-marked] { box-shadow: inset 0 2px 0 var(--ds-accent); color: var(--ds-fg); background: color-mix(in srgb, var(--ds-accent) 12%, var(--ui-fill)); }
+.sv2-grid { font-size: var(--text-control); line-height: 18px; }
+.sv2-grid :is(th, td) + :is(th, td) { border-left: 1px solid var(--ui-stroke); }
+.sv2-grid thead th { box-shadow: inset 0 -1px 0 var(--ui-stroke); }
+.sv2-grid tbody tr:first-child, .sv2-grid tbody tr:first-child > td { border-top-color: transparent; }
+.sv2-grid thead th[data-marked] { box-shadow: inset 0 2px 0 var(--ds-accent), inset 0 -1px 0 var(--ui-stroke); color: var(--ui-primary); background: color-mix(in srgb, var(--ds-accent) 12%, var(--ui-panel)); }
 .sv2-grid tbody td[data-marked] { background: var(--ds-accent-quiet); }
-.sv2-grid tbody tr:hover > td { background: color-mix(in srgb, var(--ds-fg) 7%, transparent); }
-.sv2-grid tbody td[data-selected] { background: color-mix(in srgb, var(--ds-fg) 10%, transparent); }
-.sv2-grid tbody tr:hover > td[data-selected] { background: color-mix(in srgb, var(--ds-fg) 14%, transparent); }
+.sv2-grid tbody tr:hover > td { background: var(--ui-fill); }
+.sv2-grid tbody tr > td[data-selected] { background: var(--ui-selected); }
+
+.sv2-tag .ds-nums { font-family: var(--ds-font-sans); }
 
 .ds-menu-item.sv2-tag-item, .ds-menu-item.sv2-tag-item[data-checked] { padding-right: 8px; }
 .sv2-tag-item [data-slot="dropdown-menu-checkbox-item-indicator"] { display: none; }
