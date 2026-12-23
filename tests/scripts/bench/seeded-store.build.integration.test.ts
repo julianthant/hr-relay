@@ -16,7 +16,7 @@ import { benchEntry, seededStores, STORE_PREFIX, tmp, useOwnTempRoot, workerRoot
 const SIZE = { runs: 12, pausedRuns: 2, timelineEntries: 8, notifications: 5, mix: "development" } as const;
 const OUTPUT_LIMIT = 1024 * 1024;
 const STATE_COUNTS = { development: { done: 6, cancelled: 2, failed: 1, waiting: 1 }, unfinished: { done: 0, cancelled: 0, failed: 0, waiting: 10 } };
-const buildInChild: typeof captureNode = async (args, options) => {
+const buildInChild = async (...[args, options]: Parameters<typeof captureNode>) => {
   const output = await captureNode(args, options);
   expect(output.stdout.length).toBeLessThanOrEqual(OUTPUT_LIMIT);
   expect(output.stderr.length).toBeLessThanOrEqual(OUTPUT_LIMIT);
