@@ -301,10 +301,13 @@ when it changes what the operator should do.
 - A failure of a list, page or panel is `FailureNotice`: a small triangle, one short sentence that says
   what failed and, without a button, one next step. The whole text shows and wraps, with no hover
   title. It can add one action and a dismiss X. A button replaces the step it repeats: Retry drops "Try
-  again." "Couldn't load logs." needs no step, because Relay retries by itself. "Couldn't load the
+  again." "Could not load logs" needs no step, because Relay retries by itself. "Couldn't load the
   review." has Retry, which only repeats the read; a final refusal has none. A warning, refusal or
   neutral fact is a `Banner`; only its icon carries the tone.
-- A failed refresh that keeps the loaded logs says "Couldn't refresh logs" under the run's title until the next good read.
+- Logs that cannot be read show only "Could not load logs" under its icon, in the middle of the panel below the header, whether or not an earlier read worked: no log line,
+  card, screenshot or timeline strip from that read. The run's header stays. The next good read brings the same place and every typed or chosen value back.
+  After a good read, one failed read shows nothing yet; the message comes when the next read fails too, about 5 seconds later.
+  Coming back to such a run shows the message at once, until a read works.
 - Show one notice for one cause. When a part of a page shows its own failure, the page shows none.
 - Nothing carries a read-only tag. A control that cannot be used is dimmed, and keeps its accessible
   reason where it has one.
@@ -480,7 +483,7 @@ Shared by every workflow's served Logs (`projectRunLogs`); display only, so evid
 - Show declared operator fields as aligned rows (label, eye or pencil icon, time, value). A value Relay failed to read reads "Couldn't read" in a muted danger tone.
 - Hide browser gestures whose label comes only from the UI registry; a gesture appears only through a declared operator label or field.
 - Hide task diagnostics: an info note with structured fields repeats the labelled rows. Warnings and errors still show.
-- Nothing sits between the timeline strip and the log lines. A notice about the run or its logs ("Couldn't refresh logs", "Decision details unavailable", why the run cannot start) is words on one line under the title, at every width. The Refreshing spinner takes no width, so no notice moves or shrinks a header control. A screenshot Relay cannot read is said where it would stand: "Screenshot unavailable." on its log line, and in the card of a review that offers no answers because of it.
+- One row between the timeline strip and the log lines holds an unconfirmed answer and stays while the lines scroll: "Answer not confirmed yet" in plain words at the left and, at the far right, a repeat icon named "Send the same answer again". While a replay is being sent the row stays and says "Pending" without a button. It also stays, under the header, while the logs cannot be read. Any other notice about the run ("Decision details unavailable", why the run cannot start) is words on one line under the title, at every width. The Refreshing spinner takes no width, so no notice moves or shrinks a header control. A screenshot Relay cannot read is said where it would stand: "Screenshot unavailable." on its log line, and in the card of a review that offers no answers because of it.
 - The timeline strip sits under the header: one equal-width bar per planned step, labelled below. It shows the moment a worker claims the run, with the first step's heading, before any step logs; a queued run keeps Queued.
 - Leave stage state to the timeline strip: no Pending, In progress, Done or Failed lines. Skipped keeps one line, "Skipped · Not needed for this run"; a wait or cancel keeps its line.
 - Never write a "<step> completed" line for a step with no rows.
@@ -490,7 +493,7 @@ Shared by every workflow's served Logs (`projectRunLogs`); display only, so evid
 
 #### Steps
 
-- One time per step, in the left column. Rows inside the step have no time.
+- One time per step, in the left column, on the baseline of the text beside it. Rows inside the step have no time.
 - A step reads in order: page cards, clicks, captures, then its outcome line, then any decision.
 - A page card shows the page name and its mode (Fill, Read) on the right. Its values sit in rows under it, or in one table when the page lists records.
 - A click is a plain line with the pointer icon: "Clicked Search". Never draw it as a button.
@@ -521,7 +524,7 @@ Every manual choice or input is one `DecisionCard` (`surfaces/run-detail/logs/de
 - An unconfirmed write (parked, or uncertain after a restart) asks "Did the <record> save in <system>?". The note says what did not confirm and where to check. The dropdown offers "Saved in <system>" (preselected; with a number input when that system issues one) and "Not saved, <what Relay does next>".
 - An Emergency Contact batch is one parent run for the PDF plus one member run per person, each with its own log. The queue row is titled with the PDF file name ("Scan_0412.pdf") and shows the standard member list with each person's status; there is no summary line. A failed member’s Logs body shows the failure and Retry. A rejected value adds the fix-and-retry input. The parent log reads the document, records the approval and lists the records handed to members.
 - A cancel in progress is one line with a loading icon. It has no actions.
-- A refused answer is one `FailureNotice` line under the buttons of its own card, brought into view once when it arrives, and always a toast with the same sentence. Pending and "Not confirmed yet." stand beside the buttons; the header says "Not confirmed", before every other notice, while that card is out of view. A question that is still open never says its answer is confirmed: a sent answer reads "Answer sent.", and a finished check says what it found in the neutral tone, or "Checked. Still unclear." when it could not tell. The transcript does not change.
+- A refused answer is one `FailureNotice` line under the buttons of its own card, brought into view once when it arrives, and always a toast with the same sentence. Pending stands beside the buttons, except for a replay. "Answer not confirmed yet" stands only in the row above the log lines, never at the card. A question that is still open never says its answer is confirmed: a sent answer reads "Answer sent.", and a finished check says what it found in the neutral tone, or "Checked. Still unclear." when it could not tell. The transcript does not change.
 - Buttons are standard size: Confirm, then Cancel run. Cancel run is secondary, never ghost text.
 - No left rails, tinted bands, status pills inside the step, icon plus bold title plus grey subtitle, or helper paragraphs.
 
@@ -530,11 +533,13 @@ Every manual choice or input is one `DecisionCard` (`surfaces/run-detail/logs/de
 Review records opens in a dialog over the dashboard. The queue card, notification and Records item in the Logs More menu open the same dialog. The Logs panel stays in place behind the scrim.
 
 - Size: the shared lg width (880px) by up to 800px tall, capped to the window with 24px margins.
-- Header: `Review records` and the run name in grey; the standard 28px close. Escape and close keep the edits as a draft.
-- Body keeps the record cards: page viewer left (page label, zoom out, zoom in, full screen as 28px icon buttons), record list and form right. Full screen makes the page viewer fill the dialog body (record column and footer hidden), the icon becomes Minimize with the tooltip "Exit full screen", and the page opens fit to the viewer. Escape leaves full screen first; a second Escape closes the dialog and keeps the draft.
-- Footer: `N selected for approval` left; `Discard` and `Approve records` (primary) right. There is no Add record: new records come from running another session.
-- Approval blockers appear beside Approve records and identify each affected record by position and
-  page. A contact selection blocker also appears on its editable record card.
+- Header: the Start run header, with `Review records` as the title and the workflow name small and muted below it; the standard 28px close. Escape and close keep the edits as a draft.
+- Body: the page (3/5) and the form (2/5) fill the dialog edge to edge, with one hairline between them, between records and above the footer. There are no cards or frames inside, and everything sits on `--ds-dialog-bg`. Everything lines up on the 20px dialog inset.
+- One scroll area holds the records. Each record's page stays in view while its form scrolls. The include box, name and status badge share one 44px row that stays on top of the form, level with the page's zoom out, zoom in and full screen buttons. `Record N` stands on its own line below, so the card keeps its height when that line also says `Selected`. A left-out record's name is muted.
+- Full screen makes the page viewer fill the dialog body (record column and footer hidden), the icon becomes Minimize with the tooltip "Exit full screen", and the page opens fit to the viewer. Escape leaves full screen first; a second Escape closes the dialog and keeps the draft.
+- Fields use the quiet Settings border. Two short fields share a row, and a field without a partner takes the whole row. A field with a problem has an amber border and says `Needs review` or `Illegible` below it. Under the name, one line counts them (`3 fields to check`) and moves the focus to the first. A problem without a field keeps its own line there.
+- Footer: `N selected for approval` left; `Discard` and `Approve records` (primary) right. Each blocked record is one link (`Record 2 needs review`) that opens the record. The focus goes to the name when the reason stands below it (identity or contact address), and otherwise to the first field that says `Needs review`. A long list scrolls inside the footer. There is no Add record: new records come from running another session.
+- A contact selection blocker appears on its editable record card.
 - Emergency Contact records show only what the workflow needs. Employee: Employee ID, Employee name, Date completed, Home address, Cell phone, Home phone. Emergency contact: Name, Relationship, Address, Cell phone, Home phone, Work phone.
 - Built by `ReviewDialog` in `surfaces/run-detail/review/review-dialog.tsx` over the ds `Dialog`; no ds change.
 

@@ -70,5 +70,11 @@
     "title": "disables sample keyboard changes and emits no saved notice",
     "line": "expect(host.textContent).toContain('Read-only');",
     "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7982288885"
+  },
+  {
+    "path": "tests/dashboard/surfaces/run-detail/review/review.test.ts",
+    "title": "marks an unconfirmed card and identifies each blocking record beside the disabled Approve",
+    "line": "expect(markup).toContain(\"Record 1 · Page 3: No UCPath match\");",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7997751315"
   }
 ]

@@ -272,7 +272,7 @@ async function conflictingModes(host: HTMLElement) {
 
 function assertConflictRows(host: HTMLElement, rows: readonly HTMLElement[]) {
   const blockers = host.querySelector('[aria-label="Blocking records"]');
-  assert.match(blockers?.textContent ?? "", /Record 1.*different emergency contact changes.*Record 2.*different emergency contact changes/u);
+  assert.match(blockers?.textContent ?? "", /Record 1 needs review.*Record 2 needs review/u);
   assert.doesNotMatch(blockers?.textContent ?? "", /10800000|Example, Avery|Example, Robin/u);
   for (const row of rows) {
     assert.match(row.textContent ?? "", /different emergency contact changes/u);
@@ -291,7 +291,7 @@ it.each(["correct", "deselect"] as const)("blocks different address modes for on
   assertConflictRows(host, [first, second]);
   if (resolution === "correct") {
     await setReviewedMode(second, "explicit");
-    assert.match(host.querySelector('[aria-label="Blocking records"]')?.textContent ?? "", /different emergency contact changes/u);
+    assertConflictRows(host, [first, second]);
   } else {
     const include = second.querySelector<HTMLButtonElement>('[role="checkbox"]');
     assert.ok(include);

@@ -18,6 +18,8 @@ const intents = {
   ],
 };
 
+export const asksToWatch = (text: string): boolean => [...intents.add, ...intents.remove].some(intent => intent.test(text.trim()));
+
 function watchIntent(text: string) {
   const add = intents.add.map(intent => intent.exec(text)).find(match => match !== null);
   const match = add ?? intents.remove.map(intent => intent.exec(text)).find(candidate => candidate !== null);
