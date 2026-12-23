@@ -229,19 +229,19 @@ it.each([["on the first read", true], ["after the chat was loaded", false]])("sh
 const UNSAVED = "The reply was not saved. Do not resend it; ask again as a new message.";
 const OLD_TURN = [{ id: "m1", role: "operator", text: "Old question" }, { id: "m2", role: "assistant", text: "Old answer" }];
 it.each([
-  ["waits for its reply", "waiting", [...OLD_TURN, { id: "m3", role: "operator", text: "New question" }], "Could not load chat historyRetryNew questionPreparing a reply…", []],
-  ["was answered", "idle", OLD_TURN, "Could not load chat historyRetry", []],
+  ["waits for its reply", "waiting", [...OLD_TURN, { id: "m3", role: "operator", text: "New question" }], ["Could not load chat historyRetryNew questionPreparing a reply…", []]],
+  ["was answered", "idle", OLD_TURN, ["Could not load chat historyRetry", []]],
   ["was refused", "idle", [
     ...OLD_TURN,
     { id: "m3", role: "operator", text: "New question" },
     { id: "m3-refused", role: "assistant", text: ASSISTANT_FAILURES.ASSISTANT_USAGE_LIMIT, code: "ASSISTANT_USAGE_LIMIT" },
-  ], "Could not load chat historyRetryNew question", ["Your ChatGPT messages are used up for now. "]],
+  ], ["Could not load chat historyRetryNew question", ["Your ChatGPT messages are used up for now. "]]],
   ["was not saved", "idle", [
     ...OLD_TURN,
     { id: "m3", role: "operator", text: "New question" },
     { id: "m3-unknown", role: "assistant", text: UNSAVED },
-  ], `Could not load chat historyRetryNew question${UNSAVED}`, []],
-])("under a failed chat history, the last message sent %s", async (_, turn, messages, expected, cards) => {
+  ], [`Could not load chat historyRetryNew question${UNSAVED}`, []]],
+])("under a failed chat history, the last message sent %s", async (_, turn, messages, [expected, cards]) => {
   const state = { draft: "", messages, sequence: 1, turn: { state: turn } };
   const served = { state, canCompose: true, accountAvailable: true, accountAction: "settings" as const, accountNotice: "", accountRetry() {}, onAction() {} };
   const host = document.body.appendChild(document.createElement("div"));
