@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -32,7 +32,8 @@ it("creates the private folder and file for the first key", () => {
 
 it.each([
   ["a middle line", `# mine\nOTHER=one\nOPENAI_API_KEY=${first}\nLAST="two words"\n`, `# mine\nOTHER=one\nOPENAI_API_KEY=${second}\nLAST="two words"\n`],
-  ["an exported line", `export OPENAI_API_KEY=${first}\nOTHER=one\n`, `OPENAI_API_KEY=${second}\nOTHER=one\n`],
+  ["an exported line", `export OPENAI_API_KEY=${first}\nOTHER=one\n`, `export OPENAI_API_KEY=${second}\nOTHER=one\n`],
+  ["an exported line with a comment", `export OPENAI_API_KEY=${first} # my key\n`, `export OPENAI_API_KEY=${second}\n`],
   ["repeated lines", `OPENAI_API_KEY=${first}\nOTHER=one\nOPENAI_API_KEY=${first}\n`, `OPENAI_API_KEY=${second}\nOTHER=one\n`],
   ["Windows line endings", `OTHER=one\r\nOPENAI_API_KEY=${first}\r\n`, `OTHER=one\r\nOPENAI_API_KEY=${second}\r\n`],
   ["no key and no final newline", "OTHER=one", `OTHER=one\nOPENAI_API_KEY=${second}\n`],
@@ -83,6 +84,34 @@ it("refuses a file other people can read without changing it", () => {
   chmodSync(keyFile, 0o640);
   expect(() => writeApiKey(keyFile, second)).toThrow();
   expect(readFileSync(keyFile, "utf8")).toBe(`OPENAI_API_KEY=${first}\n`);
+});
+
+it.each([0o640, 0o644, 0o666])("removes the key from the person's own file with mode %o and makes the file private", mode => {
+  seed(`OPENAI_API_KEY=${first}\nOTHER=one\n`);
+  chmodSync(keyFile, mode);
+  expect(readApiKey(keyFile)).toEqual({ state: "unavailable" });
+  writeApiKey(keyFile, undefined);
+  expect(readFileSync(keyFile, "utf8")).toBe("OTHER=one\n");
+  expect(permissions(keyFile)).toBe(0o600);
+  expect(readdirSync(directory)).toEqual([NAME]);
+});
+
+it("makes an exposed file without a key private on removal", () => {
+  seed("OTHER=one\n");
+  chmodSync(keyFile, 0o644);
+  writeApiKey(keyFile, undefined);
+  expect(readFileSync(keyFile, "utf8")).toBe("OTHER=one\n");
+  expect(permissions(keyFile)).toBe(0o600);
+});
+
+it("refuses to remove a key from a file that has a second name", () => {
+  seed(`OPENAI_API_KEY=${first}\n`);
+  chmodSync(keyFile, 0o644);
+  const other = join(root, "second-name.env");
+  linkSync(keyFile, other);
+  expect(() => writeApiKey(keyFile, undefined)).toThrow();
+  expect(readFileSync(other, "utf8")).toBe(`OPENAI_API_KEY=${first}\n`);
+  expect(permissions(other)).toBe(0o644);
 });
 
 it("keeps the saved key whole when the folder refuses the write", () => {

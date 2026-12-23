@@ -1,4 +1,3 @@
-/** Which tabs a run detail advertises, and which one opens. */
 import type { z } from "zod";
 import {
   LogPageCursorSchema,
@@ -8,22 +7,6 @@ import {
 
 export type NotePage = z.infer<typeof NotePageSchema>;
 
-/** A small, presentation-only value fact: the wire remains the evidence authority. */
-export interface LogPill {
-  readonly direction: "read" | "write";
-  readonly label: string;
-  readonly value: string;
-}
-
-/** A contiguous run of rows a sticky producer heading can truthfully name. */
-export interface LogRowGroup {
-  /** Notes have no producer and therefore no invented heading. */
-  readonly label: string | undefined;
-  readonly rows: readonly LogRowWire[];
-}
-
-/** Live pages must carry `rows`. The notes-only compatibility
- * shape belongs to frozen archive readers */
 function requireLiveLogRows(page: NotePage, requestedCursor: string): readonly LogRowWire[] {
   if (page.rows === undefined) {
     throw new Error(
@@ -36,104 +19,6 @@ function requireLiveLogRows(page: NotePage, requestedCursor: string): readonly L
 export function logRowsOf(page: NotePage | undefined, requestedCursor: string): readonly LogRowWire[] {
   if (page === undefined) return [];
   return requireLiveLogRows(page, requestedCursor).toSorted((left, right) => left.sequence - right.sequence);
-}
-
-function renderedRedactedValue(value: Extract<LogRowWire, { kind: "observed" }> ["points"][number]["values"][number]): string {
-  if (value.rawValue !== undefined) return typeof value.rawValue === "string" ? value.rawValue : JSON.stringify(value.rawValue);
-  if (value.state === "redacted") return "redacted";
-  if (typeof value.value === "string") return value.value;
-  if (typeof value.value === "number") return String(value.value);
-  return JSON.stringify(value.value);
-}
-
-/** One displayed pill per redacted value fact, retaining its point direction. */
-export function logPillsOf(row: LogRowWire): readonly LogPill[] {
-  if (row.kind !== "observed") return [];
-  return row.points.flatMap((point) => point.values.map((value) => ({
-    direction: point.direction,
-    label: `${point.field} · ${value.key}`,
-    value: renderedRedactedValue(value),
-  })));
-}
-
-
-export interface LogLedgerFact {
-  readonly key: string;
-  readonly label: string;
-  readonly value: string;
-  readonly items: readonly string[] | undefined;
-}
-
-/** A field's facts. `nested` is false only when the field IS its single key. */
-export interface LogLedgerField {
-  readonly field: string;
-  readonly nested: boolean;
-  readonly facts: readonly LogLedgerFact[];
-}
-
-/** One direction's fields, in served order. A row carries one section per direction it has. */
-export interface LogLedgerSection {
-  readonly direction: "read" | "write";
-  readonly fields: readonly LogLedgerField[];
-}
-
-function renderedListItem(item: unknown): string {
-  return typeof item === "string" ? item : JSON.stringify(item);
-}
-
-/** Preserve observed order; only contiguous rows sharing direction may fold into one section. */
-export function logLedgerOf(row: LogRowWire): readonly LogLedgerSection[] {
-  if (row.kind !== "observed") return [];
-  const sections: { direction: "read" | "write"; fields: LogLedgerField[] }[] = [];
-  for (const point of row.points) {
-    const facts = point.values.map((value): LogLedgerFact => {
-      const prefix = `${point.field}.`;
-      const key = value.key.startsWith(prefix) ? value.key.slice(prefix.length) : value.key;
-      const itemValue = value.rawValue !== undefined ? value.rawValue : (value.state === "allowed" ? value.value : undefined);
-      const items = Array.isArray(itemValue)
-        ? itemValue.map(renderedListItem)
-        : undefined;
-      return { key, label: `${point.field} · ${value.key}`, value: renderedRedactedValue(value), items };
-    });
-    const nested = !(facts.length === 1 && facts[0]?.key === point.field);
-    const field: LogLedgerField = { field: point.field, nested, facts };
-    const last = sections.at(-1);
-    if (last !== undefined && last.direction === point.direction) {
-      last.fields.push(field);
-    } else {
-      sections.push({ direction: point.direction, fields: [field] });
-    }
-  }
-  return sections;
-}
-
-/** The exact search contract: note prose, or an observed pill's label/value. */
-export function rowMatchesLogQuery(row: LogRowWire, query: string): boolean {
-  const normalized = query.trim().toLocaleLowerCase();
-  if (normalized.length === 0) return false;
-  if (row.kind === "note") return [row.note.message, ...(row.note.fields ?? []).map((field) => `${field.key} ${String(field.value)}`)]
-    .some((value) => value.toLocaleLowerCase().includes(normalized));
-  return logPillsOf(row).some((pill) => `${pill.label} ${pill.value}`.toLocaleLowerCase().includes(normalized));
-}
-
-function groupLabelOf(row: LogRowWire): string | undefined {
-  if (row.kind === "note") return undefined;
-  return `${row.producer.step} · ${row.producer.taskId}`;
-}
-
-/** Group contiguous producer rows only; merging later repeats would reorder intervening evidence. */
-export function groupLogRows(rows: readonly LogRowWire[]): readonly LogRowGroup[] {
-  const groups: { label: string | undefined; rows: LogRowWire[] }[] = [];
-  for (const row of rows) {
-    const label = groupLabelOf(row);
-    const last = groups.at(-1);
-    if (last !== undefined && last.label === label) {
-      last.rows.push(row);
-    } else {
-      groups.push({ label, rows: [row] });
-    }
-  }
-  return groups;
 }
 
 interface LogCursorIdentity {
@@ -153,7 +38,6 @@ function logCursorIdentity(cursor: string, runId: NotePage["runId"]): LogCursorI
   return { digest, offset: Number(offsetText) };
 }
 
-/** Append evidence unchanged; duplicate sequences indicate a cursor defect, never permission to drop rows. */
 export function appendLogPage(page: NotePage, requestedCursor: string, next: NotePage): NotePage {
   if (page.nextCursor.state !== "present" || page.nextCursor.value !== requestedCursor) {
     const ownedCursor = page.nextCursor.state === "present" ? page.nextCursor.value : page.nextCursor.reason;
@@ -195,5 +79,3 @@ export function appendLogPage(page: NotePage, requestedCursor: string, next: Not
   const notes = rows.flatMap((row) => row.kind === "note" ? [row.note] : []);
   return { runId: page.runId, rows, notes, nextCursor: next.nextCursor };
 }
-
-/** The tab set this slice can draw. Review and People are advertised, not assumed. */
