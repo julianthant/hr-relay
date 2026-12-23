@@ -1,3 +1,4 @@
+import { refuseOpenSubjectWrite, type SubjectWrite } from "./open-subject-write.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import { WorkerControlRefusal } from "../../../../models/run/worker-control.js";
 import { hasProtectedTransactionInput } from "../../../../models/write-safety/protected-input.js";
@@ -143,6 +144,7 @@ type FenceAttempt = ReturnType<typeof fenceRecords> & Readonly<{
   keyDigest: string;
   absence: ProvedAbsence | undefined;
   assertProbeFresh: () => void;
+  subjectWrite: SubjectWrite;
 }>;
 
 function unfencedWrite(context: WriteSequencerContext, keyDigest: string,
@@ -155,10 +157,12 @@ function unfencedWrite(context: WriteSequencerContext, keyDigest: string,
 }
 
 export function fenceWrite(deps: Pick<WriteSequencerDependencies, "authority" | "lifecycle">, input: FenceAttempt): WriteIntentRecord {
-  const { context, intentRecord, attemptRecord, refenceExpectedVersion, keyDigest, absence, assertProbeFresh } = input;
+  const { context, intentRecord, attemptRecord, refenceExpectedVersion, keyDigest, absence, assertProbeFresh, subjectWrite } = input;
   const settleAbsence = () => { if (absence !== undefined) settleProvedAbsence(deps, context, absence); };
-  const resolution = deps.authority.withAuthorityTransaction(({ writeIntents }) => {
+  const resolution = deps.authority.withAuthorityTransaction(repositories => {
+    const { writeIntents } = repositories;
     if (deps.lifecycle.stopBeforeWrite({ runId: context.run.envelope.runId, claim: context.claim, beforeStop: settleAbsence })) return { state: "stop-requested" as const };
+    refuseOpenSubjectWrite(repositories, subjectWrite);
     settleAbsence();
     const fence = { intent: intentRecord, attempt: attemptRecord, claim: context.claim };
     const result = refenceExpectedVersion === undefined

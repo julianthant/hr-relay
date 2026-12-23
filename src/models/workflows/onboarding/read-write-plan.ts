@@ -3,6 +3,7 @@ import { EidSchema, taskId } from "../../../rules/identity/ids.js";
 import { defineTaskContract } from "../../task/task-contract.js";
 import { OnboardingRosterBindingSchema } from "./roster.js";
 import { HirePlanSchema, OnboardingReadHirePlan } from "./read-hire-plan.js";
+import { UcpathTransactionReceiptSchema } from "../../ui/ucpath-ss-smart-hr.js";
 import { HireSubjectSchema } from "./match-hire-subject.js";
 import { SearchPersonMatchOutputSchema } from "../../systems/ucpath/search-person-match.js";
 import { OnboardingI9LookupSchema } from "./read-i9-lookup.js";
@@ -11,9 +12,10 @@ import { UcpathHireQuerySchema, UcpathHireScanSchema, UcpathHireModeSchema } fro
 import { containsDryRunSample } from "../../workflow/dry-run.js";
 
 export const ONBOARDING_WRITE_REVIEW_GATE = "hire-review";
+const TransactionIdsSchema = z.array(UcpathTransactionReceiptSchema).min(1).optional();
 export const OnboardingWriteApprovalSchema = z.discriminatedUnion("decision", [
-  z.strictObject({ decision: z.literal("new-hire"), ruledOut: z.array(EidSchema) }),
-  z.strictObject({ decision: z.literal("existing-person"), emplId: EidSchema, confirmedBy: z.enum(["person-org", "operator"]) }),
+  z.strictObject({ decision: z.literal("new-hire"), ruledOut: z.array(EidSchema), transactionIds: TransactionIdsSchema }),
+  z.strictObject({ decision: z.literal("existing-person"), emplId: EidSchema, confirmedBy: z.enum(["person-org", "operator"]), transactionIds: TransactionIdsSchema }),
 ]);
 export const OnboardingWritePlanSchema = z.strictObject({
   roster: OnboardingRosterBindingSchema, hire: UcpathHireQuerySchema, subject: HireSubjectSchema, i9: I9ProfileTargetSchema.nullable(), comments: z.string().min(1),

@@ -2,8 +2,9 @@ import { z } from "zod";
 import { NegativeSettlementPolicySchema, probeVerdictSchema } from "../../rules/write-safety/write-safety-primitives.js";
 import type { JsonValue } from "../../rules/validation/canonical-json.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
+import { CompetingWriteSchema, OneOpenWriteSchema, RuntimeFunctionSchema, type CompetingWrite, type OneOpenWrite } from "./competing-write.js";
 import { ErrorCatalogCodeSchema, type ErrorCatalogCode } from "../failures/error-catalog.js";
-import { BrowserSystemIdSchema, NodeIdSchema, TaskIdSchema, type NodeId } from "../../rules/identity/ids.js";
+import { BrowserSystemIdSchema, TaskIdSchema } from "../../rules/identity/ids.js";
 
 type IsAny<Value> = 0 extends (1 & Value) ? true : false;
 export type CanonicalJsonSchema<Schema extends z.ZodType> =
@@ -62,6 +63,7 @@ export interface Idempotency<Input extends z.ZodType> {
   readonly probe: ReadTaskReference;
   readonly key: (input: z.output<Input>) => string;
   readonly repeat?: "forbidden";
+  readonly oneOpenWrite?: OneOpenWrite<z.output<Input>>;
   readonly retiredKeys?: Array<Readonly<{
     key: (input: z.output<Input>) => string;
     reason: string;
@@ -97,13 +99,7 @@ export interface WriteSafety<
     membership: "complete-and-stable";
     identify: (proof: z.output<Proof>) => SavedRecordIdentity;
     observations?: readonly SavedObservationSource[];
-    competingWrite?: Readonly<{
-      sourceNode: NodeId;
-      businessKeyPrefix: (proof: z.output<Proof>) => string;
-      matches: (input: z.output<Input>, proof: z.output<Proof>) => boolean;
-      missingSource: string;
-      conflict: string;
-    }>;
+    competingWrite?: CompetingWrite<z.output<Input>, z.output<Proof>>;
   }>;
   readonly currentPresence?: Readonly<{
     scope: "every-reuse" | "prior-run";
@@ -117,10 +113,6 @@ export interface WriteSafety<
 const RuntimeZodTypeSchema = z.custom<z.ZodType>(
   (value) => value instanceof z.ZodType,
   "expected a Zod schema",
-);
-const RuntimeFunctionSchema = z.custom<(...args: never[]) => unknown>(
-  (value) => typeof value === "function",
-  "expected a function",
 );
 const RuntimeExampleSchema = z.custom<unknown>(() => true);
 const RuntimeProofCheckShape = {
@@ -158,10 +150,7 @@ export const WriteSafetyRuntimeSchema = z.strictObject({
     membership: z.literal("complete-and-stable"),
     identify: RuntimeFunctionSchema,
     observations: z.array(z.strictObject({ schema: RuntimeZodTypeSchema, identify: RuntimeFunctionSchema })).readonly().optional(),
-    competingWrite: z.strictObject({
-      sourceNode: NodeIdSchema, businessKeyPrefix: RuntimeFunctionSchema, matches: RuntimeFunctionSchema,
-      missingSource: z.string().min(1), conflict: z.string().min(1),
-    }).optional(),
+    competingWrite: CompetingWriteSchema.optional(),
   }).optional(),
   currentPresence: z.strictObject({
     scope: z.enum(["every-reuse", "prior-run"]),
@@ -173,6 +162,7 @@ export const WriteSafetyRuntimeSchema = z.strictObject({
     probe: ReadTaskReferenceSchema,
     key: RuntimeFunctionSchema,
     repeat: z.literal("forbidden").optional(),
+    oneOpenWrite: OneOpenWriteSchema.optional(),
     retiredKeys: z.array(z.strictObject({
       key: RuntimeFunctionSchema,
       reason: z.string().min(1),

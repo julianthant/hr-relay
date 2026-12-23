@@ -38,7 +38,7 @@ const parkedWrite: readonly DeclaredOption[] = [
 ];
 export const withdrawnFileAgainLabel = (system: string): string => `Withdrawn in ${system}, file again`;
 
-export type ParkedWriteRecord = Readonly<{ record: string; system: string; act: "Submit" | "Save" | "Import"; check: string; again: string; savedStaysParked?: true;
+export type ParkedWriteRecord = Readonly<{ record: string; system: string; act: "Submit" | "Save" | "Import"; check: string; again: string; savedStaysParked?: true; byHand?: string;
   id?: Readonly<{ segment: number; prefix?: string; where: (id: string) => string }> }>;
 export const PARKED_WRITE_RECORDS: Readonly<Record<string, ParkedWriteRecord>> = Object.freeze({
   "ucpath/create-termination": { record: "termination", system: "UCPath", act: "Submit", check: "Smart HR Transactions", again: "file it again",
@@ -47,7 +47,7 @@ export const PARKED_WRITE_RECORDS: Readonly<Record<string, ParkedWriteRecord>> =
     id: { segment: 1, where: id => `Smart HR Transactions for ${id}` } },
   "ucpath/submit-paypath-work-study": { record: "work-study transaction", system: "UCPath", act: "Submit", savedStaysParked: true, check: "Smart HR Transactions", again: "file it again",
     id: { segment: 1, where: id => `Smart HR Transactions for ${id}` } },
-  "ucpath/create-hire": { record: "hire", system: "UCPath", act: "Submit", check: "Smart HR Transactions", again: "file it again" },
+  "ucpath/create-hire": { record: "hire", system: "UCPath", act: "Submit", check: "Smart HR Transactions", again: "file it again", byHand: "hire the person there" },
   "ucpath/save-emergency-contact": { record: "emergency contact", system: "UCPath", act: "Save", check: "the employee's emergency contacts", again: "save it again" },
   "ucpath/save-oath-signature": { record: "Oath Signature date", system: "UCPath", act: "Save", check: "the employee's Oath Signature in Person Profile", again: "save it again" },
   "kuali/save-separation-finalization": { record: "separation document", system: "Kuali", act: "Save", check: "the separation document", again: "save it again",
@@ -58,6 +58,11 @@ export const PARKED_WRITE_RECORDS: Readonly<Record<string, ParkedWriteRecord>> =
 });
 
 export const savedRecordSystem = (taskId: string): string => PARKED_WRITE_RECORDS[taskId]?.system ?? "the target system";
+
+export const manualFinish = (taskId: string): string => {
+  const system = savedRecordSystem(taskId), byHand = PARKED_WRITE_RECORDS[taskId]?.byHand;
+  return byHand === undefined ? `Check and finish it in ${system}.` : `Check ${system}. If nothing was saved, ${byHand}.`;
+};
 
 export const finishByHand = (system: string): string => `Finish this record in ${system}, then choose ${MARK_READ_BACK_FAILED.label}.`;
 

@@ -29,7 +29,7 @@ type SubjectObservationInput = Readonly<{
   afterPrepareSpanPath: string;
 }>;
 
-function readInputPath(value: unknown, path: string, owner: string): string {
+export function readInputPath(value: unknown, path: string, owner: string): string {
   let current: unknown = value;
   for (const segment of path.split(".")) {
     if (current === null || typeof current !== "object" || !Object.hasOwn(current, segment)) {
@@ -40,7 +40,7 @@ function readInputPath(value: unknown, path: string, owner: string): string {
   return z.string().min(1).parse(current);
 }
 
-function normalizeSubjectIdentifier(
+export function normalizeSubjectIdentifier(
   identity: "eid" | "name" | "eid-and-name",
   raw: string,
   owner: string,
@@ -63,7 +63,7 @@ function normalizeSubjectIdentifier(
   );
 }
 
-function subjectBindingDigest(identifierKind: string, normalized: string): Fingerprint {
+export function subjectBindingDigest(identifierKind: string, normalized: string): Fingerprint {
   return FingerprintSchema.parse(sha256Hex(`hrauto:subject-binding:v1\0${identifierKind}\0${normalized}`));
 }
 

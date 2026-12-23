@@ -10,8 +10,8 @@ type WriteInput = z.output<typeof OnboardingReadWritePlan.input>;
 
 function hireApproval({ subject, approval: reviewed }: WriteInput) {
   const settled = subject.state === "existing-person" && subject.matchedBy === "name-dob-ssn" ? subject.person : undefined;
-  if (settled !== undefined && reviewed !== undefined) throw new Error("hire-review-answer-unexpected");
-  const approval = reviewed ?? (settled === undefined ? undefined : { decision: "existing-person" as const, emplId: settled.emplId, confirmedBy: "person-org" as const });
+  if (settled !== undefined && reviewed !== undefined && reviewed.transactionIds === undefined) throw new Error("hire-review-answer-unexpected");
+  const approval = reviewed ?? (settled === undefined ? undefined : { decision: "existing-person" as const, emplId: settled.emplId, confirmedBy: "person-org" as const, transactionIds: undefined });
   if (approval === undefined) throw new Error("hire-review-answer-missing");
   return approval;
 }
@@ -37,7 +37,8 @@ function approvedHire(data: WriteInput) {
   if (choices.newHire ? lookup.state !== "checked" : lookup.state !== "not-required" || lookup.subjectState !== subject.state) throw new Error("i9-skip-source-disagrees");
   const person = approvedPerson(approval, choices, match);
   const hire = UcpathHireQuerySchema.parse({ mode: approval.decision === "new-hire" ? "new-hire" : "rehire", employee,
-    expectedName: person?.name ?? `${employee.firstName} ${employee.lastName}`, emplId: person?.emplId ?? null });
+    expectedName: person?.name ?? `${employee.firstName} ${employee.lastName}`, emplId: person?.emplId ?? null,
+    ...approval.transactionIds === undefined ? {} : { reviewedTransactionIds: approval.transactionIds } });
   return { hire, person };
 }
 

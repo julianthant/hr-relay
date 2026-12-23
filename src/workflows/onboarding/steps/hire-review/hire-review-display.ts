@@ -9,7 +9,7 @@ export const HIRE_REVIEW_MANUAL: StepManualDeclaration = {
     { key: "emplId", label: "Reviewed employee ID", kind: "eid", optional: true, withheld: true, requiredWhen: { field: "decision", equals: "Existing person" } },
   ] },
   produces: {},
-  skips: ["hire-findings", ONBOARDING_WRITE_REVIEW_GATE],
+  skips: ["hire-findings", "other-hires", ONBOARDING_WRITE_REVIEW_GATE],
   skipsGatesAndTransactions: true,
 };
 export const HIRE_REVIEW_STEP = Object.freeze({ ...defineWorkflowStep({ key: "hire-review", label: "Review UCPath hire findings" }), system: "ucpath" as const,
@@ -28,7 +28,7 @@ export const HIRE_REVIEW_STEP = Object.freeze({ ...defineWorkflowStep({ key: "hi
         id: "smart-hr-findings",
         title: "SS Smart HR transaction search",
         mode: "Read only",
-        nodeIds: ["hire-findings", "hire-review"],
+        nodeIds: ["hire-findings", "other-hires", "hire-review"],
         lines: [
           { id: "read-findings", kind: "read", text: "Read complete UCPath transaction findings for the proposed hire.", nodeIds: ["hire-findings"] },
           { id: "approve-path", kind: "action", text: "Review the findings and approve the new or existing person hire path.", nodeIds: ["hire-review"] }

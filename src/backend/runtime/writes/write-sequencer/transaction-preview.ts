@@ -13,6 +13,7 @@ import type { AnyTask, BrowserDriver } from "../../../../workflow-kit/task.js";
 import { descriptorRuntimeNodes } from "../../../../workflow-kit/workflow.js";
 import type { z } from "zod";
 import { rethrowIfOwnerLost } from "../../../runs/lifecycle/run-record-service.js";
+import { refuseOpenSubjectWrite } from "./open-subject-write.js";
 import { unresolvedSaveRefusal, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import type { RuntimeProbeVerdict } from "../idempotency-probe.js";
 import { parseMatchingProof, type createTransactionProbe } from "./transaction-probe.js";
@@ -94,6 +95,7 @@ function readPreviewState(deps: PreviewDeps, services: PreviewServices, input: P
   const key = IdempotencyKeySchema.parse(keyRaw);
   const keyDigest = deriveIdempotencyKeyDigest(system, key);
   services.requireCurrentPermanentKey({ commitContract, commitInput, system, key, protectedTransaction: hasProtectedTransactionInput(context.run), runId: envelope.runId });
+  refuseOpenSubjectWrite(deps.authority.authority, { commitContract, commitInput, system, key, runId: envelope.runId });
   const source = envelope.sourceBound;
   const repeatBindings = source?.protectedBindings ?? retainedRunProtectedBindings(context.run);
   const consent = source?.warnings.filter((warning) => warning.nodeId === node.id && warning.taskId === commitContract.id

@@ -15,6 +15,7 @@ import { savedRecordSystem } from "../../../runs/decisions/decision-catalog.js";
 import { readRunCheckpoint } from "../../../storage/sqlite/run-continuation.js";
 import { currentBuildId } from "../../build-id.js";
 import { RunCancellationRequestedError } from "../../execution/run-execution-outcome.js";
+import { refuseOpenSubjectWrite } from "./open-subject-write.js";
 import { requestedParkedWriteRecheck, unresolvedSaveRefusal, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { decideDurableIntent } from "../../policies/durable-intent.js";
 import type { recoverOwnIntent } from "./inline-write-recovery.js";
@@ -377,6 +378,7 @@ export async function admitTransaction(deps: AdmissionDeps, ports: AdmissionPort
   }
   requireNoDriftedUnresolvedAttempt(deps, input, keyDigest);
   assertOccurrenceConsent(deps, input, identity);
+  if (replay === undefined) refuseOpenSubjectWrite(deps.authority.authority, { commitContract, commitInput, system, key, runId: envelope.runId });
   if (replay !== undefined) {
     return completed(await ports.settledWriteReuse.replaySettledCheckpoint({
       context, commitContract, commitInput, stored: replay, envelope, system, key, keyDigest,

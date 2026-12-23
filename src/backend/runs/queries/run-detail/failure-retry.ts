@@ -7,14 +7,14 @@ import type { RunRecord } from "../../../../models/run/record.js";
 import type { FailureRecord } from "../../../../models/trust/failure.js";
 import { LocalDateSchema } from "../../../../rules/identity/ids.js";
 import { finishedEmergencyContactFilingAncestors } from "../../../storage/sqlite/emergency-contact-filing-retry.js";
-import { savedRecordSystem } from "../../decisions/decision-catalog.js";
+import { manualFinish, PARKED_WRITE_RECORDS } from "../../decisions/decision-catalog.js";
 import { ocrChildRetryAvailable } from "../../lifecycle/ocr-review-authority.js";
 import type { RunDetailQueryDeps } from "../run-detail-types.js";
 import { aggregateMemberRetryAvailable } from "../run-retry.js";
 import { hasRunDescriptorDrift } from "../run-timeline-compatibility.js";
 
 export type EarlierSave = Readonly<{ sentence: string; run?: RunDecisionWire["earlierRun"] }>
-  & (Readonly<{ state: "waiting" | "settled" }> | Readonly<{ state: "ended"; system: string }>);
+  & (Readonly<{ state: "waiting" | "settled" }> | Readonly<{ state: "ended"; next: string }>);
 
 export function earlierSaveOf(deps: RunDetailQueryDeps, failure: FailureRecord): EarlierSave | undefined {
   const { canonical } = deps;
@@ -28,16 +28,18 @@ export function earlierSaveOf(deps: RunDetailQueryDeps, failure: FailureRecord):
     const earlier = source.state === "present" && source.disposition === "live" ? source.run : undefined;
     const run = earlier === undefined ? undefined
       : { runId: earlier.envelope.runId, day: LocalDateSchema.parse(searchPartitionDay(new Date(earlier.envelope.enqueuedAt))) };
-    if (save.status !== "parked") return { sentence, state: "settled", run };
-    return earlier === undefined || earlier.lifecycle.state === "terminal"
-      ? { sentence, state: "ended", system: savedRecordSystem(save.taskId), run }
+    const blocks = save.status === "parked"
+      || (save.status === "attempting" || save.status === "retryable") && PARKED_WRITE_RECORDS[save.taskId]?.byHand !== undefined;
+    if (!blocks) return { sentence, state: "settled", run };
+    return save.status === "retryable" || earlier === undefined || earlier.lifecycle.state === "terminal"
+      ? { sentence, state: "ended", next: manualFinish(save.taskId), run }
       : { sentence, state: "waiting", run };
   });
 }
 
 export function earlierSaveContext(earlier: EarlierSave, failure: Pick<FailureDetailWire, "retry" | "writeState">): string {
   const answer = failure.retry === undefined ? "Answer the save in that run." : "Answer the save in that run, then retry.";
-  const next = earlier.state === "ended" ? `Check and finish it in ${earlier.system}.` : answer;
+  const next = earlier.state === "ended" ? earlier.next : answer;
   const saved = failure.writeState === "committed" || failure.writeState === "verified" ? "Another change was already saved." : undefined;
   return [earlier.sentence, earlier.state === "settled" ? undefined : next, saved].filter(part => part !== undefined).join(" ");
 }
