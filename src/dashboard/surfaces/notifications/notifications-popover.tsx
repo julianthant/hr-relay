@@ -1,4 +1,4 @@
-import { Bell, CheckCheck, Trash2 } from "lucide-react";
+import { Bell, CheckCheck, Icon, Trash2, type IconNode } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { EmptyState, IconButton, Popover, PopoverContent, PopoverTrigger, SegmentedChoice, Skeleton, Tooltip } from "../../ds/ui.js";
 import { dsFocus, dsIcon } from "../../ds/theme/tokens.js";
@@ -92,8 +92,14 @@ function NoticeList({ state, all, items, show, handlers }: Readonly<{
   return noticeSections(items).map(section => <NoticeGroup key={section.label} section={section} handlers={handlers} />);
 }
 
+const OPEN_BELL: IconNode = [
+  ["path", { key: "clapper", d: "M10.268 21a2 2 0 0 0 3.464 0" }],
+  ["path", { key: "outline", d: "M11.68 2.009A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673c-.824-.85-1.678-1.731-2.21-3.348" }],
+  ["circle", { key: "dot", className: "notice-bell-dot", cx: 19.5, cy: 4.5, r: 4.5 }],
+];
+
 function BellIcon({ unread }: Readonly<{ unread: number }>) {
-  return <><Bell aria-hidden className="size-4" />{unread > 0 && <span aria-hidden className="notice-bell-dot" />}</>;
+  return unread > 0 ? <Icon iconNode={OPEN_BELL} aria-hidden className="size-4" /> : <Bell aria-hidden className="size-4" />;
 }
 
 type NotificationsView = Readonly<{ open: boolean; onOpenChange: (open: boolean) => void; show: NotificationsShow; onShow: (show: NotificationsShow) => void }>;
