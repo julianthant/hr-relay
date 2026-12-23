@@ -235,6 +235,25 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
     message: "File this as Emergency Contact. Skip OnBase.", approvalMode: "full-access", provider: [start(1)], check: asksForPdfs,
   }],
 }, {
+  name: "Do it with a corrected PDF waits for review of the new file",
+  budget: { largestRequest: 2400, total: 11000 },
+  pdfRoster: "saved",
+  turns: [{
+    message: "File this as Emergency Contact. Skip OnBase.", uploads: [old], provider: [start(1), "Ready for review."],
+    check(observation) { assert.match(JSON.stringify(parts(observation)), /old\.pdf.*Reply yes to start this run/u); },
+  }, {
+    message: "do it", uploads: [second], provider: [start(1)], check: asksForWorkflow,
+  }, {
+    message: "File this as Emergency Contact. Skip OnBase.",
+    provider: [{ tool: start(1).tool, args: { ...start(1).args, entries: ["[[A2.g1]]"] } }, "Ready for review."],
+    check(observation) {
+      const proposal = JSON.stringify(parts(observation));
+      assert.match(proposal, /scan-2\.pdf.*Reply yes to start this run/u);
+      assert.doesNotMatch(proposal, /old\.pdf/u);
+      assert.equal(observation.proposalStarts, 0);
+    },
+  }, { message: "yes", provider: [], check: started(1) }],
+}, {
   name: "A yes that lost its corrected PDF files nothing and closes the open proposal",
   budget: { largestRequest: 1900, total: 7200 },
   pdfRoster: "saved",
@@ -246,8 +265,9 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   }, {
     message: "yes", provider: [start(1)], check: asksForPdfs,
   }],
-}, {
-  name: "Include them anyway sent with a file that was left out proposes nothing and closes the open proposal",
+}, ...[false, true].map(leftOut => ({
+  name: leftOut ? "Include them anyway sent with a file that was left out proposes nothing and closes the open proposal"
+    : "Include them anyway with an attachment closes the open proposal without including duplicates",
   budget: { largestRequest: 1600, total: 4800 },
   guard: { previous: [["4502", { state: "terminal", outcome: "done", endedAt: "2026-10-12T12:00:00.000Z" }]] },
   turns: [{
@@ -258,7 +278,8 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
       assert.equal(observation.proposalStarts, 0);
     },
   }, {
-    message: "Include them anyway", attachmentsLeftOut: true, provider: ["Which documents should I include?"],
+    message: "Include them anyway", provider: ["Which documents should I include?"],
+    ...(leftOut ? { attachmentsLeftOut: true as const } : { uploads: [{ name: "note.txt", mediaType: "text/plain", bytes: async () => new TextEncoder().encode("Correction") }] }),
     check(observation) {
       assert.deepEqual(parts(observation), [{ kind: "text", runs: [{ kind: "plain", text: "Which documents should I include?" }] }]);
       assert.equal(observation.proposalStarts, 0);
@@ -267,4 +288,4 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
     message: "yes", provider: ["There is no open proposal."],
     check(observation) { assert.equal(observation.proposalStarts, 0); },
   }],
-}];
+} satisfies AssistantScenario))];

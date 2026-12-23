@@ -260,4 +260,31 @@ export const chainScenarios: readonly AssistantScenario[] = [{
       assert.equal(observation.proposalStarts, 2);
     },
   }],
-}, ...chainExecutionScenarios];
+}, ...[false, true].map(leftOut => ({
+  name: leftOut ? "Retry asks again after a corrected PDF was left out" : "Retry asks again after a corrected PDF arrived",
+  chain: true,
+  budget: { largestRequest: 3000, total: 6000 },
+  turns: [{
+    message: "Start a dry run for 4502, then look up a person, then file the attached Emergency Contact form.",
+    pdfs: [completedPdf],
+    provider: [plan(separation("4502"), lookup(first), { ...pdfBatch, entries: ["[[A1.g1]]"] })],
+    check(observation) { assert.deepEqual(states(observation), ["waiting-for-yes", "pending", "waiting-for-yes"]); },
+  }, {
+    message: "yes", provider: [], failLookup: first,
+    check(observation) {
+      assert.deepEqual(states(observation), ["done", "failed", "skipped"]);
+      assert.equal(observation.proposalStarts, 1);
+    },
+  }, {
+    message: "Here is the correction.", provider: ["Noted."],
+    ...(leftOut ? { attachmentsLeftOut: true as const } : { pdfs: [refusedPdf] }),
+    check(observation) { assert.equal(observation.proposalStarts, 1); },
+  }, {
+    message: "Retry", provider: [],
+    check(observation) {
+      assert.equal(observation.proposalStarts, 1);
+      assert.deepEqual(states(observation), ["done", "done", leftOut ? "failed" : "waiting-for-yes"]);
+      if (!leftOut) assert.match(JSON.stringify(reply(observation)), /form\.pdf.*Reply yes/u);
+    },
+  }],
+} satisfies AssistantScenario)), ...chainExecutionScenarios];
