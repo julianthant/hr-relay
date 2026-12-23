@@ -12,10 +12,13 @@ import type { IntakeStep } from "./intake-stage-model.js";
 
 type Recovery = Readonly<{ busy: boolean; waiting: boolean; onCheck: (() => void) | undefined; onReload: () => void }>;
 
+function awaitsAnswer(problem: CommandProblem | null): boolean {
+  return problem !== null && (problem.kind === "lost-reply" || problem.kind === "unverified");
+}
+
 function ProblemNotice({ problem, recovery }: Readonly<{ problem: CommandProblem | null; recovery: Recovery }>) {
   if (recovery.waiting) return <div><Button size="sm" variant="secondary" disabled>{INTAKE_STATUS_COPY.check}</Button></div>;
-  const awaitingResult = problem?.kind === "lost-reply" || problem?.kind === "unverified";
-  const shown: CommandProblem | null = recovery.onCheck !== undefined && !awaitingResult ? { kind: "unverified", message: "" } : problem;
+  const shown: CommandProblem | null = recovery.onCheck !== undefined && !awaitsAnswer(problem) ? { kind: "unverified", message: "" } : problem;
   if (shown === null) return null;
   const view = intakeProblemView(shown);
   const run = view.action === "check" ? recovery.onCheck : recovery.onReload;
@@ -30,7 +33,7 @@ export function IntakeCommandStatus({ problem, pending, reloading, readFailed, c
   problem: CommandProblem | null; pending: string | null; reloading: boolean; readFailed: boolean; checkPending: boolean;
   onCheck: (() => void) | undefined; onReload: () => void;
 }>) {
-  const waiting = checkPending && (pending === null || (problem?.kind !== "lost-reply" && problem?.kind !== "unverified"));
+  const waiting = checkPending && (pending === null || !awaitsAnswer(problem));
   const statusPending = pending ?? (checkPending ? "check" : null);
   const announcement = intakeStatusAnnouncement(statusPending, readFailed, reloading);
   const quiet = !readFailed && !reloading && !checkPending && problem === null && onCheck === undefined;
@@ -55,7 +58,7 @@ type FooterProps = Readonly<{
 
 function CheckButton({ session, busy, pending, actions }: FooterProps) {
   const blocked = session.headerRowIndex === null || (session.bindings.length === 0 && session.constants.length === 0);
-  return <Button variant="primary" loading={pending === "validate"} disabled={busy || blocked} onClick={actions.onValidate}>Check rows</Button>;
+  return <Button data-intake-check="" variant="primary" loading={pending === "validate"} disabled={busy || blocked} onClick={actions.onValidate}>Check rows</Button>;
 }
 
 function sentence(blockers: readonly string[]): string {
@@ -91,14 +94,18 @@ function RowsFooter(props: FooterProps) {
   </DialogFooter>;
 }
 
+function startBlockers(session: IntakeSessionWire, review: RejectionReviewEligibility): string[] {
+  const open = intakeReadinessBlockers(session);
+  return open.length === 0 && review.kind === "required" && !review.reviewed ? [INTAKE_REVIEW_COPY.unresolvedBlocker] : open;
+}
+
 function StartFooter({ session, busy, pending, review, choices, actions }: FooterProps) {
   const { validation, rerun, reviewBinding } = session;
   const { confirmed } = choices;
   if (session.reservedManifestId === undefined) return <DialogFooter meta={readyText(session)}><Button onClick={actions.onClose}>Close</Button></DialogFooter>;
-  const open = intakeReadinessBlockers(session);
-  const blockers = open.length === 0 && review.kind === "required" && !review.reviewed ? [INTAKE_REVIEW_COPY.unresolvedBlocker] : open;
+  const blockers = startBlockers(session, review);
   const blocked = blockers.length > 0;
-  return <DialogFooter meta={sentence(blockers) || readyText(session)}>
+  return <DialogFooter meta={sentence(blockers.filter(blocker => blocker !== INTAKE_REVIEW_COPY.uncheckedBlocker)) || readyText(session)}>
     {reviewBinding !== undefined && <Checkbox checked={confirmed.checked} disabled={busy || blocked}
       label={rerun === undefined ? "I confirm this reviewed plan" : `I confirm the comparison with the import from ${formatDayTime(rerun.createdAt)}`}
       onCheckedChange={next => confirmed.onChange(next === true)} />}

@@ -96,13 +96,18 @@ function focusLost(): boolean {
   return !canRestoreFocus(document.activeElement);
 }
 
+function checkRowsAgain(holder: HTMLElement, trigger: Element | null): Element | null {
+  const check = "[data-intake-check]";
+  return trigger?.matches(check) === true ? holder.parentElement?.querySelector(check) ?? null : null;
+}
+
 function settleFocus(holder: HTMLElement, trigger: Element | null): void {
   if (!holder.isConnected || (document.activeElement !== holder && !focusLost())) return;
   if (holder.querySelector("[data-intake-problem]") !== null || holder.querySelector('[role="status"]')?.textContent) {
     if (focusLost()) holder.focus();
     return;
   }
-  if (trigger !== holder && canRestoreFocus(trigger)) trigger.focus();
+  [trigger === holder ? null : trigger, checkRowsAgain(holder, trigger)].find(canRestoreFocus)?.focus();
   if (document.activeElement === holder || focusLost()) {
     holder.parentElement?.querySelector<HTMLElement>('[aria-current="step"] button')?.focus();
   }
