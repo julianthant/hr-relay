@@ -22,7 +22,30 @@ function corrected(prefill?: string) {
     } });
 }
 
+const earlierRun = { runId: "00000000-0000-4000-8000-000000000009", day: "2026-11-07" };
+const waiting = { sentence: "An earlier run may already have saved this record.", state: "waiting" as const, run: earlierRun };
+const EARLIER = { waiting, ended: { ...waiting, state: "ended" as const, system: "UCPath" } };
+
 describe("failureDecision", () => {
+  it.each([
+    ["committed", "waiting", "Answer the save in that run. This run saved another change but did not confirm it."],
+    ["committed", "ended", "Check and finish it in UCPath. This run saved another change but did not confirm it."],
+    ["verified", "waiting", "Answer the save in that run. This run saved another change."],
+    ["verified", "ended", "Check and finish it in UCPath. This run saved another change."],
+  ] as const)("keeps the earlier run apart from the run's own %s save when the earlier run is %s", (writeState, state, next) => {
+    const decision = failureDecision(FailureDetailWireSchema.parse({ ...base, ...capable, writeState }), EARLIER[state]);
+    assert.equal(decision.type, "failed-after-write");
+    assert.equal(decision.context, `${waiting.sentence} ${next}`);
+    assert.deepEqual(decision.earlierRun, earlierRun);
+    assert.deepEqual(decision.options.map(({ id }) => id), ["mark-as-failed"]);
+  });
+
+  it("asks for the answer without a retry when no Retry step is served", () => {
+    const decision = failureDecision(base, waiting);
+    assert.equal(decision.context, `${waiting.sentence} Answer the save in that run.`);
+    assert.deepEqual(decision.options, []);
+  });
+
   it("serves a correction as D10: the start plan with the declared field, then the plain retry", () => {
     const decision = failureDecision(corrected());
     assert.equal(decision.type, "correct-value");

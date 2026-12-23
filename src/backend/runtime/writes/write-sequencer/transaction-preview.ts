@@ -13,11 +13,11 @@ import type { AnyTask, BrowserDriver } from "../../../../workflow-kit/task.js";
 import { descriptorRuntimeNodes } from "../../../../workflow-kit/workflow.js";
 import type { z } from "zod";
 import { rethrowIfOwnerLost } from "../../../runs/lifecycle/run-record-service.js";
-import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
+import { unresolvedSaveRefusal, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import type { RuntimeProbeVerdict } from "../idempotency-probe.js";
 import { parseMatchingProof, type createTransactionProbe } from "./transaction-probe.js";
 import type { createTransactionTaskSteps } from "./transaction-task-steps.js";
-import { authorityReason, unresolvedSaveRefusal } from "./write-failure.js";
+import { authorityReason } from "./write-failure.js";
 import type { TransactionSessionHost, WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import { observeStagedSubject, stageWritePage } from "./write-staging.js";
 

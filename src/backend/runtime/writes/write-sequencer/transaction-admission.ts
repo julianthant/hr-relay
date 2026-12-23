@@ -14,12 +14,11 @@ import { TaskError } from "../../../../workflow-kit/errors.js";
 import { readRunCheckpoint } from "../../../storage/sqlite/run-continuation.js";
 import { currentBuildId } from "../../build-id.js";
 import { RunCancellationRequestedError } from "../../execution/run-execution-outcome.js";
-import { requestedParkedWriteRecheck, type WriteSequencerContext } from "../../execution/run-execution-write.js";
+import { requestedParkedWriteRecheck, unresolvedSaveRefusal, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { decideDurableIntent } from "../../policies/durable-intent.js";
 import type { recoverOwnIntent } from "./inline-write-recovery.js";
 import { validateSettledCheckpoint, type createSettledWriteReuse } from "./settled-write-reuse.js";
 import { parseMatchingProof, type createTransactionProbe } from "./transaction-probe.js";
-import { unresolvedSaveRefusal } from "./write-failure.js";
 import { settleProvedAbsence, type WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import type { createWriteSettlement } from "./write-settlement.js";
 

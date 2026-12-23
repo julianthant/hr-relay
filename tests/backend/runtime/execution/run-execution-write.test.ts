@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { unresolvedSaveRefusal } from "../../../../../src/backend/runtime/writes/write-sequencer/write-failure.js";
-import { WriteIntentRecordSchema, deriveWriteAuthorityReason } from "../../../../../src/rules/write-safety/write-safety.js";
-import { TaskError } from "../../../../../src/workflow-kit/errors.js";
-import { WRITE_FIXTURE_RUN_ID, WriteFixtureCommit } from "../../../../support/fixtures/write-sequencer-contracts.js";
-import { attemptingIntentFixture } from "../../../../support/helpers/backend/write-sequencer-intent.js";
+import { unresolvedSaveRefusal } from "../../../../src/backend/runtime/execution/run-execution-write.js";
+import { WriteIntentRecordSchema, deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-safety.js";
+import { TaskError } from "../../../../src/workflow-kit/errors.js";
+import { WRITE_FIXTURE_RUN_ID, WriteFixtureCommit } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { attemptingIntentFixture } from "../../../support/helpers/backend/write-sequencer-intent.js";
 
 const attempting = WriteIntentRecordSchema.parse(attemptingIntentFixture(WRITE_FIXTURE_RUN_ID).intent);
 const parked = WriteIntentRecordSchema.parse({ ...attempting, status: "parked", parkedCode: "unknown", message: "Synthetic unknown",

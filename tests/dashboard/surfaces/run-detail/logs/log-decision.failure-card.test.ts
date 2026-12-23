@@ -76,7 +76,7 @@ it("shows the earlier save, links its run and offers no Retry step when none is 
 
 it("draws no link for a decision served without an earlier run", async () => {
   const { host, done } = await mount({ ...base, served: retry });
-  try { assert.equal(host.querySelector("a"), null); } finally { await done(); }
+  try { assert.equal(host.querySelector("a") === null, true); } finally { await done(); }
 });
 
 it("leaves out the rows the backend does not serve", async () => {

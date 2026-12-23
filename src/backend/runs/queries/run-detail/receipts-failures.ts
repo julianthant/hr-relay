@@ -23,7 +23,7 @@ import { availableSections, runWorkflowAvailable } from "./availability.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/projection.js";
 import { failureDetailWire } from "./failure-evidence.js";
 import { failureDisplayFacts } from "./failure-progress.js";
-import { earlierSaveOf, failureRetry, type EarlierSave } from "./failure-retry.js";
+import { earlierSaveContext, earlierSaveOf, failureRetry, type EarlierSave } from "./failure-retry.js";
 
 export type ReceiptFailureSection = "receipt" | "failure";
 
@@ -94,7 +94,7 @@ function failureSection(deps: RunDetailQueryDeps, runId: string, authority: RunR
       trust,
       { protectedInput: retainedRunProtectedBindings(authority).length > 0, captures: deps.captures },
     ), display: failureDisplayFacts(deps, authority, failure, event === undefined ? records : records.filter(record => record.cursor < event.cursor)),
-    retry: "recovery" in recovery || earlierSave?.retryable === false ? undefined : failureRetry(deps, authority, failure),
+    retry: "recovery" in recovery || earlierSave?.state === "ended" ? undefined : failureRetry(deps, authority, failure),
   }), readStoredRunWorkflow(deps, authority)));
   return RunDetailSectionResponseSchema.parse({
     section: "failure",
@@ -134,12 +134,13 @@ export function failureDecision(failure: FailureDetailWire, earlierSave?: Earlie
       { id: "check-again", send: { via: "action", actionKey: retry.key }, ...(retry.kind === "command" && retry.confirm !== undefined ? { confirm: retry.confirm } : {}) },
     ]);
   }
+  const earlier = earlierSave === undefined ? {} : { context: earlierSaveContext(earlierSave, failure), earlierRun: earlierSave.run };
   if (failure.writeState === "committed" || failure.writeState === "verified") {
-    return projectDecision("failed-after-write", resolvable ? [{ id: "mark-as-failed", send: annotate }] : []);
+    return projectDecision("failed-after-write", resolvable ? [{ id: "mark-as-failed", send: annotate }] : [], earlier);
   }
   return projectDecision("failed-retryable", failure.retry === undefined ? []
     : [{ id: "retry", send: { via: "action", actionKey: failure.retry.key }, ...(earlierSave === undefined ? {} : { hint: "This run saved nothing." }) }],
-  earlierSave === undefined ? {} : { context: earlierSave.context, earlierRun: earlierSave.run });
+  earlier);
 }
 
 export function failureRecovery(deps: RunDetailQueryDeps, run: RunRecord, failure: FailureRecord): object {

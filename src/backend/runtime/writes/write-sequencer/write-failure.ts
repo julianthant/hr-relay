@@ -4,7 +4,6 @@ import type { RunRecord } from "../../../../models/run/record.js";
 import { retainedRunProtectedBindings, valueFreeProtectedData } from "../../../../models/write-safety/protected-input.js";
 import { sanitizeDebugText } from "../../../../rules/redaction/redaction.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
-import { TaskError } from "../../../../workflow-kit/errors.js";
 import { deriveWriteAuthorityReason, type WriteAuthorityReason, type WriteAuthorityReasonCode, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import type { WriteIntentParkCode } from "../../../storage/sqlite/write-commit-contracts.js";
 
@@ -18,14 +17,6 @@ export function requireMatchingProof(
   if ((intent !== undefined && intent.taskId !== commitContract.id) || Reflect.apply(matches, undefined, [commitInput, proof]) !== true) {
     throw new Error(`${commitContract.id} retained proof does not match the current request`);
   }
-}
-
-export function unresolvedSaveRefusal(
-  { taskId, runId }: Readonly<{ taskId: AnyCommitTaskContract["id"]; runId: string }>, saves: readonly WriteIntentRecord[], message: string,
-): Error {
-  const earlier = saves.find(save => save.status === "parked" && save.runId !== runId);
-  return earlier === undefined ? new Error(message)
-    : new TaskError(taskId, "EARLIER_SAVE_UNRESOLVED", message, { earlierWriteIntentId: earlier.writeIntentId });
 }
 
 export function authorityExceptionDetail(error: unknown): string {
