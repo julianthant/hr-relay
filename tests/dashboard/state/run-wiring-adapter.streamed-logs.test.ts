@@ -142,7 +142,10 @@ describe("served Logs wiring", () => {
       workflow: { ...same, row: { ...same.row, workflowId: WorkflowIdSchema.parse("separations") } } };
     const nextBinding = other === "operator" ? { ...h.binding, scope: { ...h.binding.scope, actorId: "other-operator" } } : h.binding;
     let current: ReturnType<typeof useRunWiring> | undefined;
-    function Probe({ selected, binding }: { selected: LogSelection; binding: DashboardCommandBinding }) { current = useRunWiring(client, selected, binding); return null; }
+    function Probe({ selected, binding }: { selected: LogSelection; binding: DashboardCommandBinding }) {
+      current = useRunWiring(client, selected, binding);
+      return null;
+    }
     await serveRows(rows, servedRun, RUN);
     const root = await mount(createElement(Probe, { selected: same, binding: h.binding }));
     assert.equal(typeof current?.onDecision, "function");

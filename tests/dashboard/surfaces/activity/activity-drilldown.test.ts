@@ -84,7 +84,8 @@ beforeEach_m0(_beforeEachFixture0);
 afterEach_m0(_afterEachFixture1);
 
   it_m0.each([['the sample report', false], ['a served refusal', true]] as const)('offers no Retry for a page outside the result in %s, and keeps it for other failures', async (_source, served) => {
-    const host = document.createElement('div'); document.body.append(host);
+    const host = document.createElement('div');
+    document.body.append(host);
     const root = createRoot_m0(host);
     const failure = (code: string) => browseFailure(new DashboardClientError({ kind: 'http', status: 409, code, message: 'Synthetic refusal' }));
     const show = async (selection: ActivityBrowse_m0, code: string) => {
@@ -97,7 +98,10 @@ afterEach_m0(_afterEachFixture1);
         ['This page is unavailable. Return to Analytics and choose a total.', []]);
       assert_m0.deepEqual(await show({ metric: 'completed', page: 0, run: 'nowhere' }, 'ACTIVITY_POPULATION_RUN_UNAVAILABLE'),
         ['This run is not part of the selected Analytics result.', ['Retry']]);
-    } finally { await act_m0(async () => root.unmount()); host.remove(); }
+    } finally {
+      await act_m0(async () => root.unmount());
+      host.remove();
+    }
   });
 
   it_m0('names the chosen workflow and only repeats facts that vary within the selected scope', async () => {
