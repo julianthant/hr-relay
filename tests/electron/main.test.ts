@@ -229,6 +229,7 @@ it.each([
     expect(app.exit).toHaveBeenCalledExactlyOnceWith(0);
   });
   expect(question).toHaveBeenCalledOnce();
+  expect(child.send).toHaveBeenCalledTimes(stops);
 });
 
 it("pauses the backend group only at the force deadline and reports an unavailable browser census", async () => {
