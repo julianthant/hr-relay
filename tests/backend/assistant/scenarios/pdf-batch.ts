@@ -8,6 +8,7 @@ const pdf = (name: string, pageCount: number) => ({ name, mediaType: "applicatio
   for (let index = 0; index < pageCount; index++) document.addPage([100, 100]);
   return document.save();
 } });
+const old = pdf("old.pdf", 1);
 const first = pdf("scan-1.pdf", 1), second = pdf("scan-2.pdf", 2);
 const scans = [first, second, ...Array.from({ length: 8 }, (_, index) => pdf(`scan-${String(index + 3)}.pdf`, index + 3))];
 const start = (count: number) => ({ tool: "propose_workflow_start", args: { workflow: "emergency-contact", dryRun: false,
@@ -36,9 +37,15 @@ function asksForOnbase(observation: Observation) {
   assert.equal(observation.proposalStarts, 0);
 }
 
+function asksForPdfs(observation: Observation) {
+  assert.deepEqual(parts(observation), [{ kind: "text", runs: [{ kind: "plain", text: "Attach the PDFs to start Emergency Contact." }] }]);
+  assert.equal(observation.proposalStarts, 0);
+  assert.equal(observation.sessionStarts, 0);
+  assert.doesNotMatch(JSON.stringify(observation.requests), /"input_file"/u);
+}
+
 const lookup = { tool: "propose_workflow_start", args: { workflow: "person-lookup", entries: ["[[E1.g1]]"], dryRun: false } };
 
-// GitHub Actions request sizes plus 10%, rounded up.
 export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   name: "A ten-PDF Emergency Contact batch starts once and an eleventh attachment is refused at send",
   budget: { largestRequest: 4894, total: 9645 },
@@ -210,5 +217,54 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
       assert.deepEqual(parts(observation), [{ kind: "text", runs: [{ kind: "plain", text: "Emergency Contact accepts PDF attachments only." }] }]);
       assert.equal(observation.proposalStarts, 0);
     },
+  }],
+}, {
+  name: "A message that lost its PDF never falls back to an earlier PDF, also with Full access",
+  budget: { largestRequest: 1800, total: 5400 },
+  pdfRoster: "saved",
+  turns: [{
+    message: "Keep this form for later.", uploads: [first], provider: ["I see the PDF."],
+    check(observation) {
+      assert.equal(observation.proposalStarts, 0);
+      assert.match(JSON.stringify(observation.requests), /"input_file"/u);
+    },
+  }, {
+    message: "File this as Emergency Contact. Skip OnBase.", attachmentsLeftOut: true, repeatSend: true, approvalMode: "full-access", fullAccess: true,
+    provider: [start(1)], check: asksForPdfs,
+  }, {
+    message: "File this as Emergency Contact. Skip OnBase.", approvalMode: "full-access", provider: [start(1)], check: asksForPdfs,
+  }],
+}, {
+  name: "A yes that lost its corrected PDF files nothing and closes the open proposal",
+  budget: { largestRequest: 1900, total: 7200 },
+  pdfRoster: "saved",
+  turns: [{
+    message: "File this as Emergency Contact. Skip OnBase.", uploads: [old], provider: [start(1), "Ready for review."],
+    check(observation) { assert.match(JSON.stringify(parts(observation)), /old\.pdf.*Reply yes to start this run/u); },
+  }, {
+    message: "do it", attachmentsLeftOut: true, repeatSend: true, provider: [start(1)], check: asksForPdfs,
+  }, {
+    message: "yes", provider: [start(1)], check: asksForPdfs,
+  }],
+}, {
+  name: "Include them anyway sent with a file that was left out proposes nothing and closes the open proposal",
+  budget: { largestRequest: 1600, total: 4800 },
+  guard: { previous: [["4502", { state: "terminal", outcome: "done", endedAt: "2026-10-12T12:00:00.000Z" }]] },
+  turns: [{
+    message: "Start Separations for 4502 and 4503.",
+    provider: [{ tool: "propose_workflow_start", args: { workflow: "separations", entries: ["4502", "4503"], dryRun: false } }],
+    check(observation) {
+      assert.match(JSON.stringify(parts(observation)), /4502.*Reply yes to file it/u);
+      assert.equal(observation.proposalStarts, 0);
+    },
+  }, {
+    message: "Include them anyway", attachmentsLeftOut: true, provider: ["Which documents should I include?"],
+    check(observation) {
+      assert.deepEqual(parts(observation), [{ kind: "text", runs: [{ kind: "plain", text: "Which documents should I include?" }] }]);
+      assert.equal(observation.proposalStarts, 0);
+    },
+  }, {
+    message: "yes", provider: ["There is no open proposal."],
+    check(observation) { assert.equal(observation.proposalStarts, 0); },
   }],
 }];
