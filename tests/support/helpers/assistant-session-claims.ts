@@ -39,7 +39,7 @@ export function sessionAuthorizationFixture(options: Readonly<{ fullAccess?: boo
   beforePrepare?: () => Promise<void>; beforeEffect?: () => Promise<void> }> = {}) {
   const owner = { profileId: randomUUID(), epoch: 3 }, claims = inMemorySessionClaims(), submitted: { command: CommandRequest; attribution: unknown }[] = [];
   const plans: StartPlanWire[] = [], runs = new Map<string, unknown>(), at = options.at ?? T, { beforePrepare } = options;
-  let fullAccess = options.fullAccess ?? false;
+  let fullAccess = options.fullAccess ?? false, settingsRevision = 1;
   const ports: AssistantSessionPorts = { claims, descriptors: { resolve: id => DESCRIPTORS.find(descriptor => descriptor.id === id) }, served: id => servesWorkflowRuns(workflowSources[id]),
     plans: { ...(beforePrepare === undefined ? {} : { prepare: () => beforePrepare() }), plan(input) {
       const request = input as { workflowId: StartPlanWire["workflowId"]; dryRun: boolean; submissions: unknown[] };
@@ -58,10 +58,13 @@ export function sessionAuthorizationFixture(options: Readonly<{ fullAccess?: boo
       for (const runId of runIds) runs.set(runId, personLookupQueuedRun({ runId, itemId: randomUUID() }));
       return CommandResultSchema.parse(options.result?.(command, runIds) ?? { state: "applied", commandId: command.commandId, affectedTargets: runIds.map(runId => ({ family: "run", runId })) });
     },
-    browserMode: () => "headless", fullAccessAllowed: () => fullAccess, current: options.current ?? (() => owner), clock: manualClock(new Date(at)), actorId: "local-operator" };
+    browserMode: () => "headless", fullAccessRevision: () => fullAccess ? settingsRevision : undefined, current: options.current ?? (() => owner), clock: manualClock(new Date(at)), actorId: "local-operator" };
   const authorization = createAssistantSessionAuthorization(ports);
   const start = (accepted: AssistantAcceptedTurn, workflowId: string, entries: readonly string[], { mode = "ask",
     assertCurrent = () => {} }: { mode?: AssistantApprovalMode; assertCurrent?: () => void } = {}) =>
     authorization.start(accepted, { workflowId, entries }, { approvalMode: mode, signal: new AbortController().signal, assertCurrent });
-  return { owner, claims, submitted, plans, authorization, start, setFullAccess(next: boolean) { fullAccess = next; } };
+  return { owner, claims, submitted, plans, authorization, start, setFullAccess(next: boolean) {
+    fullAccess = next;
+    settingsRevision++;
+  } };
 }

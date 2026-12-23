@@ -51,8 +51,8 @@ selected; the dialog column reads panel / fill / selected.
 | `ui-danger` | 6.0 / 6.5 / 5.7 / 5.2 | 8.1 / 7.5 / 6.8 / 6.1 | 6.8 / 6.1 / 5.3 |
 
 Use `font-ui` for interface text. It follows the platform UI sans family (San Francisco on macOS,
-then the system fallbacks). Use `font-data` for fixed-width values such as timestamps. The named
-text utilities are:
+then the system fallbacks). It is the only font: numbers, timestamps, ids and paths use it too, and
+numbers that line up add `tabular-nums` or `dsText.nums`. The named text utilities are:
 
 | Utility | Size / line height | Weight | Usage |
 |---|---:|---|---|

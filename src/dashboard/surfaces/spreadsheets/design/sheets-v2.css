@@ -19,8 +19,5 @@
 .sv2-grid tbody td[data-selected] { background: color-mix(in srgb, var(--ds-fg) 10%, transparent); }
 .sv2-grid tbody tr:hover > td[data-selected] { background: color-mix(in srgb, var(--ds-fg) 14%, transparent); }
 
-
-.sv2-tag .ds-nums { font-family: var(--ds-font-sans); }
-
 .ds-menu-item.sv2-tag-item, .ds-menu-item.sv2-tag-item[data-checked] { padding-right: 8px; }
 .sv2-tag-item [data-slot="dropdown-menu-checkbox-item-indicator"] { display: none; }
