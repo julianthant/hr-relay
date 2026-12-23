@@ -48,7 +48,7 @@ describe("hire person", () => {
     const input = { employee: hire.employee, match: { hits: [], confirmed: [], dropped: [] },
       subject: { state: "existing-person" as const, matchedBy: "name-dob-ssn" as const, person: { emplId: "10000001", name: "Fixture Hire" } } };
     const read = (findings: typeof scan) => readOtherHires(OnboardingReadOtherHires.input.parse({ ...input, findings }));
-    assert.equal(read(scan).review, "required");
-    assert.equal(read({ ...scan, rows: [] }).review, "not-required");
+    assert.equal(read(scan).review, "needed");
+    assert.equal(read({ ...scan, rows: [] }).review, "not-needed");
   });
 });

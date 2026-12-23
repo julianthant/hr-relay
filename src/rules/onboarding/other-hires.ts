@@ -7,5 +7,5 @@ export function readOtherHires({ employee, match, subject, findings }: z.output<
   const transactions = otherHireTransactions({ employee }, emplIds, findings)
     .map(({ transactionId, approvalStatus, effectiveDate, positionNumber }) => ({ transactionId, approvalStatus, effectiveDate, positionNumber }));
   const settled = subject.state === "existing-person" && subject.matchedBy !== undefined;
-  return { review: settled && transactions.length === 0 ? "not-required" : "required", transactions };
+  return { review: settled && transactions.length === 0 ? "not-needed" : "needed", transactions };
 }

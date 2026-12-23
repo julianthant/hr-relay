@@ -21,6 +21,6 @@ export function buildHireReview(author: WorkflowAuthor<typeof OnboardingInput>, 
   }));
   const approval = author.gate({ step: HIRE_REVIEW_STEP, id: ONBOARDING_WRITE_REVIEW_GATE, label: "Review transactions and approve the hire path",
     result: OnboardingWriteApprovalSchema, statusKey: "awaitingHireReview",
-    when: { kind: "equals", of: { from: "node", nodeId: "other-hires", path: "review" }, value: "required" } }, [crm.plan, ucpath.matches, ucpath.subject, i9.lookup, findings, others]);
+    when: { kind: "equals", of: { from: "node", nodeId: "other-hires", path: "review" }, value: "needed" } }, [crm.plan, ucpath.matches, ucpath.subject, i9.lookup, findings, others]);
   return { findings, approval, steps: [[HIRE_REVIEW_STEP, [findings, others, approval]]] as const };
 }

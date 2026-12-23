@@ -24,6 +24,7 @@ import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-r
 import { runWorkerLoop } from "../../../../src/backend/runtime/workers/worker-loop.js";
 import { createWriteSequencer } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import { HireEmployeeSchema } from "../../../../src/models/people/hire-employee.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { EidSchema, NodeIdSchema, WorkerIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
@@ -37,11 +38,12 @@ import { duoCeremonyGatesOver } from "../duo-ceremony-fixtures.js";
 import { ManualScheduler, recordingLogger, recordingTimelineEmitter, sessionFactoryHarness } from "../phase1f-executor-harness.js";
 
 const Input = I9ProfileTargetSchema.safeExtend({ startDate: I9StageRemoteRecord.input.shape.startDate,
-  existingProfileId: I9RecordIdsSchema.shape.profileId.optional(), concurrentEmplId: EidSchema.optional() });
+  existingProfileId: I9RecordIdsSchema.shape.profileId.optional(), concurrentEmplId: EidSchema.optional(),
+  hirePosition: HireEmployeeSchema.shape.positionNumber.optional() });
 const example = Input.parse({ ...I9_PROFILE_EXAMPLE, startDate: "09/11/2026" });
 const canonicalInput = defineCanonicalInput(Input, Input, [example]);
 function profileTarget(input: typeof example) {
-  const { startDate: _date, existingProfileId: _id, concurrentEmplId: _emplId, ...target } = input;
+  const { startDate: _date, existingProfileId: _id, concurrentEmplId: _emplId, hirePosition: _position, ...target } = input;
   return target;
 }
 const descriptorBase = {
@@ -88,7 +90,8 @@ const hireTarget = (input: typeof example, profileId: string) => {
   const { expectedName, ...person } = profileTarget(input);
   return { ...input.concurrentEmplId === undefined ? { mode: "new-hire" as const, emplId: null, profileId }
     : { mode: "rehire" as const, emplId: input.concurrentEmplId, profileId: null },
-    employee: { ...OnboardingReadHirePlan.example.employee, ...person, effectiveDate: input.startDate }, expectedName, comments: "Synthetic onboarding hire" };
+    employee: { ...OnboardingReadHirePlan.example.employee, ...person, effectiveDate: input.startDate,
+      ...input.hirePosition === undefined ? {} : { positionNumber: input.hirePosition } }, expectedName, comments: "Synthetic onboarding hire" };
 };
 const combinedDescriptor = defineWorkflowDescriptor({ ...descriptorBase, id: "onboarding-write-proof", code: "owp",
   flow: i9Flow().transaction("hire-create", {

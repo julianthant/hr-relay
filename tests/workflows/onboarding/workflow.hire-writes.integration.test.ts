@@ -354,17 +354,15 @@ describe("public onboarding write execution", () => {
     assert.equal(h.hire.events.filter(event => event === "commit:hire").length, 1);
   });
 
-  it("previews Rerun of a run cancelled after it filed a hire, warning on the filed hire only", async () => {
+  it("refuses Rerun of the hire step after a cancelled run filed the hire", async () => {
     const h = await world.executionFixture(false, { match: "unique", selectedRow: true, cancelAfterFiling: true }), root = h.start();
     await h.execution.execute(root, signal());
     const source = h.database.authority.runs.get(root.envelope.runId);
     assert.ok(source?.lifecycle.state === "terminal" && source.lifecycle.outcome === "cancelled", JSON.stringify(source?.lifecycle));
     const committed = h.database.authority.writeIntents.listByRun(root.envelope.runId).filter(intent => intent.status === "committed");
     assert.equal(committed.length, 3);
-    const plan = previewRerunWarnings(h.database.authority, h.descriptor, RerunSourceSchema.parse({ runId: source.envelope.runId,
-      expectedVersion: source.version, intent: "rerun", selectedStepKeys: h.descriptor.timeline.map(step => step.key) }));
-    assert.deepEqual(plan.warnings.map(warning => warning.writeIntentId).sort(), committed.map(intent => intent.writeIntentId).sort());
-    assert.equal(plan.warnings.filter(warning => warning.nodeId.startsWith("hire-")).length, 1);
+    assert.throws(() => previewRerunWarnings(h.database.authority, h.descriptor, RerunSourceSchema.parse({ runId: source.envelope.runId,
+      expectedVersion: source.version, intent: "rerun", selectedStepKeys: h.descriptor.timeline.map(step => step.key) })), /one-time transaction is already recorded/u);
   });
 
   it("G-T1 applies a delayed write-review decision and re-reads hire findings before previews", async () => {
