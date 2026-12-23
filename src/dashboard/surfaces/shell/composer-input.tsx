@@ -45,7 +45,7 @@ export function CapturedRows({ preview }: { preview: boolean }) {
 }
 
 type ComposerDraftControls = { port?: ComposerDraftPort; initialText?: string; onEdit?: (value: string) => void };
-type ComposerModelControls = { loading?: boolean; preference?: AssistantModelPreferenceView['preference'] };
+type ComposerModelControls = { loading?: boolean; preference?: AssistantModelPreferenceView['preference']; accountNoticeShown?: boolean };
 type ComposerSubmitControls = { onStop?: () => void; sendDisabled?: boolean; settlementKey?: string; awaitsReply?: (text: string) => boolean };
 const NO_DRAFT: ComposerDraftControls = {};
 const NO_MODEL: ComposerModelControls = {};
@@ -57,7 +57,7 @@ type ComposerInputProps = Pick<AssistantPorts, 'onAttachFile'> & {
 };
 
 export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, preview = true,
-  draft: { port, initialText = '', onEdit } = NO_DRAFT, model: { loading: modelLoading, preference: modelPreference } = NO_MODEL,
+  draft: { port, initialText = '', onEdit } = NO_DRAFT, model: { loading: modelLoading, preference: modelPreference, accountNoticeShown } = NO_MODEL,
   submission: { onStop, sendDisabled, settlementKey, awaitsReply } = NO_SUBMISSION }: ComposerInputProps) {
   const preferences = usePersonPreferences();
   const { sendShortcut, assistantFullAccess } = preferences.value;
@@ -77,7 +77,7 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, previ
     if (open) focusOnClose.current = false;
     composer.setMenu(open ? kind : null);
   }}>
-    <DropdownMenuTrigger asChild><InputGroupButton id={`hub-${kind}-trigger`} size={kind === 'approval' || kind === 'model' ? 'sm' : 'icon-sm'} aria-label={label} title={label}
+    <DropdownMenuTrigger asChild><InputGroupButton id={`hub-${kind}-trigger`} size={kind === 'model' || kind === 'approval' && approvalMode === 'full-access' ? 'sm' : 'icon-sm'} aria-label={label} title={label}
       className={kind === 'approval' && approvalMode === 'full-access' ? 'hub-full-access' : undefined}
       disabled={disabled || attaching || !preview && kind === 'approval' && modelPreference === undefined}>{trigger}</InputGroupButton></DropdownMenuTrigger>
     <DropdownMenuContent ref={composer.popup} finalFocus={() => kind === 'voice' && focusOnClose.current ? textarea.current : true} side="top" align="start"
@@ -88,6 +88,7 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, previ
   const modelMenu = () => {
     if (modelLoading) return <span className="hub-model-text"><Skeleton className="h-3.5 w-28" /></span>;
     const shown = picked ?? modelPreference, saving = picked !== undefined;
+    if (shown === undefined && accountNoticeShown) return <span className="hub-model-text" />;
     const model = preview ? ASSISTANT_MODEL : shown === undefined ? 'Model unavailable' : assistantModelLabel(shown.slug);
     const shownEffort = preview ? effort : shown && ASSISTANT_EFFORT_LABELS[shown.effort];
     const label = shownEffort === undefined ? model : `${model} · ${shownEffort}`;
@@ -113,7 +114,7 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, previ
   };
   const approvalMenu = () => {
     const { label } = ASSISTANT_APPROVALS[approvalMode];
-    return menu('approval', label, <>{approvalMode === 'full-access' ? <ShieldAlert aria-hidden /> : <Hand aria-hidden />}<span>{label}</span></>, <>
+    return menu('approval', label, <>{approvalMode === 'full-access' ? <><ShieldAlert aria-hidden /><span>{label}</span></> : <Hand aria-hidden />}</>, <>
       {menuTitle('How should Relay actions be approved?')}
       <DropdownMenuRadioGroup value={approvalMode} onValueChange={value => composer.setApprovalMode(AssistantApprovalModeSchema.parse(value))}>
         {(fullAccessAllowed ? AssistantApprovalModeSchema.options : ['ask'] as const).map(mode => menuRadio(mode, optionCopy(ASSISTANT_APPROVALS[mode].label, ASSISTANT_APPROVALS[mode].description)))}

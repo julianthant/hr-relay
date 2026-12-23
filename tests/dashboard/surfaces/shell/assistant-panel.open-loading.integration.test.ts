@@ -59,7 +59,9 @@ it("opens an empty New chat panel with a header, empty state and composer when n
     await shell.render(); await act(async () => assistantOpen.set(true)); await settle();
     const panel = shell.host.querySelector("#hub-panel-assistant"); assert.ok(panel, "the panel renders");
     assert.equal(panel.querySelector(".hub-chat-title")?.textContent, "New chat");
-    assert.match(panel.textContent ?? "", /How can I help\?/u);
+    const conversation = panel.querySelector('[role="log"]');
+    assert.equal(conversation?.textContent, "How can I help?");
+    assert.ok(conversation?.querySelector('svg[aria-hidden="true"]'), "the Relay mark renders above the question");
     assert.ok(panel.querySelector('textarea[name="message"]'), "the composer renders");
     assert.ok(panel.querySelector('[aria-label="History"]') && panel.querySelector('[aria-label="Close assistant"]'));
   } finally { await shell.close(); }

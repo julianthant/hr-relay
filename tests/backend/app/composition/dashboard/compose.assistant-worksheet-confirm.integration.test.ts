@@ -65,7 +65,7 @@ it('starts nothing for a yes that follows an unrelated message or a finished che
     assert.equal(await chat('yes'), 'Noted.');
     assert.equal(seen.checks, 0);
     assert.match(await chat(FILED), /Reply yes to start\.$/u);
-    assert.match(await chat('yes'), /^Checked 1 employees from 1 rows/u);
+    assert.match(await chat('yes'), /^Checked 1 employee from 1 row /u);
     assert.equal(await chat('yes'), 'Noted.');
     assert.equal(seen.checks, 1);
     roster.unchanged();
@@ -102,7 +102,7 @@ it('refuses a yes queued behind another message and starts nothing when it is se
     assert.deepEqual(await enqueue('yes'), { state: 'updated' });
     await settled(2);
     assert.equal(seen.checks, 0);
-    assert.doesNotMatch(JSON.stringify((await view()).messages), /Checked 1 employees/u);
+    assert.doesNotMatch(JSON.stringify((await view()).messages), /Checked 1 employee/u);
     roster.unchanged();
   });
 });

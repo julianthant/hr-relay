@@ -6,7 +6,7 @@ import type { RelayFilingEvidence } from "./onbase-filing-evidence.js";
 import { AssistantToolRefusal } from "./plugins/plugin.js";
 import { WorksheetCheckArguments } from "./plugins/sessions/index.js";
 import type { AssistantReferenceTable } from "./references.js";
-import { crossCheckNotice } from "./separations-cross-check-reply.js";
+import { counted, crossCheckNotice } from "./separations-cross-check-reply.js";
 import type { CrossCheckPorts, CrossCheckReply } from "./separations-cross-check.js";
 import { exportWorksheetCheck } from "./worksheet-check-export.js";
 import { scopedCheckQuestion, type CheckSource, type ScopedCheckDetails } from "./worksheet-check-intent.js";
@@ -80,7 +80,6 @@ function answerFollowUp(ports: WorksheetCheckPorts, { question, result }: Extrac
   return question === "export" ? exportWorksheetCheck(ports.workbooks(), result) : renderCheckFollowUp(result, question);
 }
 
-const counted = (count: number, one: string, many: string) => `${String(count)} ${count === 1 ? one : many}`;
 const CAPTURED = { sheet: "", selected: "selected ", filtered: "matching " } as const;
 function proposalText(read: CheckSubjects, kind: AssistantWorksheetScope["kind"], source: CheckSource): string {
   const captured = CAPTURED[kind], rows = counted(read.sourceRows, `${captured}row`, `${captured}rows`);
