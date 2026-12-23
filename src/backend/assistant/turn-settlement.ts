@@ -6,6 +6,7 @@ import {
   ASSISTANT_CHATS_MAX, type AssistantFailureCode,
 } from "../../models/dashboard/assistant.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
+import { AssistantToolRefusal } from "./plugins/plugin.js";
 import { canAnswerProposal } from "./typed-proposals.js";
 import { AssistantHistoryRefusal } from "../storage/sqlite/assistant-history.js";
 import { stoppedCheckReply } from "./worksheet-check-reply.js";
@@ -94,18 +95,12 @@ function recordReply(state: Settlement, outcome: Turn, replyId: string) {
   return reason;
 }
 
-const storedWithoutReply = (outcome: Turn) => "uncertain" in outcome || "carry" in outcome && !("parts" in outcome);
+export const startedSessionsText = (count: number) => `Started ${String(count)} read-only session(s)`;
 
-function currentCarry({ failure, signal }: ActiveTurn, turn: Turn): Turn {
-  if (!("carry" in turn) || "parts" in turn) return turn;
-  try { turn.assertCurrent(); }
-  catch (error) { return { reason: failure(error, signal) }; }
-  return turn;
-}
+const storedWithoutReply = (outcome: Turn) => "uncertain" in outcome || "joined" in outcome;
 
 function retainForNext(ctx: ActiveTurn, outcome: Turn, replyId: string) {
-  const { skipped, carries, conversationId, owner } = ctx;
-  if ("carry" in outcome && outcome.carry !== undefined) carries.set(conversationId, outcome.carry);
+  const { skipped, conversationId, owner } = ctx;
   const includeSkipped = "parts" in outcome ? outcome.include ?? outcome.proposal?.include : undefined;
   if (includeSkipped !== undefined) {
     const oldest = skipped.keys().next().value;
@@ -154,6 +149,15 @@ function storeTurn(state: Settlement): AssistantM1RespondEnvelope {
 }
 
 export function settleTurn(ctx: ActiveTurn, outcome: Turn) {
-  const state = settlement(ctx, currentCarry(ctx, outcome));
+  const state = settlement(ctx, outcome);
   return { usage: state.usage, envelope: storeTurn(state) };
+}
+
+export type SettledTurn = ReturnType<typeof settleTurn>;
+
+export function settleJoined(ctx: ActiveTurn, sessions: readonly AssistantReplyPart[], assertCurrent: () => void): SettledTurn {
+  const state = settlement(ctx, sessions.length === 0 ? { joined: true }
+    : { parts: [...sessions], modelText: `${startedSessionsText(sessions.length)}.`, assertCurrent });
+  if ("reason" in state.turn) throw new AssistantToolRefusal(state.turn.reason);
+  return { usage: state.usage, envelope: settle(state, state.turn) };
 }

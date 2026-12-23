@@ -20,6 +20,7 @@ import type { CheckStage } from "./worksheet-check-reply.js";
 import type { AssistantM1ServiceOptions } from "./service.js";
 import type { Carry } from "./turn-steering.js";
 
+export const MAX_MODEL_CALLS = 8, MAX_TOOL_OUTPUT_BYTES = 16_000;
 export class AssistantModelChangedError extends Error {}
 export class AssistantProtocolError extends Error {}
 export const closure = (error: unknown) => error instanceof ChatGptResourceClosureUnprovedError || error instanceof AuthoritySourceClosureUnprovedError;
@@ -36,10 +37,10 @@ export class AssistantInferenceFenceError extends ChatGptAccountError {
   constructor(readonly fence: unknown) { super("CHATGPT_ASSISTANT_REFUSED"); this.name = "AssistantInferenceFenceError"; }
 }
 export type Turn = Readonly<{ reason: AssistantFailureCode; refusalText?: string }> | Readonly<{ uncertain: true }> | Readonly<{ edit(): AssistantReplyPart }>
-  | Readonly<{ carry: Carry; assertCurrent(): void }>
+  | Readonly<{ joined: true }>
   | Readonly<{ modelText: string; parts: z.infer<typeof AssistantReplySchema>["parts"]; navigation?: z.infer<typeof AssistantReplySchema>["navigation"];
       assertCurrent(): void; rendered?(replyId: string): void; proposal?: AssistantProposalDraft; include?: AssistantProposalDraft["include"];
-      chainId?: string; drafts?: Parameters<AssistantChains["issue"]>[1]; carry?: Carry }>;
+      chainId?: string; drafts?: Parameters<AssistantChains["issue"]>[1] }>;
 type Accepted = Extract<AssistantM1Acceptance, { state: "accepted" }>;
 export const proposalTurn = (proposal: AssistantProposalDraft, assertCurrent: () => void, sessionParts: readonly AssistantReplyPart[] = []): Turn => ({
   parts: [...sessionParts, ...assistantProposalParts(proposal)], proposal, assertCurrent,
@@ -81,7 +82,7 @@ function failureCode(options: AssistantM1ServiceOptions, error: unknown, signal:
 type LiveTurn = { readonly messageId: string; readonly controller: AbortController; readonly continues: readonly string[]; step?: AbortController | undefined };
 export function serviceState(options: AssistantM1ServiceOptions) {
   const references = createAssistantReferences(), live = new Map<string, LiveTurn>();
-  const carries = new Map<string, Carry>(), steered = new Map<string, string>();
+  const steered = new Map<string, string>();
   const crossChecks = new Map<string, () => NonNullable<AssistantM1ConversationWire["crossCheck"]>>();
   const checks = createCheckMemory();
   const draining = new Set<Promise<void>>();
@@ -93,7 +94,7 @@ export function serviceState(options: AssistantM1ServiceOptions) {
   const answerCommand = (text: string) => options.proposals !== undefined && (isTypedYes(text) || isIncludeAnyway(text))
     || options.chains !== undefined && isChainRetry(text);
   const failure = (error: unknown, signal: AbortSignal) => failureCode(options, error, signal);
-  return { options, references, live, carries, steered, crossChecks, checks, draining, liveAnswers, operatorStop, atomic, skipped, now,
+  return { options, references, live, steered, crossChecks, checks, draining, liveAnswers, operatorStop, atomic, skipped, now,
     answerCommand, failure, queueClosed: false, staging: false };
 }
 
@@ -115,7 +116,7 @@ function turnOwner(state: ServiceState, incoming: Incoming) {
   const original = () => ({ conversationId, messageId, text: request.message, subjectRef: request.subjectRef ?? null, attachments: request.attachments ?? [], now: now() });
   assertOwner();
   const history = options.history();
-  return { ...state, request, signal, controller, queued, conversationId, messageId, approvalMode, history, owner, assertOwner, original };
+  return { ...state, state, request, signal, controller, queued, conversationId, messageId, approvalMode, history, owner, assertOwner, original };
 }
 
 const latestMessage = ({ history, conversationId, now }: Pick<ReturnType<typeof turnOwner>, "history" | "conversationId" | "now">) =>
@@ -174,9 +175,9 @@ function bindAnswer(ctx: ReturnType<typeof prepareRequest>) {
   return { ...intent, include, proposalAnswer, failedReply };
 }
 
-export function admitTurn(state: ServiceState, incoming: Incoming) {
+export function acceptTurn(state: ServiceState, incoming: Incoming) {
   const ownerContext = turnOwner(state, incoming);
-  const { history, original, owner, assertOwner, options, queued, conversationId, request, atomic, liveAnswers, messageId, controller, live, skipped, carries, steered } = ownerContext;
+  const { history, original, owner, assertOwner, options, queued, conversationId, request, atomic } = ownerContext;
   const prior = history.repeat(original());
   if (prior !== undefined) {
     if (prior.acceptedTurn.profileId !== owner.profileId || prior.acceptedTurn.epoch !== owner.epoch) throw new AssistantToolRefusal("ASSISTANT_CONTEXT_STALE");
@@ -199,14 +200,21 @@ export function admitTurn(state: ServiceState, incoming: Incoming) {
   });
   if (acceptance.state === "repeat") return { repeat: AssistantM1RespondEnvelopeSchema.parse(repeated(acceptance)) };
   incoming.accepted = acceptance;
-  if (liveAnswers.get(conversationId) === messageId) liveAnswers.delete(conversationId);
-  const carry = queued === undefined ? undefined : carries.get(conversationId);
-  carries.delete(conversationId);
-  if (steered.get(conversationId) === messageId) steered.delete(conversationId);
-  live.set(conversationId, { messageId, controller, continues: carry?.from ?? [] });
-  skipped.delete(conversationId);
-  const calls: (AssistantCallUsage | undefined)[] = [];
-  return { active: { ...ctx, ...answer, carry, calls, acceptance, priorChain, effectful: false, checkStage: "waiting" as CheckStage } };
+  return { stored: { ...ctx, ...answer, acceptance, priorChain } };
 }
 
-export type ActiveTurn = NonNullable<ReturnType<typeof admitTurn>["active"]>;
+type StoredTurn = NonNullable<ReturnType<typeof acceptTurn>["stored"]>;
+export function activeTurn(stored: StoredTurn, carry?: Carry) {
+  const calls: (AssistantCallUsage | undefined)[] = [];
+  const approvalMode = carry?.approvalMode === "ask" ? carry.approvalMode : stored.approvalMode;
+  return { ...stored, approvalMode, carry, calls, effectful: false, checkStage: "waiting" as CheckStage };
+}
+
+export type ActiveTurn = ReturnType<typeof activeTurn>;
+
+export function beginTurn({ liveAnswers, steered, live, skipped, conversationId, messageId, controller, carry }: ActiveTurn): void {
+  if (liveAnswers.get(conversationId) === messageId) liveAnswers.delete(conversationId);
+  if (steered.get(conversationId) === messageId) steered.delete(conversationId);
+  live.set(conversationId, { messageId, controller, continues: carry?.turns.map(turn => turn.messageId) ?? [] });
+  skipped.delete(conversationId);
+}

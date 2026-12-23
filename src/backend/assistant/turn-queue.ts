@@ -11,22 +11,25 @@ type Operation = z.output<typeof AssistantTurnOperationSchema>;
 type Respond = (state: ServiceState, input: unknown, signal: AbortSignal, queued?: AssistantQueuedTurn) => Promise<AssistantM1RespondEnvelope>;
 
 export function kickQueue(state: ServiceState, conversationId: string, respond: Respond): void {
-  const { live, options, now, draining } = state;
-  const recordQueueFailure = (error: unknown) => queueFailure(state, error);
+  const { live, options, now } = state;
   queueMicrotask(() => {
     if (state.queueClosed || live.has(conversationId)) return;
     try {
       const head = options.history().queueHead(conversationId, now());
       if (head === undefined) return;
-      const task = respond(state, head.request, new AbortController().signal, head).then(envelope => {
-        if (envelope.kind === "result" && envelope.result.state === "no-reply" && envelope.receipt === undefined) {
-          recordQueueFailure(new AssistantHistoryRefusal(envelope.result.reason));
-        }
-      }, recordQueueFailure);
-      draining.add(task);
-      void task.finally(() => { draining.delete(task); });
-    } catch (error) { recordQueueFailure(error); }
+      drainAnswer(state, respond(state, head.request, new AbortController().signal, head));
+    } catch (error) { queueFailure(state, error); }
   });
+}
+
+export function drainAnswer(state: ServiceState, answer: Promise<AssistantM1RespondEnvelope>): void {
+  const task = answer.then(envelope => {
+    if (envelope.kind === "result" && envelope.result.state === "no-reply" && envelope.receipt === undefined) {
+      queueFailure(state, new AssistantHistoryRefusal(envelope.result.reason));
+    }
+  }, (error: unknown) => { queueFailure(state, error); });
+  state.draining.add(task);
+  void task.finally(() => { state.draining.delete(task); });
 }
 
 function queueFailure(state: ServiceState, error: unknown): void {
@@ -54,12 +57,8 @@ function forgetIntent({ liveAnswers, steered }: ServiceState, id: string, { oper
 type Target = Pick<Extract<Operation, { operation: "stop" }>, "conversationId" | "messageId">;
 
 function stopAnswer(state: ServiceState, history: AssistantM1HistoryRepository, { conversationId, messageId }: Target): void {
-  const { live, now, operatorStop, carries, options } = state;
+  const { live, now, operatorStop, options } = state;
   const active = live.get(conversationId), activeId = history.queueView(conversationId, now())?.activeId;
-  if (activeId === null && carries.get(conversationId)?.from.includes(messageId) === true) {
-    carries.delete(conversationId);
-    return;
-  }
   if (active === undefined || activeId !== active.messageId || active.messageId !== messageId && !active.continues.includes(messageId)) {
     throw new AssistantHistoryRefusal("ASSISTANT_CONVERSATION_STALE");
   }
@@ -82,11 +81,6 @@ function steerWaiting(state: ServiceState, history: AssistantM1HistoryRepository
 export function servedQueue(state: ServiceState, conversationId: string, queue: AssistantTurnQueue | undefined): AssistantTurnQueue | undefined {
   const steerId = state.steered.get(conversationId);
   return queue === undefined || steerId === undefined || !queue.items.some(item => item.messageId === steerId) ? queue : { ...queue, steerId };
-}
-
-export function clearQueueIntent(state: ServiceState, conversationId: string): void {
-  state.steered.delete(conversationId);
-  state.carries.delete(conversationId);
 }
 
 export function changeTurn(state: ServiceState, input: unknown, respond: Respond): AssistantTurnOperationResult {
