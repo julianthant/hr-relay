@@ -79,10 +79,8 @@ const typedFacts = Object.freeze({
   "us-date": scalarFacts["us-date"].refine(text => parseTypedDate(text) !== undefined, TYPED_YEAR_MESSAGE),
   "iso-date": scalarFacts["iso-date"].refine(date => date >= FIRST_TYPED_DATE, TYPED_YEAR_MESSAGE),
 });
-const FactOriginSchema = z.enum(["typed", "stored"]);
-export type FactOrigin = z.infer<typeof FactOriginSchema>;
 
-function fieldSchema(field: StepOmissionField, origin: FactOrigin, input?: StepOmissionInput): z.ZodType<JsonValue> {
+function fieldSchema(field: StepOmissionField, typed: boolean, input?: StepOmissionInput): z.ZodType<JsonValue> {
   switch (field.kind) {
     case "text": {
       const text = z.string().trim().min(1);
@@ -97,7 +95,7 @@ function fieldSchema(field: StepOmissionField, origin: FactOrigin, input?: StepO
     }
     case "us-date":
     case "iso-date":
-    case "eid": return (origin === "typed" ? typedFacts : scalarFacts)[field.kind];
+    case "eid": return (typed ? typedFacts : scalarFacts)[field.kind];
     case "integer": return field.min === undefined ? z.number().int() : z.number().int().min(field.min);
     case "boolean": return z.boolean();
     case "enum": return z.string().refine((value) => field.values.includes(value), { message: `expected one of: ${field.values.join(", ")}` });
@@ -111,8 +109,8 @@ function fieldSchema(field: StepOmissionField, origin: FactOrigin, input?: StepO
   }
 }
 
-export function stepOmissionFieldFactSchema(field: StepOmissionField, origin: FactOrigin, input?: StepOmissionInput): z.ZodType<JsonValue> {
-  const schema = fieldSchema(field, origin, input);
+export function stepOmissionFieldFactSchema(field: StepOmissionField, typed: boolean, input?: StepOmissionInput): z.ZodType<JsonValue> {
+  const schema = fieldSchema(field, typed, input);
   return field.optional === true ? schema.nullable() : schema;
 }
 

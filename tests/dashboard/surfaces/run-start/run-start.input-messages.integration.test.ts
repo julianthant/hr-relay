@@ -178,7 +178,10 @@ describe("Separations and Work-Study entries", () => {
     await dialog.type("10812345");
     const date = document.body.querySelector<HTMLInputElement>('input[aria-label="Effective date"]');
     assert.ok(date);
-    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(date, typed); date.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(date, typed);
+      date.dispatchEvent(new Event("input", { bubbles: true }));
+    });
     const alert = [...document.querySelectorAll('[role="alert"]')].find(node => node.closest(".ds-run-row")?.contains(date));
     assert.ok(alert, "the date row holds the error");
     assert.equal(alert.textContent, "Choose a valid effective date.");

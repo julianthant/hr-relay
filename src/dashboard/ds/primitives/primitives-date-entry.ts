@@ -48,8 +48,9 @@ function dateChanges({ value, onChange, onCommit, formats, onOpenChange }: DateE
     if (text !== value) onChange(text);
   };
   const draw = (date: CalendarDate | null) => {
-    const typing = field.current === null || field.current.contains(document.activeElement);
-    if (date === null || typing || shownDate(field.current, formats)?.kind === "impossible") setDrawn({ text: drawn.text, date });
+    const parts = field.current;
+    const typing = parts === null || parts.contains(document.activeElement);
+    if (date === null || typing || shownDate(parts, formats)?.kind === "impossible") setDrawn({ text: drawn.text, date });
     else publish(date.year < 1000 ? "" : formatDate(date, String(date.year), formats), date);
   };
   const publishShown = () => {
