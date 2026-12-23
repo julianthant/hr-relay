@@ -11,6 +11,7 @@ afterEach(world.cleanup, 60_000);
 
 const failureCard = () => document.querySelector<HTMLFormElement>('[data-decision-state="failed"] form');
 const answerCard = () => document.querySelector<HTMLFormElement>('form[aria-label="Is this the right person?"]');
+const answeredCard = (answer: "done" | "rejected") => () => document.querySelector<HTMLElement>(`[data-decision-state][data-answered="${answer}"]`);
 const confirmDialog = () => document.querySelector<HTMLElement>('[role="alertdialog"], [role="dialog"]');
 const timeline = () => document.querySelector<HTMLElement>('nav[aria-label="Run timeline"]');
 
@@ -56,6 +57,7 @@ describe("a separation whose Employee ID the operator typed", () => {
     assert.deepEqual(relay.stored.gateAnswers(relay.runId), [], "nothing is stored before the operator confirms");
     await relay.press(confirmDialog, /^Approve$/u);
     await relay.ends(relay.runId, "done");
+    assert.match((await relay.waitFor(answeredCard("done"), "the approved card")).textContent ?? "", /Match approved/u);
     const [stored, ...others] = relay.stored.gateAnswers(relay.runId);
     assert.deepEqual(others, []);
     assert.equal(stored?.gateId, "identity-approval");
@@ -68,6 +70,7 @@ describe("a separation whose Employee ID the operator typed", () => {
     await relay.choose(answerCard, /^Approve match$/u, "Reject match");
     await relay.press(answerCard, /^Confirm$/u);
     await relay.ends(relay.runId, "failed");
+    assert.match((await relay.waitFor(answeredCard("rejected"), "the rejected card")).textContent ?? "", /Match rejected/u);
     const answers = relay.stored.gateAnswers(relay.runId);
     assert.equal(answers.length, 1);
     assert.partialDeepStrictEqual(answers[0]?.answer, { decision: "rejected", reason: "Rejected in Logs" });
