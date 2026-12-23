@@ -160,7 +160,7 @@ describe("Queue consumes the served day boundary", () => {
     assert.match(markup, /Page 9/u);
   });
 
-  it("shows a member's Save and OnBase filing on one row and opens each target", async () => {
+  it("shows a member's Save and OnBase filing as one status and opens each target", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const source = rowWhere(row => row.surfaceKind === "operation" && row.memberRunIds.length === 3);
     if (source.surfaceKind !== "operation") throw new Error("operation fixture changed shape");
@@ -185,12 +185,12 @@ describe("Queue consumes the served day boundary", () => {
       })));
       const line = host.querySelector<HTMLTableRowElement>("tr[data-queue-record-id]");
       assert.ok(line);
-      assert.match(line.lastElementChild?.textContent ?? "", /^SavedOnBase filing failed$/u);
-      assert.equal(line.title, "Example, Avery — saved, onbase filing failed");
-      const filing = line.querySelector<HTMLButtonElement>('button[aria-label^="OnBase filing failed for Example, Avery"]');
+      assert.match(line.lastElementChild?.textContent ?? "", /^Saved, OnBase failed$/u);
+      assert.equal(line.title, "Example, Avery — saved, onbase failed");
+      const filing = line.querySelector<HTMLButtonElement>('button[aria-label^="Saved, OnBase failed for Example, Avery"]');
       assert.ok(filing);
       assert.match(filing.className, /text-ui-danger/u);
-      assert.doesNotMatch(line.lastElementChild?.querySelector("span")?.className ?? "", /text-ui-danger/u);
+      assert.equal(line.lastElementChild?.childElementCount, 1);
       await act(async () => filing.click());
       assert.deepEqual(selected, [{ ...member, target: current }]);
       selected.length = 0;
