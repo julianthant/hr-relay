@@ -677,7 +677,8 @@ before a later send. Absent sends recover with the read revision and failed read
 When the earlier message is present and the text, message attachments and spreadsheet identities
 match, the notice keeps the draft for a deliberate repeat, including after a run or approval mode
 change. A chat read that shows the earlier message clears the unchanged draft and the notice, so the
-same text sent later is a new message. Spreadsheets are saved to the library. Attached files upload
+same text sent later is a new message. A Send pressed before that read is still the earlier message and
+sends nothing. Spreadsheets are saved to the library. Attached files upload
 when Send is pressed, never in the background. A file whose read fails with `NotFoundError` is left out, and the request carries
 `attachmentsLeftOut: true` without a name. Chromium gives the same error for a file in a folder that
 cannot be opened, so that file is left out too. A tile that shows a problem when Send is pressed

@@ -24,10 +24,11 @@ function queueViewChanged(last: AssistantM1ConversationWire | undefined, view: A
   return last?.revision !== view.revision || last.turnQueue?.revision !== view.turnQueue?.revision || progressOf(last) !== progressOf(view);
 }
 
+type Unresolved = { readonly operation: Enqueue; readonly key: string; readonly onReceived?: (() => void) | undefined; receivedKey?: string };
 type QueueTracking = Readonly<{
   pending: Set<string>;
   origins: Map<string, AssistantOrigin>;
-  unresolved: { current: { operation: Enqueue; key: string; onReceived?: (() => void) | undefined } | undefined };
+  unresolved: { current: Unresolved | undefined };
 }>;
 
 function restoreQueueView(ctx: ControllerContext, view: AssistantM1ConversationWire, origins: ReadonlyMap<string, AssistantOrigin>): void {
@@ -75,7 +76,7 @@ async function readBackChange(operation: AssistantTurnOperation, reading: Promis
 
 export type CheckedQueue = { revision?: number | undefined };
 type SendContext = Readonly<{ revision: number | undefined; spreadsheets: readonly string[]; worksheet?: AssistantWorksheetScope | undefined;
-  attachmentsLeftOut?: true | undefined; filesRecalled?: true | undefined; checked?: CheckedQueue; onReceived?: () => void }>;
+  attachmentsLeftOut?: true | undefined; filesRecalled?: true | undefined; checked?: CheckedQueue; atPress?: Unresolved | undefined; onReceived?: () => void }>;
 
 type EnqueueContent = Omit<Enqueue['request'], 'conversationId' | 'expectedRevision' | 'messageId'>;
 
@@ -90,17 +91,14 @@ function newEnqueue(ctx: ControllerContext, request: EnqueueContent, revisions: 
 
 type ServedQueue = Readonly<{ displayedRevision: () => number | undefined; refresh: () => Promise<AssistantM1ConversationWire | undefined> }>;
 
-async function resolveUnresolved(
-  previous: Enqueue,
-  sameRequest: boolean,
-  served: ServedQueue,
-  onClear: (settled: boolean) => void,
-): Promise<number> {
+const alreadyReceived = () => new CatalogedError('ASSISTANT_EARLIER_MESSAGE_RECEIVED', { disposition: 'refused', retryable: true, wireText: 'catalog' });
+
+async function resolveUnresolved(tracking: QueueTracking, previous: Unresolved, key: string, served: ServedQueue): Promise<number> {
   const view = await served.refresh().catch(() => { throw new AssistantTurnDeliveryUnknown(); });
   if (view?.turnQueue === undefined) throw new AssistantTurnDeliveryUnknown();
-  const settled = readbackSettled(previous, view);
-  onClear(settled);
-  if (settled && sameRequest) throw new CatalogedError('ASSISTANT_EARLIER_MESSAGE_RECEIVED', { disposition: 'refused', retryable: true, wireText: 'catalog' });
+  const settled = readbackSettled(previous.operation, view);
+  finishEnqueue(tracking, previous.operation.request.messageId, settled);
+  if (settled && previous.key === key) throw alreadyReceived();
   return view.turnQueue.revision;
 }
 
@@ -114,16 +112,16 @@ function finishEnqueue(tracking: QueueTracking, messageId: string, settled: bool
 function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: Change, served: ServedQueue) {
   const { pending, origins, unresolved } = tracking;
   return async (message: string, approvalMode: ApprovalMode, attachments: string[],
-    { revision, spreadsheets, worksheet, attachmentsLeftOut, filesRecalled, checked = {}, onReceived }: SendContext = { revision: served.displayedRevision(), spreadsheets: [] }): Promise<void> => {
+    { revision, spreadsheets, worksheet, attachmentsLeftOut, filesRecalled, checked = {}, atPress, onReceived }: SendContext
+      = { revision: served.displayedRevision(), spreadsheets: [] }): Promise<void> => {
     const { screen, subjectRef, origin } = ctx;
     const request = { message, approvalMode, ...(screen === undefined ? {} : { screen }), ...(subjectRef === undefined ? {} : { subjectRef }), ...(attachments.length === 0 ? {} : { attachments }),
       ...(worksheet === undefined ? {} : { worksheet }), ...(attachmentsLeftOut && { attachmentsLeftOut }) };
     const previous = unresolved.current;
     const scope = worksheet === undefined ? undefined : [worksheet.kind, worksheet.libraryId, worksheet.sheetId, worksheet.rowIds];
     const key = JSON.stringify([message, attachments, spreadsheets, scope]);
-    if (previous !== undefined) checked.revision = await resolveUnresolved(previous.operation, previous.key === key, served, settled => {
-      finishEnqueue(tracking, previous.operation.request.messageId, settled);
-    });
+    if (atPress?.receivedKey === key) throw alreadyReceived();
+    if (previous !== undefined) checked.revision = await resolveUnresolved(tracking, previous, key, served);
     if (filesRecalled) throw new AssistantFilesRecalled();
     const submitted = newEnqueue(ctx, request, { conversation: revision, queue: checked.revision });
     const { messageId } = submitted.request;
@@ -144,6 +142,7 @@ function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: 
 function settleReceived(tracking: QueueTracking, view: AssistantM1ConversationWire): void {
   const { current } = tracking.unresolved;
   if (current?.onReceived === undefined || !readbackSettled(current.operation, view)) return;
+  current.receivedKey = current.key;
   finishEnqueue(tracking, current.operation.request.messageId, true);
   current.onReceived();
 }
@@ -189,6 +188,7 @@ export function createTurnQueue(ctx: ControllerContext) {
     refreshQueue,
     followQueue,
     displayedRevision,
+    unresolved: () => tracking.unresolved.current,
     enqueue: createEnqueue(ctx, tracking, change, { displayedRevision, refresh: () => refreshQueue(new AbortController().signal) }),
     editQueued: (messageId: string, message: string) => change({ ...revised(messageId), operation: 'edit', message }),
     removeQueued: (messageId: string) => change({ ...revised(messageId), operation: 'remove' }).then(() => {

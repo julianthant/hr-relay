@@ -41,7 +41,7 @@ async function mountPanel(initialText: string, enqueue: Enqueue, draft?: Compose
     const served = useAssistantController(client, 'profile', { shellMounted: false, toast });
     return createElement(AssistantPanel, { conversationPort, initialText, draft, served: {
       ...served, canCompose: true, onAction() {}, state: { ...served.state, messages },
-      queue: { displayedRevision: () => 0, enqueue, editQueued: unexpected, removeQueued: unexpected, stopTurn: unexpected },
+      queue: { displayedRevision: () => 0, unresolved: () => undefined, enqueue, editQueued: unexpected, removeQueued: unexpected, stopTurn: unexpected },
     } });
   }
   const host = document.body.appendChild(document.createElement('div'));

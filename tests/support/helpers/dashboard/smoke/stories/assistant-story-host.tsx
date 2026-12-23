@@ -44,6 +44,7 @@ function Panel({ props }: { props: AssistantHostProps }) {
     items: props.queue === "queued" ? [{ messageId: QUEUED, message: "Show me the open requests.", attachments: [] }] : [] });
   const queue: NonNullable<typeof served.queue> = {
     displayedRevision: () => turnQueue.revision,
+    unresolved: () => undefined,
     async enqueue(message) { setTurnQueue(current => ({ ...current, items: [...current.items, { messageId: crypto.randomUUID(), message, attachments: [] }] })); },
     async editQueued(messageId, message) { setTurnQueue(current => ({ ...current, items: current.items.map(item => item.messageId === messageId ? { ...item, message } : item) })); },
     async removeQueued(messageId) { setTurnQueue(current => ({ ...current, items: current.items.filter(item => item.messageId !== messageId) })); },

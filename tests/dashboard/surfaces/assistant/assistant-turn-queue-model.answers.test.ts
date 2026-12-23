@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { useAssistantPanel, type AssistantFile } from '../../../../src/dashboard/surfaces/shell/assistant-panel-model.js';
+import { useAssistantPanel, type AssistantFile, type AssistantPorts } from '../../../../src/dashboard/surfaces/shell/assistant-panel-model.js';
 import { useComposer } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
 import assert from 'node:assert/strict';
 import { it, vi } from 'vitest';
@@ -240,7 +240,7 @@ it('refuses the message sent after its files were read again when the earlier on
   }
 });
 
-async function loseYes() {
+async function loseYes(ports: AssistantPorts = {}, files: readonly AssistantFile[] = []) {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
   const server = assistantHistoryServer();
   const now = server.now();
@@ -258,7 +258,7 @@ async function loseYes() {
   function Harness() {
     const served = useAssistantController(client, server.profileId, { readModels: false, shellMounted: false });
     const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
-    const panel = useAssistantPanel({ conversationPort, ports: {}, served: { ...served, state, queue: controller } });
+    const panel = useAssistantPanel({ conversationPort, ports, served: { ...served, state, queue: controller } });
     shown.composer = useComposer({ initialText: 'yes', onSend: panel.send });
     shown.error = panel.error;
     return null;
@@ -268,6 +268,7 @@ async function loseYes() {
   const read = () => act(async () => { await controller.followQueue(new AbortController().signal); });
   const composer = () => shown.composer ?? assert.fail();
   await read();
+  await act(async () => composer().setFiles(files));
   reads.failing = true;
   await act(async () => { await composer().send(); });
   assert.equal(shown.error, ASSISTANT_UNKNOWN_NOTICE);
@@ -303,6 +304,35 @@ it('clears a yes whose reply was lost once the chat shows it, and takes a later 
     assert.equal(head?.request.messageId, later.request.messageId);
     assert.equal(head?.mayAnswer, true);
     assert.equal(storage.proposals().open(id)?.snapshot.id, next);
+  } finally {
+    await close();
+  }
+});
+
+it('sends a message once when the chat shows it while a second Send still saves its spreadsheet', async () => {
+  const saves = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  let started = 0;
+  saves[0]?.resolve();
+  const onRegisterSpreadsheet = () => saves[started++]?.promise ?? assert.fail();
+  const book: AssistantFile = { id: 'book', name: 'Book.csv', status: 'Attached', stage: { state: 'spreadsheet' },
+    workbook: { name: 'Book.csv', themes: {}, hasFormulas: false, sheets: [] } };
+  const { server, sent, id, now, read, composer, error, close } = await loseYes({ onRegisterSpreadsheet }, [book]);
+  try {
+    assert.deepEqual(composer().files, [book]);
+    let sending!: Promise<void>;
+    await act(async () => { sending = composer().send(); });
+    assert.equal(started, 2);
+    await read();
+    assert.equal(composer().text, '');
+    await act(async () => {
+      saves[1]?.resolve();
+      await sending;
+    });
+    assert.equal(sent.length, 1);
+    assert.deepEqual(server.repository.queueView(id, now)?.items, []);
+    assert.equal(error(), null);
+    assert.equal(composer().text, '');
+    assert.deepEqual(composer().files, []);
   } finally {
     await close();
   }

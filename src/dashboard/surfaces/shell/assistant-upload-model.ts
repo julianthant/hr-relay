@@ -75,7 +75,8 @@ export async function uploadFiles(files: readonly AssistantFile[], served: Serve
   return { staged, sent, gone };
 }
 
-type SendTracking = Readonly<{ revision: number | undefined; checked: CheckedQueue; onReceived: () => void }>;
+export type SendPress = Readonly<{ revision: number | undefined; atPress: ReturnType<AssistantSendQueue['unresolved']> }>;
+type SendTracking = SendPress & Readonly<{ checked: CheckedQueue; onReceived: () => void }>;
 type EnqueueOutcome = { readonly state: 'queued' | 'recalled' } | { readonly state: 'expired'; readonly cause: Error };
 export async function enqueueUpload(queue: AssistantSendQueue, value: ComposerValue, upload: AssistantUpload, tracking: SendTracking): Promise<EnqueueOutcome> {
   const spreadsheets = value.files.filter(file => file.workbook !== undefined).map(file => file.id);

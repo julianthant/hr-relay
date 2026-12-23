@@ -8,7 +8,8 @@ import type { ComposerValue } from './composer-model.js';
 import { catalogedError } from '../../../models/failures/cataloged-error.js';
 import { FileNotSent, fileProblem, filePreview, type FilePreview, type FileProblem } from './assistant-file-model.js';
 import {
-  SPREADSHEET_NAME, attachedSources, checkAttachmentType, enqueueUpload, leftOutMark, releaseUploads, uploadFiles, type AssistantSendQueue, type AssistantUpload,
+  SPREADSHEET_NAME, attachedSources, checkAttachmentType, enqueueUpload, leftOutMark, releaseUploads, uploadFiles,
+  type AssistantSendQueue, type AssistantUpload, type SendPress,
 } from './assistant-upload-model.js';
 import { AssistantTurnDeliveryUnknown } from '../assistant/assistant-turn-queue-model.js';
 import { ASSISTANT_ATTACHMENTS_PER_SEND, ASSISTANT_FAILURES } from '../../../models/dashboard/assistant.js';
@@ -50,8 +51,8 @@ type SendProgress = { requested: boolean; dispatched: boolean };
 type SendRound = Readonly<{ value: ComposerValue; conversation: AssistantConversation; served: Served; ports: AssistantPorts;
   isCurrent: () => boolean; progress: SendProgress; onReceived: () => void }>;
 
-async function sendQueued(queue: AssistantSendQueue, { value, served, isCurrent, progress, onReceived }: SendRound, first: AssistantUpload, revision: number | undefined): Promise<AssistantUpload> {
-  const tracking = { revision, checked: {}, onReceived };
+async function sendQueued(queue: AssistantSendQueue, { value, served, isCurrent, progress, onReceived }: SendRound, first: AssistantUpload, press: SendPress): Promise<AssistantUpload> {
+  const tracking = { ...press, checked: {}, onReceived };
   let upload = first;
   let expired: Error | undefined;
   for (;;) {
@@ -68,14 +69,14 @@ async function sendQueued(queue: AssistantSendQueue, { value, served, isCurrent,
 
 async function sendWork(round: SendRound): Promise<AssistantConversation> {
   const { value, conversation, served, ports, isCurrent, progress } = round;
-  const revision = served.queue?.displayedRevision();
+  const press = { revision: served.queue?.displayedRevision(), atPress: served.queue?.unresolved() };
   const upload = await uploadFiles(value.files, served);
   const next = ({ sent }: AssistantUpload) => ({ ...conversation, files: [...conversation.files, ...sent] });
   for (const file of value.files) if (file.workbook) await ports.onRegisterSpreadsheet?.(file);
   if (!isCurrent()) return next(upload);
   progress.requested = true;
   if (served.queue !== undefined && assistantSetupCommand(value.text) === undefined) {
-    const queued = await sendQueued(served.queue, round, upload, revision);
+    const queued = await sendQueued(served.queue, round, upload, press);
     progress.dispatched = progress.requested;
     return next(queued);
   }
