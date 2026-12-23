@@ -788,7 +788,7 @@ Origin-wide browser preferences are never read or adopted.
 Spreadsheets opens References by default. References lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows a worksheet picker, searchable grid and a Columns panel. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
 Records is a separate read-only view in Spreadsheets. Choose a workflow and one day or range of up to
 31 Pacific days through today. The workflow choice includes declared workflows in every month. Each page
-groups rows by workflow and opaque person key. The selection reports distinct identified people and
+groups rows by workflow and opaque person key, and leaves every row without a verified person on its own. The selection reports distinct identified people and
 five exclusive counts that add up to the record total. Rows explain restricted, unidentified and
 unverified identities, older evidence, and identified people whose labels are unavailable. Expand
 a row for its evidence, copy the run ID or open Logs at the served run partition.

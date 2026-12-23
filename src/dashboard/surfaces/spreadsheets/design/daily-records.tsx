@@ -16,7 +16,7 @@ import { READ_ONLY_REASONS } from "../../../state/dashboard-access-model.js";
 import { canExportRecords, failureText } from "./daily-records-read.js";
 import { groupRecordPage, useDailyRecords, useSidewaysScroll, useUnreadableRun, type DailyRecordsViewModel } from "./daily-records-model.js";
 import {
-  coverageLabel, evidenceNames, exportGroups, groupCount, identityExceptions,
+  coverageLabel, evidenceNames, exportGroups, identityExceptions,
   outsideCoverage, recordEvidence, recordTitle, isStale, RESULT_STATUS, RESULTS, recordGroups, useRecordDates,
 } from "./daily-records-presentation.js";
 
@@ -93,8 +93,8 @@ function CopyRunId({ runId }: { runId: string }) {
 
 function RecordEvidence({ row, columns, onOpenRun, stale }: { row: DailyRecord; columns: number; onOpenRun?: OpenRun; stale: boolean }) {
   return <tr data-open><td /><td colSpan={columns} className="!h-auto !pl-0 !pt-1 !pb-4">
-    <dl className="!grid-cols-[max-content_minmax(0,1fr)_max-content_minmax(0,1fr)] [overflow-wrap:anywhere]">{recordEvidence(row).map(({ key, value }) => <Fragment key={key}>
-      <dt className="text-ui-muted">{key}</dt><dd className="m-0">{value}</dd>
+    <dl className="!grid-cols-[max-content_minmax(0,1fr)] [overflow-wrap:anywhere]">{recordEvidence(row).map(({ key, value }) => <Fragment key={key}>
+      <dt className="text-ui-muted">{key}</dt><dd className="m-0 !whitespace-normal">{value}</dd>
     </Fragment>)}</dl>
     <div className="-ml-2 mt-3 flex gap-1">
       {onOpenRun && <Button variant="ghost" size="sm" className="aria-disabled:opacity-45" aria-disabled={stale} iconAfter={<ArrowUpRight aria-hidden className={dsIcon.md} />} onClick={() => {
@@ -105,39 +105,36 @@ function RecordEvidence({ row, columns, onOpenRun, stale }: { row: DailyRecord; 
   </td></tr>;
 }
 
-type RowColumns = { grouped: boolean; day: boolean; workflow: string | undefined };
+type RowColumns = { day: boolean; workflow: string | undefined };
 
-function RecordRow({ row, name, columns, evidence }: { row: DailyRecord; name: string | undefined; columns: RowColumns; evidence: { stale: boolean; onOpenRun?: OpenRun } }) {
+function PersonCell({ row, records }: { row: DailyRecord; records: number }) {
+  const { identity, tone } = recordTitle(row);
+  const several = records > 1;
+  return <th scope="rowgroup" rowSpan={0} data-several={several || undefined} className="records-person w-1/3 [overflow-wrap:anywhere]"
+    onClick={several ? event => event.stopPropagation() : undefined}><span className={tone}>{identity}</span></th>;
+}
+
+function RecordRow({ row, name, records, columns, evidence }: { row: DailyRecord; name: string | undefined; records: number; columns: RowColumns; evidence: { stale: boolean; onOpenRun?: OpenRun } }) {
   const [open, setOpen] = useState(false);
-  const { grouped, day, workflow } = columns;
-  const { identity, tone, job } = recordTitle(row);
+  const { day, workflow } = columns;
+  const { identity, job } = recordTitle(row);
   return <>
     <tr className={`cursor-pointer ${open ? "!border-b-0" : ""}`} data-open={open || undefined} onClick={() => setOpen(!open)}>
+      {records > 0 && <PersonCell row={row} records={records} />}
       <td className="ds-usage-chevron"><IconButton size="xs" label={`${open ? "Hide" : "Show"} evidence for ${name}`} aria-expanded={open}
         icon={<ChevronRight aria-hidden className={`size-5 transition-transform motion-reduce:transition-none ${open ? "rotate-90" : ""}`} />}
         onClick={event => {
           event.stopPropagation();
           setOpen(!open);
         }} /></td>
-      {!grouped && <td className={`min-w-[200px] !pl-0 [overflow-wrap:anywhere] ${tone}`}>{identity}</td>}
-      <td className={`whitespace-nowrap tabular-nums ${grouped ? "!pl-0" : ""}`}>{grouped && <span className="sr-only">{identity}, </span>}{job}</td>
+      <td className="whitespace-nowrap !pl-0 tabular-nums">{records === 0 && <span className="sr-only">{identity}, </span>}{job}</td>
       {workflow !== undefined && <td className="whitespace-nowrap">{workflow}</td>}
       {day && <td className="whitespace-nowrap tabular-nums">{formatCalendarDate(row.day)}</td>}
       <td><span className="flex items-center gap-2 whitespace-nowrap"><StatusDot status={RESULT_STATUS[row.outcome]} />{DAILY_RECORD_RESULT_LABELS[row.outcome]}
         {row.attempt > 1 && <span className="text-caption tabular-nums text-ui-muted">Attempt {row.attempt}</span>}</span></td>
     </tr>
-    {open && <RecordEvidence row={row} columns={3 - Number(grouped) + Number(workflow !== undefined) + Number(day)} {...evidence} />}
+    {open && <RecordEvidence row={row} columns={2 + Number(workflow !== undefined) + Number(day)} {...evidence} />}
   </>;
-}
-
-function GroupLine({ rows, count, span }: { rows: readonly DailyRecord[]; count: string; span: number }) {
-  const [row] = rows;
-  if (!row) return null;
-  const { identity, tone } = recordTitle(row);
-  return <tr className="records-group"><th scope="rowgroup" colSpan={span} className="!h-9 [overflow-wrap:anywhere]">
-    <span className={`text-body ${tone}`}>{identity}</span>
-    <span className="ml-2 tabular-nums text-ui-muted">{count}</span>
-  </th></tr>;
 }
 
 function RecordsSummary({ value, stale }: { value: RecordsValue; stale: boolean }) {
@@ -185,16 +182,13 @@ function RecordsTable({ model, value, onOpenRun }: { model: DailyRecordsViewMode
   const names = evidenceNames(groups.flat());
   const range = selection.from !== selection.to;
   const evidence = { stale: isStale(model.snapshot), onOpenRun };
-  const grouped = groups.some(group => group.length > 1);
-  const span = 4 - Number(grouped) + Number(!selection.workflow) + Number(range);
   return <>
     <RecordsSummary value={value} stale={evidence.stale} />
     <RecordsFrame key={value.offset}>
-      <thead><tr><th scope="col" className="ds-usage-chevron"><span className="sr-only">Evidence</span></th>{!grouped && <th scope="col" className="!pl-0">Person</th>}
-        <th scope="col" className={grouped ? "!pl-0" : ""}>Job</th>{!selection.workflow && <th scope="col">Workflow</th>}{range && <th scope="col">Day</th>}<th scope="col">Result</th></tr></thead>
+      <thead><tr><th scope="col">Person</th><th scope="col" className="ds-usage-chevron"><span className="sr-only">Evidence</span></th>
+        <th scope="col" className="!pl-0">Job</th>{!selection.workflow && <th scope="col">Workflow</th>}{range && <th scope="col">Day</th>}<th scope="col">Result</th></tr></thead>
       {groups.map(rows => <tbody key={rows[0]?.id}>
-        {grouped && <GroupLine rows={rows} span={span} count={groupCount(rows, value)} />}
-        {rows.map(row => <RecordRow key={row.id} row={row} name={names.get(row.id)} evidence={evidence} columns={{ grouped, day: range,
+        {rows.map((row, index) => <RecordRow key={row.id} row={row} name={names.get(row.id)} records={index === 0 ? rows.length : 0} evidence={evidence} columns={{ day: range,
           workflow: selection.workflow ? undefined : workflows.find(workflow => workflow.workflowId === row.workflowId)?.label ?? UNAVAILABLE_WORKFLOW_LABEL }} />)}
       </tbody>)}
     </RecordsFrame>
