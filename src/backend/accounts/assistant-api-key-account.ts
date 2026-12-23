@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
-import { parseEnv } from "node:util";
+import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { AssistantModelSlugSchema, assistantModelLabel, type AssistantModelPreference } from "../../models/config/assistant-model-preference.js";
 import type { RuntimeProfile } from "../../models/config/define-runtime-isolation.js";
@@ -8,13 +8,15 @@ import { ASSISTANT_CONTEXT_MEDIA_MAX_BYTES, ASSISTANT_REQUEST_MAX_BYTES, Assista
   AssistantInferenceResultSchema, AssistantModelCatalogSchema, assistantInputMedia, assistantUserParts,
   type AssistantInferenceRequest, type AssistantModelCatalog } from "../../models/dashboard/assistant.js";
 import { AssistantCallUsageSchema } from "../../models/dashboard/assistant-usage.js";
-import { chatGptConnectionCurrent, type AssistantAccessChangeSchema, type AssistantAccessView, type ChatGptAccountStatus } from "../../models/dashboard/chatgpt-account.js";
+import { chatGptConnectionCurrent, type AssistantAccessChangeSchema, type AssistantAccessView, type AssistantKeyChange, type ChatGptAccountStatus } from "../../models/dashboard/chatgpt-account.js";
 import { IsoInstantSchema } from "../../rules/identity/ids.js";
 import { systemClock, type Clock } from "../../rules/time/clock.js";
-import { noSymlinkAncestry, readPrivateFile } from "../storage/configuration/credential-safe-file.js";
 import { hasUnprovedSourceClosure } from "../storage/source-closure.js";
 import { ChatGptAccountError, ChatGptDeliveryUncertainError, ChatGptOcrRequestSchema, ChatGptResourceClosureUnprovedError, type ChatGptAccountAuthority,
-  type ChatGptAccountService, type ChatGptOcrRequest } from "./chatgpt-account-service.js";
+  type ChatGptOcrRequest } from "./chatgpt-account-service.js";
+import { prepareModelPreference, routeAssistantAccount, routeOcrAccount, type AccessSelection, type AssistantAccount, type OcrAccount,
+  type SubscriptionAccount } from "./assistant-access-router.js";
+import { isApiKey, readApiKey, writeApiKey, type ApiKeyState } from "./assistant-api-key-file.js";
 
 const API = "https://api.openai.com/v1";
 const PublicModelList = z.object({ data: z.array(z.object({ id: z.string() })) });
@@ -28,26 +30,13 @@ const PublicOcrOutput = z.array(z.discriminatedUnion("type", [
 const PublicUsage = z.object({ input_tokens: z.unknown(), output_tokens: z.unknown(), total_tokens: z.unknown() });
 const PublicError = z.object({ error: z.object({ code: z.string().nullish() }) });
 
-type AssistantAccount = Pick<ChatGptAccountService, "inferAssistant" | "listAssistantModels" | "readAssistantModels" | "readAuthority" | "revalidateAuthority">;
-type OcrAccount = Pick<ChatGptAccountService, "withOcrOperation" | "checkStatus" | "checkedModelAvailable">;
 type OcrOperation = Parameters<Parameters<OcrAccount["withOcrOperation"]>[0]>[0];
-type ApiKeyAccountOptions = { keyFile?: string; fetch?: typeof fetch; clock?: Clock; retainOcrClosure?: (error: ChatGptResourceClosureUnprovedError) => void };
-type SubscriptionAccount = AssistantAccount & Pick<ChatGptAccountService, "prepareAssistantModelPreference">;
+type ApiKeyAccountOptions = { keyFile?: string; fetch?: typeof fetch; clock?: Clock; retainOcrClosure?: (error: ChatGptResourceClosureUnprovedError) => void;
+  ocrClosure?: { failure?: ChatGptResourceClosureUnprovedError } };
+type KeyAccount = AssistantAccount & OcrAccount;
 
-function readKey(path: string): { state: "available"; key: string } | { state: "unavailable" } {
-  try {
-    if (!noSymlinkAncestry(dirname(path), new Map())) return { state: "unavailable" };
-    const file = readPrivateFile(path, { label: "launcher", maxBytes: 8192 });
-    if (file === undefined) return { state: "unavailable" };
-    try {
-      const key = parseEnv(file.bytes.toString("utf8"))["OPENAI_API_KEY"];
-      return typeof key === "string" && /^[A-Za-z0-9_-]{16,4096}$/u.test(key) ? { state: "available", key } : { state: "unavailable" };
-    } finally { file.bytes.fill(0); }
-  } catch (error) {
-    if (hasUnprovedSourceClosure(error)) throw error;
-    return { state: "unavailable" };
-  }
-}
+const KEY_CHECK_DEADLINE_MS = 20_000;
+const keyFilePath = (options: ApiKeyAccountOptions) => options.keyFile ?? join(homedir(), ".config", "relay", "openai-api-key.env");
 
 async function readJson(response: Response): Promise<unknown> {
   if (response.body === null) throw new Error("openai-response-body-missing");
@@ -121,7 +110,6 @@ function createApiRequest(key: string, request: typeof fetch) {
     try { value = await readJson(response); }
     catch {
       if (response.ok) throw inference ? new ChatGptDeliveryUncertainError("CHATGPT_OCR_INCOMPLETE") : new ChatGptAccountError("CHATGPT_MODELS_UNAVAILABLE");
-      // The HTTP status still classifies a provider refusal with no usable body.
     }
     if (!response.ok) throw providerRefusal(response.status, value, inference);
     if (JSON.stringify(value).includes(key)) throw new ChatGptAccountError(inference ? "CHATGPT_OCR_INVALID" : "CHATGPT_MODELS_UNAVAILABLE");
@@ -193,12 +181,11 @@ function createApiKeyOcrStatus(publicModelSlugs: (signal?: AbortSignal) => Promi
 }
 
 function createApiKeyOcrOperation(send: ReturnType<typeof createApiRequest>, key: string,
-  retainOcrClosure: ApiKeyAccountOptions["retainOcrClosure"]): OcrAccount["withOcrOperation"] {
-  let ocrClosureFailure: ChatGptResourceClosureUnprovedError | undefined;
+  { retainOcrClosure, ocrClosure = {} }: ApiKeyAccountOptions): OcrAccount["withOcrOperation"] {
   return async function withOcrOperation<T>(readPage: (operation: OcrOperation) => Promise<T>, signal?: AbortSignal, check?: () => void) {
     let live = true, used = false;
     const assertCurrent = () => {
-      if (ocrClosureFailure !== undefined) throw ocrClosureFailure;
+      if (ocrClosure.failure !== undefined) throw ocrClosure.failure;
       if (!live || signal?.aborted === true) throw new ChatGptAccountError("CHATGPT_OCR_CANCELLED");
       check?.();
     };
@@ -221,8 +208,8 @@ function createApiKeyOcrOperation(send: ReturnType<typeof createApiRequest>, key
       assertCurrent();
       return result;
     } catch (error) {
-      if (error instanceof ChatGptResourceClosureUnprovedError && ocrClosureFailure === undefined) {
-        ocrClosureFailure = error;
+      if (error instanceof ChatGptResourceClosureUnprovedError && ocrClosure.failure === undefined) {
+        ocrClosure.failure = error;
         retainOcrClosure?.(error);
       }
       throw error;
@@ -230,10 +217,8 @@ function createApiKeyOcrOperation(send: ReturnType<typeof createApiRequest>, key
   };
 }
 
-export function createAssistantApiKeyAccount(options: ApiKeyAccountOptions = {}): (AssistantAccount & OcrAccount) | undefined {
-  const credential = readKey(options.keyFile ?? join(homedir(), ".config", "relay", "openai-api-key.env"));
-  if (credential.state === "unavailable") return undefined;
-  const { key } = credential, send = createApiRequest(key, options.fetch ?? fetch);
+function createKeyAccount(key: string, options: ApiKeyAccountOptions): KeyAccount {
+  const send = createApiRequest(key, options.fetch ?? fetch);
   const authority: ChatGptAccountAuthority = Object.freeze({ revision: null, attemptGeneration: 0, availability: "available" });
   let catalog: AssistantModelCatalog | undefined;
 
@@ -244,7 +229,7 @@ export function createAssistantApiKeyAccount(options: ApiKeyAccountOptions = {})
     return body.data.data.map(model => model.id);
   }
 
-  return Object.freeze<AssistantAccount & OcrAccount>({
+  return Object.freeze<KeyAccount>({
     readAuthority: async () => authority,
     revalidateAuthority: (captured: ChatGptAccountAuthority) => captured === authority,
     async listAssistantModels(signal?: AbortSignal) {
@@ -266,110 +251,138 @@ export function createAssistantApiKeyAccount(options: ApiKeyAccountOptions = {})
       return completedInference(value, request, key);
     },
     ...createApiKeyOcrStatus(publicModelSlugs, options.clock ?? systemClock),
-    withOcrOperation: createApiKeyOcrOperation(send, key, options.retainOcrClosure),
+    withOcrOperation: createApiKeyOcrOperation(send, key, options),
   });
 }
 
-type AccessSelection = { account: AssistantAccount; generation: number; assertCurrent(): true };
-
-function routeAssistantAccount(capture: () => AccessSelection, assertCurrent: () => void) {
-  const issued = new WeakMap<ChatGptAccountAuthority, { authority: ChatGptAccountAuthority; generation: number }>();
-  function issue(authority: ChatGptAccountAuthority, selection: AccessSelection) {
-    selection.assertCurrent();
-    const view = Object.freeze({ ...authority });
-    issued.set(view, { authority, generation: selection.generation });
-    return view;
-  }
-  return Object.freeze<AssistantAccount>({
-    async readAuthority(admission) {
-      const selection = capture();
-      return issue(await selection.account.readAuthority(admission), selection);
-    },
-    revalidateAuthority(view, admission) {
-      assertCurrent();
-      const saved = issued.get(view);
-      if (saved === undefined) return false;
-      const selection = capture();
-      return saved.generation === selection.generation && selection.account.revalidateAuthority(saved.authority, admission);
-    },
-    async listAssistantModels(signal) {
-      const selection = capture();
-      const { catalog, authority } = await selection.account.listAssistantModels(signal);
-      return { catalog, authority: issue(authority, selection) };
-    },
-    readAssistantModels: () => capture().account.readAssistantModels(),
-    async inferAssistant(input, signal, check) {
-      const selection = capture();
-      return selection.account.inferAssistant(input, signal, recordedQuota => { check?.(recordedQuota); selection.assertCurrent(); });
-    },
-  });
+export function createAssistantApiKeyAccount(options: ApiKeyAccountOptions = {}): KeyAccount | undefined {
+  const credential = readApiKey(keyFilePath(options));
+  return credential.state === "available" ? createKeyAccount(credential.key, options) : undefined;
 }
 
-async function prepareModelPreference(subscription: SubscriptionAccount, selection: AccessSelection, choice: AssistantModelPreference, check: () => true) {
-  const assertSelection = () => { check(); return selection.assertCurrent(); };
-  if (selection.account === subscription) return subscription.prepareAssistantModelPreference(choice, assertSelection);
-  assertSelection();
-  const { catalog, authority } = await selection.account.listAssistantModels();
-  assertSelection();
-  if (!catalog.models.some(model => model.slug === choice.slug)) throw new ChatGptAccountError("CHATGPT_ASSISTANT_REFUSED");
-  return () => {
-    assertSelection();
-    if (!selection.account.revalidateAuthority(authority)) throw new ChatGptAccountError("CHATGPT_AUTH_INVALID");
-    return true as const;
+function createKeyFile(options: ApiKeyAccountOptions) {
+  const path = keyFilePath(options);
+  let closure: ChatGptResourceClosureUnprovedError | undefined;
+  const assertClosed = () => { if (closure !== undefined) throw closure; };
+  const retainClosure = (error: unknown) => {
+    closure = new ChatGptResourceClosureUnprovedError(error);
+    options.retainOcrClosure?.(closure);
+  };
+  return {
+    assertClosed,
+    read: (): ApiKeyState => {
+      if (closure !== undefined) return { state: "unavailable" };
+      try { return readApiKey(path); }
+      catch (error) {
+        if (!hasUnprovedSourceClosure(error)) throw error;
+        retainClosure(error);
+        return { state: "unavailable" };
+      }
+    },
+    write: (key: string | undefined) => {
+      assertClosed();
+      try { writeApiKey(path, key); }
+      catch (cause) {
+        if (hasUnprovedSourceClosure(cause)) retainClosure(cause);
+        assertClosed();
+        throw new ChatGptAccountError("CHATGPT_KEY_UNSAVED", undefined, { cause });
+      }
+    },
   };
 }
 
-function routeOcrAccount(select: () => { account: OcrAccount; assertCurrent(): true }): OcrAccount {
+async function assertKeyWorks(account: KeyAccount, signal?: AbortSignal) {
+  const deadline = AbortSignal.timeout(KEY_CHECK_DEADLINE_MS);
+  try { await account.checkStatus(signal === undefined ? deadline : AbortSignal.any([signal, deadline])); }
+  catch (cause) {
+    const refused = cause instanceof ChatGptAccountError && cause.code === "CHATGPT_AUTH_INVALID";
+    throw new ChatGptAccountError(refused ? "CHATGPT_KEY_REFUSED" : "CHATGPT_KEY_UNCHECKED", undefined, { cause });
+  }
+}
+
+function createKeySource(options: ApiKeyAccountOptions) {
+  const file = createKeyFile(options), accountOptions = { ...options, ocrClosure: {} };
+  let held: { key: string; account: KeyAccount } | undefined;
   return {
-    async checkStatus(signal, options) {
-      const selection = select();
-      const status = await selection.account.checkStatus(signal, options);
-      selection.assertCurrent();
-      return status;
+    read: file.read,
+    assertClosed: file.assertClosed,
+    account() {
+      const saved = file.read();
+      file.assertClosed();
+      if (saved.state !== "available") return undefined;
+      if (held?.key !== saved.key) held = { key: saved.key, account: createKeyAccount(saved.key, accountOptions) };
+      return held.account;
     },
-    checkedModelAvailable: model => select().account.checkedModelAvailable(model),
-    withOcrOperation(readPage, signal, check) {
-      const selection = select();
-      return selection.account.withOcrOperation(readPage, signal, () => { check?.(); selection.assertCurrent(); });
+    async save(key: string, assertCurrent: () => void, signal?: AbortSignal) {
+      if (!isApiKey(key)) throw new ChatGptAccountError("CHATGPT_KEY_REFUSED");
+      const before = file.read(), account = createKeyAccount(key, accountOptions);
+      await assertKeyWorks(account, signal);
+      assertCurrent();
+      if (!isDeepStrictEqual(file.read(), before)) throw new ChatGptAccountError("CHATGPT_KEY_UNSAVED");
+      file.write(key);
+      held = { key, account };
+    },
+    remove() {
+      file.write(undefined);
+      held = undefined;
+    },
+  };
+}
+
+function createAccessChoice(keys: ReturnType<typeof createKeySource>, assertCurrent: () => void) {
+  let mode: AssistantAccessView["mode"] = keys.read().state !== "available" ? "subscription" : "api-key";
+  let generation = 0;
+  keys.assertClosed();
+  const read = (): AssistantAccessView => {
+    assertCurrent();
+    const { state } = keys.read();
+    return { mode: state === "missing" ? "subscription" : mode, apiKeyAvailable: state === "available" };
+  };
+  return {
+    read,
+    generation: () => generation,
+    set: ({ mode: choice, expectedMode }: z.infer<typeof AssistantAccessChangeSchema>) => {
+      const current = read();
+      if (current.mode !== expectedMode || choice === "api-key" && !current.apiKeyAvailable) return undefined;
+      if (choice !== current.mode) generation++;
+      mode = choice;
+      return read();
+    },
+    changeKey: async (change: AssistantKeyChange, signal?: AbortSignal) => {
+      assertCurrent();
+      if (change.action === "save") await keys.save(change.key, assertCurrent, signal);
+      else keys.remove();
+      mode = change.action === "remove" ? "subscription" : "api-key";
+      return read();
     },
   };
 }
 
 export function createCopyAssistantAccess(profile: RuntimeProfile, assertCurrent: () => void,
-  subscription: SubscriptionAccount, options?: ApiKeyAccountOptions) {
+  subscription: SubscriptionAccount, options: ApiKeyAccountOptions = {}) {
   if (profile !== "development" && profile !== "staging") return undefined;
   assertCurrent();
-  const keyAccount = createAssistantApiKeyAccount(options);
-  let mode: AssistantAccessView["mode"] = keyAccount === undefined ? "subscription" : "api-key";
-  let generation = 0;
-  const read = (): AssistantAccessView => { assertCurrent(); return { mode, apiKeyAvailable: keyAccount !== undefined }; };
-  const set = ({ mode: choice, expectedMode }: z.infer<typeof AssistantAccessChangeSchema>) => {
-    assertCurrent();
-    if (mode !== expectedMode || choice === "api-key" && keyAccount === undefined) return undefined;
-    if (choice !== mode) {
-      mode = choice;
-      generation++;
-    }
-    return read();
-  };
+  const keys = createKeySource(options);
+  const { read, set, changeKey, generation } = createAccessChoice(keys, assertCurrent);
   const capture = (): AccessSelection => {
-    assertCurrent();
-    const selected = mode === "api-key" ? keyAccount : subscription, selectedGeneration = generation;
-    if (selected === undefined) throw new ChatGptAccountError("CHATGPT_AUTH_UNAVAILABLE");
-    return { account: selected, generation: selectedGeneration, assertCurrent: () => {
+    const usesKey = read().mode === "api-key", selectedGeneration = generation();
+    const keyAccount = usesKey ? keys.account() : undefined;
+    if (usesKey && keyAccount === undefined) throw new ChatGptAccountError("CHATGPT_AUTH_UNAVAILABLE");
+    const current = () => selectedGeneration === generation();
+    return { account: keyAccount ?? subscription, keyAccount, current, assertCurrent: () => {
       assertCurrent();
-      if (selectedGeneration !== generation) throw new ChatGptAccountError("CHATGPT_AUTH_INVALID");
+      if (!current()) throw new ChatGptAccountError("CHATGPT_AUTH_INVALID");
       return true;
     } };
   };
   const account = routeAssistantAccount(capture, assertCurrent);
   return {
-    account, read, set,
+    account, read, set, changeKey,
     ocrAccount: (subscriptionOcr: OcrAccount) => routeOcrAccount(() => {
       const selection = capture();
-      return { account: selection.account === keyAccount ? keyAccount : subscriptionOcr, assertCurrent: () => selection.assertCurrent() };
+      return { account: selection.keyAccount ?? subscriptionOcr, assertCurrent: () => selection.assertCurrent() };
     }),
-    models: (signal?: AbortSignal) => mode === "subscription" ? account.readAssistantModels() : account.listAssistantModels(signal).then(({ catalog }) => catalog),
+    models: (signal?: AbortSignal) => read().mode === "subscription" ? account.readAssistantModels() : account.listAssistantModels(signal).then(({ catalog }) => catalog),
     prepareAssistantModelPreference: (choice: AssistantModelPreference, check: () => true) => prepareModelPreference(subscription, capture(), choice, check),
   };
 }

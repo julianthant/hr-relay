@@ -194,8 +194,8 @@ WebP assets are recognized by extension and format signature; their bytes are st
 recognizable embedded text. The check does not inspect image pixels. Document exceptions remain
 digest-pinned.
 
-`scripts/verify/privacy-synthetic.json` pins the paths and content digests of the two existing
-synthetic document fixtures, and names source paths containing schema examples or
+`scripts/verify/privacy-synthetic.json` pins the paths and content digests of the reviewed
+binary files, and names source paths containing schema examples or
 placeholder guidance. Its token digests identify existing synthetic IDs and redaction canaries from
 those examples and tests. Both a known
 token and a test or named source location are required; fixture directories are never exempt from
