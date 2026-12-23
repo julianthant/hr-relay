@@ -185,6 +185,18 @@ const pressEscape = (element: Element) => act(async () => {
   element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
 });
 
+it.each(['installed', 'sample'] as const)('moves focus to the worksheet search when the list opens and back when it closes (%s)', async access => {
+  await render(sheetsStoryServer().client, access);
+  await enterRow();
+  await readyPreview();
+  worksheetButton()?.focus();
+  await click(worksheetButton());
+  assertElementIdentity(document.activeElement, host.querySelector('input[aria-label="Find a worksheet"]'));
+  await click(worksheetButton());
+  assert.equal(host.querySelector('input[aria-label="Find a worksheet"]') === null, true);
+  assertElementIdentity(document.activeElement, worksheetButton());
+});
+
 it.each([
   ['installed', '', 'Sheet2'],
   ['installed', '3', 'Sheet3'],

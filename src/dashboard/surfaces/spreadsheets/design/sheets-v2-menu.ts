@@ -12,6 +12,15 @@ export function leaveWorksheetList(from: HTMLElement, leave: () => void) {
   view?.querySelector<HTMLElement>('button[aria-label="Worksheet"]')?.focus({ preventScroll });
 }
 
+export function toggleWorksheetList(picker: HTMLElement, toggle: () => void) {
+  const view = picker.closest('section');
+  flushSync(toggle);
+  const preventScroll = document.documentElement.dataset.hubInput === 'pointer';
+  view?.querySelector<HTMLElement>('input[aria-label="Find a worksheet"]')?.focus({ preventScroll });
+}
+
+export const TOOLBAR_ROW = 'ds-toolbar-row grid items-center gap-3 [--ds-row-control-h:32px]';
+export const TOOLBAR_SEARCH = 'min-w-0 @max-[640px]:col-span-full';
 export const TOOLBAR_TRACKS = {
   readOnly: ['grid-cols-[minmax(0,1fr)_auto]', 'grid-cols-[minmax(0,1fr)_280px_auto] @max-[640px]:grid-cols-[minmax(0,1fr)_auto]'],
   panel: ['grid-cols-[minmax(0,1fr)]', 'grid-cols-[minmax(0,1fr)_304px] @max-[640px]:grid-cols-[minmax(0,1fr)]'],

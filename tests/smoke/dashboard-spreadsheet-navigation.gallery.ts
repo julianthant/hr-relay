@@ -1,6 +1,8 @@
 import type { Page } from "@playwright/test";
 import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
+import { storyOf } from "../support/helpers/dashboard/smoke/story-catalogue.js";
+import { CATALOGUE } from "../support/helpers/dashboard/smoke/stories/catalogue.js";
 
 async function mount(page: Page, story: string): Promise<void> {
   await page.goto("/");
@@ -98,6 +100,24 @@ async function chooseWorksheetByKeyboard(page: Page, story: "loaded" | "sample")
   }
 }
 
+async function keepNarrowRowInPlace({ page }: { page: Page }) {
+  const id = "spreadsheets/detail/worksheets-narrow";
+  await mount(page, id);
+  await storyOf(CATALOGUE, id).play?.(page);
+  const search = page.getByRole("searchbox", { name: "Search this sheet" });
+  const worksheet = page.getByRole("button", { name: "Worksheet", exact: true });
+  const columns = page.getByRole("button", { name: /^Columns/u });
+  const list = page.getByRole("list", { name: "Worksheets" });
+  const boxes = () => Promise.all([search, worksheet, columns].map(control => control.boundingBox()));
+  await expect(list).toBeVisible();
+  await expect(page.getByRole("searchbox", { name: "Find a worksheet" })).toBeFocused();
+  const opened = await boxes();
+  await page.keyboard.press("Escape");
+  await expect(list).toHaveCount(0);
+  await expect(worksheet).toBeFocused();
+  expect(opened).toEqual(await boxes());
+}
+
 for (const viewport of VIEWPORTS) {
   test.describe(`${viewport.width}x${viewport.height}`, () => {
     test.use({ viewport });
@@ -108,6 +128,7 @@ for (const viewport of VIEWPORTS) {
     for (const story of ["loaded", "sample"] as const) {
       test(`keeps keyboard focus on the worksheet button after a choice or Escape (${story})`, ({ page }) => chooseWorksheetByKeyboard(page, story));
     }
+    test("keeps the narrow row in place while the worksheet list is open", keepNarrowRowInPlace);
     test("announces a failed workbook open and keeps keyboard recovery available after Retry", recoverFailedWorkbookOpenByKeyboard);
   });
 }

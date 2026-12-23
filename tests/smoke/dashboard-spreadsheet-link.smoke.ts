@@ -79,7 +79,7 @@ async function expectSourceGrid(page: Page) {
   const rows = grid.locator("tbody tr");
   await expect(rows).toHaveCount(data.length);
   for (const [index, cells] of data.entries()) {
-    await expect(rows.nth(index).getByRole("gridcell")).toHaveText([String(index + 1), ...cells]);
+    await expect(rows.nth(index).getByRole("cell")).toHaveText([String(index + 1), ...cells]);
   }
 }
 

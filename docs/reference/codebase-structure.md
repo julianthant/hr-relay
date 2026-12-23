@@ -529,7 +529,7 @@ and downloads the selected population through `src/dashboard/client/queries/dail
 Columns side panel, its field pickers and the open worksheet list.
 `sheets-v2-ui.tsx` holds the shared Spreadsheets controls, including the sheet toolbar,
 the worksheet list and the folded columns of a read-only sheet.
-`sheets-v2-menu.ts` holds the shared list styles and toolbar row columns, and returns focus to the worksheet button when the worksheet list closes.
+`sheets-v2-menu.ts` holds the shared list styles and the toolbar row layout. It moves focus to the worksheet search when the list opens and back to the worksheet button when it closes.
 `sheets-v2-dataset-model.ts` owns the preview dataset, cell selection and grid scroll state.
 `sheets-v2-capture-model.ts` publishes the displayed or selected rows to `src/dashboard/state/worksheet-capture.ts`,
 which the Assistant composer reads.

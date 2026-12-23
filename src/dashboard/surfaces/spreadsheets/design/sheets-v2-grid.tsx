@@ -70,7 +70,7 @@ function GridTable({ grid }: { grid: GridView }) {
   const { dataset, windowed, rowCount, columnWidth, columns, rows } = grid;
   const columnCount = dataset.headers.length, headers = dataset.headers.slice(columns.start, columns.end);
   const bodyWidth = 1 + headers.length + Number(columns.before > 0) + Number(columns.after > 0);
-  return <table role="grid" aria-readonly="true" aria-label="Worksheet table"
+  return <table aria-label="Worksheet table"
     {...windowed && { 'aria-rowcount': Math.max(1, rowCount) + 1, 'aria-colcount': columnCount + 1, style: { width: PREVIEW_GUTTER_WIDTH + columnCount * columnWidth } }}
     className={`sv2-grid select-none ds-text-body ${windowed ? 'min-w-full table-fixed border-separate border-spacing-0' : 'w-full border-collapse'}`}>
     {windowed && <colgroup><col style={{ width: PREVIEW_GUTTER_WIDTH }} />
@@ -157,7 +157,7 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
           setField(key);
           toColumn(dataset.headers.indexOf(mapping[key] ?? ''));
         } }}>
-      <div ref={wrap} {...gridViewportProps(windowed, saved, Boolean(onMap), onScroll)}>
+      <div ref={wrap} {...gridViewportProps(windowed, saved, Boolean(onMap), onScroll)} aria-description={notice?.readOnly ? notice.reason : undefined}>
         <GridTable grid={{ ...view, dataset, windowed, rowCount, columnWidth, marked, rowIndex, viewport: wrap, pick, query: q, headerReview }} />
       </div>
     </ColumnsLayout></section>;

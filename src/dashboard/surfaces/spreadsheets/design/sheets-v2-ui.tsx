@@ -4,7 +4,7 @@ import { Button, Chip, IconButton, SearchInput, Tooltip, DropdownMenu, DropdownM
 import { dsFocus, dsIcon, dsRadius, dsText } from '../../../ds/theme/tokens.js';
 import { DropdownMenuCheckboxItem } from '../../../ds/primitives/dropdown-menu-selection.js';
 import { type Field, type Sheet, addTag, searchProps, stamp, syncFailureWhy, tagsOf, MAX_TAG_LENGTH } from './sheets-v2-model.js';
-import { leaveWorksheetList, MENU, PANEL_ROW } from './sheets-v2-menu.js';
+import { leaveWorksheetList, MENU, PANEL_ROW, toggleWorksheetList, TOOLBAR_ROW, TOOLBAR_SEARCH } from './sheets-v2-menu.js';
 import { matchedCount, type Mapping } from './sheets-v2-dataset-model.js';
 
 const VARIANT = { soft: 'secondary', line: 'outline', plain: 'ghost', primary: 'primary', danger: 'danger' } as const;
@@ -21,8 +21,8 @@ export const Picker = forwardRef<HTMLButtonElement, Omit<ComponentProps<typeof B
 
 export interface SheetSearch { query: string; onQuery: (query: string) => void; onCopy?: () => void }
 export function SheetToolbar({ query, onQuery, onCopy, tracks, children }: SheetSearch & { tracks: string; children?: ReactNode }) {
-  return <div className="@container mb-3"><div className={`ds-toolbar-row grid items-center gap-3 [--ds-row-control-h:32px] ${tracks}`}>
-    <div className="flex min-w-0 items-center gap-3 @max-[640px]:col-span-full">
+  return <div className="@container mb-3"><div className={`${TOOLBAR_ROW} ${tracks}`}>
+    <div className={`flex items-center gap-3 ${TOOLBAR_SEARCH}`}>
       <SearchInput aria-label="Search this sheet" placeholder="Search this sheet" {...searchProps(query, onQuery)} className="flex-1" />
       {onCopy && <V2Button className="h-8 shrink-0" onClick={onCopy}>Copy</V2Button>}
     </div>
@@ -144,7 +144,7 @@ function WorksheetItem({ item, current, total, onPick }: { item: { name: string;
 export function WorksheetPicker({ items, current, total, open, onOpen }: Pick<WorksheetControl, 'items' | 'current'> & { total: number; open: boolean; onOpen: (open: boolean) => void }) {
   const state = useId();
   const partial = items.find(item => item.name === current && item.matched < total);
-  return <><Picker aria-label="Worksheet" aria-describedby={state} aria-expanded={open} className="w-full" onClick={() => onOpen(!open)}
+  return <><Picker aria-label="Worksheet" aria-describedby={state} aria-expanded={open} className="w-full" onClick={event => toggleWorksheetList(event.currentTarget, () => onOpen(!open))}
     onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}>
     {partial && <span aria-hidden className="mr-1.5 inline-block size-1.5 rounded-full align-middle bg-[var(--warning)]" />}{current}</Picker>
     <span id={state} hidden>{partial ? `${current}, only ${partial.matched} of ${total} columns matched` : current}</span></>;
@@ -170,7 +170,7 @@ export function ReadOnlyColumns({ fields, existing, mapping, picker, list, onKey
     {picker}
     <h3 className="m-0"><Picker aria-expanded={open} aria-controls={open ? names : undefined} onClick={() => setOpen(!open)}>
       Columns <span className="tabular-nums text-ui-muted">{matchedCount(fields, mapping)} of {fields.length}</span></Picker></h3>
-    {list && <div className="col-start-2 col-end-4 w-full max-w-[280px] @max-[640px]:col-start-1">{list}</div>}
+    {list && <div className="col-start-2 col-end-[-1] w-full max-w-[280px] @max-[640px]:col-start-1">{list}</div>}
     {open && <div id={names} className="sv2-card col-span-full border border-ui-stroke p-2">
       <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-x-4">{[...fields, ...existing].filter(item => mapping[item.key]).map(item =>
         <div key={item.key} className={`${PANEL_ROW} gap-3`}><span>{item.label}</span><Grey className="truncate">{mapping[item.key]}</Grey></div>)}</div>

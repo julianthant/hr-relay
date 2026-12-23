@@ -167,7 +167,9 @@ it('keeps the column names of a read-only spreadsheet behind the count', async (
   assert.match(columns(), /Legal name/u);
 });
 
-it('opens a spreadsheet with formulas for reading only, with one row of controls and no sentence', async () => {
+const cells = () => host.querySelector('[role="region"][aria-label="Worksheet cells"]');
+
+it('opens a spreadsheet with formulas for reading only, with one row of controls and the reason for screen readers only', async () => {
   const { client } = sheetsStoryServer({ seed: 'formulas' });
   const served = { ...client };
   const save = vi.spyOn(served, 'workbookSave');
@@ -177,7 +179,8 @@ it('opens a spreadsheet with formulas for reading only, with one row of controls
   await click(host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]'));
   await vi.waitFor(() => assert.ok(host.querySelector('section[aria-label="Preview"]')));
   assert.doesNotMatch(host.textContent ?? '', /formulas|formatting|cannot edit|read.only/iu);
-  assert.equal(host.querySelector('[role="grid"]')?.getAttribute('aria-readonly'), 'true');
+  assert.equal(cells()?.getAttribute('aria-description'), 'This spreadsheet contains formulas or formatting Relay cannot edit.');
+  assert.ok(cells()?.querySelector('table[aria-label="Worksheet table"]:not([role])'));
   const row = host.querySelector('section[aria-label="Preview"] .ds-toolbar-row');
   const controls = () => [...row?.querySelectorAll('input, button:not([aria-label="Clear search"])') ?? []].map(node => node.getAttribute('aria-label') ?? node.textContent);
   assert.deepEqual(controls(), ['Search this sheet', 'Worksheet', 'Columns 1 of 1']);
@@ -191,7 +194,7 @@ it('opens a spreadsheet with formulas for reading only, with one row of controls
     cell.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   });
   assert.deepEqual(controls(), ['Search this sheet', 'Copy', 'Worksheet', 'Columns 1 of 1']);
-  assert.equal(host.querySelector('[role="grid"] :is(input, textarea, [contenteditable])') === null, true);
+  assert.equal(cells()?.querySelector('input, textarea, [contenteditable]') === null, true);
   await click(host.querySelector<HTMLElement>('aside[aria-label="Columns"] h3 button'));
   assert.equal(host.querySelector('button[data-mapping-field]') === null, true);
   assert.equal(save.mock.calls.length + copyMapping.mock.calls.length, 0);
@@ -203,6 +206,7 @@ it('describes a worksheet whose columns do not all match to a screen reader', as
   const picker = () => host.querySelector<HTMLElement>('button[aria-label="Worksheet"]');
   const description = () => document.getElementById(picker()?.getAttribute('aria-describedby') ?? '')?.textContent;
   assert.equal(description(), 'Sheet1');
+  assert.equal(cells()?.hasAttribute('aria-description'), false);
   await click(picker());
   await click(host.querySelectorAll<HTMLElement>('ul[aria-label="Worksheets"] button')[1]);
   assert.equal(description(), 'Sheet2, only 0 of 1 columns matched');

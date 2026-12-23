@@ -8,13 +8,14 @@ import { SpreadsheetsHost } from "./spreadsheets-story-host.js";
 
 interface Scene {
   readonly sample?: boolean;
+  readonly narrow?: boolean;
   readonly server?: SheetsStoryServerOptions;
   readonly play?: (page: Page) => Promise<void>;
   readonly story?: Partial<Story>;
 }
 
 function scene(title: string, input: Scene = {}): Story {
-  return { title, render: () => <SpreadsheetsHost server={sheetsStoryServer(input.server)} sample={input.sample} />, ready: 'ul[aria-label="Spreadsheets"]',
+  return { title, render: () => <SpreadsheetsHost server={sheetsStoryServer(input.server)} sample={input.sample} narrow={input.narrow} />, ready: 'ul[aria-label="Spreadsheets"]',
     ...(input.play === undefined ? {} : { play: input.play }), ...input.story };
 }
 
@@ -83,7 +84,7 @@ const OUTCOME = {
 } satisfies Record<Outcome, Story>;
 
 const OPEN = (play = then(loaded, openRow(SHEET))): Pick<Scene, "play"> => ({ play });
-type Detail = "grid" | "sample" | "formulas" | "columns" | "opening" | "open-failed" | "mapping-menu" | "mapping-saved" | "mapping-failed" | "worksheets" | "copied" | "back";
+type Detail = "grid" | "sample" | "formulas" | "columns" | "opening" | "open-failed" | "mapping-menu" | "mapping-saved" | "mapping-failed" | "worksheets" | "worksheets-narrow" | "copied" | "back";
 const pickColumn = async (page: Page): Promise<void> => {
   await page.getByRole("button", { name: /column, not mapped/ }).first().click();
   await page.getByRole("menuitemradio").first().click();
@@ -101,6 +102,8 @@ const DETAIL = {
   "mapping-saved": scene("A column mapping saved", { ...OPEN(then(loaded, openRow("Imported contacts.xlsx"), pickColumn)), story: { ready: mapped } }),
   "mapping-failed": scene("A column mapping that did not save", { server: { save: "refused" }, ...OPEN(then(loaded, openRow("Imported contacts.xlsx"), pickColumn)), story: { ready: "text=/Couldn't save the columns/" } }),
   worksheets: scene("The worksheet list with matched counts", { ...OPEN(then(loaded, openRow(SHEET), click("Worksheet"))), story: { ready: 'ul[aria-label="Worksheets"]' } }),
+  "worksheets-narrow": scene("The worksheet list of a read-only spreadsheet opened under a narrow row", { sample: true, narrow: true,
+    ...OPEN(then(loaded, openRow(SHEET), click("Worksheet"))), story: { ready: 'ul[aria-label="Worksheets"]' } }),
   copied: scene("One worksheet's columns used for all", { ...OPEN(then(loaded, openRow(SHEET), click("Use for all 3 worksheets"))), story: { ready: 'text="Columns copied"' } }),
   back: scene("Back to the library", { ...OPEN(then(loaded, openRow(SHEET), backToLibrary)), story: { ready: 'ul[aria-label="Spreadsheets"]' } }),
 } satisfies Record<Detail, Story>;
