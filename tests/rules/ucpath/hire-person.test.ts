@@ -3,6 +3,7 @@ import { describe, it } from "vitest";
 import { UcpathCreateHire } from "../../../src/models/systems/ucpath/create-hire.js";
 import { UcpathHireScanSchema, UCPATH_HIRE_PROOF_EXAMPLE, ucpathHireKey, ucpathHireSearchDigest, type UcpathHireQuery } from "../../../src/models/ui/ucpath-hire.js";
 import { OnboardingReadWritePlan } from "../../../src/models/workflows/onboarding/read-write-plan.js";
+import { OnboardingReadOtherHires } from "../../../src/models/workflows/onboarding/read-other-hires.js";
 import { readOtherHires } from "../../../src/rules/onboarding/other-hires.js";
 import { mayBeSameHirePerson } from "../../../src/rules/ucpath/hire-person.js";
 import { ucpathHireVerdict } from "../../../src/rules/ucpath/hire-verdict.js";
@@ -44,9 +45,9 @@ describe("hire person", () => {
   });
 
   it("opens the review for a settled person only when another transaction exists", () => {
-    const input = { ...OnboardingReadWritePlan.example, employee: hire.employee, match: { hits: [], confirmed: [], dropped: [] },
+    const input = { employee: hire.employee, match: { hits: [], confirmed: [], dropped: [] },
       subject: { state: "existing-person" as const, matchedBy: "name-dob-ssn" as const, person: { emplId: "10000001", name: "Fixture Hire" } } };
-    const read = (findings: typeof scan) => readOtherHires({ ...input, findings } as unknown as Parameters<typeof readOtherHires>[0]);
+    const read = (findings: typeof scan) => readOtherHires(OnboardingReadOtherHires.input.parse({ ...input, findings }));
     assert.equal(read(scan).review, "required");
     assert.equal(read({ ...scan, rows: [] }).review, "not-required");
   });
