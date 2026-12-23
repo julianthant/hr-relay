@@ -5,6 +5,7 @@ import { it, vi } from "vitest";
 import { typeDateKeys } from "../../../support/helpers/dashboard/date-keys.js";
 import { JOB_END_DATE, savedJobEndDate } from "./settings.editor-harness.js";
 
+const PREVENT_SLEEP = "preferences.preventSleepWhileRunning";
 const saveTimer = () => act(async () => {
   await vi.advanceTimersByTimeAsync(701);
 });
@@ -15,6 +16,7 @@ it.each([
   { typed: "with every part cleared", shows: "mm/dd/yyyy", left: "06/19/2027",
     keys: [["month", ["Backspace"]], ["day", ["Backspace", "Backspace"]], ["year", ["Backspace", "Backspace", "Backspace", "Backspace"]]] },
   { typed: "with another day and a short year", shows: "06/20/20", keys: [["day", ["2", "0"]], ["year", ["2", "0"]]], left: "06/19/2027" },
+  { typed: "with year 0", shows: "06/19/0", keys: [["year", ["0"]]], left: "06/19/2027" },
   { typed: "typed as 02/30", shows: "02/30/2027", keys: [["day", ["3", "0"]], ["month", ["2"]]], left: "06/19/2027" },
 ] as const)("sends no job-end date $typed, nor after the field is left", async ({ shows, keys, left }) => {
   const { part, shown, sent } = await savedJobEndDate("06/19/2027");
@@ -58,6 +60,28 @@ it.each([
   await saveTimer();
   await saveTimer();
   assert.deepEqual(sent(), [{ [JOB_END_DATE]: { set: date } }]);
+});
+
+it.each([
+  { running: "another setting's save", first: PREVENT_SLEEP },
+  { running: "its own save", first: JOB_END_DATE },
+])("sends a job-end date finished with Backspace once when $running ends", async ({ first }) => {
+  const { page, part, shown, sent, release } = await savedJobEndDate("06/19/2027", {}, "held");
+  vi.useFakeTimers();
+  const toggle = page.querySelector<HTMLInputElement>(`[data-settings-path="${PREVENT_SLEEP}"] input`) ?? assert.fail("Settings has no sleep switch");
+  if (first === PREVENT_SLEEP) await act(async () => toggle.click());
+  await typeDateKeys(part("month"), ["0", "6"], false);
+  await typeDateKeys(part("day"), ["2", "0"], false);
+  await typeDateKeys(part("year"), ["2", "0", "2", "7"], false);
+  await saveTimer();
+  assert.deepEqual(sent().map(patch => Object.keys(patch)), [[first]]);
+  await typeDateKeys(part("day"), ["Backspace"]);
+  await saveTimer();
+  assert.deepEqual([sent().length, shown()], [1, "06/02/2027"]);
+  await act(async () => release());
+  await saveTimer();
+  await saveTimer();
+  assert.deepEqual([sent().slice(1), shown()], [[{ [JOB_END_DATE]: { set: "06/02/2027" } }], "06/02/2027"]);
 });
 
 it("does not send a job-end date taken back with Ctrl+Z when the field is left", async () => {

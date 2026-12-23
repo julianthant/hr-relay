@@ -38,8 +38,10 @@ function ScalarRow({ editor, leaf, wide = false, note }: { editor: Editor; leaf:
   const noteErasing = ({ key }: { key: string }) => { erasing.current = key === "Backspace" || key === "Delete"; };
   const finishDate = (value: string) => {
     if (draftError(leaf, { kind: "set", raw: value }) !== undefined) editor.reset(leaf.path);
-    else if (value === raw) editor.submit();
-    else editor.update(leaf.path, value, true);
+    else if (value === raw) {
+      editor.fieldLeft();
+      editor.submit();
+    } else editor.update(leaf.path, value, true);
   };
   if (leaf.input === "boolean") return <div data-settings-path={leaf.path} className="settings-compact-row">
     <Switch name={leaf.path} label={title} description={description} checked={raw === "true"} disabled={editor.locked} onCheckedChange={value => editor.update(leaf.path, String(value), true)} /><SavingMark editor={editor} path={leaf.path} />

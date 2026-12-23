@@ -21,6 +21,7 @@ const EDITS = [
   { edit: "year cleared", shows: "10/05/yyyy", keys: [["year", ["Backspace", "Backspace", "Backspace", "Backspace"]]], day: undefined },
   { edit: "year 20", shows: "10/05/20", keys: [["year", ["2", "0"]]], day: undefined },
   { edit: "year 0020", shows: "10/05/20", keys: [["year", ["0", "0", "2", "0"]]], day: undefined },
+  { edit: "year 0", shows: "10/05/0", keys: [["year", ["0"]]], day: undefined },
   { edit: "02/30", shows: "02/30/2026", keys: [["day", ["3", "0"]], ["month", ["2"]]], day: undefined },
   { edit: "11/31", shows: "11/31/2026", keys: [["day", ["3", "1"]], ["month", ["1", "1"]]], day: undefined },
   { edit: "a whole date pasted", shows: "10/05/2026", keys: [["day", ["11/09/2026"]]], day: "05" },
@@ -75,6 +76,7 @@ describe("a date field gives exactly the date it shows, or none", () => {
     if (calendar === "open") await openCalendar();
     await pressMouse(send());
     assert.deepEqual(sent, day === undefined ? [] : [written(day, iso)]);
+    assert.equal(/^\d{2}\/\d{2}\/\d{4}$/u.test(shown()), day !== undefined, "a whole date is shown only when it counts");
   });
 
   it.each(FIELDS)("$field sends the cleared day once it is picked again", async ({ text, commits, iso }) => {

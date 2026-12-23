@@ -61,7 +61,7 @@ export function shownDate(field: HTMLElement, formats: DateFormats): ShownDate |
   if (parts.some(part => part?.getAttribute("data-placeholder") === "true")) return { kind: "unfilled", text: "" };
   const [year = "", month = "", day = ""] = parts.map(part => part?.textContent ?? "");
   const date = dateValue(`${year.padStart(4, "0")}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`);
-  if (date === null) return { kind: "impossible", text: "" };
+  if (date === null || Number(year) === 0) return { kind: "impossible", text: "" };
   return { kind: Number(year) < 1000 ? "short-year" : "date", text: formatDate(date, year, formats) };
 }
 

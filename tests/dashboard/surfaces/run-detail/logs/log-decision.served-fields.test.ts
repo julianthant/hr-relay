@@ -116,6 +116,7 @@ const NO_DATES = [
   { shows: "mm/05/2026", keys: [["month", ["Backspace", "Backspace"]]] },
   { shows: "10/05/yyyy", keys: [["year", ["Backspace", "Backspace", "Backspace", "Backspace"]]] },
   { shows: "10/05/20", keys: [["year", ["2", "0"]]] },
+  { shows: "10/05/0", keys: [["year", ["0"]]] },
   { shows: "02/30/2026", keys: [["day", ["3", "0"]], ["month", ["2"]]] },
   { shows: "11/31/2026", keys: [["day", ["3", "1"]], ["month", ["1", "1"]]] },
 ] as const;
@@ -129,6 +130,7 @@ it.each(NO_DATES.flatMap(row => ["closed", "open"].map(calendar => ({ ...row, ca
     await pressMouse(confirm());
     assert.equal(sent.length, 0);
     assert.equal(confirm().disabled, true);
+    assert.doesNotMatch(["month", "day", "year"].map(type => part(type).textContent).join("/"), /^\d{2}\/\d{2}\/\d{4}$/u);
     await typeDateKeys(part("day"), ["0", "6"]);
     await typeDateKeys(part("month"), ["1", "1"]);
     await typeDateKeys(part("year"), ["2", "0", "2", "7"]);

@@ -80,6 +80,17 @@ it("keeps a half-cleared date while the window is not focused and asks for it af
     assert.deepEqual(reads().slice(2), []);
   }));
 
+it("empties Start and asks for both dates when its year is typed as 0", () =>
+  withServerDay("2026-12-21", "2026-12-21", async ({ host, reads }) => {
+    await chooseRecordDates(host, "Last 7 days");
+    await chooseRecordDates(host, "Custom date");
+    await typeRecordDate(host, 2, ["0"]);
+    assert.deepEqual([...host.querySelectorAll('[role="spinbutton"]')].slice(0, 3).map(part => part.getAttribute("data-placeholder") === "true"), [true, true, true]);
+    assert.equal(recordDateValue(host, "from"), "");
+    assert.equal(datesStatus(host), `Choose both dates. ${SHOWN}`);
+    assert.deepEqual(reads().slice(2), []);
+  }));
+
 it("holds typed input for the server's new day until Today reaches it while the clock is stopped", () =>
   withServerDay("2026-12-20", "2026-12-20", async ({ host, reads, server, press }) => {
     server("2026-12-21");

@@ -123,6 +123,12 @@ it("publishes nothing when a field that cannot show its value is left untouched"
   assert.deepEqual(date.published, []);
 });
 
+it("publishes nothing when a date stored as 6/5/2027 is left untouched", async () => {
+  const date = controlledDate("6/5/2027", { valueFormat: "us" });
+  await typeDateKeys(date.part("day"), []);
+  assert.deepEqual([date.published, date.finished], [[], ["6/5/2027"]]);
+});
+
 it("fills and publishes the day just cleared when it is picked in the calendar", async () => {
   const date = controlledDate("2026-10-05");
   await typeDateKeys(date.part("day"), ["Backspace"], false);

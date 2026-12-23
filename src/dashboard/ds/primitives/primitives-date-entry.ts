@@ -73,11 +73,12 @@ function dateChanges({ value, onChange, onCommit, formats, onOpenChange }: DateE
   return { setOpen, publish, draw, publishShown, pick };
 }
 
-function dateLeaving({ value, onCommit, formats }: DateEntryOptions, { live, field, calendarTrigger }: EntryState, { publish }: ReturnType<typeof dateChanges>) {
+function dateLeaving({ value, onCommit, formats }: DateEntryOptions, { live, field, selected, calendarTrigger }: EntryState, { publish }: ReturnType<typeof dateChanges>) {
   const finish = () => {
     if (field.current === null || live.current.open || !live.current.entered || !document.hasFocus()) return;
     live.current.entered = false;
-    const text = shownDate(field.current, formats)?.text ?? value;
+    const shown = shownDate(field.current, formats)?.text ?? value;
+    const text = selected !== null && shown === formatDate(selected, String(selected.year), formats) ? value : shown;
     if (text !== "" && text !== value) publish(text);
     onCommit?.(text);
   };

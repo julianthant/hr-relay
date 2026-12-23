@@ -46,7 +46,7 @@ function documentWithJobEnd(date: string, revision = DOCUMENT.revision) {
   return EditableSettingsWireSchema.parse({ ...DOCUMENT, revision, sections, runtimeStatus: { ...runtimeStatus, identity } });
 }
 
-async function savedJobEndDate(date: string, options: MountOptions = {}, mode: "confirmed" | "refused" = "confirmed") {
+async function savedJobEndDate(date: string, options: MountOptions = {}, mode: "confirmed" | "held" | "refused" = "confirmed") {
   const applied: unknown[] = [];
   const transport = await settingsClient(applied, mode, documentWithJobEnd(date));
   const page = await mountSettingsPage(transport.client, "general", options);
@@ -58,7 +58,7 @@ async function savedJobEndDate(date: string, options: MountOptions = {}, mode: "
   const saveElsewhere = (next: string) => {
     streamRows?.apply([StreamRowSchema.parse({ model: "settings", key: "editable", value: { state: "available", value: documentWithJobEnd(next, PositiveIntSchema.parse(DOCUMENT.revision + 1)) } })]);
   };
-  return { page, part, shown, sent, saveElsewhere };
+  return { page, part, shown, sent, saveElsewhere, release: transport.release };
 }
 
 async function settingsClient(applied: unknown[], mode: "confirmed" | "held" | "lost" | "refused" = "confirmed", served = DOCUMENT) {
