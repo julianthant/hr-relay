@@ -1,18 +1,13 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
 import { composeProfileActivity, type ProfileCommandActivity } from "../../../src/backend/profiles/profile-runtime.js";
-import { RunRecordSchema } from "../../../src/models/run/record.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
-import { WriteIntentRecordSchema } from "../../../src/rules/write-safety/write-safety.js";
-import { deriveWriteAuthorityReason } from "../../../src/rules/write-safety/write-authority-reason.js";
-import { WRITE_INTENT_ATTEMPTING } from "../../support/fixtures/phase1c-contract-fixtures.js";
-import { QUEUED_RUN } from "../../support/fixtures/phase1f-run-fixtures.js";
 
 type Input = Parameters<typeof composeProfileActivity>[0];
 const PROFILE_ID = "10000000-0000-4000-8000-000000000001";
 const empty = { reservations: [], slots: [], leases: [], browsers: [], controls: [], runs: [], writeIntents: [], duoLeases: [], exclusiveSessionLeases: [], pendingArtifacts: [] };
 
-function activity(facts: Partial<typeof empty> & Record<string, unknown>, commands: ProfileCommandActivity[] = []) {
+function activity(facts: Partial<typeof empty>, commands: ProfileCommandActivity[] = []) {
   const custody = { ...empty, ...facts };
   return composeProfileActivity({
     commandActivities: new Set(commands),
@@ -41,27 +36,4 @@ it("names an unquiesced command when it is the only hold, and an open exclusive 
   const idle = activity({ exclusiveSessionLeases: [{ releasedAt: null }] } as unknown as Partial<typeof empty>);
   assert.equal(idle.hasUnquiescedWork(PROFILE_ID), false);
   assert.equal(idle.busyReason(PROFILE_ID), "busy-none");
-});
-
-it("counts a proved save for a deletion and a Duo change, but not for a sign-out", () => {
-  const intent = WriteIntentRecordSchema.parse({ ...WRITE_INTENT_ATTEMPTING, status: "parked", parkedCode: "unknown", message: "Synthetic lost answer",
-    authorityReason: deriveWriteAuthorityReason("post-click-verifier-unknown", "probe", "Synthetic lost answer") });
-  assert.ok(intent.status === "parked");
-  const { workflowId: workflow, itemId, runId, runAttempt, updatedAt: endedAt } = intent;
-  const failureId = "20000000-0000-4000-8000-000000000002";
-  const run = RunRecordSchema.parse({ ...QUEUED_RUN, envelope: { ...QUEUED_RUN.envelope, workflow, itemId, runId, attempt: runAttempt },
-    version: 2, claimGeneration: 1, updatedAt: endedAt, lifecycle: { state: "terminal", outcome: "failed", endedAt, failureId },
-    completion: { schemaVersion: 1, kind: "failed", expectedVersion: 1, authorizedAt: endedAt, failureId, claim: { workerId: "worker-1", claimGeneration: 1 } } });
-  const busyCounts = { runs: 0, writes: 1, duo: 0, artifacts: 0, children: 0, commands: 0 };
-  const facts = { runs: [run], writeIntents: [intent] } as unknown as Partial<typeof empty>;
-
-  const proved = activity({ ...facts, failedReadBackWriteAttempts: [intent.currentAttemptId] });
-  assert.equal(proved.busyCounts(PROFILE_ID), undefined);
-  assert.equal(proved.hasUnquiescedWork(PROFILE_ID), false);
-  assert.deepEqual(proved.deletionBusyCounts(PROFILE_ID), busyCounts);
-  assert.throws(() => { proved.assertDuoSwitchIdle(PROFILE_ID); }, { code: "PROFILE_DUO_REENROL_BUSY", busyCounts });
-
-  const unproved = activity(facts);
-  assert.deepEqual(unproved.busyCounts(PROFILE_ID), busyCounts);
-  assert.equal(unproved.hasUnquiescedWork(PROFILE_ID), true);
 });

@@ -310,7 +310,7 @@ Controller crash reconciliation parks unfinished `attempting` intents for operat
 
 A confirmed absence is stored in the same transaction as the new fence, so a crash before that fence leaves the original intent `parked` and the run waits for a new answer. A run stored by an earlier Relay version can hold a confirmed absence without a new fence. Crash recovery withdraws it through `withdrawAbsence`: the intent returns to `parked` with its original attempt, and the run waits for a new answer. The withdrawal requires the held runtime lifetime lock and a `retryable` intent, so no command or worker can use it and it cannot follow a new fence. An attempt settled as `safe-to-retry` cannot return to `parked`, so its run ends failed and the intent stays `retryable`. A requested stop ends either run as cancelled. Recovery refuses a run that holds more than one intent neither committed nor observed present, unless a requested stop can end it as cancelled. None of these paths submits or records a save. Each park appends its own `write-parked` event, so one generation can hold several. The run page takes the latest one, and refuses the section unless its time matches the park of the run and every event is native and belongs to the same run, attempt, trace, workflow and node.
 
-A clean close or a sign-out accepts a `retryable` intent only after its run has ended, only under that exact run and run attempt, and only with the full stored proof. After **Not saved**, the proof is the audited answer and the evidence of the read that followed it. After an automatic check, it is the same settlement on the intent and its attempt, with distinct evidence. In both, the evidence names the same record and lies between the fence and the decision. Anything missing or different refuses both. Account deletion and credential copies still refuse the intent.
+A clean close accepts a `retryable` intent only after its run has ended, only under that exact run and run attempt, and only with the full stored proof. After **Not saved**, the proof is the audited answer and the evidence of the read that followed it. After an automatic check, it is the same settlement on the intent and its attempt, with distinct evidence. In both, the evidence names the same record and lies between the fence and the decision. Anything missing or different refuses the close. Sign-out and credential copies still refuse the intent.
 
 Inline recovery of an attempting intent requires a current running claim and the original node, attempt and
 binding proof. It rebuilds the checker input from retained run evidence, refuses dependency
@@ -510,10 +510,9 @@ Stop and any later answer are refused once the ending is recorded. A run paused 
 until Resume; a run Relay paused for closing resumes at the next start only to complete this ending. A
 crash before the ending commits leaves the run queued with the ending recorded. Between the command and the
 claim, the clean-close proof is refused, as it is for a queued Saved or Not saved answer; the recorded
-ending stays and completes after the next start. Once the run has ended, a clean close or a
-sign-out accepts its unresolved intent only with this command, its audit and the matching failure record.
-Signing out keeps the intent, its evidence and the run record. Account deletion still refuses the
-intent. A batch member that ends this way counts as
+ending stays and completes after the next start. Once the run has ended, a clean close accepts its
+unresolved intent only with this command, its audit and the matching failure record. Sign-out still
+requires settled writes, so the unresolved intent refuses it. A batch member that ends this way counts as
 failed for its batch. The run cannot be recovered, rerun or deleted,
 and its row offers none of those actions. A retry or a later run for the same
 record stops at the unresolved save. A run whose workflow is no longer registered cannot be marked as failed.

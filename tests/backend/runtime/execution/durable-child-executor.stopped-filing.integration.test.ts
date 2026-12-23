@@ -159,12 +159,11 @@ it.each([["batch", childSaveAndFileBatch], ["cascading grandparent", childSaveAn
     f.settleRoot();
   });
 
-it("lets Relay close and sign out after a stopped batch ended on a proved absence, but not before", async () => {
+it("lets Relay close after a stopped batch ended on a proved absence, but not before", async () => {
   const f = await parkedSave(childSaveAndFileBatch, true);
   const { custody } = f.database;
   f.answer(false);
   assert.throws(() => assertShutdownResourcesClosed(custody.readProfileResourceCustody()), /profile-shutdown-custody-unproved/u);
-  assert.throws(() => assertLogoutResourcesClosed(custody.readProfileResourceCustody()), /credential-maintenance-custody-unproved/u);
   assert.equal((await f.step()).outcome.state, "abandoned");
   f.assertNothingFiledAgain();
   f.settleRoot();
@@ -174,9 +173,7 @@ it("lets Relay close and sign out after a stopped batch ended on a proved absenc
   assert.deepEqual(facts.provedAbsentWriteAttempts, [f.intent.currentAttemptId]);
   assert.throws(() => assertShutdownResourcesClosed({ ...facts, runs: facts.runs.filter(run => run.envelope.runId !== f.runId) }),
     /profile-shutdown-custody-unproved/u);
-  assert.doesNotThrow(() => assertLogoutResourcesClosed(facts));
-  assert.throws(() => assertLogoutResourcesClosed({ ...facts, runs: facts.runs.filter(run => run.envelope.runId !== f.runId) }),
-    /credential-maintenance-custody-unproved/u);
+  assert.throws(() => assertLogoutResourcesClosed(facts), /credential-maintenance-custody-unproved/u);
 });
 
 it.each([["batch that was not stopped", childSaveAndFileBatch, false], ["stopped grandparent that does not cascade", childSaveAndFileOwner("independent"), true]] as const)(

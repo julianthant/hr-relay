@@ -42,11 +42,7 @@ interface RoundTrip {
   readonly enqueue: (runId?: string, attempt?: number, stepOmissions?: StepOmissions, dryRun?: boolean) => void;
   readonly park: (failCommit?: boolean) => Promise<WorkerLoopReport>;
   readonly resume: (gateSources?: GateSourceRuntime, flushDiagnostics?: () => Promise<void>, beforeFence?: () => Promise<void>) => Promise<WorkerLoopReport>;
-  readonly restart: (updated?: typeof writeFixtureDescriptor) => {
-    database: AuthorityDatabase;
-    enqueue: RoundTrip["enqueue"];
-    resume: (gateSources?: GateSourceRuntime) => Promise<WorkerLoopReport>;
-  };
+  readonly restart: (updated?: typeof writeFixtureDescriptor) => { database: AuthorityDatabase; resume: (gateSources?: GateSourceRuntime) => Promise<WorkerLoopReport> };
   readonly spans: RecordingEmitter["events"];
 }
 
@@ -222,29 +218,22 @@ function workerResume({ database, clock, profile, stores, sessions, scheduler, i
     });
 }
 
-type EnqueueContext = Pick<ReturnType<typeof prepareWorker>, "database" | "clock">
-  & { active: Pick<ReturnType<typeof prepareWorker>["active"], "configSnapshotId" | "configFingerprint"> };
-
-function workerEnqueue({ database, clock, active }: EnqueueContext, executionDescriptor: typeof writeFixtureDescriptor) {
-  return (runId?: string, attempt = 1, stepOmissions?: StepOmissions, dryRun = false) => {
-    const queued = RunRecordSchema.parse(writeFixtureQueuedRun({ runId, dryRun }));
-    const run = RunRecordSchema.parse({ ...queued, envelope: { ...queued.envelope, attempt,
-      ...(stepOmissions === undefined ? {} : { stepOmissions }),
-      ...(attempt === 1 ? {} : { traceId: "wf-090000-3333" }), contractFingerprint: executionDescriptor.contractFingerprint,
-      configSnapshotId: active.configSnapshotId, configFingerprint: active.configFingerprint } });
-    assert.equal(database.authority.runs.enqueue(run).state, "inserted");
-    createTimelineEmitter({ repository: database.authority.timelineEvents, clock }).emit(
-      runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Synthetic write-resolution rehearsal" }));
-  };
-}
-
 export function createParkedWriteRoundTripTestWorld() {
   const { roots, openDatabases, cleanup, open, reopen } = fixtureResources();
   async function roundTrip(resolutionDescriptor: AnyWorkflowDescriptor = writeFixtureDescriptor, resolutionHooks?: WriteSequencerHooks, executionDescriptor = writeFixtureDescriptor,
     commit?: Parameters<typeof buildWriteFixtureRegistry>[1]): Promise<RoundTrip> {
     const prepared = prepareWorker(await open(), resolutionDescriptor, resolutionHooks, commit);
-    const { profile, database, clock, world, kernel, scheduler, recorded } = prepared;
-    const enqueue = workerEnqueue(prepared, executionDescriptor);
+    const { profile, database, clock, active, world, kernel, scheduler, recorded } = prepared;
+    const enqueue = (runId?: string, attempt = 1, stepOmissions?: StepOmissions, dryRun = false) => {
+      const queued = RunRecordSchema.parse(writeFixtureQueuedRun({ runId, dryRun }));
+      const run = RunRecordSchema.parse({ ...queued, envelope: { ...queued.envelope, attempt,
+        ...(stepOmissions === undefined ? {} : { stepOmissions }),
+        ...(attempt === 1 ? {} : { traceId: "wf-090000-3333" }), contractFingerprint: executionDescriptor.contractFingerprint,
+        configSnapshotId: active.configSnapshotId, configFingerprint: active.configFingerprint } });
+      assert.equal(database.authority.runs.enqueue(run).state, "inserted");
+      createTimelineEmitter({ repository: database.authority.timelineEvents, clock }).emit(
+        runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Synthetic write-resolution rehearsal" }));
+    };
     const park = async (failCommit = true) => {
       enqueue();
 
@@ -255,10 +244,7 @@ export function createParkedWriteRoundTripTestWorld() {
     const resume = workerResume(prepared, executionDescriptor);
     const restart = (updated = executionDescriptor) => {
       const successor = reopen(database, clock);
-      const active = successor.authority.runtimeConfig.get();
-      assert.ok(active);
-      const renewed = { ...prepared, database: successor };
-      return { database: successor, enqueue: workerEnqueue({ database: successor, clock, active }, updated), resume: workerResume(renewed, updated) };
+      return { database: successor, resume: workerResume({ ...prepared, database: successor }, updated) };
     };
     return { profile, database, clock, world, kernel, scheduler, enqueue, park, resume, restart, spans: recorded.events };
   }

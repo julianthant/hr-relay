@@ -62,7 +62,7 @@ it("retains UNKNOWN only under its exact parked run and generation, without perm
   }
 });
 
-it("accepts shutdown and sign-out custody only for the exact authenticated terminal read-back owner", () => {
+it("accepts shutdown custody only for the exact authenticated terminal read-back owner", () => {
   const intent = WriteIntentRecordSchema.parse({ ...WRITE_INTENT_ATTEMPTING, status: "parked", parkedCode: "unknown",
     message: "Synthetic read-back failure",
     authorityReason: deriveWriteAuthorityReason("post-click-verifier-unknown", "probe", "Synthetic read-back failure") });
@@ -77,7 +77,7 @@ it("accepts shutdown and sign-out custody only for the exact authenticated termi
   const facts = { ...empty, runs: [run], writeIntents: [intent], failedReadBackWriteAttempts: [intent.currentAttemptId] };
   assert.doesNotThrow(() => assertShutdownResourcesClosed(facts));
   assert.throws(() => assertCredentialCopyResourcesClosed(facts), /credential-maintenance-custody-unproved/u);
-  assert.doesNotThrow(() => assertLogoutResourcesClosed(facts));
+  assert.throws(() => assertLogoutResourcesClosed(facts), /credential-maintenance-custody-unproved/u);
 
   const cancelled = RunRecordSchema.parse({ ...run, completion: undefined,
     lifecycle: { state: "terminal", outcome: "cancelled", endedAt: NOW } });
@@ -99,11 +99,10 @@ it("accepts shutdown and sign-out custody only for the exact authenticated termi
     "different run attempt": { runs: [wrongOwner({ attempt: run.envelope.attempt + 1 })] },
   })) {
     assert.throws(() => assertShutdownResourcesClosed({ ...facts, ...overrides }), /profile-shutdown-custody-unproved/u, condition);
-    assert.throws(() => assertLogoutResourcesClosed({ ...facts, ...overrides }), /credential-maintenance-custody-unproved/u, condition);
   }
 });
 
-it("accepts shutdown and sign-out custody for a save proved absent only for its exact ended owner", () => {
+it("accepts shutdown custody for a save proved absent only for its exact ended owner", () => {
   const { writeIntentId, generation } = WRITE_INTENT_ATTEMPTING;
   const intent = WriteIntentRecordSchema.parse({ ...WRITE_INTENT_ATTEMPTING, status: "retryable", resolvedAt: LATEST,
     settlement: { state: "safe-to-retry", writeIntentId, generation, decidedAt: LATEST, evidence: [ABSENCE_1, ABSENCE_2] } });
@@ -118,7 +117,7 @@ it("accepts shutdown and sign-out custody for a save proved absent only for its 
   assert.doesNotThrow(() => assertShutdownResourcesClosed(facts));
   assert.doesNotThrow(() => assertShutdownResourcesClosed({ ...facts, runs: [failed] }));
   assert.throws(() => assertCredentialCopyResourcesClosed(facts), /credential-maintenance-custody-unproved/u);
-  assert.doesNotThrow(() => assertLogoutResourcesClosed(facts));
+  assert.throws(() => assertLogoutResourcesClosed(facts), /credential-maintenance-custody-unproved/u);
 
   const owner = (fields: object) => RunRecordSchema.parse({ ...cancelled, envelope: { ...envelope, ...fields } });
   const waiting = WriteIntentRecordSchema.parse({ ...WRITE_INTENT_ATTEMPTING, status: "parked", parkedCode: "unknown", message: "Synthetic lost answer",
@@ -138,6 +137,5 @@ it("accepts shutdown and sign-out custody for a save proved absent only for its 
     "waiting save": { writeIntents: [waiting] },
   })) {
     assert.throws(() => assertShutdownResourcesClosed({ ...facts, ...overrides }), /profile-shutdown-custody-unproved/u, condition);
-    assert.throws(() => assertLogoutResourcesClosed({ ...facts, ...overrides }), /credential-maintenance-custody-unproved/u, condition);
   }
 });

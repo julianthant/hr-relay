@@ -224,9 +224,7 @@ describe("post-fence park → typed outcome arm → typed operator resolution", 
     assert.throws(() => assertShutdownResourcesClosed({ ...custody, failedReadBackWriteAttempts: [] }), /profile-shutdown-custody-unproved/u);
     assert.throws(() => assertShutdownResourcesClosed({ ...custody, runs: [] }), /profile-shutdown-custody-unproved/u);
     assert.throws(() => assertCredentialCopyResourcesClosed(custody), /credential-maintenance-custody-unproved/u);
-    assert.doesNotThrow(() => assertLogoutResourcesClosed(custody));
-    assert.throws(() => assertLogoutResourcesClosed({ ...custody, failedReadBackWriteAttempts: [] }), /credential-maintenance-custody-unproved/u);
-    assert.throws(() => assertLogoutResourcesClosed({ ...custody, runs: [] }), /credential-maintenance-custody-unproved/u);
+    assert.throws(() => assertLogoutResourcesClosed(custody), /credential-maintenance-custody-unproved/u);
     const deletion = harness.kernel.execute({ commandId: randomUUID(), requestedAt: WRITE_FIXTURE_NOW, requestedBy: "local-operator",
       source: "run-detail", family: "run", type: "delete", target: { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: ended.version } });
     assert.ok(deletion.state === "rejected" && deletion.code === "policy-refused");
@@ -240,7 +238,7 @@ describe("post-fence park → typed outcome arm → typed operator resolution", 
     assert.deepEqual(parkedIntent(harness.database), retained);
   });
 
-  it("refuses shutdown and sign-out when a different terminal failure retains the parked write", async () => {
+  it("refuses shutdown when a different terminal failure retains the parked write", async () => {
     const harness = await roundTrip(writeFixtureSaveDescriptor, undefined, writeFixtureSaveDescriptor);
     harness.world.verifyResults.push({ state: "unknown", reason: "Read unavailable", observedAt: WRITE_FIXTURE_NOW });
     await harness.park(false);
@@ -272,7 +270,6 @@ describe("post-fence park → typed outcome arm → typed operator resolution", 
     const custody = harness.database.custody.readProfileResourceCustody();
     assert.equal(custody.failedReadBackWriteAttempts, undefined);
     assert.throws(() => assertShutdownResourcesClosed(custody), /profile-shutdown-custody-unproved/u);
-    assert.throws(() => assertLogoutResourcesClosed(custody), /credential-maintenance-custody-unproved/u);
   });
 
   it("refuses Mark as failed on a parked write: the run stays parked and the intent UNKNOWN", async () => {

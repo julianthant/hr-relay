@@ -232,7 +232,7 @@ it("ends a run whose attempt was settled as safe to retry without claiming a sav
   assert.deepEqual(f.database.authority.writeIntents.get(intent.writeIntentId), settled);
 });
 
-it("lets Relay close and sign out after an ended run whose automatic check proved the save absent, only with that stored proof", async () => {
+it("lets Relay close after an ended run whose automatic check proved the save absent, only with that stored proof", async () => {
   const f = await world.interruptedFixture();
   const { writeIntentId, currentAttemptId, idempotencyKeyDigest, generation, version, fencedAt } = await firstSave(f);
   const now = f.clock.now().toISOString();
@@ -243,7 +243,7 @@ it("lets Relay close and sign out after an ended run whose automatic check prove
   assert.throws(() => assertShutdownResourcesClosed(read()), /profile-shutdown-custody-unproved/u);
   reconcileStartupCrash({ ...f, lifecycle: f.service });
   assert.doesNotThrow(() => assertShutdownResourcesClosed(read()));
-  assert.doesNotThrow(() => assertLogoutResourcesClosed(read()));
+  assert.throws(() => assertLogoutResourcesClosed(read()), /credential-maintenance-custody-unproved/u);
 
   using raw = new DatabaseSync(join(f.root, "state.db"));
   const guard = raw.prepare("SELECT sql FROM sqlite_schema WHERE name = 'write_attempts_immutable'").get();
@@ -255,7 +255,6 @@ it("lets Relay close and sign out after an ended run whose automatic check prove
   raw.exec("COMMIT");
   assert.equal(read().provedAbsentWriteAttempts, undefined);
   assert.throws(() => assertShutdownResourcesClosed(read()), /profile-shutdown-custody-unproved/u);
-  assert.throws(() => assertLogoutResourcesClosed(read()), /credential-maintenance-custody-unproved/u);
 });
 
 it("refuses other unfinished write states and rolls back all cleanup", async () => {

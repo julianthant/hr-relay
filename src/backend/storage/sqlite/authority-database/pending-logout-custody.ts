@@ -7,7 +7,7 @@ import type { RuntimeAdmission } from "../../admission/admission.js";
 import type { OfflineMaintenanceOperation } from "../../admission/lifetime-lock.js";
 import { fileIdentityObservation, sameDirectory, type DirectoryIdentity } from "../../configuration/credential-safe-file.js";
 import { fileStatus } from "../../file-identity.js";
-import { assertLogoutResourcesClosed, savesWithoutProof } from "../../maintenance/profile-custody.js";
+import { assertLogoutResourcesClosed } from "../../maintenance/profile-custody.js";
 import type { ProfileBrowserClosure } from "../../maintenance/profile-inventory.js";
 import { privatePathRejects } from "../../private-path.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure, retainUnprovedSourceOwners } from "../../source-closure.js";
@@ -44,17 +44,13 @@ type LogoutCompletionSource = Readonly<{
   custody: LogoutCustody;
   database: AuthorityDatabase;
   readInventory: LogoutInventory;
-  openInspection(admission: RuntimeAdmission, path: string, clock: Clock): Readonly<{ database: AuthorityDatabase }>;
   clock: Clock;
 }>;
-
-type SaveProof = Pick<ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>,
-  "failedReadBackWriteAttempts" | "provedAbsentWriteAttempts">;
 
 export type LogoutContext = Readonly<{
   admission: RuntimeAdmission;
   restore: OfflineMaintenanceOperation;
-  facts: ReturnType<LogoutInventory> & SaveProof;
+  facts: ReturnType<LogoutInventory>;
   complete(): Promise<void>;
   dispose(): void;
 }>;
@@ -83,40 +79,18 @@ export function assertPendingLogoutCompletion(
     || observed.authorityContentFingerprint !== operation.settlement?.after) throw new Error("profile-logout-completion-source-changed");
 }
 
-function readSaveProof(source: LogoutCompletionSource, admission: RuntimeAdmission): SaveProof {
-  const inspection = admission.logout.capturePendingLogoutSnapshot();
-  let database: AuthorityDatabase | undefined;
-  try {
-    database = source.openInspection(inspection.admission, inspection.snapshot.path, source.clock).database;
-    const { failedReadBackWriteAttempts, provedAbsentWriteAttempts } = database.custody.readProfileResourceCustody();
-    database.close();
-    inspection.snapshot.assertUnchanged();
-    inspection.dispose();
-    return { ...(failedReadBackWriteAttempts === undefined ? {} : { failedReadBackWriteAttempts }),
-      ...(provedAbsentWriteAttempts === undefined ? {} : { provedAbsentWriteAttempts }) };
-  } catch (error) {
-    if (hasUnprovedSourceClosure(error)) throw error;
-    throw retainAuthoritySourceClosure([error], { database, admission: { admission, copy: inspection.admission }, snapshot: inspection.snapshot });
-  }
-}
-
-function readLogoutFacts(source: LogoutCompletionSource, admission: RuntimeAdmission): LogoutContext["facts"] {
-  const inventory = source.readInventory(admission);
-  return savesWithoutProof(inventory).length === 0 ? inventory : { ...inventory, ...readSaveProof(source, admission) };
-}
-
 async function completePendingLogout(
   source: LogoutCompletionSource, admission: RuntimeAdmission, profileBrowserClosure: ProfileBrowserClosure,
 ): Promise<void> {
-  const { custody, database, clock } = source;
+  const { custody, database, readInventory, clock } = source;
   try {
     if (custody.completion === undefined) {
       const path = join(admission.stateRoot, "state.db"), operation = admission.logout.assertPendingLogoutSettlementDatabase(path);
       if (operation.settlement?.phase !== "done") throw new Error("profile-logout-settlement-incomplete");
       const { probeStoppedProfileBrowsersClosed, enumerateProfileCredentialMembership } = await import("../../maintenance/profile-inventory.js");
-      assertLogoutResourcesClosed(readLogoutFacts(source, admission));
+      assertLogoutResourcesClosed(readInventory(admission));
       await probeStoppedProfileBrowsersClosed(admission, clock, profileBrowserClosure);
-      const facts = readLogoutFacts(source, admission);
+      const facts = readInventory(admission);
       assertLogoutResourcesClosed(facts);
       const settings = facts.settingsAuthority.state === "never-initialized" ? initialSettingsFileRecord().settings
         : facts.settingsAuthority.record.saved?.settings ?? facts.settingsAuthority.record.initialization.settings.settings;
@@ -138,9 +112,9 @@ async function completePendingLogout(
 export function createLogoutContext(
   source: LogoutCompletionSource, admission: RuntimeAdmission, restore: OfflineMaintenanceOperation, profileBrowserClosure: ProfileBrowserClosure,
 ): LogoutContext {
-  const { custody, database } = source;
+  const { custody, database, readInventory } = source;
   let disposed = false;
-  return Object.freeze({ admission, restore, facts: readLogoutFacts(source, admission),
+  return Object.freeze({ admission, restore, facts: readInventory(admission),
     complete: async (): Promise<void> => {
       if (disposed) throw new Error("profile-logout-context-released");
       await completePendingLogout(source, admission, profileBrowserClosure);

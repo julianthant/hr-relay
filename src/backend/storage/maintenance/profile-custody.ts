@@ -73,45 +73,31 @@ export function assertCredentialCopyResourcesClosed(facts: ReturnType<AuthorityD
     || facts.runs.some(run => run.lifecycle.state !== "terminal")) throw new Error("credential-maintenance-custody-unproved");
 }
 
-type CustodyRun = CredentialMembershipCustody["runs"][number];
-type CustodySave = CredentialMembershipCustody["writeIntents"][number];
-
-function ownsSave({ envelope }: CustodyRun, intent: CustodySave): boolean {
-  return "runId" in intent && envelope.runId === intent.runId && envelope.workflow === intent.workflowId
-    && envelope.itemId === intent.itemId && envelope.attempt === intent.runAttempt;
+export function assertLogoutResourcesClosed(facts: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>) {
+  assertCredentialCopyResourcesClosed({ ...facts, runs: facts.runs.filter(run => run.pause?.state !== "paused") });
 }
 
 function endedWithProof(facts: Pick<CredentialMembershipCustody, "failedReadBackWriteAttempts" | "provedAbsentWriteAttempts">,
-  { lifecycle }: CustodyRun, intent: CustodySave): boolean {
+  { lifecycle }: CredentialMembershipCustody["runs"][number], intent: CredentialMembershipCustody["writeIntents"][number]): boolean {
   if (lifecycle.state !== "terminal") return false;
   if (intent.status === "retryable") return facts.provedAbsentWriteAttempts?.includes(intent.currentAttemptId) === true;
   return lifecycle.outcome === "failed" && intent.status === "parked" && intent.recheck === undefined
     && facts.failedReadBackWriteAttempts?.includes(intent.currentAttemptId) === true;
 }
 
-export function savesWithoutProof(facts: Pick<CredentialMembershipCustody,
-  "runs" | "writeIntents" | "failedReadBackWriteAttempts" | "provedAbsentWriteAttempts">): readonly CustodySave[] {
-  return facts.writeIntents.filter(intent => intent.status !== "committed" && intent.status !== "observed-present"
-    && !facts.runs.some(run => ownsSave(run, intent) && endedWithProof(facts, run, intent)));
-}
-
-export function assertLogoutResourcesClosed(facts: CredentialMembershipCustody) {
-  assertCredentialCopyResourcesClosed({ ...facts, runs: facts.runs.filter(run => run.pause?.state !== "paused"),
-    writeIntents: [...savesWithoutProof(facts)] });
-}
-
-function parkedOnSave(run: CustodyRun, intent: CustodySave): boolean {
-  return ownsSave(run, intent) && run.lifecycle.state === "parked-write"
-    && run.lifecycle.writeIntentId === intent.writeIntentId && run.lifecycle.intentGeneration === intent.generation;
-}
-
-export function assertShutdownResourcesClosed(facts: CredentialMembershipCustody) {
+export function assertShutdownResourcesClosed(facts: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>) {
   assertStoppedProfileResourcesClosed(facts);
-  const unproved = savesWithoutProof(facts);
+  const unresolved = facts.writeIntents.filter(intent => intent.status !== "committed" && intent.status !== "observed-present");
+  const owns = (run: typeof facts.runs[number], intent: typeof unresolved[number]) => "runId" in intent
+    && run.envelope.runId === intent.runId && run.envelope.workflow === intent.workflowId
+    && run.envelope.itemId === intent.itemId && run.envelope.attempt === intent.runAttempt
+    && ((run.lifecycle.state === "parked-write" && run.lifecycle.writeIntentId === intent.writeIntentId
+      && run.lifecycle.intentGeneration === intent.generation)
+      || endedWithProof(facts, run, intent));
   if (facts.pendingArtifacts.length > 0 || facts.runs.some(run => runClaim(run) !== undefined
     || run.lifecycle.state !== "terminal" && run.pause?.state !== "paused" && run.lifecycle.state !== "parked-write"
-    || run.lifecycle.state === "parked-write" && !unproved.some(intent => parkedOnSave(run, intent)))
-    || unproved.some(intent => !facts.runs.some(run => parkedOnSave(run, intent)))) {
+    || run.lifecycle.state === "parked-write" && !unresolved.some(intent => owns(run, intent)))
+    || unresolved.some(intent => !facts.runs.some(run => owns(run, intent)))) {
     throw new Error("profile-shutdown-custody-unproved");
   }
 }
