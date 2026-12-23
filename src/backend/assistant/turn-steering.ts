@@ -44,7 +44,9 @@ export function messageWaits(ctx: ActiveTurn, step: number): boolean {
 }
 
 type StepResult = Readonly<{ state: "interrupted" }> | Readonly<{ state: "completed"; response: AssistantInferenceResult }>;
-export async function interruptible(ctx: ActiveTurn, infer: (signal: AbortSignal) => Promise<AssistantInferenceResult>): Promise<StepResult> {
+type ModelRequest = Readonly<{ takesMessages: boolean; infer: (signal: AbortSignal) => Promise<AssistantInferenceResult> }>;
+export async function interruptible(ctx: ActiveTurn, { infer, takesMessages }: ModelRequest): Promise<StepResult> {
+  if (!takesMessages) return { state: "completed", response: await infer(ctx.signal) };
   const active = ctx.live.get(ctx.conversationId), step = new AbortController();
   if (active === undefined) throw new Error("assistant-active-turn-missing");
   active.step = step;

@@ -321,44 +321,50 @@ function chainReply(tools: Tools, progress: Awaited<ReturnType<NonNullable<Assis
     : { ...progress, assertCurrent: tools.assertAuthority };
 }
 
-async function modelStep(tools: Tools, step: number, historyFull: HistoryFull) {
-  const { ctx, crossCheck } = tools, takesMessages = crossCheck === undefined;
-  if (takesMessages && messageWaits(ctx, step)) return completed(yieldToMessage(tools));
-  const request = requestInference(tools, historyFull);
-  if (request === undefined) return completed({ reason: "ASSISTANT_LIMIT" });
-  if (!takesMessages) return nextAction(tools, request, await request.infer(ctx.signal));
-  const result = await interruptible(ctx, request.infer);
-  return result.state === "interrupted" ? completed(yieldToMessage(tools)) : nextAction(tools, request, result.response);
+async function preparedTools(ctx: ActiveTurn, sessionParts: AssistantReplyPart[], assemble: Assemble) {
+  const prepared = modelContext(ctx);
+  if (prepared.early !== undefined) return completed(prepared.early);
+  const result = availableTools(ctx, prepared.ready, { sessionParts, assemble }, await ctx.options.account.listAssistantModels(ctx.signal));
+  return result.tools === undefined ? completed({ reason: result.code }) : { kind: "ready" as const, tools: result.tools };
 }
 
-async function toolStep(tools: Tools, action: ReturnType<typeof readAction>): Promise<Turn | undefined> {
-  const { outcomes, unshown } = tools;
-  let outcome: ToolOutcome;
-  try { outcome = action.cached ?? action.validate(await action.invoke()); }
-  catch (error) { outcome = readFailure(error); }
-  outcomes.set(action.key, action.starts ? { ...outcome, starts: true } : outcome);
-  if (action.shownInReply && outcome.code === undefined) unshown.add(action.call.call_id);
+function nextRequest(tools: Tools, step: number, historyFull: HistoryFull) {
+  const takesMessages = tools.crossCheck === undefined;
+  if (takesMessages && messageWaits(tools.ctx, step)) return completed(yieldToMessage(tools));
+  const request = requestInference(tools, historyFull);
+  return request === undefined ? completed({ reason: "ASSISTANT_LIMIT" }) : { kind: "request" as const, ...request, takesMessages };
+}
+
+function recordOutcome(tools: Tools, action: ReturnType<typeof readAction>, outcome: ToolOutcome): Turn | undefined {
+  tools.outcomes.set(action.key, action.starts ? { ...outcome, starts: true } : outcome);
+  if (action.shownInReply && outcome.code === undefined) tools.unshown.add(action.call.call_id);
   return recordOutput(tools, action.call, outcome);
 }
 
+const reportCurrent = ({ ctx: { signal, operatorStop, assertRetained }, assertAuthority }: Tools) =>
+  signal.reason === operatorStop ? assertRetained : assertAuthority;
+
 async function modelTurn(ctx: ActiveTurn, sessionParts: AssistantReplyPart[], assemble: Assemble, historyFull: HistoryFull): Promise<Turn> {
-  const { options, signal, operatorStop, assertRetained, table, acceptance } = ctx;
   let tools: Tools | undefined;
   try {
-    const prepared = modelContext(ctx);
-    if (prepared.early !== undefined) return prepared.early;
-    const result = availableTools(ctx, prepared.ready, { sessionParts, assemble }, await options.account.listAssistantModels(signal));
-    if (result.tools === undefined) return { reason: result.code };
-    tools = result.tools;
-    const { assertAuthority, reads } = tools;
+    const prepared = await preparedTools(ctx, sessionParts, assemble);
+    if (prepared.kind === "done") return prepared.done;
+    tools = prepared.tools;
     for (let step = 0; step < MAX_MODEL_CALLS; step++) {
-      const action = await modelStep(tools, step, historyFull);
+      const request = nextRequest(tools, step, historyFull);
+      if (request.kind === "done") return request.done;
+      const result = await interruptible(ctx, request);
+      if (result.state === "interrupted") return yieldToMessage(tools);
+      const action = nextAction(tools, request, result.response);
       if (action.kind === "done") return action.done;
-      if (action.kind === "message") return boundReply(tools, action.modelText, await reads.bindings(table, acceptance.acceptedTurn));
-      if (action.kind === "report") return { ...await action.report, assertCurrent: signal.reason === operatorStop ? assertRetained : assertAuthority };
+      if (action.kind === "message") return boundReply(tools, action.modelText, await tools.reads.bindings(ctx.table, ctx.acceptance.acceptedTurn));
+      if (action.kind === "report") return { ...await action.report, assertCurrent: reportCurrent(tools) };
       if (action.kind === "chain") return chainReply(tools, await action.progress);
       if (action.kind === "change") return { edit: await action.edit };
-      const reply = await toolStep(tools, action);
+      let outcome: ToolOutcome;
+      try { outcome = action.cached ?? action.validate(await action.invoke()); }
+      catch (error) { outcome = readFailure(error); }
+      const reply = recordOutcome(tools, action, outcome);
       if (reply !== undefined) return reply;
     }
     return { reason: "ASSISTANT_LIMIT" };

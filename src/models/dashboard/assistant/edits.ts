@@ -46,14 +46,17 @@ export type AssistantM1Request = z.input<typeof AssistantM1RequestSchema>;
 export const ASSISTANT_TURN_QUEUE_MAX = 8;
 const QueueRevision = z.number().int().nonnegative();
 const TurnQueueTarget = { conversationId: z.uuid(), messageId: z.uuid() };
-export const AssistantTurnOperationSchema = z.discriminatedUnion("operation", [
+const SavedTurnOperationSchema = z.discriminatedUnion("operation", [
   z.strictObject({ operation: z.literal("enqueue"), request: AssistantM1RequestSchema, expectedQueueRevision: QueueRevision }),
   z.strictObject({ operation: z.literal("edit"), ...TurnQueueTarget, expectedQueueRevision: QueueRevision, message: AssistantM1RequestSchema.shape.message }),
   z.strictObject({ operation: z.literal("remove"), ...TurnQueueTarget, expectedQueueRevision: QueueRevision }),
   z.strictObject({ operation: z.literal("stop"), ...TurnQueueTarget }),
+]);
+export type AssistantTurnOperation = z.input<typeof SavedTurnOperationSchema>;
+export const AssistantTurnOperationSchema = z.discriminatedUnion("operation", [
+  SavedTurnOperationSchema,
   z.strictObject({ operation: z.literal("send-now"), ...TurnQueueTarget }),
 ]);
-export type AssistantTurnOperation = Exclude<z.input<typeof AssistantTurnOperationSchema>, { operation: "send-now" }>;
 export const AssistantTurnOperationResultSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("updated") }),
   z.strictObject({ state: z.literal("refused"), code: FailureCode }),

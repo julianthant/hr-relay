@@ -41,11 +41,14 @@ function changeQueue(state: ServiceState, history: AssistantM1HistoryRepository,
   const selection = operation.operation === "enqueue" ? options.selectedModel() : undefined;
   selection?.assertCurrent();
   const captured = operation.operation === "enqueue" ? { ...operation, request: captureNamedCheck(options.crossCheck?.workbooks, operation.request) } : operation;
-  if (history.changeQueue(captured, now(), selection?.preference, approval)) {
-    if (operation.operation === "enqueue" && approval) liveAnswers.set(id, operation.request.messageId);
-    if (operation.operation !== "enqueue" && liveAnswers.get(id) === operation.messageId) liveAnswers.delete(id);
-    if (operation.operation === "remove" && state.sendNow.get(id) === operation.messageId) state.sendNow.delete(id);
-  }
+  if (!history.changeQueue(captured, now(), selection?.preference, approval)) return;
+  if (operation.operation !== "enqueue") forgetIntent(state, id, operation);
+  else if (approval) liveAnswers.set(id, operation.request.messageId);
+}
+
+function forgetIntent({ liveAnswers, sendNow }: ServiceState, id: string, { operation, messageId }: Extract<Operation, { operation: "edit" | "remove" }>): void {
+  if (liveAnswers.get(id) === messageId) liveAnswers.delete(id);
+  if (operation === "remove" && sendNow.get(id) === messageId) sendNow.delete(id);
 }
 
 type Target = Pick<Extract<Operation, { operation: "stop" }>, "conversationId" | "messageId">;
