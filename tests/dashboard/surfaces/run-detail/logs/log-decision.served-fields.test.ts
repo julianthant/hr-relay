@@ -5,6 +5,8 @@ import { createRoot } from "react-dom/client";
 import { it } from "vitest";
 import { RunDecisionWireSchema } from "../../../../../src/models/dashboard/run-decision.js";
 import { LogDecisionBlock } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-decision.js";
+import { typeFocusedDate } from "../../../../support/helpers/dashboard/date-keys.js";
+import { pressMouse, settleFocus } from "../../../../support/helpers/dashboard/mouse-press.js";
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
 const send = (actionKey: string) => ({ via: "action" as const, actionKey });
@@ -53,4 +55,21 @@ it("draws the served reference comparison before Continue anyway", async () => {
     assert.equal(host.querySelector("h4")?.textContent, "Start date differs from the spreadsheet");
     assert.match(host.textContent ?? "", /Sample roster › Spring 2026, row 14Start date09\/01\/2026Spreadsheet: 08\/25\/2026Continue anyway/u);
   } finally { await done(); }
+});
+
+it("types into the served date after one press there while its calendar is open", async () => {
+  const { host, done } = await render(served({ title: "Enter the start date" }, [{ id: "use-date", label: "Use date", recommended: true, send: send("a"), input: { kind: "date", label: "Start date" } }]));
+  try {
+    await act(async () => host.querySelector<HTMLElement>('button[aria-label="Choose start date"]')?.click());
+    await settleFocus();
+    assert.ok(document.querySelector('[role="grid"]') !== null, "the calendar did not open");
+    const day = host.querySelector<HTMLElement>('[role="spinbutton"][data-type="day"]');
+    assert.ok(day, "the served date has no day");
+    await pressMouse(day);
+    assert.ok(document.querySelector('[role="grid"]') === null, "the calendar stayed open");
+    await typeFocusedDate(["2", "0"]);
+    assert.equal(day.textContent, "20");
+  } finally {
+    await done();
+  }
 });
