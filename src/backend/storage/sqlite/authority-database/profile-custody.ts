@@ -31,9 +31,9 @@ export type ProfileCustodyConnection = Readonly<{
   unchangedStateKey(): CustodyStateKey | undefined;
   authorityReadSnapshot<T>(read: () => T): T;
   readActivity(): ApplicationActivity;
-  failedReadBackAttempts(activity: ApplicationActivity): string[];
+  failedReadBackAttempts(activity: ApplicationActivity, unreadable: Set<string>): string[];
   provedAbsentAttempts(activity: ApplicationActivity): string[];
-  recordedEndingAttempts(activity: ApplicationActivity): string[];
+  recordedEndingAttempts(activity: ApplicationActivity, unreadable: Set<string>): string[];
   authorityGeneration(): number;
   readUpgrades(): ReturnType<typeof readAuthorityUpgradeRecords>;
   listSlots: AuthorityRepositories["workerSlots"]["list"];
@@ -60,11 +60,13 @@ function custodyStateKey(database: DatabaseSync, mode: TransactionState["mode"])
 
 function readCustodyFacts(connection: CustodyFactsConnection) {
   const activity = connection.readActivity();
-  const failedReadBackWriteAttempts = connection.failedReadBackAttempts(activity);
+  const unreadable = new Set<string>();
+  const failedReadBackWriteAttempts = connection.failedReadBackAttempts(activity, unreadable);
   const provedAbsentAttempts = connection.provedAbsentAttempts(activity);
-  const recordedEndingAttempts = connection.recordedEndingAttempts(activity);
+  const recordedEndingAttempts = connection.recordedEndingAttempts(activity, unreadable);
   return {
     ...activity,
+    ...(unreadable.size === 0 ? {} : { unreadableWriteRunIds: [...unreadable] }),
     ...(failedReadBackWriteAttempts.length === 0 ? {} : { failedReadBackWriteAttempts }),
     ...(provedAbsentAttempts.length === 0 ? {} : { provedAbsentWriteAttempts: provedAbsentAttempts }),
     ...(recordedEndingAttempts.length === 0 ? {} : { recordedEndingWriteAttempts: recordedEndingAttempts }),
@@ -163,9 +165,9 @@ export function bindProfileCustodyConnection(session: SessionReader<"activityRea
     unchangedStateKey: () => custodyStateKey(session().database, session().readSnapshotConnection.transactions.mode),
     authorityReadSnapshot: read => session().withAuthorityReadSnapshot(read),
     readActivity: () => session().readApplicationActivity(),
-    failedReadBackAttempts: activity => failedReadBackWriteAttempts(session().activityReadConnection, activity),
+    failedReadBackAttempts: (activity, unreadable) => failedReadBackWriteAttempts(session().activityReadConnection, activity, unreadable),
     provedAbsentAttempts: ({ writeIntents }) => provedAbsentWriteAttempts(session().activityReadConnection, writeIntents),
-    recordedEndingAttempts: ({ writeIntents }) => recordedEndingWriteAttempts(session().repositories(), writeIntents),
+    recordedEndingAttempts: ({ writeIntents }, unreadable) => recordedEndingWriteAttempts(session().repositories(), writeIntents, unreadable),
     authorityGeneration: () => session().getMeta().authorityGeneration,
     readUpgrades: () => readAuthorityUpgradeRecords(session().database),
     listSlots: () => session().repositories().workerSlots.list(),

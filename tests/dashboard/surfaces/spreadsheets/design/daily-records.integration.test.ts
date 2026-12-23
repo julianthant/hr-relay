@@ -232,11 +232,11 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     assert.equal(downloads.mock.calls.length, 4);
     assert.equal((await exportItems(host)).length, 0);
     assert.ok(button('Export')?.disabled);
-    assert.equal(button('Export')?.closest('[title]') === null, true);
+    assert.equal(button('Export')?.closest('[data-hover-label]') === null, true);
     assert.equal(exportDailyRecords.mock.calls.length, 5);
     await render('unavailable');
     assert.ok(button('Export')?.disabled);
-    assert.equal(button('Export')?.closest<HTMLElement>('[title]')?.title, 'Dashboard environment is unavailable.');
+    assert.equal(button('Export')?.closest('[data-hover-label]')?.getAttribute('data-hover-label'), 'Dashboard environment is unavailable.');
 
     await verifyWorksheetFailureAndRetry();
   } finally {

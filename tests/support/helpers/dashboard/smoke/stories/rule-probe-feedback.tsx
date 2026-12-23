@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { Button } from "../../../../../../src/dashboard/ds/ui.js";
 import { useToasts } from "../../../../../../src/dashboard/ds/primitives/toast-model.js";
+import { LinkedRunsButton } from "../../../../../../src/dashboard/surfaces/run-detail/linked-runs.js";
 import { SessionsView } from "../../../../../../src/dashboard/surfaces/sessions/sessions-view.js";
+import { QueueMemberTargetSchema } from "../../../../../../src/models/dashboard/projection.js";
 
 export function ToastOverSessions() {
   const { toast } = useToasts();
@@ -43,4 +45,19 @@ export function LateFailure() {
     return () => { window.clearTimeout(timer); };
   }, []);
   return <section aria-label="Runs">{answered ? <p id="answered">Loaded</p> : <p>Loading</p>}</section>;
+}
+
+const LONG_RUN = "Synthetic emergency contact batch for every new hire of the autumn quarter";
+const LINKED_RUNS = ["First", "Second"].map((place, index) => ({
+  relation: "Child" as const, name: `${place} ${LONG_RUN}`, workflow: "Emergency Contact", status: "Running",
+  target: QueueMemberTargetSchema.parse({ section: "logs", runId: `00000000-0000-4000-8000-00000000000${String(index + 1)}`, partitionDay: "2026-08-03",
+    workflowId: "emergency-contact", label: place, panelKind: "run", status: "running" }),
+}));
+
+export function LinkedRunsUnderALabel() {
+  const [opened, setOpened] = useState("none");
+  return <section aria-label="Run" className="flex items-center gap-4 p-4">
+    <LinkedRunsButton entries={LINKED_RUNS} onOpen={({ label }) => setOpened(label)} />
+    <p>{`Opened: ${opened}`}</p>
+  </section>;
 }

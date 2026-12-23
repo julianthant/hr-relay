@@ -47,7 +47,7 @@
   color: var(--ui-muted);
   white-space: nowrap;
 }
-.ds-table-sort { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; cursor: pointer; }
+.ds-table-sort { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; }
 .ds-table-cell[data-align="right"] .ds-table-sort { flex-direction: row-reverse; }
 .ds-table-sort > svg { width: 12px; height: 12px; opacity: 0; }
 .ds-table-sort:is(:hover, :focus-visible), .ds-table-cell[aria-sort="ascending"] .ds-table-sort, .ds-table-cell[aria-sort="descending"] .ds-table-sort { color: var(--ui-primary); }

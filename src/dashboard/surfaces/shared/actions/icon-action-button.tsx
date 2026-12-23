@@ -53,7 +53,7 @@ export function IconActionButton({
         SIZE_CLASS[size],
         "inline-flex shrink-0 items-center justify-center border-0 bg-transparent p-0 cursor-pointer transition-colors outline-none",
         "focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-card",
-        "disabled:opacity-60 disabled:cursor-wait",
+        "disabled:opacity-60",
         TONE_CLASS[tone],
         className,
       )}

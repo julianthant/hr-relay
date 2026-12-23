@@ -328,7 +328,7 @@ it("shows the unsaved chat history notice, not a skeleton, when an old history i
     assert.deepEqual(app.frames, ["loading", "dashboard"]);
     const panel = app.host.querySelector('[aria-label="Relay assistant"]');
     assert.ok(panel?.textContent?.includes(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNSAVED), panel?.textContent ?? "no panel");
-    assert.equal(panel?.querySelector<HTMLButtonElement>('button[title="Rename chat"]')?.disabled, true);
+    assert.equal(panel?.querySelector<HTMLButtonElement>('button.hub-chat-title')?.disabled, true);
   } finally { await app.stop(); sessionStorage.clear(); }
 }, 20_000);
 

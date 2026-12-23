@@ -174,3 +174,9 @@ export function dsStatusAccessibleName(status: DsStatus, age?: string): string {
   const base = spec.accessibleLabel ?? spec.label;
   return age ? `${base} · ${age}` : base;
 }
+
+const EXPLAINED_STATUSES: readonly DsStatus[] = ["doneWarnings", "parked", "interrupted", "cancelled"];
+
+export function statusExplanation(status: DsStatus): string | undefined {
+  return EXPLAINED_STATUSES.includes(status) ? DS_STATUS[status].meaning : undefined;
+}

@@ -5,9 +5,8 @@ import { Banner, Button, FailureNotice, FormGroup, PageHeading, Spinner, Notice 
 import { dsText } from "../../../ds/theme/tokens.js";
 import { cn } from "../../../lib/class-names.js";
 import type { useEditableSettings } from "./settings-editor-model.js";
-import { settingsSectionGroups, formatSetting } from "./settings-draft-model.js";
+import { settingsSectionGroups } from "./settings-draft-model.js";
 import { SavingMark, SettingsValueControl } from "./settings-controls.js";
-import { timeoutReadableValue, timeoutSetting } from "../general/settings-timeouts-model.js";
 import { CompactSettingsSection } from "../general/ui-settings-records-general-paths.js";
 import { PerformanceSettingsSection } from "../general/ui-settings-records-performance.js";
 import { useSettingsFormFocus } from "./settings-autosave-model.js";
@@ -19,10 +18,7 @@ function RestoreStandard({ editor, leaf }: { editor: Editor; leaf: Leaf }) {
   const operation = editor.draft[leaf.path];
   const requiredJobEndDate = leaf.path.startsWith("annualDates.") && leaf.path.endsWith(".jobEndDate");
   if (requiredJobEndDate || operation?.kind === "clear") return null;
-  const shownDefault = timeoutSetting(leaf.path) !== undefined && leaf.defaultValue !== undefined
-    ? timeoutReadableValue(leaf, leaf.defaultValue)
-    : formatSetting(leaf.defaultValue);
-  return <Button size="sm" variant="ghost" title={`Standard value: ${shownDefault}`} onClick={() => editor.clear(leaf.path)} disabled={editor.locked}>Restore standard</Button>;
+  return <Button size="sm" variant="ghost" onClick={() => editor.clear(leaf.path)} disabled={editor.locked}>Restore standard</Button>;
 }
 
 function SettingsLeafRow({ editor, leaf }: { editor: Editor; leaf: Leaf }) {

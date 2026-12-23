@@ -2,8 +2,8 @@ import { LoadingRegion, SettingsRowsSkeleton } from "../shared/loading/loading.j
 import { dsStatusOf } from "../shared/status/status-model.js";
 import { useLayoutEffect, useMemo, type MouseEventHandler, type Ref, type ReactNode } from 'react';
 import { ArrowDownUp } from 'lucide-react';
-import { Button, ButtonLink, FailureNotice, PageBreadcrumbs, SearchInput, Select, TBody, TD, TH, THead, TR, Table, TableStatus } from '../../ds/ui.js';
-import { DS_STATUS } from '../../ds/primitives/status-model.js';
+import { Button, ButtonLink, FailureNotice, PageBreadcrumbs, SearchInput, Select, TBody, TD, TH, THead, TR, Table, TableStatus, Tooltip } from '../../ds/ui.js';
+import { DS_STATUS, statusExplanation } from '../../ds/primitives/status-model.js';
 import { dsFocus, dsIcon, dsText } from '../../ds/theme/tokens.js';
 import { LogPanel } from '../run-detail/log-panel.js';
 import { activityDuration, type ActivitySummary } from './activity-view-model.js';
@@ -17,7 +17,7 @@ function displayedStatus({ status, readback }: ActivityRunRecord) {
 
 function RunStatus({ run }: { run: ActivityRunRecord }) {
   const status = displayedStatus(run);
-  return <TableStatus status={status}><span title={DS_STATUS[status].meaning}>{DS_STATUS[status].label}</span></TableStatus>;
+  return <TableStatus status={status}><Tooltip content={statusExplanation(status)} variant="wrap"><span>{DS_STATUS[status].label}</span></Tooltip></TableStatus>;
 }
 
 export function ActivityBreadcrumbs({ report, selection, onSelection, browse }: {

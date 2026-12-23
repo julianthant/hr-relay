@@ -307,6 +307,20 @@ Every mark has a light fill and no frame. The tier names the shape of the dot: `
 - The queue bands are Needs you, Active, Queued and Finished today; waiting, parked and failed runs
   sit under Needs you (`surfaces/queue/queue-model.ts`).
 
+### Pointer and hover labels
+
+- One rule in `ds/theme/tokens.css` sets the pointer: the hand on every link, button, row, menu item, tab, summary, switch and
+  label, the text cursor in text fields, the arrow everywhere else and on anything off. Do not add `cursor-*` classes to those elements.
+- `Tooltip` is the only hover label; no native `title`. It opens after 500 ms, at once along neighbours and on keyboard focus,
+  fades in over 140 ms, and goes at once on a click, a key or a scroll. Touch never opens it and reduced motion drops the fade.
+- It never takes the pointer or a click: both reach what is under it, and it goes when the pointer leaves its control. In a
+  dialog the first Escape closes only an open label.
+- It sits below its control, above when there is no room. The sidebar and rows in a list to pick from use `side="right"`,
+  so the label does not cover the next row.
+- Three things get a label: an icon without words (`IconButton` does it from `label`), a text that is cut off (`whenCut`, only
+  while it is), and a reason that shows nowhere else (`variant="wrap"`). Close, Dismiss, Clear search and previous and next
+  arrows get none: pass `title=""`; the accessible name stays.
+
 ### Dialogs
 
 Action rows keep the title and any one-line description at the left and the action vertically

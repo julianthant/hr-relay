@@ -28,7 +28,7 @@ const KIT_SECTIONS = [
 
 export function KitPage() {
   return (
-    <TooltipProvider delayDuration={250}>
+    <TooltipProvider>
       <ToastProvider>
         <div className={cn("flex min-h-screen flex-col bg-[var(--ds-surface-page)]", dsFg.base)}>
           <KitHeader />

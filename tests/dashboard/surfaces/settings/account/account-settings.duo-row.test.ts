@@ -107,7 +107,7 @@ describe("Settings > Account Security group", () => {
     await mount({});
     assert.equal(duoRow()?.textContent, "DuoSet up");
     assert.equal(button("Set up again")?.textContent, "");
-    assert.equal(button("Set up again")?.getAttribute("title"), "Set up again");
+    assert.equal(button("Set up again")?.getAttribute("data-hover-label"), "Set up again");
   });
 
   it("runs the served re-enrolment from Set up again", async () => {
@@ -169,7 +169,9 @@ describe("Settings > Account Security group", () => {
     await mount({});
     for (const label of ["Rename Relay Work Key", "Remove Relay Work Key"]) {
       const action = document.querySelector(`button[aria-label="${label}"]`);
-      assert.ok(action); assert.equal(action.textContent, ""); assert.equal(action.getAttribute("title"), label);
+      assert.ok(action);
+      assert.equal(action.textContent, "");
+      assert.equal(action.getAttribute("data-hover-label"), label);
     }
     assert.match(document.body.textContent ?? "", /Added /u);
     assert.doesNotMatch(document.body.textContent ?? "", /Last used|Duo name unrecorded/u);
