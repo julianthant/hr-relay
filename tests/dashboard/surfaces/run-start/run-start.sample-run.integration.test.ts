@@ -34,7 +34,7 @@ it("refuses a Rerun of a sample run with a toast and closes, never planning", as
 });
 
 const SAMPLE_REASON = "Synthetic sample reason.";
-const sampleTag = () => document.querySelector('[aria-label="Checks"] [aria-label="Read-only"]')?.textContent;
+const sampleRows = () => [...document.querySelectorAll('[aria-label="Check results"] .ds-run-row')].map(row => row.textContent);
 
 it.each([false, true])("keeps both launch modes blocked in a sample, rerun = %s", async rerun => {
   const planned = vi.fn(async () => h.planResponse("5a000000-0000-4000-8000-000000000001"));
@@ -53,7 +53,7 @@ it.each([false, true])("keeps both launch modes blocked in a sample, rerun = %s"
     return dialog;
   };
   const dialog = await open();
-  assert.equal(sampleTag(), "Read-only");
+  assert.deepEqual(sampleRows(), ["Not checked"]);
   assert.equal(dialog.text().includes(SAMPLE_REASON), false);
   assert.equal(dialog.disabled("Start live run"), true);
   await dialog.press("Start live run");
@@ -69,7 +69,7 @@ it.each([false, true])("keeps both launch modes blocked in a sample, rerun = %s"
   }
   assert.equal(dry.disabled("Start dry run"), true);
   await dry.press("Start dry run");
-  assert.equal(sampleTag(), "Read-only");
+  assert.deepEqual(sampleRows(), ["Not checked"]);
   assert.deepEqual([planned.mock.calls, executed.mock.calls, prepare.mock.calls], [[], [], []]);
   assert.equal(h.buttons().some(button => ["Check again", "Retry"].includes(h.buttonName(button))), false);
 });

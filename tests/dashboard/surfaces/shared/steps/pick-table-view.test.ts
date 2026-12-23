@@ -23,6 +23,9 @@ it("picks a plain row, shows the warning cell, and reports typed text", async ()
   assert.ok(host.querySelector("td.text-ui-warning")?.textContent === "On leave");
   await act(async () => radios[0].click());
   assert.deepEqual(chosen, ["a"]);
+  const group = host.querySelector<HTMLElement>('[role="radiogroup"]');
+  assert.equal(group?.tabIndex, 0, "the keyboard can scroll the table sideways");
+  assert.equal(group?.querySelectorAll("tbody td.sticky").length, 5, "each choice and name stays in view");
   assert.equal(host.querySelector("h4")?.textContent, "Search results");
 });
 

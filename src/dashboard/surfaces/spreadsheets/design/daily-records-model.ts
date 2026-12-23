@@ -1,13 +1,14 @@
-import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { DailyRecordsQuerySchema, type DailyRecord, type DailyRecordsWire } from "../../../../models/dashboard/daily-records.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/queue-fields.js";
 import { sameDailyRecordsSelection } from "../../../client/index.js";
 import { useDashboardClient, useDashboardCommandBinding, useDashboardReadOnlyReason } from "../../../state/client-context-model.js";
-import { formatMonthDay } from "../../../lib/date-format.js";
+import { runDisplayId } from "../../shared/status/run-display-model.js";
 import { createRecordsRead, type Snapshot } from "./daily-records-read.js";
 import { useRecordsQuery } from "./daily-records-selection.js";
 import { useRecordsToday } from "./daily-records-today.js";
 
-export function useDailyRecords() {
+export function useDailyRecords(section: RefObject<HTMLElement | null>) {
   const client = useDashboardClient();
   const authority = useDashboardCommandBinding()?.authority.epoch;
   const readOnly = useDashboardReadOnlyReason();
@@ -30,9 +31,15 @@ export function useDailyRecords() {
   const { today, settled, showToday, forget } = useRecordsToday({
     clockDay, served: metadata, opened, query, select: day => change({ month: day.slice(0, 7), from: day, to: day }),
   });
-  onSettled.current = settled;
+  const turned = useRef<number>(undefined);
+  onSettled.current = result => {
+    if (turned.current !== undefined && turned.current === query.offset) section.current?.scrollIntoView({ block: "start", behavior: "instant" });
+    turned.current = undefined;
+    settled(result);
+  };
   const page = (offset: number) => {
     if (!snapshot.loading && !snapshot.failure && snapshot.exportFailure?.kind !== "stale" && snapshot.value) {
+      turned.current = offset;
       setPage(offset, snapshot.value.selectionDigest);
     }
   };
@@ -52,17 +59,38 @@ export function useDailyRecords() {
 
 export type DailyRecordsViewModel = ReturnType<typeof useDailyRecords>;
 
+export function useSidewaysScroll() {
+  const [scrolls, setScrolls] = useState(false);
+  const frame = useCallback((element: HTMLDivElement | null) => {
+    const table = element?.querySelector("table");
+    if (!element || !table) return undefined;
+    const measure = () => setScrolls(table.offsetWidth > element.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    observer.observe(table);
+    return () => observer.disconnect();
+  }, []);
+  return { scrolls, frame };
+}
+
+export function useUnreadableRun({ runId, workflow: id }: Extract<NonNullable<Snapshot["failure"]>, { kind: "unreadable" }>, metadata: DailyRecordsWire | undefined) {
+  const workflow = useDashboardCommandBinding()?.authority.epoch.bootstrap.workflows.find(candidate => candidate.id === id);
+  const served = metadata?.workflows.find(candidate => candidate.workflowId === id)?.label;
+  return { run: runDisplayId(runId, workflow?.code ?? ""), label: workflow?.label ?? (served === UNAVAILABLE_WORKFLOW_LABEL ? undefined : served) };
+}
+
 export function recordIdentityLabel({ person, identityRestricted, unavailableReason }: DailyRecord): string {
   if (identityRestricted) return "Identity restricted";
-  if (unavailableReason === "older-evidence-format") return "Older evidence could not identify the person";
-  if (unavailableReason === "identity-not-verified") return "Identity not verified by a lookup";
+  if (unavailableReason === "older-evidence-format") return "Not identified, older evidence";
+  if (unavailableReason === "identity-not-verified") return "Identity not verified";
   if (!person) return "Unidentified";
-  return person.label ?? "Identified · label unavailable";
+  return person.label ?? "Identified, name unavailable";
 }
 
 export function recordJobLabel({ job, identityRestricted }: DailyRecord): string {
   if (!job || identityRestricted) return "Unavailable";
-  const kind = job.kind === "position-number" ? "Position number" : "Employment record number";
+  const kind = job.kind === "position-number" ? "Position" : "Employment record";
   return `${kind} ${job.number}`;
 }
 
@@ -77,26 +105,4 @@ export function groupRecordPage(rows: DailyRecordsWire["rows"]): DailyRecord[] {
     workflows.set(row.workflowId, people);
   }
   return [...workflows.values()].flatMap(people => [...people.values()].flat());
-}
-
-export function monthDays(month: string): string[] {
-  if (!/^\d{4}-\d{2}$/u.test(month)) return [];
-  const count = new Date(`${month}-01T00:00:00Z`);
-  if (!Number.isFinite(count.valueOf()) || count.toISOString().slice(0, 7) !== month) return [];
-  count.setUTCMonth(count.getUTCMonth() + 1, 0);
-  return Array.from({ length: count.getUTCDate() }, (_, index) => `${month}-${String(index + 1).padStart(2, "0")}`);
-}
-
-export function recordWorksheets({ query, today, snapshot }: DailyRecordsViewModel) {
-  const days = monthDays(query.month).filter(day => day <= today);
-  const { value, loading, failure } = snapshot;
-  const currentWorkbook = !loading && !failure && value?.month === query.month
-    ? value.workflows.find(workflow => workflow.workflowId === query.workflow) : undefined;
-  const sheets = days.map(day => {
-    const count = currentWorkbook?.days.find(sheet => sheet.day === day)?.records;
-    const label = formatMonthDay(`${day}T00:00:00Z`, "UTC", "short");
-    return { value: day, label: count === undefined ? label : `${label} (${count} retained ${count === 1 ? "run" : "runs"})` };
-  });
-  const sheet = query.from === query.to && days.includes(query.from) ? query.from : "";
-  return { sheet, sheets };
 }

@@ -49,7 +49,7 @@ export function SheetRow({ sheet, actions }: { sheet: Sheet; actions: RowActions
   </li>;
 }
 
-export function SheetTable({ title, sheets, actions, fold }: { title: string; sheets: readonly Sheet[]; actions: RowActions; fold?: SheetFold }) {
+export function SheetTable({ title, heading = title, sheets, actions, fold }: { title: string; heading?: string; sheets: readonly Sheet[]; actions: RowActions; fold?: SheetFold }) {
   const shown = fold && !fold.expanded ? sheets.slice(0, fold.limit) : sheets;
   const heads = ['Spreadsheet', 'Tags', 'Source'];
   const body = <>
@@ -59,7 +59,7 @@ export function SheetTable({ title, sheets, actions, fold }: { title: string; sh
     </div>
     {fold && sheets.length > fold.limit && <V2Button look="plain" className="mt-1" onClick={fold.onToggle}>{fold.expanded ? 'Show fewer' : `Show ${sheets.length - fold.limit} more`}</V2Button>}
   </>;
-  return <BodySection title={title}>{body}</BodySection>;
+  return <BodySection title={heading}>{body}</BodySection>;
 }
 
 export function SheetCatalogStatus({ error, loading, empty, retry, importMenu }: {
@@ -67,5 +67,5 @@ export function SheetCatalogStatus({ error, loading, empty, retry, importMenu }:
 }) {
   if (error) return <FailureNotice className={empty ? undefined : 'mb-5'} sentence="Couldn't load spreadsheets." action={{ label: 'Retry', onClick: retry }} />;
   if (loading) return <LoadingRegion label="Loading spreadsheets">{null}</LoadingRegion>;
-  return empty ? <EmptyState title="No spreadsheets yet" action={importMenu} /> : null;
+  return empty ? <EmptyState title="No spreadsheets yet" description="Import a workbook or add a SharePoint link." action={importMenu} /> : null;
 }

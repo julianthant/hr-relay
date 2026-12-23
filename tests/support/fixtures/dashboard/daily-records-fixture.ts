@@ -57,3 +57,18 @@ export function dailyRecordsFixture(query: DailyRecordsQuery, population: "recor
     rows: Array.from({ length: Math.min(100, totals.records - offset) }, (_, index) => recordRow(query, offset + index)),
   });
 }
+
+export const LONG_RECORD_NAME = "Synthetic Alexandrina Montgomery Featherstonehaugh De La Rivera";
+export const UNBROKEN_RECORD_NAME = `Synthetic${"Alexandrina".repeat(6)}`;
+
+export function longNameRecordsFixture(query: DailyRecordsQuery) {
+  const rows = Array.from({ length: 3 }, (_, index) => ({
+    ...recordRow(query, index), attempt: 1,
+    person: { key: String(index).repeat(64), label: index === 2 ? UNBROKEN_RECORD_NAME : LONG_RECORD_NAME },
+    job: { kind: "employment-record-number", number: `100000000000000${index}` },
+  }));
+  return DailyRecordsWireSchema.parse({
+    ...dailyRecordsFixture(query), rows, offset: 0, nextOffset: null,
+    totals: { ...EMPTY_TOTALS, records: 3, distinctPeople: 3, identified: 3 },
+  });
+}

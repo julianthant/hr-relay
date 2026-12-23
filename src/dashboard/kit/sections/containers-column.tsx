@@ -71,7 +71,7 @@ export function BannerStack() {
         tone="danger"
         title="UCPath write parked"
         action={
-          <Button size="sm" variant="dangerGhost">
+          <Button size="sm" variant="link">
             Resolve
           </Button>
         }
@@ -93,7 +93,7 @@ export function BannerStack() {
         outcome="nothing is enqueued"
         meta={["form built at v5", "server serves v6"]}
         action={
-          <Button size="sm" variant="primary">
+          <Button size="sm" variant="link">
             Reload the form
           </Button>
         }
