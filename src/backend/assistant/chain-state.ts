@@ -14,7 +14,7 @@ export const plain = (text: string): AssistantReplyPart => ({ kind: "text", runs
 export const refused = () => new AssistantToolRefusal("ASSISTANT_PROPOSAL_REFUSED");
 export type Step = AssistantChain["steps"][number];
 export type Drafts = readonly Readonly<{ stepId: string; draft: AssistantProposalDraft }>[];
-export type ProposalOwner = Pick<AssistantTypedProposals, "issueChain" | "answerChain" | "readChainProposal" | "hasCurrentChainAnswer" | "runChainStep">;
+export type ProposalOwner = Pick<AssistantTypedProposals, "issueChain" | "answerChain" | "readChainProposal" | "hasCurrentChainAnswer" | "hasQueuedFiles" | "runChainStep">;
 export type ChainPorts = Readonly<{
   store: AssistantChainRepository;
   proposals: ProposalOwner;
@@ -86,8 +86,14 @@ export function chainState(ports: ChainPorts) {
       ...(step === undefined ? {} : { step: { id: step.id, state: next, ...(event === undefined ? {} : { event }),
         ...(failureReason === undefined ? {} : { failureReason }) } }) });
   };
+  const startSaving = (chain: AssistantChain, step: Step) => ports.atomic(() => {
+    if (ports.proposals.hasQueuedFiles(chain.conversationId)) {
+      return progress(chain, "stopped", step, { next: "stopped", event: { phase: "stopped" }, failureReason: "Stopped because a newer message changes the files." });
+    }
+    return progress(chain, "running", step, { next: "running", event: { phase: "started" } });
+  });
   const render = (chain: AssistantChain, includeNotice = true) => renderChain(ports, runIds, chain, includeNotice);
-  return { ports, live, now, get, run, runIds, progress, render };
+  return { ports, live, now, get, run, runIds, progress, startSaving, render };
 }
 
 export type ChainState = ReturnType<typeof chainState>;

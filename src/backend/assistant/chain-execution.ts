@@ -202,11 +202,10 @@ async function prepare(flow: Flow, step: Step) {
   const operation = step.operation;
   if (operation === undefined || operation.kind === "lookup" || operation.kind === "session") throw refused();
   const applied = appliedRows(flow, step);
-  const files = completedFiles(applied);
   const name = operation.kind === "start" ? "propose_workflow_start" : operation.kind === "rerun" ? "propose_rerun" : "propose_run_action";
   const tool = ports.plugins().flatMap(plugin => plugin.tools).find(tool => tool.name === name);
   if (tool?.kind !== "proposal") throw refused();
-  const input = operation.kind === "start" ? startInput(flow, operation, files) : actionInput(flow, step, operation);
+  const input = operation.kind === "start" ? startInput(flow, operation, completedFiles(applied)) : actionInput(flow, step, operation);
   if (input === undefined) return undefined;
   const draft = await tool.prepare(input, local);
   check();
@@ -255,17 +254,18 @@ function verifyApproval(flow: Flow, failure: Awaited<ReturnType<typeof approve>>
 }
 
 function savingStep(flow: Flow, step: Step, index: number, operation: AssistantChainOperation) {
-  const { ports, change, wait, signal, check, chain } = flow;
+  const { ports, wait, signal, check, chain } = flow;
   const { hasCurrentAnswer, needsReview } = reviewHistory(flow);
   const approved = proposalId(step);
   if (approved !== undefined && ports.proposals.hasCurrentChainAnswer(approved, step.id) && !needsReview(step)) {
-    change("running", step, { next: "running", event: { phase: "started" } });
+    flow.chain = flow.startSaving(chain, step);
+    if (flow.chain.state === "stopped") return { kind: "reply" as const, reply: flow.answer() };
     return { kind: "execute" as const, execution: ports.proposals.runChainStep(approved, step.id, signal, { check, waitForRun: wait }) };
   }
   const candidates = depends(operation) ? [step] : chain.steps.slice(index).filter(candidate =>
     candidate.kind === "saving" && candidate.state !== "done" && !depends(candidate.operation) && notes(candidate, "done") === undefined
     && (!hasCurrentAnswer(candidate) || needsReview(candidate)));
-  return { kind: "review" as const, review: review(flow, candidates) };
+  return { kind: "reply" as const, reply: review(flow, candidates) };
 }
 
 function verifySave(flow: Flow, result: Awaited<ReturnType<Flow["ports"]["proposals"]["runChainStep"]>>) {
@@ -369,9 +369,9 @@ export async function advanceChain(state: ChainState, id: string, attempt: Assis
       if (next === "unknown") return { modelText: "The step outcome is unknown.", parts: [...render(flow.chain),
         assistantFailurePart(unknown, "The step outcome is unknown.") ] };
       const { step, operation } = next;
-      const pending = operation.kind === "review" ? await operation.review : undefined;
+      const pending = operation.kind === "reply" ? await operation.reply : undefined;
       if (pending !== undefined) return pending;
-      if (operation.kind === "review") continue;
+      if (operation.kind === "reply") continue;
       if (operation.kind === "execute") {
         verifySave(flow, await operation.execution);
         change("running", step, { next: "done", event: { phase: "done" } });

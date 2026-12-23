@@ -336,9 +336,9 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
       });
     }
   }
-
   return Object.freeze({
     apply,
+    queuedTurns: (id: string, now: string) => ports.read(() => requireOwned(id, now).turnQueue.items),
     changeQueue(operation: QueueOperation, now: string, preference?: AssistantModelPreference, requiresAnswerable = false): boolean {
       return ports.mutate("assistant_conversations", () => {
         const { id, messageId } = queueTarget(operation);

@@ -52,7 +52,7 @@ export const canAnswerProposal = (draft: AssistantProposalDraft): boolean => dra
 export interface AssistantTypedProposalPorts {
   readonly store: Pick<AssistantProposalRepository, "issue" | "open" | "read" | "rendered" | "claimAnswer" | "supersede" | "claimRow" | "settleRow" | "hasRowCommand" | "needsYou">;
   readonly chainAnswerTurn?: AssistantProposalRepository["answerTurn"];
-  readonly chainHistory?: Pick<AssistantM1HistoryRepository, "conversation">;
+  readonly chainHistory?: Pick<AssistantM1HistoryRepository, "conversation" | "queuedTurns">;
   readonly chainStore?: Pick<AssistantChainRepository, "byStep">;
   readonly descriptors: { resolve(workflowId: string): AnyWorkflowDescriptor | undefined };
   served(workflowId: string): boolean;
@@ -324,6 +324,10 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     readChainProposal(id: string) {
       const record = ports.store.read(id);
       return record?.snapshot.chainSteps === undefined ? undefined : record;
+    },
+    hasQueuedFiles(conversationId: string) {
+      if (ports.chainHistory === undefined) refuse();
+      return ports.chainHistory.queuedTurns(conversationId, ports.clock.now().toISOString()).some(({ request }) => changesFiles(request));
     },
     hasCurrentChainAnswer: (proposalId: string, stepId: string) => currentChainAnswer(ports, proposalId, stepId) !== undefined,
     answerChain(attempt: AssistantM1Attempt, signal: AbortSignal, check: () => void, approveStep: (stepId: string) => void) {

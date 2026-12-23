@@ -156,12 +156,13 @@ function prepareRequest(ctx: ReturnType<typeof turnOwner>, incoming: Incoming) {
 function answerIntent(ctx: ReturnType<typeof prepareRequest>) {
   const { options, conversationId, queued, answerCommand, request, liveAnswers, messageId } = ctx;
   const open = options.proposals?.open(conversationId), shown = open?.snapshot;
-  const lostAnswer = queued !== undefined && answerCommand(request.message) && liveAnswers.get(conversationId) !== messageId;
-  const mayAnswer = queued?.mayAnswer !== false && !lostAnswer && !changesFiles(request);
+  const files = changesFiles(request);
+  const lostAnswer = queued !== undefined && !files && answerCommand(request.message) && liveAnswers.get(conversationId) !== messageId;
+  const mayAnswer = queued?.mayAnswer !== false && !lostAnswer && !files;
   const retryChain = mayAnswer && isChainRetry(request.message);
   const typedYes = mayAnswer && options.proposals !== undefined && isTypedYes(request.message, shown);
   const includeAnyway = mayAnswer && options.proposals !== undefined && isIncludeAnyway(request.message);
-  return { shown, lostAnswer, retryChain, typedYes, includeAnyway };
+  return { shown, lostAnswer, retryChain, typedYes, includeAnyway, yesWithFiles: files && isTypedYes(request.message) };
 }
 
 function bindAnswer(ctx: ReturnType<typeof prepareRequest>) {

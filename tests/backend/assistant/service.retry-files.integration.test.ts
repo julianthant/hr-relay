@@ -65,12 +65,16 @@ it.each(["corrected", "omitted", "unchanged"])("checks for a newer file between 
         const view = await service.conversation(conversationId);
         assert.ok(view?.turnQueue?.activeId);
         const request = { conversationId, messageId: randomUUID(), expectedRevision: view.revision };
+        if (kind === "omitted") {
+          assert.deepEqual(service.changeTurn({ operation: "enqueue", expectedQueueRevision: view.turnQueue.revision,
+            request: { ...request, message: "yes", attachmentsLeftOut: true } }), { state: "updated" });
+          return;
+        }
         const file = pdf("corrected.pdf", 2);
         const staged = await service.stage({ conversationId, contentType: file.mediaType, name: file.name, read: file.bytes }, signal);
         assert.equal(staged.state, "staged");
         assert.deepEqual(service.changeTurn({ operation: "enqueue", expectedQueueRevision: view.turnQueue.revision,
-          request: kind === "omitted" ? { ...request, message: "yes", attachmentsLeftOut: true }
-            : { ...request, message: "File this as Emergency Contact. Skip OnBase.", attachments: [staged.attachment.id] } }), { state: "updated" });
+          request: { ...request, message: "File this as Emergency Contact. Skip OnBase.", attachments: [staged.attachment.id] } }), { state: "updated" });
       },
       async afterReply({ service, conversationId }) {
         if (!correction) return;

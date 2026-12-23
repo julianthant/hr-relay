@@ -116,7 +116,7 @@ function peopleTools({ controls, chainLookups }: State) {
     async invoke(input, context) {
       const { query } = personQuery.parse(input);
       chainLookups.push(query);
-      await controls.duringLookup?.();
+      if (controls.duringLookup !== undefined) await controls.duringLookup();
       if (query === controls.failLookup) throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
       const person = context.references.issue("P", personRun.envelope.runId, SCENARIO_PERSON.name, { expand: SCENARIO_PERSON.eid, version: personRun.version });
       return { people: [{ person }], more: false, morePeople: false };

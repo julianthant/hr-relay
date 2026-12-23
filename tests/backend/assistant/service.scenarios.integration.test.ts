@@ -159,7 +159,7 @@ async function saveStop(timing: "completed" | "approval" | "result") {
   let stateAtStop: string | undefined;
   const chains = createAssistantChains({
     store: repository, clock, readClaim: id => sessions.byAction(id), atomic: history.outer,
-    proposals: { ...owner, hasCurrentChainAnswer: () => true,
+    proposals: { ...owner, hasCurrentChainAnswer: () => true, hasQueuedFiles: () => false,
       answerChain(attempt, signal, check, approve) {
         if (timing !== "approval") return owner.answerChain(attempt, signal, check, approve);
         return owner.answerChain(attempt, signal, check, approve).then(failure => {

@@ -148,7 +148,7 @@ async function sendTurn(state: State, chat: Conversation, provider: Provider, tu
     ...(attachmentIds.length === 0 ? {} : { attachments: attachmentIds }), ...(turn.attachmentsLeftOut && { attachmentsLeftOut: true as const }),
   };
   const envelope = AssistantM1RespondEnvelopeSchema.parse(await respond(request));
-  await turn.afterReply?.(chat);
+  if (turn.afterReply !== undefined) await turn.afterReply(chat);
   if (turn.repeatSend) {
     const effects = proposals.submitted.length;
     assert.equal((await respond(request)).kind, "delivery");
