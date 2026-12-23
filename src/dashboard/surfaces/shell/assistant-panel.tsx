@@ -1,5 +1,6 @@
 import { assistantHistoryState, assistantSetupCommand } from "../assistant/assistant-model.js";
 import { AssistantTranscript } from "../assistant/assistant-reply-parts.js";
+import { ASSISTANT_UNSAVED_REPLY } from "../assistant/assistant-transcript-model.js";
 import type { useAssistantController } from "../assistant/assistant-controller-model.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
 import { ArrowDown, History, Plus, X } from "lucide-react";
@@ -58,7 +59,7 @@ function stopReply({ queue, state: { turnQueue } }: Served, model: Model): (() =
 type Messages = Served['state']['messages'];
 function justSent(messages: Messages, waiting: boolean): Messages {
   const sent = messages.findLastIndex(message => message.role === 'operator');
-  const answered = !waiting && sent < messages.length - 1;
+  const answered = !waiting && messages.slice(sent + 1).some(({ code, text }) => code === undefined && text !== ASSISTANT_UNSAVED_REPLY);
   return sent < 0 || answered ? [] : messages.slice(sent);
 }
 
