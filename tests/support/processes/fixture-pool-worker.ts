@@ -14,7 +14,7 @@ import { systemClock } from "../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../fixtures/preflight-seams.js";
 import { duoCeremonyGatesOver } from "../helpers/duo-ceremony-fixtures.js";
 import { healthyCrmDriver, healthyUcpathDriver, sessionFactoryHarness } from "../helpers/phase1f-executor-harness.js";
-import { COMPOSITION_EID, COMPOSITION_UCPATH_NAME } from "../helpers/separations-composition-data.js";
+import { journeySeparationsUcpath } from "../helpers/separations-journey-ucpath.js";
 import { createSeparationsSessionDrivers } from "../helpers/separations-session-drivers.js";
 const [portRaw, barrier, subcommand, ...args] = process.argv.slice(2);
 if (portRaw === undefined || barrier === undefined || subcommand !== "worker") {
@@ -53,10 +53,7 @@ try {
       } };
     };
     const separationsUcpath = () => {
-      const drivers = createSeparationsSessionDrivers(systemClock), { ucpath: transactions } = drivers, driver = drivers.ucpathDriver();
-      transactions.rows.push({ transactionId: "T009000777", emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending", startDate: "06/15/2026",
-        displayedName: COMPOSITION_UCPATH_NAME });
-      transactions.employmentRecords.push({ transactionId: "T009000777", emplRecord: "0" });
+      const driver = journeySeparationsUcpath(barrier, systemClock);
       return { ...driver, readJobSummary: async (input: Parameters<typeof driver.readJobSummary>[0]) => failing()
         ? { state: "employee-not-found" as const, emplId: input.emplId, observedMarker: "No matching values were found." }
         : driver.readJobSummary(input) };

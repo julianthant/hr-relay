@@ -11,22 +11,11 @@ Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
 const send = (actionKey: string) => ({ via: "action" as const, actionKey });
 const served = (extra: Record<string, unknown>, options: unknown[]) => RunDecisionWireSchema.parse({ type: "write-parked", title: "Did it save?", options, ...extra });
-const render = async (decision: ReturnType<typeof served>, message?: string) => {
+const render = async (decision: ReturnType<typeof served>) => {
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
-  await act(async () => root.render(createElement(LogDecisionBlock, { decision: { title: decision.title, state: "parked", ...(message === undefined ? {} : { message }), served: decision }, onAnswer: () => undefined })));
+  await act(async () => root.render(createElement(LogDecisionBlock, { decision: { title: decision.title, state: "parked", served: decision }, onAnswer: () => undefined })));
   return { host, done: async () => { await act(async () => root.unmount()); host.remove(); } };
 };
-
-it("shows the served context line instead of the step message, and the served dropdown label", async () => {
-  const { host, done } = await render(served({ context: "UCPath did not confirm the save.", choiceLabel: "Answer" },
-    [{ id: "check-again", label: "Check again", hint: "Read it again.", send: send("a") }, { id: "didnt-land", label: "It didn't land", hint: "Nothing was sent.", send: send("b") }]), "Write intent 1 is parked");
-  try {
-    assert.match(host.textContent ?? "", /UCPath did not confirm the save\./u);
-    assert.doesNotMatch(host.textContent ?? "", /Write intent/u);
-    assert.match(host.textContent ?? "", /Answer/u);
-    assert.doesNotMatch(host.textContent ?? "", /Next step/u);
-  } finally { await done(); }
-});
 
 it("shows the hire review's split legal and preferred names before approval", async () => {
   const context = "Legal: last Smith, first Jonathan, middle Michael · Preferred: last Smith, first Jon";

@@ -83,8 +83,11 @@ function screenActions(waitFor: WaitFor) {
   };
   const choose = async (scope: () => ParentNode | null, picker: RegExp, option: string) => {
     await press(scope, picker);
-    const item = await waitFor(() => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(node => node.getAttribute("aria-label") === option), `the ${option} choice`);
+    const offered = () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+    const item = await waitFor(() => offered().find(node => node.getAttribute("aria-label") === option), `the ${option} choice`);
+    const labels = offered().map(node => node.getAttribute("aria-label"));
     await act(async () => { item.click(); });
+    return labels;
   };
   const type = async (scope: () => ParentNode | null, label: string, text: string) => {
     const input = await waitFor(() => [...scope()?.querySelectorAll("input") ?? []].find(node => node.labels?.[0]?.textContent === label), `the ${label} field`);
@@ -108,7 +111,8 @@ export function createRunJourneyWorld() {
       `logs read again: ${shown === undefined ? "no run is open" : await rereadLogs(shown.client, shown.runId)}\n${diagnostics()}`);
     return { ...dashboard, waitFor, ...screenActions(waitFor),
       start: (workflowId: string, submission: Readonly<Record<string, unknown>>, options: StartOptions = {}) => startRun(origin, workflowId, submission, options),
-      waitingOnAnswer: (runId: string) => waitFor(() => dashboard.stored.runs().find(run => run.runId === runId && run.state === "parked-gate"), `run ${runId} to wait for an answer`),
+      waitingOnAnswer: (runId: string, state: "parked-gate" | "parked-write" = "parked-gate") =>
+        waitFor(() => dashboard.stored.runs().find(run => run.runId === runId && run.state === state), `run ${runId} to reach ${state}`),
       async ends(runId: string, outcome: string) {
         const run = await waitFor(() => dashboard.stored.runs().find(stored => stored.runId === runId && stored.state === "terminal"), `run ${runId} to end`);
         assert.equal(run.outcome, outcome, diagnostics());

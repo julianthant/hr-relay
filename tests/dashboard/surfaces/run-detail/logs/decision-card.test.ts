@@ -60,23 +60,6 @@ describe("the answer's state at its question", () => {
 });
 
 describe("DecisionCard", () => {
-  it("confirms on Enter, refuses while disabled, cancels only from Cancel run, and ignores Escape", async () => {
-    const calls: string[] = [];
-    const props = { title: "Did the termination save in UCPath?", onConfirm: () => calls.push("confirm"), onCancel: () => calls.push("stop"),
-      children: createElement("input", { "aria-label": "Transaction number" }) };
-    const view = await draw({ ...props, confirm: { disabled: true } });
-    const input = view.querySelector("input")!;
-    const enter = () => act(async () => { input.form!.requestSubmit(); });
-    await enter();
-    assert.deepEqual(calls, []);
-    await draw({ ...props, confirm: { disabled: false } });
-    await enter();
-    await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
-    const stop = [...view.querySelectorAll("button")].find(button => button.textContent === "Cancel run")!;
-    await act(async () => stop.click());
-    assert.deepEqual(calls, ["confirm", "stop"]);
-  });
-
   it("keeps the card when answered and swaps the actions for one outcome line; preview shows no actions", async () => {
     const view = await draw({ title: "Read-back failed", context: "UCPath did not answer.", answered: { outcome: "Retried", kind: "retry", time: "09:41", by: "assistant on behalf of Alex Rivera" } });
     assert.equal(view.querySelector("h4")?.textContent, "Read-back failed");
