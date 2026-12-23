@@ -76,7 +76,8 @@ export async function scenarioState(scenario: AssistantScenario, world: ReturnTy
       source: "settings-surface", target: { expectedRevision: settings.database.authority.settingsCurrent.get()?.revision ?? 1 },
       payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch } }).state, "applied");
   };
-  const controls: { revokeAtEffect: boolean; unknownStart: boolean; stopDryRun: boolean; failLookup?: string;
+  const controls: { revokeAtEffect: boolean; unknownStart: boolean; stopDryRun: boolean; failLookup?: string; duringLookup?: () => Promise<void>;
+    duringRun?: () => Promise<void>;
     refusedPdfDigest?: string; pdfMatches: number; refusePdfOccurrence: number } = {
     revokeAtEffect: false, unknownStart: false, stopDryRun: false, pdfMatches: 0, refusePdfOccurrence: 1,
   };
@@ -116,6 +117,7 @@ function peopleTools({ controls, chainLookups }: State) {
     async invoke(input, context) {
       const { query } = personQuery.parse(input);
       chainLookups.push(query);
+      if (controls.duringLookup !== undefined) await controls.duringLookup();
       if (query === controls.failLookup) throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
       const person = context.references.issue("P", personRun.envelope.runId, SCENARIO_PERSON.name, { expand: SCENARIO_PERSON.eid, version: personRun.version });
       return { people: [{ person }], more: false, morePeople: false };
@@ -133,13 +135,17 @@ function requestedDryRun({ proposalStore }: State, command: CommandRequest, attr
     : proposalStore.sessions.byCommand(command.commandId)?.claim.dryRun;
 }
 
-function submitScenario(state: State, activityDb: Storage["activityDb"], command: CommandRequest, attribution: unknown) {
+async function submitScenario(state: State, activityDb: Storage["activityDb"], command: CommandRequest, attribution: unknown) {
   const { proposals, scenario, retainedRuns, at, controls } = state;
   proposals.submitted.push({ command, attribution });
   if (controls.unknownStart && command.family === "start")
     return Promise.resolve(CommandResultSchema.parse({ state: "pending", commandId: command.commandId }));
   const dryRun = requestedDryRun(state, command, attribution);
   const run = command.family === "start" ? proposals.run(dryRun) : undefined;
+  if (run !== undefined && controls.duringRun !== undefined) {
+    retainedRuns.set(run.envelope.runId, run);
+    await controls.duringRun();
+  }
   if (activityDb !== undefined && run !== undefined) retainedRuns.set(run.envelope.runId,
     RunRecordSchema.parse({ ...run, envelope: { ...run.envelope, enqueuedAt: at }, createdAt: at, updatedAt: at,
       ...(scenario.chain !== true || controls.stopDryRun ? {} : { lifecycle: { state: "terminal", outcome: "done", endedAt: at },

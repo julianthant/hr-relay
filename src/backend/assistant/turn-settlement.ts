@@ -147,6 +147,11 @@ function storeTurn(state: Settlement): AssistantM1RespondEnvelope {
 }
 
 export function settleTurn(ctx: ActiveTurn, outcome: Turn) {
+  if ((ctx.yesWithFiles || ctx.carry?.closedProposal) && "parts" in outcome) {
+    const parts = [...outcome.parts];
+    parts.splice(parts[0]?.kind === "plan" ? 1 : 0, 0, { kind: "text", runs: [{ kind: "plain", text: "Nothing was started." }] });
+    outcome = { ...outcome, parts };
+  }
   const state = settlement(ctx, outcome);
   return { usage: state.usage, envelope: storeTurn(state) };
 }
