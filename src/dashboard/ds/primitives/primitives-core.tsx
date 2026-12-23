@@ -3,6 +3,7 @@ import {
   forwardRef,
   useContext,
   useRef,
+  useState,
   type AnchorHTMLAttributes,
   type ButtonHTMLAttributes,
   type ReactNode,
@@ -15,7 +16,7 @@ import { cn } from "../../lib/class-names.js";
 import { ShadcnButton } from "./shadcn-button.js";
 import { buttonVariants, iconButtonVariants } from "./primitives-button-variants.js";
 import { dsIcon, dsLayer } from "../theme/tokens.js";
-import { isCutOff, useTooltipOpen } from "./overlay-model.js";
+import { closeOnAnyKey, isCutOff } from "./overlay-model.js";
 
 const InTooltipProvider = createContext(false);
 
@@ -40,7 +41,7 @@ export function Tooltip({ content, side = "bottom", align, collisionBoundary, op
   children: ReactNode;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
-  const [shown, setShown] = useTooltipOpen();
+  const [shown, setShown] = useState(false);
   const empty = content === undefined || content === "";
   const refuse = (event: { preventDefault: () => void }) => {
     if (empty || (whenCut && !isCutOff(trigger.current))) event.preventDefault();
@@ -54,6 +55,7 @@ export function Tooltip({ content, side = "bottom", align, collisionBoundary, op
         </TooltipPrimitive.Trigger>
         <TooltipPrimitive.Portal>
           <TooltipPrimitive.Content
+            ref={closeOnAnyKey}
             side={side}
             {...(align === undefined ? {} : { align })}
             sideOffset={8}

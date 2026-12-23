@@ -54,15 +54,14 @@ export function protectNestedPopupEscape(event: KeyboardEvent): void {
   if (dialog?.querySelector('[data-slot="dropdown-menu-content"][data-open], [data-slot="dropdown-menu-sub-content"][data-open], [data-slot="select-content"][data-open]')) event.preventDefault();
 }
 
-export function useTooltipOpen(): readonly [boolean, (open: boolean) => void] {
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    const close = () => document.dispatchEvent(new CustomEvent("tooltip.open"));
-    window.addEventListener("keydown", close, true);
-    return () => window.removeEventListener("keydown", close, true);
-  }, [open]);
-  return [open, setOpen];
+function closeTooltips(): void {
+  document.dispatchEvent(new CustomEvent("tooltip.open"));
+}
+
+export function closeOnAnyKey(label: HTMLDivElement | null): (() => void) | undefined {
+  if (label === null) return undefined;
+  window.addEventListener("keydown", closeTooltips, true);
+  return () => window.removeEventListener("keydown", closeTooltips, true);
 }
 
 export function isCutOff(element: Element | null): boolean {

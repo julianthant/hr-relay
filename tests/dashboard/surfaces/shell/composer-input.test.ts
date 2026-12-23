@@ -144,7 +144,7 @@ describe('served composer menus', () => {
   it('shows the ask mode as a named icon and the composer placeholder without an ellipsis', async () => {
     const host = await mount({ preview: false });
     expect(button(host, 'Ask before every action')!.textContent).toBe('');
-    expect(button(host, 'Ask before every action')!.title).toBe('Ask before every action');
+    expect(button(host, 'Ask before every action')!.getAttribute('data-hover-label')).toBe('Ask before every action');
     expect(button(host, 'Ask before every action')!.querySelector('svg')).not.toBeNull();
     expect(host.querySelector('textarea')!.getAttribute('placeholder')).toBe('Ask Relay');
   });
