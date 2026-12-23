@@ -434,7 +434,7 @@ describe("Separations composition with a reference spreadsheet", () => {
     let missing = true;
     const c = await composition({ personMissing: () => missing });
     const stopped = await c.execute(c.begin([], true));
-    assert.ok(stopped.lifecycle.state === "terminal" && stopped.lifecycle.outcome === "failed", JSON.stringify(stopped.lifecycle));
+    assert.ok(stopped.lifecycle.state === "terminal" && stopped.lifecycle.outcome === "failed" && stopped.lifecycle.failureId !== undefined, JSON.stringify(stopped.lifecycle));
     missing = false;
     const selectedStepKeys = separationsDescriptor.timeline.map(step => step.key).filter(key => key !== "kronos-timecard");
     const started = c.start({ operatorEmployeeId: COMPOSITION_EID }, [], true, { selectedStepKeys,
