@@ -2,13 +2,15 @@ import assert from "node:assert/strict";
 import { it } from "vitest";
 import { auditSurfaceOrigins, decidableLeaves, REDACTION_SURFACES, SURFACE_LEAF_ORIGINS } from "./helpers/redaction-surface-audit.js";
 
-it("pins every worker startup text origin across the three command-result surfaces and the publication targets that carry them", () => {
+it("pins every worker startup text origin across the four command-result surfaces and the publication targets that carry them", () => {
   const origins = SURFACE_LEAF_ORIGINS.filter(entry => entry.path.includes("workerStartup"));
   assert.deepEqual(origins.map(entry => `${entry.surface}|${entry.path}|${entry.origin}`).sort(), [
     "wire/intake-command-result|result.workerStartup.message|repository-authored",
     "wire/intake-command-result|result.workerStartup.detail|external-text",
     "wire/ocr-command-result|result.workerStartup.message|repository-authored",
     "wire/ocr-command-result|result.workerStartup.detail|external-text",
+    "wire/start-command-result|result.workerStartup.message|repository-authored",
+    "wire/start-command-result|result.workerStartup.detail|external-text",
     "wire/worker-command-result|result.workerStartup.message|repository-authored",
     "wire/worker-command-result|result.workerStartup.detail|external-text",
     "wire/stream-envelope|target.result.workerStartup.message|repository-authored",
@@ -21,6 +23,7 @@ it("pins every worker startup text origin across the three command-result surfac
 for (const [id, prefix] of [
   ["wire/intake-command-result", "result.workerStartup"],
   ["wire/ocr-command-result", "result.workerStartup"],
+  ["wire/start-command-result", "result.workerStartup"],
   ["wire/worker-command-result", "result.workerStartup"],
 ] as const) it(`refuses missing startup origins and forbids dynamic detail outside loopback (${id})`, () => {
   const surface = REDACTION_SURFACES.find(surface => surface.id === id); assert.ok(surface);
