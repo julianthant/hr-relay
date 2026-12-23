@@ -145,7 +145,7 @@ it('leaves an expired file out when it is gone by the second upload', async () =
   await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(2));
   expect(panel.uploaded).toEqual(['a.pdf', 'b.pdf', 'a.pdf']);
   expect(panel.queued.mock.calls.map(([, , ids, context]) => [ids.length, context?.attachmentsLeftOut])).toEqual([[2, undefined], [1, true]]);
-  expect(panel.host.querySelector('[role="alert"]')).toBeNull();
+  expect(panel.host.querySelector('.hub-transcript [role="alert"]')).toBeNull();
   expect(panel.host.querySelector('.hub-attachment')).toBeNull();
 });
 

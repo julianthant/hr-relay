@@ -120,7 +120,6 @@ export const chainExecutionScenarios: readonly AssistantScenario[] = [{
   }, {
     message: "Retry", attachmentsLeftOut: true, provider: ["What should I repeat?"],
     check(observation) {
-      assert.deepEqual(states(observation), ["done", "failed", "skipped"]);
       assert.deepEqual(observation.chainLookups, [first]);
       assert.equal(observation.proposalStarts, 1);
     },

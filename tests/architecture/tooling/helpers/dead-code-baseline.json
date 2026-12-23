@@ -551,7 +551,6 @@
     "tests/architecture/support/helpers/guard-files.ts": 1,
     "tests/support/fixtures/backend/deterministic-provider.ts": 1,
     "tests/support/fixtures/dashboard/analytics-story-fixtures.ts": 1,
-    "tests/support/fixtures/dashboard/assistant-story-fixtures.ts": 1,
     "tests/support/fixtures/dashboard/explorer-story-fixtures.ts": 1,
     "tests/support/fixtures/dashboard/settings-story-fixtures.ts": 2,
     "tests/support/fixtures/dashboard/spreadsheet-mock-model.ts": 1,

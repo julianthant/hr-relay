@@ -32,11 +32,12 @@ export function releaseUploads(files: readonly AssistantFile[]): void {
   for (const source of attachedSources(files)) uploads.delete(source);
 }
 
-async function readBytes(source: File): Promise<ArrayBuffer | null> {
+type FileRead = { readonly state: 'read'; readonly bytes: ArrayBuffer } | { readonly state: 'gone' };
+async function readBytes(source: File): Promise<FileRead> {
   try {
-    return await source.arrayBuffer();
+    return { state: 'read', bytes: await source.arrayBuffer() };
   } catch (cause) {
-    if (cause instanceof DOMException && cause.name === 'NotFoundError') return null;
+    if (cause instanceof DOMException && cause.name === 'NotFoundError') return { state: 'gone' };
     throw new Error(`${source.name}: Could not read the file. Attach it again.`, { cause });
   }
 }
@@ -47,9 +48,9 @@ async function uploadFile(source: File, served: Served): Promise<string | null> 
   const { name } = source;
   const type = attachmentType(name);
   if (type === undefined) throw new Error(ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_UNSUPPORTED);
-  const bytes = await readBytes(source);
-  if (bytes === null) return null;
-  const result = await served.stageAttachment({ name, mediaType: type.mediaType, bytes: new Uint8Array(bytes) }).catch((cause: unknown) => {
+  const read = await readBytes(source);
+  if (read.state === 'gone') return null;
+  const result = await served.stageAttachment({ name, mediaType: type.mediaType, bytes: new Uint8Array(read.bytes) }).catch((cause: unknown) => {
     throw new Error(`${name}: Could not attach the file. Try again.`, { cause });
   });
   if (result.state === 'refused') throw new Error(`${name}: ${ASSISTANT_FAILURES[result.code]}`);
@@ -72,7 +73,7 @@ export async function uploadFiles(files: readonly AssistantFile[], served: Serve
   return { staged, sent, gone };
 }
 
-export async function enqueueUpload(queue: AssistantSendQueue, value: ComposerValue, upload: AssistantUpload, revision: number | undefined): Promise<boolean> {
+export async function enqueueUpload(queue: AssistantSendQueue, value: ComposerValue, upload: AssistantUpload, revision: number | undefined): Promise<{ readonly state: 'queued' | 'expired' }> {
   const spreadsheets = value.files.filter(file => file.workbook !== undefined).map(file => file.id);
   for (const source of upload.gone) uploads.set(source, null);
   try {
@@ -82,9 +83,9 @@ export async function enqueueUpload(queue: AssistantSendQueue, value: ComposerVa
     if (code === undefined) throw error;
     for (const source of upload.gone) uploads.delete(source);
     if (RELEASING_REFUSALS.has(code)) releaseUploads(value.files);
-    if (code === 'ASSISTANT_ATTACHMENT_UNAVAILABLE') return false;
+    if (code === 'ASSISTANT_ATTACHMENT_UNAVAILABLE') return { state: 'expired' };
     throw error;
   }
   releaseUploads(value.files);
-  return true;
+  return { state: 'queued' };
 }

@@ -41,12 +41,12 @@ type SendProgress = { requested: boolean; dispatched: boolean };
 type SendRound = Readonly<{ value: ComposerValue; conversation: AssistantConversation; served: Served; ports: AssistantPorts; isCurrent: () => boolean; progress: SendProgress }>;
 
 async function sendQueued(queue: AssistantSendQueue, { value, served, isCurrent, progress }: SendRound, first: AssistantUpload, revision: number | undefined): Promise<AssistantUpload> {
-  if (await enqueueUpload(queue, value, first, revision)) return first;
+  if ((await enqueueUpload(queue, value, first, revision)).state === 'queued') return first;
   progress.requested = false;
   const fresh = await uploadFiles(value.files, served);
   if (!isCurrent()) return fresh;
   progress.requested = true;
-  if (!await enqueueUpload(queue, value, fresh, revision)) throw new Error('Files expired. Send again.');
+  if ((await enqueueUpload(queue, value, fresh, revision)).state === 'expired') throw new Error('Files expired. Send again.');
   return fresh;
 }
 

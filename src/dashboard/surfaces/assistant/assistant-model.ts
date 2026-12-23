@@ -76,11 +76,14 @@ function retryTurn(state: AssistantState): AssistantState {
   return { ...state, sequence: requestId, turn: { ...turn, state: 'waiting', requestId } };
 }
 
+const sentInput = ({ worksheet, attachmentsLeftOut }: Extract<AssistantAction, { type: 'send' }>) =>
+  ({ ...(worksheet === undefined ? {} : { worksheet }), ...(attachmentsLeftOut && { attachmentsLeftOut }) });
+
 function sendTurn(state: AssistantState, action: Extract<AssistantAction, { type: 'send' }>): AssistantState {
   const turn = state.turn;
   if (!state.draft.trim() || turn.state === 'waiting' || turn.state === 'unknown') return state;
   const requestId = state.sequence + 1;
-  const { attachments, staged, messageId, approvalMode, screen, subjectRef, origin, worksheet, attachmentsLeftOut } = action;
+  const { attachments, staged, messageId, approvalMode, screen, subjectRef, origin } = action;
   return {
     ...state, sequence: requestId,
     messages: [...state.messages, {
@@ -92,7 +95,7 @@ function sendTurn(state: AssistantState, action: Extract<AssistantAction, { type
       state: 'waiting', requestId, prompt: state.draft, ...(staged?.length ? { staged } : {}),
       ...(messageId === undefined ? {} : { messageId }), ...(approvalMode === undefined ? {} : { approvalMode }),
       ...(screen === undefined ? {} : { screen }), ...(subjectRef === undefined ? {} : { subjectRef }),
-      ...(origin === undefined ? {} : { origin }), ...(worksheet === undefined ? {} : { worksheet }), ...(attachmentsLeftOut && { attachmentsLeftOut }),
+      ...(origin === undefined ? {} : { origin }), ...sentInput(action),
     },
   };
 }
