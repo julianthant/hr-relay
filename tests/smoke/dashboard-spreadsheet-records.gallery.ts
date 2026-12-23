@@ -31,6 +31,7 @@ test("keeps the column names and the person's name in view inside 96 records", a
   await openRecords(page, mount, "loaded");
   const names = page.locator(".records-person");
   await expect(names).toHaveText(["Synthetic person", "Identified, name unavailable", "Not identified, older evidence", "Identity not verified", "Identity restricted"]);
+  await expect(names.last()).toHaveCSS("border-bottom-width", "0px");
   await expect(page.getByRole("row", { name: /Synthetic person, Position 001234/u })).toHaveCount(96);
   await page.locator("main").evaluate(main => { main.scrollTop = 1_800; });
   const head = await place(page, ".records-frame thead th");

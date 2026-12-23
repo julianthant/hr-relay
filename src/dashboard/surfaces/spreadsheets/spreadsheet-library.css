@@ -13,7 +13,7 @@ html[data-motion=off] .hub-sheets-library button { translate:none!important; }
 .records-frame tbody:not(:last-child) > tr:last-child { border-bottom:1px solid var(--ui-stroke); }
 .records-frame :is(td, .records-person) { height:auto; padding-block:11px; vertical-align:top; font-size:var(--ds-row-title); line-height:var(--ds-row-title-lh); }
 .records-frame td.ds-usage-chevron { padding-block:8px 0; }
-.records-frame .records-person { position:sticky; left:0; padding-right:0; z-index:1; background:linear-gradient(var(--records-tint) 0 0), var(--ds-card-bg); }
+.records-frame .records-person { position:sticky; left:0; padding-right:8px; border-bottom:0; z-index:1; background:linear-gradient(var(--records-tint) 0 0), var(--ds-card-bg); }
 .records-frame .records-person > span { position:sticky; top:calc(var(--records-top) + var(--ds-row-head-h) + 11px); display:block; }
 .records-frame thead th:first-child { left:0; z-index:11; }
 .records-frame tbody tr { --records-tint:transparent; }
