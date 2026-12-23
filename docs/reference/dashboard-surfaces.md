@@ -1252,7 +1252,8 @@ provenance keeps resolution authority false. Check again uses the confirmed idle
 check with its exact worker and write target; unavailable workers disable table commands. A typed
 transaction number uses the existing exact-ID recheck and supplies only a read request. Retained
 evidence must match the original occurrence, descriptor, task implementation and closed recovery
-activity. Neither table resolution can grant authority while selectors remain unverified.
+activity. When only the implementation changed, the table is unavailable and Mark as failed
+remains available. Neither table resolution can grant authority while selectors remain unverified.
 
 ### Full dry-run preview presentation
 
