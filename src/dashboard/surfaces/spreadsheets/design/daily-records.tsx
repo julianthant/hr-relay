@@ -2,7 +2,7 @@ import { Fragment, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, ArrowUpRight, ChevronDown, ChevronRight } from "lucide-react";
 import {
   Button, ChoicePicker, DateInput, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger, EmptyState,
-  FailureNotice, IconButton, KeyValueList, Popover, PopoverContent, PopoverTrigger, Spinner, StatusDot,
+  FailureNotice, IconButton, KeyValueList, Notice, Popover, PopoverContent, PopoverTrigger, Spinner, StatusDot,
 } from "../../../ds/ui.js";
 import { dsFocus, dsIcon } from "../../../ds/theme/tokens.js";
 import { DAILY_RECORD_RESULT_LABELS, DailyRecordSchema, DAILY_RECORDS_PAGE_SIZE, type DailyRecord } from "../../../../models/dashboard/daily-records.js";
@@ -208,7 +208,7 @@ function UnreadableRecordsFailure({ failure, metadata, exporting, stale, retry }
   metadata: DailyRecordsViewModel["metadata"]; exporting?: boolean; stale: boolean; retry: () => void;
 }) {
   const { run, label } = useUnreadableRun(failure, metadata);
-  return <FailureNotice sentence={`Could not ${exporting ? "export" : "load"} records for run ${run}${label ? ` (${label})` : ""}.`} empty={!stale && exporting !== true} detail="Open that run’s Logs."
+  return <FailureNotice sentence={`Could not ${exporting ? "export" : "load"} records for run ${run}${label ? ` (${label})` : ""}.`} empty={!stale} detail="Open that run’s Logs."
     action={{ label: exporting ? "Refresh selection" : "Retry", onClick: retry }} />;
 }
 
@@ -218,7 +218,8 @@ function RecordsFailure({ failure, metadata, exporting, stale, retry }: {
 }) {
   if (failure.kind === "unreadable") return <UnreadableRecordsFailure failure={failure} metadata={metadata} exporting={exporting} stale={stale} retry={retry} />;
   const { sentence, action } = failureText(failure, exporting === true);
-  return <FailureNotice empty={!stale && exporting !== true} className={stale || exporting === true ? undefined : "min-h-[calc(100vh-14rem)]"} sentence={sentence} action={action === undefined ? undefined : { label: action, onClick: retry }} />;
+  if (exporting && failure.kind !== "stale") return <Notice tone="warning" title={sentence} />;
+  return <FailureNotice empty={!stale} className={stale ? undefined : "min-h-[calc(100vh-14rem)]"} sentence={sentence} action={action === undefined ? undefined : { label: action, onClick: retry }} />;
 }
 
 export function DailyRecords({ onOpenRun }: { onOpenRun?: OpenRun }) {

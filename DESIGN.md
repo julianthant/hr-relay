@@ -243,7 +243,7 @@ Compose the primitives exported by `ds/ui.tsx`. Change a shared variant at its o
 | Status | `StatusPill`, `StatusDot`, `StatusIcon`, `DS_STATUS`, `DS_STATUS_ORDER`, `DS_ATTENTION_STATUSES` |
 | Frames | `Panel`, `PanelHeader`, `PanelToolbar`, `PanelBody`, `PanelBase`, `PanelFooter`, `CompareGrid`, `CompareCard`, `TakeoverFrame`, `FloatingSurface`. Use `variant="card"` on `Panel`, `PanelHeader`, `PanelBody` and `PanelFooter` for cards. |
 | Product bodies | `DsBodyScope`, `PageHeading`, `PageHeader`, `PageBreadcrumbs`, `BodySection`, `TableList`, `TableToolbar`, `FormGroup`, `ResultRow`, `SectionLabel`, `ActionBar`, `ActionBarRow` |
-| State and disclosure | `FailureNotice`, `Banner`, `Refusal`, `EmptyState`, `Disclosure`, `Well`, `MetaLine`, `ChipRow`, `BulletList`, `Collapsible`, `Tabs`, `TabList`, `Tab`, `TabPanel` |
+| State and disclosure | `FailureNotice`, `Banner`, `EmptyState`, `Disclosure`, `Well`, `MetaLine`, `ChipRow`, `BulletList`, `Collapsible`, `Tabs`, `TabList`, `Tab`, `TabPanel` |
 | Forms | `Field`, `Input`, `PathControl`, `Textarea`, `Select`, `Checkbox`, `RadioGroup`, `Switch`, `SearchInput`, `UnitField`, `SecretField`, `ValueField`, `LockedValue`, `Dropzone`, `InputGroup` |
 | Dates and choices | `Calendar`, `DateInput` (also exported as `DatePicker`), `DateRangeInput`, `RangeCalendar`, `ChoicePicker`, `SegmentedChoice`, `ToggleGroup` |
 | Overlays | `Dialog`, `ConfirmDialog`, `Drawer`, `Popover`, `ContextMenu`, `DropdownMenu`, `Tooltip`, `ToastProvider`, `useToasts`, `Notice` |
@@ -292,16 +292,27 @@ when it changes what the operator should do.
 
 ### Failures, warnings and toasts
 
-- Every notice inside a page is one quiet line, drawn by `NoticeLine` (`ds/primitives/failure-notice.tsx`):
-  a 14px icon, normal text, at most one short muted detail in the same line, and its action at the right
-  as a `link` button. It has no border, fill, bold title or code. Facts that help only sometimes sit
-  behind a Details link, closed (`more`).
-- A failure of a list, page or panel is `FailureNotice`: a small triangle, one short sentence that says
-  what failed and, without a button, one next step. The whole text shows and wraps, with no hover
-  title. It can add one action and a dismiss X. A button replaces the step it repeats: Retry drops "Try
-  again." "Couldn't load logs." needs no step, because Relay retries by itself. "Couldn't load the
-  review." has Retry, which only repeats the read; a final refusal has none. A warning, refusal or
-  neutral fact is a `Banner`; only its icon carries the tone.
+- Every message takes one of four forms. None has a tinted fill, a coloured icon, a bold title or a code.
+  1. **Toast**: an action failed and is harmless to repeat (a failed export or download), or it finished.
+  2. **Centered**: a page, list or panel has nothing to show. `FailureNotice empty` and `EmptyState` share
+     one look: a 24px icon, one line, and at most one `secondary` button under it. When loaded content
+     stays on screen, one centered line stands above it instead.
+  3. **Row** (`form="row"`): a neutral outline at the top of a dialog or form, or 8px under the one item it
+     speaks about. Text stands at the left, actions at the far right. Retry in a row is only its icon, named
+     "Retry" with the shared tooltip; any other action keeps its words as a `link` button.
+  4. **Stays on screen until it is solved**: a state of the whole app (lost connection, unknown outcome of
+     a command, stopped worker, unavailable storage) is a neutral `sticky` toast with no timer.
+- `NoticeLine` (`ds/primitives/failure-notice.tsx`) draws the centered line and the row: a 14px muted icon,
+  normal text and at most one short muted detail. Facts that help only sometimes sit behind a Details link,
+  closed (`more`).
+- `FailureNotice` says what failed in one short sentence that starts "Could not", with no full stop when it
+  stands alone, and, without a button, one next step. The whole text shows and wraps, with no hover title. A
+  button replaces the step it repeats: Retry drops "Try again." "Could not load review" has Retry, which only
+  repeats the read; a final refusal has none. A warning or neutral fact is a `Banner`.
+- A settings save that fails is a row at the top of the page it was made on, until the next save or another
+  page. With Settings closed it is a toast.
+- A start whose answer never arrived is a row at the top of Start run: "Your last Person Lookup run may not
+  have started". Its Retry sends the same command again, so it cannot start a second run.
 - A failed refresh that keeps the loaded logs says "Couldn't refresh logs" under the run's title until the next good read.
 - Show one notice for one cause. When a part of a page shows its own failure, the page shows none.
 - Nothing carries a read-only tag. A control that cannot be used is dimmed, and keeps its accessible
@@ -456,7 +467,7 @@ Browser captures stay inline as their own screenshot rows, with equal cards and 
 
 ### Card-level failures and toast rules
 
-`FailureNotice` is for surface-level failures (a list, page or panel that did not load) and keeps 8px above the assistant chat bar. A failure that belongs to one card or control shows inside that card instead: a small triangle and a short status in the card's own description, and the card's own Retry button in its button spot (the Settings ChatGPT card); no separate notice above or below it. Settings changes are optimistic: the new value shows at once, nothing greys out and no "Saving" text shows; an acknowledged save toasts success, and a failure reverts the value and toasts.
+`FailureNotice` is for surface-level failures (a list, page or panel that did not load) and keeps 8px above the assistant chat bar. A failure that belongs to one card or control shows inside that card instead: a small triangle and a short status in the card's own description, and the card's own Retry button in its button spot (the Settings ChatGPT card); no separate notice above or below it. Settings changes are optimistic: the new value shows at once, nothing greys out and no "Saving" text shows; an acknowledged save toasts success, and a failure reverts the value and shows one row at the top of the page.
 
 A one-off result (an action failed or was refused) dismisses itself. A state the operator must act on (unavailable storage, unread settings, a pending check) is `sticky`, stays until closed, and shows again whenever its surface mounts while the state still holds. A toast only notifies: a title and at most one short line under it, wrapped so the whole sentence reads, never a button or an X; clicking it (or Enter) dismisses it. The open Sessions panel's top always ends 8px below the stack (expanded or at rest), its cards scrolling in what is left; It names only a page or control that exists, in plain words ("Fix it under Checks in the Start run dialog."); the control lives on that surface. These stay inline: field validation beside its input, anything inside a dialog or drawer (toasts are inert while one is open; a terminal Run/Rerun Start refusal closes the dialog and shows one 6000 ms “Run not started” toast with its catalog sentence), confirmations that need two choices, empty states, and a failed step's decision in Logs.
 A text field (the searches, a dialog input, a secret input) shows focus as the caret plus its thin border one step brighter; it has no second ring. A dialog's own surface is a script focus target (`tabindex="-1"`), not a Tab stop, and the focus rule does not count it as a control.
@@ -629,7 +640,7 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
   The Spreadsheets link keeps an unconfirmed save or mapping copy pending while returning to the
   library. Reopening in the same dashboard session restores the held draft. Reload saved columns
   checks the earlier write. Later edits stay visible as unsaved when Reload confirms the earlier write.
-- Analytics: Export sits beside the page title because it exports the whole report; the period and workflow filters stay in the toolbar. A failed export says so in a warning `Banner` above the report. Runs is the one chart, stacked bars in the Done, Failed and Needs attention status colours, under five figures that double as its legend. Each Workflows row carries a thin result bar in the same colours; Messages and Proposed actions are small neutral lines. Counts and times in one row come from the same runs.
+- Analytics: Export sits beside the page title because it exports the whole report; the period and workflow filters stay in the toolbar. A failed export is a toast. Runs is the one chart, stacked bars in the Done, Failed and Needs attention status colours, under five figures that double as its legend. Each Workflows row carries a thin result bar in the same colours; Messages and Proposed actions are small neutral lines. Counts and times in one row come from the same runs.
 - Analytics refresh keeps the active refusal or the loaded Runs and Logs controls mounted during a same-authority reset. Actions that depend on the old result stay blocked until the current read settles.
 - The bell carries one blue dot while something is unread, and no number. It opens Notifications in its
   own popover and leaves the workflow rail in place. Storage

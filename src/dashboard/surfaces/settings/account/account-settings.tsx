@@ -1,7 +1,7 @@
 import { Pencil, Plus, RefreshCw, RotateCw, Trash2 } from "lucide-react";
 import { useContext, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import type { z } from "zod";
-import { BodySection, Button, Dialog, DialogBody, DialogContent, DialogFooter, Field, FormGroup, IconButton, Input, PageHeading, ResultRow, Skeleton } from "../../../ds/ui.js";
+import { BodySection, Button, Dialog, DialogBody, DialogContent, DialogFooter, FailureNotice, Field, FormGroup, IconButton, Input, PageHeading, ResultRow, Skeleton } from "../../../ds/ui.js";
 import type { SettingsExitGuard } from "../../../app/navigation/navigation-model.js";
 import { FirstScreenRevealedContext } from "../../../app/startup/first-screen.js";
 import { DashboardAccessContext } from "../../../state/client-context-model.js";
@@ -15,6 +15,7 @@ import { DuoKeyNameSchema, type DuoKeyChange } from "../../../../models/config/d
 import { DUO_SECURITY_TARGET } from "../preflight/preflight-remedy-model.js";
 import { SettingsSearchTargetContext } from "../navigation/settings-search-target-model.js";
 import { EditTextDialog, PencilRow } from "./account-pencil-rows.js";
+import { useSaveProblem } from "../editor/settings-save-problem-model.js";
 import { sendKeyChange, useDuoKeyList, withPending, type DuoKeysPort, type PendingKey, type SecurityKey } from "./duo-key-change-model.js";
 
 export interface AccountValues {
@@ -55,7 +56,9 @@ export function AccountSettings({ page, ucpath, credentialsNotice, credentialsRe
   const base = JSON.stringify(page.values);
   const values = saved?.base === base ? saved.values : page.values;
   const { toast } = useToasts();
+  const problem = useSaveProblem(toast);
   const save = async (request: ProfileDetailsChangeRequest, title: string): Promise<string | undefined> => {
+    problem.clear();
     let result: ProfileDetailsChangeResult;
     try { result = await page.details(request); } catch { result = { state: "refused", code: "PROFILE_DETAILS_CHANGE_UNKNOWN" }; }
     if (result.state === "changed") { setSaved({ base, values: { ...values, ...result.account } }); return undefined; }
@@ -63,7 +66,7 @@ export function AccountSettings({ page, ucpath, credentialsNotice, credentialsRe
     const read = page.readAccount;
     const served = read === undefined ? undefined : await readBack(read, account => showsChange(request, account));
     if (showsChange(request, served)) { setSaved({ base, values: { ...values, ...served } }); return undefined; }
-    toast({ key: `account-details-${title}`, tone: "danger", title: `${title} not saved` });
+    problem.report({ key: `account-details-${title}`, tone: "danger", title: `${title} not saved` });
     return undefined;
   };
   const details = (label: string, value: string | undefined, request: (next: string) => ProfileDetailsChangeRequest, settingsPath?: string) => {
@@ -74,6 +77,7 @@ export function AccountSettings({ page, ucpath, credentialsNotice, credentialsRe
   };
   return <section className="settings-compact-page settings-account-page">
     <PageHeading title="Account" />
+    {problem.title !== undefined && <FailureNotice form="row" sentence={problem.title} />}
     <BodySection title="University access" className="settings-university-access">
       {credentialsNotice}
       {ucpath}
