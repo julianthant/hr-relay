@@ -36,8 +36,8 @@ function Harness({ notifications, onOpenNotification }: {
     "data-open": String(open), "data-refused": model.openError?.message ?? "", "data-unread": String(model.unread),
     "data-reads": JSON.stringify(readMarks),
   }, [
-    createElement("button", { key: "read", onClick: () => model.onControl("sample-verification", "read") }, "Mark read"),
-    createElement("button", { key: "unread", onClick: () => model.onControl("sample-completed", "unread") }, "Mark unread"),
+    createElement("button", { key: "read", onClick: () => { void served.control("sample-verification", "read"); } }, "Mark read"),
+    createElement("button", { key: "unread", onClick: () => { void served.control("sample-completed", "unread"); } }, "Mark unread"),
     createElement("button", { key: "all", onClick: model.onReadAll }, "Read all"),
     createElement("button", { key: "panel", onClick: () => model.changeOpen(true) }, "Open panel"),
     createElement("button", { key: "close", onClick: () => model.changeOpen(false) }, "Close panel"),

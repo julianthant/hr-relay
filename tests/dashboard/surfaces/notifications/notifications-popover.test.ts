@@ -32,14 +32,14 @@ async function draw(state: NotificationsState, show: "all" | "unread" = "all", c
         onPublication: () => () => undefined,
         async control(id, control) { calls.push(`${control}:${id}`); return true; },
         async readAll() { calls.push("read-all"); },
-        async clear(id) { calls.push(`clear:${id}`); return true; },
+        async clear(...ids) { calls.push(`clear:${ids.join("+")}`); return true; },
         async clearAll() { calls.push("clear-all"); },
         open(opened) { calls.push(`open:${opened.id}`); },
       },
     });
     return createElement(NotificationsPopover, {
       state: rail.state, view: { open: true, onOpenChange: rail.changeOpen, show: tab, onShow: setTab },
-      actions: { onReadAll: rail.onReadAll, onClearAll: () => rail.onClearAll(tab), onClear: rail.onClear, onOpen: rail.onOpenItem, onControl: rail.onControl,
+      actions: { onReadAll: rail.onReadAll, onClearAll: () => rail.onClearAll(tab), onClear: rail.onClear, onOpen: rail.onOpenItem,
         canAct: rail.canAct, canClear: rail.canClear },
     });
   }
@@ -67,8 +67,8 @@ it("keeps a standing notice under Needs you and archive rows out of Earlier, and
   const items = [item("storage", { kind: "storage", title: "Storage needs attention", tone: "warning", read: true, standing: true }), item("old", { read: true }), item("archive", { read: true, readOnlyHistory: true })];
   const view = await draw({ state: "ready", items, pinned: [] });
   assert.deepEqual(view.groups(), [["Needs you", ["storage"]], ["Earlier", ["old"]], ["History", ["archive"]]]);
-  assert(view.row(0).querySelector('button[aria-label="Clear notification"]'));
-  const clear = view.row(1).querySelector<HTMLButtonElement>('button[aria-label="Clear notification"]');
+  assert(view.row(0).querySelector('button[aria-label="Erase"]'));
+  const clear = view.row(1).querySelector<HTMLButtonElement>('button[aria-label="Erase"]');
   assert(clear, "an Earlier row has Clear");
   await act(async () => clear.focus());
   assert.ok(document.activeElement === clear, "Clear takes keyboard focus");
@@ -111,11 +111,7 @@ it.each([
   assert.deepEqual(view.groups(), [["Needs you", ["command:k"]]]);
   assert.equal(view.row(0).querySelector(".notice-title")?.textContent, "Result unconfirmed");
   assert.equal(view.row(0).querySelector(".notice-detail")?.textContent, "1 run");
-  assert.ok(view.row(0).querySelector('button[aria-label="Clear notification"]') === null);
-  const markRead = view.row(0).querySelector<HTMLButtonElement>('button[aria-label="Mark as read"]');
-  assert(markRead);
-  await act(async () => markRead.click());
-  assert.deepEqual(view.calls, ["read:command:k"]);
+  assert.ok(view.row(0).querySelector('button[aria-label="Erase"]') === null);
   await view.rerender(withCommandNotices(inbox, [{ ...recovery, read: true }]));
   assert.deepEqual(view.groups(), [["Needs you", ["command:k"]]]);
   assert(view.host.querySelector('button[aria-label="Notifications, 0 unread"]'));
@@ -150,33 +146,30 @@ it("shows no number on the bell and keeps the exact count in its name", async ()
 
 it("shows repeats as one row with a count, and a storage notice with its title leading and no workflow", async () => {
   const view = await draw({ state: "ready", items: ITEMS, pinned: [] });
-  assert.equal(view.row(0).querySelector(".notice-count")?.textContent, "3 times×3");
-  assert.equal(view.row(0).querySelector(".notice-title")?.textContent, "EID 10555001");
-  assert.equal(view.row(0).querySelector(".notice-detail")?.textContent, "Person Lookup · CRM sign-in failed.");
-  assert(view.row(0).textContent?.includes("Run failed: "), "the status icon's meaning is still read out");
+  assert.equal(view.row(0).querySelector(".notice-title")?.textContent, "Run failed");
+  assert.equal(view.row(0).querySelector(".notice-detail")?.textContent, "EID 10555001 in Person Lookup, 3 times · CRM sign-in failed.");
+  assert(view.row(0).textContent?.startsWith("Unread. "), "the read state is read out first");
   const storage = view.row(1);
   assert.equal(storage.querySelector(".notice-title")?.textContent, "Storage needs attention");
-  assert.equal(storage.querySelector(".notice-count")?.textContent, "213 times×213");
-  assert.equal(storage.querySelector(".notice-detail")?.textContent, "Relay could not save everything.");
+  assert.equal(storage.querySelector(".notice-detail")?.textContent, "213 times · Relay could not save everything.");
 });
 
 it("renders a storage notice as plain text with Clear and no open button", async () => {
   const view = await draw({ state: "ready", items: ITEMS, pinned: [] });
   assert.ok(view.row(1).querySelector("button.notice-main") === null);
-  assert.ok(view.row(1).querySelector('button[aria-label="Clear notification"]'));
+  assert.ok(view.row(1).querySelector('button[aria-label="Erase"]'));
 });
 
-it("opens a row, toggles its read state from the row, and marks all read", async () => {
+it("opens a row, offers no read toggle, and marks all read", async () => {
   const view = await draw({ state: "ready", items: ITEMS, pinned: [] });
   await act(async () => view.row(0).querySelector<HTMLButtonElement>("button.notice-main")?.click());
-  await act(async () => view.row(0).querySelector<HTMLButtonElement>('button[aria-label="Mark as read"]')?.click());
-  await act(async () => view.row(2).querySelector<HTMLButtonElement>('button[aria-label="Mark as unread"]')?.click());
+  assert.ok(document.querySelector('button[aria-label^="Mark as"]') === null);
   await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Mark all read"]')?.click());
   await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Clear all"]')?.click());
-  assert.deepEqual(view.calls, ["open:failed", "read:failed", "unread:read", "read-all", "clear-all"]);
+  assert.deepEqual(view.calls, ["open:failed", "read-all", "clear-all"]);
 });
 
-it("shows history without a toggle or bell count even when it matches a native notice", async () => {
+it("shows history without Erase or bell count even when it matches a native notice", async () => {
   const now = "2026-08-03T17:00:00.000Z";
   const localId = "00000000-0000-4000-8000-000000000101";
   const base = { kind: "notification", trigger: "failed", notificationId: localId, actorId: "local-operator",
@@ -192,15 +185,14 @@ it("shows history without a toggle or bell count even when it matches a native n
   assert.deepEqual(view.groups(), [["Needs you", [localId]], ["History", [archivedId]]]);
   assert.ok(view.row(1).querySelector(".notice-action") === null);
   await act(async () => view.row(1).querySelector<HTMLButtonElement>("button.notice-main")?.click());
-  await act(async () => view.row(0).querySelector<HTMLButtonElement>('button[aria-label="Mark as read"]')?.click());
-  assert.deepEqual(view.calls, [`open:${archivedId}`, `read:${localId}`]);
+  assert.deepEqual(view.calls, [`open:${archivedId}`]);
 });
 
 it("says a deleted run was deleted on its own row, which opens nothing and has no Dismiss", async () => {
   const view = await draw({ state: "ready", items: ITEMS, pinned: [] });
   const gone = view.row(3);
   assert.equal(gone.dataset.gone, "true");
-  assert.equal(gone.querySelector(".notice-detail")?.textContent, "Person Lookup · This run was deleted.");
+  assert.equal(gone.querySelector(".notice-detail")?.textContent, "EID 10555001 in Person Lookup · This run was deleted");
   assert.ok(gone.querySelector("button.notice-main") === null);
   assert.ok(document.querySelector('button[aria-label="Dismiss"]') === null);
 });
@@ -227,11 +219,10 @@ it("names the header actions by icon only and offers Clear on every row but hist
     const button = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
     assert.equal(button?.textContent, "", `${label} shows no text`);
   }
-  assert(view.row(0).querySelector('button[aria-label="Clear notification"]'));
-  assert(view.row(1).querySelector('button[aria-label="Clear notification"]'), "a standing notice has Clear");
-  assert(view.row(1).querySelector('button[aria-label="Mark as read"]'), "a standing notice keeps its read toggle");
+  assert(view.row(0).querySelector('button[aria-label="Erase"]'));
+  assert(view.row(1).querySelector('button[aria-label="Erase"]'), "a standing notice has Clear");
   assert.ok(view.row(2).querySelector(".notice-action") === null, "history has no actions");
-  await act(async () => view.row(0).querySelector<HTMLButtonElement>('button[aria-label="Clear notification"]')?.click());
+  await act(async () => view.row(0).querySelector<HTMLButtonElement>('button[aria-label="Erase"]')?.click());
   assert.deepEqual(view.calls, ["clear:failed"]);
 });
 
@@ -239,7 +230,7 @@ it("keeps Clear as the last action of a row marked clearable, so it shows withou
   const items = [item("failed"), item("history", { read: true, readOnlyHistory: true })];
   const view = await draw({ state: "ready", items, pinned: [] });
   assert.equal(view.row(0).dataset.clearable, "true");
-  assert.equal(view.row(0).querySelector(".notice-action > :last-child")?.getAttribute("aria-label"), "Clear notification");
+  assert.equal(view.row(0).querySelector(".notice-action > :last-child")?.getAttribute("aria-label"), "Erase");
   assert.equal(view.row(1).dataset.clearable, undefined);
 });
 
@@ -252,14 +243,14 @@ it("dims Clear all when only standing notices are listed", async () => {
 it("moves focus to the next row after a clear, then to the header once the list is empty", async () => {
   const items = [item("a"), item("b"), item("c")];
   const view = await draw({ state: "ready", items, pinned: [] });
-  await act(async () => view.row(0).querySelector<HTMLButtonElement>('button[aria-label="Clear notification"]')?.click());
+  await act(async () => view.row(0).querySelector<HTMLButtonElement>('button[aria-label="Erase"]')?.click());
   await view.rerender({ state: "ready", items: items.slice(1), pinned: [] });
   assert.ok(document.activeElement === view.row(0).querySelector(".notice-main"), "focus lands on the row that took its place");
   assert.equal(view.row(0).dataset.id, "b");
-  await act(async () => view.row(1).querySelector<HTMLButtonElement>('button[aria-label="Clear notification"]')?.click());
+  await act(async () => view.row(1).querySelector<HTMLButtonElement>('button[aria-label="Erase"]')?.click());
   await view.rerender({ state: "ready", items: [items[1]], pinned: [] });
   assert.ok(document.activeElement === view.row(0).querySelector(".notice-main"), "the last row falls back to the one before it");
-  await act(async () => view.row(0).querySelector<HTMLButtonElement>('button[aria-label="Clear notification"]')?.click());
+  await act(async () => view.row(0).querySelector<HTMLButtonElement>('button[aria-label="Erase"]')?.click());
   await view.rerender({ state: "ready", items: [], pinned: [] });
   assert.ok(document.activeElement === document.querySelector("header.notice-popover-head"), "focus moves to the header");
   assert(document.body.textContent?.includes("No notifications"), "the empty state is the panel's own");
@@ -268,10 +259,10 @@ it("moves focus to the next row after a clear, then to the header once the list 
 it("skips a deleted row when moving focus after a clear, and falls back to the header when only deleted rows remain", async () => {
   const items = [item("a"), item("gone", { gone: true }), item("c")];
   const view = await draw({ state: "ready", items, pinned: [] });
-  await act(async () => view.row(0).querySelector<HTMLButtonElement>('button[aria-label="Clear notification"]')?.click());
+  await act(async () => view.row(0).querySelector<HTMLButtonElement>('button[aria-label="Erase"]')?.click());
   await view.rerender({ state: "ready", items: items.slice(1), pinned: [] });
   assert.ok(document.activeElement === view.row(1).querySelector("button.notice-main"), "focus skips the deleted row that cannot take it");
-  await act(async () => view.row(1).querySelector<HTMLButtonElement>('button[aria-label="Clear notification"]')?.click());
+  await act(async () => view.row(1).querySelector<HTMLButtonElement>('button[aria-label="Erase"]')?.click());
   await view.rerender({ state: "ready", items: [items[1]], pinned: [] });
   assert.ok(document.activeElement === document.querySelector("header.notice-popover-head"), "no row can take focus, so the header does");
 });
@@ -290,7 +281,7 @@ it("offers clears only on rows that are current, and restores focus past disable
   const items = [item("local-a"), item("served"), item("local-b")];
   const local = (id: string) => id.startsWith("local");
   const clearAll = () => document.querySelector<HTMLButtonElement>('button[aria-label="Clear all"]');
-  const clearOf = (view: Awaited<ReturnType<typeof draw>>, index: number) => view.row(index).querySelector<HTMLButtonElement>('button[aria-label="Clear notification"]');
+  const clearOf = (view: Awaited<ReturnType<typeof draw>>, index: number) => view.row(index).querySelector<HTMLButtonElement>('button[aria-label="Erase"]');
   const view = await draw({ state: "ready", items, pinned: [] });
   assert.equal(clearOf(view, 1)?.disabled, false);
   await view.rerender({ state: "ready", items, pinned: [] }, local);

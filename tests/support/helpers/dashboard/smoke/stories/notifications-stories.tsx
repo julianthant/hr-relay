@@ -6,7 +6,7 @@ import { WorkflowRail } from "../../../../../../src/dashboard/surfaces/shell/wor
 import { useNotificationAlert } from "../../../../../../src/dashboard/surfaces/notifications/notification-rail-model.js";
 import { itemClearable, type NotificationItem, type NotificationKind, type NotificationsState } from "../../../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
 import {
-  NOTICE_BY_KIND, NOTICE_BY_TONE, POPOVER_DONE, POPOVER_FAILED, POPOVER_FEW, POPOVER_GONE, POPOVER_LONG_NOTICES, POPOVER_MANY, notificationsReady,
+  NOTICE_BY_KIND, NOTICE_BY_TONE, POPOVER_DONE, POPOVER_FAILED, POPOVER_FEW, POPOVER_GONE, POPOVER_LONG_NOTICES, POPOVER_MANY, POPOVER_PEOPLE, POPOVER_UNKNOWN, notificationsReady,
 } from "../../../../fixtures/dashboard/sessions-notifications-story-fixtures.js";
 import { SHELL_STORY_COUNTS_IDLE, SHELL_STORY_WORKFLOWS } from "../../../../fixtures/dashboard/shell-story-fixtures.js";
 import { DashboardAccessContext } from "../../../../../../src/dashboard/state/client-context-model.js";
@@ -41,8 +41,8 @@ function PopoverScene({ state: initialState, show: initial = "all", open = true,
       <IconButton variant="ghost" size="sm" label="Collapse sidebar" title="" icon={<PanelLeft aria-hidden className="size-4" />} />
       <NotificationsPopover state={state} view={{ open, onOpenChange: noop, show, onShow: setShow }} {...(notice === undefined ? {} : { notice })}
         {...(openError === undefined ? {} : { openError: { message: openError, revision: 0 } })}
-        actions={{ onReadAll: noop, onOpen: noop, onControl: noop, canAct: () => true, canClear: () => true,
-          onClear: id => keep(item => item.id !== id), onClearAll: () => keep(item => !itemClearable(item) || (show === "unread" && item.read)) }} />
+        actions={{ onReadAll: noop, onOpen: noop, canAct: () => true, canClear: () => true,
+          onClear: (...ids) => keep(item => !ids.includes(item.id)), onClearAll: () => keep(item => !itemClearable(item) || (show === "unread" && item.read)) }} />
       <IconButton variant="ghost" size="sm" label="Search" title="" icon={<Search aria-hidden className="size-4" />} />
     </div></header><div className="workspace-rail-body"><WorkflowRail workflows={SHELL_STORY_WORKFLOWS} counts={SHELL_STORY_COUNTS_IDLE} active="person-lookup" onSelect={noop} collapsed={collapsed} /></div></aside>
     <main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns"><div className="dashboard-queue-column"><h1 className="sr-only">Person Lookup queue</h1>{emptyPanel("No runs on this day")}</div>
@@ -90,16 +90,23 @@ const hoverKeepsText: NonNullable<Story["play"]> = async page => {
   }));
   const before = await boxes();
   await row.hover();
-  await row.getByRole("button", { name: "Clear notification" }).waitFor();
+  await row.getByRole("button", { name: "Erase" }).waitFor();
   const after = await boxes();
   if (before.length === 0 || JSON.stringify(before) !== JSON.stringify(after)) throw new Error(`hover moved the row's text: ${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
 };
+const openFirst: NonNullable<Story["play"]> = async page => {
+  await page.locator(".notice-row > .notice-line > button.notice-main").first().click();
+  await page.locator(".notice-person").first().waitFor();
+};
 const COMBINATION = {
+  people: popover("One event with five people", POPOVER_PEOPLE),
+  opened: popover("One event opened: every person with their own run and Erase", POPOVER_PEOPLE, { play: openFirst }),
+  unknown: popover("An unknown kind keeps its own title", notificationsReady(POPOVER_UNKNOWN)),
   empty: popover("The popover with no notifications", notificationsReady()),
   grouped: popover("The popover with many grouped notifications", POPOVER_MANY),
   long: popover("The popover with a long name, wrapped", POPOVER_LONG_NOTICES, {}),
-  hover: popover("A row hovered: the read toggle and Clear take the time's place and nothing moves", POPOVER_MANY, { play: async page => { await filterAtRest(page); await hoverKeepsText(page); } }),
-  standing: popover("A notice still waiting on you, hovered: Clear removes the notice only", POPOVER_FEW, { play: async page => { await filterAtRest(page); await page.locator('.notice-row[data-id="popover-waiting"]').hover(); } }),
+  hover: popover("A row hovered: Erase takes the time's place and nothing moves", POPOVER_MANY, { play: async page => { await filterAtRest(page); await hoverKeepsText(page); } }),
+  standing: popover("A notice still waiting on you, hovered: Erase removes the notice only", POPOVER_FEW, { play: async page => { await filterAtRest(page); await page.locator('.notice-row[data-id="popover-waiting"]').hover(); } }),
   cleared: popover("Everything cleared: only the notice still waiting on you stays", POPOVER_FEW, { play: page => page.getByRole("button", { name: "Clear all" }).click() }),
   "cleared-empty": popover("Everything cleared: the empty panel", notificationsReady(POPOVER_FAILED, POPOVER_DONE), { play: async page => { await page.getByRole("button", { name: "Clear all" }).click(); await filterAtRest(page); } }),
   unread: popover("Only unread notifications", POPOVER_MANY, {}, { show: "unread" }),

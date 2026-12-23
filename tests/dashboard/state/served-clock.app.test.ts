@@ -97,11 +97,11 @@ it("ten minutes of ticks re-render LoadedApp never, while the open inbox's age a
   const bell = document.querySelector<HTMLButtonElement>('button[aria-label^="Notifications,"]'); assert(bell);
   await act(async () => { bell.click(); await new Promise(resolve => setTimeout(resolve, 10)); });
   const age = () => document.querySelector(".notice-age")?.textContent;
-  assert.equal(age(), "5 min ago");
+  assert.equal(age(), "5m");
   const drawn = appRenders.count;
   assert.ok(drawn > 0);
   for (let minute = 0; minute < 10; minute += 1) await tick(60_000);
-  assert.equal(age(), "15 min ago");
+  assert.equal(age(), "15m");
   assert.equal(appRenders.count, drawn, "a tick re-rendered LoadedApp");
 });
 
@@ -139,16 +139,16 @@ it("an updated notification shows its new age at once, even when the label it ha
   root = createRoot(host);
   const draw = (occurredAt: string) => act(async () => root?.render(createElement(ServedClockContext.Provider, { value: clock }, createElement(TooltipProvider, null,
     createElement(NotificationsPopover, { state: { state: "ready", items: [item(occurredAt)], pinned: [] }, view: { open: true, onOpenChange() {}, show: "all", onShow() {} },
-      actions: { onControl() {}, canAct: () => true, canClear: () => true, onReadAll() {}, onClear() {}, onClearAll() {}, onOpen() {} } })))));
+      actions: { canAct: () => true, canClear: () => true, onReadAll() {}, onClear() {}, onClearAll() {}, onOpen() {} } })))));
   const age = () => document.querySelector(".notice-age")?.textContent;
   await draw(at(-70));
-  assert.equal(age(), "1 min ago");
+  assert.equal(age(), "1m");
   await tick(40_000);
-  assert.equal(age(), "1 min ago");
+  assert.equal(age(), "1m");
   await draw(at(-30));
-  assert.equal(age(), "1 min ago");
+  assert.equal(age(), "1m");
   await tick(10_000);
-  assert.equal(age(), "1 min ago");
+  assert.equal(age(), "1m");
   await tick(40_000);
-  assert.equal(age(), "2 min ago");
+  assert.equal(age(), "2m");
 });
