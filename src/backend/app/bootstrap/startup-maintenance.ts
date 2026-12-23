@@ -3,12 +3,31 @@ import type { RuntimeLifetimeLock } from "../../storage/admission/lifetime-lock.
 import { connect } from "node:net";
 import { join } from "node:path";
 import { z } from "zod";
-import { type HostConfigFacts } from "../../../models/config/host-display.js";
+import { hostAwareResolutionEnvironmentAsync } from "../../../models/config/secrets.js";
+import { probePrimaryDisplayAsync } from "../host/primary-display.js";
+import { hostConfigFacts, type HostConfigFacts } from "../../../models/config/host-display.js";
 import { systemClock } from "../../../rules/time/clock.js";
 import { FixedLayoutRefusedError } from "../../storage/maintenance/fixed-layout.js";
 import { assertDashboardBuildCurrent } from "../composition/dashboard/build-identity.js";
 import { readPendingShutdownBackup, removePendingShutdownBackup, writePendingShutdownBackup } from "../../storage/maintenance/shutdown-backup-launch.js";
 import { AutomaticPersonRepairRefusedError, isAccountDeletionRefusal, RegisteredPersonUpgradeRefusedError } from "../../storage/maintenance/startup-person-stores.js";
+
+type SettledHostFacts = Readonly<{ facts: HostConfigFacts }> | Readonly<{ error: unknown }>;
+
+export function hostConfigFactsOnce(eager: boolean): () => Promise<HostConfigFacts> {
+  let pending: Promise<SettledHostFacts> | undefined;
+  const settle = (): Promise<SettledHostFacts> => {
+    pending ??= hostAwareResolutionEnvironmentAsync(() => probePrimaryDisplayAsync())
+      .then(env => ({ facts: hostConfigFacts(env) }), (error: unknown) => ({ error }));
+    return pending;
+  };
+  if (eager) void settle();
+  return async () => {
+    const settled = await settle();
+    if ("error" in settled) throw settled.error instanceof Error ? settled.error : new Error("host-display-probe-failed", { cause: settled.error });
+    return settled.facts;
+  };
+}
 
 export function backendListening(port: number): Promise<boolean> {
   return new Promise(resolve => {

@@ -3,7 +3,9 @@ import { EventEmitter } from "node:events";
 import { realpathSync } from "node:fs";
 import { it, vi } from "vitest";
 import { readPendingShutdownBackup, writePendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
-import { runSecureEnvironmentBootstrap } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
+import { WORKER_EXIT_OBSERVATION_TIMEOUT_MS, WORKER_GRACEFUL_STOP_TIMEOUT_MS, WORKER_SIGTERM_TIMEOUT_MS } from "../../../../src/backend/runtime/workers/worker-pool.js";
+import { WORKER_EXIT_SETTLEMENT_TIMEOUT_MS } from "../../../../src/backend/runtime/workers/worker-pool-settlement.js";
+import { runSecureEnvironmentBootstrap, SHUTDOWN_BACKUP_WAIT_MS } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 
@@ -40,7 +42,8 @@ it("ends only inherited live children on a hung stop and leaves the backup pendi
     const stop = process.listeners("SIGTERM").find(listener => !before.includes(listener));
     assert.ok(stop);
     stop("SIGTERM");
-    await vi.advanceTimersByTimeAsync(815_000 - 1);
+    const drainMs = WORKER_GRACEFUL_STOP_TIMEOUT_MS + WORKER_SIGTERM_TIMEOUT_MS + WORKER_EXIT_OBSERVATION_TIMEOUT_MS + WORKER_EXIT_SETTLEMENT_TIMEOUT_MS;
+    await vi.advanceTimersByTimeAsync(drainMs + SHUTDOWN_BACKUP_WAIT_MS - 1);
     stop("SIGTERM");
     assert.equal(exit.mock.calls.length, 0);
     await vi.advanceTimersByTimeAsync(1);

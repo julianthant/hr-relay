@@ -66,10 +66,13 @@ export function registerDashboardComposer(composer: DashboardComposer): void {
   registeredDashboardComposer = composer;
 }
 
-let registeredDashboardStopSignal: AbortSignal | undefined;
+let registeredDashboardStop: { signal: AbortSignal; begin: () => void } | undefined;
 
-export function registerDashboardStopSignal(signal: AbortSignal): void {
-  registeredDashboardStopSignal = signal;
+export function registerDashboardStopSignal(signal: AbortSignal, begin: () => void): () => void {
+  registeredDashboardStop = { signal, begin };
+  return () => {
+    if (registeredDashboardStop?.signal === signal) registeredDashboardStop = undefined;
+  };
 }
 
 let registeredOcrComposer: OcrComposer | undefined;
@@ -138,7 +141,7 @@ async function runDashboard(input: RebuildRuntimeStart, args: readonly string[],
   }
 
   const options = parseDashboardCommandOptions(args.slice(1));
-  const stopSignal = input.stopSignal ?? registeredDashboardStopSignal;
+  const stopSignal = input.stopSignal ?? registeredDashboardStop?.signal;
   if (stopSignal?.aborted === true) return;
   await ownDashboardUntilShutdown(
     () => compose(input.isolation, options),
@@ -150,7 +153,7 @@ async function runDashboard(input: RebuildRuntimeStart, args: readonly string[],
         if (send === undefined || !process.connected) { resolve(); return; }
         send({ type: "hrauto-dashboard-ready" }, (error: Error | null) => { if (error) reject(error); else resolve(); });
       }));
-    });
+    }, input.stopSignal === undefined ? registeredDashboardStop?.begin : undefined);
 }
 
 function runExplain(input: RebuildRuntimeStart, args: readonly string[], write: Write) {

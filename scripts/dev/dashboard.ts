@@ -1,11 +1,12 @@
+import { LAUNCHER_STOP_MS, noteIncompleteStop, reportIncompleteStop, STOP_TIMEOUT_EXIT } from "../../src/backend/app/host/stop-limit.js";
 import { runSeededDashboard, type SeededRequest } from "./seeded.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { parseArgs } from "node:util";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   DEVELOPMENT_DEBUG_MIRROR_ENV, DISPOSABLE_PROFILE_WORKSPACE_ENV, SEEDED_LAUNCH_ENV, readRuntimeProfile, RUNTIME_PROFILE_ENV,
   windowsLocalApplicationData, workerBootstrapEnvironment,
@@ -20,7 +21,7 @@ import { reserveSeededFolders, validateSeededLaunch } from "../../src/backend/ap
 import { runtimeProfiles, defineSeededLaunch, SeededLaunchRefusedError, type SeededLaunch, type RuntimeProfile } from "../../src/models/config/define-runtime-isolation.js";
 import { bindLauncherLock, closeServer } from "./launcher-bind.js";
 import { branchEnvironment, checkoutBranch, resolveCheckoutProfile, type CheckoutProfile } from "./checkout-profile.js";
-import { viteLaunchArgs, windowLaunch, windowOption } from "./frontend-launch.js";
+import { publishFrontendOwner, releaseFrontendOwner, viteLaunchArgs, windowLaunch, windowOption } from "./frontend-launch.js";
 import { CopyDuoScreensSchema, type CopyDuoScreen } from "../../src/models/profiles/profile.js";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
@@ -84,7 +85,9 @@ function launchConfig(options: DashboardLauncherOptions) {
   }
   const frontendOwnerFile = options.frontendOwnerFile ?? join(repositoryRoot, "node_modules", ".cache", "relay-dashboard", profile === "production" ? "frontend-owner" : `frontend-owner-${options.branch?.binding.folder ?? profile}`);
   const writeError = options.writeError ?? ((message: string) => { process.stderr.write(message); });
-  return { seededEnvironment, mode, profile, copySignin, frontendOwnerFile, writeError };
+  const marker = `${frontendOwnerFile}.${options.seeded === undefined ? mode : "seeded"}.stop-incomplete`;
+  reportIncompleteStop(marker, writeError);
+  return { seededEnvironment, mode, profile, copySignin, frontendOwnerFile, writeError, marker };
 }
 
 export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise<number> {
@@ -124,6 +127,8 @@ class DashboardSession {
   private readonly config: SessionConfig;
   private readonly managed: Managed[] = [];
   private stopping = false;
+  private finished = false;
+  private deadline?: ReturnType<typeof setTimeout>;
   private result = 0;
   private forwardedSignal: NodeJS.Signals | undefined;
   private ready = false;
@@ -141,21 +146,15 @@ class DashboardSession {
     this.progress = undefined;
   }
 
-  private completeIfClosed(): void {
+  private completeIfClosed(expired = false): void {
     const { signals, mode, frontendOwnerFile, launchNonce, writeError, releaseSeeded } = this.config;
-    if (!this.stopping || !this.managed.every(item => item.closed)) return;
+    if (this.finished || !this.stopping || !expired && !this.managed.every(item => item.closed)) return;
+    this.finished = true;
     signals.removeListener("SIGINT", this.onInterrupt);
     signals.removeListener("SIGTERM", this.onTerminate);
     for (const signal of TERMINAL_CLOSE_SIGNALS) signals.removeListener(signal, this.onTerminalClose);
-    if (mode === "backend" && this.ready) {
-      try { if (readFileSync(frontendOwnerFile, "utf8") === launchNonce) unlinkSync(frontendOwnerFile); }
-      catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
-          writeError("[dashboard] frontend ownership handoff cleanup failed.\n");
-          this.result = 1;
-        }
-      }
-    }
+    clearTimeout(this.deadline);
+    if (mode === "backend" && this.ready && !releaseFrontendOwner(frontendOwnerFile, launchNonce, writeError)) this.result = 1;
     try { releaseSeeded(); }
     catch {
       writeError("[dashboard] could not clean up the seeded launch directories.\n");
@@ -169,6 +168,14 @@ class DashboardSession {
     this.stopping = true;
     this.result = code;
     this.forwardedSignal = signal;
+    this.deadline = setTimeout(() => {
+      this.result = 1;
+      noteIncompleteStop(this.config.marker, this.config.writeError);
+      for (const item of this.managed) {
+        if (!item.closed && item.child.exitCode === null && item.child.signalCode === null) item.child.kill("SIGKILL");
+      }
+      this.completeIfClosed(true);
+    }, LAUNCHER_STOP_MS);
     this.stopProgress();
     for (const item of this.managed) {
       const { child, closed } = item;
@@ -192,6 +199,8 @@ class DashboardSession {
       else this.stop("SIGTERM", 1);
     });
     child.on("exit", (code, signal) => {
+      if (this.finished) return;
+      if (name === "bff" && code === STOP_TIMEOUT_EXIT) noteIncompleteStop(this.config.marker, writeError);
       if (!this.stopping) {
         const how = signal === null ? `exit code ${String(code)}` : `signal ${signal}`;
         writeError(`\n[dashboard] ${name} stopped (${how}); stopping the rest.\n`);
@@ -257,17 +266,7 @@ class DashboardSession {
       if (window !== undefined) this.launch("window", window.args, { ipc: true, command: window.command });
       copySignin?.ready(launchNonce);
     }
-    else {
-      try {
-        mkdirSync(dirname(frontendOwnerFile), { recursive: true });
-        const temporary = `${frontendOwnerFile}.${process.pid}.tmp`;
-        writeFileSync(temporary, launchNonce, { flag: "wx", mode: 0o600 });
-        renameSync(temporary, frontendOwnerFile);
-      } catch {
-        writeError("[dashboard] frontend ownership handoff failed.\n");
-        this.stop("SIGTERM", 1);
-      }
-    }
+    else if (!publishFrontendOwner(frontendOwnerFile, launchNonce, writeError)) this.stop("SIGTERM", 1);
   }
 }
 

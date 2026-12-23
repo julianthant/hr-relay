@@ -1,3 +1,4 @@
+import { LAUNCHER_STOP_MS, noteIncompleteStop, reportIncompleteStop, STOP_TIMEOUT_EXIT } from "../../src/backend/app/host/stop-limit.js";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
@@ -70,6 +71,8 @@ class Launcher {
   private readonly printedFailures = new Set<unknown>();
   private readonly windowFailures: unknown[] = [];
   private readonly readiness = Promise.withResolvers<boolean>();
+  private readonly expired = Promise.withResolvers<void>();
+  private deadline?: ReturnType<typeof setTimeout>;
   private phase: Phase = "starting";
   private report: z.infer<typeof DashboardStoppedSchema> | undefined;
   private windowOpened: Promise<void> | undefined;
@@ -92,7 +95,21 @@ class Launcher {
     if (this.phase !== "running") throw new Error("relay-window-not-ready");
   }
 
+  private boundStop(): void {
+    this.deadline ??= setTimeout(() => {
+      this.failures.push(new Error("relay-stop-closure-unproved"));
+      noteIncompleteStop(join(this.directory, "stop-incomplete"), this.writeError);
+      const child = this.child;
+      if (child && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      this.phase = "stopped";
+      this.readiness.resolve(false);
+      this.expired.resolve();
+    }, LAUNCHER_STOP_MS);
+  }
+
   readonly stop = (): void => {
+    if (this.phase === "stopped") return;
+    this.boundStop();
     if (this.phase === "starting") {
       this.phase = "stop-pending";
       this.write("Relay is still starting; stop is queued.");
@@ -115,7 +132,9 @@ class Launcher {
     ignoreClosedStandardOutputs();
     for (const signal of TERMINAL_CLOSE_SIGNALS) signals.on(signal, this.stop);
     try {
-      await this.options.prepare?.(bind);
+      reportIncompleteStop(join(this.directory, "stop-incomplete"), this.writeError);
+      await Promise.race([this.options.prepare?.(bind), this.expired.promise]);
+      if (this.phase === "stopped") return this.finish({ code: null, signal: null }, finish);
       this.child = spawn(process.execPath, this.options.backendArguments
         ?? [...workerExecArgv(), fileURLToPath(backendEntry(new URL("./relay-backend.js", import.meta.url)))],
         { cwd: repositoryRoot, stdio: ["ignore", "ignore", "ignore", "ipc"], detached: process.platform === "win32", windowsHide: true });
@@ -129,10 +148,12 @@ class Launcher {
         });
       });
       backend.on("message", (message: unknown) => this.message(message));
-      const exit = await closed;
-      await this.windowOpened;
+      const exit = await Promise.race([closed, this.expired.promise.then(() => ({ code: null, signal: null }))]);
+      if (exit.code === STOP_TIMEOUT_EXIT) noteIncompleteStop(join(this.directory, "stop-incomplete"), this.writeError);
+      await Promise.race([this.windowOpened, this.expired.promise]);
       return this.finish(exit, finish);
     } finally {
+      clearTimeout(this.deadline);
       signals.removeListener("SIGINT", this.stop);
       signals.removeListener("SIGTERM", this.stop);
       for (const signal of TERMINAL_CLOSE_SIGNALS) signals.removeListener(signal, this.stop);
@@ -140,8 +161,10 @@ class Launcher {
   }
 
   private message(message: unknown) {
+    if (this.phase === "stopped") return;
     const failed = DashboardFailedSchema.safeParse(message);
     if (failed.success) {
+      this.boundStop();
       this.readiness.resolve(false);
       this.phase = "stopping";
       const failure = new RelayPublicFailure(failed.data.reason);
@@ -152,6 +175,7 @@ class Launcher {
     }
     const stopped = DashboardStoppedSchema.safeParse(message);
     if (stopped.success) {
+      this.boundStop();
       if (this.phase === "starting" || this.phase === "stop-pending") this.failures.push(new Error("relay-backend-stopped-before-readiness"));
       if (this.report !== undefined) this.failures.push(new Error("relay-backend-duplicate-stop-report"));
       this.report = stopped.data;

@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach,describe,it,vi } from "vitest";
 import { BRANCH_BINDING_ENV, RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
+import { WORKER_EXIT_OBSERVATION_TIMEOUT_MS, WORKER_GRACEFUL_STOP_TIMEOUT_MS, WORKER_SIGTERM_TIMEOUT_MS } from "../../../src/backend/runtime/workers/worker-pool.js";
+import { WORKER_EXIT_SETTLEMENT_TIMEOUT_MS } from "../../../src/backend/runtime/workers/worker-pool-settlement.js";
 import { initGitCheckout } from "../../support/helpers/checkout-git.js";
 
 const viteRoot = fileURLToPath(new URL("../../../node_modules/vite", import.meta.url));
@@ -70,6 +72,7 @@ afterEach(() => { vi.useRealTimers(); });
 describe("dashboard launcher", () => {
   it("bounds a hung stop once, ends only live children and warns on the next launch", async () => {
     vi.useFakeTimers();
+    const { SHUTDOWN_BACKUP_WAIT_MS } = await import("../../../src/backend/app/bootstrap/secure-env-bootstrap.js");
     const directory = mkdtempSync(join(tmpdir(), "relay-stop-"));
     const owner = join(directory, "owner");
     try {
@@ -77,7 +80,8 @@ describe("dashboard launcher", () => {
       children[0].emit("message", { type: "hrauto-dashboard-ready" });
       signals.emit("SIGTERM");
       children[1].close();
-      await vi.advanceTimersByTimeAsync(820_000 - 1);
+      const drain = WORKER_GRACEFUL_STOP_TIMEOUT_MS + WORKER_SIGTERM_TIMEOUT_MS + WORKER_EXIT_OBSERVATION_TIMEOUT_MS + WORKER_EXIT_SETTLEMENT_TIMEOUT_MS;
+      await vi.advanceTimersByTimeAsync(drain + SHUTDOWN_BACKUP_WAIT_MS + WORKER_EXIT_OBSERVATION_TIMEOUT_MS - 1);
       signals.emit("SIGINT");
       assert.deepEqual(children[0].kill.mock.calls, [["SIGTERM"]]);
       await vi.advanceTimersByTimeAsync(1);

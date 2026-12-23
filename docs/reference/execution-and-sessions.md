@@ -506,7 +506,12 @@ The dashboard and each worker keep running when the reader of their standard out
 Two errors are ignored: the closed-pipe error (`EPIPE`), and `EIO` on an output that is a terminal. Any
 other output error ends the process as an uncaught exception. Debug events still reach the debug log.
 Closing the terminal window sends `SIGHUP`, which stops Relay as Ctrl+C does.
-A second signal does not shorten the stop.
+A second signal does not restart the deadline. The backend allows time for worker shutdown,
+exit settlement and the shutdown backup. The launcher reserves one more worker exit observation
+interval to see the backend exit. At the limit each process ends only its own remaining children
+and reports failure. The next start says “The last stop did not finish.” The pending backup record
+and any unclear save remain for normal startup recovery. Closing a terminal also runs the
+seeded dashboard and copy sign-in cleanup.
 On macOS and Linux, neither signal ends a browser that Relay opened for a workflow or a command.
 Relay closes each browser during its own stop.
 If the desktop quit deadline expires, Electron pauses the backend group before the parents
