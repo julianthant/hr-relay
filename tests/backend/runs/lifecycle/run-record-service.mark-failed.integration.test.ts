@@ -5,6 +5,7 @@ import { afterEach, describe, it } from "vitest";
 import { assertCredentialCopyResourcesClosed, assertLogoutResourcesClosed, assertShutdownResourcesClosed } from "../../../../src/backend/storage/maintenance/profile-custody.js";
 import { CommandResultSchema, WorkerBrowserCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { WORKER_REQUEST_DEADLINE_MS } from "../../../../src/models/run/worker-control.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
 import { resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { operatorAuthority } from "../../../../src/backend/app/composition/dashboard/operator-projection.js";
@@ -281,6 +282,53 @@ const BROKEN_PROOFS = [
       [parkedIntent(harness.database).writeIntentId]);
   }],
 ] as const;
+
+describe("a damaged Mark as failed audit", () => {
+  it("holds and reports only the damaged run while resuming another shutdown pause", async () => {
+    const { harness, events } = await recordedEnding();
+    const { database, clock } = harness;
+    const service = testRunService(database, clock);
+    pauseForClose(harness);
+    const paused = queuedRun(database);
+    const answer = parkedIntent(database);
+    assert.ok(answer.status === "parked" && answer.recheck !== undefined);
+    const runId = randomUUID();
+    harness.enqueue(runId, 2);
+    const other = database.authority.runs.get(runId);
+    assert.ok(other);
+    assert.equal(service.pause({ commandId: randomUUID(), runId, expectedVersion: other.version, origin: "shutdown" }).state, "applied");
+    BROKEN_PROOFS[0][1](harness, answer.recheck.commandId);
+
+    resumeSystemPausedRuns(database, service);
+    resumeSystemPausedRuns(database, service);
+
+    assert.deepEqual(queuedRun(database), paused);
+    assert.deepEqual(parkedIntent(database), answer);
+    assert.ok(database.authority.lifecycleJournal.findRunResume(runId));
+    const notes = database.authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID).filter(note => note.title === "RUN_WRITE_AUDIT_MISMATCH");
+    assert.equal(notes.length, 1);
+    assert.deepEqual(notes[0]?.links, [{ kind: "run", runId: WRITE_FIXTURE_RUN_ID }]);
+    assert.deepEqual(harness.world.events, events);
+  });
+
+  it("names an unreadable ending and refuses closure without authenticating the save", async () => {
+    const { harness, intent, events } = await recordedEnding();
+    const answer = parkedIntent(harness.database);
+    assert.ok(answer.status === "parked" && answer.recheck !== undefined);
+    await harness.resume();
+    assertEndedUnresolved(harness, intent, events);
+    assert.doesNotThrow(() => closeForShutdown(harness));
+    BROKEN_PROOFS[0][1](harness, answer.recheck.commandId);
+
+    const facts = harness.database.custody.readProfileResourceCustody();
+
+    assert.deepEqual(facts.unreadableWriteRunIds, [WRITE_FIXTURE_RUN_ID]);
+    assert.equal(facts.failedReadBackWriteAttempts, undefined);
+    assert.throws(() => assertShutdownResourcesClosed(facts), /profile-shutdown-custody-unproved/u);
+    assert.throws(() => assertLogoutResourcesClosed(facts), /credential-maintenance-custody-unproved/u);
+    assert.deepEqual(harness.world.events, events);
+  });
+});
 
 describe("closing Relay between Mark as failed and the end of the run", () => {
   it("accepts only the recorded ending of that run and leaves the other closes as strict", async () => {
