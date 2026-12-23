@@ -68,7 +68,8 @@ function HubShellBody({ shell, history, everOpened, restoreFocus }: { shell: Hub
   const [list, setList, listHeading, back, filter] = useHistoryList();
   const [model, assistant] = useShellChats(shell.chatsPort, history.store);
   const [editor, edit, announcement, setAnnouncement] = useChatEditing(model);
-  const controller = useShellAssistant(shell, history, everOpened, [panel, model.currentId, list, restoreFocus]);
+  const hidden = assistantHidden(settingsOpen, opened, runAside);
+  const controller = useShellAssistant(shell, history, { readModels: everOpened, panelOpen: !hidden }, [panel, model.currentId, list, restoreFocus]);
   const writable = history.readOnlyReason === undefined;
   const historyPending = !writable || history.pending || history.blocked || history.store === undefined;
   const served = historyPending ? { ...controller, canCompose: false } : controller;
@@ -81,7 +82,6 @@ function HubShellBody({ shell, history, everOpened, restoreFocus }: { shell: Hub
     void model.create();
     leave();
   };
-  const hidden = assistantHidden(settingsOpen, opened, runAside);
   const onSaved = (id: string, renamed: boolean) => {
     if (renamed) assistant.session(id).rename(editor[2]);
     else { served.forgetSession(id); assistant.forgetSession(id); }
