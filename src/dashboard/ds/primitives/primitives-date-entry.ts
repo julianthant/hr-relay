@@ -47,7 +47,11 @@ function dateChanges({ value, onChange, onCommit, formats, onOpenChange }: DateE
     setDrawn({ text, date });
     if (text !== value) onChange(text);
   };
-  const draw = (date: CalendarDate | null) => setDrawn({ text: drawn.text, date });
+  const draw = (date: CalendarDate | null) => {
+    const typing = field.current === null || field.current.contains(document.activeElement);
+    if (date === null || typing || shownDate(field.current, formats)?.kind === "impossible") setDrawn({ text: drawn.text, date });
+    else publish(date.year < 1000 ? "" : formatDate(date, String(date.year), formats), date);
+  };
   const publishShown = () => {
     if (field.current === null || !field.current.contains(document.activeElement)) return;
     const shown = shownDate(field.current, formats);

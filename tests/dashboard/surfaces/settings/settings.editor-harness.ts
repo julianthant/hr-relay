@@ -9,6 +9,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, vi } from "vitest";
 import { createDashboardClient, createRowStore, type DashboardClient, type RowStoreWriter } from "../../../../src/dashboard/client/index.js";
+import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { EditableSettingsWireSchema } from "../../../../src/models/dashboard/settings-editor.js";
 import { StreamRowSchema } from "../../../../src/models/dashboard/subscription.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
@@ -55,7 +56,7 @@ async function savedJobEndDate(date: string, options: MountOptions = {}, mode: "
   const sent = () => applied.map(command => SettingsCommandRequestSchema.parse(command).payload.patch);
   assert.equal(shown(), date);
   const saveElsewhere = (next: string) => {
-    streamRows?.apply([StreamRowSchema.parse({ model: "settings", key: "editable", value: { state: "available", value: documentWithJobEnd(next, DOCUMENT.revision + 1) } })]);
+    streamRows?.apply([StreamRowSchema.parse({ model: "settings", key: "editable", value: { state: "available", value: documentWithJobEnd(next, PositiveIntSchema.parse(DOCUMENT.revision + 1)) } })]);
   };
   return { page, part, shown, sent, saveElsewhere };
 }

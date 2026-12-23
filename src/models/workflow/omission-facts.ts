@@ -79,7 +79,8 @@ const typedFacts = Object.freeze({
   "us-date": scalarFacts["us-date"].refine(text => parseTypedDate(text) !== undefined, TYPED_YEAR_MESSAGE),
   "iso-date": scalarFacts["iso-date"].refine(date => date >= FIRST_TYPED_DATE, TYPED_YEAR_MESSAGE),
 });
-export type FactOrigin = "typed" | "stored";
+const FactOriginSchema = z.enum(["typed", "stored"]);
+export type FactOrigin = z.infer<typeof FactOriginSchema>;
 
 function fieldSchema(field: StepOmissionField, origin: FactOrigin, input?: StepOmissionInput): z.ZodType<JsonValue> {
   switch (field.kind) {
