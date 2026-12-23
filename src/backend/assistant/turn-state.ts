@@ -41,6 +41,7 @@ export type Turn = Readonly<{ reason: AssistantFailureCode; refusalText?: string
   | Readonly<{ modelText: string; parts: z.infer<typeof AssistantReplySchema>["parts"]; navigation?: z.infer<typeof AssistantReplySchema>["navigation"];
       assertCurrent(): void; rendered?(replyId: string): void; proposal?: AssistantProposalDraft; include?: AssistantProposalDraft["include"];
       chainId?: string; drafts?: Parameters<AssistantChains["issue"]>[1] }>;
+export const startedSessionsText = (count: number) => `Started ${String(count)} read-only session(s)`;
 type Accepted = Extract<AssistantM1Acceptance, { state: "accepted" }>;
 export const proposalTurn = (proposal: AssistantProposalDraft, assertCurrent: () => void, sessionParts: readonly AssistantReplyPart[] = []): Turn => ({
   parts: [...sessionParts, ...assistantProposalParts(proposal)], proposal, assertCurrent,

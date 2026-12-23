@@ -85,10 +85,13 @@ function needsOwnAnswer({ options, checks, conversationId, owner, answerCommand 
     && (separationsCrossCheckIntent(message) !== undefined || asksForCheck(message, checks.read(conversationId, owner)));
 }
 
-function firstWaiting({ history, conversationId, now }: ActiveTurn): string | undefined {
-  try { return history.queueView(conversationId, now())?.items[0]?.message; }
-  catch (error) {
-    if (error instanceof AssistantHistoryRefusal && error.code === "ASSISTANT_ATTACHMENT_UNAVAILABLE") return undefined;
+type Waiting = Readonly<{ state: "none" | "file-unavailable" }> | Readonly<{ state: "message"; message: string }>;
+function firstWaiting({ history, conversationId, now }: ActiveTurn): Waiting {
+  try {
+    const head = history.queueView(conversationId, now())?.items[0];
+    return head === undefined ? { state: "none" } : { state: "message", message: head.message };
+  } catch (error) {
+    if (error instanceof AssistantHistoryRefusal && error.code === "ASSISTANT_ATTACHMENT_UNAVAILABLE") return { state: "file-unavailable" };
     throw error;
   }
 }
@@ -125,7 +128,8 @@ function assertFits(next: ActiveTurn, facts: Tools["facts"], { assemble, history
   }
 }
 
-function takeIn(tools: Tools, rules: InputRules): Handover | undefined {
+type TakenIn = Readonly<{ state: "stays-waiting" }> | Readonly<{ state: "taken"; handover: Handover }>;
+function takeIn(tools: Tools, rules: InputRules): TakenIn {
   const { ctx, sessionParts, assertAuthority, facts } = tools;
   const { state, table, atomic, history, conversationId, now } = ctx, controller = new AbortController();
   assertAuthority();
@@ -141,19 +145,21 @@ function takeIn(tools: Tools, rules: InputRules): Handover | undefined {
       return { settled, next };
     }));
   } catch (error) {
-    if (error instanceof AssistantHistoryRefusal || toolRefusalCode(error) !== undefined) return undefined;
+    if (error instanceof AssistantHistoryRefusal || toolRefusalCode(error) !== undefined) return { state: "stays-waiting" };
     throw error;
   }
   beginTurn(handover.next);
-  return handover;
+  return { state: "taken", handover };
 }
 
 export function nextMessage(tools: Tools, step: number, rules: InputRules): Handover | Readonly<{ reason: AssistantFailureCode }> | undefined {
-  const { ctx, crossCheck } = tools, message = crossCheck === undefined ? firstWaiting(ctx) : undefined;
-  const steered = ctx.steered.has(ctx.conversationId);
-  if (message === undefined || !steered && step === 0 && ctx.carry === undefined) return undefined;
-  if (changesLocally(ctx.request.message) || needsOwnAnswer(ctx, message)) return steered ? { reason: "ASSISTANT_CANCELLED" } : undefined;
-  return takeIn(tools, rules);
+  const { ctx, crossCheck } = tools;
+  if (crossCheck !== undefined) return undefined;
+  const waiting = firstWaiting(ctx), steered = ctx.steered.has(ctx.conversationId);
+  if (waiting.state !== "message" || !steered && step === 0 && ctx.carry === undefined) return undefined;
+  if (changesLocally(ctx.request.message) || needsOwnAnswer(ctx, waiting.message)) return steered ? { reason: "ASSISTANT_CANCELLED" } : undefined;
+  const result = takeIn(tools, rules);
+  return result.state === "taken" ? result.handover : undefined;
 }
 
 type StepResult = Readonly<{ state: "interrupted" }> | Readonly<{ state: "completed"; response: AssistantInferenceResult }>;

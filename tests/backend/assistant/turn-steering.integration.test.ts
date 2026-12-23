@@ -50,7 +50,7 @@ it("takes in the messages before one that Relay answers itself and keeps that on
     await chat.idle();
     assert.doesNotMatch(JSON.stringify(w.bodies), /Tracker/u);
     assert.deepEqual(chat.rows().filter(row => row.role === "operator").map(row => [row.id, row.delivery]),
-      [[first, "answered"], [ids[0], "answered"], [ids[1], "refused"], [ids[2], "answered"]]);
+      [[first, "answered"], [ids[0], "refused"], [ids[1], "refused"], [ids[2], "answered"]]);
   } finally {
     await chat.close();
     await w.close();

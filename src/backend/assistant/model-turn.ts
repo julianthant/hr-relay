@@ -21,11 +21,10 @@ import { prepareSeparationsCrossCheck } from "./separations-cross-check.js";
 import type { CheckTurn } from "./check-batch.js";
 import { prepareWorksheetCheck } from "./worksheet-check.js";
 import type { AssistantM1ServiceOptions } from "./service.js";
-import { startedSessionsText } from "./turn-settlement.js";
 import { interruptible, nextMessage, type Handover, type InputRules } from "./turn-steering.js";
 import {
-  AssistantInferenceFenceError, AssistantModelChangedError, closure, MAX_MODEL_CALLS, MAX_TOOL_OUTPUT_BYTES, toolRefusalCode, proposalTurn, type Turn,
-  type ActiveTurn,
+  AssistantInferenceFenceError, AssistantModelChangedError, closure, MAX_MODEL_CALLS, MAX_TOOL_OUTPUT_BYTES, toolRefusalCode, proposalTurn, startedSessionsText,
+  type ActiveTurn, type Turn,
 } from "./turn-state.js";
 
 class AssistantWorkflowSelectionError extends AssistantToolRefusal {

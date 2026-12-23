@@ -75,7 +75,7 @@ function switchableAccount({ service }: Awaited<ReturnType<typeof chatGptFixture
   const account: AssistantM1ServiceOptions["account"] = {
     readAuthority: admission => service.readAuthority(admission),
     readAssistantModels: () => service.readAssistantModels(),
-    inferAssistant: (...args) => service.inferAssistant(...args),
+    inferAssistant: (input, signal, assertCurrent) => service.inferAssistant(input, signal, assertCurrent),
     revalidateAuthority: (view, admission) => !former.has(view) && service.revalidateAuthority(view, admission),
     async listAssistantModels(signal) {
       const listed = await service.listAssistantModels(signal);

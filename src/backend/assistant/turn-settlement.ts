@@ -10,7 +10,7 @@ import { AssistantToolRefusal } from "./plugins/plugin.js";
 import { canAnswerProposal } from "./typed-proposals.js";
 import { AssistantHistoryRefusal } from "../storage/sqlite/assistant-history.js";
 import { stoppedCheckReply } from "./worksheet-check-reply.js";
-import { AssistantProtocolError, closure, toolRefusalCode, repeated, type Turn, type ActiveTurn } from "./turn-state.js";
+import { AssistantProtocolError, closure, toolRefusalCode, repeated, startedSessionsText, type Turn, type ActiveTurn } from "./turn-state.js";
 
 function turnReply(outcome: Turn, id: string, queued: boolean) {
   if ("parts" in outcome) return { id, kind: "answer" as const, parts: outcome.parts, modelText: outcome.modelText,
@@ -94,8 +94,6 @@ function recordReply(state: Settlement, outcome: Turn, replyId: string) {
   state.markSettled(revision);
   return reason;
 }
-
-export const startedSessionsText = (count: number) => `Started ${String(count)} read-only session(s)`;
 
 const storedWithoutReply = (outcome: Turn) => "uncertain" in outcome || "joined" in outcome;
 

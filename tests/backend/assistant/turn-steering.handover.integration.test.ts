@@ -4,14 +4,13 @@ import { it } from "vitest";
 import { z } from "zod";
 import { AssistantChangeOutput, AssistantToolRefusal } from "../../../src/backend/assistant/plugins/plugin.js";
 import { WorkbookLibraryEntrySchema } from "../../../src/models/dashboard/workbook-library.js";
-import { completedResponseStream } from "../../support/helpers/chatgpt-response-stream.js";
+import { completedResponseStream, partialTextStream } from "../../support/helpers/chatgpt-response-stream.js";
 import { EXECUTOR_EID } from "../../support/helpers/phase1f-executor-harness.js";
 import { chatOf, outputs, thinking, typed, type World } from "./assistant-chat-world.js";
 import { call, message, world, type AssistantM1Sessions } from "./assistant-service-world.js";
 
 const START = { workflow: "person-lookup", entries: [String(EXECUTOR_EID)] };
 const sent = (w: World, post: number) => JSON.stringify(w.bodies[post] ?? assert.fail("missing model step"));
-const lost = () => new ReadableStream<Uint8Array>({ start(controller) { controller.error(new Error("connection lost")); } });
 
 function countStarts(w: World, start: AssistantM1Sessions["start"] = () => Promise.resolve([w.run()])) {
   const modes: string[] = [];
@@ -45,7 +44,7 @@ const trackerEntry = () => WorkbookLibraryEntrySchema.parse({ libraryId: "synthe
 it.each(["Stop", "a provider failure", "a restart"])("never sends a request that ended by %s again after it took in a message", async end => {
   const w = await world(), chat = chatOf(w), held = thinking(), again = thinking();
   try {
-    w.script.push(held.step, end === "a provider failure" ? lost : again.step, message("Listed"));
+    w.script.push(held.step, end === "a provider failure" ? partialTextStream("cut off") : again.step, message("Listed"));
     const first = chat.add("Start Person Lookup for the first person").id;
     await held.entered;
     const next = chat.add("Then for the second person").id;
@@ -231,7 +230,8 @@ it("ends the running answer on Steer to a separations check and starts the check
   const w = await world();
   w.offerSessions({ start: () => Promise.resolve([w.run()]) });
   w.offerChecks({
-    workbooks: () => ({ catalog: () => [trackerEntry()], createReferenceCapture: () => assert.fail("no capture"), read: () => assert.fail("no read") }),
+    workbooks: () => ({ catalog: () => [trackerEntry()], create: () => assert.fail("no create"), createReferenceCapture: () => assert.fail("no capture"),
+      read: () => assert.fail("no read") }),
     clock: w.account.clock, runs: { read: () => undefined, result: () => null, observe: () => () => {}, cancel: () => Promise.resolve(false) },
   });
   const chat = chatOf(w), held = thinking();
