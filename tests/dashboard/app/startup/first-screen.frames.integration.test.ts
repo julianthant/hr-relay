@@ -137,7 +137,7 @@ for (const [page, at, loaded] of [["the queue", "/", "Person Lookup queue"], ["a
       console.log(`[frames ${at}] ${app.frames.join(" > ")}`);
       assert.deepEqual(app.frames, ["loading", "dashboard"]);
       assert.ok(app.firstDashboard().includes(loaded), `the first revealed frame lacks "${loaded}": ${app.firstDashboard().slice(0, 600)}`);
-      assert.doesNotMatch(app.firstDashboard(), /Could not load/u);
+      assert.doesNotMatch(app.firstDashboard(), /Could(?:n't| not) load/u);
     } finally { await app.stop(); }
   }, 60_000);
 }

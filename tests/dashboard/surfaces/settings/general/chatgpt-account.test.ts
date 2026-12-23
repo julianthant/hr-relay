@@ -314,6 +314,6 @@ describe("Assistant connection row", () => {
     const disconnect = [...mounted.querySelectorAll("button")].find(node => node.textContent === "Disconnect");
     assert.ok(disconnect);
     await act(async () => disconnect.click());
-    assert.match(document.querySelector('[role="dialog"], [role="alertdialog"]')?.textContent ?? "", /This copy can’t renew the expired session\./u);
+    assert.match(document.querySelector('[role="dialog"], [role="alertdialog"]')?.textContent ?? "", /This copy cannot renew the expired session\./u);
   });
 });

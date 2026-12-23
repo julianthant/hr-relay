@@ -47,7 +47,7 @@ function PopoverScene({ state: initialState, show: initial = "all", open = true,
       <IconButton variant="ghost" size="sm" label="Search" title="" icon={<Search aria-hidden className="size-4" />} />
     </div></header><div className="workspace-rail-body"><WorkflowRail workflows={SHELL_STORY_WORKFLOWS} counts={SHELL_STORY_COUNTS_IDLE} active="person-lookup" onSelect={noop} collapsed={collapsed} /></div></aside>
     <main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns"><div className="dashboard-queue-column"><h1 className="sr-only">Person Lookup queue</h1>{emptyPanel("No runs on this day")}</div>
-      <div className="dashboard-log-column">{emptyPanel("No run open", "Select a run from the queue to open its logs.")}</div></div></main>
+      <div className="dashboard-log-column">{emptyPanel("Select a run")}</div></div></main>
   </StoryFrame>;
 }
 const POPOVER_SURFACE = '[aria-label="Notifications"][role="dialog"]';

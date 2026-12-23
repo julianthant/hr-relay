@@ -222,7 +222,7 @@ describe("Separations launch input", () => {
 describe("planRefusalNotice", () => {
   const refused = (code: string) => [{ entry: 1, code, message: "" }] as unknown as Parameters<typeof planRefusalNotice>[0];
   it("sends a rerun with a protected input or no dry run to Start run", () => {
-    assert.equal(planRefusalNotice(refused("input-invalid"), undefined, true)?.sentence, "The original input can't be reused; use Start run.");
+    assert.equal(planRefusalNotice(refused("input-invalid"), undefined, true)?.sentence, "The original input cannot be reused; use Start run.");
     assert.equal(planRefusalNotice(refused("dry-run-unsupported"), undefined, true)?.sentence, "No dry run here; use Start run.");
     assert.equal(planRefusalNotice(refused("input-invalid"))?.sentence, "Relay could not use This item. Fix it, then try again.");
     assert.equal(planRefusalNotice(refused("dry-run-unsupported"))?.sentence, "No dry run here. Turn Dry run off.");

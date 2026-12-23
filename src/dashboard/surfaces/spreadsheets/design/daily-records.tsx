@@ -87,7 +87,7 @@ function RecordExport({ model }: { model: DailyRecordsViewModel }) {
 function CopyRunId({ runId }: { runId: string }) {
   const [result, setResult] = useState("Copy run ID");
   return <Button variant="ghost" size="sm" aria-live="polite" onClick={() => {
-    navigator.clipboard.writeText(runId).then(() => setResult("Copied"), () => setResult("Couldn't copy"));
+    navigator.clipboard.writeText(runId).then(() => setResult("Copied"), () => setResult("Could not copy"));
   }}>{result}</Button>;
 }
 

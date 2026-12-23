@@ -6,7 +6,7 @@ export const CHECK_COPY: Record<string, { name: string; description: string }> =
   "browser.duo-key": { name: "Duo security key", description: ERROR_CATALOG.DUO_READY_CREDENTIAL_REQUIRED.text },
   "config.valid": { name: "Relay settings", description: "Relay's settings could not be read. Restart Relay, then check again." },
   "filesystem.health": { name: "Files and disk space", description: "This computer is low on disk space. Free up space, then check again." },
-  "authority.health": { name: "Saved runs", description: "Relay can't read its saved runs. Restart Relay, then check again." },
+  "authority.health": { name: "Saved runs", description: "Relay cannot read its saved runs. Restart Relay, then check again." },
   "ports.available": { name: "Network ports", description: "Another program is blocking Relay. Close it, then check again." },
   "fiscal.current": { name: "Current fiscal year", description: "The current fiscal year isn't set. Set it in Settings." },
   "secrets.ucpath-sso": { name: "UCSD sign-in", description: "Add your UCSD credentials in Settings → Account." },

@@ -69,8 +69,8 @@ it("offers no Details when there is nothing behind the notice", async () => {
 
 it.each([
   ["the next step", { sentence: "A check failed. Fix it in Checks." }, "A check failed. Fix it in Checks."],
-  ["a step without a button", { sentence: "Could not load the earlier run" }, "Could not load the earlier run"],
-  ["no step that Retry repeats", { sentence: "Could not load the earlier run", action: button("Retry") }, "Could not load the earlier run"],
+  ["a step without a button", { sentence: "Could not load the earlier run. Try again." }, "Could not load the earlier run. Try again."],
+  ["no step that Retry repeats", { sentence: "Could not load the earlier run. Try again.", action: button("Retry") }, "Could not load the earlier run."],
   ["no step that repeats the button's own words", { sentence: "The last check is out of date. Check again.", action: button("Check again") }, "The last check is out of date."],
   ["the retry step beside a button that does not retry", { sentence: "Reply unavailable. Try again.", action: button("Open Settings") }, "Reply unavailable. Try again."],
   ["a different step beside a button", { sentence: "Settings are unavailable. Reload Settings before checking again.", action: button("Check again") },

@@ -96,7 +96,7 @@ describe("served Person Lookup Logs operator presentation", () => {
       ? entry.fields.filter(field => field.label === "Name").map(field => field.value) : [])]),
       [["Search for person", ["Quillan, Petra A.", "Fable, Rowan B."]], ["Cross-check identity", ["Quillan, Petra A."]]]);
   });
-  it("shows a value Relay failed to read as Couldn't read, flagged unread", () => {
+  it("shows a value Relay failed to read as Could not read, flagged unread", () => {
     const original = snapshot();
     const source = original.logs.rows?.find(row => row.kind === "observed" && row.sequence === 4);
     assert.ok(source?.kind === "observed");

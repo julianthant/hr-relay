@@ -24,7 +24,7 @@ function launchNotice(lifecycle: Lifecycle, { rerunInputGone, dryRunGone }: Gate
   const { sending, spreadsheets: { library } } = lifecycle;
   if (rerunInputGone) return { sentence: RERUN_INPUT_GONE };
   if (dryRunGone) return { sentence: "No dry run here; use Start run." };
-  if (spreadsheetsError) return { sentence: "Spreadsheets can't be checked.", ...(sending ? {} : { action: { label: "Retry", onClick: () => void library.adapter.refreshCatalog() } }) };
+  if (spreadsheetsError) return { sentence: "Spreadsheets cannot be checked", ...(sending ? {} : { action: { label: "Retry", onClick: () => void library.adapter.refreshCatalog() } }) };
   return pdfNotice(lifecycle);
 }
 

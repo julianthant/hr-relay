@@ -90,7 +90,7 @@ it.each([
   ["PROFILE_MULTIPLE_PEOPLE", "2 people are set up in this installation. Relay opens for only one.", "Relay found 2 local workspace records. Ask support to check which one to open."],
   ["PROFILE_MULTIPLE_PEOPLE", "3 untrusted service details", "Relay found multiple local workspace records. Ask support to check which one to open."],
   ["PROFILE_AUTHORITY_UNAVAILABLE", "untrusted service details", "The workspace is unavailable. Try reloading Relay. If it still won’t open, contact support."],
-  ["PROFILE_TRANSITION_BLOCKED", "untrusted service details", "Relay can’t open the workspace yet. Wait a moment, then reload."],
+  ["PROFILE_TRANSITION_BLOCKED", "untrusted service details", "Relay cannot open the workspace yet. Wait a moment, then reload."],
   ["PROFILE_SESSION_STALE", "untrusted service details", "Workspace access changed. Reload Relay to reconnect."],
   ["PROFILE_AUTHORITY_CHANGED", "untrusted service details", "Workspace access changed. Reload Relay to reconnect."],
   ["PROFILE_RUNTIME_START_FAILED", "untrusted service details", "The workspace could not start. Quit Relay completely, then reopen it."],

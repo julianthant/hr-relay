@@ -111,7 +111,7 @@ export const STORAGE_ERRORS = Object.freeze({
     EmptyParametersSchema,
   ),
   WORKBOOK_MAPPING_SAVE_REFUSED: catalogEntry(
-    "The column mapping was not saved. Reload saved columns by discarding the unsaved changes and reopening the spreadsheet. Keep fields with saved edits or captured keys on their original columns. If you can’t verify a cleared field’s original column, keep this spreadsheet and import a verified source separately.",
+    "The column mapping was not saved. Reload saved columns by discarding the unsaved changes and reopening the spreadsheet. Keep fields with saved edits or captured keys on their original columns. If you cannot verify a cleared field’s original column, keep this spreadsheet and import a verified source separately.",
     EmptyParametersSchema,
   ),
   WORKBOOK_PROVIDER_UNAVAILABLE: catalogEntry(

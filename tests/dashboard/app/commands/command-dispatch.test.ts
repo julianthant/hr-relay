@@ -217,6 +217,6 @@ describe("composeCommandRequest — the ceremonies reach the identity-answer end
       { ...GATE_CONTEXT, gate: available(forged), gateAnswer: { decision: "approved", optionRef: forged.options[0].ref } },
     );
     assert.equal(composed.state, "refused");
-    assert.match(composed.state === "refused" ? composed.reason : "", /^This decision can’t be approved here\. Update Relay, then try again\.$/u);
+    assert.match(composed.state === "refused" ? composed.reason : "", /^This decision cannot be approved here\. Update Relay, then try again\.$/u);
   });
 });

@@ -313,7 +313,7 @@ describe("what a rerun keeps of its source", () => {
   it("sends the operator to Start run when the original PDF is gone", async () => {
     const { dialog, plans } = await openOneClick({}, { workflow: pdf, source: pdfSource({ fileName: "one.pdf" }) });
     await settleLong();
-    assert.match(dialog.text(), /The original input can't be reused; use Start run\./u);
+    assert.match(dialog.text(), /The original input cannot be reused; use Start run\./u);
     assert.deepEqual(plans, []);
   });
 
@@ -349,7 +349,7 @@ describe("what a rerun keeps of its source", () => {
       spreadsheets: [{ typeId: workflow.workbookReference?.id, libraryId: "gone", sheetId: "s1" }] });
     const { dialog, plans } = await openOneClick(RUN_DIALOG_REFERENCE_READS, { workflow, source: value, rerunInOneClick: false });
     await settleLong();
-    assert.match(dialog.text(), /The original input can't be reused; use Start run\./u);
+    assert.match(dialog.text(), /The original input cannot be reused; use Start run\./u);
     assert.equal(dialog.disabled("Next"), true);
     assert.deepEqual(plans, []);
   });

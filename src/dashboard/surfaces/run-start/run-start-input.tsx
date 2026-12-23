@@ -176,7 +176,7 @@ export function RunStartInput({ view, update, referencesOnly = false }: { view: 
   const { spreadsheets: { compatibilityMissing, requiredTypes, workbookCheck }, savedRows: { rowCapability }, inputRun } = view;
   const optionalRows = inputRun.state === "present" && inputRun.surface.workbookRows !== undefined && inputRun.surface.workbookRows.typeId === workbookCheck?.id;
   const locked = referencesOnly || view.sending;
-  if (compatibilityMissing) return <RetryNotice sentence="Spreadsheets can't be checked." onRetry={locked ? undefined : refreshLibrary(view)} />;
+  if (compatibilityMissing) return <RetryNotice sentence="Spreadsheets cannot be checked" onRetry={locked ? undefined : refreshLibrary(view)} />;
   const scope: InputScope = { view, update, referencesOnly, locked };
   if (referencesOnly) return <ReferenceControls scope={scope} types={requiredTypes} withCheck={false} />;
   return (

@@ -55,7 +55,7 @@ function collectRows(snapshot: ReturnType<Capture>, index: number, readAt: strin
     const eid = EidSchema.safeParse(typeof employeeId === "number" ? String(employeeId) : typeof employeeId === "string" ? employeeId.trim() : undefined);
     const name = typeof values?.fullName === "string" ? values.fullName.trim() : "";
     const date = dateCell(values?.separationDate, readAt);
-    if (!eid.success || name.length === 0 || date === undefined) return crossCheckNotice(`I couldn't check ${location} because it needs a valid EID, name and termination date.`);
+    if (!eid.success || name.length === 0 || date === undefined) return crossCheckNotice(`I could not check ${location} because it needs a valid EID, name and termination date.`);
     const row = { position: location, fields: { eid: eid.data, name, date: date.date }, dateKey: date.dateKey };
     const prior = byEid.get(row.fields.eid);
     if (prior === undefined) byEid.set(row.fields.eid, [row]);
@@ -107,7 +107,7 @@ export function readCrossCheckRows(ports: CrossCheckPorts, selected: WorkbookLib
       if (error !== undefined) return error;
     }
   } catch (error) {
-    if (error instanceof WorkbookLibraryError) return crossCheckNotice("I couldn't read the selected Separations tracker and its required columns.");
+    if (error instanceof WorkbookLibraryError) return crossCheckNotice("I could not read the selected Separations tracker and its required columns.");
     throw error;
   }
   if (rows > ROW_LIMIT) return crossCheckNotice(`This tracker has ${String(rows)} rows and a cross-check can check up to ${String(ROW_LIMIT)}.`);

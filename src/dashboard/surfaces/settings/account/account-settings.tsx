@@ -92,7 +92,7 @@ export function AccountSettings({ page, saveProblem, ucpath, credentialsNotice, 
       }}><FormGroup label="Duo security keys">
         {duoNotSetUp ? <div data-settings-path={DUO_SECURITY_TARGET} tabIndex={-1}><ResultRow label="Duo"
           description={credentialsReady === false ? "Save your UCSD username and password first."
-            : undefined}
+            : onDuoSetup && credentialsReady !== undefined ? "Not set up" : undefined}
           value={onDuoSetup && credentialsReady !== undefined ? <FirstDuoSetup key={access} ready={access === "installed" && credentialsReady === true} begin={onDuoSetup} /> : "Not set up"} /></div>
           : <DuoSecurityKeys key={access} port={duoKeys} onSetup={onDuoSetup} />}
       </FormGroup></div>

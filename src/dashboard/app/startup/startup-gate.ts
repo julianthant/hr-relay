@@ -19,7 +19,7 @@ export function startupProblem(code: string, message?: string): string {
     case "PROFILE_AUTHORITY_UNAVAILABLE":
       return "The workspace is unavailable. Try reloading Relay. If it still won’t open, contact support.";
     case "PROFILE_TRANSITION_BLOCKED":
-      return "Relay can’t open the workspace yet. Wait a moment, then reload.";
+      return "Relay cannot open the workspace yet. Wait a moment, then reload.";
     case "PROFILE_SESSION_STALE":
     case "PROFILE_AUTHORITY_CHANGED":
       return "Workspace access changed. Reload Relay to reconnect.";

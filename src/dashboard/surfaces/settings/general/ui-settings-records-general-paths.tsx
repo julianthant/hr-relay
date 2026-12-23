@@ -136,7 +136,7 @@ export function DeleteAccountControl({ presentation }: { presentation: DeleteAcc
       evidence={failed ? <Button variant="secondary" onClick={() => window.location.reload()}>Reload</Button> : undefined} />
     <Dialog open={!readOnly && confirming && presentation.state === "ready"} onOpenChange={setConfirming}>
       <DialogContent title="Erase Relay data" size="sm"
-        description="This permanently erases your local runs, history, settings, saved UCSD credentials and Duo keys. You can’t undo this."
+        description="This permanently erases your local runs, history, settings, saved UCSD credentials and Duo keys. You cannot undo this."
         onOpenAutoFocus={event => {
           event.preventDefault();
           cancel.current?.focus();

@@ -157,7 +157,7 @@ function AssistantAccessRow({ access, entry, port, mounted, readOnly }: {
 }
 
 function disconnectEffect(account: ChatGptAccountSnapshot) {
-  if (account.state === "unavailable" && account.code === "CHATGPT_RENEWAL_REFUSED") return "This copy can’t renew the expired session. Connect again afterwards.";
+  if (account.state === "unavailable" && account.code === "CHATGPT_RENEWAL_REFUSED") return "This copy cannot renew the expired session. Connect again afterwards.";
   return "Assistant and OCR stop until you sign in.";
 }
 

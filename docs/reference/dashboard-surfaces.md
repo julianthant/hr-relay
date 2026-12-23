@@ -739,7 +739,7 @@ with ChatGPT invokes `signIn` directly with plan use requested. There is no inte
 sign-in dialog. The model distinguishes loading, signed-out, expired, unavailable, and connected,
 with plan-use state separate from identity. An expired session reads `Session expired` with Reconnect,
 which signs the expired account out and then starts sign-in. Where the runtime refuses renewal (staging
-and development copies) it offers Disconnect instead, and the question says that this copy can't renew
+and development copies) it offers Disconnect instead, and the question says that this copy cannot renew
 the session. A copy also shows the Connection row. Choosing Subscription there toasts that it lasts until
 Relay restarts. Choosing API key replaces the ChatGPT row with an API key row. Without a key it has a private field and Save,
 and the connection switches when the key is saved. The field empties on Save and Relay never shows the key again: a saved key reads

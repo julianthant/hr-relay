@@ -159,7 +159,7 @@ it("names the unresolved save when it refuses a deletion", async () => {
   assert.ok(dialog);
   await act(async () => button("Erase Relay data", dialog).click());
   await vi.waitFor(() => assert.equal(document.querySelector('[aria-label="Account"] [role="alert"]')?.textContent,
-    "Your account can't be deleted while a save is unresolved."));
+    "Your account cannot be deleted while a save is unresolved."));
   assert.equal(button("Reload").disabled, false);
   assert.equal(requests.length, 1);
 });

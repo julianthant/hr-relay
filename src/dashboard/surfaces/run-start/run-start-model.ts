@@ -4,7 +4,7 @@ import type { RunInputPreview } from "./run-start-input-preview.js";
 import type { StepOmissionDraft } from "./run-start-omission-model.js";
 
 export const START_DOOR_ABSENCE = Object.freeze({
-  "no-typed-input": "This dialog can't start the workflow from typed values.",
+  "no-typed-input": "This dialog cannot start the workflow from typed values.",
 });
 
 export type StartPriority = "interactive" | "bulk";

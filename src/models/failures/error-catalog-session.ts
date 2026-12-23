@@ -88,7 +88,7 @@ export const SESSION_ERRORS = Object.freeze({
   RERUN_SOURCE_READ_FAILED: catalogEntry("Could not load the earlier run", EmptyParametersSchema),
   DASHBOARD_REPLY_UNREADABLE: catalogEntry("The dashboard could not read the server's reply.", EmptyParametersSchema),
   RERUN_SOURCE_INPUT_PROTECTED: catalogEntry(
-    "The original input can't be reused; use Start run.",
+    "The original input cannot be reused; use Start run.",
     EmptyParametersSchema,
   ),
   RERUN_BROWSER_MODE_UNKNOWN: catalogEntry(
