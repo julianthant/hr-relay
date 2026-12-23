@@ -85,7 +85,7 @@ export function useAssistantKey(port: ChatGptAccountPort, access: AssistantAcces
     await settleFocus(focus, failed && AFTER_FAILURE[request.action], port.refresh);
   };
   return {
-    connection, row, pending, error: failureText(failure), refused: failure === "CHATGPT_KEY_REFUSED",
+    connection, row, entering, pending, error: failureText(failure), refused: failure === "CHATGPT_KEY_REFUSED",
     problem: problem && ERROR_CATALOG[problem].text, confirming, setConfirming, enter,
     typed: () => setFailure(undefined),
     cancel: () => {

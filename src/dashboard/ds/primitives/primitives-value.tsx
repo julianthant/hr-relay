@@ -5,7 +5,7 @@ import { cn } from "../../lib/class-names.js";
 import { dsFocus, dsIcon, dsMotion, dsText } from "../theme/tokens.js";
 import { useFieldControl } from "./field-control-model.js";
 import { middleTruncatePath } from "./path-truncation.js";
-import { Button } from "./primitives-core.js";
+import { IconButton } from "./primitives-core.js";
 
 export function PathControl({ value, label, onChange, disabled = false, busy = false }: {
   value: string; label: string; onChange: () => void; disabled?: boolean; busy?: boolean;
@@ -13,9 +13,9 @@ export function PathControl({ value, label, onChange, disabled = false, busy = f
   const field = useFieldControl();
   return <div className="ds-path-control">
     <span className="ds-path-value"><span className="ds-path-text">{middleTruncatePath(value)}</span></span>
-    <Button id={field.id} aria-describedby={field["aria-describedby"]} aria-invalid={field["aria-invalid"]}
-      aria-label={`Change ${label}`} size="md" variant="secondary" onClick={onChange}
-      disabled={disabled || field.disabled} loading={busy}>Change</Button>
+    <IconButton id={field.id} aria-describedby={field["aria-describedby"]} aria-invalid={field["aria-invalid"]}
+      label={`Change ${label}`} size="sm" variant="ghost" onClick={onChange} icon={<Pencil aria-hidden className={dsIcon.sm} />}
+      disabled={disabled || field.disabled || busy} loading={busy} />
   </div>;
 }
 
