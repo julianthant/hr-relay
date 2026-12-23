@@ -223,9 +223,8 @@ manual starts with a required title. `codeql.yml` supplies the separate required
 The workflows share local actions and the typed selection, result and timing policy in
 `scripts/test/ci-plan.ts`, retaining explicit budgets.
 The root check rules own platform placement and release authorization.
-`scripts/test/ci-files.ts` names the native
-files: `NATIVE_FILES` (storage closure, backup and restore proofs requiring native runners, unit and
-integration) and `SERIAL_FILES` (native browser process proofs that require file isolation). `scripts/test/ci-run.sh` lists a project through
+`scripts/test/ci-files.ts` lists desktop forced shutdown, storage closure, backup and restore tests
+in `NATIVE_FILES`. Browser process tests that require file isolation belong in `SERIAL_FILES`. `scripts/test/ci-run.sh` lists a project through
 Vitest, selects the job's files with that script, and passes the paths explicitly. Local unit and integration projects exclude every
 `NATIVE_FILES`, `SERIAL_FILES` and `SERIAL_STORAGE_FILES` entry unless `RELAY_TEST_NATIVE=1`.
 `ci-run.sh` sets that variable before it lists, so each slice still selects the same files. Naming
@@ -259,7 +258,7 @@ also refresh the committed seed from a successful run:
 `gh run download <run-id> -n ci-timings -D <dir>` then copy its generated `ci-durations.json` to
 `scripts/test/ci-durations.json`. Corrupt reports and download failures fail CI.
 A new test file requiring native platform proofs belongs in `NATIVE_FILES`, outside Ubuntu shards.
-`LINUX_NATIVE_FILES` names the `NATIVE_FILES` members that pass on Linux (27 files, never a serial or storage file; the READY-bound upgrade proof is four files that share `tests/support/helpers/storage/ready-bound-upgrade.ts`): Ubuntu shards run them because `ci-run.sh` sets `RELAY_TEST_NATIVE=1`, and the macOS native shards still run them. The full-suite runner runs them too. `tests/scripts/test/ci-files.test.ts` pins the list.
+`LINUX_NATIVE_FILES` names the `NATIVE_FILES` members that pass on Linux (28 files, never a serial or storage file; the READY-bound upgrade proof is four files that share `tests/support/helpers/storage/ready-bound-upgrade.ts`): Ubuntu shards run them because `ci-run.sh` sets `RELAY_TEST_NATIVE=1`, and the macOS native shards still run them. The full-suite runner runs them too. `tests/scripts/test/ci-files.test.ts` pins the list.
 Both platforms select from this one list; platform refusals remain failures until their proof is implemented.
 
 ### Full-suite runner
@@ -446,8 +445,8 @@ fail CI.
 
 Membership verification compares an unsharded `vitest list --filesOnly --json` for unit,
 integration and architecture with the union of the exact CI selections.
-`tests/scripts/test/ci-files.test.ts` checks that each file lands in one job per shard plan without
-further Vitest sharding. It verifies that Windows selects both native and serial Windows proofs
+`tests/scripts/test/ci-files.test.ts` checks that each file lands in one job per shard plan and that
+Ubuntu and macOS both select the forced shutdown test. It verifies that Windows selects both native and serial Windows proofs
 and rejects a Windows proof without an eligible runner.
 `tests/scripts/test/ci-plan.test.ts` tests the shared typed plan, proof and timing policy.
 `tests/scripts/test/ci-files.workflow.test.ts` checks triggers, gates, local action calls and sparse checkout paths.
