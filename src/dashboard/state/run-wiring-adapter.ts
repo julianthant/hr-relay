@@ -34,16 +34,18 @@ function catalogText(code: "RUN_LOG_DISPLAY_VALUE_UNMAPPED" | "LOGS_READ_FAILED_
   return formatErrorCatalogFailure(createErrorCatalogFailure(code, {})).text;
 }
 
-function refusedPanelState(error: Extract<RunPanel, { state: "refused" }>["error"]): RunWiringState {
+function refusedPanelState(error: Extract<RunPanel, { state: "refused" }>["error"], kept: RunLogSnapshot | undefined): RunWiringState {
   if (error.code === "LOGS_IDENTITY_REFUSED") return failedState(error, identityRefusalReason(undefined));
-  return failedState(error, catalogText(error.code === "RUN_LOG_DISPLAY_VALUE_UNMAPPED" ? "RUN_LOG_DISPLAY_VALUE_UNMAPPED" : "LOGS_READ_FAILED_TITLE"), error.retryable);
+  if (error.code === "RUN_LOG_DISPLAY_VALUE_UNMAPPED") return failedState(error, catalogText("RUN_LOG_DISPLAY_VALUE_UNMAPPED"), error.retryable);
+  return { ...failedState(error, catalogText("LOGS_READ_FAILED_TITLE"), error.retryable), snapshot: kept };
 }
 
-type StreamedRun = Readonly<{ client: Pick<DashboardClient, "artifactUrl">; authority: RunLogAuthority; row: RowIdentity; panel: RunPanel | undefined; behind: boolean }>;
+type StreamedRun = Readonly<{ client: Pick<DashboardClient, "artifactUrl">; authority: RunLogAuthority; row: RowIdentity; panel: RunPanel | undefined; behind: boolean; confirmed: boolean }>;
 
-function streamedRunState({ client, authority, row, panel, behind }: StreamedRun): RunWiringState {
-  if (panel === undefined) return keptRunLogsState(client, authority, row) ?? { state: "loading" };
-  if (panel.state === "refused") return refusedPanelState(panel.error);
+function streamedRunState({ client, authority, row, panel, behind, confirmed }: StreamedRun): RunWiringState {
+  const kept = confirmed ? keptRunLogsState(client, authority, row) : undefined;
+  if (panel === undefined) return kept ?? { state: "loading" };
+  if (panel.state === "refused") return refusedPanelState(panel.error, kept?.snapshot);
   try {
     if (behind) throw new RunLogIdentityError("RUN_DETAIL_IDENTITY_MISMATCH");
     const snapshot = runPanelSnapshot(row, panel);
@@ -61,9 +63,14 @@ function useStreamedRun(client: DashboardClient, row: LogSelection["row"], bindi
   const authority = useMemo<RunLogAuthority>(() => ({ epoch, actorId }), [epoch, actorId]);
   const { runId, attempt, traceId, workflowId, rowRevision } = row;
   const behind = panel !== undefined && rows?.deliveredBehindRow(panel) === true;
-  const value = useMemo(() => streamedRunState({ client, authority, row: { runId, attempt, traceId, workflowId, rowRevision }, panel, behind }),
-    [client, authority, runId, attempt, traceId, workflowId, rowRevision, panel, behind]);
-  useEffect(() => { if (value.snapshot !== undefined && value.state === "loaded") keepRunLogs(client, authority, value.snapshot); }, [client, authority, value]);
+  const confirmed = panel?.state === "available" || rows?.logsConfirmed(runId) === true;
+  const value = useMemo(() => streamedRunState({ client, authority, row: { runId, attempt, traceId, workflowId, rowRevision }, panel, behind, confirmed }),
+    [client, authority, runId, attempt, traceId, workflowId, rowRevision, panel, behind, confirmed]);
+  useEffect(() => {
+    if (value.snapshot === undefined || panel?.state !== "available") return;
+    if (value.state === "loaded") keepRunLogs(client, authority, value.snapshot);
+    rows?.confirmLogs(runId, panel);
+  }, [client, authority, rows, runId, panel, value]);
   return value;
 }
 
