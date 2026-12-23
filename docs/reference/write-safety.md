@@ -470,7 +470,8 @@ attempt under this policy. A recheck with exact attribution can still confirm th
 
 A transaction node can declare `onAbsence: "stay-parked"` when its contract allows absence recovery but
 the step must not write twice. Not saved then reads the target and the write stays parked on every
-build. Relay offers no Not saved choice for that step. The concurrent UCPath hire declares it, because
+build. A `retryable` intent stored earlier cannot start another attempt for that step. Relay offers no
+Not saved choice for it. The concurrent UCPath hire declares it, because
 a transaction list without the hire does not prove that the first Submit failed.
 
 For a receipt recheck, or a Not saved answer behind an earlier save, child run or branch, the planner reads the native checkpoint history up to the original park.

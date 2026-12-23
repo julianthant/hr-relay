@@ -131,7 +131,7 @@ it.each(["the same Relay build", "another Relay build"])("binds a parked concurr
   assert.equal(unmatched.moved, "transaction-node");
 });
 
-const HELD_HIRE = "Relay found no saved record in UCPath and will not submit it again. Check UCPath, then choose Mark as failed.";
+const HELD_HIRE = "Relay found no saved record in UCPath and will not submit it again. Check UCPath. If the record is not there, choose Mark as failed.";
 
 function assertHeldHire({ h, runId, intent }: Awaited<ReturnType<typeof parkedHire>>) {
   const { authority } = h.database;

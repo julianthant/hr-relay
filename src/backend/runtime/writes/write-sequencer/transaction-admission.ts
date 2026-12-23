@@ -11,6 +11,7 @@ import { JsonValueSchema } from "../../../../rules/validation/canonical-json.js"
 import { SAVED_BUILD_CHANGED_MESSAGE } from "../../../../rules/write-safety/parked-resolution.js";
 import { deriveIdempotencyKeyDigest, IdempotencyKeySchema, WriteIntentRecordSchema, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { TaskError } from "../../../../workflow-kit/errors.js";
+import { savedRecordSystem } from "../../../runs/decisions/decision-catalog.js";
 import { readRunCheckpoint } from "../../../storage/sqlite/run-continuation.js";
 import { currentBuildId } from "../../build-id.js";
 import { RunCancellationRequestedError } from "../../execution/run-execution-outcome.js";
@@ -230,12 +231,20 @@ function requireNoDriftedUnresolvedAttempt(deps: AdmissionDeps, input: Admission
   if (drifted) throw new Error("The transaction target changed after its original attempt. Resolve the existing write before continuing.");
 }
 
+function refuseStoredAbsence({ node, commitContract }: Admission, durable: WriteIntentRecord | undefined): void {
+  if (durable?.status !== "retryable") return;
+  const policy = commitContract.writeSafety.idempotency.recoveryAbsence;
+  if (policy.kind === "unprovable") throw new Error(policy.reason);
+  if (node.onAbsence !== "stay-parked") return;
+  const system = savedRecordSystem(commitContract.id);
+  throw new Error(`An earlier save of this record in ${system} had an unclear result, so Relay will not submit it again. Check ${system}.`);
+}
+
 async function decideExistingWrite(deps: AdmissionDeps, ports: AdmissionPorts, input: Admission, identity: PermanentWriteKey) {
   const { context, commitContract, commitInput, prepareInput, envelope, recheck, savedAnswer, absenceOperator } = input;
   const { system, key, keyDigest } = identity;
   const durable = deps.authority.authority.writeIntents.findByPermanentKey(system, key);
-  const policy = commitContract.writeSafety.idempotency.recoveryAbsence;
-  if (durable?.status === "retryable" && policy.kind === "unprovable") throw new Error(policy.reason);
+  refuseStoredAbsence(input, durable);
   if (recheck !== undefined) {
     if (durable?.status !== "parked" || durable.writeIntentId !== recheck.intent.writeIntentId || durable.version !== recheck.intent.version) {
       throw new Error("parked-write-recheck-intent-changed");

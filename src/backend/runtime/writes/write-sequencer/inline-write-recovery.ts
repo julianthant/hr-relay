@@ -146,7 +146,7 @@ function uncertainMessage({ context, commitContract, absenceOperator }: InlineRe
   if (state === "ambiguous") return `Relay found results in ${system} that it cannot match to this save. Check ${system}, then answer again.`;
   if (state === "unknown") return `Relay could not read the result in ${system}. Try again.`;
   if (absenceOperator !== undefined && context.node.onAbsence === "stay-parked") {
-    return `Relay found no saved record in ${system} and will not submit it again. Check ${system}, then choose ${MARK_READ_BACK_FAILED.label}.`;
+    return `Relay found no saved record in ${system} and will not submit it again. Check ${system}. If the record is not there, choose ${MARK_READ_BACK_FAILED.label}.`;
   }
   if (absenceOperator !== undefined && context.run.envelope.buildId !== currentBuildId()) {
     return `Relay found no saved record in ${system}, but Relay was updated since this save and cannot save it again. ${finishByHand(system)}`;
