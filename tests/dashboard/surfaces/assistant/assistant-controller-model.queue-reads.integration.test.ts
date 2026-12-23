@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -37,6 +38,7 @@ beforeEach(async () => {
       return { ...await server.client.assistantConversation(id), turnQueue: server.repository.queueView(id, server.now()) };
     },
     async assistantChangeTurn(operation: AssistantTurnOperation) {
+      assert.ok(operation.operation === 'enqueue');
       server.repository.changeQueue(operation, server.now(), { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT });
       return { state: 'updated' as const };
     },

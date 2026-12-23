@@ -103,6 +103,10 @@ function useSessionPolling(client: AssistantQueries, controller: Controller, his
   }, [client, controller, history, sessionIds]);
 }
 
+function isQueueBusy({ turnQueue }: ReturnType<Controller["snapshot"]>): boolean {
+  return turnQueue !== undefined && (turnQueue.activeId !== null || turnQueue.items.length > 0);
+}
+
 function useQueuePolling(controller: Controller, watched: boolean, queueBusy: boolean): void {
   useEffect(() => {
     if (!watched) return;
@@ -173,9 +177,8 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   useRunWatch(liveHistory, toast);
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
   useSessionPolling(client, controller, liveHistory, sessionRunIds(state));
-  const { turnQueue } = state;
   const servedQueue = hasServedQueue(client, state, writable);
-  const queueBusy = turnQueue?.activeId != null || (turnQueue?.items.length ?? 0) > 0;
+  const queueBusy = isQueueBusy(state);
   useQueuePolling(controller, readModels && servedQueue && (panelOpen || queueBusy), queueBusy);
   const queue: Omit<ReturnType<typeof createTurnQueue>, 'refreshQueue'> | undefined = servedQueue ? controller : undefined;
   const account = accountPresentation(access);
