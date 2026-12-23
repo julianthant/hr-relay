@@ -20,9 +20,14 @@ it("puts one person's records together and keeps every record without a verified
     row, { ...row, id: "second" },
     { ...row, id: "unidentified-1", person: null }, { ...row, id: "unidentified-2", person: null },
     { ...row, id: "restricted-1", identityRestricted: true }, { ...row, id: "restricted-2", identityRestricted: true },
+    { ...row, id: "older-1", person: null, unavailableReason: "older-evidence-format" },
+    { ...row, id: "older-2", person: null, unavailableReason: "older-evidence-format" },
+    { ...row, id: "not-verified-1", person: null, unavailableReason: "identity-not-verified" },
+    { ...row, id: "not-verified-2", person: null, unavailableReason: "identity-not-verified" },
   ];
   expect(recordGroups(rows).map(group => group.map(({ id }) => id))).toEqual([
     [row.id, "second"], ["unidentified-1"], ["unidentified-2"], ["restricted-1"], ["restricted-2"],
+    ["older-1"], ["older-2"], ["not-verified-1"], ["not-verified-2"],
   ]);
 });
 
