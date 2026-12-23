@@ -221,6 +221,7 @@ function changeTurn(state: ServiceState, input: unknown): AssistantTurnOperation
       const active = live.get(id);
       if (active?.messageId !== operation.messageId || history.queueView(id, now())?.activeId !== operation.messageId) throw new AssistantHistoryRefusal("ASSISTANT_CONVERSATION_STALE");
       active.controller.abort(operatorStop);
+      options.changed?.(id);
     } else changeQueue(state, history, operation, id);
     return { state: "updated" };
   } catch (error) { return { state: "refused", code: failure(error, new AbortController().signal) }; }
