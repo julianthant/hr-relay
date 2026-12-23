@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
-import { describe, it } from "vitest";
+import { describe, it, vi } from "vitest";
 import type { DashboardCommandBinding } from "../../../src/dashboard/app/dashboard-app-model.js";
 import type { DashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../src/dashboard/state/client-context.js";
@@ -17,13 +17,14 @@ import { OTHER, RUN, clientFor, detail, nativeOf, page, selection } from "../../
 import { TipClient, bound, commandBindingFixture, openStore, refused, serveRows, unreadable } from "../../support/helpers/dashboard/run-wiring-logs-harness.js";
 import { mountRunWiring, mountedGateHarness } from "../../support/helpers/dashboard/run-wiring-harness.js";
 import { serveRunPanel } from "../../support/helpers/dashboard/serve-run-panel.js";
+import { spokenText } from "../../support/helpers/dashboard/spoken-text.js";
 
 const mount = mountRunWiring();
 const prepareGate = mountedGateHarness(mount);
 const servedRun = clientFor(path => path.endsWith("/logs") ? { section: "logs", payload: page() } : detail());
 const readFailure = () => refused("DASHBOARD_READ_FAILED", true);
 const alerts = () => [...document.querySelectorAll('[role="alert"]')].map(alert => alert.textContent);
-const shows = (text: string) => (document.body.textContent ?? "").includes(text);
+const shows = (text: string) => spokenText(document.body).includes(text);
 const shownLogs = () => [alerts(), shows("Authoritative note 0")];
 const REFRESH_FAILED = [["Couldn't refresh logs"], true];
 const LOAD_FAILED = [["Couldn't load logs."], false];
@@ -270,6 +271,30 @@ describe("logs kept after a failed refresh", () => {
     assert.deepEqual(answered(), [[], true, replays]);
     await act(() => serveRows(binding.authority.dayState.rows, client, RUN, readFailure()));
     assert.deepEqual(answered(), [["Couldn't refresh logs"], true, replays]);
+  });
+  it("marks an unclear answer in the header while its question is out of view", async () => {
+    let report: ((entries: { isIntersecting: boolean }[]) => void) | undefined;
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(callback: typeof report) { report = callback; }
+      observe() {}
+      disconnect() {}
+    });
+    const { gate, selected, bind } = prepareGate("ONE_CLICK");
+    const { serve, panel } = bind({ executeCommand: () => Promise.reject(new Error("reply lost")) });
+    const marks = () => [...document.querySelectorAll("header [data-run-notices] > span")].filter(span => span.textContent === "Not confirmed")
+      .map(span => span.classList.contains("invisible") ? "reserved" : "shown");
+    await serve();
+    await mount(panel(selected));
+    const approve = [...document.querySelectorAll("button")].find(control => control.textContent === gate.decision!.options[0].label);
+    assert.ok(approve);
+    await act(async () => approve.click());
+    assert.deepEqual(marks(), []);
+    await act(async () => report?.([{ isIntersecting: true }]));
+    assert.deepEqual(marks(), []);
+    await act(async () => report?.([{ isIntersecting: false }]));
+    assert.deepEqual(marks(), ["shown"]);
+    await act(async () => report?.([{ isIntersecting: true }]));
+    assert.deepEqual(marks(), ["reserved"]);
   });
   it("reports a linked step as gone only from loaded logs, never from old ones", async () => {
     const h = commandBindingFixture();

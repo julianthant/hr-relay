@@ -186,7 +186,7 @@ and served outcome, including successful Inactive and Not found results. Its att
 prior attempts reachable at their exact Logs and timeline. Different starts stay separate even when
 they contain the same person. Single starts and other workflows keep their ordinary item rows.
 
-A failed Person Lookup batch member may serve one Retry icon in its own Logs body. It targets
+A failed Person Lookup batch member may serve one Retry icon in its own Logs header. It targets
 that native root run and revision through the existing command executor. Admission requires the
 current descriptor and runtime authority, open run admission, no reserved reset and no active attempt
 for that person. A source may retain older saved configuration when native root Retry can select the
@@ -289,9 +289,16 @@ sections through the dashboard client. Failed served reads retain their unavaila
 `LogPanel` receives selected-run header data, ordered `LogStep[]`, timeline stages, status,
 and decision callbacks. The header shows the row’s status, navigation, search and More.
 More offers log exports and, when available, opens Rerun or Records. Opening either dialog leaves the run unchanged.
-The Logs body holds member Pause and Stop, Retry, pending feedback and Replay exact decision.
+The header also holds member Pause and Stop and Retry. Nothing sits between the timeline strip and the log lines.
+An answer that is pending, unconfirmed or refused says so beside the buttons of its own decision card, with Replay
+exact decision for an unconfirmed one. The header says "Not confirmed" while that card is out of view, and holds a pending or
+unconfirmed answer whose card is gone. Every refusal is also a toast. A finished check says what it found,
+or "Checked. Still unclear." when it could not tell. A screenshot that cannot be read is said on its log line, and in the card
+of an identity review that offers no answers because of it.
+A run that cannot start says why under its title.
 Decision cards hold the actions for their steps. Opening a decision never approves it.
-The server sends a refused log panel again. The dashboard shows the refusal without a client Retry button.
+The server sends a refused log panel again, so Logs has no Retry button. When a read fails after a good one,
+the loaded lines stay, decisions are off, and the header says "Couldn't refresh logs" until the next good read.
 
 `LogFeed` displays steps and chronological `fields`, `click`, `note`, and `decision` entries.
 A field has `id`, `time`, `kind` (`read`, `fill`, or `compute`), `label`, and `value`.

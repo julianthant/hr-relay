@@ -89,7 +89,7 @@ function scenarioTitle(id: string, selected: ReturnType<typeof selectedLogPresen
 function previewControls(id: string, selection?: LogSelection, onAction?: DashboardActionHandler) {
   const controls = id === "preview" || id === "selected";
   return {
-    runActions: controls ? selection && <PreviewMemberControls selection={selection} onAction={onAction} /> : undefined,
+    toolbar: controls ? selection && <PreviewMemberControls selection={selection} onAction={onAction} /> : undefined,
     rerun: controls ? rerunAction(selection, onAction) : undefined,
   };
 }

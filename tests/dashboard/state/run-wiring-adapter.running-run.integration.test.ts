@@ -31,6 +31,7 @@ import { createRunExecutorTestWorld, registryWithUcpathSearch } from "../../supp
 import { serveRunPanel } from "../../support/helpers/dashboard/serve-run-panel.js";
 import { happySessionHarness, personLookupQueuedRun } from "../../support/helpers/phase1f-executor-harness.js";
 import { personLookupModule } from "../../support/helpers/registered-workflows.js";
+import { spokenText } from "../../support/helpers/dashboard/spoken-text.js";
 
 const world = createRunExecutorTestWorld();
 let root: Root | undefined;
@@ -104,7 +105,7 @@ it("shows a running run's logs while worker heartbeats move its revision, and ke
   const frame = async () => { await act(async () => { root?.render(createElement(Panel, { row: currentRow() })); await new Promise(resolve => setTimeout(resolve, 0)); }); };
   const serve = async () => { await act(async () => { await stream(); await new Promise(resolve => setTimeout(resolve, 0)); }); };
   const skeleton = () => document.querySelector("[aria-label='Loading logs']") !== null;
-  const panelText = () => document.querySelector("[aria-label='Selected run logs']")?.textContent ?? "";
+  const panelText = () => spokenText(document.querySelector("[aria-label='Selected run logs']"));
 
   await frame();
   assert.ok(skeleton(), "no panel has streamed yet");
