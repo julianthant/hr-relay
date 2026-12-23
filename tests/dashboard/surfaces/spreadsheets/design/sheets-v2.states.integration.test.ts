@@ -169,8 +169,8 @@ it('keeps a long worksheet list of a read-only spreadsheet in a short scrolling 
   const rows = document.body.querySelectorAll('[role="menu"][aria-label="Worksheets"] [role="menuitemradio"]');
   assert.equal(rows.length, 40);
   const list = rows[0].closest('[role="group"]')?.parentElement;
-  assert.ok(list?.classList.contains('max-h-[280px]'));
-  assert.ok(list.classList.contains('overflow-y-auto'));
+  assert.equal(list?.classList.contains('max-h-[280px]'), true);
+  assert.equal(list?.classList.contains('overflow-y-auto'), true);
 });
 
 it.each([1, 40])('reserves existing mappings outside the workflow until explicitly cleared with %i preview rows', async rowCount => {
