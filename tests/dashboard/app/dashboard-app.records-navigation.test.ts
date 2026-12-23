@@ -83,7 +83,7 @@ it.each([
   { dailyRecords: { ...selection, from: "invalid" } },
   { dailyRecords: { ...selection, month: "2026-08" } },
   { dailyRecords: { ...selection, selectionDigest: RECORD_DIGEST } },
-])("uses the same invalid-link screen for References and Records state %#", async coordinates => {
+])("uses the invalid-link screen for Records state %#", async coordinates => {
   const transport = recordsTransport();
   const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query));
   const host = document.body.appendChild(document.createElement("div"));
