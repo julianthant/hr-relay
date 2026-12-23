@@ -5,6 +5,7 @@ import { RunIdSchema, FailureIdSchema } from "../../../rules/identity/ids.js";
 import { RerunValuesRequestSchema } from "../../../models/dashboard/rerun-values.js";
 import type { AppRouteState } from "./url-state.js";
 import { ActivitySortDirectionSchema, ActivityMetricSchema, ActivitySortColumnSchema } from "../../../models/dashboard/activity-browse.js";
+import { DailyRecordsViewSchema } from "../../../models/dashboard/daily-records.js";
 import { AssistantQueueFilterSchema } from "../../../models/dashboard/assistant.js";
 
 const identity = z.string().max(200);
@@ -24,6 +25,7 @@ export const ViewRouteCoordinatesSchema = z.object({
   spreadsheetImport: z.boolean().optional(), spreadsheetMapping: identity.optional(), spreadsheetImportView: z.enum(["mapping", "preview", "columns"]).optional(), spreadsheetType: identity.nullable().optional(),
   spreadsheetImportSheet: identity.optional(), spreadsheetImportColumnPage: z.number().int().min(0).max(100000).optional(),
   spreadsheetTab: z.enum(["registered", "types"]).optional(), spreadsheetQuery: z.string().max(500).optional(), spreadsheet: identity.nullable().optional(),
+  spreadsheetsView: z.enum(["references", "records"]).optional(), dailyRecords: DailyRecordsViewSchema.optional(),
   spreadsheetSheet: identity.optional(), spreadsheetPage: z.number().int().min(0).max(100000).optional(), spreadsheetRowsQuery: z.string().max(500).optional(), spreadsheetColumnPage: z.number().int().min(0).max(100000).optional(),
   explorerSource: z.object({ field: identity, step: z.number().int().min(1).max(10000), form: identity.optional() }).optional(), explorerWorkflow: identity.optional(), explorerOpen: z.record(z.string().max(200), z.boolean()).refine(value => Object.keys(value).length <= 200).optional(),
   keyboardQuery: z.string().max(500).optional(),

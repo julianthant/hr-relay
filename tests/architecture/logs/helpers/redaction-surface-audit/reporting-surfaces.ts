@@ -124,6 +124,7 @@ export const reportingCatalog: {
       { surface: "wire/daily-records", path: "rows[].id", origin: "declared-redacted" },
       { surface: "wire/daily-records", path: "rows[].person.label", origin: "captured-hr-value" },
       { surface: "wire/daily-records-export", path: "[].employee", origin: "captured-hr-value" },
+      { surface: "wire/daily-records-export", path: "[].workflowLabel", origin: "repository-authored" },
       { surface: "wire/activity-report", path: "categories[].category.reason", origin: "repository-authored" },
       { surface: "wire/activity-report", path: "durations.longestMs.reason", origin: "repository-authored" },
       { surface: "wire/activity-report", path: "durations.medianMs.reason", origin: "repository-authored" },

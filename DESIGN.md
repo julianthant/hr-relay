@@ -326,7 +326,8 @@ shows its data with no placeholder frame.
   (`--ds-field-focus-edge`); it has no second ring.
 - A `SegmentedChoice` has no track: the selected option is a soft pill (`--ds-segment-thumb`) and
   nothing slides.
-- Date-only values display as MM/DD/YYYY (`formatCalendarDate`); wire values stay ISO dates.
+- Date-only values display as MM/DD/YYYY (`formatCalendarDate`); wire values stay ISO dates. A control that
+  picks a day names it "Dec 21" (`formatMonthDay`), as the queue's Date option and the Records Daily worksheet do.
 
 ### Time
 
@@ -599,6 +600,14 @@ The history icon opens History, with two tabs: Chats (the chat list) and Activit
 
 Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notifications/`.
 
+- Spreadsheets opens References with a segmented choice for Records in the standard Settings body rhythm.
+  Records uses compact field labels and a keyboard-focusable scroll region. It states the number of
+  records and distinct identified people before the identity breakdown. Top-align worksheet cells so
+  the row stays identifiable as evidence expands. Action evidence uses the system's display name and
+  plain completion words. An unreadable run alert shows the short ID and the workflow label when
+  available, with Retry or Refresh selection after an export. Explain future dates without a Retry
+  action. When the selection has no matching records, explain why day and range exports are disabled
+  under the export buttons.
 - Spreadsheets: in the dark theme a workbook cell fill is drawn as an 18% tint with the normal text colour; the light theme draws it in full.
 - Spreadsheets Ask Relay: an open library sheet has one secondary Ask Relay button at the right end of the search row, after Copy when cells are selected. It opens the assistant in place and focuses the composer, which names the captured rows ("All 11 rows in", "3 selected rows in", "5 matching rows in", then the worksheet and workbook). Closing the assistant returns focus to the button. An import draft has no Ask Relay button. Sample and unavailable environments keep it, as they keep the launcher.
 - Spreadsheets access: sample and unavailable environments show a read-only notice on the library and the open workbook. Search, tag filters, worksheet selection and preview stay available. Import, edit controls and external links are absent. A failed catalog refresh keeps the last loaded list, search and actions visible beside Retry. Library changes require a fresh list.

@@ -7,7 +7,7 @@ import { DailyRecordsRunUnreadableError, DashboardSnapshotOvertakenError } from 
 import type { DashboardApp } from "../../../../src/backend/transports/http/routes/api-types.js";
 import { registerDailyRecordsRoute } from "../../../../src/backend/transports/http/routes/daily-records.js";
 import { failureStatus } from "../../../../src/backend/transports/http/routes/failure-status.js";
-import { DailyRecordsWireSchema } from "../../../../src/models/dashboard/daily-records.js";
+import { DailyRecordsExportRequestSchema, DailyRecordsWireSchema } from "../../../../src/models/dashboard/daily-records.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { FingerprintSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { id } from "../../../support/helpers/database-foundation/fixtures.js";
@@ -37,7 +37,7 @@ it("serves Pacific day worksheets from native retained rows and invalidates the 
     const wire = DailyRecordsWireSchema.parse(await response.json());
     expect(wire.rows).toContainEqual(expect.objectContaining({ runId, day: "2026-08-03", outcome: "pending", person: null,
       link: { runId, section: "logs" } }));
-    expect(wire.workflows[0]?.days).toContainEqual(expect.objectContaining({ day: "2026-08-03" }));
+    expect(wire.workflows.find(workflow => workflow.workflowId === f.run.envelope.workflow)?.days).toContainEqual(expect.objectContaining({ day: "2026-08-03" }));
     expect((await app.request(`${url}&from=2026-08-04`)).status).toBe(400);
     expect((await app.request(`${url}&profile=other`)).status).toBe(400);
     expect(f.db.getMeta()).toEqual(before);
@@ -147,5 +147,46 @@ it("serves a made-up workflow's declared person, job and document and lists an u
       person: null, job: null, document: null }]);
     expect(() => createDailyRecordsReader(deps).read({ ...query, selectionDigest }))
       .toThrow(DashboardSnapshotOvertakenError);
+  } finally { await f.dispose(); }
+});
+
+it("lists declared workbooks with the same labels in a month without runs", async () => {
+  const f = await summaryFixture();
+  try {
+    const reader = createDailyRecordsReader({
+      database: f.db, records: WORKFLOW_RECORDS, sourceIdentity: "synthetic-profile", clock: f.clock, personKey: "f".repeat(64), labels: {},
+    });
+    const populated = DailyRecordsWireSchema.parse(reader.read({ month: "2026-07", from: "2026-07-31", to: "2026-07-31" }));
+    expect(populated.totals.records).toBe(1);
+    const empty = DailyRecordsWireSchema.parse(reader.read({ month: "2026-06", from: "2026-06-01", to: "2026-06-01" }));
+    expect(empty.workflows).toEqual(populated.workflows.map(workflow => ({ ...workflow, days: [] })));
+    expect(empty.workflows).toContainEqual({ workflowId: "person-lookup", label: "Person Lookup", days: [] });
+    expect(empty.workflows).toContainEqual({ workflowId: "separations", label: "Separations", days: [] });
+    expect(empty.totals.records).toBe(0);
+  } finally { await f.dispose(); }
+});
+
+it("checks the digest before exporting a populated workbook from an empty day", async () => {
+  const f = await summaryFixture();
+  try {
+    const reader = createDailyRecordsReader({
+      database: f.db, records: WORKFLOW_RECORDS, sourceIdentity: "synthetic-profile", clock: f.clock, personKey: "f".repeat(64), labels: {},
+    });
+    const query = { month: "2026-07", from: "2026-07-01", to: "2026-07-01", workflow: f.run.envelope.workflow };
+    const selection = DailyRecordsWireSchema.parse(reader.read(query));
+    expect(selection.totals.records).toBe(0);
+    const request = DailyRecordsExportRequestSchema.parse({
+      selection: { ...query, selectionDigest: selection.selectionDigest }, scope: "workbook", format: "csv",
+    });
+    expect(reader.readExport?.(request)).toEqual(expect.arrayContaining([expect.objectContaining({ day: "2026-07-31", workflowLabel: "Person Lookup" })]));
+    for (const scope of ["day", "range"] as const) {
+      expect(() => reader.readExport?.({ ...request, scope })).toThrow("No retained daily records match this selection.");
+    }
+    expect(() => reader.readExport?.({ ...request, selection: { ...request.selection, selectionDigest: FingerprintSchema.parse("a".repeat(64)) } }))
+      .toThrow(DashboardSnapshotOvertakenError);
+    const emptyQuery = { ...query, workflow: WorkflowIdSchema.parse("separations") };
+    const empty = DailyRecordsWireSchema.parse(reader.read(emptyQuery));
+    expect(() => reader.readExport?.({ ...request, selection: { ...emptyQuery, selectionDigest: empty.selectionDigest } }))
+      .toThrow("No retained daily records match this selection.");
   } finally { await f.dispose(); }
 });

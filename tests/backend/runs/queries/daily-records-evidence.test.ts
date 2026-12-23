@@ -40,7 +40,7 @@ it.each([false, true])("projects classified OnBase evidence without document ide
   ]);
   expect(rows.every(row => row.runId === run.envelope.runId && row.person === null && row.unavailableReason === "identity-not-verified")).toBe(true);
   expect(new Set(rows.map(row => row.id)).size).toBe(4);
-  const exported = dailyRecordsExportRows(rows);
+  const exported = dailyRecordsExportRows(rows, () => "Example workflow");
   expect(exported.map(row => row.document)).toEqual(rows.map(row => row.document));
   const proof = evidence.receipt.actions[0];
   const forbidden = ["900001", "10800000", "11111111-2222-4333-8444-555555555555", "1".repeat(64), "2".repeat(64),
@@ -106,7 +106,7 @@ it("shows a write settled by the operator's Saved answer as unknown in Records a
     actions: [{ ...saved, writeState: "operator-confirmed", proved: { ...saved.proved, proofSource: "operator-attestation" } }] });
   const rows = dailyRecordRows(run, { ...evidence, receipt });
   expect(rows).toMatchObject([{ outcome: "unknown", action: { system: "onbase", completion: "upload-verify", at: saved.proved.recordedAt } }]);
-  expect(dailyRecordsExportRows(rows)).toMatchObject([{ outcome: "unknown" }]);
+  expect(dailyRecordsExportRows(rows, () => "Example workflow")).toMatchObject([{ outcome: "unknown" }]);
 });
 
 it("refuses mismatched OnBase evidence without exposing raw identifiers or digests", () => {

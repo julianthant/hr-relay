@@ -10,7 +10,7 @@ interface FocusProbeControl {
   readonly composite: boolean;
   readonly radios: string | null;
 }
-type FocusStop = { readonly index: string | null; readonly nowhere: boolean; readonly ring: boolean; readonly element: string };
+type FocusStop = { readonly index: string | null; readonly nowhere: boolean; readonly ring: boolean; readonly element: string; readonly tabStops: number };
 
 function focusTools() {
   const stoodInFor = (element: Element): readonly Element[] => {
@@ -74,14 +74,16 @@ function tagControls({ stoodInFor, look, delegatesFocus }: ReturnType<typeof foc
 function readFocus({ look }: ReturnType<typeof focusTools>, indexToFocus?: string): FocusStop {
   if (indexToFocus !== undefined) document.querySelector<HTMLElement>(`[data-state-rule-control="${indexToFocus}"]`)?.focus();
   const active = document.activeElement;
-  if (active === null) return { index: null, nowhere: true, ring: false, element: "(none)" };
+  if (active === null) return { index: null, nowhere: true, ring: false, element: "(none)", tabStops: 1 };
+  const segmented: Readonly<Record<string, number>> = { date: 4, month: 3, week: 3, time: 6, "datetime-local": 9 };
   const index = active.getAttribute("data-state-rule-control");
   const attributes = ["id", "role", "tabindex", "aria-label"].flatMap(name => {
     const value = active.getAttribute(name);
     return value === null ? [] : [` ${name}=${JSON.stringify(value)}`];
   });
   return { index, nowhere: active === document.body, ring: index !== null && look(active) !== active.getAttribute("data-state-rule-look"),
-    element: `<${active.localName}${attributes.join("")}>` };
+    element: `<${active.localName}${attributes.join("")}>`,
+    tabStops: active instanceof HTMLInputElement ? segmented[active.type] ?? 1 : 1 };
 }
 
 type ReadFocus = (index?: string) => Promise<FocusStop>;
@@ -102,6 +104,16 @@ async function walkWidget(page: Page, read: ReadFocus, members: number, rings: M
   }
 }
 
+function segmentSteps() {
+  let last: string | null = null;
+  let taken = 0;
+  return ({ index, tabStops }: FocusStop) => {
+    taken = index !== null && index === last ? taken + 1 : 1;
+    last = index;
+    return taken > 1 && taken <= tabStops;
+  };
+}
+
 async function walkTabs({ page, recordTabStop }: StateRuleContext, controls: readonly FocusProbeControl[], read: ReadFocus) {
   const rings = new Map<string, boolean>();
   const tabStops = new Set<string>();
@@ -109,6 +121,7 @@ async function walkTabs({ page, recordTabStop }: StateRuleContext, controls: rea
   const members = controls.filter(control => control.composite).length;
   let wrapped = false;
   let lastTabIndex: number | undefined;
+  const insideField = segmentSteps();
   const droppedFocus = (tabIndex: number) => wrapped && tabStops.size === 0 && lastTabIndex !== undefined && tabIndex > lastTabIndex;
   const record = (stop: FocusStop) => {
     const control = stop.index === null ? undefined : byIndex.get(stop.index);
@@ -119,6 +132,10 @@ async function walkTabs({ page, recordTabStop }: StateRuleContext, controls: rea
     await page.keyboard.press("Tab");
     const stop = await read();
     const control = record(stop);
+    if (insideField(stop)) {
+      presses -= 1;
+      continue;
+    }
     if (stop.nowhere) {
       if (wrapped) break;
       wrapped = true;

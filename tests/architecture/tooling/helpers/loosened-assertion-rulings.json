@@ -70,5 +70,17 @@
     "title": "production dashboard smoke > passes when the release checkout's own install probes the owned dashboard",
     "line": "expect(input.assertListener).toHaveBeenCalledExactlyOnceWith(\"4321\");",
     "ruling": "https://github.com/julianthant/hr-relay/issues/3381#issuecomment-7903615688"
+  },
+  {
+    "path": "tests/backend/runs/queries/daily-records-evidence.test.ts",
+    "title": "shows a write settled by the operator's Saved answer as unknown in Records and its export",
+    "line": "expect(dailyRecordsExportRows(rows)).toMatchObject([{ outcome: \"unknown\" }]);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3561#issuecomment-7980236084"
+  },
+  {
+    "path": "tests/backend/runs/queries/daily-records.integration.test.ts",
+    "title": "serves Pacific day worksheets from native retained rows and invalidates the selection after deletion",
+    "line": "expect(wire.workflows[0]?.days).toContainEqual(expect.objectContaining({ day: \"2026-08-03\" }));",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3561#issuecomment-7980236084"
   }
 ]
