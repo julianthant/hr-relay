@@ -14,6 +14,8 @@ import { systemClock } from "../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../fixtures/preflight-seams.js";
 import { duoCeremonyGatesOver } from "../helpers/duo-ceremony-fixtures.js";
 import { healthyCrmDriver, healthyUcpathDriver, sessionFactoryHarness } from "../helpers/phase1f-executor-harness.js";
+import { COMPOSITION_EID, COMPOSITION_UCPATH_NAME } from "../helpers/separations-composition-data.js";
+import { createSeparationsSessionDrivers } from "../helpers/separations-session-drivers.js";
 const [portRaw, barrier, subcommand, ...args] = process.argv.slice(2);
 if (portRaw === undefined || barrier === undefined || subcommand !== "worker") {
   throw new Error(`fixture-pool-worker refused argv ${JSON.stringify(process.argv.slice(2))}; expected <runtime-port> <barrier|-> worker <workflow-id> ...`);
@@ -41,13 +43,30 @@ try {
   const database = AuthorityDatabase.open(profile, { path: selected.authorityPath, busyTimeoutMs: 5000, migrationOwner: "fixture-pool-worker" },
     { clock: systemClock, credentials: createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }) });
   try {
+    const failing = () => existsSync(join(barrier, "fail-ucpath"));
     const ucpath = () => {
       const driver = healthyUcpathDriver();
-      return barrier === "-" ? driver : { ...driver, async searchPersonOrg(input: Parameters<typeof driver.searchPersonOrg>[0]) { await held(); return driver.searchPersonOrg(input); } };
+      return barrier === "-" ? driver : { ...driver, async searchPersonOrg(input: Parameters<typeof driver.searchPersonOrg>[0]) {
+        await held();
+        if (failing()) throw Object.assign(new Error("Timeout 30000ms exceeded."), { name: "TimeoutError" });
+        return driver.searchPersonOrg(input);
+      } };
     };
+    const separationsUcpath = () => {
+      const drivers = createSeparationsSessionDrivers(systemClock), { ucpath: transactions } = drivers, driver = drivers.ucpathDriver();
+      transactions.rows.push({ transactionId: "T009000777", emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending", startDate: "06/15/2026",
+        displayedName: COMPOSITION_UCPATH_NAME });
+      transactions.employmentRecords.push({ transactionId: "T009000777", emplRecord: "0" });
+      return { ...driver, readJobSummary: async (input: Parameters<typeof driver.readJobSummary>[0]) => failing()
+        ? { state: "employee-not-found" as const, emplId: input.emplId, observedMarker: "No matching values were found." }
+        : driver.readJobSummary(input) };
+    };
+    const sessions = args[0] === "separations"
+      ? sessionFactoryHarness({ kuali: () => createSeparationsSessionDrivers(systemClock).kualiDriver(), ucpath: separationsUcpath })
+      : sessionFactoryHarness({ ucpath, crm: () => healthyCrmDriver() });
     const report = await composeWorkerRuntime({ lifetimeLock: lock, stopSignal: controller.signal, admission: machine, repoRoot: lock.workspace, isolation: rebuildRuntimeIsolation,
       env: {}, args, ids: { uuid: randomUUID }, preflightRunnerFactory: healthyRuntimePreflightRunners,
-      sessionFactory: sessionFactoryHarness({ ucpath, crm: () => healthyCrmDriver() }).factory, duoCeremony: duoCeremonyGatesOver(database, systemClock) });
+      sessionFactory: sessions.factory, duoCeremony: duoCeremonyGatesOver(database, systemClock) });
     if (report.closure === "unproved") process.exitCode = 1;
   } finally { database.close(); profile.release(); machine.release(); }
 } catch (error) {
