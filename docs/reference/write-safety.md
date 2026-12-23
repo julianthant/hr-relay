@@ -468,6 +468,11 @@ Relay hides the absence action and rejects the command with the contract's reaso
 repeated negative reads leave the write parked. A prior absence settlement cannot authorize another
 attempt under this policy. A recheck with exact attribution can still confirm the original write.
 
+A transaction node can declare `onAbsence: "stay-parked"` when its contract allows absence recovery but
+the step must not write twice. Not saved then reads the target and the write stays parked on every
+build. Relay offers no Not saved choice for that step. The concurrent UCPath hire declares it, because
+a transaction list without the hire does not prove that the first Submit failed.
+
 For a receipt recheck, or a Not saved answer behind an earlier save, child run or branch, the planner reads the native checkpoint history up to the original park.
 After pause and resume, continuation validation still applies. Only steps before the parked transaction
 can replay as prerequisites. The transaction checks its receipt and later steps follow normal admission.

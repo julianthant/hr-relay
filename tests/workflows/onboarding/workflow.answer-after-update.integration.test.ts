@@ -99,19 +99,6 @@ describe("an answer to a parked concurrent hire on the same Relay build", () => 
     assert.ok(authority.runCheckpoints.listByRunAttempt(root.envelope.workflow, root.envelope.itemId, runId, root.envelope.attempt)
       .some(checkpoint => checkpoint.nodeId === "concurrent-hire-receipt"));
   });
-
-  it("saves the hire once more on Not saved after a read finds no record", async () => {
-    const { h, root, intent, answer } = await parkedHire(false);
-    assert.equal(answer("resolve-write-absent").state, "applied");
-    const done = await h.rawExecution.execute(root, signal());
-    assert.ok(done.run?.lifecycle.state === "terminal" && done.run.lifecycle.outcome === "done", JSON.stringify(done.run?.lifecycle));
-    const settled = h.database.authority.writeIntents.get(intent.writeIntentId);
-    assert.ok(settled?.status === "committed");
-    assert.equal(settled.generation, 2);
-    assert.equal(hireCommits(h), 2);
-    assert.equal(h.hire.rows.length, 1);
-    assert.deepEqual(h.i9.events, []);
-  });
 });
 
 it.each(["the same Relay build", "another Relay build"])("binds a parked concurrent hire to its own step on %s", async build => {
@@ -126,6 +113,46 @@ it.each(["the same Relay build", "another Relay build"])("binds a parked concurr
   const unmatched = bind({ ...intent, bindingProof: { ...intent.bindingProof, afterPrepareSpanPath: `${run.envelope.traceId}/other/prepare` } });
   assert.ok(unmatched.state === "incompatible");
   assert.equal(unmatched.moved, "transaction-node");
+});
+
+const HELD_HIRE = "Relay found no saved record in UCPath and will not submit it again. Check UCPath, then choose Mark as failed.";
+
+function assertHeldHire({ h, runId, intent }: Awaited<ReturnType<typeof parkedHire>>) {
+  const { authority } = h.database;
+  const held = parkedSaveOf(h.database, runId).intent;
+  assert.equal(held.writeIntentId, intent.writeIntentId);
+  assert.equal(held.currentAttemptId, intent.currentAttemptId);
+  assert.equal(held.generation, intent.generation);
+  assert.equal(held.recheck, undefined);
+  assert.equal(held.message, HELD_HIRE);
+  assert.equal(authority.writeIntents.listByRun(runId).length, 1);
+}
+
+it.each(["the same Relay build", "another Relay build"])("never submits a concurrent hire again on Not saved with an empty list on %s", async build => {
+  const parkedRun = await parkedHire(false);
+  const { h, root, runId, answer } = parkedRun;
+  if (build === "another Relay build") updateRelay();
+  const reads = (hire: Harness["hire"]) => hire.events.filter(event => event === "probe:hire").length;
+  for (const attempt of ["first", "repeated"]) {
+    const before = reads(h.hire);
+    assert.equal(answer("resolve-write-absent").state, "applied");
+    await h.rawExecution.execute(root, signal());
+    assert.ok(reads(h.hire) > before, attempt);
+    assertHeldHire(parkedRun);
+  }
+  assert.equal(answer("resolve-write-absent").state, "applied");
+  const restarted = await h.restart();
+  await restarted.rawExecution.execute(root, signal());
+  const afterRestart = reads(restarted.hire);
+  assert.ok(afterRestart > 0);
+  assertHeldHire(parkedRun);
+  assert.equal(answerParkedSave({ database: h.database, clock: h.clock, kernel: restarted.rawExecution.kernel }, runId, "resolve-write-absent").state, "applied");
+  await restarted.rawExecution.execute(root, signal());
+  assert.ok(reads(restarted.hire) > afterRestart);
+  assertHeldHire(parkedRun);
+  assert.equal(hireCommits(h), 1);
+  assert.deepEqual(restarted.hire.events.filter(event => event !== "probe:hire"), []);
+  assert.deepEqual([...h.i9.events, ...restarted.i9.events], []);
 });
 
 type Finished = Extract<RunStateFact, { kind: "step-finished" }>;
@@ -145,21 +172,6 @@ describe("an answer given after a Relay update", () => {
 
   it.each(["Saved", "recheck-write"] as const)("keeps the I-9 profile parked without a read on %s", async type => {
     await assertStaysParked(await parkedProfile(), type);
-  });
-
-  it("reads once more and never saves Create Hire again on Not saved", async () => {
-    const { h, root, runId, intent, answer } = await parkedHire(false);
-    updateRelay();
-    const probes = h.hire.events.filter(event => event === "probe:hire").length;
-    assert.equal(answer("resolve-write-absent").state, "applied");
-    await h.rawExecution.execute(root, signal());
-    const held = parkedSaveOf(h.database, runId).intent;
-    assert.equal(held.currentAttemptId, intent.currentAttemptId);
-    assert.equal(held.generation, intent.generation);
-    assert.match(held.message, /^Relay found no saved record in UCPath, but Relay was updated since this save and cannot save it again\./u);
-    assert.ok(h.hire.events.filter(event => event === "probe:hire").length > probes);
-    assert.equal(hireCommits(h), 1);
-    assert.deepEqual(h.i9.events, []);
   });
 
   it.each([

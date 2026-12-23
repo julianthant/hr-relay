@@ -6,7 +6,7 @@ import { IsoInstantSchema, type ActorId, type IsoInstant } from "../../../../rul
 import { canonicalJsonStringify, JsonValueSchema, type JsonValue } from "../../../../rules/validation/canonical-json.js";
 import { isFreshParkedWriteAbsence, savedAnswerFenceRefusal } from "../../../../rules/write-safety/parked-resolution.js";
 import { deriveWriteBindingProofDigest, type WriteAttemptRecord, type WriteAuthorityReason, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
-import { finishByHand, notSavedHoldMessage, savedRecordSystem } from "../../../runs/decisions/decision-catalog.js";
+import { finishByHand, MARK_READ_BACK_FAILED, notSavedHoldMessage, savedRecordSystem } from "../../../runs/decisions/decision-catalog.js";
 import { refuseStoppedRun, rethrowIfOwnerLost, RunLifecycleRefusedError } from "../../../runs/lifecycle/run-record-service.js";
 import type { WriteIntentParkCode } from "../../../storage/sqlite/write-commit-contracts.js";
 import { currentBuildId } from "../../build-id.js";
@@ -145,6 +145,9 @@ function uncertainMessage({ context, commitContract, absenceOperator }: InlineRe
   const system = savedRecordSystem(commitContract.id);
   if (state === "ambiguous") return `Relay found results in ${system} that it cannot match to this save. Check ${system}, then answer again.`;
   if (state === "unknown") return `Relay could not read the result in ${system}. Try again.`;
+  if (absenceOperator !== undefined && context.node.onAbsence === "stay-parked") {
+    return `Relay found no saved record in ${system} and will not submit it again. Check ${system}, then choose ${MARK_READ_BACK_FAILED.label}.`;
+  }
   if (absenceOperator !== undefined && context.run.envelope.buildId !== currentBuildId()) {
     return `Relay found no saved record in ${system}, but Relay was updated since this save and cannot save it again. ${finishByHand(system)}`;
   }
@@ -300,7 +303,7 @@ export async function recoverOwnIntent(deps: RecoveryDeps, services: RecoverySer
   const { verdict, observedRunVersion } = read;
   if (verdict.state === "present") return settlePresent(settlement, input, verdict, observedRunVersion);
   if (verdict.state === "absent" && commitContract.writeSafety.idempotency.recoveryAbsence.kind !== "unprovable"
-    && intent.status === "parked" && recheck !== undefined && absenceOperator !== undefined) {
+    && context.node.onAbsence !== "stay-parked" && intent.status === "parked" && recheck !== undefined && absenceOperator !== undefined) {
     context.signal.throwIfAborted();
     const resolvedAt = IsoInstantSchema.parse(deps.clock.now().toISOString());
     if (context.run.envelope.buildId === currentBuildId() && isFreshParkedWriteAbsence(intent, verdict.evidence, resolvedAt)) {

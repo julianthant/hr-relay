@@ -32,16 +32,18 @@ const target = UcpathTerminationTargetSchema.parse({ emplId: "10800000", expecte
   effectiveDate: "06/11/2026", template: "UC_VOL_TERM", reasonCode: "Resign - No Reason Given", lastDateWorked: "06/10/2026",
   initiatorComments: "Synthetic held check" });
 const canonicalInput = defineCanonicalInput(UcpathTerminationTargetSchema, UcpathTerminationTargetSchema, [target]);
-const graph = flow(UcpathTerminationTargetSchema).transaction("submit-write", { dependsOn: [],
+const graph = (held: boolean) => flow(UcpathTerminationTargetSchema).transaction("submit-write", { dependsOn: [],
   prepare: { uses: UcpathStageTermination, bind: ({ input }) => input },
   commit: { uses: UcpathCreateTermination, bind: ({ input }) => input },
   dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 30_000,
+  ...(held ? { onAbsence: "stay-parked" as const } : {}),
 }).build({ schema: UcpathCreateTerminationOutputSchema, dependsOn: ["submit-write"], derive: ({ outputs }) => outputs["submit-write"].output });
-const descriptor = defineWorkflowDescriptor({ id: WorkflowIdSchema.parse("separations"), version: 1, contractFingerprint: "a".repeat(64),
+const descriptorOver = (held: boolean) => defineWorkflowDescriptor({ id: WorkflowIdSchema.parse("separations"), version: 1, contractFingerprint: "a".repeat(64),
   code: "sep", label: "Synthetic held check", icon: "ShieldCheck", category: "operations", canonicalInput, inputSubject: "eid",
   surface: { shape: "single" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS, surfaces: {}, details: [],
   identity: { matchKey: input => `eid:${input.emplId}` }, presentation: { title: () => "Synthetic held check" },
-  scenarios: ["parked-check/read"], flow: graph });
+  scenarios: ["parked-check/read"], flow: graph(held) });
+const descriptor = descriptorOver(false);
 
 type Stale = "run" | "worker" | "intent";
 type Earlier = Readonly<{ occurredAt?: string; source?: Readonly<{ kind: string }>; payload?: Readonly<Record<string, unknown>> }>;
@@ -70,7 +72,7 @@ function parkedOccurrence(readBack: boolean) {
   return { run, intent, attempt };
 }
 
-function parkedFixture({ readBack = false, stale, earlier, latestAt }: { readBack?: boolean; stale?: Stale; earlier?: Earlier; latestAt?: string } = {}) {
+function parkedFixture({ readBack = false, held = false, stale, earlier, latestAt }: { readBack?: boolean; held?: boolean; stale?: Stale; earlier?: Earlier; latestAt?: string } = {}) {
   const { run, intent, attempt } = parkedOccurrence(readBack);
   const { runId, traceId, attempt: runAttempt } = run.envelope;
   const at = intent.updatedAt;
@@ -103,7 +105,7 @@ function parkedFixture({ readBack = false, stale, earlier, latestAt }: { readBac
     authorityIdentity: { installationId: uuidOf(9803), profileId: uuidOf(9804) },
     timeline: { withReadSnapshot: <T>(read: () => T) => read(), highWaterMark: () => 7, page: () => read("run_evidence", live.evidence ? events : []) },
     descriptors: { resolve: () => descriptor },
-    canonical: { descriptors: { resolve: () => descriptor }, database: { authority: {
+    canonical: { descriptors: { resolve: () => held ? descriptorOver(true) : descriptor }, database: { authority: {
       runs: { listByWorker: (id: string) => read("runs", live.rows.filter(row => runClaim(row)?.workerId === id)),
         get: () => read("runs", stale === "run" ? { ...run, version: run.version + 1 } : run) },
       writeIntents: { get: () => read("write_intents", stale === "intent" ? { ...intent, version: intent.version + 1 } : intent) },
@@ -158,6 +160,12 @@ it("offers every choice after the same save waits a second time", () => {
   assert.equal(payload.native?.eventId, uuidOf(9801));
   assert.ok(payload.check?.state === "available");
   assert.deepEqual(payload.decision?.options.map(option => option.id), ["check-again", "saved", "not-saved", "mark-as-failed"]);
+});
+
+it.each([false, true])("offers no Not saved answer for a step whose absence stays parked with a failed read-back=%s", readBack => {
+  const payload = parkedSection({ held: true, readBack });
+  assert.equal(payload.actions.some(action => action.key === "resolve-write-absent"), false);
+  assert.deepEqual(payload.decision?.options.map(option => option.id), ["check-again", "saved", "mark-as-failed"]);
 });
 
 it.each([
