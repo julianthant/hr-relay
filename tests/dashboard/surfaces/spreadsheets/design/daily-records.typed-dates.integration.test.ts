@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { act } from "react";
 import { it, onTestFinished, vi } from "vitest";
+import { typeFocusedDate } from "../../../../support/helpers/dashboard/date-keys.js";
+import { pressMouse, settleFocus } from "../../../../support/helpers/dashboard/mouse-press.js";
 import { chooseRecordDates, typeRecordDate } from "../../../../support/helpers/dashboard/records-dates.js";
 import { alertText, datesStatus, recordDateValue, withServerDay } from "../../../../support/helpers/dashboard/records-server-day.js";
 
@@ -148,4 +150,18 @@ it("keeps the line of unread typed dates over midnight and reads them when the d
     await typeRecordDate(host, 4, []);
     assert.deepEqual(reads().slice(2), ["2026-12-15..2026-12-22"]);
     assert.equal(datesStatus(host), undefined);
+  }));
+
+it("reads an End day typed after one press there while the Start calendar is open", () =>
+  withServerDay("2026-12-21", "2026-12-21", async ({ host, reads }) => {
+    await chooseRecordDates(host, "Last 7 days");
+    await chooseRecordDates(host, "Custom date");
+    await act(async () => host.querySelector<HTMLElement>('[role="group"][aria-label="Custom dates"] button')?.click());
+    await settleFocus();
+    const day = host.querySelectorAll<HTMLElement>('[role="group"][aria-label="Custom dates"] [data-type="day"]')[1];
+    assert.ok(day, "the End day is missing");
+    await pressMouse(day);
+    assert.ok(document.querySelector('[role="grid"]') === null, "the Start calendar stayed open");
+    await typeFocusedDate(["2", "0", "Enter"]);
+    assert.deepEqual(reads().slice(2), ["2026-12-15..2026-12-20"]);
   }));
