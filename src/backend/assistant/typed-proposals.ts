@@ -25,9 +25,10 @@ import { acceptedAnswer, assistantProposalMarks, rowRuns, skippedRuns, PDF_START
 import { refuse, same, type PdfRoster, unreviewedDuplicate, startable } from "./proposal-planning.js";
 import { prepareStart } from "./proposal-draft.js";
 import { proposalPlugin } from "./proposal-tools.js";
-import { type SkippedStart, FILE_STOP, attribution, createRowCustody, runRow } from "./proposal-execution.js";
+import { type SkippedStart, attribution, createRowCustody, runRow } from "./proposal-execution.js";
 
 export { acceptedAnswer, assistantProposalMarks };
+export const FILE_STOP = "Stopped because a newer message changes the files.";
 
 const TYPED_YES = new Set(["yes", "yes file it", "approve", "go ahead", "do it"]);
 const normalizedAnswer = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[.,!]/gu, " ").replace(/\s+/gu, " ").trim();
@@ -287,18 +288,21 @@ async function answer(custody: Custody, attempt: AssistantM1Attempt, signal: Abo
     }
   }
   const skipped = new Map<string, SkippedStart>();
-  let stopped = false;
+  const settledReply = () => answerReply(ports, turn, ports.store.read(snapshot.id) ?? refuse(), skipped);
   for (const row of snapshot.rows) {
     const duplicate = await runRow(custody, { turn, snapshot, row, check, signal });
     if (duplicate === "files-changed") {
-      stopped = true;
-      break;
+      if (row.operation.kind === "run-action" && row.operation.action === "recheck-write") {
+        const modelText = `${FILE_STOP} I left it unanswered.`;
+        return { modelText, parts: [{ kind: "text" as const, runs: [{ kind: "plain" as const, text: modelText }] }] };
+      }
+      const reply = settledReply();
+      return { modelText: reply.modelText + " " + FILE_STOP,
+        parts: [...reply.parts, { kind: "text" as const, runs: [{ kind: "plain" as const, text: FILE_STOP }] }] };
     }
     if (duplicate !== undefined) skipped.set(row.id, duplicate);
   }
-  const reply = answerReply(ports, turn, ports.store.read(snapshot.id) ?? refuse(), skipped);
-  if (stopped) return { modelText: reply.modelText + " " + FILE_STOP,
-    parts: [...reply.parts, { kind: "text" as const, runs: [{ kind: "plain" as const, text: FILE_STOP }] }] };
+  const reply = settledReply();
   if (skipped.size === 0) return reply;
   if (workflowId === undefined) refuse("ASSISTANT_PROPOSAL_CHANGED");
   return { ...reply, include: includeSkipped(ports, snapshot, workflowId, skipped) };

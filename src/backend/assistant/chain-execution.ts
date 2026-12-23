@@ -110,7 +110,8 @@ function reviewHistory(flow: Flow) {
     return id !== undefined && ports.proposals.hasCurrentChainAnswer(id, step.id);
   };
   const mayRetryRun = (record: ReturnType<typeof run>) => record.envelope.dryRun && record.lifecycle.state === "terminal" && record.lifecycle.outcome !== "done";
-  const needsReview = (step: Step) => retry && (stoppedForFiles(step) || step.state === "failed" || step.state === "stopped"
+  const filesChanged = flow.chain.steps.some(step => step.events.some(stoppedForFiles));
+  const needsReview = (step: Step) => retry && (filesChanged || step.state === "failed" || step.state === "stopped"
     && reviewedOutcomes(step).some(({ row, result }) => result.state === "refused" || result.state === "applied"
       && row.operation.kind !== "run-action" && result.runIds.some(id => mayRetryRun(run(id)))));
   return { reviewedOutcomes, hasCurrentAnswer, needsReview, mayRetryRun };

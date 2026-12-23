@@ -4,7 +4,7 @@ import { z } from "zod";
 import { createAssistantM1Service } from "../../../src/backend/assistant/service.js";
 import { AssistantChangeOutput } from "../../../src/backend/assistant/plugins/plugin.js";
 import { assistantWorkflowFacts } from "../../../src/backend/assistant/plugins/workflows/facts.js";
-import { AssistantChainProgressSchema, AssistantInferenceResultSchema, type AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
+import { AssistantChainProgressSchema, AssistantInferenceResultSchema, AssistantReplyPartsSchema, type AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
 import { assistantChainPlugin, createAssistantChains } from "../../../src/backend/assistant/chains.js";
 import { createAssistantReferenceTable } from "../../../src/backend/assistant/references.js";
 import { ASSISTANT_CHAIN_EXECUTION_MIGRATION, ASSISTANT_CHAIN_STATEMENTS, createAssistantChainRepository } from "../../../src/backend/storage/sqlite/assistant-chains.js";
@@ -160,12 +160,14 @@ it("keeps the file stop visible when 40 runs have started", () => {
   });
   const operation = { kind: "session" as const, workflow: "person-lookup", entries: [["Synthetic lookup"]] };
   const chain = repository.create({ id: randomUUID(), conversationId, operatorId: LOCAL_OPERATOR_ACTOR_ID, at,
-    steps: [1, 2, 3].map(() => ({ id: randomUUID(), kind: "read-only", operation })) });
+    steps: [{ id: randomUUID(), kind: "read-only", operation }, { id: randomUUID(), kind: "read-only", operation },
+      { id: randomUUID(), kind: "saving", operation: { kind: "start", workflow: "separations", entries: [["4502"]], dryRun: false } }] });
   const runIds = Array.from({ length: 40 }, () => RunIdSchema.parse(randomUUID()));
   const started = [runIds.slice(0, 20), runIds.slice(20)];
   const parts = chains.render({ ...chain, state: "stopped", steps: chain.steps.map((step, index) => index === 2 ? { ...step, state: "stopped" as const,
     events: [{ phase: "stopped" as const, reason: "files-changed" as const }] }
     : { ...step, state: "done" as const, events: [{ phase: "runs" as const, at: IsoInstantSchema.parse(at), runIds: started[index] ?? assert.fail() }] }) });
+  assert.equal(AssistantReplyPartsSchema.safeParse(parts).success, true);
   assert.equal(AssistantChainProgressSchema.safeParse({ id: chain.id, state: "stopped", parts }).success, true);
   assert.deepEqual(parts.map(({ kind }) => kind), ["plan", ...Array.from({ length: 20 }, () => "session"), "text", "text"]);
   assert.deepEqual(parts.slice(-2), ["20 more runs are in Queue.", "Stopped because a newer message changes the files."]
@@ -236,13 +238,14 @@ async function saveStop(timing: "completed" | "approval" | "result" | "correctio
     proposalId: shown.id, proposalRevision: shown.revision, renderedMessageId, renderedDigest: shown.renderedDigest } });
   assert.ok(yes.state === "accepted");
   const messageId = randomUUID();
-  if (timing === "correction" || timing === "multiple") {
+  const correction = timing === "correction" || timing === "multiple";
+  if (correction) {
     assert.ok(history.history.changeQueue({ operation: "enqueue", expectedQueueRevision: 0, request: {
       conversationId, messageId, message: "Correction", attachmentsLeftOut: true, expectedRevision: history.revision(conversationId),
     } }, at, { slug: "gpt-6.1-sol", effort: "medium" }));
   }
   const result = await chains.answer(chain, yes, { ...context, operatorText: "Yes" });
-  if (timing === "correction" || timing === "multiple") {
+  if (correction) {
     const stopped = chains.latest(conversationId);
     assert.ok(stopped?.state === "stopped");
     assert.deepEqual(stopped.steps[0]?.events.map(event => event.phase), ["proposal", "approved", "stopped"]);

@@ -1,4 +1,4 @@
-import type { AssistantReplyPart } from "../../models/dashboard/assistant.js";
+import { ASSISTANT_START_ROWS_MAX, type AssistantReplyPart } from "../../models/dashboard/assistant.js";
 import type { Clock } from "../../rules/time/clock.js";
 import { requireTrustRun } from "../runs/trust/run-reader.js";
 import type { RunRecordService } from "../runs/lifecycle/run-record-service.js";
@@ -8,8 +8,7 @@ import type { createAssistantSessionAuthorization } from "./authorization.js";
 import { AssistantToolRefusal, type AssistantPlugin, type AssistantProposalDraft } from "./plugins/plugin.js";
 import type { AssistantPluginDeps } from "./plugins/registry.js";
 import { assistantSessionPart } from "./replies.js";
-import { FILE_STOP } from "./proposal-execution.js";
-import type { AssistantTypedProposals } from "./typed-proposals.js";
+import { FILE_STOP, type AssistantTypedProposals } from "./typed-proposals.js";
 
 export const plain = (text: string): AssistantReplyPart => ({ kind: "text", runs: [{ kind: "plain", text }] });
 export const refused = () => new AssistantToolRefusal("ASSISTANT_PROPOSAL_REFUSED");
@@ -42,10 +41,7 @@ function label(ports: ChainPorts, operation: AssistantChainOperation | undefined
   if (operation.kind === "rerun") return operation.dryRun ? "Dry rerun" : "Rerun";
   return `${operation.kind === "session" ? "Read" : operation.dryRun ? "Dry run" : "Start"} ${ports.label(operation.workflow)}`;
 }
-export function stoppedForFiles(step: Step | undefined) {
-  const event = step?.events.at(-1);
-  return event?.phase === "stopped" && event.reason === "files-changed";
-}
+export const stoppedForFiles = (event: AssistantChainEvent | undefined) => event?.phase === "stopped" && event.reason === "files-changed";
 
 function renderChain(ports: ChainPorts, runIds: (step: Step) => string[], chain: AssistantChain, includeNotice: boolean): AssistantReplyPart[] {
   const caption = (operation: AssistantChainOperation | undefined) => label(ports, operation);
@@ -56,15 +52,18 @@ function renderChain(ports: ChainPorts, runIds: (step: Step) => string[], chain:
     state: step.state === "stopped" ? step.id === failed?.id ? "failed" : "skipped"
       : halted && (step.state === "pending" || step.state === "waiting-for-yes") ? "skipped" : step.state,
   }));
-  const parts: AssistantReplyPart[] = [{ kind: "plan", steps }];
-  const fileStop = stoppedForFiles(failed);
+  const started: AssistantReplyPart[] = [];
+  const fileStop = stoppedForFiles(failed?.events.at(-1));
   for (const step of chain.steps.filter(step => step.state === "running" || fileStop && (step.state === "done" || step.id === failed?.id))) {
     for (const id of runIds(step)) {
       const record = ports.runs.read(id);
-      if (record.state === "present") parts.push({ ...assistantSessionPart(record.run, caption(step.operation)),
+      if (record.state === "present") started.push({ ...assistantSessionPart(record.run, caption(step.operation)),
         meta: `Step ${String(step.ordinal)} of ${String(steps.length)}` });
     }
   }
+  const parts: AssistantReplyPart[] = [{ kind: "plan", steps }, ...started.slice(0, ASSISTANT_START_ROWS_MAX)];
+  const more = started.length - ASSISTANT_START_ROWS_MAX;
+  if (more > 0) parts.push(plain(more === 1 ? "1 more run is in Queue." : `${String(more)} more runs are in Queue.`));
   if (includeNotice && failed !== undefined) parts.push(plain(fileStop ? FILE_STOP : failed.failureReason ?? "Stopped."));
   return parts;
 }

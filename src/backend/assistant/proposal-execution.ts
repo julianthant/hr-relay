@@ -112,8 +112,6 @@ export const attribution = (ports: AssistantTypedProposalPorts, turn: AssistantA
 const refusalCode = (error: unknown) => ErrorCatalogCodeSchema.safeParse(error instanceof AssistantToolRefusal || error instanceof AssistantAuthorizationError ? error.code : undefined).data
   ?? "ASSISTANT_PROPOSAL_REFUSED";
 
-export const FILE_STOP = "Stopped because a newer message changes the files.";
-
 export function createRowCustody(ports: AssistantTypedProposalPorts, hasQueuedFiles: (conversationId: string) => boolean) {
   const active = new Map<string, Readonly<{ command: CommandRequest; check: () => void }>>();
   const activeSubjects = new Set<string>();
