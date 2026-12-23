@@ -123,7 +123,7 @@ it("renders a served reply's bullets and bold parts as a list and strong text, a
     assert.equal(log.querySelector("strong")?.textContent, "Next steps:");
     assert.doesNotMatch(log.textContent ?? "", /\*\*|^- /mu);
     assert.match(log.textContent ?? "", /\{\{link\}\} ~~gone~~/u);
-    assert.equal(log.querySelector("button") === null, true, "no link buttons in served replies");
+    assert.equal(log.querySelector(".hub-message button") === null, true, "no link buttons in served replies");
   } finally { await shell.close(); }
 });
 

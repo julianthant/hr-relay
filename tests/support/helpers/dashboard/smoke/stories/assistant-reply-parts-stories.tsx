@@ -70,6 +70,8 @@ const PROPOSAL = {
   open: scene("A proposal after the model's own words", [say(plain("One person matches. I can look them up.")), ...PROPOSED], undefined, { proposal: { from: 1, state: "open" } }),
   "real-save": scene("A proposal that saves for real", [say({ kind: "bold", text: "Start Emergency Contact" }), PERSON_ROWS, say(plain("Runs in a hidden browser, screenshots on.")),
     say(plain("Runs for real and saves.")), say(plain("Reply yes to save all 2, or tell me which to skip or change."))], undefined, { proposal: { from: 0, state: "open" } }),
+  "visible-browser": scene("A proposal that shows its browser", [say({ kind: "bold", text: "Start Emergency Contact" }), PERSON_ROWS, say(plain("Runs in a visible browser, screenshots on.")),
+    say(plain("Runs for real and saves.")), say(plain("Reply yes to save all 2, or tell me which to skip or change."))], undefined, { proposal: { from: 0, state: "open" } }),
   "dry-run": scene("A proposal for a dry run", [
     say(plain("Dry run, saves nothing. "), { kind: "bold", text: "Start Separations" }),
     list([[{ kind: "value", value: "Rivera, Alex" }, plain(" · Document "), { kind: "value", value: "4510" }]]),
@@ -79,7 +81,7 @@ const PROPOSAL = {
   "one-part": scene("A saved worksheet check with its request in one sentence", [
     say(plain("Check 4 people in worksheet New hires? Reply yes to start."))], undefined, { proposal: { from: 0, state: "open" } }),
   quoted: scene("The same words quoted from a worksheet", [say(plain("The worksheet notes say: Reply yes to start."))]),
-} satisfies Record<ReplyProposal["state"] | "one-part" | "quoted" | "real-save" | "dry-run", Story>;
+} satisfies Record<ReplyProposal["state"] | "one-part" | "quoted" | "real-save" | "visible-browser" | "dry-run", Story>;
 
 const bold = (text: string): AssistantInline => ({ kind: "bold", text });
 const MODEL = {
@@ -88,6 +90,9 @@ const MODEL = {
     say(plain("Next steps:")), { ...list([[plain("Open Logs")], [plain("Retry the step")]]), start: 1 }]),
   table: scene("A table the model wrote", [say(bold("Failed runs")),
     list([[plain("Person: Sample, Avery · Step: Submit · Reason: Page did not load")], [plain("Person: Vega, Morgan · Step: Verify · Reason: EID not found")]])]),
+  "table-stacked": scene("A table too wide for the panel", [say(bold("Failed runs")),
+    list([[plain("Person: Sample, Avery · Workflow: Emergency Contact · Step: Submit the form · Reason: The page did not load in time")],
+      [plain("Person: Vega, Morgan · Workflow: Person Lookup · Step: Verify · Reason: Employee ID not found")]])]),
   facts: scene("One person's facts as label and value rows", [say(bold("Avery Sample"), plain(" is in UCPath as an active employee.")),
     list([[plain("Employee ID "), { kind: "value", value: "10101010" }], [plain("Department: "), bold("Housing")], [plain("Title: Residence Hall Coordinator")], [plain("Supervisor: "), LINK]])]),
   copied: scene("A proposal the model copied", [say(bold("Start Person Lookup")), list([[plain("Sample, Avery · EID 10101010")]]),

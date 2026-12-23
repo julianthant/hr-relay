@@ -1,12 +1,14 @@
 import { useId, useRef, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { ArrowUp, ChevronDown, Hand, Paperclip, Mic, Table, Plus, ShieldAlert, Square, X } from 'lucide-react';
-import { FailureNotice, Skeleton, InputGroup, InputGroupTextarea, InputGroupAddon, InputGroupButton, DropdownMenu, DropdownMenuTrigger,
+import { Skeleton, InputGroup, InputGroupTextarea, InputGroupAddon, InputGroupButton, DropdownMenu, DropdownMenuTrigger,
   DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuItem, DropdownMenuRadioGroup,
   DropdownMenuRadioItem, DropdownMenuSeparator } from '../../ds/ui.js';
 import { ASSISTANT_APPROVALS, ASSISTANT_MODEL, composerEnterAction, useAttachments, useComposer, usePickedModel, type ComposerMenu, type ComposerValue, type ComposerDraftPort } from './composer-model.js';
 import { readAssistantAttachment, type AssistantFile, type AssistantPorts } from './assistant-panel-model.js';
 import { useAssistantModelChoice } from './assistant-approval-model.js';
+import { ChatNotice } from './assistant-thread.js';
+import { noticeWords } from './assistant-notices-model.js';
 import './composer-input.css';
 import { worksheetCapture } from '../../state/worksheet-capture.js';
 import { usePersonPreferences } from '../../lib/person-preferences.js';
@@ -122,7 +124,7 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, previ
   };
   const attachMenu = () => menu('attach', 'Add files', <Plus aria-hidden />, <>
     {preview && menuTitle('Add to this chat')}
-    <DropdownMenuItem className="hub-menu-option" onSelect={() => fileInput.current?.click()}><Plus aria-hidden />{optionCopy('Attach file', 'Images, spreadsheets and documents')}</DropdownMenuItem>
+    <DropdownMenuItem className="hub-menu-option" onSelect={() => fileInput.current?.click()}><Plus aria-hidden />{optionCopy('Attach file')}</DropdownMenuItem>
   </>);
   const voiceMenu = () => menu('voice', 'Voice input', <Mic aria-hidden />, <>
     {menuTitle('Voice input')}<p className="hub-caption hub-voice-note">Voice recording is simulated in this UI mock.</p>
@@ -137,7 +139,7 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, previ
     {stop ? <Square aria-hidden fill="currentColor" /> : <ArrowUp aria-hidden />}
   </InputGroupButton>;
   return <div className="hub-composer-wrap">
-    {error ? <FailureNotice className="hub-composer-error mb-2" sentence={error} /> : null}
+    {error ? <ChatNotice className="hub-composer-error" notice={{ ...noticeWords(error), live: 'alert' }} /> : null}
     <InputGroup aria-label="Message composer" onSubmit={event => { event.preventDefault(); send(); }}>
       <CapturedRows preview={preview} />{files.map(attachment)}
       <label className="hub-sr-only" htmlFor={id}>Message Relay</label>

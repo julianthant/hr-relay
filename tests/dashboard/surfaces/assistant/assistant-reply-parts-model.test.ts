@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { isHeading, proposalRow, proposalTitle, replyFacts, replyRecords, requestLead } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
+import { isHeading, proposalRow, proposalView, replyFacts, replyTable } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
 import type { AssistantInline } from "../../../../src/models/dashboard/assistant.js";
 
 const plain = (text: string): AssistantInline => ({ kind: "plain", text });
@@ -26,17 +26,26 @@ it.each([
   assert.equal(replyFacts(items), undefined);
 });
 
-it("reads table rows only when every row names the same columns", () => {
-  const row = (person: string, step: string) => [plain(`Person: ${person} · Step: ${step}`)];
-  assert.deepEqual(replyRecords([row("Sample, Avery", "Submit"), row("Vega, Morgan", "Verify")])?.[1], [{ label: "Person", value: "Vega, Morgan" }, { label: "Step", value: "Verify" }]);
+const row = (person: string, step: string) => [plain(`Person: ${person} · Step: ${step}`)];
+
+it("reads a table only when every row names the same columns", () => {
+  const table = replyTable([row("Sample, Avery", "Submit"), row("Vega, Morgan", "Verify")]);
+  assert.ok(table);
+  assert.deepEqual(table.names, ["Person", "Step"]);
+  assert.deepEqual(table.rows[1], [[plain("Vega, Morgan")], [plain("Verify")]]);
+  assert.equal(table.fits, true);
   assert.equal(replyFacts([row("Sample, Avery", "Submit"), row("Vega, Morgan", "Verify")]), undefined);
-  assert.equal(replyRecords([row("Sample, Avery", "Submit"), [plain("Person: Vega, Morgan · Reason: Not found")]]), undefined);
+  assert.equal(replyTable([row("Sample, Avery", "Submit"), [plain("Person: Vega, Morgan · Reason: Not found")]]), undefined);
+});
+
+it("stacks a table whose columns are too wide for the panel", () => {
+  assert.equal(replyTable([row("Sample, Avery", "Submit the form and wait for the confirmation page to load")])?.fits, false);
 });
 
 it("names a proposal by its bold label and keeps the dry-run words", () => {
-  assert.deepEqual(proposalTitle(text(plain("Dry run, saves nothing. "), bold("Start Separations"))), { title: "Start Separations", lead: "Dry run, saves nothing." });
-  assert.equal(proposalTitle(text(plain("Reads data and saves nothing."))), undefined);
-  assert.equal(proposalTitle(undefined), undefined);
+  const view = (...runs: AssistantInline[]) => proposalView([text(...runs)], undefined);
+  assert.deepEqual(view(plain("Dry run, saves nothing. "), bold("Start Separations")).heading, { title: "Start Separations", lead: "Dry run, saves nothing." });
+  assert.equal(view(plain("Sheet New hires")).heading, undefined);
 });
 
 it("splits a proposal row at its first separator and leaves any other row whole", () => {
@@ -45,10 +54,32 @@ it("splits a proposal row at its first separator and leaves any other row whole"
   assert.equal(proposalRow([value("Sample, Avery"), plain(" is skipped")]), undefined);
 });
 
-it("marks the yes part of a request without losing a word", () => {
-  const request = "Reply yes to save all 3, or tell me which to skip or change.";
-  assert.deepEqual(requestLead(text(plain(request))), ["Reply yes to save all 3", ", or tell me which to skip or change."]);
-  assert.equal(requestLead(text(plain("Check 4 people? Reply yes to start."))), undefined);
+const asked = (request: string, ...lines: string[]) => proposalView(lines.map(line => text(plain(line))), text(plain(request)));
+
+it.each([
+  { effect: "Runs for real and saves.", request: "Reply yes to save all 3, or tell me which to skip or change.", lead: "Reply yes to save all 3", rest: ", or tell me which to skip or change." },
+  { effect: "Runs for real and saves.", request: "Reply yes to start this run, or tell me what to change.", lead: "Reply yes to start this run and save", rest: ", or tell me what to change." },
+  { effect: "Stops before the commit: Clear Pending Terminations.", request: "Reply yes to start this dry run, or tell me what to change.", lead: "Reply yes to start this dry run", rest: ", or tell me what to change." },
+  { effect: "Reads data and saves nothing.", request: "Reply yes to start, or tell me what to change.", lead: "Reply yes to start this lookup", rest: ", or tell me what to change." },
+  { effect: "Reads data and saves nothing.", request: "Reply yes to start all 3, or tell me which to skip or change.", lead: "Reply yes to start all 3 lookups", rest: ", or tell me which to skip or change." },
+])("says what a yes does in the request instead of a line: $lead", ({ effect, request, lead, rest }) => {
+  const view = asked(request, "Runs in a hidden browser, screenshots on.", effect);
+  assert.deepEqual(view.ask, { lead, rest });
+  assert.deepEqual(view.shown, []);
+  assert.equal(view.browser, undefined);
+});
+
+it("keeps the effect line when the request cannot name it", () => {
+  const view = asked("Check 4 people? Reply yes to start.", "Runs for real and saves.");
+  assert.equal(view.ask, undefined);
+  assert.equal(view.shown.length, 1);
+});
+
+it.each([
+  { line: "Runs in a visible browser, screenshots on.", shown: "Visible" },
+  { line: "Runs in a hidden browser, screenshots off.", shown: "Hidden, no screenshots" },
+])("shows the browser only when it differs from usual: $shown", ({ line, shown }) => {
+  assert.deepEqual(asked("Reply yes to save all 3, or tell me which to skip or change.", line).browser, { label: "Browser", value: [plain(shown)] });
 });
 
 it("treats only fully bold text as a heading", () => {

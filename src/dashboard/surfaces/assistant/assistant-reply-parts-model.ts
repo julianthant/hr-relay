@@ -77,41 +77,60 @@ export type ReplyFact = Readonly<{ label: string; value: Runs }>;
 const LABELLED = /^([^:·\n]{1,28}): +(.*)$/su;
 const SHORT_LABEL = /^\S+(?: \S+){0,2} $/u;
 
-function fact(runs: Runs): ReplyFact | undefined {
-  const [first, ...rest] = runs;
-  if (first?.kind !== "plain") return undefined;
-  const labelled = LABELLED.exec(first.text);
-  if (labelled === null) return rest.length === 1 && rest[0].kind !== "plain" && first.text.length <= 28 && SHORT_LABEL.test(first.text)
-    ? { label: first.text.trimEnd(), value: rest } : undefined;
-  const value: Runs = labelled[2] === "" ? rest : [{ kind: "plain", text: labelled[2] }, ...rest];
-  return value.length === 0 || lineText(value).includes(" · ") ? undefined : { label: labelled[1], value };
+function labelled([first, ...rest]: Runs): ReplyFact | undefined {
+  const read = first?.kind === "plain" ? LABELLED.exec(first.text) : null;
+  if (read === null) return undefined;
+  const value: Runs = read[2] === "" ? rest : [{ kind: "plain", text: read[2] }, ...rest];
+  return value.length === 0 ? undefined : { label: read[1], value };
 }
 
-const every = <T>(values: readonly (T | undefined)[]): T[] | undefined => {
+function fact(runs: Runs): ReplyFact | undefined {
+  const read = labelled(runs);
+  if (read !== undefined) return lineText(read.value).includes(" · ") ? undefined : read;
+  const [first, ...rest] = runs;
+  return first?.kind === "plain" && rest.length === 1 && rest[0].kind !== "plain" && first.text.length <= 28 && SHORT_LABEL.test(first.text)
+    ? { label: first.text.trimEnd(), value: rest } : undefined;
+}
+
+const every = <T>(values: readonly (T | undefined)[], least = 2): T[] | undefined => {
   const read = values.filter(value => value !== undefined);
-  return read.length > 1 && read.length === values.length ? read : undefined;
+  return read.length >= least && read.length === values.length ? read : undefined;
 };
 
 export function replyFacts(items: readonly Runs[]): ReplyFact[] | undefined {
   return every(items.map(fact));
 }
 
-export type ReplyField = Readonly<{ label: string; value: string }>;
-function fields(runs: Runs): ReplyField[] | undefined {
-  if (runs.length !== 1 || runs[0].kind !== "plain") return undefined;
-  return every(runs[0].text.split(" · ").map(cell => {
-    const read = LABELLED.exec(cell);
-    return read === null || read[2] === "" ? undefined : { label: read[1], value: read[2] };
-  }));
+function cells(runs: Runs): Runs[] {
+  const read: Inline[][] = [[]];
+  for (const run of runs) {
+    if (run.kind !== "plain") {
+      read.at(-1)?.push(run);
+      continue;
+    }
+    const [head, ...others] = run.text.split(" · ").map((text): Inline[] => text === "" ? [] : [{ kind: "plain", text }]);
+    read.at(-1)?.push(...head);
+    read.push(...others);
+  }
+  return read;
 }
 
-export function replyRecords(items: readonly Runs[]): ReplyField[][] | undefined {
-  const records = every(items.map(fields));
-  const names = (record: readonly ReplyField[]) => record.map(({ label }) => label).join("\n");
-  return records?.every(record => names(record) === names(records[0])) ? records : undefined;
+const TABLE_WIDTH = 448;
+const COLUMN_GAP = 16;
+const CHARACTER_WIDTH = 7;
+export type ReplyTable = Readonly<{ names: readonly string[]; rows: readonly (readonly Runs[])[]; fits: boolean }>;
+
+export function replyTable(items: readonly Runs[]): ReplyTable | undefined {
+  const records = every(items.map(runs => every(cells(runs).map(labelled))), 1);
+  const names = records?.[0].map(({ label }) => label);
+  if (records === undefined || names === undefined) return undefined;
+  if (records.some(record => record.length !== names.length || record.some(({ label }, column) => label !== names[column]))) return undefined;
+  const rows = records.map(record => record.map(({ value }) => value));
+  const characters = names.reduce((sum, name, column) => sum + Math.max(name.length, ...rows.map(row => lineText(row[column]).length)), 0);
+  return { names, rows, fits: characters * CHARACTER_WIDTH + (names.length - 1) * COLUMN_GAP <= TABLE_WIDTH };
 }
 
-export function proposalTitle(part: SaidPart | undefined): { title: string; lead: string } | undefined {
+function proposalTitle(part: SaidPart | undefined): { title: string; lead: string } | undefined {
   if (part?.kind !== "text") return undefined;
   const title = part.runs.at(-1), lead = part.runs.slice(0, -1);
   return title?.kind === "bold" && lead.every(run => run.kind === "plain") ? { title: title.text, lead: lineText(lead).trim() } : undefined;
@@ -124,10 +143,38 @@ export function proposalRow(runs: Runs): { name: Inline; rest: Runs } | undefine
   return next.kind === "plain" && next.text.startsWith(" · ") ? { name, rest: [{ kind: "plain", text: next.text.slice(3) }, ...others] } : undefined;
 }
 
-export function requestLead(part: SaidPart): [lead: string, rest: string] | undefined {
-  if (part.kind !== "text" || part.runs.length !== 1 || part.runs[0].kind !== "plain") return undefined;
-  const { text } = part.runs[0], lead = /^Reply yes to [^,.]+/u.exec(text)?.[0];
-  return lead === undefined ? undefined : [lead, text.slice(lead.length)];
+const BROWSER_LINE = /^Runs in a (hidden|visible) browser, screenshots (on|off)\.$/u;
+const SAVES = "Runs for real and saves.", READS = "Reads data and saves nothing.";
+const DRY_LINE = /^Stops before the commit(?:: .+)?\.$/u;
+const NAMES_EFFECT = /^Reply yes to [^,.]*\b(?:save|file|dry runs?|lookups?)\b/u;
+const isEffect = (line: string) => line === SAVES || line === READS || DRY_LINE.test(line);
+const plainLine = (part: SaidPart | undefined) => part?.kind === "text" && part.runs.length === 1 && part.runs[0].kind === "plain" ? part.runs[0].text : undefined;
+
+function nameEffect(request: string, effects: readonly string[]): string | undefined {
+  if (effects.length === 0) return request;
+  const saves = effects.includes(SAVES);
+  let named = request.replace(/^Reply yes to approve these steps/u, saves ? "$& and save" : "$& and save nothing");
+  if (saves) named = named.replace(/^Reply yes to start (?:this run|all \d+ runs)/u, "$& and save");
+  else if (effects.every(effect => effect === READS)) named = named.replace(/^Reply yes to start all \d+(?=,)/u, "$& lookups").replace(/^Reply yes to start(?=,)/u, "$& this lookup");
+  return NAMES_EFFECT.test(named) ? named : undefined;
+}
+
+function browserFact(lines: readonly (string | undefined)[]): ReplyFact | undefined {
+  const [, browser, screenshots] = lines.map(line => BROWSER_LINE.exec(line ?? "")).find(read => read !== null && (read[1] === "visible" || read[2] === "off")) ?? [];
+  if (browser === undefined) return undefined;
+  return { label: "Browser", value: [{ kind: "plain", text: `${browser === "visible" ? "Visible" : "Hidden"}${screenshots === "off" ? ", no screenshots" : ""}` }] };
+}
+
+export function proposalView(said: readonly SaidPart[], request: SaidPart | undefined) {
+  const lines = said.map(plainLine), asked = plainLine(request);
+  const named = asked === undefined ? undefined : nameEffect(asked, lines.filter(line => line !== undefined && isEffect(line)));
+  const heading = proposalTitle(said[0]);
+  const shown = said.filter((_, at) => {
+    const line = lines[at];
+    return !(at === 0 && heading !== undefined) && (line === undefined || !BROWSER_LINE.test(line) && (named === undefined || !isEffect(line)));
+  });
+  const ask = /^(Reply yes to [^,.]+)(.*)$/su.exec(named ?? asked ?? "");
+  return { heading, shown, browser: browserFact(lines), ask: ask === null ? undefined : { lead: ask[1], rest: ask[2] } };
 }
 
 export function replyText(parts: readonly AssistantReplyPart[]): string {

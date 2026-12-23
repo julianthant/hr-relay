@@ -1,17 +1,36 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { ChevronRight, Paperclip } from "lucide-react";
-import { Button, EmptyState, FailureNotice, Skeleton, Textarea } from "../../ds/ui.js";
+import { ChevronRight, File, FileImage, FileSpreadsheet, FileText, TriangleAlert } from "lucide-react";
+import { Button, EmptyState, Skeleton, Textarea } from "../../ds/ui.js";
 import type { AssistantActivityWire, AssistantDataTarget, AssistantTurnQueue } from "../../../models/dashboard/assistant.js";
 import { cn } from "../../lib/class-names.js";
 import { formatTime } from "../../lib/date-format.js";
+import type { ChatNoticeView, NoticeAction } from "./assistant-notices-model.js";
 type Row = AssistantActivityWire["rows"][number];
 
 export function AssistantReply({ children }: { children: React.ReactNode }) {
   return <div className="hub-assistant-line"><div className="hub-message">{children}</div></div>;
 }
 
-export function AssistantAttachments({ files }: { files?: readonly { id: string; name: string }[] }) {
-  return <>{files?.map(file => <span className="hub-sent-file" key={file.id}><Paperclip aria-hidden />{file.name}</span>)}</>;
+type SentFiles = readonly { readonly id: string; readonly name: string }[];
+const FILE_ICONS = [
+  { icon: FileSpreadsheet, tone: "sheet", types: ["XLSX", "XLSM", "XLS", "CSV"] },
+  { icon: FileText, tone: "pdf", types: ["PDF"] },
+  { icon: FileImage, tone: "image", types: ["PNG", "JPG", "JPEG", "GIF", "WEBP", "HEIC"] },
+] as const;
+
+function SentFile({ name }: { name: string }) {
+  const type = /\.([a-z\d]{1,5})$/iu.exec(name)?.[1].toUpperCase();
+  const known = FILE_ICONS.find(({ types }) => types.some(entry => entry === type));
+  const Icon = known?.icon ?? File;
+  return <li className="hub-sent-file"><span className="hub-sent-file-icon" data-tone={known?.tone}><Icon aria-hidden /></span>
+    <span className="hub-sent-file-copy"><span title={name}>{name}</span>{type && <small>{type}</small>}</span></li>;
+}
+
+export function SentMessage({ files, children }: { files?: SentFiles | undefined; children: React.ReactNode }) {
+  return <div className="operator hub-sent">
+    {files !== undefined && files.length > 0 && <ul className="hub-sent-files" aria-label="Files">{files.map(file => <SentFile key={file.id} name={file.name} />)}</ul>}
+    <div className="hub-message operator">{children}</div>
+  </div>;
 }
 
 export function QueuedAssistantMessage({ item, disabled, origin, onEdit, onRemove }: {
@@ -27,7 +46,7 @@ export function QueuedAssistantMessage({ item, disabled, origin, onEdit, onRemov
   }, [editing, disabled]);
   const finish = () => { restoreFocus.current = true; setDraft(undefined); };
   return <div className="operator hub-queued" data-assistant-queued="">
-    <div className="hub-message operator">{draft === undefined ? item.message : <form onSubmit={event => {
+    <SentMessage files={item.attachments}>{draft === undefined ? item.message : <form onSubmit={event => {
       event.preventDefault();
       if (!disabled && draft.trim()) void onEdit(draft).then(saved => { if (saved) finish(); });
     }} onKeyDown={event => { if (event.key === 'Escape' && !disabled) { event.preventDefault(); finish(); } }}>
@@ -37,8 +56,7 @@ export function QueuedAssistantMessage({ item, disabled, origin, onEdit, onRemov
         <Button type="button" size="sm" variant="ghost" onClick={finish}>Cancel</Button>
         <Button type="submit" size="sm" variant="secondary" disabled={disabled || !draft.trim()}>Save</Button>
       </div>
-    </form>}
-    <AssistantAttachments files={item.attachments} /></div>
+    </form>}</SentMessage>
     <div className="hub-queued-controls">
       <span className="hub-caption" data-assistant-origin={origin ? "" : undefined}>{origin ? `Queued · ${origin}` : 'Queued'}</span>
       {!editing && <>
@@ -46,6 +64,23 @@ export function QueuedAssistantMessage({ item, disabled, origin, onEdit, onRemov
         <Button type="button" size="sm" variant="ghost" aria-label="Remove queued message" disabled={disabled} onClick={onRemove}>Remove</Button>
       </>}
     </div>
+  </div>;
+}
+
+export function ChatNotice({ notice: { title, detail, live, action }, className }: { notice: ChatNoticeView; className?: string }) {
+  return <div role={live} data-notice="" className={cn("hub-chat-notice", className)}>
+    <TriangleAlert aria-hidden />
+    <div className="hub-chat-notice-body">
+      <div className="hub-chat-notice-copy"><strong>{title}<span className="sr-only">{detail ? ". " : "."}</span></strong>{detail && <span>{detail}</span>}</div>
+      {action && <Button size="sm" variant="secondary" onClick={action.onClick}>{action.label}</Button>}
+    </div>
+  </div>;
+}
+
+export function CenteredNotice({ title, action }: { title: string; action: NoticeAction | undefined }) {
+  return <div role="alert" data-notice="" className="m-auto">
+    <EmptyState icon={<TriangleAlert aria-hidden className="size-6" />} title={title}
+      action={action && <Button size="sm" variant="secondary" onClick={action.onClick}>{action.label}</Button>} />
   </div>;
 }
 
@@ -86,21 +121,24 @@ function ActivitySkeleton() {
       <span className="flex min-w-0 flex-1 flex-col"><Skeleton className="my-1 h-4 w-2/3" /></span><Skeleton className="my-1 h-4 w-10 shrink-0" /></div>)}</div>;
 }
 
-export function AssistantServedActivity({ query, read, onOpen }: { query: string; read: (signal: AbortSignal) => Promise<AssistantActivityWire>;
-  onOpen?: (target: AssistantDataTarget) => void }) {
+export function AssistantServedActivity({ query, read, onOpen, onFailed }: { query: string; read: (signal: AbortSignal) => Promise<AssistantActivityWire>;
+  onOpen?: (target: AssistantDataTarget) => void; onFailed?: (failed: boolean) => void }) {
   const [rows, setRows] = useState<readonly Row[] | "failed">();
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const abort = new AbortController();
     setRows(undefined);
+    onFailed?.(false);
     read(abort.signal).then(view => { if (!abort.signal.aborted) setRows(view.rows); }, () => {
-      if (!abort.signal.aborted) setRows("failed");
+      if (abort.signal.aborted) return;
+      setRows("failed");
+      onFailed?.(true);
     });
     return () => abort.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the read happens once per opening and once per Retry
   }, [attempt]);
   if (rows === undefined) return <ActivitySkeleton />;
-  if (rows === "failed") return <FailureNotice sentence="Couldn't load activity." action={{ label: "Retry", onClick: () => setAttempt(count => count + 1) }} />;
+  if (rows === "failed") return <CenteredNotice title="Could not load activity" action={{ label: "Retry", onClick: () => setAttempt(count => count + 1) }} />;
   const needle = query.trim().toLowerCase(), shown = rows.filter(row => row.label.toLowerCase().includes(needle));
   if (rows.length === 0) return <EmptyState title="No activity today" />;
   return shown.length === 0 ? <div className="hub-empty">No matching activity.</div> : <Rows rows={shown} onOpen={onOpen} />;

@@ -6,7 +6,7 @@ import type { Root } from "react-dom/client";
 import { afterAll, afterEach, it } from "vitest";
 import { builtinEnvironments } from "vitest/runtime";
 import { assistantProposalParts } from "../../../../src/backend/assistant/typed-proposals.js";
-import { AssistantReplyParts, ThreadNotice } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
+import { AssistantReplyParts } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
 import { SESSION_CHIP_STATE, type ReplyProposal } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
 import { AssistantProposalOperationSchema, AssistantReplyPartsSchema, AssistantSessionViewSchema,
   type AssistantDataTarget, type AssistantInline, type AssistantReplyPart, type AssistantSessionView } from "../../../../src/models/dashboard/assistant.js";
@@ -53,15 +53,48 @@ it("draws every inline kind in one message with its bullets", async () => {
   assert.deepEqual(view.stopped, []);
 });
 
-it("renders a Separations dry-run confirmation and its stopping point", async () => {
+it("renders a Separations dry-run confirmation without its internal stopping point", async () => {
   const operation = AssistantProposalOperationSchema.parse({ kind: "workflow-start", workflowId: "separations", submission: { documentNumber: "4510" }, reviewed: "a".repeat(64) });
   const parts = assistantProposalParts({ label: "Start Separations", dryRun: true, options: null, effect: "Stops before the commit: Clear Pending Terminations.", rows: [{ title: "Sample Dana", display: { kind: "document", documentNumber: "4510" }, operation }] });
   const { host } = await draw(parts);
   assert.match(host.textContent ?? "", /Dry run, saves nothing\./u);
-  assert.match(host.textContent ?? "", /Stops before the commit: Clear Pending Terminations\./u);
+  assert.doesNotMatch(host.textContent ?? "", /Stops before the commit|Runs in a hidden browser/u);
   assert.match(host.textContent ?? "", /Reply yes to start this dry run, or tell me what to change\./u);
   assert.doesNotMatch(host.textContent ?? "", /file it|save all/u);
   assert.equal(host.querySelectorAll("button").length, 0);
+});
+
+it("tells a real, a dry and a reading card apart in the title area and in the request", async () => {
+  const card = async (label: string, dryRun: boolean, effect: string) => {
+    const operation = AssistantProposalOperationSchema.parse({ kind: "workflow-start", workflowId: "separations", submission: { documentNumber: "4510" }, reviewed: "a".repeat(64) });
+    const options = { browserMode: "headless", captureBrowserScreenshots: true, priority: "interactive" } as const;
+    const parts = assistantProposalParts({ label, dryRun, options, effect, rows: [{ title: "Sample Dana", display: { kind: "document", documentNumber: "4510" }, operation }] });
+    const { host } = await draw(parts, undefined, undefined, { from: 0, state: "open" });
+    const read = [".reply-proposal-title", ".reply-proposal-mode", ".reply-ask"].map(part => host.querySelector(part)?.textContent);
+    await act(async () => root?.unmount());
+    return read;
+  };
+  const cards = [await card("Start Separations", false, "Runs for real and saves."), await card("Start Separations", true, "Stops before the commit: Clear Pending Terminations."),
+    await card("Start Person Lookup", false, "Reads data and saves nothing.")];
+  assert.deepEqual(cards.map(([title, mode]) => [title, mode]), [["Start Separations", undefined], ["Start Separations", "Dry run, saves nothing."], ["Start Person Lookup", undefined]]);
+  assert.deepEqual(cards.map(([, , ask]) => ask), ["Reply yes to file it", "Reply yes to start this dry run", "Reply yes to start this lookup"]);
+});
+
+const RUNS = ["00000000-0000-4000-8000-000000000011", "00000000-0000-4000-8000-000000000012"];
+it.each<{ states: AssistantSessionView["state"][]; line: string | undefined; folded: number }>([
+  { states: ["done", "done"], line: "2 runs done", folded: 2 },
+  { states: ["done", "failed"], line: "1 run done, 1 failed", folded: 2 },
+  { states: ["done", "running"], line: undefined, folded: 0 },
+])("folds ended runs in a row into one line and leaves a running one out: $states", async ({ states, line, folded }) => {
+  const parts = AssistantReplyPartsSchema.parse(RUNS.map(runId => ({ kind: "session", runId, ...TEXT })));
+  const sessions = new Map(states.map((state, index) => [RUNS[index], AssistantSessionViewSchema.parse({ runId: RUNS[index], rowRevision: 1, ...TEXT, meta: state, state, stop: null })]));
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await act(async () => root?.render(createElement(AssistantReplyParts, { parts, sessions, onOpen() {}, onStop() {} })));
+  assert.equal(host.querySelector("summary")?.textContent, line);
+  assert.equal(host.querySelectorAll("details .reply-session").length, folded);
+  assert.equal(host.querySelectorAll(".reply-session").length, 2);
+  assert.equal(host.querySelector("details[open]") === null, true);
 });
 
 it.each([false, true])("shows one cross-check chip with 20 of 45 rows and one Stop until requested (%s)", async stopping => {
@@ -165,7 +198,7 @@ it("frames nothing the server did not mark, even a whole proposal quoted from a 
 it("keeps the model's words and a started run outside the frame", async () => {
   const view = await draw([line("Two people match."), SESSION, ...PROPOSAL], undefined, undefined, { from: 2, state: "open" });
   const frame = view.host.querySelector(".reply-proposal");
-  assert.equal(frame?.textContent, `Start Person LookupReads data and saves nothing.${REQUEST}`);
+  assert.equal(frame?.textContent, "Start Person LookupReply yes to start this lookup, or tell me what to change.");
   assert.equal(frame?.contains(view.host.querySelector(".reply-session")), false);
   assert.match(view.host.textContent ?? "", /^Two people match\./u);
 });
@@ -193,15 +226,6 @@ it("gives a proposal saved in one part its waiting row while open and its closed
 it("numbers the steps the model numbered", async () => {
   const view = await draw([{ kind: "bullets", start: 4, items: [[{ kind: "plain", text: "Open Logs" }]] }]);
   assert.equal(view.host.querySelector("ol.reply-bullets")?.getAttribute("start"), "4");
-});
-
-it.each(["alert", "status"] as const)("says a chat notice as one quiet line that is read as %s", async role => {
-  const host = document.body.appendChild(document.createElement("div"));
-  root = createRoot(host);
-  await act(async () => root?.render(createElement(ThreadNotice, { role, children: "Chat not saved. Sending is paused." })));
-  const notice = host.querySelector(`[role="${role}"][data-notice]`);
-  assert.equal(notice?.textContent, "Chat not saved. Sending is paused.");
-  assert.ok(notice?.querySelector("svg.text-ui-muted"));
 });
 
 it("marks a refusal and leaves it outside the proposal frame", async () => {
