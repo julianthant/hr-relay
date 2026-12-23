@@ -15,7 +15,7 @@ export function PathControl({ value, label, onChange, disabled = false, busy = f
     <span className="ds-path-value"><span className="ds-path-text">{middleTruncatePath(value)}</span></span>
     <IconButton id={field.id} aria-describedby={field["aria-describedby"]} aria-invalid={field["aria-invalid"]}
       label={`Change ${label}`} size="sm" variant="ghost" onClick={onChange} icon={<Pencil aria-hidden className={dsIcon.sm} />}
-      disabled={disabled || field.disabled} loading={busy} />
+      disabled={disabled || field.disabled || busy} loading={busy} />
   </div>;
 }
 

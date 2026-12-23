@@ -74,7 +74,7 @@ it("shows one status line and one Retry after a rejected sign-in", async () => {
   await click("Connect");
   const row = host.querySelector('[data-settings-path="chatgpt.account"]'); assert.ok(row);
   assert.equal(row.textContent, "ChatGPT" + "ChatGPT unavailable");
-  assert.deepEqual([...row.querySelectorAll("button")].map(nameOf), ["Retry"]);
+  assert.deepEqual([...row.querySelectorAll("a, button")].map(nameOf), ["Retry"]);
   assert.equal(row.querySelectorAll('[role="alert"] svg').length, 0);
   await click("Retry");
   assert.equal(starts, 2);
@@ -141,7 +141,7 @@ for (const [code, status, action] of [
     await act(async () => root?.render(createElement(ChatGptAccountSettings, { port })));
     const row = host.querySelector('[data-settings-path="chatgpt.account"]'); assert.ok(row);
     assert.equal(row.textContent, "ChatGPT" + status + (action === "Reconnect" ? action : ""));
-    assert.deepEqual([...row.querySelectorAll("button")].map(nameOf), [action]);
+    assert.deepEqual([...row.querySelectorAll("a, button")].map(nameOf), [action]);
   });
 
 for (const [snapshot, status, action] of [[{ state: "signed-out" }, "", "Connect"], [{ state: "expired" }, "Session expired", "Reconnect"]] as const)
@@ -150,6 +150,7 @@ for (const [snapshot, status, action] of [[{ state: "signed-out" }, "", "Connect
     await act(async () => root?.render(createElement(ChatGptAccountSettings, { port: controlledPort(snapshot) })));
     const row = host.querySelector('[data-settings-path="chatgpt.account"]'); assert.ok(row);
     assert.equal(row.textContent, "ChatGPT" + status + action);
+    assert.deepEqual([...row.querySelectorAll("a, button")].map(nameOf), [action]);
   });
 
 for (const [action, expected] of [["signIn", ["sign-out", "start"]], ["signOut", ["sign-out"]]] as const)

@@ -16,6 +16,7 @@ async function mount(node: ReturnType<typeof createElement>): Promise<void> {
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   await act(async () => root?.render(node));
 }
+const names = (row: Element | null | undefined) => [...(row?.querySelectorAll("a, button") ?? [])].map(control => control.getAttribute("aria-label") ?? control.textContent);
 const triggers = () => [...(host?.querySelectorAll("button") ?? [])];
 
 describe("Settings > Account erasure", () => {
@@ -28,6 +29,7 @@ describe("Settings > Account erasure", () => {
     assert.match(section.textContent ?? "", /^Local dataRuns, history and settings$/u);
     const card = section.querySelector<HTMLElement>('[role="group"]') as HTMLElement;
     assert.equal(card.textContent, "Runs, history and settings");
+    assert.deepEqual(names(card), ["Erase Relay data"]);
     const button = card.querySelector("button");
     assert.equal(button?.textContent, "");
     assert.equal(button?.getAttribute("title"), "Erase Relay data");
@@ -38,6 +40,7 @@ describe("Settings > Account erasure", () => {
   it("shows only the disabled button when erasing is not available", async () => {
     await mount(createElement(DeleteAccountControl, { presentation: { state: "unavailable" } }));
     assert.equal(host?.querySelector('[role="group"]')?.textContent, "Runs, history and settings");
+    assert.deepEqual(names(host?.querySelector('[role="group"]')), ["Erase Relay data"]);
     assert.equal(triggers()[0]?.disabled, true);
   });
 
