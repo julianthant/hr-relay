@@ -238,6 +238,46 @@ it.each(["stdout", "stderr"])("still ends the process on a %s error other than a
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+it.each(["stdout", "stderr"])("keeps running when %s fails with EIO on a terminal", stream => {
+  const root = mkdtempSync(join(tmpdir(), "relay-terminal-output-"));
+  try {
+    const child = crash(root, `Object.defineProperty(process.${stream}, "isTTY", { value: true });
+      setImmediate(() => { process.${stream}.emit("error", Object.assign(new Error("synthetic"), { code: "EIO" })); });`);
+    assert.equal(child.error, undefined);
+    assert.equal(child.status, 0);
+    assert.equal(readLocalDebugLog(root).state, "absent");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it.skipIf(process.platform === "win32")("keeps the dashboard alive through two hangups while it is still starting", () => {
+  const root = mkdtempSync(join(tmpdir(), "relay-startup-hangup-"));
+  try {
+    const child = spawnSync(process.execPath, ["--conditions=development", "--import", testProcessImport(), "--input-type=module", "--eval", `
+      import { runSecureEnvironmentBootstrap } from ${JSON.stringify(BOOTSTRAP_MODULE)};
+      const hangUp = async () => {
+        process.kill(process.pid, "SIGHUP");
+        await new Promise(resolve => setTimeout(resolve, 50));
+      };
+      await runSecureEnvironmentBootstrap(["cli", "dashboard"], {
+        acquireLifetimeLock: async () => ({ close: async () => undefined }),
+        receiveLifetimeLock: async () => ({}),
+        acquireAdmission: async () => {
+          await hangUp();
+          await hangUp();
+          process.stdout.write("survived\\n");
+          return { stateRoot: ${JSON.stringify(root)}, release: () => undefined };
+        },
+        assertEnvironment: () => undefined,
+        runCli: async () => undefined,
+        exit: code => process.exit(code),
+      });
+    `], { encoding: "utf8", timeout: scaledMs(30_000) });
+    assert.equal(child.error, undefined);
+    assert.equal(child.signal, null);
+    assert.match(child.stdout, /survived/u);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 it.each(["dashboard", "worker"])("installs crash capture through the %s process entry", processKind => {
   const root = mkdtempSync(join(tmpdir(), "relay-bootstrap-crash-"));
   try {

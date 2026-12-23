@@ -176,6 +176,16 @@ describe("dashboard launcher", () => {
     assert.equal(signals.listenerCount("SIGINT"), 0);
   });
 
+  it.skipIf(process.platform === "win32")("forwards a closed terminal's SIGHUP once and waits for both children", async () => {
+    const { children, signals, done } = await launch();
+    children[0].emit("message", { type: "hrauto-dashboard-ready" });
+    signals.emit("SIGHUP"); signals.emit("SIGHUP");
+    assert.deepEqual(children.map(child => child.kill.mock.calls), [[["SIGHUP"]], [["SIGHUP"]]]);
+    children.forEach(child => child.close());
+    assert.equal(await done, 0);
+    assert.equal(signals.listenerCount("SIGHUP"), 0);
+  });
+
   it.each(["SIGINT", "SIGSEGV"] as const)("accounts for child termination by %s during shutdown", async signal => {
     const { children, signals, done } = await launch();
     children[0].emit("message", { type: "hrauto-dashboard-ready" });

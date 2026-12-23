@@ -104,6 +104,20 @@ it("authenticates a separate stop command, waits through a write, and absorbs re
   } finally { await run.close(); }
 });
 
+it.skipIf(process.platform === "win32")("stops the backend once when the terminal closes and waits for its drain", async () => {
+  const run = await fixture();
+  try {
+    run.signals.emit("SIGHUP");
+    run.signals.emit("SIGHUP");
+    await vi.waitFor(() => { assert.ok(existsSync(join(run.root, "draining"))); });
+    assert.equal(existsSync(join(run.root, "committed")), false);
+    run.release();
+    assert.equal(await run.running, 0);
+    assert.equal(run.output.filter(value => value.startsWith("Relay is stopping")).length, 1);
+    assert.equal(run.signals.listenerCount("SIGHUP"), 0);
+  } finally { await run.close(); }
+});
+
 it("answers every command from a live launcher and refuses invalid arguments without touching it", async () => {
   const run = await fixture();
   try {

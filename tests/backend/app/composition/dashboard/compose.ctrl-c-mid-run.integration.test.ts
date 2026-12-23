@@ -131,7 +131,7 @@ function verifiedShutdownBackup(stateRoot: string) {
   return manifest;
 }
 
-async function interruptMidRun(emplIds: readonly string[]) {
+async function interruptMidRun(emplIds: readonly string[], signal: "SIGINT" | "SIGHUP" = "SIGINT", again = false) {
   const { f, barrier, child, exited, markers, diagnostics, post, credential, output, lockPort } = await startDashboard(0, undefined, 1);
   const plan = StartPlanWireSchema.parse(await (await post("start-plans", { workflowId: "person-lookup", submissions: emplIds.map(emplId => ({ emplId })), dryRun: false }, credential)).json());
   assert.deepEqual(plan.refused, []);
@@ -156,8 +156,9 @@ async function interruptMidRun(emplIds: readonly string[]) {
   assert.doesNotMatch(output(), /Sending worker stop|"phase":"closing transport"/u);
   assert.equal(pidAlive(workerPid), true);
   const interruptedAt = systemClock.now().toISOString();
-  assert.equal(child.kill("SIGINT"), true);
+  assert.equal(child.kill(signal), true);
   await until(() => markers().find(name => name === `stop-shutdown-${String(workerPid)}`), "the parent's worker-stop", diagnostics);
+  if (again) assert.equal(child.kill(signal), true);
   await until(() => runs().every(run => run.state === "queued") || undefined, "the held run to park before its search returns", diagnostics);
   writeFileSync(join(barrier, "release"), "");
   const deadline = Promise.withResolvers<never>();
@@ -258,6 +259,12 @@ it("Ctrl+C stops the worker at its parked run: the next queued run is never clai
   const { runs, diagnostics } = await interruptMidRun([EXECUTOR_EID, String(Number(EXECUTOR_EID) + 1)]);
   assert.deepEqual(runs.map(({ state, outcome, owner, generation, pause }) => ({ state, outcome, owner, generation, pause })).toSorted((left, right) => left.generation - right.generation),
     [{ state: "queued", outcome: null, owner: null, generation: 0, pause: "paused" }, { state: "queued", outcome: null, owner: null, generation: 1, pause: "paused" }], diagnostics);
+}, 180_000);
+
+it.skipIf(process.platform === "win32")("closing the terminal stops like Ctrl+C: a second SIGHUP during the stop still ends with exit 0 and a verified clean-shutdown backup", async () => {
+  const { runs, diagnostics } = await interruptMidRun([EXECUTOR_EID], "SIGHUP", true);
+  assert.deepEqual(runs.map(({ state, outcome, owner, pause }) => ({ state, outcome, owner, pause })),
+    [{ state: "queued", outcome: null, owner: null, pause: "paused" }], diagnostics);
 }, 180_000);
 
 it("starts a worker for a same-day unclaimed run after a dashboard crash and restart", async () => {
