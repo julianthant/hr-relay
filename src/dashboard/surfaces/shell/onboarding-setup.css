@@ -1,7 +1,7 @@
 .hub-duo-setup { --form-width:440px; position:absolute; inset:0; display:flex; flex-direction:column; overflow:auto; background:var(--ui-canvas); color:var(--ui-primary); font-size:var(--ds-text-ui); line-height:1.5; -webkit-font-smoothing:antialiased; }
 .hub-duo-setup :is(h1,p,ul) { margin:0; }
 .hub-duo-setup p { text-wrap:pretty; }
-.hub-duo-setup .setup-brand { display:flex; align-items:center; gap:var(--ds-space-base); padding:var(--ds-space-section) var(--ds-space-page) 0; font-size:var(--ds-text-section); font-weight:500; }
+.hub-duo-setup .setup-brand { display:flex; align-items:center; gap:var(--ds-space-base); padding:var(--ds-space-section) var(--ds-space-page) 0; font-size:var(--ds-text-section); }
 .hub-duo-setup .setup-brand svg { display:block; width:24px; height:24px; }
 .hub-duo-setup .setup-brand>span:last-child { margin-left:auto; font-size:var(--ds-text-ui); font-weight:400; color:var(--ui-secondary); }
 .hub-duo-setup main { flex:1; width:var(--form-width); max-width:100%; box-sizing:border-box; margin:0 auto; padding:var(--ds-space-page) var(--ds-space-page) var(--ds-space-section); display:flex; flex-direction:column; gap:var(--ds-space-section); min-width:0; }

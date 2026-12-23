@@ -110,7 +110,7 @@ afterEach_m0(_afterEachFixture1);
     const value = report(); const onSelection = vi.fn();
     const cases: readonly { selection: ActivityBrowse_m0; title: string; columns: readonly string[] }[] = [
       { selection: { metric: 'timed', workflow: 'sample-separations', page: 0 }, title: 'Separations run times', columns: ['Name', 'Duration'] },
-      { selection: { metric: 'completed', page: 0 }, title: 'Completed runs', columns: ['Name', 'Workflow', 'Duration'] },
+      { selection: { metric: 'completed', page: 0 }, title: 'Done runs', columns: ['Name', 'Workflow', 'Duration'] },
       { selection: { metric: 'failed', page: 0 }, title: 'Failed runs', columns: ['Name', 'Workflow', 'Duration'] },
       { selection: { metric: 'outstanding', page: 0 }, title: 'Outstanding runs', columns: ['Name', 'Workflow', 'Status', 'Duration'] },
     ];
@@ -123,7 +123,7 @@ afterEach_m0(_afterEachFixture1);
         assert_m0.deepEqual([...table.querySelectorAll('th')].map(cell => cell.textContent), scenario.columns);
         assert_m0([...table.querySelectorAll('tbody tr')].every(row => row.children.length === scenario.columns.length));
         if (scenario.selection.metric === 'timed') {
-          assert_m0.match(host.textContent ?? '', /24 completed runs with recorded duration/);
+          assert_m0.match(host.textContent ?? '', /24 done runs with recorded duration/);
           assert_m0.doesNotMatch(table.textContent ?? '', /Separations|Done/);
           await act_m0(async () => table.querySelector<HTMLAnchorElement>('tbody a[aria-label^="Open logs for"]')!.click());
           assert_m0.deepEqual(onSelection.mock.calls[0], [{ ...scenario.selection, run: value.runs.find(row => row.workflowId === 'sample-separations' && row.status === 'completed' && row.seconds !== null)!.id }]);

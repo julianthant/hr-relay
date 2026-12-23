@@ -5,15 +5,18 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterEach, expect, it, vi } from "vitest";
 
+const OWN_DATA = join(tmpdir(), "own-window");
+
 it("keeps default Chromium user data inside Relay/electron under appData", async () => {
   const root = mkdtempSync(join(tmpdir(), "relay-app-data-"));
   const paths = new Map([["appData", root], ["userData", join(root, "Relay")]]);
   const app = {
-    setName: vi.fn(), commandLine: { hasSwitch: () => false },
+    isPackaged: true, setName: vi.fn(), commandLine: { hasSwitch: () => false },
     getPath: (key: string) => paths.get(key), setPath: (key: string, path: string) => paths.set(key, path),
     requestSingleInstanceLock: () => false, exit: vi.fn(),
   };
   vi.doMock("electron", () => ({ app, BrowserWindow: vi.fn(), dialog: {} }));
+  vi.doMock("../../electron/update/mac-updater.js", () => ({ UPDATE_READY_SWITCH: "trial" }));
   try {
     await import("../../electron/main.js");
     const expected = join(root, "Relay", "electron");
@@ -26,7 +29,32 @@ it("keeps default Chromium user data inside Relay/electron under appData", async
   }
 });
 
+it.each([
+  { title: "no profile", profile: undefined, folder: OWN_DATA },
+  { title: "the production profile", profile: "production", folder: OWN_DATA },
+  { title: "an empty profile", profile: "", folder: OWN_DATA },
+  { title: "an unknown profile", profile: "prod", folder: OWN_DATA },
+  { title: "a branch profile without a branch", profile: "branch:", folder: OWN_DATA },
+  { title: "no user data folder", profile: "development", folder: "" },
+  { title: "the installed app's user data folder", profile: "development", folder: join(tmpdir(), "Relay", "electron") },
+])("refuses a checkout start with $title before it takes the lock or starts a backend", async ({ profile, folder }) => {
+  vi.stubEnv("RELAY_RUNTIME_PROFILE", profile);
+  const app = {
+    isPackaged: false, setName: vi.fn(), commandLine: { hasSwitch: () => folder !== "", getSwitchValue: () => folder },
+    getPath: () => tmpdir(), setPath: vi.fn(), requestSingleInstanceLock: vi.fn(), whenReady: vi.fn(), exit: vi.fn(),
+  };
+  const spawn = vi.fn();
+  const written = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  vi.doMock("electron", () => ({ app, BrowserWindow: vi.fn(), dialog: {} }));
+  vi.doMock("node:child_process", () => ({ spawn }));
+  await import("../../electron/main.js");
+  expect(written).toHaveBeenCalledWith(expect.stringContaining("npm run app"));
+  expect(app.exit).toHaveBeenCalledExactlyOnceWith(1);
+  for (const untouched of [app.setPath, app.requestSingleInstanceLock, app.whenReady, spawn]) expect(untouched).not.toHaveBeenCalled();
+});
+
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.doUnmock("electron");
   vi.doUnmock("node:child_process");
   vi.doUnmock("node:fs");
@@ -38,6 +66,7 @@ afterEach(() => {
 });
 
 async function shell(failed = false, isPackaged = false) {
+  vi.stubEnv("RELAY_RUNTIME_PROFILE", "staging");
   const app = Object.assign(new EventEmitter(), {
     isPackaged, setName: vi.fn(), commandLine: { hasSwitch: (name: string) => name === "user-data-dir", getSwitchValue: () => tmpdir() },
     getPath: () => tmpdir(), getVersion: () => "1.0.0",
@@ -133,7 +162,7 @@ it("asks about unknown activity when no backend session can report a count", asy
   const { app, question, child } = await shell();
   app.emit("window-all-closed");
   await vi.waitFor(() => { expect(question).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-    message: "Relay could not confirm that no run is active.", defaultId: 1,
+    type: "question", message: "Quit Relay?", detail: "Relay cannot tell if a run is in progress. If one is, it stops after its current step.", defaultId: 1,
   })); });
   child.emit("exit", 1, null);
 });
@@ -155,10 +184,10 @@ it("uses the installed sidecar without pinning or rebuilding checkout resources"
 });
 
 it.each([
-  { targets: [], message: undefined },
-  { targets: [{}, {}], message: "A run is in progress." },
-  { targets: null, message: "Relay could not confirm that no run is active." },
-])("checks active runs before quitting with targets $targets", async ({ targets, message }) => {
+  { targets: [], detail: undefined },
+  { targets: [{}, {}], detail: "A run is in progress. It stops after its current step." },
+  { targets: null, detail: "Relay cannot tell if a run is in progress. If one is, it stops after its current step." },
+])("checks active runs before quitting with targets $targets", async ({ targets, detail }) => {
   const { app, child, question, fetch, onSendHeaders } = await shell();
   const origin = "http://127.0.0.1:3938";
   child.stdout.write("dashboard BFF listening on 127.0.0.1:3938\n");
@@ -168,7 +197,7 @@ it.each([
   app.emit("window-all-closed");
   await vi.waitFor(() => { expect(child.send).toHaveBeenCalledOnce(); });
   expect(fetch).toHaveBeenCalledWith(origin + "/api/v1/application-lifecycle", { headers: { "x-relay-session": "fixture-session" } });
-  if (message === undefined) expect(question).not.toHaveBeenCalled();
-  else expect(question).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ message }));
+  if (detail === undefined) expect(question).not.toHaveBeenCalled();
+  else expect(question).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ detail }));
   child.emit("exit", 1, null);
 });
