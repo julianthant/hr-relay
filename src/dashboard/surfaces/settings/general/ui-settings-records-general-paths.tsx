@@ -6,7 +6,9 @@ import { SavingMark } from "../editor/settings-controls.js";
 import { useContext,useRef,useState,type ReactNode } from "react";
 import type { NativePathField } from "../../../../models/dashboard/native-path-picker.js";
 import type { EditableSettingsLeafWire } from "../../../../models/dashboard/settings-editor.js";
-import {BodySection,Button,DateInput,Dialog,DialogBody,DialogContent,DialogFooter,Field,FormGroup,IconButton,Input,PageHeading,Select,Switch, Notice, ResultRow, FailureNotice } from "../../../ds/ui.js";
+import {
+  BodySection, Button, DateInput, Dialog, DialogBody, DialogContent, DialogFooter, FailureNotice, Field, FormGroup, IconButton, Input, Notice, PageHeading, ResultRow, Select, Switch,
+} from "../../../ds/ui.js";
 import { useSettingsFormFocus } from "../editor/settings-autosave-model.js";
 import { settingInput,type SettingsDraftOperation } from "../editor/settings-draft-model.js";
 import type { useEditableSettings } from "../editor/settings-editor-model.js";

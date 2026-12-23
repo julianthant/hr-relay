@@ -1,7 +1,3 @@
-/* Ported from legacy hr-automation@793abe1f8265f3213ffe8a80d6cfd9860a32a1dc,
-   src/dashboard/index.css — the subset the ported ds layer resolves against: */
-/* Match the native macOS UI with San Francisco; use the platform UI font elsewhere. */
-
 @import "tailwindcss";
 @import "../ds/theme/dashboard-theme.css";
 @import "@heroui/styles";
@@ -47,7 +43,6 @@
   --spacing: 0.25rem;
 }
 
-/* The dashboard's own `@theme inline` block. */
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -102,8 +97,6 @@
     @apply bg-background text-foreground;
   }
 
-  /* Themed native scrollbars — the consistency net for scroll regions on
-     native overflow. */
   * {
     scrollbar-width: thin;
     scrollbar-color: var(--border) transparent;

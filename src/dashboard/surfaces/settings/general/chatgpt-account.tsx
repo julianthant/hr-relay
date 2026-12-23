@@ -48,7 +48,7 @@ function rowAlert(sentence: string | undefined) {
 function iconLink(label: string, href: string, readOnly: boolean) {
   const icon = <ExternalLink aria-hidden className={dsIcon.sm} />;
   return readOnly ? <IconButton label={label} variant="ghost" size="sm" disabled icon={icon} />
-    : <ButtonLink variant="ghost" size="sm" className="w-6 px-0 text-[color:var(--ds-fg-muted)]" aria-label={label} title={label}
+    : <ButtonLink variant="ghost" size="sm" className="w-6 rounded-[6px] px-0 text-[color:var(--ds-fg-muted)]" aria-label={label} title={label}
       href={href} target="_blank" rel="noopener noreferrer" icon={icon} />;
 }
 
@@ -70,8 +70,9 @@ function accountRow(account: ChatGptAccountSnapshot, port: ChatGptAccountPort, a
   const signingIn = displayed.state === "signing-in";
   const failure = expired ? undefined : accountFailure(account, port, actions, held);
   const erroring = failure !== undefined && plan === undefined && !signingIn;
-  const button = (label: string, Icon: LucideIcon, onClick: () => void, action?: PendingAction) => <IconButton label={label} variant="ghost" size="sm" data-destructive={action === "sign-out" || undefined}
-    disabled={readOnly || pending !== undefined} loading={action !== undefined && pending === action} icon={<Icon aria-hidden className={dsIcon.sm} />} onClick={onClick} />;
+  const button = (label: string, Icon: LucideIcon, onClick: () => void, action?: PendingAction) => <IconButton label={label} variant="ghost" size="sm"
+    data-destructive={action === "sign-out" || undefined} disabled={readOnly || pending !== undefined} loading={action !== undefined && pending === action}
+    icon={<Icon aria-hidden className={dsIcon.sm} />} onClick={onClick} />;
   const sentence = () => failure !== undefined && erroring && !failure[2] ? "ChatGPT unavailable" : failure?.[0];
   const connect = () => {
     if (signingIn || erroring || renewalRefused || !expired && (held || plan !== undefined && plan !== "disabled")) return null;
