@@ -1,9 +1,10 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { ChevronDown, Plus, Table2, X } from "lucide-react";
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuItemCopy, DropdownMenuTrigger, IconButton, SearchInput, Tooltip, TooltipProvider } from "../../ds/ui.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
 import { DropdownMenuGroup, DropdownMenuLabel } from "../../ds/primitives/dropdown-menu.js";
 import { DropdownMenuCheckboxItem, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "../../ds/primitives/dropdown-menu-selection.js";
+import { handleSearchMenuKey } from "../../ds/primitives/overlay-model.js";
 import { RunHeading, RunList, RunListRow } from "../../ds/primitives/run-list.js";
 
 export interface SheetWorksheet { readonly sheetId: string; readonly sheetName: string }
@@ -11,19 +12,6 @@ export interface SheetWorksheet { readonly sheetId: string; readonly sheetName: 
 export interface PickerOption { readonly libraryId: string; readonly name: string; readonly description?: string; readonly pinned: boolean; readonly disabled: boolean }
 
 const GUIDANCE = "Pinned spreadsheets show here.";
-
-function handleSearchMenuKey(event: KeyboardEvent<HTMLElement>, search: HTMLInputElement | null, close: () => void): void {
-  if (event.key === "Escape" && event.target === search) {
-    event.preventDefault();
-    event.stopPropagation();
-    close();
-    return;
-  }
-  if (event.key !== "ArrowUp" || event.target !== event.currentTarget.querySelector('[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]')) return;
-  event.preventDefault();
-  event.stopPropagation();
-  search?.focus();
-}
 
 export function SpreadsheetPicker({ label, options, busy, onPick }: {
   label: string; options: readonly PickerOption[]; busy: boolean; onPick: (libraryId: string) => void;

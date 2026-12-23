@@ -526,11 +526,11 @@ and `sheets-v2-focus-model.ts` owns focus and scroll when moving between the lib
 `daily-records-model.ts` owns the view model, the scroll after a page change and the sideways-scroll check.
 `daily-records-presentation.ts` owns its date presets and custom-date rules, person groups, count labels and evidence fields. The client reads
 and downloads the selected population through `src/dashboard/client/queries/daily-records-queries.ts`.
-`sheets-v2-grid.tsx` renders the preview, handles grid interactions and owns the Columns side panel
-and field pickers.
-`sheets-v2-ui.tsx` holds the shared Spreadsheets controls, including the sheet toolbar with Ask Relay,
-the worksheet list and the folded columns of a read-only sheet.
-`sheets-v2-menu.ts` holds the shared list styles and returns focus to the worksheet button when the worksheet list closes.
+`sheets-v2-grid.tsx` renders the preview, handles grid interactions, lays out the toolbar row and owns the
+Columns side panel and its field pickers.
+`sheets-v2-ui.tsx` holds the shared Spreadsheets controls, including the sheet toolbar,
+the worksheet menu and the columns popover of a read-only sheet.
+`sheets-v2-menu.ts` holds the shared list styles and the toolbar row layout. It returns focus to the worksheet button when the worksheet menu closes and keeps the menu's width while its find field filters.
 `sheets-v2-dataset-model.ts` owns the preview dataset, cell selection and grid scroll state.
 `sheets-v2-capture-model.ts` publishes the displayed or selected rows to `src/dashboard/state/worksheet-capture.ts`,
 which the Assistant composer reads.
