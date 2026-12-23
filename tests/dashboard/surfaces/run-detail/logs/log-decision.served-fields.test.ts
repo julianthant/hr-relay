@@ -4,16 +4,16 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { it } from "vitest";
 import { RunDecisionWireSchema } from "../../../../../src/models/dashboard/run-decision.js";
-import { LogDecisionBlock } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-decision.js";
-import { typeFocusedDate } from "../../../../support/helpers/dashboard/date-keys.js";
+import { LogDecisionBlock, type DecisionAnswerHandler } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-decision.js";
+import { typeDateKeys, typeFocusedDate } from "../../../../support/helpers/dashboard/date-keys.js";
 import { pressMouse, settleFocus } from "../../../../support/helpers/dashboard/mouse-press.js";
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
 const send = (actionKey: string) => ({ via: "action" as const, actionKey });
 const served = (extra: Record<string, unknown>, options: unknown[]) => RunDecisionWireSchema.parse({ type: "write-parked", title: "Did it save?", options, ...extra });
-const render = async (decision: ReturnType<typeof served>, message?: string) => {
+const render = async (decision: ReturnType<typeof served>, message?: string, onAnswer: DecisionAnswerHandler = () => undefined) => {
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
-  await act(async () => root.render(createElement(LogDecisionBlock, { decision: { title: decision.title, state: "parked", ...(message === undefined ? {} : { message }), served: decision }, onAnswer: () => undefined })));
+  await act(async () => root.render(createElement(LogDecisionBlock, { decision: { title: decision.title, state: "parked", ...(message === undefined ? {} : { message }), served: decision }, onAnswer })));
   return { host, done: async () => { await act(async () => root.unmount()); host.remove(); } };
 };
 
@@ -69,6 +69,34 @@ it("types into the served date after one press there while its calendar is open"
     assert.ok(document.querySelector('[role="grid"]') === null, "the calendar stayed open");
     await typeFocusedDate(["2", "0"]);
     assert.equal(day.textContent, "20");
+  } finally {
+    await done();
+  }
+});
+
+it("never sends the old date when a short year was typed before its calendar opened", async () => {
+  const sent: (string | undefined)[] = [];
+  const decision = served({ title: "Enter the start date" }, [{ id: "use-date", label: "Use date", recommended: true, send: send("a"), input: { kind: "date", label: "Start date" } }]);
+  const { host, done } = await render(decision, undefined, (_option, answer) => {
+    sent.push(answer.date);
+  });
+  const part = (type: string) => host.querySelector<HTMLElement>(`[role="spinbutton"][data-type="${type}"]`) ?? assert.fail(`the served date has no ${type}`);
+  const confirm = () => host.querySelector<HTMLButtonElement>('button[type="submit"]') ?? assert.fail("the decision has no confirm button");
+  try {
+    await typeDateKeys(part("month"), ["1", "0"]);
+    await typeDateKeys(part("day"), ["0", "5"]);
+    await typeDateKeys(part("year"), ["2", "0", "2", "6"]);
+    assert.equal(confirm().disabled, false);
+    await typeDateKeys(part("year"), ["2", "0"], false);
+    await act(async () => host.querySelector<HTMLElement>('button[aria-label="Choose start date"]')?.click());
+    await settleFocus();
+    await pressMouse(confirm());
+    assert.deepEqual(sent, []);
+    assert.equal(part("year").textContent, "20");
+    assert.equal(confirm().disabled, true);
+    await typeDateKeys(part("year"), ["2", "0", "2", "7"]);
+    await pressMouse(confirm());
+    assert.deepEqual(sent, ["2027-10-05"]);
   } finally {
     await done();
   }

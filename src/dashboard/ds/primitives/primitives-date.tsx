@@ -1,6 +1,6 @@
 import { DateField, DatePicker as HeroDatePicker, I18nProvider, Label } from "@heroui/react";
 import type { CalendarDate } from "@internationalized/date";
-import { useId, useMemo, useRef, useState, type ComponentProps, type RefObject } from "react";
+import { useId, useMemo, useRef, useState, type ComponentProps, type FocusEvent, type RefObject } from "react";
 import { cn } from "../../lib/class-names.js";
 import { Calendar, RangeCalendar } from "./primitives-calendar.js";
 import {
@@ -78,21 +78,28 @@ function useDateEntry({ value, onChange, onCommit, formats, onOpenChange }: Date
     live.current.published = null;
     onCommit?.(next);
   };
+  const publishShortYear = () => {
+    if (pendingYear === null || partial === null || value === partial.text) return undefined;
+    onChange(partial.text);
+    return partial.text;
+  };
   const finish = () => {
     if (field.current === null || live.current.open || !document.hasFocus()) return;
     const { published } = live.current;
     live.current.published = null;
-    const held = pendingYear !== null && partial !== null && value !== partial.text ? partial.text : undefined;
-    if (held !== undefined) onChange(held);
+    const held = publishShortYear();
     const unfilled = field.current.querySelector('[role="spinbutton"][data-placeholder="true"]') !== null;
     onCommit?.(unfilled ? "" : held ?? (published?.bases.includes(value) ? published.next : value));
   };
+  const outside = (focused: Element | null) => field.current !== null && focused !== null && !focused.contains(field.current) && !field.current.contains(focused);
+  const leaveCalendar = ({ currentTarget, relatedTarget }: FocusEvent) => {
+    if (outside(relatedTarget) && !currentTarget.contains(relatedTarget)) publishShortYear();
+  };
   const closed = () => {
     focusReturn(calendarTrigger)();
-    const focused = document.activeElement;
-    if (field.current !== null && focused !== null && !focused.contains(field.current) && !field.current.contains(focused)) finish();
+    if (outside(document.activeElement)) finish();
   };
-  return { calendarOpen, calendarTrigger, field, selected, pendingYear, setOpen, setDate, closed, finish };
+  return { calendarOpen, calendarTrigger, field, selected, pendingYear, setOpen, setDate, leaveCalendar, closed, finish };
 }
 
 export function DateInput({ name, label, value, onChange, range, text = {}, calendar = {}, className, disabled = false, required = false }: {
@@ -119,7 +126,7 @@ export function DateInput({ name, label, value, onChange, range, text = {}, cale
       <DateSuffixTrigger ref={entry.calendarTrigger} aria-label={pickerLabel} aria-controls={view.controls} />
     </DateField.Group>
     </HeroDatePicker></PopoverAnchor>
-    <PopoverContent id={id} title={pickerLabel} hideTitle hideClose align="end" sideOffset={4} onCloseAutoFocus={entry.closed} className="date-picker__popover ds-calendar-popover !w-auto !max-w-[calc(100vw-24px)]">
+    <PopoverContent id={id} title={pickerLabel} hideTitle hideClose align="end" sideOffset={4} onBlur={entry.leaveCalendar} onCloseAutoFocus={entry.closed} className="date-picker__popover ds-calendar-popover !w-auto !max-w-[calc(100vw-24px)]">
       <Calendar label={pickerLabel} value={selected} onChange={setDate} minValue={minimum} maxValue={maximum} autoFocus />
       {footerNode(footer, next => setDate(dateValue(next)))}
     </PopoverContent>
