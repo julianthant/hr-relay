@@ -183,6 +183,29 @@ it('reports the chat as changed after each checked row', async () => {
   });
 });
 
+it('reports the chat as changed at once when the operator stops a running turn', async () => {
+  await withServedAssistant(async fixture => {
+    const conversationId = randomUUID();
+    const messageId = randomUUID();
+    const changed = vi.fn();
+    const release = Promise.withResolvers<void>();
+    const { seen, hold } = scriptModel(fixture);
+    hold(release.promise);
+    const { door, service } = checkService(fixture, { workbooks: () => assert.fail('no worksheet read expected') }, async () => assert.fail(), changed);
+    await door.history({ operation: 'create', conversationId, title: 'Chat' });
+    const reply = door.respond({ conversationId, expectedRevision: 1, messageId, message: 'Hello' });
+    try {
+      await vi.waitFor(() => assert.equal(seen.messages, 1));
+      changed.mockClear();
+      assert.deepEqual(service().changeTurn({ operation: 'stop', conversationId, messageId }), { state: 'updated' });
+      assert.deepEqual(changed.mock.calls, [[conversationId]]);
+    } finally {
+      release.resolve();
+      await reply;
+    }
+  });
+});
+
 it('answers a yes locally after a restart ended the proposal', async () => {
   await withServedAssistant(async fixture => {
     const roster = oneRow(fixture), { seen } = scriptModel(fixture);

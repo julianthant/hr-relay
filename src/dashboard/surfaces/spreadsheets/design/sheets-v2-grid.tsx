@@ -8,7 +8,7 @@ import type { Field } from './sheets-v2-model.js';
 import { additionalMappedFields } from './sheets-v2-library-model.js';
 import { mappingPickerFinalFocus, panelTabIndex, useClearedMappingFocus } from './sheets-v2-focus-model.js';
 import { matchedCount, PREVIEW_GUTTER_WIDTH, PREVIEW_ROW_HEIGHT, samplesOf, useCellSelection, useGridScroll, type Cell, type CellPick, type Dataset, type Mapping, type previewWindow } from './sheets-v2-dataset-model.js';
-import { MENU, PANEL_ROW } from './sheets-v2-menu.js';
+import { leaveWorksheetList, MENU, PANEL_ROW } from './sheets-v2-menu.js';
 import {
   Grey, ReadOnlyColumns, SheetToolbar, V2Button, WorksheetList, WorksheetPicker, type CopyControl, type MappingNotice, type WorksheetControl,
 } from './sheets-v2-ui.js';
@@ -223,7 +223,11 @@ function ColumnsPanel({ fields, dataset, bindings: { mapping, used }, onMap, fie
   const close = () => setListing(false);
   const existing = additionalMappedFields(fields, Object.keys(mapping));
   const showControls = !notice || notice.keepFields, showFieldPickers = onMap && showControls;
-  return <aside aria-label="Columns" tabIndex={panelTabIndex(showFieldPickers)} className={`max-h-[min(70vh,640px)] overflow-y-auto sv2-card border border-ui-stroke p-2 ${dsFocus}`} onKeyDown={event => { if (event.key === 'Escape' && listing) { event.stopPropagation(); close(); } }}>
+  return <aside aria-label="Columns" tabIndex={panelTabIndex(showFieldPickers)} className={`max-h-[min(70vh,640px)] overflow-y-auto sv2-card border border-ui-stroke p-2 ${dsFocus}`} onKeyDown={event => {
+    if (event.key !== 'Escape' || !listing) return;
+    event.stopPropagation();
+    leaveWorksheetList(event.currentTarget, close);
+  }}>
     {worksheets && worksheets.items.length > 1 && <div className="pb-2"><WorksheetPicker {...worksheets} total={fields.length} open={listing} onOpen={setListing} /></div>}
     {listing && worksheets ? <WorksheetList {...worksheets} total={fields.length} onClose={close} /> : <>
       <div className="flex items-baseline justify-between px-1.5 pb-2 pt-1"><h3 tabIndex={-1} className="m-0 ds-text-ui font-medium">Columns</h3><Grey className="tabular-nums">{matched} of {fields.length}</Grey></div>
