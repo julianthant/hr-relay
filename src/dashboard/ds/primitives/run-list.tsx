@@ -18,7 +18,7 @@ export function RunList({ title, label, description, aside, fullLines, children 
 }) {
   return <DsBodyScope role="region" aria-label={label ?? title} className="flex min-w-0 flex-col gap-3" style={{ background: "transparent" }}>
     {title && <RunHeading title={title} description={description} aside={aside} />}
-    {children && <div className={cn("overflow-hidden rounded-[var(--ds-row-radius)] border border-ui-stroke bg-ui-table", fullLines ? "[&_.ds-run-row]:px-[var(--ds-row-pad-x)]" : "px-[var(--ds-row-pad-x)]")}>{children}</div>}
+    {children && <div className={cn("overflow-hidden rounded-[var(--ds-row-radius)] border border-ui-stroke bg-ui-table", fullLines ? "[--ds-row-h-1:40px] [&_.ds-run-row]:px-[var(--ds-row-pad-x)]" : "px-[var(--ds-row-pad-x)]")}>{children}</div>}
   </DsBodyScope>;
 }
 

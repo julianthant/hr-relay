@@ -3,6 +3,7 @@ import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
 import { Banner, Button, DialogBody, KeyValueList, Table, TBody, TD, TH, THead, TR } from "../../ds/ui.js";
 import { SYSTEM_NAME } from "../../../models/dashboard/status-vocabulary.js";
+import { cn } from "../../lib/class-names.js";
 import type { RunCheckRow } from "./run-checks-model.js";
 import { RunChecksStage } from "./run-checks.js";
 import type { RunDialogView } from "./run-dialog-view.js";
@@ -167,7 +168,7 @@ export function RunStartSections({ view, actions, reportRef }: { view: RunDialog
   return (
     <DialogBody key={currentStage} ref={reportRef} className="launch-content @container">
       <SourceNotices view={view} actions={actions} />
-      <div className="launch-sections">
+      <div className={cn("launch-sections", currentStage === "Start" && "!pb-0")}>
         {showInput && <RunStartInput view={input} referencesOnly={isRerun} update={update} />}
         {onLastStage && <RepeatWarning view={view} stepLabel={stepLabel} />}
         {onLastStage && isRerun && warning === null && <FiledBySource view={view} stepLabel={stepLabel} />}

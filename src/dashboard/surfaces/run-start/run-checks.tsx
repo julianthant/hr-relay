@@ -1,5 +1,5 @@
 import { Check, CircleAlert, TriangleAlert } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Button, Spinner } from "../../ds/ui.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
@@ -18,7 +18,7 @@ const MARK = {
   fail: <CircleAlert aria-hidden className={`${dsIcon.md} text-ui-danger`} />,
 };
 
-type ChecksActions = { onFix: (item: RunCheckRow) => void; onRecheck: (() => void) | null };
+type ChecksActions = { onFix: (item: RunCheckRow) => void; onRecheck: ((check?: string) => void) | null };
 
 function passedChecks(rows: readonly RunCheckRow[]) {
   const passed = new Set(rows.filter(row => row.verdict === "pass").map(row => row.check));
@@ -36,7 +36,10 @@ function ResultMark({ verdict }: { verdict: RunCheckRow["verdict"] }) {
 
 function RowEnd({ item, onFix, onRecheck }: ChecksActions & { item: RunCheckRow }) {
   if (item.verdict === "warning") return <span className="flex items-center gap-2 text-body text-ui-secondary">Warning<ResultMark verdict="warning" /></span>;
-  if (item.unverified && onRecheck !== null) return <Button variant="secondary" size="sm" onClick={onRecheck} aria-label={`Check again: ${item.title}`}>Check again</Button>;
+  if (item.unverified && onRecheck !== null) return <>
+    <NamedMark name="Failed"><ResultMark verdict="fail" /></NamedMark>
+    <Button variant="secondary" size="sm" onClick={() => onRecheck(item.check)} aria-label={`Check again: ${item.title}`}>Check again</Button>
+  </>;
   if (item.fix === undefined) return <span className="flex items-center gap-2 text-body text-ui-secondary">Failed<ResultMark verdict="fail" /></span>;
   return <Button variant="danger" size="sm" data-run-check-fix={item.check} onClick={() => onFix(item)}>{item.fix.label}</Button>;
 }
@@ -68,27 +71,45 @@ function CheckResults({ rows, onFix, onRecheck }: ChecksActions & { rows: readon
         <RowEnd item={item} onFix={onFix} onRecheck={onRecheck} />
       </RunListRow>)}
     {passedChecks(rows).map(({ check, passed }) =>
-      <RunListRow key={check} title={passed}><NamedMark name="Passed"><ResultMark verdict="pass" /></NamedMark></RunListRow>)}
+      <RunListRow key={check} title={<span data-check-result={check} tabIndex={-1} className="outline-none">{passed}</span>}>
+        <NamedMark name="Passed"><ResultMark verdict="pass" /></NamedMark>
+      </RunListRow>)}
   </>;
 }
 
 function UnreadChecks({ message, onRecheck }: { message: string; onRecheck: ChecksActions["onRecheck"] }) {
   return <div role="alert">
     <RunListRow title={onRecheck === null ? message : message.replace(/ (?:Check|Try) again\.$/u, "")}>
-      {onRecheck !== null && <Button variant="secondary" size="sm" onClick={onRecheck}>Check again</Button>}
+      {onRecheck !== null && <Button variant="secondary" size="sm" onClick={() => onRecheck()}>Check again</Button>}
     </RunListRow>
   </div>;
 }
 
-export function RunChecksStage({ checks, onFix, onRecheck }: ChecksActions & { checks: RunChecksState }) {
+function useFocusRecheckedRow(state: RunChecksState["state"]) {
+  const rechecked = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (state === "checking" || rechecked.current === undefined) return;
+    const row = `[data-run-check="${rechecked.current}"], [data-check-result="${rechecked.current}"], [data-check-result="other"]`;
+    if (document.activeElement?.matches(".launch-dialog")) document.querySelector<HTMLElement>(row)?.focus();
+    rechecked.current = undefined;
+  }, [state]);
+  return rechecked;
+}
+
+export function RunChecksStage({ checks, onFix, onRecheck }: { checks: RunChecksState; onFix: ChecksActions["onFix"]; onRecheck: (() => void) | null }) {
+  const rechecked = useFocusRecheckedRow(checks.state);
+  const recheck = onRecheck === null ? null : (check?: string) => {
+    rechecked.current = check;
+    onRecheck();
+  };
   return <section aria-label="Checks" className="launch-section">
     <div className="launch-section-head"><h3>Checks</h3></div>
     <div role="status" className="sr-only">{checksStatus(checks)}</div>
     <RunList label="Check results" fullLines>
       {checks.state === "checking" && <PendingChecks />}
       {checks.state === "sample-read-only" && <RunListRow title="Not checked" dimmed />}
-      {checks.state === "unavailable" && <UnreadChecks message={checks.message} onRecheck={onRecheck} />}
-      {checks.state === "ready" && <CheckResults rows={checks.rows} onFix={onFix} onRecheck={onRecheck} />}
+      {checks.state === "unavailable" && <UnreadChecks message={checks.message} onRecheck={recheck} />}
+      {checks.state === "ready" && <CheckResults rows={checks.rows} onFix={onFix} onRecheck={recheck} />}
     </RunList>
   </section>;
 }
