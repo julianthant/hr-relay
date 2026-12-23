@@ -65,10 +65,11 @@ describe("native Paths picker control", () => {
 
   it("sends one request for two presses in an unlocked settings field", async () => {
     let calls = 0;
-    const client = { pickSettingsPath: () => {
+    const pickSettingsPath: DashboardClient["pickSettingsPath"] = () => {
       calls += 1;
-      return new Promise<NativePathPickerResponse>(() => {});
-    } } as DashboardClient;
+      return new Promise(() => {});
+    };
+    const client = { pickSettingsPath } as DashboardClient;
     const picker = createElement(SettingsPathPicker, { field: "paths.downloadsDir", label: "Downloads", value: "/tmp/private/downloads", disabled: false, onSelected: () => {} });
     host = document.createElement("div");
     document.body.append(host);
