@@ -507,10 +507,10 @@ Two errors are ignored: the closed-pipe error (`EPIPE`), and `EIO` on an output 
 other output error ends the process as an uncaught exception. Debug events still reach the debug log.
 Closing the terminal window sends `SIGHUP`, which stops Relay as Ctrl+C does.
 A second signal does not shorten the stop.
-On macOS and Linux, a workflow's browser runs in its own process group, so neither signal ends it.
-Relay closes that browser during its own stop.
-The browser also ends when the backend ends.
-Windows is not covered: the browser gets no process group of its own there, and Relay registers no `SIGHUP` handler.
+On macOS and Linux, neither signal ends a browser that Relay opened for a workflow or a command.
+Relay closes each browser during its own stop.
+A browser also ends when the backend ends.
+Windows is not covered: a workflow's browser gets no process group of its own there, and Relay registers no `SIGHUP` handler.
 Each quiet check and closure check reads the profile's resource custody twice and refuses a
 change between the two. The store hands back the same reading while its database is unchanged:
 no commit from this or another connection, no open write transaction and no run deletion

@@ -217,6 +217,7 @@ export const DEFAULT_BROWSER_LAUNCHER: PersistentContextLauncher = {
     if (input.ownedProcess !== undefined) return launchOwnedChromium(input);
     const { chromium } = await import("playwright");
     const context = await chromium.launchPersistentContext(input.profileDirectory, {
+      handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
       channel: "chromium",
       headless: input.headless,
       ...(input.timeoutMs === undefined ? {} : { timeout: input.timeoutMs }),
