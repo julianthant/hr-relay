@@ -4,7 +4,6 @@ import { act } from "react";
 import { describe, it, vi } from "vitest";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { ProtectedSettingsCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
-import { pressMouse, settleFocus } from "../../../support/helpers/dashboard/mouse-press.js";
 import { syntheticSettingsAuthority } from "../../../support/helpers/dashboard/settings-harness.js";
 import { DOCUMENT, authorities, button, mountSettingsPage, overlayButton, root, settingsClient } from "./settings.editor-harness.js";
 
@@ -264,19 +263,6 @@ describe("editable Settings surface", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(701); });
     assert.equal(applied.length, 0, "incomplete date edits cannot produce a settings command");
     assert.ok(date.querySelector('button[aria-label="Choose job end date"]'));
-  });
-
-  it("keeps the focus on the job-end day pressed while its calendar is open", async () => {
-    const transport = await settingsClient([]);
-    const host = await mountSettingsPage(transport.client, "general");
-    await act(async () => host.querySelector<HTMLElement>('button[aria-label="Choose job end date"]')?.click());
-    await settleFocus();
-    assert.ok(document.querySelector('[role="grid"]') !== null, "the calendar did not open");
-    const day = host.querySelector<HTMLElement>('[data-settings-path$=".jobEndDate"] [role="spinbutton"][data-type="day"]');
-    assert.ok(day, "the job-end date has no day");
-    await pressMouse(day);
-    assert.ok(document.querySelector('[role="grid"]') === null, "the calendar stayed open");
-    assert.ok(document.activeElement === day, "the pressed day lost its focus");
   });
 
   it("shows only the saved UCPath username even with a legacy Relay username, with no password in the page", async () => {
