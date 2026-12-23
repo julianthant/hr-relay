@@ -74,6 +74,25 @@ function typeInto(input: HTMLInputElement, text: string) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+type WaitFor = <T>(read: () => T | undefined | null, what: string) => Promise<T>;
+
+function screenActions(waitFor: WaitFor) {
+  const press = async (scope: () => ParentNode | null, name: RegExp) => {
+    const button = await waitFor(() => enabledButton(scope(), name), `an enabled ${String(name)} button`);
+    await act(async () => { button.click(); });
+  };
+  const choose = async (scope: () => ParentNode | null, picker: RegExp, option: string) => {
+    await press(scope, picker);
+    const item = await waitFor(() => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(node => node.getAttribute("aria-label") === option), `the ${option} choice`);
+    await act(async () => { item.click(); });
+  };
+  const type = async (scope: () => ParentNode | null, label: string, text: string) => {
+    const input = await waitFor(() => [...scope()?.querySelectorAll("input") ?? []].find(node => node.labels?.[0]?.textContent === label), `the ${label} field`);
+    await act(async () => { typeInto(input, text); });
+  };
+  return { press, choose, type };
+}
+
 export function createRunJourneyWorld() {
   const cleanups: (() => Promise<void> | void)[] = [];
   const screen = createDashboardAppMount();
@@ -85,22 +104,9 @@ export function createRunJourneyWorld() {
     const { origin } = dashboard;
     let shown: Readonly<{ client: DashboardClient; runId: string }> | undefined;
     const diagnostics = () => JSON.stringify({ screen: document.body.textContent, runs: dashboard.stored.runs(), failures: dashboard.stored.failures(), output: dashboard.output().slice(-6_000) });
-    const waitFor = <T>(read: () => T | undefined | null, what: string) => seen(read, what, async () =>
+    const waitFor: WaitFor = (read, what) => seen(read, what, async () =>
       `logs read again: ${shown === undefined ? "no run is open" : await rereadLogs(shown.client, shown.runId)}\n${diagnostics()}`);
-    const press = async (scope: () => ParentNode | null, name: RegExp) => {
-      const button = await waitFor(() => enabledButton(scope(), name), `an enabled ${String(name)} button`);
-      await act(async () => { button.click(); });
-    };
-    const choose = async (scope: () => ParentNode | null, picker: RegExp, option: string) => {
-      await press(scope, picker);
-      const item = await waitFor(() => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(node => node.getAttribute("aria-label") === option), `the ${option} choice`);
-      await act(async () => { item.click(); });
-    };
-    const type = async (scope: () => ParentNode | null, label: string, text: string) => {
-      const input = await waitFor(() => [...scope()?.querySelectorAll("input") ?? []].find(node => node.labels?.[0]?.textContent === label), `the ${label} field`);
-      await act(async () => { typeInto(input, text); });
-    };
-    return { ...dashboard, waitFor, press, choose, type,
+    return { ...dashboard, waitFor, ...screenActions(waitFor),
       start: (workflowId: string, submission: Readonly<Record<string, unknown>>, options: StartOptions = {}) => startRun(origin, workflowId, submission, options),
       waitingOnAnswer: (runId: string) => waitFor(() => dashboard.stored.runs().find(run => run.runId === runId && run.state === "parked-gate"), `run ${runId} to wait for an answer`),
       async ends(runId: string, outcome: string) {
