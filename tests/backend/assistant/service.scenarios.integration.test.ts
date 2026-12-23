@@ -4,12 +4,12 @@ import { z } from "zod";
 import { createAssistantM1Service } from "../../../src/backend/assistant/service.js";
 import { AssistantChangeOutput } from "../../../src/backend/assistant/plugins/plugin.js";
 import { assistantWorkflowFacts } from "../../../src/backend/assistant/plugins/workflows/facts.js";
-import { AssistantInferenceResultSchema, type AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
+import { AssistantChainProgressSchema, AssistantInferenceResultSchema, type AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
 import { assistantChainPlugin, createAssistantChains } from "../../../src/backend/assistant/chains.js";
 import { createAssistantReferenceTable } from "../../../src/backend/assistant/references.js";
 import { ASSISTANT_CHAIN_EXECUTION_MIGRATION, ASSISTANT_CHAIN_STATEMENTS, createAssistantChainRepository } from "../../../src/backend/storage/sqlite/assistant-chains.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
-import { LOCAL_OPERATOR_ACTOR_ID } from "../../../src/rules/identity/ids.js";
+import { IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID, RunIdSchema } from "../../../src/rules/identity/ids.js";
 import { assistantM1HistoryFixture } from "../../support/helpers/assistant-m1-history-fixture.js";
 import { typedProposalFixture } from "../../support/helpers/assistant-typed-proposals.js";
 import { it } from "vitest";
@@ -147,6 +147,28 @@ async function sessionStop(timing: "finished" | "waiting") {
   assert.equal(result.modelText, "Chain done.");
   assert.deepEqual(chains.latest(conversationId)?.steps[0]?.events.map(event => event.phase), ["started", "runs", "done"]);
 }
+
+it.each([{ count: 21, more: "1 more run is in Queue." }, { count: 22, more: "2 more runs are in Queue." }])("serves a stopped plan that started $count runs", ({ count, more }) => {
+  const fixture = chainFixture();
+  using _database = fixture.database;
+  const { repository, conversationId, sessions, history, clock, owner, run, at } = fixture;
+  const queued = run(false);
+  const chains = createAssistantChains({
+    store: repository, clock, proposals: owner, readClaim: id => sessions.byAction(id), atomic: history.outer,
+    session: { start: async () => assert.fail() }, attachment: () => undefined, label: () => "Person Lookup", plugins: () => [],
+    runs: { read: runId => ({ state: "present", run: RunRecordSchema.parse({ ...queued, envelope: { ...queued.envelope, runId } }), disposition: "live" }) },
+  });
+  const operation = { kind: "session" as const, workflow: "person-lookup", entries: [["Synthetic lookup"]] };
+  const chain = repository.create({ id: randomUUID(), conversationId, operatorId: LOCAL_OPERATOR_ACTOR_ID, at,
+    steps: [1, 2, 3].map(() => ({ id: randomUUID(), kind: "read-only", operation })) });
+  const runIds = Array.from({ length: count }, () => RunIdSchema.parse(randomUUID()));
+  const started = [runIds.slice(0, 20), runIds.slice(20)];
+  const parts = chains.render({ ...chain, state: "stopped", steps: chain.steps.map((step, index) => index === 2 ? { ...step, state: "stopped" as const }
+    : { ...step, state: "done" as const, events: [{ phase: "runs" as const, at: IsoInstantSchema.parse(at), runIds: started[index] }] }) });
+  assert.equal(AssistantChainProgressSchema.safeParse({ id: chain.id, state: "stopped", parts }).success, true);
+  assert.deepEqual(parts.map(({ kind }) => kind), ["plan", ...Array.from({ length: 20 }, () => "session"), "text", "text"]);
+  assert.deepEqual(parts.slice(-2), [more, "Stopped."].map(text => ({ kind: "text", runs: [{ kind: "plain", text }] })));
+});
 
 it("finishes an approved save before cancellation queued after its result", () => saveStop("completed"));
 it("enters the approved step before a nested stop from approval", () => saveStop("approval"));

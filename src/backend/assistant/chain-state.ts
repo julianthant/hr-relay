@@ -55,7 +55,8 @@ function renderChain(ports: ChainPorts, runIds: (step: Step) => string[], chain:
     return record.state === "present" ? [assistantSessionPart(record.run, caption(step.operation))] : [];
   }));
   const parts: AssistantReplyPart[] = [{ kind: "plan", steps }, ...started.slice(0, ASSISTANT_START_ROWS_MAX)];
-  if (started.length > ASSISTANT_START_ROWS_MAX) parts.push(plain(`${String(started.length - ASSISTANT_START_ROWS_MAX)} more runs are in Queue.`));
+  const more = started.length - ASSISTANT_START_ROWS_MAX;
+  if (more > 0) parts.push(plain(more === 1 ? "1 more run is in Queue." : `${String(more)} more runs are in Queue.`));
   if (includeNotice && failed !== undefined) parts.push(plain(failed.failureReason ?? "Stopped."));
   return parts;
 }
