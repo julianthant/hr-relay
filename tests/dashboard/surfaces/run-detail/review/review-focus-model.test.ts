@@ -29,8 +29,8 @@ const view = (selectionHeld: boolean): RecordReviewProps => ({ runId: "synthetic
   approval: { selectedCount: 2 }, cards: ["first", "second"].map(id => ({ name: `Example, ${id}`, pages: [], selectionHeld,
     record: { id, page: 1, kind: "emergency-contact", selected: true, warnings: [], fields: [{ key: "contact.name", label: "Full Name", value: "Example" }] } })) });
 
-async function show(selectionHeld: boolean, requestedFocus?: string) {
-  await act(async () => root?.render(createElement(RecordReview, { ...view(selectionHeld), requestedFocus })));
+async function show(selectionHeld: boolean, focusId?: string) {
+  await act(async () => root?.render(createElement(RecordReview, { ...view(selectionHeld), focusId })));
   await act(async () => vi.advanceTimersByTimeAsync(20));
 }
 

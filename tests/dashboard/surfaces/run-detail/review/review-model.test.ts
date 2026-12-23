@@ -99,7 +99,8 @@ it("marks blocking and illegible answers at their field", () => {
   const { record } = ocrReviewCards(page, () => "/source")[0];
   const problems = record.fields.filter(field => field.problem !== undefined);
   assert.deepEqual(record.warnings, []);
-  assert.deepEqual(problems.map(field => [field.key, field.problem]), [[blocking, "Needs review"], [illegible, "Illegible"]]);
+  assert.equal(problems.length, 2);
+  assert.deepEqual(Object.fromEntries(problems.map(field => [field.key, field.problem])), { [blocking]: "Needs review", [illegible]: "Illegible" });
 });
 
 it.each(["explicit", "same-as-employee"] as const)("keeps the reviewed %s address on a phone-only correction and reopen", kind => {

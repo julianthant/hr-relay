@@ -82,14 +82,29 @@ function RecordCaption({ position, selected, selectionHeld, selectionId }: { pos
   return <p className="m-0 text-caption text-ui-muted">Record {position}{selectionHeld && <> · <span id={selectionId}>{selected ? "Selected" : "Not selected"}</span></>}</p>;
 }
 
+function RecordNotes({ card, position, readOnly, selectionId }: { card: RecordReviewCard; position: number; readOnly: boolean; selectionId: string }) {
+  const { record, approvalError, selectionHeld } = card;
+  const problems = record.fields.filter(field => field.problem !== undefined).length;
+  return <div className="px-[var(--ds-dialog-pad)] pb-3">
+    <RecordCaption position={position} selected={record.selected} selectionHeld={selectionHeld} selectionId={selectionId} />
+    {record.unconfirmed !== undefined && <p role="status" className="m-0 text-caption text-ui-warning">Identity not confirmed: {record.unconfirmed}</p>}
+    {record.warnings.length > 0 && <div role="status">{record.warnings.map(warning => <p key={warning} className="m-0 text-caption text-ui-warning">{warning}</p>)}</div>}
+    {!readOnly && record.selected && approvalError !== undefined && <p role="status" className="m-0 text-caption text-ui-warning">{approvalError}</p>}
+    {problems > 0 && <p role="status" className="m-0 text-caption text-ui-warning">
+      <BareButton type="button" className={cn("underline underline-offset-2", dsFocus)} onClick={event => focusFirstProblem(event.currentTarget.closest<HTMLElement>("[data-review-record-id]"))}>
+        {problems === 1 ? "1 field to check" : `${problems} fields to check`}
+      </BareButton>
+    </p>}
+  </div>;
+}
+
 function RecordSelection({ card, position, flags, onChange }: {
   card: RecordReviewCard; position: number; flags: ReviewCardFlags; onChange?: (record: ReviewRecordView) => void;
 }) {
   const content = useHeadingFocusOnSwap();
   const selectionId = useId();
-  const { record, name, disposition, approvalError, selectionHeld } = card;
+  const { record, name, disposition, selectionHeld } = card;
   const { readOnly, settled, disabled, selectionDisabled } = flags;
-  const problems = record.fields.filter(field => field.problem !== undefined).length;
   const heading = <span data-ocr-review-heading aria-describedby={selectionHeld ? selectionId : undefined} {...(settled ? { role: "heading", "aria-level": 3, tabIndex: 0 } : { tabIndex: -1 })}
     className={cn("inline-block min-w-0 break-words rounded-sm text-body font-medium", !record.selected && !readOnly && "text-ui-muted", dsFocus)}>{name}</span>;
   return <>
@@ -102,17 +117,7 @@ function RecordSelection({ card, position, flags, onChange }: {
       {record.unconfirmed !== undefined && <Badge tone="warning">Unconfirmed</Badge>}
       {disposition && <Badge tone={disposition.tone}>{disposition.label}</Badge>}
     </div>
-    <div className="px-[var(--ds-dialog-pad)] pb-3">
-      <RecordCaption position={position} selected={record.selected} selectionHeld={selectionHeld} selectionId={selectionId} />
-      {record.unconfirmed !== undefined && <p role="status" className="m-0 text-caption text-ui-warning">Identity not confirmed: {record.unconfirmed}</p>}
-      {record.warnings.length > 0 && <div role="status">{record.warnings.map(warning => <p key={warning} className="m-0 text-caption text-ui-warning">{warning}</p>)}</div>}
-      {!readOnly && record.selected && approvalError !== undefined && <p role="status" className="m-0 text-caption text-ui-warning">{approvalError}</p>}
-      {problems > 0 && <p role="status" className="m-0 text-caption text-ui-warning">
-        <BareButton type="button" className={cn("underline underline-offset-2", dsFocus)} onClick={event => focusFirstProblem(event.currentTarget.closest<HTMLElement>("[data-review-record-id]"))}>
-          {problems === 1 ? "1 field to check" : `${problems} fields to check`}
-        </BareButton>
-      </p>}
-    </div>
+    <RecordNotes card={card} position={position} readOnly={readOnly} selectionId={selectionId} />
   </>;
 }
 
