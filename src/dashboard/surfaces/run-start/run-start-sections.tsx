@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
-import { Banner, DialogBody, KeyValueList, Table, TBody, TD, TH, THead, TR } from "../../ds/ui.js";
+import { Banner, Button, DialogBody, KeyValueList, Table, TBody, TD, TH, THead, TR } from "../../ds/ui.js";
 import { SYSTEM_NAME } from "../../../models/dashboard/status-vocabulary.js";
 import type { RunCheckRow } from "./run-checks-model.js";
 import { RunChecksStage } from "./run-checks.js";
@@ -23,6 +23,7 @@ type SectionActions = {
   fixCheck: (item: RunCheckRow) => void;
   recheck: (() => void) | null;
   retrySource: (() => void) | null;
+  replay: (() => void) | null;
 };
 type Fact = { key: string; value: string };
 
@@ -60,11 +61,17 @@ function stepLabelOf(steps: RunDialogView["steps"]) {
 }
 
 function SourceNotices({ view, actions }: { view: RunDialogView; actions: SectionActions }) {
-  const { isRerun, stepsView: { snapshot }, sourceError } = view;
-  const { retrySource } = actions;
+  const { isRerun, stepsView: { snapshot }, sourceError, readback, workflows, input: { busy, recovery } } = view;
+  const { retrySource, replay } = actions;
   return <>
     {isRerun && snapshot === null && sourceError === null && <p role="status">Loading source…</p>}
     {sourceError !== null && <RetryNotice sentence={sourceError} onRetry={retrySource ?? undefined} />}
+    {recovery !== null && !readback && !busy && (
+      <Banner tone="warning" title="A previous submission needs readback"
+        action={<Button size="sm" variant="link" disabled={busy || replay === null} onClick={replay ?? undefined}>Replay exact submission</Button>}>
+        {workflowById(workflows, recovery.target.workflowId)?.label ?? "An earlier start"}
+      </Banner>
+    )}
   </>;
 }
 
@@ -150,23 +157,15 @@ function PlanSection({ view }: { view: RunDialogView }) {
   </section>;
 }
 
-function unconfirmedStart({ workflows, readback, input: { busy, recovery } }: RunDialogView): string | null {
-  if (recovery === null || readback || busy) return null;
-  const label = workflowById(workflows, recovery.target.workflowId)?.label;
-  return label === undefined ? "Your last run may not have started" : `Your last ${label} run may not have started`;
-}
-
-export function RunStartNotice({ view, notice, replay, onGoToQueue }: {
-  view: RunDialogView; notice: RunStartNoticeText | null; replay: (() => void) | null; onGoToQueue: () => void;
+export function RunStartNotice({ view, notice, onGoToQueue }: {
+  view: RunDialogView; notice: RunStartNoticeText | null; onGoToQueue: () => void;
 }) {
   const { recoveryError, error, planRefusal } = view;
-  const unconfirmed = unconfirmedStart(view);
   const start = recoveryError ?? error ?? planRefusal?.sentence ?? null;
-  if (start === null && unconfirmed === null && notice === null) return null;
+  if (start === null && notice === null) return null;
   const queue = planRefusal?.goesToQueue === true ? { label: "Go to queue", onClick: onGoToQueue } : undefined;
   return <div className="flex shrink-0 flex-col gap-2 px-5 py-4">
     {start !== null && <FailureNotice form="row" sentence={start} {...(queue === undefined ? {} : { action: queue })} />}
-    {unconfirmed !== null && <FailureNotice form="row" sentence={unconfirmed} action={{ label: "Retry", disabled: replay === null, onClick: () => replay?.() }} />}
     {notice !== null && <FailureNotice form="row" {...notice} />}
   </div>;
 }

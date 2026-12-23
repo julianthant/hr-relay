@@ -117,14 +117,14 @@ export function RunStartDialog(props: RunStartDialogProps) {
         {launchRefusal ? <UnavailableWorkflow reason={launchRefusal} onClose={() => closeAndReset(false)} reportRef={reportRef} /> : <>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <StageBar lifecycle={lifecycle} path={gates.gates.path} />
-            <RunStartNotice view={dialogView} notice={notice} onGoToQueue={() => closeAndReset(false)}
-              replay={checks.readOnlyReason === undefined ? () => send({ type: "replay", authority: authority() }) : null} />
+            <RunStartNotice view={dialogView} notice={notice} onGoToQueue={() => closeAndReset(false)} />
             {notice === null && draftKept && <p role="status" className="m-0 shrink-0 px-5 pt-3 text-center text-caption text-ui-muted">Draft kept</p>}
             <RunStartSections
               reportRef={reportRef}
               view={dialogView}
               actions={{
                 update, setCustomizeSteps, fixCheck, recheck: checks.recheck, retrySource: retrySourceOf(lifecycle),
+                replay: checks.readOnlyReason === undefined ? () => send({ type: "replay", authority: authority() }) : null,
               }}
             />
           </div>

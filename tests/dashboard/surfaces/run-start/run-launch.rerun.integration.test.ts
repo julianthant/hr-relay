@@ -294,12 +294,12 @@ describe("registered Person Lookup and Separations served launch", () => {
       h.loseResponse();
       await readiness.press(startName(entry));
       await vi.waitFor(() => assert.ok([...document.querySelectorAll("button")]
-        .some(button => button.getAttribute("aria-label") === "Retry")));
+        .some(button => button.textContent?.trim() === "Replay exact submission")));
       assertPlanned(h, entry);
       assert.deepEqual(view.applied, []);
       const original = h.finalRequest(), queued = assertQueued(h, entry);
       const retained = h.retained(queued);
-      await readiness.press("Retry");
+      await readiness.press("Replay exact submission");
       await vi.waitFor(() => assert.deepEqual(view.applied, [entry.workflowId]));
       assert.equal(h.finalCommands.length, 2);
       assert.deepEqual(h.finalRequest(), original);

@@ -310,8 +310,6 @@ when it changes what the operator should do.
   repeats the read; a final refusal has none. A warning or neutral fact is a `Banner`.
 - A settings save that fails is a row at the top of the page it was made on, until a later save works or
   the page changes. With Settings closed it is a toast.
-- A start whose answer never arrived is a row at the top of Start run: "Your last Person Lookup run may not
-  have started". Its Retry sends the same command again, so it cannot start a second run.
 - A failed refresh that keeps the loaded logs says "Couldn't refresh logs" under the run's title until the next good read.
 - Show one notice for one cause. When a part of a page shows its own failure, the page shows none.
 - Nothing carries a read-only tag. A control that cannot be used is dimmed, and keeps its accessible
