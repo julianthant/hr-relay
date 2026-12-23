@@ -6,6 +6,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, type ComponentPr
 import { ArrowDown, History, Paperclip, Plus, X } from "lucide-react";
 import { AssistantAttachments, AssistantReply, AssistantText, QueuedAssistantMessage } from "./assistant-thread.js";
 import { Button, FailureNotice, Skeleton } from '../../ds/ui.js';
+import { READ_ONLY_REASONS } from '../../state/dashboard-access-model.js';
 import type { ComposerDraftPort, ComposerValue } from './composer-model.js';
 import { ComposerInput } from './composer-input.js';
 import { useAssistantPanel, type AssistantConversationPort, type AssistantFile, type AssistantPorts } from './assistant-panel-model.js';
@@ -82,6 +83,7 @@ function turnNotices(served: Served, historyNotice: string | false | undefined, 
 
 function accountNotice({ accountAvailable, accountAction, accountRetry, accountNotice: sentence, readOnlyReason }: Served, onOpenSettings: ((section?: string, target?: string) => void) | undefined) {
   if (accountAvailable || accountAction === undefined) return null;
+  if (readOnlyReason === READ_ONLY_REASONS.sample) return <span className="sr-only">{sentence}</span>;
   const action = accountAction === 'retry' ? { label: 'Retry', onClick: accountRetry }
     : onOpenSettings && { label: readOnlyReason !== undefined ? 'View connection settings' : accountAction === 'sign-in' ? 'Sign in' : 'Open Settings', onClick: () => onOpenSettings('general', 'chatgpt.account') };
   return <FailureNotice className="mx-3 mb-2" sentence={sentence} action={action} />;

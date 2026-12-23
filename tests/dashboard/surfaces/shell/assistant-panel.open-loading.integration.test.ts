@@ -129,7 +129,7 @@ it("renders a served reply's bullets and bold parts as a list and strong text, a
 it("keeps the composer editable while showing the typing row", async () => {
   const actions: unknown[] = [];
   const served = { state: { draft: "", messages: [{ id: "m1", role: "operator" as const, text: "Hello" }], sequence: 1, turn: { state: "waiting" as const } }, canCompose: true, accountAvailable: true,
-    accountAction: "settings" as const, accountNotice: "", accountRetry() {}, accountHeading: "", models: undefined, chooseModel() {}, onAction: (action: unknown) => { actions.push(action); }, revision: "",
+    accountAction: "settings" as const, accountNotice: "", accountRetry() {}, models: undefined, chooseModel() {}, onAction: (action: unknown) => { actions.push(action); }, revision: "",
     confirmRefusal: undefined, forgetSession() {}, authorityKey: "", stageAttachment: async () => { throw new Error("unused"); }, statusText: "", footnote: "" };
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   try {
