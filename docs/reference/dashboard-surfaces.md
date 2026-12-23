@@ -740,7 +740,8 @@ without automatic retry or an erasure claim. While held, the same client cannot 
 or read protected Duo keys. Incomplete closure or an erasure refusal requiring restart tells the
 operator to quit Relay completely and reopen it. When a refused, failed or pending reply carries
 `deletionRecorded: true`, the message says that Relay tries to finish the deletion at the next start.
-An erasure refusal without it says that the account is not deleted. With `"unknown"`, the message says
+An erasure refusal without it says that the account is not deleted, or names the run whose Mark as failed
+record is damaged. With `"unknown"`, the message says
 that Relay could not finish or confirm the deletion.
 Reload checks the workspace through the ordinary startup read.
 The confirmation returns focus to the status or refusal when the erase button is disabled.
@@ -1275,7 +1276,11 @@ that startup is still pending the worker card reads Starting and no notice shows
 the Cancelled pill credits the operator only for their own cancel and otherwise shows Relay's reason
 (the profile logged out, a never-claimed run from a previous day was cancelled at startup, or a
 member's sign-in failed and no worker was left). Command-Q opens
-“Pause all and quit?” with Keep working and confirmation, without a run list. A pending quit shows a
+“Quit Relay?” with Keep working and confirmation, without a run list. If a Mark as failed record is damaged,
+the dialog names the run, says that Relay cannot open the workspace again until the record is repaired, and
+offers Keep working and Quit anyway. Keep working has the focus, and Escape keeps Relay open. The app window
+asks the same when the operator closes it. Quit anyway stops Relay without a clean close. In the app window the
+next Quit exits. A pending quit shows a
 banner until the runtime settles; no submit is interrupted. Unavailable authority disables controls,
 and unknown closure never becomes a completed pause or clean shutdown. Exact command recovery keeps
 the original targets and request identity. Interrupted runs open Rerun with unfinished steps selected.
@@ -1296,7 +1301,8 @@ provenance keeps resolution authority false. Check again uses the confirmed idle
 check with its exact worker and write target; unavailable workers disable table commands. A typed
 transaction number uses the existing exact-ID recheck and supplies only a read request. Retained
 evidence must match the original occurrence, descriptor, task implementation and closed recovery
-activity. Neither table resolution can grant authority while selectors remain unverified.
+activity. When only the implementation changed, the table is unavailable and Mark as failed
+remains available. Neither table resolution can grant authority while selectors remain unverified.
 
 ### Full dry-run preview presentation
 
@@ -1328,7 +1334,9 @@ clipboard failures, and ordinary folder controls without file effects.
 
 A clean installation opens the workspace directly. University credentials and Duo status live in
 **Settings → Account**. Old setup links open the current workspace when the server confirms access.
-Startup failures show the reason. A failed read offers **Reload**. Runtime start failure, incomplete
+Startup failures show the reason, including the run whose Mark as failed record is damaged. For that
+run they also say that the data is kept, that reopening does not help and that support must repair the
+record. A failed read offers **Reload**. Runtime start failure, incomplete
 closure, refused erasure and incomplete startup conversion require quitting Relay completely and
 reopening. If Relay reports multiple local workspace records, the operator can ask support to check
 which one to open.

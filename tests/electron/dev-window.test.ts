@@ -131,7 +131,7 @@ it("asks the server without a session, as sample data has none", async () => {
   await vi.waitFor(() => { expect(loadURL).toHaveBeenLastCalledWith(ORIGIN); });
   opened[0].emit("close", { preventDefault: vi.fn() });
   await vi.waitFor(() => { expect(app.exit).toHaveBeenCalledExactlyOnceWith(0); });
-  expect(session.fetch).toHaveBeenCalledExactlyOnceWith(`${ORIGIN}/api/v1/application-lifecycle`, { headers: {} });
+  expect(session.fetch).toHaveBeenCalledExactlyOnceWith(`${ORIGIN}/api/v1/application-lifecycle?quit=1`, { headers: {} });
   expect(question).not.toHaveBeenCalled();
 });
 

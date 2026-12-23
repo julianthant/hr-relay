@@ -6,7 +6,7 @@ import { it } from "vitest";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
-import { ApplicationLifecycleSchema } from "../../../src/models/dashboard/application-lifecycle.js";
+import { ApplicationLifecycleSchema, QuitCheckSchema, type QuitCheck } from "../../../src/models/dashboard/application-lifecycle.js";
 import { CommandRequestSchema, CommandResultSchema, type CommandRequest, type CommandResult } from "../../../src/rules/commands/commands.js";
 import { MOCK_WORKFLOW_COMPOSITION } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
 import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
@@ -18,7 +18,7 @@ Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} di
 
 const PAUSED_AT = "2026-08-03T00:00:00.000Z";
 
-async function mount(pause: "running" | "pause-pending" | "paused" = "running", day: typeof FIXTURE_DAY_WIRE = FIXTURE_DAY_WIRE) {
+async function mount(pause: "running" | "pause-pending" | "paused" = "running", day: typeof FIXTURE_DAY_WIRE = FIXTURE_DAY_WIRE, check?: QuitCheck | Error) {
   const { app } = createFixtureBff();
   const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
   let lifecycle = ApplicationLifecycleSchema.parse({ runtimeGeneration: 17, state: "ready", pause, update: "installer-unavailable",
@@ -28,6 +28,10 @@ async function mount(pause: "running" | "pause-pending" | "paused" = "running", 
   const reply = Promise.withResolvers<CommandResult>();
   const sent: CommandRequest[] = [];
   const client = { ...transport, applicationLifecycle: async () => lifecycle,
+    async quitCheck() {
+      if (check instanceof Error) throw check;
+      return check ?? lifecycle;
+    },
     subscribeDay(input: Parameters<typeof transport.subscribeDay>[0]) {
       input.onDay(day); input.onState({ state: "live" }); return { select() {}, close() {} };
     },
@@ -121,5 +125,35 @@ it("quit stays disabled while a pause is pending", async () => {
   try {
     await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "q", metaKey: true, cancelable: true })));
     assert.equal(f.button("Quit").disabled, true);
+  } finally { await f.close(); }
+});
+
+it("quit says that the saves could not be checked and stays disabled", async () => {
+  const f = await mount("running", FIXTURE_DAY_WIRE, new Error("Synthetic quit check refusal"));
+  try {
+    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "q", metaKey: true, cancelable: true })));
+    assert.equal(document.querySelector('[role="dialog"] [role="alert"]')?.textContent, "Could not check the saves");
+    assert.equal(f.button("Quit").disabled, true);
+  } finally { await f.close(); }
+});
+
+it("quit names the run whose Mark as failed record is damaged and quits only on Quit anyway", async () => {
+  const runId = "00000000-0000-4000-8000-000000000099";
+  const f = await mount("running", FIXTURE_DAY_WIRE, QuitCheckSchema.parse({ unreadableWriteRunId: runId }));
+  const askToQuit = () => act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "q", metaKey: true, cancelable: true })));
+  try {
+    await askToQuit();
+    assert.equal(document.querySelector('[role="dialog"] [role="alert"]')?.textContent,
+      `Could not quit: the Mark as failed record for run ${runId} is damaged. If you quit, Relay cannot open this workspace again until the record is repaired.`);
+    assert.equal(document.activeElement === f.button("Keep working"), true);
+    await act(async () => f.button("Keep working").click());
+    assert.equal(document.querySelector('[role="dialog"]') === null, true);
+    await askToQuit();
+    await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    assert.equal(document.querySelector('[role="dialog"]') === null, true);
+    assert.equal(f.sent.length, 0);
+    await askToQuit();
+    await act(async () => f.button("Quit anyway").click());
+    assert.deepEqual(f.sent.map(request => request.type), ["pause-all-and-quit"]);
   } finally { await f.close(); }
 });
