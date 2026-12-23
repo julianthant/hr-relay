@@ -29,8 +29,8 @@ const Wire = AssistantInferenceRequestSchema.safeExtend({ store: z.literal(false
 type Step = string | ((body: z.infer<typeof Wire>, signal: AbortSignal | null | undefined) => string | ReadableStream<Uint8Array>);
 type TurnSessions = NonNullable<ReturnType<AssistantM1ServiceOptions["tools"]>["sessions"]>;
 export type AssistantM1Sessions = Pick<TurnSessions, "start"> & Readonly<{ forTurn?: (approvalMode: AssistantApprovalMode) => TurnSessions }>;
-const turnSessions = ({ start, forTurn }: AssistantM1Sessions, approvalMode: AssistantApprovalMode): TurnSessions =>
-  forTurn?.(approvalMode) ?? { start, fullAccessHeld: () => true };
+const turnSessions = (offered: AssistantM1Sessions | undefined, approvalMode: AssistantApprovalMode): { sessions?: TurnSessions } =>
+  offered === undefined ? {} : { sessions: offered.forTurn?.(approvalMode) ?? { start: offered.start, fullAccessHeld: () => true } };
 
 function scriptedProvider(account: Awaited<ReturnType<typeof chatGptFixture>>) {
   let catalogs = 0, onPost: (() => void) | undefined;
@@ -113,8 +113,7 @@ export async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFa
   const timestamp = account.clock.now().toISOString(), storage = assistantM1HistoryFixture({ now: timestamp, acceptedAt: timestamp, profileId: account.admission.profileBinding.profileId });
   const debug = debugUsage(account), access = switchableAccount(account), tokens = new Set<string>();
   let current = true, profileId = storage.profileId(), personLabel = `Person ${EXECUTOR_EID}`, onBindings: (() => void | Promise<void>) | undefined;
-  let effort: AssistantModelPreference["effort"] = "medium";
-  let editTool: AssistantChangeTool | undefined;
+  let effort: AssistantModelPreference["effort"] = "medium", editTool: AssistantChangeTool | undefined;
   let sessions: AssistantM1Sessions | undefined, sessionTools = false, typed = typedProposalFixture(storage, timestamp);
   let tools = 0, facts = 0, refuseTool = false, failIssue = false, onAnswer: (() => void) | undefined;
   const { history, failHistory, leaveFilesOut } = faultableHistory(storage);
@@ -136,8 +135,8 @@ export async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFa
       return { preference, assertCurrent() { if (!current || preference.effort !== effort) throw new Error("model changed"); } };
     },
     facts: () => { facts++; return fixtureFacts ?? assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => ["person-lookup", "separations"].includes(descriptor.id))); }, runReferenceLabel: () => "Lookup",
-    tools: approvalMode => ({ plugins: [{ domain: "fixture", tools: [tool, ...(editTool === undefined ? [] : [editTool])] }, typed.owner.plugin, ...(sessionTools ? [sessionsPlugin()] : [])],
-      ...(sessions === undefined ? {} : { sessions: turnSessions(sessions, approvalMode) }), bindings(table) {
+    tools: mode => ({ plugins: [{ domain: "fixture", tools: editTool ? [tool, editTool] : [tool] }, typed.owner.plugin, ...(sessionTools ? [sessionsPlugin()] : [])],
+      ...turnSessions(sessions, mode), bindings(table) {
       const held = onBindings?.(), collect = () => [...tokens].map(token => assistantPersonBinding(table, token, row));
       return held === undefined ? collect() : held.then(collect);
     } }),
