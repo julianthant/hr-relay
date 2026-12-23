@@ -83,3 +83,23 @@ it("a newer Back press revokes the guard callback of the earlier one", async () 
   await act(async () => history.confirm());
   assert.deepEqual(history.go.mock.calls,[[1],[2]], "the earlier target is not replayed");
 });
+it("names the entry that is left before it adds the next one", async () => {
+  const history = await mountHistory();
+  const replaced = vi.spyOn(window.history, "replaceState");
+  const pushed = vi.spyOn(window.history, "pushState");
+  await act(async () => {
+    history.navigate({ start: false, view: { workflow: "first" } }, "replace");
+    history.navigate({ start: false, view: { workflow: "second" } });
+  });
+  assert.match(decodeURIComponent(String(replaced.mock.calls.at(-1)?.[2])), /"workflow":"first"/u);
+  assert.equal(pushed.mock.calls.length, 1);
+  assert.match(decodeURIComponent(String(pushed.mock.calls[0]?.[2])), /"workflow":"second"/u);
+});
+it("keeps the workflow on screen when Back reaches an entry that names none", async () => {
+  const history = await mountHistory();
+  await act(async () => history.navigate({ start: false, view: { workflow: "first" } }));
+  await history.pop(1, "?day=2026-08-02");
+  assert.equal(history.target()?.route.view?.workflow, "first");
+  assert.equal(new URLSearchParams(location.search).get("day"), "2026-08-02");
+  assert.match(decodeURIComponent(location.search), /"workflow":"first"/u);
+});
