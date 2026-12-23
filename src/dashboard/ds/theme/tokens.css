@@ -1,8 +1,3 @@
-/* Ported from legacy hr-automation@793abe1f8265f3213ffe8a80d6cfd9860a32a1dc,
-   src/dashboard/components/dev/rebuild-demo/ds/tokens.css */
-/* REBUILD DASHBOARD — DESIGN TOKENS
-   The single source of every color, size, radius, shadow, focus ring and */
-
 @font-face {
   font-family: "Relay Title";
   font-weight: 600;
@@ -10,8 +5,7 @@
 }
 
 :root {
-  --ds-sidebar-width: 232px; /* Settings sidebar and workflow rail: one width, never shrinks */
-  --ds-layer-bar: 20;
+  --ds-sidebar-width: 232px;
   --ds-layer-assistant: 25;
   --ds-layer-rail: 28;
   --ds-layer-launcher: 29;
@@ -22,206 +16,27 @@
   --ds-layer-toast-card: 1000;
   --ds-sheet-contrast-light: #ffffff;
   --ds-sheet-contrast-dark: #171717;
-  /* Desktop canvas; smaller browser windows scroll this geometry. */
   --ds-w-desktop-min: 1024px;
   --ds-h-desktop-min: 720px;
-  /* SURFACE — the elevation ladder, darkest (page) to lightest (raised).
-   Depth in this product comes from surface + hairline border, never from */
-  /* Pickers, soft buttons and fields: Codex steps measured on a card (dark: fill +6, edge +22, hover one step up), as foreground overlays so they hold on any surface. */
-  --ds-soft-bg: color-mix(in srgb, var(--ds-fg) 5%, transparent); /* borderless soft buttons: +10 on a dark panel, hover +16 */
-  --ds-soft-bg-hover: color-mix(in srgb, var(--ds-fg) 8%, transparent);
-  --ds-soft-border: color-mix(in srgb, var(--ds-fg) 9%, transparent);
-  --ds-picker-bg: color-mix(in srgb, var(--ds-fg) 3%, transparent); /* pickers and bordered buttons: the Codex +6 */
-  --ds-picker-bg-hover: color-mix(in srgb, var(--ds-fg) 6%, transparent);
-  --ds-field-focus-edge: color-mix(in srgb, var(--ds-fg) 55%, transparent); /* text fields: no ring, the edge steps up */
-  --ds-surface-page: var(--ui-canvas); /* app background, behind everything */
-  --ds-surface-1: var(--ui-panel); /* panels, cards, bars — the default plane */
-  --ds-surface-2: var(--ui-table); /* inset wells, table headers, code blocks */
-  --ds-surface-3: var(--ui-hover); /* hover / pressed / selected fill */
-  --ds-surface-overlay: var(--ui-field); /* dialogs, drawers, menus, tooltips */
-  --ds-surface-scrim: color-mix(in srgb, hsl(0 0% 0%) 66%, transparent);
-  --ds-dialog-bg: var(--ds-surface-overlay); /* every dialog card: a step lighter than the page */
-  --ds-dialog-field-bg: var(--ds-dialog-bg); /* a text field inside a dialog, close to the card */
-  --ds-button-off-bg: color-mix(in srgb, var(--ds-fg) 40%, var(--ds-dialog-bg)); /* a dialog's confirm while there is nothing to save */
-  --ds-button-off-fg: var(--ds-dialog-bg);
-  /* SELECTION — one shade off the card it sits on, and no more. It mixes toward
-   the FOREGROUND rather than the accent, which keeps it hueless on either */
-  --ds-surface-selected: color-mix(in srgb, var(--ds-fg) 8%, var(--ds-surface-1));
-  --ds-surface-disabled: color-mix(in srgb, var(--muted) 60%, transparent);
-
-  /* THE RECESSED PLANE — the ONE treatment for "this sits back from the card".
-   TWO SHAPES ON ONE PLANE: */
-  --ds-recess-bg: var(--ds-surface-2);
-  --ds-recess-fg: var(--ds-fg-secondary);
-  --ds-recess-fg-quiet: var(--ds-fg-muted);
-  --ds-recess-border: var(--ds-border);
-
-  /* THE PAPER PLANE — the ONE place in this product that is not a UI surface.
-   A scanned page rendered inside the capture viewer is a DOCUMENT: ink on */
-  --ds-paper-bg: oklch(0.97 0.006 85);
-  --ds-paper-fg: oklch(0.22 0.008 85);
-  --ds-paper-fg-quiet: oklch(0.46 0.008 85);
-  --ds-paper-rule: oklch(0.82 0.008 85);
-
-  /* BORDER — one hairline weight for structure; strength carries meaning. */
-  --ds-border-subtle: color-mix(in srgb, var(--border) 55%, transparent);
-  --ds-border: var(--border); /* the default 1px separator */
-  --ds-border-strong: var(--input); /* input outlines, resting controls */
-  --ds-border-loud: color-mix(in srgb, var(--foreground) 22%, transparent);
-  /* The outline that IDENTIFIES a control (input, select, checkbox, switch).
-   WCAG 1.4.11 wants 3:1 for that; a decorative separator does not need it, */
-  --ds-control-border: color-mix(in srgb, var(--foreground) 38%, transparent);
-  --ds-border-w: 1px; /* structure */
-  --ds-border-w-emphasis: 2px; /* selection, active tab underline */
-  --ds-border-w-rail: 3px; /* the left rail marker on nav/attention rows */
-
-  /* FOREGROUND — four steps of text emphasis. If you need a fifth, you are
-   saying too much in one place. */
-  --ds-fg: var(--foreground); /* primary text, values, names */
-  --ds-fg-secondary: var(--secondary-foreground); /* supporting text */
-  --ds-fg-muted: var(--muted-foreground); /* labels, meta, units */
-  --ds-fg-faint: var(--muted-foreground);
-  --ds-fg-inverse: var(--primary-foreground); /* on a solid accent fill */
-  --ds-fg-link: var(--info);
-
-  /* CONTROL — buttons, inputs, toggles. `accent` is the product's near-white
-   primary; `danger` is the only chromatic action color. */
-  --ds-control-bg: var(--secondary);
-  --ds-control-bg-hover: var(--accent);
-  --ds-control-bg-active: color-mix(in srgb, var(--accent) 70%, var(--background));
-  --ds-control-fg: var(--foreground);
-
-  --ds-accent: var(--ui-info); /* the one blue: main action and selection */
-  --ds-accent-mark: var(--primary); /* the raw swatch — bars, dots, fills */
-  --ds-accent-fg: var(--ui-canvas);
-  --ds-accent-hover: color-mix(in srgb, var(--ui-info) 88%, var(--ui-primary));
-  --ds-accent-quiet: color-mix(in srgb, var(--ui-info) 12%, transparent);
-
-  /* BRAND — the launch CTA (`Start run`) is a primary: the same blue and hover. */
-  --ds-brand-solid-bg: var(--ds-accent);
-  --ds-brand-solid-fg: var(--ds-accent-fg);
-  --ds-brand-solid-hover: var(--ds-accent-hover);
-
-  --ds-danger: var(--destructive); /* danger as TEXT */
-  --ds-danger-solid: var(--destructive); /* danger as a solid FILL */
-  --ds-danger-fg: hsl(0 65% 8%); /* dark ink on the dark theme's bright red */
-  --ds-danger-quiet: color-mix(in srgb, var(--destructive) 12%, transparent);
-  --ds-danger-border: color-mix(in srgb, var(--destructive) 45%, transparent);
-
-  /* STATUS — the eight load-bearing queue statuses.
-   Color is never the only signal. Each status also owns a distinct ICON, */
-
-  /* 1 — Waiting on you (LOUD: solid fill, dark ink) */
-  --ds-status-waiting-fg: var(--warning);
-  --ds-status-waiting-mark: var(--warning);
-  --ds-status-waiting-bg: color-mix(in srgb, var(--warning) 14%, transparent);
-  --ds-status-waiting-border: color-mix(in srgb, var(--warning) 55%, transparent);
-  --ds-status-waiting-solid-bg: var(--warning);
-  --ds-status-waiting-solid-fg: hsl(38 62% 8%);
-
-  /* 2 — Failed (LOUD: solid fill, dark ink) */
-  --ds-status-failed-fg: var(--destructive);
-  --ds-status-failed-mark: var(--destructive);
-  --ds-status-failed-bg: color-mix(in srgb, var(--destructive) 14%, transparent);
-  --ds-status-failed-border: color-mix(in srgb, var(--destructive) 55%, transparent);
-  --ds-status-failed-solid-bg: var(--destructive);
-  --ds-status-failed-solid-fg: var(--ds-danger-fg);
-
-  /* 3 — Write parked (tint + a DASHED border no other status uses) */
-  --ds-status-parked-fg: var(--warning);
-  --ds-status-parked-mark: var(--warning);
-  --ds-status-parked-bg: color-mix(in srgb, var(--warning) 13%, transparent);
-  --ds-status-parked-border: color-mix(in srgb, var(--warning) 60%, transparent);
-
-  /* 4 — Done with warnings (amber icon, muted label — FYI, not a demand) */
-  --ds-status-done-warnings-fg: var(--warning);
-  --ds-status-done-warnings-mark: var(--warning);
-  --ds-status-done-warnings-bg: color-mix(in srgb, var(--warning) 9%, transparent);
-  --ds-status-done-warnings-border: color-mix(in srgb, var(--warning) 30%, transparent);
-
-  /* 5 — Running (NEUTRAL: the only status whose icon moves, and the only
-   differentiator it needs. It is the most common status on screen, so a */
-  --ds-status-running-fg: var(--ds-fg-muted);
-  --ds-status-running-mark: var(--ds-fg-muted);
-  --ds-status-running-bg: color-mix(in srgb, var(--foreground) 6%, transparent);
-  --ds-status-running-border: color-mix(in srgb, var(--foreground) 18%, transparent);
-
-  /* 6 — Queued (outline only: no fill = nothing has happened yet) */
-  --ds-status-queued-fg: var(--ds-fg-muted);
-  --ds-status-queued-mark: var(--ds-fg-muted);
-  --ds-status-queued-bg: transparent;
-  --ds-status-queued-border: color-mix(in srgb, var(--muted-foreground) 45%, transparent);
-
-  /* 7 — Cancelled (solid gray pill like Done; NOT amber, NOT red —
-         a deliberate stop is neither a warning nor a failure) */
-  --ds-status-cancelled-fg: var(--ds-fg-muted);
-  --ds-status-cancelled-mark: var(--ds-fg-muted);
-  --ds-status-cancelled-bg: color-mix(in srgb, var(--ds-fg-muted) 14%, transparent);
-  --ds-status-cancelled-border: color-mix(in srgb, var(--ds-fg-muted) 40%, transparent);
-  --ds-status-cancelled-solid-bg: #737373;
-  --ds-status-cancelled-solid-fg: #fafafa;
-
-  /* 8 — Verified done (ghost: green icon, muted label, no chrome at all) */
-  /* 8 — Done (solid green fill, dark ink — same shape as Waiting on you /
-          Failed, quieter hue. The word belongs in a filled pill.) */
-  --ds-status-verified-done-fg: var(--success);
-  --ds-status-verified-done-mark: var(--success);
-  --ds-status-verified-done-bg: color-mix(in srgb, var(--success) 14%, transparent);
-  --ds-status-verified-done-border: color-mix(in srgb, var(--success) 40%, transparent);
-  --ds-status-verified-done-solid-bg: var(--success);
-  --ds-status-verified-done-solid-fg: hsl(152 55% 8%);
-
-  /* Neutral/informational accents reused by Banner, Chip and the log surfaces */
-  --ds-info-fg: var(--info);
-  --ds-info-mark: var(--info);
-  --ds-info-bg: color-mix(in srgb, var(--info) 12%, transparent);
-  --ds-info-border: color-mix(in srgb, var(--info) 40%, transparent);
-  /* Solid info fill — the product-level launch CTA (queue `Start a run`). Info blue is the interactive hue on Graphite Warm; amber `--ds-accent-mark` stays */
-  --ds-info-solid-bg: var(--info);
-  --ds-info-solid-fg: var(--info-foreground);
-  --ds-info-solid-hover: color-mix(in srgb, var(--info) 88%, hsl(0 0% 100%));
-  --ds-success-fg: var(--success);
-  --ds-success-mark: var(--success);
-  --ds-success-bg: color-mix(in srgb, var(--success) 12%, transparent);
-  --ds-success-border: color-mix(in srgb, var(--success) 38%, transparent);
-
-  /* REHEARSAL — a run that read every system and wrote to none.
-   The one hue no status owns, because a rehearsal is not a status: a dry run */
-  --ds-rehearsal-fg: var(--ds-fg-muted);
-  --ds-rehearsal-mark: var(--ds-fg-muted);
-  --ds-rehearsal-bg: transparent;
-  --ds-rehearsal-border: transparent;
-
-  /* DIRECTION — which way a value moved. ONE axis, TWO tones.
-   This is a deliberate, narrow exception to the "one accent + four semantic */
-  --ds-read-fg: #38bdf8;
-  --ds-read-mark: #38bdf8;
-  --ds-read-bg: color-mix(in srgb, #38bdf8 12%, transparent);
-  --ds-read-border: color-mix(in srgb, #38bdf8 36%, transparent);
-  --ds-write-fg: #c4b5fd;
-  --ds-write-mark: #a78bfa;
-  --ds-write-bg: color-mix(in srgb, #a78bfa 14%, transparent);
-  --ds-write-border: color-mix(in srgb, #a78bfa 40%, transparent);
-
-  /* TYPE — a seven-step scale. Half-pixel drift is what makes twenty
-   surfaces look like twenty products. These are the only sizes. */
+  --ds-border-w: 1px;
+  --ds-border-w-emphasis: 2px;
+  --ds-border-w-rail: 3px;
   --ds-font-sans: var(--font-sans);
   --ds-font-title: "Relay Title", var(--font-sans);
   --ds-font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-
-  --ds-text-micro: 10px; /* count badges, kbd, uppercase group labels */
+  --ds-text-micro: 10px;
   --ds-lh-micro: 13px;
-  --ds-text-meta: 11px; /* timestamps, trace ids, footers, chips */
+  --ds-text-meta: 11px;
   --ds-lh-meta: 15px;
-  --ds-text-body: 12px; /* the dense default — table cells, log lines */
+  --ds-text-body: 12px;
   --ds-lh-body: 16px;
-  --ds-text-ui: 13px; /* control labels, row titles, nav — the UI default */
+  --ds-text-ui: 13px;
   --ds-lh-ui: 18px;
-  --ds-text-title: 14px; /* panel + card titles */
+  --ds-text-title: 14px;
   --ds-lh-title: 20px;
-  --ds-text-section: 16px; /* dialog titles, page section heads */
+  --ds-text-section: 16px;
   --ds-lh-section: 22px;
-  --ds-text-display: 20px; /* the one big number on a summary surface */
+  --ds-text-display: 20px;
   --ds-lh-display: 26px;
   --ds-text-body-page: var(--ds-text-display);
   --ds-lh-body-page: var(--ds-lh-display);
@@ -239,17 +54,12 @@
   --ds-size-body-choice: 16px;
   --ds-space-body-copy-gap: var(--ds-row-gap);
   --ds-radius-body-control: 8px;
-  /* ROWS — the one default size for card rows and data-table rows. Two-line row 60px, one-line 52px, table head 32px. */
   --ds-row-pad-x: 16px;
-  --ds-row-pad-y: 11px; /* a row with a grey line */
-  --ds-row-pad-y-1: 8px; /* a one-line row */
+  --ds-row-pad-y: 11px;
+  --ds-row-pad-y-1: 8px;
   --ds-row-h-1: 44px;
   --ds-row-h-2: 60px;
-  --ds-menu-fg: color-mix(in srgb, var(--ui-primary) 90%, #fff); /* menu item text: a touch dimmer than primary */
-  --ds-fg-list: color-mix(in srgb, var(--ui-primary) 85%, var(--ui-canvas)); /* sidebar and list text, a step under primary (Codex rows 196 on 19) */
-  --ds-sidebar-fg: color-mix(in srgb, var(--ui-primary) 85%, var(--ui-canvas)); /* sidebar text: workflow rail rows, notification titles (Codex 197) */
-  --ds-card-bg: var(--ui-panel); /* light: the page fill, the card is drawn by its border */
-  --ds-menu-item-h: 28px; /* one-line menu item; a two-line item grows to fit */
+  --ds-menu-item-h: 28px;
   --ds-row-head-h: 32px;
   --ds-row-heading: 16px;
   --ds-row-heading-lh: 22px;
@@ -260,7 +70,6 @@
   --ds-row-gap: 2px;
   --ds-row-radius: 16px;
   --ds-row-control-h: 28px;
-  --ds-toolbar-control-h: 32px; /* a search field; the filter dropdowns beside it stay 28px */
   --ds-radius-body-group: var(--ds-row-radius);
   --ds-radius-body-dialog: 16px;
   --ds-w-body-switch: 40px;
@@ -268,23 +77,14 @@
   --ds-size-body-switch-thumb: 18px;
   --ds-body-switch-thumb-off-x: 2px;
   --ds-body-switch-thumb-on-x: 18px;
-
-  --ds-tracking-caps: 0; /* group labels carry no tracking */
-  --ds-tracking-tight: -0.006em; /* section/display sizes only */
-
-  /* SPACE — an 8px rhythm with 2/4/6 available for dense interiors.
-   Gaps inside a control: hair/tight. Between controls: snug/base. */
+  --ds-tracking-caps: 0;
+  --ds-tracking-tight: -0.006em;
   --ds-space-hair: 2px;
   --ds-space-tight: 4px;
   --ds-space-snug: 6px;
   --ds-space-base: 8px;
   --ds-space-cozy: 12px;
-  --ds-queue-info-bg: color-mix(in srgb, var(--ui-info) 12%, transparent);
-  --ds-queue-info-border: color-mix(in srgb, var(--ui-info) 28%, transparent);
-  --ds-queue-danger-bg: color-mix(in srgb, var(--ui-danger) 12%, transparent);
-  --ds-queue-danger-border: color-mix(in srgb, var(--ui-danger) 28%, transparent);
   --ds-space-queue-top: 12px;
-  --ds-tracking-brand: 0.035em;
   --ds-w-queue-counter: 30px;
   --ds-h-queue-member-head: 28px;
   --ds-h-queue-member-line: 29px;
@@ -296,234 +96,79 @@
   --ds-space-heading-description: 4px;
   --ds-space-heading-content: 12px;
   --ds-space-page-heading-content: 24px;
+  --ds-settings-section-gap: 48px;
+  --ds-settings-card-gap: 40px;
   --ds-settings-title: 28px;
   --ds-settings-title-lh: 34px;
   --ds-settings-heading-content: 40px;
   --ds-w-body-content: 828px;
-  --ds-w-body-performance: 1090px;
   --ds-w-body-control-standard: 237px;
   --ds-w-body-control-medium: 288px;
   --ds-w-body-control-wide: 378px;
   --ds-w-body-unit: 148px;
   --ds-w-body-control: 280px;
-  --ds-w-body-catalog-rail: 228px;
-  --ds-w-body-catalog-label: 104px;
-  --ds-h-body-catalog-search: 36px;
-  --ds-h-body-catalog-min: 500px;
-  --ds-h-settings-nav-row: 32px;
-  --ds-radius-settings-nav: 10px;
-  --ds-lh-settings-sidebar-title: 28px;
-  --ds-space-body-catalog-record: 24px;
-  --ds-space-body-catalog-option-gap: 6px;
-  --ds-space-body-catalog-search-gap: 8px;
-  --ds-space-body-catalog-group-top: 16px;
-  --ds-space-body-catalog-group-inline: 8px;
-  --ds-space-body-catalog-row-gap: 12px;
-  --ds-space-body-catalog-row-block: 8px;
-  --ds-space-body-catalog-title-bottom: 6px;
-  --ds-space-body-catalog-section-gap: 24px;
-  --ds-text-body-catalog-small: 11px;
   --ds-space-body-group-inline: var(--ds-row-pad-x);
   --ds-space-body-section-gap: 32px;
-  --ds-space-body-section-heading-gap: 8px;
-  --ds-space-body-caption-gap: 8px;
   --ds-space-body-toolbar-inline: 8px;
   --ds-text-body-caption: 13px;
   --ds-lh-body-caption: 18px;
-  /* THE SHELL'S LEFT AND RIGHT EDGE — Top Bar, Queue Toolbar, and the panel
-   region all hang off this one inset, so the three bands' content starts on */
   --ds-shell-inset: var(--ds-space-cozy);
-
-  /* SIZE — control + chrome heights. A dense operations tool lives or dies
-   on consistent row rhythm; these are the only heights. */
-  --ds-h-xs: 20px; /* inline chips, count badges */
-  --ds-h-sm: 24px; /* toolbar icon buttons, table row controls */
-  --ds-h-md: 28px; /* the default control height */
-  --ds-h-lg: 32px; /* primary dialog actions, search fields */
-  --ds-h-row: 32px; /* one queue/table row */
-  --ds-h-bar: 36px; /* status bar, panel toolbar */
+  --ds-h-xs: 20px;
+  --ds-h-sm: 24px;
+  --ds-h-md: 28px;
+  --ds-h-lg: 32px;
+  --ds-h-row: 32px;
+  --ds-h-bar: 36px;
   --ds-w-switch: 40px;
   --ds-h-switch: 24px;
   --ds-switch-thumb-off-x: 2px;
   --ds-switch-thumb-on-x: 18px;
   --ds-size-switch-thumb: 18px;
-  /* EVERY control in the queue's action bar is this tall — the launcher, the
-   run starter, the eight status pills, the two composites' container, the */
   --ds-h-toolbar: var(--ds-h-lg);
-  --ds-h-topbar: 44px; /* the app top bar */
-  /* The Session Card's micro step pipeline. It is a RESERVED band, not a
-   measured one: every card gives the bar the same slot whether or not it */
+  --ds-h-topbar: 44px;
   --ds-h-micro-pipeline: 8px;
-  /* The run timeline's track. 10px, not 8: a not-yet-reached segment is drawn
-   as an OUTLINE with a transparent fill, and at 8px a 1px outline top and */
-  --ds-h-timeline-bar: 10px;
-  /* The evidence lightbox's capture STAGE. Tall enough that a letter page,
-   fitted contain-style into the column, reads as the subject — not a stamp */
-  --ds-h-capture-box: 58vh;
-  --ds-w-operation-capture: 460px;
-  --ds-w-operation-time: 64px;
-  --ds-w-operation-label: 120px;
-  /* the thumbnail strip along the capture column's bottom — tall enough that
-     a page facsimile reads as a preview, not a labelled chip with a camera */
-  --ds-h-capture-thumb: 72px;
-  /* The source-page stage when Review stacks below its extracted fields. At
-   the side-by-side rung the grid gives it the full remaining panel height; */
-  --ds-h-review-page-min: 420px;
-
-  /* the Run Modal's spreadsheet arm: tall enough to read as the stage's one
-     act, short enough that the dialog does not outgrow a 1024x768 viewport */
-  --ds-h-dialog-dropzone: 208px;
-
-  /* ONE MEMBER LINE, and the two wells built out of it.
-   The well is a WHOLE NUMBER OF LINES, always: a partially painted row is */
   --ds-h-member-line: 28px;
-  --ds-h-member-well: calc(5 * var(--ds-h-member-line) + 4 * var(--ds-border-w));
   --ds-h-member-well-open: calc(20 * var(--ds-h-member-line) + 19 * var(--ds-border-w));
-  /* NO TOKEN FOR THE DECISION NOTICE'S BAND. The notice hangs off its panel's
-   bottom-LEFT and the toast stack off the viewport's bottom-right, so the two */
-  /* The two FIXED columns of a member line, in the well and in the drill-in.
-   They are fixed so the names down the left and the EIDs down the right land */
   --ds-w-member-detail: 104px;
-  --ds-w-member-eid: 64px;
-  /* The ARCHIVE's fixed columns. They are tokens rather than literals in a
-   `<colgroup>` because the bump SECTION HEADER lays its own facts on the same */
-  --ds-w-archive-status: 132px;
-  --ds-w-archive-trace: 148px;
-  --ds-w-archive-search: 280px;
-  --ds-w-archive-filter: 68px;
-  --ds-h-archive-choice: 160px;
-  --ds-archive-current-bg: color-mix(in srgb, var(--ds-accent-mark) 8%, var(--ds-surface-1));
-  --ds-archive-current-border: color-mix(in srgb, var(--ds-accent-mark) 24%, var(--ds-border));
-  /* Wide enough for `Jul 20, 9:02 AM` plus cell padding — narrower cuts the
-     meridian to `A…` and makes a 24h-looking bulk clock read as a second format. */
-  --ds-w-archive-when: 152px;
-  /* `RAN FOR` (caps) + sort glyph + count badge — 76 forced the header onto two
-     lines. */
-  --ds-w-archive-duration: 104px;
-  /* The sweep head's own height, and it is DECLARED rather than left to its
-   content because the archive table is windowed: the spacer rows that stand */
-  --ds-h-archive-sweep: 52px;
-  /* The bump header is six real `<td>`s on the `<colgroup>` above, so it has
-     no widths of its own to keep in sync with the tracks it names. */
-  /* A queue row's HANGING INDENT — the leading column its status tick sits in,
-   and the left edge every line under the title aligns to. It is a real grid */
-  --ds-w-row-indent: 18px;
-  /* Declared width cap for queue redirect chips. No consumer reads it today:
-   chips fill and wrap in the band instead of truncating at half the title */
-  --ds-w-row-link-max: calc(50% - var(--ds-w-row-indent) / 2 - var(--ds-space-cozy));
-  --ds-w-rail: 280px; /* the workflow rail */
-  /* The queue and the run's CONTEXT RAIL are equal resting side panels. 376px
-   leaves the centre log panel as the largest column at every three-panel */
+  --ds-w-rail: 280px;
   --ds-w-side-panel: 376px;
-  --ds-w-queue-column: 360px; /* the smallest width where a running card's footer (clock, #n, run id, 1h 59m 59s, pause, cancel) fits one line; 336px below 1100px */
-  --ds-w-context-rail: var(--ds-w-side-panel);
-  /* The rail while the Data surface is being EDITED in it. 376px reads a
-   ledger fine but is tight to type a date into once the row carries a label, */
-  --ds-w-context-rail-wide: 520px;
-  --ds-w-context-spine: 34px;
-  /* THE READING MEASURE of a reference surface. The workflow explorer and the
-   UI catalog are read, not operated: their content is a rail of node ids */
-  --ds-w-explorer-measure: 1120px;
-  /* Popover widths. A popover explains ONE thing; if it needs to be wider than
-     `lg` it is a Dialog or a panel section, not a popover. */
+  --ds-w-queue-column: 360px;
   --ds-w-popover-sm: 240px;
   --ds-w-popover-md: 300px;
   --ds-w-popover-lg: 380px;
-  /* A context menu's FLOOR. It holds verbs, so it is narrow — but it must not
-   be narrower than its own longest verb or the menu re-flows around whichever */
   --ds-w-menu: 216px;
-  --ds-worker-card-bg: color-mix(in srgb, var(--ds-fg) 3%, var(--ui-panel)); /* a worker card is its own surface one step above the Sessions panel, with no edge */
-  --ds-worker-chip-bg: color-mix(in srgb, var(--ds-fg) 6%, var(--ui-panel)); /* its system chips sit one step further */
-  --ds-w-session-card: 290px; /* one worker card in the Session Panel drawer */
-  /* One cell of a wrapping CHIP ROW. Chips carry facts of wildly different
-   lengths, so a plain `flex-wrap` leaves every line ending somewhere else and */
+  --ds-w-session-card: 290px;
   --ds-w-chip-cell: 148px;
-  /* The same idea at the density a Session Card runs at: `ucpath 1/1` is a
-   third the width of a queue fact, and a 148px track would leave one chip a */
-  --ds-w-capacity-cell: 76px;
-  /* THE SHAPE OF A PAGE. US Letter is 612 × 792 pt — measured from the real
-   packet the OCR fixtures are built on (`data/documents/single-oath.pdf`), */
-  --ds-aspect-page: 612 / 792;
-  /* The evidence list thumbnail SLOT. Fixed width + fixed height so every
-   row's label starts on the same x — a portrait page and a landscape */
-  --ds-h-evidence-thumb: 44px;
-  --ds-w-evidence-thumb: 72px;
-  /* ONE EVIDENCE ROW, and the well built out of it — the same construction as
-   the member well, and for the same reason: a list that CLIPS must clip on a */
-  --ds-h-evidence-row: calc(var(--ds-h-evidence-thumb) + 2 * var(--ds-space-snug));
-  --ds-h-evidence-well: calc(4 * var(--ds-h-evidence-row) + 3 * var(--ds-border-w));
-
-  /* RADIUS — derived from the product's --radius (8px) so the shipped corner
-   language has one source. */
   --ds-radius-xs: 3px;
-  --ds-radius-sm: calc(var(--radius) - 4px); /* 4px — chips, badges */
-  --ds-radius-md: calc(var(--radius) - 2px); /* 6px — buttons, inputs, rows */
-  --ds-radius-lg: var(--radius); /* 8px — cards, panels */
-  --ds-radius-xl: calc(var(--radius) + 4px); /* 12px — dialogs, drawers */
-  --ds-radius-search: calc(var(--radius) + 4px);
-  --ds-radius-dialog: 20px; /* every dialog: soft card, no border */
+  --ds-radius-sm: calc(var(--radius) - 4px);
+  --ds-radius-md: calc(var(--radius) - 2px);
+  --ds-radius-lg: var(--radius);
+  --ds-radius-xl: calc(var(--radius) + 4px);
+  --ds-radius-dialog: 20px;
   --ds-dialog-title-size: 20px;
   --ds-dialog-title-lh: 28px;
-  --ds-dialog-pad: var(--ds-space-section); /* 24px: header, body and footer inset */
-  --ds-dialog-header-pb: var(--ds-space-cozy); /* header, body and footer gaps; the small dialog narrows them */
+  --ds-dialog-pad: var(--ds-space-section);
+  --ds-dialog-header-pb: var(--ds-space-cozy);
   --ds-dialog-body-pt: var(--ds-space-cozy);
   --ds-dialog-body-pb: var(--ds-space-cozy);
   --ds-dialog-footer-pt: var(--ds-space-cozy);
   --ds-dialog-footer-gap: var(--ds-space-base);
   --ds-radius-pill: 9999px;
-
-  /* ELEVATION — three steps, and only floating things get them.
-   0 = flat (border only). Most of this UI is elevation 0. */
-  --ds-elev-1: 0 1px 2px hsl(0 0% 0% / 0.35);
-  --ds-elev-2:
-    0 4px 12px -2px hsl(0 0% 0% / 0.45), 0 1px 3px hsl(0 0% 0% / 0.32);
-  --ds-elev-3:
-    0 16px 40px -8px hsl(0 0% 0% / 0.62), 0 2px 8px -2px hsl(0 0% 0% / 0.45);
-
-  /* FOCUS — one ring, everywhere, always visible. A 2px outline (not a
-   box-shadow ring) so it survives forced-colors and follows the radius. */
-  /* THE RING — one ink for "the system is pointing at this".
-   Focus and selection are the same statement at two volumes, so they read */
-  --ds-ring: color-mix(in srgb, var(--foreground) 46%, transparent);
-  --ds-focus-ring: var(--ui-info);
   --ds-focus-ring-w: 2px;
   --ds-focus-ring-offset: 1px;
-
-  /* MOTION — one language, expressed as tokens so no surface invents its own.
-   Motion here is functional only: it answers *where did this come from*, */
-
-  /* The raw ladder. Kept because a handful of colour/opacity transitions want
-     a duration that is not one of the two semantic ones. */
-  --ds-dur-1: 90ms; /* press feedback, hover tint */
-  --ds-dur-2: 140ms; /* the default — color/opacity changes */
-  --ds-dur-3: 200ms; /* a slower settle */
-  --ds-dur-4: 260ms; /* the scrim behind a drawer */
-
-  /* THE HOUSE PAIR — the two durations every arrival and every dismissal in
-   the product reads, and the reason the whole thing feels like one system. */
+  --ds-dur-1: 90ms;
+  --ds-dur-2: 140ms;
+  --ds-dur-3: 200ms;
+  --ds-dur-4: 260ms;
   --ds-dur-enter: 150ms;
   --ds-dur-exit: 90ms;
-
-  /* A SPATIAL change — a panel taking a different shape, the context rail
-   collapsing, the queue narrowing on a drill-in. Longer than an overlay */
   --ds-dur-move: 220ms;
-
-  /* HOW FAR anything travels, ever. In a dense console motion is a nudge that
-   names a direction, not a journey: past ~8px the eye starts chasing the */
-  --ds-travel-sm: 4px; /* a popover leaving its trigger */
-  --ds-travel-md: 8px; /* a dialog, a toast, a record arriving */
-
-  /* The ONE scale value. A surface arrives from 97%, never from 90% — a large
-     zoom on a 1100px dialog reads as a bounce, and nothing here bounces. */
-  --ds-scale-enter: 0.97;
-
-  --ds-ease-out: cubic-bezier(0.16, 1, 0.3, 1); /* things arriving */
-  --ds-ease-in: cubic-bezier(0.4, 0, 1, 1); /* things leaving */
-  --ds-ease-standard: cubic-bezier(0.45, 0, 0.55, 1); /* things moving in place */
+  --ds-travel-sm: 4px;
+  --ds-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ds-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ds-ease-standard: cubic-bezier(0.45, 0, 0.55, 1);
 }
 
-/* THEME SWAP — a cut, not a transition
-   A palette change is not motion: colour is neither transform nor opacity, */
 :root[data-demo-theme-switching] {
   --ds-dur-1: 0ms;
   --ds-dur-2: 0ms;
@@ -534,410 +179,167 @@
   --ds-dur-move: 0ms;
 }
 
-/* THEME · DARK — "Graphite Warm"
-   Warm near-black. Depth comes from the surface ladder plus a white-alpha */
-[data-demo-theme="dark"],
-:root[data-demo-theme="dark"],
-body[data-demo-theme="dark"] {
-  color-scheme: dark;
+[data-demo-theme="dark"] { color-scheme: dark; }
+[data-demo-theme="light"] { color-scheme: light; }
 
-  /* --- the product's own semantic tokens ------------------------------- */
-  --background: #0f0f11;
-  --foreground: #e3e4e6;
-  --card: #18181b;
-  --card-foreground: #e3e4e6;
-  /* a hair above the card so an overlay reads as floating even before its
-     shadow lands — the scrim alone cannot separate a drawer from a panel */
-  --popover: #18181b;
-  --popover-foreground: #e3e4e6;
-  /* THE ACCENT IS NOT THE ACTION. Graphite Warm's accent is amber (#f5a623),
-   which is the SAME hue family as `warning` — so filling every primary button */
-  --primary: #fafafa;
-  --primary-foreground: #09090b;
-  --secondary: #1f1f23;
-  --secondary-foreground: #9d9ea2;
-  --muted: #131316;
-  --muted-foreground: #95959b;
-  --accent: #222226;
-  --accent-foreground: #e3e4e6;
-  /* var(--ui-danger) is the swatch; as TEXT it drops to 3.96:1 on the raised surface,
-   so the token every `text-destructive` reads is the lifted red and the */
+:root,
+[data-demo-theme],
+.ds-elev-2,
+.ds-elev-3,
+.ds-menu-surface,
+.ds-tooltip,
+.hub-assistant-menu {
+  --ui-field: var(--ui-fill);
+  --ui-hover: var(--ui-fill);
+  --ui-tint-info: color-mix(in srgb, var(--ui-info) var(--ui-tint), var(--ui-panel));
+  --ui-tint-positive: color-mix(in srgb, var(--ui-positive) var(--ui-tint), var(--ui-panel));
+  --ui-tint-warning: color-mix(in srgb, var(--ui-warning) var(--ui-tint), var(--ui-panel));
+  --ui-tint-danger: color-mix(in srgb, var(--ui-danger) var(--ui-tint), var(--ui-panel));
+
+  --background: var(--ui-canvas);
+  --foreground: var(--ui-primary);
+  --card: var(--ui-panel);
+  --card-foreground: var(--ui-primary);
+  --popover: var(--ui-raised);
+  --popover-foreground: var(--ui-primary);
+  --primary: var(--ui-info);
+  --primary-foreground: var(--ui-on-color);
+  --secondary: var(--ui-fill);
+  --secondary-foreground: var(--ui-secondary);
+  --muted: var(--ui-fill);
+  --muted-foreground: var(--ui-muted);
+  --accent: var(--ui-fill);
+  --accent-foreground: var(--ui-primary);
   --destructive: var(--ui-danger);
-  --destructive-foreground: #2a0806;
+  --destructive-foreground: var(--ui-on-color);
   --info: var(--ui-info);
-  --info-foreground: #06182b;
+  --info-foreground: var(--ui-on-color);
   --success: var(--ui-positive);
-  --success-foreground: #04140c;
+  --success-foreground: var(--ui-on-color);
   --warning: var(--ui-warning);
-  --warning-foreground: #1a1204;
-  --border: rgba(255, 255, 255, 0.08);
-  --input: rgba(255, 255, 255, 0.16);
-  --ring: #a1a1aa;
+  --warning-foreground: var(--ui-on-color);
+  --border: var(--ui-stroke);
+  --input: var(--ui-stroke-control);
+  --ring: var(--ui-info);
 
-  --ds-settings-canvas: #0f0f11;
-  --ds-settings-sidebar: #0f0f11;
-
-  /* Shared content-body surfaces. The app shell keeps its own palette. */
-  --ds-body-surface-page: #0f0f11;
-  --ds-body-surface-group: #18181b;
-  --ds-body-surface-control: #1f1f23;
-  --ds-body-surface-hover: #222226;
-  --ds-body-surface-selected: #25252a;
-  --ds-body-border: #26262a;
-  --ds-body-border-subtle: #202024;
-  --ds-body-control-border: #4a4a52;
-  --ds-body-fg: #e3e4e6;
-  --ds-body-fg-secondary: #b0b1b6;
-  --ds-body-fg-muted: #95959b;
-
-  /* The categorical log accents sit at a neutral ramp: hue-per-category painted
-   on top of four status hues made the noisiest surface in the product. Reads */
-  --log-teal: #fafafa; /* a WRITE — the load-bearing direction */
-  --log-cyan: #d4d4d8; /* a READ */
-  --log-slate: #a1a1aa; /* navigation, search, inert chrome */
-  --log-parked: var(--ui-warning); /* unconfirmed / parked — warning, not a category */
-  --chart-1: #fafafa;
-  --chart-2: #a1a1aa;
-  --chart-3: var(--ui-info);
-  --chart-4: var(--ui-positive);
-  --chart-5: var(--ui-warning);
-
-  /* --- surface ---------------------------------------------------------- */
   --ds-surface-page: var(--ui-canvas);
   --ds-surface-1: var(--ui-panel);
-  --ds-surface-2: var(--ui-table);
-  --ds-surface-3: var(--ui-hover);
-  --ds-surface-overlay: var(--ui-field);
-  --ds-surface-scrim: rgba(0, 0, 0, 0.66);
-  --ds-dialog-bg: #202022;
-  --ds-dialog-field-bg: #222224;
-  --ds-button-off-bg: #6e6f70;
-  --ds-button-off-fg: #202022;
-  /* Body-only lift — see :root. Footer stays on --ds-recess-bg. */
-  --ds-surface-selected: color-mix(in srgb, var(--ds-fg) 8%, var(--ds-surface-1));
-  --ds-surface-disabled: color-mix(in srgb, var(--muted) 60%, transparent);
+  --ds-surface-2: var(--ui-fill);
+  --ds-surface-3: var(--ui-fill);
+  --ds-surface-overlay: var(--ui-raised);
+  --ds-surface-selected: var(--ui-selected);
+  --ds-surface-scrim: var(--ui-scrim);
+  --ds-card-bg: var(--ui-panel);
+  --ds-worker-card-bg: var(--ui-panel);
+  --ds-worker-chip-bg: var(--ui-fill);
+  --ds-dialog-bg: var(--ui-raised);
+  --ds-dialog-field-bg: var(--ui-fill);
+  --ds-recess-bg: var(--ui-fill);
+  --ds-recess-border: var(--ui-stroke);
+  --ds-recess-fg: var(--ui-secondary);
+  --ds-recess-fg-quiet: var(--ui-muted);
 
-  /* --- border ----------------------------------------------------------- */
-  --ds-border-subtle: rgba(255, 255, 255, 0.05);
-  --ds-border: rgba(255, 255, 255, 0.08);
-  --ds-border-strong: rgba(255, 255, 255, 0.16);
-  --ds-border-loud: rgba(255, 255, 255, 0.28);
-  --ds-control-border: rgba(255, 255, 255, 0.38); /* 3.6:1 on the card plane */
+  --ds-border: var(--ui-stroke);
+  --ds-border-subtle: var(--ui-stroke);
+  --ds-border-strong: var(--ui-stroke-control);
+  --ds-border-loud: var(--ui-stroke-control);
 
-  /* --- foreground ------------------------------------------------------- */
-  --ds-fg: var(--foreground);
-  --ds-fg-secondary: var(--secondary-foreground);
-  --ds-fg-muted: var(--muted-foreground);
-  --ds-fg-faint: var(--muted-foreground);
-  --ds-fg-inverse: var(--primary-foreground);
-  --ds-fg-link: var(--info);
+  --ds-fg: var(--ui-primary);
+  --ds-fg-secondary: var(--ui-secondary);
+  --ds-fg-muted: var(--ui-muted);
+  --ds-fg-faint: var(--ui-muted);
+  --ds-fg-inverse: var(--ui-on-color);
+  --ds-fg-link: var(--ui-info);
+  --ds-fg-list: var(--ui-primary);
+  --ds-menu-fg: var(--ui-primary);
+  --ds-sidebar-fg: var(--ui-primary);
 
-  /* --- control + accent ------------------------------------------------- */
-  --ds-control-bg: var(--secondary);
-  --ds-control-bg-hover: var(--accent);
-  --ds-control-bg-active: color-mix(in srgb, var(--accent) 70%, var(--background));
-  --ds-control-fg: var(--foreground);
+  --ds-control-bg: var(--ui-fill);
+  --ds-control-bg-hover: var(--ui-selected);
+  --ds-control-border: var(--ui-stroke-control);
+  --ds-control-fg: var(--ui-primary);
+  --ds-field-focus-edge: var(--ui-info);
+  --ds-picker-bg: var(--ui-fill);
+  --ds-picker-bg-hover: var(--ui-selected);
+  --ds-soft-bg: var(--ui-fill);
+  --ds-soft-bg-hover: var(--ui-selected);
+  --ds-soft-border: var(--ui-stroke);
+  --ds-button-off-bg: var(--ui-fill);
+  --ds-button-off-fg: var(--ui-muted);
+  --ds-press: color-mix(in srgb, var(--ui-primary) 14%, transparent);
 
-  --ds-accent-mark: #f5a623; /* the identity note — a mark, never a verb */
+  --ds-accent: var(--ui-info);
+  --ds-accent-fg: var(--ui-on-color);
+  --ds-accent-hover: color-mix(in srgb, var(--ui-info) 88%, var(--ui-primary));
+  --ds-accent-mark: var(--ui-info);
+  --ds-accent-quiet: var(--ui-tint-info);
+  --ds-focus-ring: var(--ui-info);
+  --ds-switch-on: var(--ui-info);
+  --ds-switch-off: var(--ui-stroke-control);
+  --ds-switch-knob-off: var(--ui-knob);
+  --ds-on-signal: var(--ui-on-color);
+
+  --ds-info-fg: var(--ui-info);
+  --ds-info-bg: var(--ui-tint-info);
+  --ds-info-border: transparent;
+  --ds-info-solid-bg: var(--ui-tint-info);
+  --ds-info-solid-fg: var(--ui-info);
+  --ds-queue-info-bg: var(--ui-tint-info);
+  --ds-queue-info-border: transparent;
+
+  --ds-success-fg: var(--ui-positive);
+  --ds-success-bg: var(--ui-tint-positive);
+  --ds-success-border: transparent;
+  --ds-status-verified-done-fg: var(--ui-positive);
+  --ds-status-verified-done-mark: var(--ui-positive);
+  --ds-status-verified-done-solid-bg: var(--ui-tint-positive);
+  --ds-status-verified-done-solid-fg: var(--ui-positive);
+
+  --ds-status-waiting-fg: var(--ui-warning);
+  --ds-status-waiting-mark: var(--ui-warning);
+  --ds-status-waiting-bg: var(--ui-tint-warning);
+  --ds-status-waiting-border: transparent;
+  --ds-status-waiting-solid-bg: var(--ui-tint-warning);
+  --ds-status-waiting-solid-fg: var(--ui-warning);
+  --ds-status-parked-fg: var(--ui-warning);
+  --ds-status-parked-mark: var(--ui-warning);
+  --ds-status-parked-bg: var(--ui-tint-warning);
+  --ds-status-parked-border: transparent;
+  --ds-status-done-warnings-fg: var(--ui-warning);
+  --ds-status-done-warnings-mark: var(--ui-warning);
+  --ds-status-done-warnings-bg: var(--ui-tint-warning);
+  --ds-status-done-warnings-border: transparent;
 
   --ds-danger: var(--ui-danger);
   --ds-danger-solid: var(--ui-danger);
-  --ds-danger-fg: #2a0806;
-  --ds-danger-quiet: color-mix(in srgb, var(--ui-danger) 12%, transparent);
-  --ds-danger-border: color-mix(in srgb, var(--ui-danger) 45%, transparent);
-
-  /* --- status ----------------------------------------------------------- */
-  --ds-status-waiting-fg: var(--ui-warning);
-  --ds-status-waiting-mark: var(--ui-warning);
-  --ds-status-waiting-bg: color-mix(in srgb, var(--ui-warning) 14%, transparent);
-  --ds-status-waiting-border: color-mix(in srgb, var(--ui-warning) 55%, transparent);
-  --ds-status-waiting-solid-bg: var(--ui-warning);
-  --ds-status-waiting-solid-fg: #1a1204;
-
+  --ds-danger-quiet: var(--ui-tint-danger);
+  --ds-danger-border: var(--ui-danger);
   --ds-status-failed-fg: var(--ui-danger);
   --ds-status-failed-mark: var(--ui-danger);
-  --ds-status-failed-bg: color-mix(in srgb, var(--ui-danger) 14%, transparent);
-  --ds-status-failed-border: color-mix(in srgb, var(--ui-danger) 55%, transparent);
-  --ds-status-failed-solid-bg: var(--ui-danger);
-  --ds-status-failed-solid-fg: #2a0806;
+  --ds-status-failed-solid-bg: var(--ui-tint-danger);
+  --ds-status-failed-solid-fg: var(--ui-danger);
+  --ds-queue-danger-bg: var(--ui-tint-danger);
+  --ds-queue-danger-border: transparent;
 
-  --ds-status-parked-fg: var(--ui-warning);
-  --ds-status-parked-mark: var(--ui-warning);
-  --ds-status-parked-bg: color-mix(in srgb, var(--ui-warning) 13%, transparent);
-  --ds-status-parked-border: color-mix(in srgb, var(--ui-warning) 60%, transparent);
+  --ds-status-running-fg: var(--ui-muted);
+  --ds-status-running-mark: var(--ui-muted);
+  --ds-status-running-bg: var(--ui-fill);
+  --ds-status-running-border: transparent;
+  --ds-status-queued-fg: var(--ui-muted);
+  --ds-status-queued-mark: var(--ui-muted);
+  --ds-status-queued-border: transparent;
+  --ds-status-cancelled-fg: var(--ui-muted);
+  --ds-status-cancelled-mark: var(--ui-muted);
+  --ds-status-cancelled-bg: var(--ui-fill);
+  --ds-status-cancelled-border: transparent;
+  --ds-rehearsal-fg: var(--ui-muted);
 
-  --ds-status-done-warnings-fg: var(--ui-warning);
-  --ds-status-done-warnings-mark: var(--ui-warning);
-  --ds-status-done-warnings-bg: color-mix(in srgb, var(--ui-warning) 9%, transparent);
-  --ds-status-done-warnings-border: color-mix(in srgb, var(--ui-warning) 30%, transparent);
-
-  --ds-status-running-fg: var(--ds-fg-muted);
-  --ds-status-running-mark: var(--ds-fg-muted);
-  --ds-status-running-bg: rgba(255, 255, 255, 0.06);
-  --ds-status-running-border: rgba(255, 255, 255, 0.18);
-
-  --ds-status-queued-fg: var(--ds-fg-muted);
-  --ds-status-queued-mark: var(--ds-fg-muted);
-  --ds-status-queued-bg: transparent;
-  --ds-status-queued-border: rgba(255, 255, 255, 0.22);
-
-  --ds-status-cancelled-fg: var(--ds-fg-muted);
-  --ds-status-cancelled-mark: var(--ds-fg-muted);
-  --ds-status-cancelled-bg: color-mix(in srgb, var(--ds-fg-muted) 14%, transparent);
-  --ds-status-cancelled-border: color-mix(in srgb, var(--ds-fg-muted) 40%, transparent);
-  --ds-status-cancelled-solid-bg: #737373;
-  --ds-status-cancelled-solid-fg: #fafafa;
-
-  --ds-status-verified-done-fg: var(--ui-positive);
-  --ds-status-verified-done-mark: var(--ui-positive);
-  --ds-status-verified-done-bg: color-mix(in srgb, var(--ui-positive) 14%, transparent);
-  --ds-status-verified-done-border: color-mix(in srgb, var(--ui-positive) 40%, transparent);
-  --ds-status-verified-done-solid-bg: var(--ui-positive);
-  --ds-status-verified-done-solid-fg: #052e1c;
-
-  --ds-info-fg: var(--ui-info);
-  --ds-info-mark: var(--ui-info);
-  --ds-info-bg: color-mix(in srgb, var(--ui-info) 12%, transparent);
-  --ds-info-border: color-mix(in srgb, var(--ui-info) 40%, transparent);
-  --ds-info-solid-bg: var(--ui-info);
-  --ds-info-solid-fg: #06182b;
-  --ds-info-solid-hover: color-mix(in srgb, var(--ui-info) 88%, #ffffff);
-  --ds-success-fg: var(--ui-positive);
-  --ds-success-mark: var(--ui-positive);
-  --ds-success-bg: color-mix(in srgb, var(--ui-positive) 12%, transparent);
-  --ds-success-border: color-mix(in srgb, var(--ui-positive) 38%, transparent);
-
-  /* Rehearsal. #a78bfa measures 6.5:1 as text on this theme's card plane
-   (#18181b), so the swatch and the text step are one value here — the same */
-  --ds-rehearsal-fg: var(--ds-fg-muted);
-  --ds-rehearsal-mark: var(--ds-fg-muted);
-  --ds-rehearsal-bg: transparent;
-  --ds-rehearsal-border: transparent;
-
-  /* --- direction (read / write) ------------------------------------------
-   Measured on the card plane (#18181b): read text 8.1:1, write text 10.0:1, */
-  --ds-read-fg: #38bdf8;
-  --ds-read-mark: #38bdf8;
-  --ds-read-bg: color-mix(in srgb, #38bdf8 12%, transparent);
-  --ds-read-border: color-mix(in srgb, #38bdf8 36%, transparent);
-  --ds-write-fg: #c4b5fd;
-  --ds-write-mark: #a78bfa;
-  --ds-write-bg: color-mix(in srgb, #a78bfa 14%, transparent);
-  --ds-write-border: color-mix(in srgb, #a78bfa 40%, transparent);
-
-  /* --- focus + elevation ------------------------------------------------ */
-  /* 4.6:1 on the card plane (#18181b), 3.9:1 on the raised one (#27272a) —
-     both clear WCAG 2.2's 3:1 focus-appearance floor with headroom. */
-  --ds-ring: rgba(255, 255, 255, 0.46);
-  --ds-elev-1: 0 1px 2px hsl(0 0% 0% / 0.35);
-  --ds-elev-2:
-    0 4px 12px -2px hsl(0 0% 0% / 0.45), 0 1px 3px hsl(0 0% 0% / 0.32);
-  --ds-elev-3:
-    0 16px 40px -8px hsl(0 0% 0% / 0.62), 0 2px 8px -2px hsl(0 0% 0% / 0.45);
+  --ds-elev-1: 0 1px 3px var(--ui-shadow);
+  --ds-elev-2: 0 8px 28px var(--ui-shadow), 0 1px 3px var(--ui-shadow);
+  --ds-elev-3: 0 16px 40px -8px var(--ui-shadow), 0 2px 8px -2px var(--ui-shadow);
 }
 
-/* THEME · LIGHT — "Paper Ink"
-   A tinted page with white cards, so a panel reads as a sheet lying on a desk */
-[data-demo-theme="light"],
-:root[data-demo-theme="light"],
-body[data-demo-theme="light"] {
-  color-scheme: light;
-
-  /* --- the product's own semantic tokens ------------------------------- */
-  --background: #f9f9f9;
-  --foreground: #1b1b1b;
-  --card: #f9f9f9;
-  --card-foreground: #1b1b1b;
-  --popover: #ffffff;
-  --popover-foreground: #1b1b1b;
-  /* the swatch is #4f46e5; text uses the step down so it clears 4.5:1 on the
-     accent tint as well as on paper (`--ds-accent-mark` keeps the swatch) */
-  --primary: #4338ca;
-  --primary-foreground: #ffffff;
-  --secondary: #ffffff;
-  --secondary-foreground: #555555;
-  --muted: #f3f3f3;
-  --muted-foreground: #666666;
-  --accent: #efefef;
-  --accent-foreground: #1b1b1b;
-  --destructive: var(--ui-danger);
-  --destructive-foreground: #ffffff;
-  --info: var(--ui-info); /* swatch var(--ui-info) — 2.8:1 as text, so text steps down */
-  --info-foreground: #ffffff;
-  --success: var(--ui-positive); /* swatch var(--ui-positive) — 3.8:1 as text, so text steps down */
-  --success-foreground: #ffffff;
-  --warning: var(--ui-warning);
-  --warning-foreground: #ffffff;
-  --border: #e6e6e6;
-  --input: #d4d4d4;
-  --ring: #667085;
-
-  --ds-settings-canvas: #f9f9f9;
-  --ds-settings-sidebar: #f9f9f9;
-
-  --ds-body-surface-page: #f9f9f9;
-  --ds-body-surface-group: #f9f9f9;
-  --ds-body-surface-control: #ffffff;
-  --ds-body-surface-hover: #efefef;
-  --ds-body-surface-selected: #e9e9e9;
-  --ds-body-border: #e6e6e6;
-  --ds-body-border-subtle: #eeeeee;
-  --ds-body-control-border: #8a8a8a;
-  --ds-body-fg: #1b1b1b;
-  --ds-body-fg-secondary: #4d4d4d;
-  --ds-body-fg-muted: #666666;
-
-  --log-teal: #0b0f19; /* a WRITE */
-  --log-cyan: #334155; /* a READ */
-  --log-slate: #475569; /* navigation, search, inert chrome */
-  --log-parked: var(--ui-warning); /* unconfirmed / parked */
-  --chart-1: #0b0f19;
-  --chart-2: #475569;
-  --chart-3: var(--ui-info);
-  --chart-4: var(--ui-positive);
-  --chart-5: var(--ui-warning);
-
-  /* --- surface ---------------------------------------------------------- */
-  --ds-surface-page: var(--ui-canvas);
-  --ds-surface-1: var(--ui-panel);
-  --ds-surface-2: var(--ui-table);
-  --ds-surface-3: var(--ui-hover);
-  --ds-surface-overlay: var(--ui-field);
-  --ds-surface-scrim: rgba(16, 24, 40, 0.45);
-  --ds-dialog-bg: #ffffff;
-  --ds-dialog-field-bg: #ffffff;
-  --ds-button-off-bg: #e4e4e6;
-  --ds-button-off-fg: #a1a1a6;
-  /* Paper needs a hair more mix than Graphite Warm's 4% for the same read. */
-  --ds-surface-selected: color-mix(in srgb, var(--ds-fg) 8%, var(--ds-surface-1));
-  --ds-surface-disabled: color-mix(in srgb, var(--muted) 70%, transparent);
-
-  /* --- border ----------------------------------------------------------- */
-  --ds-border-subtle: #eeeeee;
-  --ds-border: #e6e6e6;
-  --ds-border-strong: #d4d4d4;
-  --ds-border-loud: #b8b8b8;
-  --ds-field-focus-edge: color-mix(in srgb, var(--ds-fg) 72%, transparent);
-  --ds-control-border: #8a8a8a; /* 3.6:1 on white, 3.4:1 on the page */
-
-  /* --- foreground ------------------------------------------------------- */
-  --ds-fg: var(--foreground);
-  --ds-fg-secondary: var(--secondary-foreground);
-  --ds-fg-muted: var(--muted-foreground);
-  --ds-fg-faint: var(--muted-foreground);
-  --ds-fg-inverse: var(--primary-foreground);
-  --ds-fg-link: var(--info);
-
-  /* --- control + accent ------------------------------------------------- */
-  --ds-control-bg: var(--secondary);
-  --ds-control-bg-hover: var(--accent);
-  --ds-control-bg-active: color-mix(in srgb, var(--accent) 70%, #d5dbe4);
-  --ds-control-fg: var(--foreground);
-
-  --ds-accent-mark: #4f46e5;
-
-  --ds-danger: var(--ui-danger);
-  --ds-danger-solid: var(--ui-danger);
-  --ds-danger-fg: #ffffff;
-  --ds-danger-quiet: color-mix(in srgb, var(--ui-danger) 10%, transparent);
-  --ds-danger-border: color-mix(in srgb, var(--ui-danger) 40%, transparent);
-
-  /* --- status ----------------------------------------------------------- */
-  /* The amber family sits on an OPAQUE warm tint rather than an alpha wash:
-   on paper a 14% amber over white reads as dirty grey, and the measured */
-  --ds-status-waiting-fg: var(--ui-warning);
-  --ds-status-waiting-mark: var(--ui-warning);
-  --ds-status-waiting-bg: #fffaeb;
-  --ds-status-waiting-border: color-mix(in srgb, var(--ui-warning) 40%, transparent);
-  --ds-status-waiting-solid-bg: var(--ui-warning);
-  --ds-status-waiting-solid-fg: #ffffff;
-
-  --ds-status-failed-fg: var(--ui-danger);
-  --ds-status-failed-mark: var(--ui-danger);
-  --ds-status-failed-bg: color-mix(in srgb, var(--ui-danger) 10%, transparent);
-  --ds-status-failed-border: color-mix(in srgb, var(--ui-danger) 40%, transparent);
-  --ds-status-failed-solid-bg: var(--ui-danger);
-  --ds-status-failed-solid-fg: #ffffff;
-
-  --ds-status-parked-fg: var(--ui-warning);
-  --ds-status-parked-mark: var(--ui-warning);
-  --ds-status-parked-bg: #fffaeb;
-  --ds-status-parked-border: color-mix(in srgb, var(--ui-warning) 50%, transparent);
-
-  --ds-status-done-warnings-fg: var(--ui-warning);
-  --ds-status-done-warnings-mark: var(--ui-warning);
-  --ds-status-done-warnings-bg: #fffaeb;
-  --ds-status-done-warnings-border: color-mix(in srgb, var(--ui-warning) 24%, transparent);
-
-  --ds-status-running-fg: var(--ds-fg-muted);
-  --ds-status-running-mark: var(--ds-fg-muted);
-  --ds-status-running-bg: color-mix(in srgb, #0b0f19 5%, transparent);
-  --ds-status-running-border: color-mix(in srgb, #0b0f19 14%, transparent);
-
-  --ds-status-queued-fg: var(--ds-fg-muted);
-  --ds-status-queued-mark: var(--ds-fg-muted);
-  --ds-status-queued-bg: transparent;
-  --ds-status-queued-border: color-mix(in srgb, #475569 35%, transparent);
-
-  --ds-status-cancelled-fg: var(--ds-fg-muted);
-  --ds-status-cancelled-mark: var(--ds-fg-muted);
-  --ds-status-cancelled-bg: color-mix(in srgb, var(--ds-fg-muted) 14%, transparent);
-  --ds-status-cancelled-border: color-mix(in srgb, var(--ds-fg-muted) 40%, transparent);
-  --ds-status-cancelled-solid-bg: #a3a3a3;
-  --ds-status-cancelled-solid-fg: #171717;
-
-  --ds-status-verified-done-fg: var(--ui-positive);
-  --ds-status-verified-done-mark: var(--ui-positive);
-  --ds-status-verified-done-bg: color-mix(in srgb, var(--ui-positive) 12%, transparent);
-  --ds-status-verified-done-border: color-mix(in srgb, var(--ui-positive) 28%, transparent);
-  --ds-status-verified-done-solid-bg: var(--ui-positive);
-  --ds-status-verified-done-solid-fg: #ffffff;
-
-  --ds-info-fg: var(--ui-info);
-  --ds-info-mark: var(--ui-info);
-  --ds-info-bg: color-mix(in srgb, var(--ui-info) 12%, transparent);
-  --ds-info-border: color-mix(in srgb, var(--ui-info) 40%, transparent);
-  --ds-info-solid-bg: var(--ui-info);
-  --ds-info-solid-fg: #ffffff;
-  --ds-info-solid-hover: color-mix(in srgb, var(--ui-info) 88%, #000000);
-  --ds-success-fg: var(--ui-positive);
-  --ds-success-mark: var(--ui-positive);
-  --ds-success-bg: color-mix(in srgb, var(--ui-positive) 12%, transparent);
-  --ds-success-border: color-mix(in srgb, var(--ui-positive) 38%, transparent);
-
-  /* Rehearsal. This is the theme the `-fg` / `-mark` split exists for:
-   violet-600 (#7c3aed) is 5.5:1 on white as a mark but the chip's ink is read */
-  --ds-rehearsal-fg: var(--ds-fg-muted);
-  --ds-rehearsal-mark: var(--ds-fg-muted);
-  --ds-rehearsal-bg: transparent;
-  --ds-rehearsal-border: transparent;
-
-  /* --- direction (read / write) ------------------------------------------
-   This is the theme the `-fg` / `-mark` split exists for. Sky-600 (#0284c7) */
-  --ds-read-fg: #075985;
-  --ds-read-mark: #0284c7;
-  --ds-read-bg: color-mix(in srgb, #0284c7 10%, transparent);
-  --ds-read-border: color-mix(in srgb, #075985 34%, transparent);
-  --ds-write-fg: #6b21a8;
-  --ds-write-mark: #9333ea;
-  --ds-write-bg: color-mix(in srgb, #9333ea 10%, transparent);
-  --ds-write-border: color-mix(in srgb, #6b21a8 34%, transparent);
-
-  /* --- focus + elevation ------------------------------------------------ */
-  /* 4.2:1 on white, 3.9:1 on the tinted page — the same statement as the dark
-     theme's ring at the same volume, re-picked rather than inverted. */
-  --ds-ring: #737d8f;
-  /* White on white cannot be separated by a hairline alone, so this is the one
-     theme where a resting card is allowed a shadow. */
-  --ds-elev-1: 0 1px 3px rgba(16, 24, 40, 0.1);
-  --ds-elev-2:
-    0 4px 12px -2px rgba(16, 24, 40, 0.12), 0 1px 3px rgba(16, 24, 40, 0.08);
-  --ds-elev-3:
-    0 16px 40px -8px rgba(16, 24, 40, 0.18), 0 2px 8px -2px rgba(16, 24, 40, 0.1);
-}
-
-/* HELPER CLASSES
-   Only for the handful of things Tailwind expresses awkwardly or ambiguously */
+.hub-assistant-menu { --ui-field: var(--ui-raised); }
 
 .ds-text-micro {
   font-size: var(--ds-text-micro);
@@ -981,7 +383,7 @@ body[data-demo-theme="light"] {
   font-family: var(--ds-font-title);
   font-weight: 600;
 }
-/* Sentence-case group label — group headers, table column heads, tile captions. */
+
 .ds-text-group-label {
   font-size: 11px;
   line-height: 16px;
@@ -990,40 +392,33 @@ body[data-demo-theme="light"] {
   text-transform: none;
   color: var(--ds-fg-muted);
 }
-/* Two-way switch: the selected side is white in light and lighter than the track in dark. */
 
-/* MENUS AND POPOVERS — one Codex-style container and item for DropdownMenu, Select and Popover. */
 .ds-menu-surface {
   min-width: var(--anchor-width, var(--radix-popover-trigger-width, 0px));
   padding: 4px; border: 1px solid var(--ui-stroke); border-radius: 16px; outline: none;
-  background: var(--ui-field); color: var(--ui-primary);
-  box-shadow: 0 8px 28px rgb(0 0 0 / 0.14), 0 1px 3px rgb(0 0 0 / 0.08);
+  background: var(--ui-raised); color: var(--ui-primary);
+  box-shadow: var(--ds-elev-2);
 }
-[data-demo-theme="dark"] .ds-menu-surface { box-shadow: 0 10px 32px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4); }
-/* Tooltip (Codex): 28px, 14px text, one step above the menu surface, a faint inset edge instead of a border, 14px corner, key chip after the text. */
+
 .ds-tooltip { display: inline-flex; align-items: center; gap: 8px; box-sizing: border-box; height: 28px; max-width: 280px; padding: 0 5px 0 12px; border-radius: 8px; font-size: 14px; line-height: 20px; white-space: nowrap; color: var(--ui-primary);
-  background: color-mix(in srgb, var(--ds-fg) 6%, var(--ui-field)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ds-fg) 5%, transparent), 0 6px 20px rgb(0 0 0 / 0.14); }
-[data-demo-theme="dark"] .ds-tooltip { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ds-fg) 5%, transparent), 0 8px 24px rgb(0 0 0 / 0.45); }
-/* Wrap variant: a long name wraps inside the viewport instead of running off one line. */
+  background: var(--ui-raised); box-shadow: 0 0 0 1px var(--ui-stroke), var(--ds-elev-2); }
+
 .ds-tooltip.ds-tooltip--wrap { height: auto; min-height: 28px; max-width: min(280px, calc(100vw - 16px)); padding-block: 4px; white-space: normal; overflow-wrap: anywhere; }
 .ds-tooltip:not(:has(.ds-tooltip-key)) { padding-right: 12px; }
-/* Card variant: the Analytics chart card (256px, 12px corners, faint edge, soft shadow) for rich content such as the timeline step hover. */
-.ds-tooltip.ds-tooltip--card { display: block; height: auto; width: 256px; max-width: calc(100vw - 16px); padding: 0; border-radius: 12px; white-space: normal;
-  background: var(--ui-field); box-shadow: 0 0 0 1px var(--ui-stroke), 0 8px 24px rgb(0 0 0 / 0.16); }
-[data-demo-theme="dark"] .ds-tooltip--card { background: color-mix(in srgb, var(--ui-primary) 4.5%, var(--ds-card-bg, var(--ui-panel)));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ui-primary) 7%, color-mix(in srgb, var(--ui-primary) 4.5%, var(--ds-card-bg, var(--ui-panel)))), 0 8px 24px rgb(0 0 0 / 0.45); }
-.ds-tooltip-key { display: inline-flex; align-items: center; height: 20px; min-width: 20px; justify-content: center; padding: 0 6px; border-radius: 6px; font: inherit; font-size: 13px; color: var(--ui-primary); background: color-mix(in srgb, var(--ds-fg) 20%, transparent); }
+
+.ds-tooltip.ds-tooltip--card { display: block; height: auto; width: 256px; max-width: calc(100vw - 16px); padding: 0; border-radius: 12px; white-space: normal; }
+.ds-tooltip-key { display: inline-flex; align-items: center; height: 20px; min-width: 20px; justify-content: center; padding: 0 6px; border-radius: 6px; font: inherit; font-size: 13px; color: var(--ui-primary); background: var(--ui-selected); }
 .ds-menu-item {
   position: relative; display: flex; min-height: var(--ds-menu-item-h); align-items: center; gap: 8px; box-sizing: border-box;
   padding: 4px 8px; border-radius: 8px; outline: none; cursor: default; user-select: none;
   font-size: 14px; font-weight: 400; line-height: 20px; color: var(--ds-menu-fg);
 }
-.ds-menu-item[data-highlighted], .ds-menu-item[data-popup-open], .ds-menu-item[data-open] { background: color-mix(in srgb, var(--ds-fg) 8%, transparent); color: var(--ds-menu-fg); }
+.ds-menu-item[data-highlighted], .ds-menu-item[data-popup-open], .ds-menu-item[data-open] { background: var(--ui-fill); color: var(--ds-menu-fg); }
 .ds-menu-item[data-disabled], .ds-menu-item[aria-disabled="true"] { pointer-events: none; opacity: 0.5; }
 .ds-menu-item:is([data-disabled], [aria-disabled="true"]):has(.ds-menu-copy > span + span) { opacity: 1; --ds-menu-fg: var(--ui-secondary); }
 .ds-menu-item > svg:not(.ds-menu-check) { width: 16px; height: 16px; flex: none; color: var(--ui-muted); }
 .ds-menu-item[data-selected] , .ds-menu-item[data-checked] { padding-right: 34px; }
-/* The check sits 12px from the menu's outer edge (1px border + 4px menu padding + 7px), centred on the item. */
+
 .ds-menu-indicator { position: absolute; top: 50%; right: 7px; display: flex; width: 16px; height: 16px; transform: translateY(-50%); pointer-events: none; }
 .ds-menu-check { width: 16px; height: 16px; stroke-width: 1.5; color: var(--ds-menu-fg); }
 .ds-menu-item:has(.ds-menu-copy) { padding-block: 5px; }
@@ -1033,86 +428,33 @@ body[data-demo-theme="light"] {
 .ds-menu-copy > span + span { font-size: 13px; line-height: 20px; color: var(--ui-secondary); }
 .ds-menu-label { padding: 6px 8px 4px; font-size: 12px; font-weight: 400; line-height: 16px; color: var(--ui-muted); }
 .ds-menu-separator { height: 1px; margin: 4px 8px; background: var(--ui-stroke); }
-/* Fields and pickers inside a row: 28px, subtle fill, faint edge. */
-.ds-body-row .input, .ds-body-row .ds-secret-input, .hub-settings-row .input, .settings-compact-control .input { height: var(--ds-row-control-h); border-color: var(--ds-soft-border); border-radius: 8px; background: var(--ds-picker-bg); font-size: 13px; }
+
+.ds-body-row .input, .ds-body-row .ds-secret-input, .hub-settings-row .input, .settings-compact-control .input { height: var(--ds-row-control-h); border-color: var(--ds-control-border); border-radius: 8px; background: var(--ds-picker-bg); font-size: 13px; }
 .ds-body-row .ds-secret-input input, .ds-body-row .input::placeholder, .ds-secret-input input::placeholder { font-size: 13px; }
 .ds-body-row .ds-select-control, .ds-body-row .ds-menu-trigger, .ds-run-row .ds-select-control, .ds-run-row .ds-menu-trigger, .hub-settings-row .ds-select-control { padding-inline: 12px; }
-/* Controls inside a row are 28px. */
+
 .ds-body-row .ds-select-control, .ds-body-row .ds-menu-trigger, .ds-run-row .ds-select-control, .ds-run-row .ds-menu-trigger { height: var(--ds-row-control-h); min-height: var(--ds-row-control-h); }
-/* A menu's trigger: soft bordered, 32px, 10px radius, 14px label, grey 14px chevron. */
-.ds-menu-trigger, .ds-select-control { height: var(--ds-row-control-h); min-height: var(--ds-row-control-h); border: 1px solid var(--ds-soft-border); border-radius: 8px; background: var(--ds-picker-bg); font-size: 13px; font-weight: 400; line-height: 18px; color: var(--ui-primary); }
-/* Toolbar filter dropdowns (beside a 32px search): 28px rounded rectangle, not a pill. */
+
+.ds-menu-trigger, .ds-select-control { height: var(--ds-row-control-h); min-height: var(--ds-row-control-h); border: 1px solid var(--ds-control-border); border-radius: 8px; background: var(--ds-picker-bg); font-size: 13px; font-weight: 400; line-height: 18px; color: var(--ui-primary); }
+
 .ds-filter-trigger, .ds-toolbar-row .ds-menu-trigger, .ds-toolbar-row .ds-select-control, :has(> .ds-search-field) > :is(.ds-menu-trigger, .ds-select-control) { height: var(--ds-row-control-h); min-height: var(--ds-row-control-h); border-radius: 8px; align-self: center; }
 .ds-menu-trigger:hover, .ds-select-control:hover { background: var(--ds-picker-bg-hover); }
 .ds-menu-trigger > svg, .ds-select-control [data-slot="select-trigger"] > svg, .ds-select-control > svg { width: 14px; height: 14px; color: var(--ui-muted); }
 
-/* Two-way switch: track a clear step above the card, thumb a step above the track, unselected label in the secondary text colour (AA on the track). */
-/* On-state fill of the toggle switch. */
-:root, [data-demo-theme="light"] {
-  --ds-switch-on: #4c8dff;
-  --ds-switch-on-hover: #6a9fff;
-  --ds-switch-off: #3a3a41;
-  --ds-switch-off-hover: #46464e;
-  --ds-switch-knob-off: #d4d4d8;
-  --ds-switch-ring: #9cc0ff;
-  --ds-on-signal: #ffffff;
-  --ds-settings-section-gap: 48px;
-  --ds-settings-card-gap: 40px;
-}
-[data-demo-theme="light"] {
-  --ds-switch-off: #d4d4d8;
-  --ds-switch-off-hover: #c4c4cc;
-  --ds-switch-knob-off: #ffffff;
-  --ds-switch-ring: var(--ui-info);
-}
-/* A two- or three-way switch: a rounded track and a thumb that slides under the selected option. */
 .ds-segment {
-  --ds-segment-track: color-mix(in srgb, var(--ds-fg) 5%, transparent);
-  --ds-segment-thumb: color-mix(in srgb, var(--ds-fg) 10%, transparent);
+  --ds-segment-track: transparent;
+  --ds-segment-thumb: var(--ui-selected);
   --ds-segment-fg: var(--ds-fg-muted);
   background: var(--ds-segment-track);
 }
-[data-demo-theme="light"] .ds-segment { --ds-segment-thumb: color-mix(in srgb, var(--ds-fg) 12%, transparent); }
 .ds-segment-thumb { position: absolute; left: 0; top: 2px; bottom: 2px; width: calc(var(--indicator-w, 0) * 1px); transform: translateX(var(--indicator-x, 0)); border-radius: 8px; background: var(--ds-segment-thumb); pointer-events: none; }
 .ds-segment[data-indicator-ready="true"] > .ds-segment-thumb { transition: transform var(--ds-dur-move) var(--ds-ease-standard), width var(--ds-dur-move) var(--ds-ease-standard); }
 @media (prefers-reduced-motion: reduce) { .ds-segment[data-indicator-ready="true"] > .ds-segment-thumb { transition: none; } }
-/* Collapse the line box to the em. Compose AFTER a `ds-text-*` size class on a
-   single-line label that shares a flex/grid row with an icon or a taller */
+
 .ds-leading-flush {
   line-height: 1;
 }
 
-/* Content-body palette aliases. Apply to page content and portalled body dialogs,
-   leaving app-shell and navigation tokens untouched. */
-.ds-body-scope,
-.ds-body-overlay {
-  --ds-surface-page: var(--ds-body-surface-page);
-  --ds-surface-1: var(--ds-body-surface-group);
-  --ds-surface-2: var(--ds-body-surface-control);
-  --ds-surface-3: var(--ds-body-surface-hover);
-  --ds-surface-overlay: var(--ds-body-surface-group);
-  --ds-surface-selected: var(--ds-body-surface-selected);
-  --ds-surface-disabled: color-mix(in srgb, var(--ds-body-surface-control) 60%, transparent);
-  --ds-recess-bg: var(--ds-body-surface-control);
-  --ds-recess-fg: var(--ds-body-fg-secondary);
-  --ds-recess-fg-quiet: var(--ds-body-fg-muted);
-  --ds-recess-border: var(--ds-body-border);
-  --ds-border-subtle: var(--ds-body-border-subtle);
-  --ds-border: var(--ds-body-border);
-  --ds-border-strong: var(--ds-body-control-border);
-  --ds-border-loud: var(--ds-body-control-border);
-  --ds-control-border: var(--ds-body-control-border);
-  --ds-fg: var(--ds-body-fg);
-  --ds-fg-secondary: var(--ds-body-fg-secondary);
-  --ds-fg-muted: var(--ds-body-fg-muted);
-  --ds-fg-faint: var(--ds-body-fg-muted);
-  --ds-control-bg: var(--ds-body-surface-control);
-  --ds-control-bg-hover: var(--ds-body-surface-hover);
-  --ds-control-bg-active: var(--ds-body-surface-selected);
-  --ds-control-fg: var(--ds-body-fg);
-}
-
-/* A body scope refines shared primitives without changing the app shell or nav. */
 .ds-body-scope {
   width: 100%;
   max-width: var(--ds-w-body-content);
@@ -1186,7 +528,7 @@ body[data-demo-theme="light"] {
 .ds-tab-list[data-indicator-motion="instant"] > .ds-tab-indicator { transition-duration: 0ms; }
 .ds-table-list-frame { border-radius: var(--ds-row-radius); border: 1px solid var(--ui-stroke); background: var(--ds-card-bg); min-width: 0; max-width: 100%; overflow: auto; }
 .ds-table-list-frame table { font-size: var(--text-body); line-height: var(--text-body--line-height); width: 100%; border-collapse: collapse; }
-.ds-table-list-frame thead { background: var(--ui-table); font-size: var(--text-caption); line-height: var(--text-caption--line-height); color: var(--ui-muted); }
+.ds-table-list-frame thead { background: var(--ui-fill); font-size: var(--text-caption); line-height: var(--text-caption--line-height); color: var(--ui-muted); }
 .ds-table-list-frame th { height: var(--ds-row-head-h); border-bottom: 1px solid var(--ui-stroke); padding: 0 var(--ds-row-pad-x); font-size: 12px; line-height: 16px; text-align: left; font-weight: 400; }
 .ds-table-list-frame td { height: var(--ds-row-h-1); padding: var(--ds-row-pad-y-1) var(--ds-row-pad-x); font-size: var(--ds-row-title); line-height: var(--ds-row-title-lh); }
 .ds-table-list-frame tbody tr { border-bottom: 1px solid var(--ui-stroke); }
@@ -1270,7 +612,6 @@ body[data-demo-theme="light"] {
   padding-block: var(--ds-row-pad-y-1);
 }
 
-/* A row with a grey line is the two-line row. */
 .ds-body-scope .ds-body-row:has(.ds-field-description) { min-height: var(--ds-row-h-2); padding-block: var(--ds-row-pad-y); }
 
 .ds-body-scope .ds-body-row[data-control-width="wide"] {
@@ -1431,31 +772,28 @@ body[data-demo-theme="light"] {
 
 .ds-search-field {
   min-width: 0;
-  --field: var(--ui-table);
-  --field-hover: var(--ui-table);
-  --field-focus: var(--ui-table);
-  --field-foreground: var(--ds-fg);
-  --field-placeholder: var(--ds-fg-muted);
-  --field-border: var(--ui-stroke);
-  --field-border-hover: var(--ui-stroke);
-  --field-border-focus: var(--ds-fg-muted);
+  --field: var(--ui-fill);
+  --field-hover: var(--ui-fill);
+  --field-focus: var(--ui-fill);
+  --field-foreground: var(--ui-primary);
+  --field-placeholder: var(--ui-muted);
+  --field-border: var(--ui-stroke-control);
+  --field-border-hover: var(--ui-stroke-control);
+  --field-border-focus: var(--ui-info);
   --border-width-field: 1px;
   --field-shadow: none;
 }
-/* The one search look (the Settings sidebar search): a 32px outlined pill, barely-there fill, 14px magnifier, 13px text; callers set only the width. */
-/* Focus is the caret plus the thin border one step brighter; no second ring. */
-.ds-search-field { --field: color-mix(in srgb, var(--ds-fg) 2%, transparent); --field-hover: var(--field); --field-focus: var(--field); --field-border: color-mix(in srgb, var(--ds-fg) 14%, transparent); --field-border-hover: var(--field-border); --field-border-focus: color-mix(in srgb, var(--ds-fg) 26%, transparent); }
-[data-demo-theme="dark"] .ds-search-field { --field-border: color-mix(in srgb, var(--ds-fg) 16%, transparent); --field-border-focus: color-mix(in srgb, var(--ds-fg) 28%, transparent); }
+
 .ds-search-field [data-slot="search-field-group"] { width: 100%; height: 32px; min-height: 32px; max-height: 32px; box-sizing: border-box; gap: 8px; padding-inline: 12px 6px; border-radius: 9999px; border: 1px solid var(--field-border); background: var(--field); color: var(--field-foreground); }
 .ds-search-field [data-slot="search-field-search-icon"] { width: 14px; height: 14px; margin: 0; flex-shrink: 0; color: var(--field-placeholder); }
 .ds-search-field [data-slot="search-field-input"] { min-width: 0; width: 100%; height: 100%; padding-block: 0; padding-inline: 0; background: transparent; font-size: 13px; font-weight: 400; line-height: 18px; }
 .ds-search-field [data-slot="search-field-input"]::placeholder { color: var(--field-placeholder); opacity: 1; }
-/* A menu's flat search row (search palette look): 36px, a 16px magnifier, 13px text, a hairline under it, no field fill or focus edge. */
-.ds-menu-search-row { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; height: 36px; margin: -4px -4px 4px; padding: 0 12px; border-bottom: 1px solid var(--ui-stroke); border-radius: 16px 16px 0 0; background: var(--ui-field); color: var(--ui-muted); }
+
+.ds-menu-search-row { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; height: 36px; margin: -4px -4px 4px; padding: 0 12px; border-bottom: 1px solid var(--ui-stroke); border-radius: 16px 16px 0 0; background: var(--ui-raised); color: var(--ui-muted); }
 .ds-menu-search-row svg { width: 16px; height: 16px; flex: none; }
 .ds-menu-search-row input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; box-shadow: none; background: transparent; color: var(--ui-primary); font: inherit; font-size: 13px; line-height: 18px; }
 .ds-menu-search-row input::placeholder { color: var(--ui-muted); opacity: 1; }
-/* The search field has no edge to step up, so the input itself draws the ring. */
+
 .ds-search-shortcut { margin-right: var(--ds-space-base); color: var(--ds-fg-muted); }
 
 .ds-body-scope .ds-date-picker--inline {
@@ -1677,14 +1015,11 @@ body[data-demo-theme="light"] {
 .ds-switch-control .ds-switch-thumb { margin-inline-start: var(--ds-switch-thumb-off-x); }
 .ds-switch-control .ds-switch-thumb-checked { margin-inline-start: var(--ds-switch-thumb-on-x); }
 
-/* One switch everywhere. The input covers the whole row, so hover and focus are read from the row. */
 .ds-switch-row .ds-switch-control.ds-switch-control { background: var(--ds-switch-off); }
 .ds-switch-row .ds-switch-control.ds-switch-control-checked { background: var(--ds-switch-on); }
 .ds-switch-row .ds-switch-thumb.ds-switch-thumb { display: grid; place-items: center; background: var(--ds-switch-knob-off); transition: margin 150ms var(--ds-ease-out); }
 .ds-switch-row .ds-switch-thumb.ds-switch-thumb-checked { background: var(--ds-on-signal); }
-.ds-switch-row:not([data-disabled="true"]):hover .ds-switch-control.ds-switch-control { background: var(--ds-switch-off-hover); }
-.ds-switch-row:not([data-disabled="true"]):hover .ds-switch-control.ds-switch-control-checked { background: var(--ds-switch-on-hover); }
-.ds-switch-row [data-focus-visible="true"] .ds-switch-control.ds-switch-control { outline: 2px solid var(--ds-switch-ring); outline-offset: 2px; }
+.ds-switch-row [data-focus-visible="true"] .ds-switch-control.ds-switch-control { outline: 2px solid var(--ds-focus-ring); outline-offset: 2px; }
 .ds-switch-row.ds-switch-row[data-disabled="true"] { opacity: 1; }
 .ds-switch-row[data-disabled="true"] .ds-switch-control { opacity: 0.45; cursor: default; }
 .ds-switch-thumb > svg { width: 10px; height: 10px; color: var(--ds-switch-off); }
@@ -1789,7 +1124,6 @@ body[data-demo-theme="light"] {
   }
 }
 
-/* Elevation */
 .ds-elev-1 {
   box-shadow: var(--ds-elev-1);
 }
@@ -1800,22 +1134,20 @@ body[data-demo-theme="light"] {
   box-shadow: var(--ds-elev-3);
 }
 
-/* The focus ring. Every interactive primitive carries `ds-focus`. */
 .ds-focus:focus-visible {
   outline: var(--ds-focus-ring-w) solid var(--ds-focus-ring);
   outline-offset: var(--ds-focus-ring-offset);
 }
-/* Containers that own focus for a child (Field, Tabs list, table row). */
+
+[data-quiet-focus][data-quiet-focus]:focus-visible {
+  outline: none;
+}
+
 .ds-focus-within:focus-within {
   outline: var(--ds-focus-ring-w) solid var(--ds-focus-ring);
   outline-offset: var(--ds-focus-ring-offset);
 }
 
-/* MOTION — the five classes that are the whole language
-   Every one of them is a TRANSITION, never a key-frame animation, which is */
-
-/* Colour, fill and edge, in place. The workhorse — hover tints, status
-   changes, a chip going selected. */
 .ds-motion {
   transition-property: color, background-color, border-color, outline-color,
     box-shadow, opacity;
@@ -1823,8 +1155,6 @@ body[data-demo-theme="light"] {
   transition-timing-function: var(--ds-ease-out);
 }
 
-/* Press feedback and hover on a COMMAND. Fast because a press has to feel
-   like a press: anything over ~100ms reads as the button thinking. */
 .ds-motion-fast {
   transition-property: color, background-color, border-color, box-shadow,
     opacity, transform;
@@ -1832,51 +1162,40 @@ body[data-demo-theme="light"] {
   transition-timing-function: var(--ds-ease-out);
 }
 
-/* SOMETHING ARRIVING — an overlay, a toast, a record the run just read. */
 .ds-motion-enter {
   transition-property: opacity, transform;
   transition-duration: var(--ds-dur-enter);
   transition-timing-function: var(--ds-ease-out);
 }
 
-/* SOMETHING LEAVING. Faster, and on the `in` curve so it goes rather than
-   drifts. Applied by swapping the class, so the exit re-targets from wherever */
 .ds-motion-exit {
   transition-property: opacity, transform;
   transition-duration: var(--ds-dur-exit);
   transition-timing-function: var(--ds-ease-in);
 }
 
-/* A SPATIAL change — a panel changing shape, a rail collapsing, a column
-   narrowing. Longer, and on the standard curve: the thing is not arriving */
 .ds-motion-move {
   transition-property: transform, opacity;
   transition-duration: var(--ds-dur-move);
   transition-timing-function: var(--ds-ease-standard);
 }
 
-/* A dashed hairline — the shape cue that belongs to "Write parked" alone. */
-.ds-dashed {
-  border-style: dashed;
-}
-
 .ds-nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* HeroUI calendar geometry; date fields share the surrounding control treatment. */
 .ds-date-picker {
   --foreground: var(--ds-control-fg);
   --muted: var(--ds-fg-muted);
   --field: var(--ds-picker-bg);
   --field-foreground: var(--ds-control-fg);
   --field-placeholder: var(--ds-fg-muted);
-  --field-hover: var(--ds-picker-bg-hover);
+  --field-hover: var(--ds-picker-bg);
   --field-focus: var(--ds-control-bg);
   --field-shadow: none;
   --field-border-width: 1px;
-  --field-border: var(--ds-soft-border);
-  --field-border-hover: var(--ds-soft-border);
+  --field-border: var(--ds-control-border);
+  --field-border-hover: var(--ds-control-border);
   --field-border-focus: var(--ds-field-focus-edge);
   --focus: var(--ds-focus-ring);
   --accent: var(--ui-info);
@@ -1898,9 +1217,8 @@ body[data-demo-theme="light"] {
   }
 }
 
-/* The calendar button inside a date field is an icon button: rounded square, the row hover fill. */
 .ds-date-picker .date-picker__trigger { border-radius: 6px; }
-.ds-date-picker .date-picker__trigger:hover { background: var(--ds-surface-3); }
+.ds-date-picker .date-picker__trigger:hover { background: var(--ui-selected); }
 
 .ds-calendar {
   --accent: var(--ui-info);
@@ -1908,7 +1226,7 @@ body[data-demo-theme="light"] {
   --accent-hover: var(--ui-info);
   --accent-soft: var(--ui-hover);
   --accent-soft-foreground: var(--ui-primary);
-  --accent-soft-hover: var(--ui-table);
+  --accent-soft-hover: var(--ui-fill);
   --muted: var(--ui-muted);
   --default: var(--ui-hover);
   --default-foreground: var(--ui-primary);
@@ -1951,14 +1269,14 @@ body[data-demo-theme="light"] {
 .ds-calendar .calendar__cell[data-selected="true"] { font-weight: 500; }
 .ds-calendar .calendar__cell[data-outside-month="true"],
 .ds-calendar .range-calendar__cell[data-outside-month="true"] { visibility: hidden; }
-/* Days that cannot be picked are dimmed, never struck through. */
+
 .ds-calendar :is(.calendar__cell, .range-calendar__cell):is(:disabled, [data-disabled="true"], [data-unavailable="true"]) { text-decoration: none; cursor: default; }
 .ds-calendar .range-calendar__cell[data-disabled="true"] .range-calendar__cell-button { color: var(--ui-muted); opacity: 0.45; }
 @media (hover: hover) {
   .ds-calendar .calendar__cell:hover:not([data-selected="true"]),
-  .ds-calendar .range-calendar__cell:hover:not([data-disabled="true"]) .range-calendar__cell-button:not([data-selected="true"]) { background: color-mix(in srgb, var(--ds-fg) 8%, transparent); }
+  .ds-calendar .range-calendar__cell:hover:not([data-disabled="true"]) .range-calendar__cell-button:not([data-selected="true"]) { background: var(--ui-selected); }
   .ds-calendar .calendar__nav-button:hover,
-  .ds-calendar .range-calendar__nav-button:hover { background: color-mix(in srgb, var(--ds-fg) 8%, transparent); color: var(--ui-primary); }
+  .ds-calendar .range-calendar__nav-button:hover { background: var(--ui-selected); color: var(--ui-primary); }
 }
 
 .ds-date-picker--inline {
@@ -1980,17 +1298,10 @@ body[data-demo-theme="light"] {
   color: var(--ui-primary);
 }
 
-:root {
-  --ds-activity-period-width: 9.5rem;
-  --ds-activity-chart-bar: #849db7;
-}
-
 .ds-body-scope.activity-report-body {
   max-width: none;
 }
 
-/* REDUCED MOTION
-   One switch. Because every transition in the system reads a --ds-dur-* */
 @media (prefers-reduced-motion: reduce) {
   :root {
     --ds-dur-1: 0ms;
@@ -2000,83 +1311,11 @@ body[data-demo-theme="light"] {
     --ds-dur-enter: 0ms;
     --ds-dur-exit: 0ms;
     --ds-dur-move: 0ms;
-    /* Distance is motion too. Zeroing only the clock would still slide a
-   drawer 8px in one frame — a jump, which is what a reduced-motion */
+
     --ds-travel-sm: 0px;
-    --ds-travel-md: 0px;
-    --ds-scale-enter: 1;
   }
 }
 
-/* All dashboard surfaces resolve neutral colors from the shared Tailwind palette. */
-:root,
-:root[data-demo-theme],
-body[data-demo-theme],
-[data-demo-theme],
-.ui-theme-scope,
-.ds-body-scope,
-.ds-body-overlay {
-  --background: var(--ui-canvas);
-  --foreground: var(--ui-primary);
-  --card: var(--ui-panel);
-  --card-foreground: var(--ui-primary);
-  --popover: var(--ui-panel);
-  --popover-foreground: var(--ui-primary);
-  --secondary: var(--ui-table);
-  --secondary-foreground: var(--ui-secondary);
-  --muted: var(--ui-table);
-  --muted-foreground: var(--ui-muted);
-  --accent: var(--ui-hover);
-  --accent-foreground: var(--ui-primary);
-  --border: var(--ui-stroke);
-  --input: var(--ui-stroke-control);
-  --ring: var(--ui-info);
-
-  --ds-surface-page: var(--ui-canvas);
-  --ds-surface-1: var(--ui-panel);
-  --ds-surface-2: var(--ui-table);
-  --ds-surface-3: var(--ui-hover);
-  --ds-surface-overlay: var(--ui-panel);
-  --ds-border: var(--ui-stroke);
-  --ds-border-subtle: var(--ui-stroke);
-  --ds-border-strong: var(--ui-stroke-control);
-  --ds-control-border: var(--ui-stroke-control);
-  --ds-control-bg: var(--ui-table);
-  --ds-control-bg-hover: var(--ui-hover);
-  --ds-control-bg-active: var(--ui-hover);
-  --ds-control-fg: var(--ui-primary);
-  --ds-fg: var(--ui-primary);
-  --ds-fg-secondary: var(--ui-secondary);
-  --ds-fg-muted: var(--ui-muted);
-  --ds-focus-ring: var(--ui-info);
-  --ds-recess-bg: var(--ui-table);
-  --ds-recess-border: var(--ui-stroke);
-  --ds-recess-fg: var(--ui-secondary);
-  --ds-recess-fg-quiet: var(--ui-muted);
-
-  --ds-body-surface-page: var(--ui-canvas);
-  --ds-body-surface-group: var(--ui-panel);
-  --ds-body-surface-control: var(--ui-table);
-  --ds-body-surface-hover: var(--ui-hover);
-  --ds-body-surface-selected: color-mix(in srgb, var(--ui-primary) 8%, var(--ui-panel));
-  --ds-body-border: var(--ui-stroke);
-  --ds-body-border-subtle: var(--ui-stroke);
-  --ds-body-control-border: var(--ui-stroke-control);
-  --ds-body-fg: var(--ui-primary);
-  --ds-body-fg-secondary: var(--ui-secondary);
-  --ds-body-fg-muted: var(--ui-muted);
-
-  --ds-settings-canvas: var(--ui-canvas);
-  --ds-settings-sidebar: var(--ui-panel);
-  --ds-settings-card: var(--ui-panel);
-  --ds-settings-control: var(--ui-table);
-  --ds-settings-hover: var(--ui-hover);
-  --ds-settings-border: var(--ui-stroke);
-  --ds-settings-control-border: var(--ui-stroke-control);
-  --ds-settings-fg: var(--ui-primary);
-  --ds-settings-fg-secondary: var(--ui-secondary);
-  --ds-settings-fg-muted: var(--ui-muted);
-}
 .ds-search-field [data-slot="search-field-group"]:focus-within,
 .ds-search-field [data-slot="search-field-group"][data-focus-within="true"] {
   box-shadow: none;
@@ -2096,24 +1335,17 @@ body[data-demo-theme],
 .ds-layer-toast-viewport { z-index: var(--ds-layer-toast-viewport); }
 .ds-layer-toast-card { z-index: calc(var(--ds-layer-toast-card) - var(--toast-index)); }
 
-[data-demo-theme="light"] { --ds-card-bg: var(--ui-canvas); }
-[data-demo-theme="dark"] { --ds-menu-fg: #dcdcde; --ds-fg-list: #c4c4c6; --ds-sidebar-fg: #c5c5c7; }
-
 @media (max-width: 1099px) { :root { --ds-w-queue-column: 336px; } }
 
-/* Every dialog: a plain 16px close X with no box at rest; footer buttons 32px tall with a 10px corner, sized to their label, 12px apart; the confirm is a flat grey while there is nothing to save. */
 [role="dialog"] .ds-dialog-close:not(:hover) { background: transparent; }
 [role="dialog"] .ds-dialog-close { color: var(--ds-fg-secondary); }
 [role="dialog"] { --ds-dialog-footer-gap: 12px; }
 [data-slot="dialog-footer"] [data-slot="button"][data-variant] { height: 32px; min-height: 32px; border-radius: 10px; padding-inline: 16px; font-size: 14px; }
-[data-slot="dialog-footer"] [data-variant="primary"]:disabled { opacity: 1; background: var(--ds-button-off-bg); color: var(--ds-button-off-fg); }
 
-/* The run dialog's size: 20px inset, a 12px header and the same X. */
 [data-size="lg"][role="dialog"] { --ds-dialog-pad: 20px; }
-[data-size="lg"][role="dialog"] > header { position: relative; height: auto; padding: 12px 48px 12px 20px; }
+[data-size="lg"][role="dialog"] > header { position: relative; background: transparent; height: auto; padding: 12px 48px 12px 20px; }
 [data-size="lg"][role="dialog"] .ds-dialog-close { position: absolute; top: 14px; right: 14px; }
 
-/* The small dialog (single-field edits, renames and confirmations): 520 wide, 20px inset, the title centred 34px down, the X centred 28px in from the top right corner, a 36px field 20px above the footer. */
 [data-size="sm"][role="dialog"] { --ds-dialog-pad: 20px; --ds-dialog-header-pb: 0px; --ds-dialog-body-pt: 21px; --ds-dialog-body-pb: 0px; --ds-dialog-footer-pt: 20px; }
 [data-size="sm"][role="dialog"] > header { position: relative; padding-right: 48px; }
 [data-size="sm"][role="dialog"] .ds-dialog-close { position: absolute; top: 14px; right: 14px; }
@@ -2121,4 +1353,4 @@ body[data-demo-theme],
 [data-size="sm"][role="dialog"] div:has(> .ds-field-label) { margin-bottom: calc(-1 * var(--ds-space-tight)); }
 [data-size="sm"][role="dialog"] .ds-control-input:not(.ds-secret-input *), [data-size="sm"][role="dialog"] .ds-secret-input { height: 36px; min-height: 36px; border-radius: 8px; background: var(--ds-dialog-field-bg); font-size: 14px; padding-inline: 11px; }
 [data-size="sm"][role="dialog"] .ds-secret-input .ds-control-input { height: 100%; min-height: 0; padding-inline: 0; font-size: 14px; }
-[data-size="sm"][role="dialog"] .ds-control-input:not(.ds-secret-input *):focus-visible, [data-size="sm"][role="dialog"] .ds-secret-input:focus-within { outline: none; border-color: color-mix(in srgb, var(--ds-accent) 60%, var(--ds-dialog-bg)); }
+[data-size="sm"][role="dialog"] .ds-control-input:not(.ds-secret-input *):focus-visible, [data-size="sm"][role="dialog"] .ds-secret-input:focus-within { outline: none; border-color: var(--ds-field-focus-edge); }

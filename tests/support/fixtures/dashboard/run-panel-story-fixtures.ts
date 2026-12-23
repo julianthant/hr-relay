@@ -128,6 +128,7 @@ const FIELDS: readonly ReviewField[] = [
   { key: "contactName", label: "Contact name", value: "Example, Robin", section: "Emergency Information" },
   { key: "relationship", label: "Relationship", value: "Parent", kind: "relationship", section: "Emergency Information" },
 ];
+const UNREAD_FIELDS = FIELDS.map(field => field.key === "relationship" ? { ...field, value: "", problem: "Needs review" } : field);
 const PAGE: ReviewSourcePage = { page: 1, imageUrl: captureImage(612, 792, "Scanned form, page 1"), label: "Page 1" };
 
 function reviewCard(name: string, record: Partial<ReviewRecordView>, disposition?: { label: string; tone: "success" | "neutral" }) {
@@ -158,7 +159,13 @@ export const REVIEW_CARDS = {
   "address-repair": [reviewAddressCard("explicit", "repair")],
   ready: [reviewCard("Example, Avery", {})],
   unconfirmed: [reviewCard("Example, Avery", { unconfirmed: "Several UCPath matches", blockers: ["Several UCPath matches"] })],
-  "needs-review": [reviewCard("Example, Avery", { blockers: ["Relationship needs review"], fields: FIELDS.map(field => field.key === "relationship" ? { ...field, value: "" } : field) })],
+  "needs-review": [reviewCard("Example, Avery", { blockers: ["Relationship needs review"], fields: UNREAD_FIELDS })],
+  several: [
+    reviewCard("Example, Avery", {}),
+    reviewCard("Sample, Jordan", { blockers: ["Relationship needs review"], fields: UNREAD_FIELDS }),
+    reviewCard("Montgomery-Rivera Example, Alexandria Guadalupe", { selected: false }),
+  ],
+  "no-page": [{ ...reviewCard("Example, Avery", {}), pages: [] }],
   approved: [reviewCard("Example, Avery", {}, { label: "Approved", tone: "success" })],
   empty: [],
 } satisfies Record<string, RecordReviewProps["cards"]>;

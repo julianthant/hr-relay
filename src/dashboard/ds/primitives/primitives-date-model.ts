@@ -5,7 +5,8 @@ import { cn } from "../../lib/class-names.js";
 type DateRangeValue = { from: string; to: string };
 export type TextDateFormat = "M/D/YYYY" | "MM/DD/YYYY";
 export type DateValueFormat = "iso" | "us";
-export type PartialYear = { date: CalendarDate; base: string; text: string };
+export type DateFormats = { text: TextDateFormat; value: DateValueFormat };
+type ShownDate = { kind: "date" | "short-year" | "impossible" | "unfilled"; text: string };
 export type DateLabel = { text: string; hidden?: boolean; inline?: boolean };
 export type DateText = { entry?: boolean; dateFormat?: TextDateFormat; valueFormat?: DateValueFormat; errorId?: string; onCommit?: (value: string) => void };
 export type DateCalendarOptions = {
@@ -18,6 +19,14 @@ export type DateBounds = { min?: string; max?: string };
 export function dateValue(value: string | undefined): CalendarDate | null {
   if (value === undefined || value === "") return null;
   try { return parseDate(value); } catch { return null; }
+}
+
+export function storedDate(value: string, format: DateValueFormat): CalendarDate | null {
+  if (format === "iso") return dateValue(value);
+  const match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/u.exec(value);
+  if (match === null) return null;
+  const [, month, day, year] = match;
+  return dateValue(`${year}-${month?.padStart(2, "0")}-${day?.padStart(2, "0")}`);
 }
 
 function boundValue(bound: "min" | "max", value: string | undefined): CalendarDate | undefined {
@@ -39,11 +48,21 @@ export function useSyncedRange(value: DateRangeValue) {
   return [draft, setDraft] as const;
 }
 
-export function formatDate(date: CalendarDate, year: string, formats: { text: TextDateFormat; value: DateValueFormat }): string {
+export function formatDate(date: CalendarDate, year: string, formats: DateFormats): string {
   const padded = formats.text === "MM/DD/YYYY" || formats.value === "iso";
   const month = padded ? String(date.month).padStart(2, "0") : String(date.month);
   const day = padded ? String(date.day).padStart(2, "0") : String(date.day);
   return formats.value === "us" ? `${month}/${day}/${year}` : `${year}-${month}-${day}`;
+}
+
+export function shownDate(field: HTMLElement, formats: DateFormats): ShownDate | null {
+  const parts = ["year", "month", "day"].map(type => field.querySelector(`[role="spinbutton"][data-type="${type}"]`));
+  if (parts.includes(null)) return null;
+  if (parts.some(part => part?.getAttribute("data-placeholder") === "true")) return { kind: "unfilled", text: "" };
+  const [year = "", month = "", day = ""] = parts.map(part => part?.textContent ?? "");
+  const date = dateValue(`${year.padStart(4, "0")}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`);
+  if (date === null || Number(year) === 0) return { kind: "impossible", text: "" };
+  return { kind: Number(year) < 1000 ? "short-year" : "date", text: formatDate(date, year, formats) };
 }
 
 function outOfBounds(date: CalendarDate | null, minimum: CalendarDate | undefined, maximum: CalendarDate | undefined): boolean {
