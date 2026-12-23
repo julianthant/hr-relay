@@ -12,7 +12,8 @@ export type PickTyped = Readonly<{ id: string; label: string; placeholder?: stri
 
 const HELD_RADIO = cn("sticky left-0 w-9 min-w-9 bg-inherit pr-1 pl-3", dsLayer.sticky);
 const HELD_NAME = cn("sticky left-9 bg-inherit pr-2 pl-1", dsLayer.sticky);
-const NAME = "block w-max max-w-44 whitespace-normal font-medium text-ui-primary";
+const NAME = "block w-max max-w-28 whitespace-normal font-medium text-ui-primary @sm:max-w-44";
+const VALUE = "block w-max max-w-29 whitespace-normal @sm:max-w-none";
 
 function moveChoice(event: KeyboardEvent<HTMLButtonElement>) {
   const forward = event.key === "ArrowDown" || event.key === "ArrowRight";
@@ -53,8 +54,8 @@ export function PickTableView({ title, columns, rows, typed, chosen, onChoose, o
       {cells}
     </TR>;
   };
-  return <PageCard title={title} mode="Pick">
-    <div role="radiogroup" aria-label={title} tabIndex={0} className={cn("@container overflow-x-auto overscroll-x-contain", dsFocus)}>
+  return <PageCard title={title} mode="Pick" className="overflow-visible">
+    <div role="radiogroup" aria-label={title} tabIndex={0} className={cn("@container overflow-x-auto overscroll-x-contain rounded-b-[inherit]", dsFocus)}>
       <Table label={title} className="w-max min-w-full whitespace-nowrap">
         <THead><TR className="bg-inherit">
           <TH className={HELD_RADIO}><span className="sr-only">Choose</span></TH>
@@ -66,7 +67,7 @@ export function PickTableView({ title, columns, rows, typed, chosen, onChoose, o
             const cell = item.cells[index];
             return <TD key={column.id} align={index === last ? "right" : "left"}
               className={cn("tabular-nums", index === 0 ? HELD_NAME : index === last ? "pr-3 pl-2" : "px-2",
-                cell?.attention ? "text-ui-warning" : "text-ui-secondary")}>{index === 0 ? <span className={NAME}>{cell?.value}</span> : cell?.value}</TD>;
+                cell?.attention ? "text-ui-warning" : "text-ui-secondary")}><span className={index === 0 ? NAME : VALUE}>{cell?.value}</span></TD>;
           })))}
           {typed && row(typed.id, typed.label, <TypedCell typed={typed} span={columns.length} disabled={disabled} onText={onText} />)}
         </TBody>
