@@ -62,7 +62,7 @@ it("marks an unconfirmed card and identifies each blocking record beside the dis
     cards: [{ name: "Example, Avery", pages: [], record: { id: "synthetic-record", page: 3, kind: "emergency-contact", selected: true, warnings: [],
       unconfirmed: "No UCPath match", blockers: ["No UCPath match"], fields: [] } }] };
   const markup = renderToStaticMarkup(createElement(RecordReview, view));
-  expect(markup).toContain("Unconfirmed");
+  expect(markup).not.toContain(">Unconfirmed<");
   expect(markup).toContain("Identity not confirmed: No UCPath match");
   expect(markup).toContain(">Record 1</p>");
   expect(markup).toContain("Record 1 needs review");

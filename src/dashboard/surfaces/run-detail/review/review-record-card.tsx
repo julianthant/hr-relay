@@ -114,7 +114,6 @@ function RecordSelection({ card, position, flags, onChange }: {
         : <Checkbox checked={record.selected} disabled={disabled || selectionDisabled || readOnly || record.unknown}
           label={<><span className="sr-only">Include </span>{heading}</>}
           onCheckedChange={selected => onChange?.({ ...record, selected: selected === true })} />}</div>
-      {record.unconfirmed !== undefined && <Badge tone="warning">Unconfirmed</Badge>}
       {disposition && <Badge tone={disposition.tone}>{disposition.label}</Badge>}
     </div>
     <RecordNotes card={card} position={position} readOnly={readOnly} selectionId={selectionId} />
