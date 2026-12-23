@@ -1,8 +1,10 @@
-import { TriangleAlert, X } from "lucide-react";
+import { RotateCcw, TriangleAlert, X } from "lucide-react";
 import type { ReactNode, Ref, MouseEventHandler } from "react";
 import { cn } from "../../lib/class-names.js";
 import { Button, IconButton } from "./primitives-core.js";
 import { EmptyState } from "./primitives-list.js";
+import { Tooltip, TooltipProvider } from "./primitives-popover.js";
+import { dsIcon } from "../theme/tokens.js";
 import { buttonVariants } from "./primitives-button-variants.js";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./shadcn-collapsible.js";
 
@@ -22,7 +24,7 @@ export function NoticeLine({ form = "centered", live, icon, title, detail, more,
     form === "row" && "rounded-[var(--ds-row-radius)] border border-ui-stroke px-4 py-2", className)}>
     <div className={cn("flex items-start gap-2", form === "centered" && "justify-center")}>
       <div aria-hidden className="flex h-6 shrink-0 items-center [&>svg]:size-3.5">{icon}</div>
-      <div className="min-w-0 py-0.5 [overflow-wrap:anywhere]">
+      <div className={cn("min-w-0 py-0.5 [overflow-wrap:anywhere]", form === "row" && "flex-1")}>
         <span>{title}</span>
         {detail && <>{" "}<span className="text-ui-secondary">{detail}</span></>}
       </div>
@@ -47,17 +49,26 @@ function failureTitle(sentence: string, detail: string | undefined, label: strin
   return detail === undefined ? withoutLoneStop(words) : words;
 }
 
+type NoticeAction = { label: string; onClick: MouseEventHandler<HTMLButtonElement>; icon?: ReactNode; disabled?: boolean; ref?: Ref<HTMLButtonElement> };
+
+function noticeButton({ label, icon, ...button }: NoticeAction, { empty, form }: { empty: boolean; form: NoticeForm | undefined }) {
+  if (form !== "row" || label !== "Retry") return <Button size="sm" variant={empty ? "secondary" : "link"} icon={icon} {...button}>{label}</Button>;
+  return <TooltipProvider delayDuration={200}><Tooltip content={label}>
+    <IconButton variant="ghost" size="sm" label={label} title="" icon={<RotateCcw aria-hidden className={dsIcon.sm} />} {...button} />
+  </Tooltip></TooltipProvider>;
+}
+
 export function FailureNotice({ sentence, detail, action, onDismiss, empty = false, form, className }: {
   sentence: string;
   detail?: string;
-  action?: { label: string; onClick: MouseEventHandler<HTMLButtonElement>; icon?: ReactNode; disabled?: boolean; ref?: Ref<HTMLButtonElement> };
+  action?: NoticeAction;
   onDismiss?: () => void;
   empty?: boolean;
   form?: NoticeForm;
   className?: string;
 }) {
   const title = failureTitle(sentence, detail, action?.label);
-  const button = action && <Button ref={action.ref} size="sm" variant={empty ? "secondary" : "link"} icon={action.icon} disabled={action.disabled} onClick={action.onClick}>{action.label}</Button>;
+  const button = action && noticeButton(action, { empty, form });
   if (empty) return <div role="alert" data-notice="" className={cn("grid h-full min-h-60 place-content-center", className)}>
     <EmptyState icon={<TriangleAlert aria-hidden />} title={title} description={detail} action={button} />
   </div>;

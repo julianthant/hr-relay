@@ -153,7 +153,7 @@ function PlanSection({ view }: { view: RunDialogView }) {
 function unconfirmedStart({ workflows, readback, input: { busy, recovery } }: RunDialogView): string | null {
   if (recovery === null || readback || busy) return null;
   const label = workflowById(workflows, recovery.target.workflowId)?.label;
-  return label === undefined ? "Your last start is not confirmed" : `Your last ${label} start is not confirmed`;
+  return label === undefined ? "Your last run may not have started" : `Your last ${label} run may not have started`;
 }
 
 export function RunStartNotice({ view, notice, replay, onGoToQueue }: {
@@ -161,12 +161,12 @@ export function RunStartNotice({ view, notice, replay, onGoToQueue }: {
 }) {
   const { recoveryError, error, planRefusal } = view;
   const unconfirmed = unconfirmedStart(view);
-  const start = recoveryError ?? error ?? planRefusal?.sentence ?? unconfirmed;
-  if (start === null && notice === null) return null;
+  const start = recoveryError ?? error ?? planRefusal?.sentence ?? null;
+  if (start === null && unconfirmed === null && notice === null) return null;
   const queue = planRefusal?.goesToQueue === true ? { label: "Go to queue", onClick: onGoToQueue } : undefined;
-  const action = unconfirmed === null ? queue : { label: "Check last start", disabled: replay === null, onClick: () => replay?.() };
   return <div className="flex shrink-0 flex-col gap-2 px-5 py-4">
-    {start !== null && <FailureNotice form="row" sentence={start} {...(action === undefined ? {} : { action })} />}
+    {start !== null && <FailureNotice form="row" sentence={start} {...(queue === undefined ? {} : { action: queue })} />}
+    {unconfirmed !== null && <FailureNotice form="row" sentence={unconfirmed} action={{ label: "Retry", disabled: replay === null, onClick: () => replay?.() }} />}
     {notice !== null && <FailureNotice form="row" {...notice} />}
   </div>;
 }

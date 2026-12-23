@@ -7,6 +7,7 @@ import {
   Chip,
   ChipRow,
   Disclosure,
+  FailureNotice,
   IconButton,
   KeyValueList,
   MetaLine,
@@ -66,7 +67,7 @@ export function AttentionCard() {
 export function BannerStack() {
   return (
     <>
-      <Banner tone="warning" title="Your last start isn't confirmed" action={<Button size="sm" variant="link">Check last start</Button>} />
+      <FailureNotice form="row" sentence="Could not read Roster" action={{ label: "Retry", onClick: () => undefined }} />
       <Banner tone="warning" title="OCR fell back to tier 2 on 3 pages">
         Handwritten SSNs on those pages were re-read by a weaker model. Verify them.
       </Banner>
