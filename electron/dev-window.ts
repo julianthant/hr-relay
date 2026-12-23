@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { app, net } from "electron";
+import { app, net, type BrowserWindow } from "electron";
 import { confirmQuit, countActiveRuns, noticePage, openDashboardWindow } from "./dashboard-window.ts";
 
 const RETRY_MS = 200;
@@ -21,7 +21,16 @@ async function dashboardAnswers(): Promise<void> {
   }
 }
 
+async function load(window: BrowserWindow, url: string): Promise<void> {
+  const aborted = await window.loadURL(url).then(() => false, (error: unknown) => {
+    if (error instanceof Error && "code" in error && error.code === "ERR_ABORTED") return true;
+    throw error;
+  });
+  if (aborted && !window.webContents.getURL().startsWith(url)) await load(window, url);
+}
+
 async function open(): Promise<void> {
+  process.once("disconnect", () => { app.exit(0); });
   await app.whenReady();
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => { app.exit(0); });
   const window = openDashboardWindow({ show: true, origin: () => origin, onCredential: value => { credential = value; } });
@@ -37,9 +46,9 @@ async function open(): Promise<void> {
   };
   window.on("close", ask);
   app.on("before-quit", ask);
-  await window.loadURL(noticePage("Relay is starting", "This takes a few seconds."));
+  await load(window, noticePage("Relay is starting", "This takes a few seconds."));
   await dashboardAnswers();
-  await window.loadURL(origin);
+  await load(window, origin);
 }
 
 app.setName("Relay Development");

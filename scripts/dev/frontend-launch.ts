@@ -23,8 +23,9 @@ function windowDataDirectory({ profile, branch, seeded }: WindowTarget): string 
   return join(branch?.workspace ?? installedApplicationDataWorkspace(currentApplicationDataHostFacts(), profile), "electron");
 }
 
-export function windowOption(mode: string): { readonly window: true } {
+export function windowOption(mode: string, ref: string | undefined): { readonly window: true } {
   if (mode !== "dashboard") throw new TypeError("--window requires the combined dashboard.");
+  if (ref !== undefined) throw new TypeError("--window opens this checkout only. Use npm run dashboard with --ref.");
   return { window: true };
 }
 

@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createWriteStream, mkdirSync, realpathSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { app, dialog, type BrowserWindow } from "electron";
 import { z } from "zod";
@@ -13,14 +13,15 @@ const LISTENING = /^dashboard BFF listening on (127\.0\.0\.1:\d+)/u;
 
 const DashboardReadySchema = z.strictObject({ type: z.literal("hrauto-dashboard-ready") });
 
-const production = (process.env.RELAY_RUNTIME_PROFILE ?? "production") === "production";
-const refused = !app.isPackaged && (production || !app.commandLine.hasSwitch("user-data-dir"));
+const CHECKOUT_PROFILE = /^(?:staging|development|branch:.+)$/u;
+
+const installedData = join(app.getPath("appData"), "Relay", "electron");
+const refused = !app.isPackaged && !(CHECKOUT_PROFILE.test(process.env.RELAY_RUNTIME_PROFILE ?? "") && hasOwnData());
 
 app.setName("Relay");
 if (app.isPackaged && !app.commandLine.hasSwitch("user-data-dir")) {
-  const userData = join(app.getPath("appData"), "Relay", "electron");
-  mkdirSync(userData, { recursive: true, mode: 0o700 });
-  app.setPath("userData", userData);
+  mkdirSync(installedData, { recursive: true, mode: 0o700 });
+  app.setPath("userData", installedData);
 }
 
 const bootLog = join(app.getPath("userData"), "backend.log");
@@ -37,6 +38,11 @@ let asking = false;
 let stopping = false;
 let exiting = false;
 let sessionCredential: string | undefined;
+
+function hasOwnData(): boolean {
+  const folder = app.commandLine.getSwitchValue("user-data-dir");
+  return folder !== "" && resolve(folder) !== installedData;
+}
 
 function claimStartup() {
   if (!app.requestSingleInstanceLock()) return "blocked";

@@ -2,14 +2,17 @@ import { EventEmitter } from "node:events";
 import { afterEach, expect, it, vi } from "vitest";
 
 const ORIGIN = "http://127.0.0.1:18003";
-const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
-const before = new Map(SIGNALS.map(signal => [signal, process.listeners(signal)]));
+const EVENTS = ["SIGINT", "SIGTERM", "SIGHUP", "disconnect"] as const;
+const before = new Map(EVENTS.map(event => [event, process.listeners(event)]));
+
+function added<E extends (typeof EVENTS)[number]>(event: E) {
+  const known: readonly unknown[] = before.get(event) ?? [];
+  return process.listeners(event).filter(listener => !known.includes(listener));
+}
 
 afterEach(() => {
-  for (const signal of SIGNALS) {
-    for (const listener of process.listeners(signal)) {
-      if (before.get(signal)?.includes(listener) !== true) process.removeListener(signal, listener);
-    }
+  for (const event of EVENTS) {
+    for (const listener of added(event)) process.removeListener(event, listener);
   }
   vi.doUnmock("electron");
   vi.restoreAllMocks();
@@ -25,14 +28,20 @@ interface Start {
   targets?: readonly unknown[];
   readable?: boolean;
   ready?: Promise<undefined>;
+  failure?: { code: string; shown: string };
 }
 
-async function start({ address = ORIGIN, ownData = true, isPackaged = false, locked = false, answers = [true], targets = [], readable = true, ready = Promise.resolve(undefined) }: Start = {}) {
+async function start({ address = ORIGIN, ownData = true, isPackaged = false, locked = false, answers = [true], targets = [], readable = true,
+  ready = Promise.resolve(undefined), failure }: Start = {}) {
   const app = Object.assign(new EventEmitter(), {
     isPackaged, setName: vi.fn(), exit: vi.fn(), whenReady: vi.fn(() => ready), requestSingleInstanceLock: vi.fn(() => !locked),
     commandLine: { hasSwitch: () => ownData, getSwitchValue: () => address },
   });
-  const loadURL = vi.fn(async (_url: string) => undefined);
+  const failures = failure === undefined ? [] : [failure.code];
+  const loadURL = vi.fn(async (url: string) => {
+    const code = url === ORIGIN ? failures.shift() : undefined;
+    if (code !== undefined) throw Object.assign(new Error(code), { code });
+  });
   const question = vi.fn(async () => ({ response: 1 }));
   const onSendHeaders = vi.fn<(listener: (event: { url: string; requestHeaders: Record<string, string> }) => void) => void>();
   const session = { fetch: vi.fn(async () => ({ ok: readable, json: async () => ({ targets }) })), webRequest: { onSendHeaders } };
@@ -40,7 +49,7 @@ async function start({ address = ORIGIN, ownData = true, isPackaged = false, loc
   class Window extends EventEmitter {
     loadURL = loadURL;
     isDestroyed = () => false;
-    webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler: vi.fn(), session });
+    webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler: vi.fn(), getURL: () => failure?.shown ?? "", session });
     constructor(readonly options: unknown) {
       super();
       opened.push(this);
@@ -74,6 +83,32 @@ it("loads the dashboard once its address answers, in a sandboxed window", async 
   expect(loadURL).toHaveBeenCalledTimes(2);
   expect(opened).toHaveLength(1);
   expect(opened[0]).toHaveProperty("options.webPreferences", { contextIsolation: true, nodeIntegration: false, sandbox: true });
+});
+
+it.each([
+  { title: "loads the dashboard again after a reload of the starting page", shown: "data:text/html,starting", loads: 2 },
+  { title: "keeps a dashboard that reloaded itself", shown: `${ORIGIN}/`, loads: 1 },
+])("$title", async ({ shown, loads }) => {
+  const { app, loadURL } = await start({ failure: { code: "ERR_ABORTED", shown } });
+  const dashboard = () => loadURL.mock.calls.filter(([url]) => url === ORIGIN);
+  await vi.waitFor(() => { expect(dashboard()).toHaveLength(loads); });
+  await new Promise(setImmediate);
+  expect(dashboard()).toHaveLength(loads);
+  expect(app.exit).not.toHaveBeenCalled();
+});
+
+it("stops when the dashboard cannot load", async () => {
+  const { app, written } = await start({ failure: { code: "ERR_CONNECTION_REFUSED", shown: "" } });
+  await vi.waitFor(() => { expect(app.exit).toHaveBeenCalledExactlyOnceWith(1); });
+  expect(written).toHaveBeenCalledWith("[window] ERR_CONNECTION_REFUSED\n");
+});
+
+it("closes when its launcher is gone", async () => {
+  const { app, question } = await start();
+  expect(added("disconnect")).toHaveLength(1);
+  added("disconnect")[0]();
+  expect(app.exit).toHaveBeenCalledExactlyOnceWith(0);
+  expect(question).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -111,12 +146,10 @@ it("asks when the server refuses the read", async () => {
 it("closes without a question when the launcher stops it", async () => {
   const ready = Promise.withResolvers<undefined>();
   const { app, question } = await start({ ready: ready.promise });
-  const known: readonly unknown[] = before.get("SIGTERM") ?? [];
-  const added = () => process.listeners("SIGTERM").filter(listener => !known.includes(listener));
-  expect(added(), "Electron replaces a handler registered before it is ready").toEqual([]);
+  expect(added("SIGTERM"), "Electron replaces a handler registered before it is ready").toEqual([]);
   ready.resolve(undefined);
-  await vi.waitFor(() => { expect(added()).toHaveLength(1); });
-  added()[0]("SIGTERM");
+  await vi.waitFor(() => { expect(added("SIGTERM")).toHaveLength(1); });
+  added("SIGTERM")[0]("SIGTERM");
   expect(app.exit).toHaveBeenCalledExactlyOnceWith(0);
   expect(question).not.toHaveBeenCalled();
 });

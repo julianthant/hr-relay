@@ -254,7 +254,7 @@ class DashboardSession {
     this.stopProgress();
     if (webArgs !== undefined) {
       this.launch("web", webArgs);
-      if (window !== undefined) this.launch("window", window.args, { command: window.command });
+      if (window !== undefined) this.launch("window", window.args, { ipc: true, command: window.command });
       copySignin?.ready(launchNonce);
     }
     else {
@@ -279,7 +279,7 @@ export function launchOptionsFromArguments(args: readonly string[], checkout = r
   } });
   const mode = values["backend-only"] ? "backend" : values["web-only"] ? "web" : "dashboard";
   if (values.profile !== undefined) throw new TypeError("The checkout branch selects the profile. Start with npm run dashboard.");
-  const window = values.window ? windowOption(mode) : {};
+  const window = values.window ? windowOption(mode, values.ref) : {};
   if (values.seeded) {
     if (mode !== "dashboard") throw new SeededLaunchRefusedError("launch", "requires the combined dashboard");
     const branch = checkoutBranch(checkout);

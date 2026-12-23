@@ -27,7 +27,8 @@ both. To use a browser instead, run `npm run dashboard` and open the printed Vit
 start the services separately,
 run `npm run backend` and `npm run web` in separate terminals in that checkout.
 For sample data on any non-production branch, run `npm run app -- --seeded` or
-`npm run dashboard -- --seeded`. The first `npm run app` in a checkout downloads Electron.
+`npm run dashboard -- --seeded`. The window always shows this checkout, so it does not take
+`--ref`. The first `npm run app` in a checkout downloads Electron.
 On Windows, follow the [Windows guide](windows.md).
 
 ## CLI profile
