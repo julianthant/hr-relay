@@ -146,7 +146,16 @@ const CONNECTION = {
   "no-key-file": connection("Assistant without a usable API key file", { mode: "subscription", apiKeyAvailable: false }, '[title="No usable API key file."]'),
   unconfirmed: connection("A connection choice Relay could not confirm", { mode: "subscription", apiKeyAvailable: true }, 'text="Couldn’t confirm the change."',
     async page => { await page.getByText("API key", { exact: true }).click(); }),
-} satisfies Record<AssistantAccessView["mode"] | "no-key-file" | "unconfirmed", Story>;
+  "key-entry": connection("Assistant waiting for an API key", { mode: "subscription", apiKeyAvailable: false }, 'input[type="password"]',
+    async page => { await page.getByText("API key", { exact: true }).click(); }),
+  "key-refused": connection("An API key that did not work", { mode: "subscription", apiKeyAvailable: false }, 'text="This key didn’t work."', async page => {
+    await page.getByText("API key", { exact: true }).click();
+    await page.locator('input[type="password"]').fill("synthetic-story-key");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+  }),
+  "key-removal": connection("Removing the saved API key", { mode: "api-key", apiKeyAvailable: true }, 'text="Remove API key?"',
+    async page => { await page.getByRole("button", { name: "Remove", exact: true }).click(); }),
+} satisfies Record<AssistantAccessView["mode"] | "no-key-file" | "unconfirmed" | "key-entry" | "key-refused" | "key-removal", Story>;
 
 const plan = (title: string, planUsage: PlanUsage, ready: string): Story => chatGpt(title, { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage }, ready);
 const PLAN = {

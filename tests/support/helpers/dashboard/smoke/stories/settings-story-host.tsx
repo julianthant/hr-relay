@@ -7,6 +7,7 @@ import { ChatGptAccountContext, type ChatGptAccountPort, type ChatGptAccountSnap
 import { DeleteAccountControl } from "../../../../../../src/dashboard/surfaces/settings/general/ui-settings-records-general-paths.js";
 import type { DeleteAccountPresentation } from "../../../../../../src/dashboard/surfaces/settings/general/delete-account-model.js";
 import type { AccountPage, AccountValues, ProfileDetailsChangeResult } from "../../../../../../src/dashboard/surfaces/settings/account/account-settings.js";
+import { DashboardClientError } from "../../../../../../src/dashboard/client/errors.js";
 import type { AssistantAccessView } from "../../../../../../src/models/dashboard/chatgpt-account.js";
 import type { DuoKeyChangeResult, DuoKeysSnapshot } from "../../../../../../src/models/profiles/public-profile.js";
 import { FrontendBootstrapWireSchema } from "../../../../../../src/models/dashboard/bootstrap.js";
@@ -47,6 +48,7 @@ export function ToastProviderBridge({ children }: { children: (save: Required<No
 export function chatGptPort(snapshot: ChatGptAccountSnapshot, assistantAccess?: AssistantAccessView): ChatGptAccountPort {
   return { mode: "preview", getSnapshot: () => snapshot, getAssistantAccess: () => assistantAccess,
     chooseAssistantAccess: () => Promise.reject(new Error("story-choice-unconfirmed")),
+    changeAssistantKey: () => Promise.reject(new DashboardClientError({ kind: "http", message: "story-key-refused", status: 422, code: "CHATGPT_KEY_REFUSED" })),
     subscribe: () => noop, signIn: () => Promise.resolve(), cancelSignIn: () => Promise.resolve(), signOut: () => Promise.resolve(undefined) };
 }
 
