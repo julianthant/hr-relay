@@ -61,8 +61,6 @@ typography:
     fontSize: 11px
     lineHeight: 16px
     fontWeight: 500
-  data:
-    fontFamily: SFMono-Regular, Consolas, "Liberation Mono", monospace
 rounded:
   xs: 3px
   sm: 4px
@@ -151,13 +149,14 @@ Dialog cards use `--ds-dialog-bg`: `#ffffff` light, `#202022` dark (`ds/theme/to
 - `dsText.brand` is the word Relay in the sidebar header, the loader and the setup title: the title face `--ds-font-title`,
   Instrument Sans SemiBold (SIL OFL 1.1) cut to the letters of that word in `ds/theme/relay-title.woff2`. Its licence
   ships as `public/licenses/instrument-sans.txt`. Page and panel titles keep the platform face.
-- `dsText.nums` sets tabular figures in the data face. `dsText.flush` collapses the line box of a
+- `dsText.nums` sets tabular figures and nothing else. `dsText.flush` collapses the line box of a
   one-line label beside an icon or taller control; compose it after the size class.
 - Weights are 400, 500 and 600 only; px sizes are 10, 11, 12, 13, 14, 16, 20 and 27 only
   (`tests/architecture/dashboard/helpers/design-rules.ts`).
-- `font-ui` is the platform UI sans; `font-data` is the fixed-width face. In Logs and the queue,
-  times, durations and ids use the body face with tabular figures, never `font-mono` or `font-data`
-  (`tests/architecture/dashboard/dashboard-design-rules.test.ts`).
+- The dashboard has one font, the platform UI sans (`font-ui`). Numbers, times, durations, ids, paths,
+  keys and code use it too; numbers that line up add tabular figures with `dsText.nums` or `tabular-nums`.
+  There is no fixed-width face (`tests/architecture/dashboard/dashboard-design-rules.test.ts`).
+  Only the word Relay has its own title face.
 - `DsBodyScope` (`ds/primitives/primitives-layout.tsx`) swaps type, row, control and radius values
   for product content pages through the `--ds-row-*` and body tokens such as `--ds-h-body-row`. Use the scoped
   primitives; do not copy shell measurements into a body page.
@@ -399,7 +398,7 @@ Start run and Rerun Steps stage rows come only from the rows the backend serves 
 
 Each input section in Run and Rerun has a 14 px medium title and description on the left, one action on the right and a card of selected items below. PDF documents shows "One run for all files." and a dashed "Drop PDFs here" area with Choose PDFs while empty. References shows "None added" until the operator chooses a spreadsheet. A list of required fields wraps under the heading. Disabled menu items keep their explanations at full text contrast. A spreadsheet row shows its name and a worksheet chip whose menu searches that workbook's worksheets newest (last tab) first. Add spreadsheet lists spreadsheets only, and a new one lands on its newest worksheet. Every runnable workflow's Run and Rerun dialog shows the per-spreadsheet Reference rows below its input; the OnBase Document type row sits above the PDF documents section, and Report start and Report end sit under a `Report period` title.
 
-`PathControl` shows the current path in small monospace, in the width beside its label and middle-truncated past 64 characters (`/Users/example…`, then the last 48), then a `Change` button; Settings title and description sit on the left. The full path is never added to a title or label, and nothing new leaves the machine.
+`PathControl` shows the current path in small muted text, in the width beside its label and middle-truncated past 64 characters (`/Users/example…`, then the last 48), then a `Change` button; Settings title and description sit on the left. The full path is never added to a title or label, and nothing new leaves the machine.
 The ContextMenu primitive remains available, but Queue rows do not mount row context menus.
 
 ### Queue
@@ -679,7 +678,7 @@ failure names what to use instead.
   `toLocaleString` elsewhere.
 - Don't add a `.btn`, `.hub-btn`, `.hub-modal` or `.hub-field` rule; use the ds `Button`, `Dialog`
   or `Input`.
-- Don't use `font-mono` or `font-data` in `surfaces/run-detail/logs` or `surfaces/queue`.
+- Don't use a second font: no `font-mono`, `font-data` or fixed-width family anywhere in the dashboard.
 - Don't leave a CSS class selector that no `.ts`, `.tsx` or `.html` names.
 - Don't put a click handler on a non-button in the Duo setup window
   (`surfaces/shell/onboarding-setup.tsx`, `surfaces/shell/onboarding.tsx`).
