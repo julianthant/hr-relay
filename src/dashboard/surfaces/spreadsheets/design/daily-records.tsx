@@ -2,7 +2,7 @@ import { Fragment, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, ArrowUpRight, ChevronDown, ChevronRight, ClipboardList } from "lucide-react";
 import {
   Button, ChoicePicker, DateInput, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger, EmptyState,
-  FailureNotice, IconButton, KeyValueList, PageHeading, PageTop, Popover, PopoverContent, PopoverTrigger, Spinner, StatusDot,
+  FailureNotice, IconButton, KeyValueList, PageHeading, PageTop, Popover, PopoverContent, PopoverTrigger, Spinner, StatusDot, Tooltip,
 } from "../../../ds/ui.js";
 import { dsFocus, dsIcon } from "../../../ds/theme/tokens.js";
 import { DAILY_RECORD_RESULT_LABELS, DailyRecordSchema, DAILY_RECORDS_PAGE_SIZE, type DailyRecord } from "../../../../models/dashboard/daily-records.js";
@@ -16,7 +16,7 @@ import { READ_ONLY_REASONS } from "../../../state/dashboard-access-model.js";
 import { canExportRecords, failureText } from "./daily-records-read.js";
 import { groupRecordPage, useDailyRecords, useSidewaysScroll, useUnreadableRun, type DailyRecordsViewModel } from "./daily-records-model.js";
 import {
-  emptyRecordsTitle, evidenceNames, exportGroups, identityExceptions,
+  emptyRecordsTitle, evidenceNames, exportGroups, identityExceptions, NOTHING_KEPT,
   recordEvidence, recordTitle, isStale, RESULT_STATUS, RESULTS, recordGroups, useRecordDates,
 } from "./daily-records-presentation.js";
 import "../spreadsheet-library.css";
@@ -78,13 +78,14 @@ function ExportChoices({ model }: { model: DailyRecordsViewModel }) {
 function RecordExport({ model }: { model: DailyRecordsViewModel }) {
   const { snapshot: { exporting, value }, readOnly } = model;
   const nothingKept = value?.coverage.firstDay === null;
+  const trigger = <DropdownMenuTrigger asChild>
+    <Button className="ds-menu-trigger" disabled={exporting || readOnly !== undefined || nothingKept}
+      iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button>
+  </DropdownMenuTrigger>;
   return <DropdownMenu>
-    <span className="inline-flex" title={readOnly === READ_ONLY_REASONS.sample ? undefined : readOnly}>
-      <DropdownMenuTrigger asChild>
-        <Button className="ds-menu-trigger" disabled={exporting || readOnly !== undefined || nothingKept}
-          iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button>
-      </DropdownMenuTrigger>
-    </span>
+    {nothingKept
+      ? <Tooltip content={NOTHING_KEPT}><span role="group" aria-label={NOTHING_KEPT} className="inline-flex">{trigger}</span></Tooltip>
+      : <span className="inline-flex" title={readOnly === READ_ONLY_REASONS.sample ? undefined : readOnly}>{trigger}</span>}
     <DropdownMenuContent align="end" aria-label="Export records" className="min-w-[220px]"><ExportChoices model={model} /></DropdownMenuContent>
   </DropdownMenu>;
 }

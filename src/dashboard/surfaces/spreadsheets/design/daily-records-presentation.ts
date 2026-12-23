@@ -89,8 +89,10 @@ function datesLabel(from: string, to: string): string {
   return from.slice(0, 7) === to.slice(0, 7) ? `${start} – ${Number(to.slice(8))}, ${to.slice(0, 4)}` : `${start} – ${end}`;
 }
 
+export const NOTHING_KEPT = "No records yet";
+
 export function emptyRecordsTitle({ coverage, selection }: Pick<DailyRecordsWire, "coverage" | "selection">, today: string): string {
-  if (coverage.firstDay === null) return "No records yet";
+  if (coverage.firstDay === null) return NOTHING_KEPT;
   if (selection.workflow || selection.outcome) return "No records match these filters";
   return selection.from === today && selection.to === today ? "No records today" : "No records in this period";
 }
