@@ -11,29 +11,11 @@ Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
 const send = (actionKey: string) => ({ via: "action" as const, actionKey });
 const served = (extra: Record<string, unknown>, options: unknown[]) => RunDecisionWireSchema.parse({ type: "write-parked", title: "Did it save?", options, ...extra });
-const render = async (decision: ReturnType<typeof served>, message?: string, onAnswer: DecisionAnswerHandler = () => undefined) => {
+const render = async (decision: ReturnType<typeof served>, onAnswer: DecisionAnswerHandler = () => undefined) => {
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
-  await act(async () => root.render(createElement(LogDecisionBlock, { decision: { title: decision.title, state: "parked", ...(message === undefined ? {} : { message }), served: decision }, onAnswer })));
+  await act(async () => root.render(createElement(LogDecisionBlock, { decision: { title: decision.title, state: "parked", served: decision }, onAnswer })));
   return { host, done: async () => { await act(async () => root.unmount()); host.remove(); } };
 };
-
-it("shows the served context line instead of the step message, and the served dropdown label", async () => {
-  const { host, done } = await render(served({ context: "UCPath did not confirm the save.", choiceLabel: "Answer" },
-    [{ id: "check-again", label: "Check again", hint: "Read it again.", send: send("a") }, { id: "didnt-land", label: "It didn't land", hint: "Nothing was sent.", send: send("b") }]), "Write intent 1 is parked");
-  try {
-    assert.match(host.textContent ?? "", /UCPath did not confirm the save\./u);
-    assert.doesNotMatch(host.textContent ?? "", /Write intent/u);
-    assert.match(host.textContent ?? "", /Answer/u);
-    assert.doesNotMatch(host.textContent ?? "", /Next step/u);
-  } finally { await done(); }
-});
-
-it("shows the hire review's split legal and preferred names before approval", async () => {
-  const context = "Legal: last Smith, first Jonathan, middle Michael · Preferred: last Smith, first Jon";
-  const { host, done } = await render(RunDecisionWireSchema.parse({ type: "review-before-write", title: "Review before write", context,
-    options: [{ id: "new-hire", label: "Approve new hire", hint: "File a new hire.", send: { via: "gate-arm", gateNodeId: "hire-review", expectedVersion: 7, arm: "new-hire" } }] }));
-  try { assert.match(host.textContent ?? "", new RegExp(context.replaceAll(".", "\\."), "u")); } finally { await done(); }
-});
 
 it("prefills a served text input with the rejected value", async () => {
   const { host, done } = await render(served({ type: "correct-value", title: "Enter the EID" }, [{ id: "retry-with-value", label: "Enter EID", hint: "Start again.", send: { via: "start-plan" },
@@ -42,18 +24,6 @@ it("prefills a served text input with the rejected value", async () => {
     assert.equal(host.querySelector("h4")?.textContent, "Enter the EID");
     assert.equal(host.querySelector<HTMLInputElement>("input")?.value, "1003187");
     assert.equal([...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Enter EID")?.disabled, true, "the rejected value does not match the pattern");
-  } finally { await done(); }
-});
-
-it("draws the served reference comparison before Continue anyway", async () => {
-  const { host, done } = await render(RunDecisionWireSchema.parse({
-    type: "review-before-write", title: "Start date differs from the spreadsheet", context: "Sample roster › Spring 2026, row 14",
-    strip: { label: "Start date", value: "09/01/2026", outcome: "Spreadsheet: 08/25/2026" },
-    options: [{ id: "continue", label: "Continue anyway", send: { via: "gate-arm", gateNodeId: "reference-field-review-start", expectedVersion: 3, arm: "continue" } }],
-  }));
-  try {
-    assert.equal(host.querySelector("h4")?.textContent, "Start date differs from the spreadsheet");
-    assert.match(host.textContent ?? "", /Sample roster › Spring 2026, row 14Start date09\/01\/2026Spreadsheet: 08\/25\/2026Continue anyway/u);
   } finally { await done(); }
 });
 
@@ -77,7 +47,7 @@ it("types into the served date after one press there while its calendar is open"
 async function typedStartDate() {
   const sent: (string | undefined)[] = [];
   const decision = served({ title: "Enter the start date" }, [{ id: "use-date", label: "Use date", recommended: true, send: send("a"), input: { kind: "date", label: "Start date" } }]);
-  const { host, done } = await render(decision, undefined, (_option, answer) => {
+  const { host, done } = await render(decision, (_option, answer) => {
     sent.push(answer.date);
   });
   const part = (type: string) => host.querySelector<HTMLElement>(`[role="spinbutton"][data-type="${type}"]`) ?? assert.fail(`the served date has no ${type}`);

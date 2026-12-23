@@ -9,9 +9,12 @@ import { scaledMs } from "../../time-scale.js";
 import { createBoundProfileFixture } from "../admission-fixture.js";
 import { credentialKeychainTestEnvironment } from "../credential-keychain-fake.js";
 import { startOwnedChild } from "../owned-child.js";
+import { journeyUcpathControls } from "../separations-journey-ucpath.js";
 
 const DASHBOARD_CHILD = join(process.cwd(), "tests", "support", "processes", "dashboard-signal-child.ts");
 const LISTENING = /dashboard BFF listening on (127\.0\.0\.1:\d+)/u;
+const SQLITE_BUSY = 5;
+const RETRY_MS = 250;
 
 type OwnedChild = Awaited<ReturnType<typeof startOwnedChild>>["child"];
 
@@ -39,7 +42,12 @@ function storedRows(path: string) {
       .map(row => ({ runId: String(row.run_id), code: String(row.code), nodeId: String(row.node), summary: String(row.summary) })),
     gateAnswers: (runId: string) => read("SELECT gate_id, payload_json FROM gate_results WHERE run_id = ? ORDER BY rowid", runId)
       .map(row => ({ gateId: String(row.gate_id), answer: GateResultRecordSchema.parse(JSON.parse(String(row.payload_json))).result.value })),
+    parkedWrites: () => read(`SELECT json_extract(payload_json, '$.taskId') AS task, json_extract(payload_json, '$.message') AS message,
+      json_extract(payload_json, '$.authorityReason') AS reason FROM write_intents WHERE status = 'parked' ORDER BY rowid`)
+      .map(row => ({ task: String(row.task), message: String(row.message), reason: String(row.reason) })),
     writeIntents: () => read("SELECT id FROM write_intents").length,
+    writes: () => read("SELECT json_extract(payload_json, '$.taskId') AS task, status, generation FROM write_intents ORDER BY rowid")
+      .map(row => ({ task: String(row.task), status: String(row.status), tries: Number(row.generation) })),
   };
 }
 
@@ -67,7 +75,23 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
     assert.deepEqual(await exited.promise, { code: 0, signal: null }, output.join(""));
   });
   const failure = join(controls, "fail-ucpath");
-  return { origin, output: () => output.join(""), stored: storedRows(profile.path),
+  return { origin, output: () => output.join(""), stored: storedRows(profile.path), ucpath: journeyUcpathControls(controls),
     breakUcpath() { writeFileSync(failure, ""); },
     repairUcpath() { rmSync(failure); } };
+}
+
+function claimed(turn: DatabaseSync): boolean {
+  try {
+    turn.exec("BEGIN EXCLUSIVE");
+    return true;
+  } catch (error) {
+    if (error instanceof Error && "errcode" in error && error.errcode === SQLITE_BUSY) return false;
+    throw error;
+  }
+}
+
+export async function takeJourneyTurn(): Promise<() => void> {
+  const turn = new DatabaseSync(join(tmpdir(), "journey-turn.db"), { timeout: 0 });
+  while (!claimed(turn)) await new Promise(resolve => setTimeout(resolve, RETRY_MS));
+  return () => { turn.close(); };
 }
