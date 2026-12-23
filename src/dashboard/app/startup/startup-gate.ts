@@ -3,6 +3,7 @@ import { readyPeopleSentence } from "../../../models/failures/error-catalog-prof
 import type { PublicProfileState } from "../../../models/profiles/public-profile.js";
 import { unreadableSaveMessage } from "../../../models/runtime/dashboard-control.js";
 
+const REPAIR_RECORD = "The data is kept. Reopening Relay does not help. Ask support to repair the record.";
 export const REOPEN_RELAY = "Quit Relay completely, then reopen it.";
 
 export function startupNeedsRestart(code: string | undefined): boolean {
@@ -45,7 +46,7 @@ export function startupFailureSentence(profile: PublicProfileState | undefined, 
     return startupProblem("PROFILE_AUTHORITY_UNAVAILABLE");
   }
   const damagedRunId = damagedRunOf(profile);
-  if (damagedRunId !== undefined) return unreadableSaveMessage("open the workspace", damagedRunId);
+  if (damagedRunId !== undefined) return `${unreadableSaveMessage("open the workspace", damagedRunId)} ${REPAIR_RECORD}`;
   if (profile?.state === "error") return startupProblem(profile.code);
   if (refusal === undefined) return undefined;
   return startupProblem(refusal, profile?.state === "refused" ? profile.message : undefined);

@@ -122,7 +122,7 @@ it.each([
   const app = await start({ "/api/v1/profile/state": () => Response.json({ ...reply, unreadableWriteRunId: runId }) });
   try {
     assert.equal(app.host.querySelector('[role="alert"] [data-start-failure-cause]')?.textContent,
-      `Could not open the workspace: the Mark as failed record for run ${runId} is damaged.`);
+      `Could not open the workspace: the Mark as failed record for run ${runId} is damaged. The data is kept. Reopening Relay does not help. Ask support to repair the record.`);
   } finally { await app.stop(); }
 });
 

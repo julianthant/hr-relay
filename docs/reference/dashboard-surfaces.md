@@ -1234,7 +1234,10 @@ the Cancelled pill credits the operator only for their own cancel and otherwise 
 (the profile logged out, a never-claimed run from a previous day was cancelled at startup, or a
 member's sign-in failed and no worker was left). Command-Q opens
 “Quit Relay?” with Keep working and confirmation, without a run list. If a Mark as failed record is damaged,
-the dialog names the run and Quit stays disabled. A pending quit shows a
+the dialog names the run, says that Relay cannot open the workspace again until the record is repaired, and
+offers Keep working and Quit anyway. Keep working has the focus, and Escape keeps Relay open. The app window
+asks the same when the operator closes it. Quit anyway stops Relay without a clean close. In the app window the
+next Quit exits. A pending quit shows a
 banner until the runtime settles; no submit is interrupted. Unavailable authority disables controls,
 and unknown closure never becomes a completed pause or clean shutdown. Exact command recovery keeps
 the original targets and request identity. Interrupted runs open Rerun with unfinished steps selected.
@@ -1288,7 +1291,9 @@ clipboard failures, and ordinary folder controls without file effects.
 
 A clean installation opens the workspace directly. University credentials and Duo status live in
 **Settings → Account**. Old setup links open the current workspace when the server confirms access.
-Startup failures show the reason, including the run whose Mark as failed record is damaged. A failed read offers **Reload**. Runtime start failure, incomplete
+Startup failures show the reason, including the run whose Mark as failed record is damaged. For that
+run they also say that the data is kept, that reopening does not help and that support must repair the
+record. A failed read offers **Reload**. Runtime start failure, incomplete
 closure, refused erasure and incomplete startup conversion require quitting Relay completely and
 reopening. If Relay reports multiple local workspace records, the operator can ask support to check
 which one to open.
