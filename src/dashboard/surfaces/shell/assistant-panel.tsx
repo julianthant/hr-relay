@@ -89,10 +89,10 @@ function accountNotice({ accountAvailable, accountAction, accountRetry, accountN
   if (readOnlyReason === READ_ONLY_REASONS.sample) return <span className="sr-only">{sentence}</span>;
   const action = accountAction === 'retry' ? { label: 'Retry', onClick: accountRetry }
     : onOpenSettings && { label: readOnlyReason !== undefined ? 'View connection settings' : accountAction === 'sign-in' ? 'Sign in' : 'Open Settings', onClick: () => onOpenSettings('general', 'chatgpt.account') };
-  return <FailureNotice className="mx-3 mb-2" sentence={sentence} action={action} />;
+  return <FailureNotice className="mx-4 mb-2" sentence={sentence} action={action} />;
 }
 
-const returnToRun = (onReturn: (() => void) | undefined) => onReturn && <div className="mx-3 mb-2 flex items-center justify-between gap-3">
+const returnToRun = (onReturn: (() => void) | undefined) => onReturn && <div className="mx-4 mb-2 flex items-center justify-between gap-3">
   <span role="status" className="hub-caption">Your run is kept.</span><Button size="sm" onClick={onReturn}>Back to run</Button>
 </div>;
 
@@ -151,7 +151,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   const onStop: ComponentProps<typeof AssistantReplyParts>["onStop"] = stop => { void served.stop(stop); };
   const progress = () => {
     if (crossCheck) return <AssistantReplyParts parts={[]} crossCheck={{ ...crossCheck, onStop: crossCheck.messageId === activeId ? stopTurn : undefined }} onOpen={onOpen} onStop={onStop} />;
-    return waiting && <AssistantReply><div className="hub-typing" role="status"><span className="hub-typing-dots" aria-hidden><i /><i /><i /></span><span>Preparing a reply…</span></div></AssistantReply>;
+    return waiting && <AssistantReply><div className="hub-typing" role="status">Preparing a reply…</div></AssistantReply>;
   };
   const thread = () => {
     const historyFailed = assistantHistoryState(loading, historyNotice) === 'failed';

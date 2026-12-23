@@ -26,8 +26,8 @@ export function QueuedAssistantMessage({ item, disabled, origin, onEdit, onRemov
     if (!editing && !disabled && restoreFocus.current) { restoreFocus.current = false; edit.current?.focus(); }
   }, [editing, disabled]);
   const finish = () => { restoreFocus.current = true; setDraft(undefined); };
-  return <div className="hub-message operator" data-assistant-queued="">
-    {draft === undefined ? <div>{item.message}</div> : <form onSubmit={event => {
+  return <div className="operator hub-queued" data-assistant-queued="">
+    <div className="hub-message operator">{draft === undefined ? item.message : <form onSubmit={event => {
       event.preventDefault();
       if (!disabled && draft.trim()) void onEdit(draft).then(saved => { if (saved) finish(); });
     }} onKeyDown={event => { if (event.key === 'Escape' && !disabled) { event.preventDefault(); finish(); } }}>
@@ -38,7 +38,7 @@ export function QueuedAssistantMessage({ item, disabled, origin, onEdit, onRemov
         <Button type="submit" size="sm" variant="secondary" disabled={disabled || !draft.trim()}>Save</Button>
       </div>
     </form>}
-    <AssistantAttachments files={item.attachments} />
+    <AssistantAttachments files={item.attachments} /></div>
     <div className="hub-queued-controls">
       <span className="hub-caption" data-assistant-origin={origin ? "" : undefined}>{origin ? `Queued · ${origin}` : 'Queued'}</span>
       {!editing && <>
@@ -63,7 +63,7 @@ export function AssistantText({ text }: { text: string }) {
     else blocks.push([line.slice(2)]);
   }
   return <AssistantReply>{blocks.map((block, index) => Array.isArray(block)
-    ? <ul key={index} className="my-1 list-disc pl-5">{block.map(line => <li key={line}><Inline text={line}/></li>)}</ul>
+    ? <ul key={index} className="reply-bullets">{block.map(line => <li key={line}><Inline text={line}/></li>)}</ul>
     : <p key={index} className="m-0"><Inline text={block}/></p>)}</AssistantReply>;
 }
 

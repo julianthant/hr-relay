@@ -162,7 +162,6 @@ it("keeps the composer editable while showing the typing row", async () => {
     })))));
     const row = host.querySelector(".hub-typing"); assert.ok(row, "typing row");
     assert.equal(row.getAttribute("role"), "status");
-    assert.equal(row.querySelectorAll(".hub-typing-dots i").length, 3);
     assert.match(row.textContent ?? "", /Preparing a reply…/u);
     assert.ok(row.closest(".hub-assistant-line"), "aligned with the assistant messages");
     assert.equal(row.querySelectorAll("button").length, 0);
