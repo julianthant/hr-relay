@@ -29,6 +29,29 @@ describe("row store delivery", () => {
     const held = rows.runPanel(RUN);
     assert.ok(held && !rows.deliveredBehindRow(held));
   });
+
+  it("remembers a second refusal in a row through another run and a reset, until a good panel", () => {
+    const rows = createRowStore();
+    const error = { state: "error", code: "DASHBOARD_READ_FAILED", message: "Relay could not load this.", retryable: true };
+    const refuse = () => {
+      rows.apply([{ model: "run-panel", key: RUN, value: { state: "refused", error } } as unknown as StreamRow]);
+      return rows.refusedAgain(RUN);
+    };
+    rows.open(RUN);
+    assert.deepEqual([refuse(), refuse(), refuse()], [false, true, true]);
+    rows.apply([panelAt(3)]);
+    assert.equal(refuse(), false);
+    rows.open(undefined);
+    rows.open(RUN);
+    assert.deepEqual([refuse(), refuse()], [false, true], "one refusal before another run does not count");
+    rows.open(undefined);
+    rows.open(RUN);
+    assert.deepEqual([rows.refusedAgain(RUN), refuse()], [true, true]);
+    rows.reset();
+    assert.deepEqual([rows.refusedAgain(RUN), refuse()], [true, true]);
+    rows.apply([panelAt(3)]);
+    assert.equal(refuse(), false);
+  });
 });
 
 describe("row store notification status", () => {
