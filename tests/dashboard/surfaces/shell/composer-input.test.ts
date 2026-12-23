@@ -143,10 +143,9 @@ describe('served composer menus', () => {
   });
   it('shows the ask mode as a named icon and the composer placeholder without an ellipsis', async () => {
     const host = await mount({ preview: false });
-    const ask = button(host, 'Ask before every action')!;
-    expect(ask.textContent).toBe('');
-    expect(ask.title).toBe('Ask before every action');
-    expect(ask.querySelector('svg')).not.toBeNull();
+    expect(button(host, 'Ask before every action')!.textContent).toBe('');
+    expect(button(host, 'Ask before every action')!.title).toBe('Ask before every action');
+    expect(button(host, 'Ask before every action')!.querySelector('svg')).not.toBeNull();
     expect(host.querySelector('textarea')!.getAttribute('placeholder')).toBe('Ask Relay');
   });
   it('has no Voice button by role or name', async () => {
