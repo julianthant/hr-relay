@@ -4,10 +4,6 @@ import { RerunRefusedError, previewRerunWarnings } from "../../start/rerun.js";
 import { sourceBrowserMode } from "../../start/rerun-values.js";
 import { LogIdentityRefusedError } from "../../commands/refusals.js";
 import { readStoredFailureEvidence, readStoredRunTimeline, readStoredRunWorkflow } from "../stored-run-read.js";
-import { FailureRetryWireSchema } from "../../../../models/dashboard/failure-display.js";
-import { hasRunDescriptorDrift } from "../run-timeline-compatibility.js";
-import { aggregateMemberRetryAvailable } from "../run-retry.js";
-import { ocrChildRetryAvailable } from "../../lifecycle/ocr-review-authority.js";
 import { retainedRunProtectedBindings } from "../../../../models/write-safety/protected-input.js";
 import {
   FailureDetailWireSchema,
@@ -25,9 +21,9 @@ import type { RunDetailQueryDeps, RunDetailTrustDeps } from "../run-detail-types
 import { requireTrustRun, assertTrustEvidenceIdentity } from "../../trust/run-reader.js";
 import { availableSections, runWorkflowAvailable } from "./availability.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/projection.js";
-import { finishedEmergencyContactFilingAncestors } from "../../../storage/sqlite/emergency-contact-filing-retry.js";
 import { failureDetailWire } from "./failure-evidence.js";
 import { failureDisplayFacts } from "./failure-progress.js";
+import { earlierSaveContext, earlierSaveOf, failureRetry, type EarlierSave } from "./failure-retry.js";
 
 export type ReceiptFailureSection = "receipt" | "failure";
 
@@ -90,6 +86,7 @@ function failureSection(deps: RunDetailQueryDeps, runId: string, authority: RunR
   if (failure.failureId !== failureId) throw new Error(`TRUST_EVIDENCE_IDENTITY_MISMATCH: failure ${failureId}`);
   const { records, event, native } = failureEvents(deps, authority, failure, runId);
   const recovery = failureRecovery(deps, authority, failure);
+  const earlierSave = earlierSaveOf(deps, failure);
   const value = FailureDetailWireSchema.parse(readStoredFailureEvidence(FailureDetailWireSchema.parse({ ...native,
     ...recovery, ...failureDetailWire(
       runId,
@@ -97,11 +94,11 @@ function failureSection(deps: RunDetailQueryDeps, runId: string, authority: RunR
       trust,
       { protectedInput: retainedRunProtectedBindings(authority).length > 0, captures: deps.captures },
     ), display: failureDisplayFacts(deps, authority, failure, event === undefined ? records : records.filter(record => record.cursor < event.cursor)),
-    retry: "recovery" in recovery ? undefined : failureRetry(deps, authority, failure),
+    retry: "recovery" in recovery || earlierSave?.state === "ended" ? undefined : failureRetry(deps, authority, failure),
   }), readStoredRunWorkflow(deps, authority)));
   return RunDetailSectionResponseSchema.parse({
     section: "failure",
-    payload: { state: "available", value: { ...value, decision: failureDecision(value) } },
+    payload: { state: "available", value: { ...value, decision: failureDecision(value, earlierSave) } },
   });
 }
 
@@ -125,7 +122,7 @@ function failureEvents(deps: RunDetailQueryDeps, authority: RunRecord, failure: 
   return { records, event, native };
 }
 
-export function failureDecision(failure: FailureDetailWire): RunDecisionWire {
+export function failureDecision(failure: FailureDetailWire, earlierSave?: EarlierSave): RunDecisionWire {
   const annotate = { via: "command" as const, family: "failure-resolution", type: "annotate-failure" };
   const resolvable = failure.resolution?.capture.resolution.status === "unresolved";
   const recovery = failure.recovery;
@@ -137,32 +134,13 @@ export function failureDecision(failure: FailureDetailWire): RunDecisionWire {
       { id: "check-again", send: { via: "action", actionKey: retry.key }, ...(retry.kind === "command" && retry.confirm !== undefined ? { confirm: retry.confirm } : {}) },
     ]);
   }
+  const earlier = earlierSave === undefined ? {} : { context: earlierSaveContext(earlierSave, failure), earlierRun: earlierSave.run };
   if (failure.writeState === "committed" || failure.writeState === "verified") {
-    return projectDecision("failed-after-write", resolvable ? [{ id: "mark-as-failed", send: annotate }] : []);
+    return projectDecision("failed-after-write", resolvable ? [{ id: "mark-as-failed", send: annotate }] : [], earlier);
   }
   return projectDecision("failed-retryable", failure.retry === undefined ? []
-    : [{ id: "retry", send: { via: "action", actionKey: failure.retry.key } }]);
-}
-
-function failureRetry(deps: RunDetailQueryDeps, run: RunRecord, failure: FailureRecord): FailureDetailWire["retry"] {
-  const canonical = deps.canonical;
-  if (canonical === undefined || failure.writeState !== "not-attempted") return undefined;
-  return canonical.database.withAuthorityReadSnapshot(() => {
-    const repositories = canonical.database.authority;
-    if (finishedEmergencyContactFilingAncestors(repositories, run) !== undefined) return undefined;
-    const descriptor = canonical.descriptors.resolve(run.envelope.workflow), source = canonical.reader.read(run.envelope.runId);
-    if (descriptor === undefined || hasRunDescriptorDrift(run, descriptor)
-      || source.state !== "present" || source.disposition !== "live"
-      || run.input.parsed?.value === undefined || repositories.runs.admission().state !== "open"
-      || repositories.writeIntents.listByRun(run.envelope.runId).length > 0) return undefined;
-    if (descriptor.enqueue === "reject-active" && repositories.runs.listByItem({ workflow: run.envelope.workflow, itemId: run.envelope.itemId })
-      .some(attempt => attempt.envelope.runId !== run.envelope.runId && attempt.lifecycle.state !== "terminal")) return undefined;
-    if (run.envelope.parent !== undefined && !ocrChildRetryAvailable(repositories, canonical.reader, run,
-      workflowId => canonical.descriptors.resolve(workflowId)) && !aggregateMemberRetryAvailable(repositories, canonical.reader, run,
-      workflowId => canonical.descriptors.resolve(workflowId))) return undefined;
-    return FailureRetryWireSchema.parse({ key: "retry-failed-step", label: "Retry step", kind: "command", command: "retry",
-      expectedVersion: run.version, intent: "neutral", icon: "retry", placement: ["banner"] });
-  });
+    : [{ id: "retry", send: { via: "action", actionKey: failure.retry.key }, ...(earlierSave === undefined ? {} : { hint: "This run saved nothing." }) }],
+  earlier);
 }
 
 export function failureRecovery(deps: RunDetailQueryDeps, run: RunRecord, failure: FailureRecord): object {

@@ -191,7 +191,7 @@ async function runWorkerNativeOpening() {
   let issued: RuntimeAdmissionType | undefined, credentialReads = 0, browsers = 0;
   AuthorityDatabase.open = (admission, ...args) => { issued = admission; return open(admission, ...args); };
   DatabaseSync.prototype.close = function (this: InstanceType<typeof DatabaseSync>) {
-    if (this.location() === f.path) { owner.native = this; throw source; }
+    if (issued !== undefined && this.location() === f.path) { owner.native = this; throw source; }
     return nativeClose.call(this);
   };
   fs.openSync = (...args) => { if (String(args[0]) === join(f.stateRoot, "credentials", "protected.json")) credentialReads++; return fileOpen(...args); };

@@ -6,9 +6,9 @@ import { WriteStateSchema } from "../../../../../../src/models/trust/failure.js"
 import { projectFailureDisplay } from "../../../../../../src/models/dashboard/failure-display.js";
 import type { RunDecisionType } from "../../../../../../src/models/dashboard/run-decision.js";
 import { QueueMemberTargetSchema, type QueueStatusSchema } from "../../../../../../src/models/dashboard/projection.js";
-import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../../../../src/models/failures/error-catalog.js";
+import { ERROR_CATALOG } from "../../../../../../src/models/failures/error-catalog.js";
 import { ErrorCodeSchema, IsoInstantSchema, StableRecordIdSchema } from "../../../../../../src/rules/identity/ids.js";
-import { Badge, FailureNotice } from "../../../../../../src/dashboard/ds/ui.js";
+import { Button, FailureNotice, Notice } from "../../../../../../src/dashboard/ds/ui.js";
 import { LogPanel } from "../../../../../../src/dashboard/surfaces/run-detail/log-panel.js";
 import { LogActionButton, LogHeaderButton } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-action-button.js";
 import type { LinkedRunEntry } from "../../../../../../src/dashboard/surfaces/run-detail/linked-runs-model.js";
@@ -19,20 +19,20 @@ import { FullDryRunPreview } from "../../../../../../src/dashboard/surfaces/run-
 import type { DryRunPreviewStage } from "../../../../../../src/dashboard/surfaces/run-detail/logs/dry-run-preview-model.js";
 import type { AnsweredKind, LogDecision } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
 import type { LogEntry, LogScreenshot, LogStep } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
+import { RunFeedback } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-sample-parts.js";
 import { claimedLogView } from "../../../../../../src/dashboard/surfaces/run-detail/logs/duo-wait-model.js";
 import { pauseTimeline, type LogTimelineStage } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
-import { RecordReview } from "../../../../../../src/dashboard/surfaces/run-detail/review/review.js";
+import { RecordReview, RunReview } from "../../../../../../src/dashboard/surfaces/run-detail/review/review.js";
 import type { RecordReviewProps } from "../../../../../../src/dashboard/surfaces/run-detail/review/review-record-model.js";
 import { createDashboardClient } from "../../../../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
-import { RunReview } from "../../../../../../src/dashboard/surfaces/run-detail/review/review.js";
 import { ReviewDialog } from "../../../../../../src/dashboard/surfaces/run-detail/review/review-dialog.js";
 import { logTimelineSample, separationLogs } from "../../../../fixtures/dashboard/log-preview/log-fixture.js";
 import { ocrReviewPageFixture } from "../../../../fixtures/dashboard/ocr-review.js";
 import { RunDetailWireSchema } from "../../../../../../src/models/dashboard/run-detail.js";
 import { queueStoryRow } from "../../../../fixtures/dashboard/queue-row-story-surfaces.js";
 import {
-  REVIEW_CARDS, RUN_DECISIONS, withInlineCaptures, captureImage, captureOf, captureStep, decisionSteps, exampleDecision, exampleScenario,
+  LONG_PICK, REVIEW_CARDS, RUN_DECISIONS, withInlineCaptures, captureImage, captureOf, captureStep, decisionSteps, exampleDecision, exampleScenario,
 } from "../../../../fixtures/dashboard/run-panel-story-fixtures.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
@@ -44,7 +44,7 @@ type CaptureKind = NonNullable<LogScreenshot["kind"]> | "plain";
 type PauseState = "paused" | "pause-pending";
 type FailureCase = "SUBJECT_MISMATCH" | "EMPLOYMENT_RECORD_MISMATCH" | "PROTECTED_SUBJECT_DISPLAY_REFUSED" | "DOCUMENT_READ_TIMEOUT" | "other";
 type CaptureProblem = "load-error" | "dimension-mismatch" | "unavailable";
-type LogsResource = "loading" | "refreshing" | "refresh-failed" | "load-failed" | "unavailable" | "empty" | "needs-duo" | "claimed";
+type LogsResource = "loading" | "refreshing" | "refresh-failed" | "answer-unclear" | "load-failed" | "unavailable" | "empty" | "needs-duo" | "claimed";
 type ReviewCase = keyof typeof REVIEW_CARDS;
 type DryRunState = DryRunPreviewStage["state"];
 
@@ -70,7 +70,7 @@ interface PanelProps {
 }
 
 function PanelStory({ steps, timeline, operator, status, subtitle, toolbar, headerActions, linkedRuns, rerun, navigation, content, trailingContent, timeNote, initialStepId }: PanelProps) {
-  const logPanel = <LogPanel title="Alex Morgan" steps={withInlineCaptures(steps)} timeline={timeline} onDecision={noop} onCancelRun={noop}
+  const logPanel = <LogPanel title="Alex Morgan" steps={withInlineCaptures(steps)} timeline={timeline} onDecision={noop} onCancelRun={saveWaits(steps) ? undefined : noop}
     header={{ status, subtitle, toolbar, linkedRuns, runActions: headerActions, rerun }} body={{ navigation, content, trailingContent, timeNote, initialStepId }} />;
   return <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
     <div className="dashboard-queue-column" />
@@ -81,7 +81,7 @@ function PanelStory({ steps, timeline, operator, status, subtitle, toolbar, head
 }
 
 const panel = (title: string, props: PanelProps, ready = READY): Story => ({ title, ready, render: () => <PanelStory {...props} /> });
-
+const saveWaits = (steps: readonly LogStep[]) => steps.some(({ entries }) => entries.some(entry => entry.kind === "decision" && entry.decision.state === "parked"));
 const reading = logTimelineSample("reading");
 const readingSteps = separationLogs.slice(0, 6);
 
@@ -219,16 +219,15 @@ const ENTRY = {
   decision: DECISION["failed-retryable"],
 } satisfies Record<LogEntry["kind"], Story>;
 
-const LOGS_READ_FAILED = formatErrorCatalogFailure(createErrorCatalogFailure("LOGS_READ_FAILED_TITLE", {})).text;
-const LOGS_UNAVAILABLE = formatErrorCatalogFailure(createErrorCatalogFailure("LOGS_UNAVAILABLE_TITLE", {})).text;
 const duoWaitView = claimedLogView({ steps: [], timeline: logTimelineSample("empty") }, { time: "09:31:00", duoSystem: "UCPath" });
+const SHOWN_LOGS = { unavailableEvidence: [] };
 const LOGS = {
   loading: { ...panel("Logs still loading", { steps: [], timeline: [], content: <LogFeedPadding><LogSkeleton /></LogFeedPadding> }), slowFetch: { region: READY } },
-  refreshing: panel("Logs refreshing", { steps: readingSteps, timeline: reading, toolbar: <Badge tone="neutral">Refreshing</Badge> }),
-  "refresh-failed": panel("Logs that could not refresh", { steps: readingSteps, timeline: reading,
-    toolbar: <FailureNotice sentence={`${LOGS_READ_FAILED}: Relay could not refresh these logs.`} /> }),
-  "load-failed": panel("Logs that could not load", { steps: [], timeline: [], content: <div className="p-[var(--ds-space-section)]"><FailureNotice sentence="Couldn't load logs." action={{ label: "Retry", onClick: noop }} /></div> }),
-  unavailable: panel("Logs for a step that is gone", { steps: [], timeline: [], content: <div className="p-[var(--ds-space-section)]"><FailureNotice sentence={`${LOGS_UNAVAILABLE}: this run or step no longer exists.`} /></div> }),
+  refreshing: panel("Logs refreshing", { steps: readingSteps, timeline: reading, headerActions: <RunFeedback state="loading" snapshot={SHOWN_LOGS} /> }),
+  "answer-unclear": panel("Logs of a run whose answer may not have arrived", { steps: readingSteps, timeline: reading, headerActions: <RunFeedback state="loaded" snapshot={SHOWN_LOGS} command={{ state: "uncertain", feedback: ERROR_CATALOG.COMMAND_OUTCOME_UNCERTAIN.text }} /> }),
+  "refresh-failed": panel("Logs that could not refresh", { steps: readingSteps, timeline: reading, headerActions: <RunFeedback state="failed" snapshot={SHOWN_LOGS} /> }),
+  "load-failed": panel("Logs that could not load", { steps: [], timeline: [], content: <div className="p-[var(--ds-space-section)]"><FailureNotice sentence={ERROR_CATALOG.LOGS_READ_FAILED_TITLE.text} /></div> }),
+  unavailable: panel("Logs for a step that is gone", { steps: [], timeline: [], content: <div className="p-[var(--ds-space-section)]"><FailureNotice sentence="This run or step no longer exists." /></div> }),
   empty: panel("A run that has logged nothing yet", { steps: [], timeline: logTimelineSample("empty") }),
   "needs-duo": panel("A run waiting for the Duo sign-in", { steps: duoWaitView.steps, timeline: duoWaitView.timeline, timeNote: id => id === duoWaitView.waitStepId ? <span className="mt-0.5 block text-ui-warning">Duo · 2m 10s</span> : undefined }),
   claimed: panel("A claimed run before its first step logs", claimedLogView({ steps: [], timeline: logTimelineSample("empty") }, { time: "09:31:00" })),
@@ -244,14 +243,21 @@ const preview = (state: DryRunState): Story => {
 };
 const DRY_RUN = { exercised: preview("exercised"), "not-clicked": preview("not-clicked"), done: preview("done"), unavailable: preview("unavailable"), skipped: preview("skipped") } satisfies Record<DryRunState, Story>;
 
-const reviewStory = (title: string, cards: RecordReviewProps["cards"], { approvalError, settled = false }: { approvalError?: string; settled?: boolean } = {}): Story => ({
+const reviewStory = (title: string, cards: RecordReviewProps["cards"],
+  { approvalError, notice, settled = false }: { approvalError?: string; notice?: string; settled?: boolean } = {}): Story => ({
   title, ready: "section[aria-label='OCR records']",
   render: () => <StoryFrame><ReviewDialog open onOpenChange={noop} subject="Emergency Contact scan">
-    <RecordReview runId="run-1" subject="Alex Morgan" cards={cards} readOnly={settled} discarded={false} approval={{ selectedCount: cards.length, error: approvalError }}
+    {notice && <><Notice tone="warning" title={notice} /><Button variant="secondary" className="self-start" onClick={noop}>Discard local changes</Button></>}
+    <RecordReview runId="run-1" subject="Alex Morgan" cards={cards.map(card => ({ ...card, selectionHeld: notice !== undefined }))} readOnly={settled} discarded={false} actionsDisabled={notice !== undefined}
+      approval={{ selectedCount: cards.filter(card => card.approvalError === undefined).length, error: approvalError }}
       actions={settled ? { onEditField: noop, onCommit: noop, onChange: noop } : { onApprove: noop, onDiscard: noop, onEditField: noop, onCommit: noop, onChange: noop }} />
   </ReviewDialog></StoryFrame>,
 });
 const REVIEW = {
+  "employee-address": reviewStory("A contact using the employee address", REVIEW_CARDS["employee-address"]),
+  "separate-address": reviewStory("A contact with a separate address", REVIEW_CARDS["separate-address"]),
+  "address-conflict": reviewStory("A contact address that disagrees with the form", REVIEW_CARDS["address-conflict"]),
+  "address-repair": reviewStory("A contact address repair waiting for a mode", REVIEW_CARDS["address-repair"], { notice: "Record 1: Select the contact address mode." }),
   ready: reviewStory("Records ready to approve", REVIEW_CARDS.ready),
   unconfirmed: reviewStory("A record whose person is not confirmed", REVIEW_CARDS.unconfirmed, { approvalError: "Resolve the selected records before approval." }),
   "needs-review": reviewStory("A record with a field that needs review", REVIEW_CARDS["needs-review"], { approvalError: "Resolve the selected records before approval." }),
@@ -268,7 +274,7 @@ const REVIEW_NOTICE = {
     expects: [{ pattern: /offline|Failed to fetch|relay\.story\.test/u, reason: "the story's client fails every read on purpose" }],
   },
   "record-unavailable": {
-    title: "A review that no longer holds the opened record", ready: 'text="Record unavailable: not part of this review."',
+    title: "A review that no longer holds the opened record", ready: 'text="Record unavailable in this review."',
     render: () => {
       const selection = { row: queueStoryRow("running", 50, { workflowId: "ocr", parent: null, panelKind: "review", availableSections: ["logs", "review"] }), workflowLabel: "OCR" };
       const detail = RunDetailWireSchema.parse({ runId: selection.row.runId, rowRevision: selection.row.rowRevision, panelKind: "review",
@@ -289,6 +295,6 @@ const TIMELINE = {
 } satisfies Record<"hover-card", Story>;
 
 export const RUN_PANEL_STORIES = defineSurface("run-panel", {
-  timeline: TIMELINE, header: HEADER, "log-header": LOG_HEADER, pause: PAUSE, logs: LOGS, decision: DECISION, card: CARD, answered: ANSWERED,
+  timeline: TIMELINE, header: HEADER, "log-header": LOG_HEADER, pause: PAUSE, logs: LOGS, decision: DECISION, pick: { "long-values": decisionStory("Several people with long names to pick from", LONG_PICK) }, card: CARD, answered: ANSWERED,
   write: WRITE, failure: FAILURE, capture: CAPTURE, "capture-problem": CAPTURE_PROBLEM, entry: ENTRY, note: NOTE, "dry-run": DRY_RUN, review: REVIEW, "review-notice": REVIEW_NOTICE,
 });

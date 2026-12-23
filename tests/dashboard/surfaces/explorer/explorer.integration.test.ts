@@ -42,9 +42,9 @@ it("lists the main workflows only; sub-workflows and mock workflows are absent",
   const options = await openPicker(host);
   const listed = options.map(option => option.textContent?.trim());
   assert.deepEqual(listed.slice(0, 1), ["Person Lookup"]);
-  for (const name of ["Separations", "Onboarding", "Emergency Contact", "I-9 Check"]) assert.ok(listed.includes(name), name);
+  for (const name of ["Separations", "Onboarding", "Emergency Contact", "I-9 Check", "Oath Signature"]) assert.ok(listed.includes(name), name);
   for (const sub of ["OCR", "OCR Page", "I-9 Lookup", "Emergency Contact member", "OnBase Emergency Contact"]) assert.ok(!listed.includes(sub), sub);
-  for (const mock of ["Kronos Pay Rule", "Oath Signature", "CRM Document Download"]) assert.ok(!listed.includes(mock), mock);
+  for (const mock of ["Kronos Pay Rule", "CRM Document Download"]) assert.ok(!listed.includes(mock), mock);
   assert.ok(options.every(option => option.textContent === option.textContent?.trim()), "no indented entries");
 });
 
@@ -269,7 +269,7 @@ it.each(["success", "failure"] as const)("keeps Explorer run options and their c
   assert.equal(host.querySelector(selector) === option, true);
   assert.equal(option.getAttribute("data-value"), choice);
   assert.equal(document.activeElement === option, true);
-  if (outcome === "failure") assert.match(host.textContent ?? "", /Workflow definition unavailable/);
+  if (outcome === "failure") assert.match(host.textContent ?? "", /Couldn't refresh the workflow definition\./);
 });
 
 it("offers persistent keyboard Retry after a retained Explorer HTTP 503", async () => {

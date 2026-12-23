@@ -10,7 +10,7 @@ import { flush, mountIntakeWorkspace, unmountIntakeWorkspace } from "../../suppo
 afterEach(unmountIntakeWorkspace);
 
 function assertReadLocked(findButton: (text: string) => HTMLButtonElement | undefined): void {
-  assert.equal(findButton("Re-validate")?.disabled ?? true, true);
+  assert.equal(findButton("Check rows again")?.disabled ?? true, true);
   assert.equal(findButton("Save and recheck")?.disabled ?? true, true);
 }
 
@@ -37,7 +37,7 @@ it.each([false, true])("keeps confirmed validation and a new draft when the reop
       return retry.promise;
     },
   });
-  await flush(() => h.button("Re-validate").click());
+  await flush(() => h.button("Check rows again").click());
   const { commandId } = IntakeCommandRequestSchema.parse(h.calls[0]);
   await h.render(false);
   await h.render();
@@ -68,22 +68,22 @@ it.each([false, true])("keeps confirmed validation and a new draft when the reop
   assertReadLocked(findButton);
   const loading = () => h.host.querySelector('[role="status"][aria-label="Loading intake session"]');
   assert.equal(loading()?.getAttribute("aria-busy"), "true");
-  assert.ok(!h.host.textContent?.includes(`validated ${formatTime(validatedAt)}`));
+  assert.ok(!h.host.textContent?.includes(`Checked ${formatTime(validatedAt)}`));
 
   await flush(() => reopen.reject(new Error("Synthetic reopen read failure")));
   assert.match(h.host.textContent ?? "", /Could not read the latest session/u);
   const refused = draftState();
   assertReadLocked(findButton);
   assert.ok(loading() === null);
-  assert.ok(!h.host.textContent?.includes(`validated ${formatTime(validatedAt)}`));
+  assert.ok(!h.host.textContent?.includes(`Checked ${formatTime(validatedAt)}`));
 
   if (newDay) await h.render(true, 1);
   else await flush(() => h.button("Retry reading the session").click());
   assertReadLocked(findButton);
   const recovering = draftState();
   await flush(() => retry.resolve(Response.json(latest)));
-  assert.equal(h.button("Re-validate").disabled, false);
-  assert.ok(h.host.textContent?.includes(`validated ${formatTime(validatedAt)}`));
+  assert.equal(h.button("Check rows again").disabled, false);
+  assert.ok(h.host.textContent?.includes(`Checked ${formatTime(validatedAt)}`));
   assert.equal(h.calls.length, 1);
   const sessionUrl = `http://intake.test/api/v1/intake/${before.intakeSessionId}`;
   assert.deepEqual(h.readUrls, Array<string>(4).fill(sessionUrl));
@@ -110,10 +110,10 @@ it("keeps the retained session and tab focus while retrying a failed reopen read
   await flush(() => h.button("Retry reading the session").click());
   assert.equal(document.activeElement === tab, true);
   assert.equal(h.button("Fix cell").disabled, true);
-  assert.equal(h.button("Re-validate").disabled, true);
+  assert.equal(h.button("Check rows again").disabled, true);
   await flush(() => retry.resolve(Response.json(before)));
   assert.equal(document.activeElement === tab, true);
-  assert.equal(h.button("Re-validate").disabled, false);
+  assert.equal(h.button("Check rows again").disabled, false);
   assert.equal(h.readUrls.length, 3);
   assert.equal(h.calls.length, 0);
 });
@@ -123,7 +123,7 @@ async function openComparison(host: HTMLElement): Promise<HTMLInputElement> {
   assert.ok(tab instanceof HTMLButtonElement);
   await flush(() => tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })));
   assert.equal(tab.getAttribute("aria-selected"), "true");
-  const label = [...host.querySelectorAll("label")].find(node => node.textContent === "Earlier import manifest");
+  const label = [...host.querySelectorAll("label")].find(node => node.textContent === "Earlier plan ID");
   const input = label?.control;
   assert.ok(input instanceof HTMLInputElement);
   return input;
@@ -175,7 +175,7 @@ it("keeps editing and preparation locked below a recovered conflict version afte
   assert.equal(draft.isConnected, false);
   assert.match(h.host.textContent ?? "", /Could not read the latest session/u);
   assert.ok(h.host.querySelector('[role="tablist"]'));
-  assert.equal(h.button("Re-validate").disabled, true);
+  assert.equal(h.button("Check rows again").disabled, true);
   assert.equal(h.button("Fix cell").disabled, true);
   assert.ok(!h.host.textContent?.includes("Check what happened"));
 
@@ -190,7 +190,7 @@ it("keeps editing and preparation locked below a recovered conflict version afte
   served = before;
   await h.render(true, 1);
   assert.equal(reopenedDraft.disabled, true);
-  for (const label of ["Compare import", "Re-validate"]) {
+  for (const label of ["Compare import", "Check rows again"]) {
     const button = h.button(label);
     assert.equal(button.disabled, true);
     await flush(() => button.click());
@@ -218,24 +218,24 @@ it.each([false, true])("keeps saved validation and matching overlays across reop
     },
     read: async () => Response.json(served),
   });
-  await flush(() => h.button("Re-validate").click());
+  await flush(() => h.button("Check rows again").click());
   if (settleClosed) await h.render(false);
   await flush(() => dispatch.resolve());
   const versionTime = formatTime(validatedAt);
-  if (!settleClosed) assert.ok(h.host.textContent?.includes(`validated ${versionTime}`));
+  if (!settleClosed) assert.ok(h.host.textContent?.includes(`Checked ${versionTime}`));
   for (const kept of [saved, overlay]) {
     served = before;
     await h.render(false);
     await h.render();
     assert.match(h.host.textContent ?? "", /Could not read the latest session/u);
     assert.ok(h.host.textContent?.includes(`${kept.rowCount} rows read`));
-    assert.ok(h.host.textContent?.includes(`validated ${versionTime}`));
-    const validate = h.button("Re-validate");
+    assert.ok(h.host.textContent?.includes(`Checked ${versionTime}`));
+    const validate = h.button("Check rows again");
     assert.equal(validate.disabled, true);
     await flush(() => validate.click());
     served = overlay;
     await flush(() => h.button("Retry reading the session").click());
-    assert.equal(h.button("Re-validate").disabled, false);
+    assert.equal(h.button("Check rows again").disabled, false);
     assert.ok(h.host.textContent?.includes(`${overlay.rowCount} rows read`));
   }
   assert.equal(h.calls.length, 1);
@@ -250,7 +250,7 @@ it.each(["actor", "epoch"] as const)("drops the exact session when the %s change
     nowIso,
     read: async count => count === 1 ? Response.json(before) : replacement.promise,
   });
-  const original = h.button("Re-validate");
+  const original = h.button("Check rows again");
   assert.equal(original.disabled, false);
   await h.render(true, 0, {
     actorId: changed === "actor" ? "other-operator" : "local-operator",
@@ -276,7 +276,7 @@ async function reopenAfterLostValidation(latest: IntakeSessionWire, appliedVersi
       return Response.json(count === 2 ? latest : checkSnapshot);
     },
   });
-  await flush(() => h.button("Re-validate").click());
+  await flush(() => h.button("Check rows again").click());
   const request = IntakeCommandRequestSchema.parse(h.calls[0]);
   assert.equal(request.type, "validate-intake");
   assert.equal(request.target.expectedVersion, before.expectedVersion);
@@ -304,7 +304,7 @@ it("keeps Mapping and its focus when Check confirms validation before a newer co
   const check = h.button("Check what happened");
   assert.equal(check.disabled, false);
   await flush(() => check.click());
-  const validate = h.button("Validate");
+  const validate = h.button("Check rows");
   assert.equal(validate.disabled, true);
   await flush(() => validate.click());
   assert.ok(document.activeElement === mapping);
@@ -312,8 +312,8 @@ it("keeps Mapping and its focus when Check confirms validation before a newer co
 
   assert.equal(mapping.getAttribute("aria-selected"), "true");
   assert.ok(document.activeElement === mapping);
-  assert.equal(h.button("Validate").disabled, false);
-  assert.doesNotMatch(h.host.textContent ?? "", /Check what happened|Re-validate/u);
+  assert.equal(h.button("Check rows").disabled, false);
+  assert.doesNotMatch(h.host.textContent ?? "", /Check what happened|Check rows again/u);
   assert.deepEqual(h.readUrls, [h.sessionUrl, h.sessionUrl, h.receiptUrl, h.sessionUrl]);
   assert.equal(h.calls.length, 1);
 });
@@ -335,7 +335,7 @@ it("opens Review when an advanced validation receipt settles at the displayed re
 
   assert.equal(mapping.getAttribute("aria-selected"), "false");
   assert.match(h.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? "", /^Review/u);
-  assert.ok(h.host.textContent?.includes(`validated ${formatTime(validatedAt)}`));
+  assert.ok(h.host.textContent?.includes(`Checked ${formatTime(validatedAt)}`));
   assert.doesNotMatch(h.host.textContent ?? "", /Check what happened/u);
   assert.deepEqual(h.readUrls, [h.sessionUrl, h.sessionUrl, h.receiptUrl, h.sessionUrl]);
   assert.equal(h.calls.length, 1);
@@ -356,8 +356,8 @@ it("returns focus to Mapping when Check reads an older validation snapshot after
   assert.ok(mapping);
   assert.match(mapping.textContent ?? "", /^Mapping/u);
   const sourceState = () => h.host.querySelector('section[aria-label="Source file"] [data-slot="badge"]')?.textContent;
-  assert.equal(sourceState(), "mapping");
-  assert.equal(h.button("Validate").disabled, true);
+  assert.equal(sourceState(), "Matching columns");
+  assert.equal(h.button("Check rows").disabled, true);
 
   const check = h.button("Check what happened");
   assert.equal(check.disabled, false);
@@ -369,9 +369,9 @@ it("returns focus to Mapping when Check reads an older validation snapshot after
 
   assert.equal(h.calls.length, 1);
   assert.deepEqual(h.readUrls, [h.sessionUrl, h.sessionUrl, h.receiptUrl, h.sessionUrl]);
-  assert.equal(sourceState(), "mapping");
-  assert.equal(h.button("Validate").disabled, false);
-  assert.doesNotMatch(h.host.textContent ?? "", /Check what happened|Re-validate/u);
+  assert.equal(sourceState(), "Matching columns");
+  assert.equal(h.button("Check rows").disabled, false);
+  assert.doesNotMatch(h.host.textContent ?? "", /Check what happened|Check rows again/u);
   assert.equal(mapping.getAttribute("aria-selected"), "true");
   assert.ok(h.host.querySelector('[role="tab"][aria-selected="true"]') === mapping);
   assert.ok(document.activeElement === mapping);
@@ -390,7 +390,7 @@ it("returns focus to Mapping when Check reads an older validation snapshot after
   assert.equal(header.getAttribute("aria-expanded"), "true");
   const alternative = document.querySelector<HTMLElement>('[role="option"][data-value="0"]');
   assert.ok(alternative);
-  assert.match(alternative.textContent ?? "", /^row 1 — Onboarding roster/u);
+  assert.match(alternative.textContent ?? "", /^Row 1: Onboarding roster/u);
   await flush(() => alternative.click());
   assert.match(source.textContent ?? "", /Changing the layout discards the decisions made under the old one/u);
   assert.match(source.textContent ?? "", /1 correction and 0 exclusions/u);

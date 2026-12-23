@@ -7,7 +7,7 @@ import { z } from "zod";
 import {
   BrowserSystemIdSchema, DiagnosticBundleIdSchema, ElementIdSchema, ErrorCodeSchema, FailureFingerprintSchema,
   FailureIdSchema, IsoInstantSchema, NodeIdSchema, PageStateIdSchema, PositiveIntSchema, RunIdSchema,
-  ScreenIdSchema, TaskIdSchema, TraceIdSchema, WorkflowIdSchema, WriteBindingProofIdSchema,
+  ScreenIdSchema, TaskIdSchema, TraceIdSchema, WorkflowIdSchema, WriteBindingProofIdSchema, WriteIntentIdSchema,
 } from "../../rules/identity/ids.js";
 import { operatorFailureSentence } from "../failures/error-catalog.js";
 import { WriteAuthorityReasonSchema } from "../../rules/write-safety/write-authority-reason.js";
@@ -116,6 +116,7 @@ export const FailureRecordSchema = z.strictObject({
   }).optional(),
   remediation: z.array(RemediationActionSchema).min(1),
   writeAuthorityReason: WriteAuthorityReasonSchema.optional(),
+  earlierWriteIntentId: WriteIntentIdSchema.optional(),
   occurredAt: IsoInstantSchema,
 }).superRefine((failure, context) => {
   const primary = failure.causeChain.filter(({ role }) => role === "primary");

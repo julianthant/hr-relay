@@ -141,11 +141,13 @@ it.each([false, true])("serves the edited FIFO across reload and drains it once 
   } finally { held.resolve(); await service.closeQueuedTurns(); await w.close(); }
 });
 it("settles measured serial/deduplicated calls and canonical run-backed parts, then reads repeats without effects", async () => {
-  const w = await world(); try {
+  const w = await world();
+  try {
     const input = w.request();
     w.script.push(call(), call(), body => {
       const output = body.input.at(-1); assert.ok(output && "type" in output && output.type === "function_call_output");
-      const value = z.object({ person: z.string() }).parse(JSON.parse(output.output)); return message(`**literal** ${value.person}`);
+      const value = z.object({ person: z.string() }).parse(JSON.parse(output.output));
+      return message(`*literal* ${value.person}`);
     });
     const envelope = AssistantM1RespondEnvelopeSchema.parse(await w.send(input)), answer = result(envelope); assert.equal(answer.state, "answered"); if (answer.state !== "answered") assert.fail();
     assert.deepEqual(answer.reply.usage, { state: "measured", callCount: 3, inputTokens: 12, outputTokens: 6, totalTokens: 18 });
@@ -219,6 +221,28 @@ it("rolls back a local edit if the same turn cannot save its reply", async () =>
     assert.equal(attempted, true);
     assert.equal(database.prepare("SELECT value FROM edit_fixture").get()?.value, "before");
     assert.equal(w.counts().posts, 1);
+  } finally { await w.close(); }
+});
+it("applies a prepared edit once, inside the transaction that settles its turn", async () => {
+  const w = await world();
+  try {
+    const { database } = w.storage, input = w.request(), steps: { step: string; inTransaction: boolean; delivery: unknown }[] = [];
+    const delivery = () => database.prepare("SELECT delivery FROM assistant_messages WHERE id=?").get(input.messageId)?.delivery;
+    const record = (step: string) => { steps.push({ step, inTransaction: database.isTransaction, delivery: delivery() }); };
+    w.offerEdit({ kind: "change", tier: "write-local", name: "change_fixture", description: "Change the test value.",
+      parameters: z.strictObject({ value: z.literal("after") }), output: AssistantChangeOutput, privacy: [],
+      async change() {
+        record("prepared");
+        return () => {
+          record("applied");
+          return { kind: "text", runs: [{ kind: "value", previous: "before", value: "after" }] };
+        };
+      },
+    });
+    w.script.push(call("change_fixture", { value: "after" }));
+    answered(await w.send(input));
+    assert.deepEqual(steps, [{ step: "prepared", inTransaction: false, delivery: "sending" }, { step: "applied", inTransaction: true, delivery: "sending" }]);
+    assert.equal(delivery(), "answered");
   } finally { await w.close(); }
 });
 for (const fault of ["revision", "foreign", "unknown"] as const) it(`refuses ${fault} binding facts without guessing/downgrading a target`, async () => {

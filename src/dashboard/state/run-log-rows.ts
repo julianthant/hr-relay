@@ -118,7 +118,7 @@ function noteEntries(row: NoteRow, time: string, screenshots: readonly LogScreen
 function rowEntries(row: LogRowWire, time: string, context: RowContext): LogEntry[] {
   const screenshots = rowScreenshots(row, context);
   if (row.kind === "note") return noteEntries(row, time, screenshots, context.snapshot);
-  if (row.kind === "transaction-fenced") return [{ kind: "note", id: row.logId, time, message: "Write fenced; submission is not confirmed." }];
+  if (row.kind === "transaction-fenced") return [{ kind: "note", id: row.logId, time, message: "Submission not confirmed." }];
   const fields = observedFields(row, time, context.observedCauses);
   return fields.length > 0 ? [{ kind: "fields", id: row.logId, fields, screenshots }] : [];
 }

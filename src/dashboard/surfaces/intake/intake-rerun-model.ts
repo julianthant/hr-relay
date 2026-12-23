@@ -47,7 +47,7 @@ export function rerunStage(session: IntakeSessionWire): RerunStage {
 }
 
 export function rerunIdentifierFacts(stage: Exclude<RerunStage, Readonly<{ kind: "none" }>>): IntakeStageFact[] {
-  const facts: IntakeStageFact[] = [{ key: "prior manifest id", value: stage.manifestId }];
+  const facts: IntakeStageFact[] = [{ key: "prior plan id", value: stage.manifestId }];
   if (stage.kind === "changed") {
     for (const axis of stage.axes) {
       facts.push(

@@ -28,7 +28,7 @@
 .notice-count { box-sizing: border-box; min-width: 20px; height: 18px; flex: none; padding: 0 6px; border-radius: 9999px; background: color-mix(in srgb, var(--ds-fg) 10%, transparent); color: var(--ds-fg-secondary); font-size: 11px; font-weight: 500; line-height: 18px; font-variant-numeric: tabular-nums; text-align: center; }
 .notice-detail { padding-left: 22px; overflow-wrap: anywhere; font-size: 12px; line-height: 16px; color: var(--ds-fg-muted); }
 .notice-row[data-gone] .notice-title { color: var(--ds-fg-muted); }
-.notice-unread { width: 6px; height: 6px; flex: none; margin-left: auto; border-radius: 9999px; background: var(--ui-info); }
+.notice-unread { width: 6px; height: 6px; flex: none; margin: 7px 0 0 auto; border-radius: 9999px; background: var(--ui-info); }
 .notice-unread ~ .notice-age { margin-left: 0; padding-left: 0; }
 
 .notice-age { flex: none; margin-left: auto; padding-left: 8px; white-space: nowrap; font-size: 12px; line-height: 20px; font-variant-numeric: tabular-nums; color: var(--ds-fg-muted); }
@@ -39,6 +39,5 @@
 .notice-row:not([data-read-only-history]):is(:hover, :focus-within) :is(.notice-age, .notice-unread) { visibility: hidden; }
 
 .notice-loading { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
-.notice-message { margin: 0; padding: 16px 12px; font-size: 13px; line-height: 20px; color: var(--ds-fg-secondary); }
 .notice-empty { padding-block: 56px; }
 .notice-status { flex: none; margin: 0; padding: 8px 16px; border-top: 1px solid var(--ds-border-subtle); overflow-wrap: anywhere; font-size: 12px; line-height: 16px; color: var(--ds-fg-muted); }

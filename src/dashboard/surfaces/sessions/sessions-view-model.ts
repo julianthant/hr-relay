@@ -54,8 +54,8 @@ const LAST_RUN_LINE: Readonly<Record<NonNullable<Extract<WorkerCardWire["lastRun
 };
 const WAITING_LINE: Readonly<Record<NonNullable<WorkerCardWire["waitingActivity"]>, string>> = { acquiring: "Opening browser sessions", authenticating: "Signing in", closing: "Closing browser sessions" };
 const TIMELINE_REASON: Readonly<Record<NonNullable<Extract<WorkerCardWire["timeline"], { state: "unavailable" }>["reason"]>, string>> = {
-  "run-not-in-day": "Run timeline is not served on this day", "run-unavailable": "Run timeline is not served on this day",
-  "no-steps-recorded": "No steps are served for this run", "timeline-incompatible": "The current timeline contains states unavailable in this view",
+  "run-not-in-day": "Timeline unavailable", "run-unavailable": "Timeline unavailable",
+  "no-steps-recorded": "No steps recorded", "timeline-incompatible": "Timeline can’t be shown here",
 };
 export function sessionStateColor(state: SessionWorkerState): string {
   return state === "failed" ? "text-ui-danger" : state === "waiting" || state === "starting" || state === "unavailable" ? "text-ui-warning"

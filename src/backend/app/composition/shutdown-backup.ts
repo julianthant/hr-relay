@@ -4,5 +4,5 @@ import { createShutdownBackupLaunch } from "../../storage/maintenance/shutdown-b
 import { withStoppedMachineStorage } from "./storage-compose.js";
 import { isStartupProfileHeld } from "../../storage/maintenance/startup-person-stores.js";
 
-export const { backupRegisteredPeopleAtCleanShutdown, detachedShutdownBackup } =
+export const { backupRegisteredPeopleAtCleanShutdown, backupNotedPeopleAtCleanShutdown, detachedShutdownBackup, noteShutdownBackup } =
   createShutdownBackupLaunch({ isStartupProfileHeld, profileBrowserClosure, startupBuild: currentBuildId, withStoppedMachineStorage });

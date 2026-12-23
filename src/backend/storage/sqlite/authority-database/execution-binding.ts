@@ -75,6 +75,8 @@ export function bindCrashRecoveryConnection(session: SessionReader<"database" | 
     transaction: work => session().withAuthorityTransaction(repositories => work({
       listIntents: runId => repositories.writeIntents.listByRun(runId),
       parkRecheck: input => repositories.writeIntents.parkRecheck(input),
+      withdrawAbsence: (input, lock) => repositories.writeIntents.withdrawAbsence(input, lock),
+      getWriteAttempt: id => repositories.writeAttempts.get(id),
       authenticateRetry: run => { authenticateFinishedEmergencyContactFilingRetry(repositories, run); },
       writeRunIds: envelope => AuthenticatedRunContinuation.authenticate(repositories, envelope).writeRunIds(),
       exclusiveLeases: repositories.exclusiveSessionLeases,
@@ -132,7 +134,7 @@ export function bindRunLifecycle(session: SessionReader<"admission" | "assertOpe
     settleInterruptedWorker: (lock: RuntimeLifetimeLock, workerId: string, now: string) => settleInterruptedWorker(session().crashRecoveryConnection, lock, workerId, now),
     releaseHeldSessionLeases: (lock: RuntimeLifetimeLock, now: string) => releaseHeldSessionLeases(session().crashRecoveryConnection, lock, now),
     recoverCrashedRun: (input: unknown, lock: RuntimeLifetimeLock): RunRecord => recoverCrashedRun(session().crashRecoveryConnection, input, lock),
-    terminalizeFailure: (descriptor: AnyWorkflowDescriptor, input: unknown): FailureTerminalizationReport => terminalizeFailure(session().terminalizationConnection, descriptor, input),
+    terminalizeFailure: (descriptor: AnyWorkflowDescriptor | undefined, input: unknown): FailureTerminalizationReport => terminalizeFailure(session().terminalizationConnection, descriptor, input),
     settleLifecycleTerminalEvidence: (commandId: string): void => {
       settleLifecycleTerminalEvidence(session().terminalizationConnection, commandId);
   },

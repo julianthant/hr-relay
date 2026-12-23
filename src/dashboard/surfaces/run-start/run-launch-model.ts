@@ -21,7 +21,7 @@ export type RerunLaunchSource = z.infer<typeof RerunValuesRequestSchema> & { rea
 type RerunApproval = { source: RerunLaunchSource; authority: object | undefined; origin: ReturnType<typeof useViewNavigation> };
 type RerunDraft = { source: RerunLaunchSource; text: string; authority: object | undefined };
 
-function sameRerun(left: RerunLaunchSource | undefined, right: RerunLaunchSource | undefined): boolean {
+export function sameRerun(left: RerunLaunchSource | undefined, right: RerunLaunchSource | undefined): boolean {
   return left !== undefined && left.runId === right?.runId && left.expectedVersion === right.expectedVersion;
 }
 

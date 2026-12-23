@@ -718,8 +718,8 @@ drain, and restore paths retain their held custody after ordinary access is revo
 The kernel-held lifetime listener owns process exclusion. Bootstrap binds the dedicated configured
 loopback `lockPort` before installation admission and holds it through shutdown. A busy port refuses
 with `RUNTIME_ALREADY_RUNNING`, except that a starting dashboard and the quit-time backup finisher wait
-up to ten minutes while the port is busy, `.tracker/data/shutdown-backup.pending.json` exists and no
-dashboard serves on `backendPort`. Workers receive the listening handle over IPC before storage
+up to ten minutes while the port is busy, `.tracker/data/shutdown-backup.pending.json` exists without
+its `stopping` mark and no dashboard serves on `backendPort`. Workers receive the listening handle over IPC before storage
 admission. Each worker retains its copy through parent disconnect and its write-safe drain. Controller
 close waits for each owned child process's actual `close` event before closing the listener. Standalone
 and offline commands acquire the same port. Existing source-byte, closure, credential, profile-creation,
@@ -979,7 +979,8 @@ If cancellation arrives during admission, the dashboard waits for the worker to 
 witness lock and report readiness, then sends only a cancellation. The dashboard verifies
 child closure in either case. If the worker exits after the grant without proving readiness,
 the observer retains the unproved admission release, refuses further health writes and fails
-shutdown even when the child process has closed.
+shutdown even when the child process has closed. The error's causes carry the worker's exit code
+or signal and up to 16 bounded cause tokens from the worker, without messages, paths or record data.
 The worker writes on its own connection. Other dashboard writes can acquire the SQLite write lock first.
 The observer waits for witness settlement and worker closure before advancing its sample.
 A lost reply leaves the outcome unknown. The observer does not retry the transaction.
@@ -1301,16 +1302,62 @@ intent with a full erasure plan after native settlement at the next epoch. The p
 file and directory membership, native key metadata and prior and next registry and browser
 documents. Stopped custody and process closure precede erasure.
 Unresolved or parked writes refuse before erasure, preserving their UNKNOWN/no-retry evidence.
+The refusal is `PROFILE_DELETION_SAVE_UNRESOLVED`. When no worker holds the save's run, it comes
+before Relay pauses or stops any work.
 The operation deletes the native key, the person's managed tree (including local backups, artifacts
 and browser profiles), and canonical machine credential files, then removes only that person's
 registry and browser rows. External exported files and remote Duo registrations are outside
 local erasure. A retained installation-control or browser-root upgrade backup for the person
 refuses erasure during plan capture and replay, preserving the shared archive. Startup resumes
-only a published plan's exact captured prefix. An intent alone holds with
-`PROFILE_ACCOUNT_DELETION_REFUSED` and blocks opening a workspace. Stopped recovery can retire
+only a published plan's exact captured prefix. Stopped recovery can retire
 an abandoned publication stage only after validating it against the current source and any
 retained intent. Changed or unknown
-members refuse. The command reports deletion only after journal removal. Settings → Account
+members refuse.
+
+A full disk or a stop can cut a file off while Relay writes it. Startup removes a cut-off file only
+when its bytes begin exactly as this deletion writes them:
+
+| File | Startup |
+| --- | --- |
+| Intent stage without an intent | Removes it and opens the workspace |
+| Intent or plan stage beside an intent | Removes it and settles the intent |
+| Erasure progress stage | Writes it again and continues the erasure |
+| Registry publication of this deletion that changed nothing yet | Removes it and repeats the step |
+
+A complete record of another installation, person or operation refuses, and so do unexplained bytes.
+
+An intent without a plan proves that erasure did not begin. Dashboard startup settles the logout,
+then attempts the plan once. When the plan is published, startup finishes the erasure. When that
+attempt fails, the same startup withdraws the deletion. It first verifies the intent, registry row,
+workspace binding, credential head, native key and Duo file. If any of them is missing or changed,
+startup refuses with `PROFILE_ACCOUNT_DELETION_REFUSED`. A withdrawal
+removes the deletion's own unpublished stage to free its space, writes `account-deletion-notice.json`,
+returns the profile row to `ready`, removes the logout operation, clears the local Assistant sign-in and removes the intent. The notice records the decision, so a
+later start finishes an interrupted withdrawal and never returns to the deletion. Startup sends no
+provider request. Other entrypoints refuse while the intent exists.
+
+A logout that fails before it is committed can leave its database open, so the same startup cannot
+withdraw. That startup records the decision in the notice and refuses. The next startup skips the
+logout, withdraws and opens the workspace. Startup records the decision only when the logout
+operation is readable, belongs to the intent, has no settlement or a `prepared` one, and no registry
+publication is pending. Otherwise it records nothing and the logout runs again.
+
+A logout that reached `commit-intent` cannot prove that nothing was committed. While the cause of
+that failure lasts, every startup refuses. When it ends, the next startup finishes the deletion.
+
+Startup settles the deletion before it makes up a noted quit-time backup, so a deleted person leaves
+that note and a withdrawn deletion gets its backup.
+
+The intent records the Assistant disconnect as `not-needed`, `local`, `unconfirmed` or `confirmed`.
+`local` means that Relay cleared a stored sign-in that had nothing to revoke.
+Relay writes `unconfirmed` before it sends a revocation. The workspace shows the notice until the
+operator dismisses it with `POST /api/v1/profile/account/deletion-notice/dismiss`. A new deletion
+uses a new operation and removes the earlier notice.
+
+The command checks custody, retained archives and native process support before it stops work or
+records an intent. It then reports deletion only after journal removal. When it fails after the
+intent was recorded, its reply carries `deletionRecorded: true`. When Relay cannot read whether an
+intent exists, or the intent is gone after a failure, the reply carries `"unknown"`. Settings → Account
 issues the typed command once per confirmation.
 
 ### Private onboarding custody
@@ -1462,7 +1509,7 @@ and report roots outside the erased state are preserved.
 
 Backups are automatic. In-session retention stops without deleting any backups if a database or manifest is a symbolic link or has multiple hard links.
 
-After clean application resource closure, the `dashboard` command spawns a detached `storage finish-shutdown-backup <workspace> <profileId>...` finisher and exits; the finisher takes the lifetime lock the dashboard released, obtains stopped exclusive custody and verifies a SQLite backup for each handed READY saved person. Before spawning, the dashboard adds the handed people to `.tracker/data/shutdown-backup.pending.json`; whoever next holds the lifetime lock completes it, and only people backed up leave the record. The finisher backs up only recorded people and removes the record afterwards, and a starting dashboard that finds the record backs those people up before serving, keeping it if that fails, so an unfinished backup is never lost or counted. Its output goes to `.tracker/data/logs/shutdown-backup.log`. Other compositions take the backup in process before stop resolves. The shutdown backup reuses the stopped source's native authority inspection when the staged copy has the same normalized SQLite image digest and schema. A missing or different digest requires a full inspection of the copy. The copy always passes its own SQLite integrity, file and log checks before the manifest is published. A backup counts only once its manifest exists. Shutdown backups use the `.shutdown.sqlite` filename class. Each person's backup first removes that person's startup receipt. Its last step, after retention, issues a new receipt for the exact source image it fully inspected. The new receipt keeps the removed receipt's evidence-plan claim only when that receipt was authentic for the same build and the claim's input fingerprint matches the inspected source image. The pinned source witness is checked before and after that write, so a crash, kill or failed check leaves no receipt. Retention checks each manifest's binding and its copy's bytes and keeps this quit's verified backup. A shutdown pair can be retired only when this quit's backup and at least three verified backups in total are provably newer. A newer copy must have a creation time and authority generation at least as high as the older copy's, with at least one strictly higher. Ties and conflicting order can leave more than three retained copies. Restore inspects a backup fully before using it. Pre-upgrade backups and the pre-erase flat archive stay protected. Retirement first durably renames the obsolete manifest to `.retiring`. Startup and shutdown finish that exact same-person record before full backup inventory: three provably newer verified shutdown backups must remain even if their timestamps are ahead of the current clock. Before deleting any remaining file, replay verifies the remaining log copies and database, then rechecks their identities, the retirement record and the keepers. Replay accepts files already removed by an interrupted deletion. The record disappears only after copy deletion and directory sync.
+After clean application resource closure, the `dashboard` command spawns a detached `storage finish-shutdown-backup <workspace> <profileId>...` finisher and exits; the finisher takes the lifetime lock the dashboard released, obtains stopped exclusive custody and verifies a SQLite backup for each handed READY saved person. An accepted stop first adds the people due a backup to `.tracker/data/shutdown-backup.pending.json`, marked `stopping`, so a stop that skips or fails the backup leaves the record for the next start. A record an earlier quit left unfinished stays unmarked. A start never waits on a record marked `stopping`; handing the people to the finisher clears the mark. A record that cannot be written makes the stop report an error after it finishes. Whoever next holds the lifetime lock completes the record, and only people backed up or no longer in the profile registry leave it. An accepted stop also drops people who are no longer registered. Held and signed-out people stay, and so does every person when the registry cannot be read. The finisher backs up only recorded people and removes the record afterwards, and a starting dashboard that finds the record backs those people up before serving, keeping it if that fails, so an unfinished backup is never lost or counted. Its output goes to `.tracker/data/logs/shutdown-backup.log`. Other compositions take the backup in process before stop resolves. The shutdown backup reuses the stopped source's native authority inspection when the staged copy has the same normalized SQLite image digest and schema. A missing or different digest requires a full inspection of the copy. The copy always passes its own SQLite integrity, file and log checks before the manifest is published. A backup counts only once its manifest exists. Shutdown backups use the `.shutdown.sqlite` filename class. Each person's backup first removes that person's startup receipt. Its last step, after retention, issues a new receipt for the exact source image it fully inspected. The new receipt keeps the removed receipt's evidence-plan claim only when that receipt was authentic for the same build and the claim's input fingerprint matches the inspected source image. The pinned source witness is checked before and after that write, so a crash, kill or failed check leaves no receipt. Retention checks each manifest's binding and its copy's bytes and keeps this quit's verified backup. A shutdown pair can be retired only when this quit's backup and at least three verified backups in total are provably newer. A newer copy must have a creation time and authority generation at least as high as the older copy's, with at least one strictly higher. Ties and conflicting order can leave more than three retained copies. Restore inspects a backup fully before using it. Pre-upgrade backups and the pre-erase flat archive stay protected. Retirement first durably renames the obsolete manifest to `.retiring`. Startup and shutdown finish that exact same-person record before full backup inventory: three provably newer verified shutdown backups must remain even if their timestamps are ahead of the current clock. Before deleting any remaining file, replay verifies the remaining log copies and database, then rechecks their identities, the retirement record and the keepers. Replay accepts files already removed by an interrupted deletion. The record disappears only after copy deletion and directory sync.
 
 Shutdown admits each current profile through the stopped backup purpose under the held stopped machine owner, verifies worker, browser, Duo and control custody closed before and after backup, and repeats native browser closure against the exact source. Never-initialized settings and retained ordinary files keep their meaning; parked write evidence is copied without resubmission.
 

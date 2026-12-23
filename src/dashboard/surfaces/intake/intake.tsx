@@ -106,7 +106,7 @@ function StageTabs({ session, wiring, tab, setTab, review, onEnqueued }: StagePr
         Review
       </Tab>
       <Tab value="manifest" icon={<CheckCircle2 aria-hidden className={dsIcon.sm} />}>
-        Manifest
+        Plan
       </Tab>
       <Tab value="rerun" icon={<GitCompare aria-hidden className={dsIcon.sm} />}>
         Rerun diff
@@ -201,8 +201,7 @@ function IntakeSessionWorkspace({
       <PanelHeader
         title="Spreadsheet intake"
         headingLevel={2}
-        meta={`mapping onto ${workflowLabel}`}
-        subtitle="Choose the header row, match columns to fields, then fix or exclude rejected rows. Only rows that pass become runs."
+        meta={`For ${workflowLabel}`}
         actions={
           <span className="flex items-center gap-[var(--ds-space-tight)]">
             <IconButton size="sm" label="Close" icon={<X aria-hidden className={dsIcon.md} />} onClick={onClose} />

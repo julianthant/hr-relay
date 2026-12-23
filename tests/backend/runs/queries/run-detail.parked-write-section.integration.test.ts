@@ -184,6 +184,7 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
     assert.deepEqual(payload.decision?.options.map(({ id, send, recommended, input }) => [id, send, recommended, input]), [
       ["saved", { via: "action", actionKey: "confirm-write-saved" }, undefined, undefined],
       ["not-saved", { via: "action", actionKey: "resolve-write-absent" }, undefined, undefined],
+      ["mark-as-failed", { via: "action", actionKey: "fail-read-back" }, undefined, undefined],
     ]);
     assert.equal(payload.parkedMessage.includes(IDEMPOTENCY_KEY), false);
     assert.equal(payload.parkedMessage.includes("10101010"), false);
@@ -312,7 +313,7 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
 
     assert.deepEqual(
       actions.map((action) => (action.kind === "command" ? action.command : action.kind)),
-      ["recheck-write", "recheck-write", "resolve-write-absent"],
+      ["recheck-write", "recheck-write", "resolve-write-absent", "fail-read-back"],
     );
     for (const action of actions) {
       assert.equal(action.kind, "command");
@@ -503,6 +504,7 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
     assert.deepEqual(payload.decision?.options.map(({ id, send }) => [id, send]), [
       ["saved", { via: "action", actionKey: "confirm-write-saved" }],
       ["not-saved", { via: "action", actionKey: "resolve-write-absent" }],
+      ["mark-as-failed", { via: "action", actionKey: "fail-read-back" }],
     ]);
     assert.equal(payload.decision?.context, "Submit did not confirm. Check Smart HR Transactions in UCPath.");
     const serialized = JSON.stringify(payload);

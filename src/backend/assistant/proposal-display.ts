@@ -1,5 +1,6 @@
 import { z } from "zod";
-import type { AssistantInline, AssistantProposalRow, AssistantReplyPart } from "../../models/dashboard/assistant.js";
+import type { AssistantInline, AssistantM1ConversationView, AssistantProposalMark, AssistantProposalRow, AssistantReplyPart } from "../../models/dashboard/assistant.js";
+import type { RenderedAssistantProposal } from "../storage/sqlite/assistant-proposals.js";
 import { descriptorRuntimeNodes, runtimeNodeLabel, workflowDryRunSupport, type AnyWorkflowDescriptor } from "../../workflow-kit/workflow.js";
 import { PersonLookupCanonicalInput } from "../../models/workflows/person-lookup/input.js";
 import { EmergencyContactInputSchema } from "../../models/workflows/emergency-contact/input.js";
@@ -81,7 +82,7 @@ function proposalDetails(draft: TypedProposalDraft, ask: boolean): AssistantRepl
 }
 
 export function assistantProposalParts(draft: TypedProposalDraft, ask = true): AssistantReplyPart[] {
-  if (draft.reply !== undefined) return [...draft.reply];
+  if (draft.reply !== undefined) return ask || draft.reply.length === 1 ? [...draft.reply] : draft.reply.slice(0, -1);
   if (draft.label === "" && draft.failure !== undefined) return [draft.failure];
   const bullets = [...(draft.preview ?? draft.rows.map(rowRuns)), ...(draft.skipped ?? [])];
   return [
@@ -89,6 +90,33 @@ export function assistantProposalParts(draft: TypedProposalDraft, ask = true): A
     ...(bullets.length === 0 ? [] : [{ kind: "bullets" as const, items: bullets.map(item => [...item]) }]),
     ...proposalDetails(draft, ask),
   ];
+}
+
+function proposalStart(parts: readonly AssistantReplyPart[], { label, chain, saveDecision }: RenderedAssistantProposal): number {
+  if (chain) return 0;
+  if (saveDecision) return parts.findLastIndex(part => part.kind === "bullets");
+  return parts.findLastIndex(part => part.kind === "text" && part.runs.some(run => run.kind === "bold" && run.text === label));
+}
+
+type ViewedMessage = AssistantM1ConversationView["messages"][number];
+export function acceptedAnswer(message: ViewedMessage | undefined): { messageId: string; at: string } | undefined {
+  const recording = message?.payload.recording;
+  return recording?.kind === "accepted-turn" ? { messageId: recording.acceptedTurn.messageId, at: recording.acceptedTurn.acceptedAt } : undefined;
+}
+
+function markLifecycle(lifecycle: RenderedAssistantProposal["lifecycle"], messages: readonly ViewedMessage[]) {
+  if (lifecycle.state !== "answered") return lifecycle;
+  const answer = acceptedAnswer(messages.find(message => message.id === lifecycle.answerMessageId));
+  if (answer === undefined) throw new Error(`assistant-proposal-answer-missing:${lifecycle.answerMessageId}`);
+  return { state: lifecycle.state, answer };
+}
+
+export function assistantProposalMarks(rendered: readonly RenderedAssistantProposal[], messages: AssistantM1ConversationView["messages"]): AssistantProposalMark[] {
+  return messages.flatMap(message => {
+    const proposal = rendered.find(candidate => candidate.messageId === message.id);
+    const from = proposal === undefined ? -1 : proposalStart(message.payload.parts, proposal);
+    return proposal === undefined || from < 0 ? [] : [{ messageId: message.id, from, ...markLifecycle(proposal.lifecycle, messages) }];
+  });
 }
 export const PDF_START_WORKFLOWS = new Set(["emergency-contact"]);
 export const prompt = (text: string, dryRun: boolean): AssistantProposalDraft => ({

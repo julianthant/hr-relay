@@ -37,7 +37,7 @@ export const DASHBOARD_ERRORS = Object.freeze({
     EmptyParametersSchema,
   ),
   LOGS_READ_FAILED_TITLE: catalogEntry(
-    "Could not load logs",
+    "Couldn't load logs.",
     EmptyParametersSchema,
   ),
   LOGS_UNAVAILABLE_TITLE: catalogEntry(
@@ -58,6 +58,10 @@ export const DASHBOARD_ERRORS = Object.freeze({
   ),
   DASHBOARD_WORKFLOW_UNAVAILABLE: catalogEntry(
     "This workflow is not available to select.",
+    EmptyParametersSchema,
+  ),
+  DAILY_RECORDS_RUN_UNREADABLE: catalogEntry(
+    "Daily records could not read a run. Open that run's Logs.",
     EmptyParametersSchema,
   ),
   SESSIONS_UNAVAILABLE: catalogEntry(

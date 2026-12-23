@@ -11,17 +11,19 @@ import { JsonValueSchema } from "../../../../rules/validation/canonical-json.js"
 import { SAVED_BUILD_CHANGED_MESSAGE } from "../../../../rules/write-safety/parked-resolution.js";
 import { deriveIdempotencyKeyDigest, IdempotencyKeySchema, WriteIntentRecordSchema, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { TaskError } from "../../../../workflow-kit/errors.js";
+import { savedRecordSystem } from "../../../runs/decisions/decision-catalog.js";
 import { readRunCheckpoint } from "../../../storage/sqlite/run-continuation.js";
 import { currentBuildId } from "../../build-id.js";
-import { requestedParkedWriteRecheck, type WriteSequencerContext } from "../../execution/run-execution-write.js";
+import { RunCancellationRequestedError } from "../../execution/run-execution-outcome.js";
+import { requestedParkedWriteRecheck, unresolvedSaveRefusal, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { decideDurableIntent } from "../../policies/durable-intent.js";
 import type { recoverOwnIntent } from "./inline-write-recovery.js";
 import { validateSettledCheckpoint, type createSettledWriteReuse } from "./settled-write-reuse.js";
 import { parseMatchingProof, type createTransactionProbe } from "./transaction-probe.js";
-import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
+import { settleProvedAbsence, type WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import type { createWriteSettlement } from "./write-settlement.js";
 
-type AdmissionDeps = Pick<WriteSequencerDependencies, "authority" | "clock" | "ids">;
+type AdmissionDeps = Pick<WriteSequencerDependencies, "authority" | "clock" | "ids" | "lifecycle">;
 type AdmissionPorts = Readonly<{
   systemOf: (taskId: string) => BrowserSystemId;
   recoverOwnIntent: (input: Parameters<typeof recoverOwnIntent>[2]) => ReturnType<typeof recoverOwnIntent>;
@@ -36,6 +38,7 @@ type CurrentPermanentKey = Readonly<{
   system: BrowserSystemId;
   key: string;
   protectedTransaction: boolean;
+  runId: string;
 }>;
 
 type CompletedAdmission = Readonly<{ state: "completed"; outcome: unknown }>;
@@ -46,7 +49,7 @@ function completed(outcome: unknown): CompletedAdmission {
 }
 
 export function requireCurrentPermanentKey(deps: Pick<AdmissionDeps, "authority">, input: CurrentPermanentKey): void {
-  const { commitContract, commitInput, system, key: currentKey, protectedTransaction } = input;
+  const { commitContract, commitInput, system, key: currentKey, protectedTransaction, runId } = input;
   const retired = commitContract.writeSafety.idempotency.retiredKeys;
   if (retired === undefined) return;
   const seen = new Set<string>([currentKey]);
@@ -62,7 +65,7 @@ export function requireCurrentPermanentKey(deps: Pick<AdmissionDeps, "authority"
     const intent = deps.authority.authority.writeIntents.findByPermanentKey(system, key);
     if (intent === undefined) continue;
     const digest = deriveIdempotencyKeyDigest(system, key);
-    throw new Error(
+    throw unresolvedSaveRefusal({ taskId: commitContract.id, runId }, [intent],
       `${commitContract.id} found immutable retired-key intent ${intent.writeIntentId} (${intent.status}) for `
       + `${idempotencyKeyDigestReference(digest, protectedTransaction)}; ${entry.reason}. Refusing before any probe, browser, fence, or click`,
     );
@@ -169,8 +172,9 @@ function assertOccurrenceConsent(deps: ReplayDeps, input: ReplayBinding, identit
   const { sourceBound, envelope } = input;
   const { system, businessKeyDigest, key, consent, repeatBindings } = identity;
   const siblings = deps.authority.authority.writeIntents.listByBusinessKey(system, businessKeyDigest);
-  if (siblings.some((intent) => intent.idempotencyKey !== key && (intent.status !== "committed" && intent.status !== "observed-present"))) {
-    throw new Error("business key has an unresolved write occurrence");
+  const unresolved = siblings.filter((intent) => intent.idempotencyKey !== key && intent.status !== "committed" && intent.status !== "observed-present");
+  if (unresolved.length > 0) {
+    throw unresolvedSaveRefusal({ taskId: input.commitContract.id, runId: envelope.runId }, unresolved, "business key has an unresolved write occurrence");
   }
   if (sourceBound !== undefined) {
     for (const intent of siblings) {
@@ -198,7 +202,7 @@ function refuseBlockingIntent(
   }
   if (decision.kind === "refuse-parked") {
     const existing = decision.record;
-    throw new Error(
+    throw unresolvedSaveRefusal({ taskId: input.commitContract.id, runId: input.envelope.runId }, [existing],
       `write intent ${existing.writeIntentId} for ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} is parked (`
       + `${existing.parkedCode}); stored detail is retained only in authority. `
       + "only the typed operator resolutions may release it",
@@ -229,24 +233,33 @@ function requireNoDriftedUnresolvedAttempt(deps: AdmissionDeps, input: Admission
   if (drifted) throw new Error("The transaction target changed after its original attempt. Resolve the existing write before continuing.");
 }
 
-async function decideExistingWrite(deps: AdmissionDeps, ports: AdmissionPorts, input: Admission, identity: PermanentWriteKey) {
-  const { context, commitContract, commitInput, envelope, recheck, savedAnswer, absenceOperator } = input;
-  const { system, key, keyDigest } = identity;
-  let durable = deps.authority.authority.writeIntents.findByPermanentKey(system, key);
+function refuseStoredAbsence({ node, commitContract }: Admission, durable: WriteIntentRecord | undefined): void {
+  if (durable?.status !== "retryable") return;
   const policy = commitContract.writeSafety.idempotency.recoveryAbsence;
-  if (durable?.status === "retryable" && policy.kind === "unprovable") throw new Error(policy.reason);
-  let resolvedProbeAt: number | undefined;
+  if (policy.kind === "unprovable") throw new Error(policy.reason);
+  if (node.onAbsence !== "stay-parked") return;
+  const system = savedRecordSystem(commitContract.id);
+  throw new Error(`An earlier save of this record in ${system} had an unclear result, so Relay will not submit it again. Check ${system}.`);
+}
+
+async function decideExistingWrite(deps: AdmissionDeps, ports: AdmissionPorts, input: Admission, identity: PermanentWriteKey) {
+  const { context, commitContract, commitInput, prepareInput, envelope, recheck, savedAnswer, absenceOperator } = input;
+  const { system, key, keyDigest } = identity;
+  const durable = deps.authority.authority.writeIntents.findByPermanentKey(system, key);
+  refuseStoredAbsence(input, durable);
   if (recheck !== undefined) {
     if (durable?.status !== "parked" || durable.writeIntentId !== recheck.intent.writeIntentId || durable.version !== recheck.intent.version) {
       throw new Error("parked-write-recheck-intent-changed");
     }
     const recovery = await ports.recoverOwnIntent({
       context, commitContract, commitInput, intent: durable, recheckKeyDigest: keyDigest, savedAnswer,
-      ...(absenceOperator === undefined ? {} : { absenceOperator }),
+      ...(absenceOperator === undefined ? {} : { absenceOperator, prepareInput }),
     });
     if (recovery.disposition !== "retry-after-read") return completed(recovery);
-    durable = recovery.intent;
-    resolvedProbeAt = recovery.probeCompletedAt;
+    const { absence, probeCompletedAt } = recovery;
+    if (deps.lifecycle.stopBeforeWrite({ runId: envelope.runId, claim: context.claim,
+      beforeStop: () => { settleProvedAbsence(deps, context, absence); } })) throw new RunCancellationRequestedError("cancelled");
+    return { state: "ready" as const, durable, resolvedProbeAt: probeCompletedAt, absence, generation: durable.generation + 1, expectedVersion: durable.version + 1 };
   }
   const decision = refuseBlockingIntent(input, identity, decideDurableIntent(durable, { runId: envelope.runId, runAttempt: envelope.attempt }));
   if (decision.kind === "reuse") {
@@ -255,7 +268,7 @@ async function decideExistingWrite(deps: AdmissionDeps, ports: AdmissionPorts, i
   if (decision.kind === "recover-own") {
     return completed(await ports.recoverOwnIntent({ context, commitContract, commitInput, intent: decision.record }));
   }
-  return { state: "ready" as const, durable, resolvedProbeAt, generation: decision.generation, expectedVersion: decision.expectedVersion };
+  return { state: "ready" as const, durable, resolvedProbeAt: undefined, absence: undefined, generation: decision.generation, expectedVersion: decision.expectedVersion };
 }
 
 type ReadyWrite = Exclude<Awaited<ReturnType<typeof decideExistingWrite>>, CompletedAdmission>;
@@ -355,11 +368,12 @@ async function admitStaging(
 
 export async function admitTransaction(deps: AdmissionDeps, ports: AdmissionPorts, context: WriteSequencerContext) {
   const input = readAdmission(deps, bindRealTransaction(context));
-  const { commitContract, commitInput, envelope, recheck, savedAnswer, payPathRecheck, replay } = input;
+  const { commitContract, commitInput, envelope, recheck, savedAnswer, absenceOperator, payPathRecheck, replay } = input;
   const identity = derivePermanentWriteKey(ports, input);
   const { system, key, keyDigest, naturalKey } = identity;
   if (recheck !== undefined && (payPathRecheck || recheck.intent.idempotencyKeyDigest !== keyDigest)) {
-    return completed(await ports.recoverOwnIntent({ context, commitContract, commitInput, intent: recheck.intent, recheckKeyDigest: keyDigest, savedAnswer }));
+    return completed(await ports.recoverOwnIntent({ context, commitContract, commitInput, intent: recheck.intent, recheckKeyDigest: keyDigest,
+      savedAnswer, ...(absenceOperator === undefined ? {} : { absenceOperator }) }));
   }
   requireNoDriftedUnresolvedAttempt(deps, input, keyDigest);
   assertOccurrenceConsent(deps, input, identity);
@@ -369,7 +383,7 @@ export async function admitTransaction(deps: AdmissionDeps, ports: AdmissionPort
     }));
   }
   requireCurrentPermanentKey(deps, { commitContract, commitInput, system, key: naturalKey,
-    protectedTransaction: hasProtectedTransactionInput(context.run) });
+    protectedTransaction: hasProtectedTransactionInput(context.run), runId: envelope.runId });
   const ready = await decideExistingWrite(deps, ports, input, identity);
   if (ready.state === "completed") return ready;
   return admitStaging(deps, ports, input, { identity, ready });

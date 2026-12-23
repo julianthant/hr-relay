@@ -25,7 +25,7 @@ describe("Settings > Account erasure", () => {
       createElement("span", { id: "reference" }, createElement(Button, { variant: "danger" }, "Erase Relay data"))));
     const section = host?.firstElementChild as HTMLElement;
     assert.equal(section.querySelector("h1, h2, h3, h4")?.textContent, "Local data");
-    assert.match(section.textContent ?? "", /Erase this workspace and open a blank dashboard/u);
+    assert.match(section.textContent ?? "", /^Local dataRuns, history and settingsErase Relay data/u);
     const card = section.querySelector<HTMLElement>('[role="group"]') as HTMLElement;
     assert.equal(card.textContent, "Runs, history and settingsErase Relay data");
     const button = card.querySelector("button");
@@ -43,8 +43,8 @@ describe("Settings > Account erasure", () => {
     const description = document.getElementById(dialog.getAttribute("aria-describedby") ?? "");
     assert.equal(description?.textContent, "This permanently erases your local runs, history, settings, saved UCSD credentials and Duo keys. You can’t undo this.");
     assert.equal(dialog.textContent?.match(/You can’t undo this\./gu)?.length, 1);
-    assert.match(dialog.textContent ?? "", /Relay will open a blank dashboard/u);
-    assert.match(dialog.textContent ?? "", /Devices remain registered in Duo/u);
+    assert.match(dialog.textContent ?? "", /Devices stay registered in Duo\./u);
+    assert.doesNotMatch(dialog.textContent ?? "", /blank dashboard|Devices remain/u);
     assert.equal(document.activeElement?.textContent, "Cancel");
     assert.deepEqual(confirmed, []);
     await act(async () => { document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });

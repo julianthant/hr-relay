@@ -22,6 +22,10 @@ composition loads them. A step definition lives at
 
 Organize workflow-owned tasks under `tasks/` and step definitions under `steps/`. Steps group tasks for the run timeline. Reused system operations stay in their system
 store, and a thin workflow-owned task retains their typed result through declared dependencies.
+Declare steps in prerequisite order. Put a step that supplies a result before each step that
+reads it, including reads by parallel leaves. Reference checks and their reviews appear within
+the owning step at their compiled execution positions. Keep Start selections and omission
+contracts on their declared groups.
 
 `src/workflow-kit/workflow-definition.ts` owns `defineWorkflow` (validation), `compileWorkflow`
 (descriptor, graph, timeline, contracts, namespaces, display and manifest fingerprint), and
@@ -105,11 +109,46 @@ For a new operator workflow:
    presentation; retain a specialized proof schema through `StepProofSpec<Input, Result>` when
    the proof takes different inputs. Reference typed build results directly, never search the
    parent graph by group key or entry id. Declare proof result dependencies in the step module.
+   Add `records` when Records should name the person, as in [Records declaration](#records-declaration).
 3. Add one line to `src/workflows/registry.ts`: put operator-started registrations in `PUBLIC_WORKFLOWS` in Run picker order. Use `ASSISTANT_ONLY_WORKFLOWS` with `surfaces.inputRun.assistantOnly: true` for Assistant-only entries and `CHILD_ONLY_WORKFLOWS` for workflows admitted through delegation. `src/backend/app/registries/workflow-registry.ts` composes each entry
    against the task-store inventory; a store or contract that does not bind fails at startup.
 4. Add the workflow's failure codes to `src/models/failures/error-catalog.ts`.
 5. Record copied source provenance, acceptance evidence and unfinished checks in the brief's
    evidence folder.
+
+### Records declaration
+
+`records` in `index.ts` is an optional `WorkflowRecordsDeclaration` from
+`src/workflow-kit/records-declaration.ts`. Dashboard composition passes `WORKFLOW_RECORDS` from
+`workflow-descriptors.ts` to the shared Records queries. The contract fingerprint comes from the
+workflow definition. A standalone run without `records` appears with its day and outcome and no
+person. A delegated child is left out unless it has a declared `members` edge or an
+operation-member relationship.
+
+```ts
+const records: WorkflowRecordsDeclaration = {
+  subject: (_run, _result, checkpoint) => {
+    const plan = checkpoint("example-plan", ExamplePlanSchema);
+    if (plan.state === "older-format") return { unavailableReason: "older-evidence-format" };
+    return plan.state === "available"
+      ? { eid: plan.value.emplId, name: plan.value.name, job: { kind: "position-number", number: plan.value.position } }
+      : {};
+  },
+  members: [{ workflow: "example-member", edge: "example-people" }],
+};
+```
+
+- `subject` reads the stored input, result or a named checkpoint. Records never calls it for a
+  protected subject. Establish identity through a verified lookup. A typed or corrected Employee
+  ID, including one supplied when a step is switched off, requires independent lookup evidence.
+  The fourth argument checks retained lookup evidence for a related record or filing.
+- `document` accepts only `Emergency Contact · page N` on the Records wire.
+  A workflow that needs a different label requires a wire change.
+- `members` names the child runs that stand for a batch. Set `group` when they belong under another workflow's worksheet.
+- `upload` names the commit task and system that prove an upload. Set `ownsSystem` when no other write to that system is valid.
+- `lookupIdentityVerified` declares which omitted identity steps prevent an OCR lookup from proving a person.
+- `reviewRecords` serves OCR review records through the OCR record service. The member's `representedRecord`
+  names the review record its run replaces.
 
 Harnesses derived from the step definitions in `index.ts` enter `STEP_PROOF_MODULES`.
 They do not enter the operator tuple or picker.
@@ -148,7 +187,8 @@ timeline group a `description` and `operatorFields` with fictional examples, and
 ### 4.2 Entries and binds
 
 `steps` receives a `WorkflowAuthor` and composes step-module build results. Return `{ steps, result }`, where `steps` is an ordered array
-of `[group, entries[]]`. Tuple order controls presentation. References control execution.
+of `[group, entries[]]`. List steps and their entries in execution order. References name the upstream values a bind can read.
+The compiler refuses a reference to a later step or substep.
 
 | Author method | Declaration |
 | --- | --- |
@@ -180,8 +220,9 @@ each entry has one owner, references resolve once, and dependencies have no cycl
 entries use the exact shared step object. Omission refusals follow §7.
 
 `compileWorkflow` requires a factory-produced definition and memoizes by definition object. Its
-contract fingerprint covers the kit version, id, version, declared schemas, entry graph and task
-contracts, never source bytes. A code-only change to a read task, including one whose freshness is
+contract fingerprint covers the kit version, id, version, declared schemas, entry graph, task
+contracts, and the execution sequence when it differs from dependency order, never source bytes.
+A code-only change to a read task, including one whose freshness is
 infinite, reuses older checkpoints until you bump the workflow `version` (or `WORKFLOW_KIT_VERSION`
 for a kit semantics change); bump it whenever task semantics change without a schema change. Writes
 always refuse across app builds. `composeWorkflowModule` refuses missing/duplicate stores and mismatched
@@ -248,7 +289,7 @@ arm. The shared runtime owns parking and `resolve-gate`; workflows do not resolv
 
 A transaction declares `prepare`, `commit`, `dryRun: "stop-after-prepare" | "unsupported"`,
 `probePolicy: "always" | "retries-and-recovery-only"`, `probeToFenceMaxMs` and optional
-`retryBeforeFence`. The task contracts own probe, verification, target and saved-effect policy;
+`retryBeforeFence` and `onAbsence: "stay-parked"`. The task contracts own probe, verification, target and saved-effect policy;
 read [write-safety](../reference/write-safety.md) before changing them.
 
 Bind prepare and commit from canonical input and referenced facts. `commitBind` does not read the
@@ -302,7 +343,9 @@ Set `capabilities.delegationDisplay` for the workflow's default visibility. Omit
 `policy.visibility` to inherit it; an explicit edge choice wins. With neither setting, it is `inline`.
 
 Put independent delegates in the same parallel step when every fan-out must be admitted together.
-The runtime commits all of them before one claim release and waits for their awaited outcomes.
+The runtime commits all of them before one claim release and waits for their awaited outcomes
+before advancing to the next operation. Reference comparisons sourced by a parallel leaf run
+after the whole operation so a review gate cannot split the cohort.
 Give each delegate its own target schemas, edge, policy and cardinality. A form needing only one
 lookup declares only that delegate. Keep a dependency on another leaf's result sequential; delegate
 cohorts refuse sibling-result dependencies. External task, gate or child prerequisites execute
@@ -437,15 +480,24 @@ Reference limits shape spreadsheet requests:
 
 - The library captures all data rows of a selected worksheet at its selected revision in
   `src/backend/workbooks/reference-capture.ts`. Both OCR and Emergency Contact declare
-  `workbookReference.mode: "all"`. Their specific input binding in
-  `src/backend/runs/workbook-input.ts` binds roster evidence for matching PDF records, and
+  `workbookReference.mode: "all"`. The roster input binding in
+  `src/backend/runs/workbook-input.ts` captures roster evidence for matching PDF records, and
   `chooseOcrRoster` applies retained row choices. The document supplies the subjects.
 - Generic `workbooks/read-reference` is keyed. The retained reader in
   `src/backend/workbooks/carried-run-references.ts` refuses an all-mode reference.
   Use `mode: "keys"` and `referenceKeys` for the roster example. A generic workbook-driven run
   that takes every selected row as a subject still needs implementation.
-- The worksheet row-choice gates serve the workflows listed in
-  `src/backend/runs/workbook-references.ts`. A new workflow that needs one changes that owner first.
+- A new workflow gets the worksheet row picker from its own declarations:
+  - Reuse `roster` and `rosterChoice` from `OcrCanonicalInputSchema.shape` in the canonical input.
+    The input schema may default `rosterChoice` to `not-required`. Other fields are the workflow's own.
+  - Set `workbookReference` to `ocr-roster` with `mode: "all"` and `keyFieldId: "eid"`. Set
+    `requiredWorkbookFields` to `OCR_ROSTER_FIELDS`, which is exactly `eid` then `fullName`.
+  - Add the `worksheet-row-choice` operator gate with result `WorksheetRowChoiceSchema`, waiting when
+    input `rosterChoice` equals `required`. A run whose rows agree skips the gate.
+  - Register the gate in `src/models/trust/gate-decision-entries.ts` with `rowSelection: "roster"`,
+    and register each step proof that contains it.
+  Registration refuses an unusable pairing and names the missing or extra field. The
+  [row selection table](../reference/data-intake-and-edit-data.md) lists what each selection needs.
 
 ### Visibility
 
@@ -637,7 +689,6 @@ roster output and historical-status verification are also unimplemented.
   Contact's PDF proposal uses its saved roster (§15).
 - Assistant duplicate review for a batch of employee IDs (§14).
 - A run that takes every row of a saved roster as its subjects.
-- A reusable worksheet row-choice gate for a new workflow.
 
 ## Activation
 

@@ -12,7 +12,7 @@ import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js"
 import { createActivityReportFixtures } from "../../../support/helpers/dashboard/activity-report-fixtures.js";
 
 it.each([
-  ["unknown failure", new Error("Synthetic export refusal"), ERROR_CATALOG.DASHBOARD_READ_FAILED.text],
+  ["unknown failure", new Error("Synthetic export refusal"), "Couldn't export the report.Try again."],
   ["stale selection", new DashboardClientError({ kind: "http", status: 409, code: "ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH", message: ERROR_CATALOG.ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH.text }), ERROR_CATALOG.ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH.text],
 ] as const)("keeps CSV pending until its exact snapshot settles and preserves %s recovery", async (_name, refusal, expectedMessage) => {
   vi.useFakeTimers();

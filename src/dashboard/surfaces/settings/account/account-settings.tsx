@@ -73,8 +73,8 @@ export function AccountSettings({ page, ucpath, credentialsNotice, credentialsRe
     return settingsPath === undefined ? row : <div data-settings-path={settingsPath}>{row}</div>;
   };
   return <section className="settings-compact-page settings-account-page">
-    <PageHeading title="Account" description="University connections and workflow settings." />
-    <BodySection title="University access" description="Workflows that use university systems may need both UCSD sign-in and Duo." className="settings-university-access">
+    <PageHeading title="Account" />
+    <BodySection title="University access" className="settings-university-access">
       {credentialsNotice}
       {ucpath}
       <div ref={node => {
@@ -96,7 +96,7 @@ export function AccountSettings({ page, ucpath, credentialsNotice, credentialsRe
           : <DuoSecurityKeys key={access} port={duoKeys} onSetup={onDuoSetup} />}
       </FormGroup></div>
     </BodySection>
-    <Group label="Workflow configuration" description="Names workflows put on the forms they file.">
+    <Group label="Workflow configuration" description="Used on filed forms.">
       {details("Timekeeper name", values.timekeeper, timekeeperName => ({ timekeeperName }), "profile.displayName")}
       {details("Timekeeper initials", values.timekeeperInitials, timekeeperInitials => ({ timekeeperInitials }), "profile.initials")}
     </Group>

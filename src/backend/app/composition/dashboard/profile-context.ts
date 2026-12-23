@@ -8,7 +8,7 @@ import { ConfigSchema } from "../../../../models/config/schema.js";
 import { runtimeProfiles, DashboardFrontendModeSchema } from "../../../../models/config/define-runtime-isolation.js";
 import { assertNoMigratedEnvironmentKeys, hostAwareResolutionEnvironment } from "../../../../models/config/secrets.js";
 import { readyPeople } from "../../../../models/profiles/profile.js";
-import { PublicProfileStateSchema, PROFILE_WAIT_CODES, type PublicProfileState } from "../../../../models/profiles/public-profile.js";
+import { PublicProfileStateSchema, PROFILE_UNREPORTED_REFUSALS, PROFILE_WAIT_CODES, type PublicProfileState } from "../../../../models/profiles/public-profile.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import { appendEmergencyFault } from "../../../logs/emergency-faults.js";
 import { serializeTokenedErrorCauses } from "../../../../models/failures/error-origins.js";
@@ -23,6 +23,7 @@ import { probePrimaryDisplay } from "../../host/primary-display.js";
 import { runtimeBranch } from "../../config/launch-workspace.js";
 import { applicationDataWorkspace, runtimeProfile } from "../../config/runtime-isolation.js";
 import { composeProfileRuntime } from "../profile-runtime.js";
+import { readAccountDeletionNotice, removeAccountDeletionNotice } from "../../../storage/maintenance/interrupted-account-deletion.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
 import { validLoopback } from "./local-request.js";
 import { PackageVersionSchema } from "./package-version.js";
@@ -101,7 +102,7 @@ function profileFailures({ machine, clock, repoRoot }: Environment) {
   const appVersion = PackageVersionSchema.parse(JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"))).version;
   const debugEvents = { emit(input: unknown) {
     const failure = z.object({ code: z.string(), reason: z.string(), method: z.string().optional(), route: z.string().optional() }).parse(input);
-    if (PROFILE_WAIT_CODES.has(failure.code)) return;
+    if (PROFILE_UNREPORTED_REFUSALS.has(failure.code)) return;
     appendEmergencyFault({ stateRoot: machine.stateRoot, build: appVersion, code: failure.code, area: "profile-request",
       reason: failure.reason, now: clock.now() });
   } };
@@ -181,14 +182,23 @@ export function profileContext(environment: Environment, profileRuntime: Awaited
     else profileRuntime.storage.session.readOnboarding(draft.token, operationId);
     return draft;
   };
+  const installation = machine.readInstallationContext();
+  if (installation === undefined) throw new Error("profile-installation-context-required");
+  const controlDirectory = join(installation.workspace, ".tracker", "control");
+  const dismissDeletionNotice = (profileId: string, noticeId: string): void => {
+    const notice = readAccountDeletionNotice(controlDirectory);
+    if (notice?.profileId === profileId && notice.operationId === noticeId) removeAccountDeletionNotice(controlDirectory);
+  };
   const activeState = (profileId: string, epoch: number, registry = machine.readProfileRegistry()) => {
     const row = registry.profiles.find(value => value.profileId === profileId);
     if (row === undefined) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
+    const notice = readAccountDeletionNotice(controlDirectory);
     return { state: "active" as const, profileId, epoch, duoState: row.duoState,
-      account: profileRuntime.storage.session.account(row) };
+      account: profileRuntime.storage.session.account(row),
+      ...(notice?.profileId === profileId && { deletionNotice: { noticeId: notice.operationId, reason: notice.reason, assistant: notice.assistant } }) };
   };
   return { ...environment, ...failures, ...proofs, sessions, profileRuntime, listener, frontendPort, loopback,
-    authenticatedSelection, assertAdmitted, current, currentOnboarding, activeState };
+    authenticatedSelection, assertAdmitted, current, currentOnboarding, activeState, dismissDeletionNotice };
 }
 
 export type ProfileContext = ReturnType<typeof profileContext>;

@@ -17,6 +17,7 @@ import { RunSubjectTitleSchema, serveRunProjection } from "../projections/served
 import { readStoredRunTitle, storedWorkflowView } from "./stored-run-read.js";
 
 type ActivityRun = ReturnType<AuthorityDatabase["dashboard"]["readActivityRuns"]>[number];
+type ActivityPageSelection = NonNullable<Parameters<AuthorityDatabase["dashboard"]["readActivityRuns"]>[2]>;
 type ActivitySummaryRun = Omit<ActivityPopulationRun, "shape"> & Pick<RunRecord["envelope"], "shape">;
 
 function shiftActivityDay(value:string,days:number):string {
@@ -50,16 +51,34 @@ function* activityRunPages(database: AuthorityDatabase, { from, to }: { from: st
     yield inRange(database.dashboard.readActivityRuns(lower, upper));
     return;
   }
-  for (const workflow of database.dashboard.activityRunWorkflows()) {
+  const workflows = database.dashboard.activityRunWorkflows();
+  for (const page of activityWorkflowPages(database, { from: lower, to: upper }, { workflows, limit })) yield inRange(page);
+}
+
+export function* activityWorkflowPages(database: AuthorityDatabase, { from, to }: { from: string; to: string },
+  { workflows, ...selection }: Omit<ActivityPageSelection, "workflow" | "after"> & { workflows: readonly string[] }): Generator<ActivityRun[], void, void> {
+  for (const workflow of workflows) {
     let after: readonly [string, string] | undefined;
     for (;;) {
-      const page = database.dashboard.readActivityRuns(lower, upper, { workflow, limit, ...(after === undefined ? {} : { after }) });
-      yield inRange(page);
+      const page = database.dashboard.readActivityRuns(from, to, { ...selection, workflow, ...(after === undefined ? {} : { after }) });
+      yield page;
       const last = page.at(-1);
-      if (last === undefined || page.length < limit) break;
+      if (last === undefined || page.length < selection.limit) break;
       after = [last.localDay, last.run.envelope.runId];
     }
   }
+}
+
+export function readRunActivityEvidence(database: AuthorityDatabase, { lifecycle, envelope: { runId } }: RunRecord) {
+  const terminal = lifecycle.state === "terminal" ? [runId] : [];
+  const failureId = lifecycle.state === "terminal" ? lifecycle.failureId : undefined;
+  const evidence = database.dashboard.readActivityEvidence({
+    terminal, people: terminal, failures: failureId === undefined ? [] : [failureId], untitled: [],
+  }, true);
+  return {
+    receipt: evidence.receipts.get(runId), result: evidence.people.get(runId),
+    failure: failureId === undefined ? undefined : evidence.failures.get(failureId),
+  };
 }
 
 function failureStep(nodeId: NodeId | undefined, descriptor: AnyWorkflowDescriptor | undefined): ActivityReportRow["failureStep"] {

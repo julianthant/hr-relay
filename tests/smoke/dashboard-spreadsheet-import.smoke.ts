@@ -173,6 +173,8 @@ for (const wide of [false, true]) test(`preserves pointer selection and focus th
   const updated = page.getByRole("button", { name: "Employee ID column, Alternate key", exact: true });
   await page.getByRole("searchbox", { name: "Search this sheet" }).click();
   await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Ask Relay", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(grid).toBeFocused();
   const refresh = await holdMappingRequest(page, compatibility);
   const save = await holdMappingRequest(page, mappingSave);
@@ -215,7 +217,7 @@ test("focuses Reload when a keyboard mapping loses its save reply and readback",
     failure.release();
   }
   await expect(updated).toHaveCount(0);
-  await expect(page.getByRole("alert").getByText(/The column save is unconfirmed/u)).toBeVisible();
+  await expect(page.getByRole("alert").getByText(/Column save unconfirmed\./u)).toBeVisible();
   await expect(reload).toBeEnabled();
   await expect(reload).toBeInViewport();
   await expect(reload).toBeFocused();

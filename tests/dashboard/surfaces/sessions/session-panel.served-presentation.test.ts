@@ -23,7 +23,8 @@ it("serves all six phases from exact current rows, omits unsupported timelines a
   const day = DashboardDayWireSchema.parse({ ...base, workerCards: [{ ...base.workerCards[0], currentRun: { state: "present", runId: row.runId, traceId: row.traceId } }], queueSurfaces: [{ ...row, pipeline: [{ id: "actual", label: "Actual skipped step", state: "skipped" }] }] });
   const view = sessionsFromDay(day, catalog, now); assert.equal(view.state, "ready");
   if (view.state !== "ready") throw new Error("expected ready");
-  assert.equal(view.workers[0].subject, row.title); assert.equal(view.workers[0].timeline, undefined); assert.match(view.workers[0].timelineUnavailable!, /unavailable/);
+  assert.equal(view.workers[0].subject, row.title); assert.equal(view.workers[0].timeline, undefined);
+  assert.match(view.workers[0].timelineUnavailable!, /^Timeline can’t be shown here$/u);
   assert.equal(sessionsFromDay({ ...day, workerAuthority: { state: "unavailable", reason: "authority missing", members: [] } }, catalog, now).state, "unavailable");
 });
 
@@ -71,7 +72,7 @@ it.each(["outside-day", "empty", "skipped", "cancelled"] as const)("keeps the se
   const pipeline = scenario === "empty" ? [] : [{ id: "served-step", label: "Served step", state: scenario === "outside-day" ? "active" : scenario }];
   h.setDay(DashboardDayWireSchema.parse({ ...h.day(), workerCards: [{ ...h.day().workerCards[0], state: "running", currentRun: { state: "present", runId: row.runId, traceId: row.traceId } }],
     queueSurfaces: scenario === "outside-day" ? [] : [{ ...row, pipeline }] }));
-  const reason = scenario === "outside-day" ? "Run timeline is not served on this day" : scenario === "empty" ? "No steps are served for this run" : "The current timeline contains states unavailable in this view";
+  const reason = scenario === "outside-day" ? "Timeline unavailable" : scenario === "empty" ? "No steps recorded" : "Timeline can’t be shown here";
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   try {
     await act(async () => root.render(createElement(SessionPanelWithToasts, { catalog, binding: h.binding(), open: true, onOpenChange() {} })));
@@ -95,11 +96,11 @@ it("retains valid current-run timelines and ordinary no-run phases without rende
     await act(async () => render()); assert.equal(host.querySelector('[role="progressbar"]') === null, true);
     const served = sessionsFromDay(h.day(), catalog, now); assert(served.state === "ready");
     assert.deepEqual(served.workers[0].timeline, [{ id: "served-active", label: "Served active step", state: "active" }]);
-    assert.doesNotMatch(host.textContent ?? "", /Run timeline is not served|No steps are served|states unavailable/);
+    assert.doesNotMatch(host.textContent ?? "", /Timeline unavailable|No steps recorded|Timeline can’t be shown here/);
     for (const state of ["idle", "starting", "running", "waiting", "paused"] as const) {
       h.setDay(DashboardDayWireSchema.parse({ ...h.day(), workerCards: [{ ...card, state, currentRun: { state: "absent", reason: "No current claimed run" } }] }));
       await act(async () => render());
-      assert.doesNotMatch(host.textContent ?? "", /No current claimed run|Run timeline is not served|No steps are served|states unavailable/);
+      assert.doesNotMatch(host.textContent ?? "", /No current claimed run|Timeline unavailable|No steps recorded|Timeline can’t be shown here/);
       assert.equal(host.querySelector('[role="progressbar"]') === null, true);
       if (state === "idle") { assert.match(host.textContent ?? "", /Idle/); assert.match(host.textContent ?? "", /No run assigned/); }
       if (state === "starting") assert.match(host.textContent ?? "", /Starting.*No run assigned/s);

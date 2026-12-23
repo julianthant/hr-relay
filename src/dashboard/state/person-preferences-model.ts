@@ -9,6 +9,7 @@ import type { PersonPreferencesPort, PersonPreferencesState } from "../lib/perso
 import { keepNewerProtected, ordinaryReadbackState, checkedSettingsResult, settingsSaveFailure } from "../surfaces/settings/editor/settings-attempt-model.js";
 import { ordinaryReadbackConfirms } from "../surfaces/settings/editor/settings-draft-model.js";
 import { readBack } from "../app/commands/command-readback.js";
+import { READ_ONLY_REASONS } from "./dashboard-access-model.js";
 import { settingsRowAt } from "../client/subscriptions/row-store.js";
 import { clearSettingsReads } from "./settings-read-model.js";
 import { dropKeptResults } from "./async-resource.js";
@@ -156,10 +157,10 @@ function clearPreferences(model: PreferencesModel): void {
   model.state = { value: NEUTRAL_PERSON_PREFERENCES, state: "signed-out" };
 }
 
-const OPENING_STATE = { person: "loading", preview: "ready", sample: "ready", unavailable: "failed", "signed-out": "signed-out" } as const;
+const OPENING_STATE = { person: "loading", preview: "ready", sample: "ready", unavailable: "failed", loading: "loading", "signed-out": "signed-out" } as const;
 
 export function createPersonPreferences(mode: keyof typeof OPENING_STATE, preview = NEUTRAL_PERSON_PREFERENCES) {
-  const readOnlyReason = mode === "sample" ? "Sample dashboard is read-only." : mode === "unavailable" ? "Dashboard environment is unavailable." : undefined;
+  const readOnlyReason = mode === "sample" || mode === "unavailable" || mode === "loading" ? READ_ONLY_REASONS[mode] : undefined;
   const model: PreferencesModel = { generation: 0, listeners: new Set(), rowWaiters: new Set(),
     state: { value: mode === "preview" ? PersonPreferencesSchema.parse(preview) : NEUTRAL_PERSON_PREFERENCES, state: OPENING_STATE[mode], readOnlyReason } };
   const port: PersonPreferencesPort = {

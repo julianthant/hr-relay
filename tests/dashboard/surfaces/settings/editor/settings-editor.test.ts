@@ -128,7 +128,7 @@ describe('confirmed Settings feedback through the current editor', () => {
     assert.equal(commands.length, 1);
     assert.deepEqual(notices, [{ key: 'settings-save', title: 'Saved settings' }]);
     assert.equal(controller().dirtyCount, 0);
-    assert.doesNotMatch(host.textContent ?? '', /Saving|Saved|Restart required/);
+    assert.doesNotMatch(host.textContent ?? '', /Saving|Saved|Restart required|Restart Relay to apply/);
     await act(async () => vi.advanceTimersByTimeAsync(10000));
     await render('performance');
     const current = controller().editor;
@@ -155,8 +155,8 @@ describe('confirmed Settings feedback through the current editor', () => {
     await act(async () => controller().update('display.screenWidth', '1980'));
     await act(async () => vi.advanceTimersByTimeAsync(701));
     assert.deepEqual(notices, [{ key: 'settings-save', title: 'Saved settings. Restart to use them.' }]);
-    assert.match(host.textContent ?? '', /Restart required/);
-    assert.doesNotMatch(host.textContent ?? '', /Saved(?! settings apply after Relay restarts)|Saving/, 'no inline saved row');
+    assert.match(host.textContent ?? '', /Restart Relay to apply saved settings\./);
+    assert.doesNotMatch(host.textContent ?? '', /Saved|Saving/, 'no inline saved row');
   });
   it('reverts an unknown outcome with a failure toast and never retries it', async () => {
     const { controller, host, ports, commands, notices, problems } = await setup();

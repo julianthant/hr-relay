@@ -12,6 +12,7 @@ import { initializeRegisteredPersonStores } from "../../../../src/backend/app/co
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { readPendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { AuthorityBackupService, backupLogPaths, verifyBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../../../support/fixtures/preflight-seams.js";
@@ -54,7 +55,8 @@ it("keeps three verified shutdown backups for a signed-out person and preserves 
 for (const failed of [false, true]) it(`owns one backup through actual application stop (backup failure: ${failed})`, async () => {
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-02T12:00:00.000Z"));
   const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "shutdown-stop-fixture" }, { clock });
-  const generation = database.getMeta().authorityGeneration; database.close();
+  const generation = database.getMeta().authorityGeneration, { profileId } = f.admission.profileBinding;
+  database.close();
   const application = await composeDashboardApplication({ lifetimeLock: f.lifetime, admission: f.machine, isolation: rebuildRuntimeIsolation,
     repoRoot: process.cwd(), backendPortOverride: 0, frontendPortOverride: 0, env: {}, clock, preflightRunnerFactory: healthyRuntimePreflightRunners });
   const request = vi.spyOn(AuthorityBackupService.prototype, "request");
@@ -66,6 +68,7 @@ for (const failed of [false, true]) it(`owns one backup through actual applicati
       assert.deepEqual(readFileSync(f.path), before); await assert.rejects(application.stop());
     } else { await application.stop(); await application.stop(); }
     assert.equal(request.mock.calls.length, 1);
+    assert.deepEqual(readPendingShutdownBackup(f.workspace), failed ? new Set([profileId]) : undefined);
     assert.deepEqual(request.mock.calls[0]?.[0], { trigger: "graceful-drain", requiredGeneration: generation });
   } finally { request.mockRestore(); await f.close(); }
 });

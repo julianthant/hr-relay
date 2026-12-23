@@ -250,9 +250,27 @@ binding. Each call checks the current review revision and approval digest; forei
 altered records and later drafts refuse. Snapshot records keep the operator's selected order.
 
 The shared graph builder lives in `src/workflows/ocr/steps/source-pages/source-pages-approved.ts`.
-The Emergency Contact consumer
-maps only approved contact fields, requests Primary, and keeps blank address fields null. It does
-not copy the employee's address or infer a country. Conflicting desired primary effects for one EID
+The Emergency Contact draft stores an operator-reviewed `contactAddress` on each review record.
+The `correct-ocr-record` payload accepts this optional strict object with `kind` equal to `explicit`
+(separate address) or `same-as-employee`, and `fields` containing all six keys `address1`,
+`address2`, `city`, `state`, `postalCode`, and `country`. Each field is nullable, but a country
+must be explicitly supplied for release to Emergency Contact. The editor submits the full choice
+with each correction; omitting it clears the choice. Extraction answers remain the original
+reviewed form fields, including blank or unreadable evidence. The draft editor must let the
+operator explicitly select the mode, enter or confirm every address field, and verify the
+landed correction including `contactAddress`. Older records without this choice require a fresh
+review and approval before member admission. The record and its choice are included in the
+existing review revision and immutable approval digest.
+
+The Emergency Contact consumer preserves the reviewed address and country exactly. Nonblank
+reviewed contact address fields must agree with the choice, and a same-as-employee choice must
+also agree with any readable employee address fields. Missing or ambiguous evidence refuses
+release to Emergency Contact. The driver checks the same-address flag and reads the complete
+staged address back. The separate-address editor cancels and refuses as `staged-effect-mismatch`
+when the country UCPath displays differs from the approved country. A reviewed relationship
+maps to its UCPath option through the exact option label or the fixed alias table in
+`src/rules/ucpath/emergency-contact.ts`. Any other value refuses as `relationship-unmapped` for
+manual correction and never becomes Other. Conflicting desired primary effects for one EID
 refuse before member admission. Equal effects retain every selected record and share the permanent
 desired-effect key.
 
@@ -471,6 +489,31 @@ A browser selection carries the library ID, worksheet ID and current content rev
 that support physical-row selection can also bind a row coordinate. Planning captures the worksheet's
 mappings and values at that revision. Confirmation checks the revision again. Historical run
 references keep their original bytes and schema hashes for evidence and historical display.
+
+Batch row review uses the gate decision registration for each workflow and step proof in
+`src/models/trust/gate-decision-entries.ts`. Its `rowSelection` names the evidence the picker reads:
+
+| `rowSelection` | Input fields | Workbook reference | Workbook fields and key | Evidence and gate condition |
+| --- | --- | --- | --- | --- |
+| `roster` | `roster`, `rosterChoice` | `ocr-roster`, mode `all` | `OCR_ROSTER_FIELDS`, keyed by `eid` | The captured roster. `worksheet-row-choice` waits when input `rosterChoice` equals `required`. |
+| `i9-retention` | `asOf` | `action-history`, mode `keys` | `I9_CHECK_REFERENCE.fields`, keyed by `eid` | Tasks `read-reference` and `read-reference-conflicts`. `worksheet-row-choice` waits when the conflict task's `needsChoice` is true. |
+| `crm-documents` | `people` | `onboarding-roster`, mode `keys` | `CRM_DOCUMENT_ROSTER_FIELDS`, keyed by `email` | Task `document-rows`. `document-row-choice` waits when its `state` equals `resolve-required`. |
+
+A new workflow normally uses `roster`. It reuses the two field schemas from
+`OcrCanonicalInputSchema.shape`, and the rest of its input is its own. Start fills both fields from
+the selected worksheets and refuses values the caller supplies. When the rows agree, the gate is
+skipped. Registration checks the declaration, input fields, workbook reference, tasks and gate in
+`src/workflow-kit/validation/row-selection.ts` and refuses an unusable pairing with an error that
+names the missing field. `requiredWorkbookFields` must equal the listed fields in the same order,
+with no extra field. `rowSelectionFromVersion` withholds row choices from runs of older
+workflow versions. Only the I-9 registrations use it.
+
+Before the first choice, Relay checks that the run's workflow version, contract fingerprint and stored
+input match the registered workflow. On a mismatch the picker is unavailable and the choice is refused. Both use the `WORKBOOK_RUN_OUTDATED`
+text, which tells the operator to cancel the run and start it again.
+
+Candidate projection, operator resolution and execution authentication use the same registration. Resolution checks the retained source digest, workbook type and current
+revision before recording an operator selection. Historical choices retain their recorded evidence.
 
 A save replaces the current spreadsheet. Its content revision guards edits, reads and workbook
 writes. The creation record independently proves workflow publication replay. Clone copies the

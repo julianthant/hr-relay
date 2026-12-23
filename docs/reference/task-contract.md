@@ -152,6 +152,8 @@ The reviewed policy has no entries, so that exception is unavailable.
 For a Saved answer without an exact transaction-number verifier, declare `savedRecovery` only when
 the read proves complete and stable membership. Its typed identity and observation schemas identify
 the external record and its subject across retained evidence.
+Declare `savedRecovery.competingWrite` when two unresolved writes can match the same external record.
+It identifies the retained input that Relay checks for a competing write before it accepts Saved.
 
 `defineTask` refuses unknown implementation keys, missing `run`, invalid sessions, a driver on a
 headless task, retry on a write task, and task-owned screenshots outside a browser read.
@@ -268,7 +270,7 @@ Its byte-serving and disposal contract belongs to [operator trust](operator-trus
 ### 2.4 Failures
 
 `src/workflow-kit/errors.ts` owns `TaskError` with `taskId`, `code`, optional `subject`,
-`transient`, and `cause`. Its message is `[<taskId>] <code>: <message>`.
+`transient`, `earlierWriteIntentId`, and `cause`. Its message is `[<taskId>] <code>: <message>`.
 `transient` defaults to false.
 
 `taskFailer(contract)` constrains `ctx.fail` to the declared literal tuple at compile time.
@@ -400,9 +402,11 @@ submit, rechecks all staged effects, and returns only a fresh complete persisted
 plan. The commit task then supplies its claim to the mandatory native verifier.
 
 The production member authenticates the operator-approved OCR snapshot and native child lineage
-before contact acquisition. The Emergency Contact OCR form has no country box, so the approved contact
-never carries a country and the plan always uses United States. Preparation requires a country in
-the plan. The permanent Save key binds the raw approved effect, without the plan default. Dry runs stop after preparation or proof of the existing
+before contact acquisition. The approved contact requires an operator-supplied address choice,
+both address lines and country. A missing country or a plan that substitutes an inferred country
+refuses binding. The permanent Save key binds that raw approved effect. A separate address
+explicitly approved as United States retains the existing key for historical identity only.
+The key projection leaves the approved target, plan and proof intact. Dry runs stop after preparation or proof of the existing
 contact, without a write intent or Save click.
 Real mode captures the submit boundary and durably fences one Save, then requires an independent
 complete persisted-set comparison and `ucpath/verify-emergency-contact-plan` before settlement.
@@ -570,8 +574,11 @@ An extraction failure is distinct from a blank date.
 
 ### 9.2 OnBase declaration
 
-`src/backend/systems/onbase/task-registry.ts` registers source-page, staging, import, probe and
-verification tasks. Its provider and every session need require exclusivity. The child-only
+`src/backend/systems/onbase/task-registry.ts` registers document lookup, source-page, staging, import, probe and
+verification tasks. The lookup task reads a complete retrieval for the employee and Emergency Contact
+document type and returns only a bounded outcome, match count or diagnostic reason. Presence search
+does not filter Document Name. A supplied page digest also requires Document Name EMERGENCY CONTACT
+INFORMATION and exact byte comparison across the complete result set. Its provider and every session need require exclusivity. The child-only
 workflow reads one content-addressed PDF page, stages Employee Lookup keywords and imports through
 the sequencer with saved-PDF read-back. Dry run stops after staging; negative UNKNOWN recovery
 remains operator-only. Retrieval mapping still requires live acceptance.

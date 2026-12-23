@@ -1,4 +1,5 @@
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
+import { isTerminalQueueStatus } from "../../../models/dashboard/projection.js";
 import { dsClip, dsRadius, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { dsStatusOf, type ProposedStatus, type QueueStatus } from "../shared/status/status-model.js";
@@ -34,13 +35,6 @@ const rowChip = (tone: RowChipTone, extra?: string): string =>
     extra,
   );
 
-const PANEL_EXPLANATION: Record<QueueSurfaceWire["panelKind"], string> = {
-  run: "Opening it shows the logs, recorded values, screenshots and operator decisions.",
-  review: "Opening it shows the run's logs and review status.",
-  group: "Opening it lists the people it holds, attention first, and you can open any one of them from there.",
-  member: "Opening it walks the set — previous, next, and a checked mark so you keep your place in it.",
-};
-
 const SUBLINE_TONE: Record<ProposedStatus, string> = {
   waiting: "text-ui-info",
   failed: "text-ui-danger",
@@ -65,7 +59,7 @@ export function linkedRunPresentation(link: LinkedRunWire) {
   return {
     link,
     status: dsStatusOf(link.status),
-    title: `${link.label} — this run delegated to it and is waiting on it. ${PANEL_EXPLANATION[link.panelKind]}`,
+    title: isTerminalQueueStatus(link.status) ? undefined : `Waiting on ${link.label}`,
   };
 }
 
@@ -96,10 +90,10 @@ function testChip(surface: QueueSurfaceWire, batch: QueueBatch | undefined) {
 
 function rehearsalChip(surface: QueueSurfaceWire, batch: QueueBatch | undefined) {
   if (batch === undefined) {
-    return surface.dryRun ? { title: "Dry run — this rehearsal reads the systems and writes nothing." } : undefined;
+    return surface.dryRun ? { title: "Dry run: nothing is written." } : undefined;
   }
   return batch.members.some(member => member.dryRun)
-    ? { title: "Includes dry-run people — rehearsals read the systems and write nothing." } : undefined;
+    ? { title: "Includes dry-run people. Nothing is written for them." } : undefined;
 }
 
 function resumeWithheld({ pauseControl }: QueueSurfaceWire): boolean {

@@ -5,11 +5,7 @@ import { retainAuthoritySourceClosure } from "../../../../../src/backend/storage
 import { sqliteRunReader } from "../../canonical-run-reader.js";
 import { personLookupDescriptor } from "../../registered-workflows.js";
 import { AuthorityDatabase } from "../../synthetic-storage-admission.js";
-import { CONTRACT_FINGERPRINT } from "../served-fixtures/seeded-identity.js";
-import { SEEDED_APP_VERSION } from "../served-fixtures/seeded-identity.js";
-import { SEEDED_AT } from "../served-fixtures/seeded-identity.js";
-import { SEEDED_DAY } from "../served-fixtures/seeded-identity.js";
-import { WORKFLOW_ID } from "../served-fixtures/seeded-identity.js";
+import { CONTRACT_FINGERPRINT, SEEDED_APP_VERSION, SEEDED_AT, SEEDED_DAY, WORKFLOW_ID } from "../served-fixtures/seeded-identity.js";
 import { addRunningNote, finishRunningStep, parkRunningRunAtGate, seed, seededDoneNotificationEvent, startQueuedRun, type SeedWorld } from "../served-fixtures/seeded-lifecycle.js";
 import { type ScriptedExecutor } from "../served-fixtures/seeded-scripted-executor.js";
 import { scriptedDescriptorOf } from "../served-fixtures/scripted-workflows.js";
@@ -17,6 +13,7 @@ import { type Server } from "node:http";
 import { join } from "node:path";
 import { descriptorSetHash } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import { createRunQueueProjection } from "../../../../../src/backend/runs/projections/run-queue-projection.js";
+import { operatorAuthority } from "../../../../../src/backend/app/composition/dashboard/operator-projection.js";
 import { composeDashboardTimeline } from "../../../../../src/backend/app/composition/dashboard/timeline.js";
 import type { StartupCleanup } from "../../../../../src/backend/app/composition/dashboard/runtime-contracts.js";
 import { createDebugEventWriter } from "../../../../../src/backend/logs/debug-events.js";
@@ -114,9 +111,11 @@ function queueProjection(authority: Authority, input: ServerInput, { dateNavigat
     resolve: (workflowId: string) => workflowId === WORKFLOW_ID ? personLookupDescriptor
       : input.scriptedRuns === true ? scriptedDescriptorOf(workflowId) : undefined,
   };
+  const reader = input.dateNavigation === true ? dateNavigationReader(database, clock) : sqliteRunReader(database, clock);
+  const operator = operatorAuthority({ database, reader, descriptors });
   const projection = createRunQueueProjection({
     timeline,
-    reader: input.dateNavigation === true ? dateNavigationReader(database, clock) : sqliteRunReader(database, clock),
+    reader,
     stateRoot,
     clock,
     appVersion: SEEDED_APP_VERSION,
@@ -125,8 +124,10 @@ function queueProjection(authority: Authority, input: ServerInput, { dateNavigat
     authority: {
       queueParents: envelopes => database.authority.dependencies.parents(envelopes),
       listCheckpoints: (workflowId, itemId) => database.authority.runCheckpoints.listByItem(workflowId, itemId),
+      readReplayEvent: (eventId, runId) => database.authority.timelineEvents.get(eventId, runId),
       listGateResults: runId => database.authority.gateResults.listByRun(runId),
       runStateFacts: database.authority.runStateFacts,
+      reviewAvailable: runId => operator.reviewAvailable?.(runId) === true,
       listWorkerSlots: () => database.authority.workerSlots.list(),
       listWorkerRuns: workerId => database.authority.runs.listByWorker(workerId),
       workerMembers: () => database.authority.workerSlots.list().flatMap(slot => { const activity = workers.get(slot.workerId); return activity === undefined ? [] : [runningWorkerView(slot, { activity, browsers: [openWorkerBrowser(slot)] })]; }),

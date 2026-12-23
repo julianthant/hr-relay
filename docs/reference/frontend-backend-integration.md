@@ -218,6 +218,82 @@ bind the exact run and section revision. `StartPlanWire` binds descriptor/config
 accepted options, selected steps, and a plan token. A displayed preview does not certify these
 backend paths are connected to that preview.
 
+### Daily records
+
+`GET /api/v1/records/daily` accepts a worksheet `month` and inclusive Pacific `from` and
+`to` dates spanning up to 31 days. Optional `workflow` and `outcome` filters apply to the
+record selection. Label worksheet day counts as **retained source runs**. The navigation field
+`workflows[].days[].records` counts indexed runs by their displayed workflow and their own
+Pacific enqueue date, before selection filters. It includes batch owners and eligible members,
+and a run can project zero, one or several selected records. Coverage spans retained run
+history through today. The selected range alone supplies Records and distinct-people totals. Some runs lack retained person or write
+evidence.
+
+The dashboard client calls the read and the export through
+`src/dashboard/client/queries/daily-records-queries.ts` and refuses a response that does not match
+the requested selection.
+
+The route serves at most 100 rows per page. Omit unused filters and pagination options.
+Reuse the authenticated `selectionDigest` with `nextOffset` to read more pages.
+Refresh the visible selection if its digest is overtaken.
+The profile admission applies to every read. The response includes opaque keys for counting
+resolved people and links to retained Logs. Treat row `id` as opaque. A cross-run retry
+has `retryOfRunId` and appears on its own Pacific enqueue day. Rows with a withheld
+identity carry `identityRestricted: true` and a null person. An unresolved person
+also has a null person. When older retained evidence cannot supply the person or OCR
+records after an upgrade, the row carries `unavailableReason: "older-evidence-format"`
+with a null person. A typed or corrected Employee ID requires a lookup before the
+row can identify a person. Unverified identities carry `unavailableReason: "identity-not-verified"`
+and a null person. Emergency Contact person labels come from the document or the operator's
+correction. Totals count `identified`, `unidentified`, `restricted`, `olderFormat`
+and `notVerified` as exclusive buckets that add up to `records`. `distinctPeople` counts
+opaque keys of identified rows. The nullable `job` object has `kind` (`position-number` or
+`employment-record-number`) and `number` (a digit string). Both export formats use separate
+`Job kind` and `Job number` columns. Unreadable current evidence fails the day, range, month or
+export with `DAILY_RECORDS_RUN_UNREADABLE` and names the run's ID and workflow so the operator
+can open its Logs.
+A receipt can expose a `verified-submission`,
+a `verified-recovery` (for any write verified by a `recovery-probe`) or an
+`observed-existing` item. A write settled on the operator's word alone (`operator-attestation`)
+is `unknown` in Records and its exports, because Relay did not verify it independently. When
+Relay matches the record to its own attempt after a Saved answer, the write shows as `verified-recovery`.
+For OnBase, an upload carries completion kind `upload-verify` from the same run and attempt's Import action.
+OCR records discarded in review or unselected at approval are `rejected`. An unfinished OCR
+record without a final outcome is `unknown` once its workflow has ended. A completed
+OnBase run with missing filing evidence also carries `unknown`.
+
+`POST /api/v1/records/daily/export` accepts same-origin loopback JSON under the active
+profile admission. The envelope contains exactly `selection`, `scope` and `format`.
+Pass the visible selection's `month`, `from`, `to`, required `workflow`, optional
+`outcome` and `selectionDigest` inside `selection`. A change to the visible selection
+requires a fresh digest.
+
+- `scope: "day"` requires equal dates and exports that Pacific day.
+- `scope: "range"` exports the inclusive Pacific date range.
+- `scope: "workbook"` exports every retained matching day through today for the
+  selected workflow and outcome, across months.
+
+Both formats use the Records population under a bounded read snapshot and include
+every matching row in scope. XLSX uses one worksheet per matching Pacific day, named
+`YYYY-MM-DD`. CSV uses one table with a Pacific day column. Downloads use a fixed
+attachment name and `Cache-Control: no-store`. They include workflow identifiers as
+text, outcome, attempt, action facts and timestamps. The Employee column uses the bounded
+label from each visible Records row. Identity indicates when the label is unavailable or the
+subject is unidentified, restricted, in an older evidence format, or not verified by a lookup.
+Job preserves leading zeros. Document uses
+the same source-page label as the grid, such as “Emergency Contact · page 1”.
+Page numbers refer to the input PDF and can repeat across PDFs. When no approved
+page label is available, Document is blank. Exports omit employee keys, artifact
+references, run identifiers, tracking tokens, protected input and log content. CSV values pass through the
+spreadsheet formula escape and XLSX text cells use the string type.
+
+An empty visible selection or a read that exceeds the 5,000 source run or row limit
+returns a refusal without an attachment. An overtaken digest or a change during
+collection also refuses the download. A run that cannot be read fails the day, range,
+month or export and names that run's ID and workflow so the operator can open its Logs.
+Export collection reads the workflow's
+indexed population separately from the monthly worksheet summary.
+
 ## Command outcomes and recovery
 
 OCR correction, discard and restore use the `ocr-review` command family with an exact run and
@@ -265,7 +341,10 @@ The review projection supplies edit availability and the current approval-gate t
 Records renderer receives canonical form fields, raw local drafts, native inclusion state and source
 artifact identities; an image URL refresh does not reset its zoom. Corrections re-admit changed
 fields through the OCR model while preserving untouched answers and source evidence. Autosave sends
-one revision-bound record change at a time. Controls remain locked until the displayed revision
+one revision-bound record change at a time. Emergency Contact corrections carry the complete
+reviewed address choice when present, including during phone-only edits. Command settlement compares
+the exact choice and all six fields in native readback, including Check result after a lost reply.
+Controls remain locked until the displayed revision
 reaches confirmed native readback. Approval binds the current gate version, review digest and exact
 selected membership, then verifies the persisted snapshot. Readable child workflows appear in the
 catalog for review without gaining public start authority. Served Add record uses the same revision-bound
@@ -528,6 +607,9 @@ waits for queued timeline work that affects its requested runs before opening th
 If that work is pending without a queued drain, the read asks the writer to flush the batch
 and waits only for the relevant acknowledgments. An unrelated flush can remain queued while the read
 serves. If the read is aborted, its commit wait ends and the writer continues processing its queue.
+After a failed read, Logs keeps the run's last logs under a warning. `subscriptions/row-store.ts`
+records each `LOGS_IDENTITY_REFUSED` or `TARGET_NOT_FOUND` refusal and each panel not yet checked, and
+the old logs stay hidden until a panel passes the identity check. The record outlives a run or day change.
 The model lane pins active and open run details and panels. Each render records the run keys,
 checkpoint items and SQLite tables it reads across native and history snapshots. A matching commit
 refreshes pinned bodies at the committed sequence and drops unpinned copies. The model also refreshes
@@ -676,6 +758,8 @@ Only an HTTP 200 signed-out acknowledgment without pending logout or resume clea
 credential and triggers one uncredentialed state read for a fresh workspace. Refused, nonfinal
 and lost replies keep erasure locked across Settings navigation. The dashboard waits for an
 independent recovery check without automatically opening a workspace or resending the command.
+When startup withdraws an unfinished erasure, the active profile state carries `deletionNotice` with
+the reason and Assistant result. Dismissing it posts its `noticeId` and removes the stored notice.
 
 `POST /api/v1/profile/account/details`
 `{name?: {firstName, lastName}, initials?, timekeeperName?, timekeeperInitials?}` changes the current
@@ -750,6 +834,8 @@ logical capture ID, key, mode and writable outputs. The dashboard sends one expl
 per entry. The browser cannot supply lookup keys, fields or write authority. Keyed workflows
 declare `referenceKeys(input)`; planning derives the captured request from that callback and the
 frozen static declaration. Each selected worksheet must map every required field exactly once.
+Start refuses a missing mapping with `WORKBOOK_FIELDS_MISSING` and a repeated mapping with
+`WORKBOOK_FIELDS_DUPLICATE`.
 
 `selectedRow` binds to the selected spreadsheet, worksheet and content revision. It must match exactly one derived key.
 The descriptor's `inputRun.workbookRows` must declare that logical capture ID, and its input field must equal
@@ -806,4 +892,4 @@ In a staging or development checkout, `npm run backend` starts the BFF and `npm 
 
 `src/backend/storage/sqlite/assistant-history.ts` stores accepted-turn metadata, structured replies and per-call usage. It binds live settlement to the accepted-turn identity and database profile. After-commit hooks publish capability changes only after the authority transaction commits. Interrupted delivery remains unknown. Imported text remains display-only.
 
-`src/backend/storage/sqlite/assistant-proposals.ts` stores rendered proposal bindings, answer claims, row results and session claims. It binds a typed answer to the rendered message and digest, holds each effect to one claim, and preserves unknown settlement. The current schema registers the history and proposal stores and their conversions under `src/backend/storage/sqlite/migrations.ts`.
+`src/backend/storage/sqlite/assistant-proposals.ts` stores rendered proposal bindings, answer claims, row results and session claims. It binds a typed answer to the rendered message and digest, holds each effect to one claim, and preserves unknown settlement. The conversation read derives its `proposals` marks from these records: the reply, the first part that belongs to the proposal, and whether it is open, answered or superseded. An answered mark also names the answering message and its time. A worksheet check has no proposal record, so `src/backend/assistant/worksheet-check-plan.ts` derives its mark from the saved request and reply; it is open only while the running service still holds it. The dashboard frames a proposal only from that mark, never from wording. The current schema registers the history and proposal stores and their conversions under `src/backend/storage/sqlite/migrations.ts`.

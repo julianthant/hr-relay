@@ -85,7 +85,7 @@ function PathRow({ editor, field }: { editor: Editor; field: NativePathField }) 
 
 function GeneralContent({ editor, year, appearance }: { editor: Editor; year: number; appearance?: ReactNode }) {
   const date = servedLeaf(editor, `annualDates.FY${String(year)}.jobEndDate`);
-  return <BodySection title="App" description="Download folder, employment end date, and appearance."><FormGroup label="App">
+  return <BodySection title="App"><FormGroup label="App">
     <PathRow editor={editor} field="paths.downloadsDir" />
     <ScalarRow editor={editor} leaf={date} />
     {appearance}
@@ -93,7 +93,7 @@ function GeneralContent({ editor, year, appearance }: { editor: Editor; year: nu
 }
 
 function RunGroups({ editor }: { editor: Editor }) {
-  return <>{GENERAL_RUN_GROUPS.map(group => <BodySection key={group.title} title={group.title} description={group.description}><FormGroup label={group.title}>
+  return <>{GENERAL_RUN_GROUPS.map(group => <BodySection key={group.title} title={group.title}><FormGroup label={group.title}>
     {group.rows.map(row => { const leaf = servedLeaf(editor, row.path); return row.choices === undefined
       ? <ScalarRow key={row.path} editor={editor} leaf={leaf} note={row.note} /> : <ChoiceRow key={row.path} editor={editor} leaf={leaf} choices={row.choices} note={row.note} />; })}
   </FormGroup></BodySection>)}</>;
@@ -101,7 +101,7 @@ function RunGroups({ editor }: { editor: Editor }) {
 
 export function CompactSettingsSection({ editor, appearance }: { editor: Editor; appearance?: ReactNode }) {
   return <section className="settings-compact-page">
-    <PageHeading title="General" description="Assistant, app, run, and notification preferences." />
+    <PageHeading title="General" />
     <AssistantSettings />
     {editor.editor.state === "failed" && <FailureNotice sentence="Settings unavailable; reopen Settings to try again." />}
     {editor.editor.state === "loaded" ? <CompactSettingsForm editor={editor} appearance={appearance} />
@@ -114,7 +114,7 @@ function CompactSettingsForm({ editor, appearance }: { editor: Editor; appearanc
   if (editor.editor.state !== "loaded") throw new Error("settings-form-document-unavailable");
   const document = editor.editor.document;
   return <Form validationBehavior="aria" className="settings-compact-form" ref={settingsFocus} onSubmit={event => { event.preventDefault(); editor.submit(); }}>
-      {document.runtimeStatus.state === "restart-required" && <Notice sticky tone="warning" title="Restart required" description="Saved settings apply after Relay restarts." />}
+      {document.runtimeStatus.state === "restart-required" && <Notice sticky tone="warning" title="Restart Relay to apply saved settings." />}
       {editor.readProblem !== undefined && <Notice sticky tone="warning" title="Current settings unavailable" description="Reopen Settings to refresh." />}
       <div className="ds-body-stack"><GeneralContent editor={editor} year={document.currentFiscalYear} appearance={appearance} /><RunGroups editor={editor} /></div>
     </Form>;
@@ -130,7 +130,7 @@ export function DeleteAccountControl({ presentation }: { presentation: DeleteAcc
   const deleting = presentation.state === "deleting";
   const failed = presentation.state === "refused" || presentation.state === "uncertain";
   const note = failed ? presentation.message : deleting ? "Erasing Relay data…" : presentation.state === "unavailable" ? "Not available right now." : undefined;
-  return <BodySection title="Local data" description="Erase this workspace and open a blank dashboard."><FormGroup label="Account">
+  return <BodySection title="Local data"><FormGroup label="Account">
     <ResultRow label="Runs, history and settings" description={note === undefined ? undefined : <span role={failed ? "alert" : deleting ? "status" : undefined} aria-atomic="true"><span ref={feedback} tabIndex={-1}>{note}</span></span>}
       value={<Button ref={trigger} variant="danger" disabled={readOnly || presentation.state !== "ready"} onClick={() => setConfirming(true)}>{deleting ? "Erasing…" : "Erase Relay data"}</Button>}
       evidence={failed ? <Button variant="secondary" onClick={() => window.location.reload()}>Reload</Button> : undefined} />
@@ -145,7 +145,7 @@ export function DeleteAccountControl({ presentation }: { presentation: DeleteAcc
           event.preventDefault();
           if (document.activeElement === document.body) (feedback.current ?? trigger.current)?.focus();
         }}>
-        <DialogBody><p>Relay will open a blank dashboard. Devices remain registered in Duo.</p></DialogBody>
+        <DialogBody><p>Devices stay registered in Duo.</p></DialogBody>
         <DialogFooter>
           <Button ref={cancel} variant="secondary" onClick={() => setConfirming(false)}>Cancel</Button>
           <Button variant="danger" onClick={() => { if (!readOnly && presentation.state === "ready") { setConfirming(false); presentation.onConfirm(); } }}>Erase Relay data</Button>

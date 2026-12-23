@@ -57,11 +57,13 @@ export function EvidencePager<T>({
   );
 }
 
+const DISPOSITION_LABEL: Record<ManifestStageRow["disposition"], string> = { valid: "Valid", rejected: "Rejected", excluded: "Excluded" };
+
 function ManifestRow({ row }: { row: ManifestStageRow }) {
   return (
     <TR>
       <TD numeric align="right">{String(row.sourceRow)}</TD>
-      <TD><Badge tone={row.tone}>{row.disposition}</Badge></TD>
+      <TD><Badge tone={row.tone}>{DISPOSITION_LABEL[row.disposition]}</Badge></TD>
       <TD numeric>{row.itemId === undefined ? "—" : abbreviated(row.itemId)}</TD>
       <TD numeric>{row.inputHash === undefined ? "—" : row.inputHash.slice(0, 10)}</TD>
       <TD className="max-w-[var(--ds-w-member-detail)]">
@@ -109,7 +111,7 @@ export function ManifestStageView({ session }: { session: IntakeSessionWire }) {
     return (
       <EmptyState
         title="This older session cannot start runs"
-        description="It was created before Relay saved run plans. Upload the file again to start a new session."
+        description="Upload the file again."
       />
     );
   }
@@ -117,13 +119,13 @@ export function ManifestStageView({ session }: { session: IntakeSessionWire }) {
     return (
       <section className="flex flex-col gap-[var(--ds-space-cozy)]">
         <Banner tone="info" title="No runs started yet">
-          Relay has set aside a plan ID for this session. Nothing runs until you confirm the plan and press Start.
+          Nothing runs until you press Start.
         </Banner>
         <div className="flex min-w-0 items-start gap-[var(--ds-space-snug)]">
           <KeyValueList items={[{ key: "reserved plan id", value: stage.manifestId }]} className="min-w-0 flex-1" />
           <IdentifierPopover
-            label="Show full reserved manifest identifier"
-            title="Reserved manifest identifier"
+            label="Show full reserved plan identifier"
+            title="Reserved plan identifier"
             facts={manifestIdentifierFacts(session)}
           />
         </div>
@@ -132,14 +134,12 @@ export function ManifestStageView({ session }: { session: IntakeSessionWire }) {
   }
   return (
     <section className="flex flex-col gap-[var(--ds-space-cozy)]">
-      <Banner tone="success" title={`${String(stage.rows.filter((row) => row.disposition === "valid").length)} of ${String(stage.rows.length)} source rows will run`}>
-        Each row below shows whether it runs, was rejected or was excluded. A rejected row you corrected counts once, as valid.
-      </Banner>
+      <Banner tone="success" title={`${String(stage.rows.filter((row) => row.disposition === "valid").length)} of ${String(stage.rows.length)} source rows will run`} />
       <div className="flex min-w-0 items-start gap-[var(--ds-space-snug)]">
         <KeyValueList items={stage.facts} className="min-w-0 flex-1" />
         <IdentifierPopover
-          label="Show full manifest identifiers"
-          title="Manifest identifiers"
+          label="Show full plan identifiers"
+          title="Plan identifiers"
           facts={manifestIdentifierFacts(session)}
         />
       </div>

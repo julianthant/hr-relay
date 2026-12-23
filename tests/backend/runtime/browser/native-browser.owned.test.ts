@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { ChildProcess } from "node:child_process";
+import { ChildProcess, type SpawnOptions } from "node:child_process";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { PassThrough } from "node:stream";
 import { chromium, type Browser, type BrowserContext, type ConnectOverCDPTransport } from "playwright";
@@ -13,10 +13,13 @@ function isPipeTransport(value: unknown): value is ConnectOverCDPTransport {
 }
 
 let child: ChildProcess;
-const launches: { executable: string; args: readonly string[] }[] = [];
+const launches: { executable: string; args: readonly string[]; options: SpawnOptions }[] = [];
 vi.mock("node:child_process", async importOriginal => {
   const real = await importOriginal<typeof import("node:child_process")>();
-  return { ...real, spawn(executable: string, args: readonly string[]) { launches.push({ executable, args }); return child; } };
+  return { ...real, spawn(executable: string, args: readonly string[], options: SpawnOptions) {
+    launches.push({ executable, args, options });
+    return child;
+  } };
 });
 
 function syntheticBrowser() {
@@ -60,6 +63,27 @@ it("delivers the frame tree before its execution context when shared CDP message
     assert.deepEqual(events, [attached, { ...response, id: 1 }, created, { ...response, id: 2 }]);
   } finally {
     connect.mockRestore();
+    write.destroy();
+    read.destroy();
+  }
+});
+
+it.each([["darwin", true], ["linux", true], ["win32", false]] as const)("gives the owned browser its own process group except on Windows (%s)", async (platform, detached) => {
+  child = new ChildProcess();
+  const write = new PassThrough(), read = new PassThrough();
+  Object.defineProperty(child, "stdio", { value: [null, null, null, write, read] });
+  const connect = vi.spyOn(chromium, "connectOverCDP").mockResolvedValue(syntheticBrowser().fakeBrowser);
+  const executable = vi.spyOn(chromium, "executablePath").mockReturnValue("synthetic-chromium");
+  const actual = process.platform;
+  try {
+    Object.defineProperty(process, "platform", { value: platform });
+    await DEFAULT_BROWSER_LAUNCHER.launch({ profileDirectory: "synthetic-owned-profile", extensionDirectory: "", headless: true,
+      nativeOnly: true, acceptDownloads: false, downloadsPath: "synthetic-owned-profile", viewport: null, timeoutMs: 50, ownedProcess: () => {} });
+    assert.equal(launches.at(-1)?.options.detached, detached);
+  } finally {
+    Object.defineProperty(process, "platform", { value: actual });
+    connect.mockRestore();
+    executable.mockRestore();
     write.destroy();
     read.destroy();
   }

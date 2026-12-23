@@ -25,7 +25,7 @@ function ExplorerDefinition({ id, read, onWorkflow }: { id: string; read: Explor
   const refused = state.state === "refused";
   return <section ref={focus.attachRegion} tabIndex={-1} aria-label="Workflow definition" aria-busy={reading && spec !== undefined || undefined} className={`flex min-w-0 flex-col gap-[var(--ds-space-page-heading-content)] ${dsFocus}`} onBlur={focus.cancel}>
     {refused && spec !== undefined && !focus.joining && <FailureNotice
-      sentence={`Workflow definition unavailable. ${formatErrorCatalogFailure(state.failure).text}`}
+      sentence="Couldn't refresh the workflow definition."
       action={{ label: "Retry", ref: focus.action, onClick: focus.run }} />}
     {spec !== undefined ? <ExplorerSpecView key={id} spec={spec} onWorkflow={onWorkflow} blocked={reading || refused} />
       : state.state === "unavailable" ? <EmptyState title="Workflow unavailable" description={state.reason} />
@@ -47,7 +47,9 @@ export function WorkflowExplorer({ catalog, client, startingWorkflow }: { catalo
   const generation = known?.generation ?? 0;
   if (known?.resource !== resource) setKnown({ resource, workflows: wire, generation: generation + 1 });
   else if (wire !== known.workflows) setKnown({ resource, workflows: wire, generation });
-  if (workflowId === undefined) return <EmptyState title="Workflow unavailable" description="No workflow is registered to inspect." />;
+  if (workflowId === undefined) return <ExplorerPage workflows={workflows} onWorkflow={setWorkflowId}>
+    <EmptyState title="No workflows to show" />
+  </ExplorerPage>;
   return <ExplorerPage workflowId={workflowId} workflows={workflows} onWorkflow={setWorkflowId}>
     <ExplorerDefinition id={JSON.stringify([generation, workflowId, version])} read={read} onWorkflow={setWorkflowId} />
   </ExplorerPage>;

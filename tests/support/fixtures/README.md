@@ -47,10 +47,15 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/person-lookup-log-snapshots.ts` | fictional served Person Lookup run-log snapshots (success, multiple matches, no match, CRM off, failed) for log projection tests |
 | `fixtures/ucpath-person-org.ts` | Serializes synthetic Person Org assignments into the grid cells used by driver and Person Lookup tests. |
 | `fixtures/crm-doc-download.ts` | synthetic verified CRM identities and retained worksheet roster rows |
+| `fixtures/oath-signature.ts` | Synthetic approved OCR signer, CRM witness and UCPath Oath Signature evidence. |
+| `helpers/backend/oath-signature-world.ts` | Real signer workflow executor with deterministic CRM and UCPath drivers. |
+| `helpers/backend/oath-signature-recovery.ts` | Real command kernel for current and stale signer recovery requests. |
+| `fixtures/ui/ucpath/oath-profile.html` | Synthetic Person Profile with staged and persisted oath date rows. |
 | `fixtures/i9-check.ts` | synthetic OCR-derived I-9 inputs and UCPath identity/retention evidence |
 | `fixtures/i9-check-start.ts` | admitted synthetic I-9 PDF pages, review snapshots and source coordinates |
 | `fixtures/advisory-prompt-fixtures.ts` | advisory prompt fixtures |
 | `fixtures/cross-date-search-corpus.ts` | cross date search corpus |
+| `fixtures/daily-records-evidence.ts` | Synthetic Daily Records receipts, checkpoints and retained run inputs. |
 | `fixtures/dashboard/diagnostic-jpeg-fixture.ts` | diagnostic jpeg fixture |
 | `fixtures/dashboard/fixture-activity.ts` | fixture activity |
 | `fixtures/dashboard/fixture-bootstrap.ts` | fixture bootstrap |
@@ -95,6 +100,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/ledger-projection-fixtures.ts` | ledger projection fixtures |
 | `fixtures/named-file-output-workflow.ts` | shared named file output contract and descriptor for native publication and receipt coverage |
 | `fixtures/operator-command-fixtures.ts` | operator command fixtures |
+| `fixtures/paypath-filing-evidence.ts` | retained Work-Study result, its committed PayPath write and a cancelled variant |
 | `fixtures/phase1c-command-fixtures.ts` | Command examples |
 | `fixtures/phase1c-contract-fixtures.ts` | Shared identifiers and contract fixtures |
 | `fixtures/phase1f-run-fixtures.ts` | phase1f run fixtures |
@@ -120,6 +126,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/sign-in-refusal-probes.ts` | observed sign-in text that proves a refusal record copies none of it |
 | `fixtures/source-bound-read-fixtures.ts` | source bound read fixtures |
 | `fixtures/start-step-omission-fixtures.ts` | start step omission fixtures |
+| `fixtures/worksheet-check-phrasings.ts` | Reviewed worksheet check phrasings and the reading each must get, shared by the planner and Assistant composition suites |
 | `fixtures/workflow/step-omission-terminal-fixtures.ts` | step omission terminal fixtures |
 | `fixtures/workflow-definition-fixtures.ts` | workflow definition fixtures |
 | `fixtures/workflow-layout-fixtures.ts` | Synthetic workflow trees, step helper imports and layout violations. |
@@ -143,6 +150,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/backend/dashboard-run-seeds.ts` | run records and timeline events |
 | `helpers/backend/dashboard-evidence-seeds.ts` | failures, receipts and notifications |
 | `helpers/backend/authority-accounting-assistant.ts` | assistant table mutations |
+| `helpers/backend/worksheet-check-roster.ts` | Roster workbook, captured rows and chat used by the Assistant worksheet check suites |
 | `helpers/backend/authority-accounting-mutations.ts` | ordered authority mutation cases |
 | `helpers/backend/authority-accounting-records.ts` | synthetic authority rows |
 | `processes/credential-source-retention-worker.ts` | finite inherited-worker/current and controller/stopped source-close faults; fake keychain before backend imports; parent awaits actual child close |

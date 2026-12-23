@@ -28,7 +28,7 @@ import { deriveSchemaHash, schemaBoundValueSchema } from "../../../../src/models
 import type { StepOmissions } from "../../../../src/models/workflow/step-omission.js";
 import { EMERGENCY_CONTACT_MEMBER_EXAMPLE } from "../../../../src/models/workflows/emergency-contact-member/input.js";
 import { EidSchema, IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
-import { approvedEmergencyContact,contactEffect,defaultEmergencyContactCountry,planEmergencyContact } from "../../../../src/rules/ucpath/emergency-contact.js";
+import { approvedEmergencyContact,contactEffect,planEmergencyContact } from "../../../../src/rules/ucpath/emergency-contact.js";
 import { defineTask } from "../../../../src/workflow-kit/task.js";
 import { defineBrowserStore,defineServiceStore,defineTaskStoreRegistry,type RegisteredTaskStore } from "../../../../src/workflow-kit/task-registry.js";
 import { emergencyContactMemberStore } from "../../../../src/workflows/emergency-contact-member/task-registry.js";
@@ -59,6 +59,7 @@ type SaveOptions = {
   failure?: FailurePoint;
   priorWrite?: "attempting" | "parked";
   interrupt?: boolean;
+  stopDuringFiling?: true;
   dryRun?: boolean;
   sourcePage?: number | null;
   onbaseUnavailable?: true;
@@ -163,7 +164,7 @@ async function openMember(world: ReturnType<typeof createRunExecutorTestWorld>, 
     options.contactCaptured?.();
     if (options.failure === "identity-before-click" && context.trigger.boundary === "before-submit") state.wrongPerson = true;
     if (options.failure === "staged-page-drift" && context.trigger.boundary === "before-submit") {
-      await port.demotePrimary(1, defaultEmergencyContactCountry(desired));
+      await port.demotePrimary(1, desired);
     }
     if (options.failure === "capture-prepare" && snapshot.observation === "staged" && context.trigger.boundary === "step") throw new Error("fixture-prepare-capture-failed");
     if (options.failure === "capture-before" && context.trigger.boundary === "before-submit") throw new Error("fixture-before-capture-failed");
@@ -214,6 +215,21 @@ function memberExecution({ h, stores, state, filing }: Awaited<ReturnType<typeof
   return { execution, workbooks, reference };
 }
 
+function stopDuringImport({ h: { authority: { database, clock } }, filing }: Awaited<ReturnType<typeof openMember>>,
+  { kernel }: ReturnType<typeof memberExecution>["execution"], runId: string) {
+  let stopped = false;
+  filing.next.page = { get lostClick() {
+    if (!stopped) {
+      stopped = true;
+      const run = database.authority.runs.get(runId);
+      assert.ok(run);
+      assert.equal(kernel.execute({ commandId: randomUUID(), family: "run", type: "cancel", source: "run-detail", requestedBy: "local-operator",
+        requestedAt: clock.now().toISOString(), target: { runId, expectedVersion: run.version } }).state, "applied");
+    }
+    return true;
+  } };
+}
+
 async function memberFixture(world: ReturnType<typeof createRunExecutorTestWorld>, options: SaveOptions = {}) {
   const opened = await openMember(world, options);
   const { h, stores, state, sessions, filing } = opened;
@@ -228,6 +244,7 @@ async function memberFixture(world: ReturnType<typeof createRunExecutorTestWorld
     ...(options.stepOmissions === undefined ? {} : { stepOmissions: options.stepOmissions,
       selectedStepKeys: contactSaveMember.descriptor.timeline.map(step => step.key)
         .filter(key => !options.stepOmissions?.some(omission => omission.step === key)) }) });
+  if (options.stopDuringFiling === true) stopDuringImport(opened, execution, run.envelope.runId);
   const signal = new AbortController();
   let settled = false;
   const running = execution.execute(run, signal.signal).finally(() => { settled = true; });

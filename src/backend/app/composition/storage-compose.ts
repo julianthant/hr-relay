@@ -10,6 +10,7 @@ import { createNativeBrowserProbe } from "../../runtime/browser/native-browser.j
 import { withOperationProof } from "../../storage/configuration/credential-safe-file.js";
 import { RuntimeAdmission as StorageAdmission, type RuntimeAdmission, type StartupPredecessorRepair } from "../../storage/admission/admission.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
+import type { SlowOperationHook } from "../../storage/sqlite/authority-repositories.js";
 
 export async function withStoppedMachineStorage<Result>(workspace: string, lifetime: RuntimeLifetimeLock,
   work: (machine: RuntimeAdmission, owned: RuntimeAdmission[]) => Promise<Result>, repairAtStartup?: StartupPredecessorRepair): Promise<Result> {
@@ -42,19 +43,19 @@ export async function withStoppedMachineStorage<Result>(workspace: string, lifet
 const SLOW_READ_REPORT_INTERVAL_MS = 60_000;
 
 export function createSlowOperationEvents(category: "boot" | "http" | "worker", clock: Clock) {
-  type Sample = Readonly<{ name: string; durationMs: number; omitted?: number }>;
+  type Sample = Parameters<SlowOperationHook>[0] & Readonly<{ omitted?: number }>;
   const pending: Sample[] = [];
   let lastReadReport = -Infinity, omittedReads = 0, worstReadMs = 0;
   type TimingEvent = Omit<DebugEvent, "build" | "pid" | "pinned">;
   let emit: ((input: TimingEvent) => unknown) | undefined;
   const deliver = (operation: Sample): void => {
     try {
-      emit?.({ category, phase: "settled", area: "storage", reason: "slow-operation", code: operation.name,
+      emit?.({ category, phase: operation.phase ?? "settled", area: "storage", reason: "slow-operation", code: operation.name,
         durationMs: operation.durationMs, ...(operation.omitted === undefined ? {} : { omitted: operation.omitted }), correlationId: randomUUID() });
     } catch { return; }
   };
   return Object.freeze({
-    hook(operation: Readonly<{ name: string; durationMs: number }>) {
+    hook(operation: Parameters<SlowOperationHook>[0]) {
       let sample: Sample = operation;
       if (operation.name === "read-snapshot") {
         const now = clock.monotonicMs();

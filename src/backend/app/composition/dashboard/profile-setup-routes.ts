@@ -2,7 +2,8 @@ import { type Context } from "hono";
 import type { z } from "zod";
 import { DeleteProfileAccountRequestSchema, PublicProfileStateSchema, PROFILE_PENDING_REPLIES, PROFILE_WAIT_CODES, type ProfilePendingState, type ProfileRequestKind, type PublicProfileState } from "../../../../models/profiles/public-profile.js";
 import { ProfileSessionRefusedError } from "../../../profiles/profile-errors.js";
-import type { AccountDeletionAttempt } from "../../../storage/maintenance/account-deletion.js";
+import type { AccountDeletionCommit } from "../../../profiles/profile-runtime.js";
+import { accountDeletionRecorded, assertAccountDeletionSupported, type AccountDeletionAttempt } from "../../../storage/maintenance/interrupted-account-deletion.js";
 import { assertMaintenanceCustodyAvailable } from "../../../storage/maintenance/custody-availability.js";
 import type { ProfileContext, Selection } from "./profile-context.js";
 const waitStatus = (state: PublicProfileState): 200 | 409 => state.state === "refused" && PROFILE_WAIT_CODES.has(state.code) ? 409 : 200;
@@ -25,7 +26,6 @@ export function transitionGuard(ctx: ProfileContext) {
   };
   return waitThrough;
 }
-
 
 function checkErasure(ctx: ProfileContext, request: Request) {
   const { sessions, current, carries } = ctx;
@@ -51,6 +51,15 @@ async function closeReenrolment({ sessions, profileRuntime }: ProfileContext, ac
   profileRuntime.storage.assertCurrent(active.token);
 }
 
+async function drainForDeletion(active: Selection, commit: AccountDeletionCommit) {
+  await active.runtime.drainForLogout(commit).catch((error: unknown) => {
+    if (error instanceof ProfileSessionRefusedError && error.code === "PROFILE_LOGOUT_BLOCKED" && error.busyCounts !== undefined && error.busyCounts.writes > 0) {
+      throw new ProfileSessionRefusedError("PROFILE_DELETION_SAVE_UNRESOLVED", { busyCounts: error.busyCounts });
+    }
+    throw error;
+  });
+}
+
 function revokeSelection(ctx: ProfileContext, active: Selection, attempt: AccountDeletionAttempt) {
   const { sessions, profileRuntime, clock } = ctx;
   const result = profileRuntime.storage.settlement.beginErasure(active.token, { at: clock.now().toISOString(), attempt });
@@ -66,21 +75,38 @@ function refuseDeletion<T>(step: () => T): T {
   catch (cause) { throw new ProfileSessionRefusedError("PROFILE_ACCOUNT_DELETION_REFUSED", { cause }); }
 }
 
+function deletionRecorded(machine: ProfileContext["machine"]): boolean | "unknown" {
+  try {
+    const installation = machine.readInstallationContext();
+    return installation !== undefined && accountDeletionRecorded(installation.workspace);
+  } catch { return "unknown"; }
+}
+
+function answerRecordedFailure({ machine, publicFailure }: ProfileContext, c: Context, { error, attempted }: { error: unknown; attempted: boolean }) {
+  if (!(error instanceof Error)) throw error;
+  const recorded = deletionRecorded(machine) || attempted && "unknown";
+  if (!recorded) throw error;
+  const failure = publicFailure(error);
+  return c.json(PublicProfileStateSchema.parse({ ...failure.body, deletionRecorded: recorded }), failure.status);
+}
+
 export function eraseHandler(ctx: ProfileContext) {
   const { sessions, machine, profileRuntime } = ctx;
   const endSession = async (c: Context) => {
     const deletion = DeleteProfileAccountRequestSchema.parse(await c.req.json());
     const active = checkErasure(ctx, c.req.raw);
     checkDeletion(active, deletion);
-    refuseDeletion(() => assertMaintenanceCustodyAvailable("account-deletion"));
-    refuseDeletion(() => machine.machine.assertProfileAccountDeletionArchiveClear(active.profileId, active.epoch));
     const deletionOwner: { attempt?: AccountDeletionAttempt } = {};
     sessions.transitioning = true;
     try {
+      refuseDeletion(() => assertMaintenanceCustodyAvailable("account-deletion"));
+      refuseDeletion(() => machine.machine.assertProfileAccountDeletionArchiveClear(active.profileId, active.epoch));
       await closeReenrolment(ctx, active);
-      await active.runtime.drainForLogout(() => {
+      refuseDeletion(assertAccountDeletionSupported);
+      await drainForDeletion(active, assistant => {
         if (sessions.selection !== active) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
-        deletionOwner.attempt = refuseDeletion(() => machine.machine.prepareProfileAccountDeletion(active.profileId, active.epoch));
+        deletionOwner.attempt = refuseDeletion(() => machine.machine.prepareProfileAccountDeletion(active.profileId, active.epoch, assistant));
+        return deletionOwner.attempt.recordAssistant;
       });
       const attempt = deletionOwner.attempt;
       if (attempt === undefined) throw new Error("profile-account-deletion-intent-unproved");
@@ -92,7 +118,7 @@ export function eraseHandler(ctx: ProfileContext) {
       await profileRuntime.logout.awaitClosurePreparation(operation.profileId);
       const result = profileRuntime.storage.settlement.resumeLogout(operation.operationId);
       if (result.state !== "signed-out") {
-        const unsettled = PublicProfileStateSchema.parse({ busyCounts: result.busyCounts, ...(result.state === "refused"
+        const unsettled = PublicProfileStateSchema.parse({ busyCounts: result.busyCounts, deletionRecorded: true, ...(result.state === "refused"
           ? { state: "refused", code: result.code } : { state: "cancelling", operationId: operation.operationId }) });
         return c.json(unsettled, waitStatus(unsettled));
       }
@@ -101,6 +127,8 @@ export function eraseHandler(ctx: ProfileContext) {
       sessions.opening = undefined;
 
       return c.json(PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired: machine.readProfileRegistry().profiles.length === 0 }));
+    } catch (error) {
+      return answerRecordedFailure(ctx, c, { error, attempted: deletionOwner.attempt !== undefined });
     } finally {
       deletionOwner.attempt?.release();
       sessions.transitioning = false;

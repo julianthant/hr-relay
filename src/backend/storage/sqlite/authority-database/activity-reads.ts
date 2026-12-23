@@ -1,6 +1,4 @@
-import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { isQueueTopLevel } from "../../../../models/dashboard/queue-parent.js";
 import type { PredecessorRunRecord, RunRecord } from "../../../../models/run/record.js";
 import { RunResultRecordSchema, terminalEvidenceResult } from "../../../../models/run/result.js";
 import { RunEvidenceReceiptSchema } from "../../../../models/trust/evidence.js";
@@ -9,9 +7,8 @@ import { CommandAuditRecordSchema } from "../../../../rules/commands/commands.js
 import { lifecycleCommandId } from "../../../../rules/identity/identifiers.js";
 import { DuoCeremonyLeaseRecordSchema, type DuoCeremonyLeaseRecord } from "../../../../rules/sessions/duo-ceremony-lease.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
-import type { DelegationManifest } from "../../../../rules/workflow/dependencies.js";
 import { authenticateParkedWriteRecheck } from "../../../../rules/write-safety/parked-resolution.js";
-import { isFailedReadBack } from "../../../../rules/write-safety/write-authority-reason.js";
+import { provesSettledAbsence } from "../../../../rules/write-safety/settled-absence.js";
 import { WriteIntentRecordSchema, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import type { NativeOrdinaryTable } from "../native-record-row.js";
@@ -21,6 +18,33 @@ import { CURRENT_RUN_SETTLEMENT_SQL, type readRunSettlementRow } from "../run-se
 import { runStateFactFromRow } from "../run-state-facts.js";
 import type { createRunSummaries } from "../run-summaries.js";
 import type { ArtifactOutboxStorageRecord } from "../storage-records.js";
+import type { DatabaseSync } from "node:sqlite";
+import { namedRead } from "../authority-errors.js";
+import { readActivityRuns as readPagedActivityRuns, type ActivityPage, type ActivityPageSources } from "./activity-run-pages.js";
+import { dailyRecordsGroupSql } from "../run-summaries.js";
+
+type ActivityRunPageConnection = Omit<ActivityPageSources, "readPage"> & Readonly<{
+  prepare: DatabaseSync["prepare"];
+  runIndex(index: "runs_day_idx" | "runs_workflow_day_idx"): string;
+}>;
+
+function readActivityPageRows(connection: Pick<ActivityRunPageConnection, "prepare" | "runIndex">, from: string, to: string, page?: ActivityPage) {
+  const { after, dailyGroup } = page ?? {};
+  const group = dailyGroup === undefined ? "" : `AND (${dailyRecordsGroupSql}) ${dailyGroup.workflow === null ? "<>''" : "IN (?, '!')"}`;
+  const groupArgs = dailyGroup === undefined ? [] : [dailyGroup.edges, ...(dailyGroup.workflow === null ? [] : [dailyGroup.workflow])];
+  return (page === undefined
+    ? connection.prepare(`SELECT * FROM runs ${connection.runIndex("runs_day_idx")}
+            WHERE local_day BETWEEN ? AND ? ORDER BY workflow,local_day,id`).all(from, to)
+    : connection.prepare(`SELECT r.* FROM runs AS r ${connection.runIndex("runs_workflow_day_idx")}
+            WHERE workflow=? AND local_day<=? AND ${after === undefined ? "local_day>=?" : "(local_day,id)>(?,?)"}
+            ${group} ORDER BY local_day,id LIMIT ?`).all(page.workflow, to, ...after ?? [from], ...groupArgs, page.limit))
+    .map(row => namedRead(dailyGroup !== undefined, row.id, row.workflow,
+      () => ({ run: runRecordFromRow(row), localDay: z.iso.date().parse(row.local_day) })));
+}
+
+export function readActivityRuns(connection: ActivityRunPageConnection, from: string, to: string, page?: ActivityPage) {
+  return readPagedActivityRuns({ ...connection, readPage: (lower, upper, selection) => readActivityPageRows(connection, lower, upper, selection) }, from, to, page);
+}
 
 export type ApplicationActivity = Readonly<{
   runs: PredecessorRunRecord[];
@@ -29,33 +53,21 @@ export type ApplicationActivity = Readonly<{
   pendingArtifacts: readonly ArtifactOutboxStorageRecord[];
 }>;
 
-export type ActivityReadState = { runPage: boolean };
-
-export type ActivityReadConnection = Readonly<{
-  state: ActivityReadState;
-  prepare: DatabaseSync["prepare"];
+export type ActivityReadState = ActivityRunPageConnection["state"];
+export type ActivityReadConnection = ActivityRunPageConnection & Readonly<{
   assertOpen(): void;
   readSnapshot<T>(read: () => T): T;
-  authorityReadSnapshot<T>(read: () => T): T;
-  validateSources(): void;
   parseNativeRow<Schema extends z.ZodType>(table: NativeOrdinaryTable, row: unknown, schema: Schema): z.infer<Schema>;
   listPendingArtifacts: AuthorityRepositories["artifactOutbox"]["listPending"];
   readFailure: AuthorityRepositories["failures"]["get"];
   readWriteAttempt: AuthorityRepositories["writeAttempts"]["get"];
   readCommand: AuthorityRepositories["commands"]["get"];
   readRunResult: AuthorityRepositories["runResults"]["get"];
-  readRun: AuthorityRepositories["runs"]["get"];
-  readParents: AuthorityRepositories["dependencies"]["parents"];
-  retainedManifests(runId: string): readonly DelegationManifest[];
-  waitState(run: RunRecord): ReturnType<AuthorityRepositories["dependencies"]["waitState"]>;
   workflows: ReturnType<typeof createRunSummaries>["workflows"];
-  runIndex(index: "runs_day_idx" | "runs_workflow_day_idx"): string;
   assertSearchReady(): void;
   failurePage(through: string, after?: Parameters<typeof readNativeFailurePatternPage>[3]): ReturnType<typeof readNativeFailurePatternPage>;
   readSettlement(id: string): ReturnType<typeof readRunSettlementRow>;
 }>;
-
-export type ActivityPage = Readonly<{ workflow: string; limit: number; after?: readonly [string, string] }>;
 
 export type ActivityEvidenceSelection = { terminal: readonly string[]; people: readonly string[]; failures: readonly string[]; untitled: readonly string[] };
 
@@ -135,7 +147,7 @@ export function failedReadBackWriteAttempts(
     if (match === undefined) return [];
     const { run, failure, lifecycle } = match;
     const attempt = connection.readWriteAttempt(intent.currentAttemptId);
-    if (attempt?.outcome.state !== "parked" || !isFailedReadBack(attempt.outcome.authorityReason.code)
+    if (attempt?.outcome.state !== "parked"
       || canonicalJsonStringify(failure.writeAuthorityReason) !== canonicalJsonStringify(attempt.outcome.authorityReason)) return [];
     const row = connection.prepare(`SELECT * FROM command_audits
         WHERE json_extract(payload_json,'$.request.target.runId')=?
@@ -154,6 +166,11 @@ export function failedReadBackWriteAttempts(
   });
 }
 
+export function provedAbsentWriteAttempts(connection: Pick<ActivityReadConnection, "readWriteAttempt">, writeIntents: readonly WriteIntentRecord[]) {
+  return writeIntents.flatMap(intent => intent.status === "retryable"
+    && provesSettledAbsence(intent, connection.readWriteAttempt(intent.currentAttemptId)) ? [intent.currentAttemptId] : []);
+}
+
 export function readFailurePatternPage(
   connection: Pick<ActivityReadConnection, "authorityReadSnapshot" | "validateSources" | "assertSearchReady" | "failurePage">,
   through: string, after?: Parameters<typeof readNativeFailurePatternPage>[3],
@@ -169,62 +186,6 @@ export function activityRunWorkflows(connection: Pick<ActivityReadConnection, "a
   return connection.authorityReadSnapshot(() => {
     connection.validateSources();
     return connection.workflows();
-  });
-}
-
-function readActivityPageRows(connection: Pick<ActivityReadConnection, "prepare" | "runIndex">, from: string, to: string, page?: ActivityPage) {
-  const after = page?.after;
-  return (page === undefined
-    ? connection.prepare(`SELECT * FROM runs ${connection.runIndex("runs_day_idx")}
-            WHERE local_day BETWEEN ? AND ? ORDER BY workflow,local_day,id`).all(from, to)
-    : connection.prepare(`SELECT * FROM runs ${connection.runIndex("runs_workflow_day_idx")}
-            WHERE workflow=? AND local_day<=? AND ${after === undefined ? "local_day>=?" : "(local_day,id)>(?,?)"}
-            ORDER BY local_day,id LIMIT ?`).all(page.workflow, to, ...after ?? [from], page.limit))
-    .map(row => ({ run: runRecordFromRow(row), localDay: z.iso.date().parse(row.local_day) }));
-}
-
-function unresolvedActivityParents(
-  connection: Pick<ActivityReadConnection, "readRun" | "retainedManifests">,
-  runs: ReturnType<typeof readActivityPageRows>,
-) {
-  const bindings = new Map<string, { traceId: string; manifests: readonly DelegationManifest[] }>();
-  return runs.flatMap(({ run: { envelope } }) => {
-    const parent = envelope.parent;
-    if (parent === undefined) return [];
-    let binding = bindings.get(parent.runId);
-    if (binding === undefined) {
-      const owner = connection.readRun(parent.runId);
-      if (owner === undefined) throw new Error("activity-run-parent-unavailable");
-      binding = { traceId: owner.envelope.traceId, manifests: connection.retainedManifests(parent.runId) };
-      bindings.set(parent.runId, binding);
-    }
-    if (binding.traceId !== parent.tracePrefix) throw new Error("activity-run-parent-trace-mismatch");
-    const edge = binding.manifests.filter(manifest => manifest.edgeId === parent.edgeId);
-    const admitted = edge.some(manifest => manifest.children.some(child => child.childRunId === envelope.runId && child.childItemId === envelope.itemId));
-    return admitted && edge.every(manifest => manifest.policy.visibility !== "linked") ? [] : [envelope];
-  });
-}
-
-export function readActivityRuns(
-  connection: Pick<ActivityReadConnection, "state" | "authorityReadSnapshot" | "validateSources" | "prepare" | "runIndex" | "readRun" | "retainedManifests" | "readParents" | "waitState">,
-  from: string, to: string, page?: ActivityPage,
-) {
-  return connection.authorityReadSnapshot(() => {
-    connection.validateSources();
-    const prior = connection.state.runPage;
-    connection.state.runPage = page !== undefined;
-    try {
-      const runs = readActivityPageRows(connection, from, to, page);
-      const unresolved = unresolvedActivityParents(connection, runs);
-      const parents = connection.readParents(unresolved);
-      for (const { runId } of unresolved) if (!parents.has(runId)) throw new Error("activity-run-parent-unavailable");
-      return runs.map(({ run, localDay }) => {
-        const parent = parents.get(run.envelope.runId);
-        const topLevel = run.envelope.parent === undefined || (parent !== undefined && isQueueTopLevel({ parent }));
-        const delegationWait = run.lifecycle.state === "queued" && topLevel ? connection.waitState(run) : null;
-        return { run, localDay, topLevel, delegationWait };
-      });
-    } finally { connection.state.runPage = prior; }
   });
 }
 

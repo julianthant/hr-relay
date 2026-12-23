@@ -1,3 +1,4 @@
+import { assertRowSelection } from "../workflow-kit/validation/row-selection.js";
 import { bindWorkflowDelegationTargets, descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../workflow-kit/workflow.js";
 import { registration as crmDocDownload } from "./crm-doc-download/index.js";
 import { registration as emergencyContact } from "./emergency-contact/index.js";
@@ -7,27 +8,31 @@ import { registration as i9CheckStart } from "./i9-check-start/index.js";
 import { registration as i9Lookup } from "./i9-lookup/index.js";
 import { registration as ocr } from "./ocr/index.js";
 import { registration as ocrPage } from "./ocr-page/index.js";
+import { registration as onbaseLookup } from "./onbase-lookup/index.js";
 import { registration as onbase } from "./onbase/index.js";
 import { registration as onboarding } from "./onboarding/index.js";
 import { registration as personLookup } from "./person-lookup/index.js";
 import { registration as separations } from "./separations/index.js";
 import { registration as ucpathCheck } from "./ucpath-check/index.js";
+import { registration as ucpathTransactionLookup } from "./ucpath-transaction-lookup/index.js";
 import { registration as workStudy } from "./work-study/index.js";
+import { registration as oathSignature } from "./oath-signature/index.js";
 
-/** Public standalone workflows, in dashboard order. */
 export const PUBLIC_WORKFLOWS = Object.freeze([
   personLookup,
+  ucpathTransactionLookup,
   separations,
   onboarding,
   workStudy,
   i9CheckStart,
   crmDocDownload,
   emergencyContact,
+  oathSignature,
+  onbaseLookup,
 ] as const);
 
 export const ASSISTANT_ONLY_WORKFLOWS = Object.freeze([ucpathCheck] as const);
 
-/** Workflows that run only as a parent's delegated children. */
 export const CHILD_ONLY_WORKFLOWS = Object.freeze([
   emergencyContactMember,
   i9Check,
@@ -53,6 +58,7 @@ export function createWorkflowDescriptorRegistry(
     descriptorRuntimeNodes(descriptor).flatMap(node => node.kind === "child-run" ? [String(node.target.id)] : []),
   ]));
   bindWorkflowDelegationTargets([...all.values()]);
+  for (const descriptor of all.values()) assertRowSelection(descriptor);
 
   return Object.freeze({
     descriptors,

@@ -22,6 +22,11 @@ function onbaseSavedLeaves(scope: EvidenceValueScope, prefix = ""): unknown[] {
 }
 
 export const onbaseRows: readonly unknown[] = deepFreeze([
+  ...["onbase-lookup", "onbase-lookup-lookup"].flatMap(id => [
+    ...person(workflowInput(id), "emplId"),
+    { scope: workflowInput(id), path: "pageSha256", classification: "direct-identifier", transform: "drop" },
+  ]),
+  ...[taskOutput("onbase/read-documents"), workflowResult("onbase-lookup"), workflowResult("onbase-lookup-lookup")].flatMap(scope => open(scope, "state", "matches", "reason", "comparisonMode")),
   ...["onbase", "onbase-source-page", "onbase-import-document"].flatMap(id => onbaseTargetLeaves(workflowInput(id))),
   ...["onbase", "onbase-source-page", "onbase-import-document"].flatMap(id => person(workflowInput(id), "referenceName")),
   ...onbaseTargetLeaves(taskOutput("onbase/read-source-page")),

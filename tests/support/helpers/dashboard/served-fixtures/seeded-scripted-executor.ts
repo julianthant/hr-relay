@@ -7,6 +7,7 @@ import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bo
 import { RunDetailWireSchema } from "../../../../../src/models/dashboard/run-detail.js";
 import { StartPlanWireSchema } from "../../../../../src/models/dashboard/start-plan.js";
 import { CommandResultSchema } from "../../../../../src/rules/commands/commands.js";
+import type { OcrSourceService } from "../../../../../src/backend/runs/commands/ocr-source-service.js";
 import type { TestClock } from "../../../../../src/rules/time/clock.js";
 import { appliedRunIds } from "../../../fixtures/operator-command-fixtures.js";
 import { scriptedWorkflow, WORK_STUDY_SCRIPT, type RecordedWrite, type ScriptWorld, type ScriptedWorkflow } from "./scripted-workflows.js";
@@ -44,9 +45,9 @@ export interface ScriptedExecutor {
 
   submission(script: ScriptedWorkflow, subject: string): Promise<Record<string, unknown>>;
 
-  ocrApproval(rootRunId: string): Record<string, unknown>;
-
   approveOcrReviews(request: SeededRequest, now: string, rootRunId: string): Promise<void>;
+
+  readonly ocrSources: OcrSourceService;
 
   i9Reference(): ScriptedReference;
 
@@ -152,8 +153,8 @@ async function observeRun(current: Driven, execute: Runtime["execute"], clock: T
 }
 
 function ocrCommands({ database, clock }: ExecutorDeps) {
-  const ocrApproval = (rootRunId: string, ocrRunId?: string): Record<string, unknown> => {
-    const ocr = database.authority.runs.listChildren(rootRunId).find(child => child.envelope.workflow === "ocr" && (ocrRunId === undefined || child.envelope.runId === ocrRunId));
+  const ocrApproval = (rootRunId: string, ocrRunId: string): Record<string, unknown> => {
+    const ocr = database.authority.runs.listChildren(rootRunId).find(child => child.envelope.workflow === "ocr" && child.envelope.runId === ocrRunId);
     const review = ocr === undefined ? undefined : database.authority.ocrReviews.latest(ocr.envelope.runId);
     if (ocr === undefined || review === undefined) throw new Error(`scripted run ${rootRunId} has no OCR review to approve`);
     const commandId = randomUUID();
@@ -190,7 +191,7 @@ function ocrCommands({ database, clock }: ExecutorDeps) {
     }
   };
 
-  return { ocrApproval, approveOcrReviews };
+  return { approveOcrReviews };
 }
 
 export function createScriptedExecutor(deps: ExecutorDeps): ScriptedExecutor {
@@ -226,6 +227,7 @@ export function createScriptedExecutor(deps: ExecutorDeps): ScriptedExecutor {
     ...ocrCommands(deps),
     submission: async (script, subject) => script.prepare === undefined ? script.submission(subject) : script.prepare(world, subject),
     documentsDirectory: () => documentsDirectory,
+    ocrSources: storage.sources,
     writes: () => Object.freeze([...recorded]),
     close: async () => {
       const held = driven;

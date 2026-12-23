@@ -142,7 +142,7 @@ it('serves chain progress and stops the whole chain through the chip’s guarded
         assert.equal(view?.chain?.state, 'running');
         const chip = view.sessions[0];
         assert.ok(chip?.stop);
-        assert.match(chip.meta, /^Step 1 of 2 · /u);
+        assert.match(chip.meta, /^Step 1 of 2$/u);
         return chip;
       }, { timeout: 30_000, interval: 50 });
       const command = { commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID,
@@ -154,7 +154,7 @@ it('serves chain progress and stops the whole chain through the chip’s guarded
       assert.equal(CommandResultSchema.parse(await post('commands', command)).state, 'applied');
       const stopped = await sending;
       assert.ok(stopped.kind === 'result' && stopped.result.state === 'answered');
-      assert.match(replyText(stopped.result.reply.parts), /Step 1 .*Stopped/iu);
+      assert.match(replyText(stopped.result.reply.parts), /\nStopped\.$/u);
       const chain = context.database.authority.assistantChains.latest(conversationId);
       assert.equal(chain?.state, 'stopped');
       assert.deepEqual(chain.steps.map(step => step.state), ['stopped', 'pending']);

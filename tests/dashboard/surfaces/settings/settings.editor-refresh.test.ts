@@ -71,7 +71,7 @@ it("keeps an explicit username Save visible and unsent until the held re-read la
     executeCommand: (request: unknown) => { writes.push(request); return Promise.reject(new Error("held")); } } as unknown as DashboardClient;
   function PencilProbe() {
     const editor = useEditableSettings({ actorId: "local-operator", descriptorFingerprint: "d".repeat(64) });
-    return createElement(ProtectedPencilRow, { editor, name: "ucpathUserId", label: "UCSD username", description: "Login name." });
+    return createElement(ProtectedPencilRow, { editor, name: "ucpathUserId", label: "UCSD username" });
   }
   const render = mountReopenable(client, () => createElement(PencilProbe));
   await render(true); await render(false); await render(true);
@@ -107,8 +107,8 @@ it("keeps a refused username off the closed row and unsent when the Password edi
   function TwoRows() {
     const editor = useEditableSettings({ actorId: "local-operator", descriptorFingerprint: "d".repeat(64) });
     return createElement("div", null,
-      createElement(ProtectedPencilRow, { editor, name: "ucpathUserId", label: "UCSD username", description: "Login name." }),
-      createElement(ProtectedPencilRow, { editor, name: "ucpathPassword", label: "UCSD password", description: "Secret." }));
+      createElement(ProtectedPencilRow, { editor, name: "ucpathUserId", label: "UCSD username" }),
+      createElement(ProtectedPencilRow, { editor, name: "ucpathPassword", label: "UCSD password" }));
   }
   const render = mountReopenable(client, () => createElement(TwoRows));
   await render(true);

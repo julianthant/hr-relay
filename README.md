@@ -27,11 +27,14 @@ clicking and typing the way I would, while the dashboard shows every step as it 
 | Workflow | What it does | Status |
 | --- | --- | --- |
 | Person Lookup | Finds an employee and reports whether they are active | Running |
+| Search Smart HR Transactions | Lists one employee's Smart HR transactions in UCPath | In review |
 | Separations | Processes a separation request end to end across Kuali, Kronos and UCPath | Running |
+| OnBase Document Lookup | Checks whether an employee has Emergency Contact documents in OnBase | In review |
 | Emergency Contact | Reads scanned forms, waits for my review, then updates each record | In review |
 | Onboarding | Pulls a new hire's record, finds them in UCPath and starts their I-9 | In review |
 | I-9 Check | Checks a scanned I-9 packet against UCPath | In review |
 | Work-Study | Plans and files one employee's work-study pay transaction | In review |
+| Oath Signature | Verifies the employee and signed oath, then records the signature date in UCPath | In review |
 | More to come | New workflows are on the way | Planned |
 
 "Running" means I use it for real work today. "In review" means it is built and waiting on a full

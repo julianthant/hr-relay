@@ -40,7 +40,7 @@ function digestLine([day, isToday, grouped, [done, warned, failed, cancelled]]: 
     )}
   >
     <span className="font-semibold text-[color:var(--ds-fg-secondary)]">{isToday ? "Today:" : `${dayLabel(day)}:`}</span>
-    <span title={grouped ? "Completed Queue rows; each Lookup batch counts once. Run totals remain in the status filters." : undefined}>
+    <span title={grouped ? "Each Lookup batch counts once." : undefined}>
       <span className="font-semibold text-[color:var(--ds-success-fg)]">{done}</span> completed
     </span>
     {warned > 0 && <span className="text-[color:var(--ds-status-waiting-fg)]"><span className="font-semibold">{warned}</span> with warnings</span>}
@@ -61,7 +61,7 @@ function bandLine(band: Extract<QueueLine, { kind: "band" }>["band"], isToday: b
   >
     {band.key === "finished" && !isToday ? "Finished" : band.label}
     <span
-      title={grouped ? "Displayed rows; each Lookup batch counts once." : undefined}
+      title={grouped ? "Each Lookup batch counts once." : undefined}
       className={cn(
         dsText.nums,
         dsText.micro,

@@ -100,15 +100,40 @@ describe("parkedWriteDecision", () => {
     assert.throws(() => parkedWriteRecordId("kuali/save-separation-finalization", "other:SIM-48216|finalization"), /PARKED_WRITE_KEY_IDENTIFIER_MISSING/u);
   });
 
-  it("never settles from the answer alone, marks a parked write failed, or retries it", () => {
+  it("never settles from the answer alone or retries it, and offers Mark as failed last", () => {
     for (const declared of [TERMINATION, KUALI]) {
-      const decision = parkedWriteDecision(declared, [RECHECK, ABSENT, HELD]);
+      const decision = parkedWriteDecision(declared, [FAIL, RECHECK, ABSENT, HELD]);
       for (const option of decision.options) {
         assert.equal(option.send.via, "action", `${option.id} sends only a served write-resolution descriptor`);
-        assert.ok(option.send.via === "action" && ["check-parked-write", "confirm-write-saved", "resolve-write-absent"].includes(option.send.actionKey), option.id);
+        assert.ok(option.send.via === "action" && ["check-parked-write", "confirm-write-saved", "resolve-write-absent", "fail-read-back"].includes(option.send.actionKey), option.id);
       }
-      assert.ok(decision.options.every(({ id }) => !["retry", "mark-as-failed", "add-note"].includes(id)));
+      assert.ok(decision.options.every(({ id }) => !["retry", "add-note"].includes(id)));
+      const last = decision.options.at(-1);
+      assert.deepEqual([last?.id, last?.recommended], ["mark-as-failed", undefined]);
     }
+  });
+
+  it.each([
+    ["a parked write", TERMINATION],
+    ["an unknown write", KUALI],
+    ["a failed read-back", { ...TERMINATION, readBack: true }],
+    ["an unregistered task", { ...TERMINATION, taskId: "ucpath/terminate-person", acceptsTransactionId: false }],
+  ])("promises no new save for %s once its batch is stopped", (_name, declared) => {
+    const notSaved = (batchStopped: boolean) => parkedWriteDecision({ ...declared, batchStopped }, [RECHECK, ABSENT]).options.find(({ id }) => id === "not-saved");
+    const stopped = notSaved(true);
+    assert.equal(stopped?.label, "Not saved");
+    assert.equal(stopped.hint, "Files nothing; the batch was stopped.");
+    assert.match(notSaved(false)?.label ?? "", /again$/u);
+  });
+
+  it("names the Oath Signature record without offering an absence answer or exposing the employee key", () => {
+    const taskId = "ucpath/save-oath-signature";
+    const decision = parkedWriteDecision({ taskId, parkedCode: "unknown", readBack: false, acceptsTransactionId: false }, [RECHECK, HELD]);
+    assert.equal(decision.title, "Did the Oath Signature date save in UCPath?");
+    assert.equal(decision.context, "Save did not confirm. Check the employee's Oath Signature in Person Profile in UCPath.");
+    assert.deepEqual(decision.options.map(({ id }) => id), ["check-again", "saved"]);
+    assert.equal(decision.options[1]?.hint, "Relay checks for a match and records confirmation.");
+    assert.equal(parkedWriteRecordId(taskId, "ucpath:oath-signature|10000001"), undefined);
   });
 
   it("omits an answer whose command is not served", () => {

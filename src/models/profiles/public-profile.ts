@@ -1,3 +1,4 @@
+import { PublicAccountDeletionNoticeSchema } from "./account-deletion-notice.js";
 import { z } from "zod";
 import { ProtectedValueSchemas } from "../config/protected-settings.js";
 import { ErrorCatalogCodeSchema } from "../failures/error-catalog.js";
@@ -8,6 +9,7 @@ import { PreflightReportWireSchema } from "../preflight/preflight-contract.js";
 import { DuoKeyChangeSchema, DuoKeyIdSchema, DuoKeyNameSchema } from "../config/duo-credential-store.js";
 
 export const PROFILE_WAIT_CODES: ReadonlySet<string> = new Set(["PROFILE_DUO_REENROL_BUSY", "PROFILE_LOGOUT_BLOCKED", "PROFILE_TRANSITION_BLOCKED"]);
+export const PROFILE_UNREPORTED_REFUSALS: ReadonlySet<string> = new Set([...PROFILE_WAIT_CODES, "PROFILE_DELETION_SAVE_UNRESOLVED"]);
 
 export function multiplePeopleRefusal(profiles: readonly ProfileRegistryRow[]) {
   const { length } = readyPeople(profiles);
@@ -146,16 +148,19 @@ const ProfileBusyCountsSchema = z.strictObject({ runs: busyCount, writes: busyCo
   .refine(counts => Object.values(counts).some(count => count > 0), "profile-busy-counts-empty");
 export type ProfileBusyCounts = z.infer<typeof ProfileBusyCountsSchema>;
 
+const DeletionRecordedSchema = z.union([z.literal(true), z.literal("unknown")]);
+
 export const PublicProfileStateSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("signed-out"), signUpRequired: z.boolean().optional(),
     logoutIncomplete: z.literal(true).optional() }),
-  z.strictObject({ state: z.literal("error"), code: ErrorCodeSchema, firstRunCheck: ProfileFirstRunCheckSchema.optional(), busyCounts: ProfileBusyCountsSchema.optional() }),
+  z.strictObject({ state: z.literal("error"), code: ErrorCodeSchema, firstRunCheck: ProfileFirstRunCheckSchema.optional(), busyCounts: ProfileBusyCountsSchema.optional(),
+    deletionRecorded: DeletionRecordedSchema.optional() }),
   z.strictObject({ state: z.literal("active"), profileId: ProfileIdSchema, duoState: ProfileRegistryRowSchema.shape.duoState, epoch: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), firstRunCheck: ProfileFirstRunCheckSchema.optional(),
-    account: ProfileAccountSchema.optional() }),
-  z.strictObject({ state: z.literal("cancelling"), operationId: z.uuid(), busyCounts: ProfileBusyCountsSchema.optional() }),
+    account: ProfileAccountSchema.optional(), deletionNotice: PublicAccountDeletionNoticeSchema.optional() }),
+  z.strictObject({ state: z.literal("cancelling"), operationId: z.uuid(), busyCounts: ProfileBusyCountsSchema.optional(), deletionRecorded: z.literal(true).optional() }),
   ProfileOnboardingStateSchema,
   z.strictObject({ state: z.literal("refused"), code: ErrorCatalogCodeSchema, firstRunCheck: ProfileFirstRunCheckSchema.optional(), busyCounts: ProfileBusyCountsSchema.optional(),
-    message: z.string().min(1).optional() }),
+    message: z.string().min(1).optional(), deletionRecorded: DeletionRecordedSchema.optional() }),
 ]).superRefine((value, context) => {
   if (value.state !== "active" || value.firstRunCheck === undefined) return;
   if (value.firstRunCheck.state === "unavailable" || value.firstRunCheck.profileId !== value.profileId || value.firstRunCheck.epoch !== value.epoch) {

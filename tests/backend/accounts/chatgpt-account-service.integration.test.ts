@@ -536,6 +536,23 @@ it("sign-out cancels a pending sign-in and is a durable no-op on a fresh record"
   } finally { await f.cleanup(); }
 });
 
+it("sign-out tells its boundary whether it clears a stored sign-in", async () => {
+  const f = await chatGptFixture(), commits: [string, boolean][] = [];
+  const signOut = () => f.service.signOut(async () => (revocation, signedIn) => { commits.push([revocation, signedIn]); });
+  try {
+    await signOut();
+    await f.connected();
+    await f.repository.withLock(async transaction => {
+      const current = transaction.read();
+      assert.ok(current);
+      transaction.replace({ ...current, revision: current.revision + 1, session: null }, current.revision);
+    });
+    await signOut();
+    assert.deepEqual(commits, [["not-needed", false], ["not-needed", true]]);
+    assert.equal(f.repository.read()?.registration, null);
+  } finally { await f.cleanup(); }
+});
+
 it("sign-out cancels a returning sign-in and retains an unconfirmed revocation result", async () => {
   const f = await chatGptFixture();
   try {

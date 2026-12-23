@@ -2,27 +2,25 @@ import { z } from "zod";
 import { runClaim } from "../../../../models/run/record.js";
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
 import { deriveSchemaHash } from "../../../../models/validation/schema-bound-value.js";
-import { hasProtectedTransactionInput } from "../../../../models/write-safety/protected-input.js";
 import { IsoInstantSchema, type ActorId, type IsoInstant } from "../../../../rules/identity/ids.js";
-import { idempotencyKeyDigestReference } from "../../../../rules/redaction/redaction.js";
 import { canonicalJsonStringify, JsonValueSchema, type JsonValue } from "../../../../rules/validation/canonical-json.js";
 import { isFreshParkedWriteAbsence, savedAnswerFenceRefusal } from "../../../../rules/write-safety/parked-resolution.js";
 import { deriveWriteBindingProofDigest, type WriteAttemptRecord, type WriteAuthorityReason, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
-import { rethrowIfOwnerLost, RunLifecycleRefusedError } from "../../../runs/lifecycle/run-record-service.js";
+import { finishByHand, MARK_READ_BACK_FAILED, notSavedHoldMessage, savedRecordSystem } from "../../../runs/decisions/decision-catalog.js";
+import { refuseStoppedRun, rethrowIfOwnerLost, RunLifecycleRefusedError } from "../../../runs/lifecycle/run-record-service.js";
 import type { WriteIntentParkCode } from "../../../storage/sqlite/write-commit-contracts.js";
 import { currentBuildId } from "../../build-id.js";
 import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
-import { flushSettlementDiagnostics } from "../../execution/settlement-diagnostics.js";
 import { isFreshOccurrenceProof } from "../../gates/repeat-proof.js";
 import type { RuntimeProbeVerdict } from "../idempotency-probe.js";
-import { rebuildCommitInput } from "../write-resolution-binding.js";
+import { rebuildCommitInput, rebuildPrepareInput } from "../write-resolution-binding.js";
 import { SavedAnswerRefusedError } from "./saved-answer-recovery.js";
 import { proofFromPresentProbe, type createTransactionProbe } from "./transaction-probe.js";
-import { authorityExceptionDetail, authorityReason, PostFenceWriteFailure } from "./write-failure.js";
-import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
+import { authorityReason, PostFenceWriteFailure } from "./write-failure.js";
+import type { ProvedAbsence, WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import type { createWriteSettlement } from "./write-settlement.js";
 
-type RecoveryDeps = Pick<WriteSequencerDependencies, "authority" | "clock" | "flushDiagnostics" | "log">;
+type RecoveryDeps = Pick<WriteSequencerDependencies, "authority" | "clock">;
 type Settlement = Pick<ReturnType<typeof createWriteSettlement>, "parkAfterFence" | "settleVerified">;
 type RecoveryServices = Readonly<{
   probe: Pick<ReturnType<typeof createTransactionProbe>, "runLiveProbe">;
@@ -42,17 +40,16 @@ type InlineRecoveryInput = Readonly<{
   recheckKeyDigest?: string;
   savedAnswer?: boolean;
   absenceOperator?: ActorId;
+  prepareInput?: unknown;
 }>;
 
 type ConfirmedAbsence = Readonly<{
-  context: WriteSequencerContext;
   intent: ParkedIntent;
   absenceOperator: ActorId;
   recheck: NonNullable<ParkedIntent["recheck"]>;
   verdict: AbsentVerdict;
   resolvedAt: IsoInstant;
   probeCompletedAt: number;
-  observedRunVersion: number;
 }>;
 
 class OriginalInputUnconfirmedError extends Error {
@@ -99,6 +96,7 @@ async function settlePresent(
   observedRunVersion: number,
 ) {
   const { context, commitContract, intent } = input;
+  const system = savedRecordSystem(commitContract.id);
   const park = (parkCode: WriteIntentParkCode, message: string, reason: WriteAuthorityReason, cause?: unknown) =>
     settlement.parkAfterFence({ context, failure: new PostFenceWriteFailure({ writeIntentId: intent.writeIntentId,
       generation: intent.generation, intentVersion: intent.version, parkCode, message, authorityReason: reason, cause }) });
@@ -106,12 +104,12 @@ async function settlePresent(
   try {
     present = readPresentProof(input, verdict);
   } catch (error) {
-    return park("present-proof-invalid", `recovery probe for ${commitContract.id} could not prove the requested write. The write remains parked.`,
+    return park("present-proof-invalid", `Relay found a record in ${system} but could not confirm that it is this save. Check ${system}, then answer again.`,
       authorityReason(context.run, "inline-recovery-present-proof-schema-failure", "exception", error), error);
   }
   const { proofValue, outputValue, proofSource } = present;
   if (proofSource === undefined) {
-    return park("unknown", `recovery probe for ${commitContract.id} found a matching result that is not tied to the original attempt. The write remains parked.`,
+    return park("unknown", `Relay found a matching record in ${system} but cannot tell if this run saved it. Check ${system}, then answer again.`,
       authorityReason(context.run, "inline-recovery-unknown", "proof", proofValue));
   }
   if (!isFreshOccurrenceProof(intent, context.run.envelope, {
@@ -132,26 +130,28 @@ async function settlePresent(
   }
 }
 
-async function settleConfirmedAbsence(deps: RecoveryDeps, settlement: Settlement, input: ConfirmedAbsence) {
-  const { context, intent, absenceOperator, recheck, verdict, resolvedAt, probeCompletedAt, observedRunVersion } = input;
-  try {
-    const resolved = deps.authority.writes.settleResolvedParkedAbsence({ writeIntentId: intent.writeIntentId, generation: intent.generation,
-      expectedIntentVersion: intent.version, observedRunVersion, claim: context.claim,
-      settlement: { state: "operator-confirmed-absent", writeIntentId: intent.writeIntentId, generation: intent.generation,
-        operator: absenceOperator, confirmedAt: resolvedAt, evidence: verdict.evidence },
-      resolution: { commandId: recheck.commandId, auditId: recheck.auditId, expectedRunVersion: recheck.expectedRunVersion,
-        writeIntentId: intent.writeIntentId, writeAttemptId: intent.currentAttemptId, generation: intent.generation,
-        bindingProofDigest: intent.bindingProofDigest, idempotencyKeyDigest: intent.idempotencyKeyDigest,
-        runId: intent.runId, runAttempt: intent.runAttempt, decision: "absent", resolvedAt } });
-    if (resolved.status !== "retryable") throw new Error("parked-write-absence-settlement-required");
-    await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
-    return { disposition: "retry-after-read" as const, intent: resolved, probeCompletedAt };
-  } catch (error) {
-    return settlement.parkAfterFence({ context, failure: new PostFenceWriteFailure({ writeIntentId: intent.writeIntentId, generation: intent.generation,
-      intentVersion: intent.version, parkCode: "unknown", message: "The read found the write absent, but Relay could not record the result",
-      authorityReason: authorityReason(context.run, "negative-settlement-inconsistent-evidence", "settlement", authorityExceptionDetail(error)),
-      cause: error }) });
+function confirmedAbsence({ intent, absenceOperator, recheck, verdict, resolvedAt, probeCompletedAt }: ConfirmedAbsence) {
+  const absence: ProvedAbsence = { intent,
+    settlement: { state: "operator-confirmed-absent", writeIntentId: intent.writeIntentId, generation: intent.generation,
+      operator: absenceOperator, confirmedAt: resolvedAt, evidence: verdict.evidence },
+    resolution: { commandId: recheck.commandId, auditId: recheck.auditId, expectedRunVersion: recheck.expectedRunVersion,
+      writeIntentId: intent.writeIntentId, writeAttemptId: intent.currentAttemptId, generation: intent.generation,
+      bindingProofDigest: intent.bindingProofDigest, idempotencyKeyDigest: intent.idempotencyKeyDigest,
+      runId: intent.runId, runAttempt: intent.runAttempt, decision: "absent", resolvedAt } };
+  return { disposition: "retry-after-read" as const, absence, probeCompletedAt };
+}
+
+function uncertainMessage({ context, commitContract, absenceOperator }: InlineRecoveryInput, state: "absent" | "ambiguous" | "unknown") {
+  const system = savedRecordSystem(commitContract.id);
+  if (state === "ambiguous") return `Relay found results in ${system} that it cannot match to this save. Check ${system}, then answer again.`;
+  if (state === "unknown") return `Relay could not read the result in ${system}. Try again.`;
+  if (absenceOperator !== undefined && context.node.onAbsence === "stay-parked") {
+    return `Relay found no saved record in ${system} and will not submit it again. Check ${system}. If the record is not there, choose ${MARK_READ_BACK_FAILED.label}.`;
   }
+  if (absenceOperator !== undefined && context.run.envelope.buildId !== currentBuildId()) {
+    return `Relay found no saved record in ${system}, but Relay was updated since this save and cannot save it again. ${finishByHand(system)}`;
+  }
+  return `Relay found no saved record in ${system}, and nothing was saved again. Check ${system}, then answer again.`;
 }
 
 function parkUncertainRead(
@@ -159,16 +159,14 @@ function parkUncertainRead(
   input: InlineRecoveryInput,
   verdict: Exclude<RuntimeProbeVerdict, PresentVerdict>,
 ): Promise<never> {
-  const { context, commitContract, intent, absenceOperator } = input;
+  const { context, intent } = input;
   const parkCode: WriteIntentParkCode = verdict.state === "ambiguous" ? "ambiguous" : "unknown";
   const failure = new PostFenceWriteFailure({
     writeIntentId: intent.writeIntentId,
     generation: intent.generation,
     intentVersion: intent.version,
     parkCode,
-    message: `recovery probe for ${commitContract.id} reports ${verdict.state} for `
-      + `${idempotencyKeyDigestReference(intent.idempotencyKeyDigest, hasProtectedTransactionInput(context.run))}; `
-      + (absenceOperator === undefined ? "the write remains parked" : "the read did not authorize another attempt"),
+    message: uncertainMessage(input, verdict.state),
     authorityReason: authorityReason(context.run,
       verdict.state === "absent"
         ? "inline-recovery-absent"
@@ -180,6 +178,16 @@ function parkUncertainRead(
     ),
   });
   return settlement.parkAfterFence({ context, failure });
+}
+
+function validateRecoveryTarget({ absenceOperator, commitContract, recheckKeyDigest, intent }: InlineRecoveryInput) {
+  if (absenceOperator !== undefined && commitContract.writeSafety.idempotency.recoveryAbsence.kind === "unprovable") {
+    throw new Error(commitContract.writeSafety.idempotency.recoveryAbsence.reason);
+  }
+  if (recheckKeyDigest !== undefined && recheckKeyDigest !== intent.idempotencyKeyDigest) {
+    const drift = new Error("parked-write-recheck-target-drift");
+    throw absenceOperator === undefined ? drift : new OriginalInputUnconfirmedError(drift);
+  }
 }
 
 function requireReadOwner(repositories: RecoveryDeps["authority"]["authority"], { context }: InlineRecoveryInput) {
@@ -219,6 +227,10 @@ function bindOriginalInput(
     if (canonicalJsonStringify(retained) !== canonicalJsonStringify(input.commitInput)) {
       throw new Error("write-recovery-original-input-mismatch");
     }
+    if (input.absenceOperator !== undefined && canonicalJsonStringify(input.prepareInput)
+      !== canonicalJsonStringify(rebuildPrepareInput(repositories, context.descriptor, context.node, { run, intent }))) {
+      throw new Error("write-recovery-original-prepare-input-mismatch");
+    }
     return retained;
   } catch (cause) {
     throw new OriginalInputUnconfirmedError(cause);
@@ -239,9 +251,9 @@ function matchesOriginalAttempt(intent: OwnIntent, attempt: WriteAttemptRecord |
 async function readOriginalAttempt(
   repositories: RecoveryDeps["authority"]["authority"], probe: RecoveryServices["probe"], input: InlineRecoveryInput,
 ) {
-  const { context, commitContract, commitInput, intent, recheckKeyDigest, savedAnswer, absenceOperator } = input;
+  const { context, commitContract, commitInput, intent, savedAnswer, absenceOperator } = input;
   const recheck = intent.status === "parked" ? intent.recheck : undefined;
-  if (recheckKeyDigest !== undefined && recheckKeyDigest !== intent.idempotencyKeyDigest) throw new Error("parked-write-recheck-target-drift");
+  validateRecoveryTarget(input);
   const run = requireReadOwner(repositories, input);
   if (intent.status === "parked" && savedAnswer === true) {
     const refusal = savedAnswerFenceRefusal({ writeSafety: commitContract.writeSafety, intent, probePolicy: context.node.probePolicy,
@@ -257,6 +269,14 @@ async function readOriginalAttempt(
   return { verdict, observedRunVersion: observed.version };
 }
 
+function unreadMessage({ commitContract, absenceOperator }: InlineRecoveryInput, error: unknown) {
+  if (error instanceof OriginalInputUnconfirmedError) {
+    return absenceOperator === undefined ? error.message : notSavedHoldMessage(commitContract.id, "earlier-results");
+  }
+  return error instanceof SavedAnswerRefusedError ? error.message
+    : `Relay could not check ${savedRecordSystem(commitContract.id)}, so the result is still unknown. Try again.`;
+}
+
 export async function recoverOwnIntent(deps: RecoveryDeps, services: RecoveryServices, input: InlineRecoveryInput) {
   const { context, commitContract, intent, absenceOperator } = input;
   const { settlement } = services;
@@ -268,13 +288,13 @@ export async function recoverOwnIntent(deps: RecoveryDeps, services: RecoverySer
     probeCompletedAt = deps.clock.monotonicMs();
   } catch (error) {
     rethrowIfOwnerLost(error);
+    if (absenceOperator !== undefined) refuseStoppedRun(deps.authority.authority.runs.get(context.run.envelope.runId));
     const failure = new PostFenceWriteFailure({
       writeIntentId: intent.writeIntentId,
       generation: intent.generation,
       intentVersion: intent.version,
       parkCode: "unknown",
-      message: error instanceof OriginalInputUnconfirmedError || error instanceof SavedAnswerRefusedError ? error.message
-        : `recovery probe for ${commitContract.id} failed; the target state remains unknown`,
+      message: unreadMessage(input, error),
       authorityReason: authorityReason(context.run, "inline-recovery-probe-exception", "exception", error),
       cause: error,
     });
@@ -283,11 +303,11 @@ export async function recoverOwnIntent(deps: RecoveryDeps, services: RecoverySer
   const { verdict, observedRunVersion } = read;
   if (verdict.state === "present") return settlePresent(settlement, input, verdict, observedRunVersion);
   if (verdict.state === "absent" && commitContract.writeSafety.idempotency.recoveryAbsence.kind !== "unprovable"
-    && intent.status === "parked" && recheck !== undefined && absenceOperator !== undefined) {
+    && context.node.onAbsence !== "stay-parked" && intent.status === "parked" && recheck !== undefined && absenceOperator !== undefined) {
     context.signal.throwIfAborted();
     const resolvedAt = IsoInstantSchema.parse(deps.clock.now().toISOString());
     if (context.run.envelope.buildId === currentBuildId() && isFreshParkedWriteAbsence(intent, verdict.evidence, resolvedAt)) {
-      return settleConfirmedAbsence(deps, settlement, { context, intent, absenceOperator, recheck, verdict, resolvedAt, probeCompletedAt, observedRunVersion });
+      return confirmedAbsence({ intent, absenceOperator, recheck, verdict, resolvedAt, probeCompletedAt });
     }
   }
   return parkUncertainRead(settlement, input, verdict);
