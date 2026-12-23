@@ -57,9 +57,9 @@ export function WorkflowMenu({ label, workflows, counts, active, onSelect }: Rea
 }>) {
   const groups = useMemo(() => workflowNavigationGroups(workflows), [workflows]);
   return <DropdownMenu>
-    <DropdownMenuTrigger asChild>
-      <button type="button" className={`workflow-menu-trigger ${dsFocus}`} title={label}><span className="truncate">{label}</span><ChevronDown aria-hidden /></button>
-    </DropdownMenuTrigger>
+    <Tooltip side="bottom" content={label}><DropdownMenuTrigger asChild>
+      <button type="button" className={`workflow-menu-trigger ${dsFocus}`}><span className="truncate">{label}</span><ChevronDown aria-hidden /></button>
+    </DropdownMenuTrigger></Tooltip>
     <DropdownMenuContent aria-label="Workflows" align="start" className="workflow-menu">
       <DropdownMenuRadioGroup value={active} onValueChange={onSelect}>
         {groups.map(group => <DropdownMenuGroup key={group.label}>

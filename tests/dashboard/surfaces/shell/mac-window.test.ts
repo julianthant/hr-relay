@@ -175,6 +175,7 @@ it("opens the workflows in their groups from the name, checks the current one an
   }));
   const trigger = document.querySelector(".workflow-menu-trigger");
   assert.equal(trigger?.textContent, "Person Lookup");
+  assert.equal(trigger?.hasAttribute("title"), false);
   await act(async () => { trigger?.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowDown" })); });
   assert.deepEqual([...document.querySelectorAll('[data-slot="dropdown-menu-label"]')].map(heading => heading.textContent), ["Lookup", "Separations", "Onboarding"]);
   const items = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];

@@ -23,6 +23,8 @@
 .window-controls[data-sidebar-hidden]:has(+ .window-sidebar[data-peek]) .window-history { visibility: visible; transition: visibility 0s 200ms; }
 .window-controls[data-sidebar-hidden] .notice-bell { margin-left: auto; }
 
+[data-mac-window] .dashboard-queue-column { overflow: visible; border: 0; border-radius: 0; background: none; }
+[data-mac-window] .dashboard-queue-column > section { box-sizing: border-box; padding-top: 4px; border: 1px solid var(--ui-stroke); border-radius: var(--ds-radius-lg); background: var(--ui-panel); }
 [data-mac-window] .queue-header { gap: 8px; padding: 0; border: 0; border-radius: 0; background: none; margin-bottom: 0; }
 [data-mac-window] .queue-header-title { display: flex; font-size: 14px; line-height: 20px; font-weight: 500; }
 [data-mac-window] .queue-header-actions { gap: 8px; }
@@ -42,7 +44,7 @@
 .dashboard-workspace:has([aria-label="Spreadsheet intake"]) > .window-controls[data-sidebar-hidden] .notice-bell { margin-left: 0; }
 [data-mac-window] main :first-child:has(~ * :is(.dashboard-panel-columns, .settings-takeover)) { margin-top: var(--window-row); }
 
-[data-mac-window] .dashboard-shell .settings-takeover { position: relative; padding-top: var(--window-row); background: linear-gradient(var(--ds-surface-1) 0 0) top / 100% var(--window-row) no-repeat var(--ds-body-surface-page); }
-[data-mac-window] .settings-takeover::before { content: ""; position: absolute; inset: 0 0 auto calc(var(--ds-sidebar-width) - 1px); height: var(--window-row); border-left: 1px solid var(--ui-stroke); border-top-left-radius: 10px; background: var(--ds-body-surface-page); pointer-events: none; }
+[data-mac-window] .dashboard-shell .settings-takeover { position: relative; padding-top: var(--window-row); background: linear-gradient(var(--ds-surface-1) 0 0) top / 100% var(--window-row) no-repeat var(--ds-surface-page); }
+[data-mac-window] .settings-takeover::before { content: ""; position: absolute; inset: 0 0 auto calc(var(--ds-sidebar-width) - 1px); height: var(--window-row); border-left: 1px solid var(--ui-stroke); border-top-left-radius: 10px; background: var(--ds-surface-page); pointer-events: none; }
 [data-mac-window] .dashboard-shell .settings-takeover > nav.settings-panel-nav { padding-top: 6px; background: var(--ds-surface-1); }
 [data-mac-window] .dashboard-shell .settings-content { padding-top: 8px; }
