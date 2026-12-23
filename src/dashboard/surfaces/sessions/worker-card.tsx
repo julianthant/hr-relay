@@ -90,7 +90,15 @@ export function StartingCard({ workflow, count }: { workflow: string; count: num
 export function IdleRefreshRing({ countdown }: { countdown: IdleSessionCountdown }) {
   const seconds = useServedView("", () => Math.ceil(Math.max(0, countdown.dueAt - systemClock.nowMs()) / 1000));
   const label = countdown.waiting ? 'Checking the session' : `Refreshes in ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} to stay signed in`;
-  return <Tooltip side="top" content={label}><span role="img" aria-label={label} className="inline-flex size-4 shrink-0 text-ui-secondary"><svg aria-hidden viewBox="0 0 20 20" className="size-4 -rotate-90"><circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" opacity=".25" strokeWidth="2" /><circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" pathLength="1" strokeDasharray="1" strokeDashoffset={1 - seconds * 1000 / IDLE_REFRESH_MS} /></svg></span></Tooltip>;
+  return <Tooltip side="top" content={label}>
+    <span role="img" aria-label={label} className="inline-flex size-4 shrink-0 text-ui-secondary">
+      <svg aria-hidden viewBox="0 0 20 20" className="size-4 -rotate-90">
+        <circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" opacity=".25" strokeWidth="2" />
+        <circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"
+          pathLength="1" strokeDasharray="1" strokeDashoffset={1 - seconds * 1000 / IDLE_REFRESH_MS} />
+      </svg>
+    </span>
+  </Tooltip>;
 }
 
 function WorkerOperationNote({ operation }: { operation?: SessionPreviewOperation }) {
