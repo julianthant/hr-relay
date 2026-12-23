@@ -3,6 +3,7 @@ import type { DelegatedRecordRef } from "../../../../models/workflow/delegated-r
 import { useDashboardClient, useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { useOcrReviewEditor } from "../../../state/review-wiring-adapter.js";
 import type { LogSelection } from "../logs/log-selection-model.js";
+import { rereadFrom } from "../logs/log-reread-model.js";
 import { Badge, Button, Notice, FailureNotice } from "../../../ds/ui.js";
 import { dsFocus } from "../../../ds/theme/tokens.js";
 import { LogSkeleton } from "../../shared/loading/loading.js";
@@ -19,10 +20,14 @@ function ReviewUnavailable() {
   return <FailureNotice sentence="Review unavailable. Reload the page." />;
 }
 
+function ReviewReadFailed({ onReread }: { onReread: () => void }) {
+  return <FailureNotice sentence="Couldn't load the review." action={{ label: "Retry", onClick: event => rereadFrom(event.currentTarget, onReread) }} />;
+}
+
 function renderNotices(resource: OcrEditor) {
   const recover = resource.check ?? resource.reload, { repairRecordId } = resource;
   return <>
-    {resource.state === "failed" ? <ReviewUnavailable /> : resource.state === "loading" ? <Badge tone="neutral">Refreshing</Badge> : undefined}
+    {resource.state === "failed" ? <ReviewReadFailed onReread={resource.reread} /> : resource.state === "loading" ? <Badge tone="neutral">Refreshing</Badge> : undefined}
     {resource.feedback && <Notice tone="warning" title={resource.feedback} />}
     {resource.feedback && recover && <Button variant="secondary" className="self-start" onClick={event => {
       recover();
@@ -40,7 +45,7 @@ export function RunReview({ selection, focus }: { selection: LogSelection; focus
     && (focus.runId !== selection.row.runId || !cards.some(card => card.record.id === focus.recordId));
   if (resource.page !== undefined && resource.page.ocr === undefined) return <ReviewUnavailable />;
   if (missing) return <FailureNotice sentence="Record unavailable in this review." />;
-  if (cards === undefined) return resource.state === "failed" ? <ReviewUnavailable /> : <LogSkeleton />;
+  if (cards === undefined) return resource.state === "failed" ? <ReviewReadFailed onReread={resource.reread} /> : <LogSkeleton />;
   const { discarded } = resource;
   const approval = approvalSummary(resource.page?.ocr, resource.includes);
   return <>

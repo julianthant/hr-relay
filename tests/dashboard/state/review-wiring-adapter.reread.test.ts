@@ -1,0 +1,64 @@
+// @vitest-environment jsdom
+import assert from "node:assert/strict";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, it, vi } from "vitest";
+import { button, changeInput, editorWorld, mountEditorHost, saveEdits, stubEditorGlobals } from "../../support/helpers/dashboard/ocr-review-editor-world.js";
+
+let root: Root | undefined;
+beforeEach(stubEditorGlobals);
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  root = undefined;
+  document.body.replaceChildren();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+function failingReads(h: ReturnType<typeof editorWorld>) {
+  const served = h.client.runSection.bind(h.client);
+  const reads = { failing: true, count: 0 };
+  vi.spyOn(h.client, "runSection").mockImplementation(async (...args: Parameters<typeof served>) => {
+    reads.count++;
+    if (reads.failing) throw new Error("fixture review read failed");
+    return served(...args);
+  });
+  return reads;
+}
+
+const nameInput = (host: HTMLElement) => host.querySelector<HTMLInputElement>('input[name="contact.name"]');
+
+it("loads the review on Retry after the first read failed", async () => {
+  const h = editorWorld();
+  const reads = failingReads(h);
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root?.render(createElement(h.Harness)));
+  await vi.waitFor(() => assert.match(host.textContent ?? "", /Couldn't load the review\./u));
+  const before = reads.count;
+  reads.failing = false;
+  await act(async () => button(host, "Retry").click());
+  await vi.waitFor(() => assert.ok(nameInput(host)));
+  assert.equal(reads.count, before + 1);
+  assert.doesNotMatch(host.textContent ?? "", /Couldn't load the review/u);
+  assert.equal(h.commands.length, 0);
+});
+
+it("keeps the shown review and an unconfirmed edit on Retry, and sends nothing again", async () => {
+  const h = editorWorld(true, false);
+  const host = await mountEditorHost(h, target => (root = createRoot(target)));
+  await act(async () => changeInput(host, "contact.name", "Retained Edit"));
+  await saveEdits();
+  assert.ok(button(host, "Check result"));
+  const reads = failingReads(h);
+  await act(async () => h.externalChange());
+  await vi.waitFor(() => assert.ok(button(host, "Retry")));
+  assert.equal(nameInput(host)?.value, "Retained Edit");
+  reads.failing = false;
+  await act(async () => button(host, "Retry").click());
+  await saveEdits();
+  assert.equal([...host.querySelectorAll("button")].some(candidate => candidate.textContent === "Retry"), false);
+  assert.equal(nameInput(host)?.value, "Retained Edit");
+  assert.equal(h.commands.length, 1);
+});

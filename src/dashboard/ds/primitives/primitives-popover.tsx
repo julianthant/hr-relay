@@ -26,11 +26,11 @@ export function Tooltip({
   side?: "top" | "right" | "bottom" | "left";
   align?: "start" | "center" | "end";
   collisionBoundary?: Element | null;
-  open?: false;
+  open?: boolean;
   children: ReactNode;
 }) {
   return (
-    <TooltipPrimitive.Root {...(open === false ? { open: false } : {})}>
+    <TooltipPrimitive.Root {...(open === undefined ? {} : { open })}>
       <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
       <TooltipPrimitive.Portal>
         <TooltipPrimitive.Content

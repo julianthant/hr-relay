@@ -31,17 +31,19 @@ function reviewAuthority(binding: DashboardCommandBinding | undefined): Pick<Rev
   return { epoch: binding?.authority.epoch, actor: binding?.scope.actorId, day: binding?.authority.day };
 }
 
-function useReviewRequest(client: DashboardClient, { row, workflowLabel }: LogSelection, binding: DashboardCommandBinding | undefined) {
+function useReviewRequest(client: DashboardClient, { row, workflowLabel }: LogSelection, binding: DashboardCommandBinding | undefined, read: number) {
   const { epoch, actor, day } = reviewAuthority(binding), served = binding?.authority.dayState;
   const dayRequest = served?.request, dayState = served?.day.state;
   const hostedKey = hostedReviewKey(served?.day, row.runId);
   return useMemo(() => ({ client, selection: { row, workflowLabel }, hostedRunIds: hostedKey === "" ? [] : hostedKey.split(",").map(key => key.split("@")[0]),
-    runId: row.runId, epoch, actor, day, dayRequest, dayState }),
-  [client, row, workflowLabel, hostedKey, epoch, actor, day, dayRequest, dayState]);
+    runId: row.runId, epoch, actor, day, dayRequest, dayState, read }),
+  [client, row, workflowLabel, hostedKey, epoch, actor, day, dayRequest, dayState, read]);
 }
 
-function useRunReview(client: DashboardClient, selection: LogSelection, binding: DashboardCommandBinding | undefined): ReviewState {
-  const request = useReviewRequest(client, selection, binding);
+function useRunReview(client: DashboardClient, selection: LogSelection, binding: DashboardCommandBinding | undefined): ReviewState & { reread: () => void } {
+  const [read, setRead] = useState(0);
+  const reread = useCallback(() => setRead(count => count + 1), []);
+  const request = useReviewRequest(client, selection, binding, read);
   const current = useRef(request);
   current.current = request;
   const remembered = rememberedReview(client, selection);
@@ -61,9 +63,9 @@ function useRunReview(client: DashboardClient, selection: LogSelection, binding:
     });
     return () => controller.abort();
   }, [client, request]);
-  if (settled.request === request) return settled.value;
+  if (settled.request === request) return { ...settled.value, reread };
   const page = (sameReviewScope(settled.request, request) ? settled.value.page : undefined) ?? remembered;
-  return { state: "loading", ...(page === undefined ? {} : { page }) };
+  return { state: "loading", reread, ...(page === undefined ? {} : { page }) };
 }
 
 function watchConfirmedRow(client: DashboardClient, memory: ReviewMemory, actedOn: number | undefined): void {

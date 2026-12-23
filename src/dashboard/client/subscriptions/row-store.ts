@@ -4,13 +4,14 @@ import type { NotificationObservationStatusSchema } from "../../../models/notifi
 import type { EditableSettingsWire } from "../../../models/dashboard/settings-editor.js";
 import { upsertListedRow, type NotificationWire } from "../../../models/dashboard/notification-wire.js";
 import { withCommittedNotes, type PanelNotes } from "./run-panel-notes.js";
+import { panelReread, type PanelReread, type PanelRereadWriter } from "./run-panel-reread.js";
 
 type NotificationObservationStatus = z.infer<typeof NotificationObservationStatusSchema>;
 export type HeldNotificationStatus = Readonly<{ status?: NotificationObservationStatus; unavailable: boolean; stale?: true }>;
 type HeldNotificationList = Readonly<{ rows?: readonly NotificationWire[]; unavailable: boolean; stale?: true }>;
 export type HeldSettings = Readonly<{ document?: EditableSettingsWire; unavailable: boolean }>;
 
-export interface RowStore {
+export interface RowStore extends PanelReread {
   runPanel(runId: string): RunPanel | undefined;
   deliveredBehindRow(panel: RunPanel): boolean;
   logsConfirmed(runId: string): boolean;
@@ -22,7 +23,7 @@ export interface RowStore {
   subscribe(listener: () => void): () => void;
 }
 
-export interface RowStoreWriter extends RowStore {
+export interface RowStoreWriter extends RowStore, PanelRereadWriter {
   apply(rows: readonly StreamRow[], rowRevision?: (runId: string) => number | undefined): void;
   applyRunNotes(update: RunNotesEnvelope): void;
   applyNotification(row: NotificationWire): void;
@@ -156,6 +157,7 @@ export function createRowStore(unconfirmedRuns = new Set<string>()): RowStoreWri
     openRun: undefined, panelBase: undefined, unchecked: undefined, status: undefined, inbox: undefined, settings: undefined,
   };
   return {
+    ...panelReread(state, () => notify(state)),
     runPanel: (runId) => state.panels.get(runId),
     deliveredBehindRow: (panel) => state.behind.has(panel),
     logsConfirmed: runId => !state.unconfirmedRuns.has(runId),

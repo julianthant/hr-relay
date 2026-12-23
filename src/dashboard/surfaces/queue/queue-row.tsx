@@ -1,12 +1,13 @@
 import type { ComponentPropsWithoutRef } from "react";
 import { cn } from "../../lib/class-names.js";
-import { BareButton } from "../../ds/ui.js";
+import type { BareButton } from "../../ds/ui.js";
 import { dsBorder, dsFocus, dsMotion, dsRadius, dsSurface } from "../../ds/theme/tokens.js";
 import { statusText, type QueueBusinessOutcome } from "../shared/status/status-model.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import type { QueueBatch } from "./queue-batches-model.js";
 import { NO_ACTIONS, NO_MEMBERS, queueMemberLines, type QueueActionsOf } from "./queue-members-model.js";
 import { queueRowTitle, useAttentionAnnounce, useQueueRowName, type QueueItemGroup, type QueueSurfaceWire } from "./queue-model.js";
+import { CutTitleButton } from "./queue-focus.js";
 import { RowDetails } from "./queue-row-details.js";
 import { QueueRowFooter } from "./queue-row-footer.js";
 import { RowHeading } from "./queue-row-header.js";
@@ -53,7 +54,7 @@ function QueueRowGroup({ surface, nowIso, ...props }: ComponentPropsWithoutRef<"
 }
 
 function QueueRowOpen({ surface, nowIso, ...props }: ComponentPropsWithoutRef<typeof BareButton> & { surface: QueueSurfaceWire; nowIso: string }) {
-  return <BareButton {...props} aria-label={useQueueRowName(surface, nowIso)} />;
+  return <CutTitleButton {...props} fullTitle={queueRowTitle(surface)} aria-label={useQueueRowName(surface, nowIso)} />;
 }
 
 export function QueueRow(row: QueueRowProps) {

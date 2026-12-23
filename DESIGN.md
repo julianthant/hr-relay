@@ -288,10 +288,10 @@ when it changes what the operator should do.
   sentence that says what failed and, without a button, one next step. The whole text shows and
   wraps, with no hover title. It can add one short detail line, one small secondary button and a
   dismiss X. A button replaces the step it repeats: Retry drops "Try again." "Couldn't load logs."
-  needs no step, because Relay retries by itself. It has no red fill and no code
-  (`ds/primitives/failure-notice.tsx`).
+  and "Couldn't load the review." have Retry, which only repeats the read. It has no red fill and no
+  code (`ds/primitives/failure-notice.tsx`).
 - A failed refresh that keeps the loaded logs is a small warning tag, "Couldn't refresh logs", where
-  the Refreshing tag shows.
+  the Refreshing tag shows, with a small Refresh button. Retry there would read as a run retry.
 - A sample dashboard shows one small `ReadOnlyTag` beside the page title: `PageHeading` in Settings,
   the Queue header, and Checks in Start run. Its tooltip says "Sample dashboard" and opens on hover
   and focus. It covers every dimmed control on the page: add no banner, second sentence or list of
@@ -396,7 +396,7 @@ cancelled member uses "1 of 2 done" so the count distinguishes completed people 
 Queue group headings (Needs you, Active, Finished today) are a label, a count pill and a hairline rule; under Finished today a separate dashed "Today:" box holds the outcome breakdown. A run card draws its title on the left and truncating, and the labels (test, dry run, warning count, status, member count) on the same line at the right; a long title gives way before the labels wrap. A run with one member keeps the member table like any group or batch. A member with an OnBase result shows it under the save status, at the right, so the name keeps half the row. The selected card keeps the card fill and takes the loud border only. The search palette's filters (All, Actions, Runs, Workflows, Spreadsheets) are one row at the bottom, after the results, under a top border. Every page title, Settings and Analytics alike, is the 20px `pageTitle` step with no per-page size. A day with no runs shows one title, "No runs on this day", and the Start run button.
 The queue column is `--ds-w-queue-column` (360px, the smallest width where a running card's footer fits; 336px below 1100px window width, where the footer also drops the run id). A running card's footer has Pause beside Cancel; a batch footer has only the selected person's actions. Queue footers stay on one line. They show time, `#attempt`, trace text, and duration. Context about
 how a run was created belongs in its information disclosure. Clicking anywhere on a member line selects
-that member. Its name remains a keyboard-accessible button without a hover underline. Logs group ordered action entries
+that member. Its name remains a keyboard-accessible button without a hover underline. A cut title or member name shows in full on keyboard focus. Logs group ordered action entries
 under steps; read/fill observations use aligned label/value rows with shared facts at the heading. Timeline segments are
 categorical and equal width. Duration text carries elapsed time separately from segment width.
 

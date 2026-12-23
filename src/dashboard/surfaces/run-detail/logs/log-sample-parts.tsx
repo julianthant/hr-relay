@@ -12,6 +12,7 @@ import { LogActionButton } from "./log-action-button.js";
 import { FilingAttemptLinks, MemberRunControls } from "./log-member-controls.js";
 import type { LogSelection } from "./log-selection-model.js";
 import type { RunCommands, RunDetail, RunResource } from "./log-sample-model.js";
+import { rereadFrom } from "./log-reread-model.js";
 
 const WRAPPED = "h-auto min-h-[var(--ds-h-xs)] max-w-full shrink py-px leading-4! whitespace-normal [overflow-wrap:anywhere]";
 
@@ -44,11 +45,14 @@ export function RunToolbar({ runId, parentRun, onOpenLinked, filingAttempts }: {
     {filingAttempts !== undefined && <FilingAttemptLinks history={filingAttempts} runId={runId} />}</>;
 }
 
-export function RunFeedback({ command, replay, state, snapshot }: {
+export function RunFeedback({ command, replay, state, snapshot, onReread }: {
   command?: Pick<NonNullable<RunResource["command"]>, "state" | "feedback">; replay?: RunResource["replay"];
-  state: RunResource["state"]; snapshot?: Pick<NonNullable<RunResource["snapshot"]>, "unavailableEvidence">;
+  state: RunResource["state"]; snapshot?: Pick<NonNullable<RunResource["snapshot"]>, "unavailableEvidence">; onReread?: () => void;
 }) {
-  const refreshFailed = state === "failed" && snapshot !== undefined && <Badge role="alert" tone="warning">Couldn't refresh logs</Badge>;
+  const refreshFailed = state === "failed" && snapshot !== undefined && <>
+    <Badge role="alert" tone="warning">Couldn't refresh logs</Badge>
+    {onReread && <Button size="sm" aria-label="Refresh logs" onClick={event => rereadFrom(event.currentTarget, onReread)}>Refresh</Button>}
+  </>;
   if (command) return <>{refreshFailed}
     <Badge tone="neutral" className={WRAPPED}>{command.state === "pending" ? "Pending" : command.feedback}</Badge>
     {replay && <Button size="sm" onClick={replay}>Replay exact decision</Button>}</>;
