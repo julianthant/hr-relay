@@ -21,8 +21,8 @@ it("settles an interrupted Responses POST as delivery-unknown when the diagnosti
     const facts = assistantWorkflowFacts([]);
     let inferenceError: unknown;
     const assistant = createAssistantM1Service({
-      account: { ...account.service, async inferAssistant(...args) {
-        try { return await account.service.inferAssistant(...args); }
+      account: { ...account.service, async inferAssistant(request, signal, assertCurrent) {
+        try { return await account.service.inferAssistant(request, signal, assertCurrent); }
         catch (error) { inferenceError = error; throw error; }
       } },
       clock: account.clock, history: () => storage.history, atomic: storage.outer,
