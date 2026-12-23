@@ -65,7 +65,8 @@ export function QueueCard({ items, disabled, onEdit, onSteer, onRemove }: {
   if (items.length === 0) return null;
   return <ul className="hub-queue" data-assistant-queued="" aria-label="Queued messages">{items.map(item => {
     const row = { message: `${id}-${item.messageId}`, disabled };
-    return <li key={item.messageId}><span id={row.message} title={item.message}>{item.message}</span>
+    return <li key={item.messageId}>
+      <Tooltip content={<span className="line-clamp-12">{item.message}</span>} whenCut variant="wrap"><span id={row.message}>{item.message}</span></Tooltip>
       <QueueAction {...row} label="Edit" icon={Pencil} onClick={() => onEdit(item)} />
       {onSteer && <QueueAction {...row} label="Steer" icon={CornerDownRight} onClick={() => onSteer(item)} />}
       <QueueAction {...row} label="Remove" icon={Trash2} onClick={() => onRemove(item)} />
@@ -76,7 +77,9 @@ export function QueueCard({ items, disabled, onEdit, onSteer, onRemove }: {
 export function ChatNotice({ notice: { title, detail, live, action } }: { notice: ChatNoticeView }) {
   return <div role={live} data-notice="" className="hub-chat-notice">
     <TriangleAlert aria-hidden strokeWidth={1.5} />
-    <div className="hub-chat-notice-copy" title={detail === undefined ? title : `${title}. ${detail}`}><span>{title}<span className="sr-only">. </span></span>{detail && <span>{detail}</span>}</div>
+    <Tooltip content={detail === undefined ? title : `${title}. ${detail}`} whenCut variant="wrap">
+      <div className="hub-chat-notice-copy"><span>{title}<span className="sr-only">. </span></span>{detail && <span>{detail}</span>}</div>
+    </Tooltip>
     {action && (action.label === "Retry"
       ? <Tooltip content="Retry"><button type="button" className="hub-icon" aria-label="Retry" onClick={action.onClick}><RotateCw aria-hidden /></button></Tooltip>
       : <button type="button" className="hub-chat-notice-action" onClick={action.onClick}>{action.label}</button>)}

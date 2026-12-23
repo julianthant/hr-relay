@@ -10,7 +10,7 @@ import { PersonPreferencesContext } from '../../../../src/dashboard/lib/person-p
 import { createPersonPreferences } from '../../../../src/dashboard/state/person-preferences-model.js';
 import { NEUTRAL_PERSON_PREFERENCES } from '../../../../src/models/config/person-preferences.js';
 import { AssistantPanel } from '../../../../src/dashboard/surfaces/shell/assistant-panel.js';
-import { QueueCard } from '../../../../src/dashboard/surfaces/shell/assistant-thread.js';
+import { ChatNotice, QueueCard } from '../../../../src/dashboard/surfaces/shell/assistant-thread.js';
 import type { AssistantTurnQueue } from '../../../../src/models/dashboard/assistant.js';
 import { resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
 import { MeasurementFreeResizeObserver } from '../../../support/helpers/settings-storage-doctor-fixtures.js';
@@ -96,6 +96,32 @@ it('lists queued messages in sending order between the notice and the composer, 
   assert.equal(card.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING, Node.DOCUMENT_POSITION_FOLLOWING);
   assert.doesNotMatch(panel.host.querySelector('[role="log"]')?.textContent ?? '', /open requests/u);
   assert.doesNotMatch(panel.host.textContent ?? '', /requests\.pdf/u);
+});
+
+it.each([
+  ['a queued message', '.hub-queue li>span', 200, FIRST.message],
+  ['a queued message that fits', '.hub-queue li>span', 100, undefined],
+  ['the notice', '.hub-chat-notice-copy', 200, 'Chat not saved. Sending is paused.'],
+  ['a notice that fits', '.hub-chat-notice-copy', 100, undefined],
+])('shows the whole text on hover only where it is cut off: %s', async (_, selector, width, label) => {
+  const host = document.body.appendChild(document.createElement('div'));
+  const mounted = createRoot(host);
+  root = mounted;
+  await act(async () => mounted.render(createElement(TooltipProvider, null,
+    createElement(QueueCard, { items: [FIRST], disabled: false, onEdit() {}, onRemove() {} }),
+    createElement(ChatNotice, { notice: { title: 'Chat not saved', detail: 'Sending is paused.', live: 'status' } }))));
+  const text = host.querySelector<HTMLElement>(selector);
+  assert.ok(text);
+  text.style.overflowX = 'hidden';
+  Object.defineProperty(text, 'clientWidth', { value: 100 });
+  Object.defineProperty(text, 'scrollWidth', { value: width });
+  vi.useFakeTimers();
+  try {
+    await act(async () => { text.dispatchEvent(new MouseEvent('pointermove', { bubbles: true })); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    assert.equal(document.querySelector('[role="tooltip"]')?.textContent, label);
+    assert.equal(text.hasAttribute('title'), false);
+  } finally { vi.useRealTimers(); }
 });
 
 it('saves an edited message in its place and brings the unsent draft back', async () => {

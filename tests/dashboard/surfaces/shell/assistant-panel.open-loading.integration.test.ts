@@ -112,6 +112,28 @@ it.each([false, true])("keeps focus ownership when held history loads (outside f
   }
 });
 
+it("opens with the mouse without a focus ring on History and shows the ring at the next key press", async () => {
+  const gate = Promise.withResolvers<void>();
+  const shell = servedShell(await served([{ kind: "text", runs: [{ kind: "plain", text: "Done." }] }]), gate.promise);
+  try {
+    await shell.render();
+    await act(async () => {
+      document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      assistantOpen.set(true);
+    });
+    await settle();
+    const history = document.activeElement;
+    assert.equal(history?.getAttribute("aria-label"), "History");
+    assert.equal(history?.hasAttribute("data-quiet-focus"), true);
+    await act(async () => { history?.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift", bubbles: true })); });
+    assert.equal(document.activeElement === history, true);
+    assert.equal(history?.hasAttribute("data-quiet-focus"), false);
+  } finally {
+    gate.resolve();
+    await shell.close();
+  }
+});
+
 it("renders a served reply's bullets and bold parts as a list and strong text, and leaves markup in text literal", async () => {
   const shell = servedShell(await served([{ kind: "text", runs: [{ kind: "plain", text: "Two people filed:" }] },
     { kind: "bullets", items: [[{ kind: "plain", text: "Lin Ortega: filed 04/30" }], [{ kind: "plain", text: "Sam Patel: filed 05/02" }]] },
