@@ -105,7 +105,7 @@ export function EmptyState({
         className,
       )}
     >
-      {icon && <span className="text-[color:var(--ds-fg-faint)]">{icon}</span>}
+      {icon && <span className="text-[color:var(--ds-fg-faint)] [&>svg]:size-6">{icon}</span>}
       <span className={cn(dsText.ui, "font-medium text-[color:var(--ds-fg-secondary)]")}>{title}</span>
       {description && (
         <span className={cn(dsText.body, "max-w-[46ch] text-[color:var(--ds-fg-muted)]")}>

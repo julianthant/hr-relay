@@ -2,6 +2,7 @@ import { TriangleAlert, X } from "lucide-react";
 import type { ReactNode, Ref, MouseEventHandler } from "react";
 import { cn } from "../../lib/class-names.js";
 import { Button, IconButton } from "./primitives-core.js";
+import { EmptyState } from "./primitives-list.js";
 import { buttonVariants } from "./primitives-button-variants.js";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./shadcn-collapsible.js";
 
@@ -55,10 +56,15 @@ export function FailureNotice({ sentence, detail, action, onDismiss, empty = fal
   form?: NoticeForm;
   className?: string;
 }) {
-  return <NoticeLine live="alert" {...(form === undefined ? {} : { form })} className={cn(empty && "grid h-full min-h-60 content-center", className)} icon={<TriangleAlert className="text-ui-muted" />}
-    title={failureTitle(sentence, detail, action?.label)} detail={detail}
+  const title = failureTitle(sentence, detail, action?.label);
+  const button = action && <Button ref={action.ref} size="sm" variant={empty ? "secondary" : "link"} icon={action.icon} disabled={action.disabled} onClick={action.onClick}>{action.label}</Button>;
+  if (empty) return <div role="alert" data-notice="" className={cn("grid h-full min-h-60 place-content-center", className)}>
+    <EmptyState icon={<TriangleAlert aria-hidden />} title={title} description={detail} action={button} />
+  </div>;
+  return <NoticeLine live="alert" {...(form === undefined ? {} : { form })} className={className} icon={<TriangleAlert className="text-ui-muted" />}
+    title={title} detail={detail}
     action={<>
-      {action && <Button ref={action.ref} size="sm" variant="link" icon={action.icon} disabled={action.disabled} onClick={action.onClick}>{action.label}</Button>}
+      {button}
       {onDismiss && <IconButton variant="ghost" size="sm" label="Dismiss" icon={<X aria-hidden width={14} height={14} />} onClick={onDismiss} />}
     </>} />;
 }

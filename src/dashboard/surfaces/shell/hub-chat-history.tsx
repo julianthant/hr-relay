@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
-import { History, Pencil, Plus, Trash2, X } from "lucide-react";
+import { History, MessageSquare, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { Button, Dialog, DialogBody, DialogContent, DialogFooter, EmptyState, Input, SearchInput, SegmentedChoice } from "../../ds/ui.js";
 import { useDashboardClient, useDashboardReadOnlyReason } from "../../state/client-context-model.js";
 import { AssistantServedActivity } from "./assistant-thread.js";
@@ -34,8 +34,8 @@ function chatRow({ id, title, minutes }: ChatModel["chats"][number], current: bo
 
 function chatGroups(model: ChatModel, query: string, edit: EditChat | undefined, onLeave: () => void) {
   const chatList = chatListView(model.chats, query);
-  if (chatList === "empty") return <div className="hub-empty"><strong>No chats yet</strong></div>;
-  if (chatList === "no-match") return <div className="hub-empty">No matching chats.</div>;
+  if (chatList === "empty") return <EmptyState icon={<MessageSquare aria-hidden />} title="No chats yet" />;
+  if (chatList === "no-match") return <EmptyState icon={<Search aria-hidden />} title="No matching chats" />;
   return (["Today", "Yesterday", "Earlier"] as const).map(group => {
     const rows = model.chats.filter(chat => chat.group === group && chat.title.toLowerCase().includes(query.toLowerCase()));
     return rows.length > 0 && <section className="hub-chat-group" key={group}><h3>{group}</h3>{rows.map(chat => chatRow(chat, chat.id === model.currentId, () => {
@@ -63,7 +63,7 @@ export function ChatHistory({ heading, filter: [tab, setTab, query, setQuery], m
       {model.error && <p role="alert" className="hub-caption">{model.error}</p>}
       {chatGroups(model, query, reason === undefined ? edit : undefined, onLeave)}
     </div> : <div className="hub-transcript">
-      {client.assistantActivity ? <AssistantServedActivity query={query} read={signal => client.assistantActivity!(signal)} onOpen={onOpenTarget} /> : <EmptyState title="No activity today" />}
+      {client.assistantActivity ? <AssistantServedActivity query={query} read={signal => client.assistantActivity!(signal)} onOpen={onOpenTarget} /> : <EmptyState icon={<History aria-hidden />} title="No activity today" />}
     </div>}
   </div></>;
 }

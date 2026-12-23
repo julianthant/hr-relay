@@ -1,3 +1,4 @@
+import { Search } from 'lucide-react';
 import { useViewState } from '../../../app/navigation/view-route-model.js';
 import { DailyRecords } from './daily-records.js';
 import { useRef, type ComponentProps, type ReactNode } from 'react';
@@ -69,7 +70,7 @@ function SheetLibrary({ status, filter, actions }: {
       </div>
       {tables.length ? tables.map(table => <SheetTable key={table.title} title={table.title}
         heading={tableHeading(table.title, tables.length)} sheets={table.items} actions={actions} fold={table.fold} />)
-        : <EmptyState title="No spreadsheets match." description={tagFilter.value.length ? "Try another name, or clear the tag filter." : "Try another name."} />}
+        : <EmptyState className="min-h-[50vh]" icon={<Search aria-hidden />} title="No spreadsheets match" />}
     </div>}
   </div>;
 }
