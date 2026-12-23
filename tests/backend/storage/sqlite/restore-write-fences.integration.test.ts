@@ -370,6 +370,37 @@ it("reads only the runs again for a second save that changes one run", () => {
   assert.equal(second.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
 });
 
+it("reads an unchanged large table once for a second save and follows it across the in-memory budget", () => {
+  using db = authority();
+  retainEvidence(db);
+  db.prepare("INSERT INTO runs VALUES ('run','queued',?)").run(JSON.stringify({ lifecycle: { state: "queued" } }));
+  const insert = db.prepare("INSERT INTO run_checkpoints VALUES (?,?)");
+  const fill = (from: number) => {
+    for (let row = from; row < 6; row++) insert.run(`checkpoint-${row}`, "x".repeat(1024 * 1024));
+  };
+  const { rows, source } = countedRows(db);
+  let prior: ReturnType<typeof advanceRestoreFenceDigest> | undefined;
+  const save = (changed: readonly string[], checkpointReads: number | undefined) => {
+    rows.clear();
+    prior = advanceRestoreFenceDigest(source, new Set(changed), prior);
+    assert.equal(rows.get("run_checkpoints"), checkpointReads);
+    assert.equal(prior.digest, sha256Hex(canonicalJsonStringify(readRestoreWriteFences(db))));
+  };
+  const changeRun = (state: string) => {
+    db.prepare("UPDATE runs SET state=?, lifecycle_json=?").run(state, JSON.stringify({ lifecycle: { state } }));
+  };
+  fill(0);
+  save([], 6);
+  changeRun("running");
+  save(["runs"], 6);
+  db.exec("DELETE FROM run_checkpoints WHERE id>='checkpoint-3'");
+  save(["run_checkpoints"], 3);
+  changeRun("queued");
+  save(["runs"], undefined);
+  fill(3);
+  save(["run_checkpoints"], 6);
+});
+
 it("follows a change in every table that decides what the digest protects", () => {
   using db = authority();
   holdLease(db);
