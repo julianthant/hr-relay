@@ -26,22 +26,22 @@ export type { RunWiringConfirm } from "./run-answer-send.js";
 
 export type RunWiringState = Readonly<{ state: "loading" | "loaded" | "failed"; snapshot?: RunLogSnapshot; error?: string; retryable?: boolean; missing?: true; diagnostic?: unknown }>;
 
-function failedState(diagnostic: unknown, error: string, retryable = false): RunWiringState {
-  return { state: "failed", retryable, diagnostic, error };
-}
-
 function catalogText(code: "RUN_LOG_DISPLAY_VALUE_UNMAPPED" | "LOGS_READ_FAILED_TITLE"): string {
   return formatErrorCatalogFailure(createErrorCatalogFailure(code, {})).text;
 }
 
-const READ_AGAIN_BY_SERVER = /^(?:DASHBOARD_READ_FAILED|INTERNAL_FAILURE|DASHBOARD_READ_MODEL_UNAVAILABLE|DATABASE_WRITER_UNAVAILABLE|STORAGE_SNAPSHOT_CHANGED|PROJECTION_DEGRADED)$/u;
+function failedState(diagnostic: unknown, error = catalogText("LOGS_READ_FAILED_TITLE"), retryable = false, snapshot?: RunLogSnapshot): RunWiringState {
+  return { state: "failed", retryable, diagnostic, error, snapshot };
+}
 
 function refusedPanelState(error: Extract<RunPanel, { state: "refused" }>["error"], kept: RunLogSnapshot | undefined, refusedAgain: boolean): RunWiringState {
-  if (error.code === "LOGS_IDENTITY_REFUSED") return failedState(error, identityRefusalReason(undefined));
-  if (error.code === "RUN_LOG_DISPLAY_VALUE_UNMAPPED") return failedState(error, catalogText("RUN_LOG_DISPLAY_VALUE_UNMAPPED"), error.retryable);
-  if (error.code === "TARGET_NOT_FOUND") return { ...failedState(error, catalogText("LOGS_READ_FAILED_TITLE")), missing: true };
-  if (kept !== undefined && !refusedAgain && READ_AGAIN_BY_SERVER.test(error.code)) return { state: "loading", snapshot: kept };
-  return { ...failedState(error, catalogText("LOGS_READ_FAILED_TITLE"), error.retryable), snapshot: kept };
+  const { code, retryable } = error;
+  if (code === "LOGS_IDENTITY_REFUSED") return failedState(error, identityRefusalReason(undefined));
+  if (code === "RUN_LOG_DISPLAY_VALUE_UNMAPPED") return failedState(error, catalogText(code), retryable);
+  if (code === "TARGET_NOT_FOUND") return { ...failedState(error), missing: true };
+  const readAgain = retryable || code === "INTERNAL_FAILURE" || code === "DASHBOARD_READ_FAILED";
+  if (kept !== undefined && !refusedAgain && readAgain) return { state: "loading", snapshot: kept };
+  return failedState(error, undefined, retryable, kept);
 }
 
 type StreamedRun = Readonly<{ client: Pick<DashboardClient, "artifactUrl">; authority: RunLogAuthority; row: RowIdentity;
@@ -54,7 +54,7 @@ function checkedPanelState({ client, row, behind }: StreamedRun, panel: NonNulla
     projectRunLogs(snapshot, client);
     return { state: snapshot.detail.rowRevision >= row.rowRevision ? "loaded" : "loading", snapshot };
   } catch (cause) {
-    return failedState(cause, cause instanceof RunLogIdentityError ? identityRefusalReason(cause) : catalogText("LOGS_READ_FAILED_TITLE"));
+    return failedState(cause, cause instanceof RunLogIdentityError ? identityRefusalReason(cause) : undefined);
   }
 }
 
@@ -64,7 +64,8 @@ function streamedRunState(run: StreamedRun): RunWiringState {
   if (checked !== undefined && panel === candidate) return checked;
   const snapshot = confirmed ? keptRunLogsState(client, authority, row)?.snapshot : checked?.snapshot;
   if (panel?.state === "refused") return refusedPanelState(panel.error, snapshot, run.refusedAgain);
-  return snapshot === undefined ? { state: "loading" } : { state: "loading", snapshot };
+  if (snapshot === undefined) return { state: "loading" };
+  return run.refusedAgain ? failedState(undefined, undefined, true, snapshot) : { state: "loading", snapshot };
 }
 
 function useStreamedRun(client: DashboardClient, row: LogSelection["row"], binding: DashboardCommandBinding | undefined): RunWiringState {
@@ -76,7 +77,7 @@ function useStreamedRun(client: DashboardClient, row: LogSelection["row"], bindi
   const candidate = panel?.state === "available" ? panel : rows?.uncheckedPanel(runId);
   const behind = candidate !== undefined && rows?.deliveredBehindRow(candidate) === true;
   const confirmed = panel?.state === "available" || rows?.logsConfirmed(runId) === true;
-  const refusedAgain = panel !== undefined && rows?.refusedAgain(panel) === true;
+  const refusedAgain = rows?.refusedAgain(runId) === true;
   const value = useMemo(() => streamedRunState({ client, authority, row: { runId, attempt, traceId, workflowId, rowRevision }, panel, candidate, behind, confirmed, refusedAgain }),
     [client, authority, runId, attempt, traceId, workflowId, rowRevision, panel, candidate, behind, confirmed, refusedAgain]);
   useEffect(() => {

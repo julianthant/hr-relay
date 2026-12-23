@@ -95,3 +95,24 @@ test("the reason a run cannot start is on screen when its recorded steps open at
   await page.getByRole("region", { name: "Run logs", exact: true }).evaluate(region => { region.scrollTop = region.scrollHeight; });
   await expect(page.getByText("Add your UCPath sign-in in Settings.")).toBeInViewport({ ratio: 1 });
 });
+
+for (const [story, title] of [["pick/one-candidate", "Search results"], ["decision/pick-row", "Matching rows"]] as const) {
+  test(`the time beside a pick card stands on the line of its title in ${story}`, async ({ mount, page }) => {
+    await mount(`run-panel/${story}`);
+    const heading = page.getByRole("heading", { name: title, exact: true });
+    await expect(heading).toBeVisible();
+    const apart = await heading.evaluate(node => {
+      const baselineOf = (holder: Element) => {
+        const line = document.createElement("span"), foot = document.createElement("span");
+        foot.style.display = "inline-block";
+        line.append(holder.lastChild ?? "", foot);
+        holder.append(line);
+        return foot.getBoundingClientRect().bottom;
+      };
+      const times = [...document.querySelectorAll("[aria-label='Run logs'] time")];
+      const time = times.find(item => item.nextElementSibling?.contains(node));
+      return time === undefined ? undefined : Math.abs(baselineOf(time) - baselineOf(node));
+    });
+    expect(apart).toBeLessThanOrEqual(0.5);
+  });
+}

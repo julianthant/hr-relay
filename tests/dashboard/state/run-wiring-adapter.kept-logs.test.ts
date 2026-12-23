@@ -127,14 +127,20 @@ describe("logs kept after a failed refresh", () => {
   });
   it("keeps the logs through failed refreshes, another run and back", async () => {
     const h = await loadedLogs();
-    await h.serve(...failures());
-    assert.deepEqual(shownLogs(), REFRESH_FAILED);
+    await h.serve(readFailure());
     await h.openRun(OTHER);
     assert.deepEqual(shownLogs(), [[], false]);
     await h.openRun(RUN);
     assert.deepEqual([shownLogs(), shows("Refreshing")], [[[], true], true]);
     await h.serve(...failures());
     assert.deepEqual(shownLogs(), REFRESH_FAILED);
+    await h.openRun(OTHER);
+    await h.openRun(RUN);
+    assert.deepEqual([shownLogs(), shows("Refreshing")], [REFRESH_FAILED, false]);
+    await h.serve(readFailure());
+    assert.deepEqual(shownLogs(), REFRESH_FAILED);
+    await h.serve(undefined, readFailure());
+    assert.deepEqual(shownLogs(), [[], true]);
   });
   it.each(["while Logs is closed", "in one update"])("keeps the good read after a refusal, never the logs before it, %s", async when => {
     const h = await loadedLogs();
@@ -237,6 +243,10 @@ describe("logs kept after a failed refresh", () => {
     assert.deepEqual(seen(), ["loading", undefined]);
     await serve(readFailure());
     assert.deepEqual(seen(), ["failed", undefined]);
+    await serve();
+    for (const failed of failures()) await serve(failed);
+    await act(async () => root.render(onDay("2026-08-05")));
+    assert.deepEqual(seen(), ["failed", 1]);
   });
   it.each(["run", "attempt", "trace", "workflow", "operator"] as const)("keeps logs for the same run only, and never for another %s", async other => {
     const h = commandBindingFixture();

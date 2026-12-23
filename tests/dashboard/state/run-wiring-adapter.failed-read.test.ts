@@ -73,7 +73,7 @@ describe("logs whose read fails after a good one", () => {
     ["STORAGE_SNAPSHOT_CHANGED", true, []],
     ["PROJECTION_DEGRADED", true, []],
     ["SECTION_UNAVAILABLE", false, ["Could not load logs"]],
-    ["READ_LANE_RESTARTED", true, ["Could not load logs"]],
+    ["READ_LANE_RESTARTED", true, []],
   ] as const)("waits for the server's next read after %s only when the server reads again", async (code, retryable, said) => {
     const h = await openLogs();
     await h.fail(code, retryable);
