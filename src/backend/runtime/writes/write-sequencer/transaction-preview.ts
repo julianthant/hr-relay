@@ -95,7 +95,7 @@ function readPreviewState(deps: PreviewDeps, services: PreviewServices, input: P
   const key = IdempotencyKeySchema.parse(keyRaw);
   const keyDigest = deriveIdempotencyKeyDigest(system, key);
   services.requireCurrentPermanentKey({ commitContract, commitInput, system, key, protectedTransaction: hasProtectedTransactionInput(context.run), runId: envelope.runId });
-  refuseOpenSubjectWrite(deps.authority.authority, { commitContract, commitInput, system, key, runId: envelope.runId });
+  refuseOpenSubjectWrite(deps.authority.authority, { commitContract, commitInput, system, key });
   const source = envelope.sourceBound;
   const repeatBindings = source?.protectedBindings ?? retainedRunProtectedBindings(context.run);
   const consent = source?.warnings.filter((warning) => warning.nodeId === node.id && warning.taskId === commitContract.id

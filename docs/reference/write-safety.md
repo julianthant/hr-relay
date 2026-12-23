@@ -471,8 +471,25 @@ attempt under this policy. A recheck with exact attribution can still confirm th
 A transaction node can declare `onAbsence: "stay-parked"` when its contract allows absence recovery but
 the step must not write twice. Not saved then reads the target and the write stays parked on every
 build. A `retryable` intent stored earlier cannot start another attempt for that step. Relay offers no
-Not saved choice for it. The concurrent UCPath hire declares it, because
+Not saved choice for it. Both UCPath hire steps declare it, because
 a transaction list without the hire does not prove that the first Submit failed.
+
+`ucpath/create-hire` allows one open save per person. A finished hire is never repeated, also after an
+acknowledged repeat warning. Its `oneOpenWrite` policy refuses Submit while another hire save of the
+same person is attempting, parked or retryable, including a save ended with Mark as failed. The refusal
+is `EARLIER_SAVE_UNRESOLVED` and links the earlier run. Relay checks at admission, in the dry run
+and again inside the fence transaction, which decides between two runs.
+The fence check also refuses a hire that another run saved after this run was admitted.
+
+The same person means the same Employee ID, SSN or email, or the same birth date with the same first and
+last name. These values come from the earlier run's `write-plan` checkpoint. Without a readable checkpoint,
+an equal email or an equal subject name refuses. A save that cannot be compared also refuses.
+
+Another UCPath transaction of the person with a different date or position opens the hire review.
+The approval keeps the transaction IDs shown. The read before Submit refuses any other one.
+
+Relay cannot detect a hire entered outside Relay that the UCPath search does not show. After Mark as failed,
+Relay has no way to hire the person again. Check UCPath, and hire the person there if nothing was saved.
 
 For a receipt recheck, or a Not saved answer behind an earlier save, child run or branch, the planner reads the native checkpoint history up to the original park.
 After pause and resume, continuation validation still applies. Only steps before the parked transaction

@@ -268,9 +268,10 @@ function createWriteIntentRepository(connection: WriteIntentConnection): WriteRe
       IdempotencyKeySchema.parse(idempotencyKey),
     ),
     listAttemptingByItem: (input: unknown) => listAttemptingByItem(connection, input),
-    listOpenByTask: (system: string, taskId: string) => listWriteIntents(connection,
-      "system = ? AND status IN ('attempting', 'parked', 'retryable')", BrowserSystemIdSchema.parse(system)).flatMap(intent =>
-      (intent.status === "attempting" || intent.status === "parked" || intent.status === "retryable") && intent.taskId === taskId ? [intent] : []),
+    listOpenByTask: (system: string, taskId: string, since?: string) => listWriteIntents(connection,
+      "system = ? AND status IN ('attempting', 'parked', 'retryable', 'committed')", BrowserSystemIdSchema.parse(system)).flatMap(intent =>
+      (intent.status === "attempting" || intent.status === "parked" || intent.status === "retryable"
+        || intent.status === "committed" && since !== undefined && Date.parse(intent.fencedAt) >= Date.parse(since)) && intent.taskId === taskId ? [intent] : []),
     listBySystem: (system: string, settlement: "settled" | "unresolved") => listWriteIntents(connection, settlement === "settled"
       ? "system = ? AND status IN ('committed', 'observed-present')" : "system = ? AND status IN ('attempting', 'parked')", BrowserSystemIdSchema.parse(system)),
     listByRun: (runId: string) => listWriteIntents(connection, "json_extract(payload_json, '$.runId') = ?", RunIdSchema.parse(runId)),

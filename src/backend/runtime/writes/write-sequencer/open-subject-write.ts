@@ -4,7 +4,7 @@ import { TaskError } from "../../../../workflow-kit/errors.js";
 import { normalizeSubjectIdentifier, readInputPath, subjectBindingDigest } from "./write-staging.js";
 import type { WriteSequencerRepositories } from "./write-sequencer-ports.js";
 
-export type SubjectWrite = Readonly<{ commitContract: AnyCommitTaskContract; commitInput: unknown; system: string; key: string; runId: string }>;
+export type SubjectWrite = Readonly<{ commitContract: AnyCommitTaskContract; commitInput: unknown; system: string; key: string; since?: string }>;
 type OpenWriteRepositories = Pick<WriteSequencerRepositories, "writeIntents" | "writeAttempts" | "runCheckpoints">;
 
 function subjectNameMatches({ writeAttempts }: OpenWriteRepositories, { commitContract, commitInput }: SubjectWrite,
@@ -21,7 +21,7 @@ export function refuseOpenSubjectWrite(repositories: OpenWriteRepositories, writ
   const { commitContract, commitInput, system, key } = write;
   const policy = commitContract.writeSafety.idempotency.oneOpenWrite;
   if (policy === undefined) return;
-  const earlier = repositories.writeIntents.listOpenByTask(system, commitContract.id).find(other => {
+  const earlier = repositories.writeIntents.listOpenByTask(system, commitContract.id, write.since).find(other => {
     if (other.idempotencyKey === key) return false;
     const storedInputs = repositories.runCheckpoints.listByRunAttempt(other.workflowId, other.itemId, other.runId, other.runAttempt)
       .filter(row => row.nodeId === policy.sourceNode).map(row => row.output.value);

@@ -9,7 +9,7 @@ export function refuseHireOperations(): UcpathHireDriver {
 }
 export function deterministicHireOperations(options: Readonly<{
   now: string; rows?: UcpathHireScan["rows"]; completeness?: UcpathHireScan["state"];
-  observedName?: string; submitFailure?: Error; approvalStatus?: "Pending" | "Approved" | "Denied";
+  observedName?: string; submitFailure?: Error; beforeStage?: () => Promise<void>; approvalStatus?: "Pending" | "Approved" | "Denied";
 }>) {
   const rows = [...options.rows ?? []], events: string[] = [];
   let staged: UcpathHireTarget | undefined;
@@ -24,7 +24,9 @@ export function deterministicHireOperations(options: Readonly<{
         observedAt: options.now, source: "ss-smart-hr-list-and-detail" });
     },
     async stageHire(raw, capture) {
-      const target = UcpathHireTargetSchema.parse(raw); staged = undefined;
+      const target = UcpathHireTargetSchema.parse(raw);
+      staged = undefined;
+      await options.beforeStage?.();
       const steps = ["template", "effective-date", "create-draft", "reason", "continue",
         ...(target.mode === "new-hire" ? ["personal-data", "legal-name", "lived-name", "dob", "national-id", "address", "phone", "email", "tracker-profile"]
           : ["resolve-eid", "independent-person-name"]),

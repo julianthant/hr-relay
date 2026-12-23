@@ -25,7 +25,7 @@ import { runWorkerLoop } from "../../../../src/backend/runtime/workers/worker-lo
 import { createWriteSequencer } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
-import { NodeIdSchema, WorkerIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
+import { EidSchema, NodeIdSchema, WorkerIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
@@ -37,11 +37,11 @@ import { duoCeremonyGatesOver } from "../duo-ceremony-fixtures.js";
 import { ManualScheduler, recordingLogger, recordingTimelineEmitter, sessionFactoryHarness } from "../phase1f-executor-harness.js";
 
 const Input = I9ProfileTargetSchema.safeExtend({ startDate: I9StageRemoteRecord.input.shape.startDate,
-  existingProfileId: I9RecordIdsSchema.shape.profileId.optional() });
+  existingProfileId: I9RecordIdsSchema.shape.profileId.optional(), concurrentEmplId: EidSchema.optional() });
 const example = Input.parse({ ...I9_PROFILE_EXAMPLE, startDate: "09/11/2026" });
 const canonicalInput = defineCanonicalInput(Input, Input, [example]);
 function profileTarget(input: typeof example) {
-  const { startDate: _date, existingProfileId: _id, ...target } = input;
+  const { startDate: _date, existingProfileId: _id, concurrentEmplId: _emplId, ...target } = input;
   return target;
 }
 const descriptorBase = {
@@ -86,7 +86,8 @@ export const i9WriteDescriptor = defineWorkflowDescriptor({ ...descriptorBase,
 });
 const hireTarget = (input: typeof example, profileId: string) => {
   const { expectedName, ...person } = profileTarget(input);
-  return { mode: "new-hire" as const, emplId: null, profileId,
+  return { ...input.concurrentEmplId === undefined ? { mode: "new-hire" as const, emplId: null, profileId }
+    : { mode: "rehire" as const, emplId: input.concurrentEmplId, profileId: null },
     employee: { ...OnboardingReadHirePlan.example.employee, ...person, effectiveDate: input.startDate }, expectedName, comments: "Synthetic onboarding hire" };
 };
 const combinedDescriptor = defineWorkflowDescriptor({ ...descriptorBase, id: "onboarding-write-proof", code: "owp",
@@ -133,12 +134,12 @@ export function createOnboardingWriteWorld() {
     const scheduler = new ManualScheduler(clock), ids = sequentialIdFactory("c"), log = recordingLogger().log;
     const emitter = recordingTimelineEmitter(database, clock);
     const captures: string[] = [];
-    async function run(dryRun = false, input = example, itemId: string = randomUUID()) {
+    async function run(dryRun = false, input = example, itemId: string = randomUUID(), poolIndex = 1) {
       const descriptor = input.existingProfileId !== undefined ? remoteOnlyDescriptor : hireOptions === undefined ? i9WriteDescriptor : combinedDescriptor;
       const runId = randomUUID(), now = clock.now().toISOString();
       const attempt = database.authority.runs.nextItemAttempt({ workflow: descriptor.id, itemId });
-      const ports = testWorkerPorts(database, clock, { path: profile.path, descriptor, poolIndex: 1 });
-      const worker = database.authority.workerSlots.list(descriptor.id).find(row => row.poolIndex === 1); assert.ok(worker);
+      const ports = testWorkerPorts(database, clock, { path: profile.path, descriptor, poolIndex });
+      const worker = database.authority.workerSlots.list(descriptor.id).find(row => row.poolIndex === poolIndex); assert.ok(worker);
       const record = RunRecordSchema.parse({ envelope: { runId, itemId, workflow: descriptor.id, traceId: `iwp-120000-${runId.slice(0, 4)}`,
         descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint, buildId: currentBuildId(),
         resolvedInstance: { i9: "prod", ...(hireOptions === undefined ? {} : { ucpath: "prod" }) }, configFingerprint: CONFIG_SNAPSHOT.fingerprint, configSnapshotId: CONFIG_SNAPSHOT.configSnapshotId,
