@@ -58,6 +58,27 @@ it("offers no Retry step, no disabled Confirm, no Note box and no Add note when 
   } finally { await done(); }
 });
 
+it("shows the earlier save, links its run and offers no Retry step when none is served", async () => {
+  const context = "An earlier run may already have saved this record. Check and finish it in UCPath.";
+  const served = RunDecisionWireSchema.parse({ ...noRetry, context, earlierRun: { runId: "00000000-0000-4000-8000-000000000001", day: "2026-11-07" } });
+  const { host, done } = await mount({ ...base, message: context, served });
+  try {
+    const link = host.querySelector("a");
+    assert.equal(link?.textContent, "Open the earlier run");
+    const target = new URLSearchParams(link.getAttribute("href") ?? "");
+    assert.equal(target.get("run"), "00000000-0000-4000-8000-000000000001");
+    assert.equal(target.get("day"), "2026-11-07");
+    assert.deepEqual(buttons(host), ["Cancel run"]);
+    assert.equal(host.textContent?.split("An earlier run may already have saved this record.").length, 2);
+    assert.doesNotMatch(host.textContent ?? "", /Nothing was written|No changes were made/u);
+  } finally { await done(); }
+});
+
+it("draws no link for a decision served without an earlier run", async () => {
+  const { host, done } = await mount({ ...base, served: retry });
+  try { assert.equal(host.querySelector("a"), null); } finally { await done(); }
+});
+
 it("leaves out the rows the backend does not serve", async () => {
   const { host, done } = await mount({ title: "Read timecard", state: "failed", message: "The page did not load.", served: retry });
   try {

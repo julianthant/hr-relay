@@ -17,7 +17,7 @@ import type { WriteSequencerContext } from "../../execution/run-execution-write.
 import type { RuntimeProbeVerdict } from "../idempotency-probe.js";
 import { parseMatchingProof, type createTransactionProbe } from "./transaction-probe.js";
 import type { createTransactionTaskSteps } from "./transaction-task-steps.js";
-import { authorityReason } from "./write-failure.js";
+import { authorityReason, unresolvedSaveRefusal } from "./write-failure.js";
 import type { TransactionSessionHost, WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import { observeStagedSubject, stageWritePage } from "./write-staging.js";
 
@@ -35,6 +35,7 @@ type PreviewServices = Readonly<{
     system: BrowserSystemId;
     key: string;
     protectedTransaction: boolean;
+    runId: string;
   }>) => void;
 }>;
 
@@ -92,15 +93,16 @@ function readPreviewState(deps: PreviewDeps, services: PreviewServices, input: P
   const keyRaw: unknown = Reflect.apply(commitContract.writeSafety.idempotency.key, undefined, [commitInput]);
   const key = IdempotencyKeySchema.parse(keyRaw);
   const keyDigest = deriveIdempotencyKeyDigest(system, key);
-  services.requireCurrentPermanentKey({ commitContract, commitInput, system, key, protectedTransaction: hasProtectedTransactionInput(context.run) });
+  services.requireCurrentPermanentKey({ commitContract, commitInput, system, key, protectedTransaction: hasProtectedTransactionInput(context.run), runId: envelope.runId });
   const source = envelope.sourceBound;
   const repeatBindings = source?.protectedBindings ?? retainedRunProtectedBindings(context.run);
   const consent = source?.warnings.filter((warning) => warning.nodeId === node.id && warning.taskId === commitContract.id
     && warning.system === system && warning.businessKeyDigest === keyDigest);
   const siblings = deps.authority.authority.writeIntents.listByBusinessKey(system, keyDigest);
-  if (siblings.some((intent) => intent.idempotencyKey !== key
-    && intent.status !== "committed" && intent.status !== "observed-present")) {
-    throw new Error("business key has an unresolved write occurrence");
+  const unresolved = siblings.filter((intent) => intent.idempotencyKey !== key
+    && intent.status !== "committed" && intent.status !== "observed-present");
+  if (unresolved.length > 0) {
+    throw unresolvedSaveRefusal({ taskId: commitContract.id, runId: envelope.runId }, unresolved, "business key has an unresolved write occurrence");
   }
   if (source !== undefined && siblings.some((intent) => (intent.status === "committed" || intent.status === "observed-present")
     && (source.acknowledgment !== source.warningDigest || !consent?.some((warning) => warning.writeIntentId === intent.writeIntentId
@@ -150,7 +152,7 @@ function refuseUnsafePreview(state: PreviewState): void {
     );
   }
   if (durable.status === "parked") {
-    throw new Error(
+    throw unresolvedSaveRefusal({ taskId: state.commitContract.id, runId: state.envelope.runId }, [durable],
       `preview of "${node.id}" found ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} parked `
       + `(${durable.parkedCode}); stored detail is retained only in authority. `
       + "only the typed operator resolutions may release it, so there is nothing to rehearse",

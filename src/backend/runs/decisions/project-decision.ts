@@ -13,7 +13,7 @@ export type ServedOption = Readonly<{
 }>;
 
 export function projectDecision(type: RunDecisionType, served: readonly ServedOption[],
-  extra: Readonly<{ title?: string; context?: string; answer?: DecisionAnswerWire; recommend?: string | null; strip?: RunDecisionWire["strip"] }> = {}): RunDecisionWire {
+  extra: Readonly<{ title?: string; context?: string; answer?: DecisionAnswerWire; recommend?: string | null; strip?: RunDecisionWire["strip"]; earlierRun?: RunDecisionWire["earlierRun"] }> = {}): RunDecisionWire {
   const declaration = DECISION_CATALOG[type];
   if (declaration.projected === false) throw new Error(`decision ${type} is catalog-only`);
   const ordered = declaration.gateArms ? served : declaration.options.flatMap(option => {
@@ -27,6 +27,7 @@ export function projectDecision(type: RunDecisionType, served: readonly ServedOp
     type,
     title: extra.title ?? declaration.title,
     ...(extra.context === undefined ? {} : { context: extra.context }),
+    ...(extra.earlierRun === undefined ? {} : { earlierRun: extra.earlierRun }),
     ...(extra.strip === undefined ? {} : { strip: extra.strip }),
     ...(declaration.choiceLabel === undefined ? {} : { choiceLabel: declaration.choiceLabel }),
     options: ordered.map(option => {

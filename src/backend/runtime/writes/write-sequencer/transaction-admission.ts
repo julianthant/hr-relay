@@ -19,6 +19,7 @@ import { decideDurableIntent } from "../../policies/durable-intent.js";
 import type { recoverOwnIntent } from "./inline-write-recovery.js";
 import { validateSettledCheckpoint, type createSettledWriteReuse } from "./settled-write-reuse.js";
 import { parseMatchingProof, type createTransactionProbe } from "./transaction-probe.js";
+import { unresolvedSaveRefusal } from "./write-failure.js";
 import { settleProvedAbsence, type WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import type { createWriteSettlement } from "./write-settlement.js";
 
@@ -37,6 +38,7 @@ type CurrentPermanentKey = Readonly<{
   system: BrowserSystemId;
   key: string;
   protectedTransaction: boolean;
+  runId: string;
 }>;
 
 type CompletedAdmission = Readonly<{ state: "completed"; outcome: unknown }>;
@@ -47,7 +49,7 @@ function completed(outcome: unknown): CompletedAdmission {
 }
 
 export function requireCurrentPermanentKey(deps: Pick<AdmissionDeps, "authority">, input: CurrentPermanentKey): void {
-  const { commitContract, commitInput, system, key: currentKey, protectedTransaction } = input;
+  const { commitContract, commitInput, system, key: currentKey, protectedTransaction, runId } = input;
   const retired = commitContract.writeSafety.idempotency.retiredKeys;
   if (retired === undefined) return;
   const seen = new Set<string>([currentKey]);
@@ -63,7 +65,7 @@ export function requireCurrentPermanentKey(deps: Pick<AdmissionDeps, "authority"
     const intent = deps.authority.authority.writeIntents.findByPermanentKey(system, key);
     if (intent === undefined) continue;
     const digest = deriveIdempotencyKeyDigest(system, key);
-    throw new Error(
+    throw unresolvedSaveRefusal({ taskId: commitContract.id, runId }, [intent],
       `${commitContract.id} found immutable retired-key intent ${intent.writeIntentId} (${intent.status}) for `
       + `${idempotencyKeyDigestReference(digest, protectedTransaction)}; ${entry.reason}. Refusing before any probe, browser, fence, or click`,
     );
@@ -170,8 +172,9 @@ function assertOccurrenceConsent(deps: ReplayDeps, input: ReplayBinding, identit
   const { sourceBound, envelope } = input;
   const { system, businessKeyDigest, key, consent, repeatBindings } = identity;
   const siblings = deps.authority.authority.writeIntents.listByBusinessKey(system, businessKeyDigest);
-  if (siblings.some((intent) => intent.idempotencyKey !== key && (intent.status !== "committed" && intent.status !== "observed-present"))) {
-    throw new Error("business key has an unresolved write occurrence");
+  const unresolved = siblings.filter((intent) => intent.idempotencyKey !== key && intent.status !== "committed" && intent.status !== "observed-present");
+  if (unresolved.length > 0) {
+    throw unresolvedSaveRefusal({ taskId: input.commitContract.id, runId: envelope.runId }, unresolved, "business key has an unresolved write occurrence");
   }
   if (sourceBound !== undefined) {
     for (const intent of siblings) {
@@ -199,7 +202,7 @@ function refuseBlockingIntent(
   }
   if (decision.kind === "refuse-parked") {
     const existing = decision.record;
-    throw new Error(
+    throw unresolvedSaveRefusal({ taskId: input.commitContract.id, runId: input.envelope.runId }, [existing],
       `write intent ${existing.writeIntentId} for ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} is parked (`
       + `${existing.parkedCode}); stored detail is retained only in authority. `
       + "only the typed operator resolutions may release it",
@@ -372,7 +375,7 @@ export async function admitTransaction(deps: AdmissionDeps, ports: AdmissionPort
     }));
   }
   requireCurrentPermanentKey(deps, { commitContract, commitInput, system, key: naturalKey,
-    protectedTransaction: hasProtectedTransactionInput(context.run) });
+    protectedTransaction: hasProtectedTransactionInput(context.run), runId: envelope.runId });
   const ready = await decideExistingWrite(deps, ports, input, identity);
   if (ready.state === "completed") return ready;
   return admitStaging(deps, ports, input, { identity, ready });

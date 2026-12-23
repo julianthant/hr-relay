@@ -198,6 +198,7 @@
   {"code":"DUO_SETUP_STOP_FAILED","text":"The previous setup browser did not stop. Select Reopen to try again.","parameterKeys":[]},
   {"code":"DUO_SIGNING_SOURCE_REQUIRED","text":"Relay couldn't access Duo setup. Check Settings.","parameterKeys":[]},
   {"code":"DUO_TERMINAL_REFUSAL","text":"Duo refused the sign-in. Run again; if it repeats, check Fast Duo.","parameterKeys":[]},
+  {"code":"EARLIER_SAVE_UNRESOLVED","text":"An earlier run may already have saved this record.","parameterKeys":[]},
   {"code":"EMPLID_NOT_RECOGNIZED","text":"UCPath did not recognize the employee ID. Check the document.","parameterKeys":[]},
   {"code":"EMPLOYEE_ID_ABSENT","text":"The separation document has no Employee ID.","parameterKeys":[]},
   {"code":"EMPLOYEE_ID_NO_MATCH","text":"No UCPath person matches the Employee ID on the separation document.","parameterKeys":[]},
