@@ -11,9 +11,8 @@ import type { SettingsNavigation } from "./settings.js";
 
 type Editor = ReturnType<typeof useEditableSettings>;
 
-export function useSettingsAccess() {
-  const access = useContext(DashboardAccessContext);
-  return { sample: access === "sample", id: access === "unavailable" ? ENVIRONMENT_NOTICE_ID : undefined };
+export function useAccessNoticeId(): string | undefined {
+  return useContext(DashboardAccessContext) === "unavailable" ? ENVIRONMENT_NOTICE_ID : undefined;
 }
 
 function useBeforeUnload(hasDirtyDraft: boolean): void {

@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 import { act, createElement, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, it, vi } from 'vitest';
-import { PageTagContext } from '../../../../../src/dashboard/ds/primitives/page-notice-model.js';
-import { ReadOnlyTag, ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
+import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
 import type { DashboardClient } from '../../../../../src/dashboard/client/index.js';
 import { DashboardAccessContext } from '../../../../../src/dashboard/state/client-context-model.js';
 import { DashboardClientProvider } from '../../../../../src/dashboard/state/client-context.js';
@@ -68,8 +67,7 @@ async function renderLibrary(client: DashboardClient, access: 'installed' | 'sam
   const page = createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(RouteHost, null, createElement(SheetsV2))));
   await act(async () => root?.render(createElement(DashboardClientProvider, { client: { ...client, dailyRecords: async query => dailyRecordsFixture(query) },
     children: createElement(ServedClockContext.Provider, { value: createServedClock('2026-12-21T20:00:00Z') },
-      createElement(DashboardAccessContext.Provider, { value: access },
-        createElement(PageTagContext.Provider, { value: access === 'sample' && createElement(ReadOnlyTag) }, page))) })));
+      createElement(DashboardAccessContext.Provider, { value: access }, page)) })));
 }
 
 async function openLibrary(access: 'installed' | 'sample' = 'installed') {
@@ -148,13 +146,12 @@ it('discards an unchanged import draft without a question', async () => {
   assert.equal(draftName() === null, true);
 });
 
-it('shows one Read-only tag beside the title of an open spreadsheet', async () => {
+it('shows the title of an open sample spreadsheet with no read-only tag', async () => {
   await openLibrary('sample');
   await click(host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]'));
   const heading = host.querySelector('[data-sheet] header');
-  assert.match(heading?.textContent ?? '', /^Onboarding list\.xlsxRead-only/u);
-  assert.equal(host.querySelectorAll('[aria-label="Read-only"]').length, 1);
-  assert.doesNotMatch(host.textContent ?? '', /Sample dashboard is read-only/u);
+  assert.match(heading?.textContent ?? '', /^Onboarding list\.xlsx/u);
+  assert.doesNotMatch(host.textContent ?? '', /read-only/iu);
 });
 
 it('keeps the column names of a read-only spreadsheet behind the count', async () => {

@@ -114,14 +114,10 @@ async function openSection(section = "Account", target = '[aria-label="Edit time
   await vi.waitFor(() => assert.ok(settingsContent().querySelector(target)));
 }
 
-function assertReadOnlyTag(title: string): void {
-  const tags = settingsContent().querySelectorAll<HTMLElement>('[aria-label="Read-only"]');
-  assert.equal(tags.length, 1, "each page shows one tag");
-  const [tag] = tags;
-  assert.equal(tag?.textContent, "Read-only");
-  assert.equal(tag?.tabIndex, 0, "the tooltip opens from the keyboard");
-  assert.equal(tag?.previousElementSibling?.textContent, title, "the tag is beside the page title");
-  assert.doesNotMatch(settingsContent().textContent ?? "", /Sample dashboard is read-only/u);
+function assertNoSampleNotice(title: string): void {
+  const text = settingsContent().textContent ?? "";
+  assert.match(text, new RegExp(title, "u"));
+  assert.doesNotMatch(text, /Read-only|Sample dashboard is read-only/u);
 }
 
 function assertAccessNotice(shown: boolean): void {
@@ -131,12 +127,11 @@ function assertAccessNotice(shown: boolean): void {
   if (reason !== null) assert.match(document.getElementById(reason)?.textContent ?? "", /Dashboard environment is unavailable\./u);
   const count = (node: Element | null) => node?.textContent?.match(/Dashboard environment is unavailable\./gu)?.length ?? 0;
   assert.equal(count(document.body) - count(document.querySelector("#hub-shell-assistant")), shown ? 1 : 0);
-  assert.equal(content.querySelectorAll('[aria-label="Read-only"]').length, 0, "only a sample shows the tag");
 }
 
 it("keeps General and Account controls read-only from keyboard navigation in a sample", async () => {
   const { effects, popup } = await openSettings(async () => ({ ...INSTALLED, scenario: "everyday" }));
-  assertReadOnlyTag("General");
+  assertNoSampleNotice("General");
   const fullAccess = control('[data-settings-path="assistant.fullAccess"] input');
   assert.ok(fullAccess.matches(":disabled"));
   assert.match(fullAccess.closest(".ds-switch-row")?.textContent ?? "", /Full access/u);
@@ -149,7 +144,7 @@ it("keeps General and Account controls read-only from keyboard navigation in a s
   await activate(path);
   await activate(button("Connect"));
   await openSection();
-  assertReadOnlyTag("Account");
+  assertNoSampleNotice("Account");
   for (const removed of ["Edit name", "Edit initials", "Edit username", "Change Relay password"]) {
     assert.equal(settingsContent().querySelector(`[aria-label="${removed}"]`) === null, true);
   }

@@ -4,7 +4,7 @@ import { SettingsSectionSkeleton } from "../settings-loading.js";
 import { Fragment } from "react";
 import { Server } from "lucide-react";
 import { Form } from "@heroui/react";
-import { Badge, BodySection, FormGroup, PageHeading, Panel, PanelBody, PanelHeader, ResultRow, Spinner, Notice, FailureNotice } from "../../../ds/ui.js";
+import { BodySection, FormGroup, PageHeading, Panel, PanelBody, PanelHeader, ResultRow, Spinner, Notice, FailureNotice } from "../../../ds/ui.js";
 import { dsIcon, dsText } from "../../../ds/theme/tokens.js";
 import { cn } from "../../../lib/class-names.js";
 import type { useEditableSettings } from "./settings-editor-model.js";
@@ -63,7 +63,7 @@ export function SettingsAuthoritySection({ editor, sectionId, profileName, embed
   if (editor.editor.state !== "loaded") return <Spinner label="Reading settings authorities" />;
   if (sectionId !== "runtime-isolation") throw new Error("settings-authority-section-unknown");
   const document = editor.editor.document;
-  return <Panel className="settings-page-panel"><PanelHeader title="Paths" headingLevel={2} meta={<Badge>Read-only</Badge>} icon={<Server aria-hidden className={dsIcon.lg} />} />
+  return <Panel className="settings-page-panel"><PanelHeader title="Paths" headingLevel={2} icon={<Server aria-hidden className={dsIcon.lg} />} />
     <PanelBody className="settings-page-body">
       <div className="settings-section-stack">
         {groupDeploymentFacts(document.deployment).map(group => <section key={group.label} className="settings-group"><h3 className={cn(dsText.title, "mb-[var(--ds-space-cozy)] font-medium")}>{group.label}</h3><div className="settings-group-rows">

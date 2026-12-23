@@ -111,7 +111,7 @@ it("keeps queue and notification navigation local in a sample with all writes bl
   assert.ok(pause);
   assert.ok(pause.disabled);
   await click(pause);
-  assert.equal(document.querySelectorAll('[aria-label="Read-only"]').length, 1);
+  assert.doesNotMatch(document.querySelector('[aria-label="Queue header"]')?.textContent ?? "", /Read-only/u);
   const bell = document.querySelector<HTMLButtonElement>('button[aria-label="Notifications, 1 unread"]');
   assert.ok(bell);
   await click(bell);
@@ -145,7 +145,6 @@ it("leaves queue controls blocked until an installed environment recovers", asyn
   await act(async () => pending.reject(new DashboardClientError({ kind: "network", message: "Synthetic environment failure" })));
   assert.ok(pause().disabled);
   assert.equal(sentences(), 1);
-  assert.equal(document.querySelectorAll('[aria-label="Read-only"]').length, 0);
   const alert = [...document.querySelectorAll('[role="alert"]')].find(node => node.textContent?.includes("Dashboard environment is unavailable."));
   assert.ok(alert);
   const retry = alert.querySelector<HTMLButtonElement>("button");
@@ -153,7 +152,6 @@ it("leaves queue controls blocked until an installed environment recovers", asyn
   await click(retry);
   await vi.waitFor(() => assert.equal(pause().disabled, false));
   assert.equal(sentences(), 0);
-  assert.equal(document.querySelectorAll('[aria-label="Read-only"]').length, 0);
   await click(pause());
   await vi.waitFor(() => assert.ok(writes.some(path => path.includes("command"))));
 });

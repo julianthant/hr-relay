@@ -75,10 +75,9 @@ function UnavailableWorkflow({ reason, onClose, reportRef }: { reason: string; o
 function focusOpened(event: Event, isRerun: boolean, returning: boolean): void {
   const dialog = event.currentTarget;
   if (!(dialog instanceof HTMLElement)) return;
-  const ask = returning ? dialog.querySelector<HTMLElement>("[data-ask-assistant]") : null;
-  if (ask === null && !isRerun) return;
+  if (!returning && !isRerun) return;
   event.preventDefault();
-  (ask ?? dialog).focus({ preventScroll: true });
+  dialog.focus({ preventScroll: true });
 }
 
 function handleCloseFocus(event: Event, current: { hidden: boolean; focus: (() => void) | undefined; onCloseAutoFocus: ((event: Event) => void) | undefined }): void {
