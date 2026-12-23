@@ -191,9 +191,9 @@ it('opens a spreadsheet with formulas for reading only, with one row of controls
     cell.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   });
   assert.deepEqual(controls(), ['Search this sheet', 'Copy', 'Worksheet', 'Columns 1 of 1']);
-  assert.equal(host.querySelector('[role="grid"] :is(input, textarea, [contenteditable])'), null);
+  assert.equal(host.querySelector('[role="grid"] :is(input, textarea, [contenteditable])') === null, true);
   await click(host.querySelector<HTMLElement>('aside[aria-label="Columns"] h3 button'));
-  assert.equal(host.querySelector('button[data-mapping-field]'), null);
+  assert.equal(host.querySelector('button[data-mapping-field]') === null, true);
   assert.equal(save.mock.calls.length + copyMapping.mock.calls.length, 0);
 });
 
@@ -217,7 +217,7 @@ it('puts the worksheet choice beside the search in the editable view and leaves 
   await click(button('Spreadsheets'));
   await click(host.querySelector<HTMLElement>('li[aria-label="Imported contacts.xlsx"]'));
   await vi.waitFor(() => assert.ok(host.querySelector('section[aria-label="Preview"]')));
-  assert.equal(host.querySelector('button[aria-label="Worksheet"]'), null);
+  assert.equal(host.querySelector('button[aria-label="Worksheet"]') === null, true);
 });
 
 it('caps a long menu at 280px and scrolls the rest', async () => {

@@ -11,3 +11,13 @@ export function leaveWorksheetList(from: HTMLElement, leave: () => void) {
   const preventScroll = document.documentElement.dataset.hubInput === 'pointer';
   view?.querySelector<HTMLElement>('button[aria-label="Worksheet"]')?.focus({ preventScroll });
 }
+
+export const TOOLBAR_TRACKS = {
+  readOnly: ['grid-cols-[minmax(0,1fr)_auto]', 'grid-cols-[minmax(0,1fr)_280px_auto] @max-[640px]:grid-cols-[minmax(0,1fr)_auto]'],
+  panel: ['grid-cols-[minmax(0,1fr)]', 'grid-cols-[minmax(0,1fr)_304px] @max-[640px]:grid-cols-[minmax(0,1fr)]'],
+} as const;
+
+export function keepPanelFocus(button: HTMLButtonElement | null) {
+  const heading = button?.closest('aside')?.querySelector<HTMLElement>('h3');
+  return () => { if (button !== null && document.activeElement === button) heading?.focus(); };
+}

@@ -294,7 +294,7 @@ it("opens from the floating button over an open sheet and sends the rows selecte
   const closed = () => panel.hidden;
   assert.equal(closed(), true);
   const sheet = () => mounted.host.querySelector('section[aria-label="Spreadsheets"]');
-  assert.equal(sheet()?.querySelector("[data-assistant-launcher]"), null, "the sheet has no Assistant button of its own");
+  assert.ok(sheet()?.querySelector("[data-assistant-launcher]") === null, "the sheet has no Assistant button of its own");
   const launcher = mounted.host.querySelector<HTMLButtonElement>("button.assistant-launcher");
   const captured = () => panel.querySelector("[data-worksheet-scope]")?.textContent;
   await clickElement(launcher);
