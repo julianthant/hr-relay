@@ -14,7 +14,7 @@ import { TaskError } from "../../../../workflow-kit/errors.js";
 import { readRunCheckpoint } from "../../../storage/sqlite/run-continuation.js";
 import { currentBuildId } from "../../build-id.js";
 import { RunCancellationRequestedError } from "../../execution/run-execution-outcome.js";
-import { refuseOpenSubjectWrite, refuseStoredAbsence } from "./write-fence.js";
+import { refuseOpenSubjectWrite, refuseStoredAbsence } from "./open-subject-write.js";
 import { requestedParkedWriteRecheck, unresolvedSaveRefusal, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { decideDurableIntent } from "../../policies/durable-intent.js";
 import type { recoverOwnIntent } from "./inline-write-recovery.js";

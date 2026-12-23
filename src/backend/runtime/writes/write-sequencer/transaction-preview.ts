@@ -13,7 +13,7 @@ import type { AnyTask, BrowserDriver } from "../../../../workflow-kit/task.js";
 import { descriptorRuntimeNodes } from "../../../../workflow-kit/workflow.js";
 import type { z } from "zod";
 import { rethrowIfOwnerLost } from "../../../runs/lifecycle/run-record-service.js";
-import { refuseOpenSubjectWrite } from "./write-fence.js";
+import { refuseOpenSubjectWrite } from "./open-subject-write.js";
 import { unresolvedSaveRefusal, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import type { RuntimeProbeVerdict } from "../idempotency-probe.js";
 import { parseMatchingProof, type createTransactionProbe, indeterminateProbeError } from "./transaction-probe.js";
