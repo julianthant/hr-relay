@@ -2,9 +2,9 @@ import { z } from "zod";
 import { NegativeSettlementPolicySchema, probeVerdictSchema } from "../../rules/write-safety/write-safety-primitives.js";
 import type { JsonValue } from "../../rules/validation/canonical-json.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
-import { CompetingWriteSchema, OneOpenWriteSchema, RuntimeFunctionSchema, type CompetingWrite, type OneOpenWrite } from "./competing-write.js";
+import { CompetingWriteSchema, OneOpenWriteSchema, RuntimeFunctionSchema, type EarlierWriteEvidence } from "./competing-write.js";
 import { ErrorCatalogCodeSchema, type ErrorCatalogCode } from "../failures/error-catalog.js";
-import { BrowserSystemIdSchema, TaskIdSchema } from "../../rules/identity/ids.js";
+import { BrowserSystemIdSchema, TaskIdSchema, type NodeId } from "../../rules/identity/ids.js";
 
 type IsAny<Value> = 0 extends (1 & Value) ? true : false;
 export type CanonicalJsonSchema<Schema extends z.ZodType> =
@@ -63,7 +63,7 @@ export interface Idempotency<Input extends z.ZodType> {
   readonly probe: ReadTaskReference;
   readonly key: (input: z.output<Input>) => string;
   readonly repeat?: "forbidden";
-  readonly oneOpenWrite?: OneOpenWrite<z.output<Input>>;
+  readonly oneOpenWrite?: Readonly<{ sourceNode: NodeId; mayBeSameSubject: (input: z.output<Input>, earlier: EarlierWriteEvidence) => boolean }>;
   readonly retiredKeys?: Array<Readonly<{
     key: (input: z.output<Input>) => string;
     reason: string;
@@ -99,7 +99,13 @@ export interface WriteSafety<
     membership: "complete-and-stable";
     identify: (proof: z.output<Proof>) => SavedRecordIdentity;
     observations?: readonly SavedObservationSource[];
-    competingWrite?: CompetingWrite<z.output<Input>, z.output<Proof>>;
+    competingWrite?: Readonly<{
+      sourceNode: NodeId;
+      businessKeyPrefix: (proof: z.output<Proof>) => string;
+      matches: (input: z.output<Input>, proof: z.output<Proof>) => boolean;
+      missingSource: string;
+      conflict: string;
+    }>;
   }>;
   readonly currentPresence?: Readonly<{
     scope: "every-reuse" | "prior-run";

@@ -13,8 +13,8 @@ const world = createOnboardingWriteWorld();
 afterEach(world.cleanup);
 type Harness = Awaited<ReturnType<typeof world.harness>>;
 const submits = (h: Harness) => h.hire.events.filter(event => event === "commit:hire").length;
-const failureCode = (run: Awaited<ReturnType<Harness["run"]>>) => run.lifecycle.state === "terminal" && "failure" in run.lifecycle.outcome
-  ? run.lifecycle.outcome.failure.code : run.lifecycle.state;
+const failureCodes = (h: Harness, run: Awaited<ReturnType<Harness["run"]>>) =>
+  h.database.authority.failures.listByRun(run.envelope.runId).map(({ code }) => code);
 const corrected = (h: Harness) => ({ ...h.example, hirePosition: "87654321" });
 const concurrentEmplId = EidSchema.parse("10000001");
 
@@ -36,7 +36,7 @@ describe("one hire Submit per person", () => {
     await h.run();
     const second = await h.run(false, corrected(h));
     assert.equal(submits(h), 1);
-    assert.equal(failureCode(second), "EARLIER_SAVE_UNRESOLVED");
+    assert.deepEqual(failureCodes(h, second), ["EARLIER_SAVE_UNRESOLVED"]);
   });
 
   it("refuses a concurrent hire of the person while a new hire Submit is unresolved", async () => {
@@ -44,7 +44,7 @@ describe("one hire Submit per person", () => {
     await h.run();
     const second = await h.run(false, { ...corrected(h), concurrentEmplId });
     assert.equal(submits(h), 1);
-    assert.equal(failureCode(second), "EARLIER_SAVE_UNRESOLVED");
+    assert.deepEqual(failureCodes(h, second), ["EARLIER_SAVE_UNRESOLVED"]);
   });
 
   it("refuses while an earlier save of the person may be tried again", async () => {
@@ -73,6 +73,6 @@ describe("one hire Submit per person", () => {
     } });
     const outer = await h.run();
     assert.equal(submits(h), 1);
-    assert.equal(failureCode(outer), "EARLIER_SAVE_UNRESOLVED");
+    assert.deepEqual(failureCodes(h, outer), ["EARLIER_SAVE_UNRESOLVED"]);
   });
 });

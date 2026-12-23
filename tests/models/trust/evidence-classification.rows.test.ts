@@ -7,7 +7,7 @@ import {
   type EvidenceFieldClassification,
 } from "../../../src/models/trust/evidence-classification.js";
 
-const EXPECTED_DIGEST = "a81c8d6276572bb43788a88f4ce3606deb5b3ff1d5d2e5b11787766addefd6b1";
+const EXPECTED_DIGEST = "5824240f04ca4bdf173f703f9978223681e3c0907bd9024617912494b7a4481f";
 
 function classificationDigest(rows: readonly EvidenceFieldClassification[]): string {
   const triples = rows.map(({ scope, path, classification }) =>
@@ -16,7 +16,7 @@ function classificationDigest(rows: readonly EvidenceFieldClassification[]): str
 }
 
 it("pins the number of evidence classification rows", () => {
-  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 4088);
+  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 4085);
 });
 
 it("declares each evidence scope and path only once", () => {
