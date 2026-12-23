@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 let openModalCount = 0;
 let openLayerCount = 0;
@@ -69,4 +69,18 @@ export function isCutOff(element: Element | null): boolean {
   return [element, ...element.querySelectorAll("*")].some(part => part.clientWidth > 1
     && getComputedStyle(part).overflowX !== "visible"
     && (part.scrollWidth > part.clientWidth || part.scrollHeight > part.clientHeight + 1));
+}
+
+export function handleSearchMenuKey(event: ReactKeyboardEvent<HTMLElement>, search: HTMLInputElement | null, close: () => void): void {
+  if (search === null) return;
+  if (event.key === "Escape" && event.target === search) {
+    event.preventDefault();
+    event.stopPropagation();
+    close();
+    return;
+  }
+  if (event.key !== "ArrowUp" || event.target !== event.currentTarget.querySelector('[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]')) return;
+  event.preventDefault();
+  event.stopPropagation();
+  search.focus();
 }

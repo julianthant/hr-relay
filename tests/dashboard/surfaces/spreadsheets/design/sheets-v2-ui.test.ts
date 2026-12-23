@@ -6,7 +6,7 @@ import { afterEach, beforeEach, it, vi } from 'vitest';
 import { TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
 import { SheetDialog } from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2-dialogs.js';
 import type { Sheet } from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2-model.js';
-import { TagsFit, V2Button } from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2-ui.js';
+import { TagsFit, V2Button, WorksheetPicker } from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2-ui.js';
 
 const sheet: Sheet = {
   id: 'planning', name: 'Planning.xlsx', pinned: false, sharePoint: null, version: 1,
@@ -76,4 +76,28 @@ it('fits tags before overflow, lists every tag in the tooltip and keeps the foll
   const tooltip = document.getElementById(overflow.getAttribute('aria-describedby') ?? '');
   assert.equal(tooltip?.getAttribute('role'), 'tooltip');
   assert.equal(tooltip?.textContent, 'OnboardingAutumnReview');
+});
+
+it.each([
+  [7, false],
+  [8, true],
+])('shows %i worksheets with their counts and the chosen one checked, with a find field: %s', async (count, find) => {
+  const items = Array.from({ length: count }, (_, index) => ({ name: `Sheet${index + 1}`, matched: index }));
+  await render(createElement(WorksheetPicker, { items, current: 'Sheet2', onSelect: vi.fn(), total: 9 }));
+  await act(async () => host.querySelector<HTMLElement>('button[aria-label="Worksheet"]')?.click());
+  const rows = [...document.body.querySelectorAll('[role="menu"][aria-label="Worksheets"] [role="menuitemradio"]')];
+  assert.deepEqual(rows.map(row => row.textContent), items.map(item => `${item.name}${item.matched} of 9`));
+  assert.deepEqual(rows.filter(row => row.getAttribute('aria-checked') === 'true').map(row => row.textContent), ['Sheet21 of 9']);
+  assert.equal(document.body.querySelector('input[aria-label="Find a worksheet"]') !== null, find);
+});
+
+it('moves from the first worksheet to the last with Arrow up when there is no find field', async () => {
+  const items = ['Sheet1', 'Sheet2', 'Sheet3'].map(name => ({ name, matched: 1 }));
+  await render(createElement(WorksheetPicker, { items, current: 'Sheet1', onSelect: vi.fn(), total: 1 }));
+  await act(async () => host.querySelector<HTMLElement>('button[aria-label="Worksheet"]')?.click());
+  const rows = [...document.body.querySelectorAll<HTMLElement>('[role="menu"][aria-label="Worksheets"] [role="menuitemradio"]')];
+  assert.equal(rows.length, 3);
+  await act(async () => rows[0].focus());
+  await act(async () => rows[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })));
+  await vi.waitFor(() => assert.equal(document.activeElement?.textContent, 'Sheet31 of 1'));
 });

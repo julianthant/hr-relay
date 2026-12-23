@@ -206,7 +206,6 @@
   /* TYPE — a seven-step scale. Half-pixel drift is what makes twenty
    surfaces look like twenty products. These are the only sizes. */
   --ds-font-sans: var(--font-sans);
-  --ds-font-mono: var(--font-data);
   --ds-font-title: "Relay Title", var(--font-sans);
   --ds-font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 
@@ -1869,10 +1868,8 @@ body { cursor: default; }
   border-style: dashed;
 }
 
-/* Numeric columns must not jitter as values tick. */
 .ds-nums {
   font-variant-numeric: tabular-nums;
-  font-family: var(--ds-font-mono);
 }
 
 /* HeroUI calendar geometry; date fields share the surrounding control treatment. */
