@@ -55,9 +55,10 @@ it("offers a refresh for changed records and no action for a future day", () => 
   expect(failureText({ kind: "future" }, false)).toEqual({ sentence: "Choose dates through today (Pacific)." });
 });
 
-it("marks the first shortcut that matches and disables one that ends before the first covered day", () => {
+it("marks the first shortcut that matches and leaves out one that ends before the first covered day", () => {
   const shortcuts = dateShortcuts({ from: "2026-12-01", to: "2026-12-07" }, "2026-12-07", "2026-12-01");
   expect(shortcuts.filter(shortcut => shortcut.active).map(shortcut => shortcut.label)).toEqual(["Last 7 days"]);
-  expect(shortcuts.filter(shortcut => shortcut.disabled).map(shortcut => shortcut.label)).toEqual(["Last month"]);
-  expect(shortcuts.at(-1)).toMatchObject({ from: "2026-11-01", to: "2026-11-30" });
+  expect(shortcuts.map(shortcut => shortcut.label)).toEqual(["Today", "Yesterday", "Last 7 days", "Last 30 days", "This month"]);
+  expect(shortcuts[3]).toMatchObject({ from: "2026-11-08", to: "2026-12-07" });
+  expect(dateShortcuts({ from: "", to: "" }, "2026-12-07", "2026-11-01").at(-1)).toMatchObject({ from: "2026-11-01", to: "2026-11-30" });
 });

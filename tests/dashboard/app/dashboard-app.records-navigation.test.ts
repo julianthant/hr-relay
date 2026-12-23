@@ -29,24 +29,22 @@ function recordsTransport() {
   return createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
 }
 
-const datesTrigger = (host: HTMLElement) => host.querySelector<HTMLElement>('[aria-label^="Dates:"]');
-
-async function openDates(host: HTMLElement) {
-  const trigger = datesTrigger(host);
+async function chooseDates(host: HTMLElement, label: string) {
+  const trigger = host.querySelector<HTMLElement>('button[aria-label$=" Dates"]');
   if (!trigger) throw new Error("Missing dates");
-  if (trigger.getAttribute("aria-expanded") !== "true") await act(async () => trigger.click());
+  await act(async () => trigger.click());
+  const row = document.querySelector<HTMLElement>(`[role="menuitemradio"][aria-label="${label}"]`);
+  if (!row) throw new Error(`Missing ${label}`);
+  await act(async () => row.click());
 }
 
-async function chooseDay(label: string) {
+async function chooseFieldDay(host: HTMLElement, field: "from" | "to", label: string) {
+  const calendar = host.querySelectorAll<HTMLElement>('[role="group"][aria-label="Custom dates"] button')[field === "from" ? 0 : 1];
+  if (!calendar) throw new Error(`Missing ${field} calendar`);
+  await act(async () => calendar.click());
   const day = document.querySelector<HTMLElement>(`[role="button"][aria-label*="${label}, 2026"]`);
   if (!day) throw new Error(`Missing day ${label}`);
   await act(async () => day.click());
-}
-
-async function turnMonth(label: "Previous month" | "Next month") {
-  const control = document.querySelector<HTMLElement>(`[role="dialog"] [aria-label="${label}"]`);
-  if (!control) throw new Error(`Missing ${label}`);
-  await act(async () => control.click());
 }
 
 const coveredSinceOctober = (query: DailyRecordsQuery) => ({ ...dailyRecordsFixture(query), coverage: { firstDay: "2026-10-01", lastDay: "2026-12-21" } });
@@ -227,6 +225,7 @@ it("uses the run footer ID and workflow label on an unreadable first read", asyn
   try {
     const alert = () => host.querySelector('[aria-label="Daily records"] [role="alert"]')?.textContent;
     const picker = () => host.querySelector('[aria-label="Person Lookup Workflow"]');
+    expect(host.textContent).toContain("Loading records…");
     expect(host.querySelector('[aria-label="Loading records"]')).toBeTruthy();
     expect.soft(picker()).toBeTruthy();
     await act(async () => response.reject(RECORDS_UNREADABLE));
@@ -270,14 +269,11 @@ it("keeps a pending download, the second page and a date draft when Settings sea
     expect.soft(host.textContent).toContain("101–101 of 101");
     await act(async () => download.resolve({ filename: "daily-records.xlsx", bytes: new ArrayBuffer(1), mediaType: "application/octet-stream" }));
     expect.soft(click).toHaveBeenCalledTimes(1);
-    await openDates(host);
-    await turnMonth("Previous month");
-    await chooseDay("October 19");
-    await turnMonth("Next month");
-    await chooseDay("November 21");
+    const to = host.querySelector<HTMLInputElement>('input[name="to"]');
+    await chooseFieldDay(host, "to", "November 18");
     await editInput(search, "date");
     expect(view()?.settingsQuery).toBe("date");
-    expect(datesTrigger(host)?.textContent).toBe("Oct 19 – Nov 21, 2026");
+    expect(to?.value).toBe("2026-11-18");
     expect(host.textContent).toContain("Select up to 31 consecutive days in order.");
     expect(dailyRecords).toHaveBeenCalledTimes(2);
   } finally {
@@ -309,16 +305,14 @@ it.each(["linked", "chosen"] as const)("explains a %s future Records date withou
         monotonic.mockReturnValue(15 * 60_000);
         document.dispatchEvent(new Event("visibilitychange"));
       });
-      await openDates(host);
-      await chooseDay("December 21");
-      await chooseDay("December 22");
+      await chooseDates(host, "Custom date");
+      await chooseFieldDay(host, "to", "December 22");
     }
     const alert = () => host.querySelector('[aria-label="Daily records"] [role="alert"]');
     await vi.waitFor(() => expect(alert()?.textContent).toBe("Choose dates through today (Pacific)."));
     expect(alert()?.querySelector("button")).toBeNull();
     expect(dailyRecords).toHaveBeenCalledTimes(input === "linked" ? 1 : 2);
-    await openDates(host);
-    await act(async () => [...document.querySelectorAll<HTMLElement>("button:not([aria-label])")].find(button => button.textContent === "Today")?.click());
+    await chooseDates(host, "Today");
     await vi.waitFor(() => expect(dailyRecords.mock.lastCall?.[0]).toMatchObject({ from: "2026-12-21", to: "2026-12-21" }));
     expect(alert()).toBeNull();
   } finally {
@@ -331,8 +325,8 @@ it.each(["linked", "chosen"] as const)("explains a %s future Records date withou
 });
 
 it.each([
-  ["later start", "November 20", "November 21", "from"], ["earlier end", "November 19", "November 20", "to"],
-] as const)("keeps a range chosen with a %s and reads it once", async (_label, first, last, field) => {
+  ["later start", "from"], ["earlier end", "to"],
+] as const)("keeps a range chosen with a %s and reads it once", async (_label, field) => {
   const transport = recordsTransport();
   const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => coveredSinceOctober(query));
   const host = document.body.appendChild(document.createElement("div"));
@@ -341,9 +335,7 @@ it.each([
   const root = await mountSpreadsheets({ spreadsheetsView: "records", dailyRecords: selection }, { ...transport, dailyRecords }, host);
   try {
     await vi.waitFor(() => expect(dailyRecords).toHaveBeenCalledTimes(1));
-    await openDates(host);
-    await chooseDay(first);
-    await chooseDay(last);
+    await chooseFieldDay(host, field, "November 20");
     const changed = { ...selection, [field]: "2026-11-20" };
     await vi.waitFor(() => expect(view()?.dailyRecords).toEqual(changed));
     expect(dailyRecords).toHaveBeenCalledTimes(2);

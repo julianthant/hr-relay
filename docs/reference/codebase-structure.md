@@ -522,7 +522,7 @@ and `sheets-v2-focus-model.ts` owns focus and scroll when moving between the lib
 `daily-records-read.ts` owns the read lifetime, export state and failure text.
 `daily-records-today.ts` owns which day Today selects and its one follow-up read.
 `daily-records-model.ts` owns the view model, the scroll after a page change and the sideways-scroll check.
-`daily-records-presentation.ts` owns its date presets, person groups, count labels and evidence fields. The client reads
+`daily-records-presentation.ts` owns its date presets and custom-date rules, person groups, count labels and evidence fields. The client reads
 and downloads the selected population through `src/dashboard/client/queries/daily-records-queries.ts`.
 `sheets-v2-grid.tsx` renders the preview, handles grid interactions and owns the Columns side panel
 and field pickers.

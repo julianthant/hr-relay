@@ -1,39 +1,46 @@
+import type { Locator } from "@playwright/test";
 import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, saveStateFrame, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 
-const STORIES = [
-  { story: "run-panel/pick/long-values", mayBreak: "Department" },
-  { story: "run-panel/decision/pick-person", mayBreak: undefined },
-] as const;
+const STORIES = ["run-panel/pick/long-values", "run-panel/decision/pick-person"] as const;
 
-for (const viewport of DESKTOP_VIEWPORTS) for (const { story, mayBreak } of STORIES) {
-  test(`every value of ${story} stays in view at ${viewport.width}`, async ({ mount, page }) => {
+function readValues(group: Locator) {
+  return group.evaluate(element => {
+    const view = element.getBoundingClientRect();
+    const cut: string[] = [], split: string[] = [];
+    for (const cell of element.querySelectorAll<HTMLTableCellElement>("tr:not(:last-child) > :is(th, td):not(:first-child)")) {
+      const held = getComputedStyle(cell).position === "sticky";
+      element.scrollLeft = 0;
+      const name = cell.parentElement?.children[1].getBoundingClientRect().right ?? view.left;
+      const left = held ? view.left : name;
+      if (!held) element.scrollLeft = Math.max(0, cell.getBoundingClientRect().right - view.right);
+      const text = document.createRange();
+      text.selectNodeContents(cell);
+      const lines = [...text.getClientRects()];
+      if (lines.length === 0 || lines.some(line => line.left < left - 1 || line.right > view.right + 1)) cut.push(cell.textContent);
+      const node = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT).nextNode();
+      for (const word of (node?.textContent ?? "").matchAll(/\S+/gu)) {
+        if (node === null) break;
+        const range = document.createRange();
+        range.setStart(node, word.index);
+        range.setEnd(node, word.index + word[0].length);
+        if (new Set([...range.getClientRects()].map(line => line.top)).size > 1) split.push(word[0]);
+      }
+    }
+    element.scrollLeft = 0;
+    return { cut, split };
+  });
+}
+
+for (const viewport of DESKTOP_VIEWPORTS) for (const story of STORIES) {
+  test(`every value of ${story} can be read beside the name at ${viewport.width}`, async ({ mount, page }) => {
     await page.setViewportSize(viewport);
     await mount(story);
     const group = page.getByRole("radiogroup", { name: "Search results" });
     await expect(group.getByRole("radio")).toHaveCount(4);
-    const { cut, split } = await group.evaluate((element, column) => {
-      const view = element.getBoundingClientRect();
-      const lines = (node: Node, start: number, end: number) => {
-        const range = document.createRange();
-        range.setStart(node, start);
-        range.setEnd(node, end);
-        return [...range.getClientRects()];
-      };
-      const cut: string[] = [], split: string[] = [];
-      const labels = [...element.querySelectorAll("th")].map(cell => cell.textContent);
-      for (const cell of element.querySelectorAll<HTMLTableCellElement>("th:not(:first-child), td:not(:first-child)")) {
-        const box = cell.getBoundingClientRect(), text = cell.textContent ?? "";
-        const node = cell.firstChild;
-        const boxes = node instanceof Text ? lines(node, 0, node.length) : [...cell.children].map(child => child.getBoundingClientRect());
-        if (boxes.some(line => line.left < Math.max(view.left, box.left) - 1 || line.right > Math.min(view.right, box.right) + 1)) cut.push(text);
-        if (!(node instanceof Text) || labels[cell.cellIndex] === column) continue;
-        for (const word of text.matchAll(/\S+/gu)) if (new Set(lines(node, word.index, word.index + word[0].length).map(line => line.top)).size > 1) split.push(word[0]);
-      }
-      return { cut, split };
-    }, mayBreak);
-    expect(cut, "values outside the table or their cell").toEqual([]);
-    expect(split, "words broken where they must stay whole").toEqual([]);
+    const { cut, split } = await readValues(group);
+    expect(cut, "values that never fit beside the held columns").toEqual([]);
+    expect(split, "words broken over two lines").toEqual([]);
     await saveStateFrame(page, story, viewport.width);
   });
 }

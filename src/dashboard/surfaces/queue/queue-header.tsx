@@ -47,7 +47,7 @@ type SortProps = Readonly<{ sort: QueueSortKey; order: QueueOrder; onSort: (next
 function SortMenu({ sort, order, onSort }: SortProps) {
   return <DropdownMenuSub>
     <DropdownMenuSubTrigger><ArrowDownUp aria-hidden />Sort by<span className="queue-options-value">{ORDERS.find(entry => entry.key === order)?.label}</span></DropdownMenuSubTrigger>
-    <DropdownMenuSubContent aria-label="Sort by" className="queue-options-sub w-[260px]">
+    <DropdownMenuSubContent aria-label="Sort by" className="queue-options-sub">
       <DropdownMenuRadioGroup value={order} onValueChange={value => {
         const next = value as QueueOrder;
         onSort(sort === "attention" ? "attention" : next, next);
@@ -62,7 +62,7 @@ function StatusMenu({ active, counts, onFilter }: Readonly<{ active: readonly St
   const count = (status: StatusBucket) => status === "all" ? totalCount(counts) : status === "needsYou" ? needsYouCount(counts) : statusCount(counts, status);
   return <DropdownMenuSub>
     <DropdownMenuSubTrigger><ListFilter aria-hidden />Status<span className="queue-options-value">{statusFilterValue(active, queueStatusFilterLabel)}</span></DropdownMenuSubTrigger>
-    <DropdownMenuSubContent aria-label="Filter by status" className="queue-options-sub w-[280px]">
+    <DropdownMenuSubContent aria-label="Filter by status" className="queue-options-sub">
       {QUEUE_STATUS_FILTER_GROUPS.map((group, index) => <DropdownMenuGroup key={group.label ?? 'all'}>
         {index > 0 && <DropdownMenuSeparator />}{group.label !== undefined && <DropdownMenuLabel>{group.label}</DropdownMenuLabel>}
         {shownStatuses(group.statuses, active, count).map(status => <DropdownMenuCheckboxItem key={status} closeOnClick={false} checked={active.includes(status)}
@@ -77,7 +77,7 @@ function StatusMenu({ active, counts, onFilter }: Readonly<{ active: readonly St
 function AttentionToggle({ sort, order, onSort }: SortProps) {
   const on = sort === "attention";
   return <DropdownMenuCheckboxItem closeOnClick={false} className="queue-options-toggle" checked={on} onCheckedChange={checked => onSort(checked ? "attention" : order, order)}>
-    <DropdownMenuItemCopy title="Attention first" description="Needs you and failures on top" />
+    <DropdownMenuItemCopy title="Attention first" />
     <span aria-hidden className="ds-switch-row queue-options-switch"><span className={cn("ds-switch-control inline-flex items-center rounded-full", on && "ds-switch-control-checked")}><span className={cn("ds-switch-thumb rounded-full", on && "ds-switch-thumb-checked")} /></span></span>
   </DropdownMenuCheckboxItem>;
 }

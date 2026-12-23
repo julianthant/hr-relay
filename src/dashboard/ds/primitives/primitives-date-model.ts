@@ -12,7 +12,6 @@ export type DateCalendarOptions = {
   triggerLabel?: string; footer?: ReactNode | ((choose: (value: string) => void) => ReactNode); onOpenChange?: (open: boolean) => void;
 };
 export type DateRangeLabels = { from?: string; to?: string; group?: string };
-export type DateShortcut = { label: string; active: boolean; disabled: boolean; onSelect: () => void };
 
 export type DateBounds = { min?: string; max?: string };
 
