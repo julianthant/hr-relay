@@ -16,7 +16,7 @@ import { ReviewSourcePreview } from "./review-source-preview.js";
 import { reviewPageChange, type RecordReviewActions, type RecordReviewCard, type RecordReviewProps } from "./review-record-model.js";
 
 function ReviewUnavailable() {
-  return <FailureNotice sentence="Review unavailable. Reload the page." />;
+  return <FailureNotice empty sentence="Review unavailable. Reload the page." />;
 }
 
 function ReviewReadFailed({ refusal, onReread }: { refusal?: string; onReread: () => void }) {
@@ -47,7 +47,7 @@ export function RunReview({ selection, focus }: { selection: LogSelection; focus
   const missing = focus !== undefined && cards !== undefined
     && (focus.runId !== selection.row.runId || !cards.some(card => card.record.id === focus.recordId));
   if (resource.page !== undefined && resource.page.ocr === undefined) return <ReviewUnavailable />;
-  if (missing) return <FailureNotice sentence="Record unavailable in this review." />;
+  if (missing) return <FailureNotice empty sentence="Record unavailable in this review." />;
   if (cards === undefined) return resource.state === "failed" ? <ReviewReadFailed refusal={resource.refusal} onReread={resource.reread} /> : <LogSkeleton />;
   const { discarded } = resource;
   const approval = approvalSummary(resource.page?.ocr, resource.includes);
