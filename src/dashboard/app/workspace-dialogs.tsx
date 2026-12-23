@@ -27,10 +27,12 @@ function LaunchDialog({ workspace, duoNotSetUp, duoKeys }: DialogsProps) {
       panelWorkflowId={aside.panelWorkflowId}
       actorId={boot.actor.id}
       onApplied={workflowId => navigation.leaveSettings(() => {
-        if (workflow.activate(workflowId)) setRoute(routeForStartedRun(routeRef.current));
+        if (!workflow.activate(workflowId)) return;
+        const next = routeForStartedRun(routeRef.current);
+        setRoute({ ...next, view: { ...next.view, workflow: workflowId } });
       })}
       onOpenIntake={(workflowId, intake) => {
-        if (workflow.activate(workflowId)) setRoute({ ...route, intake });
+        if (workflow.activate(workflowId)) setRoute({ ...route, intake, view: { ...route.view, workflow: workflowId } });
       }}
     /></Suspense></RunAssistantContext.Provider>
   </PanelBoundary>;

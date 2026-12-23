@@ -11,7 +11,7 @@ Installation admission owns the active storage roots. None of these authorities 
 | Wall time, monotonic elapsed time, local dates, and fiscal years | `src/rules/time/clock.ts` |
 | Configuration grammar and defaults | `src/models/config/schema.ts` |
 | Route keys, endpoint schemas and path fields | `src/models/config/config-fields.ts` |
-| Settings membership and source classification | `src/models/config/catalog.ts` |
+| Settings membership and source classification | `src/models/config/catalog-rows.ts` defines the rows. `src/models/config/catalog.ts` validates them. |
 | Settings resolution, provenance, and fingerprint | `src/backend/app/config/resolve.ts` |
 | Filesystem defaults | `src/backend/app/config/runtime-paths.ts` |
 | Saved settings, command and audit authentication | `src/backend/storage/sqlite/settings-storage.ts` |
