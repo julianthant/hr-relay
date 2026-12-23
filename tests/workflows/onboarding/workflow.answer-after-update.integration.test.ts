@@ -3,7 +3,7 @@ import { afterAll, afterEach, describe, it, vi } from "vitest";
 import * as buildId from "../../../src/backend/runtime/build-id.js";
 import type { RunStateFact } from "../../../src/backend/storage/sqlite/run-state-facts.js";
 import { SearchPersonMatchOutputSchema } from "../../../src/models/systems/ucpath/search-person-match.js";
-import { FingerprintSchema, GateIdSchema } from "../../../src/rules/identity/ids.js";
+import { FingerprintSchema, GateIdSchema, IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import { evaluateWriteResolutionBinding } from "../../../src/backend/runtime/writes/write-resolution-binding.js";
 import type { TimelineEventRecord } from "../../../src/models/events/timeline.js";
 import { createOnboardingRunWorld } from "../../support/helpers/backend/onboarding-run-world.js";
@@ -75,9 +75,9 @@ async function assertStaysParked({ h, root, runId, intent, answer, assertUntouch
 function openedReview(events: readonly TimelineEventRecord[]): TimelineEventRecord {
   for (const row of events) {
     if (row.payload.kind !== "span" || row.payload.event.t !== "run.queued") continue;
-    const { ts, workflow, runId, attempt, traceId, spanPath } = row.payload.event;
+    const { ts, workflow, pid, runId, attempt, traceId, spanPath } = row.payload.event;
     return { ...row, payload: { ...row.payload,
-      event: { t: "gate.opened", ts, workflow, runId, attempt, traceId, spanPath, gate: GateIdSchema.parse("hire-review") } } };
+      event: { t: "gate.opened", ts, workflow, pid, runId, attempt, traceId, spanPath, gate: GateIdSchema.parse("hire-review") } } };
   }
   throw new Error("Expected the queued run event");
 }
@@ -176,7 +176,7 @@ const alteredRecords: { label: string; change: (fact: Finished) => Finished | un
   { label: "is missing", change: () => undefined },
   { label: "belongs to another run", change: fact => ({ ...fact, execution: `other-trace/${fact.execution.split("/").at(-1)}` }) },
   { label: "belongs to another gate", change: fact => ({ ...fact, execution: fact.execution.replace("/hire-review#", "/roster-choice#") }) },
-  { label: "was recorded after the save started", change: fact => ({ ...fact, at: "2099-01-01T00:00:00.000Z" }) },
+  { label: "was recorded after the save started", change: fact => ({ ...fact, at: IsoInstantSchema.parse("2099-01-01T00:00:00.000Z") }) },
   { label: "says the step finished", change: fact => ({ ...fact, outcome: "done", notRunReason: null }) },
   { label: "gives another reason", change: fact => ({ ...fact, notRunReason: "branch-not-selected" }) },
 ];
