@@ -228,12 +228,5 @@ export const REVIEWED_CATCH_DEFAULTS = [
       statement("try", "16c3a2e98b8766b69146832654c63d83ce829dc1db275dc0e4bd4c4c14e9a73a", 1),
       statement("try", "bef897604515c49da948c67dae201dd3b051bcdb4da8fb2334ede73fcd0ce35b", 1)
     ]
-  },
-  {
-    path: "src/backend/app/composition/dashboard/queue.ts",
-    reason: "Only the typed AssistantToolRefusal from a stale or missing session run drops that run's link; the stored run label still renders. It grants no command, claim or Stop. Every other session-read failure propagates.",
-    statements: [
-      statement("try", "1219ccdc8778e5228568202ff5afa9f012688294231c6f91c9df80cab17c079a", 1)
-    ]
   }
 ] as const satisfies readonly ReviewedCatchDefault[];

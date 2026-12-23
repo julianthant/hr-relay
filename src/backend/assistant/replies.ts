@@ -161,12 +161,15 @@ export function assistantSessionPart(row: RunRecord, workflowLabel: string) {
     label: protectedSubjectDisplay(row.input.parsed.protectedBindings, () => ({ title: row.displayName ?? workflowLabel })).title, meta: deriveRunStatus(row) }));
 }
 
-export function readAssistantSession(part: z.infer<typeof AssistantSessionPartSchema>, readCurrent: (runId: string) => Readonly<{ run: RunRecord; surface: QueueSurfaceWire; workflow: string }> | undefined) {
+type CurrentSession = Readonly<{ run: RunRecord; surface: QueueSurfaceWire; workflow: string }>;
+
+export function readAssistantSession(part: z.infer<typeof AssistantSessionPartSchema>, readCurrent: (runId: string) => CurrentSession | undefined) {
   const stored = AssistantSessionPartSchema.parse(part), current = readCurrent(stored.runId);
-  if (current === undefined) return refuse();
+  if (current === undefined) return undefined;
   const row = current.run, surface = QueueSurfaceWireSchema.parse(current.surface);
   if (row.envelope.runId !== stored.runId || surface.runId !== stored.runId || surface.itemId !== row.envelope.itemId
-    || surface.workflowId !== (surface.workflowUnavailable === true ? UNAVAILABLE_WORKFLOW_ID : row.envelope.workflow) || surface.traceId !== row.envelope.traceId || Number(surface.rowRevision) !== Number(row.version)) refuse("ASSISTANT_READ_STALE");
+    || surface.workflowId !== (surface.workflowUnavailable === true ? UNAVAILABLE_WORKFLOW_ID : row.envelope.workflow)
+    || surface.traceId !== row.envelope.traceId || Number(surface.rowRevision) !== Number(row.version)) return undefined;
   return deepFreeze(AssistantSessionViewSchema.parse({ runId: stored.runId, workflow: current.workflow,
     label: protectedSubjectDisplay(row.input.parsed.protectedBindings, () => ({ title: surface.title })).title, target: runTarget(row) }));
 }

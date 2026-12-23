@@ -6,7 +6,6 @@ import type { QueueViewFactory } from "../../../storage/sqlite/read-model/model-
 import { LocalDateSchema } from "../../../../rules/identity/ids.js";
 import { AssistantSessionPartSchema } from "../../../../models/dashboard/assistant.js";
 import { AssistantSessionReadSchema, readAssistantSession, type AssistantSessionRead } from "../../../assistant/replies.js";
-import { AssistantToolRefusal } from "../../../assistant/plugins/plugin.js";
 import { createRunReadLaneReader } from "../../../runs/queries/item-attempt-history.js";
 import { admitProcessFacts, queueProcessFacts, type ProcessFacts } from "./queue-process-facts.js";
 import { systemIdFactory } from "../../../../rules/identity/identifiers.js";
@@ -110,12 +109,7 @@ export const assistantSessionRead = defineLaneRead(import.meta.url, "assistant-s
     const surface = projection.queueSurface(part.runId);
     if (surface === undefined) return null;
     const { run } = read, workflow = readableWorkflowDescriptor(surface.workflowId)?.label ?? surface.workflowId;
-    try {
-      return readAssistantSession(part, () => ({ run, surface, workflow }));
-    } catch (error) {
-      if (error instanceof AssistantToolRefusal) return null;
-      throw error;
-    }
+    return readAssistantSession(part, () => ({ run, surface, workflow })) ?? null;
   },
 });
 

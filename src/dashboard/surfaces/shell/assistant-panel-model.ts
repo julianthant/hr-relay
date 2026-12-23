@@ -106,7 +106,8 @@ function usePanelWork(conversationPort: AssistantConversationPort) {
   useEffect(() => () => { generation.current += 1; }, []);
   async function perform(work: () => Promise<AssistantConversation>, onFailed?: (cause: unknown) => void): Promise<boolean> {
     if (pending.current) return false;
-    pending.current = true; setBusy(true); setError(null); setUnsentFile(undefined);
+    pending.current = true; setBusy(true); setError(null);
+    setUnsentFile(undefined);
     const identity = generation.current;
     let committed = false;
     try { const next = await work(); if (identity !== generation.current) return false; setConversation(next); committed = true; }

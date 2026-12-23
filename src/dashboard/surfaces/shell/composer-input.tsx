@@ -4,7 +4,10 @@ import { ArrowUp, ChevronDown, Hand, Mic, Table, Plus, ShieldAlert, Square, X } 
 import { Skeleton, InputGroup, InputGroupTextarea, InputGroupAddon, InputGroupButton, DropdownMenu, DropdownMenuTrigger,
   DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuItem, DropdownMenuRadioGroup,
   DropdownMenuRadioItem, DropdownMenuSeparator } from '../../ds/ui.js';
-import { ASSISTANT_APPROVALS, ASSISTANT_MODEL, composerEnterAction, useAttachments, useComposer, useFullAccessAllowed, usePickedModel, type ComposerMenu, type ComposerValue, type ComposerDraftPort } from './composer-model.js';
+import {
+  ASSISTANT_APPROVALS, ASSISTANT_MODEL, composerEnterAction, useAttachments, useComposer, useFullAccessAllowed, usePickedModel,
+  type ComposerMenu, type ComposerValue, type ComposerDraftPort,
+} from './composer-model.js';
 import { readAssistantAttachment, type AssistantPorts, type UnsentFile } from './assistant-panel-model.js';
 import { useAssistantModelChoice } from './assistant-approval-model.js';
 import { FileTile } from './assistant-thread.js';
@@ -66,10 +69,20 @@ export function QueuedMessageEditor({ edit: { item, queued }, disabled, onEdit, 
   const composer = useComposer({ onSend, initialText: item.message, awaitsReply: settlesAtOnce });
   const { text, textarea } = composer, id = useId(), empty = !text.trim();
   const send = () => { if (!disabled && !empty) void composer.send(); };
-  const setText = (next: string) => { composer.setText(next); onEdit(next); };
-  return <div className="hub-composer-wrap" onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); onCancel(); } }}>
+  const setText = (next: string) => {
+    composer.setText(next);
+    onEdit(next);
+  };
+  return <div className="hub-composer-wrap" onKeyDown={event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    onCancel();
+  }}>
     {children}
-    <InputGroup aria-label={queued ? 'Edit queued message' : 'New message'} onSubmit={event => { event.preventDefault(); send(); }}>
+    <InputGroup aria-label={queued ? 'Edit queued message' : 'New message'} onSubmit={event => {
+      event.preventDefault();
+      send();
+    }}>
       <div role="status" className="hub-queue-left">{!queued && leftQueue(item.attachments.map(({ name }) => name))}</div>
       {queued && item.attachments.length > 0 && <ul className="hub-files" aria-label="Attached files">{item.attachments.map(file => <FileTile key={file.id} name={file.name} />)}</ul>}
       <label className="hub-sr-only" htmlFor={id}>{queued ? 'Queued message' : 'Message Relay'}</label>

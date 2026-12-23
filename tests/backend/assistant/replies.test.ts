@@ -102,10 +102,10 @@ it("rereads a started run each time and links its name to its Logs", () => {
   assert.deepEqual(readAssistantSession(part, read), { runId: envelope.runId, label: fixture.title, workflow: "Person Lookup",
     target: { kind: "run", runId: envelope.runId, day: searchPartitionDay(new Date(envelope.enqueuedAt)), section: "logs" } });
   current = { ...current, run: RunRecordSchema.parse({ ...row, version: row.version + 1 }), surface: QueueSurfaceWireSchema.parse({ ...surface, rowRevision: row.version + 1 }) };
-  assert.equal(readAssistantSession(part, read).runId, envelope.runId);
+  assert.equal(readAssistantSession(part, read)?.runId, envelope.runId);
   assert.equal(reads, 2);
-  assert.throws(() => readAssistantSession(part, () => ({ ...current, run: row })));
-  assert.throws(() => readAssistantSession(part, () => undefined));
-  assert.throws(() => readAssistantSession(part, () => ({ ...current, surface: QueueSurfaceWireSchema.parse({ ...current.surface, itemId: randomUUID() }) })));
-  assert.throws(() => readAssistantSession(part, () => ({ ...current, run: RunRecordSchema.parse({ ...current.run, envelope: { ...envelope, runId: randomUUID() } }) })));
+  assert.equal(readAssistantSession(part, () => ({ ...current, run: row })), undefined);
+  assert.equal(readAssistantSession(part, () => undefined), undefined);
+  assert.equal(readAssistantSession(part, () => ({ ...current, surface: QueueSurfaceWireSchema.parse({ ...current.surface, itemId: randomUUID() }) })), undefined);
+  assert.equal(readAssistantSession(part, () => ({ ...current, run: RunRecordSchema.parse({ ...current.run, envelope: { ...envelope, runId: randomUUID() } }) })), undefined);
 });

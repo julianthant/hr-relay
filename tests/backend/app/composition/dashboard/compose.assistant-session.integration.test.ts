@@ -105,7 +105,8 @@ it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session afte
     await vi.waitFor(() => assert.equal(controller.snapshot().sessions?.length, 1), { timeout: 30_000, interval: 50 });
     const [accepted] = deliveries; assert.ok(accepted);
     assert.deepEqual(deliveries, [{ messageId: accepted.messageId, kind: 'result' }, { messageId: accepted.messageId, kind: 'delivery' }]);
-    const linked = controller.snapshot().sessions?.[0]; assert.ok(linked);
+    const linked = controller.snapshot().sessions?.[0];
+    assert.ok(linked);
     const { runId } = linked;
     assert.deepEqual(linked.target, { kind: 'run', runId, day: linked.target.day, section: 'logs' });
     assert.deepEqual(Object.keys(linked).sort(), ['label', 'runId', 'target', 'workflow']);
@@ -161,7 +162,8 @@ it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session afte
     const logs = await originalFetch(`${origin}/api/v1/runs/${runId}`, { headers: { [DASHBOARD_TAB_HEADER]: randomUUID() } });
     assert.equal(logs.status, 200); assert.equal(RunDetailWireSchema.parse(await logs.json()).header.runId, runId);
 
-    const queued = context.database.authority.runs.get(runId); assert.ok(queued);
+    const queued = context.database.authority.runs.get(runId);
+    assert.ok(queued);
     const cancelled = CommandResultSchema.parse(await post('commands', { commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID,
       source: 'queue', family: 'run', type: 'cancel', target: { runId, expectedVersion: queued.version } }));
     assert.equal(cancelled.state, 'applied', JSON.stringify(cancelled));
@@ -247,7 +249,8 @@ it.each([
       assert.equal(table.querySelector('button, .spinner, [role="status"]') === null, true);
       assert.doesNotMatch(host.textContent ?? '', /Queued|Running|Done|Stop/u);
       const [run] = runs.listByWorkflow(workflow); assert.ok(run?.runNumber);
-      const link = started(); assert.ok(link);
+      const link = started();
+      assert.ok(link);
       await act(async () => link.click());
       assert.deepEqual(opened, { kind: 'run', runId: run.envelope.runId, day: searchPartitionDay(new Date(run.envelope.enqueuedAt)), section: 'logs' });
     });
