@@ -104,9 +104,12 @@ async function resolveUnresolved(tracking: QueueTracking, previous: Unresolved, 
 
 function finishEnqueue(tracking: QueueTracking, messageId: string, settled: boolean): void {
   tracking.unresolved.current = undefined;
-  if (settled) return;
-  tracking.pending.delete(messageId);
-  tracking.origins.delete(messageId);
+  if (!settled) forget(tracking, messageId);
+}
+
+function forget({ pending, origins }: QueueTracking, messageId: string): void {
+  pending.delete(messageId);
+  origins.delete(messageId);
 }
 
 function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: Change, served: ServedQueue) {
@@ -191,10 +194,7 @@ export function createTurnQueue(ctx: ControllerContext) {
     unresolved: () => tracking.unresolved.current,
     enqueue: createEnqueue(ctx, tracking, change, { displayedRevision, refresh: () => refreshQueue(new AbortController().signal) }),
     editQueued: (messageId: string, message: string) => change({ ...revised(messageId), operation: 'edit', message }),
-    removeQueued: (messageId: string) => change({ ...revised(messageId), operation: 'remove' }).then(() => {
-      tracking.pending.delete(messageId);
-      tracking.origins.delete(messageId);
-    }),
+    removeQueued: (messageId: string) => change({ ...revised(messageId), operation: 'remove' }).then(() => forget(tracking, messageId)),
     stopTurn: (messageId: string) => change({ ...target(messageId), operation: 'stop' }),
   };
 }
