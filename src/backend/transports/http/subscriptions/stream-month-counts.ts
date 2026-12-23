@@ -50,9 +50,9 @@ export function dayStreamReader(subscriber: StreamOutbox, handoff: StreamHandoff
   let ready = handoff.resumed || handoff.initial.some(envelope => envelope.type === "snapshot" && envelope.monthCountsPending === true);
   let owed = true;
   return async () => {
-    if (ready && owed && !subscriber.awaitsRead) {
+    if (ready && owed && subscriber.pending === 0) {
       owed = false;
-      void publishCounts(subscriber, source);
+      setImmediate(() => { void publishCounts(subscriber, source); });
     }
     const envelope = await subscriber.read();
     ready ||= envelope?.type === "snapshot" && envelope.monthCountsPending === true;

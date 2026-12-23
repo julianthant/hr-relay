@@ -94,8 +94,6 @@ export class StreamOutbox {
   get isOpen(): boolean { return this.#phase.state === "open"; }
   get isClosed(): boolean { return this.#phase.state === "closed"; }
 
-  get awaitsRead(): boolean { return this.entries?.some(entry => !entryReady(entry)) === true; }
-
   get entries(): readonly OutboxEntry[] | undefined { return this.#phase.state === "open" ? this.#phase.outbox : undefined; }
 
   replay(cursor: ProjectionCursor, entries: readonly OutboxEntry[]): void {

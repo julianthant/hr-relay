@@ -166,6 +166,7 @@ it("sends an opened run's logs before it reads the month counts the day still ow
   const opened = await logs;
   assert.ok(opened.type === "change");
   assert.deepEqual(opened.rows.map(row => row.model), ["run-panel"]);
+  assert.deepEqual(monthReads, [], "the finished logs leave before the count read");
   const counts = await resumed();
   assert.ok(counts.type === "change");
   assert.deepEqual(counts, { ...counts, monthCountResult: { state: "available", value: [

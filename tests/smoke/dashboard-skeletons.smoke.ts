@@ -4,7 +4,6 @@ import { analyticsPeriodLabel, shiftDate } from "../../src/dashboard/surfaces/ac
 import { DESKTOP_VIEWPORTS, type DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { holdDashboardSkeletonRead, openWithColdSettingsHold } from "../support/helpers/dashboard/smoke/hold-dashboard-skeleton-read.js";
 import { seedWorkbook } from "../support/helpers/dashboard/smoke/seed-workbook.js";
-import { recordStreamTimes } from "./read-times.js";
 import { measure, OPEN_RUNS, REPORT_TOOLBAR, RUNS_SECTION } from "./skeleton-measurements.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 test.use({ scenario: "live-lifecycle" });
@@ -59,14 +58,7 @@ function immediateReads() {
       }[surface];
       await primeSettings(surface, page, control, content);
       const activate = () => surface === "Run logs" ? control.press("Enter") : control.click();
-      const times = surface === "Run logs" ? await recordStreamTimes(page) : undefined;
-      try {
-        await measure(page, control, { act: activate, settled: () => expect(content).toBeVisible() });
-      } finally {
-        const lines = await times?.jsonValue();
-        if (lines !== undefined) console.log(lines.join("\n"));
-      }
-      if (times !== undefined) expect(page.viewportSize()?.width, "[DEBUG-a4f2] keep this log").toBe(1280);
+      await measure(page, control, { act: activate, settled: () => expect(content).toBeVisible() });
     });
   }
 
