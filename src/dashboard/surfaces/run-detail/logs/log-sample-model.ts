@@ -65,7 +65,7 @@ export function useRunLogData(selection: LogSelection, confirm: RunWiringConfirm
     ? projection
     : claimedView(projection, { updatedAt: row.updatedAt, status: row.status }, duoWait),
     [resource.snapshot, claimed, duoWait, projection, row.updatedAt, row.status]);
-  const failureMissing = resource.snapshot !== undefined && initialStepId !== undefined && !projection.steps.some(step => step.id === initialStepId);
+  const failureMissing = resource.state === "loaded" && initialStepId !== undefined && !projection.steps.some(step => step.id === initialStepId);
   return { binding, resource, searchNotes, projection, shown, setupProblem, duoWait, failureMissing };
 }
 
