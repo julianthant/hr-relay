@@ -33,8 +33,11 @@ it("signals once, after the first client's queue and notification frames have le
   sent.push((await notifications)?.type ?? "closed");
   expect(sent).toEqual(["hello", "snapshot", "change"]);
 
+  while (first.pending > 0) sent.push((await first.next())?.type ?? "closed");
+  expect(sent).toEqual(["hello", "snapshot", "change", "health"]);
+
   const idle = first.next();
-  expect(sent).toEqual(["hello", "snapshot", "change", "signal"]);
+  expect(sent).toEqual(["hello", "snapshot", "change", "health", "signal"]);
 
   const second = await hub.connect({ day: DAY });
   while (second.pending > 0) await second.next();
