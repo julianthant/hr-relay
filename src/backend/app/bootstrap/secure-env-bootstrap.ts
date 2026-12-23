@@ -1,4 +1,3 @@
-import { serializeErrorCauses } from "../../../models/failures/error-origins.js";
 import { fileURLToPath } from "node:url";
 import { profileBrowserClosure } from "../../runtime/browser/profile-browser-closure.js";
 import { acquireRuntimeLifetimeLock, receiveRuntimeLifetimeLock, RuntimeAlreadyRunningError, RuntimeLifetimeLock, WorkerRuntimeLifetimeLock } from "../../storage/admission/lifetime-lock.js";
@@ -16,7 +15,7 @@ import { FINISH_SHUTDOWN_BACKUP, hasPendingShutdownBackup, readPendingShutdownBa
 import { RuntimeCustodyUncertainError } from "../../storage/maintenance/startup-person-stores.js";
 import { applicationDataWorkspace, rebuildRuntimeIsolation, runtimeProfile } from "../config/runtime-isolation.js";
 import { probePrimaryDisplayAsync } from "../host/primary-display.js";
-import { dashboardStopCauses, installProcessCrashHandlers } from "./process-crash.js";
+import { dashboardStopCauses, installProcessCrashHandlers, workerExitCauses } from "./process-crash.js";
 import { ignoreClosedStandardOutputs } from "../host/closed-terminal.js";
 
 import {
@@ -138,7 +137,7 @@ async function runWorker(args: readonly string[], dependencies: SecureEnvironmen
   });
   try { await runAdmittedEnvironmentBootstrap(args, dependencies, { lock, parentSignal: controller.signal }, hostFacts); }
   catch (error) {
-    process.stderr.write(`${JSON.stringify({ code: "WORKER_EXIT_FAILED", causes: serializeErrorCauses(error).map(({ name, code }) => ({ name, code })) })}\n`);
+    process.stderr.write(`${JSON.stringify({ code: "WORKER_EXIT_FAILED", causes: workerExitCauses(error) })}\n`);
     return exit(1);
   }
   return exit(typeof process.exitCode === "number" ? process.exitCode : 0);

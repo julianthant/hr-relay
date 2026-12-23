@@ -73,6 +73,11 @@ export async function launchDashboard(options: DashboardLauncherOptions): Promis
   finally { await closeServer(lock); }
 }
 
+function frontendOwnerPath(options: DashboardLauncherOptions, profile: RuntimeProfile) {
+  return options.frontendOwnerFile ?? join(repositoryRoot, "node_modules", ".cache", "relay-dashboard",
+    profile === "production" ? "frontend-owner" : `frontend-owner-${options.branch?.binding.folder ?? profile}`);
+}
+
 function launchConfig(options: DashboardLauncherOptions) {
   const seededEnvironment = seededChildEnvironment(options);
   const mode = options.mode ?? "dashboard";
@@ -81,7 +86,7 @@ function launchConfig(options: DashboardLauncherOptions) {
   if (copySignin !== undefined && (profile !== "staging" && profile !== "development" || mode !== "dashboard")) {
     throw new Error("copy-signin-profile-refused");
   }
-  const frontendOwnerFile = options.frontendOwnerFile ?? join(repositoryRoot, "node_modules", ".cache", "relay-dashboard", profile === "production" ? "frontend-owner" : `frontend-owner-${options.branch?.binding.folder ?? profile}`);
+  const frontendOwnerFile = frontendOwnerPath(options, profile);
   const writeError = options.writeError ?? ((message: string) => { process.stderr.write(message); });
   const marker = mode === "web" ? `${frontendOwnerFile}.web.stop-incomplete` : undefined;
   if (marker !== undefined) reportIncompleteStop(marker, message => writeError(`${message}\n`));
@@ -109,8 +114,7 @@ export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise
   }), [DASHBOARD_LAUNCH_NONCE_ENV]: launchNonce };
   const releaseSeeded = options.seeded === undefined ? () => undefined : reserveSeededFolders(options.seeded, launchNonce);
   const signals = options.signals ?? process;
-  const session = new DashboardSession({ ...config, launchNonce, webArgs, window, childEnvironment, releaseSeeded, signals });
-  return session.start(options);
+  return new DashboardSession({ ...config, launchNonce, webArgs, window, childEnvironment, releaseSeeded, signals }).start(options);
 }
 
 type SessionConfig = ReturnType<typeof launchConfig> & {
