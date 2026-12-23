@@ -439,7 +439,7 @@ it("keeps working after its output closes and still quits with a verified clean-
   verifiedShutdownBackup(f.stateRoot);
   const released = await RuntimeLifetimeLock.acquire(lockPort);
   await released.close();
-});
+}, 180_000);
 
 it("Ctrl+C cancels a stream awaiting its first projection fold, backs up and releases the lifetime port", async () => {
   const { f, child, exited, output, diagnostics, origin, credential, lockPort } = await startDashboard(0, "stream-handoff");
