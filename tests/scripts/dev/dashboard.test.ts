@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach,describe,it,vi } from "vitest";
-import { BRANCH_BINDING_ENV, RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
+import { BRANCH_BINDING_ENV, DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
 import { WORKER_EXIT_OBSERVATION_TIMEOUT_MS, WORKER_GRACEFUL_STOP_TIMEOUT_MS, WORKER_SIGTERM_TIMEOUT_MS } from "../../../src/backend/runtime/workers/worker-pool.js";
 import { WORKER_EXIT_SETTLEMENT_TIMEOUT_MS } from "../../../src/backend/runtime/workers/worker-pool-settlement.js";
 import { initGitCheckout } from "../../support/helpers/checkout-git.js";
@@ -70,6 +70,58 @@ async function launchWindow() {
 afterEach(() => { vi.useRealTimers(); });
 
 describe("dashboard launcher", () => {
+  it.each(["flat", "converted"])("records a forced stop only in a converted disposable workspace (%s)", async layout => {
+    const { LAUNCHER_STOP_MS } = await import("../../../src/backend/app/bootstrap/stop-limit.js");
+    vi.resetModules();
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "relay-disposable-")));
+    const data = join(root, ".tracker", "data");
+    mkdirSync(data, { recursive: true });
+    mkdirSync(join(root, ".tracker", "control"));
+    writeFileSync(join(root, ".tracker", "control", "installation.json"), "{}");
+    if (layout === "flat") writeFileSync(join(data, "state.db"), "");
+    vi.doMock("../../../src/backend/app/config/runtime-isolation.js", async original => ({
+      ...await original<object>(), applicationDataWorkspace: () => layout === "flat" ? root : join(root, "installed"),
+    }));
+    try {
+      const dashboard = await import("../../../scripts/dev/dashboard.js");
+      await import("../../../src/backend/app/config/runtime-isolation.js");
+      vi.stubEnv(DISPOSABLE_PROFILE_WORKSPACE_ENV, root);
+      const signals = new EventEmitter();
+      const child = new Child();
+      mocks.spawn.mockReturnValueOnce(child);
+      vi.useFakeTimers();
+      const done = dashboard.runDevDashboard({ signals, mode: "backend", profile: "development" });
+      signals.emit("SIGTERM");
+      vi.advanceTimersByTime(LAUNCHER_STOP_MS);
+      assert.equal(await done, 1);
+      assert.deepEqual(child.kill.mock.calls, [["SIGTERM"], ["SIGKILL"]]);
+      assert.deepEqual(readdirSync(data), layout === "flat" ? ["state.db"] : ["stop-incomplete"]);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.doUnmock("../../../src/backend/app/config/runtime-isolation.js");
+      vi.resetModules();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("ends both live children if the stop notice cannot load", async () => {
+    vi.useFakeTimers();
+    const { LAUNCHER_STOP_MS } = await import("../../../src/backend/app/bootstrap/stop-limit.js");
+    vi.doMock("../../../src/backend/storage/maintenance/fixed-layout.js", () => { throw new Error("unavailable"); });
+    try {
+      const { children, signals, done, output } = await launch();
+      children[0].emit("message", { type: "hrauto-dashboard-ready" });
+      signals.emit("SIGTERM");
+      vi.advanceTimersByTime(LAUNCHER_STOP_MS);
+      assert.equal(await done, 1);
+      assert.deepEqual(children.map(child => child.kill.mock.calls), [[["SIGTERM"], ["SIGKILL"]], [["SIGTERM"], ["SIGKILL"]]]);
+      assert.ok(output.includes("Relay could not save the stop notice.\n"));
+    } finally {
+      vi.doUnmock("../../../src/backend/storage/maintenance/fixed-layout.js");
+      vi.resetModules();
+    }
+  });
+
   it("bounds a hung stop once, ends only live children and records the forced backend stop", async () => {
     vi.useFakeTimers();
     const { SHUTDOWN_BACKUP_WAIT_MS } = await import("../../../src/backend/app/bootstrap/secure-env-bootstrap.js");
