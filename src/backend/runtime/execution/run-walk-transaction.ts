@@ -43,7 +43,7 @@ async function previewTransaction(walk: Walk, node: Extract<RuntimeFlowNode, { k
   }, getRun());
   let preview: TransactionDryRunPreview;
   try {
-    preview = TransactionDryRunPreviewSchema.parse(await runTransactionOperation(node.commit.uses.id, () => deps.writeSequencer!.executeDryRun({
+    preview = TransactionDryRunPreviewSchema.parse(await runTransactionOperation(node, () => deps.writeSequencer!.executeDryRun({
       descriptor, node, run: getRun(), claim,
       scope: transactionScope,
       dryRun: true, captureLog,
@@ -75,7 +75,7 @@ async function settleTransaction(walk: Walk, node: Extract<RuntimeFlowNode, { ki
   const { deps, claim, descriptor, envelope, runId, getRun, input } = walk.context;
   const { outputs, checkpointRecords } = walk.state;
   const { runTransactionOperation } = walk;
-  const raw = await runTransactionOperation(node.commit.uses.id, () => deps.writeSequencer!.executeTransaction({
+  const raw = await runTransactionOperation(node, () => deps.writeSequencer!.executeTransaction({
     descriptor, node, run: getRun(), claim,
     scope: transactionScope,
     dryRun: false, captureLog,
