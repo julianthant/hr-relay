@@ -25,17 +25,21 @@ function found(selector: string): HTMLElement {
   return element;
 }
 
-async function openedAfterShortYear() {
+async function openedAfterTyping(part: "day" | "year", keys: readonly string[]): Promise<string[]> {
   const events: string[] = [];
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   function Form() {
     const [date, setDate] = useState("2026-10-05");
+    const change = (next: string) => {
+      events.push(`change ${next}`);
+      setDate(next);
+    };
     const submit = (event: { preventDefault: () => void }) => {
       event.preventDefault();
       events.push(`submit ${date}`);
     };
     return createElement("form", { onSubmit: submit },
-      createElement(DateInput, { label: "Start", value: date, onChange: setDate, text: { onCommit: next => events.push(`finish ${next}`) } }),
+      createElement(DateInput, { label: "Start", value: date, onChange: change, text: { onCommit: next => events.push(`finish ${next}`) } }),
       createElement(Button, { type: "submit" }, "Save"),
       createElement(Button, { type: "button", id: "read", onClick: () => events.push(`read ${date}`) }, "Read"),
       createElement("p", null, "Nothing to press"));
@@ -49,7 +53,7 @@ async function openedAfterShortYear() {
     });
     document.body.replaceChildren();
   });
-  await typeDateKeys(found('[role="spinbutton"][data-type="year"]'), ["2", "0"], false);
+  await typeDateKeys(found(`[role="spinbutton"][data-type="${part}"]`), keys, false);
   await act(async () => {
     found('button[aria-label="Choose start date"]').click();
   });
@@ -59,23 +63,30 @@ async function openedAfterShortYear() {
   return events;
 }
 
-it("gives the button pressed beside an open calendar the shown short year and finishes it once", async () => {
-  const events = await openedAfterShortYear();
+it("gives the button pressed beside an open calendar the shown short year, published and finished once", async () => {
+  const events = await openedAfterTyping("year", ["2", "0"]);
   await pressMouse(found("#read"));
-  assert.deepEqual(events, ["read 20-10-05", "finish 20-10-05"]);
+  assert.deepEqual(events, ["change 20-10-05", "read 20-10-05", "finish 20-10-05"]);
   assert.ok(document.querySelector('[role="grid"]') === null, "the calendar stayed open");
   assert.equal(found('[role="spinbutton"][data-type="year"]').textContent, "20");
 });
 
-it("never submits the old date with one press on Save beside an open calendar", async () => {
-  const events = await openedAfterShortYear();
+it("gives the button pressed beside an open calendar no date when a part is empty", async () => {
+  const events = await openedAfterTyping("day", ["Backspace", "Backspace"]);
+  await pressMouse(found("#read"));
+  assert.deepEqual(events, ["change ", "read ", "finish "]);
+});
+
+it("submits nothing with one press on Save beside an open calendar after a short year", async () => {
+  const events = await openedAfterTyping("year", ["2", "0"]);
   await pressMouse(found('button[type="submit"]'));
-  assert.ok(!events.includes("submit 2026-10-05"), "the old date was submitted");
+  assert.deepEqual(events.filter(event => event.startsWith("submit")), []);
+  assert.deepEqual(events.filter(event => event.startsWith("change")), ["change 20-10-05"]);
   assert.equal(found('[role="spinbutton"][data-type="year"]').textContent, "20");
 });
 
 it.each(["Escape", "a press on empty page"])("finishes nothing on %s while the calendar is open", async way => {
-  const events = await openedAfterShortYear();
+  const events = await openedAfterTyping("year", ["2", "0"]);
   if (way === "Escape") {
     await act(async () => {
       document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));

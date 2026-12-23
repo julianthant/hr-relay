@@ -106,3 +106,18 @@ it("keeps a half-cleared date and finishes nothing while the window is not focus
   await typeDateKeys(date.part("day"), []);
   assert.deepEqual(date.finished, [""]);
 });
+
+it("publishes an empty value once when a date is left with an empty part", async () => {
+  const date = controlledDate("2026-10-19");
+  await typeDateKeys(date.part("day"), ["Backspace", "Backspace"], false);
+  assert.equal(date.published.at(-1), "2026-10-01");
+  await typeDateKeys(date.part("day"), []);
+  await typeDateKeys(date.part("day"), []);
+  assert.deepEqual([date.published, date.finished], [["2026-10-01", ""], ["", ""]]);
+});
+
+it("publishes nothing when a field that cannot show its value is left untouched", async () => {
+  const date = controlledDate("10/19/26", { valueFormat: "us" });
+  await typeDateKeys(date.part("day"), []);
+  assert.deepEqual(date.published, []);
+});

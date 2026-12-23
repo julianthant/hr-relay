@@ -74,7 +74,7 @@ it("types into the served date after one press there while its calendar is open"
   }
 });
 
-it("never sends the old date when a short year was typed before its calendar opened", async () => {
+async function typedStartDate() {
   const sent: (string | undefined)[] = [];
   const decision = served({ title: "Enter the start date" }, [{ id: "use-date", label: "Use date", recommended: true, send: send("a"), input: { kind: "date", label: "Start date" } }]);
   const { host, done } = await render(decision, undefined, (_option, answer) => {
@@ -82,14 +82,23 @@ it("never sends the old date when a short year was typed before its calendar ope
   });
   const part = (type: string) => host.querySelector<HTMLElement>(`[role="spinbutton"][data-type="${type}"]`) ?? assert.fail(`the served date has no ${type}`);
   const confirm = () => host.querySelector<HTMLButtonElement>('button[type="submit"]') ?? assert.fail("the decision has no confirm button");
-  try {
-    await typeDateKeys(part("month"), ["1", "0"]);
-    await typeDateKeys(part("day"), ["0", "5"]);
-    await typeDateKeys(part("year"), ["2", "0", "2", "6"]);
-    assert.equal(confirm().disabled, false);
-    await typeDateKeys(part("year"), ["2", "0"], false);
+  const openCalendar = async () => {
     await act(async () => host.querySelector<HTMLElement>('button[aria-label="Choose start date"]')?.click());
     await settleFocus();
+    assert.ok(document.querySelector('[role="grid"]') !== null, "the calendar did not open");
+  };
+  await typeDateKeys(part("month"), ["1", "0"]);
+  await typeDateKeys(part("day"), ["0", "5"]);
+  await typeDateKeys(part("year"), ["2", "0", "2", "6"]);
+  assert.equal(confirm().disabled, false);
+  return { sent, part, confirm, openCalendar, done };
+}
+
+it("never sends the old date when a short year was typed before its calendar opened", async () => {
+  const { sent, part, confirm, openCalendar, done } = await typedStartDate();
+  try {
+    await typeDateKeys(part("year"), ["2", "0"], false);
+    await openCalendar();
     await pressMouse(confirm());
     assert.deepEqual(sent, []);
     assert.equal(part("year").textContent, "20");
@@ -97,6 +106,30 @@ it("never sends the old date when a short year was typed before its calendar ope
     await typeDateKeys(part("year"), ["2", "0", "2", "7"]);
     await pressMouse(confirm());
     assert.deepEqual(sent, ["2027-10-05"]);
+  } finally {
+    await done();
+  }
+});
+
+it.each([
+  { cleared: "day", calendar: "closed" },
+  { cleared: "day", calendar: "open" },
+  { cleared: "month", calendar: "closed" },
+  { cleared: "month", calendar: "open" },
+])("sends no date while its $cleared is empty with the calendar $calendar", async ({ cleared, calendar }) => {
+  const { sent, part, confirm, openCalendar, done } = await typedStartDate();
+  try {
+    await typeDateKeys(part(cleared), ["Backspace", "Backspace"], false);
+    assert.equal(part(cleared).getAttribute("data-placeholder"), "true");
+    if (calendar === "open") await openCalendar();
+    await pressMouse(confirm());
+    assert.equal(sent.length, 0);
+    assert.equal(confirm().disabled, true);
+    await typeDateKeys(part("month"), ["1", "1"]);
+    await typeDateKeys(part("day"), ["0", "6"]);
+    await typeDateKeys(part("year"), ["2", "0", "2", "7"]);
+    await pressMouse(confirm());
+    assert.deepEqual(sent, ["2027-11-06"]);
   } finally {
     await done();
   }

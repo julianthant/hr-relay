@@ -78,22 +78,22 @@ function useDateEntry({ value, onChange, onCommit, formats, onOpenChange }: Date
     live.current.published = null;
     onCommit?.(next);
   };
-  const publishShortYear = () => {
-    if (pendingYear === null || partial === null || value === partial.text) return undefined;
-    onChange(partial.text);
-    return partial.text;
+  const publishHeld = () => {
+    const unfilled = field.current?.querySelector('[role="spinbutton"][data-placeholder="true"]') instanceof Element;
+    const held = unfilled ? "" : pendingYear && partial?.text;
+    if (typeof held === "string" && held !== value && (pendingYear ?? selected) !== null) onChange(held);
+    return held;
   };
   const finish = () => {
     if (field.current === null || live.current.open || !document.hasFocus()) return;
     const { published } = live.current;
     live.current.published = null;
-    const held = publishShortYear();
-    const unfilled = field.current.querySelector('[role="spinbutton"][data-placeholder="true"]') !== null;
-    onCommit?.(unfilled ? "" : held ?? (published?.bases.includes(value) ? published.next : value));
+    const held = publishHeld();
+    onCommit?.(held ?? (published?.bases.includes(value) ? published.next : value));
   };
   const outside = (focused: Element | null) => field.current !== null && focused !== null && !focused.contains(field.current) && !field.current.contains(focused);
   const leaveCalendar = ({ currentTarget, relatedTarget }: FocusEvent) => {
-    if (outside(relatedTarget) && !currentTarget.contains(relatedTarget)) publishShortYear();
+    if (outside(relatedTarget) && !currentTarget.contains(relatedTarget)) publishHeld();
   };
   const closed = () => {
     focusReturn(calendarTrigger)();
