@@ -13,7 +13,9 @@ export function RunHeading({ title, description, aside }: { title: string; descr
   return <div className="flex flex-col gap-0.5"><div className="flex items-baseline justify-between gap-3"><h4 className="m-0 text-[14px] font-medium leading-5 text-[color:var(--ds-fg)]">{title}</h4>{aside && <span className="text-[13px] text-ui-muted">{aside}</span>}</div>{description && <p className="m-0 text-[12px] leading-4 text-[color:var(--ds-fg-muted)]">{description}</p>}</div>;
 }
 
-export function RunList({ title, label, description, aside, fullLines, children }: { title?: string; label?: string; description?: ReactNode; aside?: ReactNode; fullLines?: boolean; children?: ReactNode }) {
+export function RunList({ title, label, description, aside, fullLines, children }: {
+  title?: string; label?: string; description?: ReactNode; aside?: ReactNode; fullLines?: boolean; children?: ReactNode;
+}) {
   return <DsBodyScope role="region" aria-label={label ?? title} className="flex min-w-0 flex-col gap-3" style={{ background: "transparent" }}>
     {title && <RunHeading title={title} description={description} aside={aside} />}
     {children && <div className={cn("overflow-hidden rounded-[var(--ds-row-radius)] border border-ui-stroke bg-ui-table", fullLines ? "[&_.ds-run-row]:px-[var(--ds-row-pad-x)]" : "px-[var(--ds-row-pad-x)]")}>{children}</div>}
