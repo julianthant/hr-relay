@@ -11,8 +11,6 @@ import { DashboardCommandBindingProvider } from "../state/client-context.js";
 import { OperatorLabelContext } from "../state/operator-label.js";
 import { ServedClockContext } from "../state/served-clock.js";
 import { SessionsProvider } from "../surfaces/sessions/session-panel.js";
-import { MacWindow } from "../surfaces/shell/mac-window.js";
-import { useRailCollapsed } from "../surfaces/shell/workflow-rail-model.js";
 import { WorkspaceDialogs } from "./workspace-dialogs.js";
 import type { WorkspaceInput } from "./workspace-input.js";
 import { WorkspaceMain } from "./workspace-main.js";
@@ -22,7 +20,6 @@ import { WorkspaceAssistant, WorkspaceNavigationRail, WorkspaceSkipLinks } from 
 function WorkspaceFrame({ workspace, input }: { workspace: Workspace; input: WorkspaceInput }) {
   const Host = workspace.catalog.harness?.Host;
   const { duoSetup } = input.profile;
-  const collapse = useRailCollapsed();
 
   return (
     <div
@@ -33,10 +30,8 @@ function WorkspaceFrame({ workspace, input }: { workspace: Workspace; input: Wor
       {duoSetup ?? <>
         <WorkspaceSkipLinks workspace={workspace} />
         <div className="dashboard-workspace relative flex min-h-0 min-w-0 flex-1 flex-col">
-          <MacWindow collapse={collapse} railCovered={workspace.pageCovered}>
-            <WorkspaceNavigationRail workspace={workspace} collapse={collapse} />
-            <WorkspaceMain workspace={workspace} input={input} />
-          </MacWindow>
+          <WorkspaceNavigationRail workspace={workspace} />
+          <WorkspaceMain workspace={workspace} input={input} />
         </div>
         <WorkspaceAssistant workspace={workspace} />
         {Host && <Host />}

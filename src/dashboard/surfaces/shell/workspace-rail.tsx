@@ -2,7 +2,6 @@ import type { NoticeNavigation } from "../../state/inbox-control.js";
 import type { InboxWiring } from "../../state/inbox-wiring-adapter.js";
 import { memo, useState, type ReactNode } from "react";
 import { PanelLeft, Settings } from "lucide-react";
-import { usePageRow } from "../../ds/primitives/page-row-model.js";
 import { dsText } from "../../ds/theme/tokens.js";
 import type { NavbarData, NavbarSearchResult } from "./search/navbar-view-model.js";
 import type { PaletteAction } from "./search/search-palette-model.js";
@@ -13,8 +12,10 @@ import { useNotificationAlert, useNotificationRailModel } from "../notifications
 import type { WorkflowCountWire } from "./shell-model.js";
 import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
 import { WorkflowRail } from "./workflow-rail.js";
+import { useRailCollapsed } from "./workflow-rail-model.js";
+import { MacWindowControls } from "./mac-window.js";
+import { inMacWindow } from "./mac-window-model.js";
 import { RailButton } from "./rail-button.js";
-import type { RailCollapse } from "./workflow-rail-model.js";
 import { SETTINGS_GEAR_ID } from "../settings/settings-model.js";
 
 type WorkspaceRailWorkflows = Readonly<{
@@ -25,8 +26,8 @@ type WorkspaceRailProfile = Readonly<{
   onSettings: () => void; sessionControls: ReactNode;
 }>;
 
-export const WorkspaceRail = memo(function WorkspaceRail({ collapse: [collapsed, setCollapsed], rail, profile, settingsOpen, notificationScope, inbox, onOpenNotification, searchData, onSearch, onSearchAction }: {
-  collapse: RailCollapse; rail: WorkspaceRailWorkflows; profile: WorkspaceRailProfile;
+export const WorkspaceRail = memo(function WorkspaceRail({ rail, profile, settingsOpen, notificationScope, inbox, onOpenNotification, searchData, onSearch, onSearchAction }: {
+  rail: WorkspaceRailWorkflows; profile: WorkspaceRailProfile;
   settingsOpen: boolean;
   inbox: InboxWiring;
   notificationScope: object;
@@ -41,12 +42,15 @@ export const WorkspaceRail = memo(function WorkspaceRail({ collapse: [collapsed,
   const onAlert = useNotificationAlert();
   const notificationRail = useNotificationRailModel({ open, onAlert, setOpen, onOpenNotification, scope: notificationScope, served: inbox });
   const start = useShortcutPreferences().bindings.start[0];
-  const row = usePageRow();
+  const [collapsed, setCollapsed] = useRailCollapsed();
+  const mac = inMacWindow();
+  const toggle = <RailButton side={collapsed && !mac ? "right" : "bottom"} label={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)} icon={PanelLeft} />;
   return <aside aria-label="Workspace" className="workspace-rail ui-theme-scope" data-settings-open={settingsOpen} data-collapsed={collapsed || undefined}>
+    {mac && <MacWindowControls>{toggle}</MacWindowControls>}
     <header className="workspace-rail-header">
       <h2 className={dsText.brand}>Relay</h2>
       <div className="workspace-rail-actions">
-        {row === undefined && <RailButton side={collapsed ? "right" : "bottom"} label={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)} icon={PanelLeft} />}
+        {!mac && toggle}
         <NotificationsPopover state={notificationRail.state} notice={inbox.notice} openError={notificationRail.openError}
           view={{ open, onOpenChange: notificationRail.changeOpen, show, onShow: setShow }}
           actions={{ onReadAll: notificationRail.onReadAll, onClear: notificationRail.onClear, onClearAll: () => notificationRail.onClearAll(show), onOpen: notificationRail.onOpenItem,

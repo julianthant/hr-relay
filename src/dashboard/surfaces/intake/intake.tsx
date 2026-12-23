@@ -6,7 +6,6 @@ import { useCallback, useState } from "react";
 import {
   Button,
   IconButton,
-  PageRowParts,
   PanelBody,
   PanelHeader,
   Tab,
@@ -15,8 +14,7 @@ import {
   Tabs,
   TakeoverFrame,
 } from "../../ds/ui.js";
-import { usePageRow } from "../../ds/primitives/page-row-model.js";
-import { dsIcon, dsText } from "../../ds/theme/tokens.js";
+import { dsIcon } from "../../ds/theme/tokens.js";
 import { useIntakeClient as useDashboardClient } from "./intake-client.js";
 import { intakeTab, type IntakeTab } from "./intake-model.js";
 import { rejectionReviewEligibility } from "./intake-review-model.js";
@@ -166,15 +164,6 @@ function SessionBody(props: StageProps) {
   );
 }
 
-function IntakeHeader({ meta, onClose }: Readonly<{ meta: string; onClose: () => void }>) {
-  const row = usePageRow();
-  const close = <span className="flex items-center gap-[var(--ds-space-tight)]">
-    <IconButton size="sm" label="Close" icon={<X aria-hidden className={dsIcon.md} />} onClick={onClose} />
-  </span>;
-  if (row) return <PageRowParts row={row} title={<><h2>Spreadsheet intake</h2><span className={dsText.meta}>{meta}</span></>} actions={close} />;
-  return <PanelHeader title="Spreadsheet intake" headingLevel={2} meta={meta} actions={close} />;
-}
-
 export function IntakeWorkspace(props: Parameters<typeof IntakeSessionWorkspace>[0]) {
   return <IntakeSessionWorkspace key={props.sessionId} {...props} />;
 }
@@ -209,7 +198,16 @@ function IntakeSessionWorkspace({
 
   return (
     <TakeoverFrame label="Spreadsheet intake">
-      <IntakeHeader meta={`For ${workflowLabel}`} onClose={onClose} />
+      <PanelHeader
+        title="Spreadsheet intake"
+        headingLevel={2}
+        meta={`For ${workflowLabel}`}
+        actions={
+          <span className="flex items-center gap-[var(--ds-space-tight)]">
+            <IconButton size="sm" label="Close" icon={<X aria-hidden className={dsIcon.md} />} onClick={onClose} />
+          </span>
+        }
+      />
       <PanelBody className="flex min-h-0 flex-1 flex-col gap-[var(--ds-space-loose)] overflow-y-auto p-[var(--ds-space-loose)]">
         <SessionBody wiring={wiring} tab={tab} setTab={setTab} review={review} onEnqueued={onEnqueued} />
       </PanelBody>

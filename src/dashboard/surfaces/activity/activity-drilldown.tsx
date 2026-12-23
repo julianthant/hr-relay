@@ -2,8 +2,7 @@ import { LoadingRegion, SettingsRowsSkeleton } from "../shared/loading/loading.j
 import { dsStatusOf } from "../shared/status/status-model.js";
 import { useLayoutEffect, useMemo, type MouseEventHandler, type Ref, type ReactNode } from 'react';
 import { ArrowDownUp } from 'lucide-react';
-import { Button, ButtonLink, FailureNotice, PageBreadcrumbs, PageRowParts, SearchInput, Select, TBody, TD, TH, THead, TR, Table } from '../../ds/ui.js';
-import { usePageRow } from '../../ds/primitives/page-row-model.js';
+import { Button, ButtonLink, FailureNotice, PageBreadcrumbs, SearchInput, Select, TBody, TD, TH, THead, TR, Table } from '../../ds/ui.js';
 import { dsFocus, dsIcon, dsText } from '../../ds/theme/tokens.js';
 import { LogPanel } from '../run-detail/log-panel.js';
 import { StatusBadge } from '../shared/status/status.js';
@@ -18,15 +17,13 @@ function RunStatus({ run }: { run: ActivityRunRecord }) {
 export function ActivityBreadcrumbs({ report, selection, onSelection, browse }: {
   report: ActivitySummary; selection: ActivityBrowse; onSelection: ActivitySelectionHandler; browse?: ActivityDrilldownData | null;
 }) {
-  const row = usePageRow();
   const result = browse === undefined && report.runs ? activityDrilldown(report.runs, selection) : browse;
   const title = activityDrilldownTitle(selection, result?.state === 'loaded' ? result.workflowLabel : undefined);
   const runLabel = result?.state === 'loaded' && result.run ? result.run.subject : result === null ? 'Logs' : 'Run unavailable';
   const breadcrumbs = [{ label: 'Analytics', onClick: () => onSelection(null) },
     { label: title, onClick: () => onSelection({ ...selection, run: undefined }) },
     ...(selection.run ? [{ label: runLabel }] : [])];
-  const crumbs = <PageBreadcrumbs label="Analytics breadcrumbs" items={breadcrumbs} />;
-  return row ? <PageRowParts row={row} title={crumbs} /> : crumbs;
+  return <PageBreadcrumbs label="Analytics breadcrumbs" items={breadcrumbs} />;
 }
 
 type LoadedDrilldown = Extract<ActivityDrilldownData, { state: 'loaded' }>;

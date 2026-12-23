@@ -24,7 +24,7 @@ function optionsOn(name: NodeJS.Platform) {
 }
 
 it("hides the title bar on a Mac and keeps the window buttons in the page's row", () => {
-  expect(optionsOn("darwin")).toMatchObject({ titleBarStyle: "hiddenInset", titleBarOverlay: { height: 46 }, trafficLightPosition: { x: 15, y: 16 } });
+  expect(optionsOn("darwin")).toMatchObject({ titleBarStyle: "hiddenInset", titleBarOverlay: { height: 56 }, trafficLightPosition: { x: 15, y: 27 } });
 });
 
 it("keeps the system title bar and the sandbox on Windows", () => {

@@ -1,7 +1,5 @@
 import { type HTMLAttributes, type ReactNode } from "react";
 import { cn } from "../../lib/class-names.js";
-import { usePageRow } from "./page-row-model.js";
-import { PageRowParts } from "./page-row.js";
 import { dsBorder, dsRadius, dsSize, dsSurface, dsText } from "../theme/tokens.js";
 
 export function ActionBar({ children, className }: { children: ReactNode; className?: string }) {
@@ -44,11 +42,6 @@ export function PageHeading({
   className?: string;
 }) {
   const heading = <Heading className={cn("ds-page-heading-title", dsText.pageTitle, "text-[color:var(--ds-fg)]")}>{title}</Heading>;
-  const row = usePageRow();
-  if (row) return <>
-    <PageRowParts row={row} title={heading} actions={actions} />
-    {description && <header className={cn("ds-page-heading", className)}><p className={cn("ds-page-heading-description", dsText.meta)}>{description}</p></header>}
-  </>;
   return (
     <header className={cn("ds-page-heading", actionAlignment === "title" && "ds-page-heading--title-actions", className)}>
       <div className="ds-page-heading-copy min-w-0">

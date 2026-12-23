@@ -5,7 +5,6 @@ import { DASHBOARD_LOGS_REGION_ID, DASHBOARD_MAIN_REGION_ID } from "../surfaces/
 import { PanelBoundary } from "../surfaces/shared/panel-boundary.js";
 import { runDisplayId } from "../surfaces/shared/status/run-display-model.js";
 import { HubShell } from "../surfaces/shell/hub-shell.js";
-import type { RailCollapse } from "../surfaces/shell/workflow-rail-model.js";
 import { WorkspaceRail } from "../surfaces/shell/workspace-rail.js";
 import { servesWorkflowRuns, storedRunWorkflowSource } from "./workflow-sources.js";
 import { assistantViewOf } from "./workspace-assistant-view-model.js";
@@ -30,7 +29,7 @@ export function WorkspaceSkipLinks({ workspace: { takeover, route, rows, dayView
   </>;
 }
 
-export function WorkspaceNavigationRail({ workspace, collapse }: { workspace: Workspace; collapse: RailCollapse }) {
+export function WorkspaceNavigationRail({ workspace }: { workspace: Workspace }) {
   const { catalog, rows, workflow, launch, navigation: { openSettings }, searchActions, sessionsOpen, setSessionsOpen } = workspace;
   const { select, servedCounts } = workflow;
   const { workflowCatalog, canStartRun } = catalog;
@@ -50,7 +49,7 @@ export function WorkspaceNavigationRail({ workspace, collapse }: { workspace: Wo
   }), [workflowCatalog, servedCounts, activeWorkflowId, select, openStartFor, canStartRun]);
   const notificationScope = useMemo(() => ({ route: workspace.route, scope: workspace.commandScope.scope }),
     [workspace.route, workspace.commandScope.scope]);
-  return <WorkspaceRail collapse={collapse} rail={rail} profile={profile} settingsOpen={workspace.pageCovered}
+  return <WorkspaceRail rail={rail} profile={profile} settingsOpen={workspace.pageCovered}
     notificationScope={notificationScope} inbox={workspace.inbox} onOpenNotification={workspace.openNotification}
     searchData={workspace.search} onSearch={searchActions.onSearch} onSearchAction={searchActions.onSearchAction} />;
 }

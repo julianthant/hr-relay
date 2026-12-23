@@ -433,7 +433,9 @@ The Baton mark appears in the setup title and in an empty chat. In the setup tit
 
 ### Mac window
 
-In the Mac app one 46 px row crosses the window (`surfaces/shell/mac-window.tsx`). Its left part has the sidebar's width and colour and holds the window buttons, the sidebar toggle and, at its right end, Back and Forward. Its main part starts with a quiet edge and a 10 px corner, then the page title at 14 px and, at the far right, the page's main actions: 16 px icons in 28 px buttons, 14 px apart. The row has no bottom line, and the panels start directly under it. With the sidebar collapsed, the title follows the arrows. In full screen the window buttons leave and the toggle moves to the edge. The empty parts of the row drag the window. `PageHeading` and `PageRowHeader` fill the row in the Mac app and render in the page in a browser.
+In the Mac app one 46 px row crosses the workspace (`surfaces/shell/mac-window.tsx`). Its left part has the sidebar's width and colour and holds the window buttons, the sidebar toggle and, at its right end, Back and Forward. Its main part starts with a quiet edge and a 10 px corner, then the page title at 14 px and, at the far right, the page's main actions: 16 px icons in 28 px buttons, 14 px apart. The row has no bottom line, and the panels start directly under it. With the sidebar collapsed, the title follows the arrows. In full screen the window buttons leave and the toggle moves to the edge. The empty parts of the row drag the window. `PageRowHeader` fills the row in the Mac app and renders in the page in a browser.
+
+Settings has no row. The window buttons stand alone above its section list, the main part starts at the top of the window with the same edge and corner, and each page keeps its own title and actions. The top 46 px of both parts stay empty and drag the window.
 
 ### Page top
 
