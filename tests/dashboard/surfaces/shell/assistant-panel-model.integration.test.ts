@@ -19,6 +19,7 @@ Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 let root: Root | undefined;
 let host: HTMLDivElement;
 let model: ReturnType<typeof useAssistantPanel>;
+let composer: ReturnType<typeof useComposer>;
 const file: AssistantFile = { id: 'people', name: 'People.csv', status: 'Attached', workbook: { name: 'People.csv', themes: {}, hasFormulas: false, sheets: [{ id: 'people', name: 'People', width: 2, hidden: [], rows: [
   { id: 'header', cells: [{ value: 'Name' }, { value: 'Hire date' }] },
   { id: 'one', cells: [{ value: 'Morgan Vega' }, { value: '2026-10-19' }] },
@@ -195,11 +196,11 @@ describe('assistant attachments', () => {
 });
 
 
-it.each(['text', 'same spreadsheet', 'different spreadsheet', 'uploaded file'])('reconciles the composer draft after unknown delivery with %s', async scenario => {
+async function mountUnknownDelivery() {
   const server = assistantHistoryServer();
   const sent: AssistantTurnOperation[] = [];
-  let failReads = false;
   const uploaded: string[] = [];
+  const reads = { failing: false };
   const client = resultClient({
     ...server.client,
     async assistantStageAttachment(conversationId: string, { name, bytes }: Readonly<{ name: string; bytes: Uint8Array }>): Promise<AssistantStageResult> {
@@ -208,14 +209,14 @@ it.each(['text', 'same spreadsheet', 'different spreadsheet', 'uploaded file'])(
       return { state: 'staged', attachment: { id, mediaType, name, byteLength, expiresAt } };
     },
     async assistantConversation(id: string) {
-      if (failReads) throw new TypeError('readback unavailable');
+      if (reads.failing) throw new TypeError('readback unavailable');
       return { ...await server.client.assistantConversation(id), turnQueue: server.repository.queueView(id, server.now()) };
     },
     async assistantChangeTurn(operation: AssistantTurnOperation) {
       sent.push(operation);
       assert.ok(operation.operation === 'enqueue');
       server.repository.changeQueue(operation, server.now(), { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT });
-      if (failReads) throw new TypeError('lost mutation response');
+      if (reads.failing) throw new TypeError('lost mutation response');
       return { state: 'updated' as const };
     },
     async assistantRespond(): Promise<ScriptedReply> { throw new Error('unexpected direct send'); },
@@ -223,32 +224,32 @@ it.each(['text', 'same spreadsheet', 'different spreadsheet', 'uploaded file'])(
   const history = await createAssistantHistory(client, { getItem: () => null, removeItem() {} }, server.profileId, new AbortController().signal);
   const id = history.chats.selectedId?.();
   if (id === undefined) throw new Error('missing chat');
-  let composer!: ReturnType<typeof useComposer>;
   function Harness() {
     const served = useAssistantController(client, server.profileId, { history, chatId: id, readModels: false, shellMounted: false });
     model = useAssistantPanel({ conversationPort, ports: {}, served });
     composer = useComposer({ initialText: 'yes', onSend: model.send });
     return null;
   }
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root?.render(createElement(Harness)));
+  return { server, sent, uploaded, reads, id };
+}
+
+it.each(['text', 'same spreadsheet', 'different spreadsheet'])('reconciles the composer draft after unknown delivery with %s', async scenario => {
+  const { server, sent, reads, id } = await mountUnknownDelivery();
   try {
-    host = document.createElement('div');
-    document.body.append(host);
-    root = createRoot(host);
-    await act(async () => root?.render(createElement(Harness)));
-    const pdf: AssistantFile = { id: 'report', name: 'report.pdf', status: 'Attached', stage: { state: 'ready', source: new File(['%PDF-1.4'], 'report.pdf') } };
-    const picked = scenario === 'uploaded file' ? pdf : { ...file, stage: { state: 'spreadsheet' as const } };
-    if (scenario !== 'text') await act(async () => composer.setFiles([picked]));
-    failReads = true;
+    if (scenario !== 'text') await act(async () => composer.setFiles([{ ...file, stage: { state: 'spreadsheet' } }]));
+    reads.failing = true;
     await act(async () => { await composer.send(); });
     expect(model.error).toBe(ASSISTANT_UNKNOWN_NOTICE);
     expect(composer.text).toBe('yes');
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ operation: 'enqueue', request: { message: 'yes' } });
     assert.ok(sent[0]?.operation === 'enqueue');
-    const upload = scenario === 'uploaded file';
-    expect(uploaded).toHaveLength(upload ? 1 : 0);
-    expect(sent[0].request.attachments).toEqual(upload ? [uploaded[0]] : undefined);
-    failReads = false;
+    expect(sent[0].request.attachments).toBeUndefined();
+    reads.failing = false;
     if (scenario === 'different spreadsheet') {
       await act(async () => composer.setFiles([{ ...file, id: 'other-book', stage: { state: 'spreadsheet' } }]));
       await act(async () => { await composer.send(); });
@@ -265,16 +266,42 @@ it.each(['text', 'same spreadsheet', 'different spreadsheet', 'uploaded file'])(
     expect(model.error).toBe('Your earlier message was received. Send again only if you want to send it a second time.');
     expect(composer.text).toBe('yes');
     expect(sent).toHaveLength(1);
-    expect(uploaded).toHaveLength(upload ? 1 : 0);
     expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
     await act(async () => { await composer.send(); });
     expect(model.error).toBeNull();
     expect(composer.text).toBe('');
     expect(sent).toHaveLength(2);
     assert.ok(sent[1]?.operation === 'enqueue');
-    expect(uploaded).toHaveLength(upload ? 2 : 0);
-    expect(sent[1].request.attachments).toEqual(upload ? [uploaded[1]] : undefined);
+    expect(sent[1].request.attachments).toBeUndefined();
     expect(composer.files).toEqual([]);
+    expect(server.repository.queueView(id, server.now())?.items).toHaveLength(2);
+  } finally {
+    await act(async () => root?.unmount());
+    root = undefined;
+    server.close();
+  }
+});
+
+it('uploads an attached file again only when its message is sent a second time after unknown delivery', async () => {
+  const { server, sent, uploaded, reads, id } = await mountUnknownDelivery();
+  try {
+    const source = new File(['%PDF-1.4'], 'report.pdf');
+    await act(async () => composer.setFiles([{ id: 'report', name: 'report.pdf', status: 'Attached', stage: { state: 'ready', source } }]));
+    reads.failing = true;
+    await act(async () => { await composer.send(); });
+    expect(model.error).toBe(ASSISTANT_UNKNOWN_NOTICE);
+    expect(uploaded).toHaveLength(1);
+    reads.failing = false;
+    await act(async () => { await composer.send(); });
+    expect(model.error).toBe('Your earlier message was received. Send again only if you want to send it a second time.');
+    expect(composer.files).toHaveLength(1);
+    expect(uploaded).toHaveLength(1);
+    expect(sent).toHaveLength(1);
+    await act(async () => { await composer.send(); });
+    expect(model.error).toBeNull();
+    expect(composer.files).toEqual([]);
+    expect(uploaded).toHaveLength(2);
+    expect(sent.map(operation => operation.operation === 'enqueue' ? operation.request.attachments : undefined)).toEqual(uploaded.map(upload => [upload]));
     expect(server.repository.queueView(id, server.now())?.items).toHaveLength(2);
   } finally {
     await act(async () => root?.unmount());
