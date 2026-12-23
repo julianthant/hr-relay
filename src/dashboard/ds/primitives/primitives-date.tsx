@@ -87,13 +87,12 @@ function useDateEntry({ value, onChange, onCommit, formats, onOpenChange }: Date
     const unfilled = field.current.querySelector('[role="spinbutton"][data-placeholder="true"]') !== null;
     onCommit?.(unfilled ? "" : held ?? (published?.bases.includes(value) ? published.next : value));
   };
-  const dismiss = (open: boolean) => {
-    setOpen(open);
+  const closed = () => {
+    focusReturn(calendarTrigger)();
     const focused = document.activeElement;
-    if (open || field.current === null || focused === null || focused.closest(".ds-calendar-popover") !== null) return;
-    if (!focused.contains(field.current) && !field.current.contains(focused)) finish();
+    if (field.current !== null && focused !== null && !focused.contains(field.current) && !field.current.contains(focused)) finish();
   };
-  return { calendarOpen, calendarTrigger, field, selected, pendingYear, setOpen, setDate, dismiss, finish };
+  return { calendarOpen, calendarTrigger, field, selected, pendingYear, setOpen, setDate, closed, finish };
 }
 
 export function DateInput({ name, label, value, onChange, range, text = {}, calendar = {}, className, disabled = false, required = false }: {
@@ -108,7 +107,7 @@ export function DateInput({ name, label, value, onChange, range, text = {}, cale
   const { calendarOpen, selected, setOpen, setDate } = entry;
   const pickerLabel = pickerTriggerLabel(labelText, triggerLabel, textEntry);
   const view = dateInputView({ textEntry, hideLabel, inline, className, name, controls: calendarOpen ? id : undefined });
-  return <I18nProvider locale="en-US"><Popover open={calendarOpen} onOpenChange={entry.dismiss}><PopoverAnchor asChild><HeroDatePicker ref={entry.field} isOpen={calendarOpen} onOpenChange={setOpen}
+  return <I18nProvider locale="en-US"><Popover open={calendarOpen} onOpenChange={setOpen}><PopoverAnchor asChild><HeroDatePicker ref={entry.field} isOpen={calendarOpen} onOpenChange={setOpen}
     shouldForceLeadingZeros name={view.pickerName} value={entry.pendingYear ?? selected} onChange={setDate} onBlur={entry.finish} minValue={minimum} maxValue={maximum}
     isInvalid={(value !== "" && selected === null) || undefined} isDisabled={disabled} isRequired={required}
     className={view.pickerClass}>
@@ -120,7 +119,7 @@ export function DateInput({ name, label, value, onChange, range, text = {}, cale
       <DateSuffixTrigger ref={entry.calendarTrigger} aria-label={pickerLabel} aria-controls={view.controls} />
     </DateField.Group>
     </HeroDatePicker></PopoverAnchor>
-    <PopoverContent id={id} title={pickerLabel} hideTitle hideClose align="end" sideOffset={4} onCloseAutoFocus={focusReturn(entry.calendarTrigger)} className="date-picker__popover ds-calendar-popover !w-auto !max-w-[calc(100vw-24px)]">
+    <PopoverContent id={id} title={pickerLabel} hideTitle hideClose align="end" sideOffset={4} onCloseAutoFocus={entry.closed} className="date-picker__popover ds-calendar-popover !w-auto !max-w-[calc(100vw-24px)]">
       <Calendar label={pickerLabel} value={selected} onChange={setDate} minValue={minimum} maxValue={maximum} autoFocus />
       {footerNode(footer, next => setDate(dateValue(next)))}
     </PopoverContent>

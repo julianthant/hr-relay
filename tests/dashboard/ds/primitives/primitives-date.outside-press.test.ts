@@ -109,6 +109,17 @@ describe("a press outside an open calendar counts", () => {
     await pressMouse(found("#refresh"));
     assert.deepEqual(finished, ["2026-10-20"]);
   });
+
+  it.each([{ press: "right", button: 2 }, { press: "middle", button: 1 }])("finishes a typed date once after a $press press on another control", async ({ button }) => {
+    const { finished, open, pressed } = await openStart("two one-date inputs");
+    await typeDateKeys(dayPart(0), ["2", "0"], false);
+    await open();
+    await pressMouse(found("#refresh"), button);
+    assert.equal(calendars(), 0);
+    assert.deepEqual(pressed, []);
+    assert.equal(document.activeElement?.id, "refresh");
+    assert.deepEqual(finished, ["2026-10-20"]);
+  });
 });
 
 describe("a calendar closed without choosing another control gives the focus back to its button", () => {
