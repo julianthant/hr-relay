@@ -50,7 +50,7 @@ const PLAN = {
 const TURN = {
   idle: scene("A new chat waiting for a request"),
   waiting: after("A reply being prepared", { client: { reply: "never" } }, 'text="Preparing a reply…"'),
-  failed: after("A reply that never arrived", { client: { reply: "lost" } }, 'text="Reply unavailable."'),
+  failed: after("A reply that never arrived", { client: { reply: "lost" } }, 'text="Reply unavailable"'),
 
 } satisfies Record<Exclude<AssistantTurn["state"], "cancelled" | "unknown">, Story>;
 const QUEUE = {
@@ -69,14 +69,14 @@ const REPLY = {
   "spreadsheet-edit": edit("A spreadsheet edit", "spreadsheet-edit", "Rename the spreadsheet to Summer tracker."),
   "settings-edit": edit("A settings edit", "settings-edit", "Turn headless browser mode off."),
   "undo-edit": edit("A spreadsheet edit undone", "undo-edit", "Undo the tracker change."),
-  "answered-yes": after("A typed yes that started a session", reply("answered-yes"), '.reply-session'),
+  "answered-yes": after("A typed yes that started a run", reply("answered-yes"), '.reply-list'),
   "full-access-dry-run": scene("A dry run started with Full access", { ...approvalProps, ...reply("full-access-dry-run") },
-    { play: then(pickFullAccess, async page => { await page.getByRole("textbox", { name: "Message Relay" }).fill("Start a Separations dry run."); }, press("Send message")), ready: '.reply-session' }),
+    { play: then(pickFullAccess, async page => { await page.getByRole("textbox", { name: "Message Relay" }).fill("Start a Separations dry run."); }, press("Send message")), ready: '.reply-list' }),
 } satisfies Record<Exclude<AssistantReplyScript, "never" | "lost" | { readonly refused: unknown }>, Story>;
 
 const REFUSAL = {
-  "plan-off": after("A reply refused because the plan is off", { client: { reply: { refused: "ASSISTANT_PLAN_DISABLED" } } }, `text=${JSON.stringify(ASSISTANT_FAILURES.ASSISTANT_PLAN_DISABLED)}`),
-  "rate-limited": after("A reply refused for too many requests", { client: { reply: { refused: "CHATGPT_RATE_LIMITED" } } }, 'text="ChatGPT is limiting requests."'),
+  "plan-off": after("A reply refused because the plan is off", { client: { reply: { refused: "ASSISTANT_PLAN_DISABLED" } } }, 'text="Your ChatGPT plan can’t be used here"'),
+  "rate-limited": after("A reply refused for too many requests", { client: { reply: { refused: "CHATGPT_RATE_LIMITED" } } }, 'text="ChatGPT is limiting requests"'),
 };
 
 const HISTORY = {
@@ -91,11 +91,11 @@ const attach = (name: string, mediaType: string) => async (page: Page): Promise<
 };
 const attached = (title: string, file: Parameters<typeof attach>, ready: string, props: AssistantHostProps = {}): Story => scene(title, props, { play: attach(...file), ready });
 const ATTACHMENT = {
-  ready: attached("A file ready to send", ["notes.pdf", "application/pdf"], '.hub-attachment[data-stage="ready"]'),
+  ready: attached("A file ready to send", ["notes.pdf", "application/pdf"], '.hub-file:not([aria-busy])'),
   unavailable: scene("A file that is gone when Send is pressed", { client: { stage: { refused: "ASSISTANT_ATTACHMENT_UNAVAILABLE" } } },
-    { play: then(attach("notes.pdf", "application/pdf"), send), ready: `text=${JSON.stringify(`notes.pdf: ${ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_UNAVAILABLE}`)}` }),
-  spreadsheet: attached("A spreadsheet kept off the assistant", ["people.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"], '.hub-attachment[data-stage="spreadsheet"]'),
-  unsupported: attached("A file the assistant cannot read", ["notes.zip", "application/zip"], ".hub-composer-error"),
+    { play: then(attach("notes.pdf", "application/pdf"), send), ready: 'text="No longer available"' }),
+  spreadsheet: attached("A spreadsheet kept off the assistant", ["people.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"], '.hub-file:not([aria-busy])'),
+  unsupported: attached("A file the assistant cannot read", ["notes.zip", "application/zip"], 'text="Type not supported"'),
 } satisfies Record<AssistantFileStage["state"] | "unavailable" | "unsupported", Story>;
 
 const chatList = (title: string, chats: Parameters<typeof ChatListHost>[0]["chats"], ready: string, ...more: readonly ((page: Page) => Promise<void>)[]): Story =>

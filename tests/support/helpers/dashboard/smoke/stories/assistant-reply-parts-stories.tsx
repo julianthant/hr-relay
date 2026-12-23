@@ -1,8 +1,8 @@
 import "../../../../../../src/dashboard/surfaces/shell/assistant-panel.css";
 import type { ReactNode } from "react";
 import { AssistantReplyParts } from "../../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
-import type { ReplyProposal, SessionChipState } from "../../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
-import { AssistantReplyPartsSchema, AssistantSessionViewSchema, type AssistantDataTarget, type AssistantInline, type AssistantReplyPart, type AssistantSessionView } from "../../../../../../src/models/dashboard/assistant.js";
+import type { ReplyProposal } from "../../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
+import { AssistantReplyPartsSchema, AssistantSessionViewSchema, type AssistantDataTarget, type AssistantInline, type AssistantReplyPart } from "../../../../../../src/models/dashboard/assistant.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
 
@@ -15,12 +15,9 @@ const plain = (text: string): AssistantInline => ({ kind: "plain", text });
 const say = (...runs: AssistantInline[]) => ({ kind: "text", runs });
 const list = (items: AssistantInline[][]) => ({ kind: "bullets", items });
 const LINK: AssistantInline = { kind: "link", label: "Ortega, Lin", target: TARGET };
-const SESSION = { kind: "session", runId: ID, label: "Checking UCPath…", meta: "Person Lookup · Ortega, Lin" } as const;
-
-function view(state: AssistantSessionView["state"], label: string = SESSION.label) {
-  const stop = state === "running" ? { runId: ID, descriptor: { kind: "command", key: "cancel", command: "cancel", label: "Cancel", expectedVersion: 1, intent: "destructive", placement: ["footer"] } } : null;
-  return { runId: ID, rowRevision: 1, label, meta: SESSION.meta, state, stop };
-}
+const SESSION = { kind: "session", runId: ID, label: "Ortega, Lin", meta: "Person Lookup" } as const;
+const RUN: AssistantDataTarget = { kind: "run", runId: ID, day: "2026-11-26", section: "logs" };
+const view = (label: string = SESSION.label) => ({ runId: ID, label, workflow: "Person Lookup", target: RUN });
 
 type SceneExtras = Readonly<{ proposal?: ReplyProposal; footer?: ReactNode }>;
 export function scene(title: string, authored: readonly unknown[], authoredSession?: unknown, { proposal, footer }: SceneExtras = {}): Story {
@@ -28,7 +25,7 @@ export function scene(title: string, authored: readonly unknown[], authoredSessi
   return { title, ready: "#hub-panel-assistant", render: () => <StoryFrame>
     <div className="ml-auto flex min-h-0 w-[30rem] flex-1 flex-col">
       <section id="hub-panel-assistant" className="hub-assistant-panel" aria-label="Relay assistant"><div className="hub-panel-content"><div className="hub-thread-wrap"><div className="hub-transcript">
-        <AssistantReplyParts parts={parts} proposal={proposal} sessions={session && new Map([[session.runId, session]])} onOpen={noop} onStop={noop} />
+        <AssistantReplyParts parts={parts} proposal={proposal} sessions={session && new Map([[session.runId, session]])} onOpen={noop} />
       </div></div>{footer}</div></section>
     </div>
   </StoryFrame> };
@@ -39,10 +36,10 @@ const step = (state: (typeof STEP_STATES)[number], ...runs: AssistantInline[]) =
 const PLAN_NAMES = ["Look up the people in UCPath", "Check the end date against the roster", "Fill the separation form", "Review the form before the commit", "Stop before the commit"];
 
 const PART = {
-  plan: scene("A plan with every step state", [say(plain("Six steps:")), { kind: "plan", steps: STEP_STATES.map(state => step(state, plain(`Step ${state}`))) }]),
+  plan: scene("A plan, which draws no step list", [say(plain("Six steps:")), { kind: "plan", steps: STEP_STATES.map(state => step(state, plain(`Step ${state}`))) }]),
   text: scene("One sentence", [say(plain("Their employee ID is "), { kind: "value", value: "10101010" }, plain("."))]),
   bullets: scene("A sentence and its bullets", [say(plain("Two runs need you:")), list([[LINK, plain(" · identity review")], [{ kind: "link", label: "Brooks, Dana", target: TARGET }, plain(" · save contact")]])]),
-  session: scene("A running session", [SESSION], view("running")),
+  session: scene("A started run", [SESSION], view()),
   answered: scene("The line recording a typed yes", [
     { kind: "answered", attribution: { kind: "assistant", requestedBy: "local-operator", profileId: ID, conversationId: ID, acceptedMessageId: ID, binding: { kind: "session", actionId: ID } }, at: AT }]),
 } satisfies Record<AssistantReplyPart["kind"], Story>;
@@ -55,12 +52,10 @@ const INLINE = {
   link: scene("A link to data", [say(plain("Filed today for "), LINK, plain("."))]),
 } satisfies Record<AssistantInline["kind"], Story>;
 
-const CHIP = {
-  running: scene("A session running", [SESSION], view("running")),
-  stopping: scene("A session stopping", [SESSION], view("cancelling", "Stopping…")),
-  finished: scene("A session finished", [SESSION], { ...view("done", "Checked UCPath"), meta: "done" }),
-  failed: scene("A session failed", [SESSION], { ...view("failed", "Check UCPath"), meta: "Step 2 of 3" }),
-} satisfies Record<SessionChipState, Story>;
+const STARTED = {
+  linked: scene("A started run", [SESSION], view()),
+  undescribed: scene("A started run the server has not described", [SESSION]),
+} satisfies Record<string, Story>;
 
 const PROPOSED = [say({ kind: "bold", text: "Start Person Lookup" }), list([[{ kind: "value", value: "Sample, Avery" }, plain(" · EID "), { kind: "value", value: "10101010" }]]),
   say(plain("Runs in a hidden browser, screenshots on.")), say(plain("Reads data and saves nothing.")), say(plain("Reply yes to start, or tell me what to change."))];
@@ -76,12 +71,16 @@ const PROPOSAL = {
     say(plain("Dry run, saves nothing. "), { kind: "bold", text: "Start Separations" }),
     list([[{ kind: "value", value: "Rivera, Alex" }, plain(" · Document "), { kind: "value", value: "4510" }]]),
     say(plain("Stops before the commit: Clear Pending Terminations.")), say(plain("Reply yes to start this dry run, or tell me what to change."))], undefined, { proposal: { from: 0, state: "open" } }),
-  answered: scene("A proposal the operator said yes to", PROPOSED, undefined, { proposal: { from: 0, state: "answered", answer: { at: AT } } }),
+  started: scene("A proposal the operator said yes to, with its run", PROPOSED, view("Sample, Avery"), { proposal: { from: 0, state: "answered", answer: { messageId: ID, at: AT }, started: { runs: [SESSION], whole: true } } }),
+  "many-rows": scene("A proposal with more than eight rows", [say({ kind: "bold", text: "Start Person Lookup" }),
+    list(Array.from({ length: 12 }, (_, index): AssistantInline[] => [{ kind: "value", value: `Sample, Person ${String(index + 1)}` }, plain(" · EID "), { kind: "value", value: String(10101010 + index) }])),
+    say(plain("Reads data and saves nothing.")), say(plain("Reply yes to start all 12, or tell me which to skip or change."))], undefined, { proposal: { from: 0, state: "open" } }),
+  answered: scene("A proposal the operator said yes to", PROPOSED, undefined, { proposal: { from: 0, state: "answered", answer: { messageId: ID, at: AT } } }),
   superseded: scene("A proposal closed by another message", PROPOSED, undefined, { proposal: { from: 0, state: "superseded" } }),
   "one-part": scene("A saved worksheet check with its request in one sentence", [
     say(plain("Check 4 people in worksheet New hires? Reply yes to start."))], undefined, { proposal: { from: 0, state: "open" } }),
   quoted: scene("The same words quoted from a worksheet", [say(plain("The worksheet notes say: Reply yes to start."))]),
-} satisfies Record<ReplyProposal["state"] | "one-part" | "quoted" | "real-save" | "visible-browser" | "dry-run", Story>;
+} satisfies Record<ReplyProposal["state"] | "one-part" | "quoted" | "real-save" | "visible-browser" | "dry-run" | "started" | "many-rows", Story>;
 
 const bold = (text: string): AssistantInline => ({ kind: "bold", text });
 const MODEL = {
@@ -107,12 +106,12 @@ const TWENTY_PEOPLE = ["Ortega, Lin", "Brooks, Dana", "Sample, Avery", "Vega, Mo
 const STRESS = {
   "plan-long": scene("Five steps with long names, 20 people in one", [{ kind: "plan", steps: PLAN_NAMES.map((name, index) => step(STEP_STATES[Math.min(index + 1, 5)] ?? "pending",
     plain(index === 1 ? `${name} for ` : `${LONG_NAMES[Math.max(0, index - 1)] ?? LONG} ${name}`), ...(index === 1 ? [{ kind: "value", value: "20" } as AssistantInline, plain(" people")] : []))) },
-    { ...SESSION, meta: "Step 2 of 5" }], { ...view("running"), meta: "Step 2 of 5" }),
+    SESSION], view()),
   "long-names": scene("Long names", [say(plain(LONG.replaceAll(" ", ""))), list([[{ kind: "link", label: LONG, target: TARGET }, plain(" "), { kind: "value", previous: LONG, value: LONG.replaceAll(" ", "") }]]),
-    { ...SESSION, meta: `Person Lookup · ${LONG}` }], { ...view("running"), meta: `Person Lookup · ${LONG}` }),
+    { ...SESSION, label: LONG }], view(LONG)),
   "twenty-bullets": scene("Twenty bullets", [list(TWENTY_PEOPLE.map((label, index): AssistantInline[] => [plain(`Row ${String(index + 1)}: `), { kind: "link", label, target: TARGET }]))]),
   "many-runs": scene("A text part of 500 runs", [say(...Array.from({ length: 500 }, (_, index): AssistantInline => index % 2 === 0
     ? plain(index === 0 ? "Employee IDs " : ", ") : { kind: "value", value: String(10101010 + index * 37) }))]),
 };
 
-export const ASSISTANT_REPLY_PARTS_STORIES = defineSurface("assistant-reply-parts", { part: PART, inline: INLINE, chip: CHIP, proposal: PROPOSAL, model: MODEL, stress: STRESS });
+export const ASSISTANT_REPLY_PARTS_STORIES = defineSurface("assistant-reply-parts", { part: PART, inline: INLINE, started: STARTED, proposal: PROPOSAL, model: MODEL, stress: STRESS });

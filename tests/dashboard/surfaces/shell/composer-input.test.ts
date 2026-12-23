@@ -68,14 +68,17 @@ async function mount(props: { preview: boolean; connected?: boolean; accountNoti
   }))));
   return host;
 }
-it('shows every sentence of an attachment refusal, so the working file types are visible', async () => {
+it('names the problem of a refused file on its tile and lets it be removed', async () => {
   const host = document.body.appendChild(document.createElement('div')), refusal = ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_UNSUPPORTED;
   mounted = createRoot(host);
   await act(async () => mounted?.render(createElement(ComposerInput, { onSend: async () => true, onAttachFile: async () => { throw new Error(refusal); } })));
   const input = host.querySelector<HTMLInputElement>('input[type="file"]');
   Object.defineProperty(input, 'files', { value: [new File(['x'], 'notes.exe')] });
   await act(async () => { input?.dispatchEvent(new Event('change', { bubbles: true })); });
-  expect(host.querySelector('[role="alert"]')?.textContent).toBe(refusal);
+  expect(host.querySelector('.hub-file [role="status"]')?.textContent).toBe('Type not supported');
+  expect(host.querySelector('[role="alert"], [aria-label="Retry notes.exe"]')).toBeNull();
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Remove attachment notes.exe"]')?.click());
+  expect(host.querySelector('.hub-file')).toBeNull();
 });
 const button = (host: HTMLElement, name: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
 async function open(trigger: HTMLButtonElement) {

@@ -5,7 +5,7 @@ import { useTranscript } from './assistant-scroll-model.js';
 import { importSpreadsheetInWorker } from '../spreadsheets/spreadsheet-import-client.js';
 import type { EditableWorkbook } from '../../../rules/spreadsheets/workbook-io.js';
 import type { ComposerValue } from './composer-model.js';
-import { catalogedError } from '../../../models/failures/cataloged-error.js';
+import { catalogedError, CatalogedError } from '../../../models/failures/cataloged-error.js';
 import { FileNotSent, fileProblem, filePreview, type FilePreview, type FileProblem } from './assistant-file-model.js';
 import { isDeliveryUnknown } from '../assistant/assistant-turn-queue-model.js';
 import { ASSISTANT_ATTACHMENT_TYPES, ASSISTANT_ATTACHMENTS_PER_SEND, ASSISTANT_FAILURES, type AssistantAttachmentMediaType } from '../../../models/dashboard/assistant.js';
@@ -93,7 +93,7 @@ async function enqueueWork(queue: NonNullable<Served['queue']>, value: ComposerV
     const code = catalogedError(error)?.code;
     if (RELEASING_REFUSALS.has(code)) releaseUploads(value.files);
     if (code === 'ASSISTANT_EARLIER_MESSAGE_RECEIVED') return;
-    if (code === 'ASSISTANT_ATTACHMENT_UNAVAILABLE') throw new Error('Files expired. Send again.', { cause: error });
+    if (code === 'ASSISTANT_ATTACHMENT_UNAVAILABLE') throw new CatalogedError(code, { disposition: 'refused', retryable: true, wireText: 'catalog' }, 'Files expired. Send again.', { cause: error });
     throw error;
   }
 }
@@ -177,7 +177,7 @@ export function useAssistantPanel({ conversationPort, ports, served }: { served:
     if (isDeliveryUnknown(failure)) {
       if (isShown()) setError(failureSentence(failure));
     } else if (!isCurrent()) {
-      if (failure !== undefined || !progress.requested) notSent('Open the chat and send it again.');
+      if (!progress.requested || catalogedError(failure) !== undefined) notSent('Open the chat and send it again.');
     } else if (failure instanceof FileNotSent) {
       setUnsentFile({ id: failure.fileId, ...fileProblem(failure) });
       notSent(undefined);

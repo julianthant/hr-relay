@@ -128,7 +128,7 @@ it("renders a served reply's bullets and bold parts as a list and strong text, a
 });
 
 it.each([
-  ["the environment is unavailable", READ_ONLY_REASONS.unavailable, "View connection settings", false],
+  ["the environment is unavailable", READ_ONLY_REASONS.unavailable, "Open Settings", false],
   ["the dashboard shows samples", READ_ONLY_REASONS.sample, undefined, true],
 ])("says the problem once when %s", async (_, readOnlyReason, action, namesModel) => {
   const served = { state: { draft: "", messages: [], sequence: 0, turn: { state: "idle" as const } }, canCompose: false, readOnlyReason, accountAvailable: false,

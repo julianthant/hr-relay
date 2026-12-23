@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { it } from "vitest";
-import { restoredState } from "../../../../src/dashboard/surfaces/assistant/assistant-transcript-model.js";
+import { restoredState, withStartedRuns } from "../../../../src/dashboard/surfaces/assistant/assistant-transcript-model.js";
+import type { AssistantMessage } from "../../../../src/dashboard/surfaces/assistant/assistant-model.js";
 import { AssistantM1ConversationWireSchema, AssistantReplyPartSchema, type AssistantReplyPart } from "../../../../src/models/dashboard/assistant.js";
 import { assistantM1HistoryFixture } from "../../../support/helpers/assistant-m1-history-fixture.js";
 
@@ -49,7 +50,7 @@ it("says who said yes once: on the frame when there is one, otherwise above the 
   storage.database.close();
 });
 
-it("carries the time of each stored message and the run a watch message is about, but no time for an imported message", () => {
+it("carries the time of each stored message, but none for an imported message", () => {
   const storage = assistantM1HistoryFixture({ now: T, acceptedAt: T }), chat = storage.create(), runId = randomUUID();
   const accepted = storage.history.accept({ ...storage.input(chat), proposalAnswer: null });
   if (accepted.state !== "accepted") assert.fail();
@@ -64,7 +65,28 @@ it("carries the time of each stored message and the run a watch message is about
     const served = new Set(view.messages.map(message => message.id));
     return restoredState(view)?.messages.filter(message => served.has(message.id));
   };
-  assert.deepEqual(read(0)?.map(({ at, watchedRun }) => [at, watchedRun]), [[T, undefined], [T, undefined], [T, runId]]);
+  assert.deepEqual(read(0)?.map(({ at }) => at), [T, T, T]);
   assert.deepEqual(read(2)?.map(({ at }) => at), [undefined, undefined, T]);
   storage.database.close();
+});
+
+const RUN = "00000000-0000-4000-8000-000000000051";
+const run = { kind: "session" as const, runId: RUN, label: "Sample, Avery", meta: "Emergency Contact" };
+const note: AssistantReplyPart = { kind: "text", runs: [{ kind: "plain", text: "One request is still open." }] };
+const asking: AssistantMessage = { id: "asking", role: "assistant", text: "", parts: [note], proposal: { from: 0, state: "answered", answer: { messageId: "yes", at: T } } };
+const yes: AssistantMessage = { id: "yes", role: "operator", text: "yes" };
+
+it("moves the runs a yes started to the table that asked for it", () => {
+  const [asked, , reply] = withStartedRuns([asking, yes, { id: "reply", role: "assistant", text: "", parts: [run, note] }]);
+  assert.ok(asked.proposal?.state === "answered");
+  assert.deepEqual(asked.proposal.started, { runs: [run], whole: false });
+  assert.deepEqual(reply.parts, [note]);
+});
+
+it.each([
+  { name: "the yes has no reply yet", messages: [asking, yes] },
+  { name: "the reply started nothing", messages: [asking, yes, { id: "reply", role: "assistant" as const, text: "", parts: [note] }] },
+  { name: "the yes is not in the chat", messages: [asking, { id: "reply", role: "assistant" as const, text: "", parts: [run] }] },
+])("leaves the chat unchanged when $name", ({ messages }) => {
+  assert.deepEqual(withStartedRuns(messages), messages);
 });

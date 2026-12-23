@@ -18,9 +18,8 @@ const link = (label: string): AssistantInline => ({ kind: "link", label, target:
 const FAILED: AssistantInline = { kind: "failure", code: "ASSISTANT_PROPOSAL_REFUSED", text: "Failed" };
 
 const WHO = ["Sample, Avery", "Vega, Morgan", "Rivera, Alex"] as const;
-const session = (label: string, meta: string) => ({ kind: "session", runId: ID, label, meta });
-const view = (state: "running" | "failed" | "done", label: string, meta: string) => ({ runId: ID, rowRevision: 1, label, meta, state,
-  stop: state === "running" ? { runId: ID, descriptor: { kind: "command", key: "cancel", command: "cancel", label: "Cancel", expectedVersion: 1, intent: "destructive", placement: ["footer"] } } : null });
+const session = (label: string) => ({ kind: "session", runId: ID, label, meta: "Separations" });
+const view = (label: string) => ({ runId: ID, label, workflow: "Separations", target: { kind: "run", runId: ID, day: QUEUE_STORY_DAY, section: "logs" } });
 
 function scene(title: string, authored: readonly unknown[], chip?: unknown, { operator, proposal }: { operator?: string; proposal?: ReplyProposal } = {}): Story {
   const parts = AssistantReplyPartsSchema.parse(authored), sessions = chip === undefined ? undefined : new Map([[ID, AssistantSessionViewSchema.parse(chip)]]);
@@ -28,7 +27,7 @@ function scene(title: string, authored: readonly unknown[], chip?: unknown, { op
     <div className="ml-auto flex min-h-0 w-[30rem] flex-1 flex-col">
       <section id="hub-panel-assistant" className="hub-assistant-panel" aria-label="Relay assistant"><div className="hub-panel-content"><div className="hub-thread-wrap"><div className="hub-transcript">
         {operator === undefined ? null : <div className="hub-message operator">{operator}</div>}
-        <AssistantReplyParts parts={parts} proposal={proposal} sessions={sessions} onOpen={noop} onStop={noop} />
+        <AssistantReplyParts parts={parts} proposal={proposal} sessions={sessions} onOpen={noop} />
       </div></div></div></section>
     </div>
   </StoryFrame> };
@@ -42,15 +41,14 @@ const PLAN = {
 };
 
 const CHAIN = {
-  "a-meta": scene("step 2 of 4 in the chip's meta", [say(plain("Running the plan.")), session("Separations dry run", "Step 2 of 4")],
-    view("running", "Separations dry run", "Step 2 of 4")),
+  "a-meta": scene("the run the plan started", [say(plain("Running the plan.")), session(WHO[0])], view(WHO[0])),
 };
 
 const STOPPED = {
-  "a-chip-and-line": scene("failed chip, then one line on what is left", [
-    session("Separations dry run", "Step 3 of 4"),
+  "a-chip-and-line": scene("the started run, then one line on what is left", [
+    session(WHO[1]),
     say(FAILED, plain(": filling the separation form for "), link(WHO[1]), plain(". Steps 1 and 2 finished and saved nothing. Step 4 did not run. Want me to try step 3 again?"))],
-    view("failed", "Separations dry run", "Step 3 of 4")),
+    view(WHO[1])),
 };
 
 const ordered = (first: AssistantPlanStepState, second: AssistantPlanStepState, third: AssistantPlanStepState) => ({ kind: "plan", steps: [
@@ -58,16 +56,13 @@ const ordered = (first: AssistantPlanStepState, second: AssistantPlanStepState, 
   { runs: [plain("Dry run Separations")], state: second },
   { runs: [plain("Look up people")], state: third },
 ] });
-const dryRunMeta = "Step 2 of 3";
 const ORDERED = {
   plan: scene("read completed and one dry run awaiting yes", [ordered("done", "waiting-for-yes", "pending"),
     say(plain("Reply yes to approve these steps."))], undefined, { proposal: { from: 0, state: "open" } }),
-  progress: scene("the second step is running", [ordered("done", "running", "pending"), session("Dry run Separations", dryRunMeta)],
-    view("running", "Dry run Separations", dryRunMeta), { operator: "yes" }),
+  progress: scene("the second step is running", [ordered("done", "running", "pending"), session(WHO[0])], view(WHO[0]), { operator: "yes" }),
   stopped: scene("the second step stopped and the third was skipped", [ordered("done", "failed", "skipped"),
     say(plain("Run failed."))]),
-  failed: scene("the run of the second step has failed and the plan has not closed yet", [ordered("done", "running", "pending"), session("Dry run Separations", dryRunMeta)],
-    view("failed", "Dry run Separations", dryRunMeta)),
+  failed: scene("the run of the second step has failed and the plan has not closed yet", [ordered("done", "running", "pending"), session(WHO[0])], view(WHO[0])),
   retry: scene("retry finishes the remaining lookup", [ordered("done", "done", "done"), say(plain("1 found."))], undefined, { operator: "retry" }),
 };
 

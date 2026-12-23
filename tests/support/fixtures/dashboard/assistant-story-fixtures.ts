@@ -33,7 +33,7 @@ const person = (name: string, employeeId: string): AssistantInline[] => [value(n
 const ANSWERED_YES: AssistantReplyPart[] = [
   { kind: "answered", at: "2026-11-26T09:31:00.000Z", attribution: { kind: "assistant", requestedBy: "local-operator",
     profileId: ID, conversationId: ID, acceptedMessageId: ID, binding: { kind: "proposal", proposalId: ID, rowId: ID } } },
-  { kind: "session", runId: ID, label: "Sample, Avery", meta: "Running" }];
+  { kind: "session", runId: ID, label: "Sample, Avery", meta: "Person Lookup" }];
 const edit = (label: string, previous: string, next: string): AssistantReplyPart => ({ kind: "text", editId: ID,
   runs: [plain(label), { kind: "value", previous, value: next }, plain(".")] });
 const REPLIES: Readonly<Record<Exclude<AssistantReplyScript, "never" | "lost" | { readonly refused: AssistantFailureCode }>, readonly AssistantReplyPart[]>> = {
@@ -42,7 +42,7 @@ const REPLIES: Readonly<Record<Exclude<AssistantReplyScript, "never" | "lost" | 
   "undo-edit": [edit("Changed Separations tracker, worksheet 1, row 2, column 1 back: ", "04/24/2031", "04/23/2031")],
   answer: ANSWER, "answer-long": LONG, proposal: proposal([person("Sample, Avery", "10101010")]),
   "proposal-many": proposal([person("Sample, Avery", "10101010"), person("Vega, Morgan", "20202020"), person("Rivera, Alex", "30303030")]), "answered-yes": ANSWERED_YES,
-  "full-access-dry-run": [{ kind: "session", runId: ID, label: "Separations dry run", meta: "queued" }],
+  "full-access-dry-run": [{ kind: "session", runId: ID, label: "Rivera, Alex", meta: "Separations" }],
 };
 const never = <Value,>(): Promise<Value> => new Promise<Value>(() => undefined);
 
