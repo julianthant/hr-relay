@@ -13,6 +13,8 @@ import { journeyUcpathControls } from "../separations-journey-ucpath.js";
 
 const DASHBOARD_CHILD = join(process.cwd(), "tests", "support", "processes", "dashboard-signal-child.ts");
 const LISTENING = /dashboard BFF listening on (127\.0\.0\.1:\d+)/u;
+const SQLITE_BUSY = 5;
+const RETRY_MS = 250;
 
 type OwnedChild = Awaited<ReturnType<typeof startOwnedChild>>["child"];
 
@@ -76,4 +78,20 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
   return { origin, output: () => output.join(""), stored: storedRows(profile.path), ucpath: journeyUcpathControls(controls),
     breakUcpath() { writeFileSync(failure, ""); },
     repairUcpath() { rmSync(failure); } };
+}
+
+function claimed(turn: DatabaseSync): boolean {
+  try {
+    turn.exec("BEGIN EXCLUSIVE");
+    return true;
+  } catch (error) {
+    if (error instanceof Error && "errcode" in error && error.errcode === SQLITE_BUSY) return false;
+    throw error;
+  }
+}
+
+export async function takeJourneyTurn(): Promise<() => void> {
+  const turn = new DatabaseSync(join(tmpdir(), "journey-turn.db"), { timeout: 0 });
+  while (!claimed(turn)) await new Promise(resolve => setTimeout(resolve, RETRY_MS));
+  return () => { turn.close(); };
 }

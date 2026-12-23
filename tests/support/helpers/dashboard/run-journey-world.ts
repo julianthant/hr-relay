@@ -6,10 +6,9 @@ import { createDashboardClient, type DashboardClient } from "../../../../src/das
 import { projectRunLogs, readRunLogs } from "../../../../src/dashboard/state/run-log-adapter.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { scaledMs } from "../../time-scale.js";
-import { startDashboardJourneyProcess } from "../backend/dashboard-journey-process.js";
+import { startDashboardJourneyProcess, takeJourneyTurn } from "../backend/dashboard-journey-process.js";
 import { createDashboardAppMount } from "./dashboard-app-mount.js";
 import { journeyRequests } from "./journey-requests.js";
-import { takeJourneyTurn } from "./journey-turn.js";
 import { loadLazyPages } from "./lazy-pages.js";
 
 const POLL_MS = 25;
