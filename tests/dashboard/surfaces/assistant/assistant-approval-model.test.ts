@@ -75,3 +75,65 @@ it("claims no started run when none was recorded", () => {
   assert.equal(view.linked, false);
   assert.equal(tables(view)[0].title, "Start Emergency Contact for 2 people");
 });
+
+it("links no row whose name is there more than once, and still lists every started run", () => {
+  const twice: SaidPart = { kind: "bullets", items: [0, 0, 1].map((person, index) => [value(PEOPLE[person]), plain(" · EID "), value(String(10101010 + index))]) };
+  const view = approvalView([text(bold("Start Emergency Contact")), twice], undefined, answered([0, 1], false), SESSIONS), [table, rest] = tables(view);
+  assert.equal(table.title, "Started Emergency Contact for 2 of 3 people");
+  assert.deepEqual(table.rows.map(([name]) => name), [[value("Sample, Avery")], [value("Sample, Avery")], [link(1)]]);
+  assert.deepEqual(rest.rows, [[[link(0)]]]);
+});
+
+it("links no row when two runs carry its name", () => {
+  const same = new Map([...SESSIONS].map(([runId, held]) => [runId, { ...held, label: PEOPLE[0] }]));
+  const view = approvalView([text(bold("Start Emergency Contact")), LIST], undefined, answered([0, 1], false), same), [table, rest] = tables(view);
+  assert.equal(table.title, "Started Emergency Contact for 1 of 2 people");
+  assert.deepEqual(table.rows.map(([name]) => name), [[value("Sample, Avery")], [value("Vega, Morgan")]]);
+  assert.equal(rest.rows.length, 2);
+});
+
+it("counts only the files that can start", () => {
+  const files: SaidPart = { kind: "bullets", items: [[value("scan.pdf"), plain(" · 3 pages")],
+    [value("long.pdf"), plain(" · 121 pages · Skipped: Over the 120-page limit. Split it and send again.")]] };
+  const title = text(bold("Start Emergency Contact")), ask = text(plain("Reply yes to start this run."));
+  const [open] = tables(approvalView([title, files], ask, OPEN, undefined));
+  assert.equal(open.title, "Start Emergency Contact for 1 file?");
+  assert.deepEqual(open.rows[1], [[value("long.pdf")], [plain("121 pages")], [plain("Over the 120-page limit. Split it and send again.")]]);
+  assert.equal(tables(approvalView([title, files], ask, answered([0], true), SESSIONS))[0].title, "Started Emergency Contact");
+});
+
+const SAVES = "Runs for real and saves.", READS = "Reads data and saves nothing.", DRY = "Stops before the commit: Clear Pending Terminations.", ACTS = "Changes only this run in the queue.";
+const steps = (...effects: readonly string[]) => {
+  const said = effects.flatMap((effect, index) => [text(bold(`Start Step ${String(index + 1)}`)), LIST, text(plain(effect))]);
+  const view = approvalView(said, text(plain("Reply yes to approve these steps.")), OPEN, undefined);
+  return { ask: view.ask, titles: tables(view).map(({ title }) => title), lines: view.blocks.flatMap(block => block.kind === "text" ? block.runs : []) };
+};
+
+it.each([
+  { effects: [READS, READS], ask: "Reply yes to approve these steps and save nothing." },
+  { effects: [DRY, DRY], ask: "Reply yes to approve these steps and save nothing." },
+  { effects: [SAVES, SAVES], ask: "Reply yes to approve these steps and save." },
+])("leaves the step titles alone when all steps do the same: $ask", ({ effects, ask }) => {
+  assert.deepEqual(steps(...effects), { ask, titles: ["Start Step 1 for 2 people?", "Start Step 2 for 2 people?"], lines: [] });
+});
+
+it.each([
+  { effects: [SAVES, READS], ask: "Reply yes to approve these steps and save.", says: [" Saves.", " Saves nothing."], lines: [] },
+  { effects: [DRY, SAVES], ask: "Reply yes to approve these steps and save.", says: [" Saves nothing.", " Saves."], lines: [] },
+  { effects: [READS, DRY], ask: "Reply yes to approve these steps and save nothing.", says: [" Saves nothing.", " Saves nothing."], lines: [] },
+  { effects: [READS, ACTS], ask: "Reply yes to approve these steps.", says: [" Saves nothing.", ""], lines: [plain(ACTS)] },
+  { effects: [SAVES, ACTS], ask: "Reply yes to approve these steps and save.", says: [" Saves.", ""], lines: [plain(ACTS)] },
+])("says in each title whether the step saves when the steps differ: $effects", ({ effects, ask, says, lines }) => {
+  assert.deepEqual(steps(...effects), { ask, titles: says.map((said, index) => `Start Step ${String(index + 1)} for 2 people?${said}`), lines });
+});
+
+it.each([
+  { effect: SAVES, request: "Reply yes to start these lookups, or tell me what to change." },
+  { effect: READS, request: "Reply yes to save all 3, or tell me which to skip or change." },
+  { effect: DRY, request: "Reply yes to file it, or tell me what to change." },
+  { effect: SAVES, request: "Reply yes to start this and save nothing, or tell me what to change." },
+])("keeps the effect line when the request names another effect: $request", ({ effect, request }) => {
+  const line = text(plain(effect)), view = approvalView([line], text(plain(request)), OPEN, undefined);
+  assert.equal(view.ask, request);
+  assert.deepEqual(view.blocks, [line]);
+});

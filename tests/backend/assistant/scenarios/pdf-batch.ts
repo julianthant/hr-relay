@@ -78,7 +78,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
     message: "File these as Emergency Contact. File to OnBase.", uploads: [first, pdf("oversized.pdf", 121), second], provider: [start(3)],
     check(observation) {
       const reply = JSON.stringify(parts(observation));
-      assert.match(reply, /oversized\.pdf.*121 pages.*Over the 120-page limit/u);
+      assert.match(reply, /oversized\.pdf.*121 pages · Skipped: Over the 120-page limit/u);
       assert.match(reply, /File to OnBase\./u);
       assert.match(reply, /Reply yes to start all 2 runs\./u);
       assert.equal(observation.proposalStarts, 0);

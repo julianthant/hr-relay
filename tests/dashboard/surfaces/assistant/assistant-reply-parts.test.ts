@@ -106,7 +106,7 @@ it("links no run the server has not described", async () => {
   assert.equal(host.querySelectorAll("a, button, [data-interactive], .lucide-chevron-right").length, 0);
 });
 
-it("shows the first eight rows and opens the rest in place", async () => {
+it("shows the first eight rows of an answer and opens the rest in place", async () => {
   const items: AssistantInline[][] = Array.from({ length: 12 }, (_, index) => [{ kind: "plain", text: `Person: Sample ${String(index)} · Step: Submit` }]);
   const { host } = await draw([{ kind: "bullets", items }]);
   assert.equal(host.querySelectorAll("tbody tr").length, 8);
@@ -115,6 +115,19 @@ it("shows the first eight rows and opens the rest in place", async () => {
   await act(async () => more.click());
   assert.equal(host.querySelectorAll("tbody tr").length, 12);
   assert.equal(host.querySelectorAll("button").length, 0);
+});
+
+it.each([
+  { state: "open", rows: 12, buttons: [] },
+  { state: "superseded", rows: 8, buttons: ["Show all 12"] },
+] as const)("shows every row a yes would approve, and the short form once the proposal is $state", async ({ state, rows, buttons }) => {
+  const items = Array.from({ length: 12 }, (_, index) => ({ title: `Sample, Avery ${String.fromCharCode(65 + index)}`, eid: String(10101010 + index) }));
+  const { host } = await draw(AssistantReplyPartsSchema.parse([{ kind: "text", runs: [{ kind: "bold", text: "Start Emergency Contact" }] },
+    { kind: "bullets", items: items.map(({ title, eid }) => [{ kind: "value", value: title }, { kind: "plain", text: " · EID " }, { kind: "value", value: eid }]) },
+    { kind: "text", runs: [{ kind: "plain", text: "Runs for real and saves." }] },
+    { kind: "text", runs: [{ kind: "plain", text: "Reply yes to save all 12, or tell me which to skip or change." }] }]), { proposal: { from: 0, state } });
+  assert.equal(host.querySelectorAll("tbody tr").length, rows);
+  assert.deepEqual(texts(host, "button"), buttons);
 });
 
 it("records who filed under a typed yes, and nothing for an unrecorded one", async () => {

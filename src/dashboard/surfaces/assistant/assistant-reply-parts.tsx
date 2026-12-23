@@ -48,9 +48,9 @@ function AnswerRow({ cells: [first, ...others], onOpen }: { cells: ReplyTable["r
   </tr>;
 }
 
-function AnswerTable({ table: { title, names, rows }, onOpen }: { table: ReplyTable; onOpen: OnOpen }) {
+function AnswerTable({ table: { title, names, rows }, whole = false, onOpen }: { table: ReplyTable; whole?: boolean; onOpen: OnOpen }) {
   const id = useId(), [all, setAll] = useState(false);
-  const shown = all ? rows : rows.slice(0, FIRST_ROWS);
+  const shown = whole || all ? rows : rows.slice(0, FIRST_ROWS);
   return <div className="reply-list">
     {title !== undefined && <p id={id} className="reply-text reply-heading">{title}</p>}
     <div className="ds-table-scroll" role="region" {...(title === undefined ? { "aria-label": `Table: ${names.join(", ")}` } : { "aria-labelledby": id })} tabIndex={0}>
@@ -64,24 +64,24 @@ function AnswerTable({ table: { title, names, rows }, onOpen }: { table: ReplyTa
   </div>;
 }
 
-function Bullets({ part, onOpen }: { part: Bullets; onOpen: OnOpen }) {
+function Bullets({ part, whole, onOpen }: { part: Bullets; whole: boolean; onOpen: OnOpen }) {
   const { items, start } = part;
   const rows = items.map((runs, item) => <li key={item}><Runs runs={runs} onOpen={onOpen} /></li>);
   if (start !== undefined) return <ol className="reply-bullets" start={start} data-wide={start + items.length > 10 || undefined}>{rows}</ol>;
   const facts = replyFacts(items), table = replyTable(part);
   if (facts) return <Facts facts={facts} onOpen={onOpen} />;
-  return table ? <AnswerTable table={table} onOpen={onOpen} /> : <ul className="reply-bullets">{rows}</ul>;
+  return table ? <AnswerTable table={table} whole={whole} onOpen={onOpen} /> : <ul className="reply-bullets">{rows}</ul>;
 }
 
-function Said({ part, onOpen }: { part: ApprovalBlock; onOpen: OnOpen }) {
-  if (part.kind === "table") return <AnswerTable table={part.table} onOpen={onOpen} />;
-  if (part.kind === "bullets") return <Bullets part={part} onOpen={onOpen} />;
+function Said({ part, whole = false, onOpen }: { part: ApprovalBlock; whole?: boolean; onOpen: OnOpen }) {
+  if (part.kind === "table") return <AnswerTable table={part.table} whole={whole} onOpen={onOpen} />;
+  if (part.kind === "bullets") return <Bullets part={part} whole={whole} onOpen={onOpen} />;
   if (isRefusal(part)) return <p className="reply-text reply-marked" data-mark="refusal"><CircleAlert aria-hidden /><span><Runs runs={part.runs} onOpen={onOpen} /></span></p>;
   return <p className={isHeading(part) ? "reply-text reply-heading" : "reply-text"}><Runs runs={part.runs} onOpen={onOpen} /></p>;
 }
 
-function SaidParts({ parts, onOpen }: { parts: readonly ApprovalBlock[]; onOpen: OnOpen }) {
-  return <>{parts.map((part, at) => <Said key={at} part={part} onOpen={onOpen} />)}</>;
+function SaidParts({ parts, whole = false, onOpen }: { parts: readonly ApprovalBlock[]; whole?: boolean; onOpen: OnOpen }) {
+  return <>{parts.map((part, at) => <Said key={at} part={part} whole={whole} onOpen={onOpen} />)}</>;
 }
 
 const PROPOSAL_ICON = { open: Hourglass, answered: Check, superseded: Ban } as const satisfies Record<ReplyProposal["state"], unknown>;
@@ -95,7 +95,7 @@ function Approval({ said, request, proposal, sessions, onOpen }: {
   const line = proposal.state === "open" ? asked
     : !linked && <p className="reply-text">{proposal.state === "answered" ? repliedYes(proposal.answer.at) : "Closed without a yes"}</p>;
   return <AssistantReply>
-    <SaidParts parts={blocks} onOpen={onOpen} />
+    <SaidParts parts={blocks} whole={proposal.state === "open"} onOpen={onOpen} />
     {browser && <Facts facts={[browser]} onOpen={onOpen} />}
     {line && <div className="reply-marked" data-mark={proposal.state}><Icon aria-hidden />{line}</div>}
   </AssistantReply>;
