@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { testProcessImport } from "../../../../support/compiled-process.js";
-import { startOwnedChild } from "../../../../support/helpers/owned-child.js";
-import { scaledMs } from "../../../../support/time-scale.js";
+import { testProcessImport } from "../../../support/compiled-process.js";
+import { startOwnedChild } from "../../../support/helpers/owned-child.js";
+import { scaledMs } from "../../../support/time-scale.js";
 
-const SERVICES_MODULE = new URL("../../../../../src/backend/app/composition/worker-services.ts", import.meta.url).href;
+const SERVICES_MODULE = new URL("../../../../src/backend/app/composition/worker-services.ts", import.meta.url).href;
 
 it.skipIf(process.platform === "win32").each(["SIGINT", "SIGHUP"] as const)("asks the worker to stop on %s and survives a second one", async signal => {
   let output = "";
@@ -39,7 +39,10 @@ it.skipIf(process.platform === "win32").each(["SIGINT", "SIGHUP"] as const)("ask
     owned.child.kill(signal);
     await pause();
     owned.child.stdin.write("report\n");
-    assert.deepEqual(await closure.promise, { code: 0, signal: null }, output);
+    const hung = Promise.withResolvers<never>();
+    const limit = setTimeout(() => { hung.reject(new Error(`the worker stub did not end\n${output}`)); }, scaledMs(10_000));
+    const ended = await Promise.race([closure.promise, hung.promise]).finally(() => { clearTimeout(limit); });
+    assert.deepEqual(ended, { code: 0, signal: null }, output);
     assert.equal(output, `listening\nasked\nworker synthetic received ${signal} true\n`);
   } finally { await owned.stop(); }
 });
