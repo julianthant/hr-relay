@@ -63,8 +63,8 @@ test("breaks a long name between words and lets the keyboard reach a wide table"
   const frame = page.locator(".records-frame");
   await expect(page.getByText(UNBROKEN_RECORD_NAME, { exact: true })).toBeVisible();
   expect(await frame.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0);
-  await page.getByRole("button", { name: /^Dates:/u }).click();
-  await page.getByRole("button", { name: "Last 7 days", exact: true }).click();
+  await page.getByRole("button", { name: / Dates$/u }).click();
+  await page.getByRole("menuitemradio", { name: "Last 7 days", exact: true }).click();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("columnheader", { name: "Day" })).toBeVisible();
   await expect(frame).toHaveRole("region");
@@ -75,3 +75,28 @@ test("breaks a long name between words and lets the keyboard reach a wide table"
   await page.keyboard.press("ArrowRight");
   await expect.poll(() => frame.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
 });
+
+test("puts Start and End under the dropdowns on a narrow window and keeps a typed date that cannot be used", async ({ mount, page }) => {
+  await page.setViewportSize({ width: 760, height: 768 });
+  await openRecords(page, mount, "loaded");
+  await page.getByRole("button", { name: / Dates$/u }).click();
+  await page.getByRole("menuitemradio", { name: "Custom date", exact: true }).click();
+  const fields = page.getByRole("group", { name: "Custom dates" });
+  const workflow = await page.getByRole("button", { name: / Workflow$/u }).boundingBox();
+  const dates = await page.getByRole("button", { name: "Custom date Dates" }).boundingBox();
+  const custom = await fields.boundingBox();
+  const exported = await page.getByRole("button", { name: "Export", exact: true }).boundingBox();
+  if (!workflow || !dates || !custom || !exported) throw new Error("the Records toolbar is missing a control");
+  expect(custom.y).toBeGreaterThanOrEqual(dates.y + dates.height);
+  expect(Math.round(custom.x)).toBe(Math.round(workflow.x));
+  expect(Math.round(exported.y)).toBe(Math.round(workflow.y));
+  await fields.getByRole("spinbutton").nth(3).click();
+  await page.keyboard.type("12012026");
+  await expect(page.getByRole("status").filter({ hasText: "Select up to 31 consecutive days in order." })).toBeVisible();
+  await expect(fields.getByRole("spinbutton").nth(4)).toHaveText("01");
+  await fields.getByRole("spinbutton").nth(0).click();
+  await page.keyboard.type("12012026");
+  await expect(page.getByRole("status").filter({ hasText: "Select up to 31 consecutive days in order." })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Custom date Dates" })).toBeVisible();
+});
+
