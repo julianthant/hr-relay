@@ -113,6 +113,7 @@ shows `MM/DD/YYYY`, includes Today, and is capped at the served local Today. A f
 date produces Choose a valid date. Date changes clear the served run selection. Live elapsed
 values use `state/served-clock.ts`, calibrated from the bootstrap server instant with monotonic
 browser time. A completed duration uses its terminal bound rather than advancing with now.
+While the window is hidden the clock ticks once a minute, which still moves the day at midnight.
 
 `app/navigation/url-state.ts` is the single public route owner. Top-level coordinates include
 `day`, `run`, `section`, `start`, `intake`, `explore`, `activity`, and `settings`. `view` serializes
@@ -651,6 +652,9 @@ A refused or unknown send keeps the draft and its file list. A successful queued
 unchanged sent draft, even when the chat is reopened before the send finishes. Any later edit to
 the text or files is preserved, including text changed back to its original value. Other chats
 retain their own drafts.
+The open chat is read every half second while a reply runs or waits, even when the panel is closed.
+An idle chat is read every two seconds only while the panel is shown in a visible window, and at once
+when either returns.
 A typed yes uses the displayed conversation revision captured before spreadsheet registration.
 The help tool uses the screen identifier to disambiguate close matches. Navigation, sessions and
 proposals use their separate action checks.
