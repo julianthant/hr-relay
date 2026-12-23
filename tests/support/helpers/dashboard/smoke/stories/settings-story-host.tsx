@@ -48,7 +48,8 @@ export function ToastProviderBridge({ children }: { children: (save: Required<No
 export function chatGptPort(snapshot: ChatGptAccountSnapshot, assistantAccess?: AssistantAccessView): ChatGptAccountPort {
   return { mode: "preview", getSnapshot: () => snapshot, getAssistantAccess: () => assistantAccess,
     chooseAssistantAccess: () => Promise.reject(new Error("story-choice-unconfirmed")),
-    changeAssistantKey: () => Promise.reject(new DashboardClientError({ kind: "http", message: "story-key-refused", status: 422, code: "CHATGPT_KEY_REFUSED" })),
+    changeAssistantKey: ({ action }) => Promise.reject(new DashboardClientError({ kind: "http", message: "story-key-refused", status: 422,
+      code: action === "save" ? "CHATGPT_KEY_REFUSED" : "CHATGPT_KEY_NOT_REMOVED" })),
     subscribe: () => noop, signIn: () => Promise.resolve(), cancelSignIn: () => Promise.resolve(), signOut: () => Promise.resolve(undefined) };
 }
 

@@ -1,5 +1,5 @@
 import { useContext, useRef, useState, type RefObject } from "react";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, TriangleAlert } from "lucide-react";
 import { BodySection, Button, ButtonLink, ConfirmDialog, FormGroup, Input, ResultRow, SegmentedChoice, Skeleton } from "../../../ds/ui.js";
 import { useToasts } from "../../../ds/primitives/toast-model.js";
 import { DashboardAccessContext } from "../../../state/client-context-model.js";
@@ -7,7 +7,7 @@ import { dsIcon } from "../../../ds/theme/tokens.js";
 import { LoadingRegion, SkeletonText } from "../../shared/loading/loading.js";
 import { type AssistantAccessView } from "../../../../models/dashboard/chatgpt-account.js";
 import { useAccountActions, type AccountActions, type PendingAction } from "./chatgpt-account-actions-model.js";
-import { ASSISTANT_CHANGE_UNCONFIRMED, useAssistantKey, type AssistantKeyEntry } from "./assistant-api-key-model.js";
+import { useAssistantKey, type AssistantKeyEntry } from "./assistant-api-key-model.js";
 import { CHATGPT_USAGE_URL, ChatGptAccountContext, useAssistantAccess, useChatGptAccount, type ChatGptAccountPort, type ChatGptAccountSnapshot } from "./chatgpt-account-model.js";
 
 const FIT = "!grid-cols-[fit-content(50%)_minmax(0,1fr)] [&_.ds-result-row-value]:max-w-full [&_.ds-result-row-value]:min-w-0";
@@ -105,14 +105,24 @@ function KeyField({ entry, disabled }: { entry: AssistantKeyEntry; disabled: boo
   </>;
 }
 
+function keyNotice({ error, problem }: AssistantKeyEntry) {
+  const sentence = error ?? problem, live = error === undefined ? "status" : "alert";
+  return sentence !== undefined && <span key={live} role={live} className="flex items-start gap-1.5">
+    <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-ui-muted" />
+    <span className="min-w-0 [overflow-wrap:anywhere]">{sentence}</span>
+  </span>;
+}
+
 function AssistantKeyRow({ entry, readOnly }: { entry: AssistantKeyEntry; readOnly: boolean }) {
   const disabled = readOnly || entry.pending !== undefined;
   return <>
-    <ResultRow label="API key" description={rowAlert(entry.error)}
+    <ResultRow label="API key" description={keyNotice(entry)}
       value={<div className="flex min-w-0 max-w-full items-center justify-end gap-3">
         {entry.editing ? <KeyField entry={entry} disabled={disabled} /> : <>
-          <span className="shrink-0">Saved</span>
-          <Button variant="secondary" disabled={disabled} onClick={() => entry.enter(true)}>Replace</Button>
+          {entry.saved && <>
+            <span className="shrink-0">Saved</span>
+            <Button variant="secondary" disabled={disabled} onClick={() => entry.enter(true)}>Replace</Button>
+          </>}
           <Button variant="secondary" data-destructive disabled={disabled} loading={entry.pending === "remove"} onClick={() => entry.setConfirming(true)}>Remove</Button>
         </>}
       </div>} />
@@ -139,7 +149,7 @@ function AssistantAccessRow({ access, entry, port, mounted, readOnly }: {
       if (mounted.current) { setAccessError(true); void port.refresh?.(); }
     }).finally(() => { if (mounted.current) setAccessDraft(undefined); });
   };
-  return <ResultRow label="Connection" description={rowAlert(accessError ? ASSISTANT_CHANGE_UNCONFIRMED : undefined)}
+  return <ResultRow label="Connection" description={rowAlert(accessError ? "Couldn’t confirm the change." : undefined)}
     value={<SegmentedChoice hideLabel label="Connection" value={accessDraft ?? (entry.shown ? "api-key" : access.mode)}
       disabled={readOnly || accessDraft !== undefined || entry.pending !== undefined}
       options={[{ value: "subscription", label: "Subscription" }, { value: "api-key", label: "API key" }]} onChange={choose} />} />;

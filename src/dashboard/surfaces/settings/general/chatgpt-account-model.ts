@@ -85,7 +85,8 @@ export function openChatGptAuthorizationWindow(): ChatGptAuthorizationWindow | u
 function createAssistantAccessState(client: ChatGptAccountQueries, active: () => boolean, notify: () => void) {
   let view: AssistantAccessView | undefined, version = 0, saving = false;
   const publish = (value: AssistantAccessView | undefined) => {
-    if (!active() || value?.mode === view?.mode && value?.apiKeyAvailable === view?.apiKeyAvailable) return;
+    const same = value?.mode === view?.mode && value?.apiKeyAvailable === view?.apiKeyAvailable && value?.apiKeyProblem === view?.apiKeyProblem;
+    if (!active() || same) return;
     view = value;
     notify();
   };

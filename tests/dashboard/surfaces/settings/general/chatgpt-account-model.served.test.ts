@@ -5,7 +5,7 @@ import { it, vi } from "vitest";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import type { ChatGptAccountQueries } from "../../../../../src/dashboard/client/queries/chatgpt-account-queries.js";
 import { createServedChatGptAccountPort } from "../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
-import { type ChatGptAccountView, type ChatGptSignInCompletion } from "../../../../../src/models/dashboard/chatgpt-account.js";
+import { type AssistantAccessView, type ChatGptAccountView, type ChatGptSignInCompletion } from "../../../../../src/models/dashboard/chatgpt-account.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
 import { account, attemptId, started, setup } from "./chatgpt-account-model.served-fixture.js";
 
@@ -20,6 +20,18 @@ it("opens synchronously, retains expiry and plan state, and never writes browser
     assert.equal(f.port.getResource().state, "loaded");
     assert.equal(f.calls.filter(call => call === "start").length, 1);
     assert.deepEqual({ local: localStorage.length, session: sessionStorage.length }, storageBefore);
+  } finally { f.port.dispose(); }
+});
+it("publishes a key file that became unusable while the choice stayed the same", async () => {
+  const noKey = { mode: "subscription", apiKeyAvailable: false } as const, refused = { ...noKey, apiKeyProblem: "CHATGPT_KEY_FILE_REFUSED" } as const;
+  let assistantAccess: AssistantAccessView = noKey;
+  const f = setup({ chatGptAccount: async () => ({ ...chatGptStatusFixture({ state: "signed-out" }), assistantAccess }) });
+  try {
+    await f.port.refresh();
+    assert.deepEqual(f.port.getAssistantAccess?.(), noKey);
+    assistantAccess = refused;
+    await f.port.refresh();
+    assert.deepEqual(f.port.getAssistantAccess?.(), refused);
   } finally { f.port.dispose(); }
 });
 it("preserves failed, refused and uncertain outcomes with one uncertain state read and no redispatch", async () => {

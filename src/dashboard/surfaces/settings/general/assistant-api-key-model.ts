@@ -4,12 +4,11 @@ import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { DashboardClientError } from "../../../client/errors.js";
 import type { ChatGptAccountPort } from "./chatgpt-account-model.js";
 
-export const ASSISTANT_CHANGE_UNCONFIRMED = "Couldn’t confirm the change.";
+const KEY_FAILURES = ["CHATGPT_KEY_REFUSED", "CHATGPT_KEY_UNCHECKED", "CHATGPT_KEY_UNSAVED", "CHATGPT_KEY_FILE_REFUSED", "CHATGPT_KEY_NOT_REMOVED"] as const;
 
 function keyFailure(error: unknown): string {
-  const code = error instanceof DashboardClientError ? error.code : undefined;
-  if (code === "CHATGPT_KEY_REFUSED" || code === "CHATGPT_KEY_UNCHECKED" || code === "CHATGPT_KEY_UNSAVED") return ERROR_CATALOG[code].text;
-  return ASSISTANT_CHANGE_UNCONFIRMED;
+  const code = error instanceof DashboardClientError ? KEY_FAILURES.find(known => known === error.code) : undefined;
+  return code === undefined ? "Could not confirm the change" : ERROR_CATALOG[code].text;
 }
 
 export function useAssistantKey(port: ChatGptAccountPort, access: AssistantAccessView | undefined, readOnly: boolean) {
@@ -19,6 +18,7 @@ export function useAssistantKey(port: ChatGptAccountPort, access: AssistantAcces
   const [confirming, setConfirming] = useState(false);
   const connection = useRef<HTMLDivElement>(null);
   const usesKey = access?.mode === "api-key";
+  const problem = access?.apiKeyProblem;
   const enter = (open: boolean) => {
     setEntering(open);
     setError(undefined);
@@ -37,12 +37,15 @@ export function useAssistantKey(port: ChatGptAccountPort, access: AssistantAcces
     } finally { setPending(undefined); }
   };
   return {
-    connection, pending, error, confirming, setConfirming, enter,
+    connection, pending, error, problem: problem && ERROR_CATALOG[problem].text, confirming, setConfirming, enter,
     shown: access !== undefined && (usesKey || entering),
     saved: usesKey && access.apiKeyAvailable,
-    editing: entering || !(usesKey && access.apiKeyAvailable),
+    editing: problem === undefined && (entering || !(usesKey && access.apiKeyAvailable)),
     save: (key: string) => { void change({ action: "save", key }); },
-    remove: () => { void change({ action: "remove" }); },
+    remove: () => {
+      setConfirming(false);
+      void change({ action: "remove" });
+    },
   };
 }
 

@@ -14,6 +14,7 @@ Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 const key = "synthetic-operator-typed-key";
 const NO_KEY: AssistantAccessView = { mode: "subscription", apiKeyAvailable: false };
 const USING_KEY: AssistantAccessView = { mode: "api-key", apiKeyAvailable: true };
+const FILE_REFUSED: AssistantAccessView = { mode: "subscription", apiKeyAvailable: false, apiKeyProblem: "CHATGPT_KEY_FILE_REFUSED" };
 const connected: ChatGptAccountSnapshot = { state: "connected", name: "Operator", email: "operator@example.com", planUsage: "enabled" };
 let root: Root | undefined;
 let host: HTMLElement;
@@ -64,6 +65,11 @@ async function press(label: string, scope: ParentNode = host) {
   const button = [...scope.querySelectorAll("button")].find(node => node.textContent === label);
   assert.ok(button, label);
   await act(async () => button.click());
+}
+function question() {
+  const dialog = document.querySelector('[role="dialog"]');
+  assert.ok(dialog);
+  return dialog;
 }
 async function pick(mode: string) {
   const option = host.querySelector<HTMLInputElement>(`input[type="radio"][value="${mode}"]`);
@@ -119,16 +125,19 @@ it("saves with Enter and sends nothing for an empty field", async () => {
 });
 
 it.each([
-  ["CHATGPT_KEY_REFUSED", "This key didn’t work."],
-  ["CHATGPT_KEY_UNCHECKED", "The key could not be checked. It was not saved."],
-  ["CHATGPT_KEY_UNSAVED", "The key could not be changed."],
-  [undefined, "Couldn’t confirm the change."],
-])("says %s in one line and never shows the key as saved", async (code, sentence) => {
+  ["CHATGPT_KEY_REFUSED", "This key did not work"],
+  ["CHATGPT_KEY_UNCHECKED", "Could not check the key, so it was not saved"],
+  ["CHATGPT_KEY_UNSAVED", "Could not change the key"],
+  ["CHATGPT_KEY_FILE_REFUSED", "Relay cannot use the saved key file; remove it"],
+  [undefined, "Could not confirm the change"],
+])("says %s in one quiet line and never shows the key as saved", async (code, sentence) => {
   await mount(NO_KEY, () => Promise.reject(new DashboardClientError({ kind: "http", message: "refused", status: 422, ...(code === undefined ? {} : { code }) })));
   await pick("api-key");
   type(key);
   await press("Save");
   assert.equal(alertText(), sentence);
+  assert.equal(host.querySelector('[role="alert"]')?.className.includes("danger"), false);
+  assert.equal(host.querySelectorAll('[role="alert"] svg').length, 1);
   assert.equal(field()?.value, "");
   assert.deepEqual(buttons(), ["Save"]);
   assert.doesNotMatch(host.textContent ?? "", /Saved/u);
@@ -153,8 +162,7 @@ it("removes the key only after the confirmation and returns to ChatGPT", async (
   const { changes } = await mount(USING_KEY, async () => NO_KEY);
   await press("Remove");
   assert.deepEqual(changes, []);
-  const dialog = document.querySelector('[role="dialog"], [role="alertdialog"]');
-  assert.ok(dialog);
+  const dialog = question();
   assert.match(dialog.textContent ?? "", /Remove API key\?/u);
   await press("Remove", dialog);
   assert.deepEqual(changes, [{ action: "remove" }]);
@@ -162,10 +170,28 @@ it("removes the key only after the confirmation and returns to ChatGPT", async (
   assert.match(host.textContent ?? "", /ChatGPT/u);
 });
 
-it("asks for a key when the saved file can no longer be used", async () => {
-  await mount({ mode: "api-key", apiKeyAvailable: false }, async () => USING_KEY);
-  assert.deepEqual(buttons(), ["Save"]);
-  assert.ok(field());
+it.each(["subscription", "api-key"] as const)("names an unusable key file on %s and offers only Remove", async mode => {
+  const { changes } = await mount({ ...FILE_REFUSED, mode }, async () => NO_KEY);
+  await pick("api-key");
+  assert.equal(host.querySelector('[role="status"]')?.textContent, "Relay cannot use the saved key file; remove it");
+  assert.deepEqual(buttons(), ["Remove"]);
+  assert.ok(field() === null);
+  await press("Remove");
+  await press("Remove", question());
+  assert.deepEqual(changes, [{ action: "remove" }]);
+  assert.match(host.textContent ?? "", /ChatGPT/u);
+});
+
+it("says where to delete a key that Relay could not remove", async () => {
+  const refusal = new DashboardClientError({ kind: "http", message: "refused", status: 503, code: "CHATGPT_KEY_NOT_REMOVED" });
+  await mount(FILE_REFUSED, () => Promise.reject(refusal));
+  await pick("api-key");
+  await press("Remove");
+  await press("Remove", question());
+  assert.equal(alertText(), "Could not remove the key; delete it from ~/.config/relay/openai-api-key.env");
+  assert.ok(document.querySelector('[role="dialog"]') === null);
+  assert.ok(host.querySelector('[role="status"]') === null);
+  assert.deepEqual(buttons(), ["Remove"]);
 });
 
 it("turns every control off on a sample dashboard", async () => {

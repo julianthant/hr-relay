@@ -140,6 +140,7 @@ const connection = (title: string, assistantAccess: AssistantAccessView, ready: 
   ...(play === undefined ? {} : { play }),
   story: { ready },
 });
+const KEY_FILE_REFUSED: AssistantAccessView = { mode: "api-key", apiKeyAvailable: false, apiKeyProblem: "CHATGPT_KEY_FILE_REFUSED" };
 const CONNECTION = {
   subscription: connection("Assistant on the subscription", { mode: "subscription", apiKeyAvailable: true }, 'input[value="subscription"]:checked'),
   "api-key": connection("Assistant on the API key", { mode: "api-key", apiKeyAvailable: true }, 'input[value="api-key"]:checked'),
@@ -147,14 +148,19 @@ const CONNECTION = {
     async page => { await page.getByText("API key", { exact: true }).click(); }),
   "key-entry": connection("Assistant waiting for an API key", { mode: "subscription", apiKeyAvailable: false }, 'input[type="password"]',
     async page => { await page.getByText("API key", { exact: true }).click(); }),
-  "key-refused": connection("An API key that did not work", { mode: "subscription", apiKeyAvailable: false }, 'text="This key didn’t work."', async page => {
+  "key-refused": connection("An API key that did not work", { mode: "subscription", apiKeyAvailable: false }, 'text="This key did not work"', async page => {
     await page.getByText("API key", { exact: true }).click();
     await page.locator('input[type="password"]').fill("synthetic-story-key");
     await page.getByRole("button", { name: "Save", exact: true }).click();
   }),
   "key-removal": connection("Removing the saved API key", { mode: "api-key", apiKeyAvailable: true }, 'text="Remove API key?"',
     async page => { await page.getByRole("button", { name: "Remove", exact: true }).click(); }),
-} satisfies Record<AssistantAccessView["mode"] | "unconfirmed" | "key-entry" | "key-refused" | "key-removal", Story>;
+  "key-file-refused": connection("A saved key file Relay cannot use", KEY_FILE_REFUSED, 'text="Relay cannot use the saved key file; remove it"'),
+  "key-not-removed": connection("An API key Relay could not remove", KEY_FILE_REFUSED, 'text=/Could not remove the key/', async page => {
+    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Remove", exact: true }).click();
+  }),
+} satisfies Record<AssistantAccessView["mode"] | "unconfirmed" | "key-entry" | "key-refused" | "key-removal" | "key-file-refused" | "key-not-removed", Story>;
 
 const plan = (title: string, planUsage: PlanUsage, ready: string): Story => chatGpt(title, { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage }, ready);
 const PLAN = {
