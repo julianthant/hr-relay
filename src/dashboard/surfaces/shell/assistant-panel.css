@@ -47,7 +47,7 @@
 #hub-panel-assistant .hub-thread-wrap{position:relative;display:flex;flex:1;min-height:0}
 #hub-panel-assistant .hub-transcript>*{flex-shrink:0}
 #hub-panel-assistant .hub-scroll-bottom{position:absolute;bottom:12px;left:calc(50% - 16px);padding:0;border:1px solid var(--ui-stroke);border-radius:999px;background:var(--ui-panel);height:32px;width:32px;display:grid;place-items:center;box-shadow:var(--ds-elev-3);color:var(--ui-secondary)}
-#hub-panel-assistant .hub-scroll-bottom:hover{background:var(--ui-hover);color:var(--ui-primary)}
+#hub-panel-assistant .hub-scroll-bottom:hover{background:var(--ui-fill);color:var(--ui-primary)}
 #hub-panel-assistant .hub-scroll-bottom:focus-visible{outline:2px solid var(--ui-primary);outline-offset:2px}
 @starting-style{#hub-panel-assistant .hub-scroll-bottom{opacity:0}}
 #hub-panel-assistant .hub-scroll-bottom svg{width:16px;height:16px}

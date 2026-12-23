@@ -20,18 +20,12 @@ export type NotificationItem = Readonly<{
   at?: string;
   gone?: boolean;
   standing?: true;
+  event?: Readonly<{ kind: string; text: string }>;
+  mode?: "live" | "dry-run";
+  first?: true;
 }>;
 export const itemClearable = (item: NotificationItem) => item.readOnlyHistory !== true && !(item.kind === "command" && item.standing === true);
 export const itemSweepable = (item: NotificationItem) => itemClearable(item) && item.standing !== true;
-
-const BARE_ID = /^\d+$/;
-export function notificationLead(item: NotificationItem): Readonly<{ lead: string; parts: readonly string[] }> {
-  const named = (item.kind === "run" || item.kind === "command") && item.subject !== "";
-  const idOnly = named && BARE_ID.test(item.subject) && item.workflow !== "";
-  const lead = idOnly ? item.workflow : named ? item.subject : item.title;
-  const parts = idOnly ? [`ID ${item.subject}`] : [item.workflow];
-  return { lead, parts: [...parts, item.gone ? "This run was deleted." : item.detail].filter(part => part !== "") };
-}
 
 export function notificationAge(at: string, nowIso: string): string {
   const elapsed = Math.max(0, Math.floor((Date.parse(nowIso) - Date.parse(at)) / 60000));
@@ -47,10 +41,14 @@ export function shortAge(minutes: number): string {
   if (minutes < 60) return `${minutes}m`;
   return minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`;
 }
+
+export function noticeTime(at: string, nowIso: string): string {
+  return shortAge(Math.max(0, Math.floor((Date.parse(nowIso) - Date.parse(at)) / 60000)));
+}
+
 export type NotificationPinned = Readonly<{ id: string; title: string; detail: string }>;
 export type NotificationsState = Readonly<{ state: "ready"; items: readonly NotificationItem[]; pinned: readonly NotificationPinned[] }>
   | Readonly<{ state: "loading" }> | Readonly<{ state: "unavailable"; reason: string }>;
-export type NotificationControl = "read" | "unread";
 export function withCommandNotices(state: NotificationsState, notices: readonly NotificationItem[]): NotificationsState {
   if (notices.length === 0) return state;
   return state.state === "ready" ? { ...state, items: [...notices, ...state.items] } : { state: "ready", items: notices, pinned: [] };

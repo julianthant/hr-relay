@@ -47,6 +47,10 @@ show Invalid navigation link with Open dashboard. Missing destinations show Dest
 The workspace rail contains the product heading, notification bell, search entry, and workflow
 rail. The bell opens notifications in a popover anchored to it; the rail keeps the workflow list. The main region has
 `id="dashboard-main-region"` and programmatic focus; Skip to content bypasses navigation.
+In the Mac app `surfaces/shell/mac-window.tsx` puts the sidebar toggle, Back and Forward beside the window buttons at the
+top of the rail. Back and Forward step through the window's own history. Page headers stay in their pages. Settings shows
+only the window buttons, above its section list. Collapsing hides the whole sidebar there: `useSidebarPeek` floats it from the
+window edge, `visibleFocusTarget` sends focus meant for a control in it to the sidebar toggle, the bell moves into the row, and `WorkflowMenu` opens the workflows from the Queue's title.
 The shell includes `StorageNotice` above the main content on dashboard and takeover views. It
 appears for unavailable authority and links to Settings rather than performing repair.
 
@@ -544,9 +548,12 @@ completion time and receipt.
 ## Notifications
 
 The bell names loading, unavailable, or unread count and opens the inbox popover. A blue dot in the bell's open outline means something is unread.
-The inbox has All/Unread tabs, Mark all read, Clear all, individual read/unread controls, and exact destination actions.
-A row leads with the person or run (else the notice title) beside a status icon, with workflow and reason under it, and the age. Ages use whole elapsed days starting at 24 hours.
-The read/unread control and Clear, where a row can be cleared, take the place of the age on hover or focus. A cleared notice stays
+The inbox has All/Unread tabs, Mark all read, Clear all, Erase on each row, and exact destination actions.
+A row leads with what happened and a short age, with the people and their workflow under it. An unknown kind leads with its own title. Ages use whole elapsed days starting at 24 hours.
+A dry-run row says Dry run after the people and workflow. Run events share a row when their kind, text, read state, day and mode match. The mode comes from the queue rows of the days opened in the session; a run whose mode is not known keeps its own row.
+A row with several people opens in place and lists each one with their own run and Erase. Up and Down move between rows and people, Right opens a row and Left closes it. Opening a run marks its notice read; opening the list does not.
+Erase, where a row can be cleared, takes the place of the age on hover or focus. A row with several people names it Erase all and how many. It sends one command with the notices and revisions the row shows, so one that arrives later stays.
+A row with several people whose notices still wait on the operator has no Erase and keeps its age; each notice is erased on its own in the opened row. An erased notice stays
 cleared after a reload until it repeats. Clearing a notice never changes its run, gate, write or storage state. Clear all skips notices
 still waiting on the operator. An unsettled recovery-command notice and read-only archive notices have no Clear.
 No notifications and no unread notifications are separate empty states.
@@ -753,14 +760,15 @@ with plan-use state separate from identity. An expired session reads `Session ex
 which signs the expired account out and then starts sign-in. Where the runtime refuses renewal (staging
 and development copies) it offers Disconnect instead, and the question says that this copy can't renew
 the session. A copy also shows the Connection row. Choosing Subscription there toasts that it lasts until
-Relay restarts. Choosing API key replaces the ChatGPT row with an API key row. Without a key it has a private field and Save,
-and the connection switches when the key is saved. The field empties on Save and Relay never shows the key again: a saved key reads
-`Saved` with Replace and Remove. Remove asks once and returns to Subscription. A refused key reads `This key did not work`
+Relay restarts. Choosing API key replaces the ChatGPT row with an API key row. Without a key it has a private field and a check icon named Save API key,
+and the connection switches when the key is saved. The field empties on Save and Relay never shows the key again: a saved key shows
+eight dots, a pencil named Edit API key and a bin named Remove API key. Enter saves. Escape drops the typed key or leaves the edit, and with
+nothing to drop it closes Settings. While Relay checks a key the field is off and the check spins as Checking API key. Remove asks once and returns to Subscription. A refused key reads `This key did not work`
 in small neutral text with a thin icon. When Relay cannot use the key file or its folder, the row says so with
 Remove only; if that fails, it says to delete the key in the API key file or check its folder. On Subscription a line under
 Connection names the problem without the instruction. A failure message leaves when the operator types.
 Text with white space inside is refused in the browser and not sent.
-Focus returns to the field, Replace, Remove or the chosen connection after each action, unless the operator clicked elsewhere.
+Focus returns to the field, Edit API key, Remove API key or the chosen connection after each action, unless the operator clicked elsewhere.
 A failed check reads `ChatGPT unavailable` with Retry; unknown unavailable state never implies stored credentials. OCR diagnostics
 live in Preflight, outside the account panel. Sign-out requires acknowledgment. Usage links to
 `https://chatgpt.com/settings/usage`. OAuth, consent, eligibility, usage limits, and secure token
@@ -791,7 +799,10 @@ Workflow configuration shows read-only Timekeeper name and Timekeeper initials f
 pseudonym field. Storage credential checks list only the three current protected settings.
 
 Ordinary typing saves after 700 ms and credential typing after 1200 ms, or when focus leaves the
-whole field. Moving between segments of a composite does not flush. Invalid drafts keep inline
+whole field. A date saves only while its field shows it: an empty part, a year under
+four digits or a day such as 02/30 is no date, and leaving the field then shows the saved date again.
+After Backspace or Delete a whole date waits until focus leaves.
+Moving between segments of a composite does not flush. Invalid drafts keep inline
 validation. Pending saves lock controls. Matching acknowledgment and readback produce the shared
 value-free toast; refusal uses danger and conflict/uncertainty uses warning. Save recovery remains
 after toast expiry. Blur never retries a failed/uncertain attempt. Text fields keep native undo,
@@ -1250,7 +1261,7 @@ live message then reads "Finishing the save first", and a pending pause otherwis
 this step on Resume".
 
 Queue footers expose Pause and Resume from served `pauseControl`, preserving their timing, attempt,
-trace and other actions. A recorded pause uses the outline Queued style with a Paused label; requests
+trace and other actions. A recorded pause uses the Queued style with a Paused label; requests
 remain Pausing until recorded. Logs marks the corresponding timeline boundary. The queue toolbar
 pauses every run in the application lifecycle snapshot, including runs outside the selected day.
 The served pause record identifies its origin as `operator`, `shutdown`, or `sign-out`. Operator

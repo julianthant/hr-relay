@@ -59,17 +59,18 @@ async function mount(first: AssistantAccessView, answer: (change: AssistantKeyCh
   return { changes, choices };
 }
 
-const buttons = (scope: ParentNode = host) => [...scope.querySelectorAll("button")].map(node => node.textContent);
+const nameOf = (node: Element) => node.getAttribute("aria-label") ?? node.textContent;
+const buttons = (scope: ParentNode = host) => [...scope.querySelectorAll("button")].map(nameOf);
 const field = () => host.querySelector<HTMLInputElement>('input[type="password"]');
 const labels = () => [...host.querySelectorAll(".ds-result-row")].map(row => row.textContent ?? "");
 const alertText = () => host.querySelector('[role="alert"]')?.textContent;
 async function press(label: string, scope: ParentNode = host) {
-  const button = [...scope.querySelectorAll("button")].find(node => node.textContent === label);
+  const button = [...scope.querySelectorAll("button")].find(node => nameOf(node) === label);
   assert.ok(button, label);
   await act(async () => button.click());
 }
 const radio = (mode: string) => host.querySelector<HTMLInputElement>(`input[type="radio"][value="${mode}"]`);
-const button = (label: string) => [...host.querySelectorAll("button")].find(node => node.textContent === label);
+const button = (label: string) => [...host.querySelectorAll("button")].find(node => nameOf(node) === label);
 const focused = (node: Element | null | undefined) => node != null && document.activeElement === node;
 const dropFocusAsBrowsersDo = () => {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -93,11 +94,11 @@ function type(value: string) {
   return input;
 }
 
-it("offers a private field and Save in place of ChatGPT without switching the connection", async () => {
+it("offers a private field and Save API key in place of ChatGPT without switching the connection", async () => {
   const { changes, choices } = await mount(NO_KEY, async () => USING_KEY);
   await pick("api-key");
   assert.equal(labels().some(label => label.includes("ChatGPT")), false);
-  assert.deepEqual(buttons(), ["Save"]);
+  assert.deepEqual(buttons(), ["Save API key"]);
   assert.equal(field()?.autocomplete, "new-password");
   assert.equal(field()?.value, "");
   assert.deepEqual([changes, choices], [[], []]);
@@ -112,14 +113,15 @@ it("clears the field before the answer arrives and then shows only that a key is
   const { changes } = await mount(NO_KEY, () => reply.promise);
   await pick("api-key");
   const input = type(` ${key} `);
-  await press("Save");
+  await press("Save API key");
   assert.equal(input.value, "");
   assert.equal(input.disabled, true);
+  assert.deepEqual([input.placeholder, ...buttons()], ["••••••••", "Checking API key"]);
   assert.deepEqual(changes, [{ action: "save", key }]);
   await act(async () => reply.resolve(USING_KEY));
   assert.ok(field() === null);
-  assert.match(host.textContent ?? "", /Saved/u);
-  assert.deepEqual(buttons(), ["Replace", "Remove"]);
+  assert.match(host.textContent ?? "", /•{8}/u);
+  assert.deepEqual(buttons(), ["Edit API key", "Remove API key"]);
   assert.equal(document.documentElement.outerHTML.includes(key), false);
   assert.equal(JSON.stringify([{ ...localStorage }, { ...sessionStorage }]).includes(key), false);
 });
@@ -127,7 +129,7 @@ it("clears the field before the answer arrives and then shows only that a key is
 it("saves with Enter and sends nothing for an empty field", async () => {
   const { changes } = await mount(NO_KEY, async () => USING_KEY);
   await pick("api-key");
-  await press("Save");
+  await press("Save API key");
   assert.deepEqual(changes, []);
   const input = type(key);
   await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
@@ -144,33 +146,58 @@ it.each([
   await mount(NO_KEY, () => Promise.reject(new DashboardClientError({ kind: "http", message: "refused", status: 422, ...(code === undefined ? {} : { code }) })));
   await pick("api-key");
   type(key);
-  await press("Save");
+  await press("Save API key");
   assert.equal(alertText(), sentence);
   assert.equal(host.querySelector('[role="alert"]')?.className.includes("danger"), false);
   assert.equal(host.querySelectorAll('[role="alert"] svg').length, 1);
   assert.equal(field()?.value, "");
-  assert.deepEqual(buttons(), ["Save"]);
-  assert.doesNotMatch(host.textContent ?? "", /Saved/u);
+  assert.deepEqual(buttons(), ["Save API key"]);
+  assert.doesNotMatch(host.textContent ?? "", /•/u);
 });
 
 it("replaces a saved key, or keeps it after Cancel", async () => {
   const { changes } = await mount(USING_KEY, async () => USING_KEY);
-  await press("Replace");
+  await press("Edit API key");
   assert.ok(document.activeElement === field());
   assert.equal(field()?.value, "");
   await press("Cancel");
-  assert.deepEqual(buttons(), ["Replace", "Remove"]);
+  assert.deepEqual(buttons(), ["Edit API key", "Remove API key"]);
   assert.deepEqual(changes, []);
-  await press("Replace");
+  await press("Edit API key");
   type(key);
-  await press("Save");
+  await press("Save API key");
   assert.deepEqual(changes, [{ action: "save", key }]);
-  assert.deepEqual(buttons(), ["Replace", "Remove"]);
+  assert.deepEqual(buttons(), ["Edit API key", "Remove API key"]);
+});
+
+const escape = async () => {
+  const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  await act(async () => field()?.dispatchEvent(event));
+  return event.defaultPrevented;
+};
+
+it("keeps the saved key on Escape and returns focus to Edit API key", async () => {
+  const { changes } = await mount(USING_KEY, async () => USING_KEY);
+  await press("Edit API key");
+  type(key);
+  assert.equal(await escape(), true);
+  assert.deepEqual(buttons(), ["Edit API key", "Remove API key"]);
+  assert.ok(focused(button("Edit API key")));
+  assert.deepEqual(changes, []);
+});
+
+it("clears a typed key on Escape and leaves a second Escape to the page when no key is saved", async () => {
+  await mount({ mode: "api-key", apiKeyAvailable: false }, async () => USING_KEY);
+  type(key);
+  assert.equal(await escape(), true);
+  assert.equal(field()?.value, "");
+  assert.equal(await escape(), false);
+  assert.ok(field());
 });
 
 it("removes the key only after the confirmation and returns to ChatGPT", async () => {
   const { changes } = await mount(USING_KEY, async () => NO_KEY);
-  await press("Remove");
+  await press("Remove API key");
   assert.deepEqual(changes, []);
   const dialog = question();
   assert.match(dialog.textContent ?? "", /Remove API key\?/u);
@@ -188,9 +215,9 @@ it.each(["subscription", "api-key"] as const)("names an unusable key file on %s 
   await pick("api-key");
   assert.equal(labels().filter(label => label.includes("cannot use")).length, 1);
   assert.equal(host.querySelector('[role="status"]')?.textContent, "Relay cannot use the key file or its folder; remove the key");
-  assert.deepEqual(buttons(), ["Remove"]);
+  assert.deepEqual(buttons(), ["Remove API key"]);
   assert.ok(field() === null);
-  await press("Remove");
+  await press("Remove API key");
   await press("Remove", question());
   assert.deepEqual(changes, [{ action: "remove" }]);
   assert.match(host.textContent ?? "", /ChatGPT/u);
@@ -200,12 +227,12 @@ it("says where to delete a key that Relay could not remove", async () => {
   const refusal = new DashboardClientError({ kind: "http", message: "refused", status: 503, code: "CHATGPT_KEY_NOT_REMOVED" });
   await mount(FILE_REFUSED, () => Promise.reject(refusal));
   await pick("api-key");
-  await press("Remove");
+  await press("Remove API key");
   await press("Remove", question());
   assert.equal(alertText(), "Could not remove the key; delete it in the API key file or check its folder");
   assert.ok(document.querySelector('[role="dialog"]') === null);
   assert.ok(host.querySelector('[role="status"]') === null);
-  assert.deepEqual(buttons(), ["Remove"]);
+  assert.deepEqual(buttons(), ["Remove API key"]);
 });
 
 it("returns focus to the field after a refused save and to the connection after an accepted one", async () => {
@@ -213,12 +240,12 @@ it("returns focus to the field after a refused save and to the connection after 
   await mount(NO_KEY, () => waiting.next().value?.promise ?? Promise.reject(new Error("unexpected change")));
   await pick("api-key");
   type(key).focus();
-  await press("Save");
+  await press("Save API key");
   dropFocusAsBrowsersDo();
   await act(async () => replies[0]?.reject(failure("CHATGPT_KEY_REFUSED")));
   assert.ok(focused(field()));
   type(key);
-  await press("Save");
+  await press("Save API key");
   dropFocusAsBrowsersDo();
   await act(async () => replies[1]?.resolve(USING_KEY));
   assert.ok(focused(radio("api-key")));
@@ -230,32 +257,32 @@ it("leaves focus alone when the operator moved on during the check", async () =>
   await mount(NO_KEY, () => reply.promise);
   await pick("api-key");
   type(key);
-  await press("Save");
+  await press("Save API key");
   elsewhere.focus();
   await act(async () => reply.reject(failure("CHATGPT_KEY_REFUSED")));
   assert.ok(focused(elsewhere));
   elsewhere.remove();
 });
 
-it("returns focus to Replace after Cancel and to Remove after a cancelled or failed removal", async () => {
+it("returns focus to Edit API key after Cancel and to Remove after a cancelled or failed removal", async () => {
   await mount(USING_KEY, () => Promise.reject(failure("CHATGPT_KEY_NOT_REMOVED")));
-  await press("Replace");
+  await press("Edit API key");
   await press("Cancel");
-  assert.ok(focused(button("Replace")));
-  await press("Remove");
+  assert.ok(focused(button("Edit API key")));
+  await press("Remove API key");
   await press("Cancel", question());
   await settled();
-  assert.ok(focused(button("Remove")));
+  assert.ok(focused(button("Remove API key")));
   dropFocusAsBrowsersDo();
-  await press("Remove");
+  await press("Remove API key");
   await press("Remove", question());
   await settled();
-  assert.ok(focused(button("Remove")));
+  assert.ok(focused(button("Remove API key")));
 });
 
 it("moves focus to the connection after a removal", async () => {
   await mount(USING_KEY, async () => NO_KEY);
-  await press("Remove");
+  await press("Remove API key");
   await press("Remove", question());
   await settled();
   assert.ok(focused(radio("subscription")));
@@ -266,7 +293,7 @@ it("ties the message to the field, blames the key only when it was refused, and 
   await mount(NO_KEY, () => Promise.reject(failure(codes.next().value ?? "")));
   await pick("api-key");
   type(key);
-  await press("Save");
+  await press("Save API key");
   assert.equal(field()?.getAttribute("aria-invalid"), "true");
   const described = document.getElementById(field()?.getAttribute("aria-describedby") ?? "");
   assert.equal(described?.textContent, "This key did not work");
@@ -276,7 +303,7 @@ it("ties the message to the field, blames the key only when it was refused, and 
   });
   assert.equal(alertText(), undefined);
   assert.equal(field()?.hasAttribute("aria-describedby"), false);
-  await press("Save");
+  await press("Save API key");
   assert.equal(alertText(), "Could not check the key, so it was not saved");
   assert.equal(field()?.hasAttribute("aria-invalid"), false);
 });
@@ -289,7 +316,7 @@ it.each([
   const { changes } = await mount(NO_KEY, async () => USING_KEY);
   await pick("api-key");
   type(pasted);
-  await press("Save");
+  await press("Save API key");
   assert.deepEqual(changes, []);
   assert.equal(alertText(), "This key did not work");
   assert.equal(field()?.value, "");
@@ -300,10 +327,10 @@ it("moves focus to Remove when the field leaves after a refused save", async () 
   await mount(NO_KEY, () => Promise.reject(failure("CHATGPT_KEY_FILE_REFUSED")), "installed", () => read.promise);
   await pick("api-key");
   type(key);
-  await press("Save");
+  await press("Save API key");
   assert.ok(focused(field()));
   await act(async () => read.resolve(FILE_REFUSED));
-  assert.ok(focused(button("Remove")));
+  assert.ok(focused(button("Remove API key")));
 });
 
 it.each(["the check", "the account read"])("leaves focus alone after a click on the empty page during %s", async during => {
@@ -315,7 +342,7 @@ it.each(["the check", "the account read"])("leaves focus alone after a click on 
   await mount(NO_KEY, () => reply.promise, "installed", () => read.promise);
   await pick("api-key");
   type(key).focus();
-  await press("Save");
+  await press("Save API key");
   dropFocusAsBrowsersDo();
   if (during === "the check") clickEmptyPage();
   await act(async () => reply.reject(failure("CHATGPT_KEY_REFUSED")));
@@ -327,5 +354,5 @@ it.each(["the check", "the account read"])("leaves focus alone after a click on 
 
 it("turns every control off on a sample dashboard", async () => {
   await mount(USING_KEY, async () => USING_KEY, "sample");
-  assert.deepEqual([...host.querySelectorAll("button")].map(node => [node.textContent, node.disabled]), [["Replace", true], ["Remove", true]]);
+  assert.deepEqual([...host.querySelectorAll("button")].map(node => [nameOf(node), node.disabled]), [["Edit API key", true], ["Remove API key", true]]);
 });

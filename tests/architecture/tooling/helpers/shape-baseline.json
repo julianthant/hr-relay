@@ -163,7 +163,7 @@
     "src/dashboard/app/workspace-signals-model.ts": 4,
     "src/dashboard/ds/primitives/enter-transition-model.ts": 1,
     "src/dashboard/ds/primitives/overlay-model.ts": 2,
-    "src/dashboard/ds/primitives/primitives-secret-field.tsx": 1,
+    "src/dashboard/ds/primitives/primitives-date.tsx": 1,
     "src/dashboard/ds/primitives/primitives-surface.tsx": 1,
     "src/dashboard/ds/primitives/primitives-toast.tsx": 4,
     "src/dashboard/ds/primitives/skeleton-wait-model.ts": 1,

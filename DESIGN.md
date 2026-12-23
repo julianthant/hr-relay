@@ -4,16 +4,16 @@ name: Relay dashboard
 description: Design system of the Relay operator dashboard (src/dashboard). Light theme values; the Themes table holds dark.
 colors:
   primary: "#1b1b1b"
-  ui-canvas: "#f9f9f9"
-  ui-panel: "#fdfdfd"
-  ui-table: "#f6f6f6"
-  ui-field: "#ffffff"
-  ui-hover: "#efefef"
-  ui-stroke: "#e6e6e6"
-  ui-stroke-control: "#8a8a8a"
+  ui-canvas: "#f5f5f7"
+  ui-panel: "#ffffff"
+  ui-raised: "#ffffff"
+  ui-fill: "#efeff2"
+  ui-selected: "#e6e6ea"
+  ui-stroke: "#e1e1e5"
+  ui-stroke-control: "#86868c"
   ui-primary: "#1b1b1b"
-  ui-secondary: "#555555"
-  ui-muted: "#666666"
+  ui-secondary: "#4d4d52"
+  ui-muted: "#66666b"
   ui-info: "#245d9e"
   ui-positive: "#16764a"
   ui-warning: "#865609"
@@ -98,18 +98,20 @@ development checkout, run `npm run web` and open `/kit.html` at the Vite address
 
 ## Colors
 
-- The palette is the fourteen `--ui-*` values in `ds/theme/dashboard-theme.css`. They are also
-  Tailwind utilities (`bg-ui-panel`, `text-ui-secondary`, `border-ui-stroke`).
-- Every `--ds-*` colour in `ds/theme/tokens.css` resolves to that palette. Use the named classes in
-  `ds/theme/tokens.ts`: `dsSurface` (`page`, `bodyPage`, `card`, `recess`, `raised`, `overlay`,
-  `scrim`, `selected`), `dsFg` (`base`, `secondary`, `muted`, `faint`, `inverse`, `link`, `danger`)
-  and `dsBorder` (`subtle`, `base`, `strong`, `loud`).
-- `--ds-accent` is `ui-info`, the one blue: links, the focus ring, Fill values, the selected mark.
-- Status colours come from the `--ds-status-*`, `--ds-info-*`, `--ds-success-*` and `--ds-danger*`
-  groups, which resolve to `ui-warning`, `ui-danger`, `ui-positive` and `ui-info`, so a run's state
-  is one colour on every screen (`ds/theme/DASHBOARD-THEME.md`).
-- `--ds-fg-faint` equals `--ds-fg-muted`; no informative text is paler than `ui-muted`.
-- A dialog's confirm that is off is flat grey (`--ds-button-off-bg`), not a faded accent.
+- The palette is the `--ui-*` values in `ds/theme/dashboard-theme.css`, once per theme. They are also
+  Tailwind utilities (`bg-ui-panel`, `text-ui-secondary`, `border-ui-stroke`). The other theme files
+  hold no colour of their own beyond the two sheet inks in `ds/theme/tokens.css`.
+- There are five surfaces. The page is `ui-canvas`; a panel, card, table or list is `ui-panel`; a dialog,
+  menu, popover, hover label or toast is `ui-raised`; a field, soft button, table head, well or hovered
+  row is `ui-fill`; the chosen row or segment, and a hovered filled control, is `ui-selected`.
+- There are two lines: `ui-stroke` for every hairline and `ui-stroke-control` for the edge of a field.
+- `ui-info` is the one blue: the main button, a switch that is on, links, focus and Fill values.
+- A tag or status mark is its hue on a light tint of that hue, never a solid fill, so a run's state
+  is one colour on every screen.
+- No text is paler than `ui-muted`.
+- A main button that is off is flat grey (`--ds-button-off-bg`), not a faded blue.
+- Do not mix, fade or tint a colour in a surface. The `--ds-*` names in `ds/theme/tokens.css` and the classes
+  `dsSurface`, `dsFg` and `dsBorder` in `ds/theme/tokens.ts` resolve to the palette.
 
 ## Themes
 
@@ -117,24 +119,25 @@ development checkout, run `npm run web` and open `/kit.html` at the Vite address
 writes it from the signed-in person's saved preference. Light is the root default (`:root` in `ds/theme/dashboard-theme.css`). A theme change
 is a cut: `data-demo-theme-switching` zeroes every duration for the swap (`ds/theme/tokens.css`).
 
-| Token | Role | Light | Dark |
+| Token | Use it for | Light | Dark |
 | --- | --- | --- | --- |
-| `ui-canvas` | App background | `#f9f9f9` | `#0f0f11` |
-| `ui-panel` | Panels and cards | `#fdfdfd` | `#18181b` |
-| `ui-table` | Opaque table and row fill | `#f6f6f6` | `#1f1f23` |
-| `ui-field` | Input and overlay fill | `#ffffff` | `#1f1f23` |
-| `ui-hover` | Hover fill | `#efefef` | `#222226` |
-| `ui-stroke` | General borders | `#e6e6e6` | `#26262a` |
-| `ui-stroke-control` | Stronger control border | `#8a8a8a` | `#6e6e76` |
+| `ui-canvas` | The page behind everything | `#f5f5f7` | `#0f0f11` |
+| `ui-panel` | Panels, cards, tables and lists | `#ffffff` | `#18181b` |
+| `ui-raised` | Dialogs, menus, popovers, hover labels and toasts | `#ffffff` | `#212125` |
+| `ui-fill` | Fields, soft buttons, table heads, wells and row hover | `#efeff2` | `#212125` |
+| `ui-selected` | The chosen row or segment, and hover on a filled control | `#e6e6ea` | `#2a2a2f` |
+| `ui-stroke` | Every hairline | `#e1e1e5` | `#2a2a2f` |
+| `ui-stroke-control` | The edge of a field and a switch that is off | `#86868c` | `#74747d` |
 | `ui-primary` | Main text | `#1b1b1b` | `#e3e4e6` |
-| `ui-secondary` | Supporting text | `#555555` | `#9d9ea2` |
-| `ui-muted` | Labels, times, metadata, placeholders | `#666666` | `#95959b` |
-| `ui-info` | Accent, links, Fill values | `#245d9e` | `#9dc4ff` |
-| `ui-positive` | Positive results | `#16764a` | `#63d9a2` |
+| `ui-secondary` | Supporting text | `#4d4d52` | `#bcbcc2` |
+| `ui-muted` | Labels, times, metadata and placeholders | `#66666b` | `#9c9ca3` |
+| `ui-info` | Buttons, links, focus and switches that are on | `#245d9e` | `#9dc4ff` |
+| `ui-positive` | Done | `#16764a` | `#63d9a2` |
 | `ui-warning` | Warnings and waits | `#865609` | `#f0bd61` |
 | `ui-danger` | Errors | `#ab3232` | `#f18d8d` |
 
-Dialog cards use `--ds-dialog-bg`: `#ffffff` light, `#202022` dark (`ds/theme/tokens.css`).
+Inside a dark dialog or menu the same names move one step up, so a field stays visible on it
+(`ds/theme/DASHBOARD-THEME.md`).
 
 ## Typography
 
@@ -212,13 +215,13 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
 
 ## Elevation & Depth
 
-- Depth is a surface step plus a hairline border. Elevation 0 is the default and only floating
+- Depth is a surface step plus a hairline. Elevation 0 is the default and only floating
   things take a shadow: `dsElev.low` for a card on a busy background, `dsElev.mid` for menus,
   popovers and tooltips, `dsElev.high` for dialogs and drawers (`ds/theme/tokens.ts`).
-- `dsSurface.recess` is the plane that sits back from a card: wells, chips, footers, table headers.
+- `dsSurface.recess` is `ui-fill`, for a well or a table head on a panel.
 - Border widths are `--ds-border-w` 1px for structure, `--ds-border-w-emphasis` 2px for selection
   and the active tab, and `--ds-border-w-rail` 3px for the left marker on nav and attention rows.
-- A dashed border (`ds-dashed`) belongs to Write parked alone among statuses.
+- A status label has a fill and no frame.
 
 ## Shapes
 
@@ -242,7 +245,7 @@ Compose the primitives exported by `ds/ui.tsx`. Change a shared variant at its o
 | Family | Exports |
 | --- | --- |
 | Commands and short facts | `Button`, `BareButton`, `ButtonLink`, `IconButton`, `Badge`, `CountBadge`, `Chip`, `Kbd`, `Spinner`, `DelayedSpinner`, `Skeleton`, `Separator`, `VisuallyHidden`, `NavRow` |
-| Status | `StatusPill`, `StatusDot`, `StatusIcon`, `DS_STATUS`, `DS_STATUS_ORDER`, `DS_ATTENTION_STATUSES` |
+| Status | `StatusPill`, `StatusDot`, `DS_STATUS`, `DS_STATUS_ORDER`, `DS_ATTENTION_STATUSES` |
 | Frames | `Panel`, `PanelHeader`, `PanelToolbar`, `PanelBody`, `PanelBase`, `PanelFooter`, `CompareGrid`, `CompareCard`, `TakeoverFrame`, `FloatingSurface`. Use `variant="card"` on `Panel`, `PanelHeader`, `PanelBody` and `PanelFooter` for cards. |
 | Product bodies | `DsBodyScope`, `PageHeading`, `PageHeader`, `PageBreadcrumbs`, `BodySection`, `TableList`, `TableToolbar`, `FormGroup`, `ResultRow`, `SectionLabel`, `ActionBar`, `ActionBarRow` |
 | State and disclosure | `FailureNotice`, `Banner`, `Refusal`, `EmptyState`, `Disclosure`, `Well`, `MetaLine`, `ChipRow`, `BulletList`, `Collapsible`, `Tabs`, `TabList`, `Tab`, `TabPanel` |
@@ -251,20 +254,47 @@ Compose the primitives exported by `ds/ui.tsx`. Change a shared variant at its o
 | Overlays | `Dialog`, `ConfirmDialog`, `Drawer`, `Popover`, `ContextMenu`, `DropdownMenu`, `Tooltip`, `ToastProvider`, `useToasts`, `Notice` |
 | Data | `Table`, `THead`, `TBody`, `TR`, `TH`, `TD`, `ProgressBar`, `TimelineSteps`, `KeyValueList`, `RankedList` |
 
+### Which part goes where
+
+One job has one part. Use it before drawing anything new.
+
+| Job | Part | Stands on |
+| --- | --- | --- |
+| Page, panel and its header | `Panel`, `PanelHeader`, `PageHeading` | `ui-panel` on `ui-canvas`; the header has no band |
+| Question or form over the page | `Dialog`, `ConfirmDialog` | `ui-raised`, header and footer included |
+| Runs, people and records in a list | `ResultRow` in `TableList` | `ui-panel`; hover `ui-fill`, chosen `ui-selected` |
+| Columns of values | `Table` | `ui-panel` with a `ui-fill` head |
+| Search, filters and commands above a list | `SearchInput`, `Select`, `Button` in one row | The panel, no band |
+| Typing or picking a value | `Field` with `Input`, `Select`, `DateInput` | `ui-fill` with the `ui-stroke-control` edge |
+| Choices behind a button | `DropdownMenu` | `ui-raised` |
+| Main command | `Button variant="primary"`, one per view | `ui-info` |
+| Other command | `Button variant="secondary"`, `ghost` or `IconButton` | `ui-fill`, or no fill |
+| Command that removes | `Button variant="danger"` | Red on its tint |
+| Fact on a row | `Chip` | `ui-fill` |
+| Run status | `StatusPill` | Its hue on its tint |
+| Something failed or needs care | `FailureNotice`, `Banner` | No fill; `ui-primary` text, and only the icon of a `Banner` takes a hue |
+| Nothing to show | `EmptyState` | The panel |
+| Something just finished | `useToasts` | `ui-raised` |
+| Name of an icon | `Tooltip` | `ui-raised` |
+| Views of one thing | `Tabs` | No fill; the chosen one has a `ui-info` underline and semibold text |
+| One of a few choices | `SegmentedChoice` | Chosen `ui-selected` |
+
 ### Status
 
 `DS_STATUS_ORDER` is the reading order. Status uses wording and shape as well as colour
 (`ds/primitives/primitives-status.tsx`; labels in `src/models/dashboard/status-vocabulary.ts`).
 
+Every mark has a light fill and no frame. The tier names the shape of the dot: `solid` is filled, `tinted` is a ring.
+
 | Key | Label | Tier |
 | --- | --- | --- |
 | `waiting` | Review | solid |
 | `failed` | Failed | solid |
-| `parked` | Write parked | dashed |
+| `parked` | Write parked | tinted |
 | `doneWarnings` | Done | tinted |
 | `running` | Running | tinted |
 | `cancelling` | Cancelling | tinted |
-| `queued` | Queued | outline |
+| `queued` | Queued | tinted |
 | `cancelled` | Cancelled | tinted |
 | `verifiedDone` | Done | solid |
 
@@ -336,13 +366,13 @@ shows its data with no placeholder frame.
 - Every search field is `SearchInput`: a 32px full-radius pill with a thin border, a 14px
   magnifier and 13px text. A caller sets only its width; the look lives in the `ds-search-field`
   rules in `ds/theme/tokens.css`.
-- A text field shows focus as the caret plus its border one step brighter
+- A text field shows focus as the caret plus its border in the one blue
   (`--ds-field-focus-edge`); it has no second ring.
 - A `SegmentedChoice` has no track: the selected option is a soft pill (`--ds-segment-thumb`) and
   nothing slides.
 - Date-only values display as MM/DD/YYYY (`formatCalendarDate`); wire values stay ISO dates. A control that
   picks a day names it "Dec 21" (`formatMonthDay`), as the queue's Date option does. Records chooses its dates in a `ChoicePicker` beside the workflow one: Today, Yesterday, Last 7 days, Last 30 days, This month, Last month and Custom date, with the check on the choice the dates equal. A shortcut that ends before the first day with records is left out. Only Custom date shows two `DateInput` fields, Start and End, after the result dropdown, filled with the dates shown before; each takes typed MM/DD/YYYY segments or one day from its own calendar, which closes on the pick. A date is finished when its field loses focus, on Enter, or when a day is picked; Records reads once then, and never while a date is typed. Opening the field's own calendar or switching windows does not finish it. A day the month does not have becomes the month's last day, in the field and in the read. A finished date after today, a year that is not four digits, a missing date, an End before Start or more than 31 days leaves the last result in place under one 12px secondary line that says why and names the dates of the result on screen; no date is swapped or cut. A date left with an empty part is cleared and counts as missing. A range that was read gets the server's answer instead of that line. The line names the result's dates as dates, never as Today. Beside an alert with no result under it the line says only why, and is left out when it would repeat the alert: a date after today beside the alert for dates after today. The line is judged with the day the dates were finished on, so it stays over midnight until the date is finished again, which reads the dates if they can be read then. The date part being typed is `--ui-primary` on `--ds-accent-quiet`. Below 728px of toolbar width the two fields take their own row under the dropdowns, in reading order, and Export stays at the top right.
-- A calendar (`ds-calendar`) is 224px wide: seven 32px columns, two-letter weekdays at 11px muted, 13px day numbers with tabular figures and a 13px medium heading. A range month centres the heading between two 24px arrows; its range is one `--ds-accent-quiet` band 28px high with 8px caps at its start, its end and every row and month edge, and a solid accent start and end. Today is the accent colour, semibold, with a 3px dot under the number. Days of other months are not drawn. A day that cannot be chosen is muted at 45% opacity; nothing else uses that look. Hover is an 8% foreground tint. Transitions use `--ds-dur-1`, so reduced motion removes them.
+- A calendar (`ds-calendar`) is 224px wide: seven 32px columns, two-letter weekdays at 11px muted, 13px day numbers with tabular figures and a 13px medium heading. A range month centres the heading between two 24px arrows; its range is one `--ds-accent-quiet` band 28px high with 8px caps at its start, its end and every row and month edge, and a solid accent start and end. Today is the accent colour, semibold, with a 3px dot under the number. Days of other months are not drawn. A day that cannot be chosen is muted at 45% opacity; nothing else uses that look. Hover is `ui-selected`. Transitions use `--ds-dur-1`, so reduced motion removes them.
 
 ### Time
 
@@ -401,7 +431,7 @@ Start run and Rerun Steps stage rows come only from the rows the backend serves 
 
 Each input section in Run and Rerun has a 14 px medium title and description on the left, one action on the right and a card of selected items below. PDF documents shows "One run for all files." and a dashed "Drop PDFs here" area with Choose PDFs while empty. References shows "None added" until the operator chooses a spreadsheet. A list of required fields wraps under the heading. Disabled menu items keep their explanations at full text contrast. A spreadsheet row shows its name and a worksheet chip whose menu searches that workbook's worksheets newest (last tab) first. Add spreadsheet lists spreadsheets only, and a new one lands on its newest worksheet. Every runnable workflow's Run and Rerun dialog shows the per-spreadsheet Reference rows below its input; the OnBase Document type row sits above the PDF documents section, and Report start and Report end sit under a `Report period` title.
 
-`PathControl` shows the current path in small muted text, in the width beside its label and middle-truncated past 64 characters (`/Users/example…`, then the last 48), then a `Change` button; Settings title and description sit on the left. The full path is never added to a title or label, and nothing new leaves the machine.
+`PathControl` shows the current path in small muted text, in the width beside its label and middle-truncated past 64 characters (`/Users/example…`, then the last 48), then a pencil icon named `Change <label>`; Settings title and description sit on the left. The full path is never added to a title or label, and nothing new leaves the machine.
 The ContextMenu primitive remains available, but Queue rows do not mount row context menus.
 
 ### Queue
@@ -433,6 +463,20 @@ hold aligned peer facts, and short chips carry facts that tolerate truncation.
 The workflow rail groups workflows under category headings, each with its own icon, and keeps a heading even over a single workflow of the same name. A row is plain text. Each row's start button is named `Start run: <workflow>`, matching its tooltip. Collapsed, each workflow shows its initials with its full name as accessible name. A short accent line beside the current workflow stays visible when focus moves to another tile.
 The Baton mark appears in the loader, the setup title and an empty chat. In the setup title it is the 24 px accent symbol, then "Relay" at 16 px in the title face. The sidebar header is the word Relay alone at 20 px in the title face and the list text colour (`--ds-fg-list`), at the left edge and not clickable, beside the sidebar toggle, the notifications bell and search: 16 px icons with a 1.5 stroke in 28 px buttons, 8 px apart, on one hover fill. `favicon.svg` and the desktop icon sources come from `surfaces/shell/app-logo.ts`.
 
+### Mac window
+
+The Mac app has no title bar (`surfaces/shell/mac-window.tsx` and `mac-window.css`). Three parts stand on one line, 34 px from the top of the window. The sidebar starts with a 56 px strip in its own colour: the window buttons, the sidebar toggle and, at its right end, Back and Forward. The Queue panel starts with its header: the title at 14 px, and its actions at the panel's right end as 16 px icons in 28 px buttons, 8 px apart. That header has no box or line, and the list starts directly under it. Logs takes the full height with the same 12 px gap on every side, so its own header is the third part. The main part has a quiet edge and a 10 px corner at its top left. In full screen the window buttons leave and the toggle moves to the edge.
+
+A collapsed sidebar is gone, with no narrow version: the Queue panel starts at the left with the 12 px margin. The row then holds the window buttons, the toggle, the workflow name, the bell with its dot, the filter and Start run. Back and Forward leave it, because the name would be cut. The pointer or keyboard focus at the left window edge shows the full sidebar floating over the Queue with the `--ds-elev-3` shadow, Back and Forward included, after the 200 ms that labels wait. Nothing moves under it. It closes when the pointer or focus leaves and on Escape; the toggle keeps it open. Focus that would return to a control in the hidden sidebar goes to the toggle. The slide takes `--ds-dur-move`, which is 0 with reduced motion.
+
+The workflow name opens a menu of the workflows in their sidebar groups, with a check on the current one and an amber dot on one with runs that wait for the operator. It is there with the sidebar open too.
+
+Settings has none of these controls. The window buttons stand alone above its section list, which keeps the sidebar's colour, and the main part starts at the top of the window with the same edge and corner. Each page keeps its own title and actions.
+
+On the set-up screens the logo stands to the right of the window buttons, and so does a focused skip link everywhere. The window is never smaller than 1024 x 720.
+
+The top 56 px drag the window wherever they hold no control or notice. A browser shows none of this.
+
 ### Page top
 
 Start a data page with `PageHeading`: the title and the page's one main action, then any page notice. Add a one-line description only when the operator needs it to act. A page with several views wraps the heading and its view switch in `PageTop`, with the switch last. The heading row keeps one control height with or without an action. The toolbar and content follow. A page notice sits below the title, so titles start at the same height on every page. Do not repeat the page title as a section title. When the page is empty, its main action moves into the empty state.
@@ -442,7 +486,7 @@ Start a data page with `PageHeading`: the title and the page's one main action, 
 Built in `surfaces/settings/` and `surfaces/shell/onboarding.tsx`.
 
 Setup method chips stay on one line, and Cancel setup lives in the Duo step footer with confirmation. The setup screen uses the house Select for method choice, with the same Security key name as its card; Duo setup asks for the security key only.
-Settings navigation uses the workflow rail's row height, spacing, padding, and hover/selected fills. General's App group has the Downloads path, the job end date, a Light/Dark toggle and an Animations switch without row descriptions or person names; preference feedback sits below the rows. A read-only value beside a control is the secondary grey on every Settings page. Before the first Duo setup the Account Duo row shows Not set up, or what to save first, under its label and a Set up Duo button. After it, the row shows Set up or Not set up, then its icon action (Set up again, Set up); a failed read shows Duo keys unavailable and Retry; a key rename or removal closes its dialog and shows at once, then toasts success or failure, a failed one reverting. Erasing Relay data is in Account; its button reads Erase and is only disabled when it is not available. Its confirmation is titled `Erase Relay data` and belongs to the active profile/session epoch, checked atomically by the server before deletion effects; pending and uncertain deletion stay disabled with visible feedback. General opens with an Assistant group whose rows look like every other Settings row: 44px, one line, the label left and the state and control right. Connection (Subscription or API key, on copies only) is a `SegmentedChoice`, or plain Subscription with the reason in its title when there is no usable key file; ChatGPT shows the email or a short state, quiet links, then one button; Full access is a switch. A row has no explaining line. Only a failure adds a second line, in the danger colour under the label. A limit shows when it matters: choosing Subscription toasts "Until Relay restarts.", and the Disconnect question says when this copy can't renew an expired session. App, Runs and Notifications follow.
+Settings navigation uses the workflow rail's row height, spacing, padding, and hover/selected fills. General's App group has the Downloads path, the job end date, a Light/Dark toggle and an Animations switch without row descriptions or person names; preference feedback sits below the rows. A read-only value beside a control is the secondary grey on every Settings page. Before the first Duo setup the Account Duo row shows Not set up, then a Set up Duo button; while the UCSD username or password is missing, a line under the label says to save them first. After it, the row shows Set up or Not set up, then its icon action (Set up again, Set up); a failed read shows Duo keys unavailable and Retry; a key rename or removal closes its dialog and shows at once, then toasts success or failure, a failed one reverting. Erasing Relay data is in Account; its bin icon is named Erase Relay data and is only disabled when it is not available. Its confirmation is titled `Erase Relay data` and belongs to the active profile/session epoch, checked atomically by the server before deletion effects; pending and uncertain deletion stay disabled with visible feedback. General opens with an Assistant group whose rows look like every other Settings row: 44px, one line, the label left and the state and control right. Connection (Subscription or API key, on copies only) is a `SegmentedChoice`; ChatGPT shows the email or a short state, then its actions; signed out it shows only Connect. While the Assistant uses an API key, the API key row takes its place: dots for a saved key with a pencil and a bin, or a password field with a check, and a cross when a key is already saved. Enter saves and Escape cancels; while Relay checks the key the field is off and the check spins. Full access is a switch. Row actions on General and Account are quiet 24px icons named in their tooltips; only Connect, Reconnect, Sign in and Set up Duo keep a word, without a fill. A row has no explaining line. Only a failure adds a second line, in the danger colour under the label; every message about the API key uses a neutral line with a thin icon. A limit shows when it matters: choosing Subscription toasts "Until Relay restarts.", and the Disconnect question says when this copy can't renew an expired session. App, Runs and Notifications follow.
 The Run picker hides parent-only previews; Explorer keeps them available for inspection.
 An interrupted first Duo setup has a separate screen with the heading focused and one action, Cancel setup. Unverified cancellation focuses a recovery notice with instructions to reload and check Account. Verified cancellation follows the [Duo return focus rule](docs/reference/dashboard-surfaces.md#workspace-startup-and-duo).
 
@@ -464,7 +508,7 @@ Browser captures stay inline as their own screenshot rows, with equal cards and 
 `FailureNotice` is for surface-level failures (a list, page or panel that did not load) and keeps 8px above the assistant chat bar. A failure that belongs to one card or control shows inside that card instead: a small triangle and a short status in the card's own description, and the card's own Retry button in its button spot (the Settings ChatGPT card); no separate notice above or below it. Settings changes are optimistic: the new value shows at once, nothing greys out and no "Saving" text shows; an acknowledged save toasts success, and a failure reverts the value and toasts.
 
 A one-off result (an action failed or was refused) dismisses itself. A state the operator must act on (unavailable storage, unread settings, a pending check) is `sticky`, stays until closed, and shows again whenever its surface mounts while the state still holds. A toast only notifies: a title and at most one short line under it, wrapped so the whole sentence reads, never a button or an X; clicking it (or Enter) dismisses it. The open Sessions panel's top always ends 8px below the stack (expanded or at rest), its cards scrolling in what is left; It names only a page or control that exists, in plain words ("Fix it under Checks in the Start run dialog."); the control lives on that surface. These stay inline: field validation beside its input, anything inside a dialog or drawer (toasts are inert while one is open; a terminal Run/Rerun Start refusal closes the dialog and shows one 6000 ms “Run not started” toast with its catalog sentence), confirmations that need two choices, empty states, and a failed step's decision in Logs.
-A text field (the searches, a dialog input, a secret input) shows focus as the caret plus its thin border one step brighter; it has no second ring. A dialog's own surface is a script focus target (`tabindex="-1"`), not a Tab stop, and the focus rule does not count it as a control.
+A text field (the searches, a dialog input, a secret input) shows focus as the caret plus its thin border in the one blue; it has no second ring. A dialog's own surface is a script focus target (`tabindex="-1"`), not a Tab stop, and the focus rule does not count it as a control.
 Required browser slots without an observed session read “Not opened”; observed health failures stay “Unavailable”.
 
 ### Dialog rules
@@ -537,7 +581,7 @@ Review records opens in a dialog over the dashboard. The queue card, notificatio
 - Body: the page (3/5) and the form (2/5) fill the dialog edge to edge, with one hairline between them, between records and above the footer. There are no cards or frames inside, and everything sits on `--ds-dialog-bg`. Everything lines up on the 20px dialog inset.
 - One scroll area holds the records. Each record's page stays in view while its form scrolls. The include box, name and status badge share one 44px row that stays on top of the form, level with the page's zoom out, zoom in and full screen buttons. `Record N` stands on its own line below, so the card keeps its height when that line also says `Selected`. A left-out record's name is muted.
 - Full screen makes the page viewer fill the dialog body (record column and footer hidden), the icon becomes Minimize with the tooltip "Exit full screen", and the page opens fit to the viewer. Escape leaves full screen first; a second Escape closes the dialog and keeps the draft.
-- Fields use the quiet Settings border. Two short fields share a row, and a field without a partner takes the whole row. A field with a problem has an amber border and says `Needs review` or `Illegible` below it. Under the name, one line counts them (`3 fields to check`) and moves the focus to the first. A problem without a field keeps its own line there.
+- Fields use the same edge as every other field, `ui-stroke-control`. Two short fields share a row, and a field without a partner takes the whole row. A field with a problem has an amber border and says `Needs review` or `Illegible` below it. Under the name, one line counts them (`3 fields to check`) and moves the focus to the first. A problem without a field keeps its own line there.
 - Footer: `N selected for approval` left; `Discard` and `Approve records` (primary) right. Each blocked record is one link (`Record 2 needs review`) that opens the record. The focus goes to the name when the reason stands below it (identity or contact address), and otherwise to the first field that says `Needs review`. A long list scrolls inside the footer. There is no Add record: new records come from running another session.
 - A contact selection blocker appears on its editable record card.
 - Emergency Contact records show only what the workflow needs. Employee: Employee ID, Employee name, Date completed, Home address, Cell phone, Home phone. Emergency contact: Name, Relationship, Address, Cell phone, Home phone, Work phone.
@@ -551,7 +595,7 @@ Each state keeps its own badge in the queue row and the run header, its own word
 | --- | --- | --- |
 | Waiting on Duo | Needs Duo (`awaiting-approval`, warning colour), hatched warning timeline bar | "Duo" and the wait time, warning colour; one muted line under the step title, "Approve the Duo push on your phone to sign in to <system>." |
 | Waiting for you | Review (`waiting`), hatched warning timeline bar | "Waiting" and the wait time, warning colour |
-| Write parked or uncertain submit | Write parked (`parked`, dashed), dashed warning outline timeline bar | "Parked" and the wait time, warning colour |
+| Write parked or uncertain submit | Write parked (`parked`), dashed warning outline timeline bar | "Parked" and the wait time, warning colour |
 | Failed | Failed (`failed`) | "Failed", danger colour |
 | Paused | Queued with the label Paused | "Paused", muted |
 | Cancelling | Cancelling (`cancelling`), muted timeline bar | "Cancelling", muted |
@@ -648,10 +692,15 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
 - The bell's outline opens at the upper right around one blue dot while something is unread, and shows no
   number. With nothing unread the outline is closed at the same size. It opens Notifications in its own
   popover and leaves the workflow rail in place. Storage
-  notices keep their details in Notifications. Items of the same kind and subject fold into one with a count
-  and the latest time. Every item names its workflow and run and shows a relative time. The unread dot
-  stands before the title and the count beside it; the read toggle and Clear take the time's place on
-  hover and focus.
+  notices keep their details in Notifications. A row says what happened on its first line, with a short time at
+  the right, and names who and where on the second. It has no icon, dot or colour: unread is a heavier
+  first line. The same event on one day is one row that names up to three people, or two and how many
+  more. A row with several people opens in place, and each person links to their own run. Read and
+  unread, live and dry run, and runs whose mode is unknown never share a row. Unclear saves, reviews
+  and sign-in stand first under Needs you. An unknown kind keeps its own title. A row of a dry run says Dry run
+  after who and where. Erase, a small bin, takes the time's place on hover and focus. A row with several people
+  names it Erase all and how many, and erases exactly those people. When its notices still wait on you, the
+  row has no bin and keeps its time; each one is erased on its own in the opened row.
 
 ### Motion
 
@@ -659,8 +708,7 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
   place; `fast` 90ms for press and hover on a command; `enter` 150ms for something arriving; `exit`
   90ms for something leaving; `move` 220ms for a spatial change. Each is a transition, not a
   keyframe animation (`ds/theme/tokens.css`).
-- Travel is `--ds-travel-sm` (4px, a popover leaving its trigger) or `--ds-travel-md` (8px, a
-  dialog, toast or record arriving). Never hand-pick a distance.
+- Travel is `--ds-travel-sm` (4px, a popover leaving its trigger). Never hand-pick a distance.
 - Use `useDsEnterTransition` for an arrival that has no primitive-owned open state.
 - `prefers-reduced-motion` and the Animations preference (`data-motion="off"`, written by
   `useHubMotion` in `ds/theme/motion.ts`) remove motion (`ds/theme/hub-theme.css`).
@@ -671,6 +719,8 @@ Keyboard focus is `dsFocus`: a 2px `--ds-focus-ring` outline (the info blue) wit
 `:focus-visible` only. A control that fills a clipped card, such as a Queue card, draws the ring 2px inside its
 edge. A container that owns focus for a child uses `dsFocusWithin`. A pointer
 press on a button, link or select blurs it, so pointer focus draws nothing (`ds/theme/motion.ts`).
+A surface that moves focus when it opens uses `focusOpened` (`lib/opened-focus.ts`): opened with the mouse, the focused
+control draws no ring until the next key press; opened with the keyboard, it draws the ring at once.
 
 ## Do's and Don'ts
 

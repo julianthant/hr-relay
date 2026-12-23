@@ -28,7 +28,7 @@ ol.reply-bullets li::before{content:counter(list-item) ".";left:0;top:0;width:au
 .reply-list .ds-table-row>:last-child{border-radius:0 6px 6px 0}
 .reply-list .ds-table-row>:only-child{border-radius:6px}
 .reply-list [data-interactive]{cursor:pointer}
-.reply-list [data-interactive]:is(:hover,:has(:focus-visible))>.ds-table-cell{background-color:var(--ui-hover)}
+.reply-list [data-interactive]:is(:hover,:has(:focus-visible))>.ds-table-cell{background-color:var(--ui-fill)}
 .reply-list [data-interactive]>.ds-table-cell:last-child{padding-right:30px}
 .reply-list [data-interactive]>td:last-child{position:relative}
 .reply-open{position:absolute;top:9px;right:8px;width:14px;height:14px;color:var(--ui-muted)}
