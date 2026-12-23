@@ -424,6 +424,20 @@ describe("Separations composition with a reference spreadsheet", () => {
     assert.ok(bound.lifecycle.state === "terminal" && bound.lifecycle.outcome === "done", JSON.stringify(bound.lifecycle));
   });
 
+  it.each([
+    { answer: { decision: "approved", eid: COMPOSITION_EID, chosenFrom: "checked" }, label: "Approve match" },
+    { answer: { decision: "rejected", reason: "Rejected in Logs" }, label: "Reject match" },
+  ] as const)("keeps who answered the person review once it is $answer.decision", async ({ answer, label }) => {
+    const c = await composition();
+    const started = c.start({ documentNumber: COMPOSITION_DOCUMENT, operatorEmployeeId: COMPOSITION_EID }, [], true, { stepOmissions: OMIT_KRONOS,
+      selectedStepKeys: separationsDescriptor.timeline.map(step => step.key).filter(key => key !== "kronos-timecard") });
+    assert.equal(c.parkedAt(await c.execute(started)), "identity-approval");
+    assert.equal(c.answerIdentity(started, answer).state, "applied");
+    const gate = GateDecisionWireSchema.parse(buildRunGate({ ...c.gateDeps, operatorName: () => "Fixture Operator" }, started.envelope.runId, undefined, c.current(started)));
+    assert.ok(gate.state === "resolved", JSON.stringify(gate));
+    assert.deepEqual(gate.answer, { optionId: answer.decision, label, at: gate.resolvedAt, actor: { kind: "person", name: "Fixture Operator" } });
+  });
+
   it("skips identity approval when the document carries the Employee ID and the Kronos timecard is omitted", async () => {
     const c = await composition({ documentEid: COMPOSITION_EID }), started = c.begin([c.holding()]);
     const resumed = await c.execute(started);
