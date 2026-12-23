@@ -1,7 +1,7 @@
 import { ASSISTANT_FAILURES, type AssistantM1ConversationWire, type AssistantProposalMark, type AssistantReplyPart } from '../../../models/dashboard/assistant.js';
 import type { AssistantMessage, AssistantState } from './assistant-model.js';
 import type { AssistantOrigin } from './assistant-origin-model.js';
-import { replyText } from './assistant-reply-parts-model.js';
+import { handOver, replyText } from './assistant-reply-parts-model.js';
 
 export const ASSISTANT_PROPOSAL_CAPTION = 'Review this proposal. No action has been applied.';
 export const ASSISTANT_UNSAVED_REPLY = 'The reply was not saved. Do not resend it; ask again as a new message.';
@@ -26,12 +26,6 @@ function withOrigin(message: AssistantMessage, origin: AssistantOrigin | undefin
   return origin === undefined ? message : { ...message, origin };
 }
 
-function watchedRun({ payload }: Row): string | undefined {
-  if (payload.recording.kind !== 'run-watch') return undefined;
-  const runs: Extract<AssistantReplyPart, { kind: 'text' }>['runs'] = payload.parts.flatMap(part => part.kind === 'text' ? part.runs : []);
-  return runs.flatMap(run => run.kind === 'link' && run.target.kind === 'run' ? [run.target.runId] : []).at(0);
-}
-
 type RowContext = Readonly<{ mark: AssistantProposalMark | undefined; framed: ReadonlySet<string>; origins: OriginMap | undefined; imported: boolean }>;
 function rowMessage(row: Row, explained: ReadonlySet<string>, { mark, framed, origins, imported }: RowContext): AssistantMessage {
   const saved: readonly AssistantReplyPart[] = row.payload.parts, text = replyText(saved);
@@ -42,9 +36,8 @@ function rowMessage(row: Row, explained: ReadonlySet<string>, { mark, framed, or
   if (row.kind === 'proposal' && text === ASSISTANT_PROPOSAL_CAPTION) return withOrigin({ id: row.id, role: 'assistant', text: RESTORED_PROPOSAL }, origin);
   if (record.kind === 'reply' && explained.has(record.acceptedMessageId))
     return withOrigin({ id: `${record.acceptedMessageId}-refused`, role: 'assistant', text, code: 'ASSISTANT_USAGE_LIMIT' }, origin);
-  const run = watchedRun(row);
   return withOrigin({
-    id: row.id, role: row.role, text, ...(imported ? {} : { at: row.at }), ...(run === undefined ? {} : { watchedRun: run }),
+    id: row.id, role: row.role, text, ...(imported ? {} : { at: row.at }),
     ...(record.kind === 'reply' ? { parts } : {}),
     ...(mark === undefined ? {} : { proposal: { ...mark, from: mark.from - saved.slice(0, mark.from).filter(onFrame).length } }),
     ...(row.attachments.length === 0 ? {} : { attachments: row.attachments }),
@@ -62,6 +55,20 @@ function deliveryMessages(row: Row, view: AssistantM1ConversationWire, explained
   return messages;
 }
 
+export function withStartedRuns(messages: readonly AssistantMessage[]): readonly AssistantMessage[] {
+  const next = [...messages];
+  messages.forEach((message, index) => {
+    const { proposal } = message;
+    if (proposal?.state !== 'answered') return;
+    const asked = messages.findIndex(({ id }) => id === proposal.answer.messageId), reply = messages.at(asked + 1);
+    const given = asked === -1 || reply?.role !== 'assistant' || reply.parts === undefined ? undefined : handOver(reply.parts);
+    if (reply === undefined || given === undefined) return;
+    next[index] = { ...message, proposal: { ...proposal, started: given.started } };
+    next[asked + 1] = { ...reply, parts: given.rest };
+  });
+  return next;
+}
+
 export function restoredState(view: AssistantM1ConversationWire, origins?: OriginMap): AssistantState | undefined {
   const explained = quotaExplained(view), marks = new Map(view.proposals?.map(mark => [mark.messageId, mark]));
   const framed = new Set(view.proposals?.flatMap(mark => mark.state === 'answered' ? [mark.answer.messageId] : []));
@@ -72,8 +79,7 @@ export function restoredState(view: AssistantM1ConversationWire, origins?: Origi
   }
   if (messages.length === 0 && !view.draft && view.turnQueue === undefined) return undefined;
   return {
-    draft: view.draft, messages, sequence: view.messages.length, restored: true, turn: { state: 'idle' }, sessions: view.sessions,
+    draft: view.draft, messages: withStartedRuns(messages), sequence: view.messages.length, restored: true, turn: { state: 'idle' }, sessions: view.sessions,
     ...(view.turnQueue === undefined ? {} : { turnQueue: view.turnQueue }),
-    crossCheck: view.crossCheck,
   };
 }

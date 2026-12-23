@@ -1,4 +1,4 @@
-import type { AssistantReplyPart } from "../../models/dashboard/assistant.js";
+import { ASSISTANT_START_ROWS_MAX, type AssistantReplyPart } from "../../models/dashboard/assistant.js";
 import type { Clock } from "../../rules/time/clock.js";
 import { requireTrustRun } from "../runs/trust/run-reader.js";
 import type { RunRecordService } from "../runs/lifecycle/run-record-service.js";
@@ -50,14 +50,12 @@ function renderChain(ports: ChainPorts, runIds: (step: Step) => string[], chain:
     state: step.state === "stopped" ? step.id === failed?.id ? "failed" : "skipped"
       : halted && (step.state === "pending" || step.state === "waiting-for-yes") ? "skipped" : step.state,
   }));
-  const parts: AssistantReplyPart[] = [{ kind: "plan", steps }];
-  for (const step of chain.steps.filter(step => step.state === "running")) {
-    for (const id of runIds(step)) {
-      const record = ports.runs.read(id);
-      if (record.state === "present") parts.push({ ...assistantSessionPart(record.run, caption(step.operation)),
-        meta: `Step ${String(step.ordinal)} of ${String(steps.length)}` });
-    }
-  }
+  const started = chain.state === "waiting-for-yes" ? [] : chain.steps.flatMap(step => runIds(step).flatMap(id => {
+    const record = ports.runs.read(id);
+    return record.state === "present" ? [assistantSessionPart(record.run, caption(step.operation))] : [];
+  }));
+  const parts: AssistantReplyPart[] = [{ kind: "plan", steps }, ...started.slice(0, ASSISTANT_START_ROWS_MAX)];
+  if (started.length > ASSISTANT_START_ROWS_MAX) parts.push(plain(`${String(started.length - ASSISTANT_START_ROWS_MAX)} more runs are in Queue.`));
   if (includeNotice && failed !== undefined) parts.push(plain(failed.failureReason ?? "Stopped."));
   return parts;
 }

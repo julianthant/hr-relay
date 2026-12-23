@@ -2,7 +2,7 @@ import { z } from "zod";
 import { AssistantAcceptedTurnSchema, AssistantDataTargetSchema, AssistantInlineSchema, AssistantReplyPartsSchema,
   AssistantReplyPartSchema, AssistantSessionPartSchema, AssistantSessionViewSchema, AssistantValueSourceSchema,
   type AssistantAcceptedTurn, type AssistantDataTarget, type AssistantInline, type AssistantReplyPart } from "../../models/dashboard/assistant.js";
-import { QueueSurfaceWireSchema, TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_ID, type QueueSurfaceWire } from "../../models/dashboard/projection.js";
+import { QueueSurfaceWireSchema, UNAVAILABLE_WORKFLOW_ID, type QueueSurfaceWire } from "../../models/dashboard/projection.js";
 import { PersonLookupCanonicalInput } from "../../models/workflows/person-lookup/input.js";
 import { parseCanonicalInputSnapshot } from "../../models/workflow/canonical-input.js";
 import type { RunRecord } from "../../models/run/record.js";
@@ -26,7 +26,7 @@ const fingerprint = (value: unknown) => sha256Hex(canonicalJsonStringify(value))
 function refuse(code: "ASSISTANT_INVALID" | "ASSISTANT_READ_STALE" | "ASSISTANT_READ_UNAVAILABLE" | "ASSISTANT_LIMIT" = "ASSISTANT_READ_UNAVAILABLE"): never { throw new AssistantToolRefusal(code); }
 const parts = (input: unknown) => deepFreeze(AssistantReplyPartsSchema.parse(input));
 
-export const AssistantSessionReadSchema = z.strictObject({ session: AssistantSessionViewSchema, interrupted: z.boolean() }).nullable();
+export const AssistantSessionReadSchema = AssistantSessionViewSchema.nullable();
 export type AssistantSessionRead = (part: z.infer<typeof AssistantSessionPartSchema>, signal?: AbortSignal) => Promise<z.infer<typeof AssistantSessionReadSchema>>;
 
 const replyNavigation = new WeakMap<AssistantToolContext, AssistantDataTarget>();
@@ -142,9 +142,10 @@ export function assistantFailurePart(code: ErrorCatalogCode, text = ERROR_CATALO
   return deepFreeze(AssistantReplyPartSchema.parse({ kind: "text", runs: [{ kind: "failure", code, text: "Failed" }, { kind: "plain", text: `: ${text}` }] }));
 }
 
+const runTarget = ({ envelope }: RunRecord) => ({ kind: "run", runId: envelope.runId, day: searchPartitionDay(new Date(envelope.enqueuedAt)), section: "logs" });
+
 export function assistantSkippedRunLink(run: RunRecord, label: string): AssistantInline {
-  return AssistantInlineSchema.parse({ kind: "link", label,
-    target: { kind: "run", runId: run.envelope.runId, day: searchPartitionDay(new Date(run.envelope.enqueuedAt)), section: "logs" } });
+  return AssistantInlineSchema.parse({ kind: "link", label, target: runTarget(run) });
 }
 
 export function assistantAnsweredPart(turn: AssistantAcceptedTurn, command: z.input<typeof CommandEnvelopeSchema>, binding: z.input<typeof AssistantActionBindingSchema>, at: string) {
@@ -160,20 +161,12 @@ export function assistantSessionPart(row: RunRecord, workflowLabel: string) {
     label: protectedSubjectDisplay(row.input.parsed.protectedBindings, () => ({ title: row.displayName ?? workflowLabel })).title, meta: deriveRunStatus(row) }));
 }
 
-function sessionStop(row: RunRecord, surface: QueueSurfaceWire, stored: z.infer<typeof AssistantSessionPartSchema>) {
-  const eligible = surface.actions.filter(action => action.kind === "command" && action.command === "cancel");
-  if (eligible.length > 1 || eligible.some(action => action.kind !== "command" || action.expectedVersion !== row.version)) refuse("ASSISTANT_READ_STALE");
-  return row.lifecycle.state === "terminal" || row.cancelRequested === true || TERMINAL_QUEUE_STATUSES.has(surface.status) || surface.status === "cancelling" || eligible.length === 0
-    ? null : { runId: stored.runId, descriptor: eligible[0] };
-}
-
-export function readAssistantSession(part: z.infer<typeof AssistantSessionPartSchema>, readCurrent: (runId: string) => Readonly<{ run: RunRecord; surface: QueueSurfaceWire }> | undefined) {
+export function readAssistantSession(part: z.infer<typeof AssistantSessionPartSchema>, readCurrent: (runId: string) => Readonly<{ run: RunRecord; surface: QueueSurfaceWire; workflow: string }> | undefined) {
   const stored = AssistantSessionPartSchema.parse(part), current = readCurrent(stored.runId);
   if (current === undefined) return refuse();
   const row = current.run, surface = QueueSurfaceWireSchema.parse(current.surface);
   if (row.envelope.runId !== stored.runId || surface.runId !== stored.runId || surface.itemId !== row.envelope.itemId
     || surface.workflowId !== (surface.workflowUnavailable === true ? UNAVAILABLE_WORKFLOW_ID : row.envelope.workflow) || surface.traceId !== row.envelope.traceId || Number(surface.rowRevision) !== Number(row.version)) refuse("ASSISTANT_READ_STALE");
-  const stop = sessionStop(row, surface, stored);
-  return deepFreeze(AssistantSessionViewSchema.parse({ runId: stored.runId, rowRevision: row.version,
-    label: protectedSubjectDisplay(row.input.parsed.protectedBindings, () => ({ title: surface.title })).title, meta: surface.status, state: surface.status, stop }));
+  return deepFreeze(AssistantSessionViewSchema.parse({ runId: stored.runId, workflow: current.workflow,
+    label: protectedSubjectDisplay(row.input.parsed.protectedBindings, () => ({ title: surface.title })).title, target: runTarget(row) }));
 }

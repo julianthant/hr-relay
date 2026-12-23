@@ -1,7 +1,7 @@
 import { assistantHistoryState, assistantSetupCommand } from "../assistant/assistant-model.js";
-import { AssistantReplyParts, AssistantTranscript } from "../assistant/assistant-reply-parts.js";
+import { AssistantTranscript } from "../assistant/assistant-reply-parts.js";
 import type { useAssistantController } from "../assistant/assistant-controller-model.js";
-import { useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
 import { ArrowDown, History, Paperclip, Plus, X } from "lucide-react";
 import { AssistantReply, CenteredNotice, ChatNotice, QueueCard } from "./assistant-thread.js";
 import { chatNotice, showsAccountNotice, type OpenSettings } from "./assistant-notices-model.js";
@@ -72,7 +72,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   const model = useAssistantPanel({ conversationPort, served, ports: { onAttachFile, onRegisterSpreadsheet } });
   const { conversation, transcript, busy } = model;
   const { state, queue } = served;
-  const { messages, turn, turnQueue, crossCheck } = state;
+  const { messages, turn, turnQueue } = state;
   const panel = useRef<HTMLElement>(null);
   const wasAtLatest = useRef(true);
   const firstPrompt = messages.find(message => message.role === 'operator')?.text;
@@ -98,11 +98,6 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
     if (element) wasAtLatest.current = element.scrollHeight - element.clientHeight - element.scrollTop < 48;
   };
   const onOpen: OpenTarget = target => onOpenTarget?.(target);
-  const onStop: ComponentProps<typeof AssistantReplyParts>["onStop"] = stop => { void served.stop(stop); };
-  const progress = () => {
-    if (crossCheck) return <AssistantReplyParts parts={[]} crossCheck={{ ...crossCheck, onStop: crossCheck.messageId === activeId ? stopTurn : undefined }} onOpen={onOpen} onStop={onStop} />;
-    return waiting && <AssistantReply><div className="hub-typing" role="status">Preparing a reply…</div></AssistantReply>;
-  };
   const bare = messages.length === 0 && !turnQueue?.items.length;
   const historyFailed = bare && assistantHistoryState(loading, historyNotice) === 'failed';
   const notice = loading || historyFailed && !showsAccountNotice(served) ? undefined : chatNotice(served, { historyNotice, error: model.error, onOpenSettings, onRetryHistory });
@@ -114,9 +109,9 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   }, [conversation, state, transcript, notice?.title, queueEdit.edit, shown]);
   const thread = () => <>
     {historyFailed ? <CenteredNotice title="Could not load chat history" action={onRetryHistory && { label: 'Retry', onClick: onRetryHistory }} /> : bare && <EmptyChat />}
-    <AssistantTranscript messages={messages} active={waiting || crossCheck !== undefined} sessions={sessions} currentOrigin={served.currentOrigin} onOpen={onOpen} onStop={onStop} />
+    <AssistantTranscript messages={messages} active={waiting} sessions={sessions} currentOrigin={served.currentOrigin} onOpen={onOpen} />
     {conversation.files.filter(file => file.status !== 'Attached').map(file => <AssistantFileChip key={file.id} file={file} />)}
-    {progress()}
+    {waiting && <AssistantReply><div className="hub-typing" role="status">Preparing a reply…</div></AssistantReply>}
   </>;
   const header = () => <header {...headerProps} className="hub-panel-header"><div className="hub-panel-title">
     <button type="button" className="hub-chat-title hub-plain" title="Rename chat" onClick={onRename} disabled={!onRename || loading}>
@@ -130,7 +125,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
     onEdit={queueEdit.change} onSend={queueEdit.submit} onCancel={queueEdit.end}>{card()}</QueuedMessageEditor>;
   const composer = () => <ComposerInput key={conversation.id} preview={false} autoFocus={queueEdit.returned} onSend={onSend} onAttachFile={onAttachFile && model.attachFile}
     model={{ loading, preference: modelPreference, accountNoticeShown: showsAccountNotice(served) }} draft={{ port: draft, initialText, initialApproval: queueEdit.boxApproval, onEdit: value => served.onAction({ type: 'edit', value }) }}
-    disabled={turn.state === 'unknown' || !served.canCompose} submission={{ onStop: crossCheck === undefined ? stopTurn : undefined, sending: busy, sendDisabled: turn.state === 'waiting', awaitsReply,
+    disabled={turn.state === 'unknown' || !served.canCompose} submission={{ onStop: stopTurn, sending: busy, sendDisabled: turn.state === 'waiting', awaitsReply,
       settlementKey: messages.findLast(message => message.role === 'assistant' && (queue === undefined || message.id.startsWith('assistant-')))?.id }}>{card}</ComposerInput>;
   return <section ref={panel} id="hub-panel-assistant" className="hub-assistant-panel" role="region" aria-label="Relay assistant" data-source="served" data-turn-active={waiting || undefined}>
     {header()}

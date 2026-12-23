@@ -1,7 +1,7 @@
 import type { AssistantCallUsage } from "../../models/dashboard/assistant-usage.js";
 import {
   AssistantM1RequestSchema, AssistantM1RespondEnvelopeSchema, AssistantReplySchema, type AssistantM1RespondEnvelope,
-  ASSISTANT_FAILURES, type AssistantReplyPart, type AssistantFailureCode, type AssistantM1ConversationWire,
+  ASSISTANT_FAILURES, type AssistantReplyPart, type AssistantFailureCode,
 } from "../../models/dashboard/assistant.js";
 import { type AssistantM1Acceptance, type AssistantQueuedTurn, AssistantHistoryRefusal } from "../storage/sqlite/assistant-history.js";
 import { emitFaultWithCauses } from "../logs/debug-events.js";
@@ -78,7 +78,6 @@ function failureCode(options: AssistantM1ServiceOptions, error: unknown, signal:
 
 export function serviceState(options: AssistantM1ServiceOptions) {
   const references = createAssistantReferences(), live = new Map<string, { messageId: string; controller: AbortController }>();
-  const crossChecks = new Map<string, () => NonNullable<AssistantM1ConversationWire["crossCheck"]>>();
   const checks = createCheckMemory();
   const draining = new Set<Promise<void>>();
   const liveAnswers = new Map<string, string>();
@@ -89,7 +88,7 @@ export function serviceState(options: AssistantM1ServiceOptions) {
   const answerCommand = (text: string) => options.proposals !== undefined && (isTypedYes(text) || isIncludeAnyway(text))
     || options.chains !== undefined && isChainRetry(text);
   const failure = (error: unknown, signal: AbortSignal) => failureCode(options, error, signal);
-  return { options, references, live, crossChecks, checks, draining, liveAnswers, operatorStop, atomic, skipped, now,
+  return { options, references, live, checks, draining, liveAnswers, operatorStop, atomic, skipped, now,
     answerCommand, failure, queueClosed: false, staging: false };
 }
 

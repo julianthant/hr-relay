@@ -151,20 +151,16 @@ async function followAssistantProposal(ctx: ActiveTurn): Promise<Turn> {
 async function hydrateAssistantSessions(input: Readonly<{
   read: AssistantSessionRead | undefined;
   parts: ReadonlyMap<string, Parameters<AssistantSessionRead>[0]>;
-  chainSessions: ReadonlyMap<string, string>;
   signal: AbortSignal | undefined;
   assertCurrent: (() => void) | undefined;
 }>): Promise<AssistantM1ConversationWire["sessions"]> {
-  const { read, parts, chainSessions, signal, assertCurrent } = input;
+  const { read, parts, signal, assertCurrent } = input;
   const sessions: AssistantM1ConversationWire["sessions"] = [];
   if (read === undefined || parts.size === 0) return sessions;
   for (const part of parts.values()) {
     signal?.throwIfAborted();
     const current = await read(part, signal);
-    if (current === null) continue;
-    const { session, interrupted } = current;
-    sessions.push(interrupted ? { ...session, state: "cancelled", meta: "cancelled" }
-      : { ...session, meta: chainSessions.get(session.runId) ?? session.meta });
+    if (current !== null) sessions.push(current);
   }
   signal?.throwIfAborted();
   assertCurrent?.();
@@ -325,7 +321,7 @@ function attachmentStage(state: ServiceState) {
 }
 
 function conversations(state: ServiceState) {
-  const { options, now, crossChecks, checks, live, liveAnswers, references, skipped } = state;
+  const { options, now, checks, live, liveAnswers, references, skipped } = state;
   return {
     historyView: (): AssistantHistoryWire => {
       const history = options.history().list(now()), watches = options.watchView?.();
@@ -336,7 +332,6 @@ function conversations(state: ServiceState) {
       const history = options.history(), instant = now(), view = history.conversation(z.uuid().parse(id), instant), readSession = options.readSession;
       if (view === undefined) return undefined;
       const parts = new Map(view.messages.flatMap(message => message.payload.parts.flatMap(part => part.kind === "session" ? [[part.runId, part] as const] : [])));
-      const crossCheck = crossChecks.get(id)?.();
       const latest = options.chains?.latest(id);
       const chain = (() => {
         if (options.chains === undefined || latest === undefined || latest.state !== "running" && latest.state !== "stopped") return undefined;
@@ -346,12 +341,11 @@ function conversations(state: ServiceState) {
           || canonicalJsonStringify(last?.payload.parts[0] ?? null) === canonicalJsonStringify(parts[0]))) return undefined;
         return AssistantChainProgressSchema.parse({ id: latest.id, state: latest.state, parts });
       })();
-      const chainSessions = new Map<string, string>();
-      for (const part of chain?.parts ?? []) if (part.kind === "session") { parts.set(part.runId, part); chainSessions.set(part.runId, part.meta); }
+      for (const part of chain?.parts ?? []) if (part.kind === "session") parts.set(part.runId, part);
       const turnQueue = history.queueView(id, instant);
-      const sessions = await hydrateAssistantSessions({ read: readSession, parts, chainSessions, signal, assertCurrent: options.assertComposition });
+      const sessions = await hydrateAssistantSessions({ read: readSession, parts, signal, assertCurrent: options.assertComposition });
       return { ...view, turnQueue, sessions, ...servedProposals(options, checks, { id, view, history, instant }),
-        ...(chain === undefined ? {} : { chain }), ...(crossCheck === undefined ? {} : { crossCheck }) };
+        ...(chain === undefined ? {} : { chain }) };
     },
     history(input: unknown): AssistantHistoryResult {
       const operation = AssistantHistoryOperationSchema.safeParse(input);

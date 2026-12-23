@@ -1,7 +1,7 @@
 import { ERROR_CATALOG } from '../../../models/failures/error-catalog.js';
 import { ASSISTANT_FAILURES, ASSISTANT_MODEL_COMMAND } from '../../../models/dashboard/assistant.js';
 import type {
-  AssistantApprovalMode, AssistantFailureCode, AssistantM1ConversationWire, AssistantReplyPart,
+  AssistantApprovalMode, AssistantFailureCode, AssistantReplyPart,
   AssistantScreen, AssistantSessionView, AssistantTurnQueue, AssistantWorksheetScope,
 } from '../../../models/dashboard/assistant.js';
 import type { AssistantOrigin } from './assistant-origin-model.js';
@@ -27,7 +27,6 @@ export interface AssistantMessage {
   readonly role: 'operator' | 'assistant';
   readonly text: string;
   readonly at?: string;
-  readonly watchedRun?: string;
   readonly parts?: readonly AssistantReplyPart[];
   readonly proposal?: ReplyProposal;
   readonly sources?: readonly AssistantSource[];
@@ -50,7 +49,6 @@ export interface AssistantState {
   readonly restored?: boolean;
   readonly sessions?: readonly AssistantSessionView[];
   readonly turnQueue?: AssistantTurnQueue;
-  readonly crossCheck?: AssistantM1ConversationWire["crossCheck"];
 }
 
 export type AssistantAction =
@@ -61,10 +59,6 @@ export type AssistantAction =
   | { readonly type: 'retry' | 'cancel' | 'new-chat' }
   | { readonly type: 'settle'; readonly requestId: number; readonly message: AssistantMessage }
   | { readonly type: 'fail' | 'uncertain'; readonly requestId: number };
-
-export function sessionRunIds(state: AssistantState): string {
-  return state.messages.flatMap(message => message.parts?.flatMap(part => part.kind === 'session' ? [part.runId] : []) ?? []).join(',');
-}
 
 function awaitsReply(turn: AssistantTurn, requestId: number): turn is Exclude<AssistantTurn, { state: 'idle' }> {
   return turn.state === 'waiting' && turn.requestId === requestId;

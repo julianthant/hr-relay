@@ -1,15 +1,15 @@
 import { sameAuthority } from '../../app/commands/command-attempt.js';
 import type { DashboardCommandBinding } from '../../app/dashboard-app-model.js';
 import type { AssistantQueries } from '../../client/index.js';
-import { readWithDeadline } from '../../client/read-deadline.js';
 import { canonicalJsonStringify } from '../../../rules/validation/canonical-json.js';
 import type {
-  AssistantScreen, AssistantDataTarget, AssistantM1ConversationWire, AssistantModelPreferenceView, AssistantReceipt, AssistantSessionView,
+  AssistantScreen, AssistantDataTarget, AssistantM1ConversationWire, AssistantModelPreferenceView, AssistantReceipt,
 } from '../../../models/dashboard/assistant.js';
 import { assistantReducer, type AssistantAction, type AssistantMessage, type AssistantState } from './assistant-model.js';
 import { originFor, sentScreen, type AssistantOrigin, type AssistantView } from './assistant-origin-model.js';
 import type { AssistantHistory } from './assistant-history-model.js';
 import { replyText } from './assistant-reply-parts-model.js';
+import { withStartedRuns } from './assistant-transcript-model.js';
 import type { useToasts } from "../../ds/primitives/toast-model.js";
 
 export type Binding = Readonly<{
@@ -48,7 +48,6 @@ export interface ControllerContext {
   readonly client: AssistantQueries; readonly history?: AssistantControllerHistory; readonly listeners: Set<() => void>;
   state: AssistantState; binding: Binding; commands: Binding['commands']; screen?: AssistantScreen; subjectRef?: string; origin: AssistantOrigin;
   outstanding?: Outstanding; retired: boolean; chainPreview?: string; conversationId: string;
-  sessionRead: number; acceptedSessionRead: number;
 }
 
 const emptyState = (): AssistantState => ({ draft: '', messages: [], sequence: 0, turn: { state: 'idle' } });
@@ -58,7 +57,7 @@ export function createControllerContext(client: AssistantQueries, binding: Bindi
     client, history, binding, commands: binding.commands, screen: sentScreen(binding.view), subjectRef: binding.subjectRef,
     origin: originFor(binding.view, binding.subjectRef, binding.runLabel),
     state: history?.read() ?? emptyState(), conversationId: history?.conversationId ?? crypto.randomUUID(),
-    listeners: new Set(), retired: false, sessionRead: 0, acceptedSessionRead: 0,
+    listeners: new Set(), retired: false,
   };
 }
 
@@ -75,7 +74,7 @@ function withoutChainPreview(ctx: ControllerContext): AssistantState {
 }
 
 export function publishSettled(ctx: ControllerContext, action: AssistantAction): void {
-  publish(ctx, assistantReducer({ ...withoutChainPreview(ctx), crossCheck: undefined }, action));
+  publish(ctx, assistantReducer(withoutChainPreview(ctx), action));
 }
 
 export function announceEdit(binding: Binding, editId: string | undefined): void {
@@ -91,7 +90,7 @@ function chainMessage(chain: NonNullable<AssistantM1ConversationWire['chain']>, 
 }
 
 export function withChain(messages: readonly AssistantMessage[], { chain }: AssistantM1ConversationWire, origin?: AssistantOrigin): readonly AssistantMessage[] {
-  return chain === undefined ? messages : [...messages, chainMessage(chain, origin)];
+  return chain === undefined ? messages : withStartedRuns([...messages, chainMessage(chain, origin)]);
 }
 
 export function abortTurn(ctx: ControllerContext): void {
@@ -116,49 +115,22 @@ export function retire(ctx: ControllerContext): void {
   ctx.listeners.clear();
 }
 
-async function readSessions(
-  ctx: ControllerContext, history: AssistantControllerHistory, signal: AbortSignal | undefined,
-): Promise<readonly AssistantSessionView[] | undefined> {
-  if (signal === undefined) {
-    await history.refresh();
-    return history.read()?.sessions ?? [];
-  }
-  const read = ctx.client.assistantConversation?.bind(ctx.client);
-  if (read === undefined) return undefined;
-  const id = ctx.conversationId;
-  const view = await readWithDeadline(current => read(id, current), 'DASHBOARD_READ_FAILED', undefined, signal);
-  return view.id === id ? view.sessions : undefined;
-}
-
-function heldSessions(previous: readonly AssistantSessionView[] | undefined, sessions: readonly AssistantSessionView[]): AssistantSessionView[] {
-  const held = new Map(previous?.map(session => [session.runId, session]));
-  return sessions.map(session => {
-    const prior = held.get(session.runId);
-    return prior !== undefined && prior.rowRevision > session.rowRevision ? prior : session;
-  });
-}
-
-export async function refreshSessions(ctx: ControllerContext, signal?: AbortSignal): Promise<readonly AssistantSessionView[] | undefined> {
+export async function refreshSessions(ctx: ControllerContext): Promise<void> {
   const history = ctx.history;
-  if (ctx.retired || history === undefined) return undefined;
+  if (ctx.retired || history === undefined) return;
   const { binding: owner, conversationId: id } = ctx;
-  const request = ++ctx.sessionRead;
-  let sessions: readonly AssistantSessionView[] | undefined;
-  try { sessions = await readSessions(ctx, history, signal); } catch { return; }
-  if (sessions === undefined) return undefined;
-  if (ctx.retired || signal?.aborted || owner !== ctx.binding || id !== ctx.conversationId || request < ctx.acceptedSessionRead) return undefined;
-  ctx.acceptedSessionRead = request;
-  const next = heldSessions(ctx.state.sessions, sessions);
-  if (canonicalJsonStringify(ctx.state.sessions ?? []) !== canonicalJsonStringify(next)) publish(ctx, { ...ctx.state, sessions: next });
-  return next;
+  try { await history.refresh(); } catch { return; }
+  if (ctx.retired || owner !== ctx.binding || id !== ctx.conversationId) return;
+  const sessions = history.read()?.sessions ?? [];
+  if (canonicalJsonStringify(ctx.state.sessions ?? []) !== canonicalJsonStringify(sessions)) publish(ctx, { ...ctx.state, sessions });
 }
 
 function applyProgress(ctx: ControllerContext, view: AssistantM1ConversationWire): void {
-  const { chain, sessions, crossCheck } = view;
-  if (chain === undefined && ctx.chainPreview === undefined && crossCheck === undefined && ctx.state.crossCheck === undefined) return;
+  const { chain, sessions } = view;
+  if (chain === undefined && ctx.chainPreview === undefined) return;
   const next = withoutChainPreview(ctx), { turn } = next;
   ctx.chainPreview = chain && `chain-${chain.id}`;
-  publish(ctx, { ...next, messages: withChain(next.messages, view, turn.state === 'idle' ? undefined : turn.origin), sessions, crossCheck });
+  publish(ctx, { ...next, messages: withChain(next.messages, view, turn.state === 'idle' ? undefined : turn.origin), sessions });
 }
 
 export async function refreshProgress(ctx: ControllerContext, signal: AbortSignal, current: () => boolean): Promise<void> {

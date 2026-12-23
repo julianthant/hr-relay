@@ -9,7 +9,7 @@ import { resolveWorksheetRows } from "../../rules/spreadsheets/reference-rows.js
 import type { Clock } from "../../rules/time/clock.js";
 import type { WorkbookLibraryService } from "../workbooks/workbook-library-service.js";
 import { WorkbookLibraryError } from "../workbooks/workbook-library-error.js";
-import { runCheckBatch, type CheckBatchInput, type CheckObservation, type CheckRuns, type CheckProgress, type CheckTurn } from "./check-batch.js";
+import { runCheckBatch, type CheckBatchInput, type CheckObservation, type CheckRuns, type CheckTurn } from "./check-batch.js";
 import { currentCheckWorkbook, normalizeCheckText as normalize, selectCheckWorkbook, WORKBOOK_CHANGED, worksheetRowPosition as position } from "./check-workbook.js";
 import { AssistantToolRefusal } from "./plugins/plugin.js";
 import { SeparationsCrossCheckArguments } from "./plugins/sessions/index.js";
@@ -137,18 +137,9 @@ export function prepareSeparationsCrossCheck(ports: CrossCheckPorts | undefined,
       if (!batch.success || batch.data.entries[0] !== workbookRef || start === undefined) throw new AssistantToolRefusal("ASSISTANT_PROPOSAL_REFUSED");
       const rows = readCrossCheckRows(ports, workbook, intent.choices);
       if ("parts" in rows) return rows;
-      let completed = 0;
-      const view = (): CheckProgress => ({ messageId: turn.accepted.messageId, completed, total: rows.length, stopping: stopped(), label: "Cross-check · Separations tracker" });
-      turn.progress(view);
-      try {
-        const result = await runSeparationsCrossCheck({ rows, runs: ports.runs, signal, operatorStopped: stopped,
-          assertOwner: turn.assertOwner, progress: count => {
-            completed = count;
-            turn.progress(view);
-          },
-          start: entries => start(turn.accepted, { workflowId: "ucpath-check", entries }, { approvalMode: "ask", signal, assertCurrent: turn.assertCurrent }) });
-        return renderSeparationsCrossCheck(result, rows.length);
-      } finally { turn.progress(undefined); }
+      const result = await runSeparationsCrossCheck({ rows, runs: ports.runs, signal, operatorStopped: stopped, assertOwner: turn.assertOwner,
+        start: entries => start(turn.accepted, { workflowId: "ucpath-check", entries }, { approvalMode: "ask", signal, assertCurrent: turn.assertCurrent }) });
+      return renderSeparationsCrossCheck(result, rows.length);
     },
   };
 }
