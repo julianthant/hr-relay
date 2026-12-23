@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "vitest";
 import { testProcessImport } from "../../../support/compiled-process.js";
+import { startOwnedChild } from "../../../support/helpers/owned-child.js";
+import { scaledMs } from "../../../support/time-scale.js";
 import { importLocalDebugLogViaWriter, readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
 import { debugTimelineFixture } from "../../../support/helpers/backend/debug-timeline-fixture.js";
 
@@ -166,6 +168,113 @@ it("records a catalogued rejection and its Relay frames without arbitrary error 
     assert.match(payload.event.stack ?? "", /src\/backend\/runtime\/workers\/worker-pool\.ts:\d+:\d+/u);
     const spool = readFileSync(join(root, "logs", "boot.jsonl"), "utf8");
     for (const privateText of [CREDENTIAL, "River-Example", process.cwd()]) assert.ok(!spool.includes(privateText));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it.each(["dashboard", "worker"])("keeps the %s process running and its debug log written after its output closes", async processKind => {
+  const root = mkdtempSync(join(tmpdir(), "relay-closed-output-"));
+  const closure = Promise.withResolvers<number | null>();
+  const owned = await startOwnedChild({
+    command: process.execPath, args: ["--conditions=development", "--import", testProcessImport(), "--input-type=module", "--eval", `
+      import { once } from "node:events";
+      import { runSecureEnvironmentBootstrap } from ${JSON.stringify(BOOTSTRAP_MODULE)};
+      import { recordDashboardStopFailure } from ${JSON.stringify(CRASH_MODULE)};
+      const write = async () => {
+        process.stdout.write("synthetic line\\n");
+        process.stderr.write("synthetic line\\n");
+        await new Promise(resolve => setTimeout(resolve, 50));
+      };
+      await runSecureEnvironmentBootstrap(["cli", ${JSON.stringify(processKind)}], {
+        acquireLifetimeLock: async () => ({ close: async () => undefined }),
+        receiveLifetimeLock: async () => ({}),
+        acquireAdmission: async () => {
+          process.stdout.write("ready\\n");
+          await once(process.stdin, "data");
+          process.stdin.destroy();
+          await write();
+          return { stateRoot: ${JSON.stringify(root)}, release: () => undefined };
+        },
+        assertEnvironment: () => undefined,
+        runCli: async () => {
+          await write();
+          recordDashboardStopFailure(${JSON.stringify(root)}, "after-closed-output", new Error("synthetic"), new Date());
+          await write();
+          recordDashboardStopFailure(${JSON.stringify(root)}, "still-running", new Error("synthetic"), new Date());
+        },
+        exit: code => process.exit(code),
+      });
+    `], readyMs: scaledMs(30_000), stopMs: 5_000, expectedExit: 0,
+    async ready(child) {
+      child.once("close", code => closure.resolve(code));
+      await new Promise(resolve => child.stdout.once("data", resolve));
+      child.stdout.destroy();
+      child.stderr.destroy();
+      child.stdin.end("closed");
+    },
+  });
+  try {
+    assert.equal(await closure.promise, 0);
+    const local = readLocalDebugLog(root);
+    assert.ok(local.state === "present");
+    assert.deepEqual(local.records.map(record => record.payload.kind === "debug" ? record.payload.event.reason : undefined),
+      ["after-closed-output", "still-running"]);
+  } finally {
+    await owned.stop();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it.each(["stdout", "stderr"])("still ends the process on a %s error other than a closed pipe", stream => {
+  const root = mkdtempSync(join(tmpdir(), "relay-output-error-"));
+  try {
+    const child = crash(root, `setImmediate(() => { process.${stream}.emit("error", Object.assign(new Error("synthetic"), { code: "EIO" })); });`);
+    assert.equal(child.error, undefined);
+    assert.equal(child.status, 1);
+    const local = readLocalDebugLog(root);
+    assert.ok(local.state === "present");
+    const payload = local.records[0]?.payload;
+    assert.ok(payload?.kind === "debug");
+    assert.equal(payload.event.reason, "uncaught-exception");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it.each(["stdout", "stderr"])("keeps running when %s fails with EIO on a terminal", stream => {
+  const root = mkdtempSync(join(tmpdir(), "relay-terminal-output-"));
+  try {
+    const child = crash(root, `Object.defineProperty(process.${stream}, "isTTY", { value: true });
+      setImmediate(() => { process.${stream}.emit("error", Object.assign(new Error("synthetic"), { code: "EIO" })); });`);
+    assert.equal(child.error, undefined);
+    assert.equal(child.status, 0);
+    assert.equal(readLocalDebugLog(root).state, "absent");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it.skipIf(process.platform === "win32")("keeps the dashboard alive through two hangups while it is still starting", () => {
+  const root = mkdtempSync(join(tmpdir(), "relay-startup-hangup-"));
+  try {
+    const child = spawnSync(process.execPath, ["--conditions=development", "--import", testProcessImport(), "--input-type=module", "--eval", `
+      import { runSecureEnvironmentBootstrap } from ${JSON.stringify(BOOTSTRAP_MODULE)};
+      const hangUp = async () => {
+        process.kill(process.pid, "SIGHUP");
+        await new Promise(resolve => setTimeout(resolve, 50));
+      };
+      await runSecureEnvironmentBootstrap(["cli", "dashboard"], {
+        acquireLifetimeLock: async () => ({ close: async () => undefined }),
+        receiveLifetimeLock: async () => ({}),
+        acquireAdmission: async () => {
+          await hangUp();
+          await hangUp();
+          process.stdout.write("survived\\n");
+          return { stateRoot: ${JSON.stringify(root)}, release: () => undefined };
+        },
+        assertEnvironment: () => undefined,
+        runCli: async () => undefined,
+        exit: code => process.exit(code),
+      });
+    `], { encoding: "utf8", timeout: scaledMs(30_000) });
+    assert.equal(child.error, undefined);
+    assert.equal(child.signal, null);
+    assert.match(child.stdout, /survived/u);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

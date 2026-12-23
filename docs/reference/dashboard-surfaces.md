@@ -19,7 +19,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 | Workspace and workflow rail | `surfaces/shell/workspace-rail.tsx`, `surfaces/shell/workflow-rail.tsx` | Shared workflow catalog and current run counts |
 | Search | `surfaces/shell/search/navbar-view.tsx` | Served cross-date search; the harness may supply sample results |
 | Action panel and date | `surfaces/queue/queue-focus.tsx`, app composition | Selected workflow/day, filters, and shared served clock |
-| Queue | `surfaces/queue/queue.tsx` | Served day projection and row action descriptors |
+| Queue | `surfaces/queue/queue.tsx` | Served day projection and row action descriptors; `queue-focus.tsx` shows a cut title in full on keyboard focus |
 | Logs | `surfaces/run-detail/log-panel.tsx`, `surfaces/run-detail/logs/log-sample.tsx` | Served ordered logs and first-fresh-snapshot opening anchor; the harness injects sample logs through `DashboardHarness.LogPreview` from `tests/support/fixtures/dashboard/log-preview/` |
 | OCR Records | `surfaces/run-detail/review/review.tsx` | Authenticated review revisions, edit/gate authority and source-page manifest; explicit previews supply local records |
 | Run and Rerun | `surfaces/run-start/run-launch.tsx` | Catalog and planner/client for served launches |
@@ -210,7 +210,8 @@ Its single footer also uses `FooterActions` for the explicitly selected person's
 served revision. An accessible person/attempt name and tooltip identify the action scope. With no
 person selected it exposes no run action; it never chooses a representative or claims a batch mutation. Cancel,
 Pause/Resume, Rerun and Delete use their existing dialogs and command paths when
-served. There is no grouping toggle. Queue bands and the finished digest count drawn
+served. An ended run whose external write is unresolved serves no Retry, Rerun or Delete.
+There is no grouping toggle. Queue bands and the finished digest count drawn
 rows; status-filter controls, calendar and Analytics retain their run-based populations.
 
 An operation can carry record-member presentation separately from native member counts. Each record
@@ -250,6 +251,10 @@ Served OCR Records uses the authenticated review section and revision-bound comm
 On a failed standalone run, Retry step in Logs opens the same Rerun review as Queue when the
 failure shows no write attempt and both actions match the current run revision. Opening the
 review sends no command. Child retries, batch retries and value corrections keep their own controls.
+When another run's unresolved save stopped the run, the failure links that run if it still exists. While
+the save waits for an answer there, Retry step stays. Once that run has ended with the save unresolved,
+Retry step is not served and the failure names the system in which to finish the record. If another
+change was already saved, the failure says so separately.
 Deletion clears the deleted run's Logs and Records selection after acknowledgment.
 
 The served branch uses `useDashboardDay` only when the composition has served data sources.
@@ -328,7 +333,8 @@ A write parked by an earlier build also stays parked. Logs shows every answered 
 `settledSaveDecisions` in settlement order with who answered, when and the served hint. See
 [attempt attribution](write-safety.md#attempt-attribution). When the server's `acceptsTransactionId`
 (the completion-contract predicate the runtime probe uses) is true, Saved requires the transaction
-number and sends it with the recheck. Not saved composes `resolve-write-absent`. When a cascading
+number and sends it with the recheck. Not saved composes `resolve-write-absent`
+and is not offered for a step that declares `onAbsence: "stay-parked"`. When a cascading
 ancestor is stopped, the choice reads only "Not saved" and says that it files nothing. No answer settles a
 write from the operator's statement alone. Every choice uses its served command confirmation and
 binds the run version, intent, generation, write attempt, binding proof digest and occurrence key

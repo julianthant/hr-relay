@@ -299,7 +299,7 @@ it.each([false, true])("identifies an unavailable settings read and requires exp
   assert.ok(checks);
   const alert = checks.querySelector('[role="alert"]');
   assert.equal(alert?.textContent, "Relay couldn’t check UCSD or Duo settings.Check again");
-  assert.equal(alert?.querySelector("[title]")?.getAttribute("title"), "Relay couldn’t check UCSD or Duo settings.");
+  assert.equal(alert?.querySelector("[title]") === null, true);
   assert.equal(dialog.disabled("Start live run"), true);
   assert.equal(await dialog.enter({ on: document.body }), false);
   await dialog.rerender(props);

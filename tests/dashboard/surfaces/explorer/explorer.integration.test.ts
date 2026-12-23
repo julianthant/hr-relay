@@ -269,7 +269,7 @@ it.each(["success", "failure"] as const)("keeps Explorer run options and their c
   assert.equal(host.querySelector(selector) === option, true);
   assert.equal(option.getAttribute("data-value"), choice);
   assert.equal(document.activeElement === option, true);
-  if (outcome === "failure") assert.match(host.textContent ?? "", /Workflow definition unavailable/);
+  if (outcome === "failure") assert.match(host.textContent ?? "", /Couldn't refresh the workflow definition\./);
 });
 
 it("offers persistent keyboard Retry after a retained Explorer HTTP 503", async () => {

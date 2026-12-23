@@ -12,8 +12,18 @@ export type ServedOption = Readonly<{
   confirm?: z.infer<typeof ActionConfirmWireSchema>;
 }>;
 
+type DecisionExtra = Readonly<{ title?: string; context?: string; answer?: DecisionAnswerWire; recommend?: string | null; strip?: RunDecisionWire["strip"]; earlierRun?: RunDecisionWire["earlierRun"] }>;
+
+function decisionDetail({ context, earlierRun, strip }: DecisionExtra) {
+  return {
+    ...(context === undefined ? {} : { context }),
+    ...(earlierRun === undefined ? {} : { earlierRun }),
+    ...(strip === undefined ? {} : { strip }),
+  };
+}
+
 export function projectDecision(type: RunDecisionType, served: readonly ServedOption[],
-  extra: Readonly<{ title?: string; context?: string; answer?: DecisionAnswerWire; recommend?: string | null; strip?: RunDecisionWire["strip"] }> = {}): RunDecisionWire {
+  extra: DecisionExtra = {}): RunDecisionWire {
   const declaration = DECISION_CATALOG[type];
   if (declaration.projected === false) throw new Error(`decision ${type} is catalog-only`);
   const ordered = declaration.gateArms ? served : declaration.options.flatMap(option => {
@@ -26,8 +36,7 @@ export function projectDecision(type: RunDecisionType, served: readonly ServedOp
   return RunDecisionWireSchema.parse({
     type,
     title: extra.title ?? declaration.title,
-    ...(extra.context === undefined ? {} : { context: extra.context }),
-    ...(extra.strip === undefined ? {} : { strip: extra.strip }),
+    ...decisionDetail(extra),
     ...(declaration.choiceLabel === undefined ? {} : { choiceLabel: declaration.choiceLabel }),
     options: ordered.map(option => {
       if (option.label === undefined) throw new Error(`decision ${type} option ${option.id} has no label`);

@@ -1,6 +1,6 @@
 import type { AnyCommitTaskContract } from "../../models/task/task-contract.js";
 import { WORKER_REQUEST_DEADLINE_MS } from "../../models/run/worker-control.js";
-import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type AbsentEvidence, type ParkedWriteResolutionBinding, type WriteIntentRecord } from "./write-safety.js";
+import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type AbsentEvidence, type ParkedWriteResolutionBinding, type WriteAttemptRecord, type WriteIntentRecord } from "./write-safety.js";
 import { CommandAuditRecordSchema, type CommandRequest } from "../commands/commands.js";
 import { parseCommand } from "../commands/parse-command.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../identity/ids.js";
@@ -9,6 +9,13 @@ import { canonicalJsonStringify } from "../validation/canonical-json.js";
 export const SAVED_BUILD_CHANGED_MESSAGE = "Saved cannot confirm a write parked by an earlier Relay build.";
 
 export class ParkedWriteAuditMismatchError extends Error {}
+
+export function isCurrentWriteAttempt(intent: Extract<WriteIntentRecord, { status: "parked" | "retryable" }>, attempt: WriteAttemptRecord): boolean {
+  return attempt.writeAttemptId === intent.currentAttemptId && attempt.writeIntentId === intent.writeIntentId
+    && attempt.generation === intent.generation && attempt.runId === intent.runId && attempt.runAttempt === intent.runAttempt
+    && attempt.bindingProofDigest === intent.bindingProofDigest && attempt.fencedAt === intent.fencedAt
+    && canonicalJsonStringify(attempt.bindingProof) === canonicalJsonStringify(intent.bindingProof);
+}
 
 export function authenticateParkedWriteRecheck(intentInput: unknown, attemptInput: unknown, commandInput: unknown, auditInput: unknown) {
   const intent = WriteIntentRecordSchema.parse(intentInput);
@@ -30,12 +37,7 @@ export function authenticateParkedWriteRecheck(intentInput: unknown, attemptInpu
     command.target.runId !== intent.runId || command.target.writeIntentId !== intent.writeIntentId
       || command.target.intentGeneration !== intent.generation || command.target.writeAttemptId !== intent.currentAttemptId
       || command.target.bindingProofDigest !== intent.bindingProofDigest || command.payload.occurrenceKeyDigest !== intent.idempotencyKeyDigest;
-  const attemptMismatch = () =>
-    attempt.writeAttemptId !== intent.currentAttemptId || attempt.writeIntentId !== intent.writeIntentId
-      || attempt.generation !== intent.generation || attempt.runId !== intent.runId || attempt.runAttempt !== intent.runAttempt
-      || attempt.bindingProofDigest !== intent.bindingProofDigest || attempt.fencedAt !== intent.fencedAt
-      || canonicalJsonStringify(attempt.bindingProof) !== canonicalJsonStringify(intent.bindingProof);
-  if (auditMismatch() || targetMismatch() || attemptMismatch()) throw new ParkedWriteAuditMismatchError("parked-write-recheck-binding-mismatch");
+  if (auditMismatch() || targetMismatch() || !isCurrentWriteAttempt(intent, attempt)) throw new ParkedWriteAuditMismatchError("parked-write-recheck-binding-mismatch");
   authenticateResult(audit, intent.runId, command.commandId, request.expectedRunVersion);
   return { intent, attempt, command, audit };
 }
