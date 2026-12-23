@@ -25,13 +25,18 @@ function run(index: number, title: string, status: string, extra: Record<string,
   });
 }
 
+function parentRun(index: number, title: string, status: string, label = "Sections fixture") {
+  return { runId: uuid(index), visibility: "linked", workflowId: "sections-fixture", label, partitionDay: "2026-08-03", panelKind: "group", status, title };
+}
+
 function group(index: number, title: string, status: string, people: readonly (readonly [string, string])[]): readonly QueueSurfaceWire[] {
-  const parent = { runId: uuid(index), workflowId: "sections-fixture", label: "Sections fixture", title, status };
+  const parent = parentRun(index, title, status);
   const members = people.map(([name, state], offset) => run(index + offset + 1, name, state, { parent }));
   const count = (state: string) => people.filter(person => person[1] === state).length;
   return [run(index, title, status, {
     surfaceKind: "operation", memberRunIds: members.map(member => member.runId),
     memberRollup: { total: people.length, terminal: people.filter(person => ENDED.has(person[1])).length, failed: count("failed") },
+    memberPreview: absent("No preview"),
   }), ...members];
 }
 
@@ -65,7 +70,7 @@ function pointer(type: "pointerover" | "pointerout"): Promise<void> {
 
 it("puts every state under one heading, in the fixed order, and leaves out empty headings", async () => {
   await render([run(1, "Cancelled", "cancelled"), run(2, "Done", "done"), run(3, "Interrupted", "interrupted"), run(4, "Failed", "failed"),
-    run(5, "Queued", "queued"), run(6, "Running", "running"), run(7, "Unclear", "parked"), run(8, "Review", "awaiting-approval")]);
+    run(5, "Queued", "queued"), run(6, "Running", "running"), run(7, "Unclear", "blocked"), run(8, "Review", "awaiting-approval")]);
   assert.deepEqual(sections(), ["# attention", "Unclear", "Review", "# active", "Running", "# queued", "Queued",
     "# failed", "Interrupted", "Failed", "# finished", "Done", "# cancelled", "Cancelled"]);
   await render([run(2, "Done", "done")]);
@@ -76,7 +81,7 @@ const people = () => [...host.querySelectorAll("tbody tr")].map(row => row.textC
 
 it("shows an unclear save while its ended group is folded and past the first five when it is open", async () => {
   const failed = Array.from({ length: 7 }, (_, index) => [`Failed ${String(index)}`, "failed"] as const);
-  const surfaces = group(10, "August", "failed", [...failed, ["Unclear Person", "parked"]]);
+  const surfaces = group(10, "August", "failed", [...failed, ["Unclear Person", "blocked"]]);
   await render(surfaces);
   assert.equal(sections()[0], "# attention");
   assert.deepEqual(people(), ["Unclear PersonUnclear save"]);
@@ -98,7 +103,7 @@ it("shows only people who need the operator or failed under a folded running gro
 
 it("folds a long Done section and never folds an unclear save or the selected run away", async () => {
   const done = Array.from({ length: 9 }, (_, index) => run(index + 20, `Done ${String(index)}`, "done"));
-  await render([run(1, "Running", "running"), ...done, ...group(40, "Ended group", "done", [["One", "done"], ["Two", "parked"]])]);
+  await render([run(1, "Running", "running"), ...done, ...group(40, "Ended group", "done", [["One", "done"], ["Two", "blocked"]])]);
   assert.equal(host.querySelector("[data-queue-fold]")?.textContent, "Show 4 more");
   assert.deepEqual(sections().slice(0, 2), ["# attention", "Ended group"]);
   await render([run(1, "Running", "running"), ...done], uuid(28));
@@ -116,7 +121,7 @@ it("keeps runs in their section and place while the pointer is in the list, then
 });
 
 it("moves through the runs by keyboard in the order they are drawn", async () => {
-  const surfaces = [run(1, "Newest running", "running"), ...group(20, "Group with an unclear save", "running", [["Unclear", "parked"], ["Fine", "running"]])];
+  const surfaces = [run(1, "Newest running", "running"), ...group(20, "Group with an unclear save", "running", [["Unclear", "blocked"], ["Fine", "running"]])];
   await render(surfaces);
   assert.deepEqual(sections(), ["# attention", "Group with an unclear save", "# active", "Newest running"]);
   assert.deepEqual(visibleQueueKeys(surfaces).filter(key => [uuid(1), uuid(20)].includes(key)), [uuid(20), uuid(1)]);
@@ -171,6 +176,51 @@ it("shows the outcome handed to a run and opens its linked run without selecting
   assert.match(host.querySelector("[data-queue-line]")?.textContent ?? "", /Not found/u);
   await act(async () => host.querySelector<HTMLButtonElement>("[data-demo-row-link]")?.click());
   assert.deepEqual(opened, [`link ${uuid(90)}`]);
+});
+
+const shape = () => [...host.querySelectorAll("[data-queue-body]")].map(body => [...body.children].map(line => line.children.length > 0));
+const footers = () => host.querySelectorAll("[data-queue-row-footer]").length;
+
+it.each([
+  ["its result", { facts: { state: "present", value: [{ label: "EID", value: "Sample" }] } }, /EID: Sample/u],
+  ["who started it", { startedBy: { kind: "assistant", readOnly: true } }, /Started by the assistant/u],
+  ["its parent run", { parent: parentRun(90, "August", "running", "Review") }, /Review · running/u],
+] as const)("puts %s on the line a run already has when it is selected", async (_name, extra, text) => {
+  const surfaces = [run(1, "Ann", "queued", extra), run(2, "Ben", "running")];
+  await render(surfaces);
+  const [before, lines] = [shape(), footers()];
+  assert.doesNotMatch(host.textContent ?? "", text);
+  await render(surfaces, uuid(1));
+  assert.match(host.querySelector("[data-selected] [data-queue-row-footer]")?.textContent ?? "", text);
+  assert.deepEqual([shape(), footers()], [before, lines]);
+});
+
+const press = (selector: string) => act(async () => {
+  host.querySelector(selector)?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+});
+
+it("keeps the rows a selection held open until the pointer leaves the list", async () => {
+  const done = Array.from({ length: 9 }, (_, index) => run(index + 20, `Done ${String(index)}`, "done"));
+  const surfaces = [run(1, "Running", "running"), ...done];
+  await render(surfaces, uuid(28));
+  await pointer("pointerover");
+  await press(`[data-demo-row-id="${uuid(1)}"]`);
+  await render(surfaces, uuid(1));
+  assert.ok(sections().includes("Done 8"));
+  await pointer("pointerout");
+  assert.ok(!sections().includes("Done 8"));
+});
+
+it("keeps the person of a folded group in view until its group is folded or the pointer leaves", async () => {
+  const surfaces = [run(1, "Running", "running"), ...group(10, "Week 31", "done", [["Ann", "done"], ["Ben", "done"]])];
+  await render(surfaces, uuid(11));
+  assert.deepEqual(people(), ["Ann"]);
+  await pointer("pointerover");
+  await press(`[data-demo-row-id="${uuid(1)}"]`);
+  await render(surfaces, uuid(1));
+  assert.deepEqual(people(), ["Ann"]);
+  await press("[data-queue-chevron]");
+  assert.deepEqual(people(), []);
 });
 
 type Person = Readonly<{ title: string; status?: string; statusLabel?: string; saveLabel?: string; filing?: string }>;

@@ -40,6 +40,29 @@ for (const viewport of VIEWPORTS) {
   });
 }
 
+test("hovering, focusing and selecting a run move no other row", async ({ dashboard, page }) => {
+  await dashboard.open();
+  const rows = dashboard.queue.locator('[role="group"]:has(> [data-queue-open])');
+  const places = () => dashboard.queue.locator("[data-queue-scroll]").evaluate(list => {
+    const top = list.getBoundingClientRect().top - list.scrollTop;
+    return [...list.querySelectorAll("[data-queue-band], [data-queue-body]")].map(line => {
+      const box = line.getBoundingClientRect();
+      return [Math.round(box.top - top), Math.round(box.height)];
+    });
+  });
+  await expect(rows.first()).toBeVisible();
+  const before = await places();
+  for (const row of (await rows.all()).slice(0, 4)) {
+    await row.hover();
+    expect(await places()).toEqual(before);
+    await row.locator("[data-queue-open]").press("Enter");
+    await expect(row).toHaveAttribute("data-selected", "");
+    expect(await places()).toEqual(before);
+  }
+  await page.mouse.move(0, 0);
+  expect(await places()).toEqual(before);
+});
+
 type Shot = (name: string) => Promise<unknown>;
 
 async function checkDate(page: Page, menu: Locator, shot: Shot) {

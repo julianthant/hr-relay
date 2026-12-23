@@ -24,6 +24,7 @@ export interface QueueRowProps {
   members?: readonly QueueSurfaceWire[];
   membersOf?: ReadonlyMap<string, readonly QueueSurfaceWire[]>;
   state: QueueViewState;
+  kept?: ReadonlySet<string>;
   handlers: QueueHandlers;
   actionsOf?: QueueActionsOf;
   workflowLabelOf: (workflowId: string) => string;

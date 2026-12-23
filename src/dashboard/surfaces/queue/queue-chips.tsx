@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ArrowUpRight, ChevronDown } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "../../ds/primitives/dropdown-menu.js";
 import { DropdownMenuRadioGroup, DropdownMenuRadioItem } from "../../ds/primitives/dropdown-menu-selection.js";
-import { BareButton, Chip } from "../../ds/ui.js";
+import { BareButton } from "../../ds/ui.js";
 import { dsClip, dsFocus, dsIcon, dsMotion, dsRadius, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { UNAVAILABLE_WORKFLOW_LABEL, type QueueMemberSelection } from "../../../models/dashboard/projection.js";
@@ -54,11 +54,11 @@ function PanelRedirectChip({
         event.stopPropagation();
         onOpen();
       }}
-      title={title}
+      title={title ?? (quiet ? name : undefined)}
       aria-label={name ?? title}
-      className={quiet ? cn(textLink, "shrink-0") : cn(linkChip, "min-w-max flex-1 justify-start")}
+      className={quiet ? textLink : cn(linkChip, "min-w-max flex-1 justify-start")}
     >
-      <span className="whitespace-nowrap">
+      <span className={quiet ? "truncate" : "whitespace-nowrap"}>
         {label} · {statusText(status).toLowerCase()}
       </span>
       <ArrowUpRight aria-hidden className="size-3 shrink-0" />
@@ -77,6 +77,7 @@ export function ParentBackChip({
     <PanelRedirectChip
       label={parent.label}
       status={dsStatusOf(parent.status)}
+      quiet
       title={`${parent.label} · ${parent.title} — the run that delegated this one`}
       onOpen={onOpen}
     />
@@ -96,19 +97,6 @@ export function GroupRunChip({ title, onOpen }: { title: string; onOpen: () => v
 export function LinkedRunChip({ view, quiet, onOpen }: { view: ReturnType<typeof linkedRunPresentation>; quiet?: boolean; onOpen: () => void }) {
   const name = `${view.link.label} · ${statusText(view.status).toLowerCase()}`;
   return <PanelRedirectChip label={view.link.label} status={view.status} title={view.title} name={name} quiet={quiet} onOpen={onOpen} />;
-}
-
-export function FactChip({ fact, grow }: { fact: { label: string; value: string }; grow: boolean }) {
-  return (
-    <span
-      className={grow ? "max-w-full" : "shrink-0"}
-      style={grow ? { flexGrow: 1, flexShrink: 0, flexBasis: "max-content" } : undefined}
-    >
-      <Chip label={fact.label} title={`${fact.label} ${fact.value}`} className="w-full max-w-full">
-        {fact.value}
-      </Chip>
-    </span>
-  );
 }
 
 export function QueueAttemptSelector({ title, surface, item, selectedRunId, onSelect }: {

@@ -53,6 +53,13 @@ export function heldBands(bands: readonly QueueBandGroup[], held: QueuePlaces | 
   return bands.map(band => ({ ...band, rows: placed.filter(entry => entry.band === band.key).sort((a, b) => a.index - b.index).map(entry => entry.row) }));
 }
 
+export type KeptSelection = ReadonlySet<string> | undefined;
+
+export function keptSelection(before: KeptSelection, selection: readonly string[], folding: boolean): KeptSelection {
+  if (folding) return undefined;
+  return selection.every(id => before?.has(id) === true) ? before : new Set([...before ?? [], ...selection]);
+}
+
 export function warnedCount(rows: readonly DisplayRow[]): number {
   return rows.filter(row => dsStatusOf(row.status) === "doneWarnings").length;
 }
