@@ -157,7 +157,10 @@ export function composeAssistant(options: AssistantOptions) {
   const history = () => reportHistoryChanges(database.authority.assistantHistory, changes.changed);
   const proposals = composeProposals(options, common);
   const sessions = createAssistantSessionAuthorization({ ...common, claims: store.sessions,
-    fullAccessAllowed: () => database.withAuthorityReadSnapshot(() => readSettings(database.authority).settings.preferences?.assistantFullAccess === true) });
+    fullAccessRevision: () => database.withAuthorityReadSnapshot(() => {
+      const { revision, settings } = readSettings(database.authority);
+      return settings.preferences?.assistantFullAccess === true ? revision : undefined;
+    }) });
   const crossCheckPorts = crossCheckFor(options);
   const atomic = <T>(work: () => T) => database.withAuthorityTransaction(() => work());
   const plugins = () => [...options.readPlugins(), proposals.plugin, sessionsPlugin(), ...(options.chainStore === undefined ? [] : [assistantChainPlugin()])];
@@ -179,7 +182,7 @@ export function composeAssistant(options: AssistantOptions) {
       service.assertComposition?.();
       return history();
     },
-    tools: () => ({ plugins: plugins(), sessions,
+    tools: approvalMode => ({ plugins: plugins(), sessions: sessions.forTurn(approvalMode),
       bindings: assistantValueBindings }) });
   return Object.freeze({ assistant, applyEdit, chains, watcher, changes,
     assertEffect(commandId: string, command?: CommandRequest): void {

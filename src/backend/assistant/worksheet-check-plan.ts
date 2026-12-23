@@ -38,6 +38,12 @@ function planAnswer({ scope, details }: CheckMemory, { capture }: CheckProposal,
   return { kind, scope, details };
 }
 
+export function asksForCheck(message: string, memory: CheckMemory | undefined): boolean {
+  const result = memory?.result;
+  return namedCheckIntent(message) !== undefined || scopedCheckRequest(message, memory) !== undefined
+    || result !== undefined && checkFollowUp(message, result.outcome.source) !== undefined;
+}
+
 function planRequest(message: string, worksheet: AssistantWorksheetScope | undefined, memory: CheckMemory | undefined): CheckPlan | undefined {
   const intent = namedCheckIntent(message);
   if (intent === "unclear") return { kind: "notice", text: UNCLEAR_CHECK };

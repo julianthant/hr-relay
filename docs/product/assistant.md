@@ -23,6 +23,10 @@ The example uses sample data from `npm run dashboard -- --seeded`.
    planner.
 6. A read-only session can start directly and shows a Stop control.
 
+A message I send while an answer is running waits as Queued. The answer takes it in after its current
+step and goes on with everything it already found. If the answer ends first, my message starts the next
+one. Relay handles a check of sheet rows or a request to change something, such as a setting, separately.
+
 ## Ask about an open sheet
 
 In Spreadsheets, I open a sheet and choose the floating Assistant button. The Assistant opens
@@ -111,7 +115,8 @@ catalog text.
 - I connect ChatGPT in **Settings → General** and manage university setup in **Settings → Account**.
   The Assistant reads booleans, numbers and whether a setting is set. It edits an ordinary setting
   only when I name it and the change. Starts still require the workflow's readiness checks.
-- With Full access on in General settings, a turn can directly start a supported dry run.
+- With Full access on in General settings, a turn can directly start a supported dry run. After you turn it off, messages
+  you already sent ask first, even if you turn it on again.
 
 ## What it can do per workflow
 

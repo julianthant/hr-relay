@@ -1127,7 +1127,26 @@ canonical command authorization. `src/backend/assistant/service.ts` runs one too
   A response carries at most one call. An unknown tool or malformed arguments end the turn as a typed refusal.
 - A tool refusal (stale reference, unavailable read, oversized output) returns its catalog code and text to the model.
   If no later call of that tool succeeds, the turn ends `refused` with that code; model prose never replaces it.
-- At most eight model calls run per turn, each tool output is at most 16 KB, and the history stays under 80,000 bytes.
+- `turn-steering.ts` takes waiting messages into the running answer. Before each further model call the answer checks the
+  queue. If a message waits, the first message is stored as answered and the waiting one is accepted in the same
+  transaction. The next model call gets the tool results so far and the new message. Runs already started stay in the
+  chat above the new message. The same start call then returns `already-started` and starts nothing.
+- A message taken in keeps the strictest access of the answer: one Ask message keeps every later start at Ask. The files
+  of earlier messages are read from storage again. Earlier reasoning goes along only for the same model and account.
+- A message taken in keeps the workflow the operator named and the selected run of the answer. A message that names another
+  workflow or selects another run gets its own answer, and `steer` ends the running one first.
+- A waiting message that does not fit in the input stays queued, and the running answer goes on without it.
+- A request that changes something in Relay, such as a setting, an undo or a watch, is never joined with another message.
+  It finishes first, or `steer` ends it as `ASSISTANT_CANCELLED` before it applies.
+- If a joined answer stops, fails or is lost in a restart, later model input leaves out the messages it had taken over. An
+  instruction whose answer started a run and then failed is left out too. The reply that names the started run stays.
+- `steer` closes the current model request at once. A tool call always finishes and is recorded first, and the served
+  queue names the message in `steerId` until then. A proposal the operator has not seen is withdrawn.
+- An answer that carries out a yes, a chain, a retry or a confirmed check takes in no message. A message that Relay answers
+  itself, such as a worksheet check, waits for the answer to end. `steer` ends the running answer and starts it. A message
+  taken in never counts as a yes.
+- Stop ends the answer even when it names an earlier message of the same answer.
+- At most eight model calls run per turn, including those that `steer` closed. Each tool output is at most 16 KB, and the history stays under 80,000 bytes.
 - The answer's references of the current generation are replaced by the served values before it leaves the backend.
 
 Read tools wrap the dashboard's own query owners (`src/backend/app/composition/dashboard/assistant-reads.ts`): cross-date search
@@ -1145,6 +1164,10 @@ Inference runs under the selected profile's account and current model preference
 `src/backend/assistant/typed-proposals.ts` prepares workflow starts, reruns, run actions and spreadsheet proposals. Relay binds a typed answer to the rendered message and digest only when the operator sends no files and none were left out. Each eligible row is claimed once, rechecked against current authority, and settled independently. Unproved effects stay unknown. `src/backend/assistant/chains.ts` runs ordered operations through the same owners, stops on failure and checks eligibility before accepting a retry.
 
 To answer a waiting UCPath save decision, Relay requires a unique prior operator transaction selection audited against the parked write attempt and a finished Check in UCPath run that reports that exact transaction saved. A chain can run the check and then request a separate typed yes. Relay verifies the binding again at yes and queues the existing read-only recheck. Run Detail serves the assistant’s attribution and a reference to the check run after the recheck proves the save.
+
+Turning Full access on or off sets every waiting message to Ask in the same transaction as the settings save. A running
+answer keeps Full access only while it stays on. `authorization.ts` compares settings revisions, so two other saves
+between two checks also end it.
 
 `start_session` uses a durable claim and the canonical start command. It permits transaction-free reads and supported
 dry runs when the turn and profile allow Full access. A single-run chip links to the run and can send the eligible cancel
