@@ -23,6 +23,10 @@ The example uses sample data from `npm run dashboard -- --seeded`.
    planner.
 6. A read-only session can start directly and shows a Stop control.
 
+A message I send while an answer is running waits as Queued. The answer takes it in after its current
+step and goes on with everything it already found. If the answer ends first, my message starts the next
+one. Relay answers a check of sheet rows separately, after the running answer.
+
 ## Ask about an open sheet
 
 In Spreadsheets, I open a sheet and choose Ask Relay beside Search this sheet. The Assistant opens

@@ -51,8 +51,9 @@ export const AssistantTurnOperationSchema = z.discriminatedUnion("operation", [
   z.strictObject({ operation: z.literal("edit"), ...TurnQueueTarget, expectedQueueRevision: QueueRevision, message: AssistantM1RequestSchema.shape.message }),
   z.strictObject({ operation: z.literal("remove"), ...TurnQueueTarget, expectedQueueRevision: QueueRevision }),
   z.strictObject({ operation: z.literal("stop"), ...TurnQueueTarget }),
+  z.strictObject({ operation: z.literal("send-now"), ...TurnQueueTarget }),
 ]);
-export type AssistantTurnOperation = z.input<typeof AssistantTurnOperationSchema>;
+export type AssistantTurnOperation = Exclude<z.input<typeof AssistantTurnOperationSchema>, { operation: "send-now" }>;
 export const AssistantTurnOperationResultSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("updated") }),
   z.strictObject({ state: z.literal("refused"), code: FailureCode }),
@@ -61,5 +62,5 @@ export type AssistantTurnOperationResult = z.infer<typeof AssistantTurnOperation
 const QueuedMessageSchema = z.strictObject({ messageId: z.uuid(), message: AssistantM1RequestSchema.shape.message,
   attachments: AssistantStoredMessageSchema.shape.attachments });
 export const AssistantTurnQueueSchema = z.strictObject({ revision: QueueRevision, activeId: z.uuid().nullable(),
-  items: z.array(QueuedMessageSchema).max(ASSISTANT_TURN_QUEUE_MAX) });
+  items: z.array(QueuedMessageSchema).max(ASSISTANT_TURN_QUEUE_MAX), sendNowId: z.uuid().optional() });
 export type AssistantTurnQueue = z.infer<typeof AssistantTurnQueueSchema>;

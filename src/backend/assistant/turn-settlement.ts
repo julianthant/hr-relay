@@ -94,8 +94,18 @@ function recordReply(state: Settlement, outcome: Turn, replyId: string) {
   return reason;
 }
 
-function retainSkipped(ctx: ActiveTurn, outcome: Turn, replyId: string) {
-  const { skipped, conversationId, owner } = ctx;
+const storedWithoutReply = (outcome: Turn) => "uncertain" in outcome || "carry" in outcome && !("parts" in outcome);
+
+function currentCarry({ failure, signal }: ActiveTurn, turn: Turn): Turn {
+  if (!("carry" in turn) || "parts" in turn) return turn;
+  try { turn.assertCurrent(); }
+  catch (error) { return { reason: failure(error, signal) }; }
+  return turn;
+}
+
+function retainForNext(ctx: ActiveTurn, outcome: Turn, replyId: string) {
+  const { skipped, carries, conversationId, owner } = ctx;
+  if ("carry" in outcome && outcome.carry !== undefined) carries.set(conversationId, outcome.carry);
   const includeSkipped = "parts" in outcome ? outcome.include ?? outcome.proposal?.include : undefined;
   if (includeSkipped !== undefined) {
     const oldest = skipped.keys().next().value;
@@ -110,10 +120,10 @@ function settle(state: Settlement, outcome: Turn): AssistantM1RespondEnvelope {
   assertOwner();
   const replyId = randomUUID();
   const reason = recordReply(state, outcome, replyId);
-  retainSkipped(ctx, outcome, replyId);
+  retainForNext(ctx, outcome, replyId);
   if ("parts" in outcome) outcome.rendered?.(replyId);
   const stored = readback();
-  if ("uncertain" in outcome) return repeated(stored);
+  if (storedWithoutReply(outcome)) return repeated(stored);
   if (stored.usage.state === "pending") throw new AssistantProtocolError("assistant-settled-usage-missing");
   const receipt: AssistantReceipt = { conversationId, messageId, ordinal: stored.ordinal, revision: stored.revision, delivery: stored.delivery };
   if (reason !== undefined) {
@@ -144,6 +154,6 @@ function storeTurn(state: Settlement): AssistantM1RespondEnvelope {
 }
 
 export function settleTurn(ctx: ActiveTurn, outcome: Turn) {
-  const state = settlement(ctx, outcome);
+  const state = settlement(ctx, currentCarry(ctx, outcome));
   return { usage: state.usage, envelope: storeTurn(state) };
 }

@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { it, vi } from "vitest";
-import type { AssistantM1Request } from "../../../src/models/dashboard/assistant.js";
 import { EXECUTOR_EID } from "../../support/helpers/phase1f-executor-harness.js";
 import { answered, call, message, world } from "./assistant-service-world.js";
 
 type World = Awaited<ReturnType<typeof world>>;
 const START = { workflow: "person-lookup", entries: [String(EXECUTOR_EID)] };
-const PROPOSE = { workflow: "separations", entries: ["4501", "4502"], dryRun: true };
+const PROPOSE = { workflow: "person-lookup", entries: ["10000001", "10000002"], dryRun: false };
 
 function thinking() {
   const entered = Promise.withResolvers<void>();
@@ -31,8 +30,8 @@ function chatOf(w: World) {
   const rows = () => (w.storage.history.conversation(conversationId, now()) ?? assert.fail("chat missing")).messages;
   return {
     conversationId, queue, rows,
-    add(text: string, extra: Partial<AssistantM1Request> = {}) {
-      const request = { ...w.request(conversationId, text), ...extra };
+    add(text: string) {
+      const request = w.request(conversationId, text);
       const result = w.service().changeTurn({ operation: "enqueue", request, expectedQueueRevision: queue().revision });
       return { id: request.messageId, result };
     },
@@ -123,7 +122,7 @@ it("lets a run start finish on Send now, says so, keeps its chip above the messa
       aborted = signal.aborted;
       return [w.run()];
     } });
-    w.script.push(call("start_session", START), call("start_session", START), message("Still running"));
+    w.script.push(call("start_session", { ...START, workflow: "Person Lookup" }), call("start_session", START), message("Still running"));
     const first = chat.add("Start Person Lookup").id;
     await entered.promise;
     const next = chat.add("Tell me when it is done").id;
@@ -147,10 +146,10 @@ it("withdraws a proposal nobody has seen when a message is taken in", async () =
   const w = await world(), chat = chatOf(w);
   try {
     w.script.push(() => {
-      chat.add("Leave out 4502");
-      return call("propose_start", PROPOSE);
-    }, message("Which date?"));
-    chat.add("Start a dry run for 4501 and 4502");
+      chat.add("Leave out the second one");
+      return call("propose_workflow_start", PROPOSE);
+    }, message("Which date?"), message("Nothing to start"));
+    chat.add("Look these up");
     await chat.idle();
     assert.match(outputs(w, 1)[0] ?? "", /withdrawn/u);
     assert.equal(w.typed().owner.open(chat.conversationId), undefined);
@@ -166,11 +165,11 @@ it("withdraws a proposal nobody has seen when a message is taken in", async () =
 it("refuses a yes sent during an answer and closes a shown proposal when another instruction comes first", async () => {
   const w = await world(), chat = chatOf(w), held = thinking();
   try {
-    w.script.push(call("propose_start", PROPOSE), message("Review these"), held.step, message("Changed"));
-    chat.add("Start a dry run for 4501 and 4502");
+    w.script.push(call("propose_workflow_start", PROPOSE), message("Review these"), held.step, message("Changed"), message("Nothing to start"));
+    chat.add("Look these up");
     await chat.idle();
     assert.ok(w.typed().owner.open(chat.conversationId));
-    chat.add("Leave out 4502");
+    chat.add("Leave out the second one");
     await held.entered;
     assert.equal(w.typed().owner.open(chat.conversationId), undefined);
     assert.deepEqual(chat.add("yes").result, { state: "refused", code: "ASSISTANT_CONVERSATION_BUSY" });
@@ -188,8 +187,8 @@ it("refuses a yes sent during an answer and closes a shown proposal when another
 it.each([false, true])("applies a stored yes once when a message arrives before its action starts (Send now: %s)", async now => {
   const w = await world(), chat = chatOf(w);
   try {
-    w.script.push(call("propose_start", PROPOSE), message("Review these"), message("Next answer"));
-    chat.add("Start a dry run for 4501 and 4502");
+    w.script.push(call("propose_workflow_start", PROPOSE), message("Review these"), message("Next answer"));
+    chat.add("Look these up");
     await chat.idle();
     const revision = chat.queue().revision, yes = w.request(chat.conversationId, "yes");
     let next = "";
@@ -234,7 +233,7 @@ it("prefers Stop when it is pressed together with Send now", async () => {
     const first = chat.add("What changed?").id;
     await held.entered;
     const next = chat.add("Only this week").id;
-    chat.sendNow(next);
+    assert.deepEqual(chat.sendNow(next), { state: "updated" });
     chat.stop(first);
     await chat.idle();
     assert.deepEqual(chat.order().slice(0, 2), [["operator", first, "refused"], ["operator", next, "answered"]]);

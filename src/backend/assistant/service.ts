@@ -6,14 +6,12 @@ import {
   AssistantModelPreferenceViewSchema, type AssistantModelPreferenceView, ASSISTANT_ATTACHMENT_TYPES,
   ASSISTANT_ATTACHMENT_UPLOAD_MS, type AssistantStageResult, ASSISTANT_CONTEXT_MEDIA_MAX_BYTES,
   ASSISTANT_CONTEXT_TEXT_MAX_BYTES, type AssistantAttachmentRecord, type AssistantUserContentPart, assistantInputMedia,
-  type AssistantInputItem, AssistantTurnOperationSchema, type AssistantM1ConversationWire,
-  type AssistantTurnOperationResult,
+  type AssistantInputItem, type AssistantM1ConversationWire,
 } from "../../models/dashboard/assistant.js";
 import { type AssistantM1HistoryRepository, type AssistantQueuedTurn, AssistantHistoryRefusal } from "../storage/sqlite/assistant-history.js";
 import type { createAssistantRunWatcher } from "./run-watcher.js";
 import { assistantFailurePart, type AssistantSessionRead, type ServerReplyBinding } from "./replies.js";
 import type { DebugEventSchema } from "../../models/events/timeline.js";
-import { emitFaultWithCauses } from "../logs/debug-events.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import type { RunRecord } from "../../models/run/record.js";
 import { z } from "zod";
@@ -33,8 +31,10 @@ import { captureNamedCheck } from "./worksheet-check-scope.js";
 import {
   AssistantProtocolError, closure, proposalTurn, noReply, serviceState, admitTurn, type Turn, type ActiveTurn, type ServiceState,
 } from "./turn-state.js";
+import { changeTurn, clearQueueIntent, kickQueue, servedQueue } from "./turn-queue.js";
 import { settleTurn } from "./turn-settlement.js";
 import { runModelTurn } from "./model-turn.js";
+import { carriedInput } from "./turn-steering.js";
 
 export interface AssistantServiceOptions {
   readonly activity?: { read(this: void, search?: string): AssistantActivityWire };
@@ -120,8 +120,8 @@ export interface AssistantM1ServiceOptions extends Omit<AssistantServiceOptions,
 }
 
 function assembleInput(ctx: ActiveTurn, facts: AssistantWorkflowFacts, chosen: string | undefined, prompt: string | undefined) {
-  const { history, now, request, table, options, conversationId, acceptance, masked, messageId } = ctx;
-  let textBytes = 0;
+  const { history, now, request, table, options, conversationId, acceptance, masked, messageId, carry, selected } = ctx;
+  let textBytes = carry?.textBytes ?? 0;
   const files = (messageId: string) => {
     const rows = history.turnAttachments(messageId, now());
     for (const row of rows) if (ASSISTANT_ATTACHMENT_TYPES[row.mediaType].content === "text") textBytes += row.byteLength;
@@ -132,10 +132,12 @@ function assembleInput(ctx: ActiveTurn, facts: AssistantWorkflowFacts, chosen: s
     { role: "developer", content: developerPrompt(facts, selectedRun === undefined ? undefined : table.issue("R", selectedRun.runId,
       options.runReferenceLabel(selectedRun.runId, selectedRun.revision), { expand: selectedRun.runId, version: selectedRun.revision }), now().slice(0, 10), { chains: options.chains !== undefined,
       requested: chosen === "ucpath-check" ? chosen : undefined }) + (prompt ?? "") },
-    ...history.replay(conversationId, acceptance.ordinal, now()).map(row => row.messageId === undefined ? replayed(row) : userTurn(maskStoredSsn(row.modelText), files(row.messageId), table)),
+    ...(carry === undefined ? history.replay(conversationId, acceptance.ordinal, now())
+      .map(row => row.messageId === undefined ? replayed(row) : userTurn(maskStoredSsn(row.modelText), files(row.messageId), table))
+      : carriedInput(carry, selected.preference.slug)),
     userTurn(masked, files(messageId), table),
   ], textBytes), value => "input" in value);
-  return "code" in assembled ? assembled : { input: assembled.input, selectedRun };
+  return "code" in assembled ? assembled : { input: assembled.input, selectedRun, textBytes };
 }
 
 async function followAssistantProposal(ctx: ActiveTurn): Promise<Turn> {
@@ -169,62 +171,6 @@ async function hydrateAssistantSessions(input: Readonly<{
   signal?.throwIfAborted();
   assertCurrent?.();
   return sessions;
-}
-
-function kickQueue(state: ServiceState, conversationId: string): void {
-  const { live, options, now, draining } = state;
-  const recordQueueFailure = (error: unknown) => queueFailure(state, error);
-  queueMicrotask(() => {
-    if (state.queueClosed || live.has(conversationId)) return;
-    try {
-      const head = options.history().queueHead(conversationId, now());
-      if (head === undefined) return;
-      const task = respond(state, head.request, new AbortController().signal, head).then(envelope => {
-        if (envelope.kind === "result" && envelope.result.state === "no-reply" && envelope.receipt === undefined) {
-          recordQueueFailure(new AssistantHistoryRefusal(envelope.result.reason));
-        }
-      }, recordQueueFailure);
-      draining.add(task);
-      void task.finally(() => { draining.delete(task); });
-    } catch (error) { recordQueueFailure(error); }
-  });
-}
-
-function queueFailure(state: ServiceState, error: unknown): void {
-  if (error instanceof AssistantHistoryRefusal && error.code === "ASSISTANT_CONVERSATION_STALE") return;
-  emitFaultWithCauses(state.options.debugEvents, undefined, error, { category: "http", area: "assistant-turn", reason: "queue-drain-failed", code: "ASSISTANT_UNAVAILABLE" });
-}
-
-function changeQueue(state: ServiceState, history: AssistantM1HistoryRepository, operation: Exclude<z.output<typeof AssistantTurnOperationSchema>, { operation: "stop" }>, id: string) {
-  const { options, answerCommand, now, liveAnswers } = state;
-  const text = operation.operation === "enqueue" ? operation.request.message : operation.operation === "edit" ? operation.message : undefined;
-  const approval = text !== undefined && answerCommand(text);
-  const selection = operation.operation === "enqueue" ? options.selectedModel() : undefined;
-  selection?.assertCurrent();
-  const captured = operation.operation === "enqueue" ? { ...operation, request: captureNamedCheck(options.crossCheck?.workbooks, operation.request) } : operation;
-  if (history.changeQueue(captured, now(), selection?.preference, approval)) {
-    if (operation.operation === "enqueue" && approval) liveAnswers.set(id, operation.request.messageId);
-    if (operation.operation !== "enqueue" && liveAnswers.get(id) === operation.messageId) liveAnswers.delete(id);
-  }
-  kickQueue(state, id);
-}
-
-function changeTurn(state: ServiceState, input: unknown): AssistantTurnOperationResult {
-  const { queueClosed, options, live, now, operatorStop, failure } = state;
-  const parsed = AssistantTurnOperationSchema.safeParse(input);
-  if (!parsed.success) return { state: "refused", code: "ASSISTANT_INVALID" };
-  if (queueClosed) return { state: "refused", code: "ASSISTANT_UNAVAILABLE" };
-  const operation = parsed.data, id = operation.operation === "enqueue" ? operation.request.conversationId : operation.conversationId;
-  try {
-    const history = options.history();
-    if (operation.operation === "stop") {
-      const active = live.get(id);
-      if (active?.messageId !== operation.messageId || history.queueView(id, now())?.activeId !== operation.messageId) throw new AssistantHistoryRefusal("ASSISTANT_CONVERSATION_STALE");
-      active.controller.abort(operatorStop);
-      options.changed?.(id);
-    } else changeQueue(state, history, operation, id);
-    return { state: "updated" };
-  } catch (error) { return { state: "refused", code: failure(error, new AbortController().signal) }; }
 }
 
 async function chainTurn(ctx: ActiveTurn, kind: "answer" | "retry"): Promise<Turn> {
@@ -294,7 +240,7 @@ async function respond(state: ServiceState, input: unknown, requestSignal: Abort
   } finally {
     if (state.live.get(conversationId)?.controller === controller) {
       state.live.delete(conversationId);
-      kickQueue(state, conversationId);
+      kickQueue(state, conversationId, respond);
     }
   }
 }
@@ -349,7 +295,7 @@ function conversations(state: ServiceState) {
       })();
       const chainSessions = new Map<string, string>();
       for (const part of chain?.parts ?? []) if (part.kind === "session") { parts.set(part.runId, part); chainSessions.set(part.runId, part.meta); }
-      const turnQueue = history.queueView(id, instant);
+      const turnQueue = servedQueue(state, id, history.queueView(id, instant));
       const sessions = await hydrateAssistantSessions({ read: readSession, parts, chainSessions, signal, assertCurrent: options.assertComposition });
       return { ...view, turnQueue, sessions, ...servedProposals(options, checks, { id, view, history, instant }),
         ...(chain === undefined ? {} : { chain }), ...(crossCheck === undefined ? {} : { crossCheck }) };
@@ -365,6 +311,7 @@ function conversations(state: ServiceState) {
           references.clear(result.conversationId);
           checks.clear(result.conversationId);
           skipped.delete(result.conversationId);
+          clearQueueIntent(state, result.conversationId);
         }
         return result;
       } catch (error) { if (error instanceof AssistantHistoryRefusal) return { state: "refused", code: error.code }; throw error; }
@@ -377,8 +324,8 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
   const { now, live, draining, liveAnswers } = state;
   return Object.freeze({
     respond: (input: unknown, signal: AbortSignal) => respond(state, input, signal),
-    changeTurn: (input: unknown) => changeTurn(state, input),
-    resumeQueuedTurns() { for (const id of options.history().queuedConversations(now())) kickQueue(state, id); },
+    changeTurn: (input: unknown) => changeTurn(state, input, respond),
+    resumeQueuedTurns() { for (const id of options.history().queuedConversations(now())) kickQueue(state, id, respond); },
     async closeQueuedTurns() {
       state.queueClosed = true;
       liveAnswers.clear();
