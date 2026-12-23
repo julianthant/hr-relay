@@ -14,7 +14,14 @@ import { captureNode } from "../../support/helpers/owned-child.js";
 import { benchEntry, seededStores, STORE_PREFIX, tmp, useOwnTempRoot, workerRoot } from "../../support/helpers/scripts/seeded-store.js";
 
 const SIZE = { runs: 12, pausedRuns: 2, timelineEntries: 8, notifications: 5, mix: "development" } as const;
+const OUTPUT_LIMIT = 1024 * 1024;
 const STATE_COUNTS = { development: { done: 6, cancelled: 2, failed: 1, waiting: 1 }, unfinished: { done: 0, cancelled: 0, failed: 0, waiting: 10 } };
+const buildInChild: typeof captureNode = async (args, options) => {
+  const output = await captureNode(args, options);
+  expect(output.stdout.length).toBeLessThanOrEqual(OUTPUT_LIMIT);
+  expect(output.stderr.length).toBeLessThanOrEqual(OUTPUT_LIMIT);
+  return output;
+};
 const CountSchema = z.strictObject({ count: z.number() });
 const StatSchema = z.strictObject({ stat: z.string() });
 const PlanSchema = z.array(z.looseObject({ detail: z.string() }));
@@ -51,8 +58,8 @@ it.each([
 ])("builds a store at the current schema with $runs runs", async (size) => {
   const directory = mkdtempSync(join(tmp(), STORE_PREFIX));
   try {
-    await captureNode(["--import", "tsx", benchEntry("seeded-store.ts"), directory, JSON.stringify(size)],
-      { env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, timeoutMs: 120_000, maxBuffer: 1024 * 1024 });
+    await buildInChild(["--import", "tsx", benchEntry("seeded-store.ts"), directory, JSON.stringify(size)],
+      { env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, timeoutMs: 120_000 });
     const archive = findFile(directory, "imported-history.sqlite");
     const state = findFile(directory, "state.db");
     expect(count(archive, "SELECT count(*) AS count FROM runs")).toBe(size.runs);
@@ -69,8 +76,8 @@ it.each([
 it("adds one finished OCR review and its page only to the checkpoint's native store", async () => {
   const directory = mkdtempSync(join(tmp(), STORE_PREFIX));
   try {
-    await captureNode(["--import", "tsx", benchEntry("seeded-store.ts"), directory, JSON.stringify(SIZE), "--checkpoint-ocr"],
-      { env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, timeoutMs: 120_000, maxBuffer: 1024 * 1024 });
+    await buildInChild(["--import", "tsx", benchEntry("seeded-store.ts"), directory, JSON.stringify(SIZE), "--checkpoint-ocr"],
+      { env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, timeoutMs: 120_000 });
     expect(existsSync(join(directory, ".relay-bench-signin"))).toBe(false);
     const state = findFile(directory, "state.db");
     expect(count(state, "SELECT count(*) AS count FROM runs")).toBe(SIZE.runs + 2);
