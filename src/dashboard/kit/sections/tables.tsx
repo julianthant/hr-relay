@@ -20,26 +20,26 @@ interface TablePerson {
 }
 
 const TABLE_PEOPLE: readonly TablePerson[] = [
-  { name: "Sample, Avery", employeeId: "10000000", department: "Campus Services", status: "verifiedDone", result: "Done", runs: 12, updated: "12/21/2026 09:42", employment: "Active" },
-  { name: "Example, Jordan", employeeId: "10000001", department: "Housing Operations", status: "running", result: "Running", runs: 4, updated: "12/21/2026 09:31", employment: "Active" },
-  { name: "Placeholder-Longname, Alexandria Cassiopeia Montgomery", employeeId: "10000002", department: "Library", status: "waiting", result: "Review", runs: 128, updated: "12/21/2026 08:15", employment: "On leave", onLeave: true },
-  { name: "Test, Morgan", employeeId: "10000003", status: "failed", result: "Failed", runs: 1, updated: "12/20/2026 16:07", employment: "Active" },
-  { name: "Demo, Casey", employeeId: "10000004", department: "Dining", status: "queued", result: "Queued", runs: 0, updated: "12/20/2026 15:58", employment: "Active" },
+  { name: "Sample, Avery", employeeId: "DEMO-1000", department: "Campus Services", status: "verifiedDone", result: "Done", runs: 12, updated: "12/21/2026 09:42", employment: "Active" },
+  { name: "Example, Jordan", employeeId: "DEMO-1001", department: "Housing Operations", status: "running", result: "Running", runs: 4, updated: "12/21/2026 09:31", employment: "Active" },
+  { name: "Placeholder-Longname, Alexandria Cassiopeia Montgomery", employeeId: "DEMO-1002", department: "Library", status: "waiting", result: "Review", runs: 128, updated: "12/21/2026 08:15", employment: "On leave", onLeave: true },
+  { name: "Test, Morgan", employeeId: "DEMO-1003", status: "failed", result: "Failed", runs: 1, updated: "12/20/2026 16:07", employment: "Active" },
+  { name: "Demo, Casey", employeeId: "DEMO-1004", department: "Dining", status: "queued", result: "Queued", runs: 0, updated: "12/20/2026 15:58", employment: "Active" },
 ];
 
 const TABLE_COMPARISON = [
   { label: "Name", request: "Avery Sample", system: "Sample, Avery" },
-  { label: "Employee ID", request: "10000000", system: "10000000" },
+  { label: "Employee ID", request: "DEMO-1000", system: "DEMO-1000" },
   { label: "Department", request: "Campus Services", system: "Campus Services" },
   { label: "End date", request: "12/31/2026", system: "" },
 ] as const;
 
 const TABLE_SHEET_COLUMNS = ["Employee ID", "Department", "Job title", "Start date", "End date", "Supervisor", "Hours"] as const;
 const TABLE_SHEET_ROWS = [
-  ["Sample, Avery", "10000000", "Campus Services", "Program Assistant", "01/04/2027", "06/30/2027", "Rivera, Sam", "20"],
-  ["Example, Jordan", "10000001", "Housing Operations", "Office Coordinator", "01/11/2027", "", "Rivera, Sam", "40"],
-  ["Test, Morgan", "10000003", "Library", "Student Assistant", "01/19/2027", "06/11/2027", "Demo, Casey", "12"],
-  ["Demo, Casey", "10000004", "Dining", "Shift Lead", "02/01/2027", "", "Rivera, Sam", "32"],
+  ["Sample, Avery", "DEMO-1000", "Campus Services", "Program Assistant", "01/04/2027", "06/30/2027", "Rivera, Sam", "20"],
+  ["Example, Jordan", "DEMO-1001", "Housing Operations", "Office Coordinator", "01/11/2027", "", "Rivera, Sam", "40"],
+  ["Test, Morgan", "DEMO-1003", "Library", "Student Assistant", "01/19/2027", "06/11/2027", "Demo, Casey", "12"],
+  ["Demo, Casey", "DEMO-1004", "Dining", "Shift Lead", "02/01/2027", "", "Rivera, Sam", "32"],
 ] as const;
 
 const noop = () => undefined;
