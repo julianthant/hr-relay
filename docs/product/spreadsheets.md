@@ -24,7 +24,8 @@ Choose a workflow, dates and a result. The dates dropdown offers today, yesterda
 the last 30 days, this month, last month and Custom date. Custom date shows a Start and an End field:
 type a date or pick one day from the field's calendar. Choose up to 31 days through today in Pacific
 time. Records reads when a date is finished: on leaving the field, on Enter or on picking a day. A
-date Relay cannot use leaves the last result in place and says why.
+day the month does not have becomes the month's last day. A date Relay cannot use leaves the last
+result in place and says why.
 
 One line shows the number of records and the number of distinct identified people. When some
 records are not fully identified, select that count to see how many are unidentified, restricted,
