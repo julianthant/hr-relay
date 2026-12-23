@@ -3,6 +3,9 @@ import { RunDecisionWireSchema, type CandidateTableWire, type RunDecisionType } 
 import type { LogDecision } from "../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
 import type { LogEntry, LogScreenshot, LogStep } from "../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import type { RecordReviewProps, ReviewField, ReviewRecordView, ReviewSourcePage } from "../../../../src/dashboard/surfaces/run-detail/review/review-record-model.js";
+import { correctedOcrRecord, ocrReviewCards } from "../../../../src/dashboard/surfaces/run-detail/review/review-model.js";
+import { contactSelectionBlockers } from "../../../../src/dashboard/surfaces/run-detail/review/review-contact-address.js";
+import { ocrReviewPageFixture } from "./ocr-review.js";
 import { decisionScenarios, separationLogs } from "./log-preview/log-fixture.js";
 import { logDecisionExamples } from "./log-preview/log-decision-fixture.js";
 
@@ -27,6 +30,19 @@ export function exampleDecision(id: string): LogDecision {
   if (entry?.kind !== "decision") throw new Error(`log decision example ${id} is missing`);
   return entry.decision;
 }
+
+const LONG_PEOPLE: CandidateTableWire = {
+  title: "Search results",
+  columns: [{ id: "name", label: "Name" }, { id: "eid", label: "Employee ID" }, { id: "department", label: "Department" }, { id: "status", label: "HR status" }],
+  rows: ([["Morgan, Alex A.", "10000001", "Campus Dining Operations", "Active"], ["Hernandez, Christopher", "10000042", "Environmental Services", "Active"],
+    ["Christopherson, Maximiliano", "10000077", "Telecommunications Administration", "On leave"]] as const).map(([name, eid, department, status]) => ({ id: eid, name, eid, cells: [
+    { columnId: "name", value: name }, { columnId: "eid", value: eid }, { columnId: "department", value: department },
+    { columnId: "status", value: status, ...(status === "On leave" ? { tone: "attention" as const } : {}) }] })),
+  typed: { label: "Enter employee ID", placeholder: "8 digits", pattern: "^\\d{8}$" },
+};
+
+export const LONG_PICK = decision("Several people with long names", "review", projectDecision("pick-person",
+  [action("confirm", { input: { kind: "candidate", table: LONG_PEOPLE } })], { context: "UCPath found 3 people." }));
 
 export const RUN_DECISIONS: Readonly<Record<RunDecisionType, LogDecision>> = {
   "identity-mismatch": exampleDecision("review-identity"),
@@ -96,7 +112,27 @@ function reviewCard(name: string, record: Partial<ReviewRecordView>, disposition
     record: { id: `record-${name}`, page: 1, kind: "emergency-contact", fields: FIELDS, selected: true, warnings: [], ...record } satisfies ReviewRecordView };
 }
 
+function reviewAddressCard(mode: "same-as-employee" | "explicit", state?: "conflict" | "repair") {
+  const page = ocrReviewPageFixture();
+  const record = page.ocr?.revision.records[0];
+  if (record === undefined) throw new Error("Missing address story record");
+  const formAddress = mode === "same-as-employee" ? "employee" : "contact";
+  Object.assign(record, correctedOcrRecord(page, record.recordId, {
+    "employee.employeeId": "10800000", [`${formAddress}.address1`]: "1 Example Street",
+    [`${formAddress}.city`]: "Example City", [`${formAddress}.state`]: "CA", [`${formAddress}.postalCode`]: "92093",
+    "contactAddress.kind": mode, "contactAddress.fields.address2": "Unit 2", "contactAddress.fields.country": "United States",
+  }));
+  if (state !== undefined) Object.assign(record, correctedOcrRecord(page, record.recordId, { "contact.address1": "2 Example Street" }));
+  const drafts = state === "repair" ? { [record.recordId]: { "contactAddress.fields.address1": "2 Example Street" } } : {};
+  const [card] = ocrReviewCards(page, () => PAGE.imageUrl, drafts);
+  return { ...card, approvalError: contactSelectionBlockers([record]).get(record.recordId) };
+}
+
 export const REVIEW_CARDS = {
+  "employee-address": [reviewAddressCard("same-as-employee")],
+  "separate-address": [reviewAddressCard("explicit")],
+  "address-conflict": [reviewAddressCard("explicit", "conflict")],
+  "address-repair": [reviewAddressCard("explicit", "repair")],
   ready: [reviewCard("Example, Avery", {})],
   unconfirmed: [reviewCard("Example, Avery", { unconfirmed: "Several UCPath matches", blockers: ["Several UCPath matches"] })],
   "needs-review": [reviewCard("Example, Avery", { blockers: ["Relationship needs review"], fields: FIELDS.map(field => field.key === "relationship" ? { ...field, value: "" } : field) })],

@@ -23,6 +23,39 @@ The example uses sample data from `npm run dashboard -- --seeded`.
    planner.
 6. A read-only session can start directly and shows a Stop control.
 
+## Ask about an open sheet
+
+In Spreadsheets, I open a sheet and choose Ask Relay beside Search this sheet. The Assistant opens
+over the sheet with the cursor in the message box, and the sheet stays open. The message box names the
+rows that go with my next message, such as "All 11 rows in", "3 selected rows in" or "5 matching rows
+in" the worksheet and workbook. Selecting cells or searching changes them, and Remove leaves them out.
+A check reads up to 200 rows.
+
+No check starts from my question. Relay first replies with what it understood, such as "Check 23 people
+(25 rows) in worksheet Employees of workbook Roster for Emergency Contact documents currently on file in
+OnBase? Reply yes to start." Only a plain yes to that reply, sent while it is the latest reply, starts the
+check. A yes with other words shows the question again. If I ask for something else first, or the rows shown
+or the workbook change, the yes starts nothing and I ask again. Moving to another screen does not cancel it.
+Follow-up answers and exports of a finished result need no yes. If Relay restarts, the question ends, and a
+yes gets a reply asking me to ask again. If the check fails after my yes, the reply says whether it
+did not start, stopped partway, or may have run some lookups.
+
+A new question uses the rows shown when I send it. While Relay waits for
+my answer about which records to use, a short answer like "filed by Relay" or "Emergency Contact documents
+currently on file" uses the rows from the original question. A repeat or short follow-up, such as "Check
+these again", uses the rows shown now, or the earlier rows when none are shown.
+
+Relay offers a check of the rows only when it knows every word in my request. If I ask it to check people
+hired in May, or name a sheet such as "the Employees sheet", it says it started no check, and I first open
+the sheet and filter or select those rows. A request that names a workbook, such as "Check the New Hires
+roster for Emergency Contact documents currently on file", offers a check of that workbook and never the
+open sheet. "Check the employees" means the rows shown, and Relay's reply names their sheet. A question about one person, or about the documents in general, usually goes to the model, which
+receives any name I type there. If I ask about both kinds of records at once, Relay asks which one to use.
+
+The result, follow-up answers and export name the worksheet and workbook that Relay checked.
+I can ask which rows had no valid Employee ID to see the skipped rows. For OnBase, a lookup
+already running for someone can leave that group and the remaining groups unchecked.
+
 ## Dashboard help
 
 I can ask where to find a setting, what a button or error means, or which workflow handles a task.
@@ -43,7 +76,7 @@ verified by readback before any later send. If the earlier message was received 
 attachments and spreadsheet files match, even after a run or approval change, a notice keeps the
 draft and asks the operator to send again only for a deliberate repeat. A deliberate repeat with
 uploaded message attachments is refused with
-"An attached file is no longer available. Attach it again.", because the earlier message holds those
+"This file is no longer available. Attach it again.", because the earlier message holds those
 files. Spreadsheets are saved to the library and never become message attachments, so they
 are exempt from that refusal. A refused or unknown send keeps the draft and its file list.
 A successful queued send clears the unchanged sent draft, even when the chat is reopened before
@@ -75,10 +108,11 @@ catalog text.
 | Workflow | Through the Assistant |
 | --- | --- |
 | Person Lookup | Starts an eligible read session. A chat rerun must pass the retained run's eligibility checks. |
+| OnBase Document Lookup | Starts a read-only Emergency Contact document check by employee ID. Presence search uses the employee and document type. Open the run or use its reference with `read_run` to read the typed lookup result. |
 | Check in UCPath | Starts an eligible read session. It has no launcher entry on the dashboard. |
 | Search Smart HR Transactions | Starts a read session with an employee ID and optional exact T-number or filters. The Run dialog uses the same input. The Assistant shows status, dates, the last four digits of each matching transaction number, the rows scanned, the applied filter names and the rows each filter excluded. Those per-filter counts can overlap and are not added. A retained result describes the original search at its observation time. |
 | Separations | Prepares a supported dry run. A chat rerun must pass the retained run's eligibility checks. |
-| Emergency Contact | Prepares a proposal from an eligible attached PDF. A fresh start uses the dashboard's PDF input. |
+| Emergency Contact | Prepares a proposal from an eligible attached PDF. A fresh start uses the dashboard's PDF input. After my yes, checks a library worksheet's employees against the Emergency Contact filings Relay recorded when I ask "Check the New Hires roster for Emergency Contact documents filed by Relay". Checks selected or searched rows of an open sheet the same way, or checks OnBase when I ask what is currently on file. |
 | I-9 Check, Onboarding, Work-Study | A fresh start uses the dashboard's own input. |
 
 For Work-Study, the Assistant can check a PayPath filing retained by Relay for a selected retained
@@ -92,3 +126,11 @@ approval, absence outside Relay, or authority to Save or Submit.
 
 The [generated workflow facts](../../src/backend/assistant/plugins/workflows/facts.json) give the
 live `describe_workflow` tool its input, start, step and rerun information.
+
+For OnBase Document Lookup, `read_run` returns `onbaseLookup` when the selected run has a verified
+result. The comparison mode is `document-presence` or `exact-page`. Presence mode searched by
+employee and document type, whatever the document name. The state is `present` (documents found),
+`exact-page-present`, `absent` (no Emergency Contact document of that type), `exact-page-absent` (no
+matching page), `ambiguous` or `unknown`. The result includes a match count for `present`,
+`exact-page-present` and `ambiguous`, or a fixed reason for `unknown`. The tool keeps employee details,
+document contents and page hashes local.

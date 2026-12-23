@@ -46,8 +46,8 @@ describe("canonical run-record service", () => {
     assert.equal("historyWrites" in service, false);
     const baseKeys = new Set<string | symbol>([
       "constructor", "dependencies", "hooks", "read", "withRunTreeSnapshot", "list", "create", "assertCurrentExecution",
-      "delegationRetryExecution", "admitDelegation", "createCanonical", "claimNext", "transition", "renewClaim", "pause",
-      "resumePaused", "changePause", "acknowledgePause", "workerTransition", "recoverCrash", "terminalize", "requeue",
+      "delegationRetryExecution", "admitDelegation", "stopBeforeWrite", "createCanonical", "claimNext", "transition", "renewClaim", "pause",
+      "resumePaused", "changePause", "acknowledgePause", "workerTransition", "recoverCrash", "recoverStoppedWrite", "terminalize", "requeue",
       "retry", "recover", "continueDelegations", "delete", "clearHistory", "clearHistoryResult", "replayHistoryDeletion",
       "purge", "deleteTree", "runtimeMatches", "inspectJournal", "recordLifecycleEvent", "recordJournal", "replayRun",
       "replayDeletion", "replayPurge",
@@ -204,6 +204,8 @@ describe("canonical run-record service", () => {
         claim: { workerId: WORKER_ID, claimGeneration: claim.run.claimGeneration } }));
       const activeClaim = runClaim(claim.run);
       assert.ok(activeClaim);
+      assert.equal(measure("stopBeforeWrite", 0, () => service.stopBeforeWrite({ runId: claim.run.envelope.runId,
+        claim: { workerId: activeClaim.workerId, claimGeneration: activeClaim.claimGeneration } })), false);
       const beforeRetryRead = database.authority.runs.get(claim.run.envelope.runId);
       assert.equal(measure("delegationRetryExecution", 0, () => service.delegationRetryExecution({ runId: claim.run.envelope.runId,
         claim: { workerId: activeClaim.workerId, claimGeneration: activeClaim.claimGeneration } })), undefined);
@@ -289,6 +291,7 @@ describe("canonical run-record service", () => {
       now: NOW,
     }, lifetime)), { state: "refused", refusal: { reason: "lost" } });
     assert.equal(database.authority.lifecycleJournal.getCommand(recoveryCommandId), undefined);
+    assert.equal(measure("recoverStoppedWrite", 0, () => service.recoverStoppedWrite(recoveryClaim.run, lifetime)), false);
 
     const publicMethods = lifecycleClasses.flatMap(([file, name], index) => {
       const sourceText = readFileSync(join(process.cwd(), "src/backend/runs/lifecycle", file), "utf8");
@@ -317,7 +320,7 @@ describe("worker lifecycle service capability", () => {
   it("separates command authority and stable nested identities", async () => {
     const { service } = await fixture();
     assert.deepEqual(Object.keys(workerRunLifecyclePort(service)).sort(),
-      ["acknowledgePause", "admitDelegation", "assertCurrentExecution", "delegationRetryExecution", "claimNext", "renewClaim", "requeue", "terminalize", "workerTransition"].sort());
+      ["acknowledgePause", "admitDelegation", "stopBeforeWrite", "assertCurrentExecution", "delegationRetryExecution", "claimNext", "renewClaim", "requeue", "terminalize", "workerTransition"].sort());
     assert.deepEqual(Object.keys(runContinuationPort(service)), ["transition"]);
     assert.equal(lifecycleCommandId("worker", UUID_1), lifecycleCommandId("worker", UUID_1));
     assert.notEqual(lifecycleCommandId("worker", UUID_1), lifecycleCommandId("continuation", UUID_1));

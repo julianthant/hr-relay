@@ -111,7 +111,7 @@ it("keeps queue and notification navigation local in a sample with all writes bl
   assert.ok(pause);
   assert.ok(pause.disabled);
   await click(pause);
-  assert.match(document.body.textContent ?? "", /Sample dashboard is read-only/u);
+  assert.equal(document.querySelectorAll('[aria-label="Read-only"]').length, 1);
   const bell = document.querySelector<HTMLButtonElement>('button[aria-label="Notifications, 1 unread"]');
   assert.ok(bell);
   await click(bell);
@@ -137,18 +137,42 @@ it("leaves queue controls blocked until an installed environment recovers", asyn
     assert.ok(node);
     return node;
   };
+  const count = (node: Element | null) => node?.textContent?.match(/Dashboard environment is unavailable\./gu)?.length ?? 0;
+  const sentences = () => count(document.body) - count(document.querySelector("#hub-shell-assistant[hidden]"));
   assert.ok(pause().disabled);
+  assert.equal(sentences(), 0, "loading is not a failure");
   assert.equal(writes.length, 0);
   await act(async () => pending.reject(new DashboardClientError({ kind: "network", message: "Synthetic environment failure" })));
   assert.ok(pause().disabled);
+  assert.equal(sentences(), 1);
+  assert.equal(document.querySelectorAll('[aria-label="Read-only"]').length, 0);
   const alert = [...document.querySelectorAll('[role="alert"]')].find(node => node.textContent?.includes("Couldn't read which environment is open."));
   assert.ok(alert);
   const retry = alert.querySelector<HTMLButtonElement>("button");
   assert.ok(retry);
   await click(retry);
   await vi.waitFor(() => assert.equal(pause().disabled, false));
+  assert.equal(sentences(), 0);
+  assert.equal(document.querySelectorAll('[aria-label="Read-only"]').length, 0);
   await click(pause());
   await vi.waitFor(() => assert.ok(writes.some(path => path.includes("command"))));
+});
+
+it("keeps the Assistant locked without a notice while the environment is still loading", async () => {
+  const writes = await mount(() => Promise.withResolvers<DashboardEnvironment>().promise);
+  const launcher = document.querySelector<HTMLButtonElement>("[data-assistant-launcher]");
+  assert.ok(launcher);
+  await click(launcher);
+  const panel = await vi.waitFor(() => {
+    const node = document.querySelector("#hub-panel-assistant");
+    assert.ok(node);
+    assert.ok(node.querySelector("textarea"));
+    return node;
+  });
+  assert.ok(panel.querySelector("textarea")?.disabled);
+  assert.ok(button("New chat").disabled);
+  assert.doesNotMatch(panel.textContent ?? "", /still loading|unavailable|read-only|View connection settings/iu);
+  assert.deepEqual(writes, []);
 });
 
 it("keeps existing Assistant history navigable without creating, selecting or editing durable history", async () => {
@@ -257,7 +281,7 @@ it.each([
     const help = button("What a name does");
     assert.ok(dialog.contains(help));
     await click(help);
-    assert.match(dialog.textContent ?? "", /It appears on the queue row and in the Run Panel/u);
+    assert.match(dialog.textContent ?? "", /Only changes the name shown in Relay\./u);
     await fillName(field, "Abandoned rename");
   }
   const staleSubmit = button(submit);

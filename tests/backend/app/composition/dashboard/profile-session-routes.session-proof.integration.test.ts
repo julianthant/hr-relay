@@ -6,6 +6,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { it, vi } from "vitest";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
+import { profileProcessQuery } from "../../../../../src/backend/storage/maintenance/process-closure.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
@@ -174,6 +175,7 @@ it("keeps confirmed erasure pending across state reads and refuses a second disp
     const headers = { origin, "content-type": "application/json", "x-relay-session": credential };
     const erase = () => fetch(origin + "/api/v1/profile/delete-account", { method: "POST", headers,
       body: JSON.stringify({ confirmed: true, expectedProfileId: active.profileId, expectedEpoch: active.epoch }) });
+    using _host = vi.spyOn(profileProcessQuery, "supported").mockReturnValue(true);
     const first = erase();
     await Promise.race([entered.promise, first.then(() => { throw new Error("erasure returned before settlement"); })]);
     const pending = PublicProfileStateSchema.parse(await (await fetch(origin + "/api/v1/profile/state", { headers })).json());

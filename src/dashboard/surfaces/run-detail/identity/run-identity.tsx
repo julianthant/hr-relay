@@ -2,7 +2,6 @@ import { Info } from "lucide-react";
 import { useState } from "react";
 import type { z } from "zod";
 import {
-  BulletList,
   Button,
   Dialog,
   DialogBody,
@@ -123,13 +122,7 @@ function RenameDialogBody({
         </Field>
         {ruleOpen && (
           <Well>
-            <BulletList
-              items={[
-                "It appears on the queue row and in the Run Panel.",
-                "The subject and history are unchanged.",
-                "It is yours — nothing downstream reads it.",
-              ]}
-            />
+            <p className="m-0">Only changes the name shown in Relay.</p>
           </Well>
         )}
       </DialogBody>

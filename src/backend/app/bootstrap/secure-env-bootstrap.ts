@@ -17,7 +17,8 @@ import { RuntimeCustodyUncertainError } from "../../storage/maintenance/startup-
 import { applicationDataWorkspace, rebuildRuntimeIsolation, runtimeProfile } from "../config/runtime-isolation.js";
 import { probePrimaryDisplayAsync } from "../host/primary-display.js";
 import { WORKER_GRACEFUL_STOP_TIMEOUT_MS, WorkerPoolError } from "../../runtime/workers/worker-pool.js";
-import { installProcessCrashHandlers } from "./process-crash.js";
+import { dashboardStopCauses, installProcessCrashHandlers } from "./process-crash.js";
+import { ignoreClosedStandardOutputs, TERMINAL_CLOSE_SIGNALS } from "../host/closed-terminal.js";
 
 import { backendListening, finishBackup, prepareLayout, validateBundle } from "./startup-maintenance.js";
 
@@ -91,9 +92,9 @@ export async function completePendingShutdownBackup(deps: Readonly<{ read: () =>
     if (record === undefined) return;
     const people = new Set([...record].filter(person => deps.only?.has(person) ?? true));
     if (people.size === 0) return;
-    const verified = await deps.backup(people);
-    if (verified.size === 0) return;
-    const remaining = [...record].filter(person => !verified.has(person));
+    const settled = await deps.backup(people);
+    if (settled.size === 0) return;
+    const remaining = [...record].filter(person => !settled.has(person));
     if (remaining.length === 0) deps.remove(); else deps.write(remaining);
   } catch (error) { if (deps.warn === undefined || hasUnprovedSourceClosure(error)) throw error; deps.warn(error); }
 }
@@ -170,9 +171,9 @@ export async function runSecureEnvironmentBootstrap(
   validateLaunch(selector, entrypointArgs, dependencies);
   const controller = new AbortController();
   const exit = dependencies.exit ?? ((code: number): never => process.exit(code));
-  if (selector === "cli" && entrypointArgs[0] === "worker") {
-    return runWorker(args, dependencies, hostFacts, { controller, exit });
-  }
+  const worker = selector === "cli" && entrypointArgs[0] === "worker";
+  if (dashboard || worker) ignoreClosedStandardOutputs();
+  if (worker) return runWorker(args, dependencies, hostFacts, { controller, exit });
   return runRoot(args, dependencies, hostFacts, { dashboard, controller, exit });
 }
 
@@ -182,7 +183,11 @@ async function runRoot(args: readonly string[], dependencies: SecureEnvironmentB
   const lock = await acquireRoot(args, dependencies, dashboard);
   let retain = false;
   const latchStop = (): void => { controller.abort(new Error("dashboard-stop-requested")); };
-  if (dashboard) { process.on("SIGINT", latchStop); process.on("SIGTERM", latchStop); registerDashboardStopSignal(controller.signal); }
+  const stopSignals = ["SIGINT", "SIGTERM", ...TERMINAL_CLOSE_SIGNALS] as const;
+  if (dashboard) {
+    for (const signal of stopSignals) process.on(signal, latchStop);
+    registerDashboardStopSignal(controller.signal);
+  }
   try { await runAdmittedEnvironmentBootstrap(args, dependencies, { lock, parentSignal: controller.signal, copySignin: dependencies.copySignin }, hostFacts); }
   catch (error) {
     const workerExitFailed = workerExitCustodyUnproved(error);
@@ -196,7 +201,7 @@ async function runRoot(args: readonly string[], dependencies: SecureEnvironmentB
     }
     if (dashboard && retain) {
       process.stderr.write(`${JSON.stringify({ code: "RUNTIME_CUSTODY_UNCERTAIN",
-        causes: serializeErrorCauses(error).map(({ name, code }) => ({ name, code })) })}\n`);
+        causes: dashboardStopCauses(error) })}\n`);
       return exit(1);
     }
     throw error;
@@ -204,7 +209,7 @@ async function runRoot(args: readonly string[], dependencies: SecureEnvironmentB
     try {
       if (!retain) await lock.close();
       if (dashboard) await new Promise<void>(resolve => setImmediate(resolve));
-    } finally { process.removeListener("SIGINT", latchStop); process.removeListener("SIGTERM", latchStop); }
+    } finally { for (const signal of stopSignals) process.removeListener(signal, latchStop); }
   }
 }
 
@@ -222,7 +227,7 @@ function lifetimeReaders(lifetime: RuntimeLifetime) {
   return { workerLifetime, rootLifetime };
 }
 
-async function initializeDashboard(workspace: string, rootLifetime: () => RuntimeLifetimeLock, hostFacts: () => Promise<HostConfigFacts>) {
+export async function initializeDashboard(workspace: string, rootLifetime: () => RuntimeLifetimeLock, hostFacts: () => Promise<HostConfigFacts>) {
   const { initializeRegisteredPersonStores } = await import("../composition/startup-person-stores.js");
   await initializeRegisteredPersonStores(workspace, rootLifetime(), await hostFacts());
   const { backupRegisteredPeopleAtCleanShutdown } = await import("../composition/shutdown-backup.js");

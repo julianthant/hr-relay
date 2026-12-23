@@ -116,7 +116,7 @@ export function isTerminalRunState(lifecycle: RunLifecycle): boolean {
 }
 
 const LEGAL_RUN_TRANSITIONS: ReadonlyMap<RunState, readonly RunState[]> = new Map([
-  ["queued", ["queued", "claimed", "terminal"]],
+  ["queued", ["queued", "claimed", "parked-write", "terminal"]],
   ["claimed", ["claimed", "validating", "parked-write", "queued", "terminal"]],
   ["validating", ["validating", "running", "parked-write", "queued", "terminal"]],
   ["running", ["running", "parked-gate", "parked-write", "queued", "terminal"]],

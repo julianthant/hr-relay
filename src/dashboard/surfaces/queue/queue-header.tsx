@@ -54,8 +54,6 @@ function SortMenu({ sort, order, onSort }: SortProps) {
       }}>
         {ORDERS.map(entry => <DropdownMenuRadioItem key={entry.key} value={entry.key}>{entry.label}</DropdownMenuRadioItem>)}
       </DropdownMenuRadioGroup>
-      <DropdownMenuSeparator />
-      <p className="queue-options-note">Attention first keeps runs that need you on top.</p>
     </DropdownMenuSubContent>
   </DropdownMenuSub>;
 }
@@ -91,15 +89,16 @@ export type QueueHeaderOptions = Readonly<{
   active: readonly StatusBucket[]; counts: readonly StatusCountWire[]; onFilter: (next: readonly StatusBucket[]) => void;
 }>;
 
-export function QueueHeader({ title, ask, startId, onStartRun, dayMark, days: { day, today, onDay }, options: { sort, order: grouped, onSort, active, counts, onFilter } }: Readonly<{
-  title: string; ask: ReactNode; startId: string; onStartRun: () => void; dayMark?: ReactNode;
+export function QueueHeader({ title, tag, ask, startId, onStartRun, dayMark, days: { day, today, onDay }, options: { sort, order: grouped, onSort, active, counts, onFilter } }: Readonly<{
+  title: string; tag?: ReactNode; ask: ReactNode; startId: string; onStartRun: () => void; dayMark?: ReactNode;
   days: QueueHeaderDays; options: QueueHeaderOptions;
 }>) {
   const order = sort === "attention" ? grouped : sort;
   const changed = nonDefaultOptionCount({ day, today, sort, order, active });
   const reset = () => { if (day !== today) onDay(today); onFilter(["all"]); onSort("attention", "newest"); };
   return <header aria-label="Queue header" className="queue-header">
-    <h2 className="queue-header-title">{title}</h2>
+    <h2 className="queue-header-title" title={title}>{title}</h2>
+    {tag}
     <div className="queue-header-actions">
       {ask}
       {dayMark}

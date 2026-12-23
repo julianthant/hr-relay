@@ -127,11 +127,11 @@ describe("the manifest block, from the wire and nowhere else", () => {
     );
   });
 
-  it("names a file without enqueue history as predating that field", () => {
+  it("says when the file name was not saved", () => {
     const unnamed: IntakeSessionWire = { ...enqueued, sourceName: undefined };
     const source = manifestFacts(unnamed).find((fact) => fact.key === "source");
     assert.ok(source !== undefined);
-    assert.ok(source.value.startsWith("(this session predates file names) · sha "), source.value);
+    assert.ok(source.value.startsWith("File name not saved · sha "), source.value);
   });
 });
 
@@ -252,13 +252,13 @@ describe("rerun is a named absence, or its exact changed evidence", () => {
     assert.equal(JSON.stringify(stage.changedInputs).includes("emplId"), false);
   });
 
-  it("keeps the full prior manifest and changed-axis hashes in one detail disclosure", () => {
+  it("keeps the full prior plan and change hashes in one detail disclosure", () => {
     const stage = rerunStage(FIXTURE_INTAKE_RERUN);
     assert.equal(stage.kind, "changed");
     if (stage.kind !== "changed") return;
 
     assert.deepEqual(rerunIdentifierFacts(stage), [
-      { key: "prior manifest id", value: "7b92095b-bb90-4ca2-b373-8402790fb7f8" },
+      { key: "prior plan id", value: "7b92095b-bb90-4ca2-b373-8402790fb7f8" },
       { key: "the mapping — previous", value: "a".repeat(64) },
       { key: "the mapping — current", value: "b".repeat(64) },
     ]);

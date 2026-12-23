@@ -1,6 +1,7 @@
 import { ASSISTANT_FAILURES, type AssistantFailureCode, type AssistantInline, type AssistantReplyPart } from "../../models/dashboard/assistant.js";
 import { searchPartitionDay } from "../../models/dashboard/search-calendar.js";
 import { collapseWhitespace, parseUsOrIsoDate } from "../../models/fields/cell-coercion.js";
+import type { RunRecord } from "../../models/run/record.js";
 import { LocalDateSchema } from "../../rules/identity/ids.js";
 import type { CrossCheckObservation, CrossCheckReply } from "./separations-cross-check.js";
 
@@ -14,7 +15,7 @@ function nameKey(value: string): string {
   return collapseWhitespace(given === undefined || extra !== undefined ? value : `${given.trim()} ${family.trim()}`).toLowerCase();
 }
 
-function link({ run }: CrossCheckObservation): AssistantInline {
+export function checkRunLink({ run }: Readonly<{ run: RunRecord }>): AssistantInline {
   const { runId, enqueuedAt } = run.envelope;
   return { kind: "link", label: run.runNumber === undefined ? "Logs" : `Run ${String(run.runNumber)}`,
     target: { kind: "run", runId, day: LocalDateSchema.parse(searchPartitionDay(new Date(enqueuedAt))), section: "logs" } };
@@ -29,7 +30,7 @@ function compareRows(observations: readonly CrossCheckObservation[]) {
   let matches = 0, unavailable = 0;
   for (const observation of observations) {
     const { row, result: outcome } = observation;
-    if (outcome.state === "not-found") missing.push([bold(row.fields.name), plain(` · ${row.position} · `), link(observation)]);
+    if (outcome.state === "not-found") missing.push([bold(row.fields.name), plain(` · ${row.position} · `), checkRunLink(observation)]);
     if (outcome.state === "unavailable") unavailable++;
     if (outcome.state !== "found") continue;
     const changed: AssistantInline[] = [];
@@ -40,7 +41,7 @@ function compareRows(observations: readonly CrossCheckObservation[]) {
     const ucpathDate = outcome.fields.date === "None" ? "None" : parseUsOrIsoDate(outcome.fields.date, observation.run.envelope.enqueuedAt);
     if (row.dateKey !== ucpathDate) add("Termination date", row.fields.date, outcome.fields.date);
     if (changed.length === 0) matches++;
-    else differences.push([bold(nameDiffers ? row.position : row.fields.name), ...changed, plain(" · "), link(observation)]);
+    else differences.push([bold(nameDiffers ? row.position : row.fields.name), ...changed, plain(" · "), checkRunLink(observation)]);
   }
   return { matches, unavailable, differences, missing };
 }

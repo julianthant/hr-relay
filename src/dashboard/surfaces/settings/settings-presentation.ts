@@ -18,23 +18,7 @@ const TITLES: Readonly<Record<string, string>> = {
   "paths.duoExtensionDir": "Duo extension folder",
 };
 const NOTES: Readonly<Record<string, string>> = {
-  "concurrency.defaultWorkers": "Configured default worker count for this runtime.",
-  "daemon.idleMs": "Configured idle duration for the daemon.",
   "daemon.idleRepollMs": "Maximum time between worker queue checks while idle.",
-  "performance.navigationRetries": "Configured limit for navigation retry attempts.",
-  "performance.separationTerminationWindowDays": "Configured separation termination window in days.",
-  "ocr.secondOpinionMax": "Configured limit for OCR second opinions.",
-  "ocr.pageMaxWaitMs": "Configured maximum wait for one OCR page.",
-  "ocr.tier1PatienceMs": "Configured patience for the first OCR provider tier.",
-  "ocr.pageConcurrency": "Configured number of concurrent OCR pages.",
-  "ocr.disambigConcurrency": "Configured concurrent disambiguation requests.",
-  "ocr.suggestConcurrency": "Configured concurrent suggestion requests.",
-  "ocr.backoffBaseMs": "Configured starting delay for OCR retry backoff.",
-  "ocr.backoffCapMs": "Configured maximum delay for OCR retry backoff.",
-  "ocr.maxValidationRetries": "Configured limit for OCR validation retries.",
-  "browserHealth.monitorTickMs": "Configured interval for browser health monitoring.",
-  "browserHealth.maxAutoRefresh": "Configured limit for automatic browser refreshes.",
-  "browserHealth.maxReopen": "Configured limit for browser reopen attempts.",
   "browser.closeProofMs": "Time allowed to verify a browser session closed.",
   "actor.label": "Name shown in new run records.",
   "browser.headless": "Use headless browser sessions.",
@@ -44,9 +28,9 @@ const NOTES: Readonly<Record<string, string>> = {
   "paths.downloadsDir": "Onboarding documents, run downloads and exports.",
   "paths.onboardingDocsDir": "Onboarding documents.",
   "paths.i9CheckTrackerPath": "Workbook used to track I-9 checks.",
-  "paths.browserProfileRoot": "Fresh folder for browser sessions in new runs.",
-  "paths.duoCredential": "Existing private Duo credential file; independent of the profile folder.",
-  "paths.duoExtensionDir": "Unpacked Duo browser extension for new runs.",
+  "paths.browserProfileRoot": "New runs only",
+  "paths.duoCredential": "Private Duo key file",
+  "paths.duoExtensionDir": "New runs only",
 };
 
 function humanize(value: string): string {

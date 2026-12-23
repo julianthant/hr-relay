@@ -9,7 +9,6 @@ import { RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema, 
 import { lifecycleCommandId } from "../../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { authenticateParkedWriteRecheck } from "../../../../rules/write-safety/parked-resolution.js";
-import { isFailedReadBack } from "../../../../rules/write-safety/write-authority-reason.js";
 import { assertWorkflowRunResultAuthorization, descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories, AuthorityTerminalizationHooks } from "../authority-repositories.js";
 import { FailureTerminalizationReportSchema, FailureTerminalizationRequestSchema, SuccessTerminalizationReportSchema,
@@ -110,7 +109,7 @@ function preserveReadBackFailure(
     repositories.getCommand(intent.recheck.commandId), repositories.getAudit(intent.recheck.auditId));
   if (command.type !== "fail-read-back" || attempt.outcome.state !== "parked"
     || String(lifecycleCommandId("read-back-failure", command.commandId)) !== request.failure.failureId
-    || !isFailedReadBack(attempt.outcome.authorityReason.code)
+    || request.failure.traceId !== current.envelope.traceId || request.failure.nodeId !== intent.recheck.nodeId || request.failure.taskId !== intent.taskId
     || canonicalJsonStringify(request.failure.writeAuthorityReason) !== canonicalJsonStringify(attempt.outcome.authorityReason)) {
     throw new Error("read-back-failure-reason-unproved");
   }
@@ -143,7 +142,14 @@ function failureTransition(connection: Pick<TerminalizationConnection, "assertAu
   return terminal;
 }
 
-export function terminalizeFailure(connection: TerminalizationConnection, descriptor: AnyWorkflowDescriptor, input: unknown): FailureTerminalizationReport {
+function assertExecutedFailure(connection: TerminalizationConnection, { failure }: FailureRequest, current: RunRecord, descriptor: AnyWorkflowDescriptor | undefined): void {
+  if (descriptor === undefined) throw new Error(`failure ${failure.failureId} has no workflow definition`);
+  descriptorRuntimeNodes(descriptor);
+  connection.assertFailureMatchesRun(failure, current, descriptor);
+  connection.assertFailureWasCurrentExecution(failure, current);
+}
+
+export function terminalizeFailure(connection: TerminalizationConnection, descriptor: AnyWorkflowDescriptor | undefined, input: unknown): FailureTerminalizationReport {
   const request = FailureTerminalizationRequestSchema.parse(input);
   return connection.transaction(repositories => {
     const current = connection.readRun(request.failure.runId);
@@ -158,17 +164,11 @@ export function terminalizeFailure(connection: TerminalizationConnection, descri
     if (current.lifecycle.state === "terminal") {
       throw new Error(`run ${request.failure.runId} is already terminal without failure ${request.failure.failureId}`);
     }
-    descriptorRuntimeNodes(descriptor);
-    connection.assertFailureMatchesRun(request.failure, current, descriptor);
-    connection.assertFailureWasCurrentExecution(request.failure, current);
-    connection.assertTerminalClaim(
-      current,
-      request.authorization.expectedVersion,
-      request.authorization.claim,
-    );
-
+    const recorded = request.failure.code === "RUN_READ_BACK_FAILED";
+    if (!recorded) assertExecutedFailure(connection, request, current, descriptor);
+    connection.assertTerminalClaim(current, request.authorization.expectedVersion, request.authorization.claim);
     const terminal = failureTransition(connection, request, current);
-    if (request.failure.code === "RUN_READ_BACK_FAILED") preserveReadBackFailure(repositories, request, current, terminal);
+    if (recorded) preserveReadBackFailure(repositories, request, current, terminal);
     connection.insertFailure(request.failure);
     connection.afterFailureStorageStep("failure");
     const result = createRunTerminalEvidenceResult(terminal, {

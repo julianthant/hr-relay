@@ -98,6 +98,18 @@ function observeStartup({ AuthorityDatabase, profileBrowserClosure, StartupObser
   return { firstPasses, observe, recoveryOpens: () => recoveryOpens };
 }
 
+function assertStartupSelection(check:
+  | { phase: "before-boot"; fixtureKeys: boolean; profileId: string | null }
+  | { phase: "before-state" | "after-state"; expected: number; observed: number }
+): void {
+  if (check.phase === "before-boot") {
+    if (check.fixtureKeys && check.profileId === null) throw new Error("profile-startup-fixture-selection-lost");
+    return;
+  }
+  if (check.observed !== check.expected) throw new Error(check.phase === "before-state"
+    ? "profile-startup-opened-before-state-read" : "profile-startup-session-generation-unproved");
+}
+
 async function measureShell(deps: Measurement, workspace: string, bootOnly: boolean, context: {
   lifetime: Awaited<ReturnType<Measurement["RuntimeLifetimeLock"]["acquire"]>>; firstPasses: Map<string, string>;
 }) {
@@ -108,7 +120,8 @@ async function measureShell(deps: Measurement, workspace: string, bootOnly: bool
   let app: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
   let readingState = false, authorityReady = false;
   try {
-    if (fixtureKeys && admission.readProfileRegistry().activeProfileId === null) throw new Error("profile-startup-fixture-selection-lost");
+    const beforeBoot = admission.readProfileRegistry();
+    assertStartupSelection({ phase: "before-boot", fixtureKeys, profileId: beforeBoot.activeProfileId });
     app = await composeDashboardApplication({ admission, isolation: rebuildRuntimeIsolation, repoRoot, lifetimeLock: lifetime,
       backendPortOverride: 0, frontendPortOverride: 0, loopDelay: false, env: {}, shutdownBackup: async () => {},
       onInitialPreflight: report => {
@@ -120,10 +133,12 @@ async function measureShell(deps: Measurement, workspace: string, bootOnly: bool
     const origin = `http://127.0.0.1:${String(app.port)}`;
     const registry = admission.readProfileRegistry(), profileId = registry.activeProfileId;
     if (profileId === null) throw new Error("profile-startup-resumable-selection-required");
+    assertStartupSelection({ phase: "before-state", expected: beforeBoot.sessionGeneration, observed: registry.sessionGeneration });
     readingState = true;
     const stateResponse = await localhostFetch(origin + "/api/v1/profile/state");
     const state = PublicProfileStateSchema.parse(await stateResponse.json());
     if (!stateResponse.ok || state.state !== "active" || state.profileId !== profileId) throw new Error("profile-startup-shell-not-ready");
+    assertStartupSelection({ phase: "after-state", expected: beforeBoot.sessionGeneration + 1, observed: state.epoch });
     if (!stateResponse.headers.has("x-relay-session")) throw new Error("profile-startup-credential-not-issued");
     if (!authorityReady) throw new Error("profile-startup-authority-preflight-unproved");
     record("launch to shell ready", performance.now());

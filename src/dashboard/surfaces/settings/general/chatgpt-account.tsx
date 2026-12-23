@@ -23,7 +23,7 @@ function accountFailure(account: ChatGptAccountSnapshot, port: ChatGptAccountPor
 }
 
 function accountRow(account: ChatGptAccountSnapshot, port: ChatGptAccountPort, actions: AccountActions, readOnly: boolean) {
-  if (account.state === "loading" && readOnly) return <ResultRow label="ChatGPT" description="Connection changes are unavailable." value={<Button variant="secondary" disabled>Connect</Button>} />;
+  if (account.state === "loading" && readOnly) return <ResultRow label="ChatGPT" value={<Button variant="secondary" disabled>Connect</Button>} />;
   if (account.state === "loading") {
     const control = <Skeleton className="h-[var(--ds-h-body-control)] w-48 rounded-[var(--ds-radius-body-control)]" />;
     return <LoadingRegion label="Loading ChatGPT account">
@@ -115,5 +115,5 @@ export function ChatGptAccountSettings({ port: override, grouped = false }: { po
     </div>
     <ConfirmDialog open={!readOnly && confirming} onOpenChange={setConfirming} title="Disconnect ChatGPT?" description={access?.mode === "api-key" ? "OCR stops until you sign in." : "Assistant and OCR stop until you sign in."} confirmLabel="Disconnect" destructive onConfirm={actions.disconnect} />
   </>;
-  return grouped ? content : <BodySection title="ChatGPT" description={access === undefined ? "Account the assistant signs in with." : undefined}>{content}</BodySection>;
+  return grouped ? content : <BodySection title="ChatGPT">{content}</BodySection>;
 }

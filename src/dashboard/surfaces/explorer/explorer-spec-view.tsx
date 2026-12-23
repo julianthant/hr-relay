@@ -63,9 +63,11 @@ function Starts({ block, onWorkflow, blocked }: { block: Extract<SpecBlock, { ki
       onClick={() => { if (!blocked) onWorkflow(block.workflowId); }}>{block.title}</button></span></p>;
 }
 
-export function ExplorerPage({ workflowId, workflows, onWorkflow, children }: { workflowId: string; workflows: readonly ExplorerWorkflowOption[]; onWorkflow: (id: string) => void; children: ReactNode }) {
-  return <section aria-label="Workflow explorer preview" className="settings-reference-page settings-data-section ui-theme-scope text-ui-primary">
-    <PageHeading title="Explorer" description="Browse workflows, their steps and field sources." className="settings-heading-actions" actions={
+export function ExplorerPage({ workflowId, workflows, onWorkflow, children }: {
+  workflowId?: string; workflows: readonly ExplorerWorkflowOption[]; onWorkflow: (id: string) => void; children: ReactNode;
+}) {
+  return <section aria-label="Workflow explorer preview" className="flex min-w-0 flex-col gap-[var(--ds-space-page-heading-content)] settings-reference-page settings-data-section ui-theme-scope text-ui-primary">
+    <PageHeading title="Explorer" className="settings-heading-actions" actions={workflowId !== undefined &&
       <Select aria-label="Explorer workflow" className="settings-heading-select" value={workflowId} onChange={event => { if (event.target.value !== workflowId) onWorkflow(event.target.value); }}>
         {workflows.map(workflow => <option key={workflow.id} value={workflow.id}>{`${"\u2003".repeat(workflow.depth ?? 0)}${workflow.title}`}</option>)}
       </Select>
@@ -91,16 +93,16 @@ export function ExplorerSpecView({ spec, onWorkflow, blocked = false }: { spec: 
   const sourceStep = source && steps.find(step => step.id === source.stepId);
 
   return <>
-    {options.length > 0 && <section aria-labelledby="run-options" className="mb-4 mt-6">
+    {options.length > 0 && <section aria-labelledby="run-options">
       <h2 id="run-options" className="m-0 mb-4 text-section">Run options</h2>
-      <div className="grid grid-cols-4 gap-4">{options.map(option => <div key={option.id} className="flex min-w-0 flex-col gap-1.5">
+      <div className="grid grid-cols-4 gap-4">{options.map(option => <div key={option.id} className="flex min-w-0 flex-col justify-end gap-1.5">
         <span id={`option-${option.id}`} className="text-body font-medium text-ui-secondary">{isStepToggle(option.id) ? `Step: ${option.label}` : option.label}</span>
         <Select aria-labelledby={`option-${option.id}`} value={values[option.id]} onChange={event => choose(option.id, event.target.value)}>
           {option.choices.map(choice => <option key={choice.value} value={choice.value}>{isStepToggle(option.id) ? TOGGLE_WORDS[choice.value] ?? choice.label : choice.label}</option>)}
         </Select>
       </div>)}</div>
     </section>}
-    <div className="mb-6 border-b border-ui-stroke pb-4"><NoteLine message={spec.unlistedFailure} /></div>
+    <div className="border-b border-ui-stroke pb-4"><NoteLine message={spec.unlistedFailure} /></div>
     <ol aria-label="Workflow steps" className="relative m-0 list-none pl-10 before:absolute before:bottom-5 before:left-3.5 before:top-3 before:w-px before:bg-ui-stroke">
       {offset === 1 && <ExplorerStep number={1} title="Open browser sessions" titleId={stepId(1)}>
         <div className="flex flex-wrap gap-2">{sessions.map(system => <span key={system} className="flex h-9 items-center gap-2 rounded-md border border-ui-stroke bg-ui-table px-3 text-body"><Monitor aria-hidden className="size-4 text-ui-muted" />{systemName(system)}</span>)}</div>

@@ -8,6 +8,7 @@ import type { SettingsOverride } from "../../../src/models/config/schema.js";
 import { CommandExecutor, type CommandExecutionScope } from "../../../src/dashboard/app/commands/command-executor.js";
 import { createDashboardClient, createRowStore, type RowStoreWriter } from "../../../src/dashboard/client/index.js";
 import type { SubscriptionState } from "../../../src/dashboard/client/subscriptions/subscription.js";
+import { READ_ONLY_REASONS } from "../../../src/dashboard/state/dashboard-access-model.js";
 import { LOADING } from "../../../src/dashboard/state/async-resource.js";
 import { settingsReadResource } from "../../../src/dashboard/state/settings-read-model.js";
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
@@ -81,6 +82,12 @@ it("isolates A/B, restores saved settings after renderer restart and keeps signe
   assert.equal(await signedOut.change({ "preferences.theme": { set: "light" } }), false);
   assert.equal(w.writes(), 2);
 });
+it("stays loading and refuses changes while the environment is still being read", () => {
+  const { state, readOnlyReason } = createPersonPreferences("loading").snapshot();
+  assert.equal(state, "loading");
+  assert.equal(readOnlyReason, READ_ONLY_REASONS.loading);
+});
+
 it("ignores late A reads after A to B to A, with no reused renderer cache", async () => {
   const w = world(); const pending = Promise.withResolvers<ReturnType<typeof fixtureSettingsDocument>>();
   w.read(() => pending.promise); const a = w.select("A"); a.close(); a.owner.clear();

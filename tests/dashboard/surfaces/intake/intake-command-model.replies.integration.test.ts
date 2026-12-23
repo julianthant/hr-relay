@@ -78,13 +78,13 @@ async function press(button: HTMLButtonElement): Promise<void> {
 }
 
 describe("Intake keeps keyboard focus on a useful place", () => {
-  it("moves focus to the announced status when Validate disables and its answer is lost", async () => {
+  it("moves focus to the announced status when Check rows disables and its answer is lost", async () => {
     const sent: IntakeRequest[] = [];
     const host = await mountWorkspace(clientFor(() => FIXTURE_INTAKE_MAPPING, command => {
       sent.push(command);
       throw new Error("synthetic lost reply");
     }));
-    const validate = buttonIn(host, "Validate");
+    const validate = buttonIn(host, "Check rows");
     await press(validate);
     const holder = statusOf(host);
     assert.equal(document.activeElement?.matches("[data-intake-status]"), true);
@@ -108,15 +108,15 @@ describe("Intake keeps keyboard focus on a useful place", () => {
       sent.push(command);
       throw new Error("synthetic lost reply");
     }));
-    const validate = buttonIn(host, "Validate");
+    const validate = buttonIn(host, "Check rows");
     await press(validate);
     const holder = statusOf(host);
     const receiptUrl = `http://intake.test/api/v1/intake/${FIXTURE_INTAKE_MAPPING.intakeSessionId}/commands/${sent[0].commandId}`;
     for (const count of [1, 2]) {
       await press(buttonIn(holder, "Check what happened"));
-      assert.match(holder.textContent ?? "", /Check from the original dashboard session/u);
-      assert.match(holder.textContent ?? "", /Checking never repeats the step/u);
-      assert.match(holder.textContent ?? "", /keep the step on hold and ask for help verifying it/u);
+      assert.match(holder.textContent ?? "", /May or may not be saved\./u);
+      assert.match(holder.textContent ?? "", /Check from the original session/u);
+      assert.match(holder.textContent ?? "", /before repeating it\. If you can’t, ask for help\./u);
       assert.doesNotMatch(holder.textContent ?? "", /Nothing was saved|Relay refused this step/u);
       assert.equal(validate.disabled, true);
       assert.equal(buttonIn(holder, "Check what happened").disabled, false);
@@ -127,13 +127,13 @@ describe("Intake keeps keyboard focus on a useful place", () => {
     await press(buttonIn(holder, "Check what happened"));
     assert.match(holder.textContent ?? "", /Relay refused this step/u);
     assert.match(holder.textContent ?? "", /Nothing was saved/u);
-    assert.doesNotMatch(holder.textContent ?? "", /Check what happened|ask for help verifying it/u);
+    assert.doesNotMatch(holder.textContent ?? "", /Check what happened|May or may not be saved/u);
     assert.equal(validate.disabled, false);
     assert.equal(sent.length, 1);
     assert.deepEqual(reads, [receiptUrl, receiptUrl, receiptUrl]);
   });
 
-  it("holds focus on the status while Validate waits, then returns it once the answer is confirmed", async () => {
+  it("holds focus on the status while Check rows waits, then returns it once the answer is confirmed", async () => {
     let session = FIXTURE_INTAKE_MAPPING;
     let release!: () => void;
     const host = await mountWorkspace(clientFor(() => session, command => new Promise(resolve => {
@@ -142,13 +142,13 @@ describe("Intake keeps keyboard focus on a useful place", () => {
         resolve(applied(command));
       };
     })));
-    const validate = buttonIn(host, "Validate");
+    const validate = buttonIn(host, "Check rows");
     await press(validate);
     assert.equal(document.activeElement?.matches("[data-intake-status]"), true);
     await act(async () => { release(); });
     await settle();
-    assert.equal(validate.textContent?.trim(), "Re-validate");
-    assert.equal(document.activeElement?.textContent?.trim(), "Re-validate");
+    assert.equal(validate.textContent?.trim(), "Check rows again");
+    assert.equal(document.activeElement?.textContent?.trim(), "Check rows again");
   });
 
   it("leaves focus where the operator moved it when a held answer arrives late", async () => {
@@ -156,7 +156,7 @@ describe("Intake keeps keyboard focus on a useful place", () => {
     const host = await mountWorkspace(clientFor(() => FIXTURE_INTAKE_MAPPING, command => new Promise(resolve => {
       release = () => resolve(refusal(command));
     })));
-    await press(buttonIn(host, "Validate"));
+    await press(buttonIn(host, "Check rows"));
     const holder = statusOf(host);
     assert.equal(document.activeElement?.matches("[data-intake-status]"), true);
     assert.match(holder.textContent ?? "", /Waiting for Relay to answer/u);
@@ -183,7 +183,7 @@ describe("Intake keeps keyboard focus on a useful place", () => {
       sent.push(command);
       return { state: "conflict", commandId: command.commandId, currentVersion: command.target.expectedVersion + 2, message: "Synthetic conflict." };
     }));
-    await press(buttonIn(host, "Re-validate"));
+    await press(buttonIn(host, "Check rows again"));
     assert.match(statusOf(host).textContent ?? "", /The session changed elsewhere/u);
     assert.equal(document.activeElement?.matches("[data-intake-status]"), true);
     await press(buttonIn(statusOf(host), "Details"));
@@ -195,14 +195,14 @@ describe("Intake keeps keyboard focus on a useful place", () => {
     assert.equal(reads.at(-1), reads[0]);
     assert.match(statusOf(host).textContent ?? "", /Reading the latest session/u);
     assert.equal(document.activeElement?.matches("[data-intake-status]"), true);
-    assert.equal(buttonIn(host, "Re-validate").disabled, true);
+    assert.equal(buttonIn(host, "Check rows again").disabled, true);
     if (moveFocus) buttonIn(host, "Close").focus();
     await act(async () => { release(); });
     await settle();
     assert.equal(sent.length, 1);
     assert.equal(reads.length, readsBefore + 1);
     assert.equal(statusOf(host).textContent, "");
-    assert.equal(buttonIn(host, "Re-validate").disabled, false);
+    assert.equal(buttonIn(host, "Check rows again").disabled, false);
     if (moveFocus) assert.equal(document.activeElement?.getAttribute("aria-label"), "Close");
     else {
       assert.equal(document.activeElement?.matches('[role="tab"][aria-selected="true"]'), true);

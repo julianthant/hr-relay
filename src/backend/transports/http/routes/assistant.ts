@@ -10,7 +10,7 @@ import type { DashboardApp } from "./api-types.js";
 import { operatorMutationIngressGuard, operatorOpaqueIngressGuard } from "./operator-mutation-ingress.js";
 import { AssistantAttachmentRefusal } from "../../../assistant/attachments.js";
 
-async function readInput(request: Request, maxBytes = 20_000): Promise<unknown> {
+async function readInput(request: Request, maxBytes = 40_000): Promise<unknown> {
   const reader = request.body?.getReader();
   if (reader === undefined) throw new Error("assistant-body-invalid");
   const chunks: Uint8Array[] = []; let size = 0;

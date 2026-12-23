@@ -23,7 +23,7 @@ function columnSavePresentation(phase: SpreadsheetDraft['phase'] | undefined, re
     readOnly: true,
     notice: <div data-column-save><FailureNotice className="mb-3" sentence={discard
       ? 'A newer saved version is available and your later edits are still unsaved.'
-      : 'The column save is unconfirmed. Back keeps it pending. Reload checks the saved version and keeps later edits.'}
+      : 'Column save unconfirmed.'}
       action={readOnly ? undefined : discard ? { label: 'Discard edits and open saved version', onClick: () => discard.setOpen(true) }
         : { label: 'Reload saved columns', onClick: onReload }} /></div>,
   };
@@ -52,7 +52,7 @@ function References({ onOpenRun }: { onOpenRun?: (runId: string, partitionDay: s
   const { tables, search, tagFilter } = useSheetFilter(sheets, openId, catalogSettled);
   const setup = mappingSetup(wiring, repair);
   const bank = tagFilter.groups.tags;
-  const readOnly = access.notice !== undefined;
+  const { readOnly } = access;
   const columnSave = columnSavePresentation(draft?.phase, readOnly, () => {
     focus.hold();
     resetBack();

@@ -20,7 +20,7 @@ it("loads the committed workflow facts for every served workflow", () => {
   const loaded = loadAssistantWorkflowFacts(resolve(import.meta.dirname, "../../../../.."), served());
   assert.equal(loaded.sha256, assistantWorkflowFacts(served()).sha256);
   assert.deepEqual(loaded.facts.map(({ id }) => id), [
-    "emergency-contact", "i9-check-start", "oath-signature", "onboarding", "person-lookup", "separations", "ucpath-check", "ucpath-transaction-lookup", "work-study",
+    "emergency-contact", "i9-check-start", "oath-signature", "onbase-lookup", "onboarding", "person-lookup", "separations", "ucpath-check", "ucpath-transaction-lookup", "work-study",
   ]);
 });
 
@@ -29,6 +29,7 @@ it.each([
   ["emergency-contact", "dashboard-upload", "unavailable"],
   ["onboarding", "dashboard-input", "unavailable"],
   ["work-study", "dashboard-input", "unavailable"],
+  ["onbase-lookup", "live-read", "check-run"],
   ["person-lookup", "live-read", "check-run"],
   ["ucpath-check", "live-read", "unavailable"],
   ["ucpath-transaction-lookup", "live-read", "check-run"],
@@ -45,6 +46,12 @@ it.each([
     operatorText: "", assertCurrent() {}, assertRetainedCurrent() {},
   }));
   assert.deepEqual(result, { summary: descriptor.summary ?? null, start, rerun });
+});
+
+it("publishes only employee ID input for OnBase lookup and excludes the import", () => {
+  const { facts } = loadAssistantWorkflowFacts(resolve(import.meta.dirname, "../../../../.."), served());
+  assert.deepEqual(facts.find(entry => entry.id === "onbase-lookup")?.input?.fields, ["emplId"]);
+  assert.equal(facts.some(entry => entry.id === "onbase"), false);
 });
 
 it("names the served workflow whose committed facts are stale", () => {

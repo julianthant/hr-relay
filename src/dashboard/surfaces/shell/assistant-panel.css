@@ -1,6 +1,5 @@
 #hub-panel-assistant .hub-plain:hover{background:var(--ds-surface-3);color:var(--ui-primary)}
 #hub-panel-assistant .hub-plain{border:0;background:transparent;border-radius:8px;text-align:left}
-#hub-panel-assistant .hub-icon:active{transform:translateY(1px)}
 #hub-panel-assistant{display:flex;flex-direction:column;overflow:visible}
 #hub-panel-assistant>.hub-panel-header>span:first-child{display:none}
 #hub-panel-assistant .hub-panel-title{min-width:0;font-size:14px;line-height:20px;display:flex;overflow:visible}
@@ -11,16 +10,12 @@
 #hub-panel-assistant .hub-message.operator{align-self:flex-end;max-width:88%;background:var(--ui-table)}
 #hub-panel-assistant .hub-assistant-line{display:flex;gap:9px;align-items:flex-start}
 
-#hub-panel-assistant .hub-footer-status{color:var(--ui-muted);font-size:11px;flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;line-height:18px}
-#hub-panel-assistant .hub-empty{padding:50px 16px;text-align:center;color:var(--ui-muted)}
-#hub-panel-assistant .hub-empty strong{display:block;color:var(--ui-primary);font-size:var(--ds-text-title);margin-bottom:7px}
 #hub-panel-assistant .hub-thread-wrap{position:relative;display:flex;flex:1;min-height:0}
 #hub-panel-assistant .hub-transcript>*{flex-shrink:0}
 #hub-panel-assistant .hub-scroll-bottom{position:absolute;bottom:12px;left:calc(50% - 16px);padding:0;border:1px solid var(--ui-stroke);border-radius:999px;background:var(--ui-panel);height:32px;width:32px;display:grid;place-items:center;box-shadow:0 2px 6px rgb(0 0 0 / .13)}
 #hub-panel-assistant .hub-scroll-bottom svg{width:16px;height:16px}
 #hub-panel-assistant .hub-sr-only{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
 #hub-panel-assistant .hub-caption{font-size:11px;color:var(--ui-muted)}
-#hub-panel-assistant .hub-caption{font-size:11px}
 #hub-panel-assistant .hub-chat-title>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #hub-panel-assistant>.hub-panel-content{overflow:visible}
 #hub-panel-assistant{transform-origin:bottom right}
@@ -35,7 +30,7 @@
 #hub-panel-assistant.hub-assistant-panel{left:auto;right:auto;bottom:auto;height:100%;max-height:none;max-width:100%}
 #hub-panel-assistant .hub-panel-title{flex:1;font-weight:500}
 #hub-panel-assistant button:disabled{cursor:default;opacity:.45}
-#hub-panel-assistant .hub-chat-title:disabled,#hub-panel-assistant .hub-header-actions button:disabled{opacity:1}
+#hub-panel-assistant .hub-chat-title:disabled{opacity:1}
 #hub-panel-assistant .hub-thread-wrap>.hub-transcript{width:100%}
 #hub-panel-assistant .hub-file-chip:enabled:hover{background:var(--ui-hover)}
 @keyframes hub-spin{to{transform:rotate(360deg)}}
@@ -55,18 +50,14 @@ html[data-motion=off] :is(#hub-panel-assistant,.hub-assistant-menu) *,html[data-
 #hub-panel-assistant .hub-assistant-line .hub-message{background:transparent;padding:0;max-width:100%;flex:1;min-width:0}
 
 #hub-panel-assistant strong{font-weight:500}
-/* Assistant mock: primary actions use the Start a run blue. */
 #hub-panel-assistant .hub-icon[aria-pressed=true]{background:var(--ui-hover);color:var(--ui-primary)}
 
-/* Floating panel: its own surface (stronger edge and the floating shadow) over Logs. */
 .hub-slot:has(#hub-panel-assistant){border-color:var(--ds-border);box-shadow:var(--ds-elev-3)}
-/* Header controls: a visible hover tint, the composer's focus ring, and a title aligned with the body column. */
 #hub-panel-assistant{--hub-tint-hover:color-mix(in srgb,var(--ui-primary) 12%,transparent);--hub-tint-press:color-mix(in srgb,var(--ui-primary) 18%,transparent)}
 #hub-panel-assistant .hub-chat-title{display:inline-flex;align-items:center;width:fit-content;max-width:calc(100% + 8px);min-height:28px;margin-left:-8px;padding:0 8px;border-radius:8px;font-weight:500;line-height:20px}
-#hub-panel-assistant .hub-chat-title:hover,#hub-panel-assistant .hub-icon:hover{background:var(--hub-tint-hover);color:var(--ui-primary)}
-#hub-panel-assistant .hub-chat-title:active,#hub-panel-assistant .hub-icon:active{background:var(--hub-tint-press);transform:none}
+#hub-panel-assistant .hub-chat-title:hover,#hub-panel-assistant .hub-icon:not(:disabled):hover{background:var(--hub-tint-hover);color:var(--ui-primary)}
+#hub-panel-assistant .hub-chat-title:active,#hub-panel-assistant .hub-icon:not(:disabled):active{background:var(--hub-tint-press);transform:none}
 #hub-panel-assistant>.hub-panel-header :is(button,a):focus-visible{outline:2px solid var(--ui-primary)!important;outline-offset:2px;background:var(--hub-tint-hover)!important;color:var(--ui-primary)!important}
-/* History rows: row actions overlay the row end on hover or focus instead of reserving width, so titles use the whole row. */
 .hub-slot .hub-chat-row{position:relative}
 .hub-slot .hub-chat-row .hub-icon{position:absolute;top:50%;translate:0 -50%;background:var(--ui-table)}
 .hub-slot .hub-chat-row .hub-icon:nth-of-type(2){right:29px}

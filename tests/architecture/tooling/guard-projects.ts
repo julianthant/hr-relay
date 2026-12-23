@@ -245,7 +245,7 @@ export const SAFETY_CRITICAL_FILES = [
   "src/backend/runtime/execution/run-executor.ts",
   "src/backend/runtime/execution/run-execution-outcome.ts",
   ...["run-execution-plan", "run-execution-task", "run-execution-walk", "run-claim-control", "run-execution-state", "run-interruption",
-    "run-plan-context", "run-plan-task", "run-walk-child", "run-walk-replay", "run-walk-state", "run-walk-transaction", "task-attempts", "task-evidence",
+    "run-plan-context", "run-plan-refresh", "run-plan-task", "run-prerequisite-hold", "run-walk-child", "run-walk-replay", "run-walk-state", "run-walk-transaction", "task-attempts", "task-evidence",
   ].map(file => `src/backend/runtime/execution/${file}.ts`),
   "src/backend/runtime/execution/run-execution-write.ts",
   "src/backend/runtime/execution/run-failure.ts",

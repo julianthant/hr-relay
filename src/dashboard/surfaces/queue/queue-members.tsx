@@ -7,6 +7,7 @@ import { UNAVAILABLE_WORKFLOW_LABEL, type QueueRecordMember } from "../../../mod
 import { StartedByLine } from "../run-detail/run-state-chips.js";
 import { plural } from "../shared/status/format.js";
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
+import { CutTitleButton } from "./queue-focus.js";
 import { LinkedRunChip, QueueAttemptSelector } from "./queue-chips.js";
 import { canViewAllMembers, queueMemberKey, queueMemberLines, queueMemberPresentation, queueMemberRollup, type QueueMemberLine } from "./queue-members-model.js";
 import { queueRowTitle, type OperationSurfaceWire, type QueueSurfaceWire } from "./queue-model.js";
@@ -62,10 +63,10 @@ function MemberLine({ line, workflowLabel, selectedRunId, selected, onSelect, on
     <td className="max-w-0 border-b border-[color:var(--ds-border-subtle)] px-[var(--ds-space-base)] py-[var(--ds-space-tight)]">
       <div className="flex min-w-0 items-center gap-[var(--ds-space-snug)]">
         <Icon aria-hidden className={view.iconClass} />
-        <BareButton type="button" title={view.buttonTitle} disabled={onSelect === undefined}
+        <CutTitleButton type="button" fullTitle={view.title} title={view.buttonTitle} disabled={onSelect === undefined}
           aria-label={view.accessibleName} aria-pressed={selected} onClick={event => { event.stopPropagation(); onSelect?.(); }}
           className={cn("min-w-0 truncate text-left text-[color:var(--ds-fg)]", dsFocus)}
-        >{view.title}</BareButton>
+        >{view.title}</CutTitleButton>
         {view.native !== undefined && view.native.item.attempts.length > 1 && <QueueAttemptSelector title={view.title}
           surface={view.native.surface} item={view.native.item} selectedRunId={String(view.native.surface.runId)} onSelect={onSelectRun} />}
       </div>

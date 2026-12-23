@@ -55,13 +55,10 @@ function renderChain(ports: ChainPorts, runIds: (step: Step) => string[], chain:
     for (const id of runIds(step)) {
       const record = ports.runs.read(id);
       if (record.state === "present") parts.push({ ...assistantSessionPart(record.run, caption(step.operation)),
-        meta: `Step ${String(step.ordinal)} of ${String(steps.length)} · ${caption(step.operation)}` });
+        meta: `Step ${String(step.ordinal)} of ${String(steps.length)}` });
     }
   }
-  if (includeNotice && failed !== undefined) {
-    const reason = failed.failureReason ?? "Stopped.";
-    parts.push(plain(`Step ${String(failed.ordinal)} ${caption(failed.operation)}: ${reason}`));
-  }
+  if (includeNotice && failed !== undefined) parts.push(plain(failed.failureReason ?? "Stopped."));
   return parts;
 }
 

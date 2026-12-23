@@ -4,6 +4,7 @@ import type { TaskId } from "../rules/identity/ids.js";
 export interface TaskErrorOptions {
   readonly subject?: string;
   readonly transient?: boolean;
+  readonly earlierWriteIntentId?: string;
   readonly cause?: unknown;
 }
 
@@ -12,6 +13,7 @@ export class TaskError<Code extends string = string> extends Error {
   readonly code: Code;
   readonly subject: string | undefined;
   readonly transient: boolean;
+  readonly earlierWriteIntentId: string | undefined;
 
   constructor(taskId: TaskId, code: Code, message: string, options: TaskErrorOptions = {}) {
     super(`[${taskId}] ${code}: ${message}`, { cause: options.cause });
@@ -20,6 +22,7 @@ export class TaskError<Code extends string = string> extends Error {
     this.code = code;
     this.subject = options.subject;
     this.transient = options.transient ?? false;
+    this.earlierWriteIntentId = options.earlierWriteIntentId;
   }
 }
 

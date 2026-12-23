@@ -32,18 +32,21 @@ const target = UcpathTerminationTargetSchema.parse({ emplId: "10800000", expecte
   effectiveDate: "06/11/2026", template: "UC_VOL_TERM", reasonCode: "Resign - No Reason Given", lastDateWorked: "06/10/2026",
   initiatorComments: "Synthetic held check" });
 const canonicalInput = defineCanonicalInput(UcpathTerminationTargetSchema, UcpathTerminationTargetSchema, [target]);
-const graph = flow(UcpathTerminationTargetSchema).transaction("submit-write", { dependsOn: [],
+const graph = (held: boolean) => flow(UcpathTerminationTargetSchema).transaction("submit-write", { dependsOn: [],
   prepare: { uses: UcpathStageTermination, bind: ({ input }) => input },
   commit: { uses: UcpathCreateTermination, bind: ({ input }) => input },
   dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 30_000,
+  ...(held ? { onAbsence: "stay-parked" as const } : {}),
 }).build({ schema: UcpathCreateTerminationOutputSchema, dependsOn: ["submit-write"], derive: ({ outputs }) => outputs["submit-write"].output });
-const descriptor = defineWorkflowDescriptor({ id: WorkflowIdSchema.parse("separations"), version: 1, contractFingerprint: "a".repeat(64),
+const descriptorOver = (held: boolean) => defineWorkflowDescriptor({ id: WorkflowIdSchema.parse("separations"), version: 1, contractFingerprint: "a".repeat(64),
   code: "sep", label: "Synthetic held check", icon: "ShieldCheck", category: "operations", canonicalInput, inputSubject: "eid",
   surface: { shape: "single" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS, surfaces: {}, details: [],
   identity: { matchKey: input => `eid:${input.emplId}` }, presentation: { title: () => "Synthetic held check" },
-  scenarios: ["parked-check/read"], flow: graph });
+  scenarios: ["parked-check/read"], flow: graph(held) });
+const descriptor = descriptorOver(false);
 
 type Stale = "run" | "worker" | "intent";
+type Earlier = Readonly<{ occurredAt?: string; source?: Readonly<{ kind: string }>; payload?: Readonly<Record<string, unknown>> }>;
 
 function parkedOccurrence(readBack: boolean) {
   const original = WriteIntentRecordSchema.parse(FIXTURE_PARKED_WRITE_INTENT);
@@ -69,14 +72,16 @@ function parkedOccurrence(readBack: boolean) {
   return { run, intent, attempt };
 }
 
-function parkedFixture({ readBack = false, stale }: { readBack?: boolean; stale?: Stale } = {}) {
+function parkedFixture({ readBack = false, held = false, stale, earlier, latestAt }: { readBack?: boolean; held?: boolean; stale?: Stale; earlier?: Earlier; latestAt?: string } = {}) {
   const { run, intent, attempt } = parkedOccurrence(readBack);
   const { runId, traceId, attempt: runAttempt } = run.envelope;
   const at = intent.updatedAt;
   const event = { schemaVersion: 1, eventId: uuidOf(9801), workflow: descriptor.id, scope: { kind: "run", runId },
-    occurredAt: at, recordedAt: at, retentionDate: at.slice(0, 10), source: { kind: "native" }, cursor: 7,
+    occurredAt: latestAt ?? at, recordedAt: at, retentionDate: at.slice(0, 10), source: { kind: "native" }, cursor: 7,
     payload: { kind: "write-parked", workflow: descriptor.id, runId, attempt: runAttempt, traceId, nodeId: "submit-write",
       writeIntentId: intent.writeIntentId, generation: intent.generation } };
+  const events = earlier === undefined ? [event]
+    : [{ ...event, eventId: uuidOf(9800), cursor: 6, ...earlier, payload: { ...event.payload, ...earlier.payload } }, event];
   const slot = WorkerSlotRecordSchema.parse({ workerId: "separations-worker-1", workflow: descriptor.id, ordinal: 1, poolIndex: 1,
     paused: false, retiredAt: null, createdAt: at, updatedAt: at });
   const worker: WorkerMemberView = { member: workerPoolMember(slot), lifetimeId: uuidOf(9802), version: 3,
@@ -98,9 +103,9 @@ function parkedFixture({ readBack = false, stale }: { readBack?: boolean; stale?
     } },
     workerMembers: () => live.workers,
     authorityIdentity: { installationId: uuidOf(9803), profileId: uuidOf(9804) },
-    timeline: { withReadSnapshot: <T>(read: () => T) => read(), highWaterMark: () => 7, page: () => read("run_evidence", live.evidence ? [event] : []) },
+    timeline: { withReadSnapshot: <T>(read: () => T) => read(), highWaterMark: () => 7, page: () => read("run_evidence", live.evidence ? events : []) },
     descriptors: { resolve: () => descriptor },
-    canonical: { descriptors: { resolve: () => descriptor }, database: { authority: {
+    canonical: { descriptors: { resolve: () => held ? descriptorOver(true) : descriptor }, database: { authority: {
       runs: { listByWorker: (id: string) => read("runs", live.rows.filter(row => runClaim(row)?.workerId === id)),
         get: () => read("runs", stale === "run" ? { ...run, version: run.version + 1 } : run) },
       writeIntents: { get: () => read("write_intents", stale === "intent" ? { ...intent, version: intent.version + 1 } : intent) },
@@ -114,7 +119,7 @@ function parkedFixture({ readBack = false, stale }: { readBack?: boolean; stale?
   return { run, runId, deps, live, worker, event, intent, source, history };
 }
 
-function parkedSection(options: { readBack?: boolean; stale?: Stale } = {}) {
+function parkedSection(options: Parameters<typeof parkedFixture>[0] = {}) {
   const { deps, runId, source, history } = parkedFixture(options);
   const tables = new Set<string>();
   const record = (table: string) => { tables.add(table); };
@@ -139,6 +144,7 @@ it("serves the held check with exact worker and occurrence bindings and retains 
     { via: "action", actionKey: "check-parked-write" },
     { via: "action", actionKey: "confirm-write-saved" },
     { via: "action", actionKey: "resolve-write-absent" },
+    { via: "action", actionKey: "fail-read-back" },
   ]);
   const held = payload.actions.find(action => action.key === "check-parked-write");
   assert.ok(held?.kind === "command" && held.command === "check-parked-write");
@@ -147,11 +153,38 @@ it("serves the held check with exact worker and occurrence bindings and retains 
   assert.equal(held.confirm?.body, "Submits nothing; the write stays parked.");
 });
 
+const EARLIER_PARK = "2026-06-01T08:00:00.000Z";
+
+it("offers every choice after the same save waits a second time", () => {
+  const payload = parkedSection({ earlier: { occurredAt: EARLIER_PARK } });
+  assert.equal(payload.native?.eventId, uuidOf(9801));
+  assert.ok(payload.check?.state === "available");
+  assert.deepEqual(payload.decision?.options.map(option => option.id), ["check-again", "saved", "not-saved", "mark-as-failed"]);
+});
+
+it.each([false, true])("offers no Not saved answer for a step whose absence stays parked with a failed read-back=%s", readBack => {
+  const payload = parkedSection({ held: true, readBack });
+  assert.equal(payload.actions.some(action => action.key === "resolve-write-absent"), false);
+  assert.deepEqual(payload.decision?.options.map(option => option.id), ["check-again", "saved", "mark-as-failed"]);
+});
+
+it.each([
+  ["a different node", { earlier: { payload: { nodeId: "other-write" } } }],
+  ["another run", { earlier: { payload: { runId: uuidOf(9810) } } }],
+  ["another attempt", { earlier: { payload: { attempt: 2 } } }],
+  ["another trace", { earlier: { payload: { traceId: "wf-090000-9999" } } }],
+  ["another workflow", { earlier: { payload: { workflow: "person-lookup" } } }],
+  ["an event Relay did not record", { earlier: { source: { kind: "imported" } } }],
+  ["a latest time that is not the recorded one", { earlier: {}, latestAt: EARLIER_PARK }],
+] as const)("refuses a repeated wait with %s", (_name, options) => {
+  assert.throws(() => parkedSection(options), /RUN_LOG_WRITE_NATIVE_IDENTITY_DUPLICATE/u);
+});
+
 it.each(["run", "worker", "intent"] as const)("withdraws the held check when the %s is stale", stale => {
   const payload = parkedSection({ stale });
   assert.deepEqual(payload.check, { state: "unavailable", code: "PARKED_CHECK_UNAVAILABLE" });
-  assert.deepEqual(payload.actions.map(action => action.key), ["recheck-write", "confirm-write-saved", "resolve-write-absent"]);
-  assert.deepEqual(payload.decision?.options.map(option => option.id), ["saved", "not-saved"]);
+  assert.deepEqual(payload.actions.map(action => action.key), ["recheck-write", "confirm-write-saved", "resolve-write-absent", "fail-read-back"]);
+  assert.deepEqual(payload.decision?.options.map(option => option.id), ["saved", "not-saved", "mark-as-failed"]);
 });
 
 it("binds read-back and confirmed absence to separate actions after a failed read-back", () => {

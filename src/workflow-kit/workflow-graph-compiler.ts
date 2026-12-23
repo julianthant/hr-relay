@@ -48,6 +48,7 @@ interface RuntimeFlowBuilder {
     commit: Readonly<{ uses: AnyCommitTaskContract; bind: (scope: unknown) => unknown }>;
     dryRun: "stop-after-prepare" | "unsupported";
     probePolicy: "always" | "retries-and-recovery-only";
+    onAbsence?: "stay-parked";
     probeToFenceMaxMs: number;
     retryBeforeFence?: RetryPolicy;
   }>): RuntimeFlowBuilder;
@@ -92,6 +93,7 @@ function emitTransaction(builder: RuntimeFlowBuilder, entry: TransactionEntry<st
     commit: { uses: entry.commitContract, bind: entry.commitBind },
     dryRun: entry.dryRun,
     probePolicy: entry.probePolicy,
+    ...(entry.onAbsence === undefined ? {} : { onAbsence: entry.onAbsence }),
     probeToFenceMaxMs: entry.probeToFenceMaxMs,
     ...(entry.retryBeforeFence === undefined ? {} : { retryBeforeFence: entry.retryBeforeFence }),
   });

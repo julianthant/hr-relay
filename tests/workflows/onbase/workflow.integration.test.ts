@@ -136,7 +136,7 @@ function repeatImport(fixture: Awaited<ReturnType<typeof runOnbase>>, base: Reco
 }
 
 async function seedCompetingImport(fixture: Awaited<ReturnType<typeof runOnbase>>, original: ParkedImport,
-  kind: typeof competingKinds[number], sourcePage: number) {
+  kind: typeof competingKinds[number], { sourcePage, unreadableFor }: { sourcePage: number; unreadableFor?: string }) {
   const { bytes, clock, database, execution } = fixture;
   const { runCheckpoints, writeIntents, writeAttempts } = database.authority;
   const source = runCheckpoints.listByRunAttempt(original.workflowId, original.itemId, original.runId, original.runAttempt)
@@ -144,7 +144,7 @@ async function seedCompetingImport(fixture: Awaited<ReturnType<typeof runOnbase>
   assert.ok(source);
   const originalTarget = OnbaseTargetSchema.parse(source.output.value);
   const page = await extractOnbasePage(bytes, sourcePage);
-  const target = OnbaseTargetSchema.parse({ ...originalTarget, sourcePage,
+  const target = OnbaseTargetSchema.parse({ ...originalTarget, sourcePage, ucpathId: unreadableFor ?? originalTarget.ucpathId,
     document: { ...originalTarget.document, sha256: "f".repeat(64) }, pageSha256: createHash("sha256").update(page).digest("hex") });
   const now = clock.now().toISOString();
   const owner = execution.start(onbaseModule.descriptor, OnbaseInputSchema.parse({
@@ -171,19 +171,19 @@ async function seedCompetingImport(fixture: Awaited<ReturnType<typeof runOnbase>
   assert.equal(fenceWriteFixture(database, { intent, attempt }).state, "fenced");
   const { operationSources: _sources, observationOrigins: _origins, ...checkpoint } = source;
   assert.equal(runCheckpoints.insert({ ...checkpoint, runId, itemId, attempt: runAttempt, writtenAt: now,
-    output: { schemaHash: source.output.schemaHash, value: target } }).state, "inserted");
+    output: { schemaHash: unreadableFor === undefined ? source.output.schemaHash : "e".repeat(64), value: target } }).state, "inserted");
   releaseSeededWriteOwners(database, now);
   const other = writeIntents.get(base.writeIntentId);
   assert.ok(other?.status === "parked");
   return other;
 }
 
-async function recheckOnbaseImport(kind: typeof competingKinds[number], sourcePage: number) {
+async function recheckOnbaseImport(kind: typeof competingKinds[number], sourcePage: number, unreadableFor?: string) {
   const fixture = await runOnbase("lost-acknowledgement");
   const { actions, clock, database, execution, intents, run } = fixture;
   const [original] = intents;
   assert.ok(run?.lifecycle.state === "parked-write" && original?.status === "parked");
-  const other = await seedCompetingImport(fixture, original, kind, sourcePage);
+  const other = await seedCompetingImport(fixture, original, kind, { sourcePage, ...(unreadableFor === undefined ? {} : { unreadableFor }) });
   const { writeIntents, writeAttempts } = database.authority;
   const otherAttempts = writeAttempts.listByIntent(other.writeIntentId);
   const actionsBefore = actions.length;
@@ -216,6 +216,21 @@ it.each(competingKinds)("settles a saved PDF when another unresolved OnBase %s t
   assert.equal(outcome?.state, "done");
   assert.equal(intent?.status, "committed");
   assert.equal(publication?.ledger.proofSource, "operator-attestation");
+});
+
+it("settles Saved when the original import ties an unreadable repeat to another employee", async () => {
+  const { outcome, intent, publication } = await recheckOnbaseImport("authorized repeat", 2, "10000002");
+  assert.equal(outcome?.state, "done");
+  assert.equal(intent?.status, "committed");
+  assert.equal(publication?.ledger.proofSource, "operator-attestation");
+});
+
+it("refuses Saved when the original import ties an unreadable repeat to the same employee", async () => {
+  const { outcome, intent, publication } = await recheckOnbaseImport("authorized repeat", 2, ONBASE_EXAMPLE_PROOF.ucpathId);
+  assert.equal(outcome?.state, "parked-write");
+  assert.ok(intent?.status === "parked");
+  assert.equal(intent.message, "Relay could not identify the PDF page of another unresolved OnBase import. The write stays parked.");
+  assert.equal(publication, undefined);
 });
 
 it("shows a dry run whose page OnBase already holds as done and already filed in Logs", async () => {

@@ -47,6 +47,7 @@ describe("Person Lookup task implementations", () => {
         "ocr/read-approved-snapshot",
 
         "onbase/match-import",
+        "onbase/read-documents",
         "onbase/read-source-page",
         "onbase/stage-import",
         "onbase/upload-import",

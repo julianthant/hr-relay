@@ -10,9 +10,9 @@ import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.
 import { resolveDelegationEvidenceOutput } from "../../../models/run/result.js";
 import { lifecycleCommandId, RunLifecycleRefusedError } from "../../runs/lifecycle/run-record-service.js";
 import { WorkerSessionClosureUnprovedError } from "../workers/worker-sessions.js";
-import { DelegationPendingSchema, resolveExecutableChildOutput } from "./durable-child-executor.js";
+import { resolveExecutableChildOutput } from "./durable-child-executor.js";
 import type { ChildRunRuntimeNode } from "./run-execution-contract.js";
-import { RunAbandonedError, RunExecutionOutcomeSchema } from "./run-execution-outcome.js";
+import { DelegationPendingSchema, RunAbandonedError, RunExecutionOutcomeSchema } from "./run-execution-outcome.js";
 import type { Walk, Entry } from "./run-walk-state.js";
 
 function childSourceEvidence(walk: Walk, node: ChildRunRuntimeNode) {

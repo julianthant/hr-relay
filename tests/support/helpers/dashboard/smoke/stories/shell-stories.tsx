@@ -1,6 +1,9 @@
 import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
-import { EmptyState, FailureNotice, Notice, Panel, PanelBody, Switch } from "../../../../../../src/dashboard/ds/ui.js";
+import { EmptyState, FailureNotice, Notice, PageHeading, Panel, PanelBody, ReadOnlyTag, Switch } from "../../../../../../src/dashboard/ds/ui.js";
+import { deletionNoticeText } from "../../../../../../src/dashboard/app/deletion-notice-model.js";
+import { PageTagContext } from "../../../../../../src/dashboard/ds/primitives/page-notice-model.js";
+import "../../../../../../src/dashboard/surfaces/shared/codex-text.css";
 import { QueueSkeleton } from "../../../../../../src/dashboard/surfaces/shared/loading/loading.js";
 import { KeptDayMark } from "../../../../../../src/dashboard/app/workspace-queue-column.js";
 import { QueueHeader } from "../../../../../../src/dashboard/surfaces/queue/queue-header.js";
@@ -45,7 +48,7 @@ const BANNER = {
     render: () => <StoryFrame><LateNotice sticky tone="warning" title="Person Lookup has no worker. Open Sessions." /></StoryFrame> },
 } satisfies Record<Banner, Story>;
 
-type QueueSlot = "failed" | "loading" | "invalid-date" | "no-workflows" | "workflow-unavailable";
+type QueueSlot = "failed" | "deletion-withdrawn" | "loading" | "invalid-date" | "no-workflows" | "workflow-unavailable";
 const slot = (title: string, body: () => React.ReactNode, extra: Partial<Story> = {}): Story => ({ title,
   render: () => <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns"><div className="dashboard-queue-column">
     <h1 className="sr-only">Person Lookup queue</h1>{body()}</div><div className="dashboard-log-column" /></div></main></StoryFrame>, ...extra });
@@ -53,9 +56,11 @@ const emptyPanel = (title: string, description: string) => <Panel className="min
 const QUEUE_SLOT = {
   failed: slot("The queue could not be loaded", () => <Panel className="min-h-0"><PanelBody className="grid place-items-center p-[var(--ds-space-page)]">
     <FailureNotice sentence="Couldn't load the queue." action={{ label: "Retry", onClick: noop }} /></PanelBody></Panel>, { ready: 'text="Couldn\'t load the queue."' }),
+  "deletion-withdrawn": slot("An account deletion that did not finish", () => <Panel className="min-h-0"><PanelBody className="p-[var(--ds-space-page)]">
+    <FailureNotice {...deletionNoticeText({ noticeId: "00000000-0000-4000-8000-000000000001", reason: "storage-full", assistant: "unconfirmed" })} onDismiss={noop} /></PanelBody></Panel>, { ready: 'text="Account not deleted: disk full."' }),
   loading: slot("The queue loading", () => <QueueSkeleton />, { slowFetch: { region: '[aria-label="Queue"]' } }),
   "invalid-date": slot("A date that is not a date", () => emptyPanel("Choose a valid date", "Enter a date as month, day and year.")),
-  "no-workflows": slot("A server with no workflows", () => emptyPanel("No workflows available", "This server serves no workflows. Check Settings for availability.")),
+  "no-workflows": slot("A server with no workflows", () => emptyPanel("No workflows available", "Check Settings.")),
   "workflow-unavailable": slot("A workflow this build does not serve", () => emptyPanel("Workflow unavailable", "Workflow person-lookup is not served by this build.")),
 } satisfies Record<QueueSlot, Story>;
 
@@ -72,10 +77,11 @@ const RAIL = {
   "start-focus": rail("The sidebar with keyboard focus on a workflow's Start run +", SHELL_STORY_COUNTS_IDLE, false, page => page.locator(".workflow-rail-start").first().focus()),
 } satisfies Record<RailState, Story>;
 
-type HeaderState = "kept-day" | "closed" | "options-open" | "options-changed" | "options-changed-open";
-const header = (title: string, changed: boolean, play?: Story["play"], { ready, dayMark }: { ready?: string; dayMark?: ReactNode } = {}): Story => ({
+type HeaderState = "read-only" | "read-only-explorer" | "kept-day" | "closed" | "options-open" | "options-changed" | "options-changed-open";
+const header = (title: string, changed: boolean, play?: Story["play"], { ready, dayMark, tag }: { ready?: string; dayMark?: ReactNode; tag?: ReactNode } = {}): Story => ({
   title, ready: ready ?? '[aria-label="Queue header"]', ...(play === undefined ? {} : { play }),
-  render: () => <StoryFrame><QueueHeader title="Person Lookup" ask={<AssistantLauncher />} startId="story-start-run" onStartRun={noop} days={{ day: changed ? "2026-10-29" : "2026-10-30", today: "2026-10-30", onDay: noop }}
+  render: () => <StoryFrame><QueueHeader title="Person Lookup" tag={tag} ask={<AssistantLauncher />} startId="story-start-run" onStartRun={noop}
+    days={{ day: changed ? "2026-10-29" : "2026-10-30", today: "2026-10-30", onDay: noop }}
     options={{ sort: changed ? "oldest" : "attention", order: changed ? "oldest" : "newest", onSort: noop, active: changed ? ["failed"] : ["all"], counts: [], onFilter: noop }} {...(dayMark === undefined ? {} : { dayMark })} /></StoryFrame> });
 const openOptions: Story["play"] = async page => {
   await page.getByRole("button", { name: /^Options/ }).press("Enter");
@@ -83,6 +89,10 @@ const openOptions: Story["play"] = async page => {
   await page.keyboard.press("End");
 };
 const HEADER = {
+  "read-only": header("The queue header in a sample, the tag open from the keyboard", false,
+    async page => { await page.getByLabel("Read-only").focus(); }, { ready: '[role="tooltip"]', tag: <ReadOnlyTag /> }),
+  "read-only-explorer": { title: "The Explorer heading in a sample", ready: '[aria-label="Read-only"]',
+    render: () => <StoryFrame><div className="codex-text"><PageTagContext.Provider value={<ReadOnlyTag />}><PageHeading title="Explorer" /></PageTagContext.Provider></div></StoryFrame> },
   "kept-day": header("The queue header over a kept day, the spinner beside Options once the read is slow", false, undefined, { ready: '[data-queue-stale] [role="status"]', dayMark: <KeptDayMark /> }),
   closed: header("The queue header with Options closed", false),
   "options-open": header("The Options menu open: Date, Sort by, Status, Attention first, Reset", false, openOptions),

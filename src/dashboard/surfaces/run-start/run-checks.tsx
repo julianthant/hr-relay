@@ -1,6 +1,6 @@
 import { useContext } from "react";
 import { Check, CircleAlert, TriangleAlert } from "lucide-react";
-import { Button, Spinner } from "../../ds/ui.js";
+import { Button, ReadOnlyTag, Spinner } from "../../ds/ui.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
@@ -21,12 +21,12 @@ function UnavailableChecks({ message, onRecheck }: { message: string; onRecheck:
 }
 
 function ChecksStatus({ checks, problems }: { checks: RunChecksState; problems: readonly RunCheckRow[] }) {
-  const cls = checks.state === "checking" ? STATUS : checks.state === "sample-read-only" ? "basis-full text-body text-ui-secondary" : "sr-only";
-  return <span role="status" className={cls}>
+  const cls = checks.state === "checking" ? STATUS : checks.state === "sample-read-only" ? "mr-auto" : "sr-only";
+  return <div role="status" className={cls}>
     {checks.state === "checking" && <><span aria-hidden><Spinner label="Checking" className={dsIcon.md} /></span><span className="sr-only">Checking</span></>}
-    {checks.state === "sample-read-only" && checks.message}
+    {checks.state === "sample-read-only" && <ReadOnlyTag />}
     {checks.state === "ready" && (failedCheckSentence(checks) ?? (problems.length === 0 ? "All checks passed" : `${problems.length} ${problems.length === 1 ? "warning" : "warnings"}`))}
-  </span>;
+  </div>;
 }
 
 export function RunChecksStage({ checks, onFix, onRecheck }: { checks: RunChecksState; onFix: (item: RunCheckRow) => void; onRecheck: (() => void) | null }) {

@@ -9,8 +9,8 @@ import type { SessionCore } from "./onboarding-session-model.js";
 
 export const DASHBOARD_READ_FAILED = ErrorCodeSchema.parse(createErrorCatalogFailure("DASHBOARD_READ_FAILED", {}).code);
 
-type ProfileAccountDeletion = { state: "idle" } | { state: "deleting" } | { state: "uncertain"; reason?: "pending" | "incomplete" }
-  | { state: "refused"; code: Extract<PublicProfileState, { state: "refused" | "error" }>["code"] };
+type ProfileAccountDeletion = { state: "idle" } | { state: "deleting" } | { state: "uncertain"; reason?: "pending" | "incomplete"; recorded?: true }
+  | { state: "refused"; code: Extract<PublicProfileState, { state: "refused" | "error" }>["code"]; recorded?: true | "unknown" };
 type ActiveProfile = Extract<PublicProfileState, { state: "active" }>;
 
 export async function runExclusive<T>({ watch, generation, busy }: SessionCore, work: (current: () => boolean) => Promise<T>): Promise<T> {
@@ -55,8 +55,8 @@ export function useProfileAccountActions(core: SessionCore, active: ActiveProfil
               else core.fail();
             });
           }
-          else if (failedState(value)) publish({ state: "refused", code: value.code });
-          else if (value.state === "cancelling") publish({ state: "uncertain", reason: "pending" });
+          else if (failedState(value)) publish({ state: "refused", code: value.code, ...(value.deletionRecorded && { recorded: value.deletionRecorded }) });
+          else if (value.state === "cancelling") publish({ state: "uncertain", reason: "pending", ...(value.deletionRecorded && { recorded: true }) });
           else if (value.state === "signed-out" && value.logoutIncomplete) publish({ state: "uncertain", reason: "incomplete" });
           else publish({ state: "uncertain" });
         } catch { if (current()) publish({ state: "uncertain" }); }

@@ -61,6 +61,6 @@ export function EnvironmentLabel({ children }: { children?: ReactNode }) {
   const client = useDashboardClient();
   const store = useMemo(() => new EnvironmentStore(signal => client.environment(signal)), [client]);
   const environment = useSyncExternalStore(store.subscribe, store.snapshot);
-  const access = environment.state !== "loaded" ? "unavailable" : "scenario" in environment.value ? "sample" : "installed";
+  const access = environment.state === "failed" ? "unavailable" : environment.state === "loading" ? "loading" : "scenario" in environment.value ? "sample" : "installed";
   return <DashboardAccessContext.Provider value={access}><RuntimeLabel environment={environment} retry={store.retry} />{children}</DashboardAccessContext.Provider>;
 }

@@ -1,9 +1,11 @@
 import { ERROR_CATALOG } from '../../../models/failures/error-catalog.js';
 import { ASSISTANT_FAILURES, ASSISTANT_MODEL_COMMAND } from '../../../models/dashboard/assistant.js';
 import type {
-  AssistantApprovalMode, AssistantFailureCode, AssistantM1ConversationWire, AssistantReplyPart, AssistantScreen, AssistantSessionView, AssistantTurnQueue,
+  AssistantApprovalMode, AssistantFailureCode, AssistantM1ConversationWire, AssistantReplyPart,
+  AssistantScreen, AssistantSessionView, AssistantTurnQueue, AssistantWorksheetScope,
 } from '../../../models/dashboard/assistant.js';
 import type { AssistantOrigin } from './assistant-origin-model.js';
+import type { ReplyProposal } from './assistant-reply-parts-model.js';
 
 export type AssistantHistoryState = 'loading' | 'failed' | 'notice' | 'ready';
 export function assistantHistoryState(loading: boolean, notice: string | undefined): AssistantHistoryState {
@@ -25,6 +27,7 @@ export interface AssistantMessage {
   readonly role: 'operator' | 'assistant';
   readonly text: string;
   readonly parts?: readonly AssistantReplyPart[];
+  readonly proposal?: ReplyProposal;
   readonly sources?: readonly AssistantSource[];
   readonly code?: AssistantFailureCode;
   readonly attachments?: readonly { readonly id: string; readonly name: string }[];
@@ -34,7 +37,8 @@ export interface AssistantMessage {
 export type AssistantTurn =
   | { readonly state: 'idle' }
   | { readonly state: 'waiting' | 'failed' | 'cancelled' | 'unknown'; readonly requestId: number; readonly prompt: string; readonly staged?: readonly string[]; readonly approvalMode?: AssistantApprovalMode;
-      readonly messageId?: string; readonly screen?: AssistantScreen; readonly subjectRef?: string; readonly origin?: AssistantOrigin };
+      readonly messageId?: string; readonly screen?: AssistantScreen; readonly subjectRef?: string; readonly origin?: AssistantOrigin;
+      readonly worksheet?: AssistantWorksheetScope };
 
 export interface AssistantState {
   readonly draft: string;
@@ -52,7 +56,7 @@ export type AssistantAction =
   | { readonly type: 'edit'; readonly value: string }
   | { readonly type: 'send'; readonly attachments?: readonly { readonly id: string; readonly name: string }[]; readonly staged?: readonly string[];
       readonly messageId?: string; readonly approvalMode?: AssistantApprovalMode; readonly screen?: AssistantScreen;
-      readonly subjectRef?: string; readonly origin?: AssistantOrigin }
+      readonly subjectRef?: string; readonly origin?: AssistantOrigin; readonly worksheet?: AssistantWorksheetScope }
   | { readonly type: 'retry' | 'cancel' | 'new-chat' }
   | { readonly type: 'settle'; readonly requestId: number; readonly message: AssistantMessage }
   | { readonly type: 'fail' | 'uncertain'; readonly requestId: number };
@@ -76,7 +80,7 @@ function sendTurn(state: AssistantState, action: Extract<AssistantAction, { type
   const turn = state.turn;
   if (!state.draft.trim() || turn.state === 'waiting' || turn.state === 'unknown') return state;
   const requestId = state.sequence + 1;
-  const { attachments, staged, messageId, approvalMode, screen, subjectRef, origin } = action;
+  const { attachments, staged, messageId, approvalMode, screen, subjectRef, origin, worksheet } = action;
   return {
     ...state, sequence: requestId,
     messages: [...state.messages, {
@@ -88,7 +92,7 @@ function sendTurn(state: AssistantState, action: Extract<AssistantAction, { type
       state: 'waiting', requestId, prompt: state.draft, ...(staged?.length ? { staged } : {}),
       ...(messageId === undefined ? {} : { messageId }), ...(approvalMode === undefined ? {} : { approvalMode }),
       ...(screen === undefined ? {} : { screen }), ...(subjectRef === undefined ? {} : { subjectRef }),
-      ...(origin === undefined ? {} : { origin }),
+      ...(origin === undefined ? {} : { origin }), ...(worksheet === undefined ? {} : { worksheet }),
     },
   };
 }

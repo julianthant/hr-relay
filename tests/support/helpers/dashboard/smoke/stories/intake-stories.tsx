@@ -54,21 +54,21 @@ const RESOURCE = {
 const SESSION = {
   mapping: of(MAPPING, "A file being mapped"),
   validated: of(VALIDATED, "A file validated, rejections to review"),
-  enqueued: of(intakeSession("manifest"), "A file that already became runs", { then: page => tab(page, "Manifest") }),
+  enqueued: of(intakeSession("manifest"), "A file that already became runs", { then: page => tab(page, "Plan") }),
   discarded: of(intakeSession("validated", { state: "discarded" }), "A session discarded"),
 } satisfies Record<SessionState, Story>;
 
 const TAB = {
   mapping: of(MAPPING, "Mapping tab", { then: page => tab(page, "Mapping") }),
   review: of(VALIDATED, "Review tab, rejections listed", { then: page => tab(page, "Review") }),
-  manifest: of(VALIDATED, "Manifest tab before any run", { then: page => tab(page, "Manifest") }),
+  manifest: of(VALIDATED, "Manifest tab before any run", { then: page => tab(page, "Plan") }),
   rerun: of(VALIDATED, "Rerun diff tab", { then: page => tab(page, "Rerun diff") }),
 } satisfies Record<IntakeTab, Story>;
 
 const MANIFEST = {
-  unavailable: of(intakeSession("mapping", { reservedManifestId: undefined }), "A manifest the session never reserved", { then: page => tab(page, "Manifest") }),
-  reserved: of(VALIDATED, "A manifest reserved and not yet written", { then: page => tab(page, "Manifest") }),
-  terminal: of(intakeSession("manifest"), "A manifest written", { then: page => tab(page, "Manifest") }),
+  unavailable: of(intakeSession("mapping", { reservedManifestId: undefined }), "A manifest the session never reserved", { then: page => tab(page, "Plan") }),
+  reserved: of(VALIDATED, "A manifest reserved and not yet written", { then: page => tab(page, "Plan") }),
+  terminal: of(intakeSession("manifest"), "A manifest written", { then: page => tab(page, "Plan") }),
 } satisfies Record<ManifestStage["kind"], Story>;
 
 const RERUN = {
@@ -80,7 +80,7 @@ const RERUN = {
 const answer = (reply: object) => async (request: unknown) =>
   CommandResultSchema.parse({ ...reply, commandId: DashboardCommandRequestSchema.parse(request).commandId });
 const COMMAND = "3a000000-0000-4000-8000-0000000000bb";
-const validate = (title: string, extra: Partial<DashboardClient>): Story => scene(title, () => served(VALIDATED, extra), VALIDATED.intakeSessionId, { then: page => press(page, "Re-validate") });
+const validate = (title: string, extra: Partial<DashboardClient>): Story => scene(title, () => served(VALIDATED, extra), VALIDATED.intakeSessionId, { then: page => press(page, "Check rows again") });
 const refusedBeforeSending = new DashboardClientError({ kind: "http", status: 403, code: "OPERATOR_MUTATION_ORIGIN_REFUSED", message: "refused" });
 const conflict = (title: string, then: (page: Page) => Promise<void>, failReload = false): Story => scene(title, () => {
   let session = VALIDATED;
@@ -97,21 +97,21 @@ const conflict = (title: string, then: (page: Page) => Promise<void>, failReload
 }, VALIDATED.intakeSessionId, { then });
 
 const PROBLEM = {
-  rejected: validate("Validate refused by the server", { executeCommand: answer({ state: "rejected", code: "invalid-state", message: "The session cannot be validated now." }) }),
-  "confirmation-required": validate("Validate asking for confirmation", {
+  rejected: validate("Check rows refused by the server", { executeCommand: answer({ state: "rejected", code: "invalid-state", message: "The session cannot be validated now." }) }),
+  "confirmation-required": validate("Check rows asking for confirmation", {
     executeCommand: answer({ state: "confirmation-required", warningDigest: "a".repeat(64), message: "Confirm the repeat warning." }),
   }),
-  conflict: conflict("Validate on a session that changed", page => press(page, "Re-validate")),
-  "not-sent": validate("Validate the dashboard refused to send", { executeCommand: async () => { throw refusedBeforeSending; } }),
-  "lost-reply": validate("Validate whose answer never arrived", { executeCommand: async () => { throw new Error("offline"); } }),
-  unverified: validate("Validate answered for a different step", {
+  conflict: conflict("Check rows on a session that changed", page => press(page, "Check rows again")),
+  "not-sent": validate("Check rows the dashboard refused to send", { executeCommand: async () => { throw refusedBeforeSending; } }),
+  "lost-reply": validate("Check rows whose answer never arrived", { executeCommand: async () => { throw new Error("offline"); } }),
+  unverified: validate("Check rows answered for a different step", {
     executeCommand: async () => CommandResultSchema.parse({ state: "rejected", commandId: COMMAND, code: "invalid-state", message: "Other step." }),
   }),
 } satisfies Record<CommandProblem["kind"], Story>;
 
 const RELOAD = {
   failed: conflict("Reload could not read the latest session", async page => {
-    await press(page, "Re-validate");
+    await press(page, "Check rows again");
     await press(page, "Reload the session");
     await page.getByRole("button", { name: "Retry reading the session" }).waitFor();
   }, true),
@@ -139,7 +139,7 @@ const driven = (command: IntakeCommand, extra: Partial<DashboardClient>): Story 
 const rejected = (command: IntakeCommand): Story => driven(command, { executeCommand: answer({ state: "rejected", code: "invalid-state", message: "The session cannot take that now." }) });
 const waiting = (command: IntakeCommand): Story => driven(command, { executeCommand: never });
 const PENDING = {
-  validate: validate("Validate sent, waiting on the answer", { executeCommand: never }),
+  validate: validate("Check rows sent, waiting on the answer", { executeCommand: never }),
   "confirm-intake-mapping": waiting("confirm-intake-mapping"), "correct-intake-row": waiting("correct-intake-row"), "exclude-intake-row": waiting("exclude-intake-row"),
   "inspect-intake": waiting("inspect-intake"), "enqueue-intake-manifest": waiting("enqueue-intake-manifest"),
 } satisfies Record<IntakeCommand | "validate", Story>;

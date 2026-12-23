@@ -14,8 +14,8 @@ import {
   WRITE_FIXTURE_EID, WRITE_FIXTURE_WORKFLOW_ID, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_RUN_ID,
   WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_FINGERPRINT, WriteFixtureProbe, WriteFixturePrepare, WriteFixtureCommit, WriteFixtureSaveCommit, WRITE_FIXTURE_NOW,
 } from "./write-sequencer-contracts.js";
-const WriteFixtureInput = z.strictObject({ eid: EidSchema });
-const WriteFixtureCanonicalInput = defineCanonicalInput(WriteFixtureInput, z.strictObject({ eid: EidSchema }), [{ eid: WRITE_FIXTURE_EID }]);
+export const WriteFixtureInput = z.strictObject({ eid: EidSchema });
+export const WriteFixtureCanonicalInput = defineCanonicalInput(WriteFixtureInput, z.strictObject({ eid: EidSchema }), [{ eid: WRITE_FIXTURE_EID }]);
 interface FixtureDescriptorOptions {
   readonly contractFingerprint?: string;
   readonly version?: number;
@@ -79,7 +79,7 @@ function buildDescriptor(
     : options.traversal === true ? defineWorkflowDescriptor({ ...definition, flow: traversalFlow() })
     : defineWorkflowDescriptor({ ...definition, flow: fixtureFlow() });
 }
-function descriptorMetadata<Input>(options: FixtureDescriptorOptions, canonicalInput: Input) {
+export function descriptorMetadata<Input>(options: FixtureDescriptorOptions, canonicalInput: Input) {
   return {
     id: WRITE_FIXTURE_WORKFLOW_ID,
     version: options.version ?? 1,

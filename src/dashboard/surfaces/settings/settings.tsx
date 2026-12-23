@@ -2,8 +2,8 @@ import { CURRENT_FISCAL_TARGET, runCheckForTarget } from "./preflight/preflight-
 import { CHECK_COPY } from "./preflight/preflight-check-copy.js";
 import { useMemo, useRef, type ReactNode } from "react";
 import type { SettingsExitGuard } from "../../app/navigation/navigation-model.js";
-import { PageNoticeContext } from "../../ds/primitives/page-notice-model.js";
-import { Banner, DelayedSpinner, DsBodyScope, Notice, TakeoverFrame } from "../../ds/ui.js";
+import { PageNoticeContext, PageTagContext } from "../../ds/primitives/page-notice-model.js";
+import { Banner, DelayedSpinner, DsBodyScope, Notice, ReadOnlyTag, TakeoverFrame } from "../../ds/ui.js";
 import { dsSurface } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import type { EditableSettingsWire } from "../../../models/dashboard/settings-editor.js";
@@ -13,7 +13,7 @@ import "./settings-data.css";
 import "./hub-settings.css";
 import { settingsSearchIndex } from "./navigation/settings-search-model.js";
 import { SettingsSearchTargetContext } from "./navigation/settings-search-target-model.js";
-import { useExitGuard, useSectionArrival, useSettingsAccessNotice } from "./settings-page-model.js";
+import { useExitGuard, useSectionArrival, useSettingsAccess } from "./settings-page-model.js";
 import type { AccountPage } from "./account/account-settings.js";
 import { SETTINGS_DATA_SECTION_IDS, buildSettingsNav, resolveSettingsSection } from "./settings-model.js";
 import { DiscardDialog, SettingsBody, SettingsNav, SettingsNavHeader } from "./settings-panels.js";
@@ -66,8 +66,8 @@ function openedCheck(backToRun: boolean, requestedTarget: string | undefined) {
   return { hold: check !== undefined, name: check === undefined ? undefined : CHECK_COPY[check]?.name };
 }
 
-function accessNotice(access: ReturnType<typeof useSettingsAccessNotice>) {
-  return access.id === undefined ? undefined : <div id={access.id}><Banner tone="info" title={access.title}>{access.description}</Banner></div>;
+function accessNotice(access: ReturnType<typeof useSettingsAccess>) {
+  return access.id === undefined ? undefined : <div id={access.id}><Banner tone="info" title={access.title} /></div>;
 }
 
 function SettingsNotices({ checkName, missingTarget }: { checkName: string | undefined; missingTarget: boolean }) {
@@ -104,7 +104,7 @@ export function SettingsPage(page: SettingsPageProps) {
   const settingsDocument = editor.editor.state === "loaded" ? editor.editor.document : undefined;
   const groups = useMemo(() => buildSettingsNav(settingsDocument), [settingsDocument]);
   const { resolution, activeId } = settingsDestination(groups, section);
-  const access = useSettingsAccessNotice(activeId);
+  const access = useSettingsAccess(activeId);
   const isDataSection = settingsDataSection(activeId, page.dataContent);
   const index = useMemo(() => settingsSearchIndex(groups, settingsDocument), [groups, settingsDocument]);
   const searchTarget = resolvedTarget(requestedTarget, settingsDocument);
@@ -127,9 +127,9 @@ export function SettingsPage(page: SettingsPageProps) {
         className={cn("settings-content outline-none flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-[var(--ds-space-section)] py-[var(--ds-space-page)]", dsSurface.bodyPage)}>
         <SettingsSearchTargetContext.Provider value={searchContext}><DsBodyScope className={cn("settings-tab-body flex flex-col gap-[var(--ds-space-page)]")}>
         <SettingsNotices checkName={check.name} missingTarget={showMissingTarget(searchTarget, settingsDocument, target)} />
-        <PageNoticeContext.Provider value={accessNotice(access)}>
+        <PageNoticeContext.Provider value={accessNotice(access)}><PageTagContext.Provider value={access.sample && <ReadOnlyTag />}>
           <SettingsBody page={page} editor={editor} resolution={resolution} isDataSection={isDataSection} requestExit={exit.requestExit} />
-        </PageNoticeContext.Provider>
+        </PageTagContext.Provider></PageNoticeContext.Provider>
         </DsBodyScope></SettingsSearchTargetContext.Provider>
       </div>
       <DiscardDialog open={exit.pendingExit !== undefined} totalDirty={exit.totalDirty} focusTarget={exit.exitFocusTarget}

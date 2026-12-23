@@ -5,6 +5,11 @@ import { logReviewExamples } from "./log-review-examples.js";
 import { logReviewResolutionExamples } from "./log-review-resolution-examples.js";
 import { logDisplayExamples } from "./log-display-examples.js";
 
+const markAsFailed = {
+  id: "mark-as-failed", label: "Mark as failed", hint: "Ends the run. The save stays unresolved.",
+  send: { via: "action", actionKey: "fail-read-back" },
+} as const;
+
 export const logDecisionExamples = [
   {
     "id": "parked",
@@ -72,7 +77,8 @@ export const logDecisionExamples = [
                 "via": "action",
                 "actionKey": "resolve-write-absent"
               }
-            }
+            },
+            markAsFailed
           ]
         }
       }
@@ -145,15 +151,7 @@ export const logDecisionExamples = [
                 "actionKey": "resolve-write-absent"
               }
             },
-            {
-              "id": "mark-as-failed",
-              "label": "Mark as failed",
-              "hint": "Ends the run and files nothing.",
-              "send": {
-                "via": "action",
-                "actionKey": "fail-read-back"
-              }
-            }
+            markAsFailed
           ]
         }
       }
@@ -196,7 +194,8 @@ export const logDecisionExamples = [
                 "via": "action",
                 "actionKey": "resolve-write-absent"
               }
-            }
+            },
+            markAsFailed
           ]
         }
       }

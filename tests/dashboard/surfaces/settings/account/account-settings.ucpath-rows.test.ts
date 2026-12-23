@@ -35,7 +35,7 @@ async function mount(name: "ucpathUserId" | "ucpathPassword", label: string, { d
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   const editor = fakeEditor(draft, failedNames);
   const render = (access: Access) => act(async () => root?.render(createElement(DashboardAccessContext, { value: access },
-    createElement(ToastProvider, { children: createElement(ProtectedPencilRow, { editor, name, label, description: "d" }) }))));
+    createElement(ToastProvider, { children: createElement(ProtectedPencilRow, { editor, name, label }) }))));
   await render("installed");
   return render;
 }

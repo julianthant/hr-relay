@@ -92,7 +92,7 @@ describe("served Person Lookup Run and Rerun", () => {
     const dialog = await h.openDialog(h.stubClient({ submitStartPlan: async input => { request = input; return h.planResponse("5a000000-0000-4000-8000-000000000001"); } }), { workflows: [workflow], panelWorkflowId: descriptor.id });
     const match = document.querySelector<HTMLInputElement>('input[type="radio"][value="match"]'); assert.ok(match);
     await act(async () => match.click()); await dialog.type("Example, Person, x, x");
-    assert.match(dialog.text(), /Search by ID or name, or match on details\./u);
+    assert.doesNotMatch(dialog.text(), /Search by ID or name, or match on details\./u);
     assert.equal(/Enter employee IDs\./iu.test(dialog.text()), false);
     assert.equal(dialog.disabled("Next"), true);
     await dialog.type("Example, Person, x, 123456789");

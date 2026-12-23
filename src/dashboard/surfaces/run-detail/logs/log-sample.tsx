@@ -1,5 +1,5 @@
 import { useMemo, type ReactNode } from "react";
-import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../../models/failures/error-catalog.js";
+import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import type { DelegatedRecordRef } from "../../../../models/workflow/delegated-record.js";
 import { Banner, FailureNotice } from "../../../ds/ui.js";
 import type { RunWiringConfirm } from "../../../state/run-wiring-adapter.js";
@@ -19,16 +19,13 @@ import { UcpathFoundTransactions } from "./ucpath-found-transactions.js";
 type ServedNavigation = Readonly<{ reviewOpen?: boolean; reviewFocus?: DelegatedRecordRef; onReview?: () => void; onLogs?: () => void; onAction?: DashboardActionHandler; onOpenLinked?: (target: LinkedRunWire) => void }>;
 type LogData = ReturnType<typeof useRunLogData>;
 
-const logsReadFailedTitle = (): string => formatErrorCatalogFailure(createErrorCatalogFailure("LOGS_READ_FAILED_TITLE", {})).text;
-const logsUnavailableTitle = (): string => formatErrorCatalogFailure(createErrorCatalogFailure("LOGS_UNAVAILABLE_TITLE", {})).text;
-
-function placeholderFor({ failureMissing, snapshot, state, retryable, error, unavailableTitle }: {
-  failureMissing: boolean; snapshot: RunResource["snapshot"]; state: RunResource["state"]; retryable: RunResource["retryable"]; error: RunResource["error"]; unavailableTitle: string;
+function placeholderFor({ failureMissing, snapshot, state, retryable, error }: {
+  failureMissing: boolean; snapshot: RunResource["snapshot"]; state: RunResource["state"]; retryable: RunResource["retryable"]; error: RunResource["error"];
 }): ReactNode {
-  if (failureMissing) return <div className="p-[var(--ds-space-section)]"><FailureNotice sentence={`${unavailableTitle}: this run or step no longer exists.`} /></div>;
+  if (failureMissing) return <div className="p-[var(--ds-space-section)]"><FailureNotice sentence="This run or step no longer exists." /></div>;
   if (snapshot !== undefined) return undefined;
   if (state === "loading") return <><LogTimelineSkeleton /><LogFeedPadding><LogSkeleton /></LogFeedPadding></>;
-  if (state === "failed") return <div className="p-[var(--ds-space-section)]"><FailureNotice sentence={retryable === false && error !== undefined ? error : "Couldn't load logs."} /></div>;
+  if (state === "failed") return <div className="p-[var(--ds-space-section)]"><FailureNotice sentence={retryable === false && error !== undefined ? error : ERROR_CATALOG.LOGS_READ_FAILED_TITLE.text} /></div>;
   return undefined;
 }
 
@@ -51,12 +48,12 @@ function afterStepFor({ findings, runId, checking, onUcpathDecision, lastStepId,
 }
 
 type HeaderInput = Readonly<{
-  selection: LogSelection; onAction?: DashboardActionHandler; onOpenLinked?: (target: LinkedRunWire) => void; filingAttempts: RunDetail["filingAttempts"] | undefined; failedTitle: string;
+  selection: LogSelection; onAction?: DashboardActionHandler; onOpenLinked?: (target: LinkedRunWire) => void; filingAttempts: RunDetail["filingAttempts"] | undefined;
   links: Pick<LogPanelHeader, "linkedRuns" | "rerun" | "records">; retry: Pick<RunCommands, "retry" | "batchRetry" | "retryEnabled" | "retryRun">;
   resource: Pick<RunResource, "snapshot" | "command" | "replay" | "state" | "onChildRetry" | "onBatchMemberRetry">;
 }>;
 
-function headerOf({ selection, onAction, onOpenLinked, filingAttempts, failedTitle, links, retry, resource }: HeaderInput): LogPanelHeader {
+function headerOf({ selection, onAction, onOpenLinked, filingAttempts, links, retry, resource }: HeaderInput): LogPanelHeader {
   const { row } = selection;
   const { snapshot, command, replay, state, onChildRetry, onBatchMemberRetry } = resource;
   return {
@@ -66,7 +63,7 @@ function headerOf({ selection, onAction, onOpenLinked, filingAttempts, failedTit
     linkedRuns: links.linkedRuns, onOpenLinkedRun: onOpenLinked, rerun: links.rerun, records: links.records,
     runActions: <RunActionControls selection={selection} onAction={onAction} filingAttempts={filingAttempts} detail={snapshot?.detail}
       retry={{ action: retry.retry, batch: retry.batchRetry, enabled: retry.retryEnabled, run: retry.retryRun, onChild: onChildRetry, onBatchMember: onBatchMemberRetry }}
-      feedback={<RunFeedback command={command} replay={replay} state={state} snapshot={snapshot} failedTitle={failedTitle} />} />,
+      feedback={<RunFeedback command={command} replay={replay} state={state} snapshot={snapshot} />} />,
   };
 }
 
@@ -99,19 +96,17 @@ function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, review
   const { retry, batchRetry, retryEnabled, retryRun } = commands;
   const { linkedRuns, rerun, records } = useRunLinks(selection, onAction, onReview, snapshot);
   const filingAttempts = snapshot?.detail.filingAttempts;
-  const failedTitle = logsReadFailedTitle();
-  const unavailableTitle = logsUnavailableTitle();
   const { runId, updatedAt } = selection.row;
   const lastStepId = projection.steps.at(-1)?.id;
   const preview = snapshot?.logs.dryRunPreview;
   const checking = command?.state === "pending";
   const findings = projection.ucpathFindings;
   const shownStepId = snapshot !== undefined && !failureMissing ? initialStepId : undefined;
-  const header = useMemo(() => headerOf({ selection, onAction, onOpenLinked, filingAttempts, failedTitle, links: { linkedRuns, rerun, records }, retry: { retry, batchRetry, retryEnabled, retryRun },
+  const header = useMemo(() => headerOf({ selection, onAction, onOpenLinked, filingAttempts, links: { linkedRuns, rerun, records }, retry: { retry, batchRetry, retryEnabled, retryRun },
     resource: { snapshot, command, replay, state, onChildRetry, onBatchMemberRetry } }),
   [selection, onAction, onOpenLinked, filingAttempts, snapshot, command, replay, state, onChildRetry, onBatchMemberRetry,
-    retry, batchRetry, retryEnabled, retryRun, linkedRuns, rerun, records, failedTitle]);
-  const content = useMemo(() => placeholderFor({ failureMissing, snapshot, state, retryable, error, unavailableTitle }), [failureMissing, unavailableTitle, snapshot, state, retryable, error]);
+    retry, batchRetry, retryEnabled, retryRun, linkedRuns, rerun, records]);
+  const content = useMemo(() => placeholderFor({ failureMissing, snapshot, state, retryable, error }), [failureMissing, snapshot, state, retryable, error]);
   const body = useMemo(() => bodyOf({
     setupProblem, content, searchNotes, initialStepId: shownStepId, openingReady: state === "loaded", findings, runId, checking, onUcpathDecision,
     lastStepId, preview, duoWait, waitStepId: shown.waitStepId, updatedAt,

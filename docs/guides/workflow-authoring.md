@@ -289,7 +289,7 @@ arm. The shared runtime owns parking and `resolve-gate`; workflows do not resolv
 
 A transaction declares `prepare`, `commit`, `dryRun: "stop-after-prepare" | "unsupported"`,
 `probePolicy: "always" | "retries-and-recovery-only"`, `probeToFenceMaxMs` and optional
-`retryBeforeFence`. The task contracts own probe, verification, target and saved-effect policy;
+`retryBeforeFence` and `onAbsence: "stay-parked"`. The task contracts own probe, verification, target and saved-effect policy;
 read [write-safety](../reference/write-safety.md) before changing them.
 
 Bind prepare and commit from canonical input and referenced facts. `commitBind` does not read the
@@ -480,15 +480,24 @@ Reference limits shape spreadsheet requests:
 
 - The library captures all data rows of a selected worksheet at its selected revision in
   `src/backend/workbooks/reference-capture.ts`. Both OCR and Emergency Contact declare
-  `workbookReference.mode: "all"`. Their specific input binding in
-  `src/backend/runs/workbook-input.ts` binds roster evidence for matching PDF records, and
+  `workbookReference.mode: "all"`. The roster input binding in
+  `src/backend/runs/workbook-input.ts` captures roster evidence for matching PDF records, and
   `chooseOcrRoster` applies retained row choices. The document supplies the subjects.
 - Generic `workbooks/read-reference` is keyed. The retained reader in
   `src/backend/workbooks/carried-run-references.ts` refuses an all-mode reference.
   Use `mode: "keys"` and `referenceKeys` for the roster example. A generic workbook-driven run
   that takes every selected row as a subject still needs implementation.
-- The worksheet row-choice gates serve the workflows listed in
-  `src/backend/runs/workbook-references.ts`. A new workflow that needs one changes that owner first.
+- A new workflow gets the worksheet row picker from its own declarations:
+  - Reuse `roster` and `rosterChoice` from `OcrCanonicalInputSchema.shape` in the canonical input.
+    The input schema may default `rosterChoice` to `not-required`. Other fields are the workflow's own.
+  - Set `workbookReference` to `ocr-roster` with `mode: "all"` and `keyFieldId: "eid"`. Set
+    `requiredWorkbookFields` to `OCR_ROSTER_FIELDS`, which is exactly `eid` then `fullName`.
+  - Add the `worksheet-row-choice` operator gate with result `WorksheetRowChoiceSchema`, waiting when
+    input `rosterChoice` equals `required`. A run whose rows agree skips the gate.
+  - Register the gate in `src/models/trust/gate-decision-entries.ts` with `rowSelection: "roster"`,
+    and register each step proof that contains it.
+  Registration refuses an unusable pairing and names the missing or extra field. The
+  [row selection table](../reference/data-intake-and-edit-data.md) lists what each selection needs.
 
 ### Visibility
 
@@ -680,7 +689,6 @@ roster output and historical-status verification are also unimplemented.
   Contact's PDF proposal uses its saved roster (§15).
 - Assistant duplicate review for a batch of employee IDs (§14).
 - A run that takes every row of a saved roster as its subjects.
-- A reusable worksheet row-choice gate for a new workflow.
 
 ## Activation
 

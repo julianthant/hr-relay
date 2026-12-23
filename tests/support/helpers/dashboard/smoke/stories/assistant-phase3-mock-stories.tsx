@@ -7,6 +7,7 @@ import "../../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts
 import { logTimelineSample } from "../../../../fixtures/dashboard/log-preview/log-fixture.js";
 import { decisionSteps, exampleDecision, withInlineCaptures } from "../../../../fixtures/dashboard/run-panel-story-fixtures.js";
 import { AssistantReplyPartsSchema, AssistantSessionViewSchema, type AssistantDataTarget, type AssistantInline, type AssistantSessionView } from "../../../../../../src/models/dashboard/assistant.js";
+import type { ReplyProposal } from "../../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
 import type { LogDecision } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
 import { DecisionAnswerWireSchema } from "../../../../../../src/models/dashboard/run-decision.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
@@ -29,21 +30,21 @@ function view(state: AssistantSessionView["state"], label: string, meta: string)
   return AssistantSessionViewSchema.parse({ runId: RUN, rowRevision: 1, label, meta, state, stop });
 }
 
-function reply(title: string, authored: readonly unknown[], session?: AssistantSessionView): Story {
+function reply(title: string, authored: readonly unknown[], session?: AssistantSessionView, proposal?: ReplyProposal): Story {
   const parts = AssistantReplyPartsSchema.parse(authored);
   return { title, ready: PANEL, render: () => <StoryFrame>
     <div className="ml-auto flex min-h-0 w-[30rem] max-w-full flex-1 flex-col border-l border-ui-stroke">
       <section id="hub-panel-assistant" className="hub-assistant-panel" aria-label="Relay assistant"><div className="hub-panel-content"><div className="hub-thread-wrap"><div className="hub-transcript">
-        <AssistantReplyParts parts={parts} sessions={session && new Map([[RUN, session]])} onOpen={noop} onStop={noop} />
+        <AssistantReplyParts parts={parts} proposal={proposal} sessions={session && new Map([[RUN, session]])} onOpen={noop} onStop={noop} />
       </div></div></div></section>
     </div>
   </StoryFrame> };
 }
 
-const ask = say(plain("Reply yes to answer 'Saved in UCPath'."));
+const ask = say(plain("Reply yes to answer ‘Saved in UCPath’."));
 const EVIDENCE = {
-  "bullets": reply("A proposal citing its check run in bullets", [say(plain("Answer 'Saved in UCPath' for "), bold("Sample, Avery"), plain("?")),
-    list([plain("UCPath shows "), value("T01234567"), plain(" saved "), value("11/28")], [plain("Proof: "), link("Check in UCPath · 09:31")]), ask]),
+  "bullets": reply("A proposal citing its check run in bullets", [
+    list([plain("UCPath shows T01234567 saved 11/28. "), link("Check in UCPath")]), ask], undefined, { from: 0, state: "open" }),
 };
 const NO_PROOF = {
   "bullets": reply("A proposal with no proof, in bullets", [say(plain("Can't answer 'Saved in UCPath' for "), bold("Sample, Avery"), plain(" yet.")),

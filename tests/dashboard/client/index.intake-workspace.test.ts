@@ -50,7 +50,7 @@ it("retries an unreadable initial session without reopening the workspace", asyn
   assert.equal(h.readUrls.length, 2);
   assert.equal(h.readUrls[1], h.readUrls[0]);
   assert.equal(h.calls.length, 0);
-  assert.equal(h.button("Re-validate").disabled, false);
+  assert.equal(h.button("Check rows again").disabled, false);
   assert.doesNotMatch(h.host.textContent ?? "", /Could not read the latest session/u);
 });
 
@@ -89,10 +89,10 @@ it.each([false, true])("retries a failed conflict read with the correction draft
   const save = h.button("Save and recheck");
   await press(save);
   assert.equal(save.disabled, true);
-  assert.equal(h.button("Re-validate").disabled, true);
+  assert.equal(h.button("Check rows again").disabled, true);
   await flush(() => {
     save.click();
-    h.button("Re-validate").click();
+    h.button("Check rows again").click();
   });
   assert.equal(h.calls.length, 1);
   await press(h.button("Reload the session"));
@@ -106,7 +106,7 @@ it.each([false, true])("retries a failed conflict read with the correction draft
   assert.equal(input.value, "10456712");
   assert.equal(input.disabled, true);
   assert.equal(save.disabled, true);
-  const validate = h.button("Re-validate");
+  const validate = h.button("Check rows again");
   assert.equal(validate.disabled, true);
   await flush(() => {
     save.click();
@@ -266,19 +266,19 @@ it("restores a retained lost reply in the remounted intake workspace and checks 
       return Response.json({ state: "recorded", appliedVersion: latest.expectedVersion, request: sent, result });
     },
   });
-  await flush(() => h.button("Re-validate").click());
+  await flush(() => h.button("Check rows again").click());
   assert.equal(h.calls.length, 1);
   assert.match(h.host.textContent ?? "", /No answer arrived for this step/u);
-  const oldValidate = h.button("Re-validate");
+  const oldCheck = h.button("Check rows again");
   await h.render(false);
-  assert.equal(oldValidate.isConnected, false);
+  assert.equal(oldCheck.isConnected, false);
   await h.render();
 
   const announcement = h.host.querySelector('[data-intake-problem] [role="status"]');
-  assert.match(announcement?.textContent ?? "", /It may or may not have been saved/u);
+  assert.match(announcement?.textContent ?? "", /May or may not be saved/u);
   assert.doesNotMatch(h.host.textContent ?? "", /Synthetic private delivery detail/u);
-  assert.equal(h.button("Re-validate").disabled, true);
-  await flush(() => h.button("Re-validate").click());
+  assert.equal(h.button("Check rows again").disabled, true);
+  await flush(() => h.button("Check rows again").click());
   assert.equal(h.calls.length, 1);
   assert.equal(h.readUrls.filter(url => url.includes("/commands/")).length, 0);
   const check = h.button("Check what happened");
@@ -288,7 +288,7 @@ it("restores a retained lost reply in the remounted intake workspace and checks 
   assert.equal(h.calls.length, 1);
   assert.equal(h.readUrls.filter(url => url.includes("/commands/")).length, 1);
   assert.equal(h.host.textContent?.includes("Check what happened"), false);
-  assert.equal(h.button("Re-validate").disabled, false);
+  assert.equal(h.button("Check rows again").disabled, false);
 });
 
 it("keeps the unknown intake result through a failed session read and its retry", async () => {
@@ -304,10 +304,10 @@ it("keeps the unknown intake result through a failed session read and its retry"
       return new Promise(resolve => { finish = resolve; });
     },
   });
-  await flush(() => h.button("Re-validate").click());
+  await flush(() => h.button("Check rows again").click());
   await h.render(true, 1);
   assert.match(h.host.textContent ?? "", /Could not read the latest session/u);
-  assert.match(h.host.textContent ?? "", /It may or may not have been saved/u);
+  assert.match(h.host.textContent ?? "", /May or may not be saved/u);
   assert.doesNotMatch(h.host.textContent ?? "", /Synthetic private read detail/u);
   const check = h.button("Check what happened");
   assert.equal(check.disabled, false);
@@ -316,24 +316,24 @@ it("keeps the unknown intake result through a failed session read and its retry"
   await flush(() => retry.click());
   assert.equal(document.activeElement?.matches("[data-intake-status]"), true);
   assert.match(h.host.textContent ?? "", /Reading the latest session/u);
-  assert.match(h.host.textContent ?? "", /It may or may not have been saved/u);
+  assert.match(h.host.textContent ?? "", /May or may not be saved/u);
   assert.equal(check.isConnected && check.disabled, true);
-  assert.equal(h.button("Re-validate").disabled, true);
+  assert.equal(h.button("Check rows again").disabled, true);
   await flush(() => {
     check.click();
-    h.button("Re-validate").click();
+    h.button("Check rows again").click();
   });
   assert.equal(h.calls.length, 1);
   assert.equal(h.readUrls.filter(url => url.includes("/commands/")).length, 0);
   await flush(() => finish(Response.json(before)));
 
   assert.equal(check.disabled, false);
-  assert.equal(h.button("Re-validate").disabled, true);
+  assert.equal(h.button("Check rows again").disabled, true);
   assert.equal(h.host.textContent?.includes("Could not read the latest session"), false);
   assert.equal(h.readUrls.length, 3);
   assert.ok(h.readUrls.every(url => url === h.readUrls[0]));
   await flush(() => check.click());
-  assert.match(h.host.textContent ?? "", /It may or may not have been saved/u);
+  assert.match(h.host.textContent ?? "", /May or may not be saved/u);
   assert.equal(h.button("Check what happened").disabled, false);
   assert.equal(h.readUrls.filter(url => url.includes("/commands/")).length, 1);
   const sent = IntakeCommandRequestSchema.parse(h.calls[0]);
@@ -355,27 +355,27 @@ it("offers a session reload when intake validation was saved and superseded", as
     },
     read: async count => Response.json(count === 1 ? before : latest),
   });
-  await flush(() => h.button("Re-validate").click());
+  await flush(() => h.button("Check rows again").click());
   assert.match(h.host.textContent ?? "", /Saved, but the session changed again/u);
   assert.equal(h.host.textContent?.includes("Check what happened"), false);
   assert.equal(h.button("Fix cell").disabled, true);
-  assert.equal(h.button("Re-validate").disabled, true);
-  await flush(() => h.button("Re-validate").click());
+  assert.equal(h.button("Check rows again").disabled, true);
+  await flush(() => h.button("Check rows again").click());
   assert.equal(h.calls.length, 1);
   await flush(() => h.button("Reload the session").click());
   assert.equal(h.calls.length, 1);
   assert.equal(h.readUrls.length, 3);
   assert.ok(h.readUrls.every(url => url === h.readUrls[0]));
-  assert.equal(h.button("Re-validate").disabled, false);
+  assert.equal(h.button("Check rows again").disabled, false);
   assert.equal(h.button("Fix cell").disabled, false);
 });
 
 it("reports when intake validation was never sent and offers no receipt check", async () => {
   const h = await mount(FIXTURE_INTAKE_VALIDATED, { unbound: true });
-  await flush(() => h.button("Re-validate").click());
+  await flush(() => h.button("Check rows again").click());
   assert.match(h.host.textContent ?? "", /This step was not sent/u);
   assert.equal(h.host.textContent?.includes("Check what happened"), false);
   assert.equal(h.calls.length, 0);
   assert.equal(h.readUrls.length, 1);
-  assert.equal(h.button("Re-validate").disabled, false);
+  assert.equal(h.button("Check rows again").disabled, false);
 });

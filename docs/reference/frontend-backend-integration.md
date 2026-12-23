@@ -348,7 +348,10 @@ The review projection supplies edit availability and the current approval-gate t
 Records renderer receives canonical form fields, raw local drafts, native inclusion state and source
 artifact identities; an image URL refresh does not reset its zoom. Corrections re-admit changed
 fields through the OCR model while preserving untouched answers and source evidence. Autosave sends
-one revision-bound record change at a time. Controls remain locked until the displayed revision
+one revision-bound record change at a time. Emergency Contact corrections carry the complete
+reviewed address choice when present, including during phone-only edits. Command settlement compares
+the exact choice and all six fields in native readback, including Check result after a lost reply.
+Controls remain locked until the displayed revision
 reaches confirmed native readback. Approval binds the current gate version, review digest and exact
 selected membership, then verifies the persisted snapshot. Readable child workflows appear in the
 catalog for review without gaining public start authority. Served Add record uses the same revision-bound
@@ -611,6 +614,9 @@ waits for queued timeline work that affects its requested runs before opening th
 If that work is pending without a queued drain, the read asks the writer to flush the batch
 and waits only for the relevant acknowledgments. An unrelated flush can remain queued while the read
 serves. If the read is aborted, its commit wait ends and the writer continues processing its queue.
+After a failed read, Logs keeps the run's last logs under a warning. `subscriptions/row-store.ts`
+records each `LOGS_IDENTITY_REFUSED` or `TARGET_NOT_FOUND` refusal and each panel not yet checked, and
+the old logs stay hidden until a panel passes the identity check. The record outlives a run or day change.
 The model lane pins active and open run details and panels. Each render records the run keys,
 checkpoint items and SQLite tables it reads across native and history snapshots. A matching commit
 refreshes pinned bodies at the committed sequence and drops unpinned copies. The model also refreshes
@@ -759,6 +765,8 @@ Only an HTTP 200 signed-out acknowledgment without pending logout or resume clea
 credential and triggers one uncredentialed state read for a fresh workspace. Refused, nonfinal
 and lost replies keep erasure locked across Settings navigation. The dashboard waits for an
 independent recovery check without automatically opening a workspace or resending the command.
+When startup withdraws an unfinished erasure, the active profile state carries `deletionNotice` with
+the reason and Assistant result. Dismissing it posts its `noticeId` and removes the stored notice.
 
 `POST /api/v1/profile/account/details`
 `{name?: {firstName, lastName}, initials?, timekeeperName?, timekeeperInitials?}` changes the current
@@ -833,6 +841,8 @@ logical capture ID, key, mode and writable outputs. The dashboard sends one expl
 per entry. The browser cannot supply lookup keys, fields or write authority. Keyed workflows
 declare `referenceKeys(input)`; planning derives the captured request from that callback and the
 frozen static declaration. Each selected worksheet must map every required field exactly once.
+Start refuses a missing mapping with `WORKBOOK_FIELDS_MISSING` and a repeated mapping with
+`WORKBOOK_FIELDS_DUPLICATE`.
 
 `selectedRow` binds to the selected spreadsheet, worksheet and content revision. It must match exactly one derived key.
 The descriptor's `inputRun.workbookRows` must declare that logical capture ID, and its input field must equal
@@ -889,4 +899,4 @@ In a staging or development checkout, `npm run backend` starts the BFF and `npm 
 
 `src/backend/storage/sqlite/assistant-history.ts` stores accepted-turn metadata, structured replies and per-call usage. It binds live settlement to the accepted-turn identity and database profile. After-commit hooks publish capability changes only after the authority transaction commits. Interrupted delivery remains unknown. Imported text remains display-only.
 
-`src/backend/storage/sqlite/assistant-proposals.ts` stores rendered proposal bindings, answer claims, row results and session claims. It binds a typed answer to the rendered message and digest, holds each effect to one claim, and preserves unknown settlement. The current schema registers the history and proposal stores and their conversions under `src/backend/storage/sqlite/migrations.ts`.
+`src/backend/storage/sqlite/assistant-proposals.ts` stores rendered proposal bindings, answer claims, row results and session claims. It binds a typed answer to the rendered message and digest, holds each effect to one claim, and preserves unknown settlement. The conversation read derives its `proposals` marks from these records: the reply, the first part that belongs to the proposal, and whether it is open, answered or superseded. An answered mark also names the answering message and its time. A worksheet check has no proposal record, so `src/backend/assistant/worksheet-check-plan.ts` derives its mark from the saved request and reply; it is open only while the running service still holds it. The dashboard frames a proposal only from that mark, never from wording. The current schema registers the history and proposal stores and their conversions under `src/backend/storage/sqlite/migrations.ts`.

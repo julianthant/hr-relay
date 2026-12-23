@@ -31,20 +31,20 @@ it.each(["confirmed", "rejected", "failed readback"] as const)(
         return Response.json(latest);
       },
     });
-    await flush(() => h.button("Re-validate").click());
+    await flush(() => h.button("Check rows again").click());
     const sent = IntakeCommandRequestSchema.parse(h.calls[0]);
     for (const open of [2, 3]) {
       await h.render(false);
       await h.render();
       assert.equal(h.host.querySelector('[data-intake-status] [role="status"]')?.textContent, "Waiting for Relay to answer…");
-      assert.doesNotMatch(h.host.textContent ?? "", /could not be confirmed|No answer arrived|It may or may not have been saved/u);
+      assert.doesNotMatch(h.host.textContent ?? "", /could not be confirmed|No answer arrived|May or may not be saved/u);
       const check = h.button("Check what happened");
       await flush(() => {
         check.click();
-        h.button("Re-validate").click();
+        h.button("Check rows again").click();
       });
       assert.equal(check.disabled, true);
-      assert.equal(h.button("Re-validate").disabled, true);
+      assert.equal(h.button("Check rows again").disabled, true);
       assert.equal(h.calls.length, 1);
       assert.equal(h.readUrls.length, open);
       assert.ok(h.readUrls.every(url => !url.includes("/commands/")));
@@ -69,20 +69,20 @@ it.each(["confirmed", "rejected", "failed readback"] as const)(
     assert.ok(h.readUrls.every(url => !url.includes("/commands/")));
     if (settlement === "failed readback") {
       assert.match(h.host.textContent ?? "", /Relay’s answer could not be confirmed/u);
-      assert.equal(h.button("Re-validate").disabled, true);
+      assert.equal(h.button("Check rows again").disabled, true);
       assert.equal(h.button("Check what happened").disabled, false);
       await flush(() => h.button("Check what happened").click());
       assert.ok(h.readUrls.at(-1)?.endsWith(`/commands/${sent.commandId}`));
       assert.equal(h.readUrls.filter(url => url.includes("/commands/")).length, 1);
-      assert.equal(h.button("Re-validate").disabled, true);
+      assert.equal(h.button("Check rows again").disabled, true);
     } else {
       assert.equal(h.host.textContent?.includes("Check what happened"), false);
-      assert.equal(h.button("Re-validate").disabled, false);
+      assert.equal(h.button("Check rows again").disabled, false);
       if (settlement === "confirmed") {
         const review = [...h.host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(tab => tab.textContent?.includes("Review"));
         assert.ok(review);
         await flush(() => review.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })));
-        assert.ok(h.host.textContent?.includes(`validated ${formatTime(validatedAt)}`));
+        assert.ok(h.host.textContent?.includes(`Checked ${formatTime(validatedAt)}`));
       } else {
         assert.match(h.host.textContent ?? "", /Relay refused this step/u);
       }
@@ -123,11 +123,11 @@ it.each(["newer read after command", "failed read after command", "failed read b
       return Response.json(count === 1 ? before : reopened);
     },
   });
-  await flush(() => h.button("Re-validate").click());
+  await flush(() => h.button("Check rows again").click());
   await h.render(false);
   await h.render();
   const status = () => h.host.querySelector('[data-intake-status] [role="status"]')?.textContent;
-  const editingEnabled = () => [...h.host.querySelectorAll("button")].some(button => button.textContent?.trim() === "Re-validate" && !button.disabled);
+  const editingEnabled = () => [...h.host.querySelectorAll("button")].some(button => button.textContent?.trim() === "Check rows again" && !button.disabled);
   const fail = () => flush(() => failOpenRead(new Error("Synthetic reopen read failure")));
   assert.equal(status(), "Waiting for Relay to answer…");
   assert.equal(h.readUrls.length, 3);
@@ -144,10 +144,10 @@ it.each(["newer read after command", "failed read after command", "failed read b
     if (order === "failed read after command") await fail();
     assert.equal(status(), "Could not read the latest session.", "command readback hid the reopen failure");
     assert.equal(editingEnabled(), false, "editing opened while the reopen read had failed");
-    assert.ok(!h.host.textContent?.includes(`validated ${formatTime(validatedAt)}`));
+    assert.ok(!h.host.textContent?.includes(`Checked ${formatTime(validatedAt)}`));
     await flush(() => h.button("Retry reading the session").click());
   }
-  assert.equal(h.button("Re-validate").disabled, false);
+  assert.equal(h.button("Check rows again").disabled, false);
   assert.doesNotMatch(h.host.textContent ?? "", /Check what happened/u);
   await flush(() => h.button("Fix cell").click());
   const draft = h.host.querySelector<HTMLInputElement>('input[name="intake-corrected-value"]');
@@ -160,8 +160,8 @@ it.each(["newer read after command", "failed read after command", "failed read b
   assert.equal(draft.isConnected, true);
   assert.equal(draft.value, "10456712");
   assert.equal(document.activeElement === draft, true);
-  assert.ok(h.host.textContent?.includes(`validated ${formatTime(reopenedAt)}`));
-  assert.equal(h.button("Re-validate").disabled, false);
+  assert.ok(h.host.textContent?.includes(`Checked ${formatTime(reopenedAt)}`));
+  assert.equal(h.button("Check rows again").disabled, false);
   assert.equal(h.calls.length, 1);
   const sessionUrl = `http://intake.test/api/v1/intake/${before.intakeSessionId}`;
   assert.deepEqual(h.readUrls, Array<string>(order === "newer read after command" ? 3 : 4).fill(sessionUrl));
@@ -173,16 +173,16 @@ async function assertDayRequestOutcome(
   commandId: string,
   validatedAt: string,
 ) {
-  assert.equal(h.button("Re-validate").disabled, settlement === "lost");
-  if (settlement === "confirmed") assert.ok(h.host.textContent?.includes(`validated ${formatTime(validatedAt)}`));
+  assert.equal(h.button("Check rows again").disabled, settlement === "lost");
+  if (settlement === "confirmed") assert.ok(h.host.textContent?.includes(`Checked ${formatTime(validatedAt)}`));
   if (settlement === "rejected") assert.match(h.host.textContent ?? "", /Relay refused this step/u);
   if (settlement === "lost") {
     assert.match(h.host.textContent ?? "", /No answer arrived for this step/u);
-    assert.match(h.host.textContent ?? "", /It may or may not have been saved/u);
+    assert.match(h.host.textContent ?? "", /May or may not be saved/u);
     assert.equal(h.button("Check what happened").disabled, false);
     await flush(() => h.button("Check what happened").click());
     assert.ok(h.readUrls.at(-1)?.endsWith(`/commands/${commandId}`));
-    assert.equal(h.button("Re-validate").disabled, true);
+    assert.equal(h.button("Check rows again").disabled, true);
     assert.equal(h.button("Check what happened").disabled, false);
   } else {
     assert.equal(h.host.textContent?.includes("Check what happened"), false);
@@ -218,20 +218,20 @@ it.each(["confirmed", "rejected", "lost"] as const)(
         return new Promise(resolve => { finishRefresh = resolve; });
       },
     });
-    await flush(() => h.button("Re-validate").click());
+    await flush(() => h.button("Check rows again").click());
     const { commandId } = IntakeCommandRequestSchema.parse(h.calls[0]);
     assert.equal(h.host.querySelector('[data-intake-status] [role="status"]')?.textContent, "Waiting for Relay to answer…");
-    assert.doesNotMatch(h.host.textContent ?? "", /could not be confirmed|No answer arrived|It may or may not have been saved/u);
+    assert.doesNotMatch(h.host.textContent ?? "", /could not be confirmed|No answer arrived|May or may not be saved/u);
     assert.equal(h.host.querySelector("[data-intake-problem]") === null, true);
     assert.equal(h.button("Check what happened").disabled, true);
-    assert.equal(h.button("Re-validate").disabled, true);
+    assert.equal(h.button("Check rows again").disabled, true);
     await h.render(true, 1);
     assert.equal(h.host.querySelector('[data-intake-status] [role="status"]')?.textContent, "Waiting for Relay to answer…");
-    assert.doesNotMatch(h.host.textContent ?? "", /could not be confirmed|No answer arrived|It may or may not have been saved/u);
+    assert.doesNotMatch(h.host.textContent ?? "", /could not be confirmed|No answer arrived|May or may not be saved/u);
     const close = h.host.querySelector<HTMLButtonElement>('button[aria-label="Close"]');
     assert.ok(close);
     close.focus();
-    assert.equal(h.button("Re-validate").disabled, true);
+    assert.equal(h.button("Check rows again").disabled, true);
     assert.equal(h.button("Check what happened").disabled, true);
     assert.equal(h.readUrls.length, 2);
 
@@ -242,7 +242,7 @@ it.each(["confirmed", "rejected", "lost"] as const)(
         : { state: "applied", commandId, affectedTargets: [{ family: "intake", intakeSessionId: before.intakeSessionId }] }));
     });
     assert.equal(h.readUrls.length, settlement === "confirmed" ? 4 : 3);
-    assert.equal(h.button("Re-validate").disabled, true);
+    assert.equal(h.button("Check rows again").disabled, true);
     if (settlement === "lost") assert.equal(h.button("Check what happened").disabled, true);
     await flush(() => finishRefresh(Response.json(settlement === "confirmed" ? latest : before)));
 
@@ -261,7 +261,7 @@ it("releases Check after reopening during a receipt read started on a new day re
     read: async (_count, url) => url.includes("/commands/")
       ? new Promise(resolve => { finishCheck = resolve; }) : Response.json(before),
   });
-  await flush(() => h.button("Re-validate").click());
+  await flush(() => h.button("Check rows again").click());
   const { commandId } = IntakeCommandRequestSchema.parse(h.calls[0]);
   await h.render(true, 1);
   await flush(() => h.button("Check what happened").click());
@@ -269,15 +269,15 @@ it("releases Check after reopening during a receipt read started on a new day re
     await h.render(false, 1);
     await h.render(true, 1);
     assert.equal(h.host.querySelector('[data-intake-status] [role="status"]')?.textContent, "Waiting for Relay to answer…", `reopen ${reopen}`);
-    assert.doesNotMatch(h.host.textContent ?? "", /could not be confirmed|No answer arrived|It may or may not have been saved/u);
+    assert.doesNotMatch(h.host.textContent ?? "", /could not be confirmed|No answer arrived|May or may not be saved/u);
     assert.equal(h.button("Check what happened").disabled, true);
-    assert.equal(h.button("Re-validate").disabled, true);
+    assert.equal(h.button("Check rows again").disabled, true);
   }
   await flush(() => finishCheck(Response.json({ state: "unavailable" })));
   assert.match(h.host.textContent ?? "", /No answer arrived for this step/u);
   assert.doesNotMatch(h.host.textContent ?? "", /Waiting for Relay to answer/u);
   assert.equal(h.button("Check what happened").disabled, false);
-  assert.equal(h.button("Re-validate").disabled, true);
+  assert.equal(h.button("Check rows again").disabled, true);
   assert.doesNotMatch(h.host.textContent ?? "", /This step was not sent|Nothing was saved/u);
   assert.deepEqual([h.readUrls.filter(url => url.endsWith(`/commands/${commandId}`)).length, h.readUrls.length], [1, 5]);
   assert.equal(h.calls.length, 1);
@@ -288,19 +288,19 @@ it("explains why Check cannot verify a lost reply after actor and authority repl
   const h = await mountIntakeWorkspace(FIXTURE_INTAKE_VALIDATED, {
     post: () => new Promise((_resolve, reject) => { lose = reject; }),
   });
-  await flush(() => h.button("Re-validate").click());
+  await flush(() => h.button("Check rows again").click());
   await h.render(true, 1, { actorId: "other-operator", nowIso: "2026-08-03T17:10:00.000Z" });
   assert.equal(h.button("Check what happened").disabled, true);
-  assert.equal(h.button("Re-validate").disabled, true);
+  assert.equal(h.button("Check rows again").disabled, true);
   await flush(() => lose(new Error("Synthetic delivery loss")));
   assert.equal(h.button("Check what happened").disabled, false);
   await flush(() => h.button("Check what happened").click());
   assert.match(h.host.textContent ?? "", /This dashboard session can’t check the earlier step/u);
-  assert.match(h.host.textContent ?? "", /The step’s result is still unknown/u);
-  assert.match(h.host.textContent ?? "", /ask for help verifying the result before repeating the step/u);
+  assert.match(h.host.textContent ?? "", /Check from the session that sent it before repeating the step\. If you can’t, ask for help\./u);
+  assert.match(h.host.textContent ?? "", /If you can’t, ask for help\./u);
   assert.doesNotMatch(h.host.textContent ?? "", /This step was not sent|Nothing was saved/u);
   assert.equal(h.button("Check what happened").disabled, false);
-  assert.equal(h.button("Re-validate").disabled, true);
+  assert.equal(h.button("Check rows again").disabled, true);
   assert.ok(h.readUrls.every(url => !url.includes("/commands/")));
   assert.equal(h.calls.length, 1);
 });
@@ -358,33 +358,33 @@ it.each([[true, false], [false, false], [true, true], [false, true]] as const)("
   if (checkFirst) await finishCheck();
   await flush(() => reopen.resolve(Response.json(contradictory)));
   if (!checkFirst) {
-    assert.equal(h.button("Validate").disabled, true);
+    assert.equal(h.button("Check rows").disabled, true);
     await finishCheck();
   }
   const status = () => h.host.querySelector('[data-intake-status] [role="status"]')?.textContent;
   assert.equal(status(), "Could not read the latest session.");
-  assert.match(h.host.textContent ?? "", new RegExp(`\\b${checked.rowCount} rows read\\b`, "u"));
-  assert.equal(h.button("Validate").disabled, true);
+  assert.match(h.host.textContent ?? "", new RegExp(`(?<!\\d)${checked.rowCount} rows read\\b`, "u"));
+  assert.equal(h.button("Check rows").disabled, true);
   const stale = FIXTURE_INTAKE_VALIDATED;
   for (const response of [stale, contradictory, new Error("Synthetic Retry failure"), stale]) {
     serveReload(response);
     await flush(() => h.button("Retry reading the session").click());
-    assert.equal(h.button("Validate").disabled, true);
+    assert.equal(h.button("Check rows").disabled, true);
     assert.equal(status(), "Could not read the latest session.");
-    assert.match(h.host.textContent ?? "", new RegExp(`\\b${checked.rowCount} rows read\\b`, "u"));
+    assert.match(h.host.textContent ?? "", new RegExp(`(?<!\\d)${checked.rowCount} rows read\\b`, "u"));
   }
   serveReload(stale);
   await h.render(false);
   await h.render();
-  assert.equal(h.button("Validate").disabled, true);
+  assert.equal(h.button("Check rows").disabled, true);
   assert.equal(status(), "Could not read the latest session.");
   const fresh = IntakeSessionWireSchema.parse({ ...(higher ? contradictory : checked),
     expectedVersion: checked.expectedVersion + Number(higher), rowCount: checked.rowCount + 2 });
   serveReload(fresh);
   await flush(() => h.button("Retry reading the session").click());
-  assert.equal(h.button("Validate").disabled, false);
+  assert.equal(h.button("Check rows").disabled, false);
   assert.equal(status(), "");
-  assert.match(h.host.textContent ?? "", new RegExp(`\\b${fresh.rowCount} rows read\\b`, "u"));
+  assert.match(h.host.textContent ?? "", new RegExp(`(?<!\\d)${fresh.rowCount} rows read\\b`, "u"));
   assert.equal(h.calls.length, 1);
   assert.deepEqual(h.readUrls.slice(4), Array<string>(6).fill(sessionUrl));
 });
@@ -393,8 +393,8 @@ it("accepts same-version correction reads with different fetched overlays", asyn
   const { h, checked, check, reopen } = await reopenDuringCorrectionCheck();
   await flush(() => check.resolve(Response.json(checked)));
   await flush(() => reopen.resolve(Response.json({ ...checked, rowCount: checked.rowCount + 1, suggestions: [] })));
-  assert.equal(h.button("Validate").disabled, false);
-  assert.match(h.host.textContent ?? "", new RegExp(`\\b${checked.rowCount + 1} rows read\\b`, "u"));
+  assert.equal(h.button("Check rows").disabled, false);
+  assert.match(h.host.textContent ?? "", new RegExp(`(?<!\\d)${checked.rowCount + 1} rows read\\b`, "u"));
   assert.equal(h.readUrls.length, 4);
   assert.equal(h.calls.length, 1);
 });

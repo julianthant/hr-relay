@@ -22,7 +22,7 @@ import { timelineCheckpointReference } from "../../../models/events/timeline.js"
 import type { ChildRunRuntimeNode, RunExecutionContext, RunExecutionState, TaskRuntimeNode } from "./run-execution-contract.js";
 
 type PlanEntry =
-  | Readonly<{ mode: "execute" }>
+  | Readonly<{ mode: "execute"; selected?: string }>
   | Readonly<{ mode: "replay"; record: RunCheckpointRecord; deferred?: true; patches?: readonly CheckpointPatch[] }>
   | Readonly<{ mode: "skipped-condition" }>
   | Readonly<{ mode: "skipped-branch" }>
@@ -192,7 +192,7 @@ function resumePoint(context: RunExecutionContext, problems: string[]) {
     : originalCheckpoint(deps.authority.authority, initial, node.id, postWriteReview.claimGeneration);
   const reviewSkippedBranches = new Set<string>();
   const retainedTransaction = (node: RuntimeFlowNode) => node.kind === "transaction"
-    && (recheckCheckpoints !== undefined && (recheck?.active && node === startNode || recheckCheckpoints.has(node.id))
+    && (recheckCheckpoints !== undefined && (recheck?.active && !recheck.refresh && node === startNode || recheckCheckpoints.has(node.id))
       || postWriteReview !== undefined && nodes.indexOf(node) < (startIndex ?? 0)
       || envelope.continuation?.checkpoints.some(row => row.nodeId === node.id) === true);
   const pendingCommits = nodes.filter(node => node.kind === "transaction" && !retainedTransaction(node)

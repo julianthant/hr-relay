@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { z } from "zod";
+import { serializeTokenedErrorCauses } from "../../../models/failures/error-origins.js";
 import { useCopySigninFixtureWorkspace } from "../../app/config/runtime-isolation.js";
 import { isBackendEntrypoint } from "../../app/host/backend-entry.js";
 import { RuntimeAdmission } from "../admission/admission.js";
@@ -50,8 +51,15 @@ async function serve(write: Write) {
   } finally { machine.release(); }
 }
 
+export function causeTokens(error: unknown): string[] {
+  return serializeTokenedErrorCauses(error).map(({ name, code, reason, token }) => token
+    ?? (reason === "cause-unavailable" ? `cause-${(code === "INTERNAL_FAILURE" ? name : code).toLowerCase().replaceAll("_", "-")}` : reason));
+}
+
 export function runWitnessWriteWorker(write: Write) {
-  void serve(write).then(generation => generation === undefined ? undefined : reply({ kind: "settled", generation })).then(() => process.exit(0), () => process.exit(1));
+  const refuse = () => process.exit(1);
+  void serve(write).then(generation => generation === undefined ? undefined : reply({ kind: "settled", generation }))
+    .then(() => process.exit(0), (error: unknown) => reply({ kind: "failed", causes: causeTokens(error) }).then(refuse, refuse));
 }
 
 if (isBackendEntrypoint(import.meta.url)) {

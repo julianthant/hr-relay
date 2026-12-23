@@ -33,12 +33,13 @@ describe("decision catalog", () => {
     }
   });
 
-  it("answers a parked write with the held check, a re-read and a confirmed absence only", () => {
+  it("answers a parked write with the held check, a re-read, a confirmed absence and Mark as failed only", () => {
     for (const type of ["write-parked", "write-unknown"] as const) {
       assert.deepEqual(DECISION_CATALOG[type].options.map(({ id, send }) => [id, send]), [
         ["check-again", { via: "action", command: "check-parked-write" }],
         ["saved", { via: "action", command: "recheck-write" }],
         ["not-saved", { via: "action", command: "resolve-write-absent" }],
+        ["mark-as-failed", { via: "action", command: "fail-read-back" }],
       ]);
       assert.deepEqual(DECISION_CATALOG[type].recommended, ["saved", "check-again"]);
     }
