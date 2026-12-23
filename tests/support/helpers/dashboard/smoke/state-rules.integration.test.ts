@@ -172,11 +172,13 @@ it.each(["leave late", "stay"] as const)("still reports an unreachable control a
   await page.setContent("<style>:focus {outline: 3px solid blue}</style>"
     + '<button tabindex="-1">Skipped</button><div role="dialog" aria-label="Setup"><button>First</button><button>Second</button><button>Third</button></div>'
     + '<input aria-label="Filter">');
-  await page.getByRole("button", { name: "Second" }).evaluate(second => second.addEventListener("keydown", event => {
-    if (event.key !== "Tab") return;
-    event.preventDefault();
-    document.querySelector<HTMLElement>('[role="dialog"] button')?.focus();
-  }));
+  await page.getByRole("button", { name: "Second" }).evaluate(second => {
+    second.onkeydown = event => {
+      if (event.key !== "Tab") return;
+      event.preventDefault();
+      document.querySelector<HTMLElement>('[role="dialog"] button')?.focus();
+    };
+  });
   await openFocusGuards(guards);
   assert.deepEqual(await focus(), ["Skipped", "Third", "Filter"].map(label => `"${label}" cannot be reached with the keyboard`));
 });
