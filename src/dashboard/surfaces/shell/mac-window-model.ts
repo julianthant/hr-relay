@@ -19,6 +19,8 @@ export function useHistorySteps() {
   return { back, forward, goBack, goForward };
 }
 
+const OPEN_POPUPS = '[role="dialog"][data-state="open"], [role="menu"][data-open]';
+
 function createSidebarPeek() {
   const state = { open: false, notify: (): void => undefined };
   const set = (open: boolean) => {
@@ -26,12 +28,12 @@ function createSidebarPeek() {
     state.notify();
   };
   const onKey = (event: KeyboardEvent) => {
-    if (state.open && event.key === "Escape" && !event.defaultPrevented) set(false);
+    if (state.open && event.key === "Escape" && document.querySelector(OPEN_POPUPS) === null) set(false);
   };
   const subscribe = (notify: () => void) => {
     state.notify = notify;
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   };
   return { subscribe, isOpen: () => state.open, set };
 }

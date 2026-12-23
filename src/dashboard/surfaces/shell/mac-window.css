@@ -18,8 +18,9 @@
 .window-sidebar[data-peek] .workspace-rail { visibility: visible; transform: none; border-radius: 0 10px 10px 0; box-shadow: var(--ds-elev-3); transition: transform var(--ds-dur-move) var(--ds-ease-out) 200ms, visibility 0s 200ms; }
 .window-sidebar[data-hidden] .workspace-rail::after { content: none; }
 .window-edge { position: absolute; top: var(--window-row); bottom: 0; left: 0; z-index: var(--ds-layer-rail); width: 8px; padding: 0; border: 0; background: transparent; cursor: default; }
-.window-controls[data-sidebar-hidden] { width: calc(var(--ds-w-queue-column) + var(--ds-space-cozy)); padding-right: 64px; }
-.window-controls[data-sidebar-hidden] .window-history { margin-left: 0; gap: 0; }
+.window-controls[data-sidebar-hidden] { width: calc(var(--ds-w-queue-column) + var(--ds-space-cozy)); padding-right: 72px; }
+.window-controls[data-sidebar-hidden] .window-history { position: absolute; left: calc(var(--ds-sidebar-width) - 72px); visibility: hidden; }
+.window-controls[data-sidebar-hidden]:has(+ .window-sidebar[data-peek]) .window-history { visibility: visible; transition: visibility 0s 200ms; }
 .window-controls[data-sidebar-hidden] .notice-bell { margin-left: auto; }
 
 [data-mac-window] .queue-header { gap: 8px; padding: 0; border: 0; border-radius: 0; background: none; margin-bottom: 0; }
@@ -32,18 +33,13 @@
 .workflow-menu.ds-menu-surface { width: 260px; }
 .workflow-menu-mark { width: 6px; height: 6px; flex: none; border-radius: 9999px; background: var(--ui-warning); }
 
-[data-mac-window] .dashboard-workspace:has(> .window-sidebar[data-hidden]) { --window-title-start: calc(max(10px, var(--window-lights)) + 84px); }
+[data-mac-window] .dashboard-workspace:has(> .window-sidebar[data-hidden]) { --window-title-start: calc(max(10px, var(--window-lights)) + 32px); }
 [data-mac-window] .dashboard-workspace:has(> .window-sidebar[data-hidden]) .queue-header { padding-left: calc(var(--window-title-start) - var(--ds-space-cozy)); }
 [data-mac-window] .dashboard-workspace:has(> .window-sidebar[data-hidden]) .queue-options-trigger { margin-left: 36px; }
 [data-mac-window] [aria-label="Spreadsheet intake"] > header { min-height: var(--window-row); padding-top: 12px; }
 [data-mac-window] .dashboard-workspace:has(> .window-sidebar[data-hidden]) [aria-label="Spreadsheet intake"] > header { padding-left: calc(var(--window-title-start) + 44px); }
 .dashboard-workspace:has([aria-label="Spreadsheet intake"]) > .window-controls[data-sidebar-hidden] .notice-bell { margin-left: 0; }
 [data-mac-window] main :first-child:has(~ * :is(.dashboard-panel-columns, .settings-takeover)) { margin-top: var(--window-row); }
-
-@media (max-width: 1100px) {
-  .window-controls[data-sidebar-hidden] .window-history { display: none; }
-  [data-mac-window] .dashboard-workspace:has(> .window-sidebar[data-hidden]) { --window-title-start: calc(max(10px, var(--window-lights)) + 28px); }
-}
 
 [data-mac-window] .dashboard-shell .settings-takeover { position: relative; padding-top: var(--window-row); background: linear-gradient(var(--ds-surface-1) 0 0) top / 100% var(--window-row) no-repeat var(--ds-body-surface-page); }
 [data-mac-window] .settings-takeover::before { content: ""; position: absolute; inset: 0 0 auto calc(var(--ds-sidebar-width) - 1px); height: var(--window-row); border-left: 1px solid var(--ui-stroke); border-top-left-radius: 10px; background: var(--ds-body-surface-page); pointer-events: none; }

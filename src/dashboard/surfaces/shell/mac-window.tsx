@@ -25,8 +25,8 @@ export function MacSidebar({ hidden, onHide, bell, children }: { hidden: boolean
       {hidden && bell}
     </div>
     <div className="window-sidebar" data-hidden={hidden || undefined} data-peek={hidden && peeking || undefined}
-      onPointerLeave={() => peek(false)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) peek(false); }}>
-      {hidden && <button type="button" className="window-edge" aria-label="Show sidebar" onPointerEnter={() => peek(true)} onFocus={() => peek(true)} />}
+      onPointerEnter={() => peek(hidden)} onPointerLeave={() => peek(false)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) peek(false); }}>
+      {hidden && <button type="button" className="window-edge" aria-label="Show sidebar" onFocus={() => peek(true)} />}
       {children}
     </div>
   </>;

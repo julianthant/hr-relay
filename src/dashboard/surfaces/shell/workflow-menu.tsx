@@ -2,14 +2,16 @@ import { ChevronDown } from "lucide-react";
 import { useMemo } from "react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../../ds/ui.js";
 import { dsFocus } from "../../ds/theme/tokens.js";
-import { NEEDS_YOU_STATUSES } from "../shared/status/status-model.js";
+import type { QueueStatus } from "../shared/status/status-model.js";
 import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
 import { statusCount, workflowStatusCounts, type WorkflowCountWire } from "./shell-model.js";
 import { workflowNavigationGroups } from "./workflow-rail-model.js";
 
+const OPERATOR_STATUSES: readonly QueueStatus[] = ["awaiting-approval", "blocked"];
+
 function needsYou(counts: readonly WorkflowCountWire[], id: string): boolean {
   const statuses = workflowStatusCounts(counts, id);
-  return NEEDS_YOU_STATUSES.some(status => statusCount(statuses, status) > 0);
+  return OPERATOR_STATUSES.some(status => statusCount(statuses, status) > 0);
 }
 
 export function WorkflowMenu({ label, workflows, counts, active, onSelect }: Readonly<{
