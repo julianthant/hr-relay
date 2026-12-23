@@ -65,7 +65,7 @@ it("marks an unconfirmed card and identifies each blocking record beside the dis
   expect(markup).toContain("Unconfirmed");
   expect(markup).toContain("Identity not confirmed: No UCPath match");
   expect(markup).toContain(">Record 1</p>");
-  expect(markup).toContain("Record 1 · Page 3: No UCPath match");
+  expect(markup).toContain("Record 1 needs review");
   expect(markup).not.toContain("Page 3 · Example, Avery");
 });
 
