@@ -128,9 +128,9 @@ describe("the earlier import is compared in plain words", () => {
       counts: "1 new · 1 changed · 1 not in this file · 1 unchanged",
       alsoChanged: "Columns",
       rows: [
-        { change: "New", sourceRow: 2, value: "10101010 · Morrow, Bea" },
-        { change: "Changed", sourceRow: 7, value: "Full Name: Okonkwo, A. → Okonkwo, Amara" },
-        { change: "Not in this file", sourceRow: 4, value: "10554120 · Ramirez, Sofia" },
+        { change: "New", sourceRow: 2, value: "10101010 · Morrow, Bea", fields: [] },
+        { change: "Changed", sourceRow: 7, value: "", fields: [{ label: "Full Name", was: "Okonkwo, A.", now: "Okonkwo, Amara" }] },
+        { change: "Not in this file", sourceRow: 4, value: "10554120 · Ramirez, Sofia", fields: [] },
       ],
     });
   });

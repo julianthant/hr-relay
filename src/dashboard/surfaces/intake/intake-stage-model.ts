@@ -51,13 +51,14 @@ export function parsedValueText(session: IntakeSessionWire, parsedInput: JsonVal
   return session.targets.map(target => valueAt(parsedInput, target.targetFieldId.split("."))).filter(text => text !== "").join(" · ");
 }
 
-export function changedFieldsText(session: IntakeSessionWire, before: JsonValue, after: JsonValue): string {
-  const changed = session.targets.flatMap(target => {
+export type ChangedField = Readonly<{ label: string; was: string; now: string }>;
+
+export function changedFields(session: IntakeSessionWire, before: JsonValue, after: JsonValue): readonly ChangedField[] {
+  return session.targets.flatMap(target => {
     const path = target.targetFieldId.split(".");
     const [was, now] = [valueAt(before, path), valueAt(after, path)];
-    return was === now ? [] : [`${target.label}: ${was || "Empty"} → ${now || "Empty"}`];
+    return was === now ? [] : [{ label: target.label, was, now }];
   });
-  return changed.join(" · ") || "Input outside the listed fields";
 }
 
 function valueAt(input: JsonValue, path: readonly string[]): string {

@@ -8,15 +8,24 @@ import { ListPager, PlanFact } from "./manifest.js";
 
 const CHANGES_LABEL = "Rows that differ from the earlier import";
 
+function ChangedFields({ fields }: { fields: RerunRowChange["fields"] }) {
+  return <ul className="flex flex-col gap-1 [overflow-wrap:anywhere]">{fields.map(({ label, was, now }) => <li key={label}>
+    <span className="text-[color:var(--ds-fg-muted)]">{`${label}: `}</span>
+    {was === "" ? <span className="text-[color:var(--ds-fg-muted)]">Empty</span> : <del className="text-[color:var(--ds-fg-muted)]">{was}</del>}
+    <span className="sr-only"> changed to</span>{" "}
+    <span className={now === "" ? "text-[color:var(--ds-fg-muted)]" : "font-medium text-[color:var(--ds-fg)]"}>{now || "Empty"}</span>
+  </li>)}</ul>;
+}
+
 function ChangedRows({ owner, rows }: { owner: string; rows: readonly RerunRowChange[] }) {
   const page = useIntakeListPage(owner, rows);
   return <>
     <Table label={CHANGES_LABEL} layout="fixed">
       <THead><TR><TH align="right" className="w-16">Row</TH><TH className="w-40">Change</TH><TH>Value</TH></TR></THead>
-      <TBody>{page.items.map(row => <TR key={row.key}>
+      <TBody>{page.items.map(row => <TR key={row.key} className="[&>td]:align-top">
         <TD align="right" className="tabular-nums">{String(row.sourceRow)}</TD>
         <TD>{row.change}</TD>
-        <TD className="truncate" title={row.value}>{row.value}</TD>
+        {row.fields.length === 0 ? <TD className="truncate" title={row.value}>{row.value}</TD> : <TD><ChangedFields fields={row.fields} /></TD>}
       </TR>)}</TBody>
     </Table>
     <ListPager label={CHANGES_LABEL} page={page} />

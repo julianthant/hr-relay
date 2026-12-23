@@ -13,9 +13,8 @@ export const SCENES: readonly ReferenceScene[] = [
   { id: "intake-rerun", route: { day: FIXTURE_DAY, intake: FIXTURE_INTAKE_IDS.rerun } }];
 export const ANCHORS: SceneAnchors = {
   "intake-rerun": async (page) => {
-    const startStep = page.getByRole("tab", { name: "Start" });
-    await startStep.click();
-    await expect(startStep).toHaveAttribute("aria-selected", "true");
+    await page.getByRole("button", { name: "3 Start", exact: true }).click();
+    await expect(page.getByRole("list", { name: "Intake steps" }).locator('[aria-current="step"]')).toHaveText("3Start");
     await expect(page.getByRole("heading", { name: /^Earlier import, / })).toBeVisible();
     await expect(page.getByRole("table", { name: "Rows that differ from the earlier import" })).toBeVisible();
   }};

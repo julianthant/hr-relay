@@ -105,7 +105,7 @@ function StepBody({ step, draft, supportsDryRun, ...props }: ViewProps & Readonl
   const { session, wiring, checked, choices: { dryRun, setDryRun } } = props;
   if (step === "columns") return <ColumnsStep session={session} wiring={wiring} />;
   if (step === "rows") return <RowsStep session={session} wiring={wiring} checked={checked} draft={draft} onValidate={validate(props)} />;
-  return <DialogBody><div className="launch-sections">
+  return <DialogBody><div className="launch-sections [--ds-w-body-content:100%]">
     <StartStepView session={session} dryRun={{ supported: supportsDryRun, checked: dryRun, locked: wiring.busy, onChange: setDryRun }} />
   </div></DialogBody>;
 }

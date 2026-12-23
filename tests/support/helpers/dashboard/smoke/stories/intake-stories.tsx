@@ -48,6 +48,23 @@ const CLEAN = intakeSession("validated", {
   validation: { ...(VALIDATED.validation as object), validRows: 7, unresolvedRows: [], rejected: [], excluded: [] }, reviewBinding: "b".repeat(64), reservedManifestId: "d94663c1-8b04-48d7-abfa-d78fa46fd2cf",
 });
 const EARLIER = intakeSession("rerun");
+const [EARLIER_FIELD] = EARLIER.targets;
+const [EARLIER_BINDING] = EARLIER.bindings;
+const EXTRA_FIELDS = [["department", "Department"], ["startDate", "Start Date"]] as const;
+const CHANGED = intakeSession("rerun", {
+  targets: [...EARLIER.targets, ...EXTRA_FIELDS.map(([targetFieldId, label]) => ({ ...EARLIER_FIELD, targetFieldId, label }))],
+  bindings: [...EARLIER.bindings, ...EXTRA_FIELDS.map(([targetFieldId], index) => ({
+    ...EARLIER_BINDING, targetFieldId, sourceColumnId: EARLIER.columns[index + 2]?.sourceColumnId,
+  }))],
+  rerun: { ...EARLIER.rerun, diff: { ...EARLIER.rerun?.diff, changedInputs: [{
+    itemId: "e8b68575-86b3-55a5-bd97-a48142caee29", sourceRow: 7, beforeInputHash: "c".repeat(64), afterInputHash: "d".repeat(64),
+    beforeInput: { emplId: "10221844", name: "Okonkwo, A.", department: "Housing Dining Hospitality", startDate: null },
+    afterInput: {
+      emplId: "10221844", name: "Okonkwo, Amara",
+      department: "Housing Dining Hospitality, Residential Operations and Conference Services", startDate: "07/21/2026",
+    },
+  }] } },
+});
 
 const answer = (reply: object) => async (request: unknown) =>
   CommandResultSchema.parse({ ...reply, commandId: DashboardCommandRequestSchema.parse(request).commandId });
@@ -106,7 +123,7 @@ const ROWS = {
 const RERUN = {
   none: of(CLEAN, "A file never run before", { then: page => tab(page, "Start") }),
   "same-plan": of(intakeSession("rerun", { rerun: { ...EARLIER.rerun, diff: { kind: "same-plan" } } }), "A file run before, nothing changed", { then: page => tab(page, "Start") }),
-  changed: of(EARLIER, "A file run before, columns and rows changed", { then: page => tab(page, "Start") }),
+  changed: of(CHANGED, "A file run before, columns and rows changed", { then: page => tab(page, "Start") }),
 } satisfies Record<RerunStage["kind"], Story>;
 
 const COMMAND = "3a000000-0000-4000-8000-0000000000bb";

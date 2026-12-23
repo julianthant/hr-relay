@@ -126,7 +126,13 @@ describe("Intake renders each step through the workspace", () => {
     await openStage(host, "Start");
     assert.match(host.textContent ?? "", /Earlier import, Aug 3/u);
     assert.match(host.textContent ?? "", /1 new · 1 changed · 1 not in this file · 1 unchanged/u);
-    assert.equal(host.querySelectorAll('table[aria-label="Rows that differ from the earlier import"] tbody tr').length, 2);
+    const rows = [...host.querySelectorAll('table[aria-label="Rows that differ from the earlier import"] tbody tr')];
+    assert.deepEqual(rows.map(row => [...row.querySelectorAll("td")].map(cell => cell.textContent)), [
+      ["2", "New", "10101010 · Morrow, Bea"],
+      ["7", "Changed", "Full Name: Okonkwo, A. changed to Okonkwo, Amara"],
+      ["4", "Not in this file", "10554120 · Ramirez, Sofia"],
+    ]);
+    assert.equal(rows[1]?.querySelector("del")?.textContent, "Okonkwo, A.");
   });
 
   it("start warns that an unchanged file repeats runs", async () => {
