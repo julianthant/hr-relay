@@ -26,8 +26,22 @@ export function useWorkspaceNotifications(scenario: string, input: PreviewInput)
   }), [scenario, day, anchorIso, minute, rows, workflowLabel, eventTimes, unavailable]);
 }
 
+const eventInstant = (row: QueueSurfaceWire): string | undefined =>
+  row.status === "awaiting-approval" && row.gateOpenedAt.state === "present" ? row.gateOpenedAt.value : row.endedAt.state === "present" ? row.endedAt.value : undefined;
+
+function runEvent(row: QueueSurfaceWire): Pick<NotificationItem, "event" | "first" | "mode" | "at"> {
+  const at = eventInstant(row), told = { ...(at === undefined ? {} : { at }), mode: row.dryRun ? "dry-run" as const : "live" as const };
+  switch (row.status) {
+    case "failed": return { ...told, event: { kind: "run-failed", text: runDetail(row).replace(/\.$/u, "") } };
+    case "awaiting-approval": return { ...told, first: true, event: { kind: "gate-opened", text: "Waiting for review" } };
+    case "blocked": return { ...told, first: true, event: { kind: "write-parked", text: "Save not confirmed" } };
+    case "done": return { ...told, event: { kind: "verified-done", text: "Done" } };
+    default: return told;
+  }
+}
+
 function runAge(row: QueueSurfaceWire, nowIso: string): string {
-  const instant = row.status === "awaiting-approval" && row.gateOpenedAt.state === "present" ? row.gateOpenedAt.value : row.endedAt.state === "present" ? row.endedAt.value : undefined;
+  const instant = eventInstant(row);
   if (!instant) return "";
   const elapsed = Date.parse(nowIso) - Date.parse(instant);
   if (!Number.isFinite(elapsed)) throw new Error("NOTIFICATION_PREVIEW_TIME_INVALID");
@@ -48,7 +62,7 @@ function runItem(row: QueueSurfaceWire, read: boolean, input: PreviewInput): Not
   const partial = row.status === "partial";
   return { id: `queue:${input.day}:${row.runId}`, kind: "run" as const, subject: row.title, workflow: input.workflowLabel(row.workflowId), read, priority: failed || waiting || parked,
     title: failed ? "Run failed" : waiting ? "Approval waiting" : parked ? "Write parked" : partial ? "Run completed with issues" : "Run completed",
-    detail: runDetail(row),
+    detail: runDetail(row), ...runEvent(row),
     tone: failed ? "danger" : waiting || parked || partial ? "warning" : "positive", age: runAge(row, input.nowIso),
     action: waiting ? "Review run" : "Open log", destination: { kind: "run", runId: row.runId, day: input.day } };
 }
@@ -77,7 +91,6 @@ export function sampleInbox(state: NotificationsState, base: NotificationsState,
     canAct: () => true,
     canClear: () => true,
     onPublication: () => () => undefined,
-    async control(id, action) { if (action !== "read" && action !== "unread") return false; setReads(current => ({ ...current, [id]: action === "read" })); return true; },
     async readAll() { if (base.state === "ready") setReads(current => ({ ...current, ...Object.fromEntries(base.items.map(item => [item.id, true])) })); },
     async clear() { return false; },
     async clearAll() {},

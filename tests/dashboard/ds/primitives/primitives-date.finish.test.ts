@@ -72,16 +72,17 @@ it("does not finish a typed date or put back the old one when the field's own ca
 });
 
 it.each([
-  { start: "2026-11-10", part: "day", keys: ["3", "1"], last: "2026-11-30", way: "leaving" },
-  { start: "2026-11-10", part: "day", keys: ["3", "1", "Enter"], last: "2026-11-30", way: "Enter" },
-  { start: "2026-02-10", part: "day", keys: ["2", "9"], last: "2026-02-28", way: "leaving" },
-  { start: "2026-02-10", part: "day", keys: ["2", "9", "Enter"], last: "2026-02-28", way: "Enter" },
-  { start: "2026-12-31", part: "month", keys: ["1", "1"], last: "2026-11-30", way: "leaving" },
-  { start: "2026-12-31", part: "month", keys: ["1", "1", "Enter"], last: "2026-11-30", way: "Enter" },
-] as const)("finishes $start with $part $keys once as $last on $way", async ({ start, part, keys, last, way }) => {
+  { start: "2026-11-10", part: "day", keys: ["3", "1"], way: "leaving" },
+  { start: "2026-11-10", part: "day", keys: ["3", "1", "Enter"], way: "Enter" },
+  { start: "2026-02-10", part: "day", keys: ["2", "9"], way: "leaving" },
+  { start: "2026-02-10", part: "day", keys: ["2", "9", "Enter"], way: "Enter" },
+  { start: "2026-12-31", part: "month", keys: ["1", "1"], way: "leaving" },
+  { start: "2026-12-31", part: "month", keys: ["1", "1", "Enter"], way: "Enter" },
+] as const)("finishes $start with $part $keys once as no date and empties the field on $way", async ({ start, part, keys, way }) => {
   const date = controlledDate(start);
   await typeDateKeys(date.part(part), keys, way === "leaving");
-  assert.deepEqual([date.finished, date.value()], [[last], last]);
+  assert.deepEqual([date.finished, date.value()], [[""], ""]);
+  assert.equal(date.part("day").getAttribute("data-placeholder"), "true");
 });
 
 it.each([
@@ -90,7 +91,7 @@ it.each([
 ] as const)("takes a full year typed again in $field after a short year was left", async ({ text, start, short }) => {
   const date = controlledDate(start, text);
   await typeDateKeys(date.part("year"), ["2", "6"]);
-  assert.deepEqual([date.published, date.finished], [[short], [short]]);
+  assert.deepEqual([date.published, date.finished], [["", short], [short]]);
   await typeDateKeys(date.part("year"), ["2", "0", "2", "6"]);
   assert.deepEqual([date.published.at(-1), date.finished.at(-1)], [start, start]);
 });
@@ -105,4 +106,37 @@ it("keeps a half-cleared date and finishes nothing while the window is not focus
   focused.mockReturnValue(true);
   await typeDateKeys(date.part("day"), []);
   assert.deepEqual(date.finished, [""]);
+});
+
+it("publishes an empty value once when a date is left with an empty part", async () => {
+  const date = controlledDate("2026-10-19");
+  await typeDateKeys(date.part("day"), ["Backspace", "Backspace"], false);
+  assert.deepEqual(date.published, ["2026-10-01", ""]);
+  await typeDateKeys(date.part("day"), []);
+  await typeDateKeys(date.part("day"), []);
+  assert.deepEqual([date.published, date.finished], [["2026-10-01", ""], ["", ""]]);
+});
+
+it("publishes nothing when a field that cannot show its value is left untouched", async () => {
+  const date = controlledDate("10/19/26", { valueFormat: "us" });
+  await typeDateKeys(date.part("day"), []);
+  assert.deepEqual(date.published, []);
+});
+
+it("publishes nothing when a date stored as 6/5/2027 is left untouched", async () => {
+  const date = controlledDate("6/5/2027", { valueFormat: "us" });
+  await typeDateKeys(date.part("day"), []);
+  assert.deepEqual([date.published, date.finished], [[], ["6/5/2027"]]);
+});
+
+it("fills and publishes the day just cleared when it is picked in the calendar", async () => {
+  const date = controlledDate("2026-10-05");
+  await typeDateKeys(date.part("day"), ["Backspace"], false);
+  assert.equal(date.part("day").getAttribute("data-placeholder"), "true");
+  date.openCalendar();
+  act(() => {
+    document.querySelector<HTMLElement>('[role="button"][aria-label*="October 5, 2026"]')?.click();
+  });
+  assert.equal(date.part("day").textContent, "05");
+  assert.deepEqual([date.published, date.finished], [["", "2026-10-05"], ["2026-10-05"]]);
 });

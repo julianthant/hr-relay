@@ -89,7 +89,7 @@ export async function sendRunCommand(session: RunCommandSession, envelope: Dashb
     return;
   }
 
-  setCommand(() => ({ owner, envelope, state: "pending" }));
+  setCommand(() => ({ owner, envelope, state: "pending", replaying: replay }));
   const publish = (outcome: CommandOutcome) => {
     if (!mounted.current) return;
     const settled = settledAttempt(owner, envelope, outcome);

@@ -13,6 +13,7 @@ export interface AssistantToolContext {
   readonly actorId: string;
   readonly conversationId: string;
   readonly operatorText: string;
+  readonly pdfChoiceSource?: string;
   readonly selectWorkflow?: (value: string) => string;
   readonly editReads?: Map<string, string>;
   assertCurrent(): void;

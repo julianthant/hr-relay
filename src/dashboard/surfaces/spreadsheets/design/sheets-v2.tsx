@@ -125,7 +125,7 @@ function References({ onOpenRun, records, views }: { records: boolean; views: Re
         : openFailure?.id === open.id ? <div data-open-failure ref={element => focus.failure(element)} onKeyDown={event => {
           if (event.key === 'Enter' && event.repeat) event.preventDefault();
         }}>
-          <FailureNotice sentence="This spreadsheet couldn't be opened." action={{ label: 'Retry', onClick: () => {
+          <FailureNotice className="grid min-h-[calc(100vh-14rem)] place-content-center" sentence="This spreadsheet couldn't be opened." action={{ label: 'Retry', onClick: () => {
             focus.hold();
             void adapter.open(open.id);
           } }} />

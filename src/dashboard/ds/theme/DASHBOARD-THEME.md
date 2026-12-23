@@ -1,52 +1,58 @@
 # Dashboard theme tokens
 
-This guide records the shared Tailwind v4 palette and type scale used across the dashboard, including
-the navbar, Activity, Explorer, Logs, Sessions, Settings and content-body primitives. Canonical semantic
-colors and Tailwind mappings live in `dashboard-theme.css`; `tokens.css` maps DS, body, Settings and
-shadcn neutral aliases to those values. Edit the canonical definitions when changing the palette.
+This guide records the dashboard's palette and type scale. `dashboard-theme.css` holds every colour value
+once per theme. `tokens.css` gives those values their `--ds-*` and shadcn names, each defined once, and holds
+no colour of its own beyond the two sheet inks. Change a colour in `dashboard-theme.css` only.
 
 ## Palette
 
-`data-demo-theme="light"` (also the root default) and `data-demo-theme="dark"` select these values.
-The `ui-*` names are semantic Tailwind utilities, so surfaces can use `bg-ui-panel`,
-`text-ui-secondary`, or `border-ui-stroke` without repeating raw colors.
+`data-demo-theme="light"` (also the root default) and `data-demo-theme="dark"` select the values. Each
+name is also a Tailwind utility, such as `bg-ui-panel`, `text-ui-secondary` or `border-ui-stroke`.
 
-| Token | Role | Light | Dark |
-|---|---|---:|---:|
-| `ui-canvas` | App background | `#f9f9f9` | `#0f0f11` |
-| `ui-panel` | Panels and cards | `#fdfdfd` | `#18181b` |
-| `ui-table` | Opaque table and row fill | `#f6f6f6` | `#1f1f23` |
-| `ui-field` | Input fill | `#ffffff` | `#1f1f23` |
-| `ui-hover` | Hover fill | `#efefef` | `#222226` |
-| `ui-stroke` | General borders | `#e6e6e6` | `#26262a` |
-| `ui-stroke-control` | Stronger control border | `#8a8a8a` | `#6e6e76` |
+| Token | Use it for | Light | Dark |
+| --- | --- | --- | --- |
+| `ui-canvas` | The page behind everything | `#f5f5f7` | `#0f0f11` |
+| `ui-panel` | Panels, cards, tables and lists | `#ffffff` | `#18181b` |
+| `ui-raised` | Dialogs, menus, popovers, hover labels and toasts | `#ffffff` | `#212125` |
+| `ui-fill` | Fields, soft buttons, table heads, wells and row hover | `#efeff2` | `#212125` |
+| `ui-selected` | The chosen row or segment, and hover on a filled control | `#e6e6ea` | `#2a2a2f` |
+| `ui-stroke` | Every hairline | `#e1e1e5` | `#2a2a2f` |
+| `ui-stroke-control` | The edge of a field and a switch that is off | `#86868c` | `#74747d` |
 | `ui-primary` | Main text | `#1b1b1b` | `#e3e4e6` |
-| `ui-secondary` | Supporting text | `#555555` | `#9d9ea2` |
-| `ui-muted` | Labels, timestamps, metadata, placeholders | `#666666` | `#95959b` |
-| `ui-info` | Informational and fill-action emphasis | `#245d9e` | `#9dc4ff` |
-| `ui-positive` | Positive results | `#16764a` | `#63d9a2` |
-| `ui-warning` | Warnings | `#865609` | `#f0bd61` |
+| `ui-secondary` | Supporting text | `#4d4d52` | `#bcbcc2` |
+| `ui-muted` | Labels, times, metadata and placeholders | `#66666b` | `#9c9ca3` |
+| `ui-info` | Buttons, links, focus and switches that are on | `#245d9e` | `#9dc4ff` |
+| `ui-positive` | Done | `#16764a` | `#63d9a2` |
+| `ui-warning` | Warnings and waits | `#865609` | `#f0bd61` |
 | `ui-danger` | Errors | `#ab3232` | `#f18d8d` |
 
-The `--ds-*` status tokens (`danger`, `status-*`, `info`, `success`) resolve to `ui-danger`,
-`ui-warning`, `ui-positive` and `ui-info`, so a run's state is the same colour on every screen.
-`--ds-fg-faint` equals `ui-muted`; no informative text is paler.
+A dialog, menu, popover, hover label or toast stands on `ui-raised`. In the dark theme the names inside it
+move one step up: `ui-panel` is `#212125`, `ui-fill` is `#2a2a2f`, `ui-selected` and `ui-stroke` are
+`#333339`. A part therefore uses the same names on a page and in a dialog.
 
-Contrast of each text token on each surface (WCAG ratio; informative text needs 4.5:1):
+A tag or a status mark takes its hue as text and the matching `--ui-tint-*` as fill: 10% of the
+hue in the light theme and 14% in the dark theme, mixed into the panel. A control that rests on `ui-fill`
+hovers to `ui-selected`.
 
-| Text | Surface | Light | Dark |
-|---|---|---:|---:|
-| `ui-primary` | canvas / panel / table / hover / selected | 16.4 / 16.9 / 15.9 / 15.0 / 14.2 | 15.1 / 13.9 / 12.9 / 12.5 / 11.2 |
-| `ui-secondary` | canvas / panel / table / hover / selected | 7.1 / 7.3 / 6.9 / 6.5 / 6.1 | 7.2 / 6.6 / 6.1 / 5.9 / 5.3 |
-| `ui-muted` | canvas / panel / table / hover / selected | 5.5 / 5.6 / 5.3 / 5.0 / 4.7 | 6.4 / 6.0 / 5.5 / 5.3 / 4.8 |
-| `ui-info` | canvas / panel / table / hover / selected | 6.4 / 6.6 / 6.2 / 5.8 / 5.5 | 10.7 / 9.9 / 9.2 / 8.9 / 8.0 |
-| `ui-positive` | canvas / panel / table / hover / selected | 5.4 / 5.5 / 5.2 / 4.9 / 4.6 | 10.9 / 10.1 / 9.4 / 9.0 / 8.1 |
-| `ui-warning` | canvas / panel / table / hover / selected | 6.0 / 6.2 / 5.8 / 5.5 / 5.2 | 11.1 / 10.3 / 9.5 / 9.2 / 8.3 |
-| `ui-danger` | canvas / panel / table / hover / selected | 6.2 / 6.4 / 6.0 / 5.7 / 5.4 | 8.2 / 7.5 / 7.0 / 6.7 / 6.1 |
+Three older names remain. `ui-table` is `ui-panel` and exists only as a utility, such as `bg-ui-table`.
+`ui-field` and `ui-hover` are `ui-fill`. Do not use them in new code.
+
+Contrast of each text colour (WCAG ratio, at least 4.5). The page columns read canvas / panel / fill /
+selected; the dialog column reads panel / fill / selected.
+
+| Text | Light | Dark | Dark dialog or menu |
+| --- | --- | --- | --- |
+| `ui-primary` | 15.8 / 17.2 / 15.0 / 13.8 | 15.1 / 13.9 / 12.6 / 11.2 | 12.6 / 11.2 / 9.9 |
+| `ui-secondary` | 7.7 / 8.4 / 7.3 / 6.8 | 10.1 / 9.4 / 8.5 / 7.6 | 8.5 / 7.6 / 6.6 |
+| `ui-muted` | 5.2 / 5.7 / 5.0 / 4.6 | 7.0 / 6.5 / 5.9 / 5.2 | 5.9 / 5.2 / 4.6 |
+| `ui-info` | 6.2 / 6.7 / 5.8 / 5.4 | 10.7 / 9.9 / 9.0 / 8.0 | 9.0 / 8.0 / 7.0 |
+| `ui-positive` | 5.2 / 5.6 / 4.9 / 4.5 | 10.9 / 10.1 / 9.2 / 8.1 | 9.2 / 8.1 / 7.2 |
+| `ui-warning` | 5.8 / 6.3 / 5.5 / 5.0 | 11.1 / 10.3 / 9.3 / 8.3 | 9.3 / 8.3 / 7.3 |
+| `ui-danger` | 6.0 / 6.5 / 5.7 / 5.2 | 8.1 / 7.5 / 6.8 / 6.1 | 6.8 / 6.1 / 5.3 |
 
 Use `font-ui` for interface text. It follows the platform UI sans family (San Francisco on macOS,
-then the system fallbacks). Use `font-data` for fixed-width values such as timestamps. The named
-text utilities are:
+then the system fallbacks). It is the only font: numbers, timestamps, ids and paths use it too, and
+numbers that line up add `tabular-nums` or `dsText.nums`. The named text utilities are:
 
 | Utility | Size / line height | Weight | Usage |
 |---|---:|---|---|
@@ -64,9 +70,7 @@ utilities, so conditional size classes resolve by precedence instead of leaving 
 
 ## Current presentation seams
 
-The dashboard stylesheet imports this theme. Its neutral DS, content-body, Settings and shadcn aliases
-resolve to the shared palette across the dashboard; `.ui-theme-scope` groups migrated presentation
-utilities but does not gate those aliases. Activity, Explorer, Logs, Sessions, the navbar and
+The dashboard stylesheet imports this theme. Activity, Explorer, Logs, Sessions, the navbar and
 notifications use the `ui-*`, typography and `font-*` utilities. Presentation seams are `ActivityViewState`,
 `ExplorerTimeline`, `LogPanel`/`LogFeed`, `SessionsViewState`, `NavbarData` into `RailSearch` through `WorkspaceRail`, and
 `NotificationsState` into `NotificationsView`. Current producers use local fixtures; approved backend
@@ -90,10 +94,10 @@ The Add workers dialog is 320px wide, with a 12px gap between fields and no fixe
 For Logs, hover/focus reveals named substeps and measured durations; unfinished steps disclose state
 without a duration. Hover leaves the background unchanged; green bars darken to 90% brightness. Keep Completed
 out of the header while retaining unfinished and failure states. The header, timeline and content use
-`ui-panel`; table headers and rows use opaque `ui-table` fill. Leave tables open, keep 16px between a
+`ui-panel`; table heads use `ui-fill`. Leave tables open, keep 16px between a
 heading and its table, and put timestamps before action icons. Balance displayed values while keeping
 identifiers unsplit. Filled values use plain blue text without an input-like border. Logs shows reads,
 fills, and clicks; internal computations are omitted. Screenshots appear at the end of their associated
-step. Sessions uses canvas for its expanded well, panel fill for worker cards and table fill for system
+step. Sessions uses canvas for its expanded well, panel fill for worker cards and `ui-fill` for system
 tiles. The full bar toggles independently of Add workers; commands use accessible icons, and idle removal
 returns focus to the bar without a worker-stopped strip.

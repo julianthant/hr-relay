@@ -21,10 +21,8 @@ async function draw(props: Parameters<typeof DecisionCard>[0]) {
   return host;
 }
 
-const replay = () => undefined;
 const ANSWERS: readonly [LogDecisionCommand, string, string][] = [
   [{ state: "pending" }, "status", "Pending"],
-  [{ state: "uncertain", feedback: "Not confirmed yet.", replay }, "status", "Not confirmed yet.Replay exact decision"],
   [{ state: "refused", feedback: "The run changed. Read the newest question." }, "alert", "The run changed. Read the newest question."],
   [{ state: "settled", feedback: "Checked. Still unclear." }, "status", "Checked. Still unclear."],
 ];

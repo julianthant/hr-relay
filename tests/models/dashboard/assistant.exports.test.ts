@@ -28,6 +28,7 @@ it("exposes exactly the Assistant wire's supported value and type names", () => 
     "ASSISTANT_FAILURES",
     "ASSISTANT_HISTORY_BODY_MAX_BYTES",
     "ASSISTANT_HISTORY_METADATA_MAX_UNITS",
+    "ASSISTANT_INPUT_ITEMS_MAX",
     "ASSISTANT_M1_READ_RETRY_FAILURES",
     "ASSISTANT_MAX_TOOLS",
     "ASSISTANT_MESSAGES_MAX",

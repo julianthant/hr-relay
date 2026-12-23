@@ -1,7 +1,9 @@
 import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
 import { readyPeopleSentence } from "../../../models/failures/error-catalog-profile.js";
 import type { PublicProfileState } from "../../../models/profiles/public-profile.js";
+import { unreadableSaveMessage } from "../../../models/runtime/dashboard-control.js";
 
+const REPAIR_RECORD = "The data is kept. Reopening Relay does not help. Ask support to repair the record.";
 export const REOPEN_RELAY = "Quit Relay completely, then reopen it.";
 
 export function startupNeedsRestart(code: string | undefined): boolean {
@@ -32,6 +34,10 @@ export function startupProblem(code: string, message?: string): string {
   }
 }
 
+function damagedRunOf(profile: PublicProfileState | undefined): string | undefined {
+  return profile?.state === "error" || profile?.state === "refused" ? profile.unreadableWriteRunId : undefined;
+}
+
 export function startupFailureSentence(profile: PublicProfileState | undefined, failed: boolean, refusal: string | undefined): string | undefined {
   if ((profile === undefined && failed) || (profile?.state === "error" && profile.code === "DASHBOARD_READ_FAILED")) {
     return "Relay couldn’t read the workspace status. Reload to check again.";
@@ -39,6 +45,8 @@ export function startupFailureSentence(profile: PublicProfileState | undefined, 
   if (profile?.state === "signed-out" && !profile.logoutIncomplete) {
     return startupProblem("PROFILE_AUTHORITY_UNAVAILABLE");
   }
+  const damagedRunId = damagedRunOf(profile);
+  if (damagedRunId !== undefined) return `${unreadableSaveMessage("open the workspace", damagedRunId)} ${REPAIR_RECORD}`;
   if (profile?.state === "error") return startupProblem(profile.code);
   if (refusal === undefined) return undefined;
   return startupProblem(refusal, profile?.state === "refused" ? profile.message : undefined);

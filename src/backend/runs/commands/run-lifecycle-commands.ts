@@ -11,7 +11,7 @@ import { assertDelegationRetryUnwritten } from "../../storage/sqlite/delegation-
 import { captureDelegationResume, delegationResumeCommandId } from "../../storage/sqlite/delegation-retry-lineage.js";
 import { finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
-import { actsOnNotSaved } from "../../storage/sqlite/write-answer-authority.js";
+import { actsOnNotSaved, hasUnreadableEnding } from "../../storage/sqlite/write-answer-authority.js";
 import { activeRunsForItem, requireApplied, runTarget, type TargetReference, type VersionChange } from "../lifecycle/run-fan-out.js";
 import { lifecycleCommandId, type RelatedRunChange } from "../lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../settings/run-settings.js";
@@ -20,7 +20,7 @@ import { RerunRefusedError } from "../start/rerun.js";
 import { applied, type CommandApplication } from "./command-application.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { conflict, reject } from "./command-refusal.js";
-import { lifecycleRefusal, lifecycleRun, requireDescriptorMatchesEnvelope, requireRun, requireStoredRunWorkflow, type RunCommand } from "./run-command-context.js";
+import { lifecycleRefusal, lifecycleRun, requireDescriptorMatchesEnvelope, requireReadableEnding, requireRun, requireStoredRunWorkflow, type RunCommand } from "./run-command-context.js";
 
 export type RunBasicCommand = Extract<RunCommand, { type: "retry" | "cancel" | "bump" | "pause" | "resume" }>;
 
@@ -357,6 +357,7 @@ export function executePauseResume(
   if (current.version !== request.target.expectedVersion) conflict(request, current.version, "run version changed");
   requireStoredRunWorkflow(dependencies, request, current);
   const isResume = request.type === "resume";
+  if (isResume) requireReadableEnding(repositories, request, current);
   const resumeEvidence = isResume ? captureDelegationResume(repositories, current.envelope.runId) : [];
   if (resumeEvidence === undefined) {
     reject(request, "RUN_RESUME_AWAITS_RETRIED_MEMBERS", ERROR_CATALOG.RUN_RESUME_AWAITS_RETRIED_MEMBERS.text);
@@ -385,7 +386,7 @@ function resumeDelegatedDescendants(dependencies: CommandKernelDependencies, rep
     const resumable = pause?.commandId === descendantPauseCommandId(rootPauseId, runId) && lifecycle.state !== "terminal" && lifecycle.state !== "parked-write" && cancelRequested !== true
       && !repositories.commands.listRunPauses(runId).some(source => lifecycleCommandId("operator-pause", source.commandId) === pause.commandId)
       && !repositories.workerSlots.list().some(slot => workerPauseCommandId(slot.workerId, child) === pause.commandId)
-      && captureDelegationResume(repositories, runId)?.length === 0;
+      && !hasUnreadableEnding(repositories, child) && captureDelegationResume(repositories, runId)?.length === 0;
     const resumed = resumable ? [{ target: runTarget(runId), before: version, after: lifecycleRun(request, dependencies.lifecycle.resumePaused({
       commandId: lifecycleCommandId("delegated-resume", { commandId: request.commandId, runId }), runId, expectedVersion: version })).version }] : [];
     return [...resumed, ...resumeDelegatedDescendants(dependencies, repositories, request, { parentRunId: runId, rootPauseId })];

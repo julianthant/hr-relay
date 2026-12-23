@@ -1,4 +1,4 @@
-import type { AssistantReplyPart } from "../../models/dashboard/assistant.js";
+import { ASSISTANT_START_ROWS_MAX, type AssistantReplyPart } from "../../models/dashboard/assistant.js";
 import type { Clock } from "../../rules/time/clock.js";
 import { requireTrustRun } from "../runs/trust/run-reader.js";
 import type { RunRecordService } from "../runs/lifecycle/run-record-service.js";
@@ -8,13 +8,13 @@ import type { createAssistantSessionAuthorization } from "./authorization.js";
 import { AssistantToolRefusal, type AssistantPlugin, type AssistantProposalDraft } from "./plugins/plugin.js";
 import type { AssistantPluginDeps } from "./plugins/registry.js";
 import { assistantSessionPart } from "./replies.js";
-import type { AssistantTypedProposals } from "./typed-proposals.js";
+import { FILE_STOP, type AssistantTypedProposals } from "./typed-proposals.js";
 
 export const plain = (text: string): AssistantReplyPart => ({ kind: "text", runs: [{ kind: "plain", text }] });
 export const refused = () => new AssistantToolRefusal("ASSISTANT_PROPOSAL_REFUSED");
 export type Step = AssistantChain["steps"][number];
 export type Drafts = readonly Readonly<{ stepId: string; draft: AssistantProposalDraft }>[];
-export type ProposalOwner = Pick<AssistantTypedProposals, "issueChain" | "answerChain" | "readChainProposal" | "hasCurrentChainAnswer" | "runChainStep">;
+export type ProposalOwner = Pick<AssistantTypedProposals, "issueChain" | "answerChain" | "readChainProposal" | "hasCurrentChainAnswer" | "hasQueuedFiles" | "runChainStep">;
 export type ChainPorts = Readonly<{
   store: AssistantChainRepository;
   proposals: ProposalOwner;
@@ -41,6 +41,8 @@ function label(ports: ChainPorts, operation: AssistantChainOperation | undefined
   if (operation.kind === "rerun") return operation.dryRun ? "Dry rerun" : "Rerun";
   return `${operation.kind === "session" ? "Read" : operation.dryRun ? "Dry run" : "Start"} ${ports.label(operation.workflow)}`;
 }
+export const stoppedForFiles = (event: AssistantChainEvent | undefined) => event?.phase === "stopped" && event.reason === "files-changed";
+
 function renderChain(ports: ChainPorts, runIds: (step: Step) => string[], chain: AssistantChain, includeNotice: boolean): AssistantReplyPart[] {
   const caption = (operation: AssistantChainOperation | undefined) => label(ports, operation);
   const halted = chain.state === "failed" || chain.state === "stopped";
@@ -50,15 +52,19 @@ function renderChain(ports: ChainPorts, runIds: (step: Step) => string[], chain:
     state: step.state === "stopped" ? step.id === failed?.id ? "failed" : "skipped"
       : halted && (step.state === "pending" || step.state === "waiting-for-yes") ? "skipped" : step.state,
   }));
-  const parts: AssistantReplyPart[] = [{ kind: "plan", steps }];
-  for (const step of chain.steps.filter(step => step.state === "running")) {
+  const started: AssistantReplyPart[] = [];
+  const fileStop = stoppedForFiles(failed?.events.at(-1));
+  for (const step of chain.steps.filter(step => step.state === "running" || fileStop && (step.state === "done" || step.id === failed?.id))) {
     for (const id of runIds(step)) {
       const record = ports.runs.read(id);
-      if (record.state === "present") parts.push({ ...assistantSessionPart(record.run, caption(step.operation)),
+      if (record.state === "present") started.push({ ...assistantSessionPart(record.run, caption(step.operation)),
         meta: `Step ${String(step.ordinal)} of ${String(steps.length)}` });
     }
   }
-  if (includeNotice && failed !== undefined) parts.push(plain(failed.failureReason ?? "Stopped."));
+  const parts: AssistantReplyPart[] = [{ kind: "plan", steps }, ...started.slice(0, ASSISTANT_START_ROWS_MAX)];
+  const more = started.length - ASSISTANT_START_ROWS_MAX;
+  if (more > 0) parts.push(plain(more === 1 ? "1 more run is in Queue." : `${String(more)} more runs are in Queue.`));
+  if (includeNotice && failed !== undefined) parts.push(plain(fileStop ? FILE_STOP : failed.failureReason ?? "Stopped."));
   return parts;
 }
 
@@ -86,8 +92,14 @@ export function chainState(ports: ChainPorts) {
       ...(step === undefined ? {} : { step: { id: step.id, state: next, ...(event === undefined ? {} : { event }),
         ...(failureReason === undefined ? {} : { failureReason }) } }) });
   };
+  const stopForFiles = (chain: AssistantChain, step: Step) =>
+    progress(chain, "stopped", step, { next: "stopped", event: { phase: "stopped", reason: "files-changed" } });
+  const startSaving = (chain: AssistantChain, step: Step) => ports.atomic(() => {
+    if (ports.proposals.hasQueuedFiles(chain.conversationId)) return stopForFiles(chain, step);
+    return progress(chain, "running", step, { next: "running", event: { phase: "started" } });
+  });
   const render = (chain: AssistantChain, includeNotice = true) => renderChain(ports, runIds, chain, includeNotice);
-  return { ports, live, now, get, run, runIds, progress, render };
+  return { ports, live, now, get, run, runIds, progress, startSaving, stopForFiles, render };
 }
 
 export type ChainState = ReturnType<typeof chainState>;

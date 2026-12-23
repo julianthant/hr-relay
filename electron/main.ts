@@ -6,6 +6,7 @@ import { app, dialog, type BrowserWindow } from "electron";
 import { z } from "zod";
 import { DashboardFailedSchema, DashboardStopSchema, DashboardStoppedSchema } from "../src/models/runtime/dashboard-control.ts";
 import { currentGeneration, startPinned } from "../scripts/build/output-lock.ts";
+import { forceStop } from "./forced-stop.ts";
 import { confirmQuit, countActiveRuns, noticePage, openDashboardWindow } from "./dashboard-window.ts";
 
 const STOP_TIMEOUT_MS = 5 * 60_000;
@@ -36,6 +37,8 @@ let backend: ChildProcess | undefined;
 let origin: string | undefined;
 let asking = false;
 let stopping = false;
+let forceTimer: NodeJS.Timeout | undefined;
+let closureFailures: ReturnType<typeof forceStop> = [];
 let exiting = false;
 let sessionCredential: string | undefined;
 
@@ -134,7 +137,9 @@ function watchBackend(child: ChildProcess, pin: string | undefined, spawnError: 
     showFailure(`The backend could not start: ${error.message}`);
   });
   child.once("exit", (code, signal) => {
+    clearTimeout(forceTimer);
     try { process.kill(-child.pid!, "SIGKILL"); } catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error; }
+    for (const failure of closureFailures) log.write(`${JSON.stringify(failure)}\n`);
     log.end(`backend exited with code ${String(code)}${signal === null ? "" : ` (${signal})`}\n`);
     backend = undefined;
     unpin();
@@ -158,7 +163,10 @@ function stopBackend(child: ChildProcess): void {
   stopping = true;
   if (child.connected) child.send(DashboardStopSchema.parse({ type: "relay-dashboard-stop" }));
   else child.kill("SIGTERM");
-  setTimeout(() => { child.kill("SIGKILL"); }, STOP_TIMEOUT_MS).unref();
+  forceTimer = setTimeout(() => {
+    if (backend !== child) return;
+    closureFailures = forceStop(child);
+  }, STOP_TIMEOUT_MS).unref();
 }
 
 function stopTrial(): void {
@@ -166,7 +174,7 @@ function stopTrial(): void {
   else if (!stopping) stopBackend(backend);
 }
 
-async function activeRuns(): Promise<number | undefined> {
+async function activeRuns(): Promise<number | string | undefined> {
   if (sessionCredential === undefined) return undefined;
   return await countActiveRuns(window, origin, sessionCredential);
 }

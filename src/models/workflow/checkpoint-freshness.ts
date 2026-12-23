@@ -32,6 +32,7 @@ export function reachableCommits(
   nodes: readonly RuntimeFlowNode[],
   from: NodeId,
   scheduled: ReadonlySet<string>,
+  settled: ReadonlySet<string> = new Set(),
 ): readonly { readonly nodeId: NodeId; readonly path: readonly NodeId[] }[] {
   const edges = forwardEdges(nodes);
   const byId = new Map(nodes.map((node) => [String(node.id), node]));
@@ -47,7 +48,7 @@ export function reachableCommits(
       const path = [...current.path, next];
       const node = byId.get(String(next));
       if (node?.kind === "transaction" && scheduled.has(String(next))) found.push({ nodeId: next, path });
-      queue.push({ nodeId: next, path });
+      if (!settled.has(String(next))) queue.push({ nodeId: next, path });
     }
   }
   return found;
@@ -80,9 +81,10 @@ function formatAge(ms: number): string {
 
 export function auditCheckpointFreshness(input: FreshnessWalkInput): readonly string[] {
   const scheduled = new Set(input.scheduled.map(String));
+  const settled = new Set(input.settled?.map(String));
   const violations: string[] = [];
   for (const checkpoint of input.replayed) {
-    const sinks = reachableCommits(input.nodes, checkpoint.nodeId, scheduled);
+    const sinks = reachableCommits(input.nodes, checkpoint.nodeId, scheduled, settled);
     if (sinks.length === 0) continue;
     auditReplay(input, checkpoint, sinks, violations);
   }

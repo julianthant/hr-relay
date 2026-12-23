@@ -14,6 +14,7 @@ import { ChatGptAccountStateSchema, ChatGptSignInStartSchema, type AssistantAcce
 import { ChatGptAccountSettings } from "../../../../../src/dashboard/surfaces/settings/general/chatgpt-account.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
+const nameOf = (node: Element) => node.getAttribute("aria-label") ?? node.textContent ?? "";
 let root: Root | undefined;
 let host: HTMLElement | undefined;
 beforeEach(() => { vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }); });
@@ -38,7 +39,7 @@ describe("General ChatGPT account", () => {
     const html = renderToStaticMarkup(createElement(ChatGptAccountSettings, { port }));
     assert.match(html, /Held operator.*held@example\.com/u);
     assert.match(html, /Account read failed/u);
-    assert.match(html, />Retry</u);
+    assert.match(html, /aria-label="Retry"/u);
     assert.doesNotMatch(html, /Disconnect/u);
     assert.doesNotMatch(html, />Connect</u);
   });
@@ -50,7 +51,7 @@ describe("General ChatGPT account", () => {
     assert.doesNotMatch(loading, />Connect</u);
     const failed = render({ state: "unavailable", message: "Account read failed" });
     assert.match(failed, /Couldn&#x27;t check ChatGPT\./u);
-    assert.match(failed, />Retry</u);
+    assert.match(failed, /aria-label="Retry"/u);
     assert.doesNotMatch(failed, /Not connected|>Connect</u);
     const limited = render({ state: "connected", name: "Preview operator", email: "operator@example.com", planUsage: "limit-reached" });
     assert.match(limited, /Usage limit reached/u);
@@ -60,15 +61,20 @@ describe("General ChatGPT account", () => {
 });
 
 
-it("replaces Not connected with one status line and one Retry after a rejected sign-in", async () => {
+it("shows one status line and one Retry after a rejected sign-in", async () => {
   let starts = 0;
   const port = controlledPort({ state: "signed-out" }, { signIn: async () => { starts++; throw new Error("synthetic action failure"); } });
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   await act(async () => root?.render(createElement(ChatGptAccountSettings, { port })));
-  const click = async (label: string) => { const found = [...host!.querySelectorAll("button")].find(button => button.textContent === label); assert.ok(found); await act(async () => found.click()); };
+  const click = async (label: string) => {
+    const found = [...host!.querySelectorAll("button")].find(button => nameOf(button) === label);
+    assert.ok(found);
+    await act(async () => found.click());
+  };
   await click("Connect");
   const row = host.querySelector('[data-settings-path="chatgpt.account"]'); assert.ok(row);
-  assert.equal(row.textContent, "ChatGPT" + "ChatGPT unavailable" + "Retry");
+  assert.equal(row.textContent, "ChatGPT" + "ChatGPT unavailable");
+  assert.deepEqual([...row.querySelectorAll("a, button")].map(nameOf), ["Retry"]);
   assert.equal(row.querySelectorAll('[role="alert"] svg').length, 0);
   await click("Retry");
   assert.equal(starts, 2);
@@ -76,9 +82,10 @@ it("replaces Not connected with one status line and one Retry after a rejected s
 
 it("shows one Retry and no Connect while a held signed-out account cannot be read", () => {
   const html = renderToStaticMarkup(createElement(ChatGptAccountSettings, { port: controlledPort({ state: "unavailable", message: "Account read failed", account: { state: "expired" } }) }));
-  assert.match(html, /ChatGPT unavailable/u);
-  assert.match(html, />Retry</u);
-  assert.doesNotMatch(html, /Not connected|Account read failed|>Connect<|<svg/u);
+  assert.match(html, /role="alert"[^>]*>ChatGPT unavailable</u);
+  assert.match(html, /aria-label="Retry"/u);
+  assert.equal(html.match(/<svg/gu)?.length, 1, "only Retry draws an icon");
+  assert.doesNotMatch(html, /Not connected|Account read failed|>Connect</u);
 });
 
 
@@ -95,7 +102,11 @@ it("recovers through Continue after an initial read failure without restarting a
     signOutChatGpt: async () => ({ state: "signed-out", remoteRevocation: "confirmed" }), testChatGptOcr: async () => ({ state: "completed", model: "Synthetic OCR" }),
   };
   const port = createServedChatGptAccountPort(queries, { open: () => ({ navigate() {}, close() {} }) });
-  const button = (label: string) => { const found = [...host!.querySelectorAll("button")].find(node => node.textContent === label); assert.ok(found); return found; };
+  const button = (label: string) => {
+    const found = [...host!.querySelectorAll("button")].find(node => nameOf(node) === label);
+    assert.ok(found);
+    return found;
+  };
   try {
     host = document.createElement("div"); document.body.append(host); root = createRoot(host);
     await act(async () => root?.render(createElement(ChatGptAccountSettings, { port })));
@@ -113,7 +124,7 @@ it("recovers through Continue after an initial read failure without restarting a
     await act(async () => { await port.signIn({ usePlan: true }); });
     assert.equal(starts, 1);
     await act(async () => { completion.resolve({ state: "completed", attemptId: started.attemptId, account }); });
-    assert.match(host.innerHTML, /title="Exact held operator exact@example\.com"/u);
+    assert.match(host.innerHTML, /data-hover-label="Exact held operator exact@example\.com"/u);
     assert.equal(host.textContent?.includes(message), false); assert.equal(reads, 3); assert.equal(starts, 1);
   } finally { port.dispose(); }
 });
@@ -129,15 +140,17 @@ for (const [code, status, action] of [
     host = document.createElement("div"); document.body.append(host); root = createRoot(host);
     await act(async () => root?.render(createElement(ChatGptAccountSettings, { port })));
     const row = host.querySelector('[data-settings-path="chatgpt.account"]'); assert.ok(row);
-    assert.equal(row.textContent, "ChatGPT" + status + action);
+    assert.equal(row.textContent, "ChatGPT" + status + (action === "Reconnect" ? action : ""));
+    assert.deepEqual([...row.querySelectorAll("a, button")].map(nameOf), [action]);
   });
 
-for (const [snapshot, status, action] of [[{ state: "signed-out" }, "Not connected", "Connect"], [{ state: "expired" }, "Session expired", "Reconnect"]] as const)
-  it(`shows the one ${status} row with ${action}`, async () => {
+for (const [snapshot, status, action] of [[{ state: "signed-out" }, "", "Connect"], [{ state: "expired" }, "Session expired", "Reconnect"]] as const)
+  it(`shows the one ${snapshot.state} row with ${action}`, async () => {
     host = document.createElement("div"); document.body.append(host); root = createRoot(host);
     await act(async () => root?.render(createElement(ChatGptAccountSettings, { port: controlledPort(snapshot) })));
     const row = host.querySelector('[data-settings-path="chatgpt.account"]'); assert.ok(row);
     assert.equal(row.textContent, "ChatGPT" + status + action);
+    assert.deepEqual([...row.querySelectorAll("a, button")].map(nameOf), [action]);
   });
 
 for (const [action, expected] of [["signIn", ["sign-out", "start"]], ["signOut", ["sign-out"]]] as const)
@@ -171,7 +184,7 @@ it("keeps the expired sign-in text and its Sign in button", async () => {
 
 describe("Disconnecting the ChatGPT account", () => {
   const connected = { state: "connected", name: "Operator", email: "operator@example.com", planUsage: "enabled" } as const;
-  const button = (label: string) => [...document.body.querySelectorAll("button")].find(node => node.textContent === label);
+  const button = (label: string) => [...document.body.querySelectorAll("button")].find(node => nameOf(node) === label);
   it("offers Disconnect only when connected", () => {
     const render = (snapshot: ChatGptAccountSnapshot) => renderToStaticMarkup(createElement(ChatGptAccountSettings, { port: controlledPort(snapshot) }));
     assert.match(render(connected), /Disconnect/u);
@@ -219,25 +232,43 @@ describe("ChatGPT card states", () => {
   const connected = { state: "connected", name: "N".repeat(80), email: `${"e".repeat(80)}@example.com`, planUsage: "enabled" } as const;
   it("shows a long email in one line that cuts, with the full name and email in its title", () => {
     const html = renderToStaticMarkup(createElement(ChatGptAccountSettings, { port: controlledPort(connected) }));
-    assert.ok(html.includes(`class="min-w-0 truncate" title="${connected.name} ${connected.email}">${connected.email}<`));
+    assert.ok(html.includes(`class="min-w-0 truncate" data-state="closed" data-hover-label="${connected.name} ${connected.email}">${connected.email}<`));
     assert.match(html, /min-w-0 max-w-full items-center/u);
+  });
+
+  it.each([
+    ["Operator", "operator@example.com", "Operator operator@example.com"],
+    ["", "operator@example.com", undefined],
+  ])("shows name %j with %s on hover only when the row does not already say it", async (name, email, shown) => {
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root?.render(createElement(ChatGptAccountSettings, { port: controlledPort({ ...connected, name, email }) })));
+    const text = [...host.querySelectorAll("span")].find(node => node.textContent === email && node.childElementCount === 0);
+    assert.ok(text);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { text.dispatchEvent(new MouseEvent("pointermove", { bubbles: true })); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+      assert.equal(document.querySelector('[role="tooltip"]')?.textContent, shown);
+    } finally { vi.useRealTimers(); }
   });
 
   it("shows the name when the email is missing", () => {
     const html = renderToStaticMarkup(createElement(ChatGptAccountSettings, { port: controlledPort({ ...connected, name: "J", email: "" }) }));
-    assert.match(html, /class="min-w-0 truncate" title="J">J</u);
+    assert.match(html, /class="min-w-0 truncate" data-state="closed" data-hover-label="J">J</u);
   });
 
   it("uses the disconnect sentence in the card for a failed disconnect and keeps Disconnect as the retry", async () => {
     host = document.createElement("div"); document.body.append(host); root = createRoot(host);
     await act(async () => root?.render(createElement(ChatGptAccountSettings, { port: controlledPort(connected, { signOut: async () => "CHATGPT_AUTH_UNAVAILABLE" }) })));
-    await act(async () => [...document.body.querySelectorAll("button")].find(node => node.textContent === "Disconnect")?.click());
+    await act(async () => [...document.body.querySelectorAll("button")].find(node => nameOf(node) === "Disconnect")?.click());
     const confirm = [...document.body.querySelectorAll("button")].filter(node => node.textContent === "Disconnect").at(-1);
     assert.ok(confirm); await act(async () => confirm.click());
     const text = document.body.textContent ?? "";
     assert.ok(text.includes(ERROR_CATALOG.CHATGPT_DISCONNECT_FAILED.text));
     assert.equal(text.includes("sign-in"), false);
-    assert.ok([...document.body.querySelectorAll("button")].some(node => node.textContent === "Disconnect"));
+    assert.ok([...document.body.querySelectorAll("button")].some(node => nameOf(node) === "Disconnect"));
   });
 
   it("sizes the loading skeleton as the one status row", () => {
@@ -290,7 +321,7 @@ describe("Assistant connection row", () => {
 
   it("puts Disconnect last when the plan offers Connect too", async () => {
     const mounted = await mountAccess({ mode: "subscription", apiKeyAvailable: true }, () => Promise.resolve(), { ...connected, planUsage: "disabled" });
-    assert.deepEqual([...mounted.querySelectorAll("button")].map(node => node.textContent), ["Connect", "Disconnect"]);
+    assert.deepEqual([...mounted.querySelectorAll("button")].map(nameOf), ["Connect", "Disconnect"]);
   });
 
   it("announces a choice it could not confirm and keeps the served one", async () => {
@@ -311,7 +342,7 @@ describe("Assistant connection row", () => {
     const refused = { state: "unavailable", code: "CHATGPT_RENEWAL_REFUSED", message: ERROR_CATALOG.CHATGPT_RENEWAL_REFUSED.text, account: { state: "expired" } } as const;
     const mounted = await mountAccess({ mode: "subscription", apiKeyAvailable: true }, () => Promise.resolve(), refused);
     assert.doesNotMatch(mounted.textContent ?? "", /copy/u);
-    const disconnect = [...mounted.querySelectorAll("button")].find(node => node.textContent === "Disconnect");
+    const disconnect = [...mounted.querySelectorAll("button")].find(node => nameOf(node) === "Disconnect");
     assert.ok(disconnect);
     await act(async () => disconnect.click());
     assert.match(document.querySelector('[role="dialog"], [role="alertdialog"]')?.textContent ?? "", /This copy can’t renew the expired session\./u);

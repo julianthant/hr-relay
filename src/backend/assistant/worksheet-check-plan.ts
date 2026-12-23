@@ -1,7 +1,7 @@
 import { ASSISTANT_CHATS_MAX, type AssistantM1ConversationView, type AssistantProposalMark, type AssistantReplyPart, type AssistantWorksheetScope } from "../../models/dashboard/assistant.js";
 import type { AssistantM1HistoryRepository } from "../storage/sqlite/assistant-history.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
-import { acceptedAnswer, isPlainYes, isTypedYes } from "./typed-proposals.js";
+import { acceptedAnswer, changesFiles, isPlainYes, isTypedYes } from "./typed-proposals.js";
 import { checkFollowUp, namedCheckIntent, scopedCheckRequest, UNCLEAR_CHECK,
   type CheckFollowUp, type NamedCheckIntent, type ScopedCheckDetails } from "./worksheet-check-intent.js";
 import type { WorksheetCheckOutcome } from "./worksheet-check.js";
@@ -38,6 +38,12 @@ function planAnswer({ scope, details }: CheckMemory, { capture }: CheckProposal,
   return { kind, scope, details };
 }
 
+export function asksForCheck(message: string, memory: CheckMemory | undefined): boolean {
+  const result = memory?.result;
+  return namedCheckIntent(message) !== undefined || scopedCheckRequest(message, memory) !== undefined
+    || result !== undefined && checkFollowUp(message, result.outcome.source) !== undefined;
+}
+
 function planRequest(message: string, worksheet: AssistantWorksheetScope | undefined, memory: CheckMemory | undefined): CheckPlan | undefined {
   const intent = namedCheckIntent(message);
   if (intent === "unclear") return { kind: "notice", text: UNCLEAR_CHECK };
@@ -57,8 +63,6 @@ function planScope(details: ScopedCheckDetails, worksheet: AssistantWorksheetSco
 }
 
 const saysYes = ([part]: readonly AssistantReplyPart[]) => part?.kind === "text" && part.runs[0]?.kind === "plain" && isPlainYes(part.runs[0].text);
-const lostFile = ({ payload: { recording } }: AssistantM1ConversationView["messages"][number]) =>
-  recording.kind === "accepted-turn" && recording.acceptedTurn.attachmentsLeftOut === true;
 
 function checkProposalMarks({ messages }: Pick<AssistantM1ConversationView, "messages">, recorded: ReturnType<AssistantM1HistoryRepository["replay"]>,
   openReplyId: string | undefined): AssistantProposalMark[] {
@@ -70,7 +74,7 @@ function checkProposalMarks({ messages }: Pick<AssistantM1ConversationView, "mes
     const next = said.at(index + 1);
     const mark = { messageId: id, from: 0 };
     if (next === undefined) return [{ ...mark, state: id === openReplyId ? "open" : "superseded" }];
-    const answer = next.role === "operator" && !lostFile(next) && saysYes(next.payload.parts) ? acceptedAnswer(next) : undefined;
+    const answer = next.role === "operator" && !changesFiles(next) && saysYes(next.payload.parts) ? acceptedAnswer(next) : undefined;
     return [answer === undefined ? { ...mark, state: "superseded" } : { ...mark, state: "answered", answer }];
   });
 }

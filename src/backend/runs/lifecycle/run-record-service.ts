@@ -336,16 +336,15 @@ export class RunRecordService extends RunDelegation {
       return refused({ reason: "illegal-transition", from: current.run.lifecycle.state,
         to: request.lifecycle.state, message: "only a parked-write run has a write to resolve" });
     }
-    if (isWriteResolution && current.run.lifecycle.state === "parked-write") {
-      verifyResolution(repositories, request, current.run.lifecycle, id => repositories.commandAudits.get(id));
-    }
+    const answeredAt = isWriteResolution && current.run.lifecycle.state === "parked-write"
+      ? verifyResolution(repositories, request, current.run.lifecycle, id => repositories.commandAudits.get(id)) : undefined;
     const refusal = transitionRefusal(repositories, request, current.run);
     if (refusal !== undefined) return refusal;
     if (request.lifecycle.state === "terminal") {
       const dependencyRefusal = terminalDependencyRefusal(repositories, request.runId, request.lifecycle.outcome === "cancelled" ? "cancel" : "join", this.dependencies.clock.now().toISOString());
       if (dependencyRefusal !== undefined) return refused(dependencyRefusal);
     }
-    const now = this.dependencies.clock.now().toISOString();
+    const now = answeredAt ?? this.dependencies.clock.now().toISOString();
     const result = isWriteResolution
       ? repositories.runs.resume({
           runId: request.runId,

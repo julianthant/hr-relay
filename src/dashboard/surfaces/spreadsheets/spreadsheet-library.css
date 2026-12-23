@@ -21,7 +21,7 @@ html[data-motion=off] .hub-sheets-library button { translate:none!important; }
 .records-frame tbody tr { --records-tint:transparent; }
 .records-frame tbody tr:is(:hover, :focus-within) { --records-tint:var(--ui-hover); }
 .records-frame tbody tr[data-open] { --records-tint:var(--ds-picker-bg); }
-.records-frame .records-person[data-several] { background:var(--ds-card-bg); cursor:auto; }
+.records-frame .records-person[data-several] { background:var(--ds-card-bg); cursor:default; }
 .records-frame tbody tr:has(> .records-person[data-several]:hover):not([data-open]) { background:none; }
 .records-frame tbody button { scroll-margin-top:calc(var(--ds-row-head-h) + var(--ds-row-pad-y)); }
 .record-dates.record-dates .ds-date-picker--inline { width:auto; padding-block:0; gap:4px; }
