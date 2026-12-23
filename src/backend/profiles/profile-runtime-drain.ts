@@ -104,8 +104,8 @@ type DrainProof = Extract<NonNullable<Owned["logoutDrain"]>, { state: "ready" }>
 type DrainIdentity = Pick<DrainProof, "epoch" | "commandId">;
 
 class DrainBusyRefusal extends ProfileSessionRefusedError {
-  constructor(busyCounts: ProfileBusyCounts | undefined) {
-    super("PROFILE_LOGOUT_BLOCKED", { busyCounts });
+  constructor(busyCounts: ProfileBusyCounts | undefined, unreadableWriteRunId?: string) {
+    super("PROFILE_LOGOUT_BLOCKED", { busyCounts, unreadableWriteRunId });
   }
 }
 
@@ -186,9 +186,11 @@ export async function drainForLogout(state: DrainDependencies, token: string, bo
 function holdLogoutAdmission(entry: Owned, profileId: string, commandId: string): void {
   const { database } = entry.context!;
   database.withAuthorityTransaction(repositories => {
-    const { runs, writeIntents } = database.custody.readProfileResourceCustody();
+    const { runs, writeIntents, unreadableWriteRunIds } = database.custody.readProfileResourceCustody();
     const claimed = new Set<string>(runs.filter(run => runClaim(run) !== undefined).map(run => run.envelope.runId));
-    if (strandedSaves(writeIntents, claimed) > 0) throw new DrainBusyRefusal(entry.activity!.busyCounts(profileId));
+    if (unreadableWriteRunIds !== undefined || strandedSaves(writeIntents, claimed) > 0) {
+      throw new DrainBusyRefusal(entry.activity!.busyCounts(profileId), unreadableWriteRunIds?.[0]);
+    }
     const runtime = repositories.runtimeConfig.get();
     if (runtime === undefined) throw new Error("application-runtime-unavailable");
     repositories.runs.holdAdmission({ commandId, runtimeGeneration: runtime.generation, reason: "logout" });

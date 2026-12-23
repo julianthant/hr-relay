@@ -1,4 +1,5 @@
 import { BrowserWindow, dialog } from "electron";
+import { UNREADABLE_SAVE_QUIT_EFFECT, unreadableSaveMessage } from "../src/models/runtime/dashboard-control.ts";
 
 const LIFECYCLE_TIMEOUT_MS = 5_000;
 const MAC_FRAME = { titleBarStyle: "hiddenInset", titleBarOverlay: { height: 56 }, trafficLightPosition: { x: 15, y: 27 }, minWidth: 1024, minHeight: 720 } as const;
@@ -37,21 +38,28 @@ export function openDashboardWindow({ show, origin, onCredential }: DashboardWin
   return window;
 }
 
-export async function countActiveRuns(window: BrowserWindow | undefined, origin: string | undefined, credential: string | undefined): Promise<number | undefined> {
+export async function countActiveRuns(window: BrowserWindow | undefined, origin: string | undefined, credential: string | undefined): Promise<number | string | undefined> {
   if (window === undefined || window.isDestroyed() || origin === undefined) return undefined;
   const { session } = window.webContents;
   const read = async () => {
-    const response = await session.fetch(`${origin}/api/v1/application-lifecycle`, { headers: credential === undefined ? {} : { "x-relay-session": credential } });
+    const response = await session.fetch(`${origin}/api/v1/application-lifecycle?quit=1`, { headers: credential === undefined ? {} : { "x-relay-session": credential } });
     if (!response.ok) return undefined;
     const body: unknown = await response.json();
-    return typeof body === "object" && body !== null && "targets" in body && Array.isArray(body.targets) ? body.targets.length : undefined;
+    if (typeof body !== "object" || body === null) return undefined;
+    if ("unreadableWriteRunId" in body && typeof body.unreadableWriteRunId === "string") return unreadableSaveMessage("quit", body.unreadableWriteRunId);
+    return "targets" in body && Array.isArray(body.targets) ? body.targets.length : undefined;
   };
   const stalled = new Promise<undefined>(resolve => { setTimeout(() => { resolve(undefined); }, LIFECYCLE_TIMEOUT_MS).unref(); });
   return await Promise.race([read().catch(() => undefined), stalled]);
 }
 
-export async function confirmQuit(window: BrowserWindow | undefined, runs: number | undefined): Promise<boolean> {
+export async function confirmQuit(window: BrowserWindow | undefined, runs: number | string | undefined): Promise<boolean> {
   if (runs === 0 || window === undefined || window.isDestroyed()) return true;
+  if (typeof runs === "string") {
+    const { response } = await dialog.showMessageBox(window, { type: "warning", message: runs, detail: UNREADABLE_SAVE_QUIT_EFFECT,
+      buttons: ["Quit anyway", "Keep working"], defaultId: 1, cancelId: 1 });
+    return response === 0;
+  }
   const { response } = await dialog.showMessageBox(window, { type: "question", message: "Quit Relay?",
     detail: runs === undefined ? "Relay cannot tell if a run is in progress. If one is, it stops after its current step."
       : "A run is in progress. It stops after its current step.", buttons: ["Quit", "Cancel"], defaultId: 1, cancelId: 1 });

@@ -1,6 +1,7 @@
 import { TriangleAlert } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { operatorFailureSentence } from "../../models/failures/error-catalog.js";
+import { unreadableSaveMessage } from "../../models/runtime/dashboard-control.js";
 import { Button, EmptyState, FailureNotice } from "../ds/ui.js";
 import { REOPEN_RELAY, startupNeedsRestart, startupProblem } from "./startup/startup-gate.js";
 import { StartupLoading } from "../surfaces/shell/startup-loading.js";
@@ -56,6 +57,9 @@ function DeleteAccount({ publicProfile: { accountDeletion, deleteAccount }, onEr
   }
   if (accountDeletion.recorded === "unknown") {
     return <DeleteAccountControl presentation={{ state: accountDeletion.state, message: startupProblem("PROFILE_ACCOUNT_DELETION_REFUSED") }} />;
+  }
+  if (accountDeletion.state === "refused" && accountDeletion.unreadableWriteRunId !== undefined) {
+    return <DeleteAccountControl presentation={{ state: "refused", message: unreadableSaveMessage("delete your account", accountDeletion.unreadableWriteRunId) }} />;
   }
   const restart = accountDeletion.state === "refused" ? startupNeedsRestart(accountDeletion.code) : accountDeletion.reason === "incomplete";
   const complete = restart || accountDeletion.state === "refused" && accountDeletion.code === "PROFILE_DELETION_SAVE_UNRESOLVED";
