@@ -88,6 +88,10 @@ function feedItemContent(index: number, step: LogStep, ctx: FeedContext) {
   return <div className="flow-root">{feedStep(index, step, ctx)}</div>;
 }
 
+function feedEnd(empty: boolean, trailingContent: ReactNode) {
+  return <>{empty && !trailingContent && <EmptyState className="min-h-64" title="No actions yet" />}{trailingContent}</>;
+}
+
 export function LogFeed({ onCancelRun, steps, afterStep, timeNote, trailingContent, navigation, onDecision, initialStepId, openingReady = true, searchNotes }: {
   steps: readonly LogStep[];
   onDecision?: LogDecisionHandler;
@@ -137,8 +141,7 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, trailingConte
           initialScrollTop={scroll.scroller.current?.scrollTop} data={visual} context={ctx} computeItemKey={(_, step) => step.id} increaseViewportBy={600}
           itemContent={feedItemContent} />
         : visual.map((step, index) => feedStep(index, step, ctx))}
-      {!visual.length && !trailingContent && <EmptyState className="min-h-64" title="No actions yet" />}
-      {trailingContent}
+      {feedEnd(!visual.length, trailingContent)}
       <div />
     </div>
     </div>

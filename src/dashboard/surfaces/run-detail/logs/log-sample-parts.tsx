@@ -1,4 +1,4 @@
-import { useContext, type ReactNode } from "react";
+import { useContext } from "react";
 import { ArrowLeft, RotateCcw } from "lucide-react";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/projection.js";
 import { DelayedSpinner, FailureNotice, IconButton, Notice } from "../../../ds/ui.js";

@@ -73,12 +73,19 @@ const frame = (decision: LogDecision, answeredKind: string | undefined, children
 export function CommandNote({ command: { state, feedback, replay }, className }: { command: LogDecisionCommand; className?: string }) {
   const compact = useContext(LogHeaderCompact);
   if (state === "pending") return <Banner className={className} icon={<Spinner />} title="Pending" />;
-  if (state === "refused") return feedback === undefined ? null : <FailureNotice whole sentence={feedback} className={className} />;
-  return <Banner tone={state === "uncertain" ? "warning" : "success"} title={feedback} className={className}
+  if (state === "refused") return feedback === undefined ? null : <FailureNotice sentence={feedback} className={className} />;
+  if (state === "settled") return <Banner tone="success" title={feedback} className={className} />;
+  return <Banner tone="warning" title={feedback} className={className}
     action={replay && <LogActionButton label="Replay exact decision" size="sm" variant="link" icon={compact && <RotateCcw aria-hidden className="size-4" />} onClick={replay} />} />;
 }
 
 const reveal = (node: HTMLDivElement | null): void => { node?.scrollIntoView({ block: "nearest" }); };
+
+function answerNote(command: LogDecisionCommand | undefined, openedRefused: boolean): ReactNode {
+  if (command === undefined) return undefined;
+  if (command.state !== "refused") return <CommandNote command={command} className="py-0.5" />;
+  return <div ref={openedRefused ? undefined : reveal} className="scroll-mb-12 basis-full"><CommandNote command={command} /></div>;
+}
 
 function ServedDecision({ decision, served, command, onAnswer, onCancel }: {
   decision: LogDecision; served: RunDecisionWire; command?: LogDecisionCommand; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
@@ -89,9 +96,7 @@ function ServedDecision({ decision, served, command, onAnswer, onCancel }: {
   return frame(decision, undefined,
     <DecisionCard title={decision.title} context={decisionContext(decision, served)} state={decision.state} inline={option?.input?.kind === "candidate"}
       confirm={{ none: option === undefined && decision.state === "failed", label: confirmLabel(choices, option), disabled: disabled || !valid,
-        note: command && (command.state === "refused"
-          ? <div ref={openedRefused ? undefined : reveal} className="scroll-mb-12 basis-full"><CommandNote command={command} /></div>
-          : <CommandNote command={command} className="py-0.5" />) }}
+        extra: answerNote(command, openedRefused) }}
       onConfirm={() => { if (option !== undefined && valid) onAnswer?.(option, answer); }} onCancel={onCancel}>
       {served.earlierRun && earlierRunLink(served.earlierRun)}
       {decisionBody(decision)}
