@@ -521,8 +521,9 @@ Closing the Records dialog returns to the same Logs panel.
 ### Emergency Contact filing
 
 A finished Emergency Contact batch with an unresolved OnBase filing shows **Done with a filing
-exception** in Queue. Each affected person has the Save result and a link to their current filing
-attempt in the same row. The filing's Logs show its failure or decision and link to earlier and
+exception** in Queue. Each person's row has one status that covers the Save and the filing, and that
+status links to the current filing attempt. An unfinished or troubled filing keeps the person out of
+the finished count. A stopped filing whose document is proved in OnBase counts as finished. The filing's Logs show its failure or decision and link to earlier and
 current attempts, including attempts started on another day. An attempt opened on another day keeps
 its batch's workflow as the Queue scope.
 
