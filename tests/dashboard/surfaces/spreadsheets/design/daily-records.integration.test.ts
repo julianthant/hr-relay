@@ -324,6 +324,7 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
       assert.ok(host.querySelector('table') === null);
       const files = (await exportItems(host)).filter(item => /Excel|CSV/u.test(item.textContent ?? ''));
       assert.equal(files.length, state === "empty" ? 0 : 4);
+      assert.equal(button('Export')?.disabled, state === "empty");
       if (state === "no-match") assert.equal(await exportDisabled(host, 2), false);
       assert.doesNotMatch(host.textContent ?? '', state === "empty" ? recordsCases["no-match"] : recordsCases.empty);
     }
