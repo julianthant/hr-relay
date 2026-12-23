@@ -122,8 +122,9 @@ old instant and is tried again when the window next becomes visible or gets the 
 `day`, `run`, `section`, `start`, `intake`, `explore`, `activity`, and `settings`. `view` serializes
 bounded `ViewRouteSchema` coordinates for filters, chosen workflow, selected run and Records, launcher
 stages, notification filters, Settings search, Explorer choices, and spreadsheet pages/disclosures.
-Search typing replaces history; selection, pages, and stages push history. Native Back/Forward
-and breadcrumbs use the same owner.
+Search typing replaces history; selection, pages, and stages push history. A push names the
+workflow on screen in the entry it leaves, and in the new entry unless that names its own. Back and Forward
+return to the workflow each entry names. Native Back/Forward and breadcrumbs use the same owner.
 
 Private input values, document bytes, OCR edits, credentials, read state, pending commands, and
 workbook history remain outside URLs. They survive navigation within the mounted session, not
@@ -522,10 +523,11 @@ Closing the Records dialog returns to the same Logs panel.
 
 A finished Emergency Contact batch with an unresolved OnBase filing shows **Done with a filing
 exception** in Queue. Each person's row has one status that covers the Save and the filing, and that
-status links to the current filing attempt. An unfinished or troubled filing keeps the person out of
-the finished count. A stopped filing whose document is proved in OnBase counts as finished. The filing's Logs show its failure or decision and link to earlier and
-current attempts, including attempts started on another day. An attempt opened on another day keeps
-its batch's workflow as the Queue scope.
+status links to the current filing attempt. An unresolved filing keeps the person out of the
+finished count. If Relay has stored proof that OnBase saved the document, Queue counts the filing
+as finished even if the run stopped, failed or was interrupted. Logs keep the run's outcome, show
+its failure or decision and link to earlier and current attempts, including attempts started on
+another day. An attempt opened on another day keeps its batch's workflow as the Queue scope.
 
 For the current filing, Logs show Retry when Relay can prove a committed Save and an eligible
 pre-Import failure after the batch settles. Legacy held joins retain in-flight Retry and their
@@ -662,9 +664,17 @@ before a later send. Absent sends recover with the read revision and failed read
 When the earlier message is present and the text, message attachments and spreadsheet identities
 match, the notice keeps the draft for a deliberate repeat, including after a run or approval mode
 change. Spreadsheets are saved to the library. Attached files upload when Send is pressed, never in
-the background, and a file that is gone or refused stops the send with one line. An unknown send
-keeps its uploaded copies for the comparison above. A received earlier message or an unavailable
-copy releases them, so the next Send uploads the files again. The server still refuses a copy that
+the background. A file whose read fails with `NotFoundError` is left out, and the request carries
+`attachmentsLeftOut: true` without a name. Chromium gives the same error for a file in a folder that
+cannot be opened, so that file is left out too. Any other read failure or a refusal stops the send with
+one line. The mark is stored in the accepted turn. File reads, new PDF starts and replay ignore
+files from messages before the latest marked one. A marked message never answers a proposal or repeats a
+chain, so an open proposal is superseded. An unknown send keeps its uploaded copies and its
+left-out files for the comparison above. A received earlier message releases them, so the next Send
+reads the files again. When the earlier message is absent or different, the same Send reads the
+left-out files again before its one new request. That request keeps the queue revision of the check, so
+it is refused if the earlier message arrives in the meantime. A refusal for an unavailable copy releases them too, and the same Send uploads
+the files again once with a new request. The server still refuses a copy that
 another message holds.
 A refused or unknown send keeps the draft and its file list. A successful queued send clears the
 unchanged sent draft, even when the chat is reopened before the send finishes. Any later edit to

@@ -5,11 +5,12 @@ import type { AppRouteState } from "./url-state.js";
 export type PrepareSettingsExit = (stillPending: () => boolean) => Promise<(() => boolean) | undefined>;
 export type SettingsExitGuard = (proceed: () => void, cancel?: () => void, current?: () => boolean, prepare?: PrepareSettingsExit) => void;
 
-export function useDashboardNavigation({ route, onPopstateRef, nativeHistory, showingDuoSetup = false }: {
+export function useDashboardNavigation({ route, onPopstateRef, nativeHistory, showingDuoSetup = false, workflow }: {
   route: AppRouteState;
   onPopstateRef: { current: PopstateRouteHandler | undefined };
   nativeHistory: NativeRouteHistory;
   showingDuoSetup?: boolean;
+  workflow?: string | undefined;
 }) {
   const settingsExitGuard = useRef<SettingsExitGuard | undefined>(undefined);
   const duoSetupOpen = useRef(showingDuoSetup);
@@ -46,10 +47,12 @@ export function useDashboardNavigation({ route, onPopstateRef, nativeHistory, sh
       nativeHistory.restore(target, () => leaveSettings(() => nativeHistory.replay(target)));
     };
     onPopstateRef.current = handlePopstate;
+    nativeHistory.showWorkflow(workflow);
     return () => {
+      nativeHistory.showWorkflow(undefined);
       if (onPopstateRef.current === handlePopstate) onPopstateRef.current = undefined;
     };
-  }, [leaveSettings, nativeHistory, onPopstateRef, route.settings, route.settingsFrom, showingDuoSetup]);
+  }, [leaveSettings, nativeHistory, onPopstateRef, route.settings, route.settingsFrom, showingDuoSetup, workflow]);
 
   return { leaveSettings, onSettingsExitGuardChange, popstateRevision };
 }
