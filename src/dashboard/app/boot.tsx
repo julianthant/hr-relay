@@ -10,8 +10,11 @@ import { EnvironmentLabel } from "./environment-label.js";
 import { activeTakeover, parseRoute, shellViewOf } from "./navigation/url-state.js";
 import { resolveDateSelection } from "./navigation/date-state-model.js";
 import { systemClock } from "../../rules/time/clock.js";
+import { inMacWindow } from "../surfaces/shell/mac-window-model.js";
+import "../surfaces/shell/mac-window.css";
 import "./index.css";
 
+document.documentElement.toggleAttribute("data-mac-window", inMacWindow());
 const container = document.getElementById("root");
 if (container === null) {
   throw new Error("the dashboard bundle requires a #root element; index.html did not provide one");

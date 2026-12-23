@@ -1,0 +1,32 @@
+[data-mac-window] { --window-row: 46px; --window-lights: env(titlebar-area-x, 0px); }
+[data-mac-window] body::before { content: ""; position: fixed; inset: 0 0 auto; height: var(--window-row); pointer-events: none; -webkit-app-region: drag; }
+[data-mac-window] :is(button, a, input, select, textarea, [role="button"]), [data-mac-window] body > :not(#root), [data-mac-window] body > :not(#root) * { -webkit-app-region: no-drag; }
+
+.window-row { position: absolute; inset: 0 0 auto; z-index: var(--ds-layer-rail); display: flex; height: var(--window-row); background: var(--ds-surface-1); color: var(--ui-primary); user-select: none; -webkit-app-region: drag; }
+.window-row-rail { box-sizing: border-box; display: flex; width: calc(var(--shell-rail-width) - 1px); flex-shrink: 0; align-items: center; padding: 0 8px 0 max(10px, var(--window-lights)); }
+.window-row-history { display: flex; margin-left: auto; gap: 8px; }
+.window-row-page { box-sizing: border-box; display: flex; min-width: 0; flex: 1; align-items: center; gap: 16px; padding: 0 10px 0 16px; border-left: 1px solid var(--ui-stroke); border-top-left-radius: 10px; background: var(--ui-canvas); }
+.window-row-title { display: flex; min-width: 0; align-items: center; gap: 8px; }
+.window-row-title ol { flex-wrap: nowrap; white-space: nowrap; }
+.window-row-title li button { height: auto; min-height: 0; }
+.window-row-title :is(h1, h2) { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 20px; font-weight: 500; letter-spacing: 0; }
+.window-row-actions, .window-row-actions > :is(div, span) { display: flex; flex-shrink: 0; align-items: center; gap: 14px; margin-left: auto; }
+.window-row button { height: 28px; min-height: 28px; border-radius: 8px; }
+.window-row :is(.window-row-rail button, .queue-header-actions button) { width: 28px; min-width: 28px; }
+.window-row button > svg, .window-row button span > svg { width: 16px; height: 16px; stroke-width: 1.5; }
+
+.dashboard-workspace:has(> .window-row) { padding-top: var(--window-row); }
+.window-row ~ .workspace-rail { top: var(--window-row); }
+.window-row ~ .workspace-rail .workspace-rail-header { height: 44px; }
+.window-row ~ .workspace-rail[data-collapsed] .workspace-rail-header { height: auto; padding-top: 12px; }
+.window-row ~ main .dashboard-panel-columns { padding-top: 0; }
+
+.window-row[data-collapsed], .window-row[data-covered] { background: var(--ui-canvas); }
+.window-row[data-covered] > .window-row-page { background: var(--ds-body-surface-page); }
+.window-row[data-collapsed] > .window-row-rail { width: auto; padding-right: 0; }
+.window-row[data-collapsed] .window-row-history { margin-left: 12px; }
+.window-row[data-collapsed] > .window-row-page { border-left-color: transparent; }
+.window-row ~ .workspace-rail[data-collapsed] { border-top: 1px solid var(--ui-stroke); border-top-right-radius: 10px; }
+.window-row ~ .workspace-rail[data-collapsed] .workspace-rail-header { background: transparent; }
+.window-row ~ main .settings-takeover > nav.settings-panel-nav { padding-top: 10px; }
+.window-row ~ main .settings-content { padding-top: 14px; }

@@ -20,6 +20,8 @@ window.
 
 - The backend needs Node 26, which is newer than the Node inside Electron, so it runs beside the
   shell as a separate process.
+- On a Mac the window has no separate title bar. The window buttons sit in the dashboard's top row,
+  and its empty parts drag the window.
 - The window is sandboxed, with context isolation on and Node integration off. It is the same
   dashboard, loaded from the local backend.
 - The shell holds a single-instance lock, so a second launch exits immediately.

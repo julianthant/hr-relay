@@ -1,5 +1,5 @@
 import { CalendarClock, ClipboardCheck, FileText, Folder, Search, UserMinus, UserPlus, type LucideIcon } from "lucide-react";
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { WORKFLOW_SOURCES } from "../../app/workflow-sources.js";
 import type { WorkflowModuleRole } from "../../../workflow-kit/validation/module-role.js";
 import type { IconName } from "../../../models/workflow/presentation.js";
@@ -41,6 +41,8 @@ export function workflowNavigationGroups<Entry extends WorkflowNavigationEntry>(
   return groupWorkflowsByCategory(ordered).sort((left, right) => rank(left.label) - rank(right.label));
 }
 
+export type RailCollapse = readonly [collapsed: boolean, setCollapsed: (next: boolean) => void];
+
 const NARROW_QUERY = "(max-width: 1199px)";
 
 function subscribeNarrow(notify: () => void): () => void {
@@ -52,10 +54,11 @@ function subscribeNarrow(notify: () => void): () => void {
 const isNarrow = () => typeof window.matchMedia === "function" && window.matchMedia(NARROW_QUERY).matches;
 
 /** The rail starts collapsed below 1200px window width and expanded above it. The toggle overrides that at any width; the choice holds until the width crosses 1200px again. */
-export function useRailCollapsed(): readonly [boolean, (next: boolean) => void] {
+export function useRailCollapsed(): RailCollapse {
   const narrow = useSyncExternalStore(subscribeNarrow, isNarrow, () => false);
   const [state, setState] = useState<{ readonly narrow: boolean; readonly choice: boolean | undefined }>({ narrow, choice: undefined });
   if (state.narrow !== narrow) setState({ narrow, choice: undefined });
   const set = useCallback((next: boolean) => setState({ narrow, choice: next }), [narrow]);
-  return [state.narrow === narrow && state.choice !== undefined ? state.choice : narrow, set];
+  const collapsed = state.narrow === narrow && state.choice !== undefined ? state.choice : narrow;
+  return useMemo(() => [collapsed, set], [collapsed, set]);
 }

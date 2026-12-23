@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { parseDate } from "@internationalized/date";
 import { ArrowDownUp, CalendarDays, ListFilter, Plus, Settings2 } from "lucide-react";
-import { BareButton, Calendar, IconButton, Tooltip } from "../../ds/ui.js";
+import { BareButton, Calendar, IconButton, PageRowHeader, Tooltip } from "../../ds/ui.js";
 import { dsFocus } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import {
@@ -96,9 +96,8 @@ export function QueueHeader({ title, startId, onStartRun, dayMark, days: { day, 
   const order = sort === "attention" ? grouped : sort;
   const changed = nonDefaultOptionCount({ day, today, sort, order, active });
   const reset = () => { if (day !== today) onDay(today); onFilter(["all"]); onSort("attention", "newest"); };
-  return <header aria-label="Queue header" className="queue-header">
-    <h2 className="queue-header-title" title={title}>{title}</h2>
-    <div className="queue-header-actions">
+  return <PageRowHeader label="Queue header" className="queue-header" title={<h2 className="queue-header-title" title={title}>{title}</h2>}
+    actions={<div className="queue-header-actions">
       {dayMark}
       <DropdownMenu>
         <OptionsTrigger changed={changed} />
@@ -115,6 +114,5 @@ export function QueueHeader({ title, startId, onStartRun, dayMark, days: { day, 
       <Tooltip side="bottom" content="Start run">
         <IconButton id={startId} variant="ghost" size="sm" label="Start run" title="" onClick={onStartRun} icon={<Plus aria-hidden strokeWidth={1.75} />} />
       </Tooltip>
-    </div>
-  </header>;
+    </div>} />;
 }

@@ -1,6 +1,7 @@
 import "./theme/tokens.css";
 
 export { Collapsible, CollapsibleTrigger, CollapsibleContent } from "./primitives/shadcn-collapsible.js";
+export { PageRowHeader, PageRowParts } from "./primitives/page-row.js";
 export { PageBreadcrumbs } from "./primitives/page-breadcrumbs.js";
 
 export type { DemoTheme } from "./theme/theme.js";
