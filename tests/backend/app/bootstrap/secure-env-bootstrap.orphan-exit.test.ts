@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, it, vi } from "vitest";
+import { z } from "zod";
+import { dashboardStopCauses, fileSystemCodes } from "../../../../src/backend/app/bootstrap/process-crash.js";
 import { runSecureEnvironmentBootstrap, WORKER_ORPHAN_EXIT_MS } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
@@ -7,6 +9,10 @@ import type { RuntimeLifetimeLock, WorkerRuntimeLifetimeLock } from "../../../..
 import { WorkerPoolError } from "../../../../src/backend/runtime/workers/worker-pool.js";
 import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/storage/source-closure.js";
+import { STORE_WITNESS_REASONS } from "../../../../src/backend/storage/admission/store-witness-reasons.js";
+import { StoreWitnessRefused } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
+import { AuthorityWriterBusyError } from "../../../../src/backend/storage/sqlite/authority-errors.js";
+import { causeTokens } from "../../../../src/backend/storage/sqlite/witness-write-worker.js";
 
 const originalArgv = [...process.argv];
 afterEach(() => { vi.useRealTimers(); process.argv.splice(0, process.argv.length, ...originalArgv); });
@@ -159,6 +165,23 @@ it.each([
   const printed = await dashboardStopLine(new RuntimeCustodyUncertainError([helperToken(exit, helperToken(token))]));
   assert.deepEqual(printed.causes.slice(1), [exit, token].map(value =>
     ({ name: "Error", code: value.toUpperCase().replaceAll("-", "_"), origin: value })));
+});
+
+it("names every token the helper derives from its own errors", () => {
+  const coded = [...fileSystemCodes, "ERR_INVALID_STATE", "ERR_IPC_CHANNEL_CLOSED", "ERR_SQLITE_ERROR"]
+    .map(code => Object.assign(new Error("fixture"), { code }));
+  const errors = [
+    ...STORE_WITNESS_REASONS.map(reason => new StoreWitnessRefused(reason)), ...coded,
+    Object.assign(new Error("fixture"), { code: "ERR_SQLITE_ERROR", errcode: 5 }), new AuthorityWriterBusyError({}),
+    new Error("fixture"), new TypeError("fixture"), new RangeError("fixture"), new SyntaxError("fixture"), z.string().safeParse(1).error,
+  ];
+  const tokens = errors.flatMap(error => causeTokens(error));
+  assert.deepEqual(tokens.map(token => dashboardStopCauses(helperToken(token))[0]?.origin), tokens);
+});
+
+it("keeps the store witness refusal raised inside the dashboard", () => {
+  const [cause] = dashboardStopCauses(new StoreWitnessRefused("generation"));
+  assert.deepEqual(cause, { name: "StoreWitnessRefused", code: "STORAGE_STOPPED_STORE_WITNESS_REFUSED", origin: "stopped-store-witness-generation" });
 });
 
 it("keeps standard file system codes and custody class names", async () => {

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ErrorCatalogCodeSchema } from "../../../models/failures/error-catalog.js";
 import { serializeErrorCauses, serializeTokenedErrorCauses } from "../../../models/failures/error-origins.js";
 import { systemClock } from "../../../rules/time/clock.js";
+import { STORE_WITNESS_REASONS } from "../../storage/admission/store-witness-reasons.js";
 import { appendLocalDebug } from "../../storage/events/local-debug-log.js";
 
 const buildRoot = new URL("../../../../", import.meta.url);
@@ -13,17 +14,18 @@ const shutdownErrorTypes = new Set([...errorTypes,
   "BrowserSessionClosureUnprovedError", "ChatGptDeliveryUncertainError", "ChatGptResourceClosureUnprovedError", "CloseProofDeadline",
   "CommandBrowserClosureError", "CredentialKeyCustodyError", "CredentialStoreCommitUncertainError", "NativeBrowserClosureUnprovedError",
   "ProfileBrowserClosureUnprovedError", "ProfileCustodyUnavailableError", "ProfileRestoreBrowserCustodyUnprovedError",
-  "RuntimeCustodyUncertainError", "StorageBackupClosureUnprovedError", "StorageMaintenanceCustodyUnavailableError",
+  "RuntimeCustodyUncertainError", "StorageBackupClosureUnprovedError", "StorageMaintenanceCustodyUnavailableError", "StoreWitnessRefused",
   "UncertainHostedBrowserLaunch", "UnprovedRetiredTargetError", "WorkerLaunchUncertainError", "WorkerLoginReleaseError",
   "WorkerPoolError", "WorkerSessionClosureUnprovedError",
 ]);
-const fileSystemCodes = [
+export const fileSystemCodes = [
   "EACCES", "EBUSY", "EDQUOT", "EEXIST", "EIO", "EISDIR", "EMFILE", "ENFILE",
   "ENOENT", "ENOMEM", "ENOSPC", "ENOTDIR", "ENOTEMPTY", "EPERM", "EROFS",
 ];
 const helperReasons = [
   "authority-commit-publication-failed", "authority-observed-open-checkpoint-owner-unsupported", "authority-observed-open-read-write-required",
-  "authority-writer-busy", "cause-error", "cause-err-sqlite-error", "cause-range-error", "cause-type-error", "format-newer", "format-unsupported",
+  "authority-writer-busy", "cause-error", "cause-err-invalid-state", "cause-err-ipc-channel-closed", "cause-err-sqlite-error", "cause-rangeerror",
+  "cause-syntaxerror", "cause-typeerror", "cause-zoderror", "format-newer", "format-unsupported",
   "observation-changed", "profile-bound-authority-required", "profile-database-binding-mismatch", "profile-database-binding-required",
   "profile-database-identity-invalid", "profile-database-open-source-changed", "profile-machine-authority-required",
   "profile-parent-context-unavailable", "profile-runtime-authority-unavailable", "profile-storage-claim-changed",
@@ -33,6 +35,7 @@ const helperReasons = [
   "runtime-parent-disconnected-before-lock", "witness-write-channel-failed", "witness-write-channel-required",
   "witness-write-owner-mismatch", "witness-write-profile-required",
   ...fileSystemCodes.map(code => `cause-${code.toLowerCase()}`),
+  ...STORE_WITNESS_REASONS.map(reason => `stopped-store-witness-${reason}`),
 ];
 const shutdownReasons = new Set([
   ...helperReasons,
@@ -51,7 +54,7 @@ function shutdownReason(reason: string): boolean {
 }
 
 function shutdownCode(code: string): boolean {
-  return reportableCode(code) || fileSystemCodes.includes(code) || shutdownReason(code.toLowerCase().replaceAll("_", "-"));
+  return reportableCode(code) || code === "STORAGE_STOPPED_STORE_WITNESS_REFUSED" || fileSystemCodes.includes(code) || shutdownReason(code.toLowerCase().replaceAll("_", "-"));
 }
 
 function checkedSourceFrame(line: string): string | undefined {
