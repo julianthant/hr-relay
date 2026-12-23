@@ -21,6 +21,7 @@ function stop(first: string[], next = first, startToken = "birth") {
 
 it("ends both detached browser groups before losing their parents and leaves unrelated Chrome and another copy alone", () => {
   const { failures, signal } = stop([backend, worker, browser, second,
+    `250 1 250 S ${started} editor one\u2028two\u2029three`,
     `300 1 300 S ${started} Chrome --user-data-dir=/personal`,
     `400 90 400 T ${started} node backend`, browser.replace("200 100 200", "401 400 401").replace("owner=100", "owner=400")]);
   expect(failures).toEqual([]);

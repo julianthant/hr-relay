@@ -17,7 +17,7 @@ function readProcesses() {
 function snapshot(text: string, backend: number, parent: number) {
   const rows = new Map<number, Observation>();
   for (const line of text.trimEnd().split("\n")) {
-    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+([A-Z][a-z]{2} [A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d \d{4})\s+(.*)$/u.exec(line);
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+([A-Z][a-z]{2} [A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d \d{4})\s+(.*)$/su.exec(line);
     if (!match || rows.has(Number(match[1]))) throw new Error("BROWSER_CLOSURE_UNPROVED");
     const pid = Number(match[1]);
     rows.set(pid, { pid, parent: Number(match[2]), group: Number(match[3]), stopped: match[4].startsWith("T"), started: match[5], command: match[6] });
