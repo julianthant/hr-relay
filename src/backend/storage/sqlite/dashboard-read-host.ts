@@ -12,7 +12,7 @@ import { backendEntry, workerExecArgv } from "../../app/host/backend-entry.js";
 import { definitions, laneGate, ReadLaneClosedError, ReadLaneReadError, ReadLaneRestartedError, ReadLaneStartError, ReadSupersededError, ReplySchema,
   type LaneReadDefinition, type LaneReadMessage, type LaneReply, type LaneRequest, type ReadPosition } from "./dashboard-read-protocol.js";
 import { DashboardCheckpointHost, type WAL_CHECKPOINT_DEFAULTS, type WalCheckpointAttempt } from "./dashboard-read-checkpoint-host.js";
-import { createModelConnection } from "./read-model/model-connection.js";
+import { createModelConnection, type RunViewWarmer } from "./read-model/model-connection.js";
 import type { ReadModel } from "./read-model/read-model.js";
 import { closeReadLane, createLaneActivity } from "./dashboard-read-lane-close.js";
 import { prepareReadLaneStart, readLaneSourceIdentity, type ReadLaneName, type ReadLaneStart } from "./read-lane-admission.js";
@@ -39,7 +39,7 @@ export interface DashboardReadOptions {
   readonly initialSnapshot?: true;
 }
 
-export interface DashboardReadLanes {
+export interface DashboardReadLanes extends Partial<RunViewWarmer> {
   readonly ready: Promise<void>;
   readonly model?: ReadModel;
   refreshModel?(): void;
@@ -338,7 +338,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
   ready.catch(() => {});
   return Object.freeze({
     ready,
-    ...(model === undefined ? {} : { model: model.readModel, refreshModel: () => model.tick() }),
+    ...(model === undefined ? {} : { model: model.readModel, refreshModel: () => model.tick(), warmRunViews: model.warmRunViews }),
     read<Args>(definition: LaneReadDefinition<Args, unknown>, args: Args, options: DashboardReadOptions = {}): Promise<DashboardReadReply> {
       if (closing) return Promise.reject(new ReadLaneClosedError());
       const registered = definitions.get(definition.id);

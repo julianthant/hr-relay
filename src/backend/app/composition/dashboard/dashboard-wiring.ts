@@ -126,6 +126,7 @@ function dashboardShell(ctx: DashboardServices) {
       if (person === undefined) throw new Error("PROFILE_AUTHORITY_UNAVAILABLE");
       return person.registration.workspace ? resolved.config.actor.label : `${person.firstName} ${person.lastName}`;
     },
+    onFirstSnapshotSent: () => readLanes.warmRunViews?.(),
     appVersion, descriptorSetHash: setHash, backfillGaps: backfillGapNotifier, readDiagnostics: { writer: debugEvents,
       onLoggingFault: fault => recordStreamLoggingFault({ ...fault, stateRoot, build: appVersion, now: clock.now() }) },
     notificationPublications: composeModelPublications({ notificationInbox, clock, readLanes }),

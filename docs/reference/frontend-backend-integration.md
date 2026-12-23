@@ -888,6 +888,8 @@ Frames keep only build-relative `src/`, `scripts/`, `node_modules/` or `assets/`
 Unexpected inner API failures emit one event per cause row with one correlation id for that failure,
 after the request's outcome event. Each `request-cause` row's `code` names its cause: the error's own code,
 else its closed reason, else its constructor name; message text never reaches it.
+The first row of a failure adds its refusal detail to the row's `message`: `TimeoutError`, `AbortError` or the read
+model's value-free refusal text.
 On a copy that serves imported history, a dashboard read pins the native store first and reads history only at
 that same commit, starting over when a worker commits between the two; after five tries it answers 503 `STORAGE_SNAPSHOT_CHANGED`.
 Screenshot verification exceptions share `sessionId`. Worker supervisor and transfer faults emit one
