@@ -36,10 +36,21 @@ import { defineWorkflowRole } from "../../../../../src/workflow-kit/validation/m
 import { buildSettingsEditor, type SettingsEditorQueryDeps } from "../../../../../src/backend/runs/queries/settings-editor.js";
 import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
 import { commandServices, runDetails, type ServiceInput } from "./seeded-run-services.js";
+import { logServerStep } from "../../../../smoke/read-times.js";
 
 type Setup = {
   createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "storage" | "explorer">, after: Pick<DashboardAppDeps, "settingsEditor" | "storage" | "explorer">) => ReturnType<typeof createDashboardApp>;
 };
+
+function logDayReads(projection: ServiceInput["projection"]) {
+  const read = projection.requestDashboardDay.bind(projection);
+  projection.requestDashboardDay = (day, request) => {
+    logServerStep(`day read starts counts=${String(request?.monthCountsFollowup === true)}`);
+    const reply = read(day, request);
+    logServerStep("day read ends");
+    return reply;
+  };
+}
 
 type Commands = ReturnType<typeof commandServices>;
 type Details = ReturnType<typeof runDetails>;
@@ -91,9 +102,15 @@ function streamServices(input: ServiceInput, commands: Commands, product: Produc
     environment: {},
     clock,
   };
+  logDayReads(projection);
   const hub = createDashboardStreamHub({
     projection, backfillGaps: trustNotifications?.backfillGapNotifier ?? UNOBSERVED_BACKFILL_GAP_NOTIFIER,
-    runPanels: { read: (runId, signal) => readRunPanel(runDetailDeps, runId, signal), describeRefusal: failureStatus },
+    runPanels: { read: async (runId, signal) => {
+      logServerStep("logs read starts");
+      const panel = await readRunPanel(runDetailDeps, runId, signal);
+      logServerStep("logs read ends");
+      return panel;
+    }, describeRefusal: failureStatus },
     ...(trustNotifications === undefined || notificationRoutes === undefined ? {} : {
       notificationPublications: composeNotificationPublications({
         database, clock, lifecycle, descriptors: strictDescriptors, notificationInbox: trustNotifications.inbox, target: notificationRoutes.target }),
