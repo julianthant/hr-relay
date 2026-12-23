@@ -28,7 +28,7 @@ import { ocrReviewPageFixture } from "../../../../fixtures/dashboard/ocr-review.
 import { RunDetailWireSchema } from "../../../../../../src/models/dashboard/run-detail.js";
 import { queueStoryRow } from "../../../../fixtures/dashboard/queue-row-story-surfaces.js";
 import {
-  LONG_PICK, REVIEW_CARDS, RUN_DECISIONS, captureImage, captureOf, captureStep, decisionSteps, exampleDecision, exampleScenario,
+  COMPARISONS, HIRE_REVIEW, LONG_PICK, ONE_PICK, REVIEW_CARDS, RUN_DECISIONS, captureImage, captureOf, captureStep, decisionSteps, exampleDecision, exampleScenario,
 } from "../../../../fixtures/dashboard/run-panel-story-fixtures.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { DECISION_READY, noop, panel, READY } from "./run-panel-host.js";
@@ -117,6 +117,18 @@ const DECISION: Record<RunDecisionType, Story> = {
   refused: decisionStory("A command the server refused", RUN_DECISIONS.refused),
   cancelling: decisionStory("A run being cancelled", RUN_DECISIONS.cancelling),
 };
+
+const PICK = {
+  "long-values": decisionStory("Several people with long names to pick from", LONG_PICK),
+  "one-candidate": decisionStory("One person to pick", ONE_PICK),
+  "hire-review": decisionStory("Unconfirmed matches to pick from before a hire", HIRE_REVIEW),
+} satisfies Record<string, Story>;
+
+const COMPARE = {
+  "long-values": decisionStory("A match with long and empty values", COMPARISONS["long-values"]),
+  "one-row": decisionStory("A match with one value to compare", COMPARISONS["one-row"]),
+  "ten-rows": decisionStory("A match with ten values to compare", COMPARISONS["ten-rows"]),
+} satisfies Record<keyof typeof COMPARISONS, Story>;
 
 const CARD: Record<LogDecision["state"], Story> = {
   parked: exampleStory("A write waiting on the operator", "parked"),
@@ -275,7 +287,7 @@ const TIMELINE = {
 } satisfies Record<"hover-card", Story>;
 
 export const RUN_PANEL_STORIES = defineSurface("run-panel", {
-  timeline: TIMELINE, header: HEADER, "log-header": LOG_HEADER, pause: PAUSE, logs: LOGS, decision: DECISION, pick: { "long-values": decisionStory("Several people with long names to pick from", LONG_PICK) }, card: CARD,
+  timeline: TIMELINE, header: HEADER, "log-header": LOG_HEADER, pause: PAUSE, logs: LOGS, decision: DECISION, pick: PICK, compare: COMPARE, card: CARD,
   command: COMMAND, member: MEMBER, answered: ANSWERED,
   write: WRITE, failure: FAILURE, capture: CAPTURE, "capture-problem": CAPTURE_PROBLEM, entry: ENTRY, note: NOTE, "dry-run": DRY_RUN, review: REVIEW, "review-notice": REVIEW_NOTICE,
 });
