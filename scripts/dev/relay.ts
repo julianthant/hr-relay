@@ -1,10 +1,12 @@
 import { createInterface } from "node:readline";
-import { INCOMPLETE_STOP_NOTICE, LAUNCHER_STOP_MS, noteIncompleteStop, reportIncompleteStop, STOP_NOTICE_FAILURE, STOP_RECORD_FAILURE } from "../../src/backend/app/bootstrap/stop-limit.js";
+import {
+  INCOMPLETE_STOP_NOTICE, LAUNCHER_STOP_MS, noteIncompleteStop, noteWorkspaceStop, reportIncompleteStop, STOP_CHECK_FAILURE, STOP_NOTICE_FAILURE, STOP_RECORD_FAILURE,
+} from "../../src/backend/app/bootstrap/stop-limit.js";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import type { Server } from "node:net";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { backendEntry, isBackendEntrypoint, workerExecArgv } from "../../src/backend/app/host/backend-entry.js";
@@ -101,7 +103,10 @@ class Launcher {
       this.failures.push(new Error("relay-stop-closure-unproved"));
       const child = this.child;
       if (child === undefined) noteIncompleteStop(join(this.directory, "stop-incomplete"), this.writeError);
-      if (child && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      if (child && child.exitCode === null && child.signalCode === null) {
+        noteWorkspaceStop(dirname(this.directory), this.writeError);
+        child.kill("SIGKILL");
+      }
       this.phase = "stopped";
       this.readiness.resolve(false);
       this.expired.resolve();
@@ -141,9 +146,10 @@ class Launcher {
         { cwd: repositoryRoot, stdio: ["ignore", "ignore", "pipe", "ipc"], detached: process.platform === "win32", windowsHide: true });
       const backend = this.child;
       if (backend.stderr) createInterface({ input: backend.stderr }).on("line", (line: string) => {
-        if (line === INCOMPLETE_STOP_NOTICE || line === STOP_NOTICE_FAILURE || line === STOP_RECORD_FAILURE) this.writeError(line);
+        if ([INCOMPLETE_STOP_NOTICE, STOP_NOTICE_FAILURE, STOP_RECORD_FAILURE, STOP_CHECK_FAILURE].includes(line)) this.writeError(line);
       });
       const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => {
+        backend.once("exit", () => backend.stderr?.destroy());
         backend.once("error", error => { this.failures.push(error); });
         backend.once("close", (code, signal) => {
           this.phase = "stopped";

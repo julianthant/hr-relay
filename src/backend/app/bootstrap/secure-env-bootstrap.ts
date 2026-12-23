@@ -11,16 +11,16 @@ import { systemClock } from "../../../rules/time/clock.js";
 import { acquireExclusiveRuntimeAdmission,RuntimeAdmission } from "../../storage/admission/admission.js";
 import { acquireDashboardEntrypointAdmission, acquireEntrypointAdmission } from "../../storage/admission/bootstrap-admission.js";
 import type { DashboardComposeInput } from "../composition/dashboard/runtime-contracts.js";
-import { registerDashboardStopSignal } from "../composition/runtime-composition.js";
+import { processShutdownSignals, registerDashboardStopSignal } from "../composition/runtime-composition.js";
 import { FINISH_SHUTDOWN_BACKUP, hasPendingShutdownBackup, readPendingShutdownBackup, removePendingShutdownBackup, writePendingShutdownBackup } from "../../storage/maintenance/shutdown-backup-launch.js";
 import { RuntimeCustodyUncertainError } from "../../storage/maintenance/startup-person-stores.js";
 import { applicationDataWorkspace, rebuildRuntimeIsolation, runtimeProfile } from "../config/runtime-isolation.js";
 import { probePrimaryDisplayAsync } from "../host/primary-display.js";
 import { dashboardStopCauses, installProcessCrashHandlers } from "./process-crash.js";
-import { ignoreClosedStandardOutputs, onTerminalStop } from "../host/closed-terminal.js";
+import { ignoreClosedStandardOutputs } from "../host/closed-terminal.js";
 
 import {
-  BACKEND_STOP_MS, clearStopMarker, noteIncompleteStop, reportIncompleteStop, SHUTDOWN_BACKUP_WAIT_MS, STOP_TIMEOUT_EXIT, WORKER_ORPHAN_EXIT_MS, workerExitCustodyUnproved,
+  BACKEND_STOP_MS, clearStopMarker, noteWorkspaceStop, reportIncompleteStop, stopMarker, SHUTDOWN_BACKUP_WAIT_MS, STOP_TIMEOUT_EXIT, WORKER_ORPHAN_EXIT_MS, workerExitCustodyUnproved,
 } from "./stop-limit.js";
 import { backendListening, finishBackup, prepareLayout, validateBundle } from "./startup-maintenance.js";
 
@@ -170,26 +170,22 @@ export async function runSecureEnvironmentBootstrap(
   return runRoot(args, dependencies, hostFacts, { dashboard, controller, exit });
 }
 
-function stopMarker(workspace: string) {
-  return resolve(workspace, rebuildRuntimeIsolation.stateRoot, "logs", "stop-incomplete");
-}
-
 function writeStopNotice(message: string): void {
   process.stderr.write(`${message}\n`);
 }
 
 function dashboardStop(lock: RuntimeLifetimeLock, controller: AbortController, exit: (status: number) => never) {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const marker = stopMarker(applicationDataWorkspace());
+  let marker: string | undefined;
   const begin = () => {
     if (timer !== undefined) return;
-    noteIncompleteStop(marker, writeStopNotice);
     timer = setTimeout(() => {
       try { lock.terminateOwnedChildren(); }
       finally { exit(STOP_TIMEOUT_EXIT); }
     }, BACKEND_STOP_MS);
+    marker = noteWorkspaceStop(applicationDataWorkspace(), writeStopNotice);
   };
-  const dispose = onTerminalStop(() => {
+  const dispose = processShutdownSignals(undefined).subscribe(() => {
     begin();
     controller.abort(new Error("dashboard-stop-requested"));
   });
@@ -198,7 +194,7 @@ function dashboardStop(lock: RuntimeLifetimeLock, controller: AbortController, e
     if (timer !== undefined) {
       clearTimeout(timer);
       timer = undefined;
-      clearStopMarker(marker, writeStopNotice);
+      if (marker !== undefined) clearStopMarker(marker, writeStopNotice);
     }
     unregister();
     dispose();

@@ -1,4 +1,5 @@
-import { LAUNCHER_STOP_MS, noteIncompleteStop, reportIncompleteStop } from "../../src/backend/app/bootstrap/stop-limit.js";
+import { LAUNCHER_STOP_MS, noteIncompleteStop, noteWorkspaceStop, reportIncompleteStop } from "../../src/backend/app/bootstrap/stop-limit.js";
+import { applicationDataWorkspace } from "../../src/backend/app/config/runtime-isolation.js";
 import { runSeededDashboard, type SeededRequest } from "./seeded.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -11,10 +12,7 @@ import {
   DEVELOPMENT_DEBUG_MIRROR_ENV, DISPOSABLE_PROFILE_WORKSPACE_ENV, SEEDED_LAUNCH_ENV, readRuntimeProfile, RUNTIME_PROFILE_ENV,
   windowsLocalApplicationData, workerBootstrapEnvironment,
 } from "../../src/models/config/secrets.js";
-import {
-  DASHBOARD_LAUNCH_NONCE_ENV,
-  DashboardLaunchNonceSchema,
-} from "../../src/backend/transports/http/frontend-owner.js";
+import { DASHBOARD_LAUNCH_NONCE_ENV, DashboardLaunchNonceSchema } from "../../src/backend/transports/http/frontend-owner.js";
 import { backendEntry, workerExecArgv } from "../../src/backend/app/host/backend-entry.js";
 import { ignoreClosedStandardOutputs, TERMINAL_CLOSE_SIGNALS } from "../../src/backend/app/host/closed-terminal.js";
 import { reserveSeededFolders, validateSeededLaunch } from "../../src/backend/app/config/launch-workspace.js";
@@ -87,7 +85,8 @@ function launchConfig(options: DashboardLauncherOptions) {
   const writeError = options.writeError ?? ((message: string) => { process.stderr.write(message); });
   const marker = mode === "web" ? `${frontendOwnerFile}.web.stop-incomplete` : undefined;
   if (marker !== undefined) reportIncompleteStop(marker, message => writeError(`${message}\n`));
-  return { seededEnvironment, mode, profile, copySignin, frontendOwnerFile, writeError, marker };
+  const backendWorkspace = () => mode === "web" || options.seeded ? undefined : options.branch?.workspace ?? copySignin?.fixtureWorkspace ?? applicationDataWorkspace(undefined, profile);
+  return { seededEnvironment, mode, profile, copySignin, frontendOwnerFile, writeError, marker, workspace: backendWorkspace() };
 }
 
 export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise<number> {
@@ -170,9 +169,13 @@ class DashboardSession {
     this.forwardedSignal = signal;
     this.deadline = setTimeout(() => {
       this.result = 1;
-      if (this.config.marker !== undefined) noteIncompleteStop(this.config.marker, message => this.config.writeError(`${message}\n`));
+      const { marker, workspace, writeError } = this.config;
+      const notice = (message: string) => writeError(`${message}\n`);
+      if (marker !== undefined) noteIncompleteStop(marker, notice);
       for (const item of this.managed) {
-        if (!item.closed && item.child.exitCode === null && item.child.signalCode === null) item.child.kill("SIGKILL");
+        if (item.closed || item.child.exitCode !== null || item.child.signalCode !== null) continue;
+        if (item.name === "bff" && workspace !== undefined) noteWorkspaceStop(workspace, notice);
+        item.child.kill("SIGKILL");
       }
       this.completeIfClosed(true);
     }, LAUNCHER_STOP_MS);

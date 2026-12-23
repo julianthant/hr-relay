@@ -4,7 +4,7 @@ import type { WorkerLoopReport } from "../../runtime/workers/worker-loop.js";
 import { DashboardFrontendModeSchema, type RuntimeIsolation } from "../../../models/config/define-runtime-isolation.js";
 
 import { ownDashboardUntilShutdown, processShutdownSignals } from "./dashboard-lifetime.js";
-export { DashboardShutdownCompletedWithErrors } from "./dashboard-lifetime.js";
+export { DashboardShutdownCompletedWithErrors, processShutdownSignals } from "./dashboard-lifetime.js";
 
 export interface RunningDashboard {
   readonly shutdownRequested?: Promise<void>;

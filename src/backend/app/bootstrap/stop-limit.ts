@@ -1,5 +1,7 @@
-import { lstatSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { lstatSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { rebuildRuntimeIsolation } from "../config/runtime-isolation.js";
+import { fixedLayoutUnfinished, readFixedLayoutIntent } from "../../storage/maintenance/fixed-layout.js";
 import { WorkerPoolError, WORKER_EXIT_OBSERVATION_TIMEOUT_MS, WORKER_GRACEFUL_STOP_TIMEOUT_MS, WORKER_SIGTERM_TIMEOUT_MS } from "../../runtime/workers/worker-pool.js";
 import { WORKER_EXIT_SETTLEMENT_TIMEOUT_MS } from "../../runtime/workers/worker-pool-settlement.js";
 
@@ -19,12 +21,28 @@ export const LAUNCHER_STOP_MS = BACKEND_STOP_MS + WORKER_EXIT_OBSERVATION_TIMEOU
 export const STOP_TIMEOUT_EXIT = 124;
 export const INCOMPLETE_STOP_NOTICE = "The last stop did not finish.";
 export const STOP_NOTICE_FAILURE = "Relay could not clear the stop notice.";
-export const STOP_RECORD_FAILURE = "Relay could not record the unfinished stop.";
+export const STOP_RECORD_FAILURE = "Relay could not save the stop notice.";
+export const STOP_CHECK_FAILURE = "Relay could not check the last stop.";
 
-export function noteIncompleteStop(path: string, write: (message: string) => void): void {
+export function stopMarker(workspace: string): string {
+  return join(workspace, rebuildRuntimeIsolation.stateRoot, "stop-incomplete");
+}
+
+export function noteWorkspaceStop(workspace: string, write: (message: string) => void): string | undefined {
   try {
-    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    if (!lstatSync(join(workspace, ".tracker", "control", "installation.json"), { throwIfNoEntry: false })?.isFile()) return;
+    if (fixedLayoutUnfinished(readFixedLayoutIntent(workspace)?.phase ?? "absent")) return;
+  } catch {
+    write(STOP_RECORD_FAILURE);
+    return;
+  }
+  return noteIncompleteStop(stopMarker(workspace), write);
+}
+
+export function noteIncompleteStop(path: string, write: (message: string) => void): string | undefined {
+  try {
     writeFileSync(path, "", { flag: "wx", mode: 0o600 });
+    return path;
   } catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) write(STOP_RECORD_FAILURE);
   }
@@ -41,7 +59,7 @@ export function reportIncompleteStop(path: string, write: (message: string) => v
   try {
     if (lstatSync(path, { throwIfNoEntry: false }) === undefined) return;
   } catch {
-    write("Relay could not check the last stop.");
+    write(STOP_CHECK_FAILURE);
     return;
   }
   write(INCOMPLETE_STOP_NOTICE);

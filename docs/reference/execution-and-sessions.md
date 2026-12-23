@@ -511,11 +511,14 @@ and backup wait intervals to set its limit. The installed dashboard starts its b
 process. That backup runs outside the stop deadline and keeps its pending record until it finishes.
 The launcher allows one more worker exit observation interval for the backend to exit. A stop queued
 during startup gets its full limit when the launcher delivers it to the ready backend.
-At the limit each process ends only its own remaining children and reports failure. The backend
-records the start of a stop in the workspace and clears the notice when the stop finishes, even
-if it refused a clean close. After an interrupted stop the next start says “The last stop did not
-finish.” An unclear save stays with normal startup recovery. Closing a terminal also runs the
-seeded dashboard and copy sign-in cleanup.
+At the limit each process ends only its own remaining children and reports failure. In an installed
+workspace with no layout migration in progress, the backend records a stop as soon as it begins.
+It clears its own notice when the stop finishes, even if it refused a clean close. The command-line
+launchers also record the notice before forcing a live backend to exit. The next start reports
+“The last stop did not finish.” The Mac app can miss this notice if synchronous work prevents the
+backend from reading the stop request before the app ends it. An unclear save stays with normal
+startup recovery. Closing a terminal also runs cleanup for copy sign-in and the seeded dashboard,
+which keeps no stop notice.
 On macOS and Linux, neither signal ends a browser that Relay opened for a workflow or a command.
 Relay closes each browser during its own stop.
 If the desktop quit deadline expires, Electron pauses the backend group before the parents
