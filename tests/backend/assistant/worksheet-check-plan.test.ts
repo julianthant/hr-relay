@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { it } from 'vitest';
 import type { AssistantWorksheetScope } from '../../../src/models/dashboard/assistant.js';
 import { createCheckMemory, type CheckMemory, type CheckPlan, planWorksheetCheck } from '../../../src/backend/assistant/worksheet-check-plan.js';
-import { stoppedCheckReply } from '../../../src/backend/assistant/worksheet-check-reply.js';
+import { renderWorksheetCheck, stoppedCheckReply } from '../../../src/backend/assistant/worksheet-check-reply.js';
 import { NAMED_CHECKS, NOTICE_CHECKS, OPEN_SHEET_CHECKS, ORDINARY_QUESTIONS } from '../../support/fixtures/worksheet-check-phrasings.js';
 
 const DOCUMENT = 'emergency-contact' as const;
@@ -171,4 +171,15 @@ it.each([
   ['lookups', 'ASSISTANT_CANCELLED', undefined, 'The check stopped before it finished. Some lookups may have run. See Sessions.'],
 ] as const)('says what a %s check did after %s with detail %s', (stage, reason, detail, text) => {
   assert.equal(stoppedCheckReply(stage, reason, detail).modelText, text);
+});
+
+it.each([
+  { count: 1, checked: 'Stopped. Checked 0 of 1 employee from 1 row in worksheet 1', stop: 'Stop not confirmed for 1 run.' },
+  { count: 2, checked: 'Stopped. Checked 0 of 2 employees from 2 rows in worksheet 1', stop: 'Stop not confirmed for 2 runs.' },
+])('counts $count people, rows and runs in the right number', ({ count, checked, stop }) => {
+  const rows = Array.from({ length: count }, (_, index) => ({ eid: `1010101${String(index)}`, rows: [], state: 'unchecked' as const }));
+  const reply = renderWorksheetCheck({ source: 'onbase-presence', rows, invalid: [], worksheet: 1, sourceRows: count, worksheetName: 'Roster sheet', workbookName: 'Roster book',
+    stopped: true, startRefusal: undefined, stopUnconfirmed: count });
+  assert.ok(reply.modelText.startsWith(checked));
+  assert.ok(reply.modelText.endsWith(stop));
 });

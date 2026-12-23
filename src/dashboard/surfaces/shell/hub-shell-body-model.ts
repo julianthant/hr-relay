@@ -3,7 +3,7 @@ import { useAssistantController } from "../assistant/assistant-controller-model.
 import { useDashboardClient } from "../../state/client-context-model.js";
 import { useToasts } from "../../ds/primitives/toast-model.js";
 import { publishAssistantModelChoice } from "./assistant-approval-model.js";
-import { assistantOpen, useAssistantOpen } from "./assistant-launcher-model.js";
+import { assistantOpen, focusAssistantLauncher, useAssistantOpen } from "./assistant-launcher-model.js";
 import { createLocalHubChatsPort, useHubChats, useHubPanelPosition, useLogsTop, type HubChatsPort } from "./hub-shell-model.js";
 import { useHubAssistant } from "./hub-assistant-model.js";
 import { FirstScreenRevealedContext } from "../../app/startup/first-screen.js";
@@ -28,6 +28,12 @@ function keepsNativeKey(event: KeyboardEvent): boolean {
     && target.closest('input, textarea, select, button, [contenteditable]:not([contenteditable="false"])') !== null;
 }
 
+function toggleFromKeyboard(panel: HTMLElement | null): void {
+  const closesUnderFocus = panel?.contains(document.activeElement) ?? false;
+  assistantOpen.toggle();
+  if (closesUnderFocus) focusAssistantLauncher();
+}
+
 export function useShellPanel(settingsOpen: boolean, runAside?: HubRunAside) {
   const panelPosition = useHubPanelPosition(4);
   const { element, reset } = panelPosition;
@@ -41,7 +47,7 @@ export function useShellPanel(settingsOpen: boolean, runAside?: HubRunAside) {
       if (shortcutActionForEvent(event, preferences) !== "assistant") return;
       event.preventDefault();
       panelPosition.reset();
-      if (runAside === undefined) assistantOpen.toggle();
+      if (runAside === undefined) toggleFromKeyboard(panelPosition.element.current);
       else if (runAside.active) runAside.resume();
       else runAside.open();
     };

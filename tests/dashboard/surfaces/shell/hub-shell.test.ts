@@ -111,6 +111,42 @@ it("opens the assistant with the saved shortcut and stops opening it after remov
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
+it("returns focus to the button when the shortcut closes the panel, and leaves focus that is outside it", async () => {
+  const { app } = createFixtureBff();
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
+  assistantOpen.set(false);
+  const host = document.body.appendChild(document.createElement("div"));
+  const outside = document.body.appendChild(document.createElement("input"));
+  const root = createRoot(host);
+  const press = () => act(async () => {
+    (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "j", metaKey: true, bubbles: true, cancelable: true }));
+  });
+  const panel = () => {
+    const found = host.querySelector<HTMLElement>("#hub-shell-assistant");
+    assert.ok(found);
+    return found;
+  };
+  try {
+    await act(async () => root.render(createElement(PersonPreferencesContext.Provider, { value: createPersonPreferences("preview") },
+      createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, { settingsOpen: false })) }))));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    await press();
+    assert.equal(panel().contains(document.activeElement), true);
+    await press();
+    assert.equal(panel().hidden, true);
+    assert.equal(document.activeElement === host.querySelector("[data-assistant-launcher]"), true);
+    await press();
+    await act(async () => outside.focus());
+    await press();
+    assert.equal(panel().hidden, true);
+    assert.equal(document.activeElement === outside, true);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    outside.remove();
+  }
+});
+
 it("reads the chat history and model preference at load, the history once more on opening, and the model catalog only then", async () => {
   const { app } = createFixtureBff();
   const paths: string[] = [];
