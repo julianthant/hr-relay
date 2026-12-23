@@ -1157,6 +1157,10 @@ canonical command authorization. `src/backend/assistant/service.ts` runs one too
 - An answer that carries out a yes, a chain, a retry or a confirmed check takes in no message. A message that Relay answers
   itself, such as a worksheet check, waits for the answer to end. `steer` ends the running answer and starts it. A message
   taken in never counts as a yes.
+- A yes with a file or a file left out waits like any other file message, including after an edit or restart.
+  It goes to the model. If it closes a typed proposal, Relay adds "Nothing was started." to the reply,
+  even when the answer continues with another message. A bare yes with a PDF can reuse the workflow and
+  OnBase choice from the closed proposal’s source message. The new proposal names the new PDF and needs a fresh yes.
 - Stop ends the answer even when it names an earlier message of the same answer.
 - At most eight model calls run per turn, including those that `steer` closed. Each tool output is at most 16 KB, and the history stays under 80,000 bytes.
 - The answer's references of the current generation are replaced by the served values before it leaves the backend.
@@ -1174,6 +1178,12 @@ strictly later generation, so an old token returns "reference expired" instead o
 Inference runs under the selected profile's account and current model preference. The account operation rechecks currentness before the Responses request and during streaming.
 
 `src/backend/assistant/typed-proposals.ts` prepares workflow starts, reruns, run actions and spreadsheet proposals. Relay binds a typed answer to the rendered message and digest only when the operator sends no files and none were left out. Each eligible row is claimed once, rechecked against current authority, and settled independently. Unproved effects stay unknown. `src/backend/assistant/chains.ts` runs ordered operations through the same owners, stops on failure and checks eligibility before accepting a retry.
+
+Before each approved saving step Relay checks the same chat’s queue in the transaction that records the
+step start. It checks again immediately before claiming each row, including rows outside a plan.
+A waiting file or a mark that a file was left out leaves the remaining rows unclaimed. The plan says
+"Stopped because a newer message changes the files." Claimed rows finish once and their runs remain visible.
+Lookups can continue. Retry requires a new review even if the waiting message was removed after the stop.
 
 To answer a waiting UCPath save decision, Relay requires a unique prior operator transaction selection audited against the parked write attempt and a finished Check in UCPath run that reports that exact transaction saved. A chain can run the check and then request a separate typed yes. Relay verifies the binding again at yes and queues the existing read-only recheck. Run Detail serves the assistant’s attribution and a reference to the check run after the recheck proves the save.
 
