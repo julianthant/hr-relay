@@ -68,7 +68,7 @@ export const ASSISTANT_ERRORS = Object.freeze({
   CHATGPT_CONNECTION_FAILED: catalogEntry("The ChatGPT connection could not be verified. Try again.", EmptyParametersSchema),
   CHATGPT_CONNECTION_CANCELLED: catalogEntry("The ChatGPT connection check was cancelled. Check again later.", EmptyParametersSchema),
   CHATGPT_REQUEST_REJECTED: catalogEntry("ChatGPT rejected Relay’s request. Check the details before retrying.", EmptyParametersSchema),
-  CHATGPT_RATE_LIMITED: catalogEntry("ChatGPT is limiting requests. Keep the connection and wait before trying again.", EmptyParametersSchema),
+  CHATGPT_RATE_LIMITED: catalogEntry("ChatGPT is limiting requests. Try again later.", EmptyParametersSchema),
   CHATGPT_DIAGNOSTICS_UNAVAILABLE: catalogEntry("The ChatGPT request failed and its details could not be saved.", EmptyParametersSchema),
   CHATGPT_OCR_INVALID: catalogEntry("The OCR request is invalid.", EmptyParametersSchema),
   CHATGPT_OCR_FAILED: catalogEntry("ChatGPT could not complete the OCR request.", EmptyParametersSchema),

@@ -11,7 +11,7 @@ async function shown(props: ComponentProps<typeof FailureNotice>): Promise<strin
   const host = document.createElement("div");
   const root = createRoot(host);
   await act(async () => root.render(createElement(FailureNotice, props)));
-  assert.equal(host.querySelector("[title]"), null, "nothing is left to a hover title");
+  assert.equal(host.querySelector("[title]") === null, true, "nothing is left to a hover title");
   const text = host.querySelector('[role="alert"] > span')?.textContent ?? "";
   await act(async () => root.unmount());
   return text;

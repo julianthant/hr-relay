@@ -21,7 +21,7 @@ function columnSavePresentation(phase: SpreadsheetDraft['phase'] | undefined, re
     readOnly: true,
     notice: <div data-column-save><FailureNotice className="mb-3" sentence={discard
       ? 'A newer saved version is available and your later edits are still unsaved.'
-      : 'The column save is unconfirmed. Back keeps it pending. Reload checks the saved version and keeps later edits.'}
+      : 'Column save unconfirmed.'}
       action={readOnly ? undefined : discard ? { label: 'Discard edits and open saved version', onClick: () => discard.setOpen(true) }
         : { label: 'Reload saved columns', onClick: onReload }} /></div>,
   };

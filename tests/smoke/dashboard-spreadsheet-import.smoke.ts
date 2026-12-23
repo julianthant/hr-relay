@@ -217,7 +217,7 @@ test("focuses Reload when a keyboard mapping loses its save reply and readback",
     failure.release();
   }
   await expect(updated).toHaveCount(0);
-  await expect(page.getByRole("alert").getByText(/The column save is unconfirmed/u)).toBeVisible();
+  await expect(page.getByRole("alert").getByText(/Column save unconfirmed\./u)).toBeVisible();
   await expect(reload).toBeEnabled();
   await expect(reload).toBeInViewport();
   await expect(reload).toBeFocused();
