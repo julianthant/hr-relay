@@ -3,8 +3,12 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, it, vi } from "vitest";
-import { DashboardClientError } from "../../../src/dashboard/client/index.js";
-import { button, changeInput, editorWorld, mountEditorHost, saveEdits, stubEditorGlobals } from "../../support/helpers/dashboard/ocr-review-editor-world.js";
+import { createDashboardClient, DashboardClientError } from "../../../src/dashboard/client/index.js";
+import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
+import { RunReview } from "../../../src/dashboard/surfaces/run-detail/review/review.js";
+import { ocrReviewPageFixture } from "../../support/fixtures/dashboard/ocr-review.js";
+import { SOURCE_RUN_ID } from "../../support/fixtures/ocr/source-pages.js";
+import { button, changeInput, detail, editorWorld, mountEditorHost, parentRow, saveEdits, stubEditorGlobals } from "../../support/helpers/dashboard/ocr-review-editor-world.js";
 
 let root: Root | undefined;
 beforeEach(stubEditorGlobals);
@@ -72,5 +76,18 @@ it("names a deleted run and offers no Retry", async () => {
   root = createRoot(host);
   await act(async () => root?.render(createElement(h.Harness)));
   await vi.waitFor(() => assert.match(host.textContent ?? "", /This run no longer exists\./u));
+  assert.equal([...host.querySelectorAll("button")].some(candidate => candidate.textContent === "Retry"), false);
+});
+
+it("offers no Retry when the dashboard client refuses the review of another run", async () => {
+  const parent = parentRow();
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async input => Response.json(
+    String(input).endsWith("/review") ? { section: "review", payload: ocrReviewPageFixture(SOURCE_RUN_ID) } : detail(parent)) });
+  await assert.rejects(client.runSection(parent.row.runId, "review"), /RUN_SECTION_IDENTITY_MISMATCH/u);
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root?.render(createElement(DashboardClientProvider, { client, children: createElement(RunReview, { selection: parent }) })));
+  await vi.waitFor(() => assert.match(host.textContent ?? "", /This run has no review to show\./u));
   assert.equal([...host.querySelectorAll("button")].some(candidate => candidate.textContent === "Retry"), false);
 });

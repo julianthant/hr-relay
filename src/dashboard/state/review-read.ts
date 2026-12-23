@@ -2,11 +2,12 @@ import type { ReviewPage } from "../../models/dashboard/run-detail.js";
 import { DashboardClientError, type DashboardClient } from "../client/index.js";
 import type { LogSelection } from "../surfaces/run-detail/logs/log-selection-model.js";
 
-const OTHER_RUN = "RUN_REVIEW_IDENTITY_MISMATCH: the review belongs to another run";
+const OTHER_RUN = "RUN_SECTION_IDENTITY_MISMATCH";
 
 export function reviewRefusal(cause: unknown): string | undefined {
-  if (cause instanceof DashboardClientError && cause.code === "TARGET_NOT_FOUND") return "This run no longer exists.";
-  return cause instanceof Error && cause.message === OTHER_RUN ? "This run has no review to show." : undefined;
+  if (!(cause instanceof DashboardClientError)) return undefined;
+  if (cause.code === "TARGET_NOT_FOUND") return "This run no longer exists.";
+  return cause.code === OTHER_RUN ? "This run has no review to show." : undefined;
 }
 
 const reopenPages = new WeakMap<DashboardClient, Map<string, ReviewPage>>();
@@ -32,6 +33,8 @@ export async function readRunReview(client: Pick<DashboardClient, "runDetail" | 
     throw new Error("RUN_REVIEW_IDENTITY_MISMATCH");
   }
   signal.throwIfAborted();
-  if (section.section !== "review" || section.payload.runId !== row.runId && !hostedRunIds.includes(section.payload.runId)) throw new Error(OTHER_RUN);
+  if (section.section !== "review" || section.payload.runId !== row.runId && !hostedRunIds.includes(section.payload.runId)) {
+    throw new DashboardClientError({ kind: "schema", code: OTHER_RUN, message: `${OTHER_RUN}: the review belongs to another run` });
+  }
   return section.payload;
 }
