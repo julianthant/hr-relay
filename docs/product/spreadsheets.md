@@ -22,9 +22,9 @@ My team tracks work in spreadsheets, so Relay keeps them in one library instead 
 Records in Settings → Spreadsheets shows what each workflow recorded on each Pacific day.
 Choose a workflow, dates and a result. The dates dropdown offers today, yesterday, the last 7 days,
 the last 30 days, this month, last month and Custom date. Custom date shows a Start and an End field:
-type a date or pick one day from the field's calendar. Choose up to 31 days, from the first day with
-records through today in Pacific time. A date Relay cannot use leaves the last result in place and
-says why.
+type a date or pick one day from the field's calendar. Choose up to 31 days through today in Pacific
+time. Records reads when a date is finished: on leaving the field, on Enter or on picking a day. A
+date Relay cannot use leaves the last result in place and says why.
 
 One line shows the number of records and the number of distinct identified people. When some
 records are not fully identified, select that count to see how many are unidentified, restricted,
