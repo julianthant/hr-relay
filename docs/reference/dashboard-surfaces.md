@@ -824,7 +824,7 @@ Origin-wide browser preferences are never read or adopted.
 
 ## Spreadsheets
 
-Spreadsheets opens References by default. References lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows a worksheet picker, searchable grid and a Columns panel. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
+Spreadsheets opens References by default. References lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows one row with the search and the worksheet picker above the grid, and a Columns panel beside it. A read-only workbook, including one with formulas or formatting Relay cannot edit, has Columns in that row instead of the panel. For formulas or formatting, the region around the grid describes the reason to screen readers. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
 Records is a separate read-only view in Spreadsheets. Choose a workflow and one day or range of up to
 31 Pacific days through today. The workflow choice includes declared workflows in every month. Each page
 groups rows by workflow and opaque person key, and leaves every row without a verified person on its own. The selection reports distinct identified people and
@@ -1149,8 +1149,8 @@ cancellation for active checks, skips later checks and returns the results alrea
 checks the exact assistant attribution. The launcher combines open proposal and run-watch attention counts.
 
 An Emergency Contact worksheet check (`src/backend/assistant/worksheet-check.ts`) reads up to 200 rows and needs a mapped
-Employee ID column. The operator selects cells, searches an open sheet or leaves the whole sheet displayed. Ask Relay beside
-Search this sheet opens the Assistant over the open sheet with focus in the composer, which names those
+Employee ID column. The operator selects cells, searches an open sheet or leaves the whole sheet displayed. The floating
+Assistant button opens the Assistant over the open sheet with focus in the composer, which names those
 rows and offers Remove. A later selection or search changes them. A new question uses the current
 capture and needs one. An answer to a pending source question, including the two full answers Relay
 suggests, uses the original capture. A repeat or short follow-up uses the current capture, or the
