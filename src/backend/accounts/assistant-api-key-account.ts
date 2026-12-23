@@ -330,7 +330,7 @@ function createKeySource(options: ApiKeyAccountOptions) {
 }
 
 function createAccessChoice(keys: ReturnType<typeof createKeySource>, assertCurrent: () => void) {
-  let mode: AssistantAccessView["mode"] = keys.read().state === "available" ? "api-key" : "subscription";
+  let mode: AssistantAccessView["mode"] = keys.read().state !== "available" ? "subscription" : "api-key";
   let generation = 0;
   keys.assertClosed();
   const read = (): AssistantAccessView => {
@@ -352,7 +352,7 @@ function createAccessChoice(keys: ReturnType<typeof createKeySource>, assertCurr
       assertCurrent();
       if (change.action === "save") await keys.save(change.key, assertCurrent, signal);
       else keys.remove();
-      mode = change.action === "save" ? "api-key" : "subscription";
+      mode = change.action === "remove" ? "subscription" : "api-key";
       return read();
     },
   };

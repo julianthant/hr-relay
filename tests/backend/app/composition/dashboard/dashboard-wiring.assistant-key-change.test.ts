@@ -90,7 +90,7 @@ it.each([
 it("lets a running subscription turn finish when a key is saved", async () => {
   const { access, save } = dashboard();
   const { authority } = await access.account.listAssistantModels();
-  await save(first);
+  expect((await save(first)).status).toBe(200);
   expect(access.account.revalidateAuthority(authority)).toBe(true);
   expect((await access.account.inferAssistant(inference, undefined, undefined, authority)).responseId).toBe("subscription-reply");
 });
