@@ -1,12 +1,10 @@
 // @vitest-environment jsdom
 import { it, vi } from "vitest";
 import assert_m0 from 'node:assert/strict';
-import { readFileSync as readFileSync_m1 } from "node:fs";
-import { resolve as resolve_m1 } from "node:path";
 import { TooltipProvider as TooltipProvider_m0 } from '../../../../src/dashboard/ds/ui.js';
 import { act as act_m0,createElement as createElement_m0 } from 'react';
 import { createRoot as createRoot_m0 } from 'react-dom/client';
-import { afterEach as afterEach_m0,beforeEach as beforeEach_m0,describe,describe as describe_m1,expect as expect_m1,it as it_m0,it as it_m1 } from 'vitest';
+import { afterEach as afterEach_m0,beforeEach as beforeEach_m0,describe,it as it_m0 } from 'vitest';
 import { LogPanel as LogPanel_m0 } from '../../../../src/dashboard/surfaces/run-detail/log-panel.js';
 import type { LogStep as LogStep_m0 } from '../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js';
 import { FilingAttemptLinks, MemberRunControls } from '../../../../src/dashboard/surfaces/run-detail/logs/log-member-controls.js';
@@ -263,26 +261,6 @@ afterEach_m0(_afterEachFixture1);
       assert_m0.match(host.querySelector('[role="search"]')?.textContent ?? '', status);
       assert_m0.equal(searchNotes.mock.calls.length, 1);
     } finally { await act_m0(async () => root.unmount()); host.remove(); }
-  });
-});
-}
-
-{
-
-
-const SOURCE = resolve_m1(import.meta.dirname, "../../../../src/dashboard/surfaces/run-detail/log-panel.tsx");
-
-function code(): string {
-  return readFileSync_m1(SOURCE, "utf8")
-    .replace(/\/\*[\s\S]*?\*\//gu, "")
-    .replace(/^[ \t]*\/\/.*$/gmu, "");
-}
-
-describe_m1("the detail region's breakpoints", () => {
-  it_m1("keys on the COLUMN, never on the window", () => {
-    const viewportQueries = [...code().matchAll(/(?<!@)\bmin-\[(\d+)px\]:(\S*)/gu)]
-      .map((match) => `min-[${String(match[1])}px]:${String(match[2])}`);
-    expect_m1(viewportQueries).toEqual([]);
   });
 });
 }

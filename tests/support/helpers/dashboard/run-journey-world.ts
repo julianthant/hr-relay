@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { act, createElement } from "react";
 import { DashboardApp } from "../../../../src/dashboard/app/dashboard-app.js";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
-import { StartPlanWireSchema } from "../../../../src/models/dashboard/start-plan.js";
+import { StartPlanWireSchema, type StartPlanRequest } from "../../../../src/models/dashboard/start-plan.js";
 import { CommandResultSchema } from "../../../../src/rules/commands/commands.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { scaledMs } from "../../time-scale.js";
@@ -23,13 +23,15 @@ async function seen<T>(read: () => T | undefined | null, what: string, diagnosti
   }
 }
 
-async function startRun(origin: string, workflowId: string, submission: Readonly<Record<string, unknown>>): Promise<string> {
+type StartOptions = Partial<Pick<StartPlanRequest, "dryRun" | "selectedStepKeys" | "stepOmissions">>;
+
+async function startRun(origin: string, workflowId: string, submission: Readonly<Record<string, unknown>>, options: StartOptions): Promise<string> {
   const opened = await fetch(`${origin}/api/v1/profile/state`);
   const session = opened.headers.get("x-relay-session");
   assert.ok(session, await opened.text());
   const post = async (route: string, body: unknown): Promise<unknown> => (await fetch(`${origin}/api/v1/${route}`, { method: "POST",
     headers: { origin, "content-type": "application/json", "x-relay-session": session }, body: JSON.stringify(body) })).json();
-  const plan = StartPlanWireSchema.parse(await post("start-plans", { workflowId, submissions: [submission], dryRun: false }));
+  const plan = StartPlanWireSchema.parse(await post("start-plans", { workflowId, submissions: [submission], dryRun: false, ...options }));
   assert.deepEqual(plan.refused, []);
   const started = CommandResultSchema.parse(await post("commands", { commandId: randomUUID(), family: "start", type: "start-run",
     requestedAt: systemClock.now().toISOString(), requestedBy: "local-operator", source: "run-start",
@@ -63,10 +65,17 @@ export function createRunJourneyWorld() {
       const button = await waitFor(() => enabledButton(scope(), name), `an enabled ${String(name)} button`);
       await act(async () => { button.click(); });
     };
-    return { ...dashboard, waitFor, press,
-      start: (workflowId: string, submission: Readonly<Record<string, unknown>>) => startRun(origin, workflowId, submission),
+    const choose = async (scope: () => ParentNode | null, picker: RegExp, option: string) => {
+      await press(scope, picker);
+      const item = await waitFor(() => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(node => node.getAttribute("aria-label") === option), `the ${option} choice`);
+      await act(async () => { item.click(); });
+    };
+    return { ...dashboard, waitFor, press, choose,
+      start: (workflowId: string, submission: Readonly<Record<string, unknown>>, options: StartOptions = {}) => startRun(origin, workflowId, submission, options),
+      waitingOnAnswer: (runId: string) => waitFor(() => dashboard.stored.runs().find(run => run.runId === runId && run.state === "parked-gate"), `run ${runId} to wait for an answer`),
       settled: (runId: string) => waitFor(() => dashboard.stored.runs().find(run => run.runId === runId && run.state === "terminal"), `run ${runId} to settle`),
       async show(runId: string) {
+        await screen.dispose();
         window.history.replaceState(null, "", `/?day=${systemClock.todayLocal()}&run=${runId}`);
         const client = createDashboardClient({ baseUrl: origin, fetchImpl: (url, init) => {
           const headers = new Headers(init?.headers);

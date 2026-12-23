@@ -26,6 +26,7 @@ it("shows why a run failed and what it was doing, then Retry step starts a run t
   assert.match(text, /While trying to Search for person/u);
   assert.doesNotMatch(text, /Last completed|Confirm|Note/u);
   assert.deepEqual(buttonsIn(card).map(button => button.textContent), ["Retry step"]);
+  assert.equal(card.querySelector("a"), null, "no link to an earlier run");
   assert.equal(relay.stored.writeIntents(), 0);
 
   relay.repairUcpathSearch();

@@ -92,6 +92,8 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
 ## Testing instructions
 
 - Run tests, typecheck and lint in GitHub Actions only. Never run timing measurements. The operator runs the [speed profile](scripts/bench/README.md#operator-speed-profile) when they choose, and `timing-window` custody is for those runs. Accept a speed ticket on a test that pins the cause of the cost, such as an import graph, a call count or a flush count, never on a measured time.
+- Prove dashboard behaviour with an integration test that starts at the operator's screen. Use the real dashboard client, the real backend and a real temporary SQLite store, and fake only outside systems such as UCPath, Kuali and their browsers. Assert what the screen shows, what was stored and which writes were attempted. Build it on [`run-journey-world.ts`](tests/support/helpers/dashboard/run-journey-world.ts).
+- Write a unit test only for a dense input table or a safety rule that is hard to trigger from the screen. When an integration test proves what a unit case proves, delete the unit case in the same PR. Delete a unit case only after the integration test asserts the same behaviour.
 - Diagnose timeouts and regressions with profiles, timings or call counts from the authorized runner before changing the measured hot path.
 - Fix the cost of timed-out tests. Preserve deadlines, time scales and total budgets across test splits unless the operator grants a named exception.
 - Push the task branch and end the round with `fleet done --pushed <sha>`. Fleet watches task CI on the pushed `task/**` SHA and starts the reviewer on green.

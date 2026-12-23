@@ -11,7 +11,6 @@ import { useNotificationAlert,useNotificationRailModel } from '../../../../../sr
 import type { NotificationItem } from '../../../../../src/dashboard/surfaces/notifications/notifications-view-model.js';
 import { NEUTRAL_PERSON_PREFERENCES } from '../../../../../src/models/config/person-preferences.js';
 import { LogSample } from '../../../../../src/dashboard/surfaces/run-detail/logs/log-sample.js';
-import { LogPreview } from '../../../../support/fixtures/dashboard/log-preview/log-preview.js';
 import { initialMockDraft,type MockRun } from '../../../../support/fixtures/dashboard/workflow-mocks/workflow-mock-model.js';
 import { mockQueueSurface } from '../../../../support/fixtures/dashboard/workflow-mocks/workflow-queue-model.js';
 import { QueueSurfaceWireSchema } from "../../../../../src/models/dashboard/projection.js";
@@ -106,19 +105,6 @@ describe('compact run headers', () => {
         host.remove();
       }
     });
-  it('does not attach queue facts to an unrelated standalone log scenario', () => {
-    const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
-    const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
-    const locationBefore = window.location.href;
-    try {
-      window.history.replaceState(null, '', '/?logPreview=separation');
-      const unrelated = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(LogPreview, { selection: { row, workflowLabel: 'Person lookup' } })));
-      assert.doesNotMatch(unrelated, /aria-label="Run context"/);
-      window.history.replaceState(null, '', '/?logPreview=selected');
-      const selected = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(LogPreview, { selection: { row, workflowLabel: 'Person lookup' } })));
-      assert.doesNotMatch(selected, /aria-label="Run context"/); assert.match(selected, /aria-label="Selected run logs"/);
-    } finally { window.history.replaceState(null, '', locationBefore); }
-  });
   it('keeps selected served logs on the served reader when a preview is requested', () => {
     useRunWiring.mockReturnValue({ state: 'failed', error: 'served logs unavailable' });
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };

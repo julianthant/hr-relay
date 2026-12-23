@@ -14,6 +14,7 @@ import { systemClock } from "../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../fixtures/preflight-seams.js";
 import { duoCeremonyGatesOver } from "../helpers/duo-ceremony-fixtures.js";
 import { healthyCrmDriver, healthyUcpathDriver, sessionFactoryHarness } from "../helpers/phase1f-executor-harness.js";
+import { createSeparationsSessionDrivers } from "../helpers/separations-session-drivers.js";
 const [portRaw, barrier, subcommand, ...args] = process.argv.slice(2);
 if (portRaw === undefined || barrier === undefined || subcommand !== "worker") {
   throw new Error(`fixture-pool-worker refused argv ${JSON.stringify(process.argv.slice(2))}; expected <runtime-port> <barrier|-> worker <workflow-id> ...`);
@@ -49,9 +50,12 @@ try {
         return driver.searchPersonOrg(input);
       } };
     };
+    const sessions = args[0] === "separations"
+      ? sessionFactoryHarness({ kuali: () => createSeparationsSessionDrivers(systemClock).kualiDriver(), ucpath: () => createSeparationsSessionDrivers(systemClock).ucpathDriver() })
+      : sessionFactoryHarness({ ucpath, crm: () => healthyCrmDriver() });
     const report = await composeWorkerRuntime({ lifetimeLock: lock, stopSignal: controller.signal, admission: machine, repoRoot: lock.workspace, isolation: rebuildRuntimeIsolation,
       env: {}, args, ids: { uuid: randomUUID }, preflightRunnerFactory: healthyRuntimePreflightRunners,
-      sessionFactory: sessionFactoryHarness({ ucpath, crm: () => healthyCrmDriver() }).factory, duoCeremony: duoCeremonyGatesOver(database, systemClock) });
+      sessionFactory: sessions.factory, duoCeremony: duoCeremonyGatesOver(database, systemClock) });
     if (report.closure === "unproved") process.exitCode = 1;
   } finally { database.close(); profile.release(); machine.release(); }
 } catch (error) {

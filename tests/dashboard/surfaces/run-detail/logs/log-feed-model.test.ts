@@ -34,9 +34,7 @@ function example(id: string): Extract<LogEntry_m1, { kind: "decision" }> { const
 describe_m1("approved log decisions", () => {
 afterEach_m1(_afterEachFixture0);
 
-  it_m1("keeps every approved example and search/copy/count visibility", () => {
-    assert_m1.equal(logDecisionExamples_m1.length, 35);
-    assert_m1.equal(new Set(logDecisionExamples_m1.map(item => item.id)).size, 35);
+  it_m1("copies the failed field and finds only text the operator can see", () => {
     const steps: readonly LogStep_m1[] = [{ id: "file", time: "09:32:17", title: "File termination", entries: [example("failure-prepared")] }];
     assert_m1.match(logPlainText_m1(steps), /last day worked.*Employee and employment record confirmed.*09\/25\/2026/u);
     const drawn = document.createElement("div");

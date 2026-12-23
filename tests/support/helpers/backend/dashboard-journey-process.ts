@@ -3,6 +3,7 @@ import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { GateResultRecordSchema } from "../../../../src/models/workflow/gates.js";
 import { testProcessImport } from "../../compiled-process.js";
 import { scaledMs } from "../../time-scale.js";
 import { createBoundProfileFixture } from "../admission-fixture.js";
@@ -27,13 +28,15 @@ function listeningOrigin(child: OwnedChild, output: string[]): Promise<string> {
 }
 
 function storedRows(path: string) {
-  const read = (sql: string) => {
+  const read = (sql: string, ...values: string[]) => {
     using database = new DatabaseSync(path, { readOnly: true });
-    return database.prepare(sql).all();
+    return database.prepare(sql).all(...values);
   };
   return {
     runs: () => read("SELECT id, state, outcome FROM runs ORDER BY rowid")
       .map(row => ({ runId: String(row.id), state: String(row.state), outcome: row.outcome === null ? null : String(row.outcome) })),
+    gateAnswers: (runId: string) => read("SELECT gate_id, payload_json FROM gate_results WHERE run_id = ? ORDER BY rowid", runId)
+      .map(row => ({ gateId: String(row.gate_id), answer: GateResultRecordSchema.parse(JSON.parse(String(row.payload_json))).result.value })),
     writeIntents: () => read("SELECT id FROM write_intents").length,
   };
 }
