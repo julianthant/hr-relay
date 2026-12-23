@@ -80,10 +80,8 @@ function matchesRunConfirmation(
     && consent.writeIntentId === occurrence.writeIntentId && consent.evidenceDigest === occurrence.evidenceDigest;
 }
 
-type RebuildRepositories = WriteBindingRepositories & {
+type RebuildRepositories = Omit<WriteBindingRepositories, "timelineEvents"> & Partial<Pick<WriteBindingRepositories, "timelineEvents">> & {
   readonly dependencies?: Pick<AuthorityRepositories["dependencies"], "evidence" | "cancellationOutcome">;
-  readonly timelineEvents?: Pick<AuthorityRepositories["timelineEvents"], "page">;
-  readonly runStateFacts?: Pick<AuthorityRepositories["runStateFacts"], "list">;
 };
 
 function originalAttemptForRebuild(descriptor: AnyWorkflowDescriptor, run: RunRecord, intent: WriteIntentRecord, originalAttempt: boolean): OriginalAttempt | undefined {
@@ -330,13 +328,20 @@ function gateOutput(context: RebuildContext, dependency: Extract<RuntimeFlowNode
 }
 
 function skippedBeforeFence({ repositories, descriptor, run: { envelope }, intent }: RebuildContext, gateId: string): boolean {
-  if (repositories.runStateFacts === undefined || intent.status !== "parked" || descriptor.contractFingerprint !== envelope.contractFingerprint
+  if (intent.status !== "parked" || descriptor.contractFingerprint !== envelope.contractFingerprint
     || intent.runId !== envelope.runId || intent.runAttempt !== envelope.attempt) return false;
   const execution = `${envelope.traceId}/${gateId}#`;
   const last = repositories.runStateFacts.list(envelope.runId).filter(({ runId, fact }) => runId === envelope.runId
     && fact.kind === "step-finished" && fact.attempt === envelope.attempt && fact.execution.startsWith(execution)
     && Date.parse(fact.at) <= Date.parse(intent.fencedAt)).at(-1)?.fact;
-  return last?.kind === "step-finished" && last.outcome === "skipped" && last.notRunReason === "condition-false";
+  return last?.kind === "step-finished" && last.outcome === "skipped" && last.notRunReason === "condition-false"
+    && neverOpened(repositories, envelope, gateId);
+}
+
+function neverOpened(repositories: RebuildRepositories, envelope: RunRecord["envelope"], gateId: string): boolean {
+  const opened = repositories.timelineEvents?.page({ runId: envelope.runId, after: 0, limit: 1000, spanTypes: ["gate.opened"] });
+  return opened !== undefined && opened.length < 1000 && !opened.some(({ payload }) => payload.kind === "span" && payload.event.t === "gate.opened"
+    && String(payload.event.gate) === gateId && payload.event.attempt === envelope.attempt);
 }
 
 function requirePreFenceEvidence(context: RebuildContext, writtenAt: string) {

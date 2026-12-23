@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto";
 import type { Clock } from "../../../../src/rules/time/clock.js";
 import type { CommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
 import type { AuthorityDatabase } from "../synthetic-storage-admission.js";
+import type { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { testWorkerLifetime } from "../../fixtures/run-lifecycle-fixtures.js";
 
-export type ParkedSaveAnswer = "Saved" | "recheck-write" | "fail-read-back";
+type ParkedSaveAnswer = "Saved" | "recheck-write" | "resolve-write-absent" | "fail-read-back";
 
 export function parkedSaveOf(database: AuthorityDatabase, runId: string) {
   const run = database.authority.runs.get(runId);
@@ -25,4 +27,15 @@ export function answerParkedSave(
       writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest },
     payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest, ...(answer === "Saved" ? { operatorConfirmedSaved: true } : {}) },
   });
+}
+
+export function claimAnsweredRun({ database, lifecycle }: { database: AuthorityDatabase; lifecycle: Pick<RunRecordService, "claimNext"> }, runId: string) {
+  const run = database.authority.runs.get(runId);
+  if (run?.lifecycle.state !== "queued") throw new Error("Expected an answered run in the queue");
+  const active = database.authority.runtimeConfig.get();
+  if (active === undefined) throw new Error("Expected an active runtime configuration");
+  const { generation, settingsRevision, settingsFingerprint, configFingerprint } = active;
+  const { workflow } = run.envelope;
+  return lifecycle.claimNext({ commandId: randomUUID(), workflow, workerId: testWorkerLifetime(database, workflow, 1).workerId,
+    runtimeConfig: { generation, settingsRevision, settingsFingerprint, configFingerprint } });
 }
