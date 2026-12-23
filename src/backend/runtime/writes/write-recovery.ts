@@ -19,6 +19,7 @@ import { WriteIntentRecordSchema } from "../../../rules/write-safety/write-safet
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
 import { rejectCommandRequest } from "../../runs/commands/command-refusal.js";
+import { MARK_READ_BACK_FAILED, savedRecordSystem } from "../../runs/decisions/decision-catalog.js";
 import { lifecycleCommandId, type RunContinuationPort } from "../../runs/lifecycle/run-record-service.js";
 import type { WriteResolutionContext, WriteResolutionExecutor } from "../../runs/commands/write-resolution-command.js";
 import type { WorkflowDescriptorResolver } from "../../runs/commands/run-command-context.js";
@@ -28,10 +29,12 @@ import type { RunConfigFingerprintBinding } from "../workers/worker-sessions.js"
 
 import {
   requireParkedWriteCheckTarget,
-  requireWriteResolutionBinding,
+  evaluateWriteResolutionBinding,
   type TransactionRuntimeNode,
+  type WriteBindingCheck,
   type WriteBindingRepositories,
   type WriteResolutionArm,
+  type WriteResolutionBinding,
 } from "./write-resolution-binding.js";
 
 export { requireParkedWriteCheckTarget };
@@ -148,17 +151,36 @@ export interface WriteResolutionDependencies {
   readonly hooks?: WriteSequencerHooks;
 }
 
+const CHANGED_WORKFLOW_CHECKS: readonly WriteBindingCheck[] = ["descriptor-version", "transaction-node", "canonical-input"];
+
+function markFailedStep(taskId: string): string {
+  return `The write remains parked. Check ${savedRecordSystem(taskId)}, then choose ${MARK_READ_BACK_FAILED.label}.`;
+}
+
+function refuseMovedTarget({ command, intent }: WriteResolutionContext, binding: Extract<WriteResolutionBinding, { state: "incompatible" }>): never {
+  const nextStep = markFailedStep(intent.taskId);
+  if (binding.checks.some(check => check.rederiveFailure?.unprovedGate !== undefined)) {
+    return rejectCommandRequest(command, "invalid-state",
+      `Relay cannot prove what the review step of this run decided, so it cannot use this answer. ${nextStep}`);
+  }
+  if (binding.storedContractFingerprint !== binding.currentContractFingerprint && CHANGED_WORKFLOW_CHECKS.includes(binding.moved)) {
+    return rejectCommandRequest(command, "invalid-state",
+      `This workflow changed in a Relay update after the save, so Relay cannot use this answer. ${nextStep}`);
+  }
+  throw new Error(binding.message);
+}
+
 function requireResolutionTarget(
   deps: WriteResolutionDependencies,
   repositories: WriteBindingRepositories,
   context: WriteResolutionContext,
   arm: WriteResolutionArm,
-): Readonly<{ descriptor: AnyWorkflowDescriptor; node: TransactionRuntimeNode }> {
+): Readonly<{ descriptor: AnyWorkflowDescriptor; node: TransactionRuntimeNode; sameBuild: boolean }> {
   const descriptor = deps.descriptors.resolve(context.run.envelope.workflow);
   if (descriptor === undefined) {
     throw new Error(`workflow ${context.run.envelope.workflow} is not registered; the parked write cannot resolve`);
   }
-  const { node } = requireWriteResolutionBinding({
+  const binding = evaluateWriteResolutionBinding({
     arm,
     descriptor,
     run: context.run,
@@ -166,6 +188,8 @@ function requireResolutionTarget(
     repositories,
   });
   const { command } = context;
+  if (binding.state === "incompatible") return refuseMovedTarget(context, binding);
+  const { node } = binding;
   if (command.type === "recheck-write") {
     const completion = node.commit.uses.writeSafety.completion;
     const acceptsId = completion.kind !== "receipt" && completion.verify.taskId === "ucpath/verify-termination";
@@ -176,7 +200,7 @@ function requireResolutionTarget(
       rejectCommandRequest(command, "invalid-value", "Enter the transaction number to confirm this save");
     }
   }
-  return Object.freeze({ descriptor, node });
+  return Object.freeze({ descriptor, node, sameBuild: binding.state === "identical" });
 }
 
 function requireResolvableIntent(context: WriteResolutionContext): void {
@@ -259,10 +283,14 @@ export function createWriteResolutionExecutor(deps: WriteResolutionDependencies)
       if (context.intent.status !== "parked" || context.command.payload.occurrenceKeyDigest !== context.intent.idempotencyKeyDigest) {
         rejectCommandRequest(context.command, "invalid-state", "Resolution must attest the exact new write occurrence");
       }
-      const { node } = requireResolutionTarget(deps, repositories, context, "operator-confirmed-absent");
+      const { node, sameBuild } = requireResolutionTarget(deps, repositories, context, "operator-confirmed-absent");
       const policy = node.commit.uses.writeSafety.idempotency.recoveryAbsence;
       if (policy.kind === "unprovable") {
-        rejectCommandRequest(context.command, "policy-refused", `${policy.reason} The write remains parked. Check for a saved result.`);
+        const { taskId } = context.intent;
+        const nextStep = sameBuild
+          ? `The write remains parked. If the record is in ${savedRecordSystem(taskId)}, answer Saved. Otherwise choose ${MARK_READ_BACK_FAILED.label}.`
+          : markFailedStep(taskId);
+        rejectCommandRequest(context.command, "policy-refused", `${policy.reason} ${nextStep}`);
       }
       return requestResolution(deps, repositories, context, String(node.id));
     },

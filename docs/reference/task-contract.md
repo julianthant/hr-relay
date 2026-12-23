@@ -270,7 +270,7 @@ Its byte-serving and disposal contract belongs to [operator trust](operator-trus
 ### 2.4 Failures
 
 `src/workflow-kit/errors.ts` owns `TaskError` with `taskId`, `code`, optional `subject`,
-`transient`, and `cause`. Its message is `[<taskId>] <code>: <message>`.
+`transient`, `earlierWriteIntentId`, and `cause`. Its message is `[<taskId>] <code>: <message>`.
 `transient` defaults to false.
 
 `taskFailer(contract)` constrains `ctx.fail` to the declared literal tuple at compile time.

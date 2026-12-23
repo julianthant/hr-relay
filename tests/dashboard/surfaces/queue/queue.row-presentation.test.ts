@@ -202,3 +202,10 @@ it('badges a selected attempt with the status of the band the row sits in', () =
   assert.equal(view.badge.status, 'queued');
   assert.equal(bandOf(view.badge.status), 'queued');
 });
+
+it('draws the focus ring of a card inside the edge that clips it', () => {
+  const open = draw(surfaceWith({ status: 'running' })).querySelector('[data-queue-open]');
+  assert(open);
+  assert.equal(open.classList.contains('ds-focus'), true);
+  assert.equal(open.classList.contains('[--ds-focus-ring-offset:-2px]'), true);
+});

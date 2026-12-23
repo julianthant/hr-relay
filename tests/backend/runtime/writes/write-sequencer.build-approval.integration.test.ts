@@ -266,6 +266,8 @@ describe("parked write resolution under another build", () => {
       WriteParkedError,
     );
     assert.deepEqual(effects(h.world.events), ["probe"]);
-    assert.equal(h.database.authority.writeIntents.get(intent.writeIntentId)?.status, "parked");
+    const held = h.database.authority.writeIntents.get(intent.writeIntentId);
+    assert.ok(held?.status === "parked");
+    assert.match(held.message, /Relay was updated since this save and cannot save it again/u);
   });
 });

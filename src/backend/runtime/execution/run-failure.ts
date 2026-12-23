@@ -127,6 +127,7 @@ causeChain: [{
       ? { kind: "retry-when-served", message: `Retry once the underlying condition clears: ${summary}` }
       : { kind: "operator-action", message: `Investigate and correct at the source: ${summary}` }],
     ...(writeAuthorityReason === undefined ? {} : { writeAuthorityReason }),
+    ...(taskError?.earlierWriteIntentId === undefined ? {} : { earlierWriteIntentId: taskError.earlierWriteIntentId }),
     occurredAt,
   });
 }

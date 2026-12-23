@@ -310,6 +310,8 @@ Controller crash reconciliation parks unfinished `attempting` intents for operat
 
 A confirmed absence is stored in the same transaction as the new fence, so a crash before that fence leaves the original intent `parked` and the run waits for a new answer. A run stored by an earlier Relay version can hold a confirmed absence without a new fence. Crash recovery withdraws it through `withdrawAbsence`: the intent returns to `parked` with its original attempt, and the run waits for a new answer. The withdrawal requires the held runtime lifetime lock and a `retryable` intent, so no command or worker can use it and it cannot follow a new fence. An attempt settled as `safe-to-retry` cannot return to `parked`, so its run ends failed and the intent stays `retryable`. A requested stop ends either run as cancelled. Recovery refuses a run that holds more than one intent neither committed nor observed present, unless a requested stop can end it as cancelled. None of these paths submits or records a save. Each park appends its own `write-parked` event, so one generation can hold several. The run page takes the latest one, and refuses the section unless its time matches the park of the run and every event is native and belongs to the same run, attempt, trace, workflow and node.
 
+A clean close accepts a `retryable` intent only after its run has ended, only under that exact run and run attempt, and only with the full stored proof. After **Not saved**, the proof is the audited answer and the evidence of the read that followed it. After an automatic check, it is the same settlement on the intent and its attempt, with distinct evidence. In both, the evidence names the same record and lies between the fence and the decision. Anything missing or different refuses the close. Sign-out and credential copies still refuse the intent.
+
 Inline recovery of an attempting intent requires a current running claim and the original node, attempt and
 binding proof. It rebuilds the checker input from retained run evidence, refuses dependency
 evidence dated after the fence, and compares the result with the bound input before reading.
@@ -373,6 +375,17 @@ operator as the source of the confirmation. Its rules are:
   receipts and checkpoint facts name the operator as the source. Reuse treats the write as completed.
 - A write that takes a transaction ID refuses a Saved answer without one. A write parked by an
   earlier Relay build cannot be settled by Saved. It stays parked.
+- When several steps of a workflow commit the same contract, the prepare path of the attempt names the
+  step. No match, or more than one, is refused.
+- A skipped operator gate has no result. After a Relay update with an unchanged workflow contract, the
+  command accepts the original attempt's own `condition-false` step record for that gate, dated at or
+  before the fence, and still evaluates the gate condition. Without that record, or when the attempt
+  opened that gate, it refuses the answer, and the write stays parked. Mark as failed needs no such record.
+- When a Relay update changed the workflow version, the run input or the saving step, Relay refuses Saved,
+  Check again and Not saved with `invalid-state` and names the system to check. The write stays parked, and
+  Mark as failed still ends the run. A moved record key, or a mismatch without a contract change, fails as an error.
+  The run page still shows the save and its answers. A check that needs a running worker is unavailable for a
+  save that no longer fits its workflow.
 
 No current contract declares `attemptAttribution`, because no proof carries an identifier that Relay
 issued to the attempt or recorded before the click. Without the operator's Saved answer, a present
@@ -385,7 +398,7 @@ recovery probe therefore parks for:
 | `ucpath/submit-paypath-work-study` | Stays parked because the read does not identify the reviewed position. |
 | `ucpath/delete-pending-terminations` | Stays parked because absence of selected rows is set evidence. |
 | `ucpath/save-emergency-contact` | Complete persisted contact set, employee and matching contact effect. An indistinguishable prior effect keeps it parked. |
-| `ucpath/save-oath-signature` | Stays parked because the contract does not declare Saved eligibility. |
+| `ucpath/save-oath-signature` | Complete persisted profile, employee and signature date. An indistinguishable earlier date keeps it parked. |
 | `i9/create-profile` | Stays parked because search completeness and stable membership are unproved. |
 | `i9/create-remote-record` | Stays parked because membership and remote mode are unproved. |
 | `kuali/save-separation-finalization` | Exact action document, employee and finalization fields. |
@@ -460,6 +473,12 @@ Relay hides the absence action and rejects the command with the contract's reaso
 repeated negative reads leave the write parked. A prior absence settlement cannot authorize another
 attempt under this policy. A recheck with exact attribution can still confirm the original write.
 
+A transaction node can declare `onAbsence: "stay-parked"` when its contract allows absence recovery but
+the step must not write twice. Not saved then reads the target and the write stays parked on every
+build. A `retryable` intent stored earlier cannot start another attempt for that step. Relay offers no
+Not saved choice for it. The concurrent UCPath hire declares it, because
+a transaction list without the hire does not prove that the first Submit failed.
+
 For a receipt recheck, or a Not saved answer behind an earlier save, child run or branch, the planner reads the native checkpoint history up to the original park.
 After pause and resume, continuation validation still applies. Only steps before the parked transaction
 can replay as prerequisites. The transaction checks its receipt and later steps follow normal admission.
@@ -507,12 +526,14 @@ state `unknown` with the original authority reason. The command audit names the 
 Stop and any later answer are refused once the ending is recorded. A run paused by the operator or by sign-out stays paused
 until Resume; a run Relay paused for closing resumes at the next start only to complete this ending. A
 crash before the ending commits leaves the run queued with the ending recorded. Between the command and the
-claim, the clean-close proof is refused, as it is for a queued Saved or Not saved answer; the recorded
-ending stays and completes after the next start. Once the run has ended, a clean close accepts its
+claim, a clean close accepts the paused run only with this exact recorded ending, authenticated against the
+command, its audit, the run's transition and the original attempt. The ending completes after the next start.
+Anything missing or different refuses the close, and so does a queued Saved or Not saved answer. Once the run has ended, a clean close accepts its
 unresolved intent only with this command, its audit and the matching failure record. Sign-out still
 requires settled writes, so the unresolved intent refuses it. A batch member that ends this way counts as
-failed for its batch. The run cannot be recovered, rerun or deleted. A retry or a later run for the same
-record stops at the unresolved save. A run whose workflow is no longer registered cannot be marked as failed.
+failed for its batch. The run cannot be recovered, rerun or deleted,
+and its row offers none of those actions. A retry or a later run for the same
+record stops at the unresolved save, and its failure record keeps that intent's ID. A run whose workflow is no longer registered cannot be marked as failed.
 
 A recheck optionally accepts `transactionId` only when the completion verifier is `ucpath/verify-termination`. That verifier searches the exact employee and reads only the requested transaction detail. Proof must match the requested transaction ID and the permanent key's subject and effective date. A missing or mismatched record stays parked.
 

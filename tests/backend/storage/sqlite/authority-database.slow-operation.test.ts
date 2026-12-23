@@ -81,6 +81,18 @@ describe("slow storage operations", () => {
     });
   });
 
+  it("reports a slow authority transaction failure and preserves the thrown error", () => {
+    const seen: SlowCall[] = [];
+    const clock = manualClock(AT);
+    const authority = open(operation => { seen.push(operation); }, clock);
+    const failure = new Error("transaction-failed");
+    assert.throws(() => authority.withAuthorityTransaction(() => {
+      clock.advanceMonotonic(71);
+      throw failure;
+    }), error => error === failure);
+    assert.deepEqual(seen, [{ name: "authority-transaction", durationMs: 71, phase: "failed" }]);
+  });
+
   it("does not report a transaction the hook itself starts", () => {
     const seen: SlowCall[] = [];
     const clock = manualClock(AT);
@@ -140,7 +152,7 @@ describe("slow storage operations", () => {
       return "slow";
     }), (error: unknown) => error instanceof Error && error.message === "publication-failed");
     assert.deepEqual(ran, ["edge", "slow"]);
-    assert.deepEqual(seen, [{ name: "authority-transaction", durationMs: 51 }]);
+    assert.deepEqual(seen, [{ name: "authority-transaction", durationMs: 51, phase: "failed" }]);
   });
 
   it("runs commit callbacks when the slow hook's own transaction fails", () => {
