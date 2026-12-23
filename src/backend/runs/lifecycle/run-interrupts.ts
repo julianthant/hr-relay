@@ -147,8 +147,8 @@ export abstract class RunInterrupts extends RunHistory {
       if (current.version !== request.expectedVersion) return refused({ reason: "conflict", currentVersion: current.version });
       const next = interruptTransition(current, { kind: operation });
       if (source.disposition !== "live" || next.state === "refused" && next.reason !== "not-paused") return refused({ reason: "invalid-state" });
-      const admission = repositories.runs.admission();
-      if (resumeBlocked(operation, admission)) return refused({ reason: "policy-refused" });
+      const admission = operation === "resume" ? repositories.runs.admission() : undefined;
+      if (resumeBlocked(admission)) return refused({ reason: "policy-refused" });
       if (next.state === "refused") return refused({ reason: "invalid-state" });
       if (next.interrupt === pendingInterruptOf(current)) {
         this.recordJournal(repositories, journal.command, journalRun(current));
@@ -159,14 +159,14 @@ export abstract class RunInterrupts extends RunHistory {
   }
 
   #applyInterrupt(repositories: AuthorityRepositories, request: PauseRequest, current: RunRecord,
-    context: { operation: "pause" | "resume"; withdrawn: boolean; admission: Admission;
+    context: { operation: "pause" | "resume"; withdrawn: boolean; admission: Admission | undefined;
       next: Extract<ReturnType<typeof interruptTransition>, { state: "applied" }>; journal: NewJournal }) {
     const { operation, withdrawn, admission, next, journal } = context;
     const evidence = resumeEvidence(repositories, request, operation, withdrawn);
     if (evidence === undefined) return refused({ reason: "policy-refused" });
     const now = this.dependencies.clock.now().toISOString();
     const { accountingResume, resumeAuthorization } = this.#resumeAccounting(repositories, current, request, operation === "resume" && evidence.length > 0);
-    if (operation === "resume" && admission.state !== "open") {
+    if (admission !== undefined && admission.state !== "open") {
       const runtime = repositories.runtimeConfig.get();
       if (runtime === undefined) throw new ApplicationAdmissionRefusedError("application-runtime-unavailable");
       repositories.runs.releaseQuitAdmission({ commandId: lifecycleCommandId("quit-admission-release", request.commandId),
@@ -223,8 +223,8 @@ type PauseRequest = z.infer<typeof CanonicalPauseRequestSchema>;
 type Admission = ReturnType<AuthorityRepositories["runs"]["admission"]>;
 type NewJournal = Extract<LifecycleJournalInspection, { state: "new" }>;
 
-function resumeBlocked(operation: string, admission: Admission) {
-  return operation === "resume" && admission.state !== "open" && admission.hold !== "quit";
+function resumeBlocked(admission: Admission | undefined) {
+  return admission !== undefined && admission.state !== "open" && admission.hold !== "quit";
 }
 
 function isWithdrawal(operation: string, journaled: ReturnType<AuthorityRepositories["lifecycleJournal"]["getCommand"]>, source: RunExistence) {
