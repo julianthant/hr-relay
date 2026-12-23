@@ -15,6 +15,7 @@ export interface PreferencesConnection {
   readonly client: DashboardClient;
   readonly binding: PreferencesBinding;
   readonly current: () => PreferencesBinding;
+  readonly failed?: (problem: string) => void;
 }
 
 export interface PreferencesModel {
@@ -27,8 +28,10 @@ export interface PreferencesModel {
 }
 
 export function publishPreferences(model: PreferencesModel, next: PersonPreferencesState): void {
+  const { problem: shown } = model.state;
   model.state = next;
   for (const listener of model.listeners) listener();
+  if (next.problem !== undefined && next.problem !== shown) model.connection?.failed?.(next.problem);
 }
 
 export const patched = (preferences: PersonPreferencesState["value"], patch: SettingsPatch) => resolvePersonPreferences(mergeSettingsPatch({ preferences }, patch).preferences);

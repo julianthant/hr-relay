@@ -64,12 +64,13 @@ export function useWorkspaceScope({ authority: { epoch, catalog, profileTarget, 
 export function usePreferenceConnection(preferences: PersonPreferencesOwner, { client, epoch, scope, binding }: WorkspaceScope, { state }: WorkspaceDay, toast: ShowToast) {
   const currentBinding = useRef(binding);
   currentBinding.current = binding;
+  const currentToast = useRef(toast);
+  currentToast.current = toast;
   useEffect(() => {
     const connected = currentBinding.current;
-    return preferences.connect(client, { ...connected, scope, authority: { ...connected.authority, epoch } }, () => currentBinding.current);
+    return preferences.connect(client, { ...connected, scope, authority: { ...connected.authority, epoch } }, () => currentBinding.current,
+      problem => { currentToast.current({ ...settingsSaveFailure(), title: problem }); });
   }, [preferences, client, epoch, scope]);
   useEffect(() => { preferences.streamChanged(); }, [preferences, state.rows, state.connection.state]);
-  const { value, problem } = usePersonPreferences();
-  useEffect(() => { if (problem) toast({ ...settingsSaveFailure(), title: problem }); }, [problem, toast]);
-  return value;
+  return usePersonPreferences().value;
 }

@@ -181,8 +181,8 @@ export function createPersonPreferences(mode: keyof typeof OPENING_STATE, previe
     },
   };
   return Object.assign(port, {
-    connect: (client: DashboardClient, binding: PreferencesBinding, current: () => PreferencesBinding): () => void =>
-      mode === "person" ? connectPreferences(model, { client, binding, current }) : () => {},
+    connect: (client: DashboardClient, binding: PreferencesBinding, current: () => PreferencesBinding, failed?: PreferencesConnection["failed"]): () => void =>
+      mode === "person" ? connectPreferences(model, { client, binding, current, failed }) : () => {},
     streamChanged: () => recheckRows(model),
     clear: () => clearPreferences(model),
   });
