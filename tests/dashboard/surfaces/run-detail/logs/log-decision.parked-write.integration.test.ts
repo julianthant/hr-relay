@@ -1,0 +1,87 @@
+// @vitest-environment jsdom
+import assert from "node:assert/strict";
+import { act } from "react";
+import { afterEach, describe, it } from "vitest";
+import { UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON } from "../../../../../src/models/ui/ucpath-smart-hr-termination.js";
+import { buttonsIn, createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
+import { separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
+import { COMPOSITION_DOCUMENT, COMPOSITION_RECEIPT } from "../../../../support/helpers/separations-composition-data.js";
+import type { LostSubmit } from "../../../../support/helpers/separations-journey-ucpath.js";
+import { KRONOS_DONE_BY_HAND } from "../../../../support/helpers/separations-session-drivers.js";
+
+const TITLE = "Did the termination save in UCPath?";
+const FILED_ONCE = [UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON].map(String);
+const world = createRunJourneyWorld();
+afterEach(world.cleanup, 60_000);
+
+const saveCard = () => document.querySelector<HTMLFormElement>(`[data-decision-state="parked"] form[aria-label="${TITLE}"]`);
+const answeredSave = () => document.querySelector<HTMLElement>('[data-decision-state="resolved"][data-answered="done"]');
+const confirmDialog = () => document.querySelector<HTMLElement>('[role="alertdialog"], [role="dialog"]');
+const confirmButton = () => buttonsIn(saveCard() ?? document.createElement("div")).find(button => button.textContent === "Confirm");
+
+async function runWithLostSubmit(lost: LostSubmit) {
+  const relay = await world.open();
+  relay.ucpath.loseNextSubmit(lost);
+  const runId = await relay.start(separationsDescriptor.id, { documentNumber: COMPOSITION_DOCUMENT }, {
+    stepOmissions: [KRONOS_DONE_BY_HAND],
+    selectedStepKeys: separationsDescriptor.timeline.map(step => step.key).filter(key => key !== KRONOS_DONE_BY_HAND.step),
+  });
+  await relay.waitingOnAnswer(runId, "parked-write");
+  await relay.show(runId);
+  await relay.waitFor(() => saveCard()?.querySelector("input:not([disabled])"), "the save question to accept an answer");
+  assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
+  return { ...relay, runId, termination: () => relay.stored.writes().find(write => write.task === "ucpath/create-termination") };
+}
+
+describe("a termination whose Submit did not confirm", () => {
+  it("asks for the transaction number, then finishes the run without filing again", async () => {
+    const relay = await runWithLostSubmit("landed");
+    const text = saveCard()?.textContent ?? "";
+    assert.match(text, /Submit did not confirm\. Check Smart HR Transactions/u);
+    assert.match(text, /Answer/u);
+    assert.doesNotMatch(text, /Write intent|Next step/u);
+    assert.deepEqual(buttonsIn(saveCard() ?? document.createElement("div")).map(button => button.textContent), ["Saved in UCPath", "Confirm"], "a parked write cannot be cancelled");
+    assert.equal(confirmButton()?.disabled, true);
+    await relay.type(saveCard, "Transaction number", "SIM-042");
+    assert.equal(confirmButton()?.disabled, true, "a value that is not a transaction number cannot be sent");
+    await act(async () => { saveCard()?.requestSubmit(); });
+    assert.ok(confirmDialog() === null, "Enter sends nothing while Confirm is disabled");
+    await relay.type(saveCard, "Transaction number", COMPOSITION_RECEIPT);
+    await act(async () => { saveCard()?.requestSubmit(); });
+    await relay.waitFor(confirmDialog, "the saved answer to be confirmed");
+    assert.deepEqual(relay.termination(), { task: "ucpath/create-termination", status: "parked", tries: 1 }, "nothing changes before the operator confirms");
+    await relay.press(confirmDialog, /^It saved$/u);
+    await relay.ends(relay.runId, "done");
+    assert.match((await relay.waitFor(answeredSave, "the answered save question")).textContent ?? "", /Saved in UCPath/u);
+    assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
+    assert.deepEqual(relay.ucpath.transactions(), [COMPOSITION_RECEIPT]);
+    assert.deepEqual(relay.stored.writes().map(write => [write.status, write.tries]), [["committed", 1], ["committed", 1], ["committed", 1]]);
+  }, 180_000);
+
+  it("files once more after the operator says it did not save", async () => {
+    const relay = await runWithLostSubmit("not-landed");
+    assert.deepEqual(await relay.choose(saveCard, /^Saved in UCPath$/u, "Not saved, file it again"),
+      ["Check again", "Saved in UCPath", "Not saved, file it again", "Mark as failed"]);
+    assert.ok(saveCard()?.querySelector("input") === null, "Not saved asks for no transaction number");
+    await relay.press(saveCard, /^Confirm$/u);
+    await relay.waitFor(confirmDialog, "the absence to be confirmed");
+    assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE, "nothing is filed before the operator confirms");
+    await relay.press(confirmDialog, /^It is not there$/u);
+    await relay.ends(relay.runId, "done");
+    assert.deepEqual(relay.ucpath.clicks(), [...FILED_ONCE, String(UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON)]);
+    assert.deepEqual(relay.ucpath.transactions(), [COMPOSITION_RECEIPT]);
+    assert.deepEqual(relay.termination(), { task: "ucpath/create-termination", status: "committed", tries: 2 });
+  }, 180_000);
+
+  it("ends the run as failed with the save unresolved and files nothing more", async () => {
+    const relay = await runWithLostSubmit("not-landed");
+    await relay.choose(saveCard, /^Saved in UCPath$/u, "Mark as failed");
+    await relay.press(saveCard, /^Confirm$/u);
+    await relay.waitFor(confirmDialog, "the failure to be confirmed");
+    await relay.press(confirmDialog, /^Mark as failed$/u);
+    await relay.ends(relay.runId, "failed");
+    assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
+    assert.deepEqual(relay.ucpath.transactions(), []);
+    assert.deepEqual(relay.termination(), { task: "ucpath/create-termination", status: "parked", tries: 1 });
+  }, 180_000);
+});
