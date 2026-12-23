@@ -76,6 +76,7 @@ for (const viewport of VIEWPORTS) {
       await page.mouse.move(700, 400);
       await expect(dashboard.sidebar).toBeHidden();
       await control(page, "Show sidebar").focus();
+      await expect(dashboard.sidebar).toBeVisible();
       const back = page.locator(".workflow-rail button:not(.workflow-rail-start)").filter({ hasText: first }).first();
       await back.press("Enter");
       await expect(title).toHaveText(first);

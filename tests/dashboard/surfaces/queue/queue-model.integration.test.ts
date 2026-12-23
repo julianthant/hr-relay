@@ -348,6 +348,7 @@ describe_m1("nondelegated Lookup batch presentation", () => {
       await render(rows, handlers, row.runId);
       const footer = document.querySelector('[data-queue-member-actions]'); assert_m1.ok(footer);
       assert_m1.equal(footer.getAttribute("aria-label"), `Actions for ${row.title}, attempt ${row.attempt}`);
+      assert_m1.equal(footer.getAttribute("aria-description"), `Run ${row.runId}, revision ${row.rowRevision}`);
       const button = memberButton(); assert_m1.ok(button);
       await act_m1(async () => button.click());
       assert_m1.deepEqual(sent.at(-1), [row.actions[0], { runId: row.runId, expectedVersion: row.rowRevision }]);

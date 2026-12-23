@@ -39,7 +39,7 @@ function MemberLine({ line, groupWaits, workflowLabel, selectedRunId, selected, 
     <td className="max-w-0 px-[var(--ds-space-tight)] py-[var(--ds-space-hair)]">
       <div className="flex min-w-0 items-center gap-[var(--ds-space-snug)]">
         <CutTitleButton type="button" fullTitle={view.title} disabled={onSelect === undefined}
-          aria-label={view.accessibleName} aria-pressed={selected} onClick={event => { event.stopPropagation(); onSelect?.(); }}
+          aria-label={view.accessibleName} aria-description={view.detail} aria-pressed={selected} onClick={event => { event.stopPropagation(); onSelect?.(); }}
           className={cn("min-w-0 truncate text-left text-[color:var(--ds-sidebar-fg)]", dsFocus)}
         ><Tooltip content={`${name} — ${view.statusAccessibleLabel.toLowerCase()}`} whenCut={view.detail === undefined} align="start" variant="wrap">
           <span className="block truncate">{view.title}</span>

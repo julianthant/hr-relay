@@ -20,6 +20,7 @@ function BatchPersonActions({ row, derived, batch }: { row: QueueRowProps; deriv
   const name = member === undefined ? undefined : queueRowTitle(member);
   return <div data-queue-member-actions role="group"
     aria-label={member === undefined ? "Person actions — no person selected" : `Actions for ${name}, attempt ${member.attempt}`}
+    aria-description={member === undefined ? undefined : `Run ${member.runId}, revision ${member.rowRevision}`}
     className="-my-[var(--ds-space-hair)] flex items-center gap-[var(--ds-space-hair)]">
     <span className="sr-only">{member === undefined ? "Select a person for run actions" : `Selected person: ${name}, attempt ${member.attempt}`}</span>
     {member !== undefined && <FooterActions actions={derived.actionsOf(member)}
