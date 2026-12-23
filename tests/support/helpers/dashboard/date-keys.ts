@@ -14,3 +14,8 @@ export async function typeDateKeys(target: HTMLElement, keys: readonly string[],
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   });
 }
+
+export async function typeFocusedDate(keys: readonly string[]) {
+  if (!(document.activeElement instanceof HTMLElement)) throw new Error("nothing is focused to type into");
+  await typeDateKeys(document.activeElement, keys, false);
+}
