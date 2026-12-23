@@ -65,7 +65,7 @@ function accountRow(account: ChatGptAccountSnapshot, port: ChatGptAccountPort, a
     disabled={readOnly || pending !== undefined} loading={action !== undefined && pending === action} onClick={onClick}>{label}</Button>;
   const link = (label: string, href: string) => readOnly ? <Button variant="ghost" disabled>{label}</Button>
     : <ButtonLink variant="ghost" href={href} target="_blank" rel="noopener noreferrer" iconAfter={<ExternalLink aria-hidden className={dsIcon.sm} />}>{label}</ButtonLink>;
-  const sentence = () => erroring && failure[2] !== true ? "ChatGPT unavailable" : failure?.[0];
+  const sentence = () => failure !== undefined && erroring && !failure[2] ? "ChatGPT unavailable" : failure?.[0];
   const connect = () => {
     if (signingIn || erroring || renewalRefused || !expired && (held || plan !== undefined && plan !== "disabled")) return null;
     return button(expired ? "Reconnect" : displayed.state === "sign-in-expired" ? "Sign in" : "Connect", signIn, "sign-in");
