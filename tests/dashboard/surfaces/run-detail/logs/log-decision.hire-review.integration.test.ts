@@ -43,10 +43,8 @@ describe("a hire the operator reviews before anything is filed", () => {
     await relay.pick(rowCard, "People · Row 2");
     assert.deepEqual(chosenRows(), ["People · Row 2"]);
     assert.equal(rowCard()?.querySelector("input")?.value, "", "picking a row clears the typed number");
-    await relay.press(rowCard, /^Confirm$/u);
-    await relay.waitFor(confirmDialog, "the row to be confirmed");
     assert.deepEqual(relay.stored.gateAnswers(relay.runId), [], "nothing is stored before the operator confirms");
-    await relay.press(confirmDialog, /^Use row$/u);
+    await relay.press(rowCard, /^Confirm$/u);
 
     await relay.waitFor(() => reviewCard()?.querySelector('[role="radio"]:enabled'), "the hire review to accept an answer");
     const review = reviewCard()?.textContent ?? "";

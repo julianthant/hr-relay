@@ -86,7 +86,8 @@ export function createRunJourneyWorld() {
     const dashboard = await startDashboardJourneyProcess(cleanups);
     const { origin } = dashboard;
     let shown: Readonly<{ client: DashboardClient; runId: string }> | undefined;
-    const diagnostics = () => JSON.stringify({ screen: document.body.textContent, runs: dashboard.stored.runs(), failures: dashboard.stored.failures(), output: dashboard.output().slice(-6_000) });
+    const diagnostics = () => JSON.stringify({ screen: document.body.textContent, runs: dashboard.stored.runs(), failures: dashboard.stored.failures(), parkedWrites: dashboard.stored.parkedWrites(),
+      output: dashboard.output().slice(-6_000) });
     const waitFor: WaitFor = (read, what) => seen(read, what, async () =>
       `logs read again: ${shown === undefined ? "no run is open" : await rereadLogs(shown.client, shown.runId)}\n${diagnostics()}`);
     return { ...dashboard, waitFor, ...screenActions(waitFor), ...journeyRequests(origin),
