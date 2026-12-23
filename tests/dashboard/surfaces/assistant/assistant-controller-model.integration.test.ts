@@ -145,7 +145,7 @@ it('gives the automatic chat title only after the first reply settles, never rac
       served: current, controls: { title: 'New chat', onAutomaticTitle: title => { titles.push(title); } } });
   }
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
-  await act(async () => root?.render(createElement(ChatGptAccountContext.Provider, { value: account, children: createElement(Harness) })));
+  await act(async () => root?.render(createElement(ChatGptAccountContext.Provider, { value: account, children: createElement(TooltipProvider, { children: createElement(Harness) }) })));
   await act(async () => { current.onAction({ type: 'edit', value: 'Who ran today?' }); current.onAction({ type: 'send' }); });
   assert.deepEqual(titles, [], 'no rename while the send is in flight');
   await act(async () => { reply.resolve({ state: 'answered', text: 'Nobody yet.' }); await reply.promise; });

@@ -321,7 +321,7 @@ it("shows the unsaved chat history notice, not a skeleton, when an old history i
   const app = await start({}, (url, init) => {
     const path = new URL(url).pathname;
     return path === "/api/v1/profile/state" ? Response.json(active)
-      : path === "/api/v1/settings/chatgpt-account" ? Response.json(connected)
+      : path === "/api/v1/settings/chatgpt-account" || path === "/api/v1/settings/chatgpt-account/check" ? Response.json(connected)
       : path === "/api/v1/assistant/history" && init?.method === "POST" ? new Response("refused", { status: 500 }) : server(url, init);
   });
   try {

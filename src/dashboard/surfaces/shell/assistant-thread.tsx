@@ -14,7 +14,7 @@ export function AssistantReply({ children }: { children: React.ReactNode }) {
 
 function FilePage({ name, thumbnail, reading }: { name: string; thumbnail: string | undefined; reading: boolean }) {
   if (reading) return <span className="hub-file-page"><Spinner label="Reading file" /></span>;
-  if (thumbnail !== undefined) return <img className="hub-file-page" src={thumbnail} alt="" />;
+  if (thumbnail !== undefined) return <img className="hub-file-page" src={thumbnail} alt="" loading="lazy" />;
   return <span className="hub-file-page" aria-hidden>{isSheet(name) && <Table />}<small>{fileType(name) ?? <File />}</small></span>;
 }
 

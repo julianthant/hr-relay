@@ -54,11 +54,13 @@ function panelNotice(served: Served, loading: boolean, context: Parameters<typeo
   return { historyFailed, notice: hidden ? undefined : chatNotice(served, context) };
 }
 
-function useAutomaticTitle(title: string | undefined, messages: Served['state']['messages'], onAutomaticTitle: ((title: string) => void) | undefined): void {
-  const firstPrompt = messages.find(message => message.role === 'operator')?.text;
-  const settled = messages.some(message => message.role === 'assistant');
-  useEffect(() => { if (title === 'New chat' && settled && firstPrompt !== undefined) onAutomaticTitle?.(firstPrompt.slice(0, 55)); }, [title, settled, firstPrompt, onAutomaticTitle]);
+function automaticTitle(title: string | undefined, messages: Served['state']['messages']): string | undefined {
+  if (title !== 'New chat' || !messages.some(message => message.role === 'assistant')) return undefined;
+  return messages.find(message => message.role === 'operator')?.text.slice(0, 55);
 }
+
+const sampleNote = ({ readOnlyReason, accountAvailable, accountNotice }: Served, loading: boolean) =>
+  !loading && readOnlyReason === READ_ONLY_REASONS.sample && !accountAvailable && <span className="sr-only">{accountNotice}</span>;
 
 function queueCard({ queue }: Served, model: Model, { waiting, begin }: ReturnType<typeof useQueueEdit>, panel: RefObject<HTMLElement | null>) {
   return (approvalMode?: AssistantApprovalMode) => queue && <QueueCard items={waiting} disabled={model.busy} onEdit={item => begin(item, approvalMode)} onRemove={({ messageId }) => {
@@ -95,9 +97,11 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   const { conversation, transcript, busy } = model;
   const { state, queue } = served;
   const { messages, turn, turnQueue } = state;
+  const queued = turnQueue?.items ?? NO_ITEMS;
   const panel = useRef<HTMLElement>(null);
   const wasAtLatest = useRef(true);
-  useAutomaticTitle(title, messages, onAutomaticTitle);
+  const newTitle = automaticTitle(title, messages);
+  useEffect(() => { if (newTitle !== undefined) onAutomaticTitle?.(newTitle); }, [newTitle, onAutomaticTitle]);
   const waiting = replyWaits(state), phase = activityOf(state);
   const sessions = useMemo(() => new Map(state.sessions?.map(view => [view.runId, view])), [state.sessions]);
   useEffect(() => { assistantActivity.report(phase); }, [phase]);
@@ -107,7 +111,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
     onSendMessage?.();
     return await model.send(value) && !awaitsReply(value.text);
   };
-  const queueEdit = useQueueEdit(conversation.id, turnQueue?.items ?? NO_ITEMS, {
+  const queueEdit = useQueueEdit(conversation.id, queued, {
     save: (messageId, message) => queue === undefined ? Promise.resolve(false) : model.changeQueue(() => queue.editQueued(messageId, message)), send: onSend });
   const onScroll = () => {
     model.onScroll();
@@ -115,7 +119,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
     if (element) wasAtLatest.current = element.scrollHeight - element.clientHeight - element.scrollTop < 48;
   };
   const onOpen: OpenTarget = target => onOpenTarget?.(target);
-  const bare = messages.length === 0 && !turnQueue?.items.length, changedFiles = conversation.files.filter(file => file.status !== 'Attached');
+  const bare = messages.length === 0 && queued.length === 0, changedFiles = conversation.files.filter(file => file.status !== 'Attached');
   const { historyFailed, notice } = panelNotice(served, loading, { historyNotice, error: model.error, onOpenSettings });
   useLayoutEffect(() => {
     const element = transcript.current;
@@ -156,7 +160,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
       <div className="hub-thread-wrap"><div className="hub-transcript" ref={transcript} role="log" aria-label="Assistant conversation" onScroll={onScroll}>
         {shownThread()}
       </div>{model.showLatest ? <button type="button" className="hub-scroll-bottom" aria-label="Scroll to latest message" onClick={() => { wasAtLatest.current = true; model.latest(); }}><ArrowDown aria-hidden /></button> : null}</div>
-      {!loading && served.readOnlyReason === READ_ONLY_REASONS.sample && !served.accountAvailable && <span className="sr-only">{served.accountNotice}</span>}
+      {sampleNote(served, loading)}
       {returnToRun(onReturnToRun)}
       {notice && <ChatNotice notice={notice} />}
       {editor ?? composer()}

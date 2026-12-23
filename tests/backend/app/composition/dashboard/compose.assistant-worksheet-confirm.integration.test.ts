@@ -8,11 +8,9 @@ import { type AssistantM1ServiceOptions, createAssistantM1Service } from "../../
 import type { WorksheetCheckPorts } from "../../../../../src/backend/assistant/worksheet-check.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import { replyText } from "../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
-import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { AssistantTransportRequestSchema, clientDoor, withServedAssistant, type ServedAssistantFixture } from "../../../../support/helpers/backend/served-assistant.js";
 import { captured, fixtureRoster, openChat } from "../../../../support/helpers/backend/worksheet-check-roster.js";
 import { completedResponseStream } from "../../../../support/helpers/chatgpt-response-stream.js";
-import { personLookupQueuedRun } from "../../../../support/helpers/phase1f-executor-harness.js";
 
 const EID = String(10_990_000), MODEL = { slug: 'gpt-6.1-sol', effort: 'medium' } as const;
 const FILED = 'Check these rows for Emergency Contact documents filed by Relay', ON_FILE = 'Check these rows for Emergency Contact documents on file';
