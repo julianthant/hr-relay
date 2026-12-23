@@ -85,8 +85,13 @@ export function RunPanelSkeleton() {
 }
 
 function MappingTableSkeleton() {
-  return <TableScroll><Table label="Column mapping loading" on="page"><THead><TR><TH>Field</TH><TH>Column in your file</TH><TH>Suggested column</TH></TR></THead>
-    <TBody>{Array.from({ length: 5 }, (_, row) => <TR key={row}><TD className="align-top"><SkeletonText className="w-36 text-body" /><SkeletonText className="mt-1 w-48 text-caption" /></TD><TD className="align-top"><Skeleton className="h-9 w-full" /></TD><TD className="align-top"><SkeletonText className="w-40 text-body" /><SkeletonText className="mt-1 w-48 text-caption" /></TD></TR>)}</TBody>
+  return <TableScroll><Table label="Column mapping loading" on="page">
+    <THead><TR><TH>Field</TH><TH>Column in your file</TH><TH>Suggested column</TH></TR></THead>
+    <TBody>{Array.from({ length: 5 }, (_, row) => <TR key={row}>
+      <TD className="align-top"><SkeletonText className="w-36 text-body" /><SkeletonText className="mt-1 w-48 text-caption" /></TD>
+      <TD className="align-top"><Skeleton className="h-9 w-full" /></TD>
+      <TD className="align-top"><SkeletonText className="w-40 text-body" /><SkeletonText className="mt-1 w-48 text-caption" /></TD>
+    </TR>)}</TBody>
   </Table></TableScroll>;
 }
 
