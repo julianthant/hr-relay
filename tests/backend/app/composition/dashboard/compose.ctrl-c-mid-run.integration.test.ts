@@ -418,6 +418,29 @@ it.skipIf(process.platform === "win32")("one terminal SIGINT drains two idle wor
   assert.deepEqual(backup.prepare(workerEnds).all(), ended, diagnostics());
 }, 180_000);
 
+it("keeps working after its output closes and still quits with a verified clean-shutdown backup", async () => {
+  const now = systemClock.now().toISOString();
+  const { f, child, exited, post, credential, diagnostics, lockPort } = await startDashboard(0, "unclaimed-worker", undefined, now);
+  child.stdout.destroy();
+  child.stderr.destroy();
+  const plan = StartPlanWireSchema.parse(await (await post("start-plans", {
+    workflowId: "separations", submissions: [{ documentNumber: "4510" }], dryRun: true,
+  }, credential)).json());
+  assert.deepEqual(plan.refused, []);
+  const started = CommandResultSchema.parse(await (await post("commands", {
+    commandId: randomUUID(), family: "start", type: "start-run", requestedAt: now,
+    requestedBy: "local-operator", source: "run-start",
+    target: { workflowId: plan.workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion },
+    payload: plan.fingerprints,
+  }, credential)).json());
+  assert.equal(started.state, "applied");
+  assert.equal(child.kill("SIGINT"), true);
+  assert.deepEqual(await exited, { code: 0, signal: null }, diagnostics());
+  verifiedShutdownBackup(f.stateRoot);
+  const released = await RuntimeLifetimeLock.acquire(lockPort);
+  await released.close();
+});
+
 it("Ctrl+C cancels a stream awaiting its first projection fold, backs up and releases the lifetime port", async () => {
   const { f, child, exited, output, diagnostics, origin, credential, lockPort } = await startDashboard(0, "stream-handoff");
   const stream = fetch(`${origin}/events/v1?topics=dashboard-day:2026-11-29`, { headers: { "x-relay-session": credential } })
