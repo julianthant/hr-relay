@@ -4,6 +4,7 @@ import { readProjectionRecord, validateExternalQuerySources, withReadSnapshot } 
 import { authorityWrite, publishLogAfterCommit } from "./transaction-scope.js";
 import { bindAuthorityConnection, buildAuthorityRepositories } from "./repository-binding.js";
 import type { AuthorityClaimOperations, AuthorityConnection, AuthorityWriteReads } from "../authority-repositories/connection.js";
+import { createBulkReservationReads } from "../authority-repositories/command-journal.js";
 import { createLifecycleCommandLookups } from "../authority-repositories/lifecycle-command-lookups.js";
 import { bindDelegationOperations } from "../authority-repositories/delegation-operations.js";
 import { createRunRows } from "../authority-repositories/run-rows.js";
@@ -30,6 +31,7 @@ export type RowPorts = Readonly<{
   rowAccess: Pick<AuthorityConnection, "authorityWrite" | "parseNativeRow" | "prepare" | "reused" | "readRecord" | "transactionMode" | "withAuthorityTransaction">;
   delegation: ReturnType<typeof bindDelegationOperations>;
   delegationReads: ReturnType<typeof createDelegationReadMemo>;
+  bulkReservations: AuthorityConnection["bulkReservations"];
   runRows: ReturnType<typeof createRunRows>;
   claims: AuthorityClaimOperations;
   writeReads: AuthorityWriteReads;
@@ -47,7 +49,9 @@ export function bindRowPorts(session: SessionReader<"changePosition" | "changePo
     transactionMode: () => session().transactionState.depth === 0 ? undefined : session().transactionState.mode,
   };
   const delegation = bindDelegationOperations(() => session().repositories());
-  const delegationReads = createDelegationReadMemo({ ...rowAccess, delegation, savepointRollbacks: () => session().transactionState.savepointRollbacks });
+  const savepointRollbacks = () => session().transactionState.savepointRollbacks;
+  const delegationReads = createDelegationReadMemo({ ...rowAccess, delegation, savepointRollbacks });
+  const bulkReservations = createBulkReservationReads({ ...rowAccess, savepointRollbacks });
   const runRows = createRunRows({ ...rowAccess,
     readProjected: (runId, read) => readProjectionRecord(session().readSnapshotConnection, session().readSnapshotState.projectionRowReads?.runs, runId, read),
     updateRecord: record => updateRunRecord(session().database, record), afterWrite: record => { session().lifecycleHooks?.afterRunWrite?.(record); } });
@@ -72,7 +76,7 @@ export function bindRowPorts(session: SessionReader<"changePosition" | "changePo
     getCommand: commandId => session().repositories().commands.get(commandId), getCommandAudit: auditId => session().repositories().commandAudits.get(auditId),
   };
   const writeRows = createWriteIntentRows({ ...rowAccess, writeReads, markAuthorityDirty: () => { session().transactionState.dirty = true; } });
-  return { rowAccess, delegation, delegationReads, runRows, claims, writeReads, writeRows };
+  return { rowAccess, delegation, delegationReads, bulkReservations, runRows, claims, writeReads, writeRows };
 }
 
 export function bindLifecycleLookups(session: SessionReader<"activityState" | "changePosition" | "database" | "historyLanes" | "readSnapshotState" | "transactionState">): ReturnType<typeof createLifecycleCommandLookups> {
@@ -81,7 +85,7 @@ export function bindLifecycleLookups(session: SessionReader<"activityState" | "c
       || session().readSnapshotState.validatedExternalDataVersion !== session().readSnapshotState.snapshotExternalDataVersion ? undefined : session().historyLanes.owner === undefined ? "commands" : "history" });
 }
 
-export function finishRepositoryConnection(session: SessionReader<"admission" | "afterAuthorityCommit" | "assertOpen" | "changePosition" | "changePositionConnection" | "claims" | "clock" | "credentialCommandIds" | "database" | "delegation" | "delegationReads" | "getMeta" | "getRunSummaries" | "historyLanes" | "lifecycleHooks" | "lifecycleLookups" | "nativeRows" | "readSnapshotConnection" | "readSnapshotState" | "repositories" | "rowAccess" | "runRows" | "transactionState" | "writeReads" | "writeRows">): AuthorityConnection {
+export function finishRepositoryConnection(session: SessionReader<"admission" | "afterAuthorityCommit" | "assertOpen" | "bulkReservations" | "changePosition" | "changePositionConnection" | "claims" | "clock" | "credentialCommandIds" | "database" | "delegation" | "delegationReads" | "getMeta" | "getRunSummaries" | "historyLanes" | "lifecycleHooks" | "lifecycleLookups" | "nativeRows" | "readSnapshotConnection" | "readSnapshotState" | "repositories" | "rowAccess" | "runRows" | "transactionState" | "writeReads" | "writeRows">): AuthorityConnection {
   return bindAuthorityConnection(session().database, {
       ...session().rowAccess,
       admission: session().admission,
@@ -118,6 +122,7 @@ export function finishRepositoryConnection(session: SessionReader<"admission" | 
         && session().readSnapshotState.validatedExternalDataVersion === session().readSnapshotState.snapshotExternalDataVersion,
       updateRunRow: (run) => { session().runRows.write(run, "update"); },
       readCommandRow: (commandId) => session().nativeRows.readCommandRow(commandId),
+      bulkReservations: session().bulkReservations,
       ownsCredentialCommandId: (commandId) => session().credentialCommandIds(commandId),
       afterAuthorityCommit: (publish) => session().afterAuthorityCommit(publish),
       repositories: () => session().repositories(),

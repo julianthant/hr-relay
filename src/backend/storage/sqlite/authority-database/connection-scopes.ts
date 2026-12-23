@@ -31,7 +31,7 @@ export function bindReadSnapshotConnection(session: SessionReader<"assertOpen" |
   };
 }
 
-export function bindTransactionConnection(session: SessionReader<"admission" | "admitMutation" | "assertOpen" | "changePosition" | "clock" | "database" | "delegationReads" | "getMeta" | "historyLanes" | "logoutCustody" | "nativeClosure" | "now" | "owner" | "path" | "readSnapshotConnection" | "readSnapshotState" | "slowOperation" | "transactionState">): TransactionConnection {
+export function bindTransactionConnection(session: SessionReader<"admission" | "admitMutation" | "assertOpen" | "bulkReservations" | "changePosition" | "clock" | "database" | "delegationReads" | "getMeta" | "historyLanes" | "logoutCustody" | "nativeClosure" | "now" | "owner" | "path" | "readSnapshotConnection" | "readSnapshotState" | "slowOperation" | "transactionState">): TransactionConnection {
   return {
     database: () => session().database,
     get state() { return session().transactionState; },
@@ -65,6 +65,9 @@ export function bindTransactionConnection(session: SessionReader<"admission" | "
     },
     prepareChangeLogCommit: (mode, search, insideVersion) => prepareChangeLogCommit(session().readSnapshotConnection, mode, search, insideVersion),
     hasChangeReader: () => session().changePosition.reader !== undefined,
-    closeDelegationTransaction: () => { session().delegationReads.closeTransaction(); },
+    closeTransactionReads: () => {
+      session().delegationReads.closeTransaction();
+      session().bulkReservations.forget();
+    },
   };
 }
