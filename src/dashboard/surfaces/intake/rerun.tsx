@@ -10,7 +10,7 @@ import {
   MetaLine,
   Notice,
   SectionLabel,
-  Table,
+  Table, TableScroll,
   TBody,
   TD,
   TH,
@@ -69,8 +69,8 @@ function ChangedInputRows({
   const page = useIntakeListPage(`rerun:${manifestId}:changed-inputs`, rows);
   return (
     <div className="flex min-w-0 flex-col gap-[var(--ds-space-tight)]">
-      <div className="max-w-full overflow-x-auto">
-        <Table label="Changed input hashes">
+      <TableScroll>
+        <Table label="Changed input hashes" on="page">
           <THead>
             <TR><TH>Item</TH><TH>Previous input hash</TH><TH>Current input hash</TH><TH>Evidence</TH></TR>
           </THead>
@@ -95,7 +95,7 @@ function ChangedInputRows({
             ))}
           </TBody>
         </Table>
-      </div>
+      </TableScroll>
       <EvidencePager label="Changed input hashes" page={page} />
     </div>
   );

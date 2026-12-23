@@ -78,7 +78,7 @@ export type { DsToast } from "./primitives/toast-model.js";
 
 export { Table, THead, TBody, TR, TH, TD } from "./primitives/primitives-data.js";
 export type { DsSortDirection } from "./primitives/primitives-data.js";
-export { TableActions, TableDiffers, TableMark, TableMessage, TableScroll, TableSkeleton, TableStatus } from "./primitives/primitives-table-parts.js";
+export { TableDiffers, TableMark, TableScroll, TableSkeleton, TableStatus } from "./primitives/primitives-table-parts.js";
 export { ProgressBar } from "./primitives/primitives-progress.js";
 export { TimelineSteps } from "./primitives/primitives-timeline.js";
 export type { DsStep, DsStepState } from "./primitives/primitives-timeline.js";

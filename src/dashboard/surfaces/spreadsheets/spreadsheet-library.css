@@ -13,6 +13,7 @@ html[data-motion=off] .hub-sheets-library button { translate:none!important; }
 .records-frame .records-person[data-several] + .ds-table-mark { background-position: 100% 100%; background-size: calc(100% - 8px) 1px; }
 .records-frame tbody tr:last-child:not(:first-child) > .ds-table-cell:first-child { background-size: 100% 1px; }
 .records-frame .records-person { font-weight: 500; }
+.records-frame .records-person[data-group] { cursor: default; }
 .records-frame .records-person > span { position: sticky; top: calc(var(--table-top) + 47px); display: block; }
 .records-frame .records-person[data-several] + .ds-table-mark { border-radius: 6px 0 0 6px; }
 .records-frame tbody button { scroll-margin-top: 47px; }

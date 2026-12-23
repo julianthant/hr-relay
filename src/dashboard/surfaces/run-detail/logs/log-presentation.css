@@ -54,7 +54,7 @@
 .log-last-completed { display: flex; align-items: center; gap: 8px; margin: 0 !important; color: var(--ui-muted); font-size: var(--text-caption); }
 .log-attempted + .log-last-completed { margin-top: -4px !important; }
 .log-last-completed svg { color: var(--ui-positive); }
-.log-failed-field { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 12px; margin: 0; border: 1px solid var(--ds-soft-border); border-radius: 8px; background: var(--ds-picker-bg); font-size: var(--text-body); }
+.log-failed-field { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; font-size: var(--text-control); }
 .log-failed-field > span { white-space: nowrap; }
 .log-failed-field > strong { flex: 1 1 8rem; min-width: 0; overflow-wrap: anywhere; }
 .log-failed-field > span:first-child { color: var(--ui-secondary); }

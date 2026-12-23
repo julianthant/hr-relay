@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Button, Field, Input, Table, TableMark, TableStatus, THead, TBody, TR, TH, TD } from "../../../ds/ui.js";
+import { Button, Field, Input, Table, TableMark, TableScroll, TableStatus, THead, TBody, TR, TH, TD } from "../../../ds/ui.js";
 import { DecisionCard } from "./decision-card.js";
 import type { FoundUcpathTransaction, UcpathFoundDecision, UcpathFoundPresentation } from "./ucpath-found-model.js";
 
@@ -13,8 +13,8 @@ const emptyMessage = (found: FoundPresentation) => found.complete && found.autho
 const matchLabel = (candidate: FoundUcpathTransaction): ReactNode => exactVerified(candidate) ? <TableStatus status="verifiedDone">Exact</TableStatus> : candidate.match === "different" ? "Different action" : candidate.detailVerified ? "Possible" : "Detail unverified";
 
 const foundRow = (candidate: FoundUcpathTransaction, checked: boolean, disabled: boolean, onSelect: () => void) => <TR key={candidate.transactionNumber} selected={checked}>
-  <TableMark><input type="radio" name="found-transaction" aria-label={`Select transaction ${candidate.transactionNumber}`} checked={checked} disabled={disabled} onChange={onSelect} /></TableMark>
-  <TD className="tabular-nums">{candidate.transactionNumber}</TD>
+  <TableMark className="ds-table-held"><input type="radio" name="found-transaction" aria-label={`Select transaction ${candidate.transactionNumber}`} checked={checked} disabled={disabled} onChange={onSelect} /></TableMark>
+  <TH scope="row" className="ds-table-held">{candidate.transactionNumber}</TH>
   <TD className="tabular-nums">{candidate.person}<span className="block text-body text-ui-muted">{candidate.employeeId}</span></TD>
   <TD>{candidate.transactionType}<span className="block whitespace-nowrap text-body text-ui-muted">Effective {candidate.effectiveDate}</span></TD>
   <TD className="whitespace-nowrap tabular-nums">{candidate.submittedAt}</TD>
@@ -24,11 +24,11 @@ const foundRow = (candidate: FoundUcpathTransaction, checked: boolean, disabled:
 const foundDetails = (found: FoundPresentation, selected: string, readOnly: boolean, onSelect: (transactionNumber: string) => void) => <>
   <div className="flex items-center justify-between gap-4"><h4 className="m-0 text-control font-semibold">Found in UCPath</h4><span className="text-caption text-ui-muted">{found.complete ? "Complete list" : "Partial list"}{!found.authoritative && " · authority unverified"}</span></div>
   {isUncertain(found) && <p className="m-0 text-body text-ui-warning">{uncertainMessage(found)}</p>}
-  <Table label="Transactions found in UCPath" on="panel" density="tight">
-    <THead><TR><TH className="ds-table-mark"><span className="sr-only">Select</span></TH><TH>Transaction</TH><TH>Person</TH><TH>Action</TH><TH>Submitted</TH><TH>Match</TH></TR></THead>
+  <TableScroll on="panel" region="Transactions found in UCPath" className="[--table-hold:104px]"><Table label="Transactions found in UCPath" on="panel" density="tight" className="w-max min-w-full">
+    <THead><TR><TH className="ds-table-mark ds-table-held"><span className="sr-only">Select</span></TH><TH className="ds-table-held">Transaction</TH><TH>Person</TH><TH>Action</TH><TH>Submitted</TH><TH>Match</TH></TR></THead>
     <TBody>{found.rows.map(candidate => foundRow(candidate, selected === candidate.transactionNumber,
       !found.authoritative || candidate.match !== "exact" || !candidate.detailVerified || readOnly, () => onSelect(candidate.transactionNumber)))}</TBody>
-  </Table>
+  </Table></TableScroll>
   {found.rows.length === 0 && <p className="m-0 text-body text-ui-secondary">{emptyMessage(found)}</p>}
 </>;
 

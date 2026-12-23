@@ -10,7 +10,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-  Table,
+  Table, TableScroll,
   TBody,
   TD,
   TH,
@@ -84,8 +84,8 @@ function ManifestRows({ manifestId, rows }: { manifestId: string; rows: readonly
   const page = useIntakeListPage(`manifest:${manifestId}:source-rows`, rows);
   return (
     <div className="flex min-w-0 flex-col gap-[var(--ds-space-tight)]">
-      <div className="max-w-full overflow-x-auto">
-        <Table label="Source row dispositions">
+      <TableScroll>
+        <Table label="Source row dispositions" on="page">
           <THead>
             <TR>
               <TH align="right">Row</TH>
@@ -99,7 +99,7 @@ function ManifestRows({ manifestId, rows }: { manifestId: string; rows: readonly
             {page.items.map((row) => <ManifestRow key={row.sourceRow} row={row} />)}
           </TBody>
         </Table>
-      </div>
+      </TableScroll>
       <EvidencePager label="Source row dispositions" page={page} />
     </div>
   );

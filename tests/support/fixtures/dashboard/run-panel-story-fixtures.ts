@@ -1,6 +1,7 @@
 import { projectDecision, type ServedOption } from "../../../../src/backend/runs/decisions/project-decision.js";
 import { RunDecisionWireSchema, type CandidateTableWire, type RunDecisionType } from "../../../../src/models/dashboard/run-decision.js";
 import type { LogDecision } from "../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
+import type { UcpathFoundPresentation } from "../../../../src/dashboard/surfaces/run-detail/logs/ucpath-found-model.js";
 import type { LogEntry, LogScreenshot, LogStep } from "../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import type { RecordReviewProps, ReviewField, ReviewRecordView, ReviewSourcePage } from "../../../../src/dashboard/surfaces/run-detail/review/review-record-model.js";
 import { correctedOcrRecord, ocrReviewCards } from "../../../../src/dashboard/surfaces/run-detail/review/review-model.js";
@@ -33,7 +34,7 @@ export function exampleDecision(id: string): LogDecision {
 
 const LONG_PEOPLE: CandidateTableWire = {
   title: "Search results",
-  columns: [{ id: "name", label: "Name" }, { id: "eid", label: "Employee ID" }, { id: "department", label: "Department" }, { id: "status", label: "HR status" }],
+  columns: [{ id: "name", label: "Name" }, { id: "status", label: "HR status" }, { id: "eid", label: "Employee ID" }, { id: "department", label: "Department" }],
   rows: ([["Morgan, Alex A.", "10000001", "Campus Dining Operations", "Active"], ["Hernandez, Christopher", "10000042", "Environmental Services", "Active"],
     ["Christopherson, Maximiliano", "10000077", "Telecommunications Administration", "On leave"]] as const).map(([name, eid, department, status]) => ({ id: eid, name, eid, cells: [
     { columnId: "name", value: name }, { columnId: "eid", value: eid }, { columnId: "department", value: department },
@@ -54,6 +55,19 @@ export const HIRE_REVIEW = decision("Review before writing", "review", projectDe
     input: { kind: "candidate", table: { ...LONG_PEOPLE, title: "UCPath matches", typed: undefined } } },
   { id: "new-hire", label: "File as a new hire", send: { via: "gate-arm", gateNodeId: "review-write", expectedVersion: 3, arm: "new-hire" } },
 ], { context: HIRE_REVIEW_CONTEXT }));
+
+type FoundPresentation = Extract<UcpathFoundPresentation, { state: "found" }>;
+const foundRow = (transactionNumber: string, person: string, employeeId: string, match: FoundPresentation["rows"][number]["match"], detailVerified = true) => ({
+  transactionNumber, person, employeeId, match, detailVerified,
+  transactionType: match === "different" ? "Data Change" : "Termination", effectiveDate: "12/31/2026", submittedAt: "12/21/2026 09:31",
+});
+export const FOUND_TRANSACTIONS: FoundPresentation = { state: "found", complete: true, authoritative: true, rows: [
+  foundRow("T009000001", "Morgan, Alex A.", "10000001", "exact"),
+  foundRow("T009000002", "Hernandez, Christopher", "10000042", "ambiguous"),
+  foundRow("T009000003", "Christopherson, Maximiliano", "10000077", "different"),
+  foundRow("T009000004", "Morgan, Alex A.", "10000001", "ambiguous", false),
+  foundRow("T009000005", "Morgan, Alexandria", "10000002", "different"),
+] };
 
 type Comparison = NonNullable<LogDecision["comparison"]>;
 const comparing = (comparison: Comparison): LogDecision => ({ ...exampleDecision("review-identity"), screenshots: undefined, comparison });

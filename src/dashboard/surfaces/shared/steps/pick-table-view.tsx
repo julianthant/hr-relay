@@ -61,8 +61,9 @@ export function PickTableView({ title, columns, rows, typed, chosen, onChoose, o
         <TBody>
           {rows.map(item => row(item.id, item.label, columns.map((column, index) => {
             const cell = item.cells[index];
-            return <TD key={column.id} tone={cell?.attention ? "attention" : undefined} className={index === 0 ? "ds-table-held font-medium" : undefined}>
-              {cell?.value && <span className={index === 0 ? NAME : VALUE}>{cell.value}</span>}</TD>;
+            const value = cell?.value && <span className={index === 0 ? NAME : VALUE}>{cell.value}</span>;
+            return index === 0 ? <TH key={column.id} scope="row" className="ds-table-held">{value}</TH>
+              : <TD key={column.id} tone={cell?.attention ? "attention" : undefined}>{value}</TD>;
           })))}
           {typed && row(typed.id, typed.label, <TypedCell typed={typed} span={columns.length} disabled={disabled} onText={onText} />)}
         </TBody>

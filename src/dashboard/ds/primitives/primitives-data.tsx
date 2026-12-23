@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
 import { dsFocus, dsMotion } from "../theme/tokens.js";
 
-export type DsTableKind = "list" | "compare" | "sheet";
+export type DsTableKind = "list" | "compare";
 export type DsTablePlace = "page" | "panel" | "card";
 
 export function Table({ label, kind = "list", on = "card", density = "normal", layout = "auto", rowCount, className, children }: {
@@ -18,9 +18,7 @@ export function Table({ label, kind = "list", on = "card", density = "normal", l
 }) {
   const table = <table aria-label={label} aria-rowcount={rowCount} data-kind={kind} data-on={on} data-density={density}
     className={cn("ds-table", layout === "fixed" && "table-fixed", className)}>{children}</table>;
-  if (kind === "compare") return <div className="ds-table-fit">{table}</div>;
-  if (kind === "sheet") return <div role="region" aria-label={`${label}, scrolls sideways`} tabIndex={0} data-on={on} className={cn("ds-table-scroll", dsFocus)}>{table}</div>;
-  return table;
+  return kind === "compare" ? <div className="ds-table-fit">{table}</div> : table;
 }
 
 export function THead({ className, children }: { className?: string; children: ReactNode }) {
@@ -59,13 +57,9 @@ export function TableValue({ children }: { children?: ReactNode }) {
   return isMissing(children) ? <span className="ds-table-missing"><span aria-hidden>—</span><span className="sr-only">No value</span></span> : children;
 }
 
-export function TD({ align = "left", tone, cut, className, children, ...props }: TdHTMLAttributes<HTMLTableCellElement> & {
+export function TD({ align = "left", tone, className, children, ...props }: TdHTMLAttributes<HTMLTableCellElement> & {
   align?: "left" | "right";
   tone?: "quiet" | "attention";
-  cut?: string;
 }) {
-  const value = <TableValue>{children}</TableValue>;
-  return <td data-align={align} data-tone={tone} data-cut={cut === undefined ? undefined : ""} className={cn("ds-table-cell", className)} {...props}>
-    {cut === undefined ? value : <span className="ds-table-cut" title={cut}>{value}</span>}
-  </td>;
+  return <td data-align={align} data-tone={tone} className={cn("ds-table-cell", className)} {...props}><TableValue>{children}</TableValue></td>;
 }

@@ -110,7 +110,7 @@ type RowColumns = { day: boolean; workflow: string | undefined };
 function PersonCell({ row, records, open }: { row: DailyRecord; records: number; open: boolean }) {
   const { identity, tone } = recordTitle(row);
   const several = records > 1;
-  return <TH scope="rowgroup" rowSpan={0} data-several={several || open || undefined} className="ds-table-held records-person w-1/3 [overflow-wrap:anywhere]"
+  return <TH scope="rowgroup" rowSpan={0} data-several={several || open || undefined} data-group={several || undefined} className="ds-table-held records-person w-1/3 [overflow-wrap:anywhere]"
     onClick={several ? event => event.stopPropagation() : undefined}><span className={tone}>{identity}</span></TH>;
 }
 

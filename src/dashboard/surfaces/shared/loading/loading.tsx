@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Field, ResultRow, SectionLabel, Skeleton, Table, TBody, TD, TH, THead, TR } from "../../../ds/ui.js";
+import { Field, ResultRow, SectionLabel, Skeleton, Table, TableScroll, TBody, TD, TH, THead, TR } from "../../../ds/ui.js";
 import { dsBorder, dsRadius, dsSurface, dsText } from "../../../ds/theme/tokens.js";
 import { useSkeletonWait } from "../../../ds/primitives/skeleton-wait-model.js";
 import { cn } from "../../../lib/class-names.js";
@@ -91,9 +91,9 @@ export function IntakeSkeleton() {
       <Field label="Header row" description={<SkeletonText className="w-60" />} className="w-[var(--ds-w-side-panel)] max-w-full"><Skeleton className="h-9" /></Field>
     </section>
     <div className="flex min-h-11 items-center gap-6 border-b border-ui-stroke">{["Mapping", "Review", "Manifest", "Rerun diff"].map(label => <span key={label} className="text-control">{label}</span>)}</div>
-    <div aria-hidden className="overflow-x-auto"><Table label="Column mapping loading"><THead><TR><TH>Field</TH><TH>Column in your file</TH><TH>Suggested column</TH></TR></THead>
+    <div aria-hidden><TableScroll><Table label="Column mapping loading" on="page"><THead><TR><TH>Field</TH><TH>Column in your file</TH><TH>Suggested column</TH></TR></THead>
       <TBody>{Array.from({ length: 5 }, (_, row) => <TR key={row}><TD className="align-top"><SkeletonText className="w-36 text-body" /><SkeletonText className="mt-1 w-48 text-caption" /></TD><TD className="align-top"><Skeleton className="h-9 w-full" /></TD><TD className="align-top"><SkeletonText className="w-40 text-body" /><SkeletonText className="mt-1 w-48 text-caption" /></TD></TR>)}</TBody>
-    </Table></div>
+    </Table></TableScroll></div>
   </LoadingRegion>;
 }
 

@@ -10,20 +10,12 @@ export function TableMark({ className, children }: { className?: string; childre
   return <td className={cn("ds-table-cell ds-table-mark", className)}><span>{children}</span></td>;
 }
 
-export function TableActions({ children }: { children: ReactNode }) {
-  return <td className="ds-table-cell ds-table-actions"><div>{children}</div></td>;
-}
-
 export function TableStatus({ status, children }: { status: DsStatus; children: ReactNode }) {
   return <span className="ds-table-status"><span aria-hidden className="ds-table-dot"><StatusDot status={status} /></span>{children}</span>;
 }
 
 export function TableDiffers({ children }: { children?: ReactNode }) {
   return <span><EqualNot aria-hidden className="ds-table-differs" /><TableValue>{children}</TableValue><span className="sr-only"> (differs)</span></span>;
-}
-
-export function TableMessage({ icon, title, action }: { icon: ReactNode; title: string; action?: ReactNode }) {
-  return <div role="status" className="ds-table-message">{icon}<span>{title}</span>{action}</div>;
 }
 
 export function TableScroll({ ref, on = "page", region, className, children }: {
