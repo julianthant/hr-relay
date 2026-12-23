@@ -34,6 +34,10 @@ function ScalarRow({ editor, leaf, wide = false, note }: { editor: Editor; leaf:
   const error = editor.errors[leaf.path];
   const title = settingTitle(leaf);
   const description = note ?? undefined;
+  const finishDate = (value: string) => {
+    if (value === raw) editor.submit();
+    else if (value !== "") editor.update(leaf.path, value, true);
+  };
   if (leaf.input === "boolean") return <div data-settings-path={leaf.path} className="settings-compact-row">
     <Switch name={leaf.path} label={title} description={description} checked={raw === "true"} disabled={editor.locked} onCheckedChange={value => editor.update(leaf.path, String(value), true)} /><SavingMark editor={editor} path={leaf.path} />
   </div>;
@@ -45,7 +49,8 @@ function ScalarRow({ editor, leaf, wide = false, note }: { editor: Editor; leaf:
   }}>
     <Field orientation="horizontal" controlWidth={wide ? "wide" : "standard"} label={title} description={description} error={error} disabled={editor.locked}>
       <div className="settings-compact-control">{leaf.input === "date"
-        ? <DateInput name={leaf.path} label={{ text: title, hidden: true }} value={raw} onChange={value => editor.update(leaf.path, value)} text={{ valueFormat: "us" }} disabled={editor.locked} />
+        ? <DateInput name={leaf.path} label={{ text: title, hidden: true }} value={raw} onChange={value => editor.update(leaf.path, value)} disabled={editor.locked}
+          text={{ valueFormat: "us", onCommit: finishDate, onLeftEmpty: () => editor.reset(leaf.path) }} />
         : <Input type="text" name={leaf.path} autoComplete="off" value={raw} disabled={editor.locked} onChange={event => editor.update(leaf.path, event.target.value)} />}
       </div>
     </Field>

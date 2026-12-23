@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
+import type { SettingsDraft } from "./settings-draft-model.js";
 
 export type SettingsBlurEvent = Readonly<{ target: EventTarget | null; relatedTarget: EventTarget | null }>;
 
@@ -7,6 +8,16 @@ export function blurredSettingsPath(event: SettingsBlurEvent): string | undefine
   const field = event.target.closest<HTMLElement>("[data-settings-path]");
   if (field === null || (event.relatedTarget instanceof Node && field.contains(event.relatedTarget))) return undefined;
   return field.dataset.settingsPath;
+}
+
+export function showsDraftDates(draft: SettingsDraft, left: boolean): boolean {
+  return [...document.querySelectorAll<HTMLElement>("[data-settings-path]")].every(row => {
+    const operation = draft[row.dataset.settingsPath ?? ""];
+    const shown = ["month", "day", "year"].map(type => row.querySelector(`[role="spinbutton"][data-type="${type}"]`)?.textContent);
+    if (operation?.kind !== "set" || typeof operation.raw !== "string" || shown.includes(undefined)) return true;
+    if (!left && row.querySelector("[data-date-erasing]") !== null) return false;
+    return shown.map(Number).join("/") === operation.raw.split("/").map(Number).join("/");
+  });
 }
 
 function lostToDisabling(element: HTMLElement): boolean {

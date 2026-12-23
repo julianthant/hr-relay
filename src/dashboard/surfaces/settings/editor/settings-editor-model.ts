@@ -12,7 +12,7 @@ import { useProtectedSettings } from "../providers/settings-protected-model.js";
 import { routePresentation } from "../routes/settings-routes-model.js";
 import { settingTitle } from "../settings-presentation.js";
 import { keepNewerProtected, settingsSaveFailure, settingsSaveNotice, type OrdinarySettingsAttempt, type SettingsSaveListener, type SettingsSaveProblemListener, type SettingsSaveState } from "./settings-attempt-model.js";
-import { blurredSettingsPath, type SettingsBlurEvent } from "./settings-autosave-model.js";
+import { blurredSettingsPath, showsDraftDates, type SettingsBlurEvent } from "./settings-autosave-model.js";
 import { useSettingsClient } from "./settings-client.js";
 import { patchFromSettingsDraft, type SettingsDraft } from "./settings-draft-model.js";
 import { useSettingsDrafts } from "./settings-editor-drafts.js";
@@ -180,8 +180,8 @@ export function useEditableSettings(input: EditorInput) {
     document, refresh, readCurrent: signal => refresh(false, signal),
     acceptReadback: readback => { if (isLive()) accept(readback); } }, discard);
   const ready = installed && readReady && readProblem === undefined && dirtyCount > 0 && Object.values(errors).every(error => error === undefined);
-  const submit = (): void => { if (!discardPendingRef.current && ready && !busy.current && document !== undefined) save(document); };
-  const autosave = useEffectEvent(submit);
+  const submit = (left = true): void => { if (!discardPendingRef.current && ready && !busy.current && document !== undefined && showsDraftDates(draft, left)) save(document); };
+  const autosave = useEffectEvent(() => submit(false));
   useEffect(() => {
     if (discardPending || !ready || savingPaths.length > 0) return;
     if (saveAtOnce.current) { autosave(); return; }
