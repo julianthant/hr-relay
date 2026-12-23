@@ -9,6 +9,7 @@ import { BRANCH_BINDING_ENV, RUNTIME_PROFILE_ENV } from "../../../src/models/con
 import { initGitCheckout } from "../../support/helpers/checkout-git.js";
 
 const viteRoot = fileURLToPath(new URL("../../../node_modules/vite", import.meta.url));
+const FRONTEND_LAUNCH = "../../../scripts/dev/frontend-launch.js";
 const mocks = vi.hoisted(() => ({ spawn: vi.fn<(command: string, args: readonly string[], options: SpawnOptions) => Child>() }));
 vi.mock("node:child_process", async importOriginal => ({
   ...await importOriginal<typeof import("node:child_process")>(), spawn: mocks.spawn,
@@ -33,7 +34,7 @@ class Child extends EventEmitter {
   close(code = 0): void { this.exitCode = code; this.emit("exit", code, null); this.emit("close", code, null); }
 }
 
-async function launch(checkout?: string) {
+async function launch(checkout?: string, args: readonly string[] = []) {
   vi.resetModules();
   const children: Child[] = [];
   mocks.spawn.mockReset().mockImplementation(() => {
@@ -44,10 +45,23 @@ async function launch(checkout?: string) {
   const signals = new EventEmitter();
   const output: string[] = [];
   const module = await import("../../../scripts/dev/dashboard.js");
-  const options = checkout === undefined ? {} : module.launchOptionsFromArguments([], checkout);
+  const options = checkout === undefined ? {} : module.launchOptionsFromArguments(args, checkout);
   assert.ok(!("scenario" in options));
   const done = module.runDevDashboard({ ...options, signals, writeError: message => output.push(message) });
   return { children, signals, output, done };
+}
+
+async function launchWindow() {
+  const checkout = initGitCheckout("development");
+  vi.doMock(FRONTEND_LAUNCH, async original => ({
+    ...await original<typeof import("../../../scripts/dev/frontend-launch.js")>(),
+    windowLaunch: (_root: string, { profile }: { profile: string }) => ({ command: "electron-program", args: [`window-of-${profile}`] }),
+  }));
+  try { return await launch(checkout, ["--window"]); }
+  finally {
+    vi.doUnmock(FRONTEND_LAUNCH);
+    rmSync(checkout, { recursive: true, force: true });
+  }
 }
 
 afterEach(() => { vi.useRealTimers(); });
@@ -80,6 +94,38 @@ describe("dashboard launcher", () => {
       children.forEach(child => child.close());
       assert.equal(await done, 0);
     } finally { rmSync(checkout, { recursive: true, force: true }); }
+  });
+
+  it("opens the window beside the services and stops both services when it closes", async () => {
+    const { children, done } = await launchWindow();
+    assert.equal(children.length, 1, "the window waits for the backend");
+    children[0].emit("message", { type: "hrauto-dashboard-ready" });
+    assert.deepEqual(mocks.spawn.mock.calls[2].slice(0, 2), ["electron-program", ["window-of-development"]]);
+    assert.deepEqual(mocks.spawn.mock.calls[2][2].stdio, ["inherit", "inherit", "inherit", "ipc"], "the window sees its launcher end");
+    children[2].close();
+    assert.deepEqual(children.map(child => child.kill.mock.calls), [[["SIGTERM"]], [["SIGTERM"]], []]);
+    children[0].close();
+    children[1].close();
+    assert.equal(await done, 0);
+  });
+
+  it("stops the window with the services on Ctrl+C", async () => {
+    const { children, signals, done } = await launchWindow();
+    children[0].emit("message", { type: "hrauto-dashboard-ready" });
+    signals.emit("SIGINT");
+    assert.deepEqual(children.map(child => child.kill.mock.calls), [[["SIGINT"]], [["SIGINT"]], [["SIGINT"]]]);
+    children.forEach(child => child.close());
+    assert.equal(await done, 0);
+  });
+
+  it.each(["--backend-only", "--web-only"])("rejects a window with %s", async mode => {
+    const { launchOptionsFromArguments } = await import("../../../scripts/dev/dashboard.js");
+    assert.throws(() => launchOptionsFromArguments(["--window", mode]), /requires the combined dashboard/u);
+  });
+
+  it("rejects a window of another ref", async () => {
+    const { launchOptionsFromArguments } = await import("../../../scripts/dev/dashboard.js");
+    assert.throws(() => launchOptionsFromArguments(["--window", "--seeded", "--ref", "HEAD"]), /opens this checkout only/u);
   });
 
   it("passes the same registered branch to both children", async () => {

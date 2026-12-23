@@ -61,7 +61,7 @@ function RunsList({ result, selection, onSelection, title, locked }: RunsTablePr
   const noun = result.total === 1 ? 'run' : 'runs';
   const page = (offset: number) => { if (!locked) onSelection({ ...selection, page: selection.page + offset }); };
   return <>
-    <p className="mb-3 mt-0 text-caption text-ui-muted" role="status">{result.totalMatches}{searching ? ` of ${result.total}` : ''} {selection.metric === 'timed' ? `completed ${noun} with recorded duration` : noun}</p>
+    <p className="mb-3 mt-0 text-caption text-ui-muted" role="status">{result.totalMatches}{searching ? ` of ${result.total}` : ''} {selection.metric === 'timed' ? `done ${noun} with recorded duration` : noun}</p>
     <div role="group" aria-label="Run filters" className="mb-3 flex min-w-0 items-center gap-3">
       <SearchInput aria-label="Search runs" placeholder="Search name or run ID" className="min-w-0 flex-1" maxLength={500}
         value={selection.query ?? ''} onChange={event => onSelection({ ...selection, query: event.target.value, page: 0, run: undefined }, 'replace')}
