@@ -115,7 +115,7 @@ it("refuses the start receipt whose audit request names another actor", async ()
     family: "start", type: "start-run", target: { workflowId: "person-lookup", startPlanId: randomUUID(), expectedVersion: 1 },
     payload: { descriptorFingerprint: hash, configFingerprint: hash, ingressSchemaHash: hash, canonicalInputSchemaHash: hash, inputFingerprint: hash },
   }, ({ db, request, result, changeActor }) => {
-    const start = createStartCommandResultQuery(db, { resolve: id => id === "person-lookup" ? true : undefined });
+    const start = createStartCommandResultQuery(db, { resolve: id => id === "person-lookup" ? true : undefined }, () => undefined);
     const read = () => start(request.commandId);
     assert.deepEqual(read(), { state: "recorded", request, result });
 

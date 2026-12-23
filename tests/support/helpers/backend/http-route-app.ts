@@ -169,7 +169,7 @@ function routeBootstrap({ database, clock }: Storage, { workbookLibrary }: Retur
     intakeCommandResult: createIntakeCommandResultQuery(database),
     workerCommandResult: createWorkerCommandResultQuery(database, { resolve: () => true }),
     resumeCommandResult: createResumeCommandResultQuery(database),
-    startCommandResult: createStartCommandResultQuery(database, { resolve: () => true }),
+    startCommandResult: createStartCommandResultQuery(database, { resolve: () => true }, () => undefined),
     workbooks: { library: workbookLibrary, workflows: options.workbookWorkflows ?? [fixtureDescriptor],
       withReadPosition: serve => database.withAuthorityReadSnapshot(() => serve(database.changes.capturedChangeKey().changeLogSeq)) },
     bootstrap: {

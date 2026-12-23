@@ -14,6 +14,7 @@ afterAll(() => profileFixtures.close());
 const world = createCommandKernelTestWorld(profileFixtures.create);
 const { createHarness, createPlan, startCommand, rejectActiveDescriptor } = world;
 const REGISTERED = { resolve: () => true };
+const NOT_HELD = () => undefined;
 
 afterEach(async () => {
   for (const database of world.openDatabases.splice(0)) database.close();
@@ -24,7 +25,7 @@ afterEach(async () => {
 describe("the recorded answer of a Start", () => {
   it("serves an applied start with its run and a refused start with its refusal, and writes nothing", async () => {
     const harness = await createHarness();
-    const query = createStartCommandResultQuery(harness.database, REGISTERED);
+    const query = createStartCommandResultQuery(harness.database, REGISTERED, NOT_HELD);
     const accepted = StartCommandRequestSchema.parse(startCommand(createPlan(harness, rejectActiveDescriptor, ["10800000"])));
     const applied = harness.kernel.execute(accepted);
     assert.equal(applied.state, "applied");
@@ -44,7 +45,7 @@ describe("the recorded answer of a Start", () => {
 
   it("tells a start that never arrived from one that is still being decided", async () => {
     const harness = await createHarness();
-    const query = createStartCommandResultQuery(harness.database, REGISTERED);
+    const query = createStartCommandResultQuery(harness.database, REGISTERED, NOT_HELD);
     const journaled = StartCommandRequestSchema.parse(startCommand(createPlan(harness, rejectActiveDescriptor, ["10800000"])));
     assert.deepEqual(query(journaled.commandId), { state: "unavailable" });
     harness.database.authority.commands.insert(journaled);
@@ -53,10 +54,10 @@ describe("the recorded answer of a Start", () => {
 
   it("serves no command of another family, another operator or a workflow this build does not have", async () => {
     const harness = await createHarness();
-    const query = createStartCommandResultQuery(harness.database, REGISTERED);
+    const query = createStartCommandResultQuery(harness.database, REGISTERED, NOT_HELD);
     const accepted = StartCommandRequestSchema.parse(startCommand(createPlan(harness, rejectActiveDescriptor, ["10800000"])));
     assert.equal(harness.kernel.execute(accepted).state, "applied");
-    assert.deepEqual(createStartCommandResultQuery(harness.database, { resolve: () => undefined })(accepted.commandId), { state: "unavailable" });
+    assert.deepEqual(createStartCommandResultQuery(harness.database, { resolve: () => undefined }, NOT_HELD)(accepted.commandId), { state: "unavailable" });
 
     const foreign = StartCommandRequestSchema.parse({ ...accepted, commandId: randomUUID(), requestedBy: "other-actor" });
     harness.database.authority.commands.insert(foreign);

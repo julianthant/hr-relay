@@ -165,7 +165,7 @@ function launchApp(h: LaunchRuntime) {
       ...(limit === undefined ? {} : { limit: Number(limit) }), ...(cursor === undefined ? {} : { cursor }),
     })));
   });
-  const startCommandResult = createStartCommandResultQuery(h.database, { resolve: () => h.descriptor });
+  const startCommandResult = createStartCommandResultQuery(h.database, { resolve: () => h.descriptor }, () => undefined);
   app.get("/api/v1/start-commands/:commandId", c => c.json(startCommandResult(c.req.param("commandId"))));
   app.post("/api/v1/commands", async (c) => {
     const request = CommandRequestSchema.parse(await c.req.json());

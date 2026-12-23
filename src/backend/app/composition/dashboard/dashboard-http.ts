@@ -51,12 +51,12 @@ function accountRoutes(ctx: Http) {
   return routes;
 }
 
-function commandResultRoutes({ database, descriptors }: Pick<Http, "database" | "descriptors">) {
+function commandResultRoutes({ database, descriptors, commands }: Pick<Http, "database" | "descriptors" | "commands">) {
   return {
     intakeCommandResult: createIntakeCommandResultQuery(database),
     workerCommandResult: createWorkerCommandResultQuery(database, descriptors),
     resumeCommandResult: createResumeCommandResultQuery(database),
-    startCommandResult: createStartCommandResultQuery(database, descriptors),
+    startCommandResult: createStartCommandResultQuery(database, descriptors, commands.heldStart),
   };
 }
 
