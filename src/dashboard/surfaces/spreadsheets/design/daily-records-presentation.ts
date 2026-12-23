@@ -40,36 +40,40 @@ export function dateShortcuts({ from, to }: Dates, today: string, firstDay: stri
   return shortcuts.filter(shortcut => shortcut.to >= firstDay).map(shortcut => ({ ...shortcut, active: shortcut === active }));
 }
 const CUSTOM_DATES = "Custom date";
-function customDatesProblem({ from, to }: Dates, today: string, firstDay: string): string | undefined {
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/u;
+function customDatesProblem({ from, to }: Dates, today: string): string | undefined {
+  if ([from, to].some(day => day !== "" && !ISO_DAY.test(day))) return "Enter a four-digit year.";
   if (from > today) return "Start is after today.";
   if (to > today) return "End is after today.";
-  if (from !== "" && from < firstDay) return `Records start ${formatCalendarDate(firstDay)}.`;
-  if (from === "" || to === "") return undefined;
+  if (from === "" || to === "") return "Choose both dates.";
   return DailyRecordsSelectionSchema.safeParse({ from, to }).error?.issues[0]?.message;
 }
-export function useRecordDates({ query: { from, to }, today, metadata, change, showToday }: DailyRecordsViewModel) {
-  const firstDay = metadata?.coverage.firstDay ?? FIRST_RECORD_DATE;
-  const [custom, setCustom] = useState<Dates>();
-  const shortcuts = dateShortcuts({ from, to }, today, firstDay);
+export function useRecordDates({ query: { from, to }, today, metadata, snapshot, change, showToday }: DailyRecordsViewModel) {
+  const [custom, setCustom] = useState<{ draft: Dates; finished: Dates }>();
+  const shortcuts = dateShortcuts({ from, to }, today, metadata?.coverage.firstDay ?? FIRST_RECORD_DATE);
   const active = shortcuts.find(shortcut => shortcut.active);
-  const draft = custom ?? (active ? undefined : { from, to });
-  const problem = draft && customDatesProblem(draft, today, firstDay);
+  const draft = custom?.draft ?? (active ? undefined : { from, to });
+  const finished = custom?.finished ?? { from, to };
+  const unread = finished.from !== from || finished.to !== to;
+  const problem = draft && unread ? customDatesProblem(finished, today) : undefined;
+  const shown = snapshot.value?.selection;
   const select = (dates: Dates) => change({ ...dates, month: dates.from.slice(0, 7) });
   const choose = (label: string) => {
     const shortcut = shortcuts.find(entry => entry.label === label);
-    setCustom(shortcut ? undefined : { from, to });
+    setCustom(shortcut ? undefined : { draft: { from, to }, finished: { from, to } });
     if (label === "Today") showToday();
     else if (shortcut) select({ from: shortcut.from, to: shortcut.to });
   };
-  const edit = (next: Dates) => {
-    setCustom(next);
-    if (next.from !== "" && next.to !== "" && customDatesProblem(next, today, firstDay) === undefined) select(next);
+  const edit = (next: Dates) => setCustom(current => ({ draft: next, finished: current?.finished ?? { from, to } }));
+  const finish = (next: Dates) => {
+    setCustom({ draft: next, finished: next });
+    if ((next.from !== from || next.to !== to) && customDatesProblem(next, today) === undefined) select(next);
   };
   return {
-    draft, choose, edit, range: { min: firstDay, max: today },
+    draft, choose, edit, finish, range: { max: today },
     value: draft ? CUSTOM_DATES : active?.label,
     options: [...shortcuts.map(({ label }) => ({ value: label, label })), { value: CUSTOM_DATES, label: CUSTOM_DATES }],
-    problem: problem && `${problem} Showing ${datesLabel(from, to, today)}.`,
+    problem: problem && (shown ? `${problem} Showing ${datesLabel(shown.from, shown.to, today)}.` : problem),
   };
 }
 function datesLabel(from: string, to: string, today: string): string {

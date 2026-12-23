@@ -23,20 +23,22 @@ import {
 type OpenRun = (runId: string, day: string) => void;
 type RecordsValue = NonNullable<DailyRecordsViewModel["snapshot"]["value"]>;
 
-function RecordDates({ model }: { model: DailyRecordsViewModel }) {
-  const { draft, problem, value, options, range, choose, edit } = useRecordDates(model);
+function RecordDateFields({ dates: { draft, problem, range, edit, finish } }: { dates: ReturnType<typeof useRecordDates> }) {
+  if (!draft) return null;
   return <>
-    <ChoicePicker hideLabel label="Dates" className="min-w-[136px]" value={value} options={options} onChange={choose} />
-    {draft && <div role="group" aria-label="Custom dates" className="record-dates flex items-center gap-2">
-      <DateInput name="from" label={{ text: "Start", inline: true }} value={draft.from} range={range} onChange={from => edit({ ...draft, from })} />
-      <DateInput name="to" label={{ text: "End", inline: true }} value={draft.to} range={range} onChange={to => edit({ ...draft, to })} />
-    </div>}
-    {draft && <p role="status" className={problem ? "order-last m-0 basis-full text-[12px] leading-4 text-ui-secondary" : "sr-only"}>{problem}</p>}
+    <div role="group" aria-label="Custom dates" className="record-dates flex items-center gap-2">
+      <DateInput name="from" label={{ text: "Start", inline: true }} value={draft.from} range={range}
+        onChange={from => edit({ ...draft, from })} onCommit={from => finish({ ...draft, from })} />
+      <DateInput name="to" label={{ text: "End", inline: true }} value={draft.to} range={range}
+        onChange={to => edit({ ...draft, to })} onCommit={to => finish({ ...draft, to })} />
+    </div>
+    <p role="status" className={problem ? "m-0 basis-full text-[12px] leading-4 text-ui-secondary" : "sr-only"}>{problem}</p>
   </>;
 }
 
 function RecordsToolbar({ model }: { model: DailyRecordsViewModel }) {
   const { query, metadata, change } = model;
+  const dates = useRecordDates(model);
   const bootstrap = useDashboardCommandBinding()?.authority.epoch.bootstrap.workflows;
   const workflows = metadata?.workflows ?? [];
   const options = [{ value: "", label: "All workflows" }, ...workflows.map(workflow => ({ value: workflow.workflowId, label: workflow.label }))];
@@ -48,9 +50,10 @@ function RecordsToolbar({ model }: { model: DailyRecordsViewModel }) {
   return <div className="ds-toolbar-row flex items-start gap-2"><div className="records-choices flex min-w-0 flex-1 flex-wrap items-center gap-2">
     <ChoicePicker hideLabel label="Workflow" value={query.workflow ?? ""} options={options}
       onChange={value => change({ workflow: value === "" ? undefined : WorkflowIdSchema.parse(value) })} />
-    <RecordDates model={model} />
+    <ChoicePicker hideLabel label="Dates" className="min-w-[136px]" value={dates.value} options={dates.options} onChange={dates.choose} />
     <ChoicePicker hideLabel label="Result" value={query.outcome ?? ""} options={RESULTS}
       onChange={value => change({ outcome: value === "" ? undefined : DailyRecordSchema.shape.outcome.parse(value) })} />
+    <RecordDateFields dates={dates} />
   </div><div className="self-start"><RecordExport model={model} /></div></div>;
 }
 

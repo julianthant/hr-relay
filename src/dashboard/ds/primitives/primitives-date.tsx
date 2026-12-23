@@ -43,9 +43,12 @@ function DateTextInput({ name, label, value, onChange, textDateFormat, required,
     required={required} disabled={disabled} value={value} onChange={event => onChange(event.target.value)} className="ds-date-text-input" />;
 }
 
-type DateEntryOptions = { value: string; onChange: (value: string) => void; formats: { text: TextDateFormat; value: DateValueFormat }; onOpenChange: ((open: boolean) => void) | undefined };
+type DateEntryOptions = {
+  value: string; onChange: (value: string) => void; onCommit: ((value: string) => void) | undefined;
+  formats: { text: TextDateFormat; value: DateValueFormat }; onOpenChange: ((open: boolean) => void) | undefined;
+};
 
-function useDateEntry({ value, onChange, formats, onOpenChange }: DateEntryOptions) {
+function useDateEntry({ value, onChange, onCommit, formats, onOpenChange }: DateEntryOptions) {
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [partial, setPartial] = useState<PartialYear | null>(null);
   const calendarTrigger = useRef<HTMLButtonElement | null>(null);
@@ -59,35 +62,43 @@ function useDateEntry({ value, onChange, formats, onOpenChange }: DateEntryOptio
   };
   const setDate = (date: CalendarDate | null) => {
     if (date !== null && date.year < 1000) {
-      setPartial({ date, base: pendingYear !== null && partial !== null ? partial.base : value, text: formatDate(date, String(date.year), formats) });
+      setPartial({ date, base: value, text: formatDate(date, String(date.year), formats) });
       return;
     }
     setPartial(null);
-    onChange(date === null ? "" : formats.value === "us" ? formatDate(date, String(date.year), formats) : date.toString());
-    if (calendarOpen) setOpen(false);
+    const next = date === null ? "" : formats.value === "us" ? formatDate(date, String(date.year), formats) : date.toString();
+    onChange(next);
+    if (!calendarOpen) return;
+    setOpen(false);
+    onCommit?.(next);
   };
-  const leaveIncompleteYear = () => { if (pendingYear !== null && partial !== null && value !== partial.text) onChange(partial.text); };
-  return { calendarOpen, calendarTrigger, selected, pendingYear, setOpen, setDate, leaveIncompleteYear };
+  const finish = (field: Element) => {
+    const held = pendingYear !== null && partial !== null && value !== partial.text ? partial.text : undefined;
+    if (held !== undefined) onChange(held);
+    const unfilled = field.querySelector('[role="spinbutton"][data-placeholder="true"]') !== null;
+    onCommit?.(unfilled ? "" : held ?? value);
+  };
+  return { calendarOpen, calendarTrigger, selected, pendingYear, setOpen, setDate, finish };
 }
 
-export function DateInput({ name, label, value, onChange, range, text = {}, calendar = {}, className, disabled = false, required = false }: {
-  name?: string; label: string | DateLabel; value: string; onChange: (value: string) => void;
+export function DateInput({ name, label, value, onChange, onCommit, range, text = {}, calendar = {}, className, disabled = false, required = false }: {
+  name?: string; label: string | DateLabel; value: string; onChange: (value: string) => void; onCommit?: (value: string) => void;
   range?: DateBounds; text?: DateText; calendar?: DateCalendarOptions; className?: string; disabled?: boolean; required?: boolean;
 }) {
   const { labelText, hideLabel, inline, textEntry, textDateFormat, valueFormat, errorId } = dateInputOptions(label, text);
   const { triggerLabel, footer, onOpenChange } = calendar;
   const { minimum, maximum } = boundValues(range);
   const id = useId();
-  const entry = useDateEntry({ value, onChange, formats: { text: textDateFormat, value: valueFormat }, onOpenChange });
+  const entry = useDateEntry({ value, onChange, onCommit, formats: { text: textDateFormat, value: valueFormat }, onOpenChange });
   const { calendarOpen, selected, setOpen, setDate } = entry;
   const pickerLabel = pickerTriggerLabel(labelText, triggerLabel, textEntry);
   const view = dateInputView({ textEntry, hideLabel, inline, className, name, controls: calendarOpen ? id : undefined });
   return <I18nProvider locale="en-US"><Popover open={calendarOpen} onOpenChange={setOpen}><PopoverAnchor asChild><HeroDatePicker isOpen={calendarOpen} onOpenChange={setOpen}
-    shouldForceLeadingZeros name={view.pickerName} value={entry.pendingYear ?? selected} onChange={setDate} onBlur={entry.leaveIncompleteYear} minValue={minimum} maxValue={maximum}
+    shouldForceLeadingZeros name={view.pickerName} value={entry.pendingYear ?? selected} onChange={setDate} onBlur={event => entry.finish(event.currentTarget)} minValue={minimum} maxValue={maximum}
     isInvalid={(value !== "" && selected === null) || undefined} isDisabled={disabled} isRequired={required}
     className={view.pickerClass}>
     <Label className={view.labelClass}>{labelText}</Label>
-    <DateField.Group fullWidth className={view.groupClass}>
+    <DateField.Group fullWidth className={view.groupClass} onKeyDownCapture={event => { if (event.key === "Enter") entry.finish(event.currentTarget); }}>
       {textEntry
         ? <DateTextInput name={name} label={labelText} value={value} onChange={onChange} textDateFormat={textDateFormat} required={required} disabled={disabled} errorId={errorId} />
         : <DateSegments />}
