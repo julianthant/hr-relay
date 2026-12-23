@@ -99,13 +99,11 @@ export function useRunDialogMachine(input: MachineInput): { readonly state: RunD
 
   useEffect(() => {
     machine.mounted = true;
+    if (machine.autoStart) {
+      machine.autoStart = false;
+      machine.latest.effects.autoStart();
+    }
     return () => { machine.mounted = false; };
-  }, [machine]);
-
-  useEffect(() => {
-    if (!machine.autoStart) return;
-    machine.autoStart = false;
-    machine.latest.effects.autoStart();
   });
 
   return { state: machine.live === state ? state : machine.live, send };

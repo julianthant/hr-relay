@@ -304,6 +304,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/ucpath-pending-row-fixtures.ts` | Keiichiro pending rows and deterministic driver transaction rows |
 | `helpers/storage/admission-child-fixtures.ts` | admission child fixtures |
 | `helpers/backend/preflight-port-fixtures.ts` | preflight port fixtures |
+| `helpers/held-start-readiness.ts` | start readiness that waits until the test releases it |
 | `helpers/backend/command-kernel-harness.ts` | command kernel harness |
 | `helpers/backend/command-kernel-plans.ts` | kernel descriptors, start plans and command fixtures |
 

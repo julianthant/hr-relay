@@ -145,7 +145,7 @@ describe("start and the outcome", () => {
     for (const view of [{ view: "rejected", feedback, code: "invalid-state" }, { view: "conflict", feedback }] as const) {
       const result = moved(at({ stage: "Start", shown: shownA, prepared: sent, activity: submitting() }), settled(view));
       assert.equal(result.next.stage, "Input");
-        assert.equal(result.next.prepared, undefined);
+      assert.equal(result.next.prepared, undefined);
       assert.deepEqual(result.effects, [{ kind: "feedback" }, { kind: "close-dialog" }]);
     }
   });

@@ -41,7 +41,7 @@ async function openWith(h: Harness, client: DashboardClient = h.client) {
 const unlocked = () => vi.waitFor(() => assert.equal(button(START).disabled, false), WAIT);
 const closed = () => vi.waitFor(() => assert.equal(drawn(), false), WAIT);
 
-function counted(h: Harness, read: DashboardClient["startCommandResult"] = h.client.startCommandResult) {
+function counted(h: Harness, read: DashboardClient["startCommandResult"] = (id, signal) => h.client.startCommandResult(id, signal)) {
   const seen = { reads: 0 };
   const startCommandResult: DashboardClient["startCommandResult"] = (id, signal) => {
     seen.reads += 1;

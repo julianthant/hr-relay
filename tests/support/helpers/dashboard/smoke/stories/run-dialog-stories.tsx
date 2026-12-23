@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { DashboardClient } from "../../../../../../src/dashboard/client/index.js";
-import { CommandResultSchema } from "../../../../../../src/rules/commands/commands.js";
+import { CommandResultSchema, StartCommandRequestSchema } from "../../../../../../src/rules/commands/commands.js";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
 import { DashboardClientError } from "../../../../../../src/dashboard/client/errors.js";
 import { RunStartDialog } from "../../../../../../src/dashboard/surfaces/run-start/run-start.js";
@@ -141,7 +141,9 @@ const REFUSAL = {
 } satisfies Record<StartRefusalCode, Story>;
 
 const ANSWER = {
-  conflict: stage("The start answered with a version conflict", planning({ executeCommand: async () => RUN_DIALOG_CONFLICT }), "Start", { then: start }),
+  conflict: stage("The start answered with a version conflict", planning({
+    executeCommand: async input => CommandResultSchema.parse({ ...RUN_DIALOG_CONFLICT, commandId: StartCommandRequestSchema.parse(input).commandId }),
+  }), "Start", { then: start }),
 } satisfies Record<string, Story>;
 
 type OptionsControl = "priority" | "dry-run" | "browser-mode";
