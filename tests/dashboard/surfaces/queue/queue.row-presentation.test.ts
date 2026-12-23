@@ -51,7 +51,7 @@ const ROWS: readonly { name: string; row: Record<string, unknown>; label: string
   { name: 'queued and paused', row: { status: 'queued', pauseControl: paused }, label: 'Paused', tone: statusFg('queued'), line: `Paused · ${live.value}` },
   { name: 'starting', row: { status: 'queued' }, label: 'Starting', tone: statusFg('queued'), line: live.value },
   { name: 'verified done', row: { status: 'done' }, label: 'Done', tone: statusFg('verified-done'), line: '' },
-  { name: 'done with warnings', row: { status: 'partial' }, label: 'Done with warnings', tone: statusFg('done-warnings'), line: '1 warning: Finished with warnings' },
+  { name: 'done with warnings', row: { status: 'partial' }, label: 'Done with warnings', tone: statusFg('done-warnings'), line: '1 warning: Done with warnings' },
   { name: 'cancelled', row: { status: 'cancelled' }, label: 'Cancelled', tone: statusFg('cancelled'), line: live.value },
 ];
 

@@ -1,3 +1,4 @@
+import { CalendarDays, TriangleAlert } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import { DelayedSpinner, EmptyState, FailureNotice } from "../ds/ui.js";
 import { FocusQueueHeader } from "../surfaces/queue/queue-focus.js";
@@ -14,11 +15,11 @@ export function KeptDayMark() {
 const renderQueueBody = (body: ReactNode) => <FocusQueueHeader>{body}</FocusQueueHeader>;
 
 function QueueAbsence({ workspace: { dayView, catalog, rows } }: { workspace: Workspace }) {
-  if (dayView.problem !== undefined) return <EmptyState title="Choose a valid date" description={dayView.problem} />;
+  if (dayView.problem !== undefined) return <EmptyState icon={<CalendarDays aria-hidden />} title="Choose a valid date" description={dayView.problem} />;
   if (dayView.failed) return <FailureNotice sentence="Couldn't load the queue." action={{ label: "Retry", onClick: dayView.state.refresh }} />;
   if (dayView.shown === undefined) return <EmptyState title="Loading queue" description={`Waiting for the queue for ${dayView.day}.`} />;
-  if (catalog.workflows.length === 0) return <EmptyState title="No workflows available" description="Check Settings." />;
-  return <EmptyState title="Workflow unavailable" description={`Workflow ${rows.activeWorkflowId} is not served by this build. Choose an available workflow.`} />;
+  if (catalog.workflows.length === 0) return <EmptyState icon={<TriangleAlert aria-hidden />} title="No workflows available" description="Check Settings." />;
+  return <EmptyState icon={<TriangleAlert aria-hidden />} title="Workflow unavailable" description={`Workflow ${rows.activeWorkflowId} is not served by this build. Choose an available workflow.`} />;
 }
 
 function WorkspaceQueue({ workspace }: { workspace: Workspace }) {

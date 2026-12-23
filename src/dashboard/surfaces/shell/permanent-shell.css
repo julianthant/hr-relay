@@ -108,7 +108,7 @@
 .queue-options-value { display: inline-flex; margin-left: auto; align-items: center; gap: 6px; color: var(--ui-secondary); font-size: 13px; line-height: 18px; }
 .queue-options-value ~ svg { margin-left: 0; }
 .queue-options-dot { width: 6px; height: 6px; border-radius: 9999px; background: var(--ds-switch-on); }
-.queue-options-menu > .queue-options-toggle.ds-menu-item { justify-content: space-between; padding-block: 0; }
+.queue-options-menu > .queue-options-toggle.ds-menu-item { justify-content: space-between; padding: 0 8px; }
 .queue-options-toggle .ds-menu-indicator { display: none; }
 .queue-options-switch { display: inline-flex; flex: none; }
 .queue-options-menu > .queue-options-reset.ds-menu-item { color: var(--ds-fg-link); }

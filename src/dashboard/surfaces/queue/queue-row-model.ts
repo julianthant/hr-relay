@@ -33,7 +33,7 @@ export function linkedRunPresentation(link: LinkedRunWire) {
 function warningChip(surface: QueueSurfaceWire, status: ProposedStatus, batch: QueueBatch | undefined) {
   if (batch === undefined) {
     if (surface.warnings.state !== "present" && status !== "doneWarnings") return undefined;
-    return { title: queueWarningTitle(surface) ?? "Finished with warnings",
+    return { title: queueWarningTitle(surface) ?? "Done with warnings",
       count: surface.warnings.state === "present" ? surface.warnings.count : 1 };
   }
   const batchWarnings = batch.members.flatMap(member => member.warnings.state === "present" ? [member.warnings] : []);
