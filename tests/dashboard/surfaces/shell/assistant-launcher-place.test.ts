@@ -22,12 +22,17 @@ function resizeTo(width: number, height: number) {
   vi.stubGlobal("innerHeight", height);
 }
 
+function lengthOf(css: string, viewport: number): number {
+  const unitSizes: Readonly<Record<string, number>> = { "px": 1, "%": SIZE / 100, "vw": viewport / 100, "dvh": viewport / 100 };
+  const terms = [...css.matchAll(/(?:([+-]) )?(-?[\d.]+(?:e[+-]?\d+)?)(px|%|vw|dvh)/gu)];
+  assert(terms.length > 0, `cannot read the length ${css}`);
+  return terms.reduce((sum, [, sign, amount, unit = ""]) => sum + (sign === "-" ? -1 : 1) * Number(amount) * (unitSizes[unit] ?? Number.NaN), 0);
+}
+
 function drawnAt(launcher: HTMLElement): [number, number] {
   if (!launcher.style.translate) return [window.innerWidth - 24 - SIZE, window.innerHeight - 24 - SIZE];
-  const shares = [...launcher.style.translate.matchAll(/calc\(12px \+ \(100d?v[wh] - 100% - 24px\) \* ([\d.e-]+)\)/gu)].map(match => Number(match[1]));
-  if (shares.length === 2) return [12 + (window.innerWidth - SIZE - 24) * (shares[0] ?? 0), 12 + (window.innerHeight - SIZE - 24) * (shares[1] ?? 0)];
-  const pixels = [...launcher.style.translate.matchAll(/(-?[\d.]+)px/gu)].map(match => Number(match[1]));
-  return [pixels[0] ?? 0, pixels[1] ?? 0];
+  const [x = "", y = ""] = launcher.style.translate.split(/ (?=calc\(|-?[\d.]+px$)/u);
+  return [lengthOf(x, window.innerWidth), lengthOf(y, window.innerHeight)];
 }
 
 function button(): HTMLButtonElement {
