@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 
 const WIDTHS = [1024, 1280, 1440] as const;
-const STATES = ["refreshing", "refresh-failed", "evidence-missing", "unconfirmed", "all-notices"] as const;
+const STATES = ["refreshing", "refresh-failed", "refresh-retrying", "evidence-missing", "unconfirmed", "all-notices"] as const;
 const CONTROLS = ["Back to Emergency Contact batch", "Pause Alex Morgan", "Stop Alex Morgan", "Search logs", "More actions"] as const;
 
 async function controlsAt(page: Page) {
@@ -59,6 +59,22 @@ for (const width of WIDTHS) {
     await expect(replay).toBeInViewport({ ratio: 1 });
     const [answer, below] = [await replay.boundingBox(), await notice.boundingBox()];
     expect(below!.y, "two lines, never side by side").toBeGreaterThanOrEqual(answer!.y + answer!.height);
+  });
+
+  test(`the log lines hold still while a notice above them is already shown at ${width}`, async ({ mount, page }) => {
+    await page.setViewportSize({ width, height: 720 });
+    const region = page.getByRole("region", { name: "Run logs", exact: true });
+    const line = region.getByRole("heading").first();
+    await mount("run-panel/member/refresh-failed");
+    const before = [await region.boundingBox(), await line.boundingBox()];
+    await mount("run-panel/member/refresh-retrying");
+    await expect(page.getByText("Could not load logs", { exact: true })).toBeVisible();
+    expect([await region.boundingBox(), await line.boundingBox()], "Relay reads the logs again").toEqual(before);
+    await mount("run-panel/member/unconfirmed");
+    const shown = await region.boundingBox();
+    await region.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    await expect(page.getByText("Not confirmed yet.", { exact: true })).toBeInViewport({ ratio: 1 });
+    expect(await region.boundingBox(), "the log scrolls to its end").toEqual(shown);
   });
 }
 

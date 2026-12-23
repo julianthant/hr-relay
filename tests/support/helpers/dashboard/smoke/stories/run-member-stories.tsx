@@ -30,6 +30,7 @@ export const MEMBER = {
   loaded: member("A running child run", {}),
   refreshing: member("A running child run while its logs refresh", {}, { refreshing: true }),
   "refresh-failed": member("A running child run whose logs could not refresh", { refreshFailed: true }),
+  "refresh-retrying": member("A running child run whose logs load again after a failed refresh", { refreshFailed: true }, { refreshing: true }),
   "refresh-failed-finished": member("A finished child run with a long name whose logs could not refresh", { refreshFailed: true },
     { name: "Alexandria Montgomery-Rivera de la Cruz Hernandez", status: "done" }),
   "evidence-missing": member("A running child run without its decision details", { evidence: MISSING }),
