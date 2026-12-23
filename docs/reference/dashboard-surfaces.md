@@ -774,7 +774,35 @@ Origin-wide browser preferences are never read or adopted.
 
 ## Spreadsheets
 
-Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows a worksheet picker, searchable grid and a Columns panel. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
+Spreadsheets opens References by default. References lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows a worksheet picker, searchable grid and a Columns panel. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
+Records is a separate read-only view in Spreadsheets. Choose a workflow workbook, Pacific calendar
+month and a daily worksheet or range of up to 31 days through today. The picker includes declared workflow
+workbooks in every month. Day labels show retained source run counts for navigation. Each page
+groups rows by workflow and opaque person key. The selection reports distinct identified people and
+five exclusive counts that add up to the record total. Rows explain restricted, unidentified and
+unverified identities, older evidence, and identified people whose labels are unavailable. Expand
+a row for attempt and retry evidence or open Logs at the served run partition.
+
+The URL retains the selected view, workflow, month, dates and result for Back from Logs. Records
+saves its initial dates in its own history entry, and opening Records from References starts
+from today again. The server decides whether a date is in the future, and a refused date shows
+"Choose dates through today (Pacific)." without Retry. Today (Pacific) reads the later of the
+dashboard clock's Pacific day and the last day the server reported. When the answer or refusal shows
+that the server is on another day, Records selects that day once and reads it, and prefers the
+server's day until the clock's day changes. A refused default day is corrected the same way. A refusal
+that names no day falls back to the last known server day, otherwise the day before the refused one.
+Typed and linked dates are never changed.
+Paging and download authority stay in memory. A pending download disables paging.
+Changing Records filters invalidates paging and downloads. Settings search leaves them intact. A stale digest
+keeps the previous results marked and disables paging, Logs navigation and exports until the
+operator refreshes. An unreadable run failure displays the short run ID and the workflow label
+when available, directs the operator to Logs and offers Retry or Refresh selection after an export.
+Day and range downloads include every matching page and are disabled when the selection is empty.
+Workbook exports include all retained dates for the selected workflow and result, even from an
+empty day. Exports require an installed dashboard and verify the attachment against the current
+selection digest before saving. Switching back to References retains its open workbook, search and
+filters. OCR Records remains in run review.
+
 A saved worksheet without column bindings keeps its preview and picker. Set up column mapping is
 available with write access. Field pickers return after readback confirms the saved setup.
 If a mapping save or copy remains unconfirmed, Back and the Spreadsheets breadcrumb return to the

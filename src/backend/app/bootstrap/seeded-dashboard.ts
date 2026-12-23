@@ -8,6 +8,7 @@ import { WireErrorSchema } from "../../../models/dashboard/primitives.js";
 import { acquireRuntimeLifetimeLock } from "../../storage/admission/lifetime-lock.js";
 import { startDashboardHttpServer } from "../../transports/http/http-server.js";
 import type { DashboardApp } from "../../transports/http/routes/api.js";
+import { failureStatus } from "../../transports/http/routes/failure-status.js";
 import { localRequestIngress, validLoopback } from "../composition/dashboard/local-request.js";
 import { mountSeededReads } from "../composition/dashboard/seeded-reads.js";
 import { openSeededStore } from "../composition/dashboard/seeded-store.js";
@@ -40,6 +41,11 @@ export function seededDashboardApp(store: ReturnType<typeof openSeededStore>, po
     c.header("Cache-Control", "no-store");
     const scenario = readScenario();
     return c.json(DashboardEnvironmentSchema.parse({ kind: "installed", profile: runtimeProfile, scenario }));
+  });
+  app.onError((error, c) => {
+    const { status, body } = failureStatus(error);
+    if (status >= 500) process.stderr.write(`${error.stack ?? String(error)}\n`);
+    return c.json(body, status);
   });
   if (store.database !== undefined) mountSeededReads(app, store, cleanups);
   app.notFound(c => c.json(WireErrorSchema.parse({ state: "error", code: "ROUTE_NOT_FOUND",

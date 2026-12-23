@@ -11,7 +11,7 @@ it("exports authorized display fields and preserves spreadsheet text", async () 
   const row = DailyRecordSchema.parse({
     id: "private-row-key", workflowId: "007e2", day: "2026-08-03", runId, parentRunId: null, itemId: runId,
     attempt: 1, person: { key: personKey, label: " \t=1+2" }, job: { kind: "position-number", number: "00123456" }, document: "Emergency Contact · page 1",
-    outcome: "pending", action: null, queuedAt: "2026-08-04T06:59:00.000Z", finishedAt: null,
+    outcome: "pending", action: { system: "ucpath", completion: "save-verify", at: "2026-08-04T07:00:00.000Z" }, queuedAt: "2026-08-04T06:59:00.000Z", finishedAt: null,
     link: { section: "logs", runId },
   });
   expect(DailyRecordSchema.safeParse({ ...row, job: "00123456" }).success).toBe(false);
@@ -26,7 +26,7 @@ it("exports authorized display fields and preserves spreadsheet text", async () 
     { ...row, person: null, identityRestricted: true, job: { kind: "position-number", number: "777000" }, document: "Emergency Contact · page 9" },
     { ...row, person: null, unavailableReason: "older-evidence-format" },
     { ...row, person: null, unavailableReason: "identity-not-verified" },
-  ]);
+  ], () => "Example workflow");
   expect(rows.map(({ employee, identity, job, document }) => [employee, identity, job?.kind ?? null, job?.number ?? null, document])).toEqual([
     [" \t=1+2", "identified", "position-number", "00123456", "Emergency Contact · page 1"], ["Example, Fern", "identified", "employment-record-number", "0002", null],
     [null, "unidentified", "position-number", "00123456", "Emergency Contact · page 1"], [null, "label unavailable", "position-number", "00123456", "Emergency Contact · page 1"],
@@ -40,7 +40,8 @@ it("exports authorized display fields and preserves spreadsheet text", async () 
   const csv = await downloadDailyRecords(rows, request);
   expect(csv.headers.get("content-disposition")).toBe('attachment; filename="daily-records.csv"');
   const contents = await csv.text();
-  expect(contents).toContain("2026-08-03,'007e2,pending,1,' \t=1+2,identified,position-number,'00123456,Emergency Contact · page 1");
+  expect(contents).toMatch(/^Pacific day,Workflow,Result,/u);
+  expect(contents).toContain("2026-08-03,Example workflow,Pending,1,' \t=1+2,identified,position-number,'00123456,Emergency Contact · page 1,UCPath,Saved and verified");
   expect(contents).toContain("employment-record-number,'0002,");
   expect(contents).toContain("older evidence format");
   expect(contents).toContain("identity not verified");
@@ -51,6 +52,11 @@ it("exports authorized display fields and preserves spreadsheet text", async () 
   const xlsx = await downloadDailyRecords(rows, { ...request, format: "xlsx" });
   const sheets = await readXlsxFile(Buffer.from(await xlsx.arrayBuffer()));
   expect(sheets[0]?.sheet).toBe(row.day);
-  expect(sheets[0]?.data[1]?.slice(0, 9)).toEqual([row.day, "007e2", "pending", 1, "=1+2", "identified", "position-number", "00123456", "Emergency Contact · page 1"]);
+  expect(sheets[0]?.data[0]).toEqual([
+    "Pacific day", "Workflow", "Result", "Attempt", "Employee", "Identity", "Job kind", "Job number", "Document",
+    "Action system", "Action completion", "Action at", "Queued at", "Finished at",
+  ]);
+  expect(sheets[0]?.data[1]?.slice(0, 9)).toEqual([row.day, "Example workflow", "Pending", 1, "=1+2", "identified", "position-number", "00123456", "Emergency Contact · page 1"]);
+  expect(sheets[0]?.data[1]?.slice(9, 12)).toEqual(["UCPath", "Saved and verified", row.action?.at]);
   expect(sheets[0]?.data[2]?.slice(6, 8)).toEqual(["employment-record-number", "0002"]);
 });
