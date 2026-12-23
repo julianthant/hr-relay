@@ -71,7 +71,7 @@ export function readWriteAudit<T>(read: () => T) {
   try {
     return { state: "read" as const, value: read() };
   } catch (error) {
-    if (error instanceof ParkedWriteAuditMismatchError) return { state: "audit-mismatch" as const, error };
+    if (error instanceof ParkedWriteAuditMismatchError) return { state: "audit-mismatch" as const };
     throw error;
   }
 }

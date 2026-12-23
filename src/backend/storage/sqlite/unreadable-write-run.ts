@@ -3,7 +3,10 @@ import { RunIdSchema } from "../../../rules/identity/ids.js";
 import { ParkedWriteAuditMismatchError } from "../../../rules/write-safety/parked-resolution.js";
 
 const unreadableWriteRuns = new WeakMap<Error, string>();
-const FailedReadBackAuditSchema = z.object({ request: z.object({ type: z.literal("fail-read-back"), target: z.object({ runId: RunIdSchema }) }) });
+const FailedReadBackAuditSchema = z.object({
+  request: z.object({ type: z.literal("fail-read-back"), target: z.object({ runId: RunIdSchema }) }),
+  writeResolution: z.object({ runId: RunIdSchema }),
+}).refine(({ request, writeResolution }) => request.target.runId === writeResolution.runId);
 
 export function nameUnreadableWriteRun(error: Error, row: Record<string, unknown>): Error {
   if (!(error.cause instanceof ParkedWriteAuditMismatchError) || typeof row.payload_json !== "string") return error;

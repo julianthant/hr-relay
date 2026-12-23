@@ -19,6 +19,7 @@ import {
   unprovableWriteFixture, writeFixtureDescriptor, writeFixtureDescriptorAfterUnrelatedEdit, writeFixtureSaveDescriptor,
   writeFixtureSaveDescriptorAfterUnrelatedEdit,
 } from "../../../support/fixtures/write-sequencer-descriptors.js";
+import { editStoredProof, shiftAuditedVersion } from "../../../support/helpers/backend/stored-proof-edit.js";
 import { parkedSection } from "../../../support/helpers/backend/parked-write-section.js";
 import { lifecycleModel } from "../../../support/helpers/backend/lifecycle-model.js";
 import { recoverInterruptedTestRun } from "../../../support/helpers/backend/run-record-service-world.js";
@@ -258,24 +259,9 @@ function closeForShutdown({ database }: Pick<Harness, "database">) {
   assertShutdownResourcesClosed(database.custody.readProfileResourceCustody());
 }
 
-function editStoredProof({ profile }: Harness, trigger: string | undefined, sql: string, values: string[]) {
-  using raw = new DatabaseSync(profile.path);
-  raw.exec("BEGIN IMMEDIATE");
-  const guard = trigger === undefined ? undefined : raw.prepare("SELECT sql FROM sqlite_schema WHERE name=?").get(trigger)?.sql;
-  if (trigger !== undefined) raw.exec(`DROP TRIGGER ${trigger}`);
-  assert.equal(raw.prepare(sql).run(...values).changes, 1);
-  if (trigger !== undefined) {
-    assert.ok(typeof guard === "string");
-    raw.exec(guard);
-  }
-  raw.exec("COMMIT");
-}
-
 const BROKEN_PROOFS = [
   ["a command audit that names another version", (harness: Harness, commandId: string) => {
-    editStoredProof(harness, "command_audits_immutable",
-      "UPDATE command_audits SET payload_json=json_set(payload_json,'$.versionChanges[0].before',json_extract(payload_json,'$.versionChanges[0].before')-1) WHERE command_id=?",
-      [commandId]);
+    shiftAuditedVersion(harness, commandId, -1);
   }],
   ["no record of the queued run", (harness: Harness, commandId: string) => {
     editStoredProof(harness, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?",
@@ -287,26 +273,42 @@ const BROKEN_PROOFS = [
   }],
 ] as const;
 
+async function reopenDamaged(damage: (harness: Harness, commandId: string) => void) {
+  const { harness, events } = await recordedEnding();
+  pauseForClose(harness);
+  const answer = parkedIntent(harness.database);
+  assert.ok(answer.status === "parked" && answer.recheck !== undefined);
+  damage(harness, answer.recheck.commandId);
+  const { clock, database, profile } = harness;
+  database.close();
+  let refusal: unknown;
+  try {
+    AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, { clock, credentials: boundProfileCredentials(profile.admission) }).close();
+  } catch (error) {
+    refusal = error;
+  }
+  assert.ok(refusal instanceof Error, "the damaged store must stay closed");
+  assert.deepEqual(harness.world.events, events);
+  return refusal;
+}
+
 describe("a damaged Mark as failed audit", () => {
   it("refuses to reopen the store when a paused run has a damaged Mark as failed audit", async () => {
-    const { harness, events } = await recordedEnding();
-    pauseForClose(harness);
-    const answer = parkedIntent(harness.database);
-    assert.ok(answer.status === "parked" && answer.recheck !== undefined);
-    BROKEN_PROOFS[0][1](harness, answer.recheck.commandId);
+    const error = await reopenDamaged(BROKEN_PROOFS[0][1]);
 
-    const { clock, database, profile } = harness;
-    database.close();
+    assert.ok(error.message.endsWith(`: the Mark as failed record for run ${WRITE_FIXTURE_RUN_ID} is damaged`), error.message);
+    const held = new Error("held", { cause: new AggregateError([error, new Error("no backup")], "repair", { cause: new Error("no backup") }) });
+    assert.equal(unreadableWriteRun(held), WRITE_FIXTURE_RUN_ID);
+  });
 
-    assert.throws(() => AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" },
-      { clock, credentials: boundProfileCredentials(profile.admission) }), error => {
-      assert.ok(error instanceof Error);
-      assert.ok(error.message.endsWith(`: the Mark as failed record for run ${WRITE_FIXTURE_RUN_ID} is damaged`), error.message);
-      const held = new Error("held", { cause: new AggregateError([error, new Error("no backup")], "repair", { cause: new Error("no backup") }) });
-      assert.equal(unreadableWriteRun(held), WRITE_FIXTURE_RUN_ID);
-      return true;
+  it("names no run when the damaged audit points at another run", async () => {
+    const error = await reopenDamaged((harness, commandId) => {
+      editStoredProof(harness, "command_audits_immutable",
+        "UPDATE command_audits SET payload_json=json_set(payload_json,'$.request.target.runId',?) WHERE command_id=?", [randomUUID(), commandId]);
     });
-    assert.deepEqual(harness.world.events, events);
+
+    assert.match(error.message, /command_audits failed native record validation: parked-write-recheck-binding-mismatch$/u);
+    assert.equal(unreadableWriteRun(error), undefined);
   });
 
   it("names an unreadable ending and refuses closure without authenticating the save", async () => {
