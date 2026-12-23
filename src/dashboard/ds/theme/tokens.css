@@ -1965,6 +1965,11 @@ body[data-demo-theme="light"] {
   color: var(--ds-fg-faint);
 }
 
+.ds-date-picker .date-input-group__segment:is(:focus, [data-focused="true"]):not([data-invalid="true"]) {
+  background: var(--ds-accent-quiet);
+  color: var(--ui-primary);
+}
+
 :root {
   --ds-activity-period-width: 9.5rem;
   --ds-activity-chart-bar: #849db7;
