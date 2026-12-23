@@ -148,3 +148,36 @@ it('ticks only the ring while a countdown runs: no panel or worker card re-rende
     assert.deepEqual([panel, card], [panelAfterMount, cardAfterMount]);
   } finally { await act(async () => root.unmount()); }
 });
+
+it('runs its timer only while a session counts down, and never after it unmounts', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const clock = manualClock(new Date('2026-10-08T12:00:00Z'));
+  const requests: SessionPreviewRequest[] = [];
+  let idle: ReturnType<typeof useIdleSessionRefresh> | undefined;
+  function Harness({ data }: { data: SessionsViewState }) {
+    idle = useIdleSessionRefresh(data, {}, async request => { requests.push(request); }, clock);
+    return null;
+  }
+  const root = createRoot(document.createElement('div'));
+  const show = (data: SessionsViewState) => act(async () => root.render(createElement(Harness, { data })));
+  const counting = sessionsSample('active');
+  try {
+    await show(sessionsSample('empty'));
+    assert.equal(vi.getTimerCount(), 0);
+    await show(counting);
+    assert.equal(vi.getTimerCount(), 1);
+    clock.advanceWall(IDLE_REFRESH_MS);
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    assert.equal(requests.length, 1);
+    assert.equal(vi.getTimerCount(), 0, 'an unanswered refresh is not repeated');
+    await act(async () => idle?.confirmed(requests[0]));
+    assert.equal(vi.getTimerCount(), 1);
+    clock.advanceWall(IDLE_REFRESH_MS);
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    assert.equal(requests.length, 2);
+    await act(async () => idle?.confirmed(requests[1]));
+    await act(async () => root.unmount());
+    assert.equal(vi.getTimerCount(), 0);
+  } finally { await act(async () => root.unmount()); }
+});
