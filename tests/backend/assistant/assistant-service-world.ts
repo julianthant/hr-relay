@@ -26,7 +26,7 @@ export const message = (text: string, tokens: unknown = usage) => completedRespo
 export const call = (name = "read_fixture", args: unknown = { query: "lookup" }) => completedResponseStream([{ type: "function_call",
   namespace: "relay", name, call_id: randomUUID(), arguments: JSON.stringify(args), status: "completed" }], "gpt-6.1-sol", randomUUID(), usage);
 const Wire = AssistantInferenceRequestSchema.safeExtend({ store: z.literal(false), stream: z.literal(true), parallel_tool_calls: z.literal(false), include: z.tuple([z.literal("reasoning.encrypted_content")]) });
-type Step = string | ((body: z.infer<typeof Wire>) => string);
+type Step = string | ((body: z.infer<typeof Wire>, signal: AbortSignal | null | undefined) => string | ReadableStream<Uint8Array>);
 export type AssistantM1Sessions = NonNullable<ReturnType<AssistantM1ServiceOptions["tools"]>["sessions"]>;
 
 function scriptedProvider(account: Awaited<ReturnType<typeof chatGptFixture>>) {
@@ -37,7 +37,7 @@ function scriptedProvider(account: Awaited<ReturnType<typeof chatGptFixture>>) {
     onPost?.(); if (typeof init.body !== "string") throw new Error("scripted JSON body required");
     const body = Wire.parse(JSON.parse(init.body)); bodies.push(body);
     const step = script.shift(); if (step === undefined) throw new Error("unscripted response");
-    return new Response(typeof step === "string" ? step : step(body), { headers: { "content-type": "text/event-stream" } });
+    return new Response(typeof step === "string" ? step : step(body, init.signal), { headers: { "content-type": "text/event-stream" } });
   });
   return { script, bodies, catalogs: () => catalogs, onPost: (hook: () => void) => { onPost = hook; } };
 }
@@ -67,13 +67,17 @@ function faultableHistory(storage: ReturnType<typeof assistantM1HistoryFixture>)
   return { history, failHistory: (operation: "read" | "write") => { historyFault = operation; } };
 }
 
-function forwardedProposals(owner: () => ReturnType<typeof typedProposalFixture>["owner"], issueFails: () => boolean): AssistantM1ServiceOptions["proposals"] {
+function forwardedProposals(owner: () => ReturnType<typeof typedProposalFixture>["owner"], issueFails: () => boolean, answering: () => void): AssistantM1ServiceOptions["proposals"] {
   return { open: id => owner().open(id), marks: messages => owner().marks(messages), supersede: id => owner().supersede(id),
     issue: (...args) => {
       if (issueFails()) throw new Error("PRIVATE_ISSUE_CANARY");
       return owner().issue(...args);
     },
-    answer: (...args) => owner().answer(...args), needsYou: () => owner().needsYou() };
+    answer: (...args) => {
+      answering();
+      return owner().answer(...args);
+    },
+    needsYou: () => owner().needsYou() };
 }
 
 export async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFacts>) {
@@ -84,7 +88,7 @@ export async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFa
   let effort: AssistantModelPreference["effort"] = "medium";
   let editTool: AssistantChangeTool | undefined;
   let sessions: AssistantM1Sessions | undefined, sessionTools = false, typed = typedProposalFixture(storage, timestamp);
-  let tools = 0, facts = 0, refuseTool = false, failIssue = false;
+  let tools = 0, facts = 0, refuseTool = false, failIssue = false, onAnswer: (() => void) | undefined;
   const { history, failHistory } = faultableHistory(storage);
   let row = RunRecordSchema.parse(personLookupQueuedRun({ runId: randomUUID(), itemId: randomUUID() }));
   const { script, bodies, catalogs, onPost } = scriptedProvider(account);
@@ -97,7 +101,7 @@ export async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFa
       return { person: token };
     } };
   const options: AssistantM1ServiceOptions = { account: account.service,
-    proposals: forwardedProposals(() => typed.owner, () => failIssue), history: () => history, atomic: storage.outer, clock: account.clock, actorId: "local-operator",
+    proposals: forwardedProposals(() => typed.owner, () => failIssue, () => onAnswer?.()), history: () => history, atomic: storage.outer, clock: account.clock, actorId: "local-operator",
     owner: () => ({ profileId, epoch: storage.epoch() }), assertComposition() { if (profileId !== storage.profileId()) throw new AssistantToolRefusal("ASSISTANT_CONTEXT_STALE"); },
     selectedModel() {
       const preference = { slug: "gpt-6.1-sol", effort };
@@ -117,7 +121,7 @@ export async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFa
     counts: () => ({ catalogs: catalogs(), posts: bodies.length, tools, facts, usageAttempts: debug.attempts() }), restart() { service = createAssistantM1Service(options); },
     typed: () => typed, restartOwner() { typed = typedProposalFixture(storage, timestamp); service = createAssistantM1Service(options); },
     onPost, onBindings(hook: () => void | Promise<void>) { onBindings = hook; },
-    failHistory, failIssue() { failIssue = true; },
+    failHistory, failIssue() { failIssue = true; }, onAnswer(hook: () => void) { onAnswer = hook; },
     offerEdit(candidate: AssistantChangeTool) { editTool = candidate; },
     changeModel() { current = false; }, pickEffort(next: typeof effort) { effort = next; }, offerSessions(owner?: AssistantM1Sessions) { sessionTools = true; sessions = owner; }, changeOwner() { profileId = randomUUID(); }, refuseTool() { refuseTool = true; },
     personLabel(value: string) { personLabel = value; },
