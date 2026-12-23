@@ -94,6 +94,42 @@ it("keeps the left-out mark from the queue to the stored message and hides the f
   assert.equal(reopened.attachment(conversationId, later.attachments[0], LATER)?.name, "later.pdf");
 });
 
+it("replays only answered turns in order, returns files in send order, repeats stored facts and never resumes an interrupted send", () => {
+  const w = world(), conversationId = w.create();
+  const usage = aggregateAssistantUsage([undefined]);
+  const attachments = ["first.pdf", "second.pdf"].map(name => {
+    const id = randomUUID();
+    w.history.stage({ id, conversationId, mediaType: "application/pdf", name, bytes: new TextEncoder().encode(name), now: LATER });
+    return id;
+  });
+  const send = (text: string, files: readonly string[] = []) => {
+    const input = { ...w.input(conversationId, text), attachments: files };
+    const attempt = w.history.accept(input);
+    assert.ok(attempt.state === "accepted");
+    return { input, attempt };
+  };
+  const answered = send("Answered", attachments);
+  w.history.settle(answered.attempt, { delivery: "answered", usage }, LATER);
+  w.history.settle(send("Refused").attempt, { delivery: "refused", code: "ASSISTANT_UNAVAILABLE", usage }, LATER);
+  w.history.settle(send("Unknown").attempt, { delivery: "delivery-unknown", usage }, LATER);
+  const last = send("Answered later");
+  w.history.settle(last.attempt, { delivery: "answered", usage }, LATER);
+  const interrupted = send("Interrupted");
+  const replayed = () => w.history.replay(conversationId, w.history.nextOrdinal(conversationId, LATER), LATER).map(row => row.messageId);
+  assert.deepEqual(replayed(), [answered.input.messageId, last.input.messageId]);
+  assert.deepEqual(w.history.turnAttachments(answered.input.messageId, LATER).map(({ id, bytes }) => [id, new TextDecoder().decode(bytes)]),
+    [[attachments[0], "first.pdf"], [attachments[1], "second.pdf"]]);
+
+  const repeat = w.history.accept(interrupted.input);
+  assert.equal(repeat.state, "repeat");
+  assert.deepEqual(repeat.acceptedTurn, interrupted.attempt.acceptedTurn);
+  const restarted = w.restart();
+  assert.equal(restarted.settleInterrupted(LATER), 1);
+  assert.equal(restarted.sending(interrupted.attempt, LATER), false);
+  assert.equal(restarted.conversation(conversationId, LATER)?.messages.at(-1)?.delivery, "delivery-unknown");
+  assert.deepEqual(replayed(), [answered.input.messageId, last.input.messageId]);
+});
+
 it("prepares real accepted metadata, pending usage and one atomic structured reply settlement", () => {
   const w = world(), id = w.create(), input = w.input(id), accepted = w.history.accept(input);
   assert.equal(accepted.state, "accepted"); if (accepted.state !== "accepted") assert.fail();
