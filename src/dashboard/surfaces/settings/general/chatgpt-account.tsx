@@ -1,6 +1,6 @@
 import { useContext, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { Check, ExternalLink, Pencil, RotateCw, Trash2, TriangleAlert, Unplug, X, type LucideIcon } from "lucide-react";
-import { BodySection, Button, ButtonLink, ConfirmDialog, FormGroup, IconButton, Input, ResultRow, SegmentedChoice, Skeleton } from "../../../ds/ui.js";
+import { BodySection, Button, ButtonLink, ConfirmDialog, FormGroup, IconButton, Input, ResultRow, SegmentedChoice, Skeleton, Tooltip } from "../../../ds/ui.js";
 import { useToasts } from "../../../ds/primitives/toast-model.js";
 import { DashboardAccessContext } from "../../../state/client-context-model.js";
 import { dsIcon } from "../../../ds/theme/tokens.js";
@@ -35,8 +35,9 @@ const ACCOUNT_STATUS = {
 function accountStatus(account: Exclude<ChatGptAccountSnapshot, { state: "loading" }>) {
   if (account.state === "unavailable" || account.state === "signed-out") return null;
   if (account.state !== "connected") return <span className="shrink-0">{ACCOUNT_STATUS[account.state]}</span>;
+  const shown = account.email || account.name, whole = `${account.name} ${account.email}`.trim();
   return <>
-    <span className="min-w-0 truncate" title={`${account.name} ${account.email}`.trim()}>{account.email || account.name}</span>
+    <Tooltip content={whole} whenCut={whole === shown} variant="wrap"><span className="min-w-0 truncate">{shown}</span></Tooltip>
     {account.planUsage !== "enabled" && <span className="shrink-0 text-[color:var(--ds-fg)]">{account.planUsage === "limit-reached" ? "Usage limit reached" : "No plan access"}</span>}
   </>;
 }
@@ -48,8 +49,8 @@ function rowAlert(sentence: string | undefined) {
 function iconLink(label: string, href: string, readOnly: boolean) {
   const icon = <ExternalLink aria-hidden className={dsIcon.sm} />;
   return readOnly ? <IconButton label={label} variant="ghost" size="sm" disabled icon={icon} />
-    : <ButtonLink variant="ghost" size="sm" className="w-6 rounded-[6px] px-0 text-[color:var(--ds-fg-muted)]" aria-label={label} title={label}
-      href={href} target="_blank" rel="noopener noreferrer" icon={icon} />;
+    : <Tooltip content={label}><ButtonLink variant="ghost" size="sm" className="w-6 rounded-[6px] px-0 text-[color:var(--ds-fg-muted)]" aria-label={label}
+      href={href} target="_blank" rel="noopener noreferrer" icon={icon} /></Tooltip>;
 }
 
 function accountRow(account: ChatGptAccountSnapshot, port: ChatGptAccountPort, actions: AccountActions, readOnly: boolean) {

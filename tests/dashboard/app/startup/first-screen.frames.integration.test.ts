@@ -330,7 +330,7 @@ it("shows the unsaved chat history notice, not a skeleton, when an old history i
     const panel = app.host.querySelector('[aria-label="Relay assistant"]');
     assert.equal(panel?.querySelector(".hub-chat-notice-copy")?.getAttribute("title"), "Chat not saved. Sending is paused.", panel?.textContent ?? "no panel");
     assert.equal(panel?.querySelector("[data-slot='skeleton']") === null, true);
-    assert.equal(panel?.querySelector<HTMLButtonElement>('button[title="Rename chat"]')?.disabled, true);
+    assert.equal(panel?.querySelector<HTMLButtonElement>('button.hub-chat-title')?.disabled, true);
   } finally { await app.stop(); sessionStorage.clear(); }
 }, 20_000);
 

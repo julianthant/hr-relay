@@ -25,7 +25,7 @@ async function mount() {
   const host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => root?.render(createElement(TooltipProvider, { delayDuration: 0, children: createElement(LogTimeline, { stages, onJump: () => undefined }) })));
+  await act(async () => root?.render(createElement(TooltipProvider, null, createElement(LogTimeline, { stages, onJump: () => undefined }))));
 }
 const focus = (label: RegExp) => act(async () => { (Array.from(document.querySelectorAll<HTMLElement>("nav button")).find(b => label.test(b.getAttribute("aria-label") ?? "")))?.focus(); });
 

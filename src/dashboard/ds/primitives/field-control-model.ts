@@ -38,7 +38,7 @@ export const controlShell = cn(
   dsMotion.base,
   "hover:border-[color:var(--ds-border-loud)]",
   "aria-[invalid=true]:border-[color:var(--ds-danger)]",
-  "disabled:cursor-not-allowed disabled:opacity-50",
+  "disabled:opacity-50",
 );
 
 export const INPUT_HEIGHT = { md: "h-[var(--ds-h-md)]", lg: "h-[var(--ds-h-lg)]" } as const;

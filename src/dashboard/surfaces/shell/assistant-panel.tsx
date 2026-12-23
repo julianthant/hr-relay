@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, type HTMLAttributes, type 
 import { ArrowDown, History, Plus, X } from "lucide-react";
 import { AssistantReply, CenteredNotice, ChatNotice, FileTile, QueueCard } from "./assistant-thread.js";
 import { chatNotice, showsAccountNotice, type OpenSettings } from "./assistant-notices-model.js";
-import { Button, Skeleton } from '../../ds/ui.js';
+import { Button, Skeleton, Tooltip } from '../../ds/ui.js';
 import { READ_ONLY_REASONS } from '../../state/dashboard-access-model.js';
 import type { ComposerDraftPort, ComposerValue } from './composer-model.js';
 import { ComposerInput, QueuedMessageEditor } from './composer-input.js';
@@ -145,8 +145,8 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
     return historyFailed ? lost() : thread();
   };
   const header = () => <header {...headerProps} className="hub-panel-header"><div className="hub-panel-title">
-    <button type="button" className="hub-chat-title hub-plain" title="Rename chat" onClick={onRename} disabled={!onRename || loading}>
-      {loading ? <Skeleton className="h-4 w-28" /> : <span>{title ?? conversation.title}</span>}</button></div>
+    <Tooltip content={title ?? conversation.title} whenCut><button type="button" className="hub-chat-title hub-plain" onClick={onRename} disabled={!onRename || loading}>
+      {loading ? <Skeleton className="h-4 w-28" /> : <span>{title ?? conversation.title}</span>}</button></Tooltip></div>
     <div className="hub-header-actions">{headerAction("History", <History aria-hidden />, onChats)}
       {headerAction("New chat", <Plus aria-hidden />, () => { if (onNewChat) onNewChat(); else model.newChat(); }, busy || served.readOnlyReason !== undefined)}
       {headerAction("Close assistant", <X aria-hidden />, onClose)}</div>

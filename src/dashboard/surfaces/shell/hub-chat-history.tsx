@@ -1,6 +1,6 @@
 import { useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { History, Pencil, Plus, Trash2, X } from "lucide-react";
-import { Button, Dialog, DialogBody, DialogContent, DialogFooter, EmptyState, FailureNotice, Input, SearchInput, SegmentedChoice } from "../../ds/ui.js";
+import { Button, Dialog, DialogBody, DialogContent, DialogFooter, EmptyState, FailureNotice, Input, SearchInput, SegmentedChoice, Tooltip } from "../../ds/ui.js";
 import { useDashboardClient, useDashboardReadOnlyReason } from "../../state/client-context-model.js";
 import { AssistantServedActivity, CenteredNotice } from "./assistant-thread.js";
 import { shortAge } from "../notifications/notifications-view-model.js";
@@ -11,7 +11,7 @@ import type { HubShellProps } from "./hub-shell.js";
 const HISTORY_TABS = [{ value: "chats", label: "Chats" }, { value: "activity", label: "Activity" }] as const;
 
 const iconAction = (label: string, glyph: ReactNode, onClick: () => void, disabled = false) =>
-  <button disabled={disabled} tabIndex={0} className="hub-icon" type="button" aria-label={label} title={label} onClick={onClick}>{glyph}</button>;
+  <Tooltip content={label}><button disabled={disabled} tabIndex={0} className="hub-icon" type="button" aria-label={label} onClick={onClick}>{glyph}</button></Tooltip>;
 
 function moveChatFocus(event: ReactKeyboardEvent<HTMLDivElement>): void {
   if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key) || event.target instanceof HTMLInputElement) return;

@@ -44,6 +44,6 @@ export function FailureNotice({ sentence, detail, action, onDismiss, className }
     title={action ? withoutButtonStep(sentence, action.label) : sentence} detail={detail}
     action={<>
       {action && <Button ref={action.ref} size="sm" variant="link" icon={action.icon} disabled={action.disabled} onClick={action.onClick}>{action.label}</Button>}
-      {onDismiss && <IconButton variant="ghost" size="sm" label="Dismiss" icon={<X aria-hidden width={14} height={14} />} onClick={onDismiss} />}
+      {onDismiss && <IconButton variant="ghost" size="sm" label="Dismiss" title="" icon={<X aria-hidden width={14} height={14} />} onClick={onDismiss} />}
     </>} />;
 }
