@@ -202,6 +202,8 @@ export const workbookIntakeCatalog: {
 
       { surface: "wire/intake-session", path: "manifest.validRows[].parsedInput", origin: "captured-hr-value" },
       { surface: "wire/intake-session", path: "rerun.diff.added[].parsedInput", origin: "captured-hr-value" },
+      { surface: "wire/intake-session", path: "rerun.diff.changedInputs[].afterInput", origin: "captured-hr-value" },
+      { surface: "wire/intake-session", path: "rerun.diff.changedInputs[].beforeInput", origin: "captured-hr-value" },
       { surface: "wire/intake-session", path: "rerun.diff.changes[].now", origin: "captured-hr-value" },
       { surface: "wire/intake-session", path: "rerun.diff.changes[].was", origin: "captured-hr-value" },
       { surface: "wire/intake-session", path: "rerun.diff.removed[].parsedInput", origin: "captured-hr-value" },
