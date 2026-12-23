@@ -255,7 +255,10 @@ describe("served parked-write Logs decisions", () => {
     assert.equal(sent.length, 0); assert.equal(h.outcomes.at(-1)?.kind, "refused");
   });
 
-  for (const result of ["rejected", "conflict"] as const) it(`retains pending and ${result} feedback and allows a new confirmed decision after refusal`, async () => {
+  for (const { result, facts, toasts } of [
+    { result: "rejected", facts: { code: "invalid-state" }, toasts: ["refused"] },
+    { result: "conflict", facts: { currentVersion: 4 }, toasts: ["refused", "conflict"] },
+  ]) it(`retains pending and ${result} feedback and allows a new confirmed decision after refusal`, async () => {
     let release: ((value: unknown) => void) | undefined;
     const selected = selectionAt(3), sent: DashboardCommandRequest[] = [], confirms: (() => void)[] = [];
     const fixture = parkedClient(selected, sent, { execute: () => new Promise(resolve => { release = resolve; }) });
@@ -265,10 +268,11 @@ describe("served parked-write Logs decisions", () => {
     await act(async () => confirms[0]());
     assert.equal(h.state?.command?.state, "pending"); assert.equal(h.state?.onDecision, undefined);
     await act(async () => confirms[0]()); assert.equal(sent.length, 1);
-    await act(async () => release?.(CommandResultSchema.parse({ state: result, commandId: sent[0].commandId, message: "No longer parked", ...(result === "rejected" ? { code: "invalid-state" } : { currentVersion: 4 }) })));
+    assert.deepEqual(h.outcomes.map(outcome => outcome.kind), ["refused"]);
+    await act(async () => release?.(CommandResultSchema.parse({ state: result, commandId: sent[0].commandId, message: "No longer parked", ...facts })));
     assert.equal(h.state?.command?.state, "refused"); assert.ok(h.state?.command?.feedback); assert.ok(h.state?.onDecision);
     assert.equal(h.state?.commandEntryId, write.writeIntentId);
-    assert.deepEqual(h.outcomes.map(outcome => outcome.kind), result === "conflict" ? ["conflict"] : []);
+    assert.deepEqual(h.outcomes.map(outcome => outcome.kind), toasts);
     await h.render(selectionAt(3), 1);
     assert.equal(h.state?.command?.state, "refused"); assert.ok(h.state?.command?.feedback); assert.ok(h.state?.onDecision);
     await act(async () => h.state?.onDecision?.(write.writeIntentId, action, SAVED)); assert.equal(confirms.length, 2);

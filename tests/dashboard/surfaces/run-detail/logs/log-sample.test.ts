@@ -209,7 +209,7 @@ describe('compact run headers', () => {
     } finally { act(() => root.unmount()); host.remove(); }
   });
 
-  it.each([true, false])('renders one root batch Retry in its own log body and uses its separate callback (%s)', available => {
+  it.each([true, false])('renders one root batch Retry in the header and uses its separate callback (%s)', available => {
     const run: MockRun = { id: 'batch-header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
     const row = QueueSurfaceWireSchema.parse({ ...mockQueueSurface(run, '2026-08-03T16:10:00.000Z'), status: 'failed', parent: null,
       session: { state: 'present', itemScope: 'session', sessionId: '00000000-0000-4000-8000-000000000902', origin: { kind: 'start-plan', startPlanId: '00000000-0000-4000-8000-000000000903', actorId: 'local-operator' },
@@ -223,7 +223,7 @@ describe('compact run headers', () => {
     try {
       act(() => root.render(sample({ selection: { row, workflowLabel: 'Person lookup' }, onAction })));
       const buttons = host.querySelectorAll<HTMLButtonElement>('button[aria-label="Retry"]'); assert.equal(buttons.length, 1);
-      assert.ok(buttons[0].closest('header') === null);
+      assert.ok(buttons[0].closest('header'));
       assert.equal(buttons[0].disabled, !available); act(() => buttons[0].click());
       assert.equal(onBatchMemberRetry.mock.calls.length, Number(available)); assert.equal(onAction.mock.calls.length, 0);
     } finally { act(() => root.unmount()); host.remove(); }

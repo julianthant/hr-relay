@@ -195,21 +195,24 @@ describe("served Logs decision authority", () => {
     assert.equal(h.state?.state, "loaded", "the server's next available panel recovers it");
   });
 
-  it("keeps the loaded logs, unanswerable, while a retryable read fails and drops them for a final refusal", async () => {
+  it("keeps the loaded logs, unanswerable, while a read fails and drops them for a final refusal", async () => {
     const client = { artifactUrl: (id: string) => `/artifacts/${id}`, runDetail: async () => detailAt(selectionAt(3), 3), runSection: async () => logs() } as unknown as DashboardClient;
     const h = await harness(client, undefined, false, false);
-    const refuse = (retryable: boolean) => act(async () => serveRunPanel(h.rows, client, RUN, { panel: { state: "refused",
-      error: { state: "error", code: ErrorCodeSchema.parse("DASHBOARD_READ_FAILED"), message: "later", retryable } } }));
+    const refuse = (code: string, retryable: boolean) => act(async () => serveRunPanel(h.rows, client, RUN, { panel: { state: "refused",
+      error: { state: "error", code: ErrorCodeSchema.parse(code), message: "refused", retryable } } }));
     await h.serve();
     await h.render(selectionAt(3));
     assert.equal(h.state?.state, "loaded");
     const kept = h.state?.snapshot;
     assert.ok(kept);
-    await refuse(true);
+    await refuse("DASHBOARD_READ_FAILED", true);
     assert.equal(h.state?.state, "failed");
     assert.equal(h.state?.snapshot, kept);
     assert.equal(h.state?.onDecision, undefined);
-    await refuse(false);
+    await refuse("DASHBOARD_READ_FAILED", false);
+    assert.equal(h.state?.snapshot, kept);
+    assert.equal(h.state?.onDecision, undefined);
+    await refuse("LOGS_IDENTITY_REFUSED", false);
     assert.equal(h.state?.snapshot, undefined);
   });
 

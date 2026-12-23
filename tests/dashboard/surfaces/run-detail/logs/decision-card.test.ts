@@ -53,7 +53,7 @@ describe("the answer's state at its question", () => {
     assert.deepEqual(seen, [{ block: "nearest" }]);
     await show({ state: "refused", feedback: "Refused." }, "reopened");
     assert.equal(seen.length, 1);
-    assert.equal(document.activeElement, document.body);
+    assert.ok(document.activeElement === document.body);
     Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   });
 });
