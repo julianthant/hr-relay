@@ -2011,7 +2011,6 @@
         "src/backend/runtime/writes/idempotency-probe.ts",
         "src/backend/runtime/writes/write-runtime.ts", "src/backend/runtime/writes/write-sequencer.ts",
         "src/backend/runtime/writes/write-sequencer/inline-write-recovery.ts",
-        "src/backend/runtime/writes/write-sequencer/open-subject-write.ts",
         "src/backend/runtime/writes/write-sequencer/saved-effect-verification.ts",
         "src/backend/runtime/writes/write-sequencer/settled-write-reuse.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-admission.ts",
@@ -2185,7 +2184,6 @@
       "private": ["src/backend/runtime/writes/write-sequencer/write-staging.ts"],
       "privateImporters": [
         "src/backend/runtime/writes/write-sequencer.ts",
-        "src/backend/runtime/writes/write-sequencer/open-subject-write.ts",
         "src/backend/runtime/writes/write-sequencer/transaction-preview.ts"
       ],
       "frozenImports": []

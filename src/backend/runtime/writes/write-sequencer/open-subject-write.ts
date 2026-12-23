@@ -2,10 +2,10 @@ import { z } from "zod";
 import { EarlierWriteEvidenceSchema, type EarlierWriteEvidence } from "../../../../models/task/competing-write.js";
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
 import { TaskError } from "../../../../workflow-kit/errors.js";
+import { normalizeSubjectIdentifier, readInputPath, subjectBindingDigest } from "../../../../rules/write-safety/subject-binding.js";
 import type { WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { savedRecordSystem } from "../../../runs/decisions/decision-catalog.js";
 import type { TransactionRuntimeNode } from "../write-resolution-binding.js";
-import { normalizeSubjectIdentifier, readInputPath, subjectBindingDigest } from "./write-staging.js";
 import type { WriteSequencerRepositories } from "../write-sequencer.js";
 
 export type SubjectWrite = Readonly<{ commitContract: AnyCommitTaskContract; commitInput: unknown; system: string; key: string }>;

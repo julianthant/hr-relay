@@ -1,14 +1,12 @@
 import { z } from "zod";
 import type { AnyCommitTaskContract, AnyPrepareTaskContract, SubjectBindingSpec } from "../../../../models/task/task-contract.js";
 import {
-  FingerprintSchema,
   IsoInstantSchema,
   LeaseIdSchema,
   PageStateIdSchema,
   WriteBindingProofIdSchema,
-  type Fingerprint,
 } from "../../../../rules/identity/ids.js";
-import { sha256Hex } from "../../../../rules/validation/sha256.js";
+import { normalizeSubjectIdentifier, readInputPath, subjectBindingDigest } from "../../../../rules/write-safety/subject-binding.js";
 import { SubjectEvidenceSchema, SubjectProofSchema, UnscopedBindingProofSchema, WriteBindingProofSchema, type WriteBindingProof } from "../../../../rules/write-safety/write-safety.js";
 import type { AnyTask, BrowserDriver } from "../../../../workflow-kit/task.js";
 import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
@@ -28,44 +26,6 @@ type SubjectObservationInput = Readonly<{
   stagedPageState: string;
   afterPrepareSpanPath: string;
 }>;
-
-export function readInputPath(value: unknown, path: string, owner: string): string {
-  let current: unknown = value;
-  for (const segment of path.split(".")) {
-    if (current === null || typeof current !== "object" || !Object.hasOwn(current, segment)) {
-      throw new Error(`${owner}: commit input has no value at subject path "${path}"`);
-    }
-    current = Reflect.get(current, segment);
-  }
-  return z.string().min(1).parse(current);
-}
-
-export function normalizeSubjectIdentifier(
-  identity: "eid" | "name" | "eid-and-name",
-  raw: string,
-  owner: string,
-): string {
-  if (identity === "eid") {
-    const normalized = raw.replaceAll(/\s+/gu, "");
-    if (!/^\d{6,10}$/.test(normalized)) {
-      throw new Error(`${owner}: subject identifier does not normalize to an EID (6–10 digits)`);
-    }
-    return normalized;
-  }
-  if (identity === "name") {
-    const normalized = raw.trim().toLowerCase().replaceAll(/\s+/gu, " ");
-    if (normalized.length === 0) throw new Error(`${owner}: subject name is empty after normalization`);
-    return normalized;
-  }
-  throw new Error(
-    `${owner}: eid-and-name subject matching has no registered value format yet; `
-    + "it lands with its first real contract rather than a guessed combination",
-  );
-}
-
-export function subjectBindingDigest(identifierKind: string, normalized: string): Fingerprint {
-  return FingerprintSchema.parse(sha256Hex(`hrauto:subject-binding:v1\0${identifierKind}\0${normalized}`));
-}
 
 function displaySuffixOf(normalized: string): string {
   const raw = normalized.slice(-4).replaceAll(/[^A-Za-z0-9*@._-]/gu, "*");
