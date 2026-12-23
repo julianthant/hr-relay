@@ -1,0 +1,189 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { DatabaseSync, StatementSync } from "node:sqlite";
+import { it, vi } from "vitest";
+import { composeProfileActivity } from "../../../../src/backend/profiles/profile-runtime.js";
+import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { inspectStoppedStore, requireStoreWitness, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
+import { captureRestoreWriteFenceProof } from "../../../../src/backend/storage/sqlite/restore-write-fences.js";
+import { deriveBulkChildCommand } from "../../../../src/rules/commands/command-groups.js";
+import { BulkRunCommandRequestSchema, deriveBulkRunCommandFingerprint } from "../../../../src/rules/commands/commands.js";
+import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
+import { WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { accountingRecords } from "../../../support/helpers/backend/authority-accounting-records.js";
+import { runRecordOf, uuidOf } from "../../../support/helpers/backend/dashboard-run-seeds.js";
+import { openAuthorityHarness } from "../../../support/helpers/phase1f-executor-harness.js";
+import { AuthorityDatabase } from "../../../support/helpers/synthetic-database-admission.js";
+
+type Harness = Awaited<ReturnType<typeof openStore>>;
+
+const REQUEST = BulkRunCommandRequestSchema.parse({ ...accountingRecords().BULK_COMMAND_ACCEPTANCE.request,
+  targets: [{ runId: uuidOf(11), expectedVersion: 1 }, { runId: uuidOf(12), expectedVersion: 1 }] });
+const ACCEPTANCE = { bulkCommandId: REQUEST.bulkCommandId, request: REQUEST, requestFingerprint: deriveBulkRunCommandFingerprint(REQUEST) };
+const [CHILD, WAITING_CHILD] = REQUEST.targets.map(target => deriveBulkChildCommand(REQUEST, target));
+const RESERVED = /command-group child identity requires its parent/u;
+const CHANGED = /stopped-store-witness-generation/u;
+const LARGE_INPUT = "x".repeat(4_300_000);
+const OPEN = [1, 2], FINISHED = 3, DELETED = 4;
+
+const openStore = () => openAuthorityHarness(() => createBoundProfileFixture({ sharedMachine: true }));
+const command = () => ({ ...CHILD, commandId: randomUUID() });
+
+function lifecycleOf({ database, clock }: Harness) {
+  return new RunRecordService({ database, clock, ids: { uuid: randomUUID },
+    publishQueued: () => { throw new Error("unexpected enqueue"); } });
+}
+
+function seedRuns(fixture: Harness) {
+  const { database, clock } = fixture, now = clock.now().toISOString();
+  database.withAuthorityTransaction(({ runs, commands }) => {
+    for (const seed of [...OPEN, FINISHED, DELETED]) {
+      const run = runRecordOf({ seed, enqueuedAt: now });
+      runs.enqueue(seed === FINISHED ? { ...run, input: { ...run.input, raw: { text: LARGE_INPUT } } } : run);
+    }
+    commands.insert(command());
+    commands.insert(command());
+  });
+  const lifecycle = lifecycleOf(fixture);
+  const discard = (seed: number) => {
+    const discarded = lifecycle.transition({ commandId: randomUUID(), runId: uuidOf(seed), expectedVersion: 1,
+      lifecycle: { state: "terminal", outcome: "discarded", endedAt: now } });
+    assert.equal(discarded.state, "applied");
+    return discarded.run.version;
+  };
+  discard(FINISHED);
+  const deletion = { commandId: randomUUID(), runId: uuidOf(DELETED), expectedVersion: discard(DELETED) };
+  assert.equal(lifecycle.delete(deletion).state, "deleted");
+  database.runLifecycle.settleRunDeletionFiles({ runIds: [deletion.runId], commandId: deletion.commandId });
+}
+
+function reopen(fixture: Harness) {
+  const { path, clock } = fixture;
+  const database = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, { clock });
+  fixture.replaceClosedDatabase(database);
+  return database;
+}
+
+async function countReads(work: () => unknown) {
+  const reads = [vi.spyOn(StatementSync.prototype, "all"), vi.spyOn(StatementSync.prototype, "get"), vi.spyOn(StatementSync.prototype, "iterate")];
+  try {
+    await work();
+    const executed = reads.flatMap(read => read.mock.contexts).filter(statement => statement instanceof StatementSync)
+      .map(statement => statement.sourceSQL);
+    const count = (start: string) => executed.filter(sql => sql.startsWith(start)).length;
+    return {
+      runProofs: count('SELECT * FROM runs ORDER BY "id" LIMIT 256'),
+      writeSummaries: count("SELECT id, status, generation, run_id, payload_json FROM write_intents ORDER BY"),
+      bulkParents: count("SELECT request_json AS payload_json FROM commands WHERE family = 'bulk-parent'"),
+      admissions: count("SELECT id AS commandId,"),
+    };
+  } finally {
+    for (const read of reads) read.mockRestore();
+  }
+}
+
+function assertFullProof(store: ReturnType<typeof storeOwner>, path: string) {
+  using raw = new DatabaseSync(path, { readOnly: true });
+  using proof = captureRestoreWriteFenceProof(read => read(raw));
+  assert.equal(requireStoreWitness(store).fences, proof.digest);
+  return proof.digest;
+}
+
+function changeStoppedStore(path: string, change: (raw: DatabaseSync) => void) {
+  using raw = new DatabaseSync(path);
+  change(raw);
+}
+
+async function stop({ database, clock, profile }: Harness, lifecycle: RunRecordService) {
+  const { admission } = profile;
+  const activity = composeProfileActivity({ database, clock, lifecycle, admission,
+    supervisor: { snapshot: () => [], stopAll: async () => [] } });
+  activity.requestShutdown(admission.profileBinding.profileId);
+  await activity.awaitCancellation();
+}
+
+const pausedRuns = (database: Harness["database"]) => database.authority.runs.listByPauseState("paused").map(run => run.envelope.runId).sort();
+
+it("keeps the save proof and the reserved ids right from the first save through a stop and a restart", async () => {
+  const fixture = await openStore();
+  const { path, profile } = fixture;
+  const store = storeOwner(profile.admission, profile.admission.profileBinding.profileId);
+  let reopened: Harness["database"] | undefined;
+  try {
+    seedRuns(fixture);
+    fixture.closeDatabase();
+    const database = reopen(fixture);
+    reopened = database;
+
+    assert.deepEqual(await countReads(() => database.withAuthorityTransaction(({ commands }) => {
+      commands.acceptBulk(ACCEPTANCE);
+      commands.insert(command());
+      commands.insert(command());
+    })), { runProofs: 1, writeSummaries: 1, bulkParents: 2, admissions: 0 });
+    assertFullProof(store, path);
+
+    const laterSave = { runProofs: 0, writeSummaries: 0, bulkParents: 1, admissions: 0 };
+    assert.deepEqual(await countReads(() => database.authority.commands.insert(command())), laterSave);
+    assertFullProof(store, path);
+
+    assert.deepEqual(await countReads(() => database.withAuthorityTransaction(({ commands }) => {
+      assert.throws(() => commands.assertIdentity(CHILD), RESERVED);
+      assert.equal(commands.insert(CHILD, ACCEPTANCE.bulkCommandId).state, "inserted");
+    })), laterSave);
+    const beforeRollback = assertFullProof(store, path);
+
+    const undone = command();
+    assert.throws(() => database.withAuthorityTransaction(({ commands }) => {
+      commands.insert(undone);
+      throw new Error("undo-transaction");
+    }), /undo-transaction/u);
+    assert.equal(assertFullProof(store, path), beforeRollback);
+    assert.deepEqual(await countReads(() => {
+      assert.equal(database.authority.commands.insert(undone).state, "inserted");
+    }), laterSave);
+    const beforeStop = assertFullProof(store, path);
+    assert.notEqual(beforeStop, beforeRollback);
+
+    const lifecycle = lifecycleOf(fixture);
+    assert.deepEqual(await countReads(() => stop(fixture, lifecycle)), { runProofs: 1, writeSummaries: 0, bulkParents: 1, admissions: 2 });
+    assert.deepEqual(pausedRuns(database), OPEN.map(uuidOf));
+    assert.notEqual(assertFullProof(store, path), beforeStop);
+    database.close();
+    inspectStoppedStore(store, "stop");
+
+    const finished = uuidOf(FINISHED);
+    const readUpdatedAt = "SELECT updated_at FROM runs WHERE id=?", writeUpdatedAt = "UPDATE runs SET updated_at=? WHERE id=?";
+    let updatedAt = "";
+    changeStoppedStore(path, raw => {
+      updatedAt = String(raw.prepare(readUpdatedAt).get(finished)?.updated_at);
+      raw.prepare(writeUpdatedAt).run("2026-01-01T00:00:00.000Z", finished);
+    });
+    assert.throws(() => inspectStoppedStore(store, "stop"), CHANGED);
+    changeStoppedStore(path, raw => { raw.prepare(writeUpdatedAt).run(updatedAt, finished); });
+    inspectStoppedStore(store, "stop");
+
+    const restarted = reopen(fixture);
+    reopened = restarted;
+    assert.deepEqual(pausedRuns(restarted), OPEN.map(uuidOf));
+    assert.deepEqual(await countReads(() => restarted.withAuthorityTransaction(({ commands }) => {
+      assert.throws(() => commands.assertIdentity(WAITING_CHILD), RESERVED);
+      commands.insert(command());
+    })), { runProofs: 1, writeSummaries: 1, bulkParents: 1, admissions: 0 });
+    assertFullProof(store, path);
+    restarted.close();
+    inspectStoppedStore(store, "stop");
+
+    const intent = { ...WRITE_INTENT_ATTEMPTING, runId: uuidOf(OPEN[0]) };
+    changeStoppedStore(path, raw => {
+      raw.prepare(`INSERT INTO write_intents (id, system, idempotency_key, idempotency_key_digest, status,
+        generation, run_id, payload_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(intent.writeIntentId, intent.system, intent.idempotencyKey, intent.idempotencyKeyDigest, intent.status,
+          intent.generation, intent.runId, canonicalJsonStringify(intent), intent.createdAt, intent.updatedAt);
+    });
+    assert.throws(() => inspectStoppedStore(store, "stop"), CHANGED);
+  } finally {
+    reopened?.close();
+    await fixture.dispose();
+  }
+});
