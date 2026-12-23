@@ -375,6 +375,12 @@ operator as the source of the confirmation. Its rules are:
   receipts and checkpoint facts name the operator as the source. Reuse treats the write as completed.
 - A write that takes a transaction ID refuses a Saved answer without one. A write parked by an
   earlier Relay build cannot be settled by Saved. It stays parked.
+- When several steps of a workflow commit the same contract, the prepare path of the attempt names the
+  step. No match, or more than one, is refused.
+- A skipped operator gate has no result. After a Relay update with an unchanged workflow contract, the
+  command accepts the original attempt's own `condition-false` step record for that gate, dated at or
+  before the fence, and still evaluates the gate condition. Without that record, or when the attempt
+  opened that gate, it refuses the answer, and the write stays parked. Mark as failed needs no such record.
 
 No current contract declares `attemptAttribution`, because no proof carries an identifier that Relay
 issued to the attempt or recorded before the click. Without the operator's Saved answer, a present
@@ -461,6 +467,12 @@ to start its first attempt. Once a write has been attempted, the same form canno
 Relay hides the absence action and rejects the command with the contract's reason. Queued checks and
 repeated negative reads leave the write parked. A prior absence settlement cannot authorize another
 attempt under this policy. A recheck with exact attribution can still confirm the original write.
+
+A transaction node can declare `onAbsence: "stay-parked"` when its contract allows absence recovery but
+the step must not write twice. Not saved then reads the target and the write stays parked on every
+build. A `retryable` intent stored earlier cannot start another attempt for that step. Relay offers no
+Not saved choice for it. The concurrent UCPath hire declares it, because
+a transaction list without the hire does not prove that the first Submit failed.
 
 For a receipt recheck, or a Not saved answer behind an earlier save, child run or branch, the planner reads the native checkpoint history up to the original park.
 After pause and resume, continuation validation still applies. Only steps before the parked transaction

@@ -43,7 +43,7 @@ async function authorizedRepeat() {
   return { h, baseline, repeat, proof };
 }
 
-it("refuses a prior absence release when the current contract cannot prove absence", async () => {
+async function releasedAbsence() {
   const h = await harness();
   const { run, claim } = claimRunning(h.database, h.clock);
   const initial = attemptingIntentFixture(run.envelope.runId);
@@ -56,7 +56,20 @@ it("refuses a prior absence release when the current contract cannot prove absen
   });
   const before = intentByKey(h.database);
   assert.equal(before?.status, "retryable");
+  return { h, run, claim, before };
+}
+
+it("refuses a prior absence release when the current contract cannot prove absence", async () => {
+  const { h, run, claim, before } = await releasedAbsence();
   await assert.rejects(h.execute(contextFor(run, claim, unprovableWriteFixture().descriptor)), /empty form/u);
+  assert.deepEqual(intentByKey(h.database), before);
+  assert.deepEqual(h.world.events, []);
+});
+
+it("refuses a prior absence release when the step keeps an absent save parked", async () => {
+  const { h, run, claim, before } = await releasedAbsence();
+  const context = contextFor(run, claim);
+  await assert.rejects(h.execute({ ...context, node: { ...context.node, onAbsence: "stay-parked" } }), /so Relay will not submit it again/u);
   assert.deepEqual(intentByKey(h.database), before);
   assert.deepEqual(h.world.events, []);
 });
