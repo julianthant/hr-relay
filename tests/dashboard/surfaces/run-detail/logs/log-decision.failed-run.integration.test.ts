@@ -30,6 +30,7 @@ it("shows why a run failed and what it was doing, then Retry step starts a run t
   relay.repairUcpathSearch();
   await relay.press(failureCard, /^Retry step$/u);
   await relay.waitFor(rerunDialog, "the Rerun dialog");
+  await relay.press(rerunDialog, /^Next$/u);
   assert.deepEqual(relay.stored.runs().map(run => run.runId), [failedRunId], "Retry step starts nothing before the operator confirms");
   await relay.press(rerunDialog, /^Start (?:live )?run$/u);
   const retry = await relay.waitFor(() => relay.stored.runs().find(run => run.runId !== failedRunId), "the retried run");
