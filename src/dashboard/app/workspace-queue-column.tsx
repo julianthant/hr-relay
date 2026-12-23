@@ -1,5 +1,5 @@
 import { useMemo, type ReactNode } from "react";
-import { DelayedSpinner, EmptyState, FailureNotice, Panel, PanelBody } from "../ds/ui.js";
+import { DelayedSpinner, EmptyState, FailureNotice } from "../ds/ui.js";
 import { FocusQueueHeader } from "../surfaces/queue/queue-focus.js";
 import { QueueHeader } from "../surfaces/queue/queue-header.js";
 import { QueuePanel } from "../surfaces/queue/queue.js";
@@ -23,11 +23,10 @@ function QueueAbsence({ workspace: { dayView, catalog, rows } }: { workspace: Wo
 
 function WorkspaceQueue({ workspace }: { workspace: Workspace }) {
   const { queue, dayView, rows, workflow, launch, activeLabel } = workspace;
-  const { day, today } = dayView;
-  const panel = useMemo(() => ({ panelLabel: activeLabel, day, isToday: day === today, onStartRun: launch.openStart }), [activeLabel, day, today, launch.openStart]);
+  const panel = useMemo(() => ({ panelLabel: activeLabel, onStartRun: launch.openStart }), [activeLabel, launch.openStart]);
   if (dayView.shown === undefined && dayView.problem === undefined && !dayView.failed && !dayView.streamDown) return <QueueSkeleton />;
   if (dayView.shown === undefined || !rows.queueAvailable) {
-    return <Panel className="min-h-0"><PanelBody className="grid place-items-center p-[var(--ds-space-page)]"><QueueAbsence workspace={workspace} /></PanelBody></Panel>;
+    return <section aria-label="Queue" className="grid min-h-0 place-items-center p-[var(--ds-space-page)]"><QueueAbsence workspace={workspace} /></section>;
   }
   return <QueuePanel
     surfaces={queue.surfaces}

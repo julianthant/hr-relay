@@ -1,68 +1,63 @@
-import { AlertTriangle } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
-import { dsIcon, dsText } from "../../ds/theme/tokens.js";
-import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
+import { formatTime } from "../../lib/date-format.js";
+import { BareButton } from "../../ds/ui.js";
+import { dsFocus, dsText } from "../../ds/theme/tokens.js";
 import { RenameableTitle } from "../shared/rename/renameable-title.js";
-import { StatusBadge } from "../shared/status/status.js";
-import { DryRunMark } from "../run-detail/run-state-chips.js";
-import { HeaderChips } from "./queue-chips.js";
-import { queueMemberRollup } from "./queue-members-model.js";
+import { QueueMark } from "./queue-mark.js";
 import { queueRowTitleTooltip } from "./queue-model.js";
-import { splitRowTitle } from "./queue-row-model.js";
+import { QueueRowActions } from "./queue-row-actions.js";
+import { splitRowTitle, type RowTag } from "./queue-row-model.js";
 import type { QueueRowProps, RowDerived } from "./queue-row.js";
 
-function rowLabels({ outcome, surface, membersOf, state }: QueueRowProps, { view, members }: RowDerived) {
-  const { chips, batchCount } = view;
-  return (
-    <div data-queue-labels className="ml-auto flex shrink-0 flex-nowrap items-center justify-end gap-[var(--ds-space-snug)]">
-      {batchCount !== undefined ? <>
-        {chips.test !== undefined && <span title={chips.test.title} className={chips.test.className}>test</span>}
-        {chips.rehearsal !== undefined && <DryRunMark title={chips.rehearsal.title} />}
-        {chips.warning !== undefined && <span className={chips.warning.className} title={chips.warning.title}>
-          <AlertTriangle aria-hidden className={dsIcon.sm} />{chips.warning.count}
-        </span>}
-        <StatusBadge status={view.badge.status} presentation="queue" />
-        <span data-queue-member-count className={batchCount.className} title="People who completed on this day">
-          {batchCount.text}
-        </span>
-      </> : <HeaderChips outcome={outcome} surface={surface} view={view} nowIso={state.nowIso}
-        rollup={surface.surfaceKind === "operation" ? queueMemberRollup(surface, members, membersOf) : undefined} />}
-    </div>
-  );
+function QueueTag({ tag }: { tag: RowTag }) {
+  return <span data-queue-tag title={tag.title}
+    className={cn(dsText.meta, "inline-flex h-5 shrink-0 items-center rounded-md border border-[color:var(--ds-border)] px-1.5 text-[color:var(--ds-fg-secondary)]")}>
+    {tag.label}
+  </span>;
+}
+
+function RowTitle({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
+  const { surface, batch, handlers } = row;
+  const { title, solo } = derived;
+  const parts = splitRowTitle(title);
+  const renames = batch === undefined && solo === undefined && handlers.onRenameTitle !== undefined
+    && surface.actions.some(action => action.kind === "command" && action.command === "rename");
+  return <RenameableTitle
+    data-demo-row-title
+    name={title}
+    {...(renames ? { onRename: (name: string) => handlers.onRenameTitle?.(surface.runId, name) } : {})}
+    inputClassName={dsText.ui}
+    className={cn(dsText.ui, "flex min-w-0 overflow-hidden font-medium text-[color:var(--ds-fg)]")}
+    title={(batch === undefined && solo === undefined ? queueRowTitleTooltip(surface) : undefined) ?? title}
+  >
+    <span data-queue-title-head className="min-w-[3ch] shrink-[999] truncate">{parts.head}</span>
+    {parts.tail !== "" && <span data-queue-title-tail className="min-w-0 truncate whitespace-pre">{parts.tail}</span>}
+  </RenameableTitle>;
+}
+
+function GroupChevron({ group, title, onToggle }: { group: NonNullable<RowDerived["group"]>; title: string; onToggle?: (key: string) => void }) {
+  const open = group.fold !== "folded";
+  return <BareButton type="button" data-queue-chevron aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} people in ${title}`} disabled={onToggle === undefined}
+    className={cn(dsFocus, "relative -ml-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-[color:var(--ds-fg-muted)] hover:text-[color:var(--ds-fg)]")}
+    onClick={event => {
+      event.stopPropagation();
+      onToggle?.(group.key);
+    }}><ChevronRight aria-hidden strokeWidth={1.75} className={cn("size-3.5 transition-transform motion-reduce:transition-none", open && "rotate-90")} /></BareButton>;
 }
 
 export function RowHeading({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
-  const { surface, batch, state, handlers } = row;
-  const { title, workflowLabel, view } = derived;
-  const { chips } = view;
-  const titleParts = splitRowTitle(title);
-  const renameTitle = batch === undefined && handlers.onRenameTitle !== undefined
-    && surface.actions.some((action) => action.kind === "command" && action.command === "rename")
-    ? handlers.onRenameTitle : undefined;
-  return (
-    <div className="flex min-w-0 items-center gap-x-[var(--ds-space-base)]">
-      <div className="flex min-w-0 flex-1 items-center gap-[var(--ds-space-snug)]">
-        <RenameableTitle
-          data-demo-row-title
-          name={title}
-          {...(renameTitle === undefined ? {} : { onRename: (name: string) => renameTitle(surface.runId, name) })}
-          inputClassName={dsText.title}
-          className={cn(
-            dsText.title,
-            "flex min-w-0 font-normal text-[color:var(--ds-fg-list)]",
-          )}
-          title={(batch === undefined ? queueRowTitleTooltip(surface) : undefined) ?? title}
-        >
-          <span data-queue-title-head className="min-w-0 truncate">{titleParts.head}</span>
-          {titleParts.tail !== "" && <span data-queue-title-tail className="shrink-0 whitespace-pre">{titleParts.tail}</span>}
-        </RenameableTitle>
-        {(surface.workflowUnavailable === true || surface.workflowId !== state.panelWorkflowId) && (
-          <span className={chips.workflow}>
-            {surface.workflowUnavailable === true ? UNAVAILABLE_WORKFLOW_LABEL : workflowLabel}
-          </span>
-        )}
-      </div>
-      {rowLabels(row, derived)}
+  const { badge, tag } = derived.view;
+  return <div className="flex min-h-5 min-w-0 items-center gap-[var(--ds-space-base)]">
+    <QueueMark status={badge.status} paused={badge.paused} label={badge.label} />
+    <RowTitle row={row} derived={derived} />
+    {derived.group !== undefined && <GroupChevron group={derived.group} title={derived.title} onToggle={row.handlers.onToggleWell} />}
+    {tag !== undefined && <QueueTag tag={tag} />}
+    <div className="ml-auto flex shrink-0 items-center gap-[var(--ds-space-snug)]">
+      <QueueRowActions row={row} derived={derived} />
+      <time data-queue-time className={cn(dsText.meta, "whitespace-nowrap tabular-nums text-[color:var(--ds-fg-muted)]")}>
+        {formatTime((row.batch ?? row.surface).startedAt)}
+      </time>
     </div>
-  );
+  </div>;
 }

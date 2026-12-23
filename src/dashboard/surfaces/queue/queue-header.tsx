@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { parseDate } from "@internationalized/date";
-import { ArrowDownUp, CalendarDays, ListFilter, Plus, Settings2 } from "lucide-react";
+import { ArrowDownUp, CalendarDays, ListFilter, Plus } from "lucide-react";
 import { BareButton, Calendar, IconButton, Tooltip } from "../../ds/ui.js";
 import { dsFocus } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
@@ -24,7 +24,7 @@ function OptionsTrigger({ changed }: Readonly<{ changed: number }>) {
   return <Tooltip side="bottom" content="Options">
     <DropdownMenuTrigger asChild>
       <IconButton variant="ghost" size="sm" className="queue-options-trigger" label={changed > 0 ? `Options, ${String(changed)} changed` : "Options"} title=""
-        icon={<span className="relative inline-flex"><Settings2 aria-hidden strokeWidth={1.75} />{changed > 0 && <span aria-hidden className="queue-options-badge">{changed}</span>}</span>} />
+        icon={<span className="relative inline-flex"><ListFilter aria-hidden strokeWidth={1.5} />{changed > 0 && <span aria-hidden className="queue-options-badge">{changed}</span>}</span>} />
     </DropdownMenuTrigger>
   </Tooltip>;
 }
@@ -98,6 +98,7 @@ export function QueueHeader({ title, startId, onStartRun, dayMark, days: { day, 
   const reset = () => { if (day !== today) onDay(today); onFilter(["all"]); onSort("attention", "newest"); };
   return <header aria-label="Queue header" className="queue-header">
     <h2 className="queue-header-title" title={title}>{title}</h2>
+    {day !== today && <span className="queue-header-day">{dayLabel(day)}</span>}
     <div className="queue-header-actions">
       {dayMark}
       <DropdownMenu>
@@ -113,7 +114,7 @@ export function QueueHeader({ title, startId, onStartRun, dayMark, days: { day, 
         </DropdownMenuContent>
       </DropdownMenu>
       <Tooltip side="bottom" content="Start run">
-        <IconButton id={startId} variant="ghost" size="sm" label="Start run" title="" onClick={onStartRun} icon={<Plus aria-hidden strokeWidth={1.75} />} />
+        <IconButton id={startId} variant="ghost" size="sm" label="Start run" title="" onClick={onStartRun} icon={<Plus aria-hidden strokeWidth={1.5} />} />
       </Tooltip>
     </div>
   </header>;

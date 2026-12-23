@@ -3,8 +3,8 @@ import type { QueueSurfaceWire } from "./queue-model.js";
 
 export type QueueSortKey = "attention" | "newest" | "oldest" | "longest";
 export type QueueOrder = Exclude<QueueSortKey, "attention">;
-export type QueueBandKey = "attention" | "active" | "queued" | "finished";
-export type QueueSortRow = Pick<QueueSurfaceWire, "status" | "startedAt" | "endedAt">;
+export type QueueBandKey = "attention" | "active" | "queued" | "failed" | "finished" | "cancelled";
+export type QueueSortRow = Pick<QueueSurfaceWire, "status" | "startedAt" | "endedAt"> & Partial<Pick<QueueSurfaceWire, "pauseControl">>;
 
 export const QUEUE_SORTS: readonly { key: QueueSortKey; label: string; note: string }[] = [
   { key: "attention", label: "Attention first", note: "Needs-you runs stay on top." },
@@ -15,18 +15,33 @@ export const QUEUE_SORTS: readonly { key: QueueSortKey; label: string; note: str
 
 export const BAND_LABEL: Record<QueueBandKey, string> = {
   attention: "Needs you",
-  active: "Active",
-  queued: "Queued",
-  finished: "Finished today",
+  active: "Running",
+  queued: "Waiting to run",
+  failed: "Failed",
+  finished: "Done",
+  cancelled: "Cancelled",
 };
 
-export const BAND_ORDER: QueueBandKey[] = ["attention", "active", "queued", "finished"];
+export const BAND_ORDER: QueueBandKey[] = ["attention", "active", "queued", "failed", "finished", "cancelled"];
 
 export function bandOf(status: ProposedStatus): QueueBandKey {
-  if (status === "waiting" || status === "parked" || status === "failed" || status === "interrupted") return "attention";
+  if (status === "waiting" || status === "parked") return "attention";
   if (status === "running" || status === "cancelling") return "active";
-  if (status === "queued") return "queued";
+  if (status === "failed" || status === "interrupted") return "failed";
+  if (status === "queued" || status === "cancelled") return status;
   return "finished";
+}
+
+export type MemberNeed = Readonly<{ count: number; status: "parked" | "waiting" }>;
+
+export function rowStatus(row: QueueSortRow, need?: MemberNeed): ProposedStatus {
+  const status = dsStatusOf(row.status);
+  return need === undefined || status === "parked" ? status : need.status;
+}
+
+export function rowBand(row: QueueSortRow, need?: MemberNeed): QueueBandKey {
+  const band = bandOf(rowStatus(row, need));
+  return band === "active" && row.pauseControl?.state === "paused" ? "queued" : band;
 }
 
 function elapsedMs(surface: QueueSortRow, nowIso: string): number {
@@ -48,7 +63,17 @@ export function sortQueueBand<Row extends QueueSortRow>(
   });
 }
 
-export function queueDisplayGroups<Row extends QueueSortRow>(rows: readonly Row[], sort: QueueSortKey, nowIso: string, order: QueueOrder = "newest"): readonly { key: QueueBandKey | null; label: string; rows: readonly Row[] }[] {
+type DisplayGroup<Row> = { key: QueueBandKey | null; label: string; rows: readonly Row[] };
+
+export function queueDisplayGroups<Row extends QueueSortRow>(
+  rows: readonly Row[], sort: QueueSortKey, nowIso: string, order: QueueOrder = "newest",
+): readonly DisplayGroup<Row>[] {
   if (sort !== "attention") return [{ key: null, label: "", rows: sortQueueBand(rows, sort, nowIso) }];
-  return BAND_ORDER.map(key => ({ key, label: BAND_LABEL[key], rows: sortQueueBand(rows.filter(row => bandOf(dsStatusOf(row.status)) === key), order, nowIso) }));
+  return placedGroups(rows, order, nowIso, row => rowBand(row));
+}
+
+export function placedGroups<Row extends QueueSortRow>(
+  rows: readonly Row[], order: QueueOrder, nowIso: string, placeOf: (row: Row) => QueueBandKey,
+): readonly DisplayGroup<Row>[] {
+  return BAND_ORDER.map(key => ({ key, label: BAND_LABEL[key], rows: sortQueueBand(rows.filter(row => placeOf(row) === key), order, nowIso) }));
 }

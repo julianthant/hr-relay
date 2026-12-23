@@ -4,6 +4,7 @@ import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js"
 import { dsIcon } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { dsStatusOf, PROPOSED_STATUS, statusAccessibleName, statusText, type ProposedStatus } from "../shared/status/status-model.js";
+import type { MemberNeed } from "./queue-bands-model.js";
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
 import type { QueueBatch } from "./queue-batches-model.js";
 import { groupQueueAttempts } from "./queue-items-model.js";
@@ -85,7 +86,7 @@ function memberStatusPresentation(status: ProposedStatus, paused: boolean) {
   return {
     icon: paused ? Pause : spec.icon,
     iconClass: cn(dsIcon.sm, "shrink-0", spec.iconClass, status === "running" && !paused && "animate-spin motion-reduce:animate-none"),
-    tone: paused ? spec.soloTone : status === "waiting" || status === "running" ? "text-ui-info" : status === "failed" ? "text-ui-danger" : spec.soloTone,
+    tone: status === "failed" ? "text-ui-danger" : status === "waiting" || status === "parked" ? spec.soloTone : "text-ui-muted",
   };
 }
 
@@ -109,6 +110,49 @@ function runPresentation(line: Extract<QueueMemberLine, { kind: "run" }>, select
 
 export function queueMemberPresentation(line: QueueMemberLine, selectedRunId?: string, workflowLabel = "") {
   return line.kind === "record" ? recordPresentation(line, workflowLabel) : runPresentation(line, selectedRunId, workflowLabel);
+}
+
+export function soloMember(surface: OperationSurfaceWire, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): QueueMemberLine | undefined {
+  const [line, ...others] = queueMemberLines(surface, members, membersOf);
+  if (line === undefined || others.length > 0 || queueMemberRollup(surface, members, membersOf).total !== 1) return undefined;
+  return line.kind === "run" || line.member.kind === "record" ? line : undefined;
+}
+
+function unclearSave(line: QueueMemberLine): boolean {
+  return dsStatusOf(lineStatus(line)) === "parked" || (line.kind === "record" && line.member.kind === "record" && line.member.filing?.state === "verification");
+}
+
+function waitsForReview(line: QueueMemberLine): boolean {
+  return dsStatusOf(lineStatus(line)) === "waiting" || (line.kind === "record" && line.member.kind === "record" && line.member.filing?.state === "review");
+}
+
+export type MembersFold = "folded" | "open" | "all";
+
+export function allMembersKey(key: string): string {
+  return `${key}:all`;
+}
+
+export function shownMembers(lines: readonly QueueMemberLine[], fold: MembersFold, running: boolean, isSelected: (line: QueueMemberLine) => boolean): readonly QueueMemberLine[] {
+  if (fold === "all" || (fold === "open" && lines.length <= MEMBER_WELL_LINES + 1)) return lines;
+  const failed = (line: QueueMemberLine) => ["failed", "interrupted"].includes(dsStatusOf(lineStatus(line)));
+  const always = (line: QueueMemberLine) => unclearSave(line) || isSelected(line);
+  const pool = fold === "open" ? lines : lines.filter(line => always(line) || waitsForReview(line) || (running && failed(line)));
+  return pool.filter((line, index) => index < MEMBER_WELL_LINES || always(line));
+}
+
+export function memberWord(line: QueueMemberLine, groupWaits: boolean, label: string): string | undefined {
+  if (unclearSave(line)) return "Unclear save";
+  if (waitsForReview(line)) return "Needs you";
+  const status = dsStatusOf(lineStatus(line));
+  return status === (groupWaits ? "queued" : "verifiedDone") ? undefined : label;
+}
+
+export function memberNeed(surface: QueueSurfaceWire, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): MemberNeed | undefined {
+  if (surface.surfaceKind !== "operation") return undefined;
+  const lines = queueMemberLines(surface, members, membersOf);
+  const unclear = lines.filter(unclearSave).length;
+  const count = unclear + lines.filter(line => !unclearSave(line) && waitsForReview(line)).length;
+  return count === 0 ? undefined : { count, status: unclear > 0 ? "parked" : "waiting" };
 }
 
 export function queueMemberRollup(surface: MemberOwner, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): OperationSurfaceWire["memberRollup"] & { cancelled?: number } {

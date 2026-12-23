@@ -4,16 +4,18 @@ import { PROPOSED_STATUS, dsStatusOf } from '../shared/status/status-model.js';
 import { BAND_LABEL } from './queue-bands-model.js';
 
 export const QUEUE_STATUS_FILTER_GROUPS: readonly { label?: string; statuses: readonly StatusBucket[] }[] = [
-  { statuses: ['all'] },
-  { label: BAND_LABEL.attention, statuses: ['needsYou', 'awaiting-approval', 'blocked', 'failed', 'interrupted'] },
+  { statuses: ['all', 'needsYou'] },
+  { label: BAND_LABEL.attention, statuses: ['awaiting-approval', 'blocked'] },
   { label: BAND_LABEL.active, statuses: ['running', 'cancelling'] },
   { label: BAND_LABEL.queued, statuses: ['queued'] },
-  { label: BAND_LABEL.finished, statuses: ['done', 'partial', 'cancelled'] },
+  { label: BAND_LABEL.failed, statuses: ['failed', 'interrupted'] },
+  { label: BAND_LABEL.finished, statuses: ['done', 'partial'] },
+  { label: BAND_LABEL.cancelled, statuses: ['cancelled'] },
 ];
 
 export function queueStatusFilterLabel(status: StatusBucket): string {
   if (status === 'all') return 'All';
-  if (status === 'needsYou') return 'All needing you';
+  if (status === 'needsYou') return 'Needs you or failed';
   if (status === 'awaiting-approval') return 'Waiting on you';
   if (status === 'interrupted') return DISPLAY_STATUS_LABELS.interrupted;
   return PROPOSED_STATUS[dsStatusOf(status)].accessibleLabel;

@@ -215,7 +215,7 @@ served revision. An accessible person/attempt name and tooltip identify the acti
 person selected it exposes no run action; it never chooses a representative or claims a batch mutation. Cancel,
 Pause/Resume, Rerun and Delete use their existing dialogs and command paths when
 served. An ended run whose external write is unresolved serves no Retry, Rerun or Delete.
-There is no grouping toggle. Queue bands and the finished digest count drawn
+There is no grouping toggle. Queue section headings count drawn
 rows; status-filter controls, calendar and Analytics retain their run-based populations.
 
 An operation can carry record-member presentation separately from native member counts. Each record

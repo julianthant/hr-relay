@@ -1,7 +1,7 @@
-import { dsStatusOf, type ProposedStatus } from "../shared/status/status-model.js";
-import { bandOf, type QueueBandKey } from "./queue-bands-model.js";
+import { dsStatusOf } from "../shared/status/status-model.js";
+import { placedGroups, queueDisplayGroups, rowBand, type QueueBandKey, type QueueOrder, type QueueSortKey } from "./queue-bands-model.js";
 import type { QueueBatch } from "./queue-batches-model.js";
-import { NO_MEMBERS } from "./queue-members-model.js";
+import { memberNeed, NO_MEMBERS } from "./queue-members-model.js";
 import type { QueueItemGroup, QueueSurfaceWire } from "./queue-model.js";
 import type { QueueRowProps } from "./queue-row.js";
 
@@ -9,23 +9,51 @@ type DisplayRow = QueueSurfaceWire | QueueBatch;
 type MembersOf = ReadonlyMap<string, readonly QueueSurfaceWire[]>;
 type QueueBandGroup = { key: QueueBandKey | null; label: string; rows: readonly DisplayRow[] };
 
-export type QueueLine = { kind: "band"; band: QueueBandGroup } | { kind: "digest" } | { kind: "row"; surface: DisplayRow };
+export type QueueLine = { kind: "band"; band: QueueBandGroup } | { kind: "row"; surface: DisplayRow } | { kind: "fold"; hidden: number };
 
-export type QueueDigest = readonly [done: number, warned: number, failed: number, cancelled: number];
+export type QueuePlaces = ReadonlyMap<string, Readonly<{ band: QueueBandKey | null; index: number }>>;
 
-export function queueLines(bands: readonly QueueBandGroup[], showDigest: boolean): QueueLine[] {
-  return bands.flatMap(band => band.rows.length === 0 ? [] : [
-    ...(band.key === null ? [] : [{ kind: "band" as const, band }]),
-    ...(band.key === "finished" && showDigest ? [{ kind: "digest" as const }] : []),
-    ...band.rows.map(surface => ({ kind: "row" as const, surface })),
-  ]);
+const DONE_SHOWN = 5;
+
+export function queueBands(
+  rows: readonly DisplayRow[], membersOf: MembersOf, { sort, order = "newest", nowIso }: { sort: QueueSortKey; order?: QueueOrder; nowIso: string },
+): readonly QueueBandGroup[] {
+  if (sort !== "attention") return queueDisplayGroups(rows, sort, nowIso, order);
+  return placedGroups(rows, order, nowIso, row => rowBand(row, "kind" in row ? undefined : memberNeed(row, membersOf.get(String(row.runId)) ?? NO_MEMBERS, membersOf)));
 }
 
-export function queueDigest(displayTop: readonly DisplayRow[]): QueueDigest {
-  const finished = displayTop.filter((surface) => bandOf(dsStatusOf(surface.status)) === "finished");
-  const digestOf = (status: ProposedStatus): number =>
-    finished.filter((surface) => dsStatusOf(surface.status) === status).length;
-  return [digestOf("verifiedDone"), digestOf("doneWarnings"), digestOf("failed"), digestOf("cancelled")];
+export function queueLines(bands: readonly QueueBandGroup[], doneOpen: boolean, isSelected: (row: DisplayRow) => boolean): QueueLine[] {
+  const hasOpenWork = bands.some(band => band.key !== "finished" && band.key !== "cancelled" && band.rows.length > 0);
+  return bands.flatMap((band): QueueLine[] => {
+    if (band.rows.length === 0) return [];
+    const foldable = band.key === "finished" && hasOpenWork && band.rows.length > DONE_SHOWN + 1;
+    const folded = foldable && !doneOpen && !band.rows.slice(DONE_SHOWN).some(isSelected);
+    const shown = folded ? band.rows.slice(0, DONE_SHOWN) : band.rows;
+    return [
+      ...(band.key === null ? [] : [{ kind: "band" as const, band }]),
+      ...shown.map(surface => ({ kind: "row" as const, surface })),
+      ...(folded || (foldable && doneOpen) ? [{ kind: "fold" as const, hidden: band.rows.length - shown.length }] : []),
+    ];
+  });
+}
+
+function placeKey(row: DisplayRow): string {
+  return "kind" in row ? row.key : String(row.itemId);
+}
+
+export function queuePlaces(bands: readonly QueueBandGroup[]): QueuePlaces {
+  const placed = bands.flatMap(({ key, rows }) => rows.map(row => ({ band: key, row })));
+  return new Map(placed.map(({ band, row }, index) => [placeKey(row), { band, index }] as const));
+}
+
+export function heldBands(bands: readonly QueueBandGroup[], held: QueuePlaces | undefined): readonly QueueBandGroup[] {
+  if (held === undefined) return bands;
+  const placed = bands.flatMap(({ key, rows }) => rows.map(row => ({ band: key, index: Number.MAX_SAFE_INTEGER, ...held.get(placeKey(row)), row })));
+  return bands.map(band => ({ ...band, rows: placed.filter(entry => entry.band === band.key).sort((a, b) => a.index - b.index).map(entry => entry.row) }));
+}
+
+export function warnedCount(rows: readonly DisplayRow[]): number {
+  return rows.filter(row => dsStatusOf(row.status) === "doneWarnings").length;
 }
 
 export function rowHolds(surface: DisplayRow, runId: string, itemByRunId: ReadonlyMap<string, QueueItemGroup>, membersOf: MembersOf): boolean {
@@ -37,7 +65,7 @@ export function rowHolds(surface: DisplayRow, runId: string, itemByRunId: Readon
 
 export function queueLineKey(line: QueueLine, itemByRunId: ReadonlyMap<string, QueueItemGroup>): string {
   if (line.kind === "band") return `band:${line.band.key}`;
-  if (line.kind === "digest") return "digest";
+  if (line.kind === "fold") return "fold";
   if ("kind" in line.surface) return line.surface.key;
   return itemByRunId.get(String(line.surface.runId))?.key ?? String(line.surface.runId);
 }

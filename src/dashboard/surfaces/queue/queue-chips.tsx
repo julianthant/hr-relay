@@ -1,80 +1,16 @@
-import { useState, type ComponentPropsWithoutRef } from "react";
-import { AlertTriangle, ArrowUpRight, ChevronDown } from "lucide-react";
+import { useState } from "react";
+import { ArrowUpRight, ChevronDown } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "../../ds/primitives/dropdown-menu.js";
 import { DropdownMenuRadioGroup, DropdownMenuRadioItem } from "../../ds/primitives/dropdown-menu-selection.js";
 import { BareButton, Chip } from "../../ds/ui.js";
-import { dsBorder, dsClip, dsFocus, dsIcon, dsMotion, dsRadius, dsText } from "../../ds/theme/tokens.js";
+import { dsClip, dsFocus, dsIcon, dsMotion, dsRadius, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
-import { useServedView } from "../../state/served-clock.js";
 import { UNAVAILABLE_WORKFLOW_LABEL, type QueueMemberSelection } from "../../../models/dashboard/projection.js";
-import { DryRunMark } from "../run-detail/run-state-chips.js";
 import { StatusBadge } from "../shared/status/status.js";
-import { dsStatusOf, statusText, type ProposedStatus, type QueueBusinessOutcome } from "../shared/status/status-model.js";
+import { dsStatusOf, statusText, type ProposedStatus } from "../shared/status/status-model.js";
 import { groupQueueAttempts } from "./queue-items-model.js";
-import { queueGateAge, type OperationSurfaceWire, type QueueItemGroup, type QueueSurfaceWire } from "./queue-model.js";
-import type { linkedRunPresentation, RowView } from "./queue-row-model.js";
-
-export function HeaderChips({
-  outcome,
-  surface,
-  view,
-  nowIso,
-  rollup,
-}: {
-  rollup?: OperationSurfaceWire["memberRollup"];
-  outcome?: QueueBusinessOutcome;
-  surface: QueueSurfaceWire;
-  view: Pick<RowView, "badge" | "chips">;
-  nowIso: string;
-}) {
-  const { chips, badge } = view;
-  return (
-    <>
-      {}
-      {chips.test !== undefined && (
-        <span
-          title={chips.test.title}
-          className={chips.test.className}
-        >
-          test
-        </span>
-      )}
-      {chips.rehearsal !== undefined && <DryRunMark title={chips.rehearsal.title} />}
-      {}
-      {chips.warning !== undefined && (
-        <span
-          title={chips.warning.title}
-          className={chips.warning.className}
-        >
-          <AlertTriangle aria-hidden className={dsIcon.sm} />
-          {chips.warning.count}
-        </span>
-      )}
-      <QueueStatusBadge
-        surface={surface}
-        nowIso={nowIso}
-        badge={{ ...badge, outcome, presentation: "queue" }}
-      />
-      {surface.surfaceKind === "operation" && (() => {
-        const counts = rollup ?? surface.memberRollup;
-        const finished = counts.terminal - counts.failed;
-        const words = `${finished} of ${counts.total} finished; ${counts.failed} failed`;
-        return (
-          <span
-            data-queue-member-count
-            title={words}
-            aria-label={words}
-            className={cn(dsText.meta, "tabular-nums", dsRadius.sm, dsBorder.base,
-              "inline-flex h-[var(--ds-h-xs)] min-w-[var(--ds-w-queue-counter)] items-center justify-center whitespace-nowrap border bg-[var(--ds-surface-2)] px-[var(--ds-space-tight)] text-[color:var(--ds-fg-secondary)]")}
-          >
-            {finished}/{counts.total}
-          </span>
-        );
-      })()}
-    </>
-  );
-}
-
+import { type QueueItemGroup, type QueueSurfaceWire } from "./queue-model.js";
+import type { linkedRunPresentation } from "./queue-row-model.js";
 
 const linkChip = cn(
   "inline-flex cursor-pointer items-center border",
@@ -139,6 +75,18 @@ export function ParentBackChip({
   );
 }
 
+export function GroupRunChip({ title, onOpen }: { title: string; onOpen: () => void }) {
+  return <BareButton type="button" title={`Open ${title}`} onClick={event => {
+    event.stopPropagation();
+    onOpen();
+  }} className={cn(dsText.meta, dsFocus,
+    "relative inline-flex min-w-0 max-w-full cursor-pointer items-center gap-[var(--ds-space-tight)] rounded-sm",
+    "text-[color:var(--ds-fg-secondary)] hover:text-[color:var(--ds-fg)]")}>
+    <span className="truncate">{title}</span>
+    <ArrowUpRight aria-hidden className={dsIcon.sm} />
+  </BareButton>;
+}
+
 export function LinkedRunChip({ view, onOpen }: { view: ReturnType<typeof linkedRunPresentation>; onOpen: () => void }) {
   const name = `${view.link.label} · ${statusText(view.status).toLowerCase()}`;
   return <PanelRedirectChip label={view.link.label} status={view.status} title={view.title} name={name} onOpen={onOpen} />;
@@ -191,7 +139,3 @@ export function QueueAttemptSelector({ title, surface, item, selectedRunId, onSe
   </DropdownMenu>;
 }
 
-function QueueStatusBadge({ surface, nowIso, badge }: Readonly<{ surface: QueueSurfaceWire; nowIso: string; badge: ComponentPropsWithoutRef<typeof StatusBadge> }>) {
-  const age = useServedView(nowIso, now => queueGateAge(surface, now));
-  return <StatusBadge {...badge} {...(age === undefined ? {} : { age })} />;
-}
