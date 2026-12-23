@@ -5,6 +5,8 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterEach, expect, it, vi } from "vitest";
 
+const OWN_DATA = join(tmpdir(), "own-window");
+
 it("keeps default Chromium user data inside Relay/electron under appData", async () => {
   const root = mkdtempSync(join(tmpdir(), "relay-app-data-"));
   const paths = new Map([["appData", root], ["userData", join(root, "Relay")]]);
@@ -28,13 +30,17 @@ it("keeps default Chromium user data inside Relay/electron under appData", async
 });
 
 it.each([
-  { title: "no profile", profile: undefined, separateData: true },
-  { title: "the production profile", profile: "production", separateData: true },
-  { title: "the installed app's user data", profile: "development", separateData: false },
-])("refuses a checkout start with $title before it takes the lock or starts a backend", async ({ profile, separateData }) => {
+  { title: "no profile", profile: undefined, folder: OWN_DATA },
+  { title: "the production profile", profile: "production", folder: OWN_DATA },
+  { title: "an empty profile", profile: "", folder: OWN_DATA },
+  { title: "an unknown profile", profile: "prod", folder: OWN_DATA },
+  { title: "a branch profile without a branch", profile: "branch:", folder: OWN_DATA },
+  { title: "no user data folder", profile: "development", folder: "" },
+  { title: "the installed app's user data folder", profile: "development", folder: join(tmpdir(), "Relay", "electron") },
+])("refuses a checkout start with $title before it takes the lock or starts a backend", async ({ profile, folder }) => {
   vi.stubEnv("RELAY_RUNTIME_PROFILE", profile);
   const app = {
-    isPackaged: false, setName: vi.fn(), commandLine: { hasSwitch: () => separateData },
+    isPackaged: false, setName: vi.fn(), commandLine: { hasSwitch: () => folder !== "", getSwitchValue: () => folder },
     getPath: () => tmpdir(), setPath: vi.fn(), requestSingleInstanceLock: vi.fn(), whenReady: vi.fn(), exit: vi.fn(),
   };
   const spawn = vi.fn();

@@ -101,6 +101,7 @@ describe("dashboard launcher", () => {
     assert.equal(children.length, 1, "the window waits for the backend");
     children[0].emit("message", { type: "hrauto-dashboard-ready" });
     assert.deepEqual(mocks.spawn.mock.calls[2].slice(0, 2), ["electron-program", ["window-of-development"]]);
+    assert.deepEqual(mocks.spawn.mock.calls[2][2].stdio, ["inherit", "inherit", "inherit", "ipc"], "the window sees its launcher end");
     children[2].close();
     assert.deepEqual(children.map(child => child.kill.mock.calls), [[["SIGTERM"]], [["SIGTERM"]], []]);
     children[0].close();
@@ -120,6 +121,11 @@ describe("dashboard launcher", () => {
   it.each(["--backend-only", "--web-only"])("rejects a window with %s", async mode => {
     const { launchOptionsFromArguments } = await import("../../../scripts/dev/dashboard.js");
     assert.throws(() => launchOptionsFromArguments(["--window", mode]), /requires the combined dashboard/u);
+  });
+
+  it("rejects a window of another ref", async () => {
+    const { launchOptionsFromArguments } = await import("../../../scripts/dev/dashboard.js");
+    assert.throws(() => launchOptionsFromArguments(["--window", "--seeded", "--ref", "HEAD"]), /opens this checkout only/u);
   });
 
   it("passes the same registered branch to both children", async () => {
