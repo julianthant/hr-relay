@@ -55,12 +55,16 @@ export function TH({ align = "left", sort, onSort, className, children, ...props
 
 const isMissing = (value: ReactNode): boolean => value === undefined || value === null || value === "";
 
+export function TableValue({ children }: { children?: ReactNode }) {
+  return isMissing(children) ? <span className="ds-table-missing"><span aria-hidden>—</span><span className="sr-only">No value</span></span> : children;
+}
+
 export function TD({ align = "left", tone, cut, className, children, ...props }: TdHTMLAttributes<HTMLTableCellElement> & {
   align?: "left" | "right";
   tone?: "quiet" | "attention";
   cut?: string;
 }) {
-  const value = isMissing(children) ? <span className="ds-table-missing"><span aria-hidden>—</span><span className="sr-only">No value</span></span> : children;
+  const value = <TableValue>{children}</TableValue>;
   return <td data-align={align} data-tone={tone} data-cut={cut === undefined ? undefined : ""} className={cn("ds-table-cell", className)} {...props}>
     {cut === undefined ? value : <span className="ds-table-cut" title={cut}>{value}</span>}
   </td>;

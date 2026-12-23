@@ -3,7 +3,7 @@ import { EqualNot } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
 import type { DsStatus } from "./status-model.js";
 import { Skeleton } from "./primitives-atoms.js";
-import { TD, TR } from "./primitives-data.js";
+import { TableValue, TD, TR } from "./primitives-data.js";
 import { StatusDot } from "./primitives-status.js";
 
 export function TableMark({ className, children }: { className?: string; children: ReactNode }) {
@@ -18,8 +18,8 @@ export function TableStatus({ status, children }: { status: DsStatus; children: 
   return <span className="ds-table-status"><span aria-hidden className="ds-table-dot"><StatusDot status={status} /></span>{children}</span>;
 }
 
-export function TableDiffers() {
-  return <><EqualNot aria-hidden className="ds-table-differs" /><span className="sr-only">Differs: </span></>;
+export function TableDiffers({ children }: { children?: ReactNode }) {
+  return <span><EqualNot aria-hidden className="ds-table-differs" /><TableValue>{children}</TableValue><span className="sr-only"> (differs)</span></span>;
 }
 
 export function TableMessage({ icon, title, action }: { icon: ReactNode; title: string; action?: ReactNode }) {

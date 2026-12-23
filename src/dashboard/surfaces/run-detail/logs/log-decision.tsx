@@ -33,7 +33,7 @@ function compareRow({ label, expected, observed }: ComparisonRow) {
   return <TR key={label}>
     <TH scope="row">{label}</TH>
     <TD data-label="Request">{expected}</TD>
-    <TD data-label="UCPath" tone={differs ? "attention" : undefined}>{differs ? <span><TableDiffers />{observed || "—"}</span> : observed}</TD>
+    <TD data-label="UCPath" tone={differs ? "attention" : undefined}>{differs ? <TableDiffers>{observed}</TableDiffers> : observed}</TD>
   </TR>;
 }
 

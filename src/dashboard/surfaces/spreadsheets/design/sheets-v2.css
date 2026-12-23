@@ -23,7 +23,5 @@
 .sv2-grid tbody tr:hover > td { background: var(--ui-fill); }
 .sv2-grid tbody tr > td[data-selected] { background: var(--ui-selected); }
 
-.sv2-tag .ds-nums { font-family: var(--ds-font-sans); }
-
 .ds-menu-item.sv2-tag-item, .ds-menu-item.sv2-tag-item[data-checked] { padding-right: 8px; }
 .sv2-tag-item [data-slot="dropdown-menu-checkbox-item-indicator"] { display: none; }
