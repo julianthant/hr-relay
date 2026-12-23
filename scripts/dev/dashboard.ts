@@ -1,4 +1,4 @@
-import { LAUNCHER_STOP_MS, noteIncompleteStop, reportIncompleteStop, STOP_TIMEOUT_EXIT } from "../../src/backend/app/host/stop-limit.js";
+import { LAUNCHER_STOP_MS, noteIncompleteStop, reportIncompleteStop } from "../../src/backend/app/host/stop-limit.js";
 import { runSeededDashboard, type SeededRequest } from "./seeded.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -85,8 +85,8 @@ function launchConfig(options: DashboardLauncherOptions) {
   }
   const frontendOwnerFile = options.frontendOwnerFile ?? join(repositoryRoot, "node_modules", ".cache", "relay-dashboard", profile === "production" ? "frontend-owner" : `frontend-owner-${options.branch?.binding.folder ?? profile}`);
   const writeError = options.writeError ?? ((message: string) => { process.stderr.write(message); });
-  const marker = `${frontendOwnerFile}.${options.seeded === undefined ? mode : "seeded"}.stop-incomplete`;
-  reportIncompleteStop(marker, writeError);
+  const marker = mode === "web" ? `${frontendOwnerFile}.web.stop-incomplete` : undefined;
+  if (marker !== undefined) reportIncompleteStop(marker, message => writeError(`${message}\n`));
   return { seededEnvironment, mode, profile, copySignin, frontendOwnerFile, writeError, marker };
 }
 
@@ -170,7 +170,7 @@ class DashboardSession {
     this.forwardedSignal = signal;
     this.deadline = setTimeout(() => {
       this.result = 1;
-      noteIncompleteStop(this.config.marker, this.config.writeError);
+      if (this.config.marker !== undefined) noteIncompleteStop(this.config.marker, message => this.config.writeError(`${message}\n`));
       for (const item of this.managed) {
         if (!item.closed && item.child.exitCode === null && item.child.signalCode === null) item.child.kill("SIGKILL");
       }
@@ -200,7 +200,6 @@ class DashboardSession {
     });
     child.on("exit", (code, signal) => {
       if (this.finished) return;
-      if (name === "bff" && code === STOP_TIMEOUT_EXIT) noteIncompleteStop(this.config.marker, writeError);
       if (!this.stopping) {
         const how = signal === null ? `exit code ${String(code)}` : `signal ${signal}`;
         writeError(`\n[dashboard] ${name} stopped (${how}); stopping the rest.\n`);

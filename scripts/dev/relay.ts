@@ -1,4 +1,5 @@
-import { LAUNCHER_STOP_MS, noteIncompleteStop, reportIncompleteStop, STOP_TIMEOUT_EXIT } from "../../src/backend/app/host/stop-limit.js";
+import { createInterface } from "node:readline";
+import { INCOMPLETE_STOP_NOTICE, LAUNCHER_STOP_MS, noteIncompleteStop, reportIncompleteStop, STOP_NOTICE_FAILURE, STOP_RECORD_FAILURE } from "../../src/backend/app/host/stop-limit.js";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
@@ -98,8 +99,8 @@ class Launcher {
   private boundStop(): void {
     this.deadline ??= setTimeout(() => {
       this.failures.push(new Error("relay-stop-closure-unproved"));
-      noteIncompleteStop(join(this.directory, "stop-incomplete"), this.writeError);
       const child = this.child;
+      if (child === undefined) noteIncompleteStop(join(this.directory, "stop-incomplete"), this.writeError);
       if (child && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
       this.phase = "stopped";
       this.readiness.resolve(false);
@@ -137,8 +138,11 @@ class Launcher {
       if (this.phase === "stopped") return this.finish({ code: null, signal: null }, finish);
       this.child = spawn(process.execPath, this.options.backendArguments
         ?? [...workerExecArgv(), fileURLToPath(backendEntry(new URL("./relay-backend.js", import.meta.url)))],
-        { cwd: repositoryRoot, stdio: ["ignore", "ignore", "ignore", "ipc"], detached: process.platform === "win32", windowsHide: true });
+        { cwd: repositoryRoot, stdio: ["ignore", "ignore", "pipe", "ipc"], detached: process.platform === "win32", windowsHide: true });
       const backend = this.child;
+      if (backend.stderr) createInterface({ input: backend.stderr }).on("line", (line: string) => {
+        if (line === INCOMPLETE_STOP_NOTICE || line === STOP_NOTICE_FAILURE || line === STOP_RECORD_FAILURE) this.writeError(line);
+      });
       const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => {
         backend.once("error", error => { this.failures.push(error); });
         backend.once("close", (code, signal) => {
@@ -149,7 +153,6 @@ class Launcher {
       });
       backend.on("message", (message: unknown) => this.message(message));
       const exit = await Promise.race([closed, this.expired.promise.then(() => ({ code: null, signal: null }))]);
-      if (exit.code === STOP_TIMEOUT_EXIT) noteIncompleteStop(join(this.directory, "stop-incomplete"), this.writeError);
       await Promise.race([this.windowOpened, this.expired.promise]);
       return this.finish(exit, finish);
     } finally {
@@ -187,6 +190,8 @@ class Launcher {
     this.phase = "running";
     this.readiness.resolve(true);
     if (pending) {
+      clearTimeout(this.deadline);
+      this.deadline = undefined;
       this.stop();
       return;
     }

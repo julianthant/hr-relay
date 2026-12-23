@@ -19,7 +19,7 @@ import { WORKER_GRACEFUL_STOP_TIMEOUT_MS, WorkerPoolError } from "../../runtime/
 import { dashboardStopCauses, installProcessCrashHandlers } from "./process-crash.js";
 import { ignoreClosedStandardOutputs, onTerminalStop } from "../host/closed-terminal.js";
 
-import { BACKEND_STOP_MS, noteIncompleteStop, reportIncompleteStop, SHUTDOWN_BACKUP_WAIT_MS, STOP_TIMEOUT_EXIT } from "../host/stop-limit.js";
+import { BACKEND_STOP_MS, clearStopMarker, noteIncompleteStop, reportIncompleteStop, SHUTDOWN_BACKUP_WAIT_MS, STOP_TIMEOUT_EXIT } from "../host/stop-limit.js";
 import { hostConfigFactsOnce, backendListening, finishBackup, prepareLayout, validateBundle } from "./startup-maintenance.js";
 
 export type SecureEnvironmentEntrypoint = "cli" | "test-target-document-number";
@@ -164,14 +164,19 @@ function stopMarker(workspace: string) {
   return resolve(workspace, rebuildRuntimeIsolation.stateRoot, "logs", "stop-incomplete");
 }
 
-function dashboardStop(lock: RuntimeLifetimeLock, controller: AbortController, exit: (status: number) => never, installed: boolean) {
+function writeStopNotice(message: string): void {
+  process.stderr.write(`${message}\n`);
+}
+
+function dashboardStop(lock: RuntimeLifetimeLock, controller: AbortController, exit: (status: number) => never) {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const marker = stopMarker(applicationDataWorkspace());
   const begin = () => {
-    timer ??= setTimeout(() => {
-      try {
-        if (installed && process.send === undefined) noteIncompleteStop(stopMarker(applicationDataWorkspace()), message => process.stderr.write(message));
-        lock.terminateOwnedChildren();
-      } finally { exit(STOP_TIMEOUT_EXIT); }
+    if (timer !== undefined) return;
+    noteIncompleteStop(marker, writeStopNotice);
+    timer = setTimeout(() => {
+      try { lock.terminateOwnedChildren(); }
+      finally { exit(STOP_TIMEOUT_EXIT); }
     }, BACKEND_STOP_MS);
   };
   const dispose = onTerminalStop(() => {
@@ -180,7 +185,11 @@ function dashboardStop(lock: RuntimeLifetimeLock, controller: AbortController, e
   });
   const unregister = registerDashboardStopSignal(controller.signal, begin);
   return () => {
-    clearTimeout(timer);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+      clearStopMarker(marker, writeStopNotice);
+    }
     unregister();
     dispose();
   };
@@ -191,7 +200,7 @@ async function runRoot(args: readonly string[], dependencies: SecureEnvironmentB
 ): Promise<void> {
   const lock = await acquireRoot(args, dependencies, dashboard);
   let retain = false;
-  const stop = dashboard ? dashboardStop(lock, controller, exit, dependencies.acquireAdmission === undefined) : undefined;
+  const stop = dashboard ? dashboardStop(lock, controller, exit) : undefined;
   try { await runAdmittedEnvironmentBootstrap(args, dependencies, { lock, parentSignal: controller.signal, copySignin: dependencies.copySignin }, hostFacts); }
   catch (error) {
     const workerExitFailed = workerExitCustodyUnproved(error);
@@ -200,12 +209,14 @@ async function runRoot(args: readonly string[], dependencies: SecureEnvironmentB
       const survivors = await lock.abandonUnexitedChildren(error);
       if (survivors.length > 0) {
         process.stderr.write(`${JSON.stringify({ code: "WORKER_EXIT_UNOBSERVED", survivors })}\n`);
+        stop?.();
         return exit(1);
       }
     }
     if (dashboard && retain) {
       process.stderr.write(`${JSON.stringify({ code: "RUNTIME_CUSTODY_UNCERTAIN",
         causes: dashboardStopCauses(error) })}\n`);
+      stop?.();
       return exit(1);
     }
     throw error;
@@ -231,8 +242,8 @@ function lifetimeReaders(lifetime: RuntimeLifetime) {
   return { workerLifetime, rootLifetime };
 }
 
-export async function initializeDashboard(workspace: string, rootLifetime: () => RuntimeLifetimeLock, hostFacts: () => Promise<HostConfigFacts>) {
-  reportIncompleteStop(stopMarker(workspace), message => process.stderr.write(message));
+export async function initializeDashboard(workspace: string, rootLifetime: () => RuntimeLifetimeLock, hostFacts: () => Promise<HostConfigFacts>, stopping = false) {
+  if (!stopping) reportIncompleteStop(stopMarker(workspace), writeStopNotice);
   const { initializeRegisteredPersonStores } = await import("../composition/startup-person-stores.js");
   await initializeRegisteredPersonStores(workspace, rootLifetime(), await hostFacts());
   const { backupRegisteredPeopleAtCleanShutdown } = await import("../composition/shutdown-backup.js");
@@ -298,7 +309,7 @@ async function runAdmittedEnvironmentBootstrap(
     await prepareLayout(repoRoot, workspace, rootLifetime, hostFacts);
   }
   if (entrypoint === "cli" && entrypointArgs[0] === "dashboard" && dependencies.acquireAdmission === undefined) {
-    await initializeDashboard(workspace, rootLifetime, hostFacts);
+    await initializeDashboard(workspace, rootLifetime, hostFacts, lifetime.parentSignal.aborted);
   }
   if (isStorage(args, "cancel-queued-runs")) {
     const { runOfflineQueuedRunCancellation } = await import("../../storage/maintenance/cancel-queued-runs.js");

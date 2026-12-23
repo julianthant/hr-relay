@@ -8,20 +8,33 @@ export const BACKEND_STOP_MS = WORKER_GRACEFUL_STOP_TIMEOUT_MS + WORKER_SIGTERM_
   + WORKER_EXIT_OBSERVATION_TIMEOUT_MS + WORKER_EXIT_SETTLEMENT_TIMEOUT_MS + SHUTDOWN_BACKUP_WAIT_MS;
 export const LAUNCHER_STOP_MS = BACKEND_STOP_MS + WORKER_EXIT_OBSERVATION_TIMEOUT_MS;
 export const STOP_TIMEOUT_EXIT = 124;
+export const INCOMPLETE_STOP_NOTICE = "The last stop did not finish.";
+export const STOP_NOTICE_FAILURE = "Relay could not clear the stop notice.";
+export const STOP_RECORD_FAILURE = "Relay could not record the unfinished stop.";
 
 export function noteIncompleteStop(path: string, write: (message: string) => void): void {
   try {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     writeFileSync(path, "", { flag: "wx", mode: 0o600 });
   } catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) write("Relay could not record the unfinished stop.\n");
+    if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) write(STOP_RECORD_FAILURE);
+  }
+}
+
+export function clearStopMarker(path: string, write: (message: string) => void): void {
+  try { unlinkSync(path); }
+  catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) write(STOP_NOTICE_FAILURE);
   }
 }
 
 export function reportIncompleteStop(path: string, write: (message: string) => void): void {
-  const marker = lstatSync(path, { throwIfNoEntry: false });
-  if (marker === undefined) return;
-  if (!marker.isFile() || marker.size !== 0 || marker.nlink !== 1) throw new Error("Invalid unfinished stop record.");
-  write("The last stop did not finish.\n");
-  unlinkSync(path);
+  try {
+    if (lstatSync(path, { throwIfNoEntry: false }) === undefined) return;
+  } catch {
+    write("Relay could not check the last stop.");
+    return;
+  }
+  write(INCOMPLETE_STOP_NOTICE);
+  clearStopMarker(path, write);
 }
