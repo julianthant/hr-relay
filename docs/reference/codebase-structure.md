@@ -136,6 +136,7 @@ context in `notification-display-context.ts`. `notification-state.ts` owns notif
 Trust models use `action-write-proof.ts` for durable action proofs and
 `dry-run-receipt-expectations.ts` for receipt expectations.
 `assistant-history-import.ts` validates the older tab history before import. Under SQLite,
+`assistant-queued-turns.ts` holds the stored shape and the changes of waiting messages,
 `authority-artifact-row.ts` validates stored artifact rows, and `storage-doctor-span-health.ts`
 summarizes span and authority reconciliation.
 The dashboard runtime compatibility check and the full-suite runner share the Node floor comparison

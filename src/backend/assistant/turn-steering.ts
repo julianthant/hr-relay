@@ -13,6 +13,7 @@ import {
 import { settleJoined, type SettledTurn } from "./turn-settlement.js";
 import { asksForCheck } from "./worksheet-check-plan.js";
 import { asksToWatch } from "./plugins/watcher/index.js";
+import { joinedWorkflowRequest, type WorkflowRequest } from "./workflow-selection.js";
 import type { Assemble, HistoryFull, ToolOutcome, Tools } from "./model-turn.js";
 
 type CarriedTurn = Readonly<{
@@ -22,6 +23,7 @@ type CarriedTurn = Readonly<{
   model: string;
   authority: Parameters<AssistantAccount["revalidateAuthority"]>[0];
 }>;
+export type SelectedRun = Readonly<{ runId: string; revision: number }>;
 export type Carry = Readonly<{
   ordinal: number;
   approvalMode: NonNullable<AssistantM1Request["approvalMode"]>;
@@ -29,6 +31,8 @@ export type Carry = Readonly<{
   outcomes: ReadonlyMap<string, ToolOutcome>;
   unrecovered: ReadonlyMap<string, AssistantFailureCode>;
   startedLinks: ReadonlyMap<string, ServerReplyBinding>;
+  workflows: WorkflowRequest;
+  selectedRun: SelectedRun | undefined;
 }>;
 export type Handover = Readonly<{ settled: SettledTurn; next: ActiveTurn }>;
 
@@ -42,9 +46,13 @@ export function carriedSteps({ options, selected }: ActiveTurn, { steps, model, 
   return steps.filter(item => !("type" in item) || item.type !== "reasoning");
 }
 
+export const carriedCallIds = (carry: Carry | undefined): readonly string[] => (carry?.turns ?? []).flatMap(turn => turn.steps)
+  .flatMap(item => "type" in item && item.type === "function_call" ? [item.call_id] : []);
+
 type StoredMessage = AssistantM1ConversationView["messages"][number];
-function joinedNext({ delivery, payload: { recording } }: StoredMessage, reply: StoredMessage | undefined): boolean {
-  return delivery === "answered" && recording.kind === "accepted-turn" && recording.acceptedTurn.proposalAnswer === null
+const instructs = ({ payload: { recording } }: StoredMessage): boolean => recording.kind === "accepted-turn" && recording.acceptedTurn.proposalAnswer === null;
+function joinedNext(row: StoredMessage, reply: StoredMessage | undefined): boolean {
+  return row.delivery === "answered" && instructs(row)
     && (reply === undefined || reply.payload.parts.length > 0 && reply.payload.parts.every(part => part.kind === "session"));
 }
 
@@ -60,7 +68,9 @@ function endedEarly(messages: readonly StoredMessage[]): ReadonlySet<string> {
     if (row.role !== "operator") continue;
     const reply = replies.get(row.id);
     if (!joinedNext(row, reply)) {
-      finished = row.delivery === "answered" && !(reply !== undefined && failedAfterStart(reply));
+      const failed = reply !== undefined && failedAfterStart(reply);
+      finished = row.delivery === "answered" && !failed;
+      if (failed && instructs(row)) ended.add(row.id);
     } else if (!finished) ended.add(row.id);
   }
   return ended;
@@ -108,27 +118,30 @@ function carriedOutcomes({ ctx: { carry }, outcomes, startedCalls }: Tools): Rea
   }));
 }
 
-function carryOf(tools: Tools): Carry {
-  const { ctx, input, firstStep, unshown, authority, unrecovered, startedLinks } = tools;
+function carryOf(tools: Tools, workflows: WorkflowRequest): Carry {
+  const { ctx, reads, selectedRun, input, firstStep, unshown, authority, unrecovered, startedLinks } = tools;
   const steps = input.slice(firstStep)
     .map(item => "type" in item && item.type === "function_call_output" && unshown.has(item.call_id) ? { ...item, output: WITHDRAWN } : item);
   return {
-    ordinal: ctx.carry?.ordinal ?? ctx.acceptance.ordinal, approvalMode: ctx.approvalMode, unrecovered, startedLinks,
+    ordinal: ctx.carry?.ordinal ?? ctx.acceptance.ordinal, unrecovered, startedLinks, workflows, selectedRun,
+    approvalMode: reads.sessions?.fullAccessHeld() === true ? ctx.approvalMode : "ask",
     turns: [...ctx.carry?.turns ?? [], { messageId: ctx.messageId, text: ctx.masked, steps, model: ctx.selected.preference.slug, authority }],
     outcomes: carriedOutcomes(tools),
   };
 }
 
 export type InputRules = Readonly<{ assemble: Assemble; historyFull: HistoryFull }>;
-function assertFits(next: ActiveTurn, facts: Tools["facts"], { assemble, historyFull }: InputRules): void {
+class SeparateAnswerError extends Error {}
+function assertJoins(next: ActiveTurn, { facts, selectedRun }: Tools, { assemble, historyFull }: InputRules): void {
   const assembled = assemble(next, facts, undefined, undefined);
   if ("code" in assembled) throw new AssistantHistoryRefusal(assembled.code);
+  if (assembled.selectedRun?.runId !== selectedRun?.runId) throw new SeparateAnswerError();
   if (historyFull(assembled.input, MAX_TOOL_OUTPUT_BYTES) || assembled.input.length + MAX_MODEL_CALLS * ITEMS_PER_CALL > ASSISTANT_INPUT_ITEMS_MAX) {
     throw new AssistantHistoryRefusal("ASSISTANT_CHAT_FULL");
   }
 }
 
-type TakenIn = Readonly<{ state: "stays-waiting" }> | Readonly<{ state: "taken"; handover: Handover }>;
+type TakenIn = Readonly<{ state: "stays-waiting" | "separate" }> | Readonly<{ state: "taken"; handover: Handover }>;
 function takeIn(tools: Tools, rules: InputRules): TakenIn {
   const { ctx, sessionParts, assertAuthority, facts } = tools;
   const { state, table, atomic, history, conversationId, now } = ctx, controller = new AbortController();
@@ -140,11 +153,14 @@ function takeIn(tools: Tools, rules: InputRules): TakenIn {
       if (head === undefined) throw new AssistantHistoryRefusal("ASSISTANT_CONVERSATION_STALE");
       const { stored } = acceptTurn(state, { request: head.request, controller, signal: controller.signal, queued: head });
       if (stored === undefined || stored.check !== undefined) throw new AssistantHistoryRefusal("ASSISTANT_CONVERSATION_STALE");
-      const next = activeTurn(stored, carryOf(tools));
-      assertFits(next, facts, rules);
+      const workflows = joinedWorkflowRequest(tools, stored.masked, facts.facts);
+      if (workflows === undefined) throw new SeparateAnswerError();
+      const next = activeTurn(stored, carryOf(tools, workflows));
+      assertJoins(next, tools, rules);
       return { settled, next };
     }));
   } catch (error) {
+    if (error instanceof SeparateAnswerError) return { state: "separate" };
     if (error instanceof AssistantHistoryRefusal || toolRefusalCode(error) !== undefined) return { state: "stays-waiting" };
     throw error;
   }
@@ -157,9 +173,9 @@ export function nextMessage(tools: Tools, step: number, rules: InputRules): Hand
   if (crossCheck !== undefined) return undefined;
   const waiting = firstWaiting(ctx), steered = ctx.steered.has(ctx.conversationId);
   if (waiting.state !== "message" || !steered && step === 0 && ctx.carry === undefined) return undefined;
-  if (changesLocally(ctx.request.message) || needsOwnAnswer(ctx, waiting.message)) return steered ? { reason: "ASSISTANT_CANCELLED" } : undefined;
-  const result = takeIn(tools, rules);
-  return result.state === "taken" ? result.handover : undefined;
+  const result = changesLocally(ctx.request.message) || needsOwnAnswer(ctx, waiting.message) ? { state: "separate" as const } : takeIn(tools, rules);
+  if (result.state === "taken") return result.handover;
+  return result.state === "separate" && steered ? { reason: "ASSISTANT_CANCELLED" } : undefined;
 }
 
 type StepResult = Readonly<{ state: "interrupted" }> | Readonly<{ state: "completed"; response: AssistantInferenceResult }>;

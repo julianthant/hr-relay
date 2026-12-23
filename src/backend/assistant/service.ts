@@ -114,7 +114,8 @@ export interface AssistantM1ServiceOptions extends Omit<AssistantServiceOptions,
   readonly watchView?: ReturnType<typeof createAssistantRunWatcher>["view"];
   readonly crossCheck?: WorksheetCheckPorts;
   readonly startedRunLabel?: (run: RunRecord) => string;
-  readonly tools: () => Readonly<{ plugins: readonly AssistantPlugin[]; sessions?: Pick<ReturnType<typeof createAssistantSessionAuthorization>, "start">;
+  readonly tools: (approvalMode: ActiveTurn["approvalMode"]) => Readonly<{ plugins: readonly AssistantPlugin[];
+    sessions?: ReturnType<ReturnType<typeof createAssistantSessionAuthorization>["forTurn"]>;
     bindings(table: AssistantReferenceTable, acceptedTurn: AssistantAcceptedTurn): readonly ServerReplyBinding[] | Promise<readonly ServerReplyBinding[]> }>;
   readonly readSession?: AssistantSessionRead;
 }
@@ -127,7 +128,7 @@ function assembleInput(ctx: ActiveTurn, facts: AssistantWorkflowFacts, chosen: s
     for (const row of rows) if (ASSISTANT_ATTACHMENT_TYPES[row.mediaType].content === "text") textBytes += row.byteLength;
     return rows;
   };
-  const selectedRun = request.subjectRef === undefined ? undefined : selectedRunReference(request.subjectRef);
+  const selectedRun = request.subjectRef === undefined ? carry?.selectedRun : selectedRunReference(request.subjectRef);
   const assembled = table.assemble(() => admitted([
     { role: "developer", content: developerPrompt(facts, selectedRun === undefined ? undefined : table.issue("R", selectedRun.runId,
       options.runReferenceLabel(selectedRun.runId, selectedRun.revision), { expand: selectedRun.runId, version: selectedRun.revision }), now().slice(0, 10), { chains: options.chains !== undefined,

@@ -113,7 +113,8 @@ catalog text.
 - I connect ChatGPT in **Settings → General** and manage university setup in **Settings → Account**.
   The Assistant reads booleans, numbers and whether a setting is set. It edits an ordinary setting
   only when I name it and the change. Starts still require the workflow's readiness checks.
-- With Full access on in General settings, a turn can directly start a supported dry run.
+- With Full access on in General settings, a turn can directly start a supported dry run. After you turn it off, messages
+  you already sent ask first, even if you turn it on again.
 
 ## What it can do per workflow
 

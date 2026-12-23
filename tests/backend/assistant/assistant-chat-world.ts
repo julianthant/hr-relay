@@ -28,11 +28,13 @@ export function chatOf(w: World) {
   const rows = () => (w.storage.history.conversation(conversationId, now()) ?? assert.fail("chat missing")).messages;
   return {
     conversationId, queue, rows,
-    add(text: string, extra: Partial<Pick<AssistantM1Request, "approvalMode" | "attachments">> = {}) {
+    add(text: string, extra: Partial<Pick<AssistantM1Request, "approvalMode" | "attachments" | "subjectRef">> = {}) {
       const request = { ...w.request(conversationId, text), ...extra };
       const result = w.service().changeTurn({ operation: "enqueue", request, expectedQueueRevision: queue().revision });
       return { id: request.messageId, result };
     },
+    edit: (messageId: string, text: string) => w.service().changeTurn({ operation: "edit", conversationId, messageId, message: text,
+      expectedQueueRevision: queue().revision }),
     steer: (messageId: string) => w.service().changeTurn({ operation: "steer", conversationId, messageId }),
     remove: (messageId: string) => w.service().changeTurn({ operation: "remove", conversationId, messageId, expectedQueueRevision: queue().revision }),
     async textFile(size: number) {

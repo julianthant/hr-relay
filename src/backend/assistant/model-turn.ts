@@ -16,12 +16,12 @@ import { failurePatternReply } from "./plugins/failure-patterns/index.js";
 import { AssistantWorkflowFactsError, type AssistantWorkflowFacts } from "./plugins/workflows/facts.js";
 import { ASSISTANT_PROVIDER_EFFORTS } from "../../models/config/assistant-model-preference.js";
 import { ASSISTANT_CHAIN_TOOL } from "./chains.js";
-import { requestedWorkflows, workflowArgument, workflowQuestion } from "./workflow-selection.js";
+import { workflowArgument, workflowQuestion, workflowRequest, type WorkflowRequest } from "./workflow-selection.js";
 import { prepareSeparationsCrossCheck } from "./separations-cross-check.js";
 import type { CheckTurn } from "./check-batch.js";
 import { prepareWorksheetCheck } from "./worksheet-check.js";
 import type { AssistantM1ServiceOptions } from "./service.js";
-import { interruptible, nextMessage, type Handover, type InputRules } from "./turn-steering.js";
+import { carriedCallIds, interruptible, nextMessage, type Handover, type InputRules, type SelectedRun } from "./turn-steering.js";
 import {
   AssistantInferenceFenceError, AssistantModelChangedError, closure, MAX_MODEL_CALLS, MAX_TOOL_OUTPUT_BYTES, toolRefusalCode, proposalTurn, startedSessionsText,
   type ActiveTurn, type Turn,
@@ -48,16 +48,15 @@ function modelRefusal(reason: AssistantFailureCode, error: unknown): Turn {
 }
 
 export type Assemble = (ctx: ActiveTurn, facts: AssistantWorkflowFacts, chosen: string | undefined, prompt: string | undefined) =>
-  { code: "ASSISTANT_ATTACHMENT_TOO_LARGE" | "ASSISTANT_CHAT_FULL" } | { input: AssistantInputItem[]; selectedRun: { runId: string } | undefined };
+  { code: "ASSISTANT_ATTACHMENT_TOO_LARGE" | "ASSISTANT_CHAT_FULL" } | { input: AssistantInputItem[]; selectedRun: SelectedRun | undefined };
 type Output = AssistantInferenceResult["output"][number];
 type Call = Extract<Output, { type: "function_call" }>;
 type Message = Extract<Output, { type: "message" }>;
 export type ToolOutcome = Readonly<{ output: string; code?: AssistantFailureCode; starts?: boolean }>;
 export type HistoryFull = (input: readonly AssistantInputItem[], spareBytes?: number) => boolean;
 
-function workflowChoices(masked: string, facts: AssistantWorkflowFacts, sessionParts: AssistantReplyPart[], assertAuthority: () => void) {
-  const choices = requestedWorkflows(masked, facts.facts), chosen = choices.length === 1 ? choices[0] : undefined;
-  const ordered = /\b(?:then|followed by)\b/iu.test(masked) && !/\bor\b/iu.test(masked);
+function workflowChoices({ choices, ordered }: WorkflowRequest, facts: AssistantWorkflowFacts, sessionParts: AssistantReplyPart[], assertAuthority: () => void) {
+  const chosen = choices.length === 1 ? choices[0] : undefined;
   const question = () => new AssistantWorkflowSelectionError(workflowQuestion(choices), true);
   const clarification = (text: string): Turn => ({ modelText: text, parts: [{ kind: "text", runs: [{ kind: "plain", text }] }, ...sessionParts], assertCurrent: assertAuthority });
   const selectWorkflow = (value: string) => {
@@ -94,7 +93,7 @@ const recordLookups = (ctx: ActiveTurn, start: CheckTurn["start"]): CheckTurn["s
 function modelContext(ctx: ActiveTurn) {
   const { assertCurrent, options, request, table } = ctx;
   assertCurrent();
-  const reads = options.tools();
+  const reads = options.tools(ctx.approvalMode);
   if (reads.plugins.some(plugin => plugin.tools.some(tool => tool.kind === "session" ? reads.sessions === undefined
     : tool.kind === "proposal" ? options.proposals === undefined
       : tool.kind === "change" && (options.atomic === undefined || typeof tool.change !== "function")))) return { early: { reason: "ASSISTANT_UNAVAILABLE" } as const };
@@ -120,12 +119,12 @@ function modelTools(ctx: ActiveTurn, ready: Ready, setup: { sessionParts: Assist
   const { reads, facts, crossCheck } = ready;
   const { sessionParts, authority, assemble } = setup;
   const assertAuthority = () => { assertCurrent(); if (!options.account.revalidateAuthority(authority)) throw new AssistantModelChangedError(); };
-  const selection = workflowChoices(masked, facts, sessionParts, assertAuthority);
+  const selection = workflowChoices(ctx.carry?.workflows ?? workflowRequest(masked, facts.facts), facts, sessionParts, assertAuthority);
   const { chosen, selectWorkflow } = selection;
   const assembled = assemble(ctx, facts, chosen?.id, crossCheck?.prompt);
   if ("code" in assembled) return { code: assembled.code };
   const { input, selectedRun } = assembled, firstStep = input.length;
-  const outcomes = new Map<string, ToolOutcome>(ctx.carry?.outcomes), unshown = new Set<string>(), callIds = new Set<string>();
+  const outcomes = new Map<string, ToolOutcome>(ctx.carry?.outcomes), unshown = new Set<string>(), callIds = new Set(carriedCallIds(ctx.carry));
   const startedCalls = new Set<string>(), unrecovered = new Map<string, AssistantFailureCode>(ctx.carry?.unrecovered);
   const startedLinks = new Map<string, ServerReplyBinding>(ctx.carry?.startedLinks);
   const startSession = async (tool: AssistantSessionTool, parameters: unknown, key: string) => {
@@ -154,7 +153,7 @@ function modelTools(ctx: ActiveTurn, ready: Ready, setup: { sessionParts: Assist
   const context = { signal, references: table, actorId: options.actorId, conversationId, operatorText: masked, screen: ctx.request.screen, assertCurrent: assertAuthority,
     acceptedTurn: acceptance.acceptedTurn, editReads: new Map<string, string>(), ...(selectedRun === undefined ? {} : { selectedRunId: selectedRun.runId }),
     assertRetainedCurrent: () => { assertOwner(); modelCurrent(); if (!options.account.revalidateAuthority(authority)) throw new AssistantModelChangedError(); } };
-  return { tools: { ...ready, ...selection, ctx, sessionParts, assertAuthority, authority, input, firstStep, outcomes, unshown, callIds, startedCalls, unrecovered, startedLinks,
+  return { tools: { ...ready, ...selection, ctx, sessionParts, assertAuthority, authority, input, firstStep, selectedRun, outcomes, unshown, callIds, startedCalls, unrecovered, startedLinks,
     startSession, propose, context, get proposal() { return proposal; } } };
 }
 
@@ -337,7 +336,7 @@ function nextRequest(tools: Tools, step: number, rules: InputRules) {
 }
 
 function recordOutcome(tools: Tools, action: ReturnType<typeof readAction>, outcome: ToolOutcome): Turn | undefined {
-  tools.outcomes.set(action.key, action.starts ? { ...outcome, starts: true } : outcome);
+  if (action.cached === undefined) tools.outcomes.set(action.key, action.starts ? { ...outcome, starts: true } : outcome);
   if (action.shownInReply && outcome.code === undefined) tools.unshown.add(action.call.call_id);
   return recordOutput(tools, action.call, outcome);
 }
@@ -351,7 +350,7 @@ async function modelTurn(ctx: ActiveTurn, sessionParts: AssistantReplyPart[], ru
     const prepared = await preparedTools(ctx, sessionParts, rules.assemble);
     if (prepared.kind === "done") return prepared.done;
     tools = prepared.tools;
-    for (let step = 0; step < MAX_MODEL_CALLS;) {
+    for (let step = 0; ctx.calls.length < MAX_MODEL_CALLS;) {
       const request = nextRequest(tools, step, rules);
       if (request.kind === "done") return request.done;
       const result = await interruptible(ctx, request);

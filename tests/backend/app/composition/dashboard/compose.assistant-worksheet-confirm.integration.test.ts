@@ -51,7 +51,7 @@ function checkService({ context, clock, transport }: ServedAssistantFixture, por
     owner: () => ({ profileId: context.admission.profileBinding.profileId, epoch: context.profileEpoch }),
     history: () => context.database.authority.assistantHistory, selectedModel: () => ({ preference: MODEL, assertCurrent() {} }),
     facts: () => assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => descriptor.id === 'person-lookup')), runReferenceLabel: () => 'Lookup',
-    tools: () => ({ plugins: [sessionsPlugin()], sessions: { start }, bindings: () => [] }), crossCheck: { clock, runs: unusedRuns, ...ports } });
+    tools: () => ({ plugins: [sessionsPlugin()], sessions: { start, fullAccessHeld: () => true }, bindings: () => [] }), crossCheck: { clock, runs: unusedRuns, ...ports } });
   let service = create();
   const door: ReturnType<typeof clientDoor> = { history: async operation => service.history(operation),
     respond: request => service.respond(request, new AbortController().signal) };

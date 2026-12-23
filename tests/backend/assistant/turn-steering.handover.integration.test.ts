@@ -5,6 +5,7 @@ import { z } from "zod";
 import { AssistantChangeOutput, AssistantToolRefusal } from "../../../src/backend/assistant/plugins/plugin.js";
 import { WorkbookLibraryEntrySchema } from "../../../src/models/dashboard/workbook-library.js";
 import { completedResponseStream, partialTextStream } from "../../support/helpers/chatgpt-response-stream.js";
+import { sessionAuthorizationFixture } from "../../support/helpers/assistant-session-claims.js";
 import { EXECUTOR_EID } from "../../support/helpers/phase1f-executor-harness.js";
 import { chatOf, outputs, thinking, typed, type World } from "./assistant-chat-world.js";
 import { call, message, world, type AssistantM1Sessions } from "./assistant-service-world.js";
@@ -364,6 +365,175 @@ it.each([false, true])("keeps earlier reasoning only while the account stays the
     assert.equal(w.counts().posts, 2);
     assert.equal(outputs(w, 1).length, 1);
     assert.equal(sent(w, 1).includes("synthetic-opaque-reasoning"), !switched);
+  } finally {
+    await chat.close();
+    await w.close();
+  }
+});
+
+it.each([false, true])("starts a run once when three joined messages ask for the same start (chat full of references: %s)", async full => {
+  const w = await world(), chat = chatOf(w);
+  try {
+    const modes = countStarts(w), people = Array.from({ length: full ? 500 : 0 }, (_, index) => String(20_000_000 + index));
+    w.script.push(message("Noted"), () => {
+      chat.add("Start it again");
+      return call("start_session", START);
+    }, () => {
+      chat.add("And once more");
+      return call("start_session", START);
+    }, call("start_session", START), message("It was already started"));
+    chat.add(`Keep these ${people.slice(0, 250).join(" ")}`);
+    await chat.idle();
+    chat.add(`Start Person Lookup ${people.slice(250).join(" ")}`);
+    await chat.idle();
+    assert.equal(w.counts().posts, 5);
+    assert.equal(modes.length, 1);
+    assert.equal(outputs(w, 4).filter(output => output.includes("already-started")).length, 2);
+  } finally {
+    await chat.close();
+    await w.close();
+  }
+});
+
+it("keeps the workflow the operator named when a joined message names none", async () => {
+  const w = await world(), chat = chatOf(w);
+  try {
+    const modes = countStarts(w);
+    w.script.push(() => {
+      chat.add("Only the first person");
+      return call("read_fixture", { query: "lookup" });
+    }, call("start_session", { workflow: "separations", entries: ["4502"] }), message("Which one?"));
+    chat.add("Start Person Lookup");
+    await chat.idle();
+    assert.deepEqual(modes, []);
+    assert.match(outputs(w, 2).at(-1) ?? "", /The operator requested/u);
+  } finally {
+    await chat.close();
+    await w.close();
+  }
+});
+
+const selectedRun = () => ({ subjectRef: `run_${randomUUID()}_1` });
+it.each([
+  ["another workflow", { text: "Start Person Lookup" }, { text: "Start Separations" }],
+  ["another selected run", { text: "Why did this fail?", ...selectedRun() }, { text: "And this one?", ...selectedRun() }],
+  ["a run when none was selected", { text: "What changed?" }, { text: "Why did this fail?", ...selectedRun() }],
+])("answers a waiting message on its own when it names %s", async (_case, first, second) => {
+  const w = await world(), chat = chatOf(w);
+  const add = ({ text, ...extra }: { text: string; subjectRef?: string }) => chat.add(text, extra).id;
+  try {
+    const ids: string[] = [];
+    w.script.push(() => {
+      ids.push(add(second));
+      return call("read_fixture", { query: "lookup" });
+    }, message("First answer"), message("Second answer"));
+    ids.unshift(add(first));
+    await chat.idle();
+    assert.deepEqual(typed(w, 1), [first.text]);
+    assert.deepEqual(chat.order(), ids.flatMap(id => [["operator", id, "answered"], ["assistant", "text", "settled"]]));
+  } finally {
+    await chat.close();
+    await w.close();
+  }
+});
+
+it("keeps the selected run when a joined message selects none", async () => {
+  const w = await world(), chat = chatOf(w);
+  try {
+    w.script.push(() => {
+      chat.add("Only the last step");
+      return call("read_fixture", { query: "lookup" });
+    }, message("Both answered"));
+    chat.add("Why did this fail?", selectedRun());
+    await chat.idle();
+    assert.deepEqual(typed(w, 1), ["Why did this fail?", "Only the last step"]);
+    assert.match(sent(w, 1), /The operator has selected the run/u);
+  } finally {
+    await chat.close();
+    await w.close();
+  }
+});
+
+it("refuses a call ID of the earlier message before anything runs", async () => {
+  const w = await world(), chat = chatOf(w), callId = `call_${randomUUID()}`;
+  const repeated = (name: string, args: unknown) => completedResponseStream([{ type: "function_call", namespace: "relay", name, call_id: callId,
+    arguments: JSON.stringify(args), status: "completed" }], "gpt-6.1-sol", randomUUID(), { input_tokens: 4, output_tokens: 2, total_tokens: 6 });
+  try {
+    const modes = countStarts(w);
+    w.script.push(() => {
+      chat.add("Only the first person");
+      return repeated("read_fixture", { query: "lookup" });
+    }, repeated("start_session", START));
+    chat.add("Start Person Lookup");
+    await chat.idle();
+    assert.equal(w.counts().posts, 2);
+    assert.deepEqual(modes, []);
+  } finally {
+    await chat.close();
+    await w.close();
+  }
+});
+
+it("counts every request a repeated Steer closes toward the eight of one message", async () => {
+  const w = await world(), chat = chatOf(w), held = Array.from({ length: 8 }, thinking);
+  try {
+    const files = [await chat.textFile(30_000), await chat.textFile(30_000)];
+    w.script.push(...held.map(({ step }) => step), message("Later"), message("Later"));
+    const first = chat.add("What does this say?", { attachments: files.slice(0, 1) }).id;
+    await held[0]?.entered;
+    const next = chat.add("Compare it with this one", { attachments: files.slice(1) }).id;
+    for (const { entered } of held) {
+      await entered;
+      chat.steer(next);
+    }
+    await chat.idle();
+    const row = chat.rows().find(({ id }) => id === first);
+    assert.deepEqual([row?.delivery, row?.code], ["refused", "ASSISTANT_LIMIT"]);
+  } finally {
+    await chat.close();
+    await w.close();
+  }
+});
+
+it("never sends a joined message again that was stopped after its own start, and still names the run", async () => {
+  const w = await world(), chat = chatOf(w), held = thinking();
+  try {
+    const modes = countStarts(w), ids: string[] = [];
+    w.script.push(() => {
+      ids.push(chat.add("Then look up both people").id);
+      return call("read_fixture", { query: "lookup" });
+    }, call("start_session", START), held.step, message("Listed"));
+    chat.add("Start Person Lookup");
+    await held.entered;
+    chat.stop(ids[0] ?? assert.fail("missing message"));
+    await chat.idle();
+    chat.add("Which runs failed today?");
+    await chat.idle();
+    assert.equal(modes.length, 1);
+    assert.deepEqual(typed(w, 3), ["Which runs failed today?"]);
+    assert.match(sent(w, 3), /Started 1 read-only session/u);
+  } finally {
+    await chat.close();
+    await w.close();
+  }
+});
+
+it("asks before a start when Full access was turned off and on again during the answer", async () => {
+  const w = await world(), chat = chatOf(w), modes: string[] = [], owner = sessionAuthorizationFixture({ fullAccess: true });
+  w.offerSessions({ start: owner.authorization.start, forTurn: approvalMode => ({ ...owner.authorization.forTurn(approvalMode), start(_turn, _request, options) {
+    modes.push(options.approvalMode);
+    return Promise.resolve([w.run()]);
+  } }) });
+  try {
+    w.script.push(() => {
+      chat.add("Only the first person", { approvalMode: "full-access" });
+      owner.setFullAccess(false);
+      owner.setFullAccess(true);
+      return call("read_fixture", { query: "lookup" });
+    }, call("start_session", START), message("Started"));
+    chat.add("Start Person Lookup", { approvalMode: "full-access" });
+    await chat.idle();
+    assert.deepEqual(modes, ["ask"]);
   } finally {
     await chat.close();
     await w.close();

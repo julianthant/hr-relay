@@ -7,7 +7,7 @@ import { AssistantToolRefusal, referenceSchema, type AssistantChangeTool, type A
 import { sessionsPlugin } from "../../../src/backend/assistant/plugins/sessions/index.js";
 import { assistantWorkflowFacts } from "../../../src/backend/assistant/plugins/workflows/facts.js";
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
-import { AssistantInferenceRequestSchema, type AssistantM1RespondEnvelope } from "../../../src/models/dashboard/assistant.js";
+import { AssistantInferenceRequestSchema, type AssistantApprovalMode, type AssistantM1RespondEnvelope } from "../../../src/models/dashboard/assistant.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
 import { PersonLookupCanonicalInput } from "../../../src/models/workflows/person-lookup/input.js";
 import { parseCanonicalInputSnapshot } from "../../../src/models/workflow/canonical-input.js";
@@ -27,7 +27,10 @@ export const call = (name = "read_fixture", args: unknown = { query: "lookup" })
   namespace: "relay", name, call_id: randomUUID(), arguments: JSON.stringify(args), status: "completed" }], "gpt-6.1-sol", randomUUID(), usage);
 const Wire = AssistantInferenceRequestSchema.safeExtend({ store: z.literal(false), stream: z.literal(true), parallel_tool_calls: z.literal(false), include: z.tuple([z.literal("reasoning.encrypted_content")]) });
 type Step = string | ((body: z.infer<typeof Wire>, signal: AbortSignal | null | undefined) => string | ReadableStream<Uint8Array>);
-export type AssistantM1Sessions = NonNullable<ReturnType<AssistantM1ServiceOptions["tools"]>["sessions"]>;
+type TurnSessions = NonNullable<ReturnType<AssistantM1ServiceOptions["tools"]>["sessions"]>;
+export type AssistantM1Sessions = Pick<TurnSessions, "start"> & Readonly<{ forTurn?: (approvalMode: AssistantApprovalMode) => TurnSessions }>;
+const turnSessions = ({ start, forTurn }: AssistantM1Sessions, approvalMode: AssistantApprovalMode): TurnSessions =>
+  forTurn?.(approvalMode) ?? { start, fullAccessHeld: () => true };
 
 function scriptedProvider(account: Awaited<ReturnType<typeof chatGptFixture>>) {
   let catalogs = 0, onPost: (() => void) | undefined;
@@ -133,7 +136,7 @@ export async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFa
       return { preference, assertCurrent() { if (!current || preference.effort !== effort) throw new Error("model changed"); } };
     },
     facts: () => { facts++; return fixtureFacts ?? assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => ["person-lookup", "separations"].includes(descriptor.id))); }, runReferenceLabel: () => "Lookup",
-    tools: () => ({ plugins: [{ domain: "fixture", tools: [tool, ...(editTool === undefined ? [] : [editTool])] }, typed.owner.plugin, ...(sessionTools ? [sessionsPlugin()] : [])], ...(sessions === undefined ? {} : { sessions }), bindings(table) {
+    tools: approvalMode => ({ plugins: [{ domain: "fixture", tools: [tool, ...(editTool === undefined ? [] : [editTool])] }, typed.owner.plugin, ...(sessionTools ? [sessionsPlugin()] : [])], ...(sessions === undefined ? {} : { sessions: turnSessions(sessions, approvalMode) }), bindings(table) {
       const held = onBindings?.(), collect = () => [...tokens].map(token => assistantPersonBinding(table, token, row));
       return held === undefined ? collect() : held.then(collect);
     } }),
