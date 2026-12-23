@@ -83,9 +83,9 @@ function openedReview(events: readonly TimelineEventRecord[]): TimelineEventReco
 }
 
 describe("an answer to a parked concurrent hire on the same Relay build", () => {
-  it.each(["Saved", "recheck-write"] as const)("settles the hire once on %s after a matching read", async type => {
+  it("settles the hire once on Saved after a matching read", async () => {
     const { h, root, runId, intent, answer } = await parkedHire();
-    assert.equal(answer(type).state, "applied");
+    assert.equal(answer("Saved").state, "applied");
     const done = await h.rawExecution.execute(root, signal());
     assert.ok(done.run?.lifecycle.state === "terminal" && done.run.lifecycle.outcome === "done", JSON.stringify(done.run?.lifecycle));
     const { authority } = h.database;
@@ -93,11 +93,27 @@ describe("an answer to a parked concurrent hire on the same Relay build", () => 
     assert.ok(settled?.status === "committed");
     assert.equal(settled.generation, intent.generation);
     assert.equal(authority.writeIntents.listByRun(runId).length, 1);
-    if (type === "Saved") assert.equal(authority.writeIntents.getPublication(intent.writeIntentId)?.ledger.proofSource, "operator-attestation");
+    assert.equal(authority.writeIntents.getPublication(intent.writeIntentId)?.ledger.proofSource, "operator-attestation");
     assert.equal(hireCommits(h), 1);
     assert.deepEqual(h.i9.events, []);
     assert.ok(authority.runCheckpoints.listByRunAttempt(root.envelope.workflow, root.envelope.itemId, runId, root.envelope.attempt)
       .some(checkpoint => checkpoint.nodeId === "concurrent-hire-receipt"));
+  });
+
+  it("reads once more and keeps the hire parked on Check again", async () => {
+    const { h, root, runId, intent, answer } = await parkedHire();
+    const reads = () => h.hire.events.filter(event => event === "probe:hire").length;
+    const before = reads();
+    assert.equal(answer("recheck-write").state, "applied");
+    await h.rawExecution.execute(root, signal());
+    const held = parkedSaveOf(h.database, runId).intent;
+    assert.equal(held.currentAttemptId, intent.currentAttemptId);
+    assert.equal(held.generation, intent.generation);
+    assert.equal(held.recheck, undefined);
+    assert.equal(held.message, "Relay found a matching record in UCPath but cannot tell if this run saved it. Check UCPath, then answer again.");
+    assert.ok(reads() > before);
+    assert.equal(hireCommits(h), 1);
+    assert.deepEqual(h.i9.events, []);
   });
 });
 
