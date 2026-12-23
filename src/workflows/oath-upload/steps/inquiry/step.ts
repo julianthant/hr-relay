@@ -42,11 +42,16 @@ function refuse(): never {
 
 type ApprovedRecord = OcrApprovedSnapshot["records"][number];
 
+function dateReady(record: ApprovedRecord): boolean {
+  const [date, ...others] = record.fields.answers.filter(answer => answer.path === "signatureDate");
+  if (date === undefined || others.length > 0) return false;
+  return date.state === "read" || (date.state === "absent" && date.reason !== "illegible");
+}
+
 function signerReady(record: ApprovedRecord): boolean {
   const signed = record.fields.answers.filter(answer => answer.path === "employeeSigned");
-  const dates = record.fields.answers.filter(answer => answer.path === "signatureDate");
   return EidSchema.safeParse(record.assertedEid).success && signed.length === 1 && signed[0]?.state === "read" && signed[0].value === true
-    && dates.length === 1 && dates[0]?.state !== "unreadable";
+    && dateReady(record);
 }
 
 export function oathUploadApprovalRefusal(records: readonly ApprovedRecord[]) {
