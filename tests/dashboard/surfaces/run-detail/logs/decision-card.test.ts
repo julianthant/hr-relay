@@ -86,11 +86,20 @@ describe("DecisionCard", () => {
     assert.equal(view.querySelectorAll("button").length, 0);
   });
 
-  it("draws an inline pick without a box, puts the question after the control and hides Cancel run when the run cannot be cancelled", async () => {
+  it("draws an inline pick without a box, names its form with the question and hides Cancel run when the run cannot be cancelled", async () => {
     const view = await draw({ title: "Which Bea Morrow is this run about?", context: "UCPath found 3 people.", inline: true, children: createElement("table", { "aria-label": "Search results" }) });
     assert.equal(view.querySelector("form")?.className.includes("border"), false);
-    assert.match(view.querySelector("form")?.textContent ?? "", /^Which Bea Morrow is this run about\? UCPath found 3 people\.Confirm$/u);
+    assert.equal(view.querySelector("form")?.getAttribute("aria-label"), "Which Bea Morrow is this run about?");
+    assert.equal(view.querySelector("form")?.textContent, "UCPath found 3 people.Confirm");
     assert.equal(view.querySelector("form")?.firstElementChild?.tagName, "TABLE");
     assert.deepEqual([...view.querySelectorAll("button")].map(button => button.textContent), ["Confirm"]);
+  });
+
+  it("draws nothing between the table and the buttons of an inline pick without a context", async () => {
+    const view = await draw({ title: "Which Bea Morrow is this run about?", inline: true, onCancel: () => undefined, children: createElement("table", { "aria-label": "Search results" }) });
+    const [table, actions, ...rest] = view.querySelector("form")?.children ?? [];
+    assert.equal(table?.tagName, "TABLE");
+    assert.deepEqual([...actions?.children ?? []].map(button => button.textContent), ["Confirm", "Cancel run"]);
+    assert.equal(rest.length, 0);
   });
 });

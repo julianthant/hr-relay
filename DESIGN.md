@@ -512,9 +512,9 @@ Every manual choice or input is one `DecisionCard` (`surfaces/run-detail/logs/de
   - The icon column becomes the selection mark (an empty circle; a checked circle in the info colour when chosen), and the chosen row takes the selected surface.
   - Columns wrap between words. Department takes the spare width. When the words still do not fit, only Department, heading and cells, breaks inside a word, so names and employee IDs stay whole and the HR status stays in view at 1024 px. No value is cut off (operator decision on #795). A table that still does not fit scrolls sideways.
   - A status that needs attention (On leave) takes the warning colour.
-  - Under the card comes the question as a step line, then Confirm (primary) and Cancel run, the same buttons as every decision. Confirm stays disabled until a row is chosen.
+  - Under the card come Confirm (primary) and Cancel run, the same buttons as every decision, with no line between. The question names the form for screen readers. Only the hire review keeps one quiet line there, because its unconfirmed matches are shown nowhere else. Confirm stays disabled until a row is chosen.
 - The last row of every pick is a fill row for the operator's own value. There is no "None of these" row: typing a value selects the fill row and clears any picked row, and picking a row clears the typed value. Confirm stays disabled until a typed value is valid. A typed employee ID is asked for only here, when Relay cannot find the person. A typed employee ID is never matched against the rows: Relay looks that ID up in a run that replaces this one, and the operator confirms the person it finds.
-- A match to approve shows a Request and UCPath table. A different value is semibold in the warning colour and has a "differs" name for screen readers.
+- A match to approve shows a Request and UCPath table: no filled header, quiet column names, muted labels that start under the title, and the two values side by side in equal columns, at most 640px wide with full-width hairlines. A different value has a ≠ sign before it, is semibold in the warning colour and has a "differs" name for screen readers. A narrow log stacks the two values under their label.
 - A value to correct is the card's input, prefilled with what Relay read or typed.
 - A failure uses the same anatomy. The question is the failure title in the danger colour (the card keeps the normal border; only the title is red), and the note is the catalog sentence plus the write outcome. The action is Retry step when nothing was written. There is no Add note action.
 - When the site rejected a value Relay typed (phone, address, date, ID) and nothing was saved, the failure shows a labelled input prefilled with the rejected value and the primary "Retry with this <value>" ("Retry with this number"). It is never offered after a committed save.
@@ -634,8 +634,9 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
   checks the earlier write. Later edits stay visible as unsaved when Reload confirms the earlier write.
 - Analytics: Export sits beside the page title because it exports the whole report; the period and workflow filters stay in the toolbar. A failed export says so in a warning `Banner` above the report. Runs is the one chart, stacked bars in the Done, Failed and Needs attention status colours, under five figures that double as its legend. Each Workflows row carries a thin result bar in the same colours; Messages and Proposed actions are small neutral lines. Counts and times in one row come from the same runs.
 - Analytics refresh keeps the active refusal or the loaded Runs and Logs controls mounted during a same-authority reset. Actions that depend on the old result stay blocked until the current read settles.
-- The bell carries one blue dot while something is unread, and no number. It opens Notifications in its
-  own popover and leaves the workflow rail in place. Storage
+- The bell's outline opens at the upper right around one blue dot while something is unread, and shows no
+  number. With nothing unread the outline is closed at the same size. It opens Notifications in its own
+  popover and leaves the workflow rail in place. Storage
   notices keep their details in Notifications. Items of the same kind and subject fold into one with a count
   and the latest time. Every item names its workflow and run and shows a relative time. The unread dot
   stands before the title and the count beside it; the read toggle and Clear take the time's place on
