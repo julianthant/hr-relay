@@ -1,8 +1,8 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import type { JsonValue } from "../../../rules/validation/canonical-json.js";
 import type { RowReject } from "../../../models/intake/manifest.js";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
-import { rejectRawText, rejectReasonText } from "./intake-model.js";
+import { rejectPresentValue, rejectRawText, rejectReasonText } from "./intake-model.js";
 
 export type IntakeStep = "columns" | "rows" | "start";
 type IntakeRowStatus = "Rejected" | "Corrected" | "Excluded" | "Ready" | "Started";
@@ -15,12 +15,13 @@ export type IntakeRowLine = Readonly<{
   status: IntakeRowStatus;
   field: string;
   value: string;
+  present: string;
   reason: string;
   fix: string | undefined;
   editable: boolean;
 }>;
 
-type LineFacts = Readonly<{ key: string; field?: string; value?: string; reason?: string; fix?: string }>;
+type LineFacts = Readonly<{ key: string; status?: IntakeRowStatus; field?: string; value?: string; present?: string; reason?: string; fix?: string }>;
 
 export function intakeStep(value: string): IntakeStep {
   if (value === "columns" || value === "rows" || value === "start") return value;
@@ -86,12 +87,16 @@ function group<T extends { readonly sourceRow: number }>(rows: readonly T[]): Re
 
 function rowFacts(session: IntakeSessionWire, checked: CheckedSession) {
   const settled = new Set(checked.corrections.map(row => JSON.stringify([row.sourceRow, row.field, row.correctedValue])));
+  const unchecked = group(session.corrections.filter(row => !settled.has(JSON.stringify([row.sourceRow, row.field, row.correctedValue]))));
+  const rejects = group(checked.validation.rejected);
   return {
     session,
     unresolved: new Set<number>(checked.validation.unresolvedRows),
-    rejects: group(checked.validation.rejected),
+    rejects,
+    open: new Map([...rejects].map(([sourceRow, rows]) => [sourceRow, rows.filter(reject =>
+      !("field" in reject) || unchecked.get(sourceRow)?.some(row => row.field === reject.field) !== true)])),
     corrections: group(session.corrections),
-    unchecked: new Set<number>(session.corrections.filter(row => !settled.has(JSON.stringify([row.sourceRow, row.field, row.correctedValue]))).map(row => row.sourceRow)),
+    unchecked,
     exclusions: new Map<number, string>(session.exclusions.map(row => [row.sourceRow, row.reason])),
     started: new Map<number, string>((session.manifest?.validRows ?? []).map(row => [row.sourceRow, parsedValueText(session, row.parsedInput)])),
     labels: new Map(session.targets.map(target => [String(target.targetFieldId), target.label])),
@@ -103,7 +108,7 @@ type RowFacts = ReturnType<typeof rowFacts>;
 function rowStatus(facts: RowFacts, sourceRow: number): IntakeRowStatus {
   if (facts.exclusions.has(sourceRow)) return "Excluded";
   if (facts.started.has(sourceRow)) return "Started";
-  if (facts.unchecked.has(sourceRow)) return "Corrected";
+  if (facts.unchecked.has(sourceRow)) return facts.open.get(sourceRow)?.length ? "Rejected" : "Corrected";
   if (facts.unresolved.has(sourceRow)) return "Rejected";
   return facts.corrections.has(sourceRow) ? "Corrected" : "Ready";
 }
@@ -111,19 +116,25 @@ function rowStatus(facts: RowFacts, sourceRow: number): IntakeRowStatus {
 function rejectLine(facts: RowFacts, reject: RowReject): LineFacts {
   const label = "field" in reject ? facts.labels.get(reject.field) ?? reject.field : "";
   const fixable = reject.kind === "cell-coercion" || reject.kind === "field-schema";
-  return { key: reject.rejectId, field: label, value: rejectRawText(reject), reason: rejectReasonText(reject, label), fix: fixable ? reject.field : undefined };
+  return {
+    key: reject.rejectId, field: label, value: rejectRawText(reject), present: rejectPresentValue(reject),
+    reason: rejectReasonText(reject, label), fix: fixable ? reject.field : undefined,
+  };
+}
+
+function correctedLines(facts: RowFacts, corrections: IntakeSessionWire["corrections"] = []): readonly LineFacts[] {
+  return corrections.map(row => ({
+    key: row.field, status: "Corrected", field: facts.labels.get(row.field) ?? row.field,
+    value: row.correctedValue, present: row.correctedValue, fix: row.field,
+  }));
 }
 
 function lineFacts(facts: RowFacts, sourceRow: number, status: IntakeRowStatus): readonly LineFacts[] {
-  const rejects = facts.rejects.get(sourceRow) ?? [];
   if (status === "Excluded") return [{ key: "excluded", reason: facts.exclusions.get(sourceRow) }];
   if (status === "Started") return [{ key: "started", value: facts.started.get(sourceRow) }];
-  if (status === "Corrected") {
-    return (facts.corrections.get(sourceRow) ?? []).map(row => ({
-      key: row.field, field: facts.labels.get(row.field) ?? row.field, value: row.correctedValue, fix: row.field,
-    }));
-  }
-  return rejects.length === 0 ? [{ key: "ready" }] : rejects.map(reject => rejectLine(facts, reject));
+  if (status === "Corrected") return correctedLines(facts, facts.corrections.get(sourceRow));
+  const open = (facts.open.get(sourceRow) ?? []).map(reject => rejectLine(facts, reject));
+  return open.length === 0 ? [{ key: "ready" }] : [...open, ...correctedLines(facts, facts.unchecked.get(sourceRow))];
 }
 
 export function intakeRowLines(session: IntakeSessionWire, checked: CheckedSession, scope: "rejected" | "all"): IntakeRowLine[] {
@@ -136,8 +147,8 @@ export function intakeRowLines(session: IntakeSessionWire, checked: CheckedSessi
     const status = rowStatus(facts, sourceRow);
     const editable = !closed && facts.rejects.has(sourceRow) && status !== "Excluded";
     return lineFacts(facts, sourceRow, status).map((line, index) => ({
-      key: `${String(sourceRow)}:${line.key}`, sourceRow, first: index === 0, status, editable,
-      field: line.field ?? "", value: line.value ?? "", reason: line.reason ?? "", fix: editable ? line.fix : undefined,
+      key: `${String(sourceRow)}:${line.key}`, sourceRow, first: index === 0, status: line.status ?? status, editable,
+      field: line.field ?? "", value: line.value ?? "", present: line.present ?? "", reason: line.reason ?? "", fix: editable ? line.fix : undefined,
     }));
   });
 }
@@ -146,32 +157,5 @@ export function uncheckedChanges(session: IntakeSessionWire, checked: CheckedSes
   if (session.validation.state === "validated") return 0;
   const facts = rowFacts(session, checked);
   const excluded = new Set(checked.exclusions.map(row => row.sourceRow));
-  return new Set([...facts.unchecked, ...session.exclusions.map(row => row.sourceRow).filter(row => !excluded.has(row))]).size;
-}
-
-export type RowEditing = Readonly<{ line: string; sourceRow: number; field?: string; fieldLabel: string; text: string }>;
-export type RowDraft = ReturnType<typeof useRowDraft>;
-
-export function rowEditKey({ sourceRow, field }: Pick<RowEditing, "sourceRow" | "field">): string {
-  return field === undefined ? `exclude:${String(sourceRow)}` : `fix:${String(sourceRow)}:${field}`;
-}
-
-export function useRowDraft(session: IntakeSessionWire | undefined, checked: CheckedSession | undefined, pending: string | null) {
-  const [editing, edit] = useState<RowEditing | null>(null);
-  const openers = useRef(new Map<string, HTMLButtonElement>());
-  const open = editing === null || session === undefined
-    || (checked !== undefined && intakeRowLines(session, checked, "all").some(line => line.key === editing.line && line.editable));
-  if (!open) edit(null);
-  return {
-    editing, edit,
-    unsaved: editing !== null && editing.text.trim() !== "" && pending !== rowEditKey(editing),
-    opener: (key: string) => (node: HTMLButtonElement | null) => {
-      if (node === null) openers.current.delete(key);
-      else openers.current.set(key, node);
-    },
-    cancel: () => {
-      if (editing !== null) openers.current.get(rowEditKey(editing))?.focus();
-      edit(null);
-    },
-  };
+  return new Set([...facts.unchecked.keys(), ...session.exclusions.map(row => row.sourceRow).filter(row => !excluded.has(row))]).size;
 }

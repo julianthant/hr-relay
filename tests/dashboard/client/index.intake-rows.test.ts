@@ -186,6 +186,7 @@ it("asks before another row's Fix or Exclude discards typed text", async () => {
   assert.ok(keep);
   await press(keep);
   assert.equal(correctedValue(h.host)?.value, "10873698");
+  assert.equal(document.activeElement === correctedValue(h.host), true);
   await press(named(h.host, "Fix row 4"));
   await press(h.button("Discard changes"));
   assert.equal(h.host.querySelector("form")?.getAttribute("aria-label"), "Correct row 4 · Employee ID (EID)");

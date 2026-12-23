@@ -5,6 +5,7 @@ export type RerunRowChange = Readonly<{ key: string; change: "New" | "Changed" |
 
 export type RerunStage =
   | Readonly<{ kind: "none" }>
+  | Readonly<{ kind: "not-compared" }>
   | Readonly<{ kind: "same-plan"; createdAt: string }>
   | Readonly<{
     kind: "changed";
@@ -42,7 +43,8 @@ function changedRows(session: IntakeSessionWire, diff: ChangedDiff): readonly Re
 }
 
 export function rerunStage(session: IntakeSessionWire): RerunStage {
-  if (session.rerun === undefined || session.state === "enqueued") return { kind: "none" };
+  if (session.state === "enqueued" || session.state === "discarded") return { kind: "none" };
+  if (session.rerun === undefined) return { kind: "not-compared" };
   const { createdAt, diff } = session.rerun;
   if (diff.kind === "same-plan") return { kind: "same-plan", createdAt };
   const rowsOf = (change: RerunRowChange["change"], rows: ChangedDiff["added"]) => rows.map(row => ({

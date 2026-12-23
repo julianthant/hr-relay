@@ -6,8 +6,9 @@ import { dsFocus, dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { formatDayTime } from "../../lib/date-format.js";
 import { cn } from "../../lib/class-names.js";
 import { plural } from "../shared/status/format.js";
-import { holdStatusFocus, INTAKE_STATUS_COPY, intakeProblemView, intakeStatusAnnouncement, type CommandProblem } from "./intake-model.js";
-import { INTAKE_REVIEW_COPY, intakeReadinessBlockers, rejectionReviewLabel, startRunsLabel, type RejectionReviewEligibility } from "./intake-review-model.js";
+import { holdStatusFocus } from "./intake-focus-model.js";
+import { INTAKE_STATUS_COPY, intakeProblemView, intakeStatusAnnouncement, type CommandProblem } from "./intake-model.js";
+import { intakeBlockerLine, intakeReadinessBlockers, startRunsLabel } from "./intake-review-model.js";
 import type { IntakeStep } from "./intake-stage-model.js";
 
 type Recovery = Readonly<{ busy: boolean; waiting: boolean; onCheck: (() => void) | undefined; onReload: () => void }>;
@@ -51,19 +52,13 @@ export function IntakeCommandStatus({ problem, pending, reloading, readFailed, c
 
 type Toggle = Readonly<{ checked: boolean; onChange: (next: boolean) => void }>;
 type FooterProps = Readonly<{
-  session: IntakeSessionWire; busy: boolean; pending: string | null; review: RejectionReviewEligibility; unchecked: number;
-  choices: Readonly<{ reviewed: Toggle; confirmed: Toggle }>;
+  session: IntakeSessionWire; busy: boolean; pending: string | null; unchecked: number; confirmed: Toggle;
   actions: Readonly<{ goTo: (step: IntakeStep) => void; onValidate: () => void; onRun: () => void; onEnqueued: () => void; onClose: () => void }>;
 }>;
 
 function CheckButton({ session, busy, pending, actions }: FooterProps) {
   const blocked = session.headerRowIndex === null || (session.bindings.length === 0 && session.constants.length === 0);
   return <Button data-intake-check="" variant="primary" loading={pending === "validate"} disabled={busy || blocked} onClick={actions.onValidate}>Check rows</Button>;
-}
-
-function sentence(blockers: readonly string[]): string {
-  const text = blockers.join("; ");
-  return `${text.slice(0, 1).toUpperCase()}${text.slice(1)}`;
 }
 
 function readyText({ validation, rowCount }: IntakeSessionWire): string {
@@ -74,44 +69,37 @@ function readyText({ validation, rowCount }: IntakeSessionWire): string {
 
 function ColumnsFooter(props: FooterProps) {
   const { session, actions } = props;
-  const missing = intakeReadinessBlockers(session).filter(blocker => blocker.endsWith("has no matched column") || blocker.endsWith("header row is chosen"));
-  return <DialogFooter meta={sentence(missing) || readyText(session)}>
+  return <DialogFooter meta={intakeBlockerLine(session, "columns") || readyText(session)}>
     {session.validation.state === "none" ? <CheckButton {...props} /> : <Button variant="primary" onClick={() => actions.goTo("rows")}>Next</Button>}
   </DialogFooter>;
 }
 
 function RowsFooter(props: FooterProps) {
-  const { session, busy, review, unchecked, choices, actions } = props;
+  const { session, unchecked, actions } = props;
   const { validation } = session;
   if (validation.state === "none") {
     return <DialogFooter meta={unchecked === 0 ? readyText(session) : `${plural(unchecked, "row")} changed since the last check`}><CheckButton {...props} /></DialogFooter>;
   }
-  const blocked = validation.unresolvedRows.length > 0 || validation.validRows === 0 || (review.kind === "required" && !review.reviewed);
+  const blocked = validation.unresolvedRows.length > 0 || validation.validRows === 0;
   return <DialogFooter meta={readyText(session)}>
-    {review.kind === "required" && <Checkbox checked={review.reviewed} disabled={busy} label={rejectionReviewLabel(review.rejectedRows)}
-      onCheckedChange={next => choices.reviewed.onChange(next === true)} />}
     <Button variant="primary" disabled={blocked} onClick={() => actions.goTo("start")}>Next</Button>
   </DialogFooter>;
 }
 
-function startBlockers(session: IntakeSessionWire, review: RejectionReviewEligibility): string[] {
-  const open = intakeReadinessBlockers(session);
-  return open.length === 0 && review.kind === "required" && !review.reviewed ? [INTAKE_REVIEW_COPY.unresolvedBlocker] : open;
-}
-
-function StartFooter({ session, busy, pending, review, choices, actions }: FooterProps) {
+function StartFooter(props: FooterProps) {
+  const { session, busy, pending, confirmed, actions } = props;
   const { validation, rerun, reviewBinding } = session;
-  const { confirmed } = choices;
   if (session.reservedManifestId === undefined) return <DialogFooter meta={readyText(session)}><Button onClick={actions.onClose}>Close</Button></DialogFooter>;
-  const blockers = startBlockers(session, review);
-  const blocked = blockers.length > 0;
-  return <DialogFooter meta={sentence(blockers.filter(blocker => blocker !== INTAKE_REVIEW_COPY.uncheckedBlocker)) || readyText(session)}>
+  const meta = intakeBlockerLine(session, "start") || readyText(session);
+  if (validation.state === "none") return <DialogFooter meta={meta}><CheckButton {...props} /></DialogFooter>;
+  const blocked = intakeReadinessBlockers(session).length > 0;
+  return <DialogFooter meta={meta}>
     {reviewBinding !== undefined && <Checkbox checked={confirmed.checked} disabled={busy || blocked}
       label={rerun === undefined ? "I confirm this reviewed plan" : `I confirm the comparison with the import from ${formatDayTime(rerun.createdAt)}`}
       onCheckedChange={next => confirmed.onChange(next === true)} />}
     <Button variant="primary" icon={<Play aria-hidden className={dsIcon.md} />} loading={pending === "run"}
-      disabled={busy || validation.state === "none" || !confirmed.checked || reviewBinding === undefined || blocked} onClick={actions.onRun}>
-      {validation.state === "validated" ? startRunsLabel(validation.validRows) : "Start runs"}
+      disabled={busy || !confirmed.checked || reviewBinding === undefined || blocked} onClick={actions.onRun}>
+      {startRunsLabel(validation.validRows)}
     </Button>
   </DialogFooter>;
 }

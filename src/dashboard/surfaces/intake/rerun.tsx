@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
 import { Table, TBody, TD, TH, THead, TR } from "../../ds/ui.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
@@ -26,22 +26,28 @@ function ChangedFields({ fields }: { fields: RerunRowChange["fields"] }) {
 
 function ChangedRows({ owner, rows }: { owner: string; rows: readonly RerunRowChange[] }) {
   const page = useIntakeListPage(owner, rows);
+  const top = useRef<HTMLDivElement>(null);
+  const goToPage = (index: number) => {
+    page.goToPage(index);
+    top.current?.scrollIntoView({ block: "start" });
+  };
   return <>
-    <Table label={CHANGES_LABEL} layout="fixed">
+    <div ref={top}><Table label={CHANGES_LABEL} layout="fixed">
       <THead><TR><TH align="right" className="w-16">Row</TH><TH className="w-40">Change</TH><TH>Value</TH></TR></THead>
       <TBody>{page.items.map(row => <TR key={row.key} className="[&>td]:align-top">
         <TD align="right" className="tabular-nums">{String(row.sourceRow)}</TD>
         <TD>{row.change}</TD>
         {row.fields.length === 0 ? <TD className="truncate" title={row.value}>{row.value}</TD> : <TD><ChangedFields fields={row.fields} /></TD>}
       </TR>)}</TBody>
-    </Table>
-    <ListPager label={CHANGES_LABEL} page={page} />
+    </Table></div>
+    <ListPager label={CHANGES_LABEL} page={{ ...page, goToPage }} />
   </>;
 }
 
 export function RerunComparison({ session }: { session: IntakeSessionWire }) {
   const stage = rerunStage(session);
   if (stage.kind === "none") return null;
+  if (stage.kind === "not-compared") return <p className={cn(dsText.body, "text-[color:var(--ds-fg-muted)]")}>Not compared with earlier imports.</p>;
   const title = `Earlier import, ${formatDayTime(stage.createdAt)}`;
   if (stage.kind === "same-plan") {
     return <RunList title={title}>

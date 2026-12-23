@@ -52,9 +52,10 @@ Intake turns a roster into runs in a dialog with three steps. Its address reopen
 
 1. **Columns:** choose the sheet and header row, match columns to fields, then **Check rows**.
 2. **Rows:** **Rejected** lists each refused row with its value and reason, and **All** lists every row.
-   Fix or exclude each rejected row, check again and confirm that you read them.
-3. **Start:** review the number of runs. When Relay finds an earlier import of the same file, the step
-   shows its date and the rows that differ. Confirm, then start one run per valid row.
+   Fix or exclude each rejected row, then check again. A row stays rejected until every refused cell has a correction.
+3. **Start:** review the number of runs. When Relay finds an earlier import of the same, unedited file, the step
+   shows its date and the rows that differ. Relay does not compare a file that was edited or saved again, and
+   the step then says "Not compared with earlier imports." Confirm, then start one run per valid row.
 
 The owners are [`src/backend/workbooks/`](../../src/backend/workbooks),
 [`src/rules/spreadsheets/`](../../src/rules/spreadsheets) and

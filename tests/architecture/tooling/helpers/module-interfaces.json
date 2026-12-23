@@ -2388,13 +2388,16 @@
         "src/dashboard/surfaces/intake/intake-client.ts"
       ],
       "private": [
+        "src/dashboard/surfaces/intake/intake-focus-model.ts",
         "src/dashboard/surfaces/intake/intake-list-page-model.ts",
         "src/dashboard/surfaces/intake/intake-rerun-model.ts",
         "src/dashboard/surfaces/intake/intake-review-model.ts",
+        "src/dashboard/surfaces/intake/intake-row-draft-model.ts",
         "src/dashboard/surfaces/intake/intake-stage-model.ts"
       ],
       "privateImporters": [
         "src/dashboard/surfaces/intake/intake-rerun-model.ts",
+        "src/dashboard/surfaces/intake/intake-row-draft-model.ts",
         "src/dashboard/surfaces/intake/intake.tsx",
         "src/dashboard/surfaces/intake/manifest.tsx",
         "src/dashboard/surfaces/intake/outcome.tsx",

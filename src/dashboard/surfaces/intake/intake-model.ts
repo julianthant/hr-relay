@@ -88,41 +88,6 @@ export function intakeProblemView(problem: CommandProblem): IntakeProblemView {
   return { title, body, action, reason: "detail" in problem ? problem.detail : undefined };
 }
 
-function canRestoreFocus(element: Element | null): element is HTMLElement {
-  return element instanceof HTMLElement && element !== document.body && element.isConnected && !element.matches(":disabled");
-}
-
-function focusLost(): boolean {
-  return !canRestoreFocus(document.activeElement);
-}
-
-function checkRowsAgain(holder: HTMLElement, trigger: Element | null): Element | null {
-  const check = "[data-intake-check]";
-  return trigger?.matches(check) === true ? holder.parentElement?.querySelector(check) ?? null : null;
-}
-
-function settleFocus(holder: HTMLElement, trigger: Element | null): void {
-  if (!holder.isConnected || (document.activeElement !== holder && !focusLost())) return;
-  if (holder.querySelector("[data-intake-problem]") !== null || holder.querySelector('[role="status"]')?.textContent) {
-    if (focusLost()) holder.focus();
-    return;
-  }
-  [trigger === holder ? null : trigger, checkRowsAgain(holder, trigger)].find(canRestoreFocus)?.focus();
-  if (document.activeElement === holder || focusLost()) {
-    holder.parentElement?.querySelector<HTMLElement>('[aria-current="step"] button')?.focus();
-  }
-}
-
-export function holdStatusFocus(node: HTMLElement | null): (() => void) | undefined {
-  const holder = node?.closest<HTMLElement>("[data-intake-status]");
-  if (holder === null || holder === undefined) return undefined;
-  const trigger = document.activeElement;
-  if (focusLost()) holder.focus();
-  return () => {
-    queueMicrotask(() => settleFocus(holder, trigger));
-  };
-}
-
 export function lockReason(session: IntakeSessionWire, busy: boolean): string | undefined {
   if (session.state === "enqueued") return "This file already became runs.";
   if (session.state === "discarded") return "This session was discarded.";
@@ -154,6 +119,12 @@ export function rejectRawText(reject: RowReject): string | undefined {
   if (raw.state === "transformed") return `${String(raw.value)} (${raw.transform})`;
   if (typeof raw.value === "object" && raw.value !== null) return "A value with several parts";
   return String(raw.value) || "Empty";
+}
+
+export function rejectPresentValue(reject: RowReject): string {
+  if ((reject.kind !== "cell-coercion" && reject.kind !== "field-schema") || reject.raw.state !== "allowed") return "";
+  const { value } = reject.raw;
+  return typeof value === "object" ? "" : String(value);
 }
 
 export const REJECT_KIND_LABEL: Record<RowReject["kind"], string> = {

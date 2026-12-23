@@ -2,11 +2,12 @@ import { ListChecks } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
 import { Button, EmptyState, Input, SegmentedChoice, Table, TBody, TD, TH, THead, TR, VisuallyHidden } from "../../ds/ui.js";
-import { dsIcon, dsText } from "../../ds/theme/tokens.js";
+import { dsFocus, dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { formatTime } from "../../lib/date-format.js";
 import { cn } from "../../lib/class-names.js";
 import { useIntakeListPage, type IntakeListPageController } from "./intake-list-page-model.js";
-import { intakeRowLines, rowEditKey, type CheckedSession, type IntakeRowLine, type RowDraft, type RowEditing } from "./intake-stage-model.js";
+import { rowEditChanged, rowEditKey, type RowDraft, type RowEditing } from "./intake-row-draft-model.js";
+import { intakeRowLines, type CheckedSession, type IntakeRowLine } from "./intake-stage-model.js";
 import { correctionEditorLabel, exclusionEditorLabel, INTAKE_REVIEW_CONTROL_NAMES, INTAKE_REVIEW_COPY } from "./intake-review-model.js";
 
 export function ListPager<T>({ label, page }: { label: string; page: IntakeListPageController<T> }) {
@@ -17,7 +18,7 @@ export function ListPager<T>({ label, page }: { label: string; page: IntakeListP
     </span>
     <div role="group" aria-label={`${label} pages`} className="flex gap-[var(--ds-space-tight)]">
       <Button size="sm" variant="secondary" disabled={page.pageIndex === 0} onClick={() => page.goToPage(page.pageIndex - 1)}>Previous</Button>
-      <Button size="sm" variant="secondary" disabled={page.pageIndex === page.pageCount - 1} onClick={() => page.goToPage(page.pageIndex + 1)}>Next</Button>
+      <Button data-intake-next-page="" size="sm" variant="secondary" disabled={page.pageIndex === page.pageCount - 1} onClick={() => page.goToPage(page.pageIndex + 1)}>Next</Button>
     </div>
   </div>;
 }
@@ -27,28 +28,33 @@ type RowCommands = Readonly<{
   onExclude: (sourceRow: number, reason: string) => void;
 }>;
 type RowsLock = Readonly<{ locked: boolean; correctionLocked: boolean; pending: string | null }>;
+type LineProps = Readonly<{ line: IntakeRowLine; lock: RowsLock; opener: RowDraft["opener"]; onStart: RowDraft["start"] }>;
 
-function RowActions({ line, lock, opener, onEdit }: Readonly<{ line: IntakeRowLine; lock: RowsLock; opener: RowDraft["opener"]; onEdit: (next: RowEditing) => void }>) {
+const HELD_ACTIONS = "sticky right-0";
+const FULL_TEXT = "block w-max max-w-56 [overflow-wrap:anywhere]";
+
+function RowActions({ line, lock, opener, onStart }: LineProps) {
   const { sourceRow, fix } = line;
-  const start = (field?: string) => onEdit({ line: line.key, sourceRow, field, fieldLabel: line.field, text: "" });
+  const open = line.status === "Rejected" ? "" : undefined;
+  const start = (field: string | undefined, present: string) => onStart({ line: line.key, sourceRow, field, fieldLabel: line.field, present, text: present });
   return <span className="flex justify-end gap-[var(--ds-space-tight)]">
-    {fix !== undefined && <Button ref={opener(rowEditKey({ sourceRow, field: fix }))} size="sm" variant="outline" disabled={lock.correctionLocked}
-      aria-label={`${INTAKE_REVIEW_COPY.fixCell} row ${String(sourceRow)}, ${line.field}`} onClick={() => start(fix)}>{INTAKE_REVIEW_COPY.fixCell}</Button>}
-    {line.editable && line.first && <Button ref={opener(rowEditKey({ sourceRow }))} size="sm" variant="ghost" disabled={lock.locked}
-      aria-label={exclusionEditorLabel(sourceRow)} onClick={() => start()}>{INTAKE_REVIEW_COPY.exclude}</Button>}
+    {fix !== undefined && <Button ref={opener(rowEditKey({ sourceRow, field: fix }))} data-intake-open={open} size="sm" variant="outline" disabled={lock.correctionLocked}
+      aria-label={`${INTAKE_REVIEW_COPY.fixCell} row ${String(sourceRow)}, ${line.field}`} onClick={() => start(fix, line.present)}>{INTAKE_REVIEW_COPY.fixCell}</Button>}
+    {line.editable && line.first && <Button ref={opener(rowEditKey({ sourceRow }))} data-intake-open={fix === undefined ? open : undefined} size="sm" variant="ghost" disabled={lock.locked}
+      aria-label={exclusionEditorLabel(sourceRow)} onClick={() => start(undefined, "")}>{INTAKE_REVIEW_COPY.exclude}</Button>}
   </span>;
 }
 
-function RowLine({ line, ...actions }: Readonly<{ line: IntakeRowLine; lock: RowsLock; opener: RowDraft["opener"]; onEdit: (next: RowEditing) => void }>) {
+function RowLine({ line, shown, ...actions }: LineProps & Readonly<{ shown: boolean }>) {
   return <TR className="h-10">
     <TD align="right" className="tabular-nums">{line.first ? String(line.sourceRow) : <VisuallyHidden>{String(line.sourceRow)}</VisuallyHidden>}</TD>
     <TD className={cn(line.status === "Rejected" ? "text-[color:var(--ds-status-failed-fg)]" : "text-[color:var(--ds-fg-muted)]")}>
-      {line.first ? line.status : <VisuallyHidden>{line.status}</VisuallyHidden>}
+      {shown ? line.status : <VisuallyHidden>{line.status}</VisuallyHidden>}
     </TD>
-    <TD>{line.field}</TD>
-    <TD className="truncate text-[color:var(--ds-fg)]" title={line.value === "" ? undefined : line.value}>{line.value}</TD>
-    <TD>{line.reason}</TD>
-    <TD><RowActions line={line} {...actions} /></TD>
+    <TD><span className={FULL_TEXT}>{line.field}</span></TD>
+    <TD className="text-[color:var(--ds-fg)]"><span className={FULL_TEXT}>{line.value}</span></TD>
+    <TD><span className={FULL_TEXT}>{line.reason}</span></TD>
+    <TD className={cn(HELD_ACTIONS, "bg-ui-panel")}><RowActions line={line} {...actions} /></TD>
   </TR>;
 }
 
@@ -58,23 +64,23 @@ function RowEditor({ editing, lock, onChange, onCancel, onCorrect, onExclude }: 
   const { sourceRow, field, fieldLabel, text } = editing;
   const fixing = field !== undefined;
   const label = fixing ? INTAKE_REVIEW_COPY.correctedValue : INTAKE_REVIEW_COPY.reason;
-  const empty = text.trim() === "";
+  const unchanged = !rowEditChanged(editing);
   const save = (event: FormEvent) => {
     event.preventDefault();
-    if (lock.locked || empty) return;
+    if (lock.locked || unchanged) return;
     if (fixing) onCorrect(sourceRow, field, text);
     else onExclude(sourceRow, text.trim());
   };
   return <TR>
     <TD colSpan={2} />
     <TD colSpan={4}>
-      <form role="group" aria-label={fixing ? correctionEditorLabel(sourceRow, fieldLabel) : exclusionEditorLabel(sourceRow)}
-        className="flex items-center gap-[var(--ds-space-tight)]" onSubmit={save}>
+      <form data-intake-edit="" role="group" aria-label={fixing ? correctionEditorLabel(sourceRow, fieldLabel) : exclusionEditorLabel(sourceRow)}
+        className="flex max-w-2xl items-center gap-[var(--ds-space-tight)]" onSubmit={save}>
         <Input autoFocus autoComplete="off" required aria-label={label} placeholder={label} value={text}
           name={INTAKE_REVIEW_CONTROL_NAMES[fixing ? "correctedValue" : "exclusionReason"]}
           disabled={fixing ? lock.correctionLocked : lock.locked} onChange={event => onChange({ ...editing, text: event.currentTarget.value })} />
         <Button size="sm" variant="ghost" disabled={lock.locked} onClick={onCancel}>{INTAKE_REVIEW_COPY.cancel}</Button>
-        <Button size="sm" type="submit" variant="secondary" disabled={lock.locked || empty} loading={lock.pending === rowEditKey(editing)}>
+        <Button size="sm" type="submit" variant="secondary" disabled={lock.locked || unchanged} loading={lock.pending === rowEditKey(editing)}>
           {fixing ? INTAKE_REVIEW_COPY.save : INTAKE_REVIEW_COPY.exclude}
         </Button>
       </form>
@@ -85,18 +91,18 @@ function RowEditor({ editing, lock, onChange, onCancel, onCorrect, onExclude }: 
 function RowsTable({ owner, lines, lock, draft, onCorrect, onExclude }: RowCommands & Readonly<{
   owner: string; lines: readonly IntakeRowLine[]; lock: RowsLock; draft: RowDraft;
 }>) {
-  const { editing, edit, opener, cancel } = draft;
+  const { editing, edit, start, opener, cancel } = draft;
   const page = useIntakeListPage(owner, lines);
   return <>
-    <div className="min-h-0 overflow-y-auto">
-      <Table label={INTAKE_REVIEW_COPY.tableLabel} layout="fixed">
+    <div key={`${owner}:${String(page.pageIndex)}`} role="group" aria-label={INTAKE_REVIEW_COPY.tableLabel} tabIndex={0} className={cn("min-h-0 overflow-auto", dsFocus)}>
+      <Table label={INTAKE_REVIEW_COPY.tableLabel}>
         <THead><TR>
           {INTAKE_REVIEW_COPY.columns.map((column, index) => <TH key={column} align={index === 0 ? "right" : undefined}
-            className={["w-14", "w-24", "w-1/6", "w-1/6", undefined][index]}>{column}</TH>)}
-          <TH className="w-32"><VisuallyHidden>Actions</VisuallyHidden></TH>
+            className={index === INTAKE_REVIEW_COPY.columns.length - 1 ? "w-full" : undefined}>{column}</TH>)}
+          <TH className={cn(HELD_ACTIONS, "bg-[var(--ds-surface-2)]")}><VisuallyHidden>Actions</VisuallyHidden></TH>
         </TR></THead>
-        <TBody>{page.items.flatMap(line => [
-          <RowLine key={line.key} line={line} lock={lock} opener={opener} onEdit={edit} />,
+        <TBody>{page.items.flatMap((line, index) => [
+          <RowLine key={line.key} line={line} shown={line.first || line.status !== page.items[index - 1]?.status} lock={lock} opener={opener} onStart={start} />,
           ...(editing?.line === line.key && line.editable
             ? [<RowEditor key={`${line.key}:edit`} editing={editing} lock={lock} onChange={edit} onCancel={cancel} onCorrect={onCorrect} onExclude={onExclude} />] : []),
         ])}</TBody>

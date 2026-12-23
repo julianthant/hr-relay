@@ -110,7 +110,40 @@ const STEP = {
   start: of(CLEAN, "Start step, ready to start", { then: page => tab(page, "Start") }),
 } satisfies Record<IntakeStep, Story>;
 
+const cellReject = (sourceRow: number, field: string, value: string) => {
+  const cell = VALIDATED.validation.state === "validated" ? VALIDATED.validation.rejected.find(reject => reject.kind === "cell-coercion") : undefined;
+  if (cell === undefined) throw new Error("The validated story session has no refused cell");
+  const id = String(sourceRow * 10 + (field === "name" ? 1 : 0)).padStart(12, "0");
+  return { ...cell, sourceRow, field, rejectId: `00000000-0000-4000-8000-${id}`, raw: { ...cell.raw, value } };
+};
+const LONG_VALUE = "10-4567 (copied from the Housing Dining Hospitality roster, please confirm with the department)";
+const MANY_ROWS = intakeSession("validated", {
+  rowCount: 120, reservedManifestId: CLEAN.reservedManifestId,
+  targets: VALIDATED.targets.map(target => target.targetFieldId === "name" ? { ...target, label: "Full Name as written on the department onboarding roster" } : target),
+  validation: {
+    ...(VALIDATED.validation as object), validRows: 0, unresolvedRows: Array.from({ length: 120 }, (_, index) => index + 1), excluded: [],
+    rejected: Array.from({ length: 120 }, (_, index) => index + 1).flatMap(row => [
+      cellReject(row, "emplId", row % 3 === 0 ? LONG_VALUE : "10-4567"), ...(row % 4 === 2 ? [cellReject(row, "name", "?")] : []),
+    ]),
+  },
+});
+const manyFields = (key: "mapping" | "validated") => {
+  const session = intakeSession(key);
+  const targets = Array.from({ length: 24 }, (_, index) => ({
+    ...session.targets[0], required: true, targetFieldId: `field${String(index)}`, label: `Field ${String(index + 1)}`,
+  }));
+  return intakeSession(key, { targets, bindings: [], suggestions: [], reservedManifestId: CLEAN.reservedManifestId });
+};
+
 const ROWS = {
+  many: of(MANY_ROWS, "Many rejected rows with long values"),
+  leaving: of(MANY_ROWS, "Another row opened over typed text", { then: async page => {
+    await page.getByRole("button", { name: /^Fix row 1,/u }).click();
+    await page.getByRole("textbox", { name: "Corrected value" }).fill("10101010");
+    await page.getByRole("button", { name: /^Fix row 2, Employee/u }).click();
+  } }),
+  "many-fields": of(manyFields("mapping"), "Many required fields without a column", { then: page => tab(page, "Start") }),
+  "many-blockers": of(manyFields("validated"), "Open fields and rejected rows before Start", { then: page => tab(page, "Start") }),
   all: of(VALIDATED, "Every row", { then: page => page.getByText(/^All \d/u).click() }),
   fixing: of(VALIDATED, "A cell being corrected", { then: page => page.getByRole("button", { name: /^Fix row /u }).first().click() }),
   changed: scene("Rows corrected and excluded, not checked again", saving, VALIDATED.intakeSessionId, { then: async page => {
@@ -124,7 +157,8 @@ const ROWS = {
 };
 
 const RERUN = {
-  none: of(CLEAN, "A file never run before", { then: page => tab(page, "Start") }),
+  none: of(intakeSession("manifest"), "Runs started, nothing left to compare", { then: page => tab(page, "Start") }),
+  "not-compared": of(CLEAN, "A file not compared with earlier imports", { then: page => tab(page, "Start") }),
   "same-plan": of(intakeSession("rerun", { rerun: { ...EARLIER.rerun, diff: { kind: "same-plan" } } }), "A file run before, nothing changed", { then: page => tab(page, "Start") }),
   changed: of(CHANGED, "A file run before, columns and rows changed", { then: page => tab(page, "Start") }),
 } satisfies Record<RerunStage["kind"], Story>;

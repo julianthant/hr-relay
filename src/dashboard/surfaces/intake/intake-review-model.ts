@@ -14,7 +14,6 @@ export const INTAKE_REVIEW_COPY = Object.freeze({
   save: "Save",
   reason: "Reason",
   uncheckedBlocker: "rows not checked",
-  unresolvedBlocker: "rejected rows not read",
 });
 
 export const INTAKE_REVIEW_CONTROL_NAMES = Object.freeze({
@@ -39,58 +38,14 @@ export function exclusionEditorLabel(sourceRow: number): string {
   return `Exclude row ${reviewedSourceRow(sourceRow)}`;
 }
 
-export type RejectionReviewEligibility =
-  | Readonly<{ kind: "not-required"; rejectedRows: 0 }>
-  | Readonly<{
-    kind: "required";
-    rejectedRows: number;
-    reviewKey: string;
-    reviewed: boolean;
-  }>;
-
-export function rejectionReviewEligibility(
-  session: IntakeSessionWire,
-  reviewedKey: string | undefined,
-): RejectionReviewEligibility {
-  if (session.validation.state !== "validated") return { kind: "not-required", rejectedRows: 0 };
-
-  const rejectedRows = new Set(session.validation.rejected.map((reject) => reject.sourceRow)).size;
-  if (rejectedRows === 0) return { kind: "not-required", rejectedRows: 0 };
-
-  const reviewKey = [
-    session.intakeSessionId,
-    String(session.expectedVersion),
-    session.validation.validatedAt,
-    ...session.validation.rejected
-      .map((reject) => `${String(reject.sourceRow)}:${reject.rejectId}`)
-      .sort((left, right) => left.localeCompare(right)),
-  ].join("|");
-  return {
-    kind: "required",
-    rejectedRows,
-    reviewKey,
-    reviewed: reviewedKey === reviewKey,
-  };
-}
-
 export function useIntakeChoices(session: IntakeSessionWire | undefined) {
-  const [reviewedKey, setReviewedKey] = useState<string>();
   const [confirmedReview, setConfirmedReview] = useState<string>();
   const [dryRun, setDryRun] = useState(false);
-  const review: RejectionReviewEligibility = session === undefined ? { kind: "not-required", rejectedRows: 0 } : rejectionReviewEligibility(session, reviewedKey);
   const confirmKey = session?.reviewBinding === undefined ? undefined : `${session.reviewBinding}:${String(dryRun)}`;
   return {
-    review, dryRun, setDryRun,
-    reviewed: { checked: review.kind === "required" && review.reviewed, onChange: (next: boolean) => setReviewedKey(next && review.kind === "required" ? review.reviewKey : undefined) },
+    dryRun, setDryRun,
     confirmed: { checked: confirmKey !== undefined && confirmedReview === confirmKey, onChange: (next: boolean) => setConfirmedReview(next ? confirmKey : undefined) },
   };
-}
-
-export function rejectionReviewLabel(rejectedRows: number): string {
-  if (!Number.isInteger(rejectedRows) || rejectedRows < 1) {
-    throw new Error(`rejection review label requires a positive row count, received ${String(rejectedRows)}`);
-  }
-  return `I have read all ${String(rejectedRows)} rejected row${rejectedRows === 1 ? "" : "s"}`;
 }
 
 export function startRunsLabel(validRows: number): string {
@@ -100,15 +55,30 @@ export function startRunsLabel(validRows: number): string {
   return `Start ${String(validRows)} ${validRows === 1 ? "run" : "runs"}`;
 }
 
-export function intakeReadinessBlockers(session: IntakeSessionWire): string[] {
+function columnBlockers(session: IntakeSessionWire): string[] {
   const assigned = new Set([...session.bindings.map(row => row.targetFieldId), ...session.constants.map(row => row.targetFieldId)]);
   const missing = session.targets.filter(target => target.required && !assigned.has(target.targetFieldId));
   const blockers = missing.map(target => `${target.label} has no matched column`);
-  if (session.headerRowIndex === null) blockers.push("no header row is chosen");
-  if (session.validation.state === "none") blockers.push(INTAKE_REVIEW_COPY.uncheckedBlocker);
-  else {
-    if (session.validation.unresolvedRows.length > 0) blockers.push(`${plural(session.validation.unresolvedRows.length, "rejected row")} to fix or exclude`);
-    if (session.validation.validRows === 0) blockers.push("no valid rows");
-  }
-  return blockers;
+  return session.headerRowIndex === null ? [...blockers, "no header row is chosen"] : blockers;
+}
+
+function rowBlockers({ validation }: IntakeSessionWire): string[] {
+  if (validation.state === "none") return [];
+  const unresolved = validation.unresolvedRows.length;
+  return [...unresolved > 0 ? [`${plural(unresolved, "rejected row")} to fix or exclude`] : [], ...validation.validRows === 0 ? ["no valid rows"] : []];
+}
+
+export function intakeReadinessBlockers(session: IntakeSessionWire): string[] {
+  return [...columnBlockers(session), ...session.validation.state === "none" ? [INTAKE_REVIEW_COPY.uncheckedBlocker] : rowBlockers(session)];
+}
+
+export function intakeBlockerLine(session: IntakeSessionWire, step: "columns" | "start"): string {
+  const columns = columnBlockers(session);
+  const rows = step === "columns" ? [] : rowBlockers(session);
+  const [first = ""] = [...columns, ...rows];
+  const count = columns.length + rows.length;
+  if (count < 2) return `${first.slice(0, 1).toUpperCase()}${first.slice(1)}`;
+  if (columns.length === 0) return `${first} in Rows`;
+  if (rows.length > 0 || session.headerRowIndex === null) return `${String(count)} things to fix in Columns${rows.length > 0 ? " and Rows" : ""}`;
+  return `${String(count)} required fields have no matched column${step === "columns" ? "" : ". Match them in Columns."}`;
 }

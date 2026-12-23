@@ -941,8 +941,12 @@ than labels or column positions; Rows names each rejected field by its operator 
 Rows shows one table with a Rejected or All filter and the served reason in the row. A correction or
 exclusion clears validation, so the workspace keeps the last check it read in this view and marks the changed
 rows until the next check. It drops that check when the layout, matched columns or row count change.
+A row stays Rejected and lists each open cell until every one has a correction. After a saved Fix or Exclude, focus
+moves to the next open row, then to the next page or Check rows. Fix starts with the present value. Pressing Fix or
+Exclude elsewhere, or closing, asks before typed text is lost.
 Start shows the number of runs, and the served comparison with an earlier import by date, counts and
-rows. It states run blockers once. The steps show no fingerprint, hash, plan ID or suggestion score.
+rows. Without one it says "Not compared with earlier imports." It offers Check rows until the rows are checked. It
+states run blockers once: a single blocker in its own sentence, several as one line with their count and step. The steps show no fingerprint, hash, plan ID or suggestion score.
 
 Commands are `inspect-intake`, `confirm-intake-mapping`, `correct-intake-row`, `exclude-intake-row`,
 `validate-intake`, and `enqueue-intake-manifest`. Each binds `intakeSessionId` and `expectedVersion`.
