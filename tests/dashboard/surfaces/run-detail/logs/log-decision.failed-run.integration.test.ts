@@ -13,7 +13,7 @@ const rerunDialog = () => document.querySelector<HTMLElement>('[role="dialog"]')
 
 it("shows why a run failed and what it was doing, then Retry step starts a run that finishes", async () => {
   const relay = await world.open();
-  relay.breakUcpathSearch();
+  relay.breakUcpath();
   const failedRunId = await relay.start("person-lookup", { ...START_DIALOG_DEFAULTS, emplId: EXECUTOR_EID });
   assert.equal((await relay.settled(failedRunId)).outcome, "failed");
 
@@ -26,10 +26,10 @@ it("shows why a run failed and what it was doing, then Retry step starts a run t
   assert.match(text, /While trying to Search for person/u);
   assert.doesNotMatch(text, /Last completed|Confirm|Note/u);
   assert.deepEqual(buttonsIn(card).map(button => button.textContent), ["Retry step"]);
-  assert.equal(card.querySelector("a"), null, "no link to an earlier run");
+  assert.ok(card.querySelector("a") === null, "no link to an earlier run");
   assert.equal(relay.stored.writeIntents(), 0);
 
-  relay.repairUcpathSearch();
+  relay.repairUcpath();
   await relay.press(failureCard, /^Retry step$/u);
   await relay.waitFor(rerunDialog, "the Rerun dialog");
   await relay.press(rerunDialog, /^Next$/u);

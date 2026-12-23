@@ -9,6 +9,7 @@ import { KRONOS_DONE_BY_HAND } from "../../../../support/helpers/separations-ses
 const world = createRunJourneyWorld();
 afterEach(world.cleanup, 60_000);
 
+const failureCard = () => document.querySelector<HTMLFormElement>('[data-decision-state="failed"] form');
 const answerCard = () => document.querySelector<HTMLFormElement>('form[aria-label="Is this the right person?"]');
 const confirmDialog = () => document.querySelector<HTMLElement>('[role="alertdialog"], [role="dialog"]');
 const timeline = () => document.querySelector<HTMLElement>('nav[aria-label="Run timeline"]');
@@ -16,10 +17,22 @@ const answeredCard = () => document.querySelector<HTMLElement>('[data-answered] 
 
 async function runWaitingOnPerson() {
   const relay = await world.open();
-  const runId = await relay.start(separationsDescriptor.id, { documentNumber: COMPOSITION_DOCUMENT, operatorEmployeeId: COMPOSITION_EID }, {
+  relay.breakUcpath();
+  const failedRunId = await relay.start(separationsDescriptor.id, { documentNumber: COMPOSITION_DOCUMENT }, {
     dryRun: true, stepOmissions: [KRONOS_DONE_BY_HAND],
     selectedStepKeys: separationsDescriptor.timeline.map(step => step.key).filter(key => key !== KRONOS_DONE_BY_HAND.step),
   });
+  assert.equal((await relay.settled(failedRunId)).outcome, "failed");
+  relay.repairUcpath();
+  await relay.show(failedRunId);
+  const failed = await relay.waitFor(failureCard, "the failure card");
+  assert.ok(buttonsIn(failed).find(button => button.textContent === "Confirm")?.disabled, "an empty Employee ID cannot be sent");
+  await relay.type(failureCard, "Employee ID", ` ${COMPOSITION_EID} `);
+  await relay.press(failureCard, /^Confirm$/u);
+  await relay.waitFor(confirmDialog, "the new Employee ID to be confirmed");
+  assert.equal(relay.stored.runs().length, 1, "no run starts before the operator confirms");
+  await relay.press(confirmDialog, /^Enter EID$/u);
+  const { runId } = await relay.waitFor(() => relay.stored.runs().find(run => run.runId !== failedRunId), "the run with the typed Employee ID");
   await relay.waitingOnAnswer(runId);
   await relay.show(runId);
   const card = await relay.waitFor(answerCard, "the person to confirm");
@@ -27,7 +40,7 @@ async function runWaitingOnPerson() {
   return { ...relay, runId, card };
 }
 
-describe("a separation waiting on one person to confirm", () => {
+describe("a separation whose Employee ID the operator typed", () => {
   it("shows who UCPath found and finishes the dry run once the operator approves", async () => {
     const relay = await runWaitingOnPerson();
     const text = relay.card.textContent ?? "";

@@ -247,6 +247,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/search-workflow-definition-fixtures.ts` | search input and workflow definition builders |
 | `helpers/seeded-dashboard-world.ts` | run records, queued events and dashboard seed builders |
 | `helpers/separation-identity-packet-fixture.ts` | synthetic separation identity approval packet |
+| `helpers/separations-session-drivers.ts` | Kuali and UCPath fake sessions for one Separations run |
 | `helpers/separation-task-fixtures.ts` | separation task inputs, context and refusal fixtures |
 | `helpers/separations-composition-data.ts` | separation inputs, pending rows and scope outputs |
 | `helpers/separations-composition-fixtures.ts` | separations composition fixtures |

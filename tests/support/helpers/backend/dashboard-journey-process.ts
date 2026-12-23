@@ -64,8 +64,8 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
     child.kill("SIGINT");
     assert.deepEqual(await exited.promise, { code: 0, signal: null }, output.join(""));
   });
-  const searchFailure = join(controls, "fail-search");
+  const failure = join(controls, "fail-ucpath");
   return { origin, output: () => output.join(""), stored: storedRows(profile.path),
-    breakUcpathSearch() { writeFileSync(searchFailure, ""); },
-    repairUcpathSearch() { rmSync(searchFailure); } };
+    breakUcpath() { writeFileSync(failure, ""); },
+    repairUcpath() { rmSync(failure); } };
 }

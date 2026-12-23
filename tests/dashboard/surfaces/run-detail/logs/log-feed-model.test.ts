@@ -1,8 +1,8 @@
+// @vitest-environment jsdom
 import assert_m0 from "node:assert/strict";
 import { describe as describe_m0,it as it_m0 } from "vitest";
 import { visualLogSteps as visualLogSteps_m0 } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import { separationLogs as separationLogs_m0 } from "../../../../support/fixtures/dashboard/log-preview/log-fixture";
-// @vitest-environment jsdom
 import assert_m1 from "node:assert/strict";
 import { act as act_m1 } from "react";
 import { type Root as Root_m1 } from "react-dom/client";

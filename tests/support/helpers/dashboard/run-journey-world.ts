@@ -29,8 +29,13 @@ async function startRun(origin: string, workflowId: string, submission: Readonly
   const opened = await fetch(`${origin}/api/v1/profile/state`);
   const session = opened.headers.get("x-relay-session");
   assert.ok(session, await opened.text());
-  const post = async (route: string, body: unknown): Promise<unknown> => (await fetch(`${origin}/api/v1/${route}`, { method: "POST",
-    headers: { origin, "content-type": "application/json", "x-relay-session": session }, body: JSON.stringify(body) })).json();
+  const post = async (route: string, body: unknown): Promise<unknown> => {
+    const response = await fetch(`${origin}/api/v1/${route}`, { method: "POST",
+      headers: { origin, "content-type": "application/json", "x-relay-session": session }, body: JSON.stringify(body) });
+    const answer = await response.text();
+    assert.ok(response.ok, `${route} refused: ${answer}`);
+    return JSON.parse(answer);
+  };
   const plan = StartPlanWireSchema.parse(await post("start-plans", { workflowId, submissions: [submission], dryRun: false, ...options }));
   assert.deepEqual(plan.refused, []);
   const started = CommandResultSchema.parse(await post("commands", { commandId: randomUUID(), family: "start", type: "start-run",
@@ -48,6 +53,11 @@ export function buttonsIn(scope: ParentNode): HTMLButtonElement[] {
 
 function enabledButton(scope: ParentNode | null, name: RegExp) {
   return scope === null ? undefined : buttonsIn(scope).find(node => name.test(node.textContent ?? "") && !node.disabled);
+}
+
+function typeInto(input: HTMLInputElement, text: string) {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, text);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
 export function createRunJourneyWorld() {
@@ -70,7 +80,11 @@ export function createRunJourneyWorld() {
       const item = await waitFor(() => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(node => node.getAttribute("aria-label") === option), `the ${option} choice`);
       await act(async () => { item.click(); });
     };
-    return { ...dashboard, waitFor, press, choose,
+    const type = async (scope: () => ParentNode | null, label: string, text: string) => {
+      const input = await waitFor(() => [...scope()?.querySelectorAll("input") ?? []].find(node => node.labels?.[0]?.textContent === label), `the ${label} field`);
+      await act(async () => { typeInto(input, text); });
+    };
+    return { ...dashboard, waitFor, press, choose, type,
       start: (workflowId: string, submission: Readonly<Record<string, unknown>>, options: StartOptions = {}) => startRun(origin, workflowId, submission, options),
       waitingOnAnswer: (runId: string) => waitFor(() => dashboard.stored.runs().find(run => run.runId === runId && run.state === "parked-gate"), `run ${runId} to wait for an answer`),
       settled: (runId: string) => waitFor(() => dashboard.stored.runs().find(run => run.runId === runId && run.state === "terminal"), `run ${runId} to settle`),
