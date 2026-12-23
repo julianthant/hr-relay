@@ -62,10 +62,10 @@ const DISPOSITION_LABEL: Record<ManifestStageRow["disposition"], string> = { val
 function ManifestRow({ row }: { row: ManifestStageRow }) {
   return (
     <TR>
-      <TD numeric align="right">{String(row.sourceRow)}</TD>
+      <TD align="right">{String(row.sourceRow)}</TD>
       <TD><Badge tone={row.tone}>{DISPOSITION_LABEL[row.disposition]}</Badge></TD>
-      <TD numeric>{row.itemId === undefined ? "—" : abbreviated(row.itemId)}</TD>
-      <TD numeric>{row.inputHash === undefined ? "—" : row.inputHash.slice(0, 10)}</TD>
+      <TD>{row.itemId === undefined ? "—" : abbreviated(row.itemId)}</TD>
+      <TD>{row.inputHash === undefined ? "—" : row.inputHash.slice(0, 10)}</TD>
       <TD className="max-w-[var(--ds-w-member-detail)]">
         <div className="flex min-w-0 items-center gap-[var(--ds-space-tight)]">
           <span className="min-w-0 flex-1 truncate" title={row.parsedInput}>{row.parsedInput}</span>

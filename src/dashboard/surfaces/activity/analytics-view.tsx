@@ -2,7 +2,7 @@ import { ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight } from "lucide-rea
 import { Fragment, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import {
   BodySection, Button, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator,
-  DropdownMenuTrigger, DelayedSpinner, IconButton, PageHeading, SegmentedChoice, StatusDot, type DsStatus,
+  DropdownMenuTrigger, DelayedSpinner, IconButton, PageHeading, SegmentedChoice, StatusDot, Table, TableMark, TBody, TD, TH, THead, TR, type DsStatus,
 } from "../../ds/ui.js";
 import { dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { ChartHeading, SmallLine, StackedBars, type ChartDay } from "./analytics-charts.js";
@@ -15,7 +15,6 @@ import {
 const QUICK = [{ value: "7d", label: "7d" }, { value: "30d", label: "30d" }, { value: "90d", label: "90d" }] as const;
 type Quick = (typeof QUICK)[number]["value"];
 const quickRange = (quick: Quick, today: string): ActivityDateRange => ({ from: shiftDate(today, 1 - Number.parseInt(quick, 10)), to: today });
-const NUMBER = "!text-right tabular-nums";
 const OUTCOMES: readonly { key: "done" | "failed" | "attention"; label: string; status: DsStatus; color: string }[] = [
   { key: "done", label: "Done", status: "verifiedDone", color: "var(--ds-status-verified-done-mark)" },
   { key: "failed", label: "Failed", status: "failed", color: "var(--ds-status-failed-mark)" },
@@ -92,8 +91,8 @@ function WorkflowDetails({ row, onOpenRuns, openRunsState }: Readonly<{ row: Ana
   const details = workflowDetails(row);
   const cols = Math.max(...details.map(detail => detail.values.length));
   const unavailable = openRunsState === "unavailable";
-  return <tr data-open><td /><td colSpan={6} className="!h-auto !pl-0 !pt-1 !pb-4">
-    <dl style={{ "--usage-cols": cols + 1 } as CSSProperties}>
+  return <TR><td className="ds-table-cell rounded-none" /><TD colSpan={6} className="pt-1 pb-4 pl-0">
+    <dl className="ds-usage-details" style={{ "--usage-cols": cols + 1 } as CSSProperties}>
       {details.map(detail => <Fragment key={detail.label}>
         <dt>{detail.label}</dt>
         {detail.values.map(([name, figure]) => <dd key={name}>{name} <span className="tabular-nums">{figure}</span></dd>)}
@@ -104,7 +103,7 @@ function WorkflowDetails({ row, onOpenRuns, openRunsState }: Readonly<{ row: Ana
       aria-disabled={unavailable || undefined} iconAfter={<ArrowUpRight aria-hidden className={dsIcon.md} />}
       onKeyDown={unavailable ? preventRunActivation : undefined}
       onClick={openRunsState === "current" ? () => onOpenRuns(row.failed ? "failed" : "completed", row.id) : undefined}>Open runs</Button>}
-  </td></tr>;
+  </TD></TR>;
 }
 
 function WorkflowRow({ row, isOpen, onToggle, onOpenRuns, openRunsState }: Readonly<{
@@ -112,20 +111,20 @@ function WorkflowRow({ row, isOpen, onToggle, onOpenRuns, openRunsState }: Reado
 }>) {
   const runs = finished(row);
   return <>
-    <tr className={`cursor-pointer ${isOpen ? "!border-b-0" : ""}`} data-open={isOpen || undefined} onClick={() => onToggle(row.id)}>
-      <td className="ds-usage-chevron"><IconButton size="xs" label={`${isOpen ? "Hide" : "Show"} ${row.label} details`} aria-expanded={isOpen}
-        icon={<ChevronRight aria-hidden className={`size-5 transition-transform motion-reduce:transition-none ${isOpen ? "rotate-90" : ""}`} />}
+    <TR interactive open={isOpen} onClick={() => onToggle(row.id)}>
+      <TableMark className="[&>span]:-ml-1.5"><IconButton size="xs" label={`${isOpen ? "Hide" : "Show"} ${row.label} details`} aria-expanded={isOpen}
+        icon={<ChevronRight aria-hidden className={`size-4 transition-transform motion-reduce:transition-none ${isOpen ? "rotate-90" : ""}`} />}
         onClick={event => {
           event.stopPropagation();
           onToggle(row.id);
-        }} /></td>
-      <td className="!pl-0">{row.label}</td><td className={NUMBER}>{runs}</td>
-      <td><span aria-hidden className="flex h-1.5 gap-0.5">
-        {OUTCOMES.map(outcome => row[outcome.key] > 0 && <span key={outcome.key} className="h-full min-w-1 rounded-full"
+        }} /></TableMark>
+      <TD className="font-medium">{row.label}</TD><TD align="right">{runs}</TD>
+      <TD><span aria-hidden className="flex h-[18px] items-center gap-0.5">
+        {OUTCOMES.map(outcome => row[outcome.key] > 0 && <span key={outcome.key} className="h-1.5 min-w-1 rounded-full"
           style={{ flexGrow: row[outcome.key], flexBasis: 0, background: outcome.color }} />)}
-      </span></td>
-      <td className={NUMBER}>{share(row.done, runs)}</td><td className={`${NUMBER} ${row.failed ? "text-ui-danger" : "text-ui-muted"}`}>{row.failed}</td><td className={NUMBER}>{analyticsClock(rowTypicalSeconds(row))}</td>
-    </tr>
+      </span></TD>
+      <TD align="right">{share(row.done, runs)}</TD><TD align="right" tone={row.failed ? undefined : "quiet"} className={row.failed ? "text-ui-danger" : undefined}>{row.failed}</TD><TD align="right">{analyticsClock(rowTypicalSeconds(row))}</TD>
+    </TR>
     {isOpen && <WorkflowDetails row={row} onOpenRuns={onOpenRuns} openRunsState={openRunsState} />}
   </>;
 }
@@ -133,19 +132,14 @@ function WorkflowRow({ row, isOpen, onToggle, onOpenRuns, openRunsState }: Reado
 function WorkflowTable({ rows, open, toggle, onOpenRuns, openRunsState }: Readonly<{
   rows: readonly AnalyticsWorkflow[]; open: ReadonlySet<string>; toggle: (id: string) => void; onOpenRuns?: OpenRuns; openRunsState: OpenRunsState;
 }>) {
-  return <div className="ds-table-list-frame ds-usage-table"><table aria-label="Workflows" className="table-fixed">
-    <colgroup><col className="w-10" /><col /><col className="w-[72px]" /><col className="w-[168px]" /><col className="w-[72px]" /><col className="w-[72px]" /><col className="w-[120px]" /></colgroup>
-    <thead><tr>
-      <th scope="col" className="ds-usage-chevron"><span className="sr-only">Details</span></th>
-      <th scope="col" className="!pl-0">Workflow</th>
-      <th scope="col" className={NUMBER}>Runs</th>
-      <th scope="col">Result</th>
-      <th scope="col" className={NUMBER}>Done</th>
-      <th scope="col" className={NUMBER}>Failed</th>
-      <th scope="col" className={NUMBER}>Typical time</th>
-    </tr></thead>
-    <tbody>{rows.map(row => <WorkflowRow key={row.id} row={row} isOpen={open.has(row.id)} onToggle={toggle} onOpenRuns={onOpenRuns} openRunsState={openRunsState} />)}</tbody>
-  </table></div>;
+  return <Table label="Workflows" on="page" layout="fixed">
+    <colgroup><col className="w-9" /><col /><col className="w-[72px]" /><col className="w-[180px]" /><col className="w-[72px]" /><col className="w-[72px]" /><col className="w-[124px]" /></colgroup>
+    <THead><TR>
+      <TH className="ds-table-mark"><span className="sr-only">Details</span></TH>
+      <TH>Workflow</TH><TH align="right">Runs</TH><TH>Result</TH><TH align="right">Done</TH><TH align="right">Failed</TH><TH align="right">Typical time</TH>
+    </TR></THead>
+    <TBody>{rows.map(row => <WorkflowRow key={row.id} row={row} isOpen={open.has(row.id)} onToggle={toggle} onOpenRuns={onOpenRuns} openRunsState={openRunsState} />)}</TBody>
+  </Table>;
 }
 
 const noun = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;

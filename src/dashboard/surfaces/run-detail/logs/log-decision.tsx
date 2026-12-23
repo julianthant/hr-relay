@@ -1,10 +1,9 @@
 import { SkeletonText } from "../../shared/loading/loading.js";
 import { useState, type ReactNode } from "react";
-import { Check, EqualNot, ImageOff } from "lucide-react";
-import { Banner, FailureNotice, Table, THead, TBody, TR, TH, TD, DateInput, Field, Input, Spinner } from "../../../ds/ui.js";
+import { Check, ImageOff } from "lucide-react";
+import { Banner, FailureNotice, Table, TableDiffers, THead, TBody, TR, TH, TD, DateInput, Field, Input, Spinner } from "../../../ds/ui.js";
 import type { DecisionOptionWire, RunDecisionWire } from "../../../../models/dashboard/run-decision.js";
 import { routeToSearch } from "../../../app/navigation/url-state.js";
-import { cn } from "../../../lib/class-names.js";
 import { formatTime } from "../../../lib/date-format.js";
 import { DecisionCard, DecisionChoice, RunLink } from "./decision-card.js";
 import { answeredOutcome, decisionAnswerValid, TYPED_ROW, useServedDraft, type LogDecision, type LogDecisionAnswer } from "./log-decision-model.js";
@@ -29,24 +28,17 @@ function optionInput(option: DecisionOptionWire, answer: LogDecisionAnswer, setA
 
 type ComparisonRow = NonNullable<LogDecision["comparison"]>[number];
 
-const COMPARE_CELL = "border-ui-stroke py-2 pl-0 pr-4 align-baseline [overflow-wrap:anywhere] group-last/row:border-b-0";
-const COMPARE_HEAD = "border-ui-stroke pb-1.5 pl-0 pr-4 pt-0";
-
 function compareRow({ label, expected, observed }: ComparisonRow) {
   const differs = expected !== observed;
-  return <TR key={label} className="group/row h-auto">
-    <TH scope="row" className={COMPARE_CELL}>{label}</TH>
-    <TD data-label="Request" className={cn(COMPARE_CELL, "tabular-nums text-ui-primary")}>{expected}</TD>
-    <TD data-label="UCPath" className={cn(COMPARE_CELL, "relative pl-6 pr-0 tabular-nums", differs ? "font-semibold text-ui-warning" : "text-ui-primary")}>
-      {differs && <EqualNot aria-hidden className="log-compare-mark" />}{observed}{differs && <span className="sr-only"> (differs)</span>}
-    </TD>
+  return <TR key={label}>
+    <TH scope="row">{label}</TH>
+    <TD data-label="Request">{expected}</TD>
+    <TD data-label="UCPath" tone={differs ? "attention" : undefined}>{differs ? <span><TableDiffers />{observed || "—"}</span> : observed}</TD>
   </TR>;
 }
 
-const compare = (rows: readonly ComparisonRow[]) => <Table label="Request and UCPath values" layout="fixed" className="log-compare">
-  <THead className="static bg-transparent"><TR className="h-auto">
-    <TH className={cn(COMPARE_HEAD, "w-28")}><span className="sr-only">Field</span></TH><TH className={COMPARE_HEAD}>Request</TH><TH className={cn(COMPARE_HEAD, "pl-6 pr-0")}>UCPath</TH>
-  </TR></THead>
+const compare = (rows: readonly ComparisonRow[]) => <Table label="Request and UCPath values" kind="compare" on="panel" density="tight">
+  <THead><TR><TH><span className="sr-only">Field</span></TH><TH>Request</TH><TH>UCPath</TH></TR></THead>
   <TBody>{rows.map(compareRow)}</TBody>
 </Table>;
 

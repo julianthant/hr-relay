@@ -55,7 +55,7 @@ function RejectRow({ reject, locked, correctionLocked, labelOf, opener, onEdit }
   );
   return (
     <TR>
-      <TD numeric align="right">{String(sourceRow)}</TD>
+      <TD align="right">{String(sourceRow)}</TD>
       <TD>
         <Badge tone={reject.kind === "duplicate-identity" || reject.kind === "cross-field" ? "warning" : "danger"}>
           {REJECT_KIND_LABEL[reject.kind]}

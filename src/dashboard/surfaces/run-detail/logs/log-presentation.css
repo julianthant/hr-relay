@@ -80,20 +80,6 @@
 .log-capture--unavailable figcaption { border-top-style: dashed; color: var(--ui-muted); }
 .log-capture-missing { display: flex; height: 152px; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--ui-muted); font-size: var(--text-body); }
 
-.log-compare { max-width: 640px; }
-.log-compare th { font-size: var(--text-body); line-height: var(--text-body--line-height); font-weight: 400; color: var(--ui-muted); }
-.log-compare-mark { position: absolute; top: 11px; left: 4px; width: 12px; height: 12px; }
-@container (max-width: 448px) {
-  .log-compare thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .log-compare, .log-compare tbody { display: block; }
-  .log-compare tr { display: block; padding: 8px 0; border-bottom: 1px solid var(--ui-stroke); }
-  .log-compare tbody tr:first-child { padding-top: 0; }
-  .log-compare tr:last-child { border-bottom: 0; }
-  .log-compare th { display: block; padding: 0 0 2px; border-bottom: 0; font-weight: 500; color: var(--ui-primary); }
-  .log-compare td { display: grid; grid-template-columns: 72px minmax(0, 1fr); padding: 0; border-bottom: 0; }
-  .log-compare td::before { content: attr(data-label); color: var(--ui-muted); font-weight: 400; }
-  .log-compare-mark { top: 3px; left: 52px; }
-}
 
 ::highlight(log-match) { background-color: color-mix(in srgb, var(--ui-warning) 28%, transparent); color: var(--ui-warning); }
 ::highlight(log-match-current) { background-color: var(--ui-info); color: var(--ui-canvas); }

@@ -77,9 +77,9 @@ function ChangedInputRows({
           <TBody>
             {page.items.map((change) => (
               <TR key={change.itemId}>
-                <TD numeric>{abbreviated(change.itemId)}</TD>
-                <TD numeric>{abbreviated(change.beforeInputHash)}</TD>
-                <TD numeric>{abbreviated(change.afterInputHash)}</TD>
+                <TD>{abbreviated(change.itemId)}</TD>
+                <TD>{abbreviated(change.beforeInputHash)}</TD>
+                <TD>{abbreviated(change.afterInputHash)}</TD>
                 <TD>
                   <IdentifierPopover
                     label={`Show full changed input evidence for item ${abbreviated(change.itemId)}`}

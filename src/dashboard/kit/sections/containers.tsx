@@ -62,7 +62,7 @@ function QueuePanel() {
                 <TD>
                   <StatusPill status={row.status} size="sm" />
                 </TD>
-                <TD align="right" numeric>
+                <TD align="right">
                   {row.age ?? "—"}
                 </TD>
               </TR>

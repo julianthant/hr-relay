@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { ArrowRight, ChevronDown, ChevronUp } from "lucide-react";
-import { BareButton } from "../../ds/ui.js";
+import { BareButton, Table, TBody, TD, TH, THead, TR } from "../../ds/ui.js";
 import { dsFocus, dsIcon, dsMotion, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { UNAVAILABLE_WORKFLOW_LABEL, type QueueRecordMember } from "../../../models/dashboard/projection.js";
@@ -28,11 +28,11 @@ function MemberWell({
   footer?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col overflow-hidden rounded-[var(--ds-radius-sm)] border border-[color:var(--ds-border)] bg-[var(--ds-surface-1)]">
+    <div className="flex flex-col">
       {header}
       <div
         className={cn(
-          "min-h-0 overflow-y-auto",
+          "-mx-2 min-h-0 overflow-y-auto px-2",
           open ? "max-h-[var(--ds-h-queue-member-well-open)]" : "max-h-[var(--ds-h-queue-member-well)]",
         )}
       >
@@ -53,28 +53,26 @@ function MemberLine({ line, workflowLabel, selectedRunId, selected, onSelect, on
   onOpenMember?: QueueHandlers["onOpenMember"];
 }) {
   const view = queueMemberPresentation(line, selectedRunId, workflowLabel);
-  const Icon = view.icon;
   const record = line.kind === "record" && line.member.kind === "record" ? line.member : undefined;
-  return <tr data-demo-row-id={view.key}
+  return <TR data-demo-row-id={view.key}
     data-queue-record-id={record?.record.recordId}
     title={`${view.title} — ${view.statusAccessibleLabel.toLowerCase()}`}
+    interactive selected={selected}
     onClick={onSelect === undefined ? undefined : event => { event.stopPropagation(); onSelect(); }}
-    className={cn(dsText.body, dsMotion.fast, "h-[var(--ds-h-queue-member-line)] cursor-pointer hover:bg-[var(--ds-surface-3)]", selected && "bg-[var(--ds-surface-selected)]")}
   >
-    <td className="max-w-0 border-b border-[color:var(--ds-border-subtle)] px-[var(--ds-space-base)] py-[var(--ds-space-tight)]">
-      <div className="flex min-w-0 items-center gap-[var(--ds-space-snug)]">
-        <Icon aria-hidden className={view.iconClass} />
+    <TD className="max-w-0 py-1">
+      <div className="flex min-h-6 min-w-0 items-center gap-[var(--ds-space-snug)]">
         <CutTitleButton type="button" fullTitle={view.title} title={view.buttonTitle} disabled={onSelect === undefined}
           aria-label={view.accessibleName} aria-pressed={selected} onClick={event => { event.stopPropagation(); onSelect?.(); }}
-          className={cn("min-w-0 truncate text-left text-[color:var(--ds-fg)]", dsFocus)}
+          className={cn("min-w-0 truncate text-left font-medium text-[color:var(--ds-fg)]", dsFocus)}
         >{view.title}</CutTitleButton>
         {view.native !== undefined && view.native.item.attempts.length > 1 && <QueueAttemptSelector title={view.title}
           surface={view.native.surface} item={view.native.item} selectedRunId={String(view.native.surface.runId)} onSelect={onSelectRun} />}
       </div>
       {view.native !== undefined && <StartedByLine surface={view.native.surface} className="block" />}
-    </td>
+    </TD>
     <MemberStatusCell view={view} record={record} onOpenMember={onOpenMember} />
-  </tr>;
+  </TR>;
 }
 
 type RecordMember = Extract<QueueRecordMember, { kind: "record" }>;
@@ -83,12 +81,15 @@ type MemberView = ReturnType<typeof queueMemberPresentation>;
 function MemberStatusCell({ view, record, onOpenMember }: {
   view: MemberView; record?: RecordMember; onOpenMember?: QueueHandlers["onOpenMember"];
 }) {
-  return <td className={cn(dsText.meta, "w-px whitespace-nowrap border-b border-[color:var(--ds-border-subtle)] px-[var(--ds-space-base)] py-[var(--ds-space-tight)] text-right", view.tone)}>
-    {record?.filing === undefined || onOpenMember === undefined
-      ? <span aria-label={view.statusAccessibleLabel}>{view.statusLabel}</span>
-      : <FilingStatus view={view} record={record} filing={record.filing} onOpenMember={onOpenMember} />}
-    {view.native?.surface.workflowUnavailable === true && <span className="ml-2">{UNAVAILABLE_WORKFLOW_LABEL}</span>}
-  </td>;
+  const Icon = view.icon;
+  return <TD className="w-px py-1 whitespace-nowrap">
+    <span className={cn("ds-table-status h-6", view.tone)}><Icon aria-hidden className={view.iconClass} />
+      {record?.filing === undefined || onOpenMember === undefined
+        ? <span aria-label={view.statusAccessibleLabel}>{view.statusLabel}</span>
+        : <FilingStatus view={view} record={record} filing={record.filing} onOpenMember={onOpenMember} />}
+      {view.native?.surface.workflowUnavailable === true && <span>{UNAVAILABLE_WORKFLOW_LABEL}</span>}
+    </span>
+  </TD>;
 }
 
 function FilingStatus({ view, record, filing, onOpenMember }: {
@@ -131,15 +132,15 @@ function ItemMemberLine({ line, workflowLabel, state, handlers }: RowsProps & Re
     <MemberLine line={line} workflowLabel={workflowLabel} selectedRunId={state.selectedRunId} selected={selected}
       onSelect={() => handlers.onSelect(String(visible.runId))}
       onSelectRun={handlers.onSelect} />
-    {visible.linkedRuns.length > 0 && <tr><td colSpan={2}><div className="flex flex-wrap gap-2 px-3 py-2">
+    {visible.linkedRuns.length > 0 && <TR><TD colSpan={2}><div className="flex flex-wrap gap-2">
       {visible.linkedRuns.map(link => <LinkedRunChip key={link.runId} view={linkedRunPresentation(link)} onOpen={() => handlers.onOpenLinked?.(link)} />)}
-    </div></td></tr>}
+    </div></TD></TR>}
   </>;
 }
 
 function MemberRows({ ordered, ...rows }: RowsProps & Readonly<{ ordered: readonly QueueMemberLine[] }>) {
   return <>
-    {ordered.length === 0 && <tr><td colSpan={2} className={cn(dsText.body, "px-[var(--ds-space-base)] py-[var(--ds-space-cozy)] text-[color:var(--ds-fg-muted)]")}>Members not loaded</td></tr>}
+    {ordered.length === 0 && <TR><TD colSpan={2} tone="quiet">Members not loaded</TD></TR>}
     {ordered.map(line => line.kind === "record" ? <RecordMemberLine key={line.key} line={line} {...rows} /> : <ItemMemberLine key={line.key} line={line} {...rows} />)}
   </>;
 }
@@ -162,7 +163,7 @@ function WellFooter({ surface, itemKey, wellOpen, canExpand, canOpenRoster, hand
   const canToggle = canExpand && onToggleWell !== undefined;
   if (!canToggle && !canOpenRoster) return null;
   return <div className={cn(
-    "grid shrink-0 border-t border-[color:var(--ds-border-subtle)] bg-[var(--ds-surface-2)]",
+    "grid shrink-0 border-t border-[color:var(--ds-border-subtle)]",
     canExpand && canOpenRoster ? "grid-cols-2" : "grid-cols-1",
     "[&>button]:h-[var(--ds-h-member-line)] [&>button]:w-full [&>button]:justify-center",
     "[&>button+button]:border-l [&>button+button]:border-[color:var(--ds-border-subtle)]",
@@ -215,17 +216,10 @@ export function GroupMemberList({
       header={<WellHeader batch={batch} loaded={ordered.length} total={rollup.total} />}
       footer={<WellFooter surface={surface} itemKey={itemKey} wellOpen={wellOpen} canExpand={canExpand} canOpenRoster={canOpenRoster} handlers={handlers} />}
     >
-      <table aria-label={`Members of ${title}`} className="w-full border-collapse text-left [&_tbody>tr:last-child>td]:border-b-0">
-        <thead className="sticky top-0 bg-[var(--ds-surface-2)]">
-          <tr className={cn(dsText.meta, "h-[var(--ds-h-queue-member-head)] text-[color:var(--ds-fg-secondary)]")}>
-            <th scope="col" className="border-b border-[color:var(--ds-border-subtle)] px-[var(--ds-space-base)] py-[var(--ds-space-snug)] font-medium">Name</th>
-            <th scope="col" className="border-b border-[color:var(--ds-border-subtle)] px-[var(--ds-space-base)] py-[var(--ds-space-snug)] text-right font-medium">Status</th>
-          </tr>
-        </thead>
-        <tbody>
-          <MemberRows ordered={ordered} workflowLabel={workflowLabel} state={state} handlers={handlers} />
-        </tbody>
-      </table>
+      <Table label={`Members of ${title}`} on="panel" density="tight">
+        <THead><TR><TH>Name</TH><TH>Status</TH></TR></THead>
+        <TBody><MemberRows ordered={ordered} workflowLabel={workflowLabel} state={state} handlers={handlers} /></TBody>
+      </Table>
     </MemberWell>
   );
 }
