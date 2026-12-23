@@ -112,6 +112,10 @@ it.each([
   assert.equal(view.row(0).querySelector(".notice-title")?.textContent, "Result unconfirmed");
   assert.equal(view.row(0).querySelector(".notice-detail")?.textContent, "1 run");
   assert.ok(view.row(0).querySelector('button[aria-label="Erase"]') === null);
+  const readAll = document.querySelector<HTMLButtonElement>('button[aria-label="Mark all read"]');
+  assert(readAll);
+  await act(async () => readAll.click());
+  assert.deepEqual(view.calls, ["read-all"]);
   await view.rerender(withCommandNotices(inbox, [{ ...recovery, read: true }]));
   assert.deepEqual(view.groups(), [["Needs you", ["command:k"]]]);
   assert(view.host.querySelector('button[aria-label="Notifications, 0 unread"]'));
@@ -185,7 +189,8 @@ it("shows history without Erase or bell count even when it matches a native noti
   assert.deepEqual(view.groups(), [["Needs you", [localId]], ["History", [archivedId]]]);
   assert.ok(view.row(1).querySelector(".notice-action") === null);
   await act(async () => view.row(1).querySelector<HTMLButtonElement>("button.notice-main")?.click());
-  assert.deepEqual(view.calls, [`open:${archivedId}`]);
+  await act(async () => view.row(0).querySelector<HTMLButtonElement>("button.notice-main")?.click());
+  assert.deepEqual(view.calls, [`open:${archivedId}`, `open:${localId}`]);
 });
 
 it("says a deleted run was deleted on its own row, which opens nothing and has no Dismiss", async () => {

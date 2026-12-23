@@ -5,7 +5,7 @@ export type NoticeRowView = Readonly<{ key: string; items: readonly Notification
 export type NoticeSection = Readonly<{ label: string; rows: readonly NoticeRowView[] }>;
 
 const BARE_ID = /^\d+$/u;
-const LAST_FIRST = /^([^,]+), ([^,]+)$/u;
+const LAST_FIRST = /^([^,·]+), ([^,·]+?)(?= · |$)/u;
 
 export function personName({ kind, subject }: NotificationItem): string {
   if (kind === "storage") return "";

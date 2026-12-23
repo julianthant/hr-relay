@@ -43,7 +43,7 @@ export const ERROR = WireErrorSchema.parse({ state: "error", code: "DASHBOARD_RE
 
 type NotificationCommand = ReturnType<typeof NotificationCommandRequestSchema.parse>;
 type MembersTarget = Extract<NotificationCommand["target"], { members: unknown }>;
-type ListedNotification = Extract<NotificationWire, { kind: "notification" }>;
+type ListedNotification = Exclude<NotificationWire, { kind: "backfill-gap" }>;
 type DayState = DashboardCommandBinding["authority"]["dayState"];
 
 interface FixtureServer {
@@ -117,18 +117,19 @@ function stateAfter(type: NotificationCommand["type"], item: ListedNotification)
 }
 
 function changedRow(type: NotificationCommand["type"], item: ListedNotification): NotificationWire {
-  return NotificationWireSchema.parse({ ...item, revision: item.revision + 1, readState: readStateAfter(type, item), state: stateAfter(type, item),
+  const state = stateAfter(type, item);
+  return NotificationWireSchema.parse({ ...item, revision: item.revision + 1, readState: readStateAfter(type, item), state, ...(item.kind === "command" ? { priority: state === "unread" } : {}),
     snoozedUntil: type === "notification-snooze" ? "2026-08-03T18:00:00.000Z" : undefined });
 }
 
 function changeReply(server: FixtureServer, command: NotificationCommand): Response {
   const target = command.target;
-  const affected = server.rows.filter(item => item.kind === "notification" && ("members" in target ? target.members.some(member => member.notificationId === item.notificationId) && item.readState === "unread" : item.notificationId === target.notificationId));
-  server.rows = server.rows.map(item => item.kind !== "notification" || !affected.some(row => row.notificationId === item.notificationId) ? item : changedRow(command.type, item));
+  const affected = server.rows.filter(item => item.kind !== "backfill-gap" && ("members" in target ? target.members.some(member => member.notificationId === item.notificationId) && item.readState === "unread" : item.notificationId === target.notificationId));
+  server.rows = server.rows.map(item => item.kind === "backfill-gap" || !affected.some(row => row.notificationId === item.notificationId) ? item : changedRow(command.type, item));
   if (server.lose) { server.lose = false; throw new Error("response lost after commit"); }
   return Response.json({ state: "applied", commandId: command.commandId, affectedTargets: affected.map(row => ({ family: "notification", notificationId: row.notificationId })),
     ...(affected.length === 0 ? { noChange: "no-matching-notifications" } : {}),
-    notificationReceipt: { actorId: target.actorId, changes: affected.flatMap(row => row.kind === "notification" ? [{ notificationId: row.notificationId, revision: row.revision + 1 }] : []),
+    notificationReceipt: { actorId: target.actorId, changes: affected.flatMap(row => row.kind !== "backfill-gap" ? [{ notificationId: row.notificationId, revision: row.revision + 1 }] : []),
       ...(command.type === "notification-snooze" ? { snoozedUntil: "2026-08-03T18:00:00.000Z" } : {}) } });
 }
 

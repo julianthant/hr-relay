@@ -71,8 +71,13 @@ export const NOTICE_BY_KIND: Readonly<Record<NotificationKind, NotificationItem>
 
 export const notificationsReady = (...items: readonly NotificationItem[]): NotificationsState => ({ state: "ready", items, pinned: [] });
 
+function storyEvent({ kind, tone, detail }: Pick<NotificationItem, "kind" | "tone" | "detail">): Pick<NotificationItem, "event" | "first"> {
+  if (kind !== "storage" && tone === "warning") return { event: { kind: "gate-opened", text: "Waiting for review" }, first: true };
+  const kinds = { danger: "run-failed", positive: "verified-done", warning: "storage-degraded", info: "storage-degraded" } as const;
+  return { event: { kind: kinds[tone], text: detail.replace(/\.$/u, "") }, ...(detail.endsWith("sign-in failed.") ? { first: true as const } : {}) };
+}
 const notice = (id: string, item: Partial<NotificationItem> & Pick<NotificationItem, "title" | "detail" | "tone">): NotificationItem =>
-  ({ ...NOTICE_BASE, id, kind: "run", mode: "live", event: item.tone === "warning" ? { kind: "gate-opened", text: "Waiting for review" } : { kind: item.tone, text: item.detail.replace(/\.$/u, "") }, priority: item.tone === "danger" || item.tone === "warning", action: "Open log", destination: { kind: "run", runId: run(4), day: "2026-08-26" }, ...item });
+  ({ ...NOTICE_BASE, id, kind: "run", mode: "live", ...storyEvent(item), priority: item.tone === "danger" || item.tone === "warning", action: "Open log", destination: { kind: "run", runId: run(4), day: "2026-08-26" }, ...item });
 export const POPOVER_FAILED = notice("popover-failed", { title: "Run failed", workflow: "Person Lookup", subject: "EID 10555001", detail: "CRM sign-in failed.", tone: "danger", count: 3, age: "12m" });
 export const POPOVER_WAITING = notice("popover-waiting", { title: "Run waiting", workflow: "Onboarding", subject: "Morrow, Bea", detail: "Waiting for hire review.", tone: "warning", age: "34m", standing: true });
 export const POPOVER_DONE = notice("popover-done", { title: "Run completed", workflow: "Separations", subject: "Separation 5017", detail: "Completed and verified.", tone: "positive", read: true, age: "2h" });

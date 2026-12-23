@@ -45,6 +45,14 @@ describe("one row for one event", () => {
     assert.equal(rows(done("a", ""), done("b", ""))[0].detail, "2 runs in Onboarding");
   });
 
+  it.each([
+    ["Montgomery, Alexandria Jane · EID 10554120", "Alexandria Jane Montgomery · EID 10554120"],
+    ["Morrow, Bea, Jr.", "Morrow, Bea, Jr."],
+    ["Separation 5017", "Separation 5017"],
+  ])("reads the name %s first name first where it is plain", (subject, expected) => {
+    assert.equal(rows(done("a", subject, { workflow: "" }))[0].detail, expected);
+  });
+
   it("puts what needs an answer first under Needs you", () => {
     const urgent = { priority: true, tone: "danger" as const };
     const sections = noticeSections([done("done", "A"), done("failed", "B", { ...urgent, event: { kind: "run-failed", text: "Kronos stopped" } }),
