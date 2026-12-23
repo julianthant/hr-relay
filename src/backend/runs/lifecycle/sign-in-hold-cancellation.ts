@@ -6,7 +6,7 @@ import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { requireLifecycleApplied } from "./run-lifecycle-outcome.js";
 import type { RunRecordService } from "./run-record-service.js";
-import { appendRecoveryNotification } from "./recovery-notification.js";
+import { appendRecoveryNotification } from "./startup-crash-recovery.js";
 
 export type SignInHoldCancellationInput = Readonly<{
   database: AuthorityDatabase;

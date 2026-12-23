@@ -8,10 +8,6 @@ export const RUN_ERRORS = Object.freeze({
   RUN_READ_BACK_FAILED: catalogEntry("The run was marked as failed. The write remains unresolved.", EmptyParametersSchema),
   RUN_CRASH_WRITE_UNRESOLVED: catalogEntry("A crash interrupted this run mid-write. The write stays held.", EmptyParametersSchema),
   RUN_CRASH_BEFORE_SAVE: catalogEntry("Relay was interrupted before a new save started. Answer again to check it.", EmptyParametersSchema),
-  RUN_WRITE_AUDIT_MISMATCH: catalogEntry(
-    "Relay could not verify Mark as failed. This run needs attention and stays paused. The save remains unresolved.",
-    EmptyParametersSchema,
-  ),
   RUN_STOPPED_WRITE_RECOVERY_UNPROVED: catalogEntry(
     "A stopped run still has a save with an unknown result. Relay could not restore the answer controls. The save remains blocked.",
     EmptyParametersSchema,
