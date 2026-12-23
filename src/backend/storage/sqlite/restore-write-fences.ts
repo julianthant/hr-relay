@@ -20,6 +20,11 @@ type FenceStatement = Readonly<{
 }>;
 type FenceSource = Readonly<{ prepare(sql: string): FenceStatement }>;
 type ReadRows = (sql: string, key?: "id" | "cursor") => Iterable<unknown>;
+type SummaryParts = Readonly<{
+  writes: ReturnType<typeof readWriteState>; parked: readonly string[];
+  evidence: "run_evidence" | "timeline_events"; spanFence: boolean; hasOutputs: boolean;
+}>;
+type RestoreFenceDigest = FenceDigest & Readonly<{ parts: SummaryParts }>;
 type FenceSummary = Readonly<{ unresolved: readonly string[]; tables: readonly FenceTable[] }>;
 
 const IntentRow = z.strictObject({ id: z.string(), status: z.string(), generation: z.number().int(), run_id: z.string().nullable(), payload_json: z.string() });
@@ -45,15 +50,17 @@ function readWriteState(rows: ReadRows) {
     hasWriteEvidence = true;
     if (!intentIds.has(attempt.writeIntentId)) unresolved.add(attempt.writeIntentId);
   }
+  return { unresolved: [...unresolved], hasWriteEvidence };
+}
+
+function readParkedWrites(rows: ReadRows): readonly string[] {
+  const parked: string[] = [];
   for (const raw of rows("SELECT id, state, lifecycle_json FROM runs", "id")) {
     const row = LifecycleRow.parse(raw), { lifecycle } = StoredLifecycle.parse(JSON.parse(row.lifecycle_json));
     if (row.state !== lifecycle.state) throw new Error("restore-run-fence-record-invalid");
-    if (row.state === "parked-write") {
-      hasWriteEvidence = true;
-      unresolved.add(z.uuid().parse(lifecycle.writeIntentId));
-    }
+    if (row.state === "parked-write") parked.push(z.uuid().parse(lifecycle.writeIntentId));
   }
-  return { unresolved: [...unresolved].sort(), hasWriteEvidence };
+  return parked;
 }
 
 export function readUnresolvedRestoreWrites(database: FenceSource): readonly string[] {
@@ -81,18 +88,28 @@ function hasSpanFence(rows: ReadRows, evidence: "run_evidence" | "timeline_event
   return false;
 }
 
-function readFenceSummary(rows: ReadRows): FenceSummary {
-  const { unresolved, hasWriteEvidence } = readWriteState(rows);
+function readSummaryParts(rows: ReadRows, changed: ReadonlySet<string>, prior?: SummaryParts): SummaryParts {
+  const kept = (...sources: readonly string[]) => sources.some(source => changed.has(source)) ? undefined : prior;
+  const writes = kept("write_intents", "write_attempts")?.writes ?? readWriteState(rows);
+  const parked = kept("runs")?.parked ?? readParkedWrites(rows);
   const evidence = evidenceTable(rows);
-  const spanFence = hasSpanFence(rows, evidence);
+  const spans = kept(evidence);
+  const spanFence = spans?.evidence === evidence ? spans.spanFence : hasSpanFence(rows, evidence);
+  const hasOutputs = kept("artifacts")?.hasOutputs
+    ?? Array.from(rows("SELECT 1 FROM artifacts WHERE kind='generated' LIMIT 1")).length !== 0;
+  return { writes, parked, evidence, spanFence, hasOutputs };
+}
+
+function readFenceSummary(rows: ReadRows, parts = readSummaryParts(rows, new Set())): FenceSummary {
+  const { writes, parked, evidence, spanFence, hasOutputs } = parts;
+  const unresolved = [...new Set([...writes.unresolved, ...parked])].sort();
   const hasTombstones = Array.from(rows("SELECT 1 FROM deleted_runs LIMIT 1")).length !== 0;
-  const hasOutputs = Array.from(rows("SELECT 1 FROM artifacts WHERE kind='generated' LIMIT 1")).length !== 0;
   const hasSessionLeases = Array.from(rows("SELECT name FROM sqlite_schema WHERE type='table' AND name='exclusive_session_leases'")).length === 1;
   let hasHeldLease = false;
   if (hasSessionLeases) for (const raw of rows("SELECT * FROM exclusive_session_leases")) {
     if (exclusiveSessionLeaseFromRow(raw).releasedAt === null) hasHeldLease = true;
   }
-  const preserve = hasWriteEvidence || spanFence || hasTombstones || hasOutputs || hasHeldLease;
+  const preserve = writes.hasWriteEvidence || parked.length !== 0 || spanFence || hasTombstones || hasOutputs || hasHeldLease;
   const tables = Tables.map((table): FenceTable => table === "run_evidence" ? evidence : table);
   return { unresolved, tables: preserve ? [...tables, ...(hasHeldLease ? ["exclusive_session_leases" as const] : [])] : [] };
 }
@@ -255,9 +272,10 @@ export function captureRestoreWriteFenceProof(readAuthority: ReadAuthority): Res
   }
 }
 
-export function advanceRestoreFenceDigest(source: FenceSource, changed: ReadonlySet<string>, prior?: FenceDigest): FenceDigest {
-  const summary = readFenceSummary(streamRows(source));
-  return digestSections(summary, changed, prior, (name, index) => {
+export function advanceRestoreFenceDigest(source: FenceSource, changed: ReadonlySet<string>, prior?: RestoreFenceDigest): RestoreFenceDigest {
+  const rows = streamRows(source), parts = readSummaryParts(rows, changed, prior?.parts);
+  const digest = digestSections(readFenceSummary(rows, parts), changed, prior, (name, index) => {
     indexFenceRows(source, index, [name]);
   });
+  return { ...digest, parts };
 }
