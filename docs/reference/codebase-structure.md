@@ -675,8 +675,9 @@ In `tests/support/helpers/`, `phase1f-executor-harness.ts` uses the scheduler an
 
 Shared composition setup lives in `tests/support/helpers/backend/{capability-wiring-world,write-recovery-world,dashboard-child-world,worker-loop-world}.ts`
 and `tests/support/helpers/dashboard/mounted-rerun-world.ts`; each test owns its allocation, hooks, and cleanup.
-`tests/support/helpers/dashboard/run-journey-world.ts` mounts the dashboard against the real backend process that
-`tests/support/helpers/backend/dashboard-journey-process.ts` starts over a temporary store, and reads the stored runs, answers and write intents.
+`tests/support/helpers/dashboard/run-journey-world.ts` stubs `IntersectionObserver` for logs in jsdom and mounts the dashboard
+against the real backend process that `tests/support/helpers/backend/dashboard-journey-process.ts` starts over a temporary store.
+The journey reads the stored runs, answers and write intents.
 `tests/support/helpers/dashboard/notification-mounts.ts` mounts the dashboard inbox with synthetic rows
 from `tests/support/fixtures/dashboard/notification-target-row.ts` for navigation and retry tests.
 `tests/support/helpers/dashboard/profiles/fixture-queue-seeds.ts` supplies the queue rows and worker cards for dashboard fixtures.
