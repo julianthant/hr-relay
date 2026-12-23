@@ -240,6 +240,15 @@ keeps their original numeric type. Boolean, date, fractional and invalid EID val
 
 `normalization/read-contact-advice` applies deterministic relationship, phone, country, state, and ZIP rules. Optional geocoding uses Census before Nominatim for US-shaped addresses, otherwise Nominatim. It records city/state/ZIP advice and observation provenance; it does not offer street-line replacements. Its output includes `normalized`, `relationshipCanonical`, `changes`, and `complete`, `ambiguous`, or `advisory-unavailable` disposition. Ambiguity takes precedence when unresolved fields remain. No AI normalization arm exists. This read task does not approve or submit the advised values.
 
+#### Oath Upload
+
+Review one oath PDF and release its approved records. Release refuses a record without an Employee ID
+or employee signature, and two records with the same Employee ID.
+Relay starts one Oath Signature child for every approved record and waits for all results.
+A skipped, missing or unverified signer stops the inquiry. A dry run stops at the signer preview
+because the inquiry needs the completed signer results. Live starts and resumes are blocked before
+the first signer Save until ServiceNow can verify the ticket and saved attachment together.
+
 #### Approved Emergency Contact consumption
 
 The Emergency Contact PDF operation awaits OCR release before reading or acquiring contacts.
@@ -249,7 +258,7 @@ result. Member reads additionally authenticate native membership and exact canon
 binding. Each call checks the current review revision and approval digest; foreign references,
 altered records and later drafts refuse. Snapshot records keep the operator's selected order.
 
-The shared graph builder lives in `src/workflows/ocr/steps/source-pages/source-pages-approved.ts`.
+The shared graph builder lives in `src/workflow-kit/approved-ocr-records.ts`.
 The Emergency Contact draft stores an operator-reviewed `contactAddress` on each review record.
 The `correct-ocr-record` payload accepts this optional strict object with `kind` equal to `explicit`
 (separate address) or `same-as-employee`, and `fields` containing all six keys `address1`,

@@ -1,16 +1,17 @@
 import type { z } from "zod";
-import { ReadApprovedOcrSnapshot } from "../../../../models/processing/ocr/read-approved-snapshot.js";
-import type { WorksheetRowChoice } from "../../../../models/processing/workbooks/reference-choice.js";
-import { ApprovedOcrRecordInputSchema } from "../../../../models/workflows/ocr/approved-record.js";
-import type { OcrApprovedSnapshot } from "../../../../models/ocr/review.js";
-import type { WorkflowRef } from "../../../../models/workflow/graph.js";
-import { EidSchema, WorkflowIdSchema, type BrowserSystemId } from "../../../../rules/identity/ids.js";
-import { TaskError } from "../../../../workflow-kit/errors.js";
-import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
-import { OcrInputSchema } from "../../../../models/workflows/ocr/input.js";
-import { OcrReviewedResultSchema, OcrWorkflowResultSchema } from "../../../../models/workflows/ocr/result.js";
-import type { WorkflowAuthor } from "../../../../workflow-kit/workflow-definition.js";
-import { buildRosterChoice } from "./source-pages-roster.js";
+import { ReadApprovedOcrSnapshot } from "../models/processing/ocr/read-approved-snapshot.js";
+import type { WorksheetRowChoice } from "../models/processing/workbooks/reference-choice.js";
+import { ApprovedOcrRecordInputSchema } from "../models/workflows/ocr/approved-record.js";
+import type { OcrApprovedSnapshot } from "../models/ocr/review.js";
+import type { WorkflowRef } from "../models/workflow/graph.js";
+import { EidSchema, WorkflowIdSchema, type BrowserSystemId } from "../rules/identity/ids.js";
+import { TaskError } from "./errors.js";
+import { ERROR_CATALOG } from "../models/failures/error-catalog.js";
+import { OcrInputSchema } from "../models/workflows/ocr/input.js";
+import { OcrReviewedResultSchema, OcrWorkflowResultSchema } from "../models/workflows/ocr/result.js";
+import type { WorkflowAuthor } from "./workflow-definition.js";
+import { WORKSHEET_ROW_CHOICE_GATE, WorksheetRowChoiceSchema } from "../models/processing/workbooks/reference-choice.js";
+import { ReadWorksheetRowChoice } from "../models/processing/workbooks/read-reference.js";
 
 export function buildApprovedOcrRecords<Input extends z.ZodType, MemberInput extends z.ZodType, MemberResult extends z.ZodType>(
   { delegate, gate, task }: WorkflowAuthor<Input>, options: Readonly<{
@@ -57,4 +58,15 @@ export function buildApprovedOcrRecords<Input extends z.ZodType, MemberInput ext
 
 export function approvedRecordHasEid(record: OcrApprovedSnapshot["records"][number]): boolean {
   return EidSchema.safeParse(record.assertedEid).success;
+}
+
+const rosterChoiceGate = {
+  id: WORKSHEET_ROW_CHOICE_GATE, label: "Choose roster rows", resolvedBy: "operator", result: WorksheetRowChoiceSchema,
+  when: { kind: "equals", of: { from: "input", path: "rosterChoice" }, value: "required" },
+} as const;
+export function buildRosterChoice<Input extends z.ZodType>({ gate, task }: Pick<WorkflowAuthor<Input>, "gate" | "task">) {
+  const choice = gate(rosterChoiceGate, []);
+  const bound = task({ id: "read-roster-choice", contract: ReadWorksheetRowChoice, replay: "checkpoint" }, [choice],
+    ({ outputs }) => ({ choice: outputs[WORKSHEET_ROW_CHOICE_GATE] ?? null }));
+  return { choice, bound };
 }

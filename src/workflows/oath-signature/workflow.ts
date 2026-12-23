@@ -16,6 +16,7 @@ export const oathSignatureWorkflow = defineWorkflow({
     outputs: { "signature-profile": { eid: "profile.emplId", fullName: "profile.displayedName" } } }),
   surface: { shape: "single" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS,
   role: defineWorkflowRole({ kind: "composition" }),
+  capabilities: { review: false, editData: false, requiresInquiryReceipt: "delegated" },
   identity: { matchKey: input => input.signatureDate === undefined ? `${input.emplId}:crm-witness` : `${input.emplId}:${input.signatureDate}` },
   presentation: { title: input => input.emplId, subtitle: () => "Oath Signature date" },
   surfaces: { inputRun: { placeholder: "Separate Employee IDs with semicolons", parser: OATH_SIGNATURE_INPUT_PARSER, typedInput: OATH_SIGNATURE_TYPED_INPUT } },

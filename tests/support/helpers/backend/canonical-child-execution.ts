@@ -49,7 +49,8 @@ function childServices(deps: RunExecutorDependencies, database: AuthorityDatabas
     } });
   const unused = (): never => { throw new Error("unrequested canonical fixture effect"); };
   const workbookRows = createRunWorkbookService({ database, clock, resolveDescriptor: resolve });
-  const kernel = createCommandKernel({ authority: database, lifecycle, clock, ids: { uuid: randomUUID }, appVersion: "0.1.0",
+  const kernel = createCommandKernel({ ...(deps.inquiryReceipt === undefined ? {} : { inquiryReceipt: deps.inquiryReceipt }),
+    authority: database, lifecycle, clock, ids: { uuid: randomUUID }, appVersion: "0.1.0",
     workbookRows,
     ...(options?.ocrProviderAvailable === undefined ? {} : { ocrProviderAvailable: options.ocrProviderAvailable }),
     ensureReceipt: runId => {
@@ -136,7 +137,8 @@ function childStep(deps: RunExecutorDependencies, { lifecycle, childRuns }: Retu
   };
 }
 
-function childPlans(database: AuthorityDatabase, clock: RunExecutorDependencies["clock"], kernel: ReturnType<typeof childServices>["kernel"], { resolve, options }: ChildOptions) {
+function childPlans(database: AuthorityDatabase, { clock, inquiryReceipt }: RunExecutorDependencies, kernel: ReturnType<typeof childServices>["kernel"], { resolve, options }: ChildOptions) {
+  const receipt = inquiryReceipt === undefined ? {} : { inquiryReceipt };
   const plans: ReturnType<ReturnType<typeof createStartPlanService>["plan"]>[] = [];
   return {
     plans,
@@ -145,7 +147,7 @@ function childPlans(database: AuthorityDatabase, clock: RunExecutorDependencies[
       stepOmissions?: readonly Readonly<{ workflow?: string; step: string; facts: Readonly<Record<string, unknown>> }>[]; rerunSource?: unknown; warningAcknowledgment?: string }>) {
       const active = database.authority.runtimeConfig.get();
       assert.ok(active);
-      const planner = createStartPlanService({ authority: database, authorityRead: database, descriptors: { resolve },
+      const planner = createStartPlanService({ ...receipt, authority: database, authorityRead: database, descriptors: { resolve },
         ...(options?.workbooks === undefined ? {} : { workbooks: options.workbooks }),
         ...(options?.protectedSecrets === undefined ? {} : { protectedSecrets: options.protectedSecrets }),
         ...(options?.ocrProviderAvailable === undefined ? {} : { ocrProviderAvailable: options.ocrProviderAvailable }),
@@ -163,6 +165,7 @@ function childPlans(database: AuthorityDatabase, clock: RunExecutorDependencies[
       const result = kernel.execute({ commandId: randomUUID(), family: "start", type: "start-run", source: "dashboard",
         requestedBy: LOCAL_OPERATOR_ACTOR_ID, requestedAt: clock.now().toISOString(), target: { workflowId: descriptor.id,
           startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints });
+      if (result.state === "rejected") assert.fail(result.code + " " + result.message);
       const run = database.authority.runs.get(singleAppliedRunId(result));
       assert.ok(run);
       return run;
@@ -174,7 +177,7 @@ function childExecution(deps: RunExecutorDependencies, database: AuthorityDataba
   prepare: ReturnType<typeof workerBinding>) {
   const services = childServices(deps, database, input);
   const step = childStep(deps, services, prepare, input);
-  return { ...services, step, ...childPlans(database, deps.clock, services.kernel, input),
+  return { ...services, step, ...childPlans(database, deps, services.kernel, input),
     async execute(root: RunRecord, signal: AbortSignal) {
       const outcomes: Awaited<ReturnType<typeof executeClaimedRun>>[] = [];
       for (;;) {

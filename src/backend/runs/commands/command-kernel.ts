@@ -38,6 +38,7 @@ export interface CommandAuthority {
 }
 
 export interface CommandKernelDependencies {
+  readonly inquiryReceipt?: import("../../systems/servicenow/driver-declaration.js").InquiryReceiptReader;
   readonly ensureReceipt?: (runId: string) => unknown;
   readonly workbookRows?: Readonly<{
     resolve(repositories: AuthorityRepositories, command: Extract<CommandRequest, { type: "resolve-workbook-row" }>): unknown;

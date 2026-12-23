@@ -37,6 +37,7 @@ export type OathWorldOptions = {
   input?: unknown;
   refuseApproval?: boolean;
   cancelBeforeSave?: boolean;
+  servicenow?: () => import("../../../../src/backend/systems/servicenow/driver-declaration.js").ServicenowDriver;
 };
 
 function fakeOathDriver(events: string[], options: OathWorldOptions, now: () => string, beforeSave: () => void) {
@@ -114,6 +115,7 @@ function oathExecution(
 export function oathSessions(events: string[], options: OathWorldOptions, controls: { now: () => string; beforeSave: () => void }) {
   const driver = fakeOathDriver(events, options, controls.now, controls.beforeSave);
   return sessionFactoryHarness({
+    ...(options.servicenow === undefined ? {} : { servicenow: options.servicenow }),
     ucpath: () => driver,
     crm: () => ({ ...healthyCrmDriver(), async readOathWitness(input: z.output<typeof CrmReadOathWitness.input>) {
       events.push("crm");

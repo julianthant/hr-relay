@@ -44,7 +44,7 @@ The completion union contains three kinds:
 - `save-verify` invokes its declared read verifier after the commit callback settles.
 - `upload-verify` invokes its declared read verifier. Its optional `unverifiableByPage` declaration requires `policy: "always-park"`, a reason, and an `operatorAttestationExample`. That path parks after the click instead of reporting automatic completion.
 
-`REVIEWED_UNVERIFIABLE_BY_PAGE_POLICY` currently has no admitted contracts. Registered commits use `save-verify` or, for OnBase Import, `upload-verify`.
+`REVIEWED_UNVERIFIABLE_BY_PAGE_POLICY` currently has no admitted contracts. Registered commits use `save-verify`, `receipt` for `servicenow/submit-inquiry`, or `upload-verify` for OnBase Import.
 
 `idempotency` declares a read `probe`, a pure `key(input)`, and `recoveryAbsence`. Optional `retiredKeys` identify immutable keys that cannot be interpreted under the current contract. Before a real or dry-run probe, the sequencer rejects duplicate current/retired key material and refuses if any retired key has an intent. It does not rewrite the old row or use it as current proof.
 
@@ -113,6 +113,7 @@ Natural keys remain private authority data. Public projections use digest refere
 | `ucpath/delete-pending-terminations` | `ucpath:pending-terminations-clear:v2\|<emplId>\|<set-digest>` | `ucpath/match-pending-terminations` | `ucpath/verify-pending-terminations-cleared` | `operator-only` |
 | `kuali/save-separation-finalization` | `kuali:<documentNumber>\|finalization\|<transactionNumber>` | `kuali/match-separation-finalization` | `kuali/verify-separation-finalization` | `stabilized`: 30,000 ms after fence, two reads at least 5,000 ms apart, same source state |
 | `ucpath/save-emergency-contact` | `ucpath:emergency-contact\|<employee-and-effect-sha256>` | `ucpath/match-emergency-contact-plan` | `ucpath/verify-emergency-contact-plan` | `operator-only` |
+| `servicenow/submit-inquiry` | `servicenow:oath-upload\|<PDF sha256>` | `servicenow/match-inquiry` | Ticket and matching attachment receipt | `unprovable` |
 | `ucpath/save-oath-signature` | `ucpath:oath-signature\|<emplId>` | `ucpath/match-oath-signature` | `ucpath/verify-oath-signature` | `unprovable` |
 | `onbase/upload-import` | `onbase:<ucpathId>\|emergency-contact\|<document.sha256>\|<sourcePage>` | `onbase/match-import` | `onbase/verify-import` | `operator-only` |
 | `i9/create-profile` | `i9:profile\|<first-name-lower>\|<last-name-lower>\|<dob>` | `i9/match-profile` | `i9/verify-profile` | `operator-only` |
@@ -120,7 +121,8 @@ Natural keys remain private authority data. Public projections use digest refere
 
 These declarations live in `src/models/systems/ucpath/{create-hire,create-termination,delete-pending-terminations,save-emergency-contact,save-oath-signature,submit-paypath-work-study}.ts`,
 `src/models/systems/kuali/save-separation-finalization.ts`,
-`src/models/systems/onbase/upload-import.ts`, and
+`src/models/systems/onbase/upload-import.ts`,
+`src/models/systems/servicenow/submit-inquiry.ts`, and
 `src/models/systems/i9/{create-profile,create-remote-record}.ts`.
 
 The PayPath work-study probe and verifier fold the SS Smart HR transaction findings for the EID in
@@ -393,6 +395,7 @@ recovery probe therefore parks for:
 
 | Commit contract | Saved eligibility and identity |
 | --- | --- |
+| `servicenow/submit-inquiry` | Stays parked because no complete list of filed tickets is proved. |
 | `ucpath/create-termination` | Exact transaction-number confirmation with matching subject and employment-record evidence. |
 | `ucpath/create-hire` | Complete stable hire findings, subject email and transaction ID. |
 | `ucpath/submit-paypath-work-study` | Stays parked because the read does not identify the reviewed position. |
@@ -653,7 +656,14 @@ The corresponding runtime tests exercise preview, parked resolution, proof verif
 
 - UCPath receipt acceptance requires the served receipt to show the transaction number, post-submit confirmation screenshot, and identity observed at commit so the operator can verify the write in Relay. [Operator trust](operator-trust.md) defines receipt evidence.
 - `observeStagedSubject` refuses artifact subject observation. The first artifact-writing workflow needs an observation arm.
-- ServiceNow has no commit contract; its first writing workflow needs positive proof and a justified recovery policy.
+- Oath Upload runs as a dry run only. The ServiceNow driver cannot read a filed ticket or its PDF back,
+  so its Submit refuses. Oath Upload declares the hold for every live run and Oath Signature declares it
+  for delegated runs. Start planning, confirmation and execution check it before any signer Save.
+- The PDF digest is the permanent key and repeat is forbidden, so one PDF gets at most one Submit. A
+  receipt must match the PDF and its file name. A lost reply or a mismatched receipt parks the write.
+- A ticket found later does not prove which attempt filed it, so the contract declares neither
+  `attemptAttribution` nor `savedRecovery`. Saved and a recheck leave the write parked, Not saved is not
+  offered, and Mark as failed ends the run. None of them submits.
 - Separation workflow cutover still requires operator-approved controlled-write evidence for each write, safe target disposition, and measured probe-to-fence budgets.
 - Kuali finalization's configured stabilized policy still needs its own controlled-write propagation confirmation before production reliance.
 
