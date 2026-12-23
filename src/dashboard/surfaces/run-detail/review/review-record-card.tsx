@@ -11,7 +11,7 @@ type ReviewCardFlags = Readonly<{ readOnly: boolean; settled?: boolean; disabled
 
 type EditField = (key: string, value: string) => void;
 
-const controlLook = ({ problem }: ReviewField) => cn("bg-[var(--ds-control-bg)]", problem === undefined ? "border-[color:var(--ds-soft-border)]" : "border-ui-warning");
+const controlLook = ({ problem }: ReviewField) => cn("bg-[var(--ds-control-bg)]", problem !== undefined && "border-ui-warning");
 
 const booleanText = (item: ReviewField) => item.value === "true" ? "Yes" : item.value === "false" ? "No" : item.value || "—";
 const readOnlyText = (item: ReviewField) => item.kind === "contact-address-mode"

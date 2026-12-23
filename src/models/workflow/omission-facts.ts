@@ -58,6 +58,14 @@ export function parseUsDateFact(text: string): string | undefined {
   return DateOnlySchema.safeParse(`${year}-${month}-${day}`).data;
 }
 
+const FIRST_TYPED_DATE = "1000-01-01";
+const TYPED_YEAR_MESSAGE = "a typed date must carry a four-digit year from 1000";
+
+export function parseTypedDate(text: string): string | undefined {
+  const date = parseUsDateFact(text);
+  return date !== undefined && date >= FIRST_TYPED_DATE ? date : undefined;
+}
+
 export const usDateCalendarCheck = z.refine<string>((text) => parseUsDateFact(text) !== undefined,
   "a date fact must be a valid calendar date in MM/DD/YYYY");
 export const scalarFacts = Object.freeze({
@@ -66,7 +74,13 @@ export const scalarFacts = Object.freeze({
   eid: z.string().regex(EID_PATTERN, "an employee id fact must be eight digits beginning with 10"),
 });
 
-function fieldSchema(field: StepOmissionField, input?: StepOmissionInput): z.ZodType<JsonValue> {
+const typedFacts = Object.freeze({
+  ...scalarFacts,
+  "us-date": scalarFacts["us-date"].refine(text => parseTypedDate(text) !== undefined, TYPED_YEAR_MESSAGE),
+  "iso-date": scalarFacts["iso-date"].refine(date => date >= FIRST_TYPED_DATE, TYPED_YEAR_MESSAGE),
+});
+
+function fieldSchema(field: StepOmissionField, typed: boolean, input?: StepOmissionInput): z.ZodType<JsonValue> {
   switch (field.kind) {
     case "text": {
       const text = z.string().trim().min(1);
@@ -81,7 +95,7 @@ function fieldSchema(field: StepOmissionField, input?: StepOmissionInput): z.Zod
     }
     case "us-date":
     case "iso-date":
-    case "eid": return scalarFacts[field.kind];
+    case "eid": return (typed ? typedFacts : scalarFacts)[field.kind];
     case "integer": return field.min === undefined ? z.number().int() : z.number().int().min(field.min);
     case "boolean": return z.boolean();
     case "enum": return z.string().refine((value) => field.values.includes(value), { message: `expected one of: ${field.values.join(", ")}` });
@@ -95,8 +109,8 @@ function fieldSchema(field: StepOmissionField, input?: StepOmissionInput): z.Zod
   }
 }
 
-export function stepOmissionFieldFactSchema(field: StepOmissionField, input?: StepOmissionInput): z.ZodType<JsonValue> {
-  const schema = fieldSchema(field, input);
+export function stepOmissionFieldFactSchema(field: StepOmissionField, typed: boolean, input?: StepOmissionInput): z.ZodType<JsonValue> {
+  const schema = fieldSchema(field, typed, input);
   return field.optional === true ? schema.nullable() : schema;
 }
 
