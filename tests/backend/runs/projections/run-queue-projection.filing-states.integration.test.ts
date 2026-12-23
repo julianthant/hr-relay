@@ -15,6 +15,10 @@ import { RunContinuationSchema } from "../../../../src/models/run/continuation.j
 import { emergencyContactModule } from "../../../support/helpers/registered-workflows.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import { queueScopeWorkflow } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
+import { queueMemberRollup, queueMemberStatus } from "../../../../src/dashboard/surfaces/queue/queue-members-model.js";
+import { testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
+import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
 import { createDeterministicContactPersistence } from "../../../../src/backend/systems/ucpath/driver/contact-fake.js";
 import { UcpathContactPageSnapshotSchema } from "../../../../src/models/ui/ucpath-emergency-contact.js";
@@ -89,6 +93,43 @@ async function finishedRetry() {
   return { f, view, filing, memberId, replacement, before };
 }
 
+async function endFiling(outcome: "failed" | "interrupted", saved: boolean) {
+  const { f, view, memberId, replacement } = await finishedRetry();
+  const runId = replacement.envelope.runId;
+  if (outcome === "failed") {
+    f.control.failAfterSave = saved;
+    f.filing.next.unavailable = saved ? 0 : 1;
+    await f.raw.step(f.parentRun, signal());
+  } else {
+    const workflow = f.parentRun.envelope.workflow;
+    const { workerId } = testWorkerLifetime(f.database, workflow, 1);
+    if (saved) {
+      const controller = new AbortController();
+      f.hooks.onTransactionSettled = () => controller.abort();
+      const step = await f.raw.step(f.parentRun, controller.signal);
+      assert.equal(step.outcome.state, "abandoned");
+    } else {
+      const claimed = requireLifecycleApplied(f.canonical.lifecycle.claimNext({
+        commandId: randomUUID(), workflow, workerId, runtimeConfig: selectRunRuntime(f.database.authority),
+      }));
+      assert.equal(claimed.envelope.runId, runId);
+    }
+    const run = f.current(runId);
+    const now = f.clock.now().toISOString();
+    const result = f.database.authority.runs.transition({ runId, expectedVersion: run.version, now,
+      claim: { workerId, claimGeneration: run.claimGeneration }, lifecycle: { state: "terminal", outcome, endedAt: now } });
+    assert.equal(result.state, "applied");
+  }
+  const intents = f.database.authority.writeIntents.listByRun(runId);
+  assert.equal(intents.some(intent => intent.status === "committed" && intent.completionProof !== undefined), saved);
+  view.projection.refreshRun(runId);
+  const member = view.member(memberId);
+  assert.equal(member.filing?.current.runId, runId);
+  assert.equal(member.filing.current.status, outcome);
+  assert.equal(member.filing.current.section, "logs");
+  return { member, row: view.row(), detail: view.detail(runId) };
+}
+
 describe("Emergency Contact filing presentation", () => {
   beforeAll(() => world.prepareStartProfile());
   afterAll(() => world.releaseSources());
@@ -159,6 +200,26 @@ describe("Emergency Contact filing presentation", () => {
     assert.equal(view.row().outcome?.label === "Done with a filing exception", !fenced);
     assert.equal(detail.childRetry !== undefined, !fenced);
     assert.equal(detail.filingAttempts?.stopAllowed, false);
+  });
+
+  it.each(["failed", "interrupted"] as const)("counts a %s filing with stored Import proof and offers no second Import", async outcome => {
+    const { member, row, detail } = await endFiling(outcome, true);
+    assert.equal(member.filing?.state, "filed-after-stop");
+    assert.deepEqual(queueMemberStatus(member), { status: "done", label: "Saved" });
+    assert.equal(queueMemberRollup(row, []).failed, 0);
+    assert.notEqual(row.outcome?.label, "Done with a filing exception");
+    assert.equal(detail.header.status, outcome);
+    assert.equal(detail.childRetry, undefined);
+    assert.equal(detail.filingAttempts?.stopAllowed, false);
+  });
+
+  it.each(["failed", "interrupted"] as const)("keeps a %s filing without Import proof in the exception count", async outcome => {
+    const { member, row, detail } = await endFiling(outcome, false);
+    assert.equal(member.filing?.state, "failed");
+    assert.equal(queueMemberStatus(member).label, "Saved, OnBase failed");
+    assert.equal(queueMemberRollup(row, []).failed, 1);
+    assert.equal(row.outcome?.label, "Done with a filing exception");
+    assert.equal(detail.childRetry !== undefined, outcome === "failed");
   });
 
   it("holds an uncertain retry Import for verification with neither Retry nor Stop", async () => {

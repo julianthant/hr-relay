@@ -45,8 +45,8 @@ Contrast of each text token on each surface (WCAG ratio; informative text needs 
 | `ui-danger` | canvas / panel / table / hover / selected | 6.2 / 6.4 / 6.0 / 5.7 / 5.4 | 8.2 / 7.5 / 7.0 / 6.7 / 6.1 |
 
 Use `font-ui` for interface text. It follows the platform UI sans family (San Francisco on macOS,
-then the system fallbacks). Use `font-data` for fixed-width values such as timestamps. The named
-text utilities are:
+then the system fallbacks). It is the only font: numbers, timestamps, ids and paths use it too, and
+numbers that line up add `tabular-nums` or `dsText.nums`. The named text utilities are:
 
 | Utility | Size / line height | Weight | Usage |
 |---|---:|---|---|
