@@ -6,6 +6,7 @@ import { it, vi } from "vitest";
 import * as accounts from "../../../../../src/backend/accounts/chatgpt-account-service.js";
 import * as profiles from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
+import { ProfileSessionRefusedError } from "../../../../../src/backend/profiles/profile-errors.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/admission/bootstrap-admission.js";
 import * as closure from "../../../../../src/backend/storage/maintenance/process-closure.js";
@@ -133,11 +134,13 @@ async function seedAssistantAccount(admission: Parameters<typeof createChatGptCr
   return { repository, original };
 }
 
-it.each(["busy command", "changed custody", "custody changed during Assistant discovery"] as const)("refuses erasure with %s before disconnect or intent and safely reopens the same workspace", async obstruction => {
+it.each(["busy command", "unresolved save", "changed custody", "custody changed during Assistant discovery"] as const)("refuses erasure with %s before disconnect or intent and safely reopens the same workspace", async obstruction => {
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-04T12:00:00.000Z"));
   const actual = (await vi.importActual<typeof profiles>("../../../../../src/backend/app/composition/profile-runtime.js")).composeProfileRuntime;
   const duringDiscovery = obstruction === "custody changed during Assistant discovery";
   using _host = vi.spyOn(closure.profileProcessQuery, "supported").mockReturnValue(true);
+  const unresolvedSave = new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED",
+    { busyCounts: { runs: 1, writes: 1, duo: 0, artifacts: 0, children: 0, commands: 0 } });
   const discoveryEntered = Promise.withResolvers<void>(), releaseDiscovery = Promise.withResolvers<void>();
   const providerCalls: string[] = [];
   const transport: typeof fetch = async (input, init) => {
@@ -169,7 +172,8 @@ it.each(["busy command", "changed custody", "custody changed during Assistant di
   }));
   using _factory = vi.spyOn(profiles, "composeProfileRuntime").mockImplementation(input => {
     const runtime = actual(input);
-    return { ...runtime, storage: { ...runtime.storage,
+    const logout = obstruction === "unresolved save" ? { ...runtime.logout, drainForLogout: () => Promise.reject(unresolvedSave) } : runtime.logout;
+    return { ...runtime, logout, storage: { ...runtime.storage,
       async prepareSelectedContext(token) {
         const context = await runtime.storage.prepareSelectedContext(token);
         selected = context;
@@ -241,7 +245,7 @@ it.each(["busy command", "changed custody", "custody changed during Assistant di
     const denial = PublicProfileStateSchema.parse(await response.json());
     assert.equal(response.status, 409);
     assert.equal(denial.state, "refused");
-    assert.equal(denial.code, "PROFILE_LOGOUT_BLOCKED");
+    assert.equal(denial.code, obstruction === "unresolved save" ? "PROFILE_DELETION_SAVE_UNRESOLVED" : "PROFILE_LOGOUT_BLOCKED");
     if (obstruction === "busy command") assert.equal(denial.busyCounts?.commands, 1);
     assert.deepEqual(f.machine.readProfileRegistry(), registry);
     assert.deepEqual({ connected, revocations, intent: intent() },

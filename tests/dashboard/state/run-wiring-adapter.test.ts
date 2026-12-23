@@ -260,6 +260,14 @@ describe("served Logs wiring", () => {
     assert.doesNotMatch(document.body.textContent ?? "", /private native mismatch|Authoritative note/);
     assert.deepEqual(reads, []);
   });
+  it("says that a deleted run no longer exists, without a button", async () => {
+    const h = commandBindingFixture();
+    const { client } = unreadable();
+    await serveRows(h.binding.authority.dayState.rows, client, RUN, refused("TARGET_NOT_FOUND", false));
+    await mount(bound(client, h.binding, selection()));
+    assert.match(document.body.textContent ?? "", /This run or step no longer exists\./u);
+    assert.equal([...document.querySelectorAll("button")].some(button => button.textContent === "Retry"), false);
+  });
   it("mounts the harness preview beside a refused panel without any client read", async () => {
     const h = commandBindingFixture();
     const { client, reads } = unreadable();

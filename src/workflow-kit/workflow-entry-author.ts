@@ -171,6 +171,7 @@ function transaction(
     ...(identity.label === undefined ? {} : { label: identity.label }),
     dryRun: identity.dryRun,
     probePolicy: identity.probePolicy,
+    ...(identity.onAbsence === undefined ? {} : { onAbsence: identity.onAbsence }),
     probeToFenceMaxMs: identity.probeToFenceMaxMs,
     ...(identity.retryBeforeFence === undefined ? {} : { retryBeforeFence: identity.retryBeforeFence }),
     ...(previewBind === undefined ? {} : { previewBind: invokePreviewBinding.bind(undefined, previewBind) }),
@@ -314,6 +315,7 @@ type TransactionOptions<Prepare extends AnyPrepareTaskContract, Commit extends A
   commit: Commit;
   dryRun: "stop-after-prepare" | "unsupported";
   probePolicy: "always" | "retries-and-recovery-only";
+  onAbsence?: "stay-parked";
   probeToFenceMaxMs: number;
   retryBeforeFence?: RetryPolicy;
 }>;
@@ -357,6 +359,7 @@ function transactionIdentity<
     commit: identity.commit,
     dryRun: identity.dryRun,
     probePolicy: identity.probePolicy,
+    ...(identity.onAbsence === undefined ? {} : { onAbsence: identity.onAbsence }),
     probeToFenceMaxMs: identity.probeToFenceMaxMs,
     ...(identity.retryBeforeFence === undefined ? {} : { retryBeforeFence: identity.retryBeforeFence }),
   });

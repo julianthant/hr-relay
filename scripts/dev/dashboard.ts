@@ -15,8 +15,8 @@ import {
   DASHBOARD_LAUNCH_NONCE_ENV,
   DashboardLaunchNonceSchema,
 } from "../../src/backend/transports/http/frontend-owner.js";
-
 import { backendEntry, workerExecArgv } from "../../src/backend/app/host/backend-entry.js";
+import { ignoreClosedStandardOutputs, TERMINAL_CLOSE_SIGNALS } from "../../src/backend/app/host/closed-terminal.js";
 import { reserveSeededFolders, validateSeededLaunch } from "../../src/backend/app/config/launch-workspace.js";
 import { runtimeProfiles, defineSeededLaunch, SeededLaunchRefusedError, type SeededLaunch, type RuntimeProfile } from "../../src/models/config/define-runtime-isolation.js";
 import { bindLauncherLock, closeServer } from "./launcher-bind.js";
@@ -135,6 +135,7 @@ class DashboardSession {
   private readonly completion = Promise.withResolvers<number>();
   private readonly onInterrupt = () => this.stop("SIGINT", 0);
   private readonly onTerminate = () => this.stop("SIGTERM", 0);
+  private readonly onTerminalClose = () => this.stop("SIGHUP", 0);
 
   constructor(config: SessionConfig) { this.config = config; }
 
@@ -149,6 +150,7 @@ class DashboardSession {
     if (!this.stopping || !this.managed.every(item => item.closed)) return;
     signals.removeListener("SIGINT", this.onInterrupt);
     signals.removeListener("SIGTERM", this.onTerminate);
+    for (const signal of TERMINAL_CLOSE_SIGNALS) signals.removeListener(signal, this.onTerminalClose);
     if (mode === "backend" && this.ready) {
       try { if (readFileSync(frontendOwnerFile, "utf8") === launchNonce) unlinkSync(frontendOwnerFile); }
       catch (error) {
@@ -216,6 +218,8 @@ class DashboardSession {
     const done = this.completion.promise;
     signals.on("SIGINT", this.onInterrupt);
     signals.on("SIGTERM", this.onTerminate);
+    ignoreClosedStandardOutputs();
+    for (const signal of TERMINAL_CLOSE_SIGNALS) signals.on(signal, this.onTerminalClose);
 
     if (mode === "web" && webArgs !== undefined) {
       this.ready = true;

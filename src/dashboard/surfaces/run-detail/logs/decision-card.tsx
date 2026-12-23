@@ -14,10 +14,14 @@ const answeredGlyph = {
   cancelled: <Ban aria-hidden className="size-4 shrink-0 text-ui-muted" />,
 } as const;
 
+export function RunLink({ href, label }: { href: string; label: string }) {
+  return <a className={cn("block w-fit font-medium text-ui-info underline underline-offset-2", dsFocus)} href={href}>{label}</a>;
+}
+
 const answeredLine = (answered: DecisionAnswered) => <p className={cn("m-0 flex gap-2 text-body text-ui-secondary", answered.evidenceHref ? "items-start [&>svg]:mt-0.5" : "items-center")} data-answered={answered.kind}>
   {answeredGlyph[answered.kind]}
   <span><span className="font-medium text-ui-primary">{answered.outcome}</span> · <span className="tabular-nums">{answered.time}</span>{answered.by && <> · {answered.by}</>}
-    {answered.evidenceHref && <a className={cn("block w-fit font-medium text-ui-info underline underline-offset-2", dsFocus)} href={answered.evidenceHref}>Check in UCPath</a>}
+    {answered.evidenceHref && <RunLink href={answered.evidenceHref} label="Check in UCPath" />}
   </span>
 </p>;
 

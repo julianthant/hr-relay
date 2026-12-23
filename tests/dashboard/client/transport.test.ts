@@ -316,6 +316,7 @@ describe("expected refusals", () => {
       ["POST", "/api/v1/profile/duo/reenrol/commit", 409, refused("PROFILE_TRANSITION_BLOCKED"), 0],
       ["POST", "/api/v1/profile/delete-account", 409, refused("PROFILE_LOGOUT_BLOCKED", counts), 0],
       ["POST", "/api/v1/profile/delete-account", 200, refused("PROFILE_LOGOUT_BLOCKED"), 0],
+      ["POST", "/api/v1/profile/delete-account", 409, refused("PROFILE_DELETION_SAVE_UNRESOLVED", { ...counts, writes: 1 }), 0],
       ["GET", "/api/v1/profile/state", 409, refused("PROFILE_LOGOUT_BLOCKED", counts), 0],
       ["GET", "/api/v1/profile/state", 409, refused("PROFILE_SESSION_STALE"), 1],
       ["POST", "/api/v1/profile/duo/reenrol/read", 409, refused("PROFILE_SESSION_STALE"), 1],

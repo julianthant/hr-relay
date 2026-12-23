@@ -48,14 +48,14 @@ export function RunToolbar({ runId, parentRun, onOpenLinked, filingAttempts }: {
 
 function HeaderMark({ text }: { text: string }) {
   const compact = useContext(LogHeaderCompact);
-  return <span title={text}><FailureNotice sentence={text} className={cn("whitespace-nowrap text-ui-secondary", compact && "[&_span[title]]:sr-only")} /></span>;
+  return <span title={text}><FailureNotice sentence={text} className={cn("whitespace-nowrap text-ui-secondary", compact && "[&_span:not([aria-hidden])]:sr-only")} /></span>;
 }
 
-export function RunMarks({ command, state, evidence, refreshFailed }: { command?: LogDecisionCommand; state: RunResource["state"]; evidence: readonly string[] | undefined; refreshFailed: string }) {
+export function RunMarks({ command, state, evidence }: { command?: LogDecisionCommand; state: RunResource["state"]; evidence: readonly string[] | undefined }) {
   const missing = evidence?.join(" · ");
   return <>
     {command !== undefined && command.state !== "refused" && <CommandNote command={command} className={command.state === "settled" ? "sr-only" : "whitespace-nowrap text-ui-secondary"} />}
-    {evidence !== undefined && state === "failed" && <HeaderMark text={refreshFailed} />}
+    {evidence !== undefined && state === "failed" && <HeaderMark text="Couldn't refresh logs" />}
     {evidence !== undefined && state === "loading" && <span role="status"><DelayedSpinner /><span className="sr-only">Refreshing</span></span>}
     {state === "loaded" && missing && <HeaderMark text={missing} />}
   </>;

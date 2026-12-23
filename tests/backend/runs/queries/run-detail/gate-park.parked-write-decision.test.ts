@@ -132,6 +132,7 @@ describe("parkedWriteDecision", () => {
     assert.equal(decision.title, "Did the Oath Signature date save in UCPath?");
     assert.equal(decision.context, "Save did not confirm. Check the employee's Oath Signature in Person Profile in UCPath.");
     assert.deepEqual(decision.options.map(({ id }) => id), ["check-again", "saved"]);
+    assert.equal(decision.options[1]?.hint, "Relay checks for a match and records confirmation.");
     assert.equal(parkedWriteRecordId(taskId, "ucpath:oath-signature|10000001"), undefined);
   });
 

@@ -81,7 +81,7 @@ function spawnOwnedChromium(input: Parameters<PersistentContextLauncher["launch"
       "--disable-features=PasswordManagerOnboarding,PasswordImport,PasswordManagerEnabled",
       ...(input.nativeOnly ? ["--disable-extensions"] : [`--disable-extensions-except=${input.extensionDirectory}`, `--load-extension=${input.extensionDirectory}`]),
       ...(input.headless ? ["--headless=new", "--no-startup-window"] : ["--no-startup-window"])],
-      { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], windowsHide: false });
+      { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], windowsHide: false, detached: process.platform !== "win32" });
     return { child, timeoutMs };
   } catch (error) { throw new ChromiumSpawnRefusedError(error); }
 }
@@ -217,6 +217,7 @@ export const DEFAULT_BROWSER_LAUNCHER: PersistentContextLauncher = {
     if (input.ownedProcess !== undefined) return launchOwnedChromium(input);
     const { chromium } = await import("playwright");
     const context = await chromium.launchPersistentContext(input.profileDirectory, {
+      handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
       channel: "chromium",
       headless: input.headless,
       ...(input.timeoutMs === undefined ? {} : { timeout: input.timeoutMs }),

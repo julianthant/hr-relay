@@ -37,7 +37,7 @@ export const DASHBOARD_ERRORS = Object.freeze({
     EmptyParametersSchema,
   ),
   LOGS_READ_FAILED_TITLE: catalogEntry(
-    "Couldn't refresh logs",
+    "Couldn't load logs.",
     EmptyParametersSchema,
   ),
   LOGS_UNAVAILABLE_TITLE: catalogEntry(

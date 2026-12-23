@@ -2,6 +2,7 @@ import { type Context } from "hono";
 import type { z } from "zod";
 import { DeleteProfileAccountRequestSchema, PublicProfileStateSchema, PROFILE_PENDING_REPLIES, PROFILE_WAIT_CODES, type ProfilePendingState, type ProfileRequestKind, type PublicProfileState } from "../../../../models/profiles/public-profile.js";
 import { ProfileSessionRefusedError } from "../../../profiles/profile-errors.js";
+import type { AccountDeletionCommit } from "../../../profiles/profile-runtime.js";
 import { accountDeletionRecorded, assertAccountDeletionSupported, type AccountDeletionAttempt } from "../../../storage/maintenance/interrupted-account-deletion.js";
 import { assertMaintenanceCustodyAvailable } from "../../../storage/maintenance/custody-availability.js";
 import type { ProfileContext, Selection } from "./profile-context.js";
@@ -50,6 +51,15 @@ async function closeReenrolment({ sessions, profileRuntime }: ProfileContext, ac
   profileRuntime.storage.assertCurrent(active.token);
 }
 
+async function drainForDeletion(active: Selection, commit: AccountDeletionCommit) {
+  await active.runtime.drainForLogout(commit).catch((error: unknown) => {
+    if (error instanceof ProfileSessionRefusedError && error.code === "PROFILE_LOGOUT_BLOCKED" && error.busyCounts !== undefined && error.busyCounts.writes > 0) {
+      throw new ProfileSessionRefusedError("PROFILE_DELETION_SAVE_UNRESOLVED", { busyCounts: error.busyCounts });
+    }
+    throw error;
+  });
+}
+
 function revokeSelection(ctx: ProfileContext, active: Selection, attempt: AccountDeletionAttempt) {
   const { sessions, profileRuntime, clock } = ctx;
   const result = profileRuntime.storage.settlement.beginErasure(active.token, { at: clock.now().toISOString(), attempt });
@@ -93,7 +103,7 @@ export function eraseHandler(ctx: ProfileContext) {
       refuseDeletion(() => machine.machine.assertProfileAccountDeletionArchiveClear(active.profileId, active.epoch));
       await closeReenrolment(ctx, active);
       refuseDeletion(assertAccountDeletionSupported);
-      await active.runtime.drainForLogout(assistant => {
+      await drainForDeletion(active, assistant => {
         if (sessions.selection !== active) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
         deletionOwner.attempt = refuseDeletion(() => machine.machine.prepareProfileAccountDeletion(active.profileId, active.epoch, assistant));
         return deletionOwner.attempt.recordAssistant;

@@ -11,7 +11,7 @@ type Marks = ComponentProps<typeof RunMarks>;
 
 function draw(marks: Partial<Marks>, compact = false): HTMLElement {
   const host = document.createElement("div");
-  const element = createElement(RunMarks, { state: "loaded", evidence: [], refreshFailed: "Couldn't refresh logs", ...marks });
+  const element = createElement(RunMarks, { state: "loaded", evidence: [], ...marks });
   host.innerHTML = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(LogHeaderCompact.Provider, { value: compact }, element)));
   return host;
 }
