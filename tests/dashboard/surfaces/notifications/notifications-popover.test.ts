@@ -142,6 +142,18 @@ it("draws no dot on the bell with nothing unread", async () => {
   assert.ok(view.host.querySelector(".notice-bell-dot") === null);
 });
 
+it("draws the unread dot inside the bell's own drawing at the size of the plain bell", async () => {
+  const view = await draw({ state: "ready", items: [item("one")], pinned: [] });
+  const drawing = () => view.host.querySelector<SVGElement>(".notice-bell svg");
+  assert(view.host.querySelector(".notice-bell svg circle"), "the dot is a circle of the bell's svg");
+  const unread = ["width", "height", "viewBox", "stroke-width"].map(name => drawing()?.getAttribute(name));
+  assert(drawing()?.classList.contains("size-4"));
+  await view.rerender({ state: "ready", items: [item("one", { read: true })], pinned: [] });
+  assert.equal(view.host.querySelector(".notice-bell svg circle"), null);
+  assert.deepEqual(["width", "height", "viewBox", "stroke-width"].map(name => drawing()?.getAttribute(name)), unread);
+  assert(drawing()?.classList.contains("size-4"));
+});
+
 it("shows no number on the bell and keeps the exact count in its name", async () => {
   const view = await draw({ state: "ready", items: Array.from({ length: 140 }, (_, index) => item(`n${String(index)}`)), pinned: [] });
   assert(view.host.querySelector('button[aria-label="Notifications, 140 unread"]'));

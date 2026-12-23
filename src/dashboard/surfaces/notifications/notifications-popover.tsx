@@ -1,4 +1,4 @@
-import { Bell, CheckCheck, Info, Mail, MailOpen, Trash2, X } from "lucide-react";
+import { Bell, BellDot, CheckCheck, Info, Mail, MailOpen, Trash2, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { EmptyState, IconButton, Popover, PopoverContent, PopoverTrigger, SegmentedChoice, Skeleton, StatusIcon, Tooltip } from "../../ds/ui.js";
 import { dsFocus, dsIcon } from "../../ds/theme/tokens.js";
@@ -89,7 +89,7 @@ function NoticeList({ state, all, items, show, handlers }: Readonly<{
 }
 
 function BellIcon({ unread }: Readonly<{ unread: number }>) {
-  return <><Bell aria-hidden className="size-4" />{unread > 0 && <span aria-hidden className="notice-bell-dot" />}</>;
+  return unread > 0 ? <BellDot aria-hidden className="size-4 notice-bell-dot" /> : <Bell aria-hidden className="size-4" />;
 }
 
 type FocusMove = { cleared: readonly string[]; after?: readonly (string | undefined)[] };
