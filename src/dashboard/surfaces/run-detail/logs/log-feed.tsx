@@ -88,11 +88,15 @@ function feedItemContent(index: number, step: LogStep, ctx: FeedContext) {
   return <div className="flow-root">{feedStep(index, step, ctx)}</div>;
 }
 
-function feedEnd(empty: boolean, trailingContent: ReactNode) {
-  return <>{empty && !trailingContent && <EmptyState className="min-h-64" title="No actions yet" />}{trailingContent}</>;
+type FeedEdges = Readonly<{ first?: ReactNode; last?: ReactNode }>;
+
+const feedStart = ({ first }: FeedEdges) => first && <div className="sticky top-0 z-10 -mt-5 bg-ui-panel pb-3 pt-5">{first}</div>;
+
+function feedEnd(empty: boolean, { first, last }: FeedEdges) {
+  return <>{empty && !first && !last && <EmptyState className="min-h-64" title="No actions yet" />}{last}</>;
 }
 
-export function LogFeed({ onCancelRun, steps, afterStep, timeNote, trailingContent, navigation, onDecision, initialStepId, openingReady = true, searchNotes }: {
+export function LogFeed({ onCancelRun, steps, afterStep, timeNote, edges = {}, navigation, onDecision, initialStepId, openingReady = true, searchNotes }: {
   steps: readonly LogStep[];
   onDecision?: LogDecisionHandler;
   onCancelRun?: (entryId: string) => void;
@@ -101,7 +105,7 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, trailingConte
   openingReady?: boolean;
   afterStep?: (id: string) => ReactNode;
   timeNote?: (id: string) => ReactNode;
-  trailingContent?: ReactNode;
+  edges?: FeedEdges;
   navigation?: (jump: (stepId: string, entryId?: string) => void, tools: LogTools) => ReactNode;
 }) {
   const id = useId();
@@ -136,12 +140,13 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, trailingConte
       <Button size="sm" variant="ghost" icon={<ArrowDownToLine aria-hidden className="size-4" />} onClick={scroll.goLatest}>Jump to latest</Button>
     </div>}
     <div className={cn("@container min-w-0 flex-1 px-4 pb-6 pt-5", "overflow-y-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ui-info")} onScroll={scroll.onScroll} ref={scroll.attachScroller} role="region" aria-label="Run logs" tabIndex={0}>
+      {feedStart(edges)}
       {windowed
         ? scroll.viewport !== null && <Virtuoso ref={scroll.list} customScrollParent={scroll.viewport} totalListHeightChanged={scroll.listHeightChanged}
           initialScrollTop={scroll.scroller.current?.scrollTop} data={visual} context={ctx} computeItemKey={(_, step) => step.id} increaseViewportBy={600}
           itemContent={feedItemContent} />
         : visual.map((step, index) => feedStep(index, step, ctx))}
-      {feedEnd(!visual.length, trailingContent)}
+      {feedEnd(!visual.length, edges)}
       <div />
     </div>
     </div>

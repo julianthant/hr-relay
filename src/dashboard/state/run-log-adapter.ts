@@ -133,7 +133,7 @@ function checkRunPanelSections(row: RowIdentity, panel: RunLogSnapshot): RunLogS
   for (const section of sections) checkPanelSection(row, detail, section);
   const unjoined = sections.some(section => section.section === "identity-gate" && section.payload.state === "available")
     && detail.gate.state === "open" && detail.gate.nodeId === undefined;
-  const snapshot = unjoined ? { ...panel, unavailableEvidence: [...panel.unavailableEvidence, "Identity decision join not supplied"] } : panel;
+  const snapshot = unjoined ? { ...panel, unavailableEvidence: [...panel.unavailableEvidence, "Decision details unavailable"] } : panel;
   validateRunLogSnapshot(snapshot);
   return snapshot;
 }

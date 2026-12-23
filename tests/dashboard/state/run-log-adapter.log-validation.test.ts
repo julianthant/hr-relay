@@ -272,7 +272,7 @@ describe("readRunLogs", () => {
   it("names the evidence it could not join instead of refusing the log", async () => {
     const failed = panel({ detail: { captures: { state: "error", code: "DIAGNOSTIC_BUNDLE_BYTES_MISSING", message: "Bytes missing", retryable: false } } });
     assert.deepEqual((await read(clientOf(failed))).unavailableEvidence, ["Captures unavailable"]);
-    assert.deepEqual((await read(clientOf(identityGate({}, { gate: openGate(undefined) })))).unavailableEvidence, ["Identity decision join not supplied"]);
+    assert.deepEqual((await read(clientOf(identityGate({}, { gate: openGate(undefined) })))).unavailableEvidence, ["Decision details unavailable"]);
   });
 
   for (const [name, detail] of [

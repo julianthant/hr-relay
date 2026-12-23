@@ -1,7 +1,7 @@
-import { useContext } from "react";
-import { ArrowLeft, RotateCcw } from "lucide-react";
+import { ArrowLeft, Info, RotateCcw } from "lucide-react";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/projection.js";
-import { DelayedSpinner, FailureNotice, IconButton, Notice } from "../../../ds/ui.js";
+import { Badge, DelayedSpinner, FailureNotice, IconButton, Notice, Tooltip } from "../../../ds/ui.js";
+import { dsFocus } from "../../../ds/theme/tokens.js";
 import { cn } from "../../../lib/class-names.js";
 import { formatDuration } from "../../../lib/date-format.js";
 import { useServedView } from "../../../state/served-clock.js";
@@ -12,12 +12,13 @@ import { RunStateChips } from "../run-state-chips.js";
 import { LogActionButton } from "./log-action-button.js";
 import { CommandNote } from "./log-decision.js";
 import type { LogDecisionCommand } from "./log-feed-model.js";
-import { LogHeaderCompact } from "./log-header-compact.js";
 import { FilingAttemptLinks, MemberRunControls } from "./log-member-controls.js";
 import type { LogSelection } from "./log-selection-model.js";
 import type { RunCommands, RunDetail, RunResource } from "./log-sample-model.js";
 
 type Row = LogSelection["row"];
+
+const PARENT_TEXT_YIELDS = "group-[:not([data-measuring]):has([data-refresh-failed])]/head:hidden";
 
 type RetryControls = Readonly<{
   action?: Readonly<{ label: string }>;
@@ -42,23 +43,27 @@ export function RunToolbar({ runId, parentRun, onOpenLinked, filingAttempts }: {
   return <>{parentRun !== null && onOpenLinked !== undefined && <LogActionButton variant="ghost" label={`Back to ${parentRun.title}`}
     aria-label={`Back to ${parentRun.title}`} title={`Back to ${parentRun.title}`}
     className="max-w-48" icon={<ArrowLeft aria-hidden className="size-4 shrink-0" />}
-    text={<span className="min-w-0 truncate">{parentRun.title}</span>} onClick={() => onOpenLinked(parentRun)} />}
+    text={<span className={cn("min-w-0 truncate", PARENT_TEXT_YIELDS)}>{parentRun.title}</span>} onClick={() => onOpenLinked(parentRun)} />}
     {filingAttempts !== undefined && <FilingAttemptLinks history={filingAttempts} runId={runId} />}</>;
 }
 
-function HeaderMark({ text }: { text: string }) {
-  const compact = useContext(LogHeaderCompact);
-  return <span title={text}><FailureNotice sentence={text} className={cn("whitespace-nowrap text-ui-secondary", compact && "[&_span:not([aria-hidden])]:sr-only")} /></span>;
-}
-
-export function RunMarks({ command, state, evidence }: { command?: LogDecisionCommand; state: RunResource["state"]; evidence: readonly string[] | undefined }) {
+export function RunMarks({ answerUnseen = false, state, evidence }: { answerUnseen?: boolean; state: RunResource["state"]; evidence: readonly string[] | undefined }) {
   const missing = evidence?.join(" · ");
   return <>
-    {command !== undefined && command.state !== "refused" && <CommandNote command={command} className={command.state === "settled" ? "sr-only" : "whitespace-nowrap text-ui-secondary"} />}
-    {evidence !== undefined && state === "failed" && <HeaderMark text="Couldn't refresh logs" />}
-    {evidence !== undefined && state === "loading" && <span role="status"><DelayedSpinner /><span className="sr-only">Refreshing</span></span>}
-    {state === "loaded" && missing && <HeaderMark text={missing} />}
+    {missing && <Tooltip side="bottom" content={missing}>
+      <span tabIndex={0} className={cn("inline-flex size-6 shrink-0 items-center justify-center rounded text-ui-muted", dsFocus)}><Info aria-hidden className="size-3.5" /><span className="sr-only">{missing}</span></span>
+    </Tooltip>}
+    {answerUnseen && <Badge tone="warning">Not confirmed</Badge>}
+    {evidence !== undefined && <span data-logs-stale className="inline-flex min-w-4 shrink-0 items-center justify-center">
+      {state === "loading" && <DelayedSpinner />}
+      {state === "failed" && <span data-refresh-failed><FailureNotice sentence="Couldn't refresh logs" className="whitespace-nowrap text-ui-secondary" /></span>}
+    </span>}
   </>;
+}
+
+export function RunNote({ command }: { command?: LogDecisionCommand }) {
+  if (command === undefined || command.state === "refused") return null;
+  return <CommandNote command={command} className={command.state === "settled" ? "sr-only" : "mt-0.5 text-ui-secondary"} />;
 }
 
 export function RunActionControls({ selection, onAction, filingAttempts, detail, retry }: {

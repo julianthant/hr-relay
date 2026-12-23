@@ -142,7 +142,7 @@ describe("served Logs wiring", () => {
     assert.match(document.body.textContent ?? "", /Searching UCPath directory for Morrow, Bea/);
     assert.doesNotMatch(document.body.textContent ?? "", /Capture availability not supplied/);
     assert.match(document.body.textContent ?? "", /Identity Approval/);
-    assert.doesNotMatch(document.body.textContent ?? "", /Identity decision join not supplied/);
+    assert.doesNotMatch(document.body.textContent ?? "", /Decision details unavailable/);
     assert.doesNotMatch(document.body.textContent ?? "", /Logs unavailable|Reading the employment record/);
     assert.ok(document.querySelectorAll('section[aria-labelledby]').length > 1);
   });
@@ -224,7 +224,7 @@ describe("served Logs wiring", () => {
       await serve();
       const root = await mountGate(panel(selected));
       assert.match(document.body.textContent ?? "", /Authoritative note 0/);
-      if (omitted === "node") assert.match(document.body.textContent ?? "", /Identity decision join not supplied/);
+      if (omitted === "node") assert.match(document.body.textContent ?? "", /Decision details unavailable/);
       assert.equal(document.querySelector('form[aria-label="Identity Approval"]')?.querySelectorAll("button").length, 0);
       assert.equal(submissions, 0);
       await act(async () => root.unmount()); document.body.replaceChildren();

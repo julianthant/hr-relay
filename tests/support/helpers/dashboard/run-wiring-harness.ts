@@ -22,6 +22,7 @@ function runWiringRoots(options: { animationFrames?: boolean; checkUnmount?: () 
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
     Element.prototype.scrollIntoView = () => undefined;
     if (options.animationFrames) {
       vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0));

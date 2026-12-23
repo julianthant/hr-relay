@@ -17,13 +17,14 @@ import { OTHER, RUN, clientFor, detail, nativeOf, page, selection } from "../../
 import { TipClient, bound, commandBindingFixture, openStore, refused, serveRows, unreadable } from "../../support/helpers/dashboard/run-wiring-logs-harness.js";
 import { mountRunWiring, mountedGateHarness } from "../../support/helpers/dashboard/run-wiring-harness.js";
 import { serveRunPanel } from "../../support/helpers/dashboard/serve-run-panel.js";
+import { spokenText } from "../../support/helpers/dashboard/spoken-text.js";
 
 const mount = mountRunWiring();
 const prepareGate = mountedGateHarness(mount);
 const servedRun = clientFor(path => path.endsWith("/logs") ? { section: "logs", payload: page() } : detail());
 const readFailure = () => refused("DASHBOARD_READ_FAILED", true);
 const alerts = () => [...document.querySelectorAll('[role="alert"]')].map(alert => alert.textContent);
-const shows = (text: string) => (document.body.textContent ?? "").includes(text);
+const shows = (text: string) => spokenText(document.body).includes(text);
 const shownLogs = () => [alerts(), shows("Authoritative note 0")];
 const REFRESH_FAILED = [["Couldn't refresh logs"], true];
 const LOAD_FAILED = [["Couldn't load logs."], false];

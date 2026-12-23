@@ -1,15 +1,13 @@
 import { SkeletonText } from "../../shared/loading/loading.js";
-import { useContext, useState, type ReactNode } from "react";
-import { Check, ImageOff, RotateCcw } from "lucide-react";
-import { Banner, FailureNotice, Table, THead, TBody, TR, TH, TD, DateInput, Field, Input, Spinner } from "../../../ds/ui.js";
+import { useState, type ReactNode } from "react";
+import { Check, ImageOff } from "lucide-react";
+import { Banner, Button, FailureNotice, Table, THead, TBody, TR, TH, TD, DateInput, Field, Input, Spinner } from "../../../ds/ui.js";
 import type { DecisionOptionWire, RunDecisionWire } from "../../../../models/dashboard/run-decision.js";
 import { routeToSearch } from "../../../app/navigation/url-state.js";
 import { formatTime } from "../../../lib/date-format.js";
 import { DecisionCard, DecisionChoice, RunLink } from "./decision-card.js";
 import { answeredOutcome, decisionAnswerValid, TYPED_ROW, useServedDraft, type LogDecision, type LogDecisionAnswer } from "./log-decision-model.js";
-import { LogActionButton } from "./log-action-button.js";
 import type { LogDecisionCommand } from "./log-feed-model.js";
-import { LogHeaderCompact } from "./log-header-compact.js";
 import { LogScreenshots } from "./log-screenshots.js";
 import { PickTable } from "./pick-table.js";
 import "./log-presentation.css";
@@ -71,19 +69,18 @@ const frame = (decision: LogDecision, answeredKind: string | undefined, children
 </div>;
 
 export function CommandNote({ command: { state, feedback, replay }, className }: { command: LogDecisionCommand; className?: string }) {
-  const compact = useContext(LogHeaderCompact);
   if (state === "pending") return <Banner className={className} icon={<Spinner />} title="Pending" />;
   if (state === "refused") return feedback === undefined ? null : <FailureNotice sentence={feedback} className={className} />;
-  if (state === "settled") return <Banner tone="success" title={feedback} className={className} />;
+  if (state === "settled") return feedback === undefined ? null : <Banner title={feedback} className={className} />;
   return <Banner tone="warning" title={feedback} className={className}
-    action={replay && <LogActionButton label="Replay exact decision" size="sm" variant="link" icon={compact && <RotateCcw aria-hidden className="size-4" />} onClick={replay} />} />;
+    action={replay && <Button type="button" size="sm" variant="link" onClick={replay}>Replay exact decision</Button>} />;
 }
 
 const reveal = (node: HTMLDivElement | null): void => { node?.scrollIntoView({ block: "nearest" }); };
 
 function answerNote(command: LogDecisionCommand | undefined, openedRefused: boolean): ReactNode {
   if (command === undefined) return undefined;
-  if (command.state !== "refused") return <CommandNote command={command} className="py-0.5" />;
+  if (command.state !== "refused") return <div ref={command.watch} className="py-0.5"><CommandNote command={command} /></div>;
   return <div ref={openedRefused ? undefined : reveal} className="scroll-mb-12 basis-full"><CommandNote command={command} /></div>;
 }
 

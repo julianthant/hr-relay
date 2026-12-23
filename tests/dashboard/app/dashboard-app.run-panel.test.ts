@@ -14,6 +14,7 @@ import { FIXTURE_DAY_WIRE, FIXTURE_IDS } from '../../support/helpers/dashboard/m
 import { CommandResultSchema, DashboardCommandRequestSchema, type DashboardCommandRequest } from '../../../src/rules/commands/commands.js';
 import { MOCK_WORKFLOW_COMPOSITION, servedLogsComposition } from '../../support/helpers/dashboard/mock-world/workflow-composition.js';
 import { serveRunPanel, streamingRunPanel } from '../../support/helpers/dashboard/serve-run-panel.js';
+import { spokenText } from '../../support/helpers/dashboard/spoken-text.js';
 import { createFixtureBff } from '../../support/helpers/dashboard/fixture-bff.js';
 import { FIXTURE_DUO_KEYS } from '../../support/helpers/dashboard/profiles/fixture-profile-setup.js';
 
@@ -280,13 +281,13 @@ for (const catchesUp of [false, true]) it(`retains stale Logs while the streamed
   await lagPanelBehindRow(subscriptions, run, nextRevision);
   assert.equal(subscriptions.length, 1, 'a lagging panel asks for no day refresh');
   assert.equal(host.querySelector('form[aria-label="Is this the right person?"]') === block, true, 'the loaded Logs mount survives loading');
-  assert.ok(host.querySelector('.dashboard-log-column')?.textContent?.includes('Refreshing'));
+  assert.ok(spokenText(host.querySelector('.dashboard-log-column')).includes('Refreshing'));
   assert.equal(approve.disabled, true, 'stale authority cannot approve a gate');
   await act(async () => approve.click());
   assert.equal(sent.length, 0);
 
   await settleLaggingPanel({ catchesUp, markAhead: () => { ahead = true; }, subscriptions, client, run });
-  const text = host.querySelector('.dashboard-log-column')?.textContent ?? '';
+  const text = spokenText(host.querySelector('.dashboard-log-column'));
   assert.equal(subscriptions.length, 1, 'no day refresh starts');
   assert.equal(text.includes('Refreshing'), !catchesUp, text);
   assert.equal(approve.disabled, !catchesUp);

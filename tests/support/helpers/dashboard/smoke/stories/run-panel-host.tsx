@@ -19,18 +19,21 @@ interface PanelProps {
   subtitle?: ReactNode;
   operator?: string;
   toolbar?: ReactNode;
+  marks?: ReactNode;
+  note?: ReactNode;
   headerActions?: ReactNode;
   linkedRuns?: readonly LinkedRunEntry[];
   content?: ReactNode;
+  leadingContent?: ReactNode;
   trailingContent?: ReactNode;
   timeNote?: (id: string) => ReactNode;
   initialStepId?: string;
   rerun?: { label: string; run: () => void };
 }
 
-function PanelStory({ steps, timeline, operator, status, subtitle, toolbar, headerActions, linkedRuns, rerun, content, trailingContent, timeNote, initialStepId }: PanelProps) {
+function PanelStory({ steps, timeline, operator, status, subtitle, toolbar, marks, note, headerActions, linkedRuns, rerun, content, leadingContent, trailingContent, timeNote, initialStepId }: PanelProps) {
   const logPanel = <LogPanel title="Alex Morgan" steps={withInlineCaptures(steps)} timeline={timeline} onDecision={noop} onCancelRun={saveWaits(steps) ? undefined : noop}
-    header={{ status, subtitle, toolbar: <>{toolbar}{headerActions}</>, linkedRuns, rerun }} body={{ content, trailingContent, timeNote, initialStepId }} />;
+    header={{ status, subtitle, marks, note, toolbar: <>{toolbar}{headerActions}</>, linkedRuns, rerun }} body={{ content, leadingContent, trailingContent, timeNote, initialStepId }} />;
   return <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
     <div className="dashboard-queue-column" />
     <div className="dashboard-log-column">

@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { WorkerSetupRefusalCodeSchema } from "../../../../models/run/worker-control.js";
 import type { ActionDescriptorWire } from "../../../../models/dashboard/actions.js";
 import { batchMemberRetryAction } from "../../../app/commands/command-dispatch.js";
@@ -105,6 +105,21 @@ function placeCommand(steps: readonly LogStep[], entryId: string | undefined, co
   return placed ? { steps: marked, loose: undefined } : { steps, loose: command };
 }
 
+function useWatchedNote() {
+  const [seen, setSeen] = useState(false);
+  const watch = useCallback((node: HTMLElement | null) => {
+    if (node === null) return undefined;
+    setSeen(true);
+    const observer = new IntersectionObserver(([entry]) => setSeen(entry.isIntersecting));
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      setSeen(false);
+    };
+  }, []);
+  return { seen, watch };
+}
+
 export function useRunCommands({ selection, resource, binding, onAction, steps }: {
   selection: LogSelection; resource: RunResource; binding: Binding; onAction?: DashboardActionHandler; steps: readonly LogStep[];
 }) {
@@ -120,8 +135,10 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
   const visibleSteps = useMemo(() => writable ? disableRetry(steps, blocked) : disableCommands(steps, rerun === undefined ? undefined : failure?.failureId),
     [steps, blocked, writable, rerun, failure?.failureId]);
   const { command, commandEntryId, replay } = resource;
-  const shown = useMemo(() => placeCommand(visibleSteps, commandEntryId, command === undefined ? undefined : { state: command.state, feedback: command.feedback, replay }),
-    [visibleSteps, commandEntryId, command, replay]);
+  const { seen, watch } = useWatchedNote();
+  const shown = useMemo(() => placeCommand(visibleSteps, commandEntryId, command === undefined ? undefined
+    : { state: command.state, feedback: command.feedback, replay, watch: command.state === "uncertain" ? watch : undefined }),
+    [visibleSteps, commandEntryId, command, replay, watch]);
   const decide = useCallback<LogDecisionHandler>((id, option, answer) => {
     if (failure?.failureId === id) {
       if (option.send.via === "action" && option.send.actionKey === failure.retry?.key) rerun?.run();
@@ -137,7 +154,7 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
     if (retry !== undefined) void onAction?.(retry, { runId: row.runId, expectedVersion: row.rowRevision });
   }, [retry, onAction, row.runId, row.rowRevision]);
   return {
-    decide, navigationDecision: !writable && rerun !== undefined, steps: shown.steps, looseCommand: shown.loose,
+    decide, navigationDecision: !writable && rerun !== undefined, steps: shown.steps, looseCommand: shown.loose, answerUnseen: command?.state === "uncertain" && shown.loose === undefined && !seen,
     retry, retryRun, batchRetry, retryEnabled: writable && retryEnabledOf(resource, binding, onAction),
     cancelRun: writable && cancel !== undefined && onAction !== undefined ? () => onAction(withoutConfirm(cancel), target) : undefined,
   };
