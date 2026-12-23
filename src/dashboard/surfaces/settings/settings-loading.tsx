@@ -13,7 +13,7 @@ function generalLoadingGroups(contentOnly: boolean) {
 
 const PERFORMANCE_LOADING = [{ title: "Navigation", rows: 3 }, { title: "Work", rows: 3 }, { title: "Sign-in & Duo", rows: 4 }, { title: "Additional limits", rows: 4 }];
 
-const ACCOUNT_LOADING = [["UCPath sign-in"], ["Workflow configuration", "Used on filed forms."]];
+const ACCOUNT_LOADING = ["UCPath sign-in", "Workflow configuration"];
 
 export function SettingsSectionSkeleton({ section, contentOnly = false }: { section: string; contentOnly?: boolean }) {
   const copy = section === "general" ? { title: "General" }
@@ -40,7 +40,7 @@ export function SettingsSectionSkeleton({ section, contentOnly = false }: { sect
           <Skeleton className="mb-[var(--ds-space-section)] h-[var(--ds-h-body-control)]" />
           {routeLoadingGroups().map(group => <BodySection key={group.title} title={<span className="routes-section-heading"><span>{group.title}</span><span>{group.rows} {group.rows === 1 ? "URL" : "URLs"}</span></span>} description={group.description}><FormGroup label={`${group.title} routes loading`}><SettingsRowsSkeleton rows={group.rows} wide /></FormGroup></BodySection>)}
         </> : <>
-          {ACCOUNT_LOADING.map(([title, description]) => <BodySection key={title} title={title} description={description}>
+          {ACCOUNT_LOADING.map(title => <BodySection key={title} title={title}>
             <FormGroup label={`${title} loading`}>
               <SettingsRowsSkeleton rows={2} presentation="field" />
             </FormGroup>

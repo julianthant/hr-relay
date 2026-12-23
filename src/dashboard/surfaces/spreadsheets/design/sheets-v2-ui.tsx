@@ -1,5 +1,5 @@
 import { forwardRef, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
-import { Check, ChevronDown, ChevronRight, Loader2, LogOut, MoreHorizontal, Pin, Plus, Search, UserPlus, Users, type LucideIcon } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Icon, Loader2, LogOut, MoreHorizontal, Plus, Search, UserPlus, Users, type IconNode, type LucideIcon } from 'lucide-react';
 import { Button, Chip, IconButton, SearchInput, Tooltip, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../../../ds/ui.js';
 import { dsFocus, dsIcon, dsRadius, dsText } from '../../../ds/theme/tokens.js';
 import { DropdownMenuCheckboxItem } from '../../../ds/primitives/dropdown-menu-selection.js';
@@ -91,9 +91,13 @@ export function TagMenu({ name, tags, bank, onChange, text: buttonText }: {
   </DropdownMenu>;
 }
 
+const PIN: IconNode = [
+  ['path', { key: 'line', d: 'M9.33 14.67 4.38 19.62M14.28 4.06l5.66 5.66' }],
+  ['path', { key: 'body', d: 'M15.34 5.12 11.1 9.36l-5.66 1.42 7.78 7.78 1.42-5.66 4.24-4.24Z' }],
+];
 export const PinButton = ({ sheet, onClick }: { sheet: Sheet; onClick: () => void }) =>
   <IconButton label={`${sheet.pinned ? 'Unpin' : 'Pin'} ${sheet.name}`} aria-pressed={sheet.pinned} onClick={onClick}
-    icon={<Pin aria-hidden className={dsIcon.lg} fill={sheet.pinned ? 'currentColor' : 'none'} />} className={sheet.pinned ? 'text-[color:var(--ds-fg)]' : ''} />;
+    icon={<Icon iconNode={PIN} aria-hidden className={dsIcon.lg} strokeWidth={1.5} fill={sheet.pinned ? 'currentColor' : 'none'} />} className={sheet.pinned ? 'text-[color:var(--ds-fg)]' : ''} />;
 
 export function SyncStatus({ sheet }: { sheet: Sheet }) {
   const sync = sheet.sync;

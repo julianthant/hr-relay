@@ -42,7 +42,7 @@ function CredentialsSection({ editor, profileName, embedded }: { editor: Editor;
     <SettingsSaveFeedback save={credentials.save} />
     <Form validationBehavior="aria" className="settings-compact-form" ref={settingsFocus} onSubmit={event => { event.preventDefault(); credentials.submit(); }}>
       {embedded ? fields : <BodySection title="UCSD sign-in">{fields}</BodySection>}
-      {profile !== undefined && <BodySection title="Workflow configuration" description="Used on filed forms.">
+      {profile !== undefined && <BodySection title="Workflow configuration">
         <FormGroup label="Workflow configuration">
           {PROFILE_WORKFLOW_FACTS.map(fact => <ResultRow key={fact.key} label={<span data-settings-path={fact.target}>{fact.label}</span>} value={profile[fact.key] ?? "Not set"} />)}
         </FormGroup>
