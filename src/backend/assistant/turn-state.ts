@@ -13,7 +13,7 @@ import { PreflightAdmissionRefusal } from "../../rules/preflight/preflight-admis
 import { AssistantReferenceError, createAssistantReferences, maskOperatorText } from "./references.js";
 import { AssistantAuthorizationError } from "./authorization.js";
 import { AssistantToolRefusal, type AssistantProposalDraft } from "./plugins/plugin.js";
-import { assistantProposalParts, changesFiles, isIncludeAnyway, isTypedYes } from "./typed-proposals.js";
+import { assistantProposalParts, changesFiles, isIncludeAnyway, isPlainYes, isTypedYes } from "./typed-proposals.js";
 import { isChainRetry, type AssistantChains } from "./chains.js";
 import { answersProposal, CHECK_MODEL_TEXT, createCheckMemory, planWorksheetCheck, PROPOSAL_ENDED, PROPOSED_MODEL_TEXT } from "./worksheet-check-plan.js";
 import type { CheckStage } from "./worksheet-check-reply.js";
@@ -155,12 +155,71 @@ function prepareRequest(ctx: ReturnType<typeof turnOwner>, incoming: Incoming) {
 function answerIntent(ctx: ReturnType<typeof prepareRequest>) {
   const { options, conversationId, queued, answerCommand, request, liveAnswers, messageId } = ctx;
   const open = options.proposals?.open(conversationId), shown = open?.snapshot;
-  const lostAnswer = queued !== undefined && answerCommand(request.message) && liveAnswers.get(conversationId) !== messageId;
-  const mayAnswer = queued?.mayAnswer !== false && !lostAnswer && !changesFiles(request);
+  const files = changesFiles(request);
+  const lostAnswer = queued !== undefined && !files && answerCommand(request.message) && liveAnswers.get(conversationId) !== messageId;
+  const mayAnswer = queued?.mayAnswer !== false && !lostAnswer && !files;
   const retryChain = mayAnswer && isChainRetry(request.message);
   const typedYes = mayAnswer && options.proposals !== undefined && isTypedYes(request.message, shown);
   const includeAnyway = mayAnswer && options.proposals !== undefined && isIncludeAnyway(request.message);
-  return { shown, lostAnswer, retryChain, typedYes, includeAnyway };
+  return { shown, lostAnswer, retryChain, typedYes, includeAnyway, files };
+}
+
+type ChatRow = AssistantM1ConversationWire["messages"][number];
+function operatorText(row: ChatRow) {
+  const [part] = row.payload.parts;
+  return part?.kind === "text" && part.runs[0]?.kind === "plain" ? part.runs[0].text : undefined;
+}
+
+function joinedFileSource(messages: readonly ChatRow[], index: number) {
+  const source = messages[index];
+  if (source === undefined || changesFiles(source)) return index;
+  for (let prior = index - 1; prior >= 0; prior--) {
+    const row = messages[prior];
+    if (row === undefined) break;
+    if (row.role !== "operator") {
+      if (row.payload.parts.every(part => part.kind === "session")) continue;
+      break;
+    }
+    if (row.delivery !== "answered" || row.payload.recording.kind !== "accepted-turn" || row.payload.recording.acceptedTurn.proposalAnswer !== null) break;
+    if (changesFiles(row)) return prior;
+  }
+  return index;
+}
+
+function choiceSource(ctx: ReturnType<typeof prepareRequest>, sourceId: string) {
+  const { history, conversationId, now, options } = ctx;
+  const messages = history.conversation(conversationId, now())?.messages.filter(row => row.payload.recording.kind !== "run-watch") ?? [];
+  const closed = new Set(options.proposals?.marks(messages).filter(mark => mark.state === "superseded").map(mark => mark.messageId));
+  return followChoices(messages, closed, sourceId, id => options.chains?.originalProposalSource(conversationId, id));
+}
+
+function followChoices(messages: readonly ChatRow[], closed: ReadonlySet<string>, sourceId: string, retrySource: (id: string) => string | undefined) {
+  let index = messages.findIndex(row => row.id === sourceId);
+  while (index >= 0) {
+    index = joinedFileSource(messages, index);
+    const row = messages[index];
+    if (row?.role !== "operator") return undefined;
+    const text = operatorText(row);
+    if (text === undefined) return undefined;
+    if (isChainRetry(text) && !changesFiles(row)) {
+      const original = retrySource(row.id);
+      index = messages.findIndex(candidate => candidate.id === original && candidate.ordinal < row.ordinal);
+      continue;
+    }
+    if (!changesFiles(row) || !isPlainYes(text)) return row.id;
+    const reply = messages[index - 1];
+    if (reply?.payload.recording.kind !== "reply" || !closed.has(reply.id)) return undefined;
+    const { acceptedMessageId } = reply.payload.recording;
+    index = messages.findIndex(candidate => candidate.id === acceptedMessageId && candidate.ordinal < row.ordinal);
+  }
+  return undefined;
+}
+
+function replacementIntent({ files, shown }: ReturnType<typeof answerIntent>, ctx: ReturnType<typeof prepareRequest>) {
+  const { message } = ctx.request;
+  const yesWithFiles = files && shown !== undefined && isTypedYes(message);
+  const pdfChoiceSource = yesWithFiles && isPlainYes(message) ? choiceSource(ctx, shown.sourceMessageId) : undefined;
+  return { yesWithFiles, pdfChoiceSource };
 }
 
 function bindAnswer(ctx: ReturnType<typeof prepareRequest>) {
@@ -173,7 +232,7 @@ function bindAnswer(ctx: ReturnType<typeof prepareRequest>) {
   const proposalAnswer = typedYes && shown !== undefined && latest?.id === shown.renderedMessageId
     ? { proposalId: shown.id, proposalRevision: shown.revision, renderedMessageId: shown.renderedMessageId, renderedDigest: shown.renderedDigest } : null;
   const failedReply = latest?.payload.recording.kind === "reply" && latest.payload.parts.some(part => part.kind === "text" && part.runs[0]?.kind === "failure");
-  return { ...intent, include, proposalAnswer, failedReply };
+  return { ...intent, ...replacementIntent(intent, ctx), include, proposalAnswer, failedReply };
 }
 
 export function acceptTurn(state: ServiceState, incoming: Incoming) {
@@ -208,7 +267,8 @@ type StoredTurn = NonNullable<ReturnType<typeof acceptTurn>["stored"]>;
 export function activeTurn(stored: StoredTurn, carry?: Carry) {
   const calls: (AssistantCallUsage | undefined)[] = [];
   const approvalMode = carry?.approvalMode === "ask" ? carry.approvalMode : stored.approvalMode;
-  return { ...stored, approvalMode, carry, calls, effectful: false, checkStage: "waiting" as CheckStage };
+  const pdfChoiceSource = changesFiles(stored.request) ? stored.pdfChoiceSource : carry?.pdfChoiceSource;
+  return { ...stored, pdfChoiceSource, approvalMode, carry, calls, effectful: false, checkStage: "waiting" as CheckStage };
 }
 
 export type ActiveTurn = ReturnType<typeof activeTurn>;

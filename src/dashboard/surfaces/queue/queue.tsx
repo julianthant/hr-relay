@@ -56,14 +56,13 @@ interface QueuePanelDay {
 function queueEmpty(filter: QueueFilterScope | undefined, panelLabel: string, onStartRun: (() => void) | undefined) {
   return (
     <EmptyState
-      className="mx-[var(--ds-space-cozy)] mt-[var(--ds-space-cozy)]"
+      className="min-h-[50vh]"
       icon={<FileText aria-hidden className={dsIcon.lg} />}
       title={filter === undefined
         ? "No runs on this day"
         : filter.kind === "needsYou"
           ? `No ${panelLabel} runs need your attention`
           : `No ${panelLabel} runs are ${filter.word}`}
-      {...(filter === undefined ? {} : { description: "Clear the filter to see all runs." })}
       {...(filter === undefined && onStartRun !== undefined ? { action: <Button size="sm" variant="secondary" onClick={onStartRun}>Start run</Button> } : {})}
     />
   );

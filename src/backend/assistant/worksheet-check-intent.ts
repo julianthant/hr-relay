@@ -60,7 +60,7 @@ const FOLLOW_UPS = [
   ["found", /\b(?:found|have|has|filed|uploaded|on\s+file)\b/u],
 ] as const;
 
-export const UNCLEAR_CHECK = "I started no check because your request includes words I can't apply. I can check Emergency Contact documents for the rows you captured or for a workbook you name. "
+export const UNCLEAR_CHECK = "I started no check because your request includes words I cannot apply. I can check Emergency Contact documents for the rows you captured or for a workbook you name. "
   + "Open the sheet, search or select the rows you want, then ask \"Check these rows for Emergency Contact documents currently on file\".";
 
 export type CheckSource = "relay-filing" | "onbase-presence";

@@ -506,7 +506,20 @@ The dashboard and each worker keep running when the reader of their standard out
 Two errors are ignored: the closed-pipe error (`EPIPE`), and `EIO` on an output that is a terminal. Any
 other output error ends the process as an uncaught exception. Debug events still reach the debug log.
 Closing the terminal window sends `SIGHUP`, which stops Relay as Ctrl+C does.
-A second signal does not shorten the stop.
+A second signal does not restart the deadline. The backend uses the worker stop, exit settlement
+and backup wait intervals to set its limit. The installed dashboard starts its backup in a separate
+process. That backup runs outside the stop deadline and keeps its pending record until it finishes.
+The launcher allows one more worker exit observation interval for the backend to exit. A stop queued
+during startup gets its full limit when the launcher delivers it to the ready backend.
+At the limit each process ends only its own remaining children and reports failure. In an installed
+workspace the backend records a stop as soon as it begins. Both the backend and the launchers
+skip the notice during a layout migration or while `state.db` sits directly in the state root.
+The backend clears its own notice when the stop finishes, even if it refused a clean close. The command-line
+launchers also record the notice before forcing a live backend to exit. The next start reports
+“The last stop did not finish.” The Mac app can miss this notice if synchronous work prevents the
+backend from reading the stop request before the app ends it. An unclear save stays with normal
+startup recovery. Closing a terminal also runs cleanup for copy sign-in and the seeded dashboard,
+which keeps no stop notice.
 On macOS and Linux, neither signal ends a browser that Relay opened for a workflow or a command.
 Relay closes each browser during its own stop.
 If the desktop quit deadline expires, Electron pauses the backend group before the parents

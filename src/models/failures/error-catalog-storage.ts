@@ -25,11 +25,11 @@ export const STORAGE_ERRORS = Object.freeze({
     EmptyParametersSchema,
   ),
   STORAGE_AUTHORITY_READ_FAILED: catalogEntry(
-    "Saved data couldn’t be read. Review the details.",
+    "Saved data could not be read. Review the details.",
     EmptyParametersSchema,
   ),
   STORAGE_RECOVERY_UNAVAILABLE: catalogEntry(
-    "Recovery status couldn’t be checked.",
+    "Recovery status could not be checked.",
     EmptyParametersSchema,
   ),
   STORAGE_RECOVERY_INTERRUPTED: catalogEntry(
@@ -41,7 +41,7 @@ export const STORAGE_ERRORS = Object.freeze({
     EmptyParametersSchema,
   ),
   STORAGE_UPDATE_HISTORY_UNAVAILABLE: catalogEntry(
-    "Storage update history couldn’t be checked.",
+    "Storage update history could not be checked.",
     EmptyParametersSchema,
   ),
   STORAGE_CREDENTIAL_CHECK_INCOMPLETE: catalogEntry(
@@ -111,7 +111,7 @@ export const STORAGE_ERRORS = Object.freeze({
     EmptyParametersSchema,
   ),
   WORKBOOK_MAPPING_SAVE_REFUSED: catalogEntry(
-    "The column mapping was not saved. Reload saved columns by discarding the unsaved changes and reopening the spreadsheet. Keep fields with saved edits or captured keys on their original columns. If you can’t verify a cleared field’s original column, keep this spreadsheet and import a verified source separately.",
+    "The column mapping was not saved. Reload saved columns by discarding the unsaved changes and reopening the spreadsheet. Keep fields with saved edits or captured keys on their original columns. If you cannot verify a cleared field’s original column, keep this spreadsheet and import a verified source separately.",
     EmptyParametersSchema,
   ),
   WORKBOOK_PROVIDER_UNAVAILABLE: catalogEntry(

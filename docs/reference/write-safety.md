@@ -464,7 +464,7 @@ The check retains its actual registered task callback across task deadlines and 
 
 `createWriteResolutionExecutor` provides two arms:
 
-- `recheck-write` records an audited request on the parked intent and queues the same run at its transaction node. The lifecycle continuation requires that exact command and node. The worker performs a read-only check before prepare, staging, fencing, or clicking. It uses the idempotency probe by default and the saved-effect verifier for PayPath or an exact termination transaction. For a Saved answer, attributed present proof settles the intent with `proofSource: "recovery-probe"` and a confirmed match settles it with `proofSource: "operator-attestation"`. Settlement writes the checkpoint and confirmation history atomically, and continues the run. Absent, ambiguous, unknown, throwing, or invalid proof clears the request and returns the run to `parked-write` with a renewed code, message, and time. This path never authorizes retry, including contracts with stabilized negative recovery.
+- `recheck-write` records an audited request on the parked intent and queues the same run at its transaction node. The lifecycle continuation requires that exact command and node. It stamps the run with the time of the answer, so the stored run matches the audited one. The worker performs a read-only check before prepare, staging, fencing, or clicking. It uses the idempotency probe by default and the saved-effect verifier for PayPath or an exact termination transaction. For a Saved answer, attributed present proof settles the intent with `proofSource: "recovery-probe"` and a confirmed match settles it with `proofSource: "operator-attestation"`. Settlement writes the checkpoint and confirmation history atomically, and continues the run. Absent, ambiguous, unknown, throwing, or invalid proof clears the request and returns the run to `parked-write` with a renewed code, message, and time. This path never authorizes retry, including contracts with stabilized negative recovery.
 - When the contract allows absence recovery, `resolve-write-absent` records the operator's request and keeps the original intent parked while the worker reads the target. Proof attributed to the original attempt settles the original generation. An unattributed match keeps it parked. Before the read, the worker rebuilds the commit input from the checkpoints the original attempt had recorded at its fence and compares it with the current input. It rebuilds and compares the prepare input in the same way. A substituted, missing or changed prerequisite keeps the write parked without a read. Earlier saves, child runs and gate results of the run are read from their recorded evidence and never repeated. Only a read runs again: when it is `always-rerun`, when its record is too old, or when it uses a result that was read again. A later branch or condition must still give the recorded choice, and the original output must still produce the same commit input. A read that fails keeps the write parked and asks the operator to try again. Missing, damaged or changed evidence keeps it parked and names the system in which to finish the record. A direct branch or child-run prerequisite cannot be rebuilt, so that write also stays parked. Fresh absence for the exact key permits the build that queued the run to prepare, observe and fence a new generation. The absence settlement and the new fence commit in one transaction. If the new save cannot start before that fence, the write stays parked with its original attempt and accepts another answer. After a pause, the resumed run reads the target again. After a Relay update, absence keeps the write parked. An inconclusive read keeps the write parked.
 
 A commit with `writeSafety.idempotency.recoveryAbsence.kind` set to `unprovable` can use an empty form
@@ -510,6 +510,8 @@ The native record must precede the matching park, fall at or before the fence an
 with the retained checkpoint for that run and attempt. Missing or conflicting evidence
 blocks the resume. The worker runs the read again for later steps, even within its
 freshness limit. A stale checkpoint still blocks a dependent submission.
+After a Saved answer or Check again, a stale checkpoint blocks a later save only through a path
+that has no write retained by the recheck. Reads used only by those writes do not block it.
 Later steps keep their usual admission checks.
 
 Mark as failed sends `fail-read-back` for any waiting save. The operator is its only source. The command
@@ -534,6 +536,9 @@ is open, the close checks refuse shutdown, sign-out and account deletion. Quit, 
 and account deletion name the run if the audit still reads as an applied Mark as failed for that run and save.
 Other damage to the audit refuses the close without a run name. Quit anyway stops Relay, but the close is still
 refused, nothing is recorded as clean and the save stays as it is.
+A worker claim skips a queued run whose Mark as failed audit fails authentication and takes the next ready run. The
+damaged run stays queued with its save unresolved and does not ask for a worker. Resume refuses it and names the run;
+resuming its batch leaves it paused.
 Anything missing or different refuses the close, and so does a queued Saved or Not saved answer. Once the run has ended, a clean close accepts its
 unresolved intent only with this command, its audit and the matching failure record. Sign-out still
 requires settled writes, so the unresolved intent refuses it. A batch member that ends this way counts as

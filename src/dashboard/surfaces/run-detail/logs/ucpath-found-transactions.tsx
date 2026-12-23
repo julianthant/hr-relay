@@ -63,7 +63,7 @@ export function UcpathFoundTransactions({ attemptLabel, presentation, onDecision
         </> }}
       onConfirm={() => { if (row) onDecision?.({ kind: "submitted", transactionNumber: row.transactionNumber }); }}>
       {busy && <p role="status" className="m-0 text-body text-ui-secondary">{presentation.state === "loading" ? "Reading transactions" : "Checking again"}</p>}
-      {presentation.state === "unavailable" && <p className="m-0 text-body text-ui-secondary">Confirmation couldn’t be read. Check again.</p>}
+      {presentation.state === "unavailable" && <p className="m-0 text-body text-ui-secondary">Confirmation could not be read. Check again.</p>}
       {found && foundDetails(found, selected, !onDecision, setSelected)}
       {(!found || isUncertain(found) || !found.rows.some(exactVerified)) && <div className="flex items-end gap-2">
         <Field label="Know the transaction number?"><Input aria-label="Exact transaction number" value={transaction} disabled={locked} onChange={event => setTransaction(event.target.value)} /></Field>

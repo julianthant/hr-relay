@@ -4,7 +4,7 @@ import type { useAssistantController } from '../assistant/assistant-controller-m
 import { ASSISTANT_UNKNOWN_NOTICE } from '../assistant/assistant-model.js';
 
 type Served = ReturnType<typeof useAssistantController>;
-export type NoticeAction = Readonly<{ label: string; onClick: () => void }>;
+type NoticeAction = Readonly<{ label: string; onClick: () => void }>;
 export type ChatNoticeView = Readonly<{ title: string; detail?: string; live: 'alert' | 'status'; action?: NoticeAction | undefined }>;
 export type OpenSettings = (section?: string, target?: string) => void;
 type NoticeContext = Readonly<{ historyNotice: string | undefined; error: string | null; onOpenSettings: OpenSettings | undefined }>;

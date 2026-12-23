@@ -4,6 +4,7 @@ import {
 } from "../../models/dashboard/assistant.js";
 import { emitFaultWithCauses } from "../logs/debug-events.js";
 import { AssistantHistoryRefusal, type AssistantM1HistoryRepository, type AssistantQueuedTurn } from "../storage/sqlite/assistant-history.js";
+import { changesFiles } from "./typed-proposals.js";
 import type { ServiceState } from "./turn-state.js";
 import { captureNamedCheck } from "./worksheet-check-scope.js";
 
@@ -40,7 +41,7 @@ function queueFailure(state: ServiceState, error: unknown): void {
 function changeQueue(state: ServiceState, history: AssistantM1HistoryRepository, operation: Exclude<Operation, { operation: "stop" | "steer" }>, id: string) {
   const { options, answerCommand, now, liveAnswers } = state;
   const text = operation.operation === "enqueue" ? operation.request.message : operation.operation === "edit" ? operation.message : undefined;
-  const approval = text !== undefined && answerCommand(text);
+  const approval = text !== undefined && answerCommand(text) && (operation.operation !== "enqueue" || !changesFiles(operation.request));
   const selection = operation.operation === "enqueue" ? options.selectedModel() : undefined;
   selection?.assertCurrent();
   const captured = operation.operation === "enqueue" ? { ...operation, request: captureNamedCheck(options.crossCheck?.workbooks, operation.request) } : operation;

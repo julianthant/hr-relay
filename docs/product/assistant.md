@@ -87,7 +87,15 @@ is left out the same way. The send carries a mark
 that a file was left out, without its name, and the model never sees the mark. From that message on, the Assistant
 reads only files sent with it or after it, and a new start never takes an earlier PDF instead.
 If I attach a file or a file is left out, my message closes any open proposal. It cannot confirm a
-worksheet check, approve a run, include skipped rows or retry a plan. If I later say "Retry", Relay
+worksheet check, approve a run, include skipped rows or retry a plan. If I say "yes" with a file while
+a run proposal is open, Relay adds "Nothing was started." to its reply. With just "yes" and a new PDF,
+Relay uses the workflow and OnBase choice from my original request for a new proposal. I check the
+new filename and approve again. Without an open proposal, Relay assumes neither choice.
+
+If I send a file while a plan runs, even if the file is left out, Relay lets any run already started
+finish. Before the next save or filing, including the next PDF in a batch, the plan stops with
+"Stopped because a newer message changes the files." I can still see the runs that started.
+Relay answers the waiting message next. If I later say "Retry", Relay
 asks again before running any remaining step that needed my earlier approval.
 A PDF step stops instead, and I ask for the new file in a new message. When a file cannot be
 read or is refused, its tile says why, a toast says that the message was not sent, and the text

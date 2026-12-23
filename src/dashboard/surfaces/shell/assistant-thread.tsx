@@ -1,11 +1,11 @@
 import { Fragment, useEffect, useId, useState } from "react";
-import { ChevronRight, CornerDownRight, File, Pencil, RotateCw, Table, Trash2, TriangleAlert, X } from "lucide-react";
-import { Button, EmptyState, Skeleton, Spinner, Tooltip } from "../../ds/ui.js";
+import { ChevronRight, CornerDownRight, File, History, Pencil, RotateCw, Search, Table, Trash2, TriangleAlert, X } from "lucide-react";
+import { EmptyState, FailureNotice, Skeleton, Spinner, Tooltip } from "../../ds/ui.js";
 import type { AssistantActivityWire, AssistantDataTarget, AssistantTurnQueue } from "../../../models/dashboard/assistant.js";
 import { cn } from "../../lib/class-names.js";
 import { formatTime } from "../../lib/date-format.js";
 import { fileType, isPicture, isSheet, nameParts, type FilePreview } from "./assistant-file-model.js";
-import type { ChatNoticeView, NoticeAction } from "./assistant-notices-model.js";
+import type { ChatNoticeView } from "./assistant-notices-model.js";
 type Row = AssistantActivityWire["rows"][number];
 
 export function AssistantReply({ children }: { children: React.ReactNode }) {
@@ -86,13 +86,6 @@ export function ChatNotice({ notice: { title, detail, live, action } }: { notice
   </div>;
 }
 
-export function CenteredNotice({ title, action }: { title: string; action: NoticeAction | undefined }) {
-  return <div role="alert" data-notice="" className="m-auto">
-    <EmptyState icon={<TriangleAlert aria-hidden strokeWidth={1.5} className="size-6" />} title={title}
-      action={action && <Button size="sm" variant="secondary" onClick={action.onClick}>{action.label}</Button>} />
-  </div>;
-}
-
 function Inline({ text }: { text: string }) {
   return <>{text.split(/(\*\*.+?\*\*)/u).map((part, index) => part.startsWith("**") && part.endsWith("**") && part.length > 4
     ? <strong key={index} className="font-medium">{part.slice(2, -2)}</strong> : <Fragment key={index}>{part}</Fragment>)}</>;
@@ -147,8 +140,8 @@ export function AssistantServedActivity({ query, read, onOpen, onFailed }: { que
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the read happens once per opening and once per Retry
   }, [attempt]);
   if (rows === undefined) return <ActivitySkeleton />;
-  if (rows === "failed") return <CenteredNotice title="Could not load activity" action={{ label: "Retry", onClick: () => setAttempt(count => count + 1) }} />;
+  if (rows === "failed") return <FailureNotice empty sentence="Could not load activity" action={{ label: "Retry", onClick: () => setAttempt(count => count + 1) }} />;
   const needle = query.trim().toLowerCase(), shown = rows.filter(row => row.label.toLowerCase().includes(needle));
-  if (rows.length === 0) return <EmptyState title="No activity today" />;
-  return shown.length === 0 ? <div className="hub-empty">No matching activity.</div> : <Rows rows={shown} onOpen={onOpen} />;
+  if (rows.length === 0) return <EmptyState icon={<History aria-hidden />} title="No activity today" />;
+  return shown.length === 0 ? <EmptyState icon={<Search aria-hidden />} title="No matching activity" /> : <Rows rows={shown} onOpen={onOpen} />;
 }

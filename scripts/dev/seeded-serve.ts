@@ -1,3 +1,4 @@
+import { onTerminalStop } from "../../src/backend/app/host/closed-terminal.js";
 import { EventEmitter } from "node:events";
 import { join } from "node:path";
 import { z } from "zod";
@@ -19,7 +20,7 @@ const done = runDevDashboard({
 const stop = (): void => { signals.emit("SIGTERM"); };
 process.on("message", stop);
 process.once("disconnect", stop);
-process.on("SIGINT", stop);
-process.on("SIGTERM", stop);
-process.exitCode = await done;
+const dispose = onTerminalStop(stop);
+try { process.exitCode = await done; }
+finally { dispose(); }
 if (process.connected) process.disconnect?.();

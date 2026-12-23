@@ -104,10 +104,10 @@ function HubShellBody({ shell, history, everOpened, listed, restoreFocus }: {
           reads={{ failed: history.failed, onRetry: retryChats }}
           onOpenTarget={onOpenTarget} /> : null}
         <div className="hub-assistant-slot" data-hub-assistant-slot="" hidden={list} inert={list}>
-          {current && currentSession && <PanelBoundary resetKey={current.id} sentence="Couldn't open the assistant.">
+          {current && currentSession && <PanelBoundary resetKey={current.id} sentence="Could not open the assistant">
             <Suspense fallback={<CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS} />}>
             <AssistantPanel key={current.id} served={served} conversationPort={currentSession.conversationPort} draft={currentSession.draft} {...assistant.ports(current.id)}
-              history={{ loading: history.pending, notice: history.notice || model.error, retry: history.retry, modelPreference: history.preference }}
+              history={{ loading: history.pending, notice: history.notice || model.error, onRetry: history.retry, modelPreference: history.preference }}
               controls={{ title: current.title, shown: !hidden && !list, onOpenSettings, onOpenTarget,
                 onReturnToRun: returnToRunOf(runAside), onClose: closePanel, onChats: () => { setList(true); }, onNewChat: newChat,
                 onRename: historyPending ? undefined : () => edit("rename", current.id), onAutomaticTitle: title => { if (writable) currentSession.autoTitle(title); } }} /></Suspense></PanelBoundary>}

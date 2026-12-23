@@ -94,7 +94,7 @@ it('announces a safe open error, focuses Retry and returns to the row after reco
   const workbookOpen = vi.spyOn(served, 'workbookOpen').mockRejectedValueOnce(cause);
   await render(served);
   await enterRow();
-  await vi.waitFor(() => assert.match(host.querySelector('[role="alert"]')?.textContent ?? '', /This spreadsheet couldn't be opened\./u));
+  await vi.waitFor(() => assert.match(host.querySelector('[role="alert"]')?.textContent ?? '', /Could not open this spreadsheet/u));
   assert.doesNotMatch(host.textContent ?? '', /private|synthetic-workbook/u);
   assert.equal(document.activeElement === button('Retry'), true);
   assert.equal(document.activeElement === button('Spreadsheets'), false);
@@ -477,7 +477,7 @@ it.each([
   const picker = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => undefined);
   try {
     await render({ ...client, workbookCatalog });
-    if (state === 'fails') await vi.waitFor(() => assert.match(host.textContent ?? '', /Couldn't load spreadsheets\./u));
+    if (state === 'fails') await vi.waitFor(() => assert.match(host.textContent ?? '', /Could not load spreadsheets/u));
     await click(button('Import'));
     await click([...document.body.querySelectorAll('[role="menuitem"]')].find(node => node.textContent?.startsWith('From this computer')));
     assert.equal(picker.mock.calls.length, 1);

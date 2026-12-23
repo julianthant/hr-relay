@@ -4,8 +4,10 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, it } from "vitest";
 import { assertCredentialCopyResourcesClosed, assertLogoutResourcesClosed, assertShutdownResourcesClosed } from "../../../../src/backend/storage/maintenance/profile-custody.js";
 import { CommandResultSchema, WorkerBrowserCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
+import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { WORKER_REQUEST_DEADLINE_MS } from "../../../../src/models/run/worker-control.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
+import { authenticateDescendantHome } from "../../../../src/backend/storage/sqlite/delegation-authority.js";
 import { unreadableWriteRun } from "../../../../src/backend/storage/sqlite/unreadable-write-run.js";
 import { createApplicationLifecycle } from "../../../../src/backend/runs/lifecycle/application-lifecycle.js";
 import { resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
@@ -13,10 +15,10 @@ import { operatorAuthority } from "../../../../src/backend/app/composition/dashb
 import { sqliteRunReader } from "../../../support/helpers/canonical-run-reader.js";
 import { boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
-import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { testRunService, testWorkerPorts } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKER_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import {
-  unprovableWriteFixture, writeFixtureDescriptor, writeFixtureDescriptorAfterUnrelatedEdit, writeFixtureSaveDescriptor,
+  unprovableWriteFixture, writeFixtureQueuedRun, writeFixtureDescriptor, writeFixtureDescriptorAfterUnrelatedEdit, writeFixtureSaveDescriptor,
   writeFixtureSaveDescriptorAfterUnrelatedEdit,
 } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { editStoredProof, shiftAuditedVersion } from "../../../support/helpers/backend/stored-proof-edit.js";
@@ -300,6 +302,79 @@ async function reopenDamaged(damage: (harness: Harness, commandId: string) => vo
   assert.deepEqual(harness.world.events, events);
   return refusal;
 }
+
+async function damagedEnding(paused = false) {
+  const { harness, events } = await recordedEnding();
+  if (paused) assert.equal(runCommand(harness, "pause").state, "applied");
+  const { database } = harness;
+  const run = queuedRun(database);
+  const intent = parkedIntent(database);
+  assert.ok(intent.status === "parked" && intent.recheck !== undefined);
+  BROKEN_PROOFS[0][1](harness, intent.recheck.commandId);
+  const attempts = database.authority.writeAttempts.listByIntent(intent.writeIntentId);
+  const unchanged = () => {
+    assert.deepEqual(queuedRun(database), run);
+    assert.deepEqual(parkedIntent(database), intent);
+    assert.deepEqual(database.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
+    assert.deepEqual(database.authority.failures.listByRun(WRITE_FIXTURE_RUN_ID), []);
+    assert.deepEqual(harness.world.events, events);
+  };
+  return { harness, run, unchanged };
+}
+
+describe("claiming past a damaged Mark as failed record", () => {
+  it("claims the next person in the same workflow and leaves the earlier save unresolved", async () => {
+    const { harness, run, unchanged } = await damagedEnding();
+    const { database, clock, profile } = harness;
+    const runId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    const next = RunRecordSchema.parse(writeFixtureQueuedRun({ runId, itemId: randomUUID() }));
+    const { workflow, configFingerprint, configSnapshotId, contractFingerprint } = run.envelope;
+    const eid = "10812346";
+    const input = { ...next.input, raw: { eid }, parsed: { ...next.input.parsed, value: { eid } } };
+    assert.equal(database.authority.runs.enqueue({ ...next, input, envelope: { ...next.envelope,
+      traceId: "wf-090000-3333", configFingerprint, configSnapshotId, contractFingerprint } }).state, "inserted");
+    const worker = testWorkerPorts(database, clock, { path: profile.path, descriptor: writeFixtureDescriptor, poolIndex: 1 });
+    const result = worker.claimNext({ commandId: randomUUID(), workflow, workerId: WRITE_FIXTURE_WORKER_ID });
+    assert.ok(result.state === "applied" && "run" in result);
+    assert.equal(result.run.envelope.runId, runId);
+    unchanged();
+    recoverInterruptedTestRun(database, clock, runId, profile.lifetime);
+  });
+
+  it("returns idle with only the damaged run and still refuses close and sign-out", async () => {
+    const { harness, run, unchanged } = await damagedEnding();
+    const { database } = harness;
+    assert.equal(database.withAuthorityReadSnapshot(() => authenticateDescendantHome(database.authority, run, run.envelope.workflow)), false,
+      "the damaged run must not ask for a worker");
+    const report = await harness.resume();
+    assert.equal(report.stopped, "idle");
+    assert.deepEqual(report.outcomes, []);
+    unchanged();
+    const facts = database.custody.readProfileResourceCustody();
+    assert.deepEqual(facts.unreadableWriteRunIds, [WRITE_FIXTURE_RUN_ID]);
+    assert.equal(facts.recordedEndingWriteAttempts, undefined);
+    assert.throws(() => assertShutdownResourcesClosed(facts), /profile-shutdown-custody-unproved/u);
+    assert.throws(() => assertLogoutResourcesClosed(facts), /credential-maintenance-custody-unproved/u);
+  });
+
+  it("keeps the worker running without repeating a save for the same person", async () => {
+    const { harness, unchanged } = await damagedEnding();
+    const later = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+    harness.enqueue(later, 2);
+    const report = await harness.resume();
+    assert.equal(report.stopped, "idle");
+    assert.deepEqual(report.outcomes.map(outcome => [outcome.runId, outcome.state]), [[later, "failed"]]);
+    unchanged();
+  });
+
+  it("refuses Resume and identifies the damaged run", async () => {
+    const { harness, unchanged } = await damagedEnding(true);
+    const result = runCommand(harness, "resume");
+    assert.ok(result.state === "rejected");
+    assert.equal(result.message, `Could not resume the run: the Mark as failed record for run ${WRITE_FIXTURE_RUN_ID} is damaged.`);
+    unchanged();
+  });
+});
 
 describe("a damaged Mark as failed audit", () => {
   it("refuses to reopen the store when a paused run has a damaged Mark as failed audit", async () => {

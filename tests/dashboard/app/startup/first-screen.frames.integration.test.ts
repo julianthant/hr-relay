@@ -70,11 +70,11 @@ it.each([
   try {
     await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 10_000, interval: 50 });
     assert.deepEqual(app.frames, ["loading", "dashboard"]);
-    assert.match(app.firstDashboard(), /Couldn't load Analytics\./u);
+    assert.match(app.firstDashboard(), /Could not load Analytics/u);
     const region = app.host.querySelector<HTMLElement>('[aria-label="Analytics results"]');
     assert.ok(region);
     assert.equal(region.hasAttribute("aria-busy"), false);
-    assert.match(region.querySelector('[role="alert"]')?.textContent ?? "", /Couldn't load Analytics\./u);
+    assert.match(region.querySelector('[role="alert"]')?.textContent ?? "", /Could not load Analytics/u);
     assert.doesNotMatch(region.textContent ?? "", /No runs/u);
     assert.equal(reads, 1);
     assert.equal(app.paths.includes(browsePath), false);
@@ -136,7 +136,7 @@ for (const [page, at, loaded] of [["the queue", "/", "Person Lookup queue"], ["a
       console.log(`[frames ${at}] ${app.frames.join(" > ")}`);
       assert.deepEqual(app.frames, ["loading", "dashboard"]);
       assert.ok(app.firstDashboard().includes(loaded), `the first revealed frame lacks "${loaded}": ${app.firstDashboard().slice(0, 600)}`);
-      assert.doesNotMatch(app.firstDashboard(), /Couldn't load/u);
+      assert.doesNotMatch(app.firstDashboard(), /Could(?:n't| not) load/u);
     } finally { await app.stop(); }
   }, 60_000);
 }
@@ -306,7 +306,7 @@ it("ends a bootstrap read that never answers in the Reload notice", async () => 
   try {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, STARTUP_READ_DEADLINE_MS - 1_000)); });
     assert.deepEqual(app.frames, ["loading"], "the loader holds while bootstrap is pending");
-    await vi.waitFor(() => assert.match(app.host.textContent ?? "", /Couldn't start Relay\./u), { timeout: 5_000, interval: 50 });
+    await vi.waitFor(() => assert.match(app.host.textContent ?? "", /Could not start Relay/u), { timeout: 5_000, interval: 50 });
     assert.equal(app.host.querySelector("[data-startup-loading]") === null, true);
     assert.ok(app.host.querySelector('button')?.textContent?.includes("Reload"));
   } finally { await app.stop(); }

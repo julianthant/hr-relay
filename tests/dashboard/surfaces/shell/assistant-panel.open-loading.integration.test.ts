@@ -11,7 +11,7 @@ import { assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistan
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { createFixtureBff } from "../../../support/helpers/dashboard/fixture-bff.js";
-import type { AssistantReplyPart } from "../../../../src/models/dashboard/assistant.js";
+import { ASSISTANT_FAILURES, type AssistantReplyPart } from "../../../../src/models/dashboard/assistant.js";
 import { assistantHistoryServer } from "../../../support/helpers/dashboard/assistant-history-server.js";
 import { READ_ONLY_REASONS } from "../../../../src/dashboard/state/dashboard-access-model.js";
 import { MeasurementFreeResizeObserver } from "../../../support/helpers/settings-storage-doctor-fixtures.js";
@@ -37,11 +37,14 @@ async function served(parts: AssistantReplyPart[]) {
 beforeEach(() => { vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver); sessionStorage.clear(); });
 afterEach(() => { assistantOpen.set(false); vi.unstubAllGlobals(); });
 
-function servedShell(reads: { history: unknown; conversation?: unknown }, gate?: Promise<void>) {
+function servedShell(reads: { history: unknown; conversation?: unknown; failing?: boolean }, gate?: Promise<void>) {
   const { app } = createFixtureBff();
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     const path = new URL(String(url)).pathname, get = (init?.method ?? "GET") === "GET";
-    if (get && path === "/api/v1/assistant/history") { await gate; return json(reads.history); }
+    if (get && path === "/api/v1/assistant/history") {
+      await gate;
+      return reads.failing ? new Response("refused", { status: 500 }) : json(reads.history);
+    }
     if (get && reads.conversation !== undefined && path.startsWith("/api/v1/assistant/conversations/")) return json(reads.conversation);
     return app.request(url, init);
   } });
@@ -202,4 +205,44 @@ it("keeps the composer editable while showing the typing row", async () => {
     assert.deepEqual(actions, [{ type: "edit", value: "A follow-up" }]);
     assert.ok(host.querySelector(".hub-typing"), "typing a new message leaves the active reply visible");
   } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
+it.each([["on the first read", true], ["after the chat was loaded", false]])("shows only the failure when the chat history cannot be read %s, and Retry reads it again", async (_, first) => {
+  const reads = { ...await served([{ kind: "text", runs: [{ kind: "plain", text: "Two people filed." }] }]), failing: first };
+  const shell = servedShell(reads);
+  const log = () => shell.host.querySelector('[role="log"]');
+  try {
+    await shell.render();
+    await settle();
+    if (!first) await vi.waitFor(() => assert.match(log()?.textContent ?? "", /Two people filed\./u));
+    reads.failing = true;
+    await act(async () => assistantOpen.set(true));
+    await vi.waitFor(() => assert.equal(log()?.textContent, "Could not load chat historyRetry"));
+    reads.failing = false;
+    await act(async () => log()?.querySelector("button")?.click());
+    await vi.waitFor(() => assert.match(log()?.textContent ?? "", /Who filed this week\?.*Two people filed\./u));
+    assert.equal(log()?.querySelector('[role="alert"]') === null, true);
+    assert.ok(shell.host.querySelector("#hub-shell-assistant")?.contains(document.activeElement));
+  } finally { await shell.close(); }
+});
+
+const OLD_TURN = [{ id: "m1", role: "operator", text: "Old question" }, { id: "m2", role: "assistant", text: "Old answer" }];
+it.each([
+  ["waits for its reply", "waiting", [...OLD_TURN, { id: "m3", role: "operator", text: "New question" }], "Could not load chat historyRetryNew questionPreparing a reply…"],
+  ["was answered", "idle", OLD_TURN, "Could not load chat historyRetry"],
+])("under a failed chat history, the last message sent %s", async (_, turn, messages, expected) => {
+  const state = { draft: "", messages, sequence: 1, turn: { state: turn } };
+  const served = { state, canCompose: true, accountAvailable: true, accountAction: "settings" as const, accountNotice: "", accountRetry() {}, onAction() {} };
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(TooltipProvider, null, createElement(ToastProvider, null, createElement(AssistantPanel, {
+      conversationPort: { initial: () => ({ id: "chat", title: "New chat", files: [] }) }, served: served as never,
+      history: { notice: ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE, onRetry() {} },
+    })))));
+    assert.equal(host.querySelector('[role="log"]')?.textContent, expected);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
 });

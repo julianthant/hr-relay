@@ -1,8 +1,8 @@
 import { useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
-import { History, Pencil, Plus, Trash2, X } from "lucide-react";
+import { History, MessageSquare, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { Button, Dialog, DialogBody, DialogContent, DialogFooter, EmptyState, FailureNotice, Input, SearchInput, SegmentedChoice, Tooltip } from "../../ds/ui.js";
 import { useDashboardClient, useDashboardReadOnlyReason } from "../../state/client-context-model.js";
-import { AssistantServedActivity, CenteredNotice } from "./assistant-thread.js";
+import { AssistantServedActivity } from "./assistant-thread.js";
 import { shortAge } from "../notifications/notifications-view-model.js";
 import { chatListView } from "./hub-shell-model.js";
 import type { ChatEditor, ChatModel, EditChat, HistoryFilter } from "./hub-shell-body-model.js";
@@ -35,8 +35,8 @@ function chatRow({ id, title, minutes }: ChatModel["chats"][number], current: bo
 
 function chatGroups(model: ChatModel, query: string, edit: EditChat | undefined, onLeave: () => void) {
   const chatList = chatListView(model.chats, query);
-  if (chatList === "empty") return <div className="hub-empty"><strong>No chats yet</strong></div>;
-  if (chatList === "no-match") return <div className="hub-empty">No matching chats.</div>;
+  if (chatList === "empty") return <EmptyState icon={<MessageSquare aria-hidden />} title="No chats yet" />;
+  if (chatList === "no-match") return <EmptyState icon={<Search aria-hidden />} title="No matching chats" />;
   return (["Today", "Yesterday", "Earlier"] as const).map(group => {
     const rows = model.chats.filter(chat => chat.group === group && chat.title.toLowerCase().includes(query.toLowerCase()));
     return rows.length > 0 && <section className="hub-chat-group" key={group}><h3>{group}</h3>{rows.map(chat => chatRow(chat, chat.id === model.currentId, () => {
@@ -64,13 +64,13 @@ export function ChatHistory({ heading, filter: [tab, setTab, query, setQuery], m
   <div className="hub-history"><div className="hub-history-bar">
     {searchable && <SearchInput aria-label={placeholder} placeholder={placeholder} value={query} onChange={event => setQuery(event.target.value)} />}
     <SegmentedChoice hideLabel label="History" value={tab} options={HISTORY_TABS} onChange={setTab} /></div>
-    {tab === "chats" && reads.failed ? <CenteredNotice title="Could not load chats" action={{ label: "Retry", onClick: reads.onRetry }} />
+    {tab === "chats" && reads.failed ? <FailureNotice empty className="h-auto flex-1" sentence="Could not load chats" action={{ label: "Retry", onClick: reads.onRetry }} />
       : tab === "chats" ? <div className="hub-transcript hub-chat-list" onKeyDown={moveChatFocus}>
-      {model.error && <FailureNotice className="mb-3" sentence={model.error} />}
+      {model.error && <FailureNotice form="row" className="mb-3" sentence={model.error} />}
       {chatGroups(model, query, reason === undefined ? edit : undefined, onLeave)}
     </div> : <div className="hub-transcript flex flex-col">
       {client.assistantActivity ? <AssistantServedActivity query={query} read={signal => client.assistantActivity!(signal)} onOpen={onOpenTarget} onFailed={setActivityFailed} />
-        : <EmptyState title="No activity today" />}
+        : <EmptyState icon={<History aria-hidden />} title="No activity today" />}
     </div>}
   </div></>;
 }

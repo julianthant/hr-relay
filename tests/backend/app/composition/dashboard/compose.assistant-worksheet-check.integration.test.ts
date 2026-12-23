@@ -130,7 +130,7 @@ it('asks for the evidence source, the worksheet or the workbook before any model
       [`Check the ${NAME} worksheet 1 for Emergency Contact documents`, SOURCE_QUESTION],
       [filed, 'This workbook has 2 worksheets. Ask again with the worksheet number, such as "worksheet 2".'],
       [`Check the ${NAME} worksheet 3 for Emergency Contact documents filed by Relay`, 'This workbook has 2 worksheets and no worksheet 3.'],
-      ['Check the Missing roster for Emergency Contact forms uploaded by Relay.', "I couldn't find that workbook in the Spreadsheets library."],
+      ['Check the Missing roster for Emergency Contact forms uploaded by Relay.', "I could not find that workbook in the Spreadsheets library."],
     ] as const) assert.deepEqual(await send(door, { message }), { state: 'answered', text });
     roster.unchanged();
   });
@@ -265,7 +265,7 @@ it('answers a target outside the library with a notice while another sheet is op
   await withServedAssistant(async fixture => {
     const roster = fixtureRoster(fixture, [[[eid(0), 'Fixtureworker, One']]]), worksheet = captured(roster, [1]);
     const ports: WorksheetCheckPorts = { clock: fixture.clock, workbooks: () => roster.library, runs: unusedRuns, filings: () => assert.fail('no filing read expected') };
-    const references = createAssistantReferenceTable(1), missing = /couldn't find that workbook/u, unclear = /I started no check/u;
+    const references = createAssistantReferenceTable(1), missing = /could not find that workbook/u, unclear = /I started no check/u;
     for (const [target, expected] of [['the Payroll Roster', missing], ['Jane Doe', missing], ['the highlighted rows', unclear], ['the visible rows', unclear], ['row 5', unclear],
       ['the first 5 rows', unclear], ['rows 3 to 7', unclear], ['every sheet', unclear], ['these people except Jane Doe', unclear]] as const) {
       const request = AssistantM1RequestSchema.parse({ conversationId: randomUUID(), messageId: randomUUID(), expectedRevision: 1, worksheet,

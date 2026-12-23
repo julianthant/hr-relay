@@ -3,15 +3,15 @@ import { AssistantTranscript } from "../assistant/assistant-reply-parts.js";
 import type { useAssistantController } from "../assistant/assistant-controller-model.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
 import { ArrowDown, History, Plus, X } from "lucide-react";
-import { AssistantReply, CenteredNotice, ChatNotice, FileTile, QueueCard } from "./assistant-thread.js";
+import { AssistantReply, ChatNotice, FileTile, QueueCard } from "./assistant-thread.js";
 import { chatNotice, showsAccountNotice, type OpenSettings } from "./assistant-notices-model.js";
-import { Button, Skeleton, Tooltip } from '../../ds/ui.js';
+import { Button, FailureNotice, Skeleton, Tooltip } from '../../ds/ui.js';
 import { READ_ONLY_REASONS } from '../../state/dashboard-access-model.js';
 import type { ComposerDraftPort, ComposerValue } from './composer-model.js';
 import { ComposerInput, QueuedMessageEditor } from './composer-input.js';
 import { useQueueEdit } from './assistant-queue-edit-model.js';
 import { useAssistantPanel, type AssistantConversationPort, type AssistantPorts } from './assistant-panel-model.js';
-import { assistantActivity, focusAssistantPanel } from './assistant-launcher-model.js';
+import { assistantActivity, focusAssistant, focusAssistantPanel } from './assistant-launcher-model.js';
 import { appSymbolSvg } from './app-logo.js';
 import './assistant-panel.css';
 import type { AssistantApprovalMode, AssistantDataTarget, AssistantModelPreferenceView, AssistantTurnQueue } from '../../../models/dashboard/assistant.js';
@@ -28,6 +28,13 @@ function TranscriptSkeleton() {
     <div className="hub-message operator"><Skeleton className="h-4 w-36" /></div>
     <div className="hub-assistant-line"><div className="hub-message"><Skeleton className="mb-2 h-4 w-full" /><Skeleton className="mb-2 h-4 w-11/12" /><Skeleton className="h-4 w-2/3" /></div></div>
   </div>;
+}
+function ChatUnavailable({ onRetry }: { onRetry: (() => void) | undefined }) {
+  const retry = onRetry && (() => {
+    focusAssistant();
+    onRetry();
+  });
+  return <FailureNotice empty className="h-auto flex-1" sentence="Could not load chat history" action={retry && { label: 'Retry', onClick: retry }} />;
 }
 type Served = ReturnType<typeof useAssistantController>;
 type Model = ReturnType<typeof useAssistantPanel>;
@@ -48,13 +55,22 @@ function stopReply({ queue, state: { turnQueue } }: Served, model: Model): (() =
   return () => { void model.stopTurn(activeId, () => queue.stopTurn(activeId)); };
 }
 
-function panelNotice(served: Served, loading: boolean, context: Parameters<typeof chatNotice>[1]) {
-  const historyFailed = assistantHistoryState(loading, context.historyNotice) === 'failed';
-  const hidden = loading || historyFailed && !showsAccountNotice(served);
-  return { historyFailed, notice: hidden ? undefined : chatNotice(served, context) };
+type Messages = Served['state']['messages'];
+function justSent(messages: Messages, waiting: boolean): Messages {
+  const sent = messages.findLastIndex(message => message.role === 'operator');
+  const answered = !waiting && sent < messages.length - 1;
+  return sent < 0 || answered ? [] : messages.slice(sent);
 }
 
-function automaticTitle(title: string | undefined, messages: Served['state']['messages']): string | undefined {
+function panelView(served: Served, loading: boolean, context: Parameters<typeof chatNotice>[1]) {
+  const { state } = served;
+  const historyFailed = assistantHistoryState(loading, context.historyNotice) === 'failed';
+  const shown = historyFailed ? justSent(state.messages, replyWaits(state)) : state.messages;
+  const historyNotice = historyFailed ? undefined : context.historyNotice;
+  return { historyFailed, shown, notice: loading ? undefined : chatNotice({ ...served, state: { ...state, messages: shown } }, { ...context, historyNotice }) };
+}
+
+function automaticTitle(title: string | undefined, messages: Messages): string | undefined {
   if (title !== 'New chat' || !messages.some(message => message.role === 'assistant')) return undefined;
   return messages.find(message => message.role === 'operator')?.text.slice(0, 55);
 }
@@ -81,7 +97,7 @@ const returnToRun = (onReturn: (() => void) | undefined) => onReturn && <div cla
 const headerAction = (label: string, glyph: ReactNode, onClick: (() => void) | undefined, disabled = !onClick) =>
   <button type="button" className="hub-icon" aria-label={label} onClick={onClick} disabled={disabled}>{glyph}</button>;
 
-type AssistantPanelHistory = { loading?: boolean; notice?: string; retry?: () => void; modelPreference?: AssistantModelPreferenceView['preference'] };
+type AssistantPanelHistory = { loading?: boolean; notice?: string; onRetry?: () => void; modelPreference?: AssistantModelPreferenceView['preference'] };
 type AssistantPanelControls = {
   title?: string; headerProps?: HTMLAttributes<HTMLElement>; onClose?: () => void; onChats?: () => void; onNewChat?: () => void; onRename?: () => void;
   onOpenSettings?: OpenSettings; onOpenTarget?: OpenTarget; onAutomaticTitle?: (title: string) => void;
@@ -91,7 +107,7 @@ const NO_HISTORY: AssistantPanelHistory = {};
 const NO_CONTROLS: AssistantPanelControls = {};
 
 export function AssistantPanel({ served, conversationPort, draft, onAttachFile, onRegisterSpreadsheet, onSendMessage, initialText,
-  history: { loading: historyLoading, notice: historyNotice, retry: onRetryHistory, modelPreference } = NO_HISTORY,
+  history: { loading: historyLoading, notice: historyNotice, onRetry, modelPreference } = NO_HISTORY,
   controls: { title, headerProps, onClose, onChats, onNewChat, onRename, onOpenSettings, onOpenTarget, onAutomaticTitle, onReturnToRun, shown } = NO_CONTROLS }: AssistantPorts & {
   served: Served; conversationPort: AssistantConversationPort; draft?: ComposerDraftPort; onSendMessage?: () => void; initialText?: string;
   history?: AssistantPanelHistory; controls?: AssistantPanelControls;
@@ -123,27 +139,24 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
     if (element) wasAtLatest.current = element.scrollHeight - element.clientHeight - element.scrollTop < 48;
   };
   const onOpen: OpenTarget = target => onOpenTarget?.(target);
-  const bare = messages.length === 0 && queued.length === 0, changedFiles = conversation.files.filter(file => file.status !== 'Attached');
-  const { historyFailed, notice } = panelNotice(served, loading, { historyNotice, error: model.error, onOpenSettings });
+  const { historyFailed, shown: shownMessages, notice } = panelView(served, loading, { historyNotice, error: model.error, onOpenSettings });
   useLayoutEffect(() => {
     const element = transcript.current;
     if (element && wasAtLatest.current) element.scrollTop = element.scrollHeight;
     const shell = panel.current?.closest<HTMLElement>("#hub-shell-assistant");
     if (shell && document.activeElement === shell) focusAssistantPanel(shell);
   }, [conversation, state, transcript, notice?.title, queueEdit.edit, shown]);
-  const lost = () => <CenteredNotice title="Could not load chat history" action={onRetryHistory && { label: 'Retry', onClick: onRetryHistory }} />;
+  const bare = !historyFailed && messages.length === 0 && queued.length === 0;
+  const changedFiles = historyFailed ? [] : conversation.files.filter(file => file.status !== 'Attached');
   const thread = () => <>
+    {historyFailed && <ChatUnavailable onRetry={onRetry} />}
     {bare && <EmptyChat />}
-    <AssistantTranscript messages={messages} active={waiting} sessions={sessions} currentOrigin={served.currentOrigin} onOpen={onOpen} />
+    <AssistantTranscript messages={shownMessages} active={waiting} sessions={sessions} currentOrigin={served.currentOrigin} onOpen={onOpen} />
     {changedFiles.length > 0 && <ul className="hub-files" aria-label="Spreadsheets">
       {changedFiles.map(({ id, name, status }) => <FileTile key={id} name={name} preview={{ detail: `${status} spreadsheet` }} />)}
     </ul>}
     {waiting && waitingReply(model, served)}
   </>;
-  const shownThread = () => {
-    if (loading) return <TranscriptSkeleton />;
-    return historyFailed ? lost() : thread();
-  };
   const header = () => <header {...headerProps} className="hub-panel-header"><div className="hub-panel-title">
     <Tooltip content={title ?? conversation.title} whenCut><button type="button" className="hub-chat-title hub-plain" onClick={onRename} disabled={!onRename || loading}>
       {loading ? <Skeleton className="h-4 w-28" /> : <span>{title ?? conversation.title}</span>}</button></Tooltip></div>
@@ -163,7 +176,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
     {header()}
     <div className="hub-panel-content">
       <div className="hub-thread-wrap"><div className="hub-transcript" ref={transcript} role="log" aria-label="Assistant conversation" onScroll={onScroll}>
-        {shownThread()}
+        {loading ? <TranscriptSkeleton /> : thread()}
       </div>{model.showLatest ? <button type="button" className="hub-scroll-bottom" aria-label="Scroll to latest message" onClick={() => { wasAtLatest.current = true; model.latest(); }}><ArrowDown aria-hidden /></button> : null}</div>
       {sampleNote(served, loading)}
       {returnToRun(onReturnToRun)}

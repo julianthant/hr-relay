@@ -61,7 +61,7 @@ describe("Start run without a reference-spreadsheet check", () => {
       const dialog = await h.openDialog(served.client, { workflows: [h.WORKFLOWS[0], workflowOf(module.descriptor)], panelWorkflowId: module.descriptor.id });
       await settleAll();
       const alerts = [...document.querySelectorAll('[role="alert"]')].map(node => node.textContent ?? "");
-      assert.deepEqual(alerts, ["Spreadsheets can't be checked.Retry"], dialog.text());
+      assert.deepEqual(alerts, ["Spreadsheets cannot be checked"], dialog.text());
       assert.equal(document.querySelector('section[aria-label="Input"]') === null, true);
       assert.equal(dialog.disabled("Next"), true);
       assert.doesNotMatch(dialog.text(), /WORKBOOK_COMPATIBILITY|Page unavailable/u);

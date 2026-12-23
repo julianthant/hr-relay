@@ -41,13 +41,13 @@ it("loads the review on Retry after the first read failed", async () => {
   document.body.append(host);
   root = createRoot(host);
   await act(async () => root?.render(createElement(h.Harness)));
-  await vi.waitFor(() => assert.match(host.textContent ?? "", /Couldn't load the review\./u));
+  await vi.waitFor(() => assert.match(host.textContent ?? "", /Could not load review/u));
   const before = reads.count;
   reads.failing = false;
   await act(async () => button(host, "Retry").click());
   await vi.waitFor(() => assert.ok(nameInput(host)));
   assert.equal(reads.count, before + 1);
-  assert.doesNotMatch(host.textContent ?? "", /Couldn't load the review/u);
+  assert.doesNotMatch(host.textContent ?? "", /Could not load review/u);
   assert.equal(h.commands.length, 0);
 });
 
@@ -136,7 +136,7 @@ it("keeps Retry while the run is ahead of its row, and shows the review once the
   const render = () => createElement(DashboardClientProvider, { client, children: createElement(RunReview, { selection: shown }) });
   await act(async () => root?.render(render()));
   await vi.waitFor(() => assert.ok(button(host, "Retry")));
-  assert.match(host.textContent ?? "", /Couldn't load the review\./u);
+  assert.match(host.textContent ?? "", /Could not load review/u);
   shown = ahead;
   await act(async () => root?.render(render()));
   await vi.waitFor(() => assert.equal(host.querySelectorAll("[data-review-record-id]").length, 2));

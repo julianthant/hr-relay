@@ -22,7 +22,7 @@ export function worksheetCaptureOf(dataset: Dataset, matches: readonly number[] 
   const label = `${rowsLabel(kind, rows.length)} in ${sheet.name}, ${opened.workbook.name}`;
   if (rows.length > ASSISTANT_WORKSHEET_ROWS_MAX) return { key, label, refusal: `A check reads up to ${String(ASSISTANT_WORKSHEET_ROWS_MAX)} rows. Select fewer.` };
   const scope = AssistantWorksheetScopeSchema.safeParse({ kind, libraryId, sheetId: sheet.id, version, rowIds });
-  return scope.success ? { key, label, scope: scope.data } : { key, label, refusal: "These rows can't be checked." };
+  return scope.success ? { key, label, scope: scope.data } : { key, label, refusal: "These rows cannot be checked." };
 }
 
 export function useWorksheetCapture(dataset: Dataset, matches: readonly number[] | undefined, first: number | undefined, last: number | undefined): void {

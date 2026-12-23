@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 import type { BranchLaunch } from "../../src/backend/app/config/branch-registry.js";
 import { currentApplicationDataHostFacts, installedApplicationDataWorkspace } from "../../src/backend/app/config/launch-workspace.js";
@@ -39,4 +39,28 @@ export function windowArguments(root: string, target: WindowTarget): readonly st
 export function windowLaunch(root: string, target: WindowTarget) {
   const args = windowArguments(root, target);
   return { command: ElectronProgramSchema.parse(createRequire(import.meta.url)("electron")), args };
+}
+
+export function publishFrontendOwner(file: string, nonce: string, writeError: (message: string) => void): boolean {
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    const temporary = `${file}.${process.pid}.tmp`;
+    writeFileSync(temporary, nonce, { flag: "wx", mode: 0o600 });
+    renameSync(temporary, file);
+    return true;
+  } catch {
+    writeError("[dashboard] frontend ownership handoff failed.\n");
+    return false;
+  }
+}
+
+export function releaseFrontendOwner(file: string, nonce: string, writeError: (message: string) => void): boolean {
+  try {
+    if (readFileSync(file, "utf8") === nonce) unlinkSync(file);
+    return true;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return true;
+    writeError("[dashboard] frontend ownership handoff cleanup failed.\n");
+    return false;
+  }
 }

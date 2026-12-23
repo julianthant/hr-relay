@@ -62,7 +62,7 @@ function Panel({ props }: { props: AssistantHostProps }) {
   const shown = props.queue === undefined ? { ...served, state } : { ...served, queue, state: { ...served.state, turnQueue,
     messages: [{ id: ACTIVE, role: "operator" as const, text: "What changed in the queue today?" }] } };
   return <AssistantPanel served={shown} conversationPort={CONVERSATION} onAttachFile={attached}
-    history={{ loading: props.loading ?? false, notice: props.historyNotice, modelPreference: props.modelPreference }} controls={{ title: "New chat", onOpenSettings: noop, onClose: noop }} />;
+    history={{ loading: props.loading ?? false, notice: props.historyNotice, onRetry: noop, modelPreference: props.modelPreference }} controls={{ title: "New chat", onOpenSettings: noop, onClose: noop }} />;
 }
 
 function Dock({ children, wide }: { children: ReactNode; wide: boolean }) {
