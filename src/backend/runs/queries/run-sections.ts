@@ -2,6 +2,7 @@ import { decisionAnswerer } from "../decisions/decision-answer.js";
 import {
   RunDetailSectionResponseSchema,
   type RunDetailSectionResponse,
+  type RunWorkbookWritesWire,
 } from "../../../models/dashboard/run-detail.js";
 import { RunIdSchema } from "../../../rules/identity/ids.js";
 import { SectionUnavailableError } from "../commands/refusals.js";
@@ -15,6 +16,7 @@ import { buildLogsSection } from "./run-detail/logs.js";
 import { buildReceiptFailureSection } from "./run-detail/receipts-failures.js";
 import type { RunNoteScanCache } from "./run-logs.js";
 import { buildOcrReviewSection } from "./ocr-review.js";
+import { readLogOrder } from "./stored-run-read.js";
 import { buildRunWorkbookSection } from "../workbooks.js";
 import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
@@ -49,23 +51,30 @@ function serveSection(deps: RunDetailQueryDeps, runId: string, projection: RunDe
   return serveRunProjection(RunDetailSectionResponseSchema, projection, run, id => deps.authority.getRun(id));
 }
 
+function buildWorkbookSection(deps: RunDetailQueryDeps, runId: string): RunWorkbookWritesWire {
+  const canonical = deps.canonical;
+  if (canonical === undefined) throw new SectionUnavailableError("Workbook reference authority is unavailable.");
+  const payload = canonical.database.withAuthorityReadSnapshot(() => {
+    const run = requireTrustRun(deps.runReader, runId);
+    const registered = runWorkflowAvailable(deps, run);
+    if (!availableSections(registered, run).includes("workbook-writes")) {
+      throw new SectionUnavailableError(registered ? "Workbook reference authority is unavailable." : UNAVAILABLE_WORKFLOW_LABEL);
+    }
+    return buildRunWorkbookSection(canonical.database.authority, run,
+      deps.operatorName === undefined ? undefined : decisionAnswerer(canonical.database.authority.commands, deps.operatorName),
+      canonical.descriptors.resolve(run.envelope.workflow));
+  });
+  const inLogOrder = readLogOrder(deps, runId);
+  return { ...payload, operations: payload.operations.map(operation => ({ ...operation, native: inLogOrder(operation.native) })),
+    ...(payload.referenceChoices === undefined ? {} : {
+      referenceChoices: payload.referenceChoices.map(choice => ({ ...choice, native: inLogOrder(choice.native) })) }) };
+}
+
 function projectSection(deps: RunDetailQueryDeps, runId: string, section: RunDetailSectionResponse["section"],
   { cursorInput, noteScanCache }: { cursorInput: string | undefined; noteScanCache: RunNoteScanCache | undefined }): RunDetailSectionResponse {
   switch (section) {
-    case "workbook-writes": {
-      const canonical = deps.canonical;
-      if (canonical === undefined) throw new SectionUnavailableError("Workbook reference authority is unavailable.");
-      return { section, payload: canonical.database.withAuthorityReadSnapshot(() => {
-        const run = requireTrustRun(deps.runReader, runId);
-        const registered = runWorkflowAvailable(deps, run);
-        if (!availableSections(registered, run).includes(section)) {
-          throw new SectionUnavailableError(registered ? "Workbook reference authority is unavailable." : UNAVAILABLE_WORKFLOW_LABEL);
-        }
-        return buildRunWorkbookSection(canonical.database.authority, run,
-          deps.operatorName === undefined ? undefined : decisionAnswerer(canonical.database.authority.commands, deps.operatorName),
-          canonical.descriptors.resolve(run.envelope.workflow));
-      }) };
-    }
+    case "workbook-writes":
+      return { section, payload: buildWorkbookSection(deps, runId) };
     case "context-data":
     case "context-attempts":
       return buildDataSection(deps, runId, section);
