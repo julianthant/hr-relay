@@ -12,7 +12,7 @@ const bold = (text: string): AssistantInline => ({ kind: "bold", text });
 const value = (text: string): AssistantInline => ({ kind: "value", value: text });
 const text = (...runs: AssistantInline[]): SaidPart => ({ kind: "text", runs });
 const PEOPLE = ["Sample, Avery", "Vega, Morgan"];
-const LIST: SaidPart = { kind: "bullets", items: PEOPLE.map((name, index) => [value(name), plain(" · EID "), value(String(10101010 + index))]) };
+const LIST: SaidPart = { kind: "bullets", items: PEOPLE.map((name, index) => [value(name), plain(" · EID "), value(String(10101010 * (index + 1)))]) };
 const target = (runId: string) => ({ kind: "run" as const, runId, day: "2026-11-26", section: "logs" as const });
 const link = (index: number) => ({ kind: "link", label: PEOPLE[index], target: target(RUNS[index]) });
 const session = (index: number) => ({ kind: "session" as const, runId: RUNS[index], label: PEOPLE[index], meta: "queued" });
@@ -59,7 +59,7 @@ it("keeps the approved table and links each row to its run", () => {
   const view = shown(answered([0, 1], true)), [table, ...more] = tables(view);
   assert.equal(table.title, "Started Emergency Contact");
   assert.deepEqual(table.names, ["Person", "Employee ID"]);
-  assert.deepEqual(table.rows, [[[link(0)], [value("10101010")]], [[link(1)], [value("10101011")]]]);
+  assert.deepEqual(table.rows, [[[link(0)], [value("10101010")]], [[link(1)], [value("20202020")]]]);
   assert.deepEqual([more, view.linked], [[], true]);
 });
 
