@@ -850,7 +850,7 @@
   "tests/dashboard/surfaces/run-detail/identity/rename-draft.test.ts": 0,
   "tests/dashboard/surfaces/run-detail/identity/run-identity-model.test.ts": 0,
   "tests/dashboard/surfaces/run-detail/identity/run-identity.test.ts": 0.3,
-  "tests/dashboard/surfaces/run-detail/log-panel-model.test.ts": 0,
+  "tests/dashboard/surfaces/run-detail/logs-model.test.ts": 0,
   "tests/dashboard/surfaces/run-detail/log-panel.test.ts": 0.2,
   "tests/dashboard/surfaces/run-detail/logs/log-decision-model.test.ts": 0.4,
   "tests/dashboard/surfaces/run-detail/logs/log-decision.reference.test.ts": 0.1,

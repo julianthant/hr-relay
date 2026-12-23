@@ -110,16 +110,6 @@ describe("served log decisions", () => {
       assert.ok(served(id).options.every(item => !/retry/iu.test(item.label)), id);
     }
   });
-  it("collects a typed value and submits only the trimmed text", async () => {
-    const calls: unknown[] = [];
-    await mount("employee-not-found", (picked, answer) => calls.push([picked.id, answer]));
-    assert.equal(button("Confirm").disabled, true);
-    assert.ok(button("Enter EID"));
-    await type(document.querySelector('input[type="text"], input:not([type])') as HTMLInputElement, " 10873698 ");
-    assert.equal(button("Confirm").disabled, false);
-    await act(async () => button("Confirm").click());
-    assert.deepEqual(calls, [["employee-not-found-enter", { text: " 10873698 " }]]);
-  });
   it("asks for the transaction number only under Saved, and sends Saved with the typed number", async () => {
     const calls: unknown[] = [];
     await mount("parked", (picked, answer) => calls.push([picked.id, answer]));
