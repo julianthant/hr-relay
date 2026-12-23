@@ -30,7 +30,9 @@ const proposal = (rows: AssistantInline[][]): AssistantReplyPart[] => [say({ kin
   { kind: "bullets", items: rows }, say(plain("Runs in a hidden browser, screenshots on.")), say(plain("Reads data and saves nothing.")),
   say(plain(rows.length === 1 ? "Reply yes to start, or tell me what to change." : `Reply yes to start all ${String(rows.length)}, or tell me which to skip or change.`))];
 const person = (name: string, employeeId: string): AssistantInline[] => [value(name), plain(" · EID "), value(employeeId)];
-const ANSWERED_YES: AssistantReplyPart[] = [{ kind: "answered", attribution: { kind: "assistant", requestedBy: "local-operator", profileId: ID, conversationId: ID, acceptedMessageId: ID, binding: { kind: "proposal", proposalId: ID, rowId: ID } }, at: "2026-11-26T09:31:00.000Z" },
+const ANSWERED_YES: AssistantReplyPart[] = [
+  { kind: "answered", at: "2026-11-26T09:31:00.000Z", attribution: { kind: "assistant", requestedBy: "local-operator",
+    profileId: ID, conversationId: ID, acceptedMessageId: ID, binding: { kind: "proposal", proposalId: ID, rowId: ID } } },
   { kind: "session", runId: ID, label: "Sample, Avery", meta: "Running" }];
 const edit = (label: string, previous: string, next: string): AssistantReplyPart => ({ kind: "text", editId: ID,
   runs: [plain(label), { kind: "value", previous, value: next }, plain(".")] });
