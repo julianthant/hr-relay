@@ -90,7 +90,7 @@ function DrilldownBody({ result, onRetry, retryAction, logs, locked, ...list }: 
 }>) {
   const header = useMemo(() => ({ exportsBlocked: locked }), [locked]);
   const action = onRetry ? { label: 'Retry', onClick: onRetry, ref: retryAction } : undefined;
-  if (result.state === 'unavailable') return <FailureNotice sentence={result.reason} action={action} />;
+  if (result.state === 'unavailable') return <FailureNotice sentence={result.reason} action={result.outsideResult ? undefined : action} />;
   const { run } = result;
   if (run && (run.steps === undefined || run.timeline === undefined)) return <FailureNotice sentence="Run details are unavailable for this report." action={action} />;
   if (run?.steps !== undefined && run.timeline !== undefined) {

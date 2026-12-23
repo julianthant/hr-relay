@@ -6,9 +6,9 @@ import { WriteStateSchema } from "../../../../../../src/models/trust/failure.js"
 import { projectFailureDisplay } from "../../../../../../src/models/dashboard/failure-display.js";
 import type { RunDecisionType } from "../../../../../../src/models/dashboard/run-decision.js";
 import { QueueMemberTargetSchema, type QueueStatusSchema } from "../../../../../../src/models/dashboard/projection.js";
-import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../../../../src/models/failures/error-catalog.js";
+import { ERROR_CATALOG } from "../../../../../../src/models/failures/error-catalog.js";
 import { ErrorCodeSchema, IsoInstantSchema, StableRecordIdSchema } from "../../../../../../src/rules/identity/ids.js";
-import { Badge, Button, FailureNotice, Notice } from "../../../../../../src/dashboard/ds/ui.js";
+import { Button, FailureNotice, Notice } from "../../../../../../src/dashboard/ds/ui.js";
 import { LogPanel } from "../../../../../../src/dashboard/surfaces/run-detail/log-panel.js";
 import { LogActionButton, LogHeaderButton } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-action-button.js";
 import type { LinkedRunEntry } from "../../../../../../src/dashboard/surfaces/run-detail/linked-runs-model.js";
@@ -19,6 +19,7 @@ import { FullDryRunPreview } from "../../../../../../src/dashboard/surfaces/run-
 import type { DryRunPreviewStage } from "../../../../../../src/dashboard/surfaces/run-detail/logs/dry-run-preview-model.js";
 import type { AnsweredKind, LogDecision } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
 import type { LogEntry, LogScreenshot, LogStep } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
+import { RunFeedback } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-sample-parts.js";
 import { claimedLogView } from "../../../../../../src/dashboard/surfaces/run-detail/logs/duo-wait-model.js";
 import { pauseTimeline, type LogTimelineStage } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
 import { RecordReview, RunReview } from "../../../../../../src/dashboard/surfaces/run-detail/review/review.js";
@@ -43,7 +44,7 @@ type CaptureKind = NonNullable<LogScreenshot["kind"]> | "plain";
 type PauseState = "paused" | "pause-pending";
 type FailureCase = "SUBJECT_MISMATCH" | "EMPLOYMENT_RECORD_MISMATCH" | "PROTECTED_SUBJECT_DISPLAY_REFUSED" | "DOCUMENT_READ_TIMEOUT" | "other";
 type CaptureProblem = "load-error" | "dimension-mismatch" | "unavailable";
-type LogsResource = "loading" | "refreshing" | "refresh-failed" | "load-failed" | "unavailable" | "empty" | "needs-duo" | "claimed";
+type LogsResource = "loading" | "refreshing" | "refresh-failed" | "answer-unclear" | "load-failed" | "unavailable" | "empty" | "needs-duo" | "claimed";
 type ReviewCase = keyof typeof REVIEW_CARDS;
 type DryRunState = DryRunPreviewStage["state"];
 
@@ -218,16 +219,15 @@ const ENTRY = {
   decision: DECISION["failed-retryable"],
 } satisfies Record<LogEntry["kind"], Story>;
 
-const LOGS_READ_FAILED = formatErrorCatalogFailure(createErrorCatalogFailure("LOGS_READ_FAILED_TITLE", {})).text;
-const LOGS_UNAVAILABLE = formatErrorCatalogFailure(createErrorCatalogFailure("LOGS_UNAVAILABLE_TITLE", {})).text;
 const duoWaitView = claimedLogView({ steps: [], timeline: logTimelineSample("empty") }, { time: "09:31:00", duoSystem: "UCPath" });
+const SHOWN_LOGS = { unavailableEvidence: [] };
 const LOGS = {
   loading: { ...panel("Logs still loading", { steps: [], timeline: [], content: <LogFeedPadding><LogSkeleton /></LogFeedPadding> }), slowFetch: { region: READY } },
-  refreshing: panel("Logs refreshing", { steps: readingSteps, timeline: reading, toolbar: <Badge tone="neutral">Refreshing</Badge> }),
-  "refresh-failed": panel("Logs that could not refresh", { steps: readingSteps, timeline: reading,
-    toolbar: <FailureNotice sentence={`${LOGS_READ_FAILED}: Relay could not refresh these logs.`} /> }),
-  "load-failed": panel("Logs that could not load", { steps: [], timeline: [], content: <div className="p-[var(--ds-space-section)]"><FailureNotice sentence="Couldn't load logs." action={{ label: "Retry", onClick: noop }} /></div> }),
-  unavailable: panel("Logs for a step that is gone", { steps: [], timeline: [], content: <div className="p-[var(--ds-space-section)]"><FailureNotice sentence={`${LOGS_UNAVAILABLE}: this run or step no longer exists.`} /></div> }),
+  refreshing: panel("Logs refreshing", { steps: readingSteps, timeline: reading, headerActions: <RunFeedback state="loading" snapshot={SHOWN_LOGS} /> }),
+  "answer-unclear": panel("Logs of a run whose answer may not have arrived", { steps: readingSteps, timeline: reading, headerActions: <RunFeedback state="loaded" snapshot={SHOWN_LOGS} command={{ state: "uncertain", feedback: ERROR_CATALOG.COMMAND_OUTCOME_UNCERTAIN.text }} /> }),
+  "refresh-failed": panel("Logs that could not refresh", { steps: readingSteps, timeline: reading, headerActions: <RunFeedback state="failed" snapshot={SHOWN_LOGS} /> }),
+  "load-failed": panel("Logs that could not load", { steps: [], timeline: [], content: <div className="p-[var(--ds-space-section)]"><FailureNotice sentence={ERROR_CATALOG.LOGS_READ_FAILED_TITLE.text} /></div> }),
+  unavailable: panel("Logs for a step that is gone", { steps: [], timeline: [], content: <div className="p-[var(--ds-space-section)]"><FailureNotice sentence="This run or step no longer exists." /></div> }),
   empty: panel("A run that has logged nothing yet", { steps: [], timeline: logTimelineSample("empty") }),
   "needs-duo": panel("A run waiting for the Duo sign-in", { steps: duoWaitView.steps, timeline: duoWaitView.timeline, timeNote: id => id === duoWaitView.waitStepId ? <span className="mt-0.5 block text-ui-warning">Duo · 2m 10s</span> : undefined }),
   claimed: panel("A claimed run before its first step logs", claimedLogView({ steps: [], timeline: logTimelineSample("empty") }, { time: "09:31:00" })),
@@ -274,7 +274,7 @@ const REVIEW_NOTICE = {
     expects: [{ pattern: /offline|Failed to fetch|relay\.story\.test/u, reason: "the story's client fails every read on purpose" }],
   },
   "record-unavailable": {
-    title: "A review that no longer holds the opened record", ready: 'text="Record unavailable: not part of this review."',
+    title: "A review that no longer holds the opened record", ready: 'text="Record unavailable in this review."',
     render: () => {
       const selection = { row: queueStoryRow("running", 50, { workflowId: "ocr", parent: null, panelKind: "review", availableSections: ["logs", "review"] }), workflowLabel: "OCR" };
       const detail = RunDetailWireSchema.parse({ runId: selection.row.runId, rowRevision: selection.row.rowRevision, panelKind: "review",

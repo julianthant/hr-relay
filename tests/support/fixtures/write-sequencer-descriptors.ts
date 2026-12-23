@@ -189,6 +189,7 @@ export const writeFixtureDescriptorAtVersion2 = buildDescriptor("receipt", {
   version: 2,
 });
 
+export const writeFixtureDescriptorWithChangedInput = buildDescriptor("receipt", { contractFingerprint: WRITE_FIXTURE_MOVED_FINGERPRINT, memo: true });
 export const writeFixtureSaveDescriptorAfterUnrelatedEdit = buildDescriptor("save-verify", {
   contractFingerprint: WRITE_FIXTURE_MOVED_FINGERPRINT,
 });
