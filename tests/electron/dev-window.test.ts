@@ -16,7 +16,16 @@ afterEach(() => {
   vi.resetModules();
 });
 
-interface Start { address?: string; ownData?: boolean; isPackaged?: boolean; locked?: boolean; answers?: readonly boolean[]; targets?: readonly unknown[]; readable?: boolean; ready?: Promise<undefined> }
+interface Start {
+  address?: string;
+  ownData?: boolean;
+  isPackaged?: boolean;
+  locked?: boolean;
+  answers?: readonly boolean[];
+  targets?: readonly unknown[];
+  readable?: boolean;
+  ready?: Promise<undefined>;
+}
 
 async function start({ address = ORIGIN, ownData = true, isPackaged = false, locked = false, answers = [true], targets = [], readable = true, ready = Promise.resolve(undefined) }: Start = {}) {
   const app = Object.assign(new EventEmitter(), {

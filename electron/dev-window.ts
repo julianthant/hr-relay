@@ -23,7 +23,6 @@ async function dashboardAnswers(): Promise<void> {
 
 async function open(): Promise<void> {
   await app.whenReady();
-  // Electron installs its own signal handlers during startup and replaces earlier ones, so a stop from the launcher would ask the quit question.
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => { app.exit(0); });
   const window = openDashboardWindow({ show: true, origin: () => origin, onCredential: value => { credential = value; } });
   const quit = async () => {
