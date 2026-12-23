@@ -464,7 +464,8 @@ is live. Only Sessions Add workers adds more.
 ## OCR Records
 
 Records opens in a dialog over Logs. Each record card pairs its source PDF page with
-included/excluded state and grouped fields. Source page selection, zoom out/in, and Fit page keep
+included/excluded state and grouped fields. The page stays in view while the record's fields scroll,
+and a field that blocks approval or could not be read says so below its control. Source page selection, zoom out/in, and Fit page keep
 actual page identity. Missing or failed source images say so. Aspect ratio comes from loaded image
 dimensions. The record heading receives arrival focus. Served Add record creates a blank, unselected
 operator-added record through a revision-bound command and focuses its Employee ID. Approval freezes
@@ -497,8 +498,8 @@ names. A blank Address 2 stays explicitly blank.
 Approval remains blocked until the selected records have consistent, complete address evidence.
 Review uses the workflow's contact selection rule. Selected records for one employee block approval
 if they specify different contact changes, including different address modes with identical address
-fields. The footer identifies blocking records by position and source page. The affected cards stay
-editable. Deselect a conflicting record or save a correction to resolve the conflict. Draft
+fields. The footer names each blocking record by position and opens it at its name when the identity or address
+reason stands below it, and otherwise at the first field that needs review. The reason stays on the record. The affected cards stay editable. Deselect a conflicting record or save a correction to resolve the conflict. Draft
 corrections keep approval blocked until saved and confirmed.
 
 Selected valid records contribute to the approval count. Delegated OCR requires explicit approval

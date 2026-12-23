@@ -238,7 +238,7 @@ const DRY_RUN = { exercised: preview("exercised"), "not-clicked": preview("not-c
 const reviewStory = (title: string, cards: RecordReviewProps["cards"],
   { approvalError, notice, settled = false }: { approvalError?: string; notice?: string; settled?: boolean } = {}): Story => ({
   title, ready: "section[aria-label='OCR records']",
-  render: () => <StoryFrame><ReviewDialog open onOpenChange={noop} subject="Emergency Contact scan">
+  render: () => <StoryFrame><ReviewDialog open onOpenChange={noop} subject="Emergency Contact">
     {notice && <><Notice tone="warning" title={notice} /><Button variant="secondary" className="self-start" onClick={noop}>Discard local changes</Button></>}
     <RecordReview runId="run-1" subject="Alex Morgan" cards={cards.map(card => ({ ...card, selectionHeld: notice !== undefined }))} readOnly={settled} discarded={false} actionsDisabled={notice !== undefined}
       approval={{ selectedCount: cards.filter(card => card.approvalError === undefined).length, error: approvalError }}
@@ -253,6 +253,8 @@ const REVIEW = {
   ready: reviewStory("Records ready to approve", REVIEW_CARDS.ready),
   unconfirmed: reviewStory("A record whose person is not confirmed", REVIEW_CARDS.unconfirmed, { approvalError: "Resolve the selected records before approval." }),
   "needs-review": reviewStory("A record with a field that needs review", REVIEW_CARDS["needs-review"], { approvalError: "Resolve the selected records before approval." }),
+  several: reviewStory("Several records with one that needs review", REVIEW_CARDS.several, { approvalError: "Resolve the selected records before approval." }),
+  "no-page": reviewStory("A record without a source page", REVIEW_CARDS["no-page"]),
   approved: reviewStory("Records already approved", REVIEW_CARDS.approved, { settled: true }),
   empty: reviewStory("A review with no records", REVIEW_CARDS.empty),
 } satisfies Record<ReviewCase, Story>;
@@ -261,7 +263,7 @@ const REVIEW_NOTICE = {
   unavailable: {
     title: "Review records that could not be read", ready: '[role="alert"]',
     render: () => <StoryFrame><DashboardClientProvider client={createDashboardClient({ baseUrl: "http://relay.story.test", fetchImpl: () => Promise.reject(new Error("offline")) })}>
-      <ReviewDialog open onOpenChange={noop} subject="Emergency Contact scan"><RunReview selection={{ row: queueStoryRow("done", 50), workflowLabel: "Emergency Contact" }} /></ReviewDialog>
+      <ReviewDialog open onOpenChange={noop} subject="Emergency Contact"><RunReview selection={{ row: queueStoryRow("done", 50), workflowLabel: "Emergency Contact" }} /></ReviewDialog>
     </DashboardClientProvider></StoryFrame>,
     expects: [{ pattern: /offline|Failed to fetch|relay\.story\.test/u, reason: "the story's client fails every read on purpose" }],
   },
@@ -276,7 +278,7 @@ const REVIEW_NOTICE = {
       const client = createDashboardClient({ baseUrl: "http://relay.story.test", fetchImpl: async input => Response.json(
         String(input).endsWith("/review") ? { section: "review", payload: ocrReviewPageFixture(selection.row.runId) } : detail) });
       return <StoryFrame><DashboardClientProvider client={client}>
-        <ReviewDialog open onOpenChange={noop} subject="Emergency Contact scan"><RunReview selection={selection} focus={{ runId: selection.row.runId, recordId: StableRecordIdSchema.parse(`${"a".repeat(64)}#emergency-contact#9`) }} /></ReviewDialog>
+        <ReviewDialog open onOpenChange={noop} subject="Emergency Contact"><RunReview selection={selection} focus={{ runId: selection.row.runId, recordId: StableRecordIdSchema.parse(`${"a".repeat(64)}#emergency-contact#9`) }} /></ReviewDialog>
       </DashboardClientProvider></StoryFrame>;
     },
   },
