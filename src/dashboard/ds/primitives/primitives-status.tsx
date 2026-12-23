@@ -14,12 +14,19 @@ const PILL_SIZE: Record<DsStatusPillSize, string> = {
 
 const AGELESS_STATUSES: readonly DsStatus[] = ["verifiedDone", "doneWarnings", "waiting", "parked"];
 
+const EXPLAINED_STATUSES: readonly DsStatus[] = ["doneWarnings", "parked", "interrupted", "cancelled"];
+
 type PillPause = "requested" | "paused" | undefined;
 
 function pillSpec(status: DsStatus, pause: PillPause): DsStatusSpec {
   if (pause === "paused") return { ...DS_STATUS.queued, label: "Paused", icon: Pause, meaning: "Pause recorded. Resume to continue." };
   if (pause === "requested") return { ...DS_STATUS.running, label: "Pausing", meaning: "Pause requested." };
   return DS_STATUS[status];
+}
+
+function pillExplanation(status: DsStatus, pause: PillPause, spec: DsStatusSpec): string | undefined {
+  if (pause === "paused") return spec.meaning;
+  return pause === undefined && EXPLAINED_STATUSES.includes(status) ? spec.meaning : undefined;
 }
 
 function pillTones(status: DsStatus, pause: PillPause, queue: boolean, spec: DsStatusSpec) {
@@ -65,7 +72,7 @@ export function StatusPill({
   const showIcon = !hideIcon && (!spec.pillHideIcon || tones.compactAttention);
   const showAge = Boolean(age) && !AGELESS_STATUSES.includes(status);
   return (
-    <Tooltip content={meaning ?? (status === "doneWarnings" ? spec.meaning : undefined)} variant="wrap">
+    <Tooltip content={meaning ?? pillExplanation(status, pause, spec)} variant="wrap">
       <ShadcnBadge
         className={cn("inline-flex w-fit shrink-0 items-center border", dsClip.token, dsRadius.sm, dsText.meta, dsText.flush, PILL_SIZE[size], tones.chip, tones.text, className)}
       >

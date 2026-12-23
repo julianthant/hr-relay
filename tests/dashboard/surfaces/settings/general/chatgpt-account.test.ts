@@ -219,13 +219,13 @@ describe("ChatGPT card states", () => {
   const connected = { state: "connected", name: "N".repeat(80), email: `${"e".repeat(80)}@example.com`, planUsage: "enabled" } as const;
   it("shows a long email in one line that cuts, with the full name and email in its title", () => {
     const html = renderToStaticMarkup(createElement(ChatGptAccountSettings, { port: controlledPort(connected) }));
-    assert.ok(html.includes(`data-hover-label="${connected.name} ${connected.email}" class="min-w-0 truncate">${connected.email}<`));
+    assert.ok(html.includes(`class="min-w-0 truncate" data-state="closed" data-hover-label="${connected.name} ${connected.email}">${connected.email}<`));
     assert.match(html, /min-w-0 max-w-full items-center/u);
   });
 
   it("shows the name when the email is missing", () => {
     const html = renderToStaticMarkup(createElement(ChatGptAccountSettings, { port: controlledPort({ ...connected, name: "J", email: "" }) }));
-    assert.match(html, /data-hover-label="J" class="min-w-0 truncate">J</u);
+    assert.match(html, /class="min-w-0 truncate" data-state="closed" data-hover-label="J">J</u);
   });
 
   it("uses the disconnect sentence in the card for a failed disconnect and keeps Disconnect as the retry", async () => {
