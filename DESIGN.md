@@ -290,8 +290,6 @@ when it changes what the operator should do.
   dismiss X. A button replaces the step it repeats: Retry drops "Try again." "Couldn't load logs."
   needs no step, because Relay retries by itself. It has no red fill and no code
   (`ds/primitives/failure-notice.tsx`).
-- A failed refresh that keeps the loaded logs is a small warning tag, "Couldn't refresh logs", where
-  the Refreshing tag shows.
 - A sample dashboard shows one small `ReadOnlyTag` beside the page title: `PageHeading` in Settings,
   the Queue header, and Checks in Start run. Its tooltip says "Sample dashboard" and opens on hover
   and focus. It covers every dimmed control on the page: add no banner, second sentence or list of

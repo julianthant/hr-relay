@@ -141,14 +141,10 @@ function checkRunPanelSections(row: RowIdentity, panel: RunLogSnapshot): RunLogS
 export const KEPT_RUN_LOGS_LIMIT = 20;
 
 export interface RunLogAuthority { readonly epoch: object | undefined; readonly actorId: string | undefined }
-const keptRunLogs = createKeptResults<RunLogSnapshot | undefined>(KEPT_RUN_LOGS_LIMIT);
+const keptRunLogs = createKeptResults<RunLogSnapshot>(KEPT_RUN_LOGS_LIMIT);
 
 export function keepRunLogs(client: object, authority: RunLogAuthority, snapshot: RunLogSnapshot): void {
   keptRunLogs.keep(client, [authority.epoch, authority.actorId], snapshot.detail.runId, { value: snapshot, at: snapshot.detail.rowRevision });
-}
-
-export function forgetRunLogs(client: object, authority: RunLogAuthority, runId: RowIdentity["runId"]): void {
-  keptRunLogs.keep(client, [authority.epoch, authority.actorId], runId, { value: undefined, at: 0 });
 }
 
 export function keptRunLogsState(client: object, authority: RunLogAuthority, row: RowIdentity): RunWiringState | undefined {
