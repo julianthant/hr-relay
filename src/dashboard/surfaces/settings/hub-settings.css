@@ -45,6 +45,7 @@
 .settings-nav-header button svg { width:16px;height:16px; }
 .settings-credentials-page .settings-compact-form>.ds-body-section+.ds-body-section { margin-top:var(--ds-settings-section-gap); }
 
+.settings-tab-body .ds-form-group .ds-body-row:has(.ds-path-control) { grid-template-columns:fit-content(50%) minmax(0,1fr); }
 .settings-takeover .ds-path-control { gap:12px;justify-content:flex-end; }
 .settings-takeover .ds-path-value { justify-content:flex-end;color:var(--ui-secondary);font-family:var(--ds-font-mono);font-size:12px; }
 .settings-keyboard-page > .ds-form-group { margin-top:16px; }

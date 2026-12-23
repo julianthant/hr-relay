@@ -41,8 +41,8 @@ function showsChange(request: ProfileDetailsChangeRequest, account: AccountValue
     && (request.timekeeperName === undefined || account.timekeeper === request.timekeeperName)
     && (request.timekeeperInitials === undefined || account.timekeeperInitials === request.timekeeperInitials);
 }
-function Group({ label, description, children }: { label: string; description?: string; children: ReactNode }) {
-  return <BodySection title={label} description={description}><FormGroup label={label}>{children}</FormGroup></BodySection>;
+function Group({ label, children }: { label: string; children: ReactNode }) {
+  return <BodySection title={label}><FormGroup label={label}>{children}</FormGroup></BodySection>;
 }
 
 export function AccountSettings({ page, ucpath, credentialsNotice, credentialsReady, deleteAccount }: {
@@ -96,7 +96,7 @@ export function AccountSettings({ page, ucpath, credentialsNotice, credentialsRe
           : <DuoSecurityKeys key={access} port={duoKeys} onSetup={onDuoSetup} />}
       </FormGroup></div>
     </BodySection>
-    <Group label="Workflow configuration" description="Used on filed forms.">
+    <Group label="Workflow configuration">
       {details("Timekeeper name", values.timekeeper, timekeeperName => ({ timekeeperName }), "profile.displayName")}
       {details("Timekeeper initials", values.timekeeperInitials, timekeeperInitials => ({ timekeeperInitials }), "profile.initials")}
     </Group>
@@ -128,7 +128,7 @@ function DuoRowValue({ loaded, unavailable, failedRead, ready, setupRef, onSetup
   setupRef: RefObject<HTMLButtonElement | null>; onSetup: (() => void) | undefined; onRetry: () => void; disabled: boolean;
 }) {
   return <span className="inline-flex items-center justify-end gap-3">
-    {loaded ? onSetup === undefined && !ready ? <span>Not set up</span> : null
+    {loaded ? <span>{ready ? "Set up" : "Not set up"}</span>
       : unavailable ? <span>Duo keys unavailable</span>
       : <span role="status" aria-label="Loading Duo security keys"><Skeleton className="h-3 w-16" /></span>}
     {loaded && onSetup !== undefined && <IconButton ref={setupRef} label={ready ? "Set up again" : "Set up"} variant="ghost" size="sm" disabled={disabled}
