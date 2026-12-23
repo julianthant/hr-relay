@@ -1,5 +1,5 @@
 import type { useAssistantController } from '../assistant/assistant-controller-model.js';
-import { AssistantFilesRecalled } from '../assistant/assistant-turn-queue-model.js';
+import { AssistantFilesRecalled, type CheckedQueue } from '../assistant/assistant-turn-queue-model.js';
 import type { AssistantFile } from './assistant-panel-model.js';
 import type { ComposerValue } from './composer-model.js';
 import { catalogedError } from '../../../models/failures/cataloged-error.js';
@@ -74,14 +74,15 @@ export async function uploadFiles(files: readonly AssistantFile[], served: Serve
   return { staged, sent, gone };
 }
 
+type SendRevisions = Readonly<{ revision: number | undefined; checked: CheckedQueue }>;
 type EnqueueOutcome = { readonly state: 'queued' | 'expired' | 'recalled' };
-export async function enqueueUpload(queue: AssistantSendQueue, value: ComposerValue, upload: AssistantUpload, revision: number | undefined): Promise<EnqueueOutcome> {
+export async function enqueueUpload(queue: AssistantSendQueue, value: ComposerValue, upload: AssistantUpload, revisions: SendRevisions): Promise<EnqueueOutcome> {
   const spreadsheets = value.files.filter(file => file.workbook !== undefined).map(file => file.id);
   const filesRecalled = upload.gone.some(source => uploads.get(source) === null);
   for (const source of upload.gone) uploads.set(source, null);
   try {
     await queue.enqueue(value.text, value.approvalMode, upload.staged,
-      { revision, spreadsheets, worksheet: value.worksheet, ...leftOutMark(upload), ...(filesRecalled && { filesRecalled }) });
+      { ...revisions, spreadsheets, worksheet: value.worksheet, ...leftOutMark(upload), ...(filesRecalled && { filesRecalled }) });
   } catch (error) {
     const recalled = error instanceof AssistantFilesRecalled;
     const code = catalogedError(error)?.code;

@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
+import { AssistantFilesRecalled } from '../../../../src/dashboard/surfaces/assistant/assistant-turn-queue-model.js';
 import { AssistantPanel } from '../../../../src/dashboard/surfaces/shell/assistant-panel.js';
 import type { AssistantFile } from '../../../../src/dashboard/surfaces/shell/assistant-panel-model.js';
 import type { AssistantStageResult } from '../../../../src/models/dashboard/assistant.js';
@@ -34,7 +35,7 @@ afterEach(async () => {
 
 type Enqueue = NonNullable<ReturnType<typeof useAssistantController>['queue']>['enqueue'];
 
-async function mountPanel(upload: (name: string) => Promise<AssistantStageResult>, enqueue: () => Promise<void>, activeId: string | null = null,
+async function mountPanel(upload: (name: string) => Promise<AssistantStageResult>, enqueue: Enqueue, activeId: string | null = null,
   files: readonly AssistantFile[] = [ready('a.pdf'), ready('b.pdf')]) {
   const toast = vi.fn(() => 'toast');
   const stopTurn = vi.fn(async () => undefined);
@@ -123,11 +124,39 @@ it('uploads expired copies again in the same Send', async () => {
 });
 
 it('uploads expired copies again only once for one Send', async () => {
-  const panel = await mountPanel(async name => staged(name), async () => { throw expired; });
+  let refusals = 2;
+  const panel = await mountPanel(async name => staged(name), async () => {
+    if (refusals === 0) return;
+    refusals--;
+    throw expired;
+  });
   await panel.press('Send message');
   await vi.waitFor(() => expect(panel.host.textContent).toContain('Files expired. Send again.'));
   expect(panel.queued).toHaveBeenCalledTimes(2);
   expect(panel.uploaded).toHaveLength(4);
+  expect(panel.host.querySelectorAll('.hub-attachment')).toHaveLength(2);
+  await panel.press('Send message');
+  await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(3));
+  expect(panel.uploaded).toHaveLength(6);
+  expect(panel.host.textContent).not.toContain('Files expired. Send again.');
+  expect(panel.host.querySelector('.hub-attachment')).toBeNull();
+});
+
+it.each([
+  { name: 'left-out files are read again', stop: () => new AssistantFilesRecalled() },
+  { name: 'expired copies upload again', stop: () => expired },
+])('keeps the queue revision of the check when $name', async ({ stop }) => {
+  const seen: (number | undefined)[] = [];
+  const panel = await mountPanel(async name => staged(name), async (_message, _mode, _attachments, context) => {
+    seen.push(context?.checked?.revision);
+    if (seen.length > 1) return;
+    assert.ok(context?.checked);
+    context.checked.revision = 7;
+    throw stop();
+  });
+  await panel.press('Send message');
+  await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(2));
+  expect(seen).toEqual([undefined, 7]);
 });
 
 it('leaves an expired file out when it is gone by the second upload', async () => {
