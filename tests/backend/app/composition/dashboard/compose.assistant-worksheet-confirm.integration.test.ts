@@ -51,7 +51,7 @@ function checkService({ context, clock, transport }: ServedAssistantFixture, por
     owner: () => ({ profileId: context.admission.profileBinding.profileId, epoch: context.profileEpoch }),
     history: () => context.database.authority.assistantHistory, selectedModel: () => ({ preference: MODEL, assertCurrent() {} }),
     facts: () => assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => descriptor.id === 'person-lookup')), runReferenceLabel: () => 'Lookup',
-    tools: () => ({ plugins: [sessionsPlugin()], sessions: { start }, bindings: () => [] }), crossCheck: { clock, runs: unusedRuns, ...ports } });
+    tools: () => ({ plugins: [sessionsPlugin()], sessions: { start, fullAccessHeld: () => true }, bindings: () => [] }), crossCheck: { clock, runs: unusedRuns, ...ports } });
   let service = create();
   const door: ReturnType<typeof clientDoor> = { history: async operation => service.history(operation),
     respond: request => service.respond(request, new AbortController().signal) };
@@ -219,13 +219,17 @@ it('answers a yes locally after a restart ended the proposal', async () => {
   });
 });
 
-it('starts nothing for a yes whose attached file was left out, and shows the proposal closed', async () => {
+it.each(['attached', 'left out'])('starts nothing for a yes with a file %s, and shows the proposal closed', async status => {
   await withServedAssistant(async fixture => {
     const roster = oneRow(fixture), { seen } = scriptModel(fixture), conversationId = randomUUID();
     const { door, service } = checkService(fixture, { workbooks: () => roster.library, filings: () => assert.fail('no filing read expected') }, async () => assert.fail());
     const chat = await openChat(door, conversationId), worksheet = captured(roster, [1]);
     assert.match(replyText(await chat({ message: FILED, worksheet })), /Reply yes to start\.$/u);
-    assert.equal(replyText(await chat({ message: 'yes', attachmentsLeftOut: true })), 'Noted.');
+    const staged = await service().stage({ conversationId, name: 'correction.txt', contentType: 'text/plain',
+      read: async () => new TextEncoder().encode('Synthetic correction') }, new AbortController().signal);
+    assert.equal(staged.state, 'staged');
+    const files = status === 'attached' ? { attachments: [staged.attachment.id] } : { attachmentsLeftOut: true as const };
+    assert.equal(replyText(await chat({ message: 'yes', ...files })), 'Noted.');
     assert.equal(replyText(await chat({ message: 'yes' })), 'Noted.');
     assert.deepEqual((await service().conversation(conversationId))?.proposals?.map(({ state }) => state), ['superseded']);
     assert.equal(seen.checks, 0);

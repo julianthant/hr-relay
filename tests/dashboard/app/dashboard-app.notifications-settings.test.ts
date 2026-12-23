@@ -253,7 +253,7 @@ async function pendingRun() {
   return { ...mounted, panel, route, commands, held, clear };
 }
 
-it.each(["Clear notification", "Clear all"])("ignores a pending run read after %s hides the row", async label => {
+it.each(["Erase", "Clear all"])("ignores a pending run read after %s hides the row", async label => {
   const { panel, route, commands, held, clear, targetButton } = await pendingRun();
   const button = panel.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
   assert(button);

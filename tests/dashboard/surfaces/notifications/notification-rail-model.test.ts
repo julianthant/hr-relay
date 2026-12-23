@@ -6,6 +6,7 @@ import { afterEach, describe, it } from "vitest";
 import { applyNotificationReads } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
 import { sampleInbox } from "../../../support/fixtures/dashboard/notifications-preview.js";
 import { notificationsSample } from "../../../support/fixtures/dashboard/notifications-sample.js";
+import type { NoticeNavigation } from "../../../../src/dashboard/state/inbox-control.js";
 import { useNotificationRailModel } from "../../../../src/dashboard/surfaces/notifications/notification-rail-model.js";
 import type { NotificationDestination, NotificationsState } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
 
@@ -20,6 +21,8 @@ afterEach(async () => {
   window.history.replaceState(null, "", "/");
 });
 
+const OPENS: NoticeNavigation = { navigate: (_target, opened) => opened(), current: () => true, ignored: () => undefined, opened: () => undefined, refused: message => assert.fail(message) };
+
 function Harness({ notifications, onOpenNotification }: {
   notifications: NotificationsState;
   onOpenNotification: (destination: NotificationDestination, opened: () => void, refused: (message: string) => void) => void;
@@ -31,13 +34,14 @@ function Harness({ notifications, onOpenNotification }: {
   const readMarks = model.state.state === "ready" ? Object.fromEntries(model.state.items.map(item => [item.id, item.read])) : {};
   const items = model.state.state === "ready" ? model.state.items : [];
   const completed = items.find(item => item.title === "Run completed");
+  const verification = items.find(item => item.id === "sample-verification");
   const other = items.find(item => item !== completed && item.destination.kind === "run");
   return createElement("div", {
     "data-open": String(open), "data-refused": model.openError?.message ?? "", "data-unread": String(model.unread),
     "data-reads": JSON.stringify(readMarks),
   }, [
-    createElement("button", { key: "read", onClick: () => model.onControl("sample-verification", "read") }, "Mark read"),
-    createElement("button", { key: "unread", onClick: () => model.onControl("sample-completed", "unread") }, "Mark unread"),
+    createElement("button", { key: "read", onClick: () => { if (verification) served.open(verification, OPENS); } }, "Open verification"),
+    createElement("button", { key: "unread", onClick: () => setReads(current => ({ ...current, "sample-completed": false })) }, "Completed again"),
     createElement("button", { key: "all", onClick: model.onReadAll }, "Read all"),
     createElement("button", { key: "panel", onClick: () => model.changeOpen(true) }, "Open panel"),
     createElement("button", { key: "close", onClick: () => model.changeOpen(false) }, "Close panel"),
@@ -73,11 +77,11 @@ describe("notification rail producer", () => {
       if (allowOpen) opened(); else refused("This notification is unavailable.");
     });
     assert.equal(model().dataset.unread, "3");
-    click("Mark read");
+    click("Open verification");
     assert.equal(model().dataset.unread, "2");
     click("Read all");
     assert.equal(model().dataset.unread, "0");
-    click("Mark unread");
+    click("Completed again");
     assert.equal(model().dataset.unread, "1");
     click("Open panel");
     click("Open completed");

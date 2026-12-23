@@ -30,7 +30,7 @@ export interface CrossCheckPorts {
   clock: Clock;
 }
 
-function separationsCrossCheckIntent(text: string) {
+export function separationsCrossCheckIntent(text: string) {
   const match = /^(?:please\s+)?(?:check|compare)\s+(?:the\s+)?(.+?)\s+(?:against|with)\s+UCPath\b\s*(.*?)\s*[.!?]?$/iu.exec(text.trim());
   if (match === null) return undefined;
   const choices = match[2].replace(/[.!?]$/u, "").trim();

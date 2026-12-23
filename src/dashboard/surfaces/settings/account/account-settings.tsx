@@ -92,7 +92,7 @@ export function AccountSettings({ page, saveProblem, ucpath, credentialsNotice, 
       }}><FormGroup label="Duo security keys">
         {duoNotSetUp ? <div data-settings-path={DUO_SECURITY_TARGET} tabIndex={-1}><ResultRow label="Duo"
           description={credentialsReady === false ? "Save your UCSD username and password first."
-            : onDuoSetup && credentialsReady !== undefined ? "Not set up" : undefined}
+            : undefined}
           value={onDuoSetup && credentialsReady !== undefined ? <FirstDuoSetup key={access} ready={access === "installed" && credentialsReady === true} begin={onDuoSetup} /> : "Not set up"} /></div>
           : <DuoSecurityKeys key={access} port={duoKeys} onSetup={onDuoSetup} />}
       </FormGroup></div>
@@ -116,9 +116,9 @@ function FirstDuoSetup({ ready, begin }: { ready: boolean; begin: NonNullable<Ac
     try { setFailure(await begin(() => trigger.isConnected)); }
     finally { setOpening(false); }
   };
-  return <span className="inline-flex items-center gap-3">
-    {failure && <span role="alert"><span tabIndex={-1} ref={focusDuoFailure}>{failure}</span></span>}
-    <Button variant="secondary" size="sm" disabled={!ready || opening} onClick={event => void start(event.currentTarget)}>{opening ? "Opening…" : "Set up Duo"}</Button>
+  return <span className="inline-flex items-center justify-end gap-3">
+    {failure ? <span role="alert"><span tabIndex={-1} ref={focusDuoFailure}>{failure}</span></span> : <span>Not set up</span>}
+    <Button variant="ghost" size="sm" disabled={!ready || opening} onClick={event => void start(event.currentTarget)}>{opening ? "Opening…" : "Set up Duo"}</Button>
   </span>;
 }
 

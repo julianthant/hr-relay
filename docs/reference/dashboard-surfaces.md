@@ -47,6 +47,10 @@ show Invalid navigation link with Open dashboard. Missing destinations show Dest
 The workspace rail contains the product heading, notification bell, search entry, and workflow
 rail. The bell opens notifications in a popover anchored to it; the rail keeps the workflow list. The main region has
 `id="dashboard-main-region"` and programmatic focus; Skip to content bypasses navigation.
+In the Mac app `surfaces/shell/mac-window.tsx` puts the sidebar toggle, Back and Forward beside the window buttons at the
+top of the rail. Back and Forward step through the window's own history. Page headers stay in their pages. Settings shows
+only the window buttons, above its section list. Collapsing hides the whole sidebar there: `useSidebarPeek` floats it from the
+window edge, `visibleFocusTarget` sends focus meant for a control in it to the sidebar toggle, the bell moves into the row, and `WorkflowMenu` opens the workflows from the Queue's title.
 The shell includes `StorageNotice` above the main content on dashboard and takeover views. It
 appears for unavailable authority and links to Settings rather than performing repair.
 
@@ -464,7 +468,8 @@ is live. Only Sessions Add workers adds more.
 ## OCR Records
 
 Records opens in a dialog over Logs. Each record card pairs its source PDF page with
-included/excluded state and grouped fields. Source page selection, zoom out/in, and Fit page keep
+included/excluded state and grouped fields. The page stays in view while the record's fields scroll,
+and a field that blocks approval or could not be read says so below its control. Source page selection, zoom out/in, and Fit page keep
 actual page identity. Missing or failed source images say so. Aspect ratio comes from loaded image
 dimensions. The record heading receives arrival focus. Served Add record creates a blank, unselected
 operator-added record through a revision-bound command and focuses its Employee ID. Approval freezes
@@ -497,8 +502,8 @@ names. A blank Address 2 stays explicitly blank.
 Approval remains blocked until the selected records have consistent, complete address evidence.
 Review uses the workflow's contact selection rule. Selected records for one employee block approval
 if they specify different contact changes, including different address modes with identical address
-fields. The footer identifies blocking records by position and source page. The affected cards stay
-editable. Deselect a conflicting record or save a correction to resolve the conflict. Draft
+fields. The footer names each blocking record by position and opens it at its name when the identity or address
+reason stands below it, and otherwise at the first field that needs review. The reason stays on the record. The affected cards stay editable. Deselect a conflicting record or save a correction to resolve the conflict. Draft
 corrections keep approval blocked until saved and confirmed.
 
 Selected valid records contribute to the approval count. Delegated OCR requires explicit approval
@@ -543,9 +548,12 @@ completion time and receipt.
 ## Notifications
 
 The bell names loading, unavailable, or unread count and opens the inbox popover. A blue dot in the bell's open outline means something is unread.
-The inbox has All/Unread tabs, Mark all read, Clear all, individual read/unread controls, and exact destination actions.
-A row leads with the person or run (else the notice title) beside a status icon, with workflow and reason under it, and the age. Ages use whole elapsed days starting at 24 hours.
-The read/unread control and Clear, where a row can be cleared, take the place of the age on hover or focus. A cleared notice stays
+The inbox has All/Unread tabs, Mark all read, Clear all, Erase on each row, and exact destination actions.
+A row leads with what happened and a short age, with the people and their workflow under it. An unknown kind leads with its own title. Ages use whole elapsed days starting at 24 hours.
+A dry-run row says Dry run after the people and workflow. Run events share a row when their kind, text, read state, day and mode match. The mode comes from the queue rows of the days opened in the session; a run whose mode is not known keeps its own row.
+A row with several people opens in place and lists each one with their own run and Erase. Up and Down move between rows and people, Right opens a row and Left closes it. Opening a run marks its notice read; opening the list does not.
+Erase, where a row can be cleared, takes the place of the age on hover or focus. A row with several people names it Erase all and how many. It sends one command with the notices and revisions the row shows, so one that arrives later stays.
+A row with several people whose notices still wait on the operator has no Erase and keeps its age; each notice is erased on its own in the opened row. An erased notice stays
 cleared after a reload until it repeats. Clearing a notice never changes its run, gate, write or storage state. Clear all skips notices
 still waiting on the operator. An unsettled recovery-command notice and read-only archive notices have no Clear.
 No notifications and no unread notifications are separate empty states.
@@ -673,8 +681,9 @@ the background. A file whose read fails with `NotFoundError` is left out, and th
 `attachmentsLeftOut: true` without a name. Chromium gives the same error for a file in a folder that
 cannot be opened, so that file is left out too. Any other read failure or a refusal stops the send with
 one line. The mark is stored in the accepted turn. File reads, new PDF starts and replay ignore
-files from messages before the latest marked one. A marked message never answers a proposal or repeats a
-chain, so an open proposal is superseded. An unknown send keeps its uploaded copies and its
+files from messages before the latest marked one. A message with attachments or the mark supersedes
+an open proposal and cannot approve, include skipped rows, confirm a worksheet check or retry a chain.
+A later Retry cannot reuse an approval from before that message. An unknown send keeps its uploaded copies and its
 left-out files for the comparison above. A received earlier message releases them, so the next Send
 reads the files again. When the earlier message is absent or different, the same Send reads the
 left-out files again before its one new request. That request keeps the queue revision of the check, so
@@ -748,14 +757,15 @@ with plan-use state separate from identity. An expired session reads `Session ex
 which signs the expired account out and then starts sign-in. Where the runtime refuses renewal (staging
 and development copies) it offers Disconnect instead, and the question says that this copy cannot renew
 the session. A copy also shows the Connection row. Choosing Subscription there toasts that it lasts until
-Relay restarts. Choosing API key replaces the ChatGPT row with an API key row. Without a key it has a private field and Save,
-and the connection switches when the key is saved. The field empties on Save and Relay never shows the key again: a saved key reads
-`Saved` with Replace and Remove. Remove asks once and returns to Subscription. A refused key reads `This key did not work`
+Relay restarts. Choosing API key replaces the ChatGPT row with an API key row. Without a key it has a private field and a check icon named Save API key,
+and the connection switches when the key is saved. The field empties on Save and Relay never shows the key again: a saved key shows
+eight dots, a pencil named Edit API key and a bin named Remove API key. Enter saves. Escape drops the typed key or leaves the edit, and with
+nothing to drop it closes Settings. While Relay checks a key the field is off and the check spins as Checking API key. Remove asks once and returns to Subscription. A refused key reads `This key did not work`
 in small neutral text with a thin icon. When Relay cannot use the key file or its folder, the row says so with
 Remove only; if that fails, it says to delete the key in the API key file or check its folder. On Subscription a line under
 Connection names the problem without the instruction. A failure message leaves when the operator types.
 Text with white space inside is refused in the browser and not sent.
-Focus returns to the field, Replace, Remove or the chosen connection after each action, unless the operator clicked elsewhere.
+Focus returns to the field, Edit API key, Remove API key or the chosen connection after each action, unless the operator clicked elsewhere.
 A failed check reads `ChatGPT unavailable` with Retry; unknown unavailable state never implies stored credentials. OCR diagnostics
 live in Preflight, outside the account panel. Sign-out requires acknowledgment. Usage links to
 `https://chatgpt.com/settings/usage`. OAuth, consent, eligibility, usage limits, and secure token
@@ -786,7 +796,10 @@ Workflow configuration shows read-only Timekeeper name and Timekeeper initials f
 pseudonym field. Storage credential checks list only the three current protected settings.
 
 Ordinary typing saves after 700 ms and credential typing after 1200 ms, or when focus leaves the
-whole field. Moving between segments of a composite does not flush. Invalid drafts keep inline
+whole field. A date saves only while its field shows it: an empty part, a year under
+four digits or a day such as 02/30 is no date, and leaving the field then shows the saved date again.
+After Backspace or Delete a whole date waits until focus leaves.
+Moving between segments of a composite does not flush. Invalid drafts keep inline
 validation. Pending saves lock controls. Matching acknowledgment and readback produce the shared
 value-free toast; a refusal, conflict or save that did not land is one row that stays in view at the top of the page and is announced on every failed try, or a toast once Settings is closed. Save recovery remains
 after toast expiry. Blur never retries a failed/uncertain attempt. Text fields keep native undo,
@@ -1127,7 +1140,26 @@ canonical command authorization. `src/backend/assistant/service.ts` runs one too
   A response carries at most one call. An unknown tool or malformed arguments end the turn as a typed refusal.
 - A tool refusal (stale reference, unavailable read, oversized output) returns its catalog code and text to the model.
   If no later call of that tool succeeds, the turn ends `refused` with that code; model prose never replaces it.
-- At most eight model calls run per turn, each tool output is at most 16 KB, and the history stays under 80,000 bytes.
+- `turn-steering.ts` takes waiting messages into the running answer. Before each further model call the answer checks the
+  queue. If a message waits, the first message is stored as answered and the waiting one is accepted in the same
+  transaction. The next model call gets the tool results so far and the new message. Runs already started stay in the
+  chat above the new message. The same start call then returns `already-started` and starts nothing.
+- A message taken in keeps the strictest access of the answer: one Ask message keeps every later start at Ask. The files
+  of earlier messages are read from storage again. Earlier reasoning goes along only for the same model and account.
+- A message taken in keeps the workflow the operator named and the selected run of the answer. A message that names another
+  workflow or selects another run gets its own answer, and `steer` ends the running one first.
+- A waiting message that does not fit in the input stays queued, and the running answer goes on without it.
+- A request that changes something in Relay, such as a setting, an undo or a watch, is never joined with another message.
+  It finishes first, or `steer` ends it as `ASSISTANT_CANCELLED` before it applies.
+- If a joined answer stops, fails or is lost in a restart, later model input leaves out the messages it had taken over. An
+  instruction whose answer started a run and then failed is left out too. The reply that names the started run stays.
+- `steer` closes the current model request at once. A tool call always finishes and is recorded first, and the served
+  queue names the message in `steerId` until then. A proposal the operator has not seen is withdrawn.
+- An answer that carries out a yes, a chain, a retry or a confirmed check takes in no message. A message that Relay answers
+  itself, such as a worksheet check, waits for the answer to end. `steer` ends the running answer and starts it. A message
+  taken in never counts as a yes.
+- Stop ends the answer even when it names an earlier message of the same answer.
+- At most eight model calls run per turn, including those that `steer` closed. Each tool output is at most 16 KB, and the history stays under 80,000 bytes.
 - The answer's references of the current generation are replaced by the served values before it leaves the backend.
 
 Read tools wrap the dashboard's own query owners (`src/backend/app/composition/dashboard/assistant-reads.ts`): cross-date search
@@ -1142,9 +1174,13 @@ strictly later generation, so an old token returns "reference expired" instead o
 
 Inference runs under the selected profile's account and current model preference. The account operation rechecks currentness before the Responses request and during streaming.
 
-`src/backend/assistant/typed-proposals.ts` prepares workflow starts, reruns, run actions and spreadsheet proposals. Relay resolves an open proposal from the next explicit typed answer bound to its rendered message and digest. Each eligible row is claimed once, rechecked against current authority, and settled independently. Unproved effects stay unknown. `src/backend/assistant/chains.ts` runs ordered operations through the same owners, stops on failure and checks eligibility before accepting a retry.
+`src/backend/assistant/typed-proposals.ts` prepares workflow starts, reruns, run actions and spreadsheet proposals. Relay binds a typed answer to the rendered message and digest only when the operator sends no files and none were left out. Each eligible row is claimed once, rechecked against current authority, and settled independently. Unproved effects stay unknown. `src/backend/assistant/chains.ts` runs ordered operations through the same owners, stops on failure and checks eligibility before accepting a retry.
 
 To answer a waiting UCPath save decision, Relay requires a unique prior operator transaction selection audited against the parked write attempt and a finished Check in UCPath run that reports that exact transaction saved. A chain can run the check and then request a separate typed yes. Relay verifies the binding again at yes and queues the existing read-only recheck. Run Detail serves the assistant’s attribution and a reference to the check run after the recheck proves the save.
+
+Turning Full access on or off sets every waiting message to Ask in the same transaction as the settings save. A running
+answer keeps Full access only while it stays on. `authorization.ts` compares settings revisions, so two other saves
+between two checks also end it.
 
 `start_session` uses a durable claim and the canonical start command. It permits transaction-free reads and supported
 dry runs when the turn and profile allow Full access. A single-run chip links to the run and can send the eligible cancel
@@ -1174,7 +1210,8 @@ and the evidence source. Only a plain `yes` starts it, and only while that propo
 was visible at Send, as for typed proposals. A yes with other words shows the proposal again. A new request
 replaces it. A yes sent with a different capture, or after the workbook changed, is refused. A yes sent
 without a capture still counts, so changing screens does not cancel it. The pending check sits beside the
-retained result in `src/backend/assistant/worksheet-check-plan.ts` and ends when Relay restarts or the chat is
+retained result in `src/backend/assistant/worksheet-check-plan.ts`. A yes with a file attached or left out
+closes the proposal and marks it superseded. The pending check also ends when Relay restarts or the chat is
 cleared. If the latest reply is a proposal and no check is pending, Relay answers a yes locally and asks for a new request.
 Follow-ups and exports of a finished result start no lookups and need no yes.
 

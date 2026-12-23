@@ -242,7 +242,7 @@ Compose the primitives exported by `ds/ui.tsx`. Change a shared variant at its o
 | Family | Exports |
 | --- | --- |
 | Commands and short facts | `Button`, `BareButton`, `ButtonLink`, `IconButton`, `Badge`, `CountBadge`, `Chip`, `Kbd`, `Spinner`, `DelayedSpinner`, `Skeleton`, `Separator`, `VisuallyHidden`, `NavRow` |
-| Status | `StatusPill`, `StatusDot`, `StatusIcon`, `DS_STATUS`, `DS_STATUS_ORDER`, `DS_ATTENTION_STATUSES` |
+| Status | `StatusPill`, `StatusDot`, `DS_STATUS`, `DS_STATUS_ORDER`, `DS_ATTENTION_STATUSES` |
 | Frames | `Panel`, `PanelHeader`, `PanelToolbar`, `PanelBody`, `PanelBase`, `PanelFooter`, `CompareGrid`, `CompareCard`, `TakeoverFrame`, `FloatingSurface`. Use `variant="card"` on `Panel`, `PanelHeader`, `PanelBody` and `PanelFooter` for cards. |
 | Product bodies | `DsBodyScope`, `PageHeading`, `PageHeader`, `PageBreadcrumbs`, `BodySection`, `TableList`, `TableToolbar`, `FormGroup`, `ResultRow`, `SectionLabel`, `ActionBar`, `ActionBarRow` |
 | State and disclosure | `FailureNotice`, `Banner`, `EmptyState`, `Disclosure`, `Well`, `MetaLine`, `ChipRow`, `BulletList`, `Collapsible`, `Tabs`, `TabList`, `Tab`, `TabPanel` |
@@ -412,7 +412,7 @@ Start run and Rerun Steps stage rows come only from the rows the backend serves 
 
 Each input section in Run and Rerun has a 14 px medium title and description on the left, one action on the right and a card of selected items below. PDF documents shows "One run for all files." and a dashed "Drop PDFs here" area with Choose PDFs while empty. References shows "None added" until the operator chooses a spreadsheet. A list of required fields wraps under the heading. Disabled menu items keep their explanations at full text contrast. A spreadsheet row shows its name and a worksheet chip whose menu searches that workbook's worksheets newest (last tab) first. Add spreadsheet lists spreadsheets only, and a new one lands on its newest worksheet. Every runnable workflow's Run and Rerun dialog shows the per-spreadsheet Reference rows below its input; the OnBase Document type row sits above the PDF documents section, and Report start and Report end sit under a `Report period` title.
 
-`PathControl` shows the current path in small muted text, in the width beside its label and middle-truncated past 64 characters (`/Users/example…`, then the last 48), then a `Change` button; Settings title and description sit on the left. The full path is never added to a title or label, and nothing new leaves the machine.
+`PathControl` shows the current path in small muted text, in the width beside its label and middle-truncated past 64 characters (`/Users/example…`, then the last 48), then a pencil icon named `Change <label>`; Settings title and description sit on the left. The full path is never added to a title or label, and nothing new leaves the machine.
 The ContextMenu primitive remains available, but Queue rows do not mount row context menus.
 
 ### Queue
@@ -444,6 +444,20 @@ hold aligned peer facts, and short chips carry facts that tolerate truncation.
 The workflow rail groups workflows under category headings, each with its own icon, and keeps a heading even over a single workflow of the same name. A row is plain text. Each row's start button is named `Start run: <workflow>`, matching its tooltip. Collapsed, each workflow shows its initials with its full name as accessible name. A short accent line beside the current workflow stays visible when focus moves to another tile.
 The Baton mark appears in the loader, the setup title and an empty chat. In the setup title it is the 24 px accent symbol, then "Relay" at 16 px in the title face. The sidebar header is the word Relay alone at 20 px in the title face and the list text colour (`--ds-fg-list`), at the left edge and not clickable, beside the sidebar toggle, the notifications bell and search: 16 px icons with a 1.5 stroke in 28 px buttons, 8 px apart, on one hover fill. `favicon.svg` and the desktop icon sources come from `surfaces/shell/app-logo.ts`.
 
+### Mac window
+
+The Mac app has no title bar (`surfaces/shell/mac-window.tsx` and `mac-window.css`). Three parts stand on one line, 34 px from the top of the window. The sidebar starts with a 56 px strip in its own colour: the window buttons, the sidebar toggle and, at its right end, Back and Forward. The Queue panel starts with its header: the title at 14 px, and its actions at the panel's right end as 16 px icons in 28 px buttons, 8 px apart. That header has no box or line, and the list starts directly under it. Logs takes the full height with the same 12 px gap on every side, so its own header is the third part. The main part has a quiet edge and a 10 px corner at its top left. In full screen the window buttons leave and the toggle moves to the edge.
+
+A collapsed sidebar is gone, with no narrow version: the Queue panel starts at the left with the 12 px margin. The row then holds the window buttons, the toggle, the workflow name, the bell with its dot, the filter and Start run. Back and Forward leave it, because the name would be cut. The pointer or keyboard focus at the left window edge shows the full sidebar floating over the Queue with the `--ds-elev-3` shadow, Back and Forward included, after the 200 ms that labels wait. Nothing moves under it. It closes when the pointer or focus leaves and on Escape; the toggle keeps it open. Focus that would return to a control in the hidden sidebar goes to the toggle. The slide takes `--ds-dur-move`, which is 0 with reduced motion.
+
+The workflow name opens a menu of the workflows in their sidebar groups, with a check on the current one and an amber dot on one with runs that wait for the operator. It is there with the sidebar open too.
+
+Settings has none of these controls. The window buttons stand alone above its section list, which keeps the sidebar's colour, and the main part starts at the top of the window with the same edge and corner. Each page keeps its own title and actions.
+
+On the set-up screens the logo stands to the right of the window buttons, and so does a focused skip link everywhere. The window is never smaller than 1024 x 720.
+
+The top 56 px drag the window wherever they hold no control or notice. A browser shows none of this.
+
 ### Page top
 
 Start a data page with `PageHeading`: the title and the page's one main action, then any page notice. Add a one-line description only when the operator needs it to act. A page with several views wraps the heading and its view switch in `PageTop`, with the switch last. The heading row keeps one control height with or without an action. The toolbar and content follow. A page notice sits below the title, so titles start at the same height on every page. Do not repeat the page title as a section title. When the page is empty, its main action moves into the empty state.
@@ -453,7 +467,7 @@ Start a data page with `PageHeading`: the title and the page's one main action, 
 Built in `surfaces/settings/` and `surfaces/shell/onboarding.tsx`.
 
 Setup method chips stay on one line, and Cancel setup lives in the Duo step footer with confirmation. The setup screen uses the house Select for method choice, with the same Security key name as its card; Duo setup asks for the security key only.
-Settings navigation uses the workflow rail's row height, spacing, padding, and hover/selected fills. General's App group has the Downloads path, the job end date, a Light/Dark toggle and an Animations switch without row descriptions or person names; preference feedback sits below the rows. A read-only value beside a control is the secondary grey on every Settings page. Before the first Duo setup the Account Duo row shows Not set up, or what to save first, under its label and a Set up Duo button. After it, the row shows Set up or Not set up, then its icon action (Set up again, Set up); a failed read shows Duo keys unavailable and Retry; a key rename or removal closes its dialog and shows at once, then toasts success or failure, a failed one reverting. Erasing Relay data is in Account; its button reads Erase and is only disabled when it is not available. Its confirmation is titled `Erase Relay data` and belongs to the active profile/session epoch, checked atomically by the server before deletion effects; pending and uncertain deletion stay disabled with visible feedback. General opens with an Assistant group whose rows look like every other Settings row: 44px, one line, the label left and the state and control right. Connection (Subscription or API key, on copies only) is a `SegmentedChoice`, or plain Subscription with the reason in its title when there is no usable key file; ChatGPT shows the email or a short state, quiet links, then one button; Full access is a switch. A row has no explaining line. Only a failure adds a second line, in the danger colour under the label. A limit shows when it matters: choosing Subscription toasts "Until Relay restarts.", and the Disconnect question says when this copy cannot renew an expired session. App, Runs and Notifications follow.
+Settings navigation uses the workflow rail's row height, spacing, padding, and hover/selected fills. General's App group has the Downloads path, the job end date, a Light/Dark toggle and an Animations switch without row descriptions or person names; preference feedback sits below the rows. A read-only value beside a control is the secondary grey on every Settings page. Before the first Duo setup the Account Duo row shows Not set up, then a Set up Duo button; while the UCSD username or password is missing, a line under the label says to save them first. After it, the row shows Set up or Not set up, then its icon action (Set up again, Set up); a failed read shows Duo keys unavailable and Retry; a key rename or removal closes its dialog and shows at once, then toasts success or failure, a failed one reverting. Erasing Relay data is in Account; its bin icon is named Erase Relay data and is only disabled when it is not available. Its confirmation is titled `Erase Relay data` and belongs to the active profile/session epoch, checked atomically by the server before deletion effects; pending and uncertain deletion stay disabled with visible feedback. General opens with an Assistant group whose rows look like every other Settings row: 44px, one line, the label left and the state and control right. Connection (Subscription or API key, on copies only) is a `SegmentedChoice`; ChatGPT shows the email or a short state, then its actions; signed out it shows only Connect. While the Assistant uses an API key, the API key row takes its place: dots for a saved key with a pencil and a bin, or a password field with a check, and a cross when a key is already saved. Enter saves and Escape cancels; while Relay checks the key the field is off and the check spins. Full access is a switch. Row actions on General and Account are quiet 24px icons named in their tooltips; only Connect, Reconnect, Sign in and Set up Duo keep a word, without a fill. A row has no explaining line. Only a failure adds a second line, in the danger colour under the label; every message about the API key uses a neutral line with a thin icon. A limit shows when it matters: choosing Subscription toasts "Until Relay restarts.", and the Disconnect question says when this copy cannot renew an expired session. App, Runs and Notifications follow.
 The Run picker hides parent-only previews; Explorer keeps them available for inspection.
 An interrupted first Duo setup has a separate screen with the heading focused and one action, Cancel setup. Unverified cancellation focuses a recovery notice with instructions to reload and check Account. Verified cancellation follows the [Duo return focus rule](docs/reference/dashboard-surfaces.md#workspace-startup-and-duo).
 
@@ -544,11 +558,13 @@ Every manual choice or input is one `DecisionCard` (`surfaces/run-detail/logs/de
 Review records opens in a dialog over the dashboard. The queue card, notification and Records item in the Logs More menu open the same dialog. The Logs panel stays in place behind the scrim.
 
 - Size: the shared lg width (880px) by up to 800px tall, capped to the window with 24px margins.
-- Header: `Review records` and the run name in grey; the standard 28px close. Escape and close keep the edits as a draft.
-- Body keeps the record cards: page viewer left (page label, zoom out, zoom in, full screen as 28px icon buttons), record list and form right. Full screen makes the page viewer fill the dialog body (record column and footer hidden), the icon becomes Minimize with the tooltip "Exit full screen", and the page opens fit to the viewer. Escape leaves full screen first; a second Escape closes the dialog and keeps the draft.
-- Footer: `N selected for approval` left; `Discard` and `Approve records` (primary) right. There is no Add record: new records come from running another session.
-- Approval blockers appear beside Approve records and identify each affected record by position and
-  page. A contact selection blocker also appears on its editable record card.
+- Header: the Start run header, with `Review records` as the title and the workflow name small and muted below it; the standard 28px close. Escape and close keep the edits as a draft.
+- Body: the page (3/5) and the form (2/5) fill the dialog edge to edge, with one hairline between them, between records and above the footer. There are no cards or frames inside, and everything sits on `--ds-dialog-bg`. Everything lines up on the 20px dialog inset.
+- One scroll area holds the records. Each record's page stays in view while its form scrolls. The include box, name and status badge share one 44px row that stays on top of the form, level with the page's zoom out, zoom in and full screen buttons. `Record N` stands on its own line below, so the card keeps its height when that line also says `Selected`. A left-out record's name is muted.
+- Full screen makes the page viewer fill the dialog body (record column and footer hidden), the icon becomes Minimize with the tooltip "Exit full screen", and the page opens fit to the viewer. Escape leaves full screen first; a second Escape closes the dialog and keeps the draft.
+- Fields use the quiet Settings border. Two short fields share a row, and a field without a partner takes the whole row. A field with a problem has an amber border and says `Needs review` or `Illegible` below it. Under the name, one line counts them (`3 fields to check`) and moves the focus to the first. A problem without a field keeps its own line there.
+- Footer: `N selected for approval` left; `Discard` and `Approve records` (primary) right. Each blocked record is one link (`Record 2 needs review`) that opens the record. The focus goes to the name when the reason stands below it (identity or contact address), and otherwise to the first field that says `Needs review`. A long list scrolls inside the footer. There is no Add record: new records come from running another session.
+- A contact selection blocker appears on its editable record card.
 - Emergency Contact records show only what the workflow needs. Employee: Employee ID, Employee name, Date completed, Home address, Cell phone, Home phone. Emergency contact: Name, Relationship, Address, Cell phone, Home phone, Work phone.
 - Built by `ReviewDialog` in `surfaces/run-detail/review/review-dialog.tsx` over the ds `Dialog`; no ds change.
 
@@ -651,10 +667,15 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
 - The bell's outline opens at the upper right around one blue dot while something is unread, and shows no
   number. With nothing unread the outline is closed at the same size. It opens Notifications in its own
   popover and leaves the workflow rail in place. Storage
-  notices keep their details in Notifications. Items of the same kind and subject fold into one with a count
-  and the latest time. Every item names its workflow and run and shows a relative time. The unread dot
-  stands before the title and the count beside it; the read toggle and Clear take the time's place on
-  hover and focus.
+  notices keep their details in Notifications. A row says what happened on its first line, with a short time at
+  the right, and names who and where on the second. It has no icon, dot or colour: unread is a heavier
+  first line. The same event on one day is one row that names up to three people, or two and how many
+  more. A row with several people opens in place, and each person links to their own run. Read and
+  unread, live and dry run, and runs whose mode is unknown never share a row. Unclear saves, reviews
+  and sign-in stand first under Needs you. An unknown kind keeps its own title. A row of a dry run says Dry run
+  after who and where. Erase, a small bin, takes the time's place on hover and focus. A row with several people
+  names it Erase all and how many, and erases exactly those people. When its notices still wait on you, the
+  row has no bin and keeps its time; each one is erased on its own in the opened row.
 
 ### Motion
 

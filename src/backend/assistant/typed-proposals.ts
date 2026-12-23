@@ -12,7 +12,7 @@ import type { OcrSourceService } from "../runs/commands/ocr-source-service.js";
 import type { StartPlanService } from "../runs/commands/start-plan-service.js";
 import type { RunRecordService } from "../runs/lifecycle/run-record-service.js";
 import { requireTrustRun } from "../runs/trust/run-reader.js";
-import type { AssistantM1Attempt } from "../storage/sqlite/assistant-history.js";
+import type { AssistantM1Attempt, AssistantM1HistoryRepository } from "../storage/sqlite/assistant-history.js";
 import type { AssistantProposalRepository } from "../storage/sqlite/assistant-proposals.js";
 import type { AssistantChainRepository } from "../storage/sqlite/assistant-chains.js";
 import { AssistantAuthorizationError } from "./authorization.js";
@@ -38,12 +38,21 @@ export function isTypedYes(text: string, proposal?: AssistantProposalSnapshot): 
 }
 export const isIncludeAnyway = (text: string): boolean => normalizedAnswer(text) === "include them anyway";
 
+type ChatMessage = AssistantM1ConversationView["messages"][number];
+export function changesFiles(message: ChatMessage | { attachments?: readonly string[] | undefined; attachmentsLeftOut?: true | undefined }): boolean {
+  if (message.attachments?.length) return true;
+  if (!("payload" in message)) return message.attachmentsLeftOut === true;
+  const { recording } = message.payload;
+  return recording.kind === "accepted-turn" && recording.acceptedTurn.attachmentsLeftOut === true;
+}
+
 export const AssistantProposalToolOutputSchema = z.strictObject({ status: z.enum(["awaiting-yes", "blocked", "all-skipped"]), count: z.number().int().min(0).max(ASSISTANT_START_ROWS_MAX) });
 export const canAnswerProposal = (draft: AssistantProposalDraft): boolean => draft.failure === undefined && draft.rows.length > 0;
 
 export interface AssistantTypedProposalPorts {
   readonly store: Pick<AssistantProposalRepository, "issue" | "open" | "read" | "rendered" | "claimAnswer" | "supersede" | "claimRow" | "settleRow" | "hasRowCommand" | "needsYou">;
   readonly chainAnswerTurn?: AssistantProposalRepository["answerTurn"];
+  readonly chainHistory?: Pick<AssistantM1HistoryRepository, "conversation">;
   readonly chainStore?: Pick<AssistantChainRepository, "byStep">;
   readonly descriptors: { resolve(workflowId: string): AnyWorkflowDescriptor | undefined };
   served(workflowId: string): boolean;
@@ -70,8 +79,8 @@ export type PlannedInputs = Readonly<{ capturedAt: string; runs: readonly Readon
 export function latestAssistantPdfBatch(messages: AssistantM1ConversationView["messages"]) {
   const end = messages.at(-1);
   if (end?.role !== "operator" || end.kind !== "turn" || end.delivery !== "sending") return undefined;
-  const start = messages.findLastIndex(({ role, attachments, payload: { recording } }) => role === "operator" && (attachments.length > 0
-    || recording.kind === "accepted-turn" && (recording.acceptedTurn.proposalAnswer !== null || recording.acceptedTurn.attachmentsLeftOut === true)));
+  const start = messages.findLastIndex(message => message.role === "operator" && (changesFiles(message)
+    || message.payload.recording.kind === "accepted-turn" && message.payload.recording.acceptedTurn.proposalAnswer !== null));
   const attached = messages[start]?.attachments;
   if (attached === undefined || !attached.some(file => /\.pdf$/iu.test(file.name))) return undefined;
   const operatorText = end.payload.parts.flatMap(part => part.kind === "text" ? part.runs.flatMap(run => run.kind === "plain" ? [run.text] : []) : []).join("\n");
@@ -136,6 +145,8 @@ const answerIsCurrent = (ports: AssistantTypedProposalPorts, turn: AssistantAcce
 const currentChainAnswer = (ports: AssistantTypedProposalPorts, proposalId: string, stepId: string) => {
   const turn = ports.chainAnswerTurn?.(proposalId);
   if (turn === undefined || !answerIsCurrent(ports, turn)) return undefined;
+  const chat = ports.chainHistory?.conversation(turn.conversationId, ports.clock.now().toISOString());
+  if (chat === undefined || chat.messages.some(message => message.ordinal >= turn.ordinal && changesFiles(message))) return undefined;
   const chain = ports.chainStore?.byStep(stepId);
   const step = chain?.steps.find(step => step.id === stepId);
   const approval = step?.events.findLast(event => event.phase === "approved" || event.phase === "proposal");

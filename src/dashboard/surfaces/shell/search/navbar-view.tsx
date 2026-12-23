@@ -5,6 +5,7 @@ import { FirstScreenRevealedContext } from "../../../app/startup/first-screen.js
 import { Search } from "lucide-react";
 import { IconButton, Tooltip } from "../../../ds/ui.js";
 import type { NavbarData, NavbarSearchResult } from "./navbar-view-model.js";
+import { visibleFocusTarget } from "../mac-window-model.js";
 import { SearchPalette } from "./search-palette.js";
 import type { PaletteAction, PaletteWorkflow } from "./search-palette-model.js";
 
@@ -37,6 +38,9 @@ export function RailSearch({ data, workflows, startKey, onAction, onWorkflow, on
     <SearchPalette open={open && revealed} onOpenChange={next => { setOpen(next); setQuery(""); if (!next) setNotice(""); }} query={query} onQuery={value => { setQuery(value); setNotice(""); }}
       data={data} workflows={workflows} startKey={startKey} notice={notice}
       handlers={{ onAction, onWorkflow, onRun: result => onResult(result, () => { setOpen(false); setNotice(""); }, setNotice) }}
-      onCloseAutoFocus={event => { event.preventDefault(); trigger.current?.focus(); }} />
+      onCloseAutoFocus={event => {
+        event.preventDefault();
+        if (trigger.current !== null) visibleFocusTarget(trigger.current).focus();
+      }} />
   </div>;
 }

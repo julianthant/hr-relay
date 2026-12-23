@@ -8,8 +8,8 @@ export function ReviewDialog({ open, onOpenChange, subject, children }: { open: 
     <DialogContent size="lg" onOpenAutoFocus={event => {
       event.preventDefault();
       if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus({ preventScroll: true });
-    }} onEscapeKeyDown={event => { if (exitFullscreen.current) { event.preventDefault(); exitFullscreen.current(); } }} title={<>Review records <span className="ml-1 font-normal text-ui-muted">{subject}</span></>}
-      className="h-[min(800px,calc(100vh-48px))] max-h-[calc(100vh-48px)]">
+    }} onEscapeKeyDown={event => { if (exitFullscreen.current) { event.preventDefault(); exitFullscreen.current(); } }} title="Review records" description={<span className="text-ui-secondary">{subject}</span>}
+      className="[&>header]:bg-[var(--ds-dialog-bg)]! [&>header>div]:gap-0 h-[min(800px,calc(100vh-48px))] max-h-[calc(100vh-48px)]">
       <DialogBody className="flex min-w-0 flex-col overflow-hidden"><ReviewEscape.Provider value={exitFullscreen}>{children}</ReviewEscape.Provider></DialogBody>
     </DialogContent>
   </Dialog>;

@@ -34,7 +34,7 @@ export type {
 export type { DsBadgeProps } from "./primitives/primitives-badge.js";
 export type { DsChipProps } from "./primitives/primitives-chip.js";
 
-export { StatusPill, StatusDot, StatusIcon } from "./primitives/primitives-status.js";
+export { StatusPill, StatusDot } from "./primitives/primitives-status.js";
 export type { DsStatus, DsStatusSpec } from "./primitives/status-model.js";
 export type { DsStatusPillSize } from "./primitives/primitives-status.js";
 

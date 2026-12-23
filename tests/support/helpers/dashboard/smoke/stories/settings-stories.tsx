@@ -124,7 +124,7 @@ const SAVE_COMBO = {
 const chatGpt = (title: string, snapshot: ChatGptAccountSnapshot, ready: string): Story => scene(title, { host: { chatGpt: snapshot }, story: { ready } });
 const CHATGPT = {
   loading: scene("ChatGPT account being read", { host: { chatGpt: { state: "loading" } }, story: { ready: '[aria-label="Loading ChatGPT account"]', slowFetch: { region: '[aria-label="Loading ChatGPT account"]' } } }),
-  "signed-out": chatGpt("ChatGPT not connected", { state: "signed-out" }, 'text="Not connected"'),
+  "signed-out": chatGpt("ChatGPT not connected", { state: "signed-out" }, 'role=button[name="Connect"]'),
   expired: chatGpt("ChatGPT sign-in expired", { state: "expired" }, 'text="Session expired"'),
   "sign-in-expired": chatGpt("ChatGPT sign-in attempt timed out", { state: "sign-in-expired" }, 'text="Sign-in expired"'),
   "signing-in": chatGpt("Waiting for ChatGPT sign-in in the browser",
@@ -151,22 +151,24 @@ const CONNECTION = {
   "key-refused": connection("An API key that did not work", { mode: "subscription", apiKeyAvailable: false }, 'text="This key did not work"', async page => {
     await page.getByText("API key", { exact: true }).click();
     await page.locator('input[type="password"]').fill("synthetic-story-key");
-    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByRole("button", { name: "Save API key", exact: true }).click();
   }),
+  "key-edit": connection("Replacing the saved API key", { mode: "api-key", apiKeyAvailable: true }, 'input[type="password"]:focus',
+    async page => { await page.getByRole("button", { name: "Edit API key", exact: true }).click(); }),
   "key-removal": connection("Removing the saved API key", { mode: "api-key", apiKeyAvailable: true }, 'text="Remove API key?"',
-    async page => { await page.getByRole("button", { name: "Remove", exact: true }).click(); }),
+    async page => { await page.getByRole("button", { name: "Remove API key", exact: true }).click(); }),
   "key-file-refused": connection("A saved key file Relay cannot use", KEY_FILE_REFUSED, 'text="Relay cannot use the key file or its folder; remove the key"'),
   "key-file-unused": connection("A key file Relay cannot use while on the subscription", { ...KEY_FILE_REFUSED, mode: "subscription" },
     'text="Relay cannot use the API key file or its folder"'),
   "key-not-removed": connection("An API key Relay could not remove", KEY_FILE_REFUSED, 'text=/Could not remove the key/', async page => {
-    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    await page.getByRole("button", { name: "Remove API key", exact: true }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Remove", exact: true }).click();
   }),
-} satisfies Record<AssistantAccessView["mode"] | "unconfirmed" | "key-entry" | "key-refused" | "key-removal" | "key-file-refused" | "key-file-unused" | "key-not-removed", Story>;
+} satisfies Record<AssistantAccessView["mode"] | "unconfirmed" | "key-entry" | "key-refused" | "key-edit" | "key-removal" | "key-file-refused" | "key-file-unused" | "key-not-removed", Story>;
 
 const plan = (title: string, planUsage: PlanUsage, ready: string): Story => chatGpt(title, { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage }, ready);
 const PLAN = {
-  enabled: plan("ChatGPT connected with plan access", "enabled", 'text="Manage usage"'),
+  enabled: plan("ChatGPT connected with plan access", "enabled", 'role=link[name="Manage usage"]'),
   disabled: plan("ChatGPT connected without plan access", "disabled", 'text="No plan access"'),
   "limit-reached": plan("ChatGPT connected at its usage limit", "limit-reached", 'text="Usage limit reached"'),
 } satisfies Record<PlanUsage, Story>;

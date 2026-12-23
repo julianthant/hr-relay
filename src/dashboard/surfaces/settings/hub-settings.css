@@ -49,12 +49,9 @@
 .settings-takeover .ds-path-control { gap:12px;justify-content:flex-end; }
 .settings-takeover .ds-path-value { justify-content:flex-end;color:var(--ui-secondary);font-size:12px; }
 .settings-keyboard-page > .ds-form-group { margin-top:16px; }
-.settings-takeover .ds-path-control > button { min-width:70px;height:28px; }
 .settings-takeover [data-settings-path^="annualDates."] .settings-compact-control { width:153px;margin-left:auto; }
 .settings-university-access > .ds-form-group { margin-top:var(--ds-settings-card-gap); }
 .settings-university-access > :is(.settings-compact-form,[data-notice]) + div:has(> .ds-form-group) { margin-top:var(--ds-space-loose); }
-.settings-takeover .settings-account-page .ds-result-row-value button[data-slot="button"]:not([aria-label]) { width:112px; }
-.settings-takeover .settings-account-page button[aria-label$=" Relay data"] { min-width:84px; }
 .settings-search-arrival[data-held="true"]::before { animation: none; opacity: 1; }
 .settings-notices { position: sticky; top: -32px; z-index: 2; display: flex; flex-direction: column; gap: var(--ds-space-base); margin-block: -16px -8px; padding-block: 16px 8px; background: var(--ui-canvas); }
 .settings-content:has(.settings-notices) { scroll-padding-top: 72px; }

@@ -5,9 +5,10 @@ import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { DashboardClient } from "../client/index.js";
 import type { HeldNotificationStatus } from "../client/subscriptions/row-store.js";
 import type { NotificationItem, NotificationsState } from "../surfaces/notifications/notifications-view-model.js";
-import { clearAllNotices, clearNotice, type ClearedRows, type InboxAction, type InboxLive, type InboxRequest, type InboxSession } from "./inbox-commands.js";
-import { controlNotice, openNotice, readAllNotices, type NoticeNavigation } from "./inbox-control.js";
+import { clearAllNotices, clearNotice, type ClearedRows, type InboxLive, type InboxRequest, type InboxSession } from "./inbox-commands.js";
+import { openNotice, readAllNotices, type NoticeNavigation } from "./inbox-control.js";
 import { foldRows, inboxMessage, inboxProjection, notificationItem, notificationTargetMatches, shownRows } from "./inbox-rows.js";
+import type { RunModes } from "./notice-events.js";
 
 export { foldRows, inboxMessage, inboxProjection, notificationPolicy, notificationTargetMatches } from "./inbox-rows.js";
 
@@ -16,11 +17,10 @@ export type InboxArrival = Readonly<{ sourceId: string; item: NotificationItem }
 export interface InboxWiring {
   readonly state: NotificationsState;
   readonly notice: string;
-  control(id: string, action: InboxAction): Promise<boolean>;
   canAct(id: string): boolean;
   canClear(id: string): boolean;
   readAll(): Promise<void>;
-  clear(id: string): Promise<boolean>;
+  clear(...ids: readonly string[]): Promise<boolean>;
   clearAll(show: "all" | "unread"): Promise<void>;
   onPublication(listener: (arrival: InboxArrival) => void): () => void;
   open(item: NotificationItem, navigation: NoticeNavigation): void;
@@ -78,9 +78,20 @@ function inboxNotice(served: InboxRows, enabled: boolean, notices: readonly (str
   return [pending, enabled ? statusNotice(served) : "", ...notices].filter(Boolean).join(" ");
 }
 
-function inboxState({ list, rows }: InboxRows, { authority }: DashboardCommandBinding, gone: ReadonlySet<string> | undefined, cleared: ClearedRows | undefined): NotificationsState {
-  if (rows !== undefined) return inboxProjection(rows, authority.now(), gone, cleared).state;
+function inboxState({ list, rows }: InboxRows, { authority }: DashboardCommandBinding, shown: Parameters<typeof inboxProjection>[2]): NotificationsState {
+  if (rows !== undefined) return inboxProjection(rows, authority.now(), shown).state;
   return authority.dayState.day.state === "failed" || list?.unavailable === true ? { state: "unavailable", reason: inboxMessage("DASHBOARD_READ_FAILED") } : { state: "loading" };
+}
+
+type DayView = DashboardCommandBinding["authority"]["dayState"]["day"];
+
+function useRunModes(day: DayView): RunModes {
+  const held = useRef<{ modes: RunModes; day?: Extract<DayView, { state: "loaded" }>["value"] }>({ modes: new Map() });
+  if (day.state === "loaded" && held.current.day !== day.value) {
+    const seen = day.value.queueSurfaces.map(run => [run.runId, run.dryRun ? "dry-run" : "live"] as const);
+    held.current = { day: day.value, modes: new Map([...held.current.modes, ...seen]) };
+  }
+  return held.current.modes;
 }
 
 function useArrivals(request: InboxRequest, live: InboxSession["live"], subscribePublications: DashboardCommandBinding["authority"]["dayState"]["subscribePublications"]) {
@@ -116,22 +127,22 @@ export function useInboxWiring({ client, enabled, binding }: { client: Dashboard
   const [commandNotice, updateCommandNotice] = useRequestState<string>(request);
   const [gone, updateGone] = useRequestState<ReadonlySet<string>>(request);
   const [cleared, updateCleared] = useRequestState<ClearedRows>(request);
+  const modes = useRunModes(dayState.day);
   const usable = inboxUsable(served, enabled), clearsNow = usable && scope.readOnlyReason === undefined && inboxCurrent(served, dayState);
   const state: InboxLive = { request, binding, usable, clearsNow, rows: served.rows, cleared };
   const live = useRef(state);
   live.current = state;
 
   const arrivals = useArrivals(request, live, dayState.subscribePublications);
-  const session: InboxSession = { request, live, groups: foldRows(shownRows(served.rows ?? [], cleared)), refresh: () => dayState.refresh(),
+  const session: InboxSession = { request, live, modes, groups: foldRows(shownRows(served.rows ?? [], cleared), modes), refresh: () => dayState.refresh(),
     notify: text => updateCommandNotice(() => text), overlay: served.overlay, setCleared: next => updateCleared(() => next),
     markGone: id => updateGone(previous => new Set([...(previous ?? []), id])) };
   return {
-    state: inboxState(served, binding, gone, cleared),
+    state: inboxState(served, binding, { gone, cleared, modes }),
     notice: inboxNotice(served, enabled, [commandNotice, arrivals.notice]),
-    control: (id, action) => controlNotice(session, id, action),
     canAct: () => usable,
     canClear: () => clearsNow,
-    clear: id => clearNotice(session, id),
+    clear: (...ids) => clearNotice(session, ids),
     clearAll: show => clearAllNotices(session, show),
     onPublication: arrivals.onPublication,
     readAll: () => readAllNotices(session),
