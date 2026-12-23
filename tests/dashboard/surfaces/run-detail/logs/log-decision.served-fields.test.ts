@@ -111,16 +111,20 @@ it("never sends the old date when a short year was typed before its calendar ope
   }
 });
 
-it.each([
-  { cleared: "day", calendar: "closed" },
-  { cleared: "day", calendar: "open" },
-  { cleared: "month", calendar: "closed" },
-  { cleared: "month", calendar: "open" },
-])("sends no date while its $cleared is empty with the calendar $calendar", async ({ cleared, calendar }) => {
+const NO_DATES = [
+  { shows: "10/dd/2026", keys: [["day", ["Backspace", "Backspace"]]] },
+  { shows: "mm/05/2026", keys: [["month", ["Backspace", "Backspace"]]] },
+  { shows: "10/05/yyyy", keys: [["year", ["Backspace", "Backspace", "Backspace", "Backspace"]]] },
+  { shows: "10/05/20", keys: [["year", ["2", "0"]]] },
+  { shows: "02/30/2026", keys: [["day", ["3", "0"]], ["month", ["2"]]] },
+  { shows: "11/31/2026", keys: [["day", ["3", "1"]], ["month", ["1", "1"]]] },
+] as const;
+
+it.each(NO_DATES.flatMap(row => ["closed", "open"].map(calendar => ({ ...row, calendar }))))("offers and sends no date while it shows $shows with the calendar $calendar", async ({ shows, keys, calendar }) => {
   const { sent, part, confirm, openCalendar, done } = await typedStartDate();
   try {
-    await typeDateKeys(part(cleared), ["Backspace", "Backspace"], false);
-    assert.equal(part(cleared).getAttribute("data-placeholder"), "true");
+    for (const [type, typed] of keys) await typeDateKeys(part(type), typed, false);
+    assert.deepEqual([["month", "day", "year"].map(type => part(type).textContent).join("/"), confirm().disabled], [shows, true]);
     if (calendar === "open") await openCalendar();
     await pressMouse(confirm());
     assert.equal(sent.length, 0);

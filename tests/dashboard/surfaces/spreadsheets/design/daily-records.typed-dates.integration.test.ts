@@ -54,15 +54,15 @@ it.each([
 it.each([
   { way: "leaving the field", keys: ["3", "1"] },
   { way: "Enter", keys: ["3", "1", "Enter"] },
-])("reads through November 30 once when End is typed as November 31 and finished by $way", ({ keys }) =>
+])("asks for both dates without reading when End is typed as November 31 and finished by $way", ({ keys }) =>
   withServerDay("2026-12-21", "2026-12-21", async ({ host, reads }) => {
     await chooseRecordDates(host, "Last 30 days");
     await chooseRecordDates(host, "Custom date");
     await typeRecordDate(host, 3, ["1", "1"], false);
     await typeRecordDate(host, 4, keys, keys.at(-1) !== "Enter");
-    assert.deepEqual(reads().slice(2), ["2026-11-22..2026-11-30"]);
-    assert.equal(recordDateValue(host, "to"), "2026-11-30");
-    assert.equal(datesStatus(host), undefined);
+    assert.deepEqual(reads().slice(2), []);
+    assert.equal(recordDateValue(host, "to"), "");
+    assert.equal(datesStatus(host), "Choose both dates. Showing Nov 22 – Dec 21, 2026.");
   }));
 
 it("keeps a half-cleared date while the window is not focused and asks for it after the field is left", () =>

@@ -59,14 +59,14 @@ async function openedAfterTyping(part: "day" | "year", keys: readonly string[]):
   });
   await settleFocus();
   assert.ok(document.querySelector('[role="grid"]') !== null, "the calendar did not open");
-  assert.deepEqual(events, []);
+  assert.deepEqual(events, ["change "]);
   return events;
 }
 
 it("gives the button pressed beside an open calendar the shown short year, published and finished once", async () => {
   const events = await openedAfterTyping("year", ["2", "0"]);
   await pressMouse(found("#read"));
-  assert.deepEqual(events, ["change 20-10-05", "read 20-10-05", "finish 20-10-05"]);
+  assert.deepEqual(events, ["change ", "change 20-10-05", "finish 20-10-05", "read 20-10-05"]);
   assert.ok(document.querySelector('[role="grid"]') === null, "the calendar stayed open");
   assert.equal(found('[role="spinbutton"][data-type="year"]').textContent, "20");
 });
@@ -74,14 +74,14 @@ it("gives the button pressed beside an open calendar the shown short year, publi
 it("gives the button pressed beside an open calendar no date when a part is empty", async () => {
   const events = await openedAfterTyping("day", ["Backspace", "Backspace"]);
   await pressMouse(found("#read"));
-  assert.deepEqual(events, ["change ", "read ", "finish "]);
+  assert.deepEqual(events, ["change ", "finish ", "read "]);
 });
 
 it("submits nothing with one press on Save beside an open calendar after a short year", async () => {
   const events = await openedAfterTyping("year", ["2", "0"]);
   await pressMouse(found('button[type="submit"]'));
   assert.deepEqual(events.filter(event => event.startsWith("submit")), []);
-  assert.deepEqual(events.filter(event => event.startsWith("change")), ["change 20-10-05"]);
+  assert.deepEqual(events.filter(event => event.startsWith("change")), ["change ", "change 20-10-05"]);
   assert.equal(found('[role="spinbutton"][data-type="year"]').textContent, "20");
 });
 
@@ -96,5 +96,5 @@ it.each(["Escape", "a press on empty page"])("finishes nothing on %s while the c
     await pressMouse(found("form > p"));
   }
   assert.ok(document.querySelector('[role="grid"]') === null, "the calendar stayed open");
-  assert.deepEqual(events, []);
+  assert.deepEqual(events, ["change "]);
 });

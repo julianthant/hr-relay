@@ -1,6 +1,6 @@
 import { DateField, DatePicker as HeroDatePicker, I18nProvider, Label } from "@heroui/react";
 import type { CalendarDate } from "@internationalized/date";
-import { useId, useMemo, useRef, useState, type ComponentProps } from "react";
+import { useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { cn } from "../../lib/class-names.js";
 import { Calendar, RangeCalendar } from "./primitives-calendar.js";
 import { focusReturn, useDateEntry } from "./primitives-date-entry.js";
@@ -11,8 +11,18 @@ import {
 import { Input } from "./primitives-text-input.js";
 import { Popover, PopoverAnchor, PopoverContent } from "./primitives-popover.js";
 
-function DateSegments() {
-  return <DateField.Input className="ds-date-segments">{segment => <DateField.Segment segment={segment} />}</DateField.Input>;
+type DatePartProps = ComponentProps<typeof DateField.Segment> & { onShown: () => void };
+
+function DatePart({ onShown, ...part }: DatePartProps) {
+  const shown = useEffectEvent(onShown);
+  useLayoutEffect(() => {
+    shown();
+  }, [part.segment.text]);
+  return <DateField.Segment {...part} />;
+}
+
+function DateSegments({ onShown = () => undefined }: { onShown?: () => void }) {
+  return <DateField.Input className="ds-date-segments">{segment => <DatePart segment={segment} onShown={onShown} />}</DateField.Input>;
 }
 
 function DateSuffixTrigger(props: ComponentProps<typeof HeroDatePicker.Trigger>) {
@@ -36,25 +46,25 @@ export function DateInput({ name, label, value, onChange, range, text = {}, cale
   const { triggerLabel, footer, onOpenChange } = calendar;
   const { minimum, maximum } = boundValues(range);
   const id = useId();
-  const entry = useDateEntry({ value, onChange, onCommit: text.onCommit, onLeftEmpty: text.onLeftEmpty, formats: { text: textDateFormat, value: valueFormat }, onOpenChange });
-  const { calendarOpen, selected, setOpen, setDate } = entry;
+  const entry = useDateEntry({ value, onChange, onCommit: text.onCommit, formats: { text: textDateFormat, value: valueFormat }, onOpenChange });
+  const { calendarOpen, selected, setOpen, pick } = entry;
   const pickerLabel = pickerTriggerLabel(labelText, triggerLabel, textEntry);
   const view = dateInputView({ textEntry, hideLabel, inline, className, name, controls: calendarOpen ? id : undefined });
   return <I18nProvider locale="en-US"><Popover open={calendarOpen} onOpenChange={setOpen}><PopoverAnchor asChild><HeroDatePicker ref={entry.field} isOpen={calendarOpen} onOpenChange={setOpen}
-    shouldForceLeadingZeros name={view.pickerName} value={entry.shown} onChange={setDate} onBlur={entry.finish} minValue={minimum} maxValue={maximum}
+    shouldForceLeadingZeros name={view.pickerName} value={entry.drawn} onChange={entry.draw} onBlur={entry.finish} minValue={minimum} maxValue={maximum}
     isInvalid={(value !== "" && selected === null) || undefined} isDisabled={disabled} isRequired={required}
     className={view.pickerClass}>
     <Label className={view.labelClass}>{labelText}</Label>
-    <DateField.Group fullWidth className={view.groupClass} onKeyDownCapture={entry.keyed} data-date-erasing={entry.erasing || undefined}>
+    <DateField.Group fullWidth className={view.groupClass} onKeyDownCapture={entry.keyed} onFocus={entry.enter} onBlur={entry.leavePart}>
       {textEntry
         ? <DateTextInput name={name} label={labelText} value={value} onChange={onChange} textDateFormat={textDateFormat} required={required} disabled={disabled} errorId={errorId} />
-        : <DateSegments />}
+        : <DateSegments onShown={entry.publishShown} />}
       <DateSuffixTrigger ref={entry.calendarTrigger} aria-label={pickerLabel} aria-controls={view.controls} />
     </DateField.Group>
     </HeroDatePicker></PopoverAnchor>
     <PopoverContent id={id} title={pickerLabel} hideTitle hideClose align="end" sideOffset={4} onBlur={entry.leaveCalendar} onCloseAutoFocus={entry.closed} className="date-picker__popover ds-calendar-popover !w-auto !max-w-[calc(100vw-24px)]">
-      <Calendar label={pickerLabel} value={selected} onChange={setDate} minValue={minimum} maxValue={maximum} autoFocus />
-      {footerNode(footer, next => setDate(dateValue(next)))}
+      <Calendar label={pickerLabel} value={selected} focusedValue={entry.month} onChange={pick} minValue={minimum} maxValue={maximum} autoFocus />
+      {footerNode(footer, next => pick(dateValue(next)))}
     </PopoverContent>
   </Popover></I18nProvider>;
 }

@@ -759,8 +759,9 @@ Workflow configuration shows read-only Timekeeper name and Timekeeper initials f
 pseudonym field. Storage credential checks list only the three current protected settings.
 
 Ordinary typing saves after 700 ms and credential typing after 1200 ms, or when focus leaves the
-whole field. A date saves only while its field shows it: after Backspace or Delete it waits until
-focus leaves, and a date left with an empty part shows the saved date again.
+whole field. A date saves only while its field shows it: an empty part, a year under
+four digits or a day such as 02/30 is no date, and leaving the field then shows the saved date again.
+After Backspace or Delete a whole date waits until focus leaves.
 Moving between segments of a composite does not flush. Invalid drafts keep inline
 validation. Pending saves lock controls. Matching acknowledgment and readback produce the shared
 value-free toast; refusal uses danger and conflict/uncertainty uses warning. Save recovery remains

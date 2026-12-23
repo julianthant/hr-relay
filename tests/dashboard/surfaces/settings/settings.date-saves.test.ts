@@ -14,7 +14,8 @@ it.each([
   { typed: "with another day typed, then cleared", shows: "06/dd/2027", keys: [["day", ["2", "0"]], ["day", ["Backspace", "Backspace"]]], left: "06/19/2027" },
   { typed: "with every part cleared", shows: "mm/dd/yyyy", left: "06/19/2027",
     keys: [["month", ["Backspace"]], ["day", ["Backspace", "Backspace"]], ["year", ["Backspace", "Backspace", "Backspace", "Backspace"]]] },
-  { typed: "with another day and a short year", shows: "06/20/20", keys: [["day", ["2", "0"]], ["year", ["2", "0"]]], left: "06/20/20" },
+  { typed: "with another day and a short year", shows: "06/20/20", keys: [["day", ["2", "0"]], ["year", ["2", "0"]]], left: "06/19/2027" },
+  { typed: "typed as 02/30", shows: "02/30/2027", keys: [["day", ["3", "0"]], ["month", ["2"]]], left: "06/19/2027" },
 ] as const)("sends no job-end date $typed, nor after the field is left", async ({ shows, keys, left }) => {
   const { part, shown, sent } = await savedJobEndDate("06/19/2027");
   vi.useFakeTimers();
@@ -71,4 +72,30 @@ it("does not send a job-end date taken back with Ctrl+Z when the field is left",
   await typeDateKeys(part("day"), []);
   await saveTimer();
   assert.deepEqual([sent(), shown()], [[], "06/19/2027"]);
+});
+
+it("sends a refused job-end date once and never again when the field is left", async () => {
+  const { part, shown, sent } = await savedJobEndDate("06/19/2027", {}, "refused");
+  vi.useFakeTimers();
+  await typeDateKeys(part("day"), ["ArrowUp"], false);
+  await saveTimer();
+  const once = [{ [JOB_END_DATE]: { set: "06/20/2027" } }];
+  assert.deepEqual([sent(), shown()], [once, "06/19/2027"]);
+  await typeDateKeys(part("day"), []);
+  await saveTimer();
+  assert.deepEqual([sent(), shown()], [once, "06/19/2027"]);
+});
+
+it.each([
+  { typed: "nothing", keys: [], while: "06/21/2027" },
+  { typed: "an empty day", keys: ["Backspace", "Backspace"], while: "06/dd/2027" },
+])("shows a job-end date saved elsewhere after $typed was typed and sends nothing", async ({ keys, while: during }) => {
+  const { part, shown, sent, saveElsewhere } = await savedJobEndDate("06/19/2027");
+  vi.useFakeTimers();
+  await typeDateKeys(part("day"), keys, false);
+  await act(async () => saveElsewhere("06/21/2027"));
+  assert.equal(shown(), during);
+  await typeDateKeys(part("day"), []);
+  await saveTimer();
+  assert.deepEqual([sent(), shown()], [[], "06/21/2027"]);
 });

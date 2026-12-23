@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import type { EditableSettingsLeafWire, EditableSettingsWire } from "../../../../models/dashboard/settings-editor.js";
 import { coupledSettingsLeaves, draftError, settingInput, settingsLeaves, type SettingsDraft, type SettingsDraftInput } from "./settings-draft-model.js";
 
+type SaveAtOnce = boolean | "when-left";
 type Leaves = readonly EditableSettingsLeafWire[];
 
 function withUpdate(previous: SettingsDraft, leaf: EditableSettingsLeafWire, leaves: Leaves, raw: SettingsDraftInput): SettingsDraft {
@@ -26,7 +27,7 @@ function withReset(previous: SettingsDraft, leaf: EditableSettingsLeafWire, leav
 
 export function useSettingsDrafts(editable: boolean, document: EditableSettingsWire | undefined) {
   const [draft, setDraft] = useState<SettingsDraft>({});
-  const saveAtOnce = useRef(false);
+  const saveAtOnce = useRef<SaveAtOnce>(false);
   const leaves = document === undefined ? [] : settingsLeaves(document);
   const leafAt = (path: string) => leaves.find(candidate => candidate.path === path);
   const edit = (path: string, change: (previous: SettingsDraft, leaf: EditableSettingsLeafWire, coupled: Leaves) => SettingsDraft): void => {
@@ -39,7 +40,7 @@ export function useSettingsDrafts(editable: boolean, document: EditableSettingsW
   }));
   const settle = (sent: SettingsDraft): void => setDraft(previous => Object.fromEntries(Object.entries(previous).filter(([path, operation]) => sent[path] !== operation)));
   return [{ draft, errors, leaves, dirtyCount: Object.keys(draft).length,
-    update: (path: string, raw: SettingsDraftInput, immediate = false): void => {
+    update: (path: string, raw: SettingsDraftInput, immediate: SaveAtOnce = false): void => {
       if (editable) saveAtOnce.current = immediate;
       edit(path, (previous, leaf, coupled) => withUpdate(previous, leaf, coupled, raw));
     },

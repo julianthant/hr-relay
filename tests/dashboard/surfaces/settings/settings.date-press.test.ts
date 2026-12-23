@@ -19,7 +19,7 @@ it("keeps the focus on the job-end day pressed while its calendar is open", asyn
   assert.ok(document.activeElement === day, "the pressed day lost its focus");
 });
 
-it("asks before closing Settings on a short job-end year typed before its calendar opened", async () => {
+it("closes Settings in one press and drops a short job-end year typed before its calendar opened", async () => {
   const applied: unknown[] = [];
   let closed = 0;
   const transport = await settingsClient(applied);
@@ -33,10 +33,9 @@ it("asks before closing Settings on a short job-end year typed before its calend
   const close = host.querySelector<HTMLElement>('button[aria-label="Close settings"]');
   assert.ok(close, "Settings has no close button");
   await pressMouse(close);
-  assert.equal(closed, 0);
-  assert.match(document.body.textContent ?? "", /Discard changes\?/u);
-  assert.match(host.textContent ?? "", /Enter a date as M\/D\/YYYY or MM\/DD\/YYYY\./u);
-  assert.equal(part("year").textContent, "20");
+  assert.equal(closed, 1);
+  assert.doesNotMatch(document.body.textContent ?? "", /Discard changes\?/u);
+  assert.equal(part("year").getAttribute("data-placeholder"), "true");
   assert.deepEqual(applied, []);
 });
 
@@ -57,15 +56,23 @@ it.each(["closed", "open"])("closes Settings in one press and sends nothing whil
   assert.doesNotMatch(document.body.textContent ?? "", /Discard changes\?/u);
 });
 
+it.each([{ typed: "06/20/2027" }])("sends the job-end date typed as $typed once with one press on Close", async ({ typed }) => {
+  const { page, part, shown, sent } = await savedJobEndDate("06/19/2027");
+  await typeDateKeys(part("day"), ["2", "0"], false);
+  assert.equal(shown(), typed);
+  await pressMouse(page.querySelector<HTMLElement>('button[aria-label="Close settings"]') ?? assert.fail("Settings has no close button"));
+  assert.deepEqual(sent(), [{ [JOB_END_DATE]: { set: typed } }]);
+});
+
 it.each([
-  { typed: "06/20/2027", keys: [["day", ["2", "0"]]] },
   { typed: "02/30/2027", keys: [["day", ["3", "0"]], ["month", ["2"]]] },
-] as const)("sends the job-end date typed as $typed once with one press on Close", async ({ typed, keys }) => {
+  { typed: "06/31/2027", keys: [["day", ["3", "1"]]] },
+] as const)("sends no job-end date typed as $typed with one press on Close", async ({ typed, keys }) => {
   const { page, part, shown, sent } = await savedJobEndDate("06/19/2027");
   for (const [type, typedKeys] of keys) await typeDateKeys(part(type), typedKeys, false);
   assert.equal(shown(), typed);
   await pressMouse(page.querySelector<HTMLElement>('button[aria-label="Close settings"]') ?? assert.fail("Settings has no close button"));
-  assert.deepEqual(sent(), [{ [JOB_END_DATE]: { set: typed.replace("02/30", "02/28") } }]);
+  assert.deepEqual([sent(), shown()], [[], "06/19/2027"]);
 });
 
 it("fills the job-end day when the day just cleared is picked in the calendar", async () => {

@@ -36,21 +36,31 @@ afterEach(async () => {
 
 const JOB_END_DATE = `annualDates.FY${String(DOCUMENT.currentFiscalYear)}.jobEndDate`;
 
-async function savedJobEndDate(date: string, options: MountOptions = {}) {
-  const applied: unknown[] = [];
+function documentWithJobEnd(date: string, revision = DOCUMENT.revision) {
   const saved = { source: "settings", validity: "valid", settingsValue: date, effectiveValue: date, activeValue: date } as const;
-  const served = { ...DOCUMENT, sections: DOCUMENT.sections.map(section => ({ ...section, leaves: section.leaves.map(leaf => leaf.path === JOB_END_DATE ? { ...leaf, ...saved } : leaf) })) };
-  const transport = await settingsClient(applied, "confirmed", EditableSettingsWireSchema.parse(served));
+  const sections = DOCUMENT.sections.map(section => ({ ...section, leaves: section.leaves.map(leaf => leaf.path === JOB_END_DATE ? { ...leaf, ...saved } : leaf) }));
+  const { runtimeStatus } = DOCUMENT;
+  assert.ok(runtimeStatus.state === "current");
+  const identity = { ...runtimeStatus.identity, settingsRevision: revision };
+  return EditableSettingsWireSchema.parse({ ...DOCUMENT, revision, sections, runtimeStatus: { ...runtimeStatus, identity } });
+}
+
+async function savedJobEndDate(date: string, options: MountOptions = {}, mode: "confirmed" | "refused" = "confirmed") {
+  const applied: unknown[] = [];
+  const transport = await settingsClient(applied, mode, documentWithJobEnd(date));
   const page = await mountSettingsPage(transport.client, "general", options);
   const row = page.querySelector<HTMLElement>(`[data-settings-path="${JOB_END_DATE}"]`) ?? assert.fail("Settings has no job end date");
   const part = (type: string) => row.querySelector<HTMLElement>(`[role="spinbutton"][data-type="${type}"]`) ?? assert.fail(`the job end date has no ${type}`);
   const shown = () => ["month", "day", "year"].map(type => part(type).textContent).join("/");
   const sent = () => applied.map(command => SettingsCommandRequestSchema.parse(command).payload.patch);
   assert.equal(shown(), date);
-  return { page, part, shown, sent };
+  const saveElsewhere = (next: string) => {
+    streamRows?.apply([StreamRowSchema.parse({ model: "settings", key: "editable", value: { state: "available", value: documentWithJobEnd(next, DOCUMENT.revision + 1) } })]);
+  };
+  return { page, part, shown, sent, saveElsewhere };
 }
 
-async function settingsClient(applied: unknown[], mode: "confirmed" | "held" | "lost" = "confirmed", served = DOCUMENT) {
+async function settingsClient(applied: unknown[], mode: "confirmed" | "held" | "lost" | "refused" = "confirmed", served = DOCUMENT) {
   const authority = await syntheticSettingsAuthority();
   authorities.push(authority);
   let stored = false;
@@ -71,6 +81,10 @@ async function settingsClient(applied: unknown[], mode: "confirmed" | "held" | "
         }));
         assert.equal(result.state, "applied");
         throw new Error("synthetic-uncertain");
+      }
+      if (mode === "refused") {
+        const { commandId } = SettingsCommandRequestSchema.parse(request);
+        return new Response(JSON.stringify({ state: "rejected", commandId, code: "not-editable", message: "synthetic-refusal" }), { status: 422 });
       }
       const result = authority.execute(request);
       stored = true;
