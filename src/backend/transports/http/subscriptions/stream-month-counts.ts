@@ -4,8 +4,6 @@ import type { StreamOutbox, UnstampedChange } from "./stream-outbox.js";
 import { recordReadFailure, type StreamReadDiagnostics } from "./stream-read-diagnostics.js";
 import type { SnapshotProjection } from "./stream-snapshot.js";
 
-const debugA4f2 = (label: string): void => console.log(`[DEBUG-a4f2] ${(performance.timeOrigin + performance.now()).toFixed(1)} ${label}`);
-
 interface MonthCountSource {
   readonly projection: SnapshotProjection;
   readonly change: (input: Omit<UnstampedChange, "type" | "topic">) => UnstampedChange;
@@ -22,10 +20,7 @@ async function publishCounts(subscriber: StreamOutbox, { projection, change, dia
   });
   try {
     for (let attempt = 0; attempt < 3 && current(); attempt += 1) {
-      debugA4f2("counts: day read starts");
-      const pending = projection.requestDashboardDay(subscriber.day, { signal, monthCountsFollowup: true });
-      debugA4f2("counts: day read returned to the event loop");
-      const read = await pending;
+      const read = await projection.requestDashboardDay(subscriber.day, { signal, monthCountsFollowup: true });
       if (!current()) return;
       if (!read.current()) continue;
       if (!read.foldedHere) await projection.whenFolded(read.facts.position, signal);
@@ -55,7 +50,7 @@ export function dayStreamReader(subscriber: StreamOutbox, handoff: StreamHandoff
   let ready = handoff.resumed || handoff.initial.some(envelope => envelope.type === "snapshot" && envelope.monthCountsPending === true);
   let owed = true;
   return async () => {
-    if (ready && owed) {
+    if (ready && owed && !subscriber.awaitsRead) {
       owed = false;
       void publishCounts(subscriber, source);
     }

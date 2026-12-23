@@ -134,8 +134,6 @@ export async function readRunDetailBody(deps: RunDetailQueryDeps, runId: string,
 
 export { readRunLogSearchBody, readRunSectionBody, readCommittedRunNotes, readRunPanels } from "./run-detail-reads.js";
 
-const debugA4f2 = (label: string): void => console.log(`[DEBUG-a4f2] ${(performance.timeOrigin + performance.now()).toFixed(1)} ${label}`);
-
 export function readRunPanel(deps: RunDetailQueryDeps, runId: string, signal: AbortSignal) {
   return readPanel(readRunDetail, deps, runId, signal);
 }
@@ -145,10 +143,6 @@ export async function readRunDetail(
   runId: string,
   signal?: AbortSignal,
 ): Promise<RunDetailWire> {
-  debugA4f2("panel: captures start");
   const captures = await readRunCaptureAvailability(deps, runId, signal);
-  debugA4f2("panel: captures done, detail starts");
-  const built = buildRunDetail(deps, runId, captures);
-  debugA4f2("panel: detail done");
-  return built;
+  return buildRunDetail(deps, runId, captures);
 }

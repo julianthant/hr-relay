@@ -114,29 +114,6 @@ interface Measurement {
 export async function measure(page: Page, trigger: Locator | null, options: Measurement) {
   const { act, settled, scene = {}, hold, event = trigger === null ? "popstate" : "click" } = options;
   await expect(page.locator(SKELETON).first()).toBeHidden();
-  await page.evaluate(() => {
-    const original = window.fetch.bind(window);
-    const log: string[] = [];
-    const note = (text: string) => { log.push(`[DEBUG-a4f2] ${(performance.timeOrigin + performance.now()).toFixed(1)} browser ${text}`); };
-    Object.assign(window, { debugA4f2: log });
-    window.addEventListener("keydown", () => note("keydown"), { capture: true });
-    window.fetch = async (input, init) => {
-      const url = input instanceof Request ? input.url : String(input);
-      if (!url.includes("/events/v1")) return original(input, init);
-      note(`request ${url.slice(url.indexOf("topics"))}`);
-      const response = await original(input, init);
-      note("headers");
-      const reader = response.clone().body?.getReader();
-      void (async () => {
-        for (;;) {
-          const chunk = await reader?.read();
-          if (chunk === undefined || chunk.done) return;
-          note(`chunk ${chunk.value.length} ${new TextDecoder().decode(chunk.value).slice(0, 90).replaceAll("\n", " ")}`);
-        }
-      })().catch(() => undefined);
-      return response;
-    };
-  });
   const frames = await startFrames(page, trigger === null ? null : await trigger.elementHandle(), event, scene);
   let result: Result;
   const readTiming = () => hold?.evaluate(read => read.timing);
@@ -153,12 +130,6 @@ export async function measure(page: Page, trigger: Locator | null, options: Meas
     timing = await readTiming();
     await writeFile(test.info().outputPath("measurements.json"), JSON.stringify({ test: test.info().title, ...result, timing, actionEvidence }, null, 2));
     console.log(measurementLine(result, timing));
-    if (test.info().title.startsWith("Run logs")) {
-      const lines = await page.evaluate(() => (window as unknown as { debugA4f2: string[] }).debugA4f2);
-      const frameTimes = result.frames.map(frame => `${Math.round(frame.at - (result.start ?? 0))}:${frame.skeletons}`).join(" ");
-      console.log(`${lines.join("\n")}\n[DEBUG-a4f2] frames ${frameTimes}`);
-    }
-    if (test.info().title.startsWith("invalid-date") && result.viewport.width === 1024) throw new Error("[DEBUG-a4f2] keep this log");
   }
 
   const { start, frames: samples } = result;
