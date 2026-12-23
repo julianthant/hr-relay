@@ -142,16 +142,12 @@ type Composer = ReturnType<typeof useComposer>;
 export function useAttachments(composer: Composer) {
   const [error, setError] = useState<string | null>(null);
   const [attaching, setAttaching] = useState(false);
-  const sources = useRef(new Map<string, File>());
-  async function attach(load: () => Promise<AssistantFile | null | void>, source?: File, replaces?: string) {
+  async function attach(load: () => Promise<AssistantFile | null | void>) {
     setAttaching(true);
     setError(null);
     try {
       const file = await load();
-      if (file) {
-        if (source) sources.current.set(file.id, source);
-        composer.setFiles(files => [...files.filter(existing => existing.id !== file.id && existing.id !== replaces), file]);
-      }
+      if (file) composer.setFiles(files => [...files.filter(existing => existing.id !== file.id), file]);
     }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not attach the file. Try again.'); }
     finally {
@@ -159,5 +155,5 @@ export function useAttachments(composer: Composer) {
       composer.textarea.current?.focus();
     }
   }
-  return [error, attaching, sources, attach] as const;
+  return [error, attaching, attach] as const;
 }

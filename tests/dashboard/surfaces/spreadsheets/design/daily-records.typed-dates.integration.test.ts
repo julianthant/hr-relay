@@ -84,7 +84,7 @@ it("holds typed input for the server's new day until Today reaches it while the 
     await chooseRecordDates(host, "Custom date");
     await typeRecordDate(host, 4, ["2", "1"]);
     assert.deepEqual(reads(), ["2026-12-20..2026-12-20"]);
-    assert.equal(datesStatus(host), "End is after today. Showing Today.");
+    assert.equal(datesStatus(host), "End is after today. Showing Dec 20, 2026.");
     assert.equal(recordDateValue(host, "to"), "2026-12-21");
     await press();
     assert.deepEqual(reads().slice(1), ["2026-12-20..2026-12-20", "2026-12-21..2026-12-21"]);
@@ -96,7 +96,7 @@ it("leaves a typed future date alone, then reaches the server's day in one press
     await chooseRecordDates(host, "Custom date");
     await typeRecordDate(host, 4, ["2", "3"]);
     assert.deepEqual(reads().slice(2), []);
-    assert.equal(datesStatus(host), "End is after today. Showing Today.");
+    assert.equal(datesStatus(host), "End is after today. Showing Dec 21, 2026.");
     assert.equal(recordDateValue(host, "to"), "2026-12-23");
     assert.ok(alertText(host) === undefined);
     await press();
@@ -104,7 +104,7 @@ it("leaves a typed future date alone, then reaches the server's day in one press
     assert.ok(alertText(host) === undefined);
   }));
 
-it("shows no line beside an alert that has no result under it", () =>
+it("beside the alert of a refused range, says why other dates cannot be read and nothing when the line would repeat the alert", () =>
   withServerDay("2026-12-21", "2026-12-21", async ({ host, reads, server }) => {
     await chooseRecordDates(host, "Last 7 days");
     await chooseRecordDates(host, "Custom date");
@@ -113,8 +113,39 @@ it("shows no line beside an alert that has no result under it", () =>
     assert.deepEqual(reads().slice(2), ["2026-12-18..2026-12-21"]);
     assert.equal(alertText(host), FUTURE);
     assert.ok(host.querySelector('[role="alert"] button') === null);
-    await typeRecordDate(host, 1, ["Backspace", "Backspace"]);
+    assert.equal(datesStatus(host), undefined);
+    await typeRecordDate(host, 0, ["1", "0"]);
+    assert.equal(datesStatus(host), "Select up to 31 consecutive days in order.");
+    await typeRecordDate(host, 4, ["2", "2"]);
     assert.equal(datesStatus(host), undefined);
     assert.equal(alertText(host), FUTURE);
     assert.deepEqual(reads().slice(3), []);
+  }));
+
+it("says End is after today beside a failed load, without reading", () =>
+  withServerDay("2026-12-21", "2026-12-21", async ({ host, reads, server }) => {
+    await chooseRecordDates(host, "Last 7 days");
+    await chooseRecordDates(host, "Custom date");
+    server("2026-12-21", true);
+    await typeRecordDate(host, 1, ["1", "8"]);
+    assert.deepEqual(reads().slice(2), ["2026-12-18..2026-12-21"]);
+    assert.match(alertText(host) ?? "", /^Couldn't load records\./u);
+    await typeRecordDate(host, 4, ["2", "5", "Enter"], false);
+    assert.equal(datesStatus(host), "End is after today.");
+    assert.deepEqual(reads().slice(3), []);
+  }));
+
+it("keeps the line of unread typed dates over midnight and reads them when the date is finished again", () =>
+  withServerDay("2026-12-21", "2026-12-21", async ({ host, reads, server, midnight }) => {
+    await chooseRecordDates(host, "Last 7 days");
+    await chooseRecordDates(host, "Custom date");
+    await typeRecordDate(host, 4, ["2", "2"]);
+    assert.equal(datesStatus(host), `End is after today. ${SHOWN}`);
+    server("2026-12-22");
+    await midnight("2026-12-22");
+    assert.equal(datesStatus(host), `End is after today. ${SHOWN}`);
+    assert.deepEqual(reads().slice(2), []);
+    await typeRecordDate(host, 4, []);
+    assert.deepEqual(reads().slice(2), ["2026-12-15..2026-12-22"]);
+    assert.equal(datesStatus(host), undefined);
   }));

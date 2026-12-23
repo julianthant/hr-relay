@@ -515,7 +515,7 @@ it("keeps the last result under one line when a custom range is longer than 31 d
     await act(async () => host.querySelector<HTMLElement>('[role="group"][aria-label="Custom dates"] button')?.click());
     await act(async () => document.querySelector<HTMLElement>('button[aria-label="Previous month"]')?.click());
     await act(async () => document.querySelector<HTMLElement>('[role="button"][aria-label*="November 10, 2026"]')?.click());
-    assert.equal(datesStatus(host), "Select up to 31 consecutive days in order. Showing Today.");
+    assert.equal(datesStatus(host), "Select up to 31 consecutive days in order. Showing Dec 21, 2026.");
     assert.deepEqual(reads(), ["2026-12-21..2026-12-21"]);
   }));
 

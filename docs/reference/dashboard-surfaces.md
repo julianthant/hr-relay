@@ -649,7 +649,11 @@ origin show no screen claim. An unknown queued send reads back
 before a later send. Absent sends recover with the read revision and failed readbacks remain unknown.
 When the earlier message is present and the text, message attachments and spreadsheet identities
 match, the notice keeps the draft for a deliberate repeat, including after a run or approval mode
-change. Spreadsheets are saved to the library. Reusing uploaded message attachments is refused.
+change. Spreadsheets are saved to the library. Attached files upload when Send is pressed, never in
+the background, and a file that is gone or refused stops the send with one line. An unknown send
+keeps its uploaded copies for the comparison above. A received earlier message or an unavailable
+copy releases them, so the next Send uploads the files again. The server still refuses a copy that
+another message holds.
 A refused or unknown send keeps the draft and its file list. A successful queued send clears the
 unchanged sent draft, even when the chat is reopened before the send finishes. Any later edit to
 the text or files is preserved, including text changed back to its original value. Other chats

@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { vi } from "vitest";
 import { TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
-import { createServedClock, ServedClockContext } from "../../../../src/dashboard/state/served-clock.js";
+import { createServedClock, ServedClockContext, type ServedClock } from "../../../../src/dashboard/state/served-clock.js";
 import { DailyRecords } from "../../../../src/dashboard/surfaces/spreadsheets/design/daily-records.js";
 import type { DailyRecordsQuery } from "../../../../src/models/dashboard/daily-records.js";
 import { dailyRecordsFixture, RECORDS_FUTURE } from "../../fixtures/dashboard/daily-records-fixture.js";
@@ -28,7 +28,32 @@ export function stubRecordsDom(scrolled: (label: string | null, options?: boolea
   });
 }
 
-type ServerDayPage = { host: HTMLElement; reads: () => string[]; server: (day: string, broken?: boolean) => void; press: () => Promise<void> };
+type ServerDayPage = {
+  host: HTMLElement; reads: () => string[]; server: (day: string, broken?: boolean) => void; press: () => Promise<void>; midnight: (day: string) => Promise<void>;
+};
+
+function movableClock(instant: string) {
+  const served = createServedClock(instant);
+  const ticks = new Set<() => void>();
+  let moved: string | undefined;
+  const clock: ServedClock = {
+    now: () => moved ?? served.now(),
+    current: () => moved ?? served.current(),
+    subscribe: tick => {
+      ticks.add(tick);
+      const stop = served.subscribe(tick);
+      return () => {
+        ticks.delete(tick);
+        stop();
+      };
+    },
+  };
+  const move = (next: string) => {
+    moved = next;
+    for (const tick of ticks) tick();
+  };
+  return { clock, move };
+}
 
 export async function withServerDay(clockDay: string, firstServerDay: string, run: (page: ServerDayPage) => Promise<void>, setup: () => void = stubRecordsDom) {
   const host = document.body.appendChild(document.createElement("div"));
@@ -42,7 +67,7 @@ export async function withServerDay(clockDay: string, firstServerDay: string, ru
     const fixture = dailyRecordsFixture(query);
     return { ...fixture, coverage: { ...fixture.coverage, firstDay: "2026-12-01" }, today: serverDay };
   });
-  const clock = createServedClock(`${clockDay}T20:00:00Z`);
+  const { clock, move } = movableClock(`${clockDay}T20:00:00Z`);
   setup();
   try {
     await act(async () => root.render(createElement(DashboardClientProvider, { client: { ...client, dailyRecords },
@@ -56,6 +81,7 @@ export async function withServerDay(clockDay: string, firstServerDay: string, ru
         failing = broken;
       },
       press: () => chooseRecordDates(host, "Today"),
+      midnight: day => act(async () => move(`${day}T08:00:01Z`)),
     });
   } finally {
     await act(async () => root.unmount());

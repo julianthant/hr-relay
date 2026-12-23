@@ -1,4 +1,5 @@
 import { AssistantAuthorizationError, createAssistantSessionAuthorization } from '../../../assistant/authorization.js';
+import { createAssistantChangeFeed, reportChainChanges, reportHistoryChanges } from '../../../assistant/change-feed.js';
 import type { AssistantPlugin } from '../../../assistant/plugins/plugin.js';
 import { sessionsPlugin } from '../../../assistant/plugins/sessions/index.js';
 import { createAssistantM1Service, type AssistantM1ServiceOptions } from '../../../assistant/service.js';
@@ -151,13 +152,15 @@ function editCommands(options: AssistantOptions) {
 export function composeAssistant(options: AssistantOptions) {
   const { database, service } = options, store = database.authority.assistantProposals;
   const common = proposalPorts(options);
+  const changes = createAssistantChangeFeed();
+  const history = () => reportHistoryChanges(database.authority.assistantHistory, changes.changed);
   const proposals = composeProposals(options, common);
   const sessions = createAssistantSessionAuthorization({ ...common, claims: store.sessions,
     fullAccessAllowed: () => database.withAuthorityReadSnapshot(() => readSettings(database.authority).settings.preferences?.assistantFullAccess === true) });
   const crossCheckPorts = crossCheckFor(options);
   const atomic = <T>(work: () => T) => database.withAuthorityTransaction(() => work());
   const plugins = () => [...options.readPlugins(), proposals.plugin, sessionsPlugin(), ...(options.chainStore === undefined ? [] : [assistantChainPlugin()])];
-  const chains = options.chainStore === undefined ? undefined : createAssistantChains({ store: options.chainStore, proposals, session: sessions,
+  const chains = options.chainStore === undefined ? undefined : createAssistantChains({ store: reportChainChanges(options.chainStore, changes.changed), proposals, session: sessions,
     runs: options.starts.runs, readClaim: id => store.sessions.byAction(id), attachment: options.starts.attachment, plugins, atomic, clock: service.clock, onRunChange: options.onRunChange,
     label: id => options.starts.descriptors.resolve(id)?.label ?? "workflow" });
   const watcher = options.watchStore === undefined ? undefined : createAssistantRunWatcher({ store: options.watchStore, atomic, clock: service.clock,
@@ -165,16 +168,19 @@ export function composeAssistant(options: AssistantOptions) {
     run: id => { const read = options.starts.runs.read(id); return read.state === 'present' && read.disposition === 'live' ? read.run : undefined; },
     batch: id => database.withAuthorityReadSnapshot(() => database.authority.runs.listBySession(id)),
     label: id => options.starts.descriptors.resolve(id)?.label ?? id,
-    append: (event, part, now) => database.authority.assistantHistory.appendRunWatch(event, part, now),
+    append: (event, part, now) => history().appendRunWatch(event, part, now),
   });
   const { applyEdit, currentEdit } = editCommands(options);
-  const assistant = createAssistantM1Service({ ...service, proposals, chains, atomic, watchView: watcher?.view,
+  const assistant = createAssistantM1Service({ ...service, proposals, chains, atomic, changed: changes.changed, watchView: watcher?.view,
     ...(crossCheckPorts === undefined ? {} : { crossCheck: crossCheckPorts }),
     startedRunLabel: row => assistantRunLabel(row, () => options.starts.descriptors.resolve(row.envelope.workflow)?.label ?? row.envelope.workflow),
-    history: () => { service.assertComposition?.(); return database.authority.assistantHistory; },
+    history: () => {
+      service.assertComposition?.();
+      return history();
+    },
     tools: () => ({ plugins: plugins(), sessions,
       bindings: assistantValueBindings }) });
-  return Object.freeze({ assistant, applyEdit, chains, watcher,
+  return Object.freeze({ assistant, applyEdit, chains, watcher, changes,
     assertEffect(commandId: string, command?: CommandRequest): void {
       proposals.assertEffect(commandId, command);
       sessions.assertEffect(commandId, command);
