@@ -300,8 +300,8 @@ when it changes what the operator should do.
   again." "Couldn't load logs." needs no step, because Relay retries by itself. "Couldn't load the
   review." has Retry, which only repeats the read; a final refusal has none. A warning, refusal or
   neutral fact is a `Banner`; only its icon carries the tone.
-- A failed refresh that keeps the loaded logs is a small warning tag, "Couldn't refresh logs", where
-  the Refreshing tag shows.
+- A failed refresh that keeps the loaded logs is a quiet mark in the Logs header, "Couldn't refresh logs", where
+  the Refreshing spinner shows.
 - Show one notice for one cause. When a part of a page shows its own failure, the page shows none.
 - Nothing carries a read-only tag. A control that cannot be used is dimmed, and keeps its accessible
   reason where it has one.

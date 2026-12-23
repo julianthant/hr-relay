@@ -290,7 +290,7 @@ An answer that is pending, unconfirmed or refused says so beside the buttons of 
 exact decision for an unconfirmed one. Without that card, a pending or unconfirmed answer stands in the header and a refusal is a toast.
 A refusal that reloads the question, such as a version conflict, is always a toast.
 Decision cards hold the actions for their steps. Opening a decision never approves it.
-The server sends a refused log panel again, so Logs has no Retry button. When a retryable read fails after a good one,
+The server sends a refused log panel again, so Logs has no Retry button. When a read fails after a good one,
 the loaded lines stay, decisions are off, and the header says "Couldn't refresh logs" until the next good read.
 
 `LogFeed` displays steps and chronological `fields`, `click`, `note`, and `decision` entries.
