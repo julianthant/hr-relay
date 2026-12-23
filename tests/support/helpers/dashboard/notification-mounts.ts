@@ -11,6 +11,7 @@ import { serveNotificationList, streamingRunPanel } from "./serve-run-panel.js";
 import { createFixtureBff } from "./fixture-bff.js";
 import { ActorIdSchema, ErrorCodeSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { LocalDateSchema } from "../../../../src/rules/identity/ids.js";
+import type { PersonPreferencesOwner } from "../../../../src/dashboard/state/person-preferences-model.js";
 import type { NotificationDestination } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
 import { WorkflowBootstrapPrimitiveSchema } from "../../../../src/models/dashboard/bootstrap.js";
 import { RunDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
@@ -82,7 +83,7 @@ function inboxClient(requested: RequestTarget, missing: boolean, mixed: boolean,
   return { client, reads, refreshInbox, refuseInboxStatus };
 }
 
-export function notificationMounts(createHost: () => { host: HTMLElement; root: Root }, beforeSettingsEdit?: () => void) {
+export function notificationMounts(createHost: () => { host: HTMLElement; root: Root }, beforeSettingsEdit?: () => void, previewPreferences?: PersonPreferencesOwner) {
   const requested: RequestTarget = {};
   async function mountInbox(missing: boolean, mixed: boolean, view?: Readonly<Record<string, string>> | "settings", intercept?: Intercept) {
     const sources: WorkflowSourcePolicy = PRODUCT_WORKFLOW_COMPOSITION.sources;
@@ -94,7 +95,8 @@ export function notificationMounts(createHost: () => { host: HTMLElement; root: 
       window.history.pushState({ hrDashboardRouteCursor: 1 }, "", `/?day=2026-08-02${query}`);
     }
     const { host, root } = createHost();
-    await act(async () => root.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, { workflowComposition: () => workflowComposition(sources) }) })));
+    const dashboard = { workflowComposition: () => workflowComposition(sources), ...(previewPreferences === undefined ? {} : { previewPreferences }) };
+    await act(async () => root.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, dashboard) })));
     const draft = view === "settings" ? await editSettings(beforeSettingsEdit) : undefined;
     const bell = document.querySelector<HTMLButtonElement>('button[aria-label^="Notifications,"]');
     assert(bell);
