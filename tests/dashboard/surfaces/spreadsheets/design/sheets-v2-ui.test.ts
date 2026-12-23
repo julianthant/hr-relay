@@ -90,3 +90,14 @@ it.each([
   assert.deepEqual(rows.filter(row => row.getAttribute('aria-checked') === 'true').map(row => row.textContent), ['Sheet21 of 9']);
   assert.equal(document.body.querySelector('input[aria-label="Find a worksheet"]') !== null, find);
 });
+
+it('moves from the first worksheet to the last with Arrow up when there is no find field', async () => {
+  const items = ['Sheet1', 'Sheet2', 'Sheet3'].map(name => ({ name, matched: 1 }));
+  await render(createElement(WorksheetPicker, { items, current: 'Sheet1', onSelect: vi.fn(), total: 1 }));
+  await act(async () => host.querySelector<HTMLElement>('button[aria-label="Worksheet"]')?.click());
+  const rows = [...document.body.querySelectorAll<HTMLElement>('[role="menu"][aria-label="Worksheets"] [role="menuitemradio"]')];
+  assert.equal(rows.length, 3);
+  await act(async () => rows[0].focus());
+  await act(async () => rows[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })));
+  await vi.waitFor(() => assert.equal(document.activeElement?.textContent, 'Sheet31 of 1'));
+});

@@ -84,6 +84,8 @@ async function chooseWorksheetByKeyboard(page: Page, story: "loaded" | "sample")
     await expect(row("Sheet1")).toBeFocused();
     await expect(row("Sheet1")).toBeChecked();
     await expect(page.getByRole("searchbox", { name: "Find a worksheet" })).toHaveCount(0);
+    await page.keyboard.press("ArrowUp");
+    await expect(row("Sheet3")).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(list).toHaveCount(0);
     await expect(worksheet).toBeFocused();

@@ -55,6 +55,7 @@ export function protectNestedPopupEscape(event: KeyboardEvent): void {
 }
 
 export function handleSearchMenuKey(event: ReactKeyboardEvent<HTMLElement>, search: HTMLInputElement | null, close: () => void): void {
+  if (search === null) return;
   if (event.key === "Escape" && event.target === search) {
     event.preventDefault();
     event.stopPropagation();
@@ -64,5 +65,5 @@ export function handleSearchMenuKey(event: ReactKeyboardEvent<HTMLElement>, sear
   if (event.key !== "ArrowUp" || event.target !== event.currentTarget.querySelector('[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]')) return;
   event.preventDefault();
   event.stopPropagation();
-  search?.focus();
+  search.focus();
 }
