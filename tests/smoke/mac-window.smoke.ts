@@ -6,6 +6,8 @@ const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 
 
 test.use({ scenario: "live-lifecycle", userAgent: MAC });
 
+const VIEWPORTS = [{ width: 1280, height: 800 }, { width: 1024, height: 720 }];
+
 const control = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
 async function openHidden({ page, dashboard, address }: { page: Page; dashboard: DashboardPage; address: string }) {
@@ -38,8 +40,8 @@ async function floatSidebar(page: Page, name: string) {
   return control(page, name);
 }
 
-for (const viewport of [{ width: 1280, height: 800 }, { width: 1024, height: 720 }]) {
-  test.describe(`Mac window at ${String(viewport.width)}x${String(viewport.height)}`, () => {
+for (const viewport of VIEWPORTS) {
+  test.describe(`Mac window Queue row at ${String(viewport.width)}x${String(viewport.height)}`, () => {
     test.use({ viewport });
 
     test("a hidden sidebar leaves a row above the Queue alone, on the line of the window buttons", async ({ dashboard, page, seeded }) => {
@@ -81,6 +83,12 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 1024, height: 720
       await expect(dashboard.sidebar).toBeHidden();
       await expect(expand).toBeFocused();
     });
+  });
+}
+
+for (const viewport of VIEWPORTS) {
+  test.describe(`Mac window at ${String(viewport.width)}x${String(viewport.height)}`, () => {
+    test.use({ viewport });
 
     test("what the floating sidebar opened gives the focus back to the visible sidebar button", async ({ dashboard, page, seeded }) => {
       const expand = await openHidden({ page, dashboard, address: `${seeded.baseUrl}/?day=${seeded.day}` });

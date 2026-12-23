@@ -190,7 +190,7 @@ describe("Queue consumes the served day boundary", () => {
       const line = host.querySelector<HTMLTableRowElement>("tr[data-queue-record-id]");
       assert.ok(line);
       assert.match(line.lastElementChild?.textContent ?? "", /^Saved, OnBase failed$/u);
-      assert.equal(line.querySelector("td:first-child [data-hover-label]")?.getAttribute("data-hover-label"), "Example, Avery — saved, onbase failed");
+      assert.equal(line.querySelector("td:first-child button > [data-hover-label]")?.getAttribute("data-hover-label"), "Example, Avery — saved, onbase failed");
       const filing = line.querySelector<HTMLButtonElement>('button[aria-label^="Saved, OnBase failed for Example, Avery"]');
       assert.ok(filing);
       assert.match(filing.className, /text-ui-danger/u);
