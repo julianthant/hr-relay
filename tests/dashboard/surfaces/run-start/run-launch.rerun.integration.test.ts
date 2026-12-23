@@ -288,23 +288,18 @@ describe("registered Person Lookup and Separations served launch", () => {
       assert.equal(h.finalCommands.length, 1);
     });
 
-    it(`retains a lost ${entry.workflowId} submission and replays exact bytes without a second run`, async () => {
+    it(`finds a lost ${entry.workflowId} submission by its command and starts no second run`, async () => {
       const h = await readiness.setup(entry.workflowId), view = await readiness.mount(h);
       await prepare(entry);
       h.loseResponse();
       await readiness.press(startName(entry));
-      await vi.waitFor(() => assert.ok([...document.querySelectorAll("button")]
-        .some(button => button.textContent?.trim() === "Replay exact submission")));
+      await vi.waitFor(() => assert.deepEqual(view.applied, [entry.workflowId]), { timeout: 10_000 });
       assertPlanned(h, entry);
-      assert.deepEqual(view.applied, []);
-      const original = h.finalRequest(), queued = assertQueued(h, entry);
-      const retained = h.retained(queued);
-      await readiness.press("Replay exact submission");
-      await vi.waitFor(() => assert.deepEqual(view.applied, [entry.workflowId]));
-      assert.equal(h.finalCommands.length, 2);
-      assert.deepEqual(h.finalRequest(), original);
-      assertQueued(h, entry);
-      assert.deepEqual(h.retained(queued), retained);
+      assert.deepEqual(view.closed, [false]);
+      assert.equal(h.finalCommands.length, 1);
+      const run = assertQueued(h, entry);
+      assert.equal(h.database.authority.startPlans.get(h.finalRequest().target.startPlanId)?.consumedBy?.commandId, h.finalRequest().commandId);
+      assert.equal(run.lifecycle.state, "queued");
     });
 
     it(`reruns a genuinely settled pre-write ${entry.workflowId} failure as fresh work and preserves its source`, async () => {

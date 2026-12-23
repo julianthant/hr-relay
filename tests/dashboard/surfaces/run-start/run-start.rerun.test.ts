@@ -12,7 +12,6 @@ import { FixtureCommandBinding } from "../../../support/helpers/dashboard/comman
 import { settingsStoryServer } from "../../../support/fixtures/dashboard/settings-story-fixtures.js";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
-import { readLaunchRecovery } from "../../../../src/dashboard/surfaces/run-start/run-launch-recovery.js";
 import { buildWorkflowCatalog } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
 import { RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
 import { RerunWarningRequestSchema, RerunWarningWireSchema } from "../../../../src/models/dashboard/rerun-warning.js";
@@ -205,7 +204,7 @@ describe("a one-click rerun", () => {
       await settleLong();
       assert.deepEqual(calls, { loading: 1, checking: 1, planning: 1, submitting: 1 });
       assert.deepEqual([applied, h.closed], [[typed.workflowId], [false]]);
-      assert.equal(readLaunchRecovery(window.sessionStorage, h.ACTOR_ID), null, "no readback is left behind");
+      assert.equal(window.sessionStorage.length, 0, "nothing is left behind");
     });
 
   it("reads its source again when the workflow it was restored for changed", async () => {

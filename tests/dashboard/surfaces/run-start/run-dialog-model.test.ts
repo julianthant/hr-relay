@@ -13,7 +13,7 @@ import { RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/reru
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../../src/models/failures/error-catalog.js";
 import {
   FP, OLD, DIGEST, WORKFLOW, RERUN, PLAN_A, PLAN_B, plan, REQUEST, command, SNAPSHOT, WARNING,
-  ANSWER, applied, LAST, gates, at, rerunReady, shownA, startEvent, submitting, moved, refusal,
+  applied, LAST, gates, at, rerunReady, shownA, startEvent, submitting, moved, refusal,
   kinds,
 } from "../../../support/fixtures/dashboard/run-dialog-machine-fixtures.js";
 
@@ -28,19 +28,19 @@ describe("run dialog stages", () => {
 });
 
 describe("open, close, source and draft", () => {
-  it("open (start) lands on Input, idle, with the recovery read", () => {
-    const recovery = { state: "retained", command: command(PLAN_A) } as const;
-    const result = moved(at({ stage: "Start", activity: { kind: "planning", request: 3, for: FP }, detached: [{ kind: "planning", request: 2, for: OLD }] }),
-      { type: "open", recovery });
+  it("open (start) lands on Input, idle, with nothing of an earlier start", () => {
+    const result = moved(at({ stage: "Start", shown: shownA, prepared: command(PLAN_A), activity: { kind: "planning", request: 3, for: FP }, detached: [{ kind: "planning", request: 2, for: OLD }] }),
+      { type: "open" });
     assert.equal(result.next.stage, "Input");
     assert.deepEqual(result.next.activity, { kind: "idle" });
     assert.deepEqual(result.next.detached, []);
-    assert.equal(result.next.recovery, recovery);
+    assert.equal(result.next.shown, undefined);
+    assert.equal(result.next.prepared, undefined);
     assert.deepEqual(result.effects, []);
   });
 
   it("open (rerun) lands on Steps and loads the source", () => {
-    const result = moved(at({ nextRequest: 5 }), { type: "open", recovery: { state: "none" }, rerun: RERUN });
+    const result = moved(at({ nextRequest: 5 }), { type: "open", rerun: RERUN });
     assert.equal(result.next.stage, "Steps");
     assert.equal(result.next.unattended, undefined);
     assert.deepEqual(result.next.source, { kind: "rerun", request: RERUN, load: { state: "loading", request: 5 } });
@@ -64,47 +64,39 @@ describe("open, close, source and draft", () => {
       { kind: "rerun", request: RERUN, load: { state: "failed", message: "Rerun unavailable: gone", retryable: true } });
   });
 
-  it("pick-workflow returns to Input and clears the plan, problem and answer but keeps prepared; refused while a submit exists", () => {
+  it("pick-workflow returns to Input and clears the plan and problem but keeps prepared; refused while a submit exists", () => {
     const prepared = command(PLAN_A);
-    const state = at({ stage: "Start", shown: shownA, problem: "p", prepared, activity: { kind: "planning", request: 2, for: FP },
-      recovery: { state: "retained", command: prepared, answer: { reply: ANSWER, for: FP } } });
+    const state = at({ stage: "Start", shown: shownA, problem: "p", prepared, activity: { kind: "planning", request: 2, for: FP } });
     const result = moved(state, { type: "pick-workflow" });
     assert.equal(result.next.stage, "Input");
     assert.equal(result.next.shown, undefined);
     assert.equal(result.next.problem, undefined);
     assert.equal(result.next.prepared, prepared);
-    assert.deepEqual(result.next.recovery, { state: "retained", command: prepared });
     assert.deepEqual(result.next.activity, { kind: "idle" });
     assert.equal(refusal(at({ activity: submitting() }), { type: "pick-workflow" }), "busy");
     assert.equal(refusal(at({ detached: [{ kind: "replanning", request: 3, for: FP, planRequest: REQUEST }] }), { type: "pick-workflow" }), "busy");
   });
 
-  it("draft-changed clears the plan, problem and answer; the stage and requests stay", () => {
-    const prepared = command(PLAN_A);
+  it("draft-changed clears the plan and problem; the stage and requests stay", () => {
     const activity = { kind: "planning", request: 2, for: OLD } as const;
-    const result = moved(at({ stage: "Start", shown: shownA, problem: "p", activity, recovery: { state: "retained", command: prepared, answer: { reply: ANSWER, for: OLD } } }),
+    const result = moved(at({ stage: "Start", shown: shownA, problem: "p", activity }),
       { type: "draft-changed" });
     assert.equal(result.next.stage, "Start");
     assert.equal(result.next.shown, undefined);
     assert.equal(result.next.problem, undefined);
-    assert.deepEqual(result.next.recovery, { state: "retained", command: prepared });
     assert.equal(result.next.activity, activity);
   });
 
-  it("close drops an answered submission; otherwise it keeps the saved submission and prepared", () => {
-    const prepared = command(PLAN_A);
-    const answered = moved(at({ stage: "Start", shown: shownA, problem: "p", prepared, activity: submitting(),
-      recovery: { state: "retained", command: prepared, answer: { reply: ANSWER, for: FP } } }), { type: "close" });
-    assert.equal(answered.next.stage, "Input");
-    assert.deepEqual(answered.next.recovery, { state: "none" });
-    assert.equal(answered.next.prepared, undefined);
-    assert.equal(answered.next.shown, undefined);
-    assert.deepEqual(answered.next.activity, { kind: "idle" });
-    assert.deepEqual(answered.effects, [{ kind: "dismiss-recovery", command: prepared }]);
-    const plain = moved(at({ stage: "Start", shown: shownA, prepared, recovery: { state: "retained", command: prepared } }), { type: "close" });
-    assert.deepEqual(plain.next.recovery, { state: "retained", command: prepared });
-    assert.equal(plain.next.prepared, prepared);
-    assert.deepEqual(plain.effects, []);
+  it("close keeps nothing of a start, answered or not", () => {
+    for (const activity of [{ kind: "idle" } as const, submitting()]) {
+      const closed = moved(at({ stage: "Start", shown: shownA, problem: "p", prepared: command(PLAN_A), activity }), { type: "close" });
+      assert.equal(closed.next.stage, "Input");
+      assert.equal(closed.next.prepared, undefined);
+      assert.equal(closed.next.shown, undefined);
+      assert.equal(closed.next.problem, undefined);
+      assert.deepEqual(closed.next.activity, { kind: "idle" });
+      assert.deepEqual(closed.effects, []);
+    }
   });
 });
 
@@ -116,9 +108,8 @@ describe("moving between stages", () => {
     }
   });
 
-  it("the stage bar goes back to an earlier stage of the path, even while a read is out or a start is saved", () => {
+  it("the stage bar goes back to an earlier stage of the path, even while a read is out", () => {
     assert.equal(moved(at({ stage: "Start", activity: { kind: "planning", request: 1, for: FP } }), { type: "go-to", stage: "Input" }).next.stage, "Input");
-    assert.equal(moved(at({ stage: "Start", recovery: { state: "retained", command: command(PLAN_A) } }), { type: "go-to", stage: "Input" }).next.stage, "Input");
     assert.equal(moved(at({ stage: "Start", source: rerunReady() }), { type: "go-to", stage: "Steps" }).next.stage, "Steps");
     assert.equal(refusal(at({ stage: "Start", source: rerunReady() }), { type: "go-to", stage: "Input" }), "not-here", "a rerun has no Input page");
     assert.equal(refusal(at({ stage: "Input" }), { type: "go-to", stage: "Start" }), "not-here");
@@ -131,9 +122,7 @@ describe("moving between stages", () => {
     assert.equal(refusal(at({ activity: { kind: "planning", request: 1, for: FP } }), { type: "continue", gates: gates({ next: "Start" }) }), "busy");
   });
 
-  it("continue is blocked by a saved or unreadable submission, and for a rerun until the source is ready", () => {
-    assert.equal(refusal(at({ recovery: { state: "unreadable", message: "bad" } }), { type: "continue", gates: gates({ next: "Start" }) }), "blocked");
-    assert.equal(refusal(at({ recovery: { state: "retained", command: command(PLAN_A) } }), { type: "continue", gates: gates({ next: "Start" }) }), "blocked");
+  it("continue is blocked for a rerun until the source is ready", () => {
     assert.equal(refusal(at({ stage: "Steps", source: { kind: "rerun", request: RERUN, load: { state: "loading", request: 1 } } }), { type: "continue", gates: gates({ next: "Start" }) }), "blocked");
   });
 
@@ -157,17 +146,12 @@ describe("moving between stages", () => {
     assert.equal(onward({ checksBlocked: true }), "blocked");
   });
 
-  it("start's common admission: busy, unreadable, a saved submission for another plan, and only on the last stage", () => {
+  it("start's common admission: busy, and only on the last stage", () => {
     const prepared: string[] = [];
     assert.equal(refusal(at({ stage: "Start", activity: { kind: "planning", request: 1, for: FP } }), startEvent({}, "ok", prepared)), "busy");
     assert.equal(refusal(at({ stage: "Start", detached: [submitting()] }), startEvent({}, "ok", prepared)), "busy");
-    assert.equal(refusal(at({ stage: "Start", recovery: { state: "unreadable", message: "bad" } }), startEvent({}, "ok", prepared)), "blocked");
-    assert.equal(refusal(at({ stage: "Start", recovery: { state: "retained", command: command(PLAN_B) }, shown: shownA }), startEvent({}, "ok", prepared)), "blocked");
-    assert.equal(refusal(at({ stage: "Start", recovery: { state: "retained", command: command(PLAN_A) } }), startEvent({}, "ok", prepared)), "blocked");
     assert.equal(refusal(at({ stage: "Input" }), startEvent({ next: "Start" }, "ok", prepared)), "not-here");
     assert.deepEqual(prepared, []);
-    const named = moved(at({ stage: "Start", recovery: { state: "retained", command: command(PLAN_A) }, shown: shownA }), startEvent());
-    assert.deepEqual(kinds(named), ["retain-and-submit"]);
   });
 
   it("start without a current plan requests one", () => {
@@ -204,12 +188,8 @@ describe("heldFingerprint", () => {
 });
 
 describe("visibleRunDialog", () => {
-  it("drops a plan and an answer made for another fingerprint", () => {
-    const sent = command(PLAN_A);
-    const state = at({ shown: { ...shownA, for: OLD }, recovery: { state: "retained", command: sent, answer: { reply: ANSWER, for: OLD } } });
-    const view = visibleRunDialog(state, FP);
-    assert.equal(view.shown, undefined);
-    assert.deepEqual(view.recovery, { state: "retained", command: sent });
+  it("drops a plan made for another fingerprint", () => {
+    assert.equal(visibleRunDialog(at({ shown: { ...shownA, for: OLD } }), FP).shown, undefined);
     const current = at({ shown: shownA });
     assert.equal(visibleRunDialog(current, FP), current);
   });
@@ -240,8 +220,8 @@ describe("runDialogControls", () => {
     const replanning = { kind: "replanning", request: 7, for: FP, planRequest: REQUEST } as const;
     const states: readonly Partial<RunDialogState>[] = [{}, { shown: shownA }, { shown: refusedEntry }, { shown: shown({ planned: [] }) },
       { activity: { kind: "planning", request: 1, for: FP } }, { activity: { kind: "checking-warnings", request: 1, for: FP } }, { activity: submitting() }, { activity: replanning },
-      { detached: [submitting()] }, { detached: [replanning] }, { recovery: { state: "unreadable", message: "m" } }, { recovery: { state: "retained", command: command(PLAN_A) } },
-      { recovery: { state: "retained", command: command(PLAN_B) }, shown: shownA }, { source: rerunReady() }, { source: rerunReady({ warning: WARNING }) }, { source: rerunReady({ warning: WARNING, warningFor: FP }) },
+      { detached: [submitting()] }, { detached: [replanning] }, { prepared: command(PLAN_A), shown: shownA },
+      { prepared: command(PLAN_B), shown: shownA }, { source: rerunReady() }, { source: rerunReady({ warning: WARNING }) }, { source: rerunReady({ warning: WARNING, warningFor: FP }) },
       { source: { kind: "rerun", request: RERUN, load: { state: "loading", request: 1 } } }, { source: { kind: "rerun", request: RERUN, load: { state: "failed", message: "m", retryable: true } } }];
     let admitted = 0, refused = 0;
     const cases = variants.flatMap(gate => (["Input", "Steps", "Start"] as const).flatMap(stage => states.map(patch => ({ gate, stage, patch }))));
@@ -282,9 +262,8 @@ describe("useRunDialogMachine", () => {
         loadSource: () => Promise.reject(new Error("unused")), restoreSource: () => {},
         requestPlan: request => { calls.push(`plan ${String(request.dryRun)}`); return Promise.resolve(plan(PLAN_A)); },
         checkWarnings: () => Promise.reject(new Error("unused")),
-        retain: retained => { calls.push(`retain ${retained.target.startPlanId}`); return undefined; },
-        submit: () => { calls.push("submit"); return Promise.resolve(outcome); },
-        dismissRecovery: () => calls.push("dismiss"), feedback: settled => calls.push(`feedback ${settled.kind}`),
+        submit: submitted => { calls.push(`submit ${submitted.target.startPlanId}`); return Promise.resolve(outcome); },
+        feedback: settled => calls.push(`feedback ${settled.kind}`),
         applied: (workflowId, count) => calls.push(`applied ${workflowId} ${String(count)}`),
         closeDialog: () => calls.push("close"), refusalToast: () => calls.push("toast"),
         autoStart: () => { const result = send?.(startEvent()); calls.push(`auto-start ${result !== undefined && "refused" in result ? result.refused : "sent"}`); },
@@ -300,9 +279,9 @@ describe("useRunDialogMachine", () => {
       await act(async () => { root.render(createElement(Probe)); });
       await act(async () => { send?.(startEvent()); });
       await act(async () => { await Promise.resolve(); });
-      assert.deepEqual(calls, ["plan false", "retain " + PLAN_A, "submit", "auto-start sent", "dismiss", "feedback confirmed", `applied ${WORKFLOW} 1`, "close"]);
+      assert.deepEqual(calls, ["plan false", `submit ${PLAN_A}`, "auto-start sent", "feedback confirmed", `applied ${WORKFLOW} 1`, "close"]);
       assert.equal(seen?.stage, "Input");
-      assert.deepEqual(seen?.recovery, { state: "none" });
+      assert.equal(seen?.prepared, undefined);
     } finally {
       await act(async () => { root.unmount(); });
     }

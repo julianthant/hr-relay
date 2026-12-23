@@ -15,14 +15,12 @@ import { createMountedRerunWorld } from "../../../support/helpers/dashboard/moun
 
 const profiles = createProfileFixtureSet();
 afterAll(() => profiles.close());
-const { setup, mount, cleanup, press, reachChecks, checkbox, button, fill, text, unmount } = createMountedRerunWorld(profiles.create);
+const { setup, mount, cleanup, press, reachChecks, checkbox, button, fill, text } = createMountedRerunWorld(profiles.create);
 afterEach(async () => { vi.restoreAllMocks(); await cleanup(); });
 
 for (const rerun of [false, true]) {
   const warned = 0;
-  /** A rerun keeps its live source's mode; a run chooses a dry run. The first press of a rerun consents to its warning. */
   const start = rerun ? "Start live run" : "Start dry run", firstStart = rerun ? `${start} again` : start;
-  /** Reaches the last stage with a dry run chosen; the plan the first Start requests expires before it is submitted. */
   async function review(h: Awaited<ReturnType<typeof setup>>, client: DashboardClient = h.client, expireAfterPlan = true) {
     let planned = false;
     const expiring = { ...client, submitStartPlan: async (request: unknown) => {
@@ -77,7 +75,6 @@ for (const rerun of [false, true]) {
     assert.equal(window.sessionStorage.length, 0);
     assert.equal(h.queueRoots.length, rerun ? 1 : 0);
     assert.equal(h.finalCommands.length, 1);
-    // Radix dispatches close autofocus on a zero-delay timer.
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     assert.equal(document.activeElement?.textContent, rerun ? "Rerun source" : "Run workflow");
   });
@@ -125,19 +122,18 @@ for (const rerun of [false, true]) {
     assert.equal(h.finalCommands.length, 1);
   });
 
-  it(`${rerun ? "Rerun" : "Run"} recovers an expired command without re-preview or resubmitting new bytes`, async () => {
-    const h = await setup(); await review(h);
+  it(`${rerun ? "Rerun" : "Run"} finds a lost expiry refusal and re-previews the plan as after an answered one`, async () => {
+    const h = await setup();
+    await review(h);
     h.loseResponse();
     await press(start);
-    assert.equal(document.querySelector('[role="dialog"]') !== null, true);
-    assert.equal(window.sessionStorage.length, 1); assert.equal(h.submissions.length, 1 + warned);
-    await unmount(); document.body.replaceChildren();
-    await mount(h, rerun ? h.database.authority.runs.listByWorkflow(h.descriptor.id)[0] : undefined);
-    await press("Replay exact submission");
+    await vi.waitFor(() => assert.ok(text().includes("The plan expired and was rebuilt. Review it again.")), { timeout: 10_000 });
+    assert.equal(h.finalCommands.length, 1);
+    assert.equal(h.submissions.length, 2 + warned);
+    assert.equal(window.sessionStorage.length, 0);
+    await press(start);
     assert.equal(document.querySelector('[role="dialog"]') === null, true);
-    assert.deepEqual(h.finalCommands[1], h.finalCommands[0]);
-    assert.equal(h.submissions.length, 1 + warned); assert.equal(window.sessionStorage.length, 0);
-    assert.equal(text().split("Run not started").length - 1, 1);
+    assert.equal(h.finalCommands.length, 2);
+    assert.equal(h.queueRoots.length, rerun ? 2 : 1);
   });
-
 }

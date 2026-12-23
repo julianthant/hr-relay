@@ -121,6 +121,21 @@ describe("Start enqueue verification through the actual command and day transpor
       assert.throws(() => w.launch.submit({ ...command, requestedAt: "2026-07-31T18:00:00.000Z" }, w.binding), /divergent/u);
     });
   }
+  it("sends a lost command again as the same start and refuses other bytes under its ID", async () => {
+    const w = await setup();
+    const plan = w.h.proposal();
+    const command = w.launch.prepareFinal(plan);
+    w.h.loseResponse();
+    assert.equal((await w.launch.submit(command, w.binding, plan)).kind, "uncertain");
+    const roots = w.h.queueRoots;
+    assert.equal(roots.length, 1);
+    const again = await w.launch.submit(command, w.binding, plan);
+    assert.ok(again.kind === "confirmed");
+    assert.equal(again.reply.state, "already-applied");
+    assert.deepEqual(w.h.queueRoots, roots);
+    assert.deepEqual(w.h.finalCommands[1], w.h.finalCommands[0]);
+    assert.throws(() => w.launch.submit({ ...command, requestedAt: "2026-07-31T18:00:00.000Z" }, w.binding, plan), /divergent/u);
+  });
   it("accepts only the reviewed supersede targets and retains no-plan replay with unprovable prior runs", async () => {
     const w = await setup("supersede-active"); w.h.start(w.h.proposal());
     const plan = w.h.proposal(); const command = w.launch.prepareFinal(plan);
