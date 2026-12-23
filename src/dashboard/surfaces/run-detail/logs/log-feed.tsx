@@ -21,6 +21,7 @@ export type LogTools = Readonly<{
   position: number;
   total: number;
   searchFailed?: boolean;
+  searchBlocked?: boolean;
   step: (delta: 1 | -1) => void;
   copyState: "idle" | "copied" | "failed";
   canCopy: boolean;
@@ -88,13 +89,17 @@ function feedItemContent(index: number, step: LogStep, ctx: FeedContext) {
   return <div className="flow-root">{feedStep(index, step, ctx)}</div>;
 }
 
-type FeedEnding = Readonly<{ content?: ReactNode; hideEmpty?: boolean }>;
+type FeedArea = Readonly<{ trailingContent?: ReactNode; covered?: boolean }>;
 
-function FeedEnd({ empty, content, hideEmpty }: FeedEnding & Readonly<{ empty: boolean }>) {
-  return <>{empty && !hideEmpty && <EmptyState className="min-h-64" title="No actions yet" />}{content}</>;
+function FeedLayer({ covered, children }: Pick<FeedArea, "covered"> & Readonly<{ children: ReactNode }>) {
+  return <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", covered && "invisible order-1")}>{children}</div>;
 }
 
-export function LogFeed({ onCancelRun, steps, afterStep, timeNote, ending, navigation, onDecision, initialStepId, openingReady = true, searchNotes }: {
+function FeedEnd({ empty, trailingContent }: Pick<FeedArea, "trailingContent"> & Readonly<{ empty: boolean }>) {
+  return <>{empty && <EmptyState className="min-h-64" title="No actions yet" />}{trailingContent}</>;
+}
+
+export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigation, onDecision, initialStepId, openingReady = true, searchNotes }: {
   steps: readonly LogStep[];
   onDecision?: LogDecisionHandler;
   onCancelRun?: (entryId: string) => void;
@@ -103,7 +108,7 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, ending, navig
   openingReady?: boolean;
   afterStep?: (id: string) => ReactNode;
   timeNote?: (id: string) => ReactNode;
-  ending?: FeedEnding;
+  area?: FeedArea;
   navigation?: (jump: (stepId: string, entryId?: string) => void, tools: LogTools) => ReactNode;
 }) {
   const id = useId();
@@ -133,7 +138,7 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, ending, navig
   const ctx: FeedContext = [id, visual.length, windowed, scroll, search, timeNote, afterStep, onDecision, onCancelRun];
   return <ServedDraftsContext.Provider value={drafts}><div className={cn("ui-theme-scope flex min-h-0 min-w-0 flex-1 flex-col bg-ui-panel font-ui text-body text-ui-primary")}>
     {navigation?.(scroll.jump, tools)}
-    <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col")}>
+    <FeedLayer {...area}>
     {!scroll.atEnd && visual.length > 0 && <div className="order-last flex flex-none justify-center border-t border-ui-stroke px-4 py-1.5">
       <Button size="sm" variant="ghost" icon={<ArrowDownToLine aria-hidden className="size-4" />} onClick={scroll.goLatest}>Jump to latest</Button>
     </div>}
@@ -143,9 +148,9 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, ending, navig
           initialScrollTop={scroll.scroller.current?.scrollTop} data={visual} context={ctx} computeItemKey={(_, step) => step.id} increaseViewportBy={600}
           itemContent={feedItemContent} />
         : visual.map((step, index) => feedStep(index, step, ctx))}
-      <FeedEnd {...ending} empty={visual.length === 0} />
+      <FeedEnd {...area} empty={visual.length === 0} />
       <div />
     </div>
-    </div>
+    </FeedLayer>
   </div></ServedDraftsContext.Provider>;
 }

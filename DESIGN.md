@@ -305,8 +305,9 @@ when it changes what the operator should do.
   again." "Could not load logs" needs no step, because Relay retries by itself. "Couldn't load the
   review." has Retry, which only repeats the read; a final refusal has none. A warning, refusal or
   neutral fact is a `Banner`; only its icon carries the tone.
-- A failed read of the logs says only "Could not load logs", centered: in its own row between the timeline strip and the log lines
-  until the next good read, or near the top of the empty log area when nothing has loaded yet. While it shows, an empty log does not also say "No actions yet".
+- Logs that cannot be read show only "Could not load logs", centered near the top of the log area, whether or not an earlier read worked: no log line,
+  card, screenshot or timeline strip from that read. The run's header stays. The next good read brings the same place and every typed or chosen value back.
+  After a good read, one failed read shows nothing yet; the message comes when the next read fails too, 5 seconds later.
 - Show one notice for one cause. When a part of a page shows its own failure, the page shows none.
 - Nothing carries a read-only tag. A control that cannot be used is dimmed, and keeps its accessible
   reason where it has one.
@@ -482,7 +483,7 @@ Shared by every workflow's served Logs (`projectRunLogs`); display only, so evid
 - Show declared operator fields as aligned rows (label, eye or pencil icon, time, value). A value Relay failed to read reads "Couldn't read" in a muted danger tone.
 - Hide browser gestures whose label comes only from the UI registry; a gesture appears only through a declared operator label or field.
 - Hide task diagnostics: an info note with structured fields repeats the labelled rows. Warnings and errors still show.
-- One row between the timeline strip and the log lines holds two notices and stays while the lines scroll: an unconfirmed answer at the left, "Not confirmed yet." in plain words with Replay exact decision, and "Could not load logs" centered, on its own line below when both show. While a replay is being sent the row stays and says "Pending" without a button. The row goes when neither shows. Any other notice about the run ("Decision details unavailable", why the run cannot start) is words on one line under the title, at every width. The Refreshing spinner takes no width, so no notice moves or shrinks a header control. A screenshot Relay cannot read is said where it would stand: "Screenshot unavailable." on its log line, and in the card of a review that offers no answers because of it.
+- One row between the timeline strip and the log lines holds an unconfirmed answer and stays while the lines scroll: "Not confirmed yet." in plain words with Replay exact decision, at the left. While a replay is being sent the row stays and says "Pending" without a button. It also stays, under the header, while the logs cannot be read. Any other notice about the run ("Decision details unavailable", why the run cannot start) is words on one line under the title, at every width. The Refreshing spinner takes no width, so no notice moves or shrinks a header control. A screenshot Relay cannot read is said where it would stand: "Screenshot unavailable." on its log line, and in the card of a review that offers no answers because of it.
 - The timeline strip sits under the header: one equal-width bar per planned step, labelled below. It shows the moment a worker claims the run, with the first step's heading, before any step logs; a queued run keeps Queued.
 - Leave stage state to the timeline strip: no Pending, In progress, Completed or Failed lines. Skipped keeps one line, "Skipped · Not needed for this run"; a wait or cancel keeps its line.
 - Never write a "<step> completed" line for a step with no rows.

@@ -61,17 +61,18 @@ export function RunNotices({ setupProblem, evidence = [], command }: {
 }
 
 export function LogsNotLoaded({ sentence = ERROR_CATALOG.LOGS_READ_FAILED_TITLE.text }: { sentence?: string }) {
-  return <FailureNotice sentence={sentence} className="mx-auto w-fit max-w-full" />;
+  return <div className="flex min-h-64 items-center p-[var(--ds-space-section)]">
+    <FailureNotice sentence={sentence} className="mx-auto w-fit max-w-full" />
+  </div>;
 }
 
-export function LogNotices({ unconfirmed, refreshFailed = false }: { unconfirmed?: UnconfirmedAnswer; refreshFailed?: boolean }) {
-  if (unconfirmed === undefined && !refreshFailed) return null;
-  return <div data-log-notices className="flex shrink-0 flex-col gap-1 border-b border-ui-stroke px-4 py-1.5">
-    {unconfirmed && <div className="flex min-h-[var(--ds-h-sm)] flex-wrap items-center gap-2">
+export function LogNotices({ unconfirmed }: { unconfirmed?: UnconfirmedAnswer }) {
+  if (unconfirmed === undefined) return null;
+  return <div data-log-notices className="shrink-0 border-b border-ui-stroke px-4 py-1.5">
+    <div className="flex min-h-[var(--ds-h-sm)] flex-wrap items-center gap-2">
       <RunFact icon={unconfirmed.replaying && <Spinner />}><span role="status">{unconfirmed.replaying ? "Pending" : unconfirmed.feedback}</span></RunFact>
       {unconfirmed.replay && <Button size="sm" onClick={unconfirmed.replay}>Replay exact decision</Button>}
-    </div>}
-    {refreshFailed && <LogsNotLoaded />}
+    </div>
   </div>;
 }
 

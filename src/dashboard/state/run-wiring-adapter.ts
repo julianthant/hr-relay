@@ -34,15 +34,19 @@ function catalogText(code: "RUN_LOG_DISPLAY_VALUE_UNMAPPED" | "LOGS_READ_FAILED_
   return formatErrorCatalogFailure(createErrorCatalogFailure(code, {})).text;
 }
 
-function refusedPanelState(error: Extract<RunPanel, { state: "refused" }>["error"], kept: RunLogSnapshot | undefined): RunWiringState {
+const READ_AGAIN_BY_SERVER: ReadonlySet<string> = new Set(["DASHBOARD_READ_FAILED", "INTERNAL_FAILURE", "DASHBOARD_READ_MODEL_UNAVAILABLE",
+  "DATABASE_WRITER_UNAVAILABLE", "STORAGE_SNAPSHOT_CHANGED", "PROJECTION_DEGRADED"]);
+
+function refusedPanelState(error: Extract<RunPanel, { state: "refused" }>["error"], kept: RunLogSnapshot | undefined, refusedAgain: boolean): RunWiringState {
   if (error.code === "LOGS_IDENTITY_REFUSED") return failedState(error, identityRefusalReason(undefined));
   if (error.code === "RUN_LOG_DISPLAY_VALUE_UNMAPPED") return failedState(error, catalogText("RUN_LOG_DISPLAY_VALUE_UNMAPPED"), error.retryable);
   if (error.code === "TARGET_NOT_FOUND") return { ...failedState(error, catalogText("LOGS_READ_FAILED_TITLE")), missing: true };
+  if (kept !== undefined && !refusedAgain && READ_AGAIN_BY_SERVER.has(error.code)) return { state: "loading", snapshot: kept };
   return { ...failedState(error, catalogText("LOGS_READ_FAILED_TITLE"), error.retryable), snapshot: kept };
 }
 
 type StreamedRun = Readonly<{ client: Pick<DashboardClient, "artifactUrl">; authority: RunLogAuthority; row: RowIdentity;
-  panel: RunPanel | undefined; candidate: Extract<RunPanel, { state: "available" }> | undefined; behind: boolean; confirmed: boolean }>;
+  panel: RunPanel | undefined; candidate: Extract<RunPanel, { state: "available" }> | undefined; behind: boolean; confirmed: boolean; refusedAgain: boolean }>;
 
 function checkedPanelState({ client, row, behind }: StreamedRun, panel: NonNullable<StreamedRun["candidate"]>): RunWiringState {
   try {
@@ -60,7 +64,7 @@ function streamedRunState(run: StreamedRun): RunWiringState {
   const checked = candidate === undefined ? undefined : checkedPanelState(run, candidate);
   if (checked !== undefined && panel === candidate) return checked;
   const snapshot = confirmed ? keptRunLogsState(client, authority, row)?.snapshot : checked?.snapshot;
-  if (panel?.state === "refused") return refusedPanelState(panel.error, snapshot);
+  if (panel?.state === "refused") return refusedPanelState(panel.error, snapshot, run.refusedAgain);
   return snapshot === undefined ? { state: "loading" } : { state: "loading", snapshot };
 }
 
@@ -73,8 +77,9 @@ function useStreamedRun(client: DashboardClient, row: LogSelection["row"], bindi
   const candidate = panel?.state === "available" ? panel : rows?.uncheckedPanel(runId);
   const behind = candidate !== undefined && rows?.deliveredBehindRow(candidate) === true;
   const confirmed = panel?.state === "available" || rows?.logsConfirmed(runId) === true;
-  const value = useMemo(() => streamedRunState({ client, authority, row: { runId, attempt, traceId, workflowId, rowRevision }, panel, candidate, behind, confirmed }),
-    [client, authority, runId, attempt, traceId, workflowId, rowRevision, panel, candidate, behind, confirmed]);
+  const refusedAgain = panel !== undefined && rows?.refusedAgain(panel) === true;
+  const value = useMemo(() => streamedRunState({ client, authority, row: { runId, attempt, traceId, workflowId, rowRevision }, panel, candidate, behind, confirmed, refusedAgain }),
+    [client, authority, runId, attempt, traceId, workflowId, rowRevision, panel, candidate, behind, confirmed, refusedAgain]);
   useEffect(() => {
     if (value.snapshot === undefined || candidate === undefined) return;
     keepRunLogs(client, authority, value.snapshot);
@@ -98,7 +103,6 @@ function useMountedRowWait(): Pick<RunCommandSession, "mounted" | "rowWait"> {
       mounted.current = false;
       rowWait.stop();
     };
-
   }, [rowWait]);
   return useMemo(() => ({ mounted, rowWait }), [rowWait]);
 }

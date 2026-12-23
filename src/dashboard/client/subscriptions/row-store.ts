@@ -13,6 +13,7 @@ type HeldNotificationList = Readonly<{ rows?: readonly NotificationWire[]; unava
 export interface RowStore {
   runPanel(runId: string): RunPanel | undefined;
   deliveredBehindRow(panel: RunPanel): boolean;
+  refusedAgain(panel: RunPanel): boolean;
   logsConfirmed(runId: string): boolean;
   uncheckedPanel(runId: string): AvailablePanel | undefined;
   confirmLogs(runId: string, panel: AvailablePanel): void;
@@ -37,6 +38,7 @@ type AvailablePanel = Extract<RunPanel, { state: "available" }>;
 type RowRevision = ((runId: string) => number | undefined) | undefined;
 interface RowStoreState extends PanelNotes {
   readonly panels: Map<string, RunPanel>;
+  readonly refusedAgain: WeakSet<RunPanel>;
   readonly unconfirmedRuns: Set<string>;
   readonly listeners: Set<() => void>;
   openRun: string | undefined;
@@ -65,6 +67,7 @@ function applyPanelRow(state: RowStoreState, row: Extract<StreamRow, { model: "r
   }
   const revision = rowRevision?.(row.key);
   if (row.value.state === "available" && revision !== undefined && row.value.detail.rowRevision < revision) state.behind.add(row.value);
+  if (row.value.state === "refused" && state.panelBase?.state === "refused") state.refusedAgain.add(row.value);
   state.panelBase = row.value;
   const panel = withCommittedNotes(state, row.value);
   state.panels.set(row.key, panel);
@@ -150,12 +153,13 @@ function openRun(state: RowStoreState, runId: string | undefined): void {
 
 export function createRowStore(unconfirmedRuns = new Set<string>()): RowStoreWriter {
   const state: RowStoreState = {
-    unconfirmedRuns, panels: new Map(), committedNotes: new Map(), behind: new WeakSet(), listeners: new Set(),
+    unconfirmedRuns, panels: new Map(), committedNotes: new Map(), behind: new WeakSet(), refusedAgain: new WeakSet(), listeners: new Set(),
     openRun: undefined, panelBase: undefined, unchecked: undefined, status: undefined, inbox: undefined, settings: undefined, assistant: undefined,
   };
   return {
     runPanel: (runId) => state.panels.get(runId),
     deliveredBehindRow: (panel) => state.behind.has(panel),
+    refusedAgain: (panel) => state.refusedAgain.has(panel),
     logsConfirmed: runId => !state.unconfirmedRuns.has(runId),
     uncheckedPanel: runId => runId === state.openRun && state.unconfirmedRuns.has(runId) ? state.unchecked : undefined,
     confirmLogs: (runId, panel) => { if (runId === state.openRun && state.unchecked === panel) state.unconfirmedRuns.delete(runId); },

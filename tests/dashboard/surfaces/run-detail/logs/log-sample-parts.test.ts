@@ -4,7 +4,7 @@ import { createElement, type ComponentProps, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, it } from "vitest";
 import { TooltipProvider } from "../../../../../src/dashboard/ds/ui.js";
-import { LogNotices, RunNotices } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-sample-parts.js";
+import { LogNotices, LogsNotLoaded, RunNotices } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-sample-parts.js";
 
 function draw(notice: ReactElement): HTMLElement {
   const host = document.createElement("div");
@@ -38,8 +38,8 @@ describe("LogNotices", () => {
     assert.equal(row({}).childElementCount, 0);
   });
 
-  it("announces a failed refresh in four words, centered and without a button", () => {
-    const host = row({ refreshFailed: true });
+  it("announces logs that did not load in four words, centered and without a button", () => {
+    const host = draw(createElement(LogsNotLoaded));
     const alert = host.querySelector('[role="alert"]');
     assert.equal(alert?.textContent, "Could not load logs");
     assert.match(alert?.className ?? "", /\bmx-auto\b/u);
@@ -62,11 +62,5 @@ describe("LogNotices", () => {
     const host = row({ unconfirmed: { replaying: true } });
     assert.equal(host.textContent, "Pending");
     assert.equal(host.querySelectorAll("button").length, 0);
-  });
-
-  it("puts an unconfirmed answer on its own line before the failed refresh", () => {
-    const host = row({ unconfirmed: { feedback: "Not confirmed yet.", replay }, refreshFailed: true });
-    assert.deepEqual([...host.firstElementChild?.children ?? []].map(notice => notice.textContent),
-      ["Not confirmed yet.Replay exact decision", "Could not load logs"]);
   });
 });

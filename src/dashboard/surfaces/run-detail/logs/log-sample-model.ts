@@ -116,11 +116,12 @@ function cancelRunOf(row: Row, writable: boolean, onAction: DashboardActionHandl
 }
 
 export function useFailedRefresh(runId: string, { state, snapshot }: Pick<RunResource, "state" | "snapshot">): boolean {
-  const [failedRun, setFailedRun] = useState(state === "failed" ? runId : undefined);
-  const kept = state === "loading" && failedRun === runId;
-  const next = state === "failed" || kept ? runId : undefined;
-  if (next !== failedRun) setFailedRun(next);
-  return next !== undefined && snapshot !== undefined;
+  const [failed, setFailed] = useState(state === "failed" ? { runId, snapshot } : undefined);
+  const same = failed?.runId === runId && failed.snapshot === snapshot;
+  const unread = state === "failed" || state === "loading" && same;
+  if (unread && !same) setFailed({ runId, snapshot });
+  if (!unread && failed !== undefined) setFailed(undefined);
+  return unread && snapshot !== undefined;
 }
 
 export function useRunCommands({ selection, resource, binding, onAction, steps }: {

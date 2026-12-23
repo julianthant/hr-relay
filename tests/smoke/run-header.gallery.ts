@@ -2,7 +2,8 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 
 const WIDTHS = [1024, 1280, 1440] as const;
-const STATES = ["refreshing", "refresh-failed", "refresh-retrying", "evidence-missing", "unconfirmed", "replaying", "all-notices"] as const;
+const STATES = ["refreshing", "refresh-failed", "refresh-retrying", "evidence-missing", "unconfirmed", "replaying", "refresh-failed-unconfirmed", "all-notices"] as const;
+const NOTICES = [["refresh-failed-unconfirmed", "Could not load logs"], ["all-notices", "Decision details unavailable"], ["all-notices", "Not confirmed yet."]] as const;
 const CONTROLS = ["Back to Emergency Contact batch", "Pause Alex Morgan", "Stop Alex Morgan", "Search logs", "More actions"] as const;
 
 async function controlsAt(page: Page) {
@@ -28,48 +29,48 @@ for (const width of WIDTHS) {
 
   test(`every notice reads without hovering at ${width}`, async ({ mount, page }) => {
     await page.setViewportSize({ width, height: 720 });
-    await mount("run-panel/member/all-notices");
-    for (const words of ["Could not load logs", "Decision details unavailable", "Not confirmed yet."]) {
+    for (const [state, words] of NOTICES) {
+      await mount(`run-panel/member/${state}`);
       const notice = page.getByText(words, { exact: true });
       await expect(notice).toBeInViewport({ ratio: 1 });
       expect(await notice.evaluate(node => node.scrollWidth <= node.clientWidth || getComputedStyle(node).display === "inline"), words).toBe(true);
     }
   });
 
-  test(`the notices above the log lines share one steady row at ${width}`, async ({ mount, page }) => {
+  test(`logs that could not load show one message and no line or step at ${width}`, async ({ mount, page }) => {
     await page.setViewportSize({ width, height: 720 });
-    const region = page.getByRole("region", { name: "Run logs", exact: true });
-    const top = async (state: string) => {
-      await mount(`run-panel/member/${state}`);
-      const box = await region.boundingBox();
-      expect(box, state).not.toBeNull();
-      return box!.y;
-    };
-    const quiet = await top("loaded");
-    const failed = await top("refresh-failed");
-    expect(failed - quiet, "one short row").toBeLessThanOrEqual(48);
-    const header = page.locator("header", { has: page.getByRole("heading", { name: "Alex Morgan" }) });
-    expect((await header.boundingBox())?.height, "the header stays one line").toBeLessThanOrEqual(45);
+    const lines = page.locator("[aria-label='Run logs']");
+    const steps = page.locator("nav[aria-label='Run timeline']");
+    const height = () => lines.evaluate(node => node.getBoundingClientRect().height);
     const notice = page.getByRole("alert").filter({ hasText: "Could not load logs" });
-    const [alone, logs] = [await notice.boundingBox(), await region.boundingBox()];
-    expect(Math.abs(alone!.x + alone!.width / 2 - logs!.x - logs!.width / 2), "centered over the log lines").toBeLessThanOrEqual(1);
-    await top("all-notices");
+    await mount("run-panel/member/loaded");
+    const [header, panel, reading] = [page.locator("header", { has: page.getByRole("heading", { name: "Alex Morgan" }) }), await lines.boundingBox(), await height()];
+    await mount("run-panel/member/refresh-failed");
+    await expect(notice).toBeInViewport({ ratio: 1 });
+    await expect(lines).toBeHidden();
+    await expect(steps).toBeHidden();
+    await expect(page.getByRole("button", { name: "Jump to latest", exact: true })).toBeHidden();
+    expect((await header.boundingBox())?.height, "the header stays one line").toBeLessThanOrEqual(45);
+    const alone = await notice.boundingBox();
+    expect(Math.abs(alone!.x + alone!.width / 2 - panel!.x - panel!.width / 2), "centered in the log area").toBeLessThanOrEqual(1);
+    expect(await height(), "the hidden lines keep their size, so the reading position holds").toBe(reading);
+    await mount("run-panel/member/refresh-retrying");
+    expect(await notice.boundingBox(), "Relay reads the logs again").toEqual(alone);
+    await mount("run-panel/member/refresh-failed-unconfirmed");
     const replay = page.getByRole("button", { name: "Replay exact decision", exact: true });
-    await region.evaluate(node => { node.scrollTop = node.scrollHeight; });
     await expect(replay).toBeInViewport({ ratio: 1 });
+    await expect(lines).toBeHidden();
     const [answer, below] = [await replay.boundingBox(), await notice.boundingBox()];
-    expect(below!.y, "two lines, never side by side").toBeGreaterThanOrEqual(answer!.y + answer!.height);
+    expect(below!.y, "the message stands under the unconfirmed answer").toBeGreaterThanOrEqual(answer!.y + answer!.height);
+    await mount("run-panel/logs/load-failed");
+    const never = await notice.boundingBox();
+    await mount("run-panel/logs/refresh-failed");
+    expect(await notice.boundingBox(), "the same place as logs that never loaded").toEqual(never);
   });
 
   test(`the log lines hold still while a notice above them is already shown at ${width}`, async ({ mount, page }) => {
     await page.setViewportSize({ width, height: 720 });
     const region = page.getByRole("region", { name: "Run logs", exact: true });
-    const line = region.getByRole("heading").first();
-    await mount("run-panel/member/refresh-failed");
-    const before = [await region.boundingBox(), await line.boundingBox()];
-    await mount("run-panel/member/refresh-retrying");
-    await expect(page.getByText("Could not load logs", { exact: true })).toBeVisible();
-    expect([await region.boundingBox(), await line.boundingBox()], "Relay reads the logs again").toEqual(before);
     await mount("run-panel/member/unconfirmed");
     const row = page.locator("[data-log-notices]");
     const latest = page.getByRole("button", { name: "Jump to latest", exact: true });

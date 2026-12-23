@@ -297,9 +297,12 @@ or "Checked. Still unclear." when it could not tell. A screenshot that cannot be
 of an identity review that offers no answers because of it.
 A run that cannot start says why under its title.
 Decision cards hold the actions for their steps. Opening a decision never approves it.
-The server sends a refused log panel again, so Logs has no Retry button. When a read fails after a good one,
-the loaded lines stay, decisions are off, and the same row says "Could not load logs", centered, until the next good read.
-When no read has succeeded, those words stand centered near the top of the empty log area.
+The server reads a failed log panel again every 5 seconds, so Logs has no Retry button. When one read fails after a good one,
+the loaded lines stay with decisions off. When the next read fails too, or when the server will not read again by itself,
+`LogPanel` covers the timeline strip and the log lines, which come from the same read, and shows only "Could not load logs",
+centered near the top of the log area. The covered `LogFeed` stays mounted, so the next good read brings back the reading
+position and every typed or chosen value. Search and log exports are off while it is covered. An unconfirmed answer keeps its row.
+When no read has succeeded, the first failure shows the same words in the same place.
 
 `LogFeed` displays steps and chronological `fields`, `click`, `note`, and `decision` entries.
 A field has `id`, `time`, `kind` (`read`, `fill`, or `compute`), `label`, and `value`.

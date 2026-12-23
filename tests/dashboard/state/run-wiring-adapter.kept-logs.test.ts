@@ -25,9 +25,15 @@ const prepareGate = mountedGateHarness(mount);
 const servedRun = clientFor(path => path.endsWith("/logs") ? { section: "logs", payload: page() } : detail());
 const readFailure = () => refused("DASHBOARD_READ_FAILED", true);
 const alerts = () => [...document.querySelectorAll('[role="alert"]')].map(alert => alert.textContent);
-const shows = (text: string) => spokenText(document.body).includes(text);
+function shows(text: string): boolean | "covered" {
+  const covered = [...document.querySelectorAll(".invisible")].map(layer => spokenText(layer));
+  const whole = spokenText(document.body);
+  if (!whole.includes(text)) return false;
+  return covered.reduce((rest, layer) => rest.replace(layer, ""), whole).includes(text) || "covered";
+}
+const failures = () => [readFailure(), readFailure()];
 const shownLogs = () => [alerts(), shows("Authoritative note 0")];
-const REFRESH_FAILED = [["Could not load logs"], true];
+const REFRESH_FAILED = [["Could not load logs"], "covered"];
 const LOAD_FAILED = [["Could not load logs"], false];
 
 const FINAL_REFUSALS = [
@@ -78,7 +84,7 @@ async function loadedLogs() {
 async function recovers({ serve }: Awaited<ReturnType<typeof loadedLogs>>) {
   await serve(undefined);
   assert.deepEqual(shownLogs(), [[], true]);
-  await serve(readFailure());
+  await serve(...failures());
   assert.deepEqual(shownLogs(), REFRESH_FAILED);
 }
 
@@ -121,13 +127,13 @@ describe("logs kept after a failed refresh", () => {
   });
   it("keeps the logs through failed refreshes, another run and back", async () => {
     const h = await loadedLogs();
-    await h.serve(readFailure());
+    await h.serve(...failures());
     assert.deepEqual(shownLogs(), REFRESH_FAILED);
     await h.openRun(OTHER);
     assert.deepEqual(shownLogs(), [[], false]);
     await h.openRun(RUN);
     assert.deepEqual([shownLogs(), shows("Refreshing")], [[[], true], true]);
-    await h.serve(readFailure());
+    await h.serve(...failures());
     assert.deepEqual(shownLogs(), REFRESH_FAILED);
   });
   it.each(["while Logs is closed", "in one update"])("keeps the good read after a refusal, never the logs before it, %s", async when => {
@@ -142,8 +148,8 @@ describe("logs kept after a failed refresh", () => {
       await h.update(() => undefined, 2);
     } else await h.update(both, 2);
     assert.deepEqual([shownLogs(), shows("Second read"), shows("Refreshing")], [[[], false], true, true]);
-    await h.serve(readFailure());
-    assert.deepEqual([shownLogs(), shows("Second read")], [[["Could not load logs"], false], true]);
+    await h.serve(...failures());
+    assert.deepEqual([shownLogs(), shows("Second read")], [[["Could not load logs"], false], "covered"]);
   });
   it.each([
     ["shown", "a note that fails the check", undefined, LOAD_FAILED],
@@ -155,11 +161,11 @@ describe("logs kept after a failed refresh", () => {
   ] as const)("checks the logs a new note makes, %s, for %s, before a failure", async (when, _note, spanPath, expected) => {
     const h = await loadedLogs();
     await h.serve(openPanel());
-    await h.serve(readFailure());
+    await h.serve(...failures());
     assert.deepEqual(shownLogs(), REFRESH_FAILED);
     await h.serve(openPanel());
     const note = () => h.rows.applyRunNotes(runNotes(spanPath));
-    const failure = () => { void serveRows(h.rows, servedRun, RUN, readFailure()); };
+    const failure = () => { for (const failed of failures()) void serveRows(h.rows, servedRun, RUN, failed); };
     if (when === "while Logs is closed") await h.closeLogs();
     if (when === "in one update") {
       await h.update(() => {
@@ -172,7 +178,7 @@ describe("logs kept after a failed refresh", () => {
       await act(async () => failure());
     }
     await h.openLogs();
-    assert.deepEqual([shownLogs(), shows("Authoritative note 1")], [expected, spanPath !== undefined]);
+    assert.deepEqual([shownLogs(), shows("Authoritative note 1")], [expected, spanPath !== undefined && "covered"]);
   });
   it("stays loaded through every good note, and keeps them all after a failure", async () => {
     const h = commandBindingFixture();
@@ -197,7 +203,7 @@ describe("logs kept after a failed refresh", () => {
     }
     assert.deepEqual([...new Set(states)], ["loaded"]);
     assert.equal(current?.snapshot?.logs.rows?.length, 4);
-    await act(() => serveRows(rows, client, RUN, readFailure()));
+    for (const failed of failures()) await act(() => serveRows(rows, client, RUN, failed));
     assert.deepEqual([current?.state, current?.snapshot?.logs.rows?.length], ["failed", 4]);
   });
   it("hides refused logs after the day changes", async () => {
@@ -223,7 +229,7 @@ describe("logs kept after a failed refresh", () => {
     const seen = () => [current?.state, current?.snapshot?.logs.rows?.length];
     const root = await mount(onDay("2026-08-03"));
     await serve();
-    await serve(readFailure());
+    for (const failed of failures()) await serve(failed);
     assert.deepEqual(seen(), ["failed", 1]);
     await serve(refused("LOGS_IDENTITY_REFUSED", false));
     await act(async () => root.render(onDay("2026-08-04")));
@@ -250,16 +256,16 @@ describe("logs kept after a failed refresh", () => {
     await serveRows(rows, servedRun, RUN);
     const root = await mount(createElement(Probe, { selected: same, binding: h.binding }));
     assert.equal(typeof current?.onDecision, "function");
-    await act(() => serveRows(rows, client, RUN, readFailure()));
+    for (const failed of failures()) await act(() => serveRows(rows, client, RUN, failed));
     assert.deepEqual([current?.state, current?.snapshot?.logs.rows?.length, current?.onDecision], ["failed", 1, undefined]);
     if (other === "run") await act(() => serveRows(rows, client, OTHER, readFailure()));
     await act(async () => root.render(createElement(Probe, { selected: changed[other], binding: nextBinding })));
     assert.deepEqual([current?.state, current?.snapshot], ["failed", undefined]);
   });
   it.each([
-    ["pending", () => new Promise<never>(() => undefined), "Pending", 0],
-    ["unclear", () => Promise.reject(new Error("reply lost")), "Not confirmed yet.", 1],
-  ] as const)("marks old logs beside a %s answer", async (_name, executeCommand, text, replays) => {
+    ["pending", () => new Promise<never>(() => undefined), "Pending", 0, "covered"],
+    ["unclear", () => Promise.reject(new Error("reply lost")), "Not confirmed yet.", 1, true],
+  ] as const)("says the logs did not load beside a %s answer", async (_name, executeCommand, text, replays, kept) => {
     const { gate, selected, bind } = prepareGate("ONE_CLICK");
     const { client, binding, serve, panel } = bind({ executeCommand });
     const button = (label: string) => [...document.querySelectorAll("button")].filter(control => control.textContent === label);
@@ -270,10 +276,10 @@ describe("logs kept after a failed refresh", () => {
     await act(async () => approve.click());
     const answered = () => [alerts(), shows(text), button("Replay exact decision").length];
     assert.deepEqual(answered(), [[], true, replays]);
-    await act(() => serveRows(binding.authority.dayState.rows, client, RUN, readFailure()));
-    assert.deepEqual(answered(), [["Could not load logs"], true, replays]);
+    for (const failed of failures()) await act(() => serveRows(binding.authority.dayState.rows, client, RUN, failed));
+    assert.deepEqual(answered(), [["Could not load logs"], kept, replays]);
   });
-  it("holds an unclear answer once, above the log lines, and keeps it there after a failed refresh", async () => {
+  it("holds an unclear answer once, above the log lines, and keeps it when the logs cannot be read", async () => {
     const { gate, selected, bind } = prepareGate("ONE_CLICK");
     const sent: unknown[] = [];
     const { client, binding, serve, panel } = bind({ executeCommand: envelope => {
@@ -292,8 +298,9 @@ describe("logs kept after a failed refresh", () => {
     assert.ok(row()?.previousElementSibling?.matches("nav[aria-label='Run timeline']"));
     assert.ok(row()?.nextElementSibling?.querySelector("[aria-label='Run logs']"));
     const answer = row()?.firstElementChild;
-    await act(() => serveRows(binding.authority.dayState.rows, client, RUN, readFailure()));
-    assert.deepEqual([...row()?.children ?? []].map(notice => notice.textContent), ["Not confirmed yet.Replay exact decision", "Could not load logs"]);
+    for (const failed of failures()) await act(() => serveRows(binding.authority.dayState.rows, client, RUN, failed));
+    assert.deepEqual(said(), ["Not confirmed yet.Replay exact decision", 1, 0]);
+    assert.equal(row()?.nextElementSibling?.textContent, "Could not load logs");
     assert.ok(row()?.firstElementChild === answer);
     const replay = row()?.querySelector("button");
     assert.ok(replay);
@@ -343,8 +350,8 @@ describe("logs kept after a failed refresh", () => {
     await serveRows(rows, emptyRun, RUN);
     await mount(bound(emptyRun, h.binding, selection()));
     assert.deepEqual(empty(), [[], true]);
-    await act(() => serveRows(rows, emptyRun, RUN, readFailure()));
-    assert.deepEqual(empty(), [["Could not load logs"], false]);
+    for (const failed of failures()) await act(() => serveRows(rows, emptyRun, RUN, failed));
+    assert.deepEqual(empty(), [["Could not load logs"], "covered"]);
     await act(() => serveRows(rows, emptyRun, RUN));
     assert.deepEqual(empty(), [[], true]);
   });
@@ -354,16 +361,16 @@ describe("logs kept after a failed refresh", () => {
     assert.ok(logs);
     logs.scrollTop = 120;
     const header = document.querySelector("header")?.textContent;
-    await h.serve(readFailure());
+    await h.serve(...failures());
     const [alert] = document.querySelectorAll('[role="alert"]');
     await h.serve(readFailure());
     assert.deepEqual([...document.querySelectorAll('[role="alert"]')].map(shown => shown === alert), [true]);
-    assert.ok(alert.closest("[data-log-notices]"));
+    assert.ok(alert.closest("[data-log-cover]"));
     assert.equal(document.querySelector("header")?.textContent, header);
     assert.ok(document.querySelector("[aria-label='Run logs']") === logs);
     assert.equal(logs.scrollTop, 120);
     await h.serve(undefined);
-    assert.ok(document.querySelector("[data-log-notices]") === null);
+    assert.ok(document.querySelector("[data-log-cover]") === null);
     assert.equal(logs.scrollTop, 120);
   });
   it("reports a linked step as gone only from loaded logs, never from old ones", async () => {
@@ -374,7 +381,7 @@ describe("logs kept after a failed refresh", () => {
       children: createElement(LogSample, { key: initialStepId, selection: selection(), initialStepId }) }) });
     await serveRows(rows, servedRun, RUN);
     const root = await mount(linked());
-    await act(() => serveRows(rows, client, RUN, readFailure()));
+    for (const failed of failures()) await act(() => serveRows(rows, client, RUN, failed));
     await act(async () => root.render(linked("later-failure")));
     assert.deepEqual(shownLogs(), REFRESH_FAILED);
     await act(() => serveRows(rows, servedRun, RUN));
