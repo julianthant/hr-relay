@@ -207,7 +207,7 @@ it.each([1, 40])('reserves existing mappings outside the workflow until explicit
     const names = document.body.querySelector('[role="dialog"][aria-label="Columns"]')?.textContent ?? '';
     assert.match(names, /NotesNotes/u);
     assert.match(names, /roster\.projectCodeProject code/u);
-    assert.ok(panel.querySelector('button[data-mapping-field]') === null, `mapping controls should be absent with ${access} access`);
+    assert.ok(document.body.querySelector('button[data-mapping-field]') === null, `mapping controls should be absent with ${access} access`);
   }
   assert.equal(wiring.adapter.change.mock.calls.length, 0);
 

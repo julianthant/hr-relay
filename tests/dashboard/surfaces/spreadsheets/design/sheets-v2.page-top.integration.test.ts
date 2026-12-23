@@ -196,7 +196,8 @@ it('opens a spreadsheet with formulas for reading only, with one row of controls
   assert.deepEqual(controls(), ['Search this sheet', 'Copy', 'Worksheet', 'Columns 1 of 1']);
   assert.equal(cells()?.querySelector('input, textarea, [contenteditable]') === null, true);
   await click(host.querySelector<HTMLElement>('aside[aria-label="Columns"] h3 button'));
-  assert.equal(host.querySelector('button[data-mapping-field]') === null, true);
+  assert.ok(document.body.querySelector('[role="dialog"][aria-label="Columns"]'));
+  assert.equal(document.body.querySelector('button[data-mapping-field]') === null, true);
   assert.equal(save.mock.calls.length + copyMapping.mock.calls.length, 0);
 });
 

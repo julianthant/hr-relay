@@ -235,6 +235,35 @@ it.each([
   await vi.waitFor(() => assertElementIdentity(document.activeElement, worksheetButton()));
 });
 
+it('closes the columns with Escape, changes nothing and returns focus to their button', async () => {
+  const served = { ...sheetsStoryServer().client };
+  const writes = [
+    vi.spyOn(served, 'workbookLibraryAction'),
+    vi.spyOn(served, 'workbookImport'),
+    vi.spyOn(served, 'workbookCopyMapping'),
+    vi.spyOn(served, 'workbookSave'),
+    vi.spyOn(served, 'workbookClone'),
+  ];
+  await render(served, 'sample');
+  await enterRow();
+  await readyPreview();
+  const columns = host.querySelector<HTMLButtonElement>('aside[aria-label="Columns"] h3 button');
+  assert.ok(columns);
+  const popover = () => document.body.querySelector('[role="dialog"][aria-label="Columns"]');
+  const page = host.textContent;
+  columns.focus();
+  await click(columns);
+  assert.equal(columns.getAttribute('aria-expanded'), 'true');
+  await vi.waitFor(() => assert.equal(popover()?.contains(document.activeElement), true));
+  assert.ok(document.activeElement);
+  await pressEscape(document.activeElement);
+  await vi.waitFor(() => assert.equal(popover() === null, true));
+  await vi.waitFor(() => assertElementIdentity(document.activeElement, columns));
+  assert.equal(columns.getAttribute('aria-expanded'), 'false');
+  assert.equal(host.textContent, page);
+  assert.deepEqual(writes.map(write => write.mock.calls.length), [0, 0, 0, 0, 0]);
+});
+
 it.each(['Enter', ' '])('ignores a held key on the worksheet button ("%s")', async key => {
   await openWorksheets('installed', '');
   const press = async (repeat: boolean) => {
