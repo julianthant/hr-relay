@@ -35,6 +35,8 @@ function storedRows(path: string) {
   return {
     runs: () => read("SELECT id, state, outcome FROM runs ORDER BY rowid")
       .map(row => ({ runId: String(row.id), state: String(row.state), outcome: row.outcome === null ? null : String(row.outcome) })),
+    failures: () => read("SELECT run_id, code, json_extract(payload_json, '$.nodeId') AS node, json_extract(payload_json, '$.summary') AS summary FROM run_failures ORDER BY rowid")
+      .map(row => ({ runId: String(row.run_id), code: String(row.code), nodeId: String(row.node), summary: String(row.summary) })),
     gateAnswers: (runId: string) => read("SELECT gate_id, payload_json FROM gate_results WHERE run_id = ? ORDER BY rowid", runId)
       .map(row => ({ gateId: String(row.gate_id), answer: GateResultRecordSchema.parse(JSON.parse(String(row.payload_json))).result.value })),
     writeIntents: () => read("SELECT id FROM write_intents").length,

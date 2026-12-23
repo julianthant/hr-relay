@@ -69,7 +69,7 @@ export function createRunJourneyWorld() {
   async function open() {
     const dashboard = await startDashboardJourneyProcess(cleanups);
     const { origin } = dashboard;
-    const diagnostics = () => JSON.stringify({ screen: document.body.textContent, runs: dashboard.stored.runs(), output: dashboard.output().slice(-6_000) });
+    const diagnostics = () => JSON.stringify({ screen: document.body.textContent, runs: dashboard.stored.runs(), failures: dashboard.stored.failures(), output: dashboard.output().slice(-6_000) });
     const waitFor = <T>(read: () => T | undefined | null, what: string) => seen(read, what, diagnostics);
     const press = async (scope: () => ParentNode | null, name: RegExp) => {
       const button = await waitFor(() => enabledButton(scope(), name), `an enabled ${String(name)} button`);
@@ -87,7 +87,10 @@ export function createRunJourneyWorld() {
     return { ...dashboard, waitFor, press, choose, type,
       start: (workflowId: string, submission: Readonly<Record<string, unknown>>, options: StartOptions = {}) => startRun(origin, workflowId, submission, options),
       waitingOnAnswer: (runId: string) => waitFor(() => dashboard.stored.runs().find(run => run.runId === runId && run.state === "parked-gate"), `run ${runId} to wait for an answer`),
-      settled: (runId: string) => waitFor(() => dashboard.stored.runs().find(run => run.runId === runId && run.state === "terminal"), `run ${runId} to settle`),
+      async ends(runId: string, outcome: string) {
+        const run = await waitFor(() => dashboard.stored.runs().find(stored => stored.runId === runId && stored.state === "terminal"), `run ${runId} to end`);
+        assert.equal(run.outcome, outcome, diagnostics());
+      },
       async show(runId: string) {
         await screen.dispose();
         window.history.replaceState(null, "", `/?day=${systemClock.todayLocal()}&run=${runId}`);

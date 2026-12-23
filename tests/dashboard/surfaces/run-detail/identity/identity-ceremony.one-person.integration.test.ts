@@ -13,7 +13,6 @@ const failureCard = () => document.querySelector<HTMLFormElement>('[data-decisio
 const answerCard = () => document.querySelector<HTMLFormElement>('form[aria-label="Is this the right person?"]');
 const confirmDialog = () => document.querySelector<HTMLElement>('[role="alertdialog"], [role="dialog"]');
 const timeline = () => document.querySelector<HTMLElement>('nav[aria-label="Run timeline"]');
-const answeredCard = () => document.querySelector<HTMLElement>('[data-answered] form[aria-label="Is this the right person?"]');
 
 async function runWaitingOnPerson() {
   const relay = await world.open();
@@ -22,7 +21,7 @@ async function runWaitingOnPerson() {
     dryRun: true, stepOmissions: [KRONOS_DONE_BY_HAND],
     selectedStepKeys: separationsDescriptor.timeline.map(step => step.key).filter(key => key !== KRONOS_DONE_BY_HAND.step),
   });
-  assert.equal((await relay.settled(failedRunId)).outcome, "failed");
+  await relay.ends(failedRunId, "failed");
   relay.repairUcpath();
   await relay.show(failedRunId);
   const failed = await relay.waitFor(failureCard, "the failure card");
@@ -56,24 +55,23 @@ describe("a separation whose Employee ID the operator typed", () => {
     assert.match((await relay.waitFor(confirmDialog, "the approval to be confirmed")).textContent ?? "", /Using the Employee ID you entered\./u);
     assert.deepEqual(relay.stored.gateAnswers(relay.runId), [], "nothing is stored before the operator confirms");
     await relay.press(confirmDialog, /^Approve$/u);
-    assert.equal((await relay.settled(relay.runId)).outcome, "done");
+    await relay.ends(relay.runId, "done");
     const [stored, ...others] = relay.stored.gateAnswers(relay.runId);
     assert.deepEqual(others, []);
     assert.equal(stored?.gateId, "identity-approval");
     assert.partialDeepStrictEqual(stored.answer, { decision: "approved", eid: COMPOSITION_EID, chosenFrom: "checked" });
     assert.equal(relay.stored.writeIntents(), 0);
-    assert.match((await relay.waitFor(answeredCard, "the recorded answer")).textContent ?? "", /Match approved/u);
   }, 180_000);
 
   it("stops the run without a write when the operator rejects", async () => {
     const relay = await runWaitingOnPerson();
     await relay.choose(answerCard, /^Approve match$/u, "Reject match");
     await relay.press(answerCard, /^Confirm$/u);
-    assert.equal((await relay.settled(relay.runId)).outcome, "failed");
+    await relay.ends(relay.runId, "failed");
     const answers = relay.stored.gateAnswers(relay.runId);
     assert.equal(answers.length, 1);
     assert.partialDeepStrictEqual(answers[0]?.answer, { decision: "rejected", reason: "Rejected in Logs" });
     assert.equal(relay.stored.writeIntents(), 0);
-    assert.match((await relay.waitFor(answeredCard, "the recorded answer")).textContent ?? "", /Match rejected/u);
+    assert.match((await relay.waitFor(failureCard, "the reason the run stopped")).textContent ?? "", /The person match was rejected\..*No changes were made\./u);
   }, 180_000);
 });

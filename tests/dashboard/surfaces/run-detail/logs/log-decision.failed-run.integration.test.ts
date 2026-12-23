@@ -15,7 +15,7 @@ it("shows why a run failed and what it was doing, then Retry step starts a run t
   const relay = await world.open();
   relay.breakUcpath();
   const failedRunId = await relay.start("person-lookup", { ...START_DIALOG_DEFAULTS, emplId: EXECUTOR_EID });
-  assert.equal((await relay.settled(failedRunId)).outcome, "failed");
+  await relay.ends(failedRunId, "failed");
 
   await relay.show(failedRunId);
   const card = await relay.waitFor(failureCard, "the failure card");
@@ -36,7 +36,7 @@ it("shows why a run failed and what it was doing, then Retry step starts a run t
   assert.deepEqual(relay.stored.runs().map(run => run.runId), [failedRunId], "Retry step starts nothing before the operator confirms");
   await relay.press(rerunDialog, /^Start (?:live )?run$/u);
   const retry = await relay.waitFor(() => relay.stored.runs().find(run => run.runId !== failedRunId), "the retried run");
-  assert.equal((await relay.settled(retry.runId)).outcome, "done");
+  await relay.ends(retry.runId, "done");
   assert.deepEqual(relay.stored.runs().map(run => run.outcome), ["failed", "done"]);
   assert.equal(relay.stored.writeIntents(), 0);
 }, 180_000);
