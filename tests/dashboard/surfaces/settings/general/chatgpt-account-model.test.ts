@@ -56,7 +56,7 @@ describe("General ChatGPT account", () => {
     assert.equal(identity.state, "connected");
     if (identity.state !== "connected") throw new Error("preview-account-not-connected");
     assert.equal(identity.planUsage, "disabled");
-    assert.match(host?.textContent ?? "", /ChatGPT plan access not enabled/u);
+    assert.match(host?.textContent ?? "", /No plan access/u);
     assert.equal(host?.querySelector(`a[href="${CHATGPT_USAGE_URL}"]`) === null, true);
     await click("Connect");
     assert.equal(document.querySelector('[role="dialog"]') === null, true);
