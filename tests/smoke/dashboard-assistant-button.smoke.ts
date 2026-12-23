@@ -52,3 +52,19 @@ test("the assistant button rests above the Sessions console and stays inside a s
   expect(small.x + small.width).toBeLessThanOrEqual(800);
   expect(small.y + small.height).toBeLessThanOrEqual(500);
 });
+
+test("the assistant button keeps its place on Spreadsheets, clear of the last row, and stays off the rest of Settings", async ({ dashboard, page }) => {
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await dashboard.open();
+  const corner = await boxOf(page, LAUNCHER);
+  await dashboard.openDataPage("Spreadsheets");
+  await expect(page.locator(LAUNCHER)).toBeVisible();
+  expect(await boxOf(page, LAUNCHER)).toEqual(corner);
+  const lastRow = page.locator(".sv2-row").last();
+  await page.locator(".settings-content").evaluate(content => { content.scrollTop = content.scrollHeight; });
+  const row = await lastRow.boundingBox();
+  if (row === null) throw new Error("the last spreadsheet is not drawn");
+  expect(row.y + row.height).toBeLessThanOrEqual(corner.y);
+  await dashboard.openDataPage("General");
+  await expect(page.locator(LAUNCHER)).toHaveCount(0);
+});

@@ -53,13 +53,13 @@ function WorkspaceColumns({ workspace }: { workspace: Workspace }) {
         <WorkspaceQueueColumn workspace={workspace} />
         <WorkspaceLogColumn workspace={workspace} />
       </div>
-      <AssistantLauncher />
     </div>
   </div>;
 }
 
 export function WorkspaceMain({ workspace, input }: { workspace: Workspace; input: WorkspaceInput }) {
-  const { route, setRoute, pageCovered, sessionsOpen, setSessionsOpen } = workspace;
+  const { route, setRoute, takeover, pageCovered, sessionsOpen, setSessionsOpen } = workspace;
+  const assistantOffered = takeover === "none" || takeover === "settings" && route.settings === "spreadsheets";
   return <main id={DASHBOARD_MAIN_REGION_ID} tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col">
     <DashboardPageBoundary resetKey={JSON.stringify(route)} onRecover={() => setRoute({ start: false }, "replace")}>
       {input.profile.deletionNotice}
@@ -70,6 +70,7 @@ export function WorkspaceMain({ workspace, input }: { workspace: Workspace; inpu
             <WorkspaceFeedback workspace={workspace} />
             <WorkspaceColumns workspace={workspace} />
           </DashboardTakeovers>
+          {assistantOffered && <AssistantLauncher />}
           {!pageCovered && <SessionPanel open={sessionsOpen} onOpenChange={setSessionsOpen} />}
         </div>
       </div>
