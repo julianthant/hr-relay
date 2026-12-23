@@ -54,6 +54,8 @@ export interface AssistantScenario {
     fullAccess?: boolean;
     revokeAtEffect?: boolean;
     failLookup?: string;
+    duringLookup?(chat: Pick<Conversation, "service" | "conversationId" | "signal">): Promise<void>;
+    afterReply?(chat: Pick<Conversation, "service" | "conversationId">): Promise<void>;
     unknownStart?: boolean;
     advanceEpoch?: boolean;
     stopDryRun?: boolean;
@@ -139,12 +141,14 @@ async function sendTurn(state: State, chat: Conversation, provider: Provider, tu
   const view = await service.conversation(conversationId);
   assert.ok(view);
   prepareTurn(state, turn);
+  state.controls.duringLookup = turn.duringLookup?.bind(turn, chat);
   const { attachmentIds, firstRequest } = await stageAttachments(chat, turn, provider);
   const request = {
     expectedRevision: view.revision, messageId: randomUUID(), message: turn.message, approvalMode: turn.approvalMode,
     ...(attachmentIds.length === 0 ? {} : { attachments: attachmentIds }), ...(turn.attachmentsLeftOut && { attachmentsLeftOut: true as const }),
   };
   const envelope = AssistantM1RespondEnvelopeSchema.parse(await respond(request));
+  await turn.afterReply?.(chat);
   if (turn.repeatSend) {
     const effects = proposals.submitted.length;
     assert.equal((await respond(request)).kind, "delivery");

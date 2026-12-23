@@ -76,7 +76,7 @@ export async function scenarioState(scenario: AssistantScenario, world: ReturnTy
       source: "settings-surface", target: { expectedRevision: settings.database.authority.settingsCurrent.get()?.revision ?? 1 },
       payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch } }).state, "applied");
   };
-  const controls: { revokeAtEffect: boolean; unknownStart: boolean; stopDryRun: boolean; failLookup?: string;
+  const controls: { revokeAtEffect: boolean; unknownStart: boolean; stopDryRun: boolean; failLookup?: string; duringLookup?: () => Promise<void>;
     refusedPdfDigest?: string; pdfMatches: number; refusePdfOccurrence: number } = {
     revokeAtEffect: false, unknownStart: false, stopDryRun: false, pdfMatches: 0, refusePdfOccurrence: 1,
   };
@@ -116,6 +116,7 @@ function peopleTools({ controls, chainLookups }: State) {
     async invoke(input, context) {
       const { query } = personQuery.parse(input);
       chainLookups.push(query);
+      await controls.duringLookup?.();
       if (query === controls.failLookup) throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
       const person = context.references.issue("P", personRun.envelope.runId, SCENARIO_PERSON.name, { expand: SCENARIO_PERSON.eid, version: personRun.version });
       return { people: [{ person }], more: false, morePeople: false };
