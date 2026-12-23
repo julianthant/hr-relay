@@ -48,7 +48,7 @@ export const LAUNCH_CLEARED: Readonly<Partial<ViewRoute>> = Object.freeze({
   launchRerun: undefined, launchServed: undefined, launchWorkflow: undefined, launchSource: undefined, launchStage: undefined, launchCustomize: undefined,
 });
 export function routeWithWorkflow(route: AppRouteState, workflow: string | undefined): AppRouteState {
-  return !workflow || route.view?.workflow !== undefined ? route : { ...route, view: { ...route.view, workflow } };
+  return !workflow || route.viewInvalid || route.view?.workflow !== undefined ? route : { ...route, view: { ...route.view, workflow } };
 }
 export function routeWithoutLaunch(route: AppRouteState): AppRouteState {
   const returning = route.settingsFrom === "run" ? { settings: undefined, settingsTarget: undefined, settingsFrom: undefined } : {};

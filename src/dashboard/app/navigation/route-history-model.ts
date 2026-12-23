@@ -14,9 +14,10 @@ export interface NativeRouteHistory {
   accept(target: RouteHistoryTarget): void;
   restore(target: RouteHistoryTarget, afterRestore: () => void): void;
   replay(target: RouteHistoryTarget): void;
+  showWorkflow(workflow: string | undefined): void;
 }
 
-interface RouteWrite { readonly route: AppRouteState; readonly mode: "push" | "replace" }
+interface RouteWrite { readonly route: AppRouteState; readonly mode: "push" | "replace"; readonly leaving: string | undefined }
 type PendingTraversal =
   | { readonly cursor: number; readonly kind: "restore"; readonly afterRestore: () => void }
   | { readonly cursor: number; readonly kind: "accept"; readonly route: AppRouteState };
@@ -24,23 +25,19 @@ type PendingTraversal =
 const ROUTE_CURSOR_KEY = "hrDashboardRouteCursor";
 const LAUNCH_ERA_KEY = "hrDashboardLaunchEra";
 const LAUNCH_OWNER_KEY = "hrDashboardLaunchOwner";
+const entryValue = (state: unknown, key: string): unknown => typeof state === "object" && state !== null ? Reflect.get(state, key) : undefined;
 
-function launchEraOf(state: unknown): number {
-  if (typeof state !== "object" || state === null) return 0;
-  const era: unknown = Reflect.get(state, LAUNCH_ERA_KEY);
-  return typeof era === "number" && Number.isInteger(era) && era >= 0 ? era : 0;
+function entryCount(state: unknown, key: string): number | undefined {
+  const count = entryValue(state, key);
+  return typeof count === "number" && Number.isInteger(count) && count >= 0 ? count : undefined;
 }
+
+const cursorOf = (state: unknown): number | undefined => entryCount(state, ROUTE_CURSOR_KEY);
+const launchEraOf = (state: unknown): number => entryCount(state, LAUNCH_ERA_KEY) ?? 0;
 
 function launchOwnerOf(state: unknown): string | undefined {
-  if (typeof state !== "object" || state === null) return undefined;
-  const owner: unknown = Reflect.get(state, LAUNCH_OWNER_KEY);
+  const owner = entryValue(state, LAUNCH_OWNER_KEY);
   return typeof owner === "string" ? owner : undefined;
-}
-
-function cursorOf(state: unknown): number | undefined {
-  if (typeof state !== "object" || state === null) return undefined;
-  const cursor: unknown = Reflect.get(state, ROUTE_CURSOR_KEY);
-  return typeof cursor === "number" && Number.isInteger(cursor) && cursor >= 0 ? cursor : undefined;
 }
 
 class RouteHistory {
@@ -50,6 +47,7 @@ class RouteHistory {
   private launchEra = launchEraOf(window.history.state);
   private launchOwner = launchOwnerOf(window.history.state);
   private intent = 0;
+  private workflow: string | undefined;
   private pendingWrite: RouteWrite | undefined;
   private queuedWrite: RouteWrite | undefined;
   private traversal: PendingTraversal | undefined;
@@ -60,15 +58,16 @@ class RouteHistory {
   }
 
   readonly setRoute: RouteSetter = (next, mode = "push") => {
-    const route = typeof next === "function" ? next(this.pendingWrite?.route ?? this.queuedWrite?.route ?? this.accepted) : next;
+    const unwritten = this.pendingWrite ?? this.queuedWrite;
+    const route = typeof next === "function" ? next(unwritten?.route ?? this.accepted) : next;
+    const leaving = unwritten === undefined ? this.workflow : unwritten.leaving;
     this.intent += 1;
     if (this.traversal !== undefined) {
-      this.queuedWrite = { route, mode };
+      this.queuedWrite = { route, mode, leaving };
       return;
     }
     const scheduled = this.pendingWrite !== undefined;
-    if (mode === "push" && this.pendingWrite?.mode === "replace") this.writeHistory(this.pendingWrite);
-    this.pendingWrite = { route, mode: this.pendingWrite?.mode === "push" ? "push" : mode };
+    this.pendingWrite = { route, mode: this.pendingWrite?.mode === "push" ? "push" : mode, leaving };
     if (!scheduled) queueMicrotask(() => {
       const write = this.pendingWrite;
       this.pendingWrite = undefined;
@@ -95,6 +94,7 @@ class RouteHistory {
       }
       this.traverse(delta, { cursor: target.cursor, kind: "accept", route: target.route });
     },
+    showWorkflow: workflow => { this.workflow = workflow; },
   };
 
   readonly claimLaunch = (owner: string): void => {
@@ -115,8 +115,7 @@ class RouteHistory {
   }
 
   private poppedRoute(cursor: number): AppRouteState {
-    const popped = parseRoute(window.location.search), route = routeWithWorkflow(popped, this.accepted.view?.workflow);
-    if (route !== popped) window.history.replaceState(window.history.state, "", `${window.location.pathname}${routeToSearch(route)}`);
+    const route = parseRoute(window.location.search);
     const owner = launchOwnerOf(window.history.state), sameEra = launchEraOf(window.history.state) === this.launchEra;
     if (sameEra && owner === this.launchOwner) return route;
     if (sameEra && owner === undefined) {
@@ -170,7 +169,11 @@ class RouteHistory {
     this.show(route);
   }
 
-  private writeHistory({ route, mode }: RouteWrite): void {
+  private writeHistory({ route: next, mode, leaving }: RouteWrite): void {
+    const leaves = mode === "push" && routeAdvancesHistory(next, window.location.search);
+    const entry = parseRoute(window.location.search), named = leaves ? routeWithWorkflow(entry, leaving) : entry;
+    if (named !== entry) window.history.replaceState(window.history.state, "", `${window.location.pathname}${routeToSearch(named)}`);
+    const route = leaves ? routeWithWorkflow(next, leaving) : next;
     const advances = routeAdvancesHistory(route, window.location.search);
     if (advances || launchEraOf(window.history.state) !== this.launchEra) {
       const push = advances && mode === "push";

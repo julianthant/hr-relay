@@ -11,7 +11,7 @@ import type { WorkspaceInput } from "./workspace-input.js";
 import { useWorkspaceLaunch, useWorkspaceNavigation } from "./workspace-navigation-model.js";
 import { useWorkspaceRows } from "./workspace-rows-model.js";
 import { useWorkspaceCommands } from "./workspace-shell-command-model.js";
-import { useWorkspaceWorkflow } from "./workspace-workflow-model.js";
+import { useWorkflowOnScreen, useWorkspaceWorkflow } from "./workspace-workflow-model.js";
 
 export type WorkspaceBase = ReturnType<typeof useWorkspaceBase>;
 
@@ -22,6 +22,7 @@ export function useWorkspaceBase({ profile, preferences, workflowComposition, bo
   const catalog = useWorkspaceCatalog(boot, workflowComposition);
   const dayView = useWorkspaceDay(epoch, route, catalog);
   const rows = useWorkspaceRows(epoch, route, catalog, dayView);
+  useWorkflowOnScreen(routing.nativeHistory, rows.activeWorkflowId);
   const workflow = useWorkspaceWorkflow({ catalog, dayView, rows, setRoute, toast });
   const launch = useWorkspaceLaunch(routing, epoch, rows.activeWorkflowId, toast);
   const routeRef = useRef(route);

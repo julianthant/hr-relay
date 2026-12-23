@@ -4,7 +4,7 @@ import { act,createElement } from "react";
 import { createRoot,type Root } from "react-dom/client";
 import { afterEach,it,vi } from "vitest";
 import { useRoute,type NativeRouteHistory,type RouteHistoryTarget } from "../../../../src/dashboard/app/navigation/route-history-model.js";
-import { type AppRouteState } from "../../../../src/dashboard/app/navigation/url-state.js";
+import { parseRoute,type AppRouteState } from "../../../../src/dashboard/app/navigation/url-state.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -41,7 +41,7 @@ async function mountHistory() {
       window.dispatchEvent(new PopStateEvent("popstate",{state:{hrDashboardRouteCursor:cursor}}));
     });
   };
-  return {pop,go,navigate:(route: AppRouteState, mode?: "push" | "replace") => navigate?.(route, mode),confirm:() => guarded?.(),target:() => target};
+  return {pop,go,showWorkflow:(workflow: string) => api?.showWorkflow(workflow),navigate:(route: AppRouteState, mode?: "push" | "replace") => navigate?.(route, mode),confirm:() => guarded?.(),target:() => target};
 }
 it("defers a newer door until an in-flight restoration settles and revokes its abandoned guard", async () => {
   const history=await mountHistory();
@@ -83,23 +83,44 @@ it("a newer Back press revokes the guard callback of the earlier one", async () 
   await act(async () => history.confirm());
   assert.deepEqual(history.go.mock.calls,[[1],[2]], "the earlier target is not replayed");
 });
-it("names the entry that is left before it adds the next one", async () => {
+const workflowOf = (search: string) => parseRoute(search).view?.workflow;
+it("names the workflow on screen in the entry that is left and in the next one", async () => {
   const history = await mountHistory();
   const replaced = vi.spyOn(window.history, "replaceState");
-  const pushed = vi.spyOn(window.history, "pushState");
-  await act(async () => {
-    history.navigate({ start: false, view: { workflow: "first" } }, "replace");
-    history.navigate({ start: false, view: { workflow: "second" } });
-  });
-  assert.match(decodeURIComponent(String(replaced.mock.calls.at(-1)?.[2])), /"workflow":"first"/u);
-  assert.equal(pushed.mock.calls.length, 1);
-  assert.match(decodeURIComponent(String(pushed.mock.calls[0]?.[2])), /"workflow":"second"/u);
+  history.showWorkflow("first");
+  await act(async () => history.navigate({ start: false, activity: "" }));
+  assert.equal(replaced.mock.calls.length, 1);
+  assert.equal(workflowOf(String(replaced.mock.calls[0]?.[2]).slice(1)), "first");
+  assert.equal(parseRoute(String(replaced.mock.calls[0]?.[2]).slice(1)).settings, "display");
+  assert.equal(parseRoute(location.search).activity, "");
+  assert.equal(workflowOf(location.search), "first");
 });
-it("keeps the workflow on screen when Back reaches an entry that names none", async () => {
+it("names the entry left with the workflow shown when the choice was made", async () => {
   const history = await mountHistory();
-  await act(async () => history.navigate({ start: false, view: { workflow: "first" } }));
+  const replaced = vi.spyOn(window.history, "replaceState");
+  history.showWorkflow("first");
+  await act(async () => {
+    history.navigate({ start: false, view: { workflow: "second" } });
+    history.showWorkflow("second");
+  });
+  assert.equal(workflowOf(String(replaced.mock.calls[0]?.[2]).slice(1)), "first");
+  assert.equal(workflowOf(location.search), "second");
+});
+it("names the entry that a pending restoration returns to", async () => {
+  const history = await mountHistory();
+  history.showWorkflow("first");
   await history.pop(1, "?day=2026-08-02");
-  assert.equal(history.target()?.route.view?.workflow, "first");
-  assert.equal(new URLSearchParams(location.search).get("day"), "2026-08-02");
-  assert.match(decodeURIComponent(location.search), /"workflow":"first"/u);
+  await act(async () => history.navigate({ start: false, view: { workflow: "second" } }));
+  const replaced = vi.spyOn(window.history, "replaceState");
+  await history.pop(2, "?settings=display");
+  assert.equal(workflowOf(String(replaced.mock.calls.at(-1)?.[2]).slice(1)), "first");
+  assert.equal(workflowOf(location.search), "second");
+});
+it("leaves an unreadable address alone when Back reaches it", async () => {
+  const history = await mountHistory();
+  history.showWorkflow("first");
+  await act(async () => history.navigate({ start: false, activity: "" }));
+  await history.pop(1, "?view=unreadable");
+  assert.equal(history.target()?.route.viewInvalid, true);
+  assert.equal(location.search, "?view=unreadable");
 });

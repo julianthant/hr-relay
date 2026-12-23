@@ -1,12 +1,14 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useLayoutEffect, useMemo } from "react";
 import type { DashboardDayWire } from "../../models/dashboard/projection.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../models/dashboard/projection.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../models/failures/error-catalog.js";
+import { usePersonPreferences } from "../lib/person-preferences.js";
 import { PROPOSED_STATUS, dsStatusOf } from "../surfaces/shared/status/status-model.js";
 import type { QueueFilterScope } from "../surfaces/queue/queue.js";
 import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
 import { workflowStatusCounts, type StatusBucket } from "../surfaces/shell/shell-model.js";
-import { routeWithWorkflow, type RouteSetter } from "./navigation/view-route-model.js";
+import type { NativeRouteHistory } from "./navigation/route-history-model.js";
+import type { RouteSetter } from "./navigation/view-route-model.js";
 import { readWorkflowSource, servesWorkflowRuns } from "./workflow-sources.js";
 import type { WorkspaceCatalog } from "./workspace-catalog-model.js";
 import type { WorkspaceDay } from "./workspace-day-model.js";
@@ -40,19 +42,24 @@ export function queueFilterScope(filter: readonly StatusBucket[]): QueueFilterSc
   return { kind: "status", word: filter.map(value => value === "all" ? "all" : value === "needsYou" ? "needs you" : PROPOSED_STATUS[dsStatusOf(value)].label.toLowerCase()).join(" or ") };
 }
 
+export function useWorkflowOnScreen(history: NativeRouteHistory, workflowId: string): void {
+  const saved = usePersonPreferences().state !== "loading";
+  useLayoutEffect(() => {
+    history.showWorkflow(saved ? workflowId : undefined);
+    return () => history.showWorkflow(undefined);
+  }, [history, saved, workflowId]);
+}
+
 export function useWorkspaceWorkflow({ catalog, dayView, rows, setRoute, toast }: WorkflowInput) {
   const { servedWorkflowCatalog, dataSources } = catalog, { served, shown } = dayView;
   const { runRows, activeWorkflowId, unavailableScopes, chooseWorkflow } = rows;
   const labels = useMemo(() => workflowLabels(servedWorkflowCatalog, runRows ?? []), [servedWorkflowCatalog, runRows]);
   const labelOf = useCallback((workflowId: string): string => labels.get(workflowId) ?? workflowId, [labels]);
   const activate = useCallback((id: string): boolean => {
-    if (chooseWorkflow(id) || dayNamesWorkflow(served, id)) {
-      if (id !== activeWorkflowId) setRoute(current => routeWithWorkflow(current, activeWorkflowId), "replace");
-      return true;
-    }
+    if (chooseWorkflow(id) || dayNamesWorkflow(served, id)) return true;
     toast({ tone: "danger", title: "Workflow unavailable", description: workflowUnavailableText() });
     return false;
-  }, [chooseWorkflow, activeWorkflowId, setRoute, toast, served]);
+  }, [chooseWorkflow, toast, served]);
   const select = useCallback((next: string): boolean => {
     if (next === activeWorkflowId) return true;
     if (!activate(next)) return false;
