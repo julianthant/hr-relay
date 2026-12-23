@@ -56,7 +56,7 @@ export const assistantChainStepKind = (operation: AssistantChainOperation): "rea
   operation.kind === "lookup" || operation.kind === "session" ? "read-only" : "saving";
 const EventSchema = z.discriminatedUnion("phase", [
   z.strictObject({ phase: z.literal("started"), at: IsoInstantSchema.optional() }),
-  z.strictObject({ phase: z.literal("stopped"), at: IsoInstantSchema.optional() }),
+  z.strictObject({ phase: z.literal("stopped"), reason: z.literal("files-changed").optional(), at: IsoInstantSchema.optional() }),
   z.strictObject({ phase: z.literal("failed"), at: IsoInstantSchema.optional() }),
   z.strictObject({ phase: z.literal("unknown"), at: IsoInstantSchema.optional() }),
   z.strictObject({ phase: z.literal("proposal"), at: IsoInstantSchema.optional(), proposalId: z.uuid() }),

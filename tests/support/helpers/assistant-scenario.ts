@@ -54,7 +54,7 @@ export interface AssistantScenario {
     fullAccess?: boolean;
     revokeAtEffect?: boolean;
     failLookup?: string;
-    duringPreflight?(chat: Pick<Conversation, "service" | "conversationId" | "signal">, call: number): Promise<void>;
+    duringPreflight?: (chat: Pick<Conversation, "service" | "conversationId" | "signal">, call: number) => Promise<void>;
     duringRun?(chat: Pick<Conversation, "service" | "conversationId" | "signal">): Promise<void>;
     duringLookup?(chat: Pick<Conversation, "service" | "conversationId" | "signal">): Promise<void>;
     afterReply?(chat: Pick<Conversation, "service" | "conversationId">): Promise<void>;

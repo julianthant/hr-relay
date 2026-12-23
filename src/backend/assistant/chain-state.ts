@@ -42,6 +42,11 @@ function label(ports: ChainPorts, operation: AssistantChainOperation | undefined
   if (operation.kind === "rerun") return operation.dryRun ? "Dry rerun" : "Rerun";
   return `${operation.kind === "session" ? "Read" : operation.dryRun ? "Dry run" : "Start"} ${ports.label(operation.workflow)}`;
 }
+export function stoppedForFiles(step: Step | undefined) {
+  const event = step?.events.at(-1);
+  return event?.phase === "stopped" && event.reason === "files-changed";
+}
+
 function renderChain(ports: ChainPorts, runIds: (step: Step) => string[], chain: AssistantChain, includeNotice: boolean): AssistantReplyPart[] {
   const caption = (operation: AssistantChainOperation | undefined) => label(ports, operation);
   const halted = chain.state === "failed" || chain.state === "stopped";
@@ -52,14 +57,15 @@ function renderChain(ports: ChainPorts, runIds: (step: Step) => string[], chain:
       : halted && (step.state === "pending" || step.state === "waiting-for-yes") ? "skipped" : step.state,
   }));
   const parts: AssistantReplyPart[] = [{ kind: "plan", steps }];
-  for (const step of chain.steps.filter(step => step.state === "running" || failed?.failureReason === FILE_STOP && (step.state === "done" || step.id === failed.id))) {
+  const fileStop = stoppedForFiles(failed);
+  for (const step of chain.steps.filter(step => step.state === "running" || fileStop && (step.state === "done" || step.id === failed?.id))) {
     for (const id of runIds(step)) {
       const record = ports.runs.read(id);
       if (record.state === "present") parts.push({ ...assistantSessionPart(record.run, caption(step.operation)),
         meta: `Step ${String(step.ordinal)} of ${String(steps.length)}` });
     }
   }
-  if (includeNotice && failed !== undefined) parts.push(plain(failed.failureReason ?? "Stopped."));
+  if (includeNotice && failed !== undefined) parts.push(plain(fileStop ? FILE_STOP : failed.failureReason ?? "Stopped."));
   return parts;
 }
 
@@ -88,7 +94,7 @@ export function chainState(ports: ChainPorts) {
         ...(failureReason === undefined ? {} : { failureReason }) } }) });
   };
   const stopForFiles = (chain: AssistantChain, step: Step) =>
-    progress(chain, "stopped", step, { next: "stopped", event: { phase: "stopped" }, failureReason: FILE_STOP });
+    progress(chain, "stopped", step, { next: "stopped", event: { phase: "stopped", reason: "files-changed" } });
   const startSaving = (chain: AssistantChain, step: Step) => ports.atomic(() => {
     if (ports.proposals.hasQueuedFiles(chain.conversationId)) return stopForFiles(chain, step);
     return progress(chain, "running", step, { next: "running", event: { phase: "started" } });

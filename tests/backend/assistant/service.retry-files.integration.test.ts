@@ -71,7 +71,7 @@ it.each(["corrected", "omitted", "unchanged"])("checks for a newer file between 
           return;
         }
         const file = pdf("corrected.pdf", 2);
-        const staged = await service.stage({ conversationId, contentType: file.mediaType, name: file.name, read: file.bytes }, signal);
+        const staged = await service.stage({ conversationId, contentType: file.mediaType, name: file.name, read: () => file.bytes() }, signal);
         assert.equal(staged.state, "staged");
         assert.deepEqual(service.changeTurn({ operation: "enqueue", expectedQueueRevision: view.turnQueue.revision,
           request: { ...request, message: "File this as Emergency Contact. Skip OnBase.", attachments: [staged.attachment.id] } }), { state: "updated" });
@@ -105,7 +105,7 @@ const queueCorrection: NonNullable<ScenarioTurn["duringRun"]> = async ({ service
   const view = await service.conversation(conversationId);
   assert.ok(view?.turnQueue?.activeId);
   const file = pdf("replacement.pdf", 3);
-  const staged = await service.stage({ conversationId, contentType: file.mediaType, name: file.name, read: file.bytes }, signal);
+  const staged = await service.stage({ conversationId, contentType: file.mediaType, name: file.name, read: () => file.bytes() }, signal);
   assert.equal(staged.state, "staged");
   assert.deepEqual(service.changeTurn({ operation: "enqueue", expectedQueueRevision: view.turnQueue.revision,
     request: { conversationId, messageId: randomUUID(), expectedRevision: view.revision, message: "Here is the correction.", attachments: [staged.attachment.id] } }), { state: "updated" });

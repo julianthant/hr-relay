@@ -218,6 +218,9 @@ async function saveStop(timing: "completed" | "approval" | "result" | "correctio
     const stopped = chains.latest(conversationId);
     assert.ok(stopped?.state === "stopped");
     assert.deepEqual(stopped.steps[0]?.events.map(event => event.phase), ["proposal", "approved", "stopped"]);
+    assert.deepEqual(stopped.steps[0]?.events.at(-1), { phase: "stopped", reason: "files-changed", at });
+    assert.equal(stopped.steps[0]?.failureReason, null);
+    assert.deepEqual(chains.render(stopped), result.parts);
     assert.ok(history.history.changeQueue({ operation: "remove", conversationId, messageId, expectedQueueRevision: 1 }, at));
     assert.ok(history.history.settle(yes, { delivery: "answered", usage: { state: "measured", callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 },
       reply: { id: randomUUID(), kind: "answer", parts: result.parts, modelText: result.modelText } }, at));
