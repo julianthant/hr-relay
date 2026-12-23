@@ -16,7 +16,7 @@ import { rethrowIfOwnerLost } from "../../../runs/lifecycle/run-record-service.j
 import { refuseOpenSubjectWrite } from "./open-subject-write.js";
 import { unresolvedSaveRefusal, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import type { RuntimeProbeVerdict } from "../idempotency-probe.js";
-import { parseMatchingProof, type createTransactionProbe, unreviewedTransactionCode } from "./transaction-probe.js";
+import { parseMatchingProof, type createTransactionProbe, indeterminateProbeError } from "./transaction-probe.js";
 import type { createTransactionTaskSteps } from "./transaction-task-steps.js";
 import { authorityReason } from "./write-failure.js";
 import type { TransactionSessionHost, WriteSequencerDependencies } from "./write-sequencer-ports.js";
@@ -210,7 +210,7 @@ async function readPreviewProbe(
     const detail = verdict.state === "ambiguous"
       ? `found ${String(verdict.matches)} matches`
       : "is indeterminate";
-    throw new WriteSafetyAuthorityError(
+    throw indeterminateProbeError(verdict, new WriteSafetyAuthorityError(
       `preview probe for ${commitContract.id} ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} ${detail}; `
       + "the real run would refuse to "
       + "fence or click here, so the preview refuses too rather than staging a page it could not use",
@@ -219,9 +219,7 @@ async function readPreviewProbe(
         "probe",
         verdict,
       ),
-      undefined,
-      unreviewedTransactionCode(verdict),
-    );
+    ));
   }
   return verdict;
 }

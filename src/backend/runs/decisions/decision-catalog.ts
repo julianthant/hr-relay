@@ -72,6 +72,9 @@ export const reviewEarlierSave = (taskId: string): string => {
 
 export const finishByHand = (system: string): string => `Finish this record in ${system}, then choose ${MARK_READ_BACK_FAILED.label}.`;
 
+export const otherTransactionHoldMessage = (taskId: string): string =>
+  `${savedRecordSystem(taskId)} shows another transaction for this person. Check it, then choose ${MARK_READ_BACK_FAILED.label}.`;
+
 export function notSavedHoldMessage(taskId: string, unproved: "earlier-read" | "earlier-results" | "new-save"): string {
   const system = savedRecordSystem(taskId);
   if (unproved === "earlier-read") return `Relay could not check the earlier results of this run, so nothing was saved again in ${system}. Try again.`;

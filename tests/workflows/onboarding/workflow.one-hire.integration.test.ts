@@ -110,8 +110,6 @@ describe("one hire Submit per person", () => {
       publishQueued: () => { throw new Error("deletion must not publish"); } });
     assert.equal(service.delete({ runId, commandId: randomUUID(), expectedVersion: version }).state, "deleted");
     h.hire.rows.length = 0;
-    h.driver.profiles.length = 0;
-    h.driver.records.length = 0;
     const second = await h.run(false, { ...h.example, firstName: "Corrected", expectedName: `Corrected ${h.example.lastName}`, email: "corrected@example.test" });
     assert.equal(submits(h), 1);
     assert.deepEqual(failureCodes(h, second), ["EARLIER_SAVE_NOT_REVIEWED"]);

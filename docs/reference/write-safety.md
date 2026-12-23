@@ -497,7 +497,8 @@ earlier run's `write-plan` checkpoint and, for a saved hire, its proof. Without 
 subject name refuses. A save with no email or subject name to compare also refuses.
 
 Another UCPath transaction of the person with a different date or position opens the hire review.
-The approval keeps the transaction IDs shown. The read before Submit refuses any other one with `TRANSACTION_NOT_REVIEWED`.
+The approval keeps the transaction IDs shown. The write plan and the read before Submit refuse any other one with `TRANSACTION_NOT_REVIEWED`.
+On a parked hire, the same finding keeps it parked and tells the operator to check that transaction.
 
 These cases remain open:
 

@@ -133,6 +133,7 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   TIMECARD_RANGE_NOT_APPLIED: "Date range not applied",
   TIMECARD_UNREADABLE: "Timecard unreadable",
   TOO_MANY_PAGES: "PDF too long",
+  TRANSACTION_NOT_REVIEWED: "Transaction not reviewed",
   UCPATH_HIRE_REFUSED: "Hire not verified",
   UCPATH_UNAVAILABLE: "UCPath unreachable",
   UNEXPECTED_CONTACT_PAGE: "Unexpected page",

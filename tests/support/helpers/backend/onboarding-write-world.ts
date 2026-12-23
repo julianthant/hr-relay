@@ -17,7 +17,7 @@ import { I9StageRemoteRecord } from "../../../../src/models/systems/i9/stage-rem
 import { DRY_RUN_I9_PROFILE_ID } from "../../../../src/models/workflow/dry-run.js";
 import { defineCanonicalInput } from "../../../../src/models/workflow/canonical-input.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/presentation.js";
-import { defineWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
+import { defineWorkflowDescriptor, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { flow } from "../../../../src/workflow-kit/flow.js";
 import { createDeterministicI9Driver } from "../../../../src/backend/systems/i9/driver/fake.js";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
@@ -121,6 +121,19 @@ const remoteOnlyDescriptor = defineWorkflowDescriptor({
   }).build({ schema: I9CreateRemoteRecord.output, dependsOn: ["remote-create"], derive: ({ outputs }) => outputs["remote-create"].output }),
 });
 
+function queuedRun({ descriptor, runId, itemId, attempt, dryRun, input, now, withUcpath }: Readonly<{
+  descriptor: Pick<AnyWorkflowDescriptor, "id" | "version" | "contractFingerprint">; runId: string; itemId: string; attempt: number;
+  dryRun: boolean; input: typeof example; now: string; withUcpath: boolean;
+}>) {
+  return RunRecordSchema.parse({ envelope: { runId, itemId, workflow: descriptor.id, traceId: `iwp-120000-${runId.slice(0, 4)}`,
+    descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint, buildId: currentBuildId(),
+    resolvedInstance: { i9: "prod", ...(withUcpath ? { ucpath: "prod" } : {}) }, configFingerprint: CONFIG_SNAPSHOT.fingerprint, configSnapshotId: CONFIG_SNAPSHOT.configSnapshotId,
+    shape: "single", priority: "bulk", dryRun, attempt, enqueuedAt: now },
+  input: { raw: input, parsed: { schemaHash: deriveSchemaHash(canonicalInput, "output"), value: input, protectedBindings: [] },
+    ingressSchemaHash: deriveSchemaHash(Input, "input") }, lifecycle: { state: "queued" }, claimGeneration: 0,
+  version: 1, createdAt: now, updatedAt: now });
+}
+
 export function createOnboardingWriteWorld() {
   const disposers: (() => Promise<void>)[] = [];
   async function harness(options: Partial<Parameters<typeof createDeterministicI9Driver>[0]> = {},
@@ -145,13 +158,7 @@ export function createOnboardingWriteWorld() {
       const attempt = database.authority.runs.nextItemAttempt({ workflow: descriptor.id, itemId });
       const ports = testWorkerPorts(database, clock, { path: profile.path, descriptor, poolIndex });
       const worker = database.authority.workerSlots.list(descriptor.id).find(row => row.poolIndex === poolIndex); assert.ok(worker);
-      const record = RunRecordSchema.parse({ envelope: { runId, itemId, workflow: descriptor.id, traceId: `iwp-120000-${runId.slice(0, 4)}`,
-        descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint, buildId: currentBuildId(),
-        resolvedInstance: { i9: "prod", ...(hireOptions === undefined ? {} : { ucpath: "prod" }) }, configFingerprint: CONFIG_SNAPSHOT.fingerprint, configSnapshotId: CONFIG_SNAPSHOT.configSnapshotId,
-        shape: "single", priority: "bulk", dryRun, attempt, enqueuedAt: now },
-        input: { raw: input, parsed: { schemaHash: deriveSchemaHash(canonicalInput, "output"), value: input, protectedBindings: [] },
-          ingressSchemaHash: deriveSchemaHash(Input, "input") }, lifecycle: { state: "queued" }, claimGeneration: 0,
-        version: 1, createdAt: now, updatedAt: now });
+      const record = queuedRun({ descriptor, runId, itemId, attempt, dryRun, input, now, withUcpath: hireOptions !== undefined });
       assert.equal(database.authority.runs.enqueue(record).state, "inserted");
       await runWorkerLoop({ ...ports, workflowId: WorkflowIdSchema.parse(descriptor.id), workerId: WorkerIdSchema.parse(worker.workerId),
         descriptor, stores: taskStoreRegistry, authority: database, sessionFactory: sessions.factory,

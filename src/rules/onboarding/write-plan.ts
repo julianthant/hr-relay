@@ -4,6 +4,8 @@ import type { z } from "zod";
 import { OnboardingReadWritePlan, OnboardingWritePlanSchema } from "../../models/workflows/onboarding/read-write-plan.js";
 import { UcpathHireQuerySchema } from "../../models/ui/ucpath-hire.js";
 import { I9ProfileTargetSchema } from "../../models/ui/i9-creation.js";
+import { CatalogedError } from "../../models/failures/cataloged-error.js";
+import { UNREVIEWED_TRANSACTION } from "../../models/task/competing-write.js";
 import { ucpathHireVerdict } from "../ucpath/hire-verdict.js";
 
 type WriteInput = z.output<typeof OnboardingReadWritePlan.input>;
@@ -45,6 +47,9 @@ function approvedHire(data: WriteInput) {
 function verifyHire(hire: z.output<typeof UcpathHireQuerySchema>, { lookup, findings }: WriteInput) {
   if (hire.mode === "new-hire" && (lookup.state !== "checked" || lookup.result.i9Status === "unable-to-access")) throw new Error("i9-lookup-unverified");
   const existing = ucpathHireVerdict(hire, findings);
+  if (existing.state === "unknown" && existing.reason === UNREVIEWED_TRANSACTION) {
+    throw new CatalogedError("TRANSACTION_NOT_REVIEWED", { disposition: "refused", retryable: false, wireText: "catalog" });
+  }
   if (existing.state === "unknown" || existing.state === "ambiguous") throw new Error("hire-findings-unresolved");
   if (existing.state !== "present") return;
   if (hire.mode === "new-hire" && (lookup.state !== "checked" || !("profileId" in lookup.result)

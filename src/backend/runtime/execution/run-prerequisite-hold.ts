@@ -2,7 +2,7 @@ import { flushSettlementDiagnostics } from "./settlement-diagnostics.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { SAVED_BUILD_CHANGED_MESSAGE } from "../../../rules/write-safety/parked-resolution.js";
 import { deriveWriteAuthorityReason } from "../../../rules/write-safety/write-authority-reason.js";
-import { notSavedHoldMessage } from "../../runs/decisions/decision-catalog.js";
+import { notSavedHoldMessage, otherTransactionHoldMessage } from "../../runs/decisions/decision-catalog.js";
 import { requireLifecycleApplied } from "../../runs/lifecycle/run-record-service.js";
 import type { ExecutionBase } from "./run-claim-control.js";
 import type { RunExecutionContext } from "./run-execution-contract.js";
@@ -21,6 +21,7 @@ function unprovedPart({ initial }: ExecutionBase, failure: Failure | undefined) 
 function holdMessage(base: ExecutionBase, { intent, command }: Request, failure: Failure | undefined, cancelled: boolean) {
   const notSaved = command.type === "resolve-write-absent";
   if (cancelled) return `The run stopped ${notSaved ? "before saving again" : "before checking the save"}. Answer again to check it.`;
+  if (failure?.code === "TRANSACTION_NOT_REVIEWED") return otherTransactionHoldMessage(intent.taskId);
   if (notSaved) return notSavedHoldMessage(intent.taskId, unprovedPart(base, failure));
   return command.type === "recheck-write" && command.payload.operatorConfirmedSaved === true && failure?.code === "WRITE_BUILD_CHANGED"
     ? SAVED_BUILD_CHANGED_MESSAGE : "The original evidence could not be verified. Check it before requesting another receipt lookup.";

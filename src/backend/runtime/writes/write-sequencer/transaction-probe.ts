@@ -1,4 +1,5 @@
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
+import { CatalogedError } from "../../../../models/failures/cataloged-error.js";
 import { UNREVIEWED_TRANSACTION } from "../../../../models/task/competing-write.js";
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
 import { hasProtectedTransactionInput } from "../../../../models/write-safety/protected-input.js";
@@ -65,8 +66,14 @@ async function runLiveProbe(
   return verdict;
 }
 
-export function unreviewedTransactionCode(verdict: RuntimeProbeVerdict): "TRANSACTION_NOT_REVIEWED" | undefined {
-  return verdict.state === "unknown" && verdict.reason === UNREVIEWED_TRANSACTION ? "TRANSACTION_NOT_REVIEWED" : undefined;
+export function isUnreviewedTransaction(verdict: RuntimeProbeVerdict): boolean {
+  return verdict.state === "unknown" && verdict.reason === UNREVIEWED_TRANSACTION;
+}
+
+export function indeterminateProbeError(verdict: RuntimeProbeVerdict, refusal: WriteSafetyAuthorityError): Error {
+  return isUnreviewedTransaction(verdict)
+    ? new CatalogedError("TRANSACTION_NOT_REVIEWED", { disposition: "refused", retryable: false, wireText: "catalog" }, refusal.message, { cause: refusal })
+    : refusal;
 }
 
 async function readPrewriteProbe(deps: ProbeReadDeps, services: ProbeServices, input: PrewriteProbeInput) {
@@ -87,7 +94,7 @@ async function readPrewriteProbe(deps: ProbeReadDeps, services: ProbeServices, i
     const detail = verdict.state === "ambiguous"
       ? `found ${String(verdict.matches)} matches`
       : "is indeterminate";
-    throw new WriteSafetyAuthorityError(
+    throw indeterminateProbeError(verdict, new WriteSafetyAuthorityError(
       `pre-write probe for ${commitContract.id} ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} ${detail}; `
       + "refusing to fence or click — "
       + "verify in the target system, then retry",
@@ -96,9 +103,7 @@ async function readPrewriteProbe(deps: ProbeReadDeps, services: ProbeServices, i
         "probe",
         verdict,
       ),
-      undefined,
-      unreviewedTransactionCode(verdict),
-    );
+    ));
   }
   if (verdict.state === "absent" && verdict.evidence.idempotencyKeyDigest !== businessKeyDigest) {
     throw new WriteSafetyAuthorityError(

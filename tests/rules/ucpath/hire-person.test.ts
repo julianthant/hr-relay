@@ -5,6 +5,7 @@ import { UcpathHireScanSchema, UCPATH_HIRE_PROOF_EXAMPLE, ucpathHireKey, ucpathH
 import { OnboardingReadWritePlan } from "../../../src/models/workflows/onboarding/read-write-plan.js";
 import { OnboardingReadOtherHires } from "../../../src/models/workflows/onboarding/read-other-hires.js";
 import { readOtherHires } from "../../../src/rules/onboarding/other-hires.js";
+import { DateOnlySchema } from "../../../src/rules/identity/ids.js";
 import { hireBlocksAnother } from "../../../src/rules/ucpath/hire-person.js";
 import { ucpathHireVerdict } from "../../../src/rules/ucpath/hire-verdict.js";
 
@@ -28,7 +29,7 @@ describe("hire person", () => {
   });
 
   it("keeps two people with one name apart by birth date", () => {
-    assert.equal(hireBlocksAnother(hire, evidence(other({ dob: hire.employee.dob.replace(/\d$/u, "9"), ssn: null }), true)), false);
+    assert.equal(hireBlocksAnother(hire, evidence(other({ dob: DateOnlySchema.parse(hire.employee.dob.replace(/\d$/u, "9")), ssn: null }), true)), false);
   });
 
   it.each([[true, true], [false, false], [undefined, true]])("without a checkpoint and with name match %s decides %s", (nameMatches, expected) => {
