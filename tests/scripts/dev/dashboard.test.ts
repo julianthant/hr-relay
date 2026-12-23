@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { SpawnOptions } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -70,7 +70,7 @@ async function launchWindow() {
 afterEach(() => { vi.useRealTimers(); });
 
 describe("dashboard launcher", () => {
-  it("bounds a hung stop once, ends only live children and warns on the next launch", async () => {
+  it("bounds a hung stop once, ends only live children and leaves the notice to the backend", async () => {
     vi.useFakeTimers();
     const { SHUTDOWN_BACKUP_WAIT_MS } = await import("../../../src/backend/app/bootstrap/secure-env-bootstrap.js");
     const directory = mkdtempSync(join(tmpdir(), "relay-stop-"));
@@ -90,14 +90,13 @@ describe("dashboard launcher", () => {
       assert.equal(await done, 1);
       assert.equal(signals.listenerCount("SIGTERM"), 0);
       children[0].close();
-      for (const expected of [1, 0]) {
-        const next = await launch(undefined, [], owner);
-        assert.equal(next.output.filter(line => line.includes("The last stop did not finish.")).length, expected);
-        next.signals.emit("SIGTERM");
-        next.children[0].close();
-        assert.equal(await next.done, 0);
-        assert.equal(vi.getTimerCount(), 0);
-      }
+      assert.deepEqual(readdirSync(directory), []);
+      const next = await launch(undefined, [], owner);
+      next.signals.emit("SIGTERM");
+      next.children[0].close(124);
+      assert.equal(await next.done, 124);
+      assert.equal(vi.getTimerCount(), 0);
+      assert.deepEqual(readdirSync(directory), []);
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 

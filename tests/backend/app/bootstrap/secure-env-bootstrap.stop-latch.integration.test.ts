@@ -1,16 +1,27 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { realpathSync } from "node:fs";
-import { it, vi } from "vitest";
+import { join } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
+import { afterEach, it, vi } from "vitest";
 import { readPendingShutdownBackup, writePendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { WORKER_EXIT_OBSERVATION_TIMEOUT_MS, WORKER_GRACEFUL_STOP_TIMEOUT_MS, WORKER_SIGTERM_TIMEOUT_MS } from "../../../../src/backend/runtime/workers/worker-pool.js";
 import { WORKER_EXIT_SETTLEMENT_TIMEOUT_MS } from "../../../../src/backend/runtime/workers/worker-pool-settlement.js";
-import { runSecureEnvironmentBootstrap, SHUTDOWN_BACKUP_WAIT_MS } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
+import * as isolation from "../../../../src/backend/app/config/runtime-isolation.js";
+import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
+import { initializeDashboard, runSecureEnvironmentBootstrap, SHUTDOWN_BACKUP_WAIT_MS } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 
+afterEach(() => { vi.restoreAllMocks(); });
+
+function useWorkspace(workspace: string) {
+  vi.spyOn(isolation, "applicationDataWorkspace").mockReturnValue(workspace);
+  return join(workspace, isolation.rebuildRuntimeIsolation.stateRoot, "logs", "stop-incomplete");
+}
+
 it("ends only inherited live children on a hung stop and leaves the backup pending", async () => {
   const profile = await createBoundProfileFixture({ sharedMachine: true });
+  const marker = useWorkspace(profile.workspace);
   const lock = await RuntimeLifetimeLock.acquire(0);
   const argv = [...process.argv];
   const before = process.listeners("SIGTERM");
@@ -42,6 +53,7 @@ it("ends only inherited live children on a hung stop and leaves the backup pendi
     const stop = process.listeners("SIGTERM").find(listener => !before.includes(listener));
     assert.ok(stop);
     stop("SIGTERM");
+    assert.ok(existsSync(marker));
     const drainMs = WORKER_GRACEFUL_STOP_TIMEOUT_MS + WORKER_SIGTERM_TIMEOUT_MS + WORKER_EXIT_OBSERVATION_TIMEOUT_MS + WORKER_EXIT_SETTLEMENT_TIMEOUT_MS;
     await vi.advanceTimersByTimeAsync(drainMs + SHUTDOWN_BACKUP_WAIT_MS - 1);
     stop("SIGTERM");
@@ -50,6 +62,13 @@ it("ends only inherited live children on a hung stop and leaves the backup pendi
     assert.deepEqual(child.kill.mock.calls, [["SIGKILL"]]);
     assert.deepEqual(exit.mock.calls, [[124]]);
     assert.deepEqual(readPendingShutdownBackup(profile.workspace), new Set(people));
+    assert.ok(existsSync(marker));
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const startup = () => initializeDashboard(profile.workspace, () => lock, async () => { throw new Error("fixture startup"); });
+    await assert.rejects(startup(), /fixture startup/u);
+    assert.ok(!existsSync(marker));
+    await assert.rejects(startup(), /fixture startup/u);
+    assert.deepEqual(stderr.mock.calls, [["The last stop did not finish.\n"]]);
   } finally {
     vi.useRealTimers();
     child.emit("close");
@@ -63,6 +82,7 @@ it("ends only inherited live children on a hung stop and leaves the backup pendi
 it("latches a stop signal across admitted dashboard boot and releases the latch afterwards", async () => {
   const profile = await createBoundProfileFixture({ sharedMachine: true });
   const argv = [...process.argv];
+  const marker = useWorkspace(profile.workspace);
   const baseline = { SIGINT: process.listeners("SIGINT"), SIGTERM: process.listeners("SIGTERM") };
   let latched = false;
   try {
@@ -77,10 +97,47 @@ it("latches a stop signal across admitted dashboard boot and releases the latch 
         assert.equal(lifetime.parentSignal.aborted, false);
         for (const listener of added) (listener as (signal: NodeJS.Signals) => void)("SIGTERM");
         latched = lifetime.parentSignal.aborted;
+        assert.ok(existsSync(marker));
       },
     });
     assert.equal(latched, true);
+    assert.ok(!existsSync(marker));
     assert.deepEqual(process.listeners("SIGINT"), baseline.SIGINT);
     assert.deepEqual(process.listeners("SIGTERM"), baseline.SIGTERM);
   } finally { process.argv.splice(0, process.argv.length, ...argv); await profile.close(); }
+});
+
+it("clears the marker before exiting on a refused close", async () => {
+  const profile = await createBoundProfileFixture({ sharedMachine: true });
+  const marker = useWorkspace(profile.workspace);
+  const argv = [...process.argv];
+  const before = process.listeners("SIGTERM");
+  const lock = await RuntimeLifetimeLock.acquire(0);
+  const exits: number[] = [];
+  vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  try {
+    await runSecureEnvironmentBootstrap(["cli", "dashboard"], {
+      acquireLifetimeLock: async () => lock,
+      installCrashHandlers: () => undefined,
+      acquireAdmission: () => profile.machine,
+      assertEnvironment: () => undefined,
+      runCli: async () => {
+        const stop = process.listeners("SIGTERM").find(listener => !before.includes(listener));
+        assert.ok(stop);
+        stop("SIGTERM");
+        assert.ok(existsSync(marker));
+        throw new RuntimeCustodyUncertainError([new Error("fixture refusal")]);
+      },
+      exit: (code): never => {
+        assert.ok(!existsSync(marker));
+        exits.push(code);
+        return undefined as never;
+      },
+    });
+    assert.deepEqual(exits, [1]);
+  } finally {
+    process.argv.splice(0, process.argv.length, ...argv);
+    await lock.close();
+    await profile.close();
+  }
 });
