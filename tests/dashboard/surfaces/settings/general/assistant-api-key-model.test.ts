@@ -202,7 +202,7 @@ it("says where to delete a key that Relay could not remove", async () => {
   await pick("api-key");
   await press("Remove");
   await press("Remove", question());
-  assert.equal(alertText(), "Could not remove the key; delete it in ~/.config/relay/openai-api-key.env or check the folder");
+  assert.equal(alertText(), "Could not remove the key; delete it in the API key file or check its folder");
   assert.ok(document.querySelector('[role="dialog"]') === null);
   assert.ok(host.querySelector('[role="status"]') === null);
   assert.deepEqual(buttons(), ["Remove"]);

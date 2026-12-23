@@ -247,7 +247,7 @@ never looks like a missing key. A linked or unsafe folder gives this code even w
 stops before the new key is checked. Removing works when the file is the operator's own regular file with one name,
 whatever its mode. Other lines move to a new file with mode `600`. A failed removal leaves the old file and its mode as
 they were, so Relay still refuses that key. The reply is then `CHATGPT_KEY_NOT_REMOVED`, and the operator deletes the key
-by hand or repairs the folder.
+in `~/.config/relay/openai-api-key.env` by hand or repairs the folder.
 
 The file is replaced in one rename and keeps its other lines. The key line keeps its `export` and loses a comment
 after the key. A save stops when another copy changed the key during
