@@ -6,24 +6,6 @@
     "ruling": "https://github.com/julianthant/hr-relay/issues/3192#issuecomment-7678177443"
   },
   {
-    "path": "tests/scripts/test/ci-files.test.ts",
-    "title": "CI file selection > refuses a pinned file Vitest no longer lists",
-    "line": "expect(() => selectCiFiles(portable, \"integration\", \"ubuntu\", 1, 1, durations)).toThrow(/does not list/u);",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/2865#issuecomment-7643584426"
-  },
-  {
-    "path": "tests/scripts/test/ci-files.test.ts",
-    "title": "CI file selection > refuses a Windows-only proof with no eligible native or serial runner",
-    "line": ".toThrow(`No eligible Windows runner for ${orphan}`);",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3078#issuecomment-7671996934"
-  },
-  {
-    "path": "tests/scripts/test/ci-files.test.ts",
-    "title": "CI file selection > selects the Windows native and serial proofs together on Windows",
-    "line": "expect(selectCiFiles(listed, \"integration\", \"windows\", 1, 1, durations).sort()).toEqual([",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3078#issuecomment-7671996934"
-  },
-  {
     "path": "tests/backend/storage/maintenance/upgrade.test.ts",
     "title": "native authority backup > plans a fresh native root without creating authority and initializes only behind stopped admission",
     "line": "await expect(withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission, {stateRoot:root,processLockRoot,plan:true}, clock, operation))).resolves.toMatchObject({state:\"planned\",fromSchemaVersion:0,toSchemaVersion:CURRENT_AUTHORITY_SCHEMA_VERSION});",

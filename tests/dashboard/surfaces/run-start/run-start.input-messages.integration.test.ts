@@ -137,7 +137,7 @@ describe("typed input refusals read as one plain sentence and keep their parsed 
 });
 
 describe("Separations and Work-Study entries", () => {
-  const parsedRows = () => [...document.querySelectorAll('[aria-label="Parsed input"] .font-mono')];
+  const parsedRows = () => [...document.querySelectorAll('[aria-label="Parsed input"] .ds-nums')];
 
   it("marks only the invalid Work-Study entry and clears the editor error on removal", async () => {
     const dialog = await open("work-study");
