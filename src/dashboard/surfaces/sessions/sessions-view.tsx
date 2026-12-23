@@ -9,6 +9,7 @@ import "./sessions.css";
 import { SESSION_STATE_LABELS, sessionTallies, type SessionControl, type SessionWorker, type SessionsViewState } from "./sessions-view-model.js";
 import type { SessionPreviewOperation } from "./session-preview-contract.js";
 import { StartingCard, WorkerCard } from "./worker-card.js";
+import { visibleFocusTarget } from "../shell/mac-window-model.js";
 import { LoadingRegion, SkeletonText } from "../shared/loading/loading.js";
 
 function BarCounts({ data }: { data: SessionsViewState }) {
@@ -86,7 +87,8 @@ function WorkerStrip({ data, pendingAdd, pendingAddLabel, operations, idleCountd
 }
 
 function closeSessions(onOpenChange: (open: boolean) => void) {
-  document.querySelector<HTMLElement>(`button[aria-controls="${SESSIONS_CONSOLE_ID}"]`)?.focus();
+  const toggle = document.querySelector<HTMLElement>(`button[aria-controls="${SESSIONS_CONSOLE_ID}"]`);
+  if (toggle !== null) visibleFocusTarget(toggle).focus();
   onOpenChange(false);
 }
 

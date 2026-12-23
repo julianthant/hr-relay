@@ -1,0 +1,56 @@
+[data-mac-window] { --window-row: 56px; --window-lights: env(titlebar-area-x, 0px); }
+[data-mac-window]::before { content: ""; position: fixed; inset: 0 0 auto; height: var(--window-row); pointer-events: none; -webkit-app-region: drag; }
+[data-mac-window] :is(button, a, input, [role="button"], [role="search"], [data-slot="toast"], #hub-shell-assistant), body > :not(#root), body > :not(#root) * { -webkit-app-region: no-drag; }
+
+.window-controls { position: absolute; top: 0; left: 0; z-index: var(--ds-layer-launcher); box-sizing: border-box; display: flex; width: var(--ds-sidebar-width); height: var(--window-row); align-items: center; padding: 12px 8px 0 max(10px, var(--window-lights)); pointer-events: none; user-select: none; }
+.window-controls button { width: 28px; height: 28px; min-width: 28px; border-radius: 8px; pointer-events: auto; }
+.window-controls svg { stroke-width: 1.5; }
+.window-history { display: flex; margin-left: auto; gap: 8px; }
+.dashboard-shell[data-settings-takeover="true"] :is(.window-controls, .window-edge) { display: none; }
+
+.window-sidebar .workspace-rail { box-sizing: border-box; width: var(--ds-sidebar-width); padding-top: var(--window-row); transition: transform var(--ds-dur-move) var(--ds-ease-out); }
+.window-sidebar .workspace-rail::after { content: ""; position: absolute; top: 0; left: 100%; width: 11px; height: 11px; background: radial-gradient(circle at 100% 100%, transparent 10px, var(--ui-stroke) 10px 11px, var(--ds-surface-1) 11px); }
+.window-sidebar .workspace-rail-header { height: 44px; }
+[data-mac-window] .dashboard-workspace > main { transition: margin-left var(--ds-dur-move) var(--ds-ease-out); }
+
+[data-mac-window] .dashboard-shell:not([data-settings-takeover="true"]):has(.window-sidebar[data-hidden]) { --shell-rail-width: 0px; }
+.window-sidebar[data-hidden] .workspace-rail { visibility: hidden; transform: translateX(-100%); transition: transform var(--ds-dur-move) var(--ds-ease-out), visibility 0s var(--ds-dur-move); }
+.window-sidebar[data-peek] .workspace-rail { visibility: visible; transform: none; border-radius: 0 10px 10px 0; box-shadow: var(--ds-elev-3); transition: transform var(--ds-dur-move) var(--ds-ease-out) 200ms, visibility 0s 200ms; }
+.window-sidebar[data-hidden] .workspace-rail::after { content: none; }
+.window-edge { position: absolute; top: var(--window-row); bottom: 0; left: 0; z-index: var(--ds-layer-rail); width: 8px; padding: 0; border: 0; background: transparent; cursor: default; }
+.window-controls[data-sidebar-hidden] { width: calc(var(--ds-w-queue-column) + var(--ds-space-cozy)); padding-right: 72px; }
+.window-controls[data-sidebar-hidden] .window-history { position: absolute; left: calc(var(--ds-sidebar-width) - 72px); visibility: hidden; }
+.window-controls[data-sidebar-hidden]:has(+ .window-sidebar[data-peek]) .window-history { visibility: visible; transition: visibility 0s 200ms; }
+.window-controls[data-sidebar-hidden] .notice-bell { margin-left: auto; }
+
+[data-mac-window] .dashboard-queue-column { overflow: visible; border: 0; border-radius: 0; background: none; }
+[data-mac-window] .dashboard-queue-column > section { box-sizing: border-box; padding-top: 4px; border: 1px solid var(--ui-stroke); border-radius: var(--ds-radius-lg); background: var(--ui-panel); }
+[data-mac-window] .queue-header { gap: 8px; padding: 0; border: 0; border-radius: 0; background: none; margin-bottom: 0; }
+[data-mac-window] .queue-header-title { display: flex; font-size: 14px; line-height: 20px; font-weight: 500; }
+[data-mac-window] .queue-header-actions { gap: 8px; }
+[data-mac-window] .queue-header-actions button svg { width: 16px; height: 16px; stroke-width: 1.5; }
+.workflow-menu-trigger { display: flex; min-width: 0; height: 28px; align-items: center; gap: 4px; padding: 0 4px 0 6px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.dashboard-workspace:has(> .window-sidebar[data-peek]) .workflow-menu-trigger { opacity: 0; transition: opacity 0s 200ms; }
+.workflow-menu-trigger:is(:hover, [data-popup-open]) { background: var(--ui-hover); }
+.workflow-menu-trigger svg { width: 14px; height: 14px; flex: none; color: var(--ui-muted); stroke-width: 1.5; }
+.workflow-menu.ds-menu-surface { width: 260px; }
+.workflow-menu-mark { width: 6px; height: 6px; flex: none; border-radius: 9999px; background: var(--ui-warning); }
+
+[data-mac-window] .dashboard-workspace:has(> .window-sidebar[data-hidden]) { --window-title-start: calc(max(10px, var(--window-lights)) + 32px); }
+[data-mac-window] .dashboard-workspace:has(> .window-sidebar[data-hidden]) .queue-header { padding-left: calc(var(--window-title-start) - var(--ds-space-cozy)); }
+[data-mac-window] .dashboard-workspace:has(> .window-sidebar[data-hidden]) .queue-options-trigger { margin-left: 36px; }
+[data-mac-window] [aria-label="Spreadsheet intake"] > header { min-height: var(--window-row); padding-top: 12px; }
+[data-mac-window] .dashboard-workspace:has(> .window-sidebar[data-hidden]) [aria-label="Spreadsheet intake"] > header { padding-left: calc(var(--window-title-start) + 44px); }
+.dashboard-workspace:has([aria-label="Spreadsheet intake"]) > .window-controls[data-sidebar-hidden] .notice-bell { margin-left: 0; }
+[data-mac-window] main :first-child:has(~ * :is(.dashboard-panel-columns, .settings-takeover)) { margin-top: var(--window-row); }
+
+[data-mac-window] .ds-layer-skip-focus:focus { left: max(8px, var(--window-lights)); }
+[data-mac-window] .hub-onboarding .brand { left: max(var(--ds-space-page), var(--window-lights)); }
+[data-mac-window] .hub-onboarding .skip { left: max(var(--ds-space-cozy), var(--window-lights)); }
+[data-mac-window] .hub-duo-setup .setup-brand { padding-left: max(var(--ds-space-page), var(--window-lights)); }
+[data-mac-window] .hub-duo-setup .skip-link { left: max(var(--ds-space-section), var(--window-lights)); }
+
+[data-mac-window] .dashboard-shell .settings-takeover { position: relative; padding-top: var(--window-row); background: linear-gradient(var(--ds-surface-1) 0 0) top / 100% var(--window-row) no-repeat var(--ds-surface-page); }
+[data-mac-window] .settings-takeover::before { content: ""; position: absolute; inset: 0 0 auto calc(var(--ds-sidebar-width) - 1px); height: var(--window-row); border-left: 1px solid var(--ui-stroke); border-top-left-radius: 10px; background: var(--ds-surface-page); pointer-events: none; }
+[data-mac-window] .dashboard-shell .settings-takeover > nav.settings-panel-nav { padding-top: 6px; background: var(--ds-surface-1); }
+[data-mac-window] .dashboard-shell .settings-content { padding-top: 8px; }
