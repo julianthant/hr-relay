@@ -6,8 +6,9 @@ import { operatorFailureSentence } from "../../../../models/failures/error-catal
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { FailureRecord } from "../../../../models/trust/failure.js";
 import { LocalDateSchema } from "../../../../rules/identity/ids.js";
+import type { WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { finishedEmergencyContactFilingAncestors } from "../../../storage/sqlite/emergency-contact-filing-retry.js";
-import { manualFinish, PARKED_WRITE_RECORDS } from "../../decisions/decision-catalog.js";
+import { manualFinish, PARKED_WRITE_RECORDS, reviewEarlierSave } from "../../decisions/decision-catalog.js";
 import { ocrChildRetryAvailable } from "../../lifecycle/ocr-review-authority.js";
 import type { RunDetailQueryDeps } from "../run-detail-types.js";
 import { aggregateMemberRetryAvailable } from "../run-retry.js";
@@ -16,6 +17,12 @@ import { hasRunDescriptorDrift } from "../run-timeline-compatibility.js";
 export type EarlierSave = Readonly<{ sentence: string; run?: RunDecisionWire["earlierRun"] }>
   & (Readonly<{ state: "waiting" | "settled" }> | Readonly<{ state: "ended"; next: string }>);
 
+function earlierRunOf({ reader }: NonNullable<RunDetailQueryDeps["canonical"]>, save: WriteIntentRecord) {
+  if (!("runId" in save)) return undefined;
+  const source = reader.read(save.runId);
+  return source.state === "present" && source.disposition === "live" ? source.run : undefined;
+}
+
 export function earlierSaveOf(deps: RunDetailQueryDeps, failure: FailureRecord): EarlierSave | undefined {
   const { canonical } = deps;
   const { earlierWriteIntentId } = failure;
@@ -23,11 +30,11 @@ export function earlierSaveOf(deps: RunDetailQueryDeps, failure: FailureRecord):
   const sentence = operatorFailureSentence(failure.code);
   return canonical.database.withAuthorityReadSnapshot(() => {
     const save = canonical.database.authority.writeIntents.get(earlierWriteIntentId);
-    if (save === undefined || !("runId" in save)) return { sentence, state: "settled" };
-    const source = canonical.reader.read(save.runId);
-    const earlier = source.state === "present" && source.disposition === "live" ? source.run : undefined;
+    if (save === undefined) return { sentence, state: "settled" };
+    const earlier = earlierRunOf(canonical, save);
     const run = earlier === undefined ? undefined
       : { runId: earlier.envelope.runId, day: LocalDateSchema.parse(searchPartitionDay(new Date(earlier.envelope.enqueuedAt))) };
+    if (failure.code === "EARLIER_SAVE_NOT_REVIEWED") return { sentence, state: "ended", next: reviewEarlierSave(save.taskId), run };
     const blocks = save.status === "parked"
       || (save.status === "attempting" || save.status === "retryable") && PARKED_WRITE_RECORDS[save.taskId]?.byHand !== undefined;
     if (!blocks) return { sentence, state: "settled", run };

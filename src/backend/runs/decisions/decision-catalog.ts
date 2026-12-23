@@ -60,9 +60,13 @@ export const PARKED_WRITE_RECORDS: Readonly<Record<string, ParkedWriteRecord>> =
 export const savedRecordSystem = (taskId: string): string => PARKED_WRITE_RECORDS[taskId]?.system ?? "the target system";
 
 export const manualFinish = (taskId: string): string => {
-  const system = savedRecordSystem(taskId), byHand = PARKED_WRITE_RECORDS[taskId]?.byHand;
-  return byHand === undefined ? `Check and finish it in ${system}.` : `Check ${system}. If nothing was saved, ${byHand}.`;
+  const system = savedRecordSystem(taskId), saved = PARKED_WRITE_RECORDS[taskId];
+  return saved?.byHand === undefined ? `Check and finish it in ${system}.`
+    : `Check ${system}. If nothing was saved, ${saved.byHand}. If it was saved, file any other ${saved.record} for this person there.`;
 };
+
+export const reviewEarlierSave = (taskId: string): string =>
+  `Start the run again to review it. If the review does not show it, check ${savedRecordSystem(taskId)} and ${PARKED_WRITE_RECORDS[taskId]?.byHand ?? "finish it there"}.`;
 
 export const finishByHand = (system: string): string => `Finish this record in ${system}, then choose ${MARK_READ_BACK_FAILED.label}.`;
 

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { savedObservationSource, type SavedRecordIdentity } from "../../task/write-safety.js";
 import { defineTaskContract } from "../../task/task-contract.js";
-import { mayBeSameHirePerson } from "../../../rules/ucpath/hire-person.js";
+import { hireBlocksAnother } from "../../../rules/ucpath/hire-person.js";
 import { NodeIdSchema, taskId, TaskIdSchema } from "../../../rules/identity/ids.js";
 import { UcpathHireTargetSchema, UcpathHireProofSchema, UcpathHireScanSchema, type UcpathHireFinding, UCPATH_HIRE_PROOF_EXAMPLE, ucpathHireKey } from "../../ui/ucpath-hire.js";
 import { UCPATH_HIRE_SUBJECT_CONTRACT } from "./hire-contract.js";
@@ -23,6 +23,6 @@ export const UcpathCreateHire = defineTaskContract({ id: taskId("ucpath/create-h
       proofFromPresentProbe: (verdict: { proof: z.output<typeof UcpathHireProofSchema> }) => verdict.proof,
       outputFromProof: (proof: z.output<typeof UcpathHireProofSchema>) => ({ receipt: proof }) },
     idempotency: { probe: { taskId: TaskIdSchema.parse("ucpath/match-hire"), effect: "read" }, key: ucpathHireKey, repeat: "forbidden",
-      oneOpenWrite: { sourceNode: NodeIdSchema.parse("write-plan"), mayBeSameSubject: mayBeSameHirePerson },
+      oneOpenWrite: { sourceNode: NodeIdSchema.parse("write-plan"), blocks: hireBlocksAnother },
       recoveryAbsence: { kind: "operator-only", reason: "UCPath hire propagation has no verified negative-recovery window; uncertain submissions require operator resolution" } },
   }, example: { receipt: UCPATH_HIRE_PROOF_EXAMPLE } });

@@ -3,6 +3,8 @@ import { catalogEntry, EmptyParametersSchema } from "./error-catalog-entry.js";
 export const RUNTIME_ERRORS = Object.freeze({
   WRITE_COMMITTED_EFFECT_ABSENT: catalogEntry("The earlier Save is gone from UCPath. Check it, then rerun.", EmptyParametersSchema),
   WRITE_NOT_STARTED: catalogEntry("The new save could not start. Nothing was saved again.", EmptyParametersSchema),
+  EARLIER_SAVE_NOT_REVIEWED: catalogEntry("An earlier run saved a hire for this person that this run did not review.", EmptyParametersSchema),
+  TRANSACTION_NOT_REVIEWED: catalogEntry("UCPath shows another transaction for this person. Start the run again to review it.", EmptyParametersSchema),
   EARLIER_SAVE_UNRESOLVED: catalogEntry("An earlier run may already have saved this record.", EmptyParametersSchema),
   WRITE_BUILD_CHANGED: catalogEntry("Relay was updated after approval. Retry the run to approve it again.", EmptyParametersSchema),
   RUNTIME_LIFETIME_LOCK_RELEASED: catalogEntry("Relay has closed. Restart it to continue.", EmptyParametersSchema),

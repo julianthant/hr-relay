@@ -3,7 +3,7 @@ import { OnboardingReadI9ProfilePlan } from "../../../../src/models/workflows/on
 import { OnboardingReadHirePlan } from "../../../../src/models/workflows/onboarding/read-hire-plan.js";
 import { UcpathStageHire } from "../../../../src/models/systems/ucpath/stage-hire.js";
 import { UcpathCreateHire } from "../../../../src/models/systems/ucpath/create-hire.js";
-import { UCPATH_HIRE_SUBJECT } from "../../../../src/models/ui/ucpath-hire.js";
+import { UCPATH_HIRE_SUBJECT, UcpathHireQuerySchema } from "../../../../src/models/ui/ucpath-hire.js";
 import { deterministicHireOperations } from "../../../../src/backend/systems/ucpath/driver/hire-fake.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../../src/backend/systems/ucpath/driver/fake.js";
 import assert from "node:assert/strict";
@@ -39,11 +39,11 @@ import { ManualScheduler, recordingLogger, recordingTimelineEmitter, sessionFact
 
 const Input = I9ProfileTargetSchema.safeExtend({ startDate: I9StageRemoteRecord.input.shape.startDate,
   existingProfileId: I9RecordIdsSchema.shape.profileId.optional(), concurrentEmplId: EidSchema.optional(),
-  hirePosition: HireEmployeeSchema.shape.positionNumber.optional() });
+  hirePosition: HireEmployeeSchema.shape.positionNumber.optional(), reviewedTransactionIds: UcpathHireQuerySchema.shape.reviewedTransactionIds });
 const example = Input.parse({ ...I9_PROFILE_EXAMPLE, startDate: "09/11/2026" });
 const canonicalInput = defineCanonicalInput(Input, Input, [example]);
 function profileTarget(input: typeof example) {
-  const { startDate: _date, existingProfileId: _id, concurrentEmplId: _emplId, hirePosition: _position, ...target } = input;
+  const { startDate: _date, existingProfileId: _id, concurrentEmplId: _emplId, hirePosition: _position, reviewedTransactionIds: _reviewed, ...target } = input;
   return target;
 }
 const descriptorBase = {
@@ -90,6 +90,7 @@ const hireTarget = (input: typeof example, profileId: string) => {
   const { expectedName, ...person } = profileTarget(input);
   return { ...input.concurrentEmplId === undefined ? { mode: "new-hire" as const, emplId: null, profileId }
     : { mode: "rehire" as const, emplId: input.concurrentEmplId, profileId: null },
+    ...input.reviewedTransactionIds === undefined ? {} : { reviewedTransactionIds: input.reviewedTransactionIds },
     employee: { ...OnboardingReadHirePlan.example.employee, ...person, effectiveDate: input.startDate,
       ...input.hirePosition === undefined ? {} : { positionNumber: input.hirePosition } }, expectedName, comments: "Synthetic onboarding hire" };
 };
@@ -122,7 +123,8 @@ const remoteOnlyDescriptor = defineWorkflowDescriptor({
 
 export function createOnboardingWriteWorld() {
   const disposers: (() => Promise<void>)[] = [];
-  async function harness(options: Partial<Parameters<typeof createDeterministicI9Driver>[0]> = {}, hireOptions?: Omit<Parameters<typeof deterministicHireOperations>[0], "now">) {
+  async function harness(options: Partial<Parameters<typeof createDeterministicI9Driver>[0]> = {},
+    hireOptions?: Omit<Parameters<typeof deterministicHireOperations>[0], "now">, flushDiagnostics: () => Promise<void> = () => Promise.resolve()) {
     const profile = await createBoundProfileFixture();
     const clock = manualClock(new Date(WRITE_FIXTURE_NOW));
     const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "i9-write-proof" }, { clock });
@@ -161,12 +163,12 @@ export function createOnboardingWriteWorld() {
         log, stopSignal: new AbortController().signal, exitWhenIdle: true,
         writeSequencerFor: manager => createWriteSequencer({ lifecycle: testRunLifecycle(database, clock), stores: taskStoreRegistry,
           authority: database, sessions: manager, emitter: emitter.emitter, clock, ids, scheduler, taskDeadlineMs: 60_000,
-          operator: "local-operator", log }),
+          operator: "local-operator", log, flushDiagnostics }),
       });
       const current = database.authority.runs.get(runId); assert.ok(current);
       return current;
     }
-    return { database, driver, hire, captures, run, example };
+    return { database, clock, driver, hire, captures, run, example };
   }
   return { harness, cleanup: async () => { for (const dispose of disposers.splice(0).reverse()) await dispose(); } };
 }

@@ -25,8 +25,8 @@ export function deterministicHireOperations(options: Readonly<{
     },
     async stageHire(raw, capture) {
       const target = UcpathHireTargetSchema.parse(raw);
-      staged = undefined;
       await options.beforeStage?.();
+      staged = undefined;
       const steps = ["template", "effective-date", "create-draft", "reason", "continue",
         ...(target.mode === "new-hire" ? ["personal-data", "legal-name", "lived-name", "dob", "national-id", "address", "phone", "email", "tracker-profile"]
           : ["resolve-eid", "independent-person-name"]),

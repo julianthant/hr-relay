@@ -63,7 +63,7 @@ export interface Idempotency<Input extends z.ZodType> {
   readonly probe: ReadTaskReference;
   readonly key: (input: z.output<Input>) => string;
   readonly repeat?: "forbidden";
-  readonly oneOpenWrite?: Readonly<{ sourceNode: NodeId; mayBeSameSubject: (input: z.output<Input>, earlier: EarlierWriteEvidence) => boolean }>;
+  readonly oneOpenWrite?: Readonly<{ sourceNode: NodeId; blocks: (input: z.output<Input>, earlier: EarlierWriteEvidence) => boolean }>;
   readonly retiredKeys?: Array<Readonly<{
     key: (input: z.output<Input>) => string;
     reason: string;

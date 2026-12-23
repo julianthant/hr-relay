@@ -1,4 +1,5 @@
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
+import { UNREVIEWED_TRANSACTION } from "../../../../models/task/competing-write.js";
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
 import { hasProtectedTransactionInput } from "../../../../models/write-safety/protected-input.js";
 import type { TaskId } from "../../../../rules/identity/ids.js";
@@ -64,6 +65,10 @@ async function runLiveProbe(
   return verdict;
 }
 
+export function unreviewedTransactionCode(verdict: RuntimeProbeVerdict): "TRANSACTION_NOT_REVIEWED" | undefined {
+  return verdict.state === "unknown" && verdict.reason === UNREVIEWED_TRANSACTION ? "TRANSACTION_NOT_REVIEWED" : undefined;
+}
+
 async function readPrewriteProbe(deps: ProbeReadDeps, services: ProbeServices, input: PrewriteProbeInput) {
   const { context, commitContract, keyDigest, businessKeyDigest } = input;
   let verdict: RuntimeProbeVerdict;
@@ -91,6 +96,8 @@ async function readPrewriteProbe(deps: ProbeReadDeps, services: ProbeServices, i
         "probe",
         verdict,
       ),
+      undefined,
+      unreviewedTransactionCode(verdict),
     );
   }
   if (verdict.state === "absent" && verdict.evidence.idempotencyKeyDigest !== businessKeyDigest) {

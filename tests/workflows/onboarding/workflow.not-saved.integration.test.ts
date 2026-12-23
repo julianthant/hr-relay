@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, describe, it } from "vitest";
 import type { RunRecord } from "../../../src/models/run/record.js";
+import { UCPATH_HIRE_PROOF_EXAMPLE } from "../../../src/models/ui/ucpath-hire.js";
 import { createOnboardingRunWorld } from "../../support/helpers/backend/onboarding-run-world.js";
 
 const world = createOnboardingRunWorld();
@@ -80,6 +81,38 @@ describe("Not saved on an Onboarding save behind earlier saves", () => {
     const intent = h.database.authority.writeIntents.get(writeIntentId);
     assert.ok(intent?.status === "parked" && intent.generation === 1);
     assert.deepEqual(commits(h), ["commit:profile", "commit:remote", "commit:hire"]);
+  });
+
+  it("still reads UCPath for a parked hire while another hire of the person is parked", async () => {
+    const { h, root, run, writeIntentId } = await parkedSave({}, loseHire);
+    const { authority } = h.database;
+    const parked = authority.writeIntents.get(writeIntentId);
+    assert.ok(parked);
+    const [scope, email, , position] = parked.idempotencyKey.split("|");
+    const other = { ...parked, writeIntentId: randomUUID(), idempotencyKey: [scope, email, "10/02/2026", position].join("|") } as typeof parked;
+    const listBySystem: typeof authority.writeIntents.listBySystem = (system, settlement) =>
+      [...authority.writeIntents.listBySystem(system, settlement), ...settlement === "recorded" ? [other] : []];
+    Object.defineProperty(h.database, "authority", { value: { ...authority, writeIntents: { ...authority.writeIntents, listBySystem } } });
+    answerNotSaved(h, run);
+    const held = (await h.rawExecution.execute(root, signal())).run;
+    assert.equal(held?.lifecycle.state, "parked-write");
+    const intent = authority.writeIntents.get(writeIntentId);
+    assert.ok(intent?.status === "parked");
+    assert.match(intent.message, /^Relay found no saved record in UCPath and will not submit it again/u);
+    assert.deepEqual(commits(h), ["commit:profile", "commit:remote", "commit:hire"]);
+  });
+
+  it("names another transaction of the person when the read of a parked hire finds one", async () => {
+    const { h, root, run, writeIntentId } = await parkedSave({}, loseHire);
+    const email = h.database.authority.writeIntents.get(writeIntentId)?.idempotencyKey.split("|")[1];
+    assert.ok(email);
+    const { kind: _kind, source: _source, ...finding } = UCPATH_HIRE_PROOF_EXAMPLE;
+    h.hire.rows.push({ ...finding, email, effectiveDate: "10/02/2026" });
+    answerNotSaved(h, run);
+    await h.rawExecution.execute(root, signal());
+    const intent = h.database.authority.writeIntents.get(writeIntentId);
+    assert.ok(intent?.status === "parked");
+    assert.equal(intent.message, "UCPath shows another transaction for this person. Check it, then choose Mark as failed.");
   });
 
   it("asks to try again without a look-up while the CRM record cannot be read, and keeps the hire parked after it can", async () => {

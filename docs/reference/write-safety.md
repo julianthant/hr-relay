@@ -480,22 +480,34 @@ build. A `retryable` intent stored earlier cannot start another attempt for that
 Not saved choice for it. Both UCPath hire steps declare it, because
 a transaction list without the hire does not prove that the first Submit failed.
 
-`ucpath/create-hire` allows one open save per person. A finished hire is never repeated, also after an
-acknowledged repeat warning. Its `oneOpenWrite` policy refuses Submit while another hire save of the
-same person is attempting, parked or retryable, including a save ended with Mark as failed. The refusal
-is `EARLIER_SAVE_UNRESOLVED` and links the earlier run. Relay checks at admission, in the dry run
-and again inside the fence transaction, which decides between two runs.
-The fence check also refuses a hire that another run saved after this run was admitted.
+`ucpath/create-hire` has a `oneOpenWrite` policy for hires of the same person. The same write key is never
+submitted again, also after an acknowledged repeat warning. Another hire save of the person refuses Submit:
+
+- While it is attempting, parked or retryable, including after Mark as failed, the refusal is `EARLIER_SAVE_UNRESOLVED`.
+- Once it is committed or observed present, the refusal is `EARLIER_SAVE_NOT_REVIEWED`, unless the operator
+  reviewed its transaction ID in this run. A saved hire without a readable transaction ID always refuses.
+
+Both link the earlier run when one exists. Relay checks at admission and in the dry run, except when it rechecks a
+parked save or this hire is already saved. It checks again inside the fence transaction, which decides between two runs.
 
 The same person means the same Employee ID, SSN or email, or the same birth date with the same first and
-last name. These values come from the earlier run's `write-plan` checkpoint. Without a readable checkpoint,
-an equal email or an equal subject name refuses. A save that cannot be compared also refuses.
+last name. While the earlier hire is unresolved, an equal birth date alone is enough. These values come from the
+earlier run's `write-plan` checkpoint and, for a saved hire, its proof. Without either, an equal email or an equal
+subject name refuses. A save with no email or subject name to compare also refuses.
 
 Another UCPath transaction of the person with a different date or position opens the hire review.
-The approval keeps the transaction IDs shown. The read before Submit refuses any other one.
+The approval keeps the transaction IDs shown. The read before Submit refuses any other one with `TRANSACTION_NOT_REVIEWED`.
 
-Relay cannot detect a hire entered outside Relay that the UCPath search does not show. After Mark as failed,
-Relay has no way to hire the person again. Check UCPath, and hire the person there if nothing was saved.
+These cases remain open:
+
+- Relay cannot detect a hire entered outside Relay that the UCPath search does not show.
+- An unresolved hire reads as another person when birth date and email were both corrected and no SSN or
+  Employee ID is shared. Without its checkpoint, a different email and a different form of the name are enough.
+- A saved hire reads as another person when email was corrected, no SSN or Employee ID is shared, and the name or
+  birth date changed too. A hire found in UCPath has no SSN to compare.
+
+After Mark as failed, Relay has no way to hire the person again. Check UCPath, and hire the person there if nothing
+was saved. If it was saved, file any other hire for the person there.
 
 For a receipt recheck, or a Not saved answer behind an earlier save, child run or branch, the planner reads the native checkpoint history up to the original park.
 After pause and resume, continuation validation still applies. Only steps before the parked transaction

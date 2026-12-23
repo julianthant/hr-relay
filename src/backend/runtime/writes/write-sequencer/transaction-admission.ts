@@ -368,8 +368,7 @@ export async function admitTransaction(deps: AdmissionDeps, ports: AdmissionPort
   }
   requireNoDriftedUnresolvedAttempt(deps, input, keyDigest);
   assertOccurrenceConsent(deps, input, identity);
-  const admittedAt = deps.clock.now().toISOString();
-  if (replay === undefined) refuseOpenSubjectWrite(deps.authority.authority, { commitContract, commitInput, system, key });
+  if (replay === undefined && recheck === undefined) refuseOpenSubjectWrite(deps.authority.authority, { commitContract, commitInput, system, key });
   if (replay !== undefined) {
     return completed(await ports.settledWriteReuse.replaySettledCheckpoint({
       context, commitContract, commitInput, stored: replay, envelope, system, key, keyDigest,
@@ -379,5 +378,5 @@ export async function admitTransaction(deps: AdmissionDeps, ports: AdmissionPort
     protectedTransaction: hasProtectedTransactionInput(context.run), runId: envelope.runId });
   const ready = await decideExistingWrite(deps, ports, input, identity);
   if (ready.state === "completed") return ready;
-  return { ...await admitStaging(deps, ports, input, { identity, ready }), admittedAt };
+  return admitStaging(deps, ports, input, { identity, ready });
 }

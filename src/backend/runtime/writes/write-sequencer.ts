@@ -167,7 +167,7 @@ async function invokeFencedCommit(execution: CommitExecution, fence: PreparedFen
     }
     fencedRecord = fenceWrite(deps, {
       context, intentRecord, attemptRecord, refenceExpectedVersion, keyDigest, absence, assertProbeFresh,
-      subjectWrite: { commitContract, commitInput, system, key, since: admission.admittedAt },
+      subjectWrite: { commitContract, commitInput, system, key },
     });
   } catch (error) {
     rethrowIfOwnerLost(error);

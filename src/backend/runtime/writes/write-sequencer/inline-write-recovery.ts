@@ -15,7 +15,7 @@ import { isFreshOccurrenceProof } from "../../gates/repeat-proof.js";
 import type { RuntimeProbeVerdict } from "../idempotency-probe.js";
 import { rebuildCommitInput, rebuildPrepareInput } from "../write-resolution-binding.js";
 import { SavedAnswerRefusedError } from "./saved-answer-recovery.js";
-import { proofFromPresentProbe, type createTransactionProbe } from "./transaction-probe.js";
+import { proofFromPresentProbe, unreviewedTransactionCode, type createTransactionProbe } from "./transaction-probe.js";
 import { authorityReason, PostFenceWriteFailure } from "./write-failure.js";
 import type { ProvedAbsence, WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import type { createWriteSettlement } from "./write-settlement.js";
@@ -141,9 +141,11 @@ function confirmedAbsence({ intent, absenceOperator, recheck, verdict, resolvedA
   return { disposition: "retry-after-read" as const, absence, probeCompletedAt };
 }
 
-function uncertainMessage({ context, commitContract, absenceOperator }: InlineRecoveryInput, state: "absent" | "ambiguous" | "unknown") {
+function uncertainMessage({ context, commitContract, absenceOperator }: InlineRecoveryInput, verdict: Exclude<RuntimeProbeVerdict, PresentVerdict>) {
+  const { state } = verdict;
   const system = savedRecordSystem(commitContract.id);
   if (state === "ambiguous") return `Relay found results in ${system} that it cannot match to this save. Check ${system}, then answer again.`;
+  if (unreviewedTransactionCode(verdict) !== undefined) return `${system} shows another transaction for this person. Check it, then choose ${MARK_READ_BACK_FAILED.label}.`;
   if (state === "unknown") return `Relay could not read the result in ${system}. Try again.`;
   if (absenceOperator !== undefined && context.node.onAbsence === "stay-parked") {
     return `Relay found no saved record in ${system} and will not submit it again. Check ${system}. If the record is not there, choose ${MARK_READ_BACK_FAILED.label}.`;
@@ -166,7 +168,7 @@ function parkUncertainRead(
     generation: intent.generation,
     intentVersion: intent.version,
     parkCode,
-    message: uncertainMessage(input, verdict.state),
+    message: uncertainMessage(input, verdict),
     authorityReason: authorityReason(context.run,
       verdict.state === "absent"
         ? "inline-recovery-absent"

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { EarlierWriteEvidenceSchema } from "../../../../models/task/competing-write.js";
+import { EarlierWriteEvidenceSchema, type EarlierWriteEvidence } from "../../../../models/task/competing-write.js";
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
 import { TaskError } from "../../../../workflow-kit/errors.js";
 import type { WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
@@ -8,19 +8,18 @@ import type { TransactionRuntimeNode } from "../write-resolution-binding.js";
 import { normalizeSubjectIdentifier, readInputPath, subjectBindingDigest } from "./write-staging.js";
 import type { WriteSequencerRepositories } from "./write-sequencer-ports.js";
 
-export type SubjectWrite = Readonly<{ commitContract: AnyCommitTaskContract; commitInput: unknown; system: string; key: string; since?: string }>;
+export type SubjectWrite = Readonly<{ commitContract: AnyCommitTaskContract; commitInput: unknown; system: string; key: string }>;
 type OpenWriteRepositories = Readonly<{ writeIntents: Pick<WriteSequencerRepositories["writeIntents"], "listBySystem"> }>
   & Pick<WriteSequencerRepositories, "writeAttempts" | "runCheckpoints">;
-type AttemptedWrite = Extract<WriteIntentRecord, { status: "attempting" | "parked" | "retryable" | "committed" }>;
 
-function blocksAnotherWrite({ commitContract, since }: SubjectWrite, other: WriteIntentRecord): other is AttemptedWrite {
-  if (other.taskId !== commitContract.id || other.status === "observed-present") return false;
-  return other.status !== "committed" || since !== undefined && Date.parse(other.fencedAt) >= Date.parse(since);
+function savedEffect(write: WriteIntentRecord): EarlierWriteEvidence["saved"] {
+  if (write.status === "committed") return { proof: write.completionProof.value };
+  return write.status === "observed-present" ? { proof: write.observedProof.value } : undefined;
 }
 
 function subjectNameMatches({ writeAttempts }: OpenWriteRepositories, { commitContract, commitInput }: SubjectWrite,
-  currentAttemptId: string): boolean | undefined {
-  const proof = writeAttempts.get(currentAttemptId)?.bindingProof;
+  earlier: WriteIntentRecord): boolean | undefined {
+  const proof = "currentAttemptId" in earlier ? writeAttempts.get(earlier.currentAttemptId)?.bindingProof : undefined;
   const { subject } = commitContract;
   if (proof?.kind !== "subject-match" || subject.kind !== "person") return undefined;
   const name = readInputPath(commitInput, subject.expected.fromInput, commitContract.id);
@@ -32,18 +31,22 @@ export function refuseOpenSubjectWrite(repositories: OpenWriteRepositories, writ
   const { commitContract, commitInput, system, key } = write;
   const policy = commitContract.writeSafety.idempotency.oneOpenWrite;
   if (policy === undefined) return;
-  const earlier = repositories.writeIntents.listBySystem(system, "recorded").filter(other => blocksAnotherWrite(write, other)).find(other => {
+  const recorded = repositories.writeIntents.listBySystem(system, "recorded").filter(other => other.taskId === commitContract.id);
+  if (recorded.some(own => own.idempotencyKey === key && savedEffect(own) !== undefined)) return;
+  const earlier = recorded.find(other => {
     if (other.idempotencyKey === key) return false;
-    const storedInputs = repositories.runCheckpoints.listByRunAttempt(other.workflowId, other.itemId, other.runId, other.runAttempt)
-      .filter(row => row.nodeId === policy.sourceNode).map(row => row.output.value);
-    return z.boolean().parse(Reflect.apply(policy.mayBeSameSubject, undefined, [commitInput,
+    const storedInputs = !("runId" in other) ? []
+      : repositories.runCheckpoints.listByRunAttempt(other.workflowId, other.itemId, other.runId, other.runAttempt)
+        .filter(row => row.nodeId === policy.sourceNode).map(row => row.output.value);
+    return z.boolean().parse(Reflect.apply(policy.blocks, undefined, [commitInput,
       EarlierWriteEvidenceSchema.parse({ idempotencyKey: other.idempotencyKey, storedInputs,
-        subjectNameMatches: subjectNameMatches(repositories, write, other.currentAttemptId) })]));
+        subjectNameMatches: subjectNameMatches(repositories, write, other), saved: savedEffect(other) })]));
   });
-  if (earlier !== undefined) {
-    throw new TaskError(commitContract.id, "EARLIER_SAVE_UNRESOLVED", "An earlier save for this person is not settled, so Relay will not submit another one.",
-      { earlierWriteIntentId: earlier.writeIntentId });
-  }
+  if (earlier === undefined) return;
+  const [code, message] = savedEffect(earlier) === undefined
+    ? ["EARLIER_SAVE_UNRESOLVED", "An earlier save for this person is not settled, so Relay will not submit another one."] as const
+    : ["EARLIER_SAVE_NOT_REVIEWED", "An earlier save for this person was not in this run's review, so Relay will not submit another one."] as const;
+  throw new TaskError(commitContract.id, code, message, { earlierWriteIntentId: earlier.writeIntentId });
 }
 
 export function refuseStoredAbsence({ node, commitContract }: Readonly<{ node: TransactionRuntimeNode; commitContract: AnyCommitTaskContract }>,

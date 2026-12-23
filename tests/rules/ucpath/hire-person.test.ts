@@ -5,7 +5,7 @@ import { UcpathHireScanSchema, UCPATH_HIRE_PROOF_EXAMPLE, ucpathHireKey, ucpathH
 import { OnboardingReadWritePlan } from "../../../src/models/workflows/onboarding/read-write-plan.js";
 import { OnboardingReadOtherHires } from "../../../src/models/workflows/onboarding/read-other-hires.js";
 import { readOtherHires } from "../../../src/rules/onboarding/other-hires.js";
-import { mayBeSameHirePerson } from "../../../src/rules/ucpath/hire-person.js";
+import { hireBlocksAnother } from "../../../src/rules/ucpath/hire-person.js";
 import { ucpathHireVerdict } from "../../../src/rules/ucpath/hire-verdict.js";
 
 const { hire } = OnboardingReadWritePlan.example;
@@ -24,19 +24,45 @@ describe("hire person", () => {
   });
 
   it("matches the same name and birth date under another email and date", () => {
-    assert.equal(mayBeSameHirePerson(hire, evidence(other({}))), true);
+    assert.equal(hireBlocksAnother(hire, evidence(other({}))), true);
   });
 
   it("keeps two people with one name apart by birth date", () => {
-    assert.equal(mayBeSameHirePerson(hire, evidence(other({ dob: hire.employee.dob.replace(/\d$/u, "9"), ssn: null }), true)), false);
+    assert.equal(hireBlocksAnother(hire, evidence(other({ dob: hire.employee.dob.replace(/\d$/u, "9"), ssn: null }), true)), false);
   });
 
   it.each([[true, true], [false, false], [undefined, true]])("without a checkpoint and with name match %s decides %s", (nameMatches, expected) => {
-    assert.equal(mayBeSameHirePerson(hire, evidence(other({}), nameMatches, [])), expected);
+    assert.equal(hireBlocksAnother(hire, evidence(other({}), nameMatches, [])), expected);
   });
 
   it("refuses on an equal email without a checkpoint", () => {
-    assert.equal(mayBeSameHirePerson(hire, evidence(other({ email: hire.employee.email }), false, [])), true);
+    assert.equal(hireBlocksAnother(hire, evidence(other({ email: hire.employee.email }), false, [])), true);
+  });
+
+  it("blocks on an equal birth date alone while the earlier hire is unresolved", () => {
+    const jon = other({ firstName: "Jon", lastName: "Sample", ssn: null });
+    const john = { ...hire, expectedName: "John Sample", employee: { ...hire.employee, firstName: "John", lastName: "Sample", ssn: "123456789" } };
+    assert.equal(hireBlocksAnother(john, evidence(jon)), true);
+    const saved = { proof: { ...finding, displayedName: "Jon Sample", email: jon.employee.email } };
+    assert.equal(hireBlocksAnother(john, { ...evidence(jon), saved }), false);
+  });
+
+  it("blocks after a saved hire of the person until its transaction was reviewed", () => {
+    const earlier = { ...evidence(other({})), saved: { proof: finding } };
+    assert.equal(hireBlocksAnother(hire, earlier), true);
+    assert.equal(hireBlocksAnother({ ...hire, reviewedTransactionIds: ["T009000009"] }, earlier), true);
+    assert.equal(hireBlocksAnother({ ...hire, reviewedTransactionIds: [finding.transactionId] }, earlier), false);
+  });
+
+  it("blocks after a saved hire without a readable transaction ID", () => {
+    const { transactionId, ...unreadable } = finding;
+    assert.equal(hireBlocksAnother({ ...hire, reviewedTransactionIds: [transactionId] }, { ...evidence(other({})), saved: { proof: unreadable } }), true);
+  });
+
+  it("compares a hire found in UCPath by its proof", () => {
+    const found = (change: Partial<typeof finding>) => ({ ...evidence(other({}), undefined, []), saved: { proof: { ...finding, ...change } } });
+    assert.equal(hireBlocksAnother(hire, found({})), true);
+    assert.equal(hireBlocksAnother(hire, found({ email: "other@example.test", displayedName: "Someone Else" })), false);
   });
 
   it("never reads another transaction of the person as absent until it was reviewed", () => {
