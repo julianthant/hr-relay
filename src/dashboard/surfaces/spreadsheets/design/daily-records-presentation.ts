@@ -4,11 +4,10 @@ import { DAILY_RECORD_ACTION_LABELS, DAILY_RECORD_RESULT_LABELS, DailyRecordSche
 import { PACIFIC_TIME_ZONE } from "../../../../models/dashboard/search-calendar.js";
 import { SYSTEM_NAME } from "../../../../models/dashboard/status-vocabulary.js";
 import { recordIdentityLabel, recordJobLabel, type DailyRecordsViewModel } from "./daily-records-model.js";
-import { formatCalendarDate, formatDay, formatDayTime } from "../../../lib/date-format.js";
+import { formatDay, formatDayTime } from "../../../lib/date-format.js";
 
 type Dates = { from: string; to: string };
 type Finished = Dates & { day: string };
-type Coverage = DailyRecordsWire["coverage"];
 
 const FIRST_RECORD_DATE = "2000-01-01";
 
@@ -90,12 +89,10 @@ function datesLabel(from: string, to: string): string {
   return from.slice(0, 7) === to.slice(0, 7) ? `${start} – ${Number(to.slice(8))}, ${to.slice(0, 4)}` : `${start} – ${end}`;
 }
 
-export function coverageLabel({ firstDay, lastDay }: Coverage): string {
-  return firstDay && lastDay ? `Records cover ${formatCalendarDate(firstDay)}–${formatCalendarDate(lastDay)}` : "No retained records yet";
-}
-
-export function outsideCoverage({ firstDay, lastDay }: Coverage, { from, to }: Dates): boolean {
-  return !firstDay || !lastDay || from < firstDay || to > lastDay;
+export function emptyRecordsTitle({ coverage, selection }: Pick<DailyRecordsWire, "coverage" | "selection">, today: string): string {
+  if (coverage.firstDay === null) return "No records yet";
+  if (selection.workflow || selection.outcome) return "No records match these filters";
+  return selection.from === today && selection.to === today ? "No records today" : "No records in this period";
 }
 
 export function identityExceptions({ unidentified, restricted, olderFormat, notVerified }: DailyRecordsWire["totals"]) {

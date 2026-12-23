@@ -19,6 +19,10 @@ const ASIDE_RUN_NOTICE = {
   key: "run-aside-finish-first",
 };
 
+export function sectionView({ settings, view }: AppRouteState, next: string): AppRouteState["view"] {
+  return next === "records" && settings !== "records" && view?.dailyRecords ? { ...view, dailyRecords: undefined } : view;
+}
+
 export function settingsArrival(route: AppRouteState, revealed: boolean) {
   const linkedDuo = route.settings === "account" && route.settingsTarget === DUO_SECURITY_TARGET;
   const pending = linkedDuo && !revealed;
@@ -76,7 +80,7 @@ export function useWorkspaceNavigation({ route, setRoute, onPopstateRef, nativeH
   }, [setRoute, day, served, leaveSettings]);
   const openSettings = useCallback((section = "", settingsTarget?: string): void => {
     setRoute(current => ({ ...routeWithoutTakeovers(current), archiveBrowse: current.archiveBrowse, archiveBrowseInvalid: current.archiveBrowseInvalid,
-      settingsFrom: current.settingsFrom, settings: section, settingsTarget }));
+      settingsFrom: current.settingsFrom, settings: section, settingsTarget, view: sectionView(current, section) }));
   }, [setRoute]);
   return { leaveSettings, onSettingsExitGuardChange, popstateRevision, openRunAt, selectRun, openQueueMember, openSettings };
 }
