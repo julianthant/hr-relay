@@ -47,7 +47,7 @@ describe("a separation whose Employee ID the operator typed", () => {
     assert.match(text, /Using the Employee ID you entered\./u);
     assert.match(text, /••••0000/u);
     assert.ok(!text.includes(COMPOSITION_EID), "the card masks the Employee ID");
-    assert.deepEqual(buttonsIn(relay.card).map(button => button.textContent), ["Approve match", "Confirm"]);
+    assert.deepEqual(buttonsIn(relay.card).map(button => button.textContent), ["Approve match", "Confirm", "Cancel run"]);
     const headerButtons = [...document.querySelectorAll('[aria-label="Selected run logs"] header button')].map(button => button.textContent ?? "");
     assert.deepEqual(headerButtons.filter(label => /review|resolve|approve|reject/iu.test(label)), [], "only the card offers the answer");
     assert.doesNotMatch((await relay.waitFor(timeline, "the run timeline")).innerHTML, /In progress/u);

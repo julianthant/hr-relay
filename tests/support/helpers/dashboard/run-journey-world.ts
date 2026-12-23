@@ -14,7 +14,7 @@ import { loadLazyPages } from "./lazy-pages.js";
 const POLL_MS = 25;
 
 async function seen<T>(read: () => T | undefined | null, what: string, diagnostics: () => string): Promise<T> {
-  const deadline = systemClock.monotonicMs() + scaledMs(60_000);
+  const deadline = systemClock.monotonicMs() + scaledMs(30_000);
   for (;;) {
     const value = read();
     if (value !== undefined && value !== null) return value;
