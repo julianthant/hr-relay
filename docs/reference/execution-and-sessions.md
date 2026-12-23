@@ -563,8 +563,8 @@ updates while run, worker, browser, write, Duo, control or artifact owners remai
 installation primitive holds admission before awaiting an injected host and retains the hold on
 failure. There is no production idle/quit installer dispatch or native installer integration.
 
-`src/backend/storage/admission/process-identity.ts` owns OS process-birth checks: a platform start
-token per pid, so a reused pid with a different start token is a different process. No current
+`src/backend/storage/admission/process-identity.ts` checks process identity for desktop shutdown and runtime admission. A platform start
+token distinguishes processes that use the same ID. No current
 process writes records to the fixed lock root; any file there is an old build's and refuses startup
 and stopped maintenance with `RUNTIME_OLD_BUILD_ARTIFACTS`.
 
@@ -830,7 +830,7 @@ do not authorize effects. One row remains excluded through native closure, the a
 settlement. Only the scoped remover can delete that profile, and it expires when the effect returns.
 Unknown files, ownership changes, unsafe paths and unproved closure hold the operation.
 
-`runtime/browser/native-browser.ts` owns Playwright launch and page/context closure. Probes run
+`runtime/browser/native-browser.ts` owns Chromium launch arguments, Playwright launch and page/context closure. Probes run
 asynchronously under the registry owner. Read-only stopped inventory without a preparing receipt
 must prove an empty browser census; a nonempty census requires recorded native preparation.
 Unsupported credential envelopes refuse before preparation publishes its receipt. The stopped control converter records
