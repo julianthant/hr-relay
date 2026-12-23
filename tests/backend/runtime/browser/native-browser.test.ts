@@ -1,3 +1,4 @@
+import { expectedBrowserOwner } from "../../../support/helpers/browser-owner.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -24,8 +25,9 @@ it("uses bundled full Chromium for extension sessions and native closure probes"
       assert.equal(options.headless, nativeOnly);
       assert.deepEqual([options.handleSIGINT, options.handleSIGTERM, options.handleSIGHUP], [false, false, false]);
       assert.deepEqual(options.viewport, { width: 1100, height: 800 });
-      assert.deepEqual(options.args, nativeOnly ? ["--disable-extensions"]
-        : ["--disable-extensions-except=synthetic-extension", "--load-extension=synthetic-extension"]);
+      const owner = expectedBrowserOwner("synthetic-profile");
+      assert.deepEqual(options.args, nativeOnly ? [...owner, "--disable-extensions"]
+        : [...owner, "--disable-extensions-except=synthetic-extension", "--load-extension=synthetic-extension"]);
     }
   } finally { launch.mockRestore(); }
 });

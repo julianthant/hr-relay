@@ -57,3 +57,9 @@ it("leaves the browser alone when the launch owner has a different birth token",
   expect(failures).toEqual([{ code: "BROWSER_CLOSURE_UNPROVED", pid: 200 }]);
   expect(signal.mock.calls).toEqual([[-100, "SIGSTOP"]]);
 });
+
+it("reports an orphaned Relay browser without signaling its group", () => {
+  const { failures, signal } = stop([backend, browser.replace("200 100 200", "200 1 200")]);
+  expect(failures).toEqual([{ code: "BROWSER_CLOSURE_UNPROVED", pid: 200 }]);
+  expect(signal.mock.calls).toEqual([[-100, "SIGSTOP"]]);
+});
