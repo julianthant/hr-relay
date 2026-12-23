@@ -1302,6 +1302,8 @@ intent with a full erasure plan after native settlement at the next epoch. The p
 file and directory membership, native key metadata and prior and next registry and browser
 documents. Stopped custody and process closure precede erasure.
 Unresolved or parked writes refuse before erasure, preserving their UNKNOWN/no-retry evidence.
+The refusal is `PROFILE_DELETION_SAVE_UNRESOLVED`. When no worker holds the save's run, it comes
+before Relay pauses or stops any work.
 The operation deletes the native key, the person's managed tree (including local backups, artifacts
 and browser profiles), and canonical machine credential files, then removes only that person's
 registry and browser rows. External exported files and remote Duo registrations are outside

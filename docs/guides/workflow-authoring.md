@@ -289,7 +289,7 @@ arm. The shared runtime owns parking and `resolve-gate`; workflows do not resolv
 
 A transaction declares `prepare`, `commit`, `dryRun: "stop-after-prepare" | "unsupported"`,
 `probePolicy: "always" | "retries-and-recovery-only"`, `probeToFenceMaxMs` and optional
-`retryBeforeFence`. The task contracts own probe, verification, target and saved-effect policy;
+`retryBeforeFence` and `onAbsence: "stay-parked"`. The task contracts own probe, verification, target and saved-effect policy;
 read [write-safety](../reference/write-safety.md) before changing them.
 
 Bind prepare and commit from canonical input and referenced facts. `commitBind` does not read the

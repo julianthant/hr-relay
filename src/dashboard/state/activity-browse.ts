@@ -1,7 +1,7 @@
 import type { ActivityPopulationBrowseResult, ActivityPopulationSelection } from "../../models/dashboard/activity.js";
 import { activityWorkflowLabel } from "../../rules/activity/activity-stats.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../models/dashboard/projection.js";
-import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
+import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../../models/failures/error-catalog.js";
 import { DashboardClientError } from "../client/errors.js";
 import type { ActivityDrilldownData, ActivityRunRecord } from "../surfaces/activity/activity-drilldown-model.js";
 import { readWorkflowSource, storedRunWorkflowSource, type WorkflowSourcePolicy } from "../app/workflow-sources.js";
@@ -14,6 +14,16 @@ type ActivityBrowseClient = Pick<DashboardClient, "dashboardDay" | "runDetail" |
 
 export function refused(): DashboardClientError {
   return new DashboardClientError({ kind: "protocol", code: "ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH", message: ERROR_CATALOG.ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH.text });
+}
+
+export function activityFailureText(error: unknown): string {
+  const code = ErrorCatalogCodeSchema.safeParse(error instanceof DashboardClientError ? error.code : undefined);
+  return ERROR_CATALOG[code.success ? code.data : "DASHBOARD_READ_FAILED"].text;
+}
+
+export function browseFailure(error: unknown): ActivityDrilldownData {
+  const outsideResult = error instanceof DashboardClientError && error.code === "ACTIVITY_POPULATION_PAGE_UNAVAILABLE";
+  return { state: "unavailable", reason: activityFailureText(error), ...(outsideResult ? { outsideResult } : {}) };
 }
 
 interface ActivityBrowseRead {

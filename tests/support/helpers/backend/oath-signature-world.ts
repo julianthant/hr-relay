@@ -20,12 +20,14 @@ import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import { assertMintedMutationCapability } from "../../../../src/workflow-kit/mutation-capability.js";
 import { OathSignatureInputSchema } from "../../../../src/models/workflows/oath-signature/input.js";
+import { OathRefusalError } from "../../../../src/models/workflows/oath-signature/refusal.js";
 import { requestOathRecheck } from "./oath-signature-recovery.js";
 
 export const oathCompiled = compileWorkflow(oathSignatureWorkflow);
 export type OathWorldOptions = {
   dates?: string[];
-  externalDate?: string;
+  externalDates?: string[];
+  failRead?: boolean;
   witness?: CrmOathWitness;
   failSave?: "before" | "after" | "wrong-date";
   wrongEmployee?: boolean;
@@ -59,8 +61,9 @@ function fakeOathDriver(events: string[], options: OathWorldOptions, now: () => 
     async readOathProfile() {
       events.push("profile-read");
       prepared = undefined;
-      if (options.externalDate !== undefined) {
-        profile = OathProfileSchema.parse({ ...profile, dates: [options.externalDate], explicitEmpty: false });
+      if (options.failRead === true) throw new OathRefusalError("OATH_PROFILE_UNREADABLE");
+      if (options.externalDates !== undefined) {
+        profile = OathProfileSchema.parse({ ...profile, dates: options.externalDates, explicitEmpty: options.externalDates.length === 0 });
       }
       return snapshot();
     },

@@ -95,10 +95,14 @@ function parkedEvent({ deps, authority, intent, runId, lifecycle }: ParkedSource
 }
 
 type TransactionNode = Extract<RuntimeFlowNode, { kind: "transaction" }>;
+type ParkedIntent = Extract<WriteIntentRecord, { status: "parked" }>;
 
-function savedStaysParked(authority: RunRecord, intent: Extract<WriteIntentRecord, { status: "parked" }>,
+const preparedBy = (authority: RunRecord, intent: ParkedIntent, node: TransactionNode) =>
+  intent.bindingProof.afterPrepareSpanPath === `${authority.envelope.traceId}/${node.id}/prepare`;
+
+function savedStaysParked(authority: RunRecord, intent: ParkedIntent,
   transactions: readonly TransactionNode[]) {
-  return !transactions.some(node => intent.bindingProof.afterPrepareSpanPath === `${authority.envelope.traceId}/${node.id}/prepare`
+  return !transactions.some(node => preparedBy(authority, intent, node)
     && savedAnswerFenceRefusal({ writeSafety: node.commit.uses.writeSafety, intent, probePolicy: node.probePolicy,
       sourceBound: authority.envelope.sourceBound !== undefined }) === undefined);
 }
@@ -117,10 +121,11 @@ export function readParkedWrite(deps: RunDetailQueryDeps, authority: RunRecord) 
     && descriptor.contractFingerprint === authority.envelope.contractFingerprint
     && contracts.some(contract => acceptsRecheckTransactionId(contract.completion));
   const absence = contracts.map(contract => contract.idempotency.recoveryAbsence).find(policy => policy.kind === "unprovable");
+  const absenceStaysParked = transactions.some(node => preparedBy(authority, intent, node) && node.onAbsence === "stay-parked");
   const cannotSettle = authority.envelope.buildId !== currentBuildId() || descriptor?.version !== authority.envelope.descriptorVersion
     || descriptor?.contractFingerprint !== authority.envelope.contractFingerprint || savedStaysParked(authority, intent, transactions);
   const batchStopped = source.repositories !== undefined && hasStoppedCascadeAncestor(source.repositories, authority);
-  return { ...source, ...event, batchStopped, descriptor, workflowAvailable, acceptsTransactionId, absence, savedStaysParked: cannotSettle };
+  return { ...source, ...event, batchStopped, descriptor, workflowAvailable, acceptsTransactionId, absence, absenceStaysParked, savedStaysParked: cannotSettle };
 }
 
 export type ParkedWrite = ReturnType<typeof readParkedWrite>;
@@ -146,7 +151,8 @@ export function parkedCheck({ deps, authority, intent, repositories, native, des
       .map(slot => ({ slot, view: deps.workerMembers?.().find(view => view.member.workerId === slot.workerId) }))
       .find(({ slot, view }) => view?.state === "running" && (view.activity === undefined || view.activity.state === "idle")
         && !repositories.runs.listByWorker(slot.workerId).some(run => ["claimed", "validating", "running"].includes(run.lifecycle.state)));
-    if (worker?.view !== undefined) {
+    if (worker?.view !== undefined
+      && evaluateWriteResolutionBinding({ arm: "recovery-probe", descriptor, run: authority, intent, repositories }).state !== "incompatible") {
       const { slot, view } = worker;
       const target = ParkedWriteCheckTargetSchema.parse({ ...deps.authorityIdentity, workerId: slot.workerId, lifetimeId: view.lifetimeId, expectedVersion: view.version,
       workflowId: authority.envelope.workflow, itemId: authority.envelope.itemId, runId, runVersion: authority.version,
@@ -159,10 +165,10 @@ export function parkedCheck({ deps, authority, intent, repositories, native, des
   return check;
 }
 
-export function parkedPermissions({ absence, readBack, descriptor, repositories, authority, intent, savedStaysParked, batchStopped }: ParkedWrite) {
+export function parkedPermissions({ absence, absenceStaysParked, readBack, descriptor, repositories, authority, intent, savedStaysParked, batchStopped }: ParkedWrite) {
   const canFileAgain = !readBack || (descriptor !== undefined && repositories !== undefined
     && evaluateWriteResolutionBinding({ arm: "operator-confirmed-absent", descriptor, run: authority, intent, repositories }).state !== "incompatible");
-  return { canFileAgain: absence === undefined && canFileAgain, readBack, savedStaysParked, batchStopped };
+  return { canFileAgain: absence === undefined && !absenceStaysParked && canFileAgain, readBack, savedStaysParked, batchStopped };
 }
 
 export function parkedDetail(context: ParkedWrite, check: ReturnType<typeof parkedCheck>,
