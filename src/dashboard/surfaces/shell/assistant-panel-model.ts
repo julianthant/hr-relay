@@ -85,32 +85,59 @@ async function enqueueWork(queue: NonNullable<Served['queue']>, value: ComposerV
   try {
     await queue.enqueue(value.text, value.approvalMode, staged, { revision, spreadsheets, worksheet: value.worksheet });
   } catch (error) {
-    if (RELEASING_REFUSALS.has(catalogedError(error)?.code)) releaseUploads(value.files);
+    const code = catalogedError(error)?.code;
+    if (RELEASING_REFUSALS.has(code)) releaseUploads(value.files);
+    if (code === 'ASSISTANT_ATTACHMENT_UNAVAILABLE') throw new Error('Files expired. Send again.', { cause: error });
     throw error;
   }
 }
 
-type SendRound = Readonly<{ value: ComposerValue; conversation: AssistantConversation; served: Served; ports: AssistantPorts; isCurrent: () => boolean; onDispatched: () => void }>;
+type SendProgress = { requested: boolean; dispatched: boolean };
+type SendRound = Readonly<{ value: ComposerValue; conversation: AssistantConversation; served: Served; ports: AssistantPorts; isCurrent: () => boolean; progress: SendProgress }>;
 
-async function sendWork({ value, conversation, served, ports, isCurrent, onDispatched }: SendRound): Promise<AssistantConversation> {
+async function sendWork({ value, conversation, served, ports, isCurrent, progress }: SendRound): Promise<AssistantConversation> {
   const revision = served.queue?.displayedRevision();
   const attachments = value.files.map(file => ({ id: file.id, name: file.name }));
   const next = { ...conversation, files: [...conversation.files, ...value.files] };
   const staged = await uploadAll(value.files, served);
   for (const file of value.files) if (file.workbook) await ports.onRegisterSpreadsheet?.(file);
   if (!isCurrent()) return next;
+  progress.requested = true;
   if (served.queue !== undefined && assistantSetupCommand(value.text) === undefined) {
     await enqueueWork(served.queue, value, staged, revision);
     releaseUploads(value.files);
-    onDispatched();
+    progress.dispatched = true;
     return next;
   }
   if (served.state.turnQueue?.activeId != null || (served.state.turnQueue?.items.length ?? 0) > 0) throw new Error(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_BUSY);
   served.onAction({ type: 'edit', value: value.text });
   served.onAction({ type: 'send', approvalMode: value.approvalMode, attachments, staged, ...(value.worksheet === undefined ? {} : { worksheet: value.worksheet }) });
   releaseUploads(value.files);
-  onDispatched();
+  progress.dispatched = true;
   return next;
+}
+
+const failureSentence = (cause: unknown) => cause instanceof Error ? cause.message : 'The assistant action failed. Try again.';
+
+async function runStop(stop: () => Promise<void>, generation: { readonly current: number }, report: (sentence: string) => void): Promise<void> {
+  const identity = generation.current;
+  try { await stop(); }
+  catch (cause) { if (identity === generation.current) report(failureSentence(cause)); }
+}
+
+function useTranscript() {
+  const transcript = useRef<HTMLDivElement>(null);
+  const [showLatest, setShowLatest] = useState(false);
+  function latest() {
+    const element = transcript.current;
+    if (element) element.scrollTop = element.scrollHeight;
+    setShowLatest(false);
+  }
+  function onScroll() {
+    const element = transcript.current;
+    if (element) setShowLatest(element.scrollHeight - element.clientHeight - element.scrollTop >= 48);
+  }
+  return { transcript, showLatest, latest, onScroll };
 }
 
 export function useAssistantPanel({ conversationPort, ports, served }: { served: Served; conversationPort: AssistantConversationPort; ports: AssistantPorts }) {
@@ -118,8 +145,7 @@ export function useAssistantPanel({ conversationPort, ports, served }: { served:
   useEffect(() => { conversationPort.retain?.(conversation); }, [conversationPort, conversation]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const transcript = useRef<HTMLDivElement>(null);
-  const [showLatest, setShowLatest] = useState(false);
+  const scrolling = useTranscript();
   const generation = useRef(0);
   const pending = useRef(false);
   const currentAuthority = useRef(served.authorityKey); currentAuthority.current = served.authorityKey;
@@ -130,7 +156,7 @@ export function useAssistantPanel({ conversationPort, ports, served }: { served:
     const identity = generation.current;
     let committed = false;
     try { const next = await work(); if (identity !== generation.current) return false; setConversation(next); committed = true; }
-    catch (cause) { if (identity === generation.current) setError(cause instanceof Error ? cause.message : 'The assistant action failed. Try again.'); }
+    catch (cause) { if (identity === generation.current) setError(failureSentence(cause)); }
     finally { pending.current = false; if (identity === generation.current) setBusy(false); }
     return committed;
   }
@@ -151,15 +177,15 @@ export function useAssistantPanel({ conversationPort, ports, served }: { served:
   async function send(value: ComposerValue) {
     if (refuseAttachments(value)) return false;
     const identity = generation.current, authority = currentAuthority.current;
-    let dispatched = false;
+    const progress = { requested: false, dispatched: false };
     const isCurrent = () => identity === generation.current && authority === currentAuthority.current;
-    await perform(() => sendWork({ value, conversation, served, ports, isCurrent, onDispatched: () => { dispatched = true; } }));
-    return dispatched;
+    await perform(() => sendWork({ value, conversation, served, ports, isCurrent, progress }));
+    if (!progress.requested && !isCurrent()) served.toast?.({ tone: 'warning', title: 'Message not sent. Open the chat and send it again.' });
+    return progress.dispatched;
   }
   const changeQueue = (work: () => Promise<void>) => perform(async () => { await work(); return conversation; });
-  function latest() { const element = transcript.current; if (element) element.scrollTop = element.scrollHeight; setShowLatest(false); }
-  return { conversation, error, busy, refuseAttachments, attachFile, transcript, showLatest, latest, send, changeQueue,
-    onScroll: () => { const el = transcript.current; if (el) setShowLatest(el.scrollHeight - el.clientHeight - el.scrollTop >= 48); },
+  return { conversation, error, busy, refuseAttachments, attachFile, ...scrolling, send, changeQueue,
+    stopTurn: (stop: () => Promise<void>) => runStop(stop, generation, setError),
     newChat: () => { generation.current += 1; setConversation({ id: crypto.randomUUID(), title: 'New chat', files: [] }); },
   };
 }

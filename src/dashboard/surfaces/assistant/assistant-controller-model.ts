@@ -176,6 +176,7 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
       controllers.delete(id);
     },
     queue,
+    toast,
     ...account,
     accountRetry: () => { if (writable) void accountPort.refresh?.(); },
   };

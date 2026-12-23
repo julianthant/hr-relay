@@ -27,9 +27,9 @@ function handleEnter(event: KeyboardEvent<HTMLTextAreaElement>, sendShortcut: Pa
   field.setSelectionRange(start + 1, start + 1);
 }
 
-function attachmentRow({ id, name, stage }: AssistantFile, remove: () => void) {
+function attachmentRow({ id, name, stage }: AssistantFile, sending: boolean, remove: () => void) {
   return <div key={id} className="hub-attachment" data-stage={stage?.state}><Paperclip aria-hidden /><span>{name}</span>
-    <button className="hub-icon" type="button" aria-label={`Remove attachment ${name}`} onClick={remove}><X aria-hidden /></button>
+    <button className="hub-icon" type="button" aria-label={`Remove attachment ${name}`} disabled={sending} onClick={remove}><X aria-hidden /></button>
     {stage?.state === 'spreadsheet' && <small className="hub-caption">Added to Spreadsheets only.</small>}</div>;
 }
 
@@ -44,7 +44,7 @@ export function CapturedRows({ preview }: { preview: boolean }) {
 
 type ComposerDraftControls = { port?: ComposerDraftPort; initialText?: string; onEdit?: (value: string) => void };
 type ComposerModelControls = { loading?: boolean; preference?: AssistantModelPreferenceView['preference'] };
-type ComposerSubmitControls = { onStop?: () => void; sendDisabled?: boolean; settlementKey?: string; awaitsReply?: (text: string) => boolean };
+type ComposerSubmitControls = { onStop?: () => void; sending?: boolean; sendDisabled?: boolean; settlementKey?: string; awaitsReply?: (text: string) => boolean };
 const NO_DRAFT: ComposerDraftControls = {};
 const NO_MODEL: ComposerModelControls = {};
 const NO_SUBMISSION: ComposerSubmitControls = {};
@@ -56,7 +56,7 @@ type ComposerInputProps = Pick<AssistantPorts, 'onAttachFile'> & {
 
 export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, preview = true,
   draft: { port, initialText = '', onEdit } = NO_DRAFT, model: { loading: modelLoading, preference: modelPreference } = NO_MODEL,
-  submission: { onStop, sendDisabled, settlementKey, awaitsReply } = NO_SUBMISSION }: ComposerInputProps) {
+  submission: { onStop, sending = false, sendDisabled, settlementKey, awaitsReply } = NO_SUBMISSION }: ComposerInputProps) {
   const preferences = usePersonPreferences();
   const { sendShortcut, assistantFullAccess } = preferences.value;
   const fullAccessAllowed = assistantFullAccess && (preferences.state === 'ready' || preferences.state === 'saving');
@@ -68,7 +68,7 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, previ
   const focusOnClose = useRef(false);
   const [error, attaching, attach] = useAttachments(composer);
   const empty = !text.trim(), stop = onStop !== undefined && empty;
-  const blocked = disabled || sendDisabled || attaching || picked !== undefined;
+  const blocked = disabled || sending || sendDisabled || attaching || picked !== undefined;
   const send = () => { if (!blocked && !empty) void composer.send(); };
   const setText = (next: string) => { composer.setText(next); onEdit?.(next); };
   const menu = (kind: ComposerMenu, label: string, trigger: ReactNode, children: ReactNode) => <DropdownMenu open={composer.menu === kind} onOpenChange={open => {
@@ -129,7 +129,7 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, previ
       composer.setText('Check the current employment details for Alex Rivera.');
     }}><Mic aria-hidden />{optionCopy('Use sample transcript', 'Add a sample request to the composer')}</DropdownMenuItem>
   </>);
-  const attachment = (file: AssistantFile) => attachmentRow(file, () => composer.setFiles(current => current.filter(existing => existing.id !== file.id)));
+  const attachment = (file: AssistantFile) => attachmentRow(file, sending, () => composer.setFiles(current => current.filter(existing => existing.id !== file.id)));
   const sendButton = () => <InputGroupButton type={stop ? "button" : "submit"} id="hub-send" data-stop-reply={stop || undefined} aria-label={stop ? "Stop reply" : "Send message"}
     disabled={stop ? sendDisabled : blocked} aria-disabled={!stop && empty || undefined} onClick={stop ? onStop : undefined}>
     {stop ? <Square aria-hidden fill="currentColor" /> : <ArrowUp aria-hidden />}
