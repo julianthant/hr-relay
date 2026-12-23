@@ -196,7 +196,7 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
   try {
     const served = { ...client, dailyRecords, exportDailyRecords };
     const clock = createServedClock('2026-12-21T20:00:00Z');
-    const render = (access: 'installed' | 'sample') => act(async () => root.render(createElement(DashboardClientProvider, { client: served,
+    const render = (access: 'installed' | 'sample' | 'unavailable') => act(async () => root.render(createElement(DashboardClientProvider, { client: served,
       children: createElement(ServedClockContext.Provider, { value: clock },
         createElement(DashboardAccessContext.Provider, { value: access },
           createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(DailyRecords, { onOpenRun }))))),
@@ -238,8 +238,11 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     assert.equal(downloads.mock.calls.length, 4);
     assert.equal((await exportItems(host)).length, 0);
     assert.ok(button('Export')?.disabled);
-    assert.equal(button('Export')?.title, 'Sample dashboard is read-only.');
+    assert.equal(button('Export')?.closest('[title]') === null, true);
     assert.equal(exportDailyRecords.mock.calls.length, 5);
+    await render('unavailable');
+    assert.ok(button('Export')?.disabled);
+    assert.equal(button('Export')?.closest<HTMLElement>('[title]')?.title, 'Dashboard environment is unavailable.');
 
     await verifyWorksheetFailureAndRetry();
   } finally {

@@ -12,6 +12,7 @@ import { searchPartitionDay } from "../../../../models/dashboard/search-calendar
 import { formatCalendarDate } from "../../../lib/date-format.js";
 import { LoadingRegion, SkeletonText } from "../../shared/loading/loading.js";
 import { useDashboardCommandBinding } from "../../../state/client-context-model.js";
+import { READ_ONLY_REASONS } from "../../../state/dashboard-access-model.js";
 import { canExportRecords, failureText } from "./daily-records-read.js";
 import { groupRecordPage, useDailyRecords, useSidewaysScroll, useUnreadableRun, type DailyRecordsViewModel } from "./daily-records-model.js";
 import {
@@ -69,10 +70,12 @@ function ExportChoices({ model }: { model: DailyRecordsViewModel }) {
 function RecordExport({ model }: { model: DailyRecordsViewModel }) {
   const { snapshot: { exporting }, readOnly } = model;
   return <DropdownMenu>
-    <DropdownMenuTrigger asChild>
-      <Button className="ds-menu-trigger" disabled={exporting || readOnly !== undefined} title={readOnly}
-        iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button>
-    </DropdownMenuTrigger>
+    <span className="inline-flex" title={readOnly === READ_ONLY_REASONS.sample ? undefined : readOnly}>
+      <DropdownMenuTrigger asChild>
+        <Button className="ds-menu-trigger" disabled={exporting || readOnly !== undefined}
+          iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button>
+      </DropdownMenuTrigger>
+    </span>
     <DropdownMenuContent align="end" aria-label="Export records" className="min-w-[220px]"><ExportChoices model={model} /></DropdownMenuContent>
   </DropdownMenu>;
 }

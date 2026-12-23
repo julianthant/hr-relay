@@ -354,7 +354,8 @@ Every date and time goes through `lib/date-format.ts`: `formatTime` "1:55 PM",
   (`surfaces/run-detail/logs/log-decision-model.ts`).
 - Picking one of several records switches the step's own table to a pick table whose last row is
   the fill row for the operator's own value; typing selects it and picking a row clears it. The table
-  scrolls sideways in a narrow panel with the choice and name columns held in view. A cell
+  scrolls sideways in a narrow panel with the choice and name columns held in view;
+  names and values wrap between words there, so each value fits beside the name. A cell
   that needs attention takes the warning colour (`surfaces/run-detail/logs/pick-table.tsx`,
   `surfaces/shared/steps/pick-table-view.tsx`).
 - A step whose condition is false keeps one note, "Not needed for this run"
