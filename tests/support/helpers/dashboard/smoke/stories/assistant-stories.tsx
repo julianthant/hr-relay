@@ -64,8 +64,8 @@ const edit = (title: string, script: "spreadsheet-edit" | "settings-edit" | "und
 const REPLY = {
   answer: after("A short answer", {}, 'text="10101010"'),
   "answer-long": after("A long answer", reply("answer-long"), 'text=/works full time as a Residence Hall Coordinator/'),
-  proposal: after("A proposal waiting on a typed yes", reply("proposal"), 'text="Reply yes to start this read-only run, or tell me what to change."'),
-  "proposal-many": after("Several rows proposed", reply("proposal-many"), 'text=/Reply yes to start all 3 read-only runs/'),
+  proposal: after("A proposal waiting on a typed yes", reply("proposal"), 'text="Reply yes to start, or tell me what to change."'),
+  "proposal-many": after("Several rows proposed", reply("proposal-many"), 'text=/Reply yes to start all 3, or tell/'),
   "spreadsheet-edit": edit("A spreadsheet edit", "spreadsheet-edit", "Rename the spreadsheet to Summer tracker."),
   "settings-edit": edit("A settings edit", "settings-edit", "Turn headless browser mode off."),
   "undo-edit": edit("A spreadsheet edit undone", "undo-edit", "Undo the tracker change."),

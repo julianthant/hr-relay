@@ -6,7 +6,7 @@ import type { Root } from "react-dom/client";
 import { afterAll, afterEach, it } from "vitest";
 import { builtinEnvironments } from "vitest/runtime";
 import { assistantProposalParts } from "../../../../src/backend/assistant/typed-proposals.js";
-import { AssistantReplyParts } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
+import { AssistantReplyParts, ThreadNotice } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
 import { SESSION_CHIP_STATE, type ReplyProposal } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
 import { AssistantProposalOperationSchema, AssistantReplyPartsSchema, AssistantSessionViewSchema,
   type AssistantDataTarget, type AssistantInline, type AssistantReplyPart, type AssistantSessionView } from "../../../../src/models/dashboard/assistant.js";
@@ -139,14 +139,14 @@ it("draws each plan step with its state named and no button", async () => {
   assert.equal(AssistantReplyPartsSchema.safeParse([{ kind: "plan", steps: [{ state: "later", runs: [{ kind: "plain", text: "x" }] }] }]).success, false);
 });
 
-const REQUEST = "Reply yes to start this read-only run, or tell me what to change.";
+const REQUEST = "Reply yes to start, or tell me what to change.";
 const line = (text: string): AssistantReplyPart => ({ kind: "text", runs: [{ kind: "plain", text }] });
 const HEADING: AssistantReplyPart = { kind: "text", runs: [{ kind: "bold", text: "Start Person Lookup" }] };
 const PROPOSAL: AssistantReplyPart[] = [HEADING, line("Reads data and saves nothing."), line(REQUEST)];
 
 it.each([
   { name: "one run", rows: 1, confirm: REQUEST },
-  { name: "a batch", rows: 3, confirm: "Reply yes to start all 3 read-only runs, or tell me which to skip or change." },
+  { name: "a batch", rows: 3, confirm: "Reply yes to start all 3, or tell me which to skip or change." },
 ])("frames a marked proposal for $name with the typed yes on its own row and no control", async ({ rows, confirm }) => {
   const said: AssistantReplyPart = { kind: "bullets", items: Array.from({ length: rows }, (_, index) => [{ kind: "value", value: `Row ${String(index)}` }]) };
   const view = await draw([HEADING, said, line(confirm)], undefined, undefined, { from: 0, state: "open" });
@@ -159,7 +159,7 @@ it.each([
 it("frames nothing the server did not mark, even a whole proposal quoted from a document", async () => {
   const view = await draw([line("The worksheet says:"), ...PROPOSAL]);
   assert.equal(view.host.querySelector(".reply-proposal, .lucide-hourglass") === null, true);
-  assert.match(view.host.textContent ?? "", /Reply yes to start this read-only run/u);
+  assert.match(view.host.textContent ?? "", /Reply yes to start, or tell me what to change\./u);
 });
 
 it("keeps the model's words and a started run outside the frame", async () => {
@@ -193,6 +193,15 @@ it("gives a proposal saved in one part its waiting row while open and its closed
 it("numbers the steps the model numbered", async () => {
   const view = await draw([{ kind: "bullets", start: 4, items: [[{ kind: "plain", text: "Open Logs" }]] }]);
   assert.equal(view.host.querySelector("ol.reply-bullets")?.getAttribute("start"), "4");
+});
+
+it.each(["alert", "status"] as const)("says a chat notice as one quiet line that is read as %s", async role => {
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await act(async () => root?.render(createElement(ThreadNotice, { role, children: "Chat not saved. Sending is paused." })));
+  const notice = host.querySelector(`[role="${role}"][data-notice]`);
+  assert.equal(notice?.textContent, "Chat not saved. Sending is paused.");
+  assert.ok(notice?.querySelector("svg.text-ui-muted"));
 });
 
 it("marks a refusal and leaves it outside the proposal frame", async () => {

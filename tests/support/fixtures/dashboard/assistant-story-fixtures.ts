@@ -28,11 +28,10 @@ const LONG: AssistantReplyPart[] = [...ANSWER,
   say(plain("Dining also has an Avery Samson. The birth date differs, so I left that record out."))];
 const proposal = (rows: AssistantInline[][]): AssistantReplyPart[] => [say({ kind: "bold", text: "Start Person Lookup" }),
   { kind: "bullets", items: rows }, say(plain("Runs in a hidden browser, screenshots on.")), say(plain("Reads data and saves nothing.")),
-  say(plain(rows.length === 1 ? "Reply yes to start this read-only run, or tell me what to change." : `Reply yes to start all ${String(rows.length)} read-only runs, or tell me which to skip or change.`))];
+  say(plain(rows.length === 1 ? "Reply yes to start, or tell me what to change." : `Reply yes to start all ${String(rows.length)}, or tell me which to skip or change.`))];
 const person = (name: string, employeeId: string): AssistantInline[] => [value(name), plain(" · EID "), value(employeeId)];
-const ANSWERED_YES: AssistantReplyPart[] = [say(plain("Started Person Lookup for "), value("Sample, Avery"), plain(".")),
-  { kind: "session", runId: ID, label: "Checking UCPath…", meta: "Person Lookup · Sample, Avery" },
-  { kind: "answered", attribution: { kind: "assistant", requestedBy: "local-operator", profileId: ID, conversationId: ID, acceptedMessageId: ID, binding: { kind: "proposal", proposalId: ID, rowId: ID } }, at: "2026-11-26T09:31:00.000Z" }];
+const ANSWERED_YES: AssistantReplyPart[] = [{ kind: "answered", attribution: { kind: "assistant", requestedBy: "local-operator", profileId: ID, conversationId: ID, acceptedMessageId: ID, binding: { kind: "proposal", proposalId: ID, rowId: ID } }, at: "2026-11-26T09:31:00.000Z" },
+  { kind: "session", runId: ID, label: "Sample, Avery", meta: "Running" }];
 const edit = (label: string, previous: string, next: string): AssistantReplyPart => ({ kind: "text", editId: ID,
   runs: [plain(label), { kind: "value", previous, value: next }, plain(".")] });
 const REPLIES: Readonly<Record<Exclude<AssistantReplyScript, "never" | "lost" | { readonly refused: AssistantFailureCode }>, readonly AssistantReplyPart[]>> = {
@@ -41,7 +40,7 @@ const REPLIES: Readonly<Record<Exclude<AssistantReplyScript, "never" | "lost" | 
   "undo-edit": [edit("Changed Separations tracker, worksheet 1, row 2, column 1 back: ", "04/24/2031", "04/23/2031")],
   answer: ANSWER, "answer-long": LONG, proposal: proposal([person("Sample, Avery", "10101010")]),
   "proposal-many": proposal([person("Sample, Avery", "10101010"), person("Vega, Morgan", "20202020"), person("Rivera, Alex", "30303030")]), "answered-yes": ANSWERED_YES,
-  "full-access-dry-run": [say(plain("Started the Separations dry run.")), { kind: "session", runId: ID, label: "Separations dry run", meta: "queued" }],
+  "full-access-dry-run": [{ kind: "session", runId: ID, label: "Separations dry run", meta: "queued" }],
 };
 const never = <Value,>(): Promise<Value> => new Promise<Value>(() => undefined);
 

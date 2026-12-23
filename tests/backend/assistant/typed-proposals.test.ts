@@ -289,7 +289,7 @@ it("names dry-run and read-only confirmation actions without promising a filing"
   assert.equal(dry.f.submitted.length, 0);
   const read = world();
   const { draft: lookup } = await read.propose("propose_workflow_start", { workflow: "person-lookup", entries: entries(2), dryRun: false });
-  assert.match(JSON.stringify(assistantProposalParts(lookup)), /Reply yes to start all 2 read-only runs, or tell me which to skip or change\./u);
+  assert.match(JSON.stringify(assistantProposalParts(lookup)), /Reply yes to start all 2, or tell me which to skip or change\./u);
   assert.equal(read.f.submitted.length, 0);
 });
 

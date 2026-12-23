@@ -169,8 +169,10 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
       {headerAction("New chat", <Plus aria-hidden />, () => { if (onNewChat) onNewChat(); else model.newChat(); }, busy || served.readOnlyReason !== undefined)}
       {headerAction("Close assistant", <X aria-hidden />, onClose)}</div>
   </header>;
+  const accountNoticeShown = served.readOnlyReason === undefined && !served.accountAvailable && served.accountAction !== undefined;
   const composer = () => <ComposerInput key={conversation.id} preview={false} onSend={onSend} onAttachFile={onAttachFile && model.attachFile}
-    model={{ loading, preference: modelPreference }} draft={{ port: draft, initialText, onEdit: value => served.onAction({ type: 'edit', value }) }}
+    
+    model={{ loading, preference: modelPreference, accountNoticeShown }} draft={{ port: draft, initialText, onEdit: value => served.onAction({ type: 'edit', value }) }}
     disabled={turn.state === 'unknown' || !served.canCompose} submission={{ onStop: crossCheck === undefined ? stopTurn : undefined, sendDisabled: busy || turn.state === 'waiting', awaitsReply,
       settlementKey: messages.findLast(message => message.role === 'assistant' && (queue === undefined || message.id.startsWith('assistant-')))?.id }} />;
   return <section ref={panel} id="hub-panel-assistant" className="hub-assistant-panel" role="region" aria-label="Relay assistant" data-source="served" data-turn-active={waiting || undefined}>

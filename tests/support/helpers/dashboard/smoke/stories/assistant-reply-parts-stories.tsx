@@ -63,14 +63,14 @@ const CHIP = {
 } satisfies Record<SessionChipState, Story>;
 
 const PROPOSED = [say({ kind: "bold", text: "Start Person Lookup" }), list([[{ kind: "value", value: "Sample, Avery" }, plain(" · EID "), { kind: "value", value: "10101010" }]]),
-  say(plain("Runs in a hidden browser, screenshots on.")), say(plain("Reads data and saves nothing.")), say(plain("Reply yes to start this read-only run, or tell me what to change."))];
+  say(plain("Runs in a hidden browser, screenshots on.")), say(plain("Reads data and saves nothing.")), say(plain("Reply yes to start, or tell me what to change."))];
 const PROPOSAL = {
   open: scene("A proposal after the model's own words", [say(plain("One person matches. I can look them up.")), ...PROPOSED], undefined, { proposal: { from: 1, state: "open" } }),
   answered: scene("A proposal the operator said yes to", PROPOSED, undefined, { proposal: { from: 0, state: "answered", answer: { at: AT } } }),
   superseded: scene("A proposal closed by another message", PROPOSED, undefined, { proposal: { from: 0, state: "superseded" } }),
   "one-part": scene("A saved worksheet check with its request in one sentence", [
     say(plain("Check 4 people in worksheet New hires? Reply yes to start."))], undefined, { proposal: { from: 0, state: "open" } }),
-  quoted: scene("The same words quoted from a worksheet", [say(plain("The worksheet notes say: Reply yes to start this read-only run."))]),
+  quoted: scene("The same words quoted from a worksheet", [say(plain("The worksheet notes say: Reply yes to start."))]),
 } satisfies Record<ReplyProposal["state"] | "one-part" | "quoted", Story>;
 
 const bold = (text: string): AssistantInline => ({ kind: "bold", text });
@@ -81,7 +81,7 @@ const MODEL = {
   table: scene("A table the model wrote", [say(bold("Failed runs")),
     list([[plain("Person: Sample, Avery · Step: Submit · Reason: Page did not load")], [plain("Person: Vega, Morgan · Step: Verify · Reason: EID not found")]])]),
   copied: scene("A proposal the model copied", [say(bold("Start Person Lookup")), list([[plain("Sample, Avery · EID 10101010")]]),
-    say(plain("Reads data and saves nothing.")), say(bold("Reply yes to start this read-only run."))]),
+    say(plain("Reads data and saves nothing.")), say(bold("Reply yes to start."))]),
 };
 
 const LONG = "Wolfeschlegelsteinhausenbergerdorff-Featherstonehaugh, Alexandria Cassiopeia Montgomery";
