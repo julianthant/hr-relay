@@ -289,7 +289,7 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
   async function verifyPageState() {
     if (state === "paged") {
       assert.equal(host.querySelectorAll('tbody button[aria-expanded]').length, 1);
-      assert.equal(host.querySelector('tbody tr td:nth-child(2)')?.textContent, 'Unidentified');
+      assert.equal(host.querySelector('tbody th')?.textContent, 'Unidentified');
       assert.equal(button('Next')?.getAttribute('aria-disabled'), 'true');
       assert.deepEqual(scrolled.mock.calls, [['Daily records', { block: 'start', behavior: 'instant' }]]);
       await act(async () => button('Previous')?.click());

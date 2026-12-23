@@ -29,8 +29,8 @@ records are not fully identified, select that count to see how many are unidenti
 from older evidence or not verified. Each row says why a person's name is unavailable. When
 a job is available, Records shows the position number or employment record number with its leading zeros.
 
-Rows are grouped by workflow and person within each page. A person whose records can continue on another
-page shows how many are on this page. Select a row for its evidence, to open the
+Person is the first column. Within each page, a person's rows for one workflow stand together beside
+one name. Rows without a verified person are never joined. Select a row for its evidence, to open the
 run in Logs or to copy the run ID. Back returns to the same Records filters, even if the Pacific date has changed. Opening
 Records from References starts from today again. An
 unreadable-run alert gives the short run ID and the workflow label when available. Open the run's Logs to investigate, then choose Retry or

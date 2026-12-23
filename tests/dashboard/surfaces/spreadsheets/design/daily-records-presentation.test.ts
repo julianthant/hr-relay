@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { dateShortcuts, evidenceNames, exportGroups, groupCount, recordEvidence } from "../../../../../src/dashboard/surfaces/spreadsheets/design/daily-records-presentation.js";
+import { dateShortcuts, evidenceNames, exportGroups, recordEvidence, recordGroups } from "../../../../../src/dashboard/surfaces/spreadsheets/design/daily-records-presentation.js";
 import { failureText } from "../../../../../src/dashboard/surfaces/spreadsheets/design/daily-records-read.js";
 import type { DailyRecord, DailyRecordsQuery } from "../../../../../src/models/dashboard/daily-records.js";
 import { PositiveIntSchema } from "../../../../../src/rules/identity/ids.js";
@@ -14,19 +14,16 @@ function firstRow(): DailyRecord {
   return row;
 }
 
-it("says records only when the group cannot continue on another page", () => {
+it("puts one person's records together and keeps every record without a verified person on its own", () => {
   const row = firstRow();
-  const rows = [row, { ...row, id: "second" }];
-  expect(groupCount(rows, { rows, totals: { ...page.totals, identified: 2 } })).toBe("2 records");
-  expect(groupCount([row], { rows: [row], totals: { ...page.totals, identified: 1 } })).toBe("1 record");
-  expect(groupCount([row], { rows, totals: { ...page.totals, identified: 3 } })).toBe("1 on this page");
-});
-
-it("counts each kind of missing identity on its own", () => {
-  const row: DailyRecord = { ...firstRow(), person: null };
-  const totals = { ...page.totals, identified: 90, unidentified: 1 };
-  expect(groupCount([row], { rows: [row], totals })).toBe("1 record");
-  expect(groupCount([row], { rows: [row], totals: { ...totals, unidentified: 2 } })).toBe("1 on this page");
+  const rows: DailyRecord[] = [
+    row, { ...row, id: "second" },
+    { ...row, id: "unidentified-1", person: null }, { ...row, id: "unidentified-2", person: null },
+    { ...row, id: "restricted-1", identityRestricted: true }, { ...row, id: "restricted-2", identityRestricted: true },
+  ];
+  expect(recordGroups(rows).map(group => group.map(({ id }) => id))).toEqual([
+    [row.id, "second"], ["unidentified-1"], ["unidentified-2"], ["restricted-1"], ["restricted-2"],
+  ]);
 });
 
 it("names each evidence button by person, job and attempt, and numbers the repeats", () => {

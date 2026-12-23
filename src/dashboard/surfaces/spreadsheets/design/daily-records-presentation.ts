@@ -64,13 +64,13 @@ export function identityExceptions({ unidentified, restricted, olderFormat, notV
   ].filter(({ records }) => records > 0);
 }
 
-const groupKey = (row: DailyRecord) => `${row.workflowId}:${!row.identityRestricted && row.person ? row.person.key : recordIdentityLabel(row)}`;
+const personKey = (row: DailyRecord) => identityKind(row) === "identified" ? `${row.workflowId}:${row.person?.key}` : row.id;
 
 export function recordGroups(rows: readonly DailyRecord[]): DailyRecord[][] {
   const groups: DailyRecord[][] = [];
   for (const row of rows) {
     const last = groups.at(-1);
-    if (last?.[0] && groupKey(last[0]) === groupKey(row)) last.push(row);
+    if (last?.[0] && personKey(last[0]) === personKey(row)) last.push(row);
     else groups.push([row]);
   }
   return groups;
@@ -81,13 +81,6 @@ function identityKind(row: DailyRecord): "identified" | "unidentified" | "restri
   if (row.unavailableReason === "older-evidence-format") return "olderFormat";
   if (row.unavailableReason === "identity-not-verified") return "notVerified";
   return row.person ? "identified" : "unidentified";
-}
-
-export function groupCount(group: readonly DailyRecord[], { rows, totals }: Pick<DailyRecordsWire, "rows" | "totals">): string {
-  const [first] = group;
-  const kind = first && identityKind(first);
-  if (kind && rows.filter(row => identityKind(row) === kind).length < totals[kind]) return `${group.length} on this page`;
-  return `${group.length} ${group.length === 1 ? "record" : "records"}`;
 }
 
 export function evidenceNames(rows: readonly DailyRecord[]): ReadonlyMap<string, string> {
