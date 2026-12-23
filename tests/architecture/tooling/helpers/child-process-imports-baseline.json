@@ -103,7 +103,6 @@
   "tests/scripts/bench/dashboard-checkpoint-launch.test.ts": 1,
   "tests/scripts/bench/dashboard-checkpoint-pairs.test.ts": 1,
   "tests/scripts/bench/dashboard-checkpoint-screens.test.ts": 1,
-  "tests/scripts/bench/dashboard-checkpoint.integration.test.ts": 1,
   "tests/scripts/bench/dashboard-checkpoint.test.ts": 1,
   "tests/scripts/bench/profile-clone.lifecycle.test.ts": 1,
   "tests/scripts/bench/profile-clone.test.ts": 1,

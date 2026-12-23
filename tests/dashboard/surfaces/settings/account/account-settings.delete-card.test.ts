@@ -68,6 +68,7 @@ describe("Settings > Account erasure", () => {
   it("keeps the deleting and failure notes visible and the button off", async () => {
     await mount(createElement(DeleteAccountControl, { presentation: { state: "deleting" } }));
     assert.equal(triggers()[0]?.textContent, "Erasing…");
+    assert.equal(triggers()[0]?.getAttribute("aria-label"), "Erasing Relay data");
     assert.equal(triggers()[0]?.disabled, true);
     assert.match(host?.textContent ?? "", /Erasing Relay data…/u);
   });
