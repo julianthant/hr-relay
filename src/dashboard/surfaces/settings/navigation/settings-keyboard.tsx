@@ -30,6 +30,7 @@ function ShortcutForm({ title, chords, error, readOnly, onEdit, onSave, close }:
   title: string; chords: readonly string[]; error: string; readOnly: boolean;
   onEdit: () => void; onSave: (chords: readonly string[]) => Promise<void>; close: () => void;
 }) {
+  const [opened] = useState(chords);
   const [draft, setDraft] = useState<readonly string[]>(chords.length === 0 ? [''] : chords);
   const next = draft.filter(Boolean);
   return <>
@@ -42,7 +43,7 @@ function ShortcutForm({ title, chords, error, readOnly, onEdit, onSave, close }:
     </DialogBody>
     <DialogFooter>
       <Button variant="secondary" onClick={close}>Cancel</Button>
-      <Button variant="primary" disabled={readOnly || sameChords(next, chords)} onClick={() => onSave(next)}>Save</Button>
+      <Button variant="primary" disabled={readOnly || sameChords(next, opened)} onClick={() => onSave(next)}>Save</Button>
     </DialogFooter>
   </>;
 }
@@ -59,6 +60,10 @@ export function KeyboardSection({ onSaved }: { onSaved?: SettingsSaveListener })
   const readOnly = person.readOnlyReason !== undefined;
   const sendShown = SEND_SHORTCUT_TERMS.includes(query.toLowerCase());
   const actions = SHORTCUT_ACTIONS.filter(action => `${action.title} ${preferences.bindings[action.id].join(' ')}`.toLowerCase().includes(query.toLowerCase()));
+  const close = () => {
+    setError('');
+    setEditing(null);
+  };
   const commit = async (value: ShortcutPreferences): Promise<boolean | "recovered" | "refused"> => {
     setError('');
     try { return await saveShortcutPreferences(value); } catch (caught) {
@@ -71,7 +76,7 @@ export function KeyboardSection({ onSaved }: { onSaved?: SettingsSaveListener })
   const save = async ({ id, title }: typeof SHORTCUT_ACTIONS[number], chords: readonly string[]) => {
     const saved = await bind(id, chords);
     if (saved === false || saved === "refused") return;
-    setEditing(null);
+    close();
     if (saved === true) onSaved?.({ title: `Saved ${title} shortcut` });
   };
   const resetAll = async () => { if (await commit(DEFAULT_SHORTCUT_PREFERENCES) === true) onSaved?.({ title: 'Shortcuts reset to defaults' }); };
@@ -100,13 +105,13 @@ export function KeyboardSection({ onSaved }: { onSaved?: SettingsSaveListener })
         {SEND_SHORTCUT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select>} />}
       {actions.length === 0 && !sendShown && <p role="status" className="p-5 text-ui-muted">No shortcuts match your search.</p>}
     </FormGroup>
-    {editing && <Dialog open onOpenChange={open => { if (!open) setEditing(null); }}>
+    {editing && <Dialog open onOpenChange={open => { if (!open) close(); }}>
       <DialogContent size="sm" className="settings-edit-dialog" title={`Edit ${editing.title} shortcut`} onCloseAutoFocus={event => {
         event.preventDefault();
         (pencil.current?.isConnected ? pencil.current : search.current)?.focus({ preventScroll: true });
       }}>
         <ShortcutForm title={editing.title} chords={preferences.bindings[editing.id]} error={error} readOnly={readOnly}
-          onEdit={() => setError('')} onSave={chords => save(editing, chords)} close={() => setEditing(null)} />
+          onEdit={() => setError('')} onSave={chords => save(editing, chords)} close={close} />
       </DialogContent>
     </Dialog>}
   </section>;

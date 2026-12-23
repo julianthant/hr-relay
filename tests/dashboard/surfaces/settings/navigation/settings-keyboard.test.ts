@@ -105,6 +105,47 @@ it.each(['Cancel', 'Escape'])('drops the changes on %s and returns to the pencil
   } finally { done(); }
 });
 
+it('keeps Save on and focused while a save has no answer yet', async () => {
+  const port = createPersonPreferences('preview');
+  const { host, done } = await mountKeyboard([], { ...port, change: async patch => {
+    await port.change(patch);
+    return new Promise<boolean>(() => undefined);
+  } });
+  try {
+    await click(byLabel(host, 'Edit Next run shortcut'));
+    await press(keyFields()[0], { key: 'x' });
+    dialogButton('Save').focus();
+    await click(dialogButton('Save'));
+    expect(port.snapshot().value.shortcuts.bindings.next).toEqual(['x', 'ArrowDown']);
+    expect(dialogButton('Save').disabled).toBe(false);
+    expect(document.activeElement).toBe(dialogButton('Save'));
+  } finally { done(); }
+});
+
+it('keeps Save off when another window changes the open command', async () => {
+  const { port, host, done } = await mountKeyboard([]);
+  try {
+    await click(byLabel(host, 'Edit Previous run shortcut'));
+    await act(async () => { await port.change({ 'preferences.shortcuts.bindings.previous': { set: ['p', 'ArrowUp'] } }); });
+    expect(port.snapshot().value.shortcuts.bindings.previous).toEqual(['p', 'ArrowUp']);
+    expect(dialogButton('Save').disabled).toBe(true);
+  } finally { done(); }
+});
+
+it.each(['Cancel', 'Escape'])('leaves no refusal on the page after %s', async way => {
+  const { host, done } = await mountKeyboard([]);
+  try {
+    await click(byLabel(host, 'Edit Search shortcut'));
+    await press(keyFields()[0], { key: 'r' });
+    await click(dialogButton('Save'));
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('This shortcut is already assigned to another action.');
+    if (way === 'Cancel') await click(dialogButton('Cancel'));
+    else await press(keyFields()[0], { key: 'Escape' });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(host.textContent).not.toContain('This shortcut is already assigned to another action.');
+  } finally { done(); }
+});
+
 it('leaves Tab to the dialog and ignores a held key', async () => {
   const { host, done } = await mountKeyboard([]);
   try {
