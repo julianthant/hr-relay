@@ -1103,10 +1103,10 @@ canonical command authorization. `src/backend/assistant/service.ts` runs one too
   queue. If a message waits, the first message is stored as answered and the waiting ones are accepted in order. The next
   model call gets the tool results so far and the new messages. Runs already started stay in the chat above the new
   message, and the same start call returns them again.
-- `send-now` closes the current model request at once. A tool call always finishes and is recorded first, and the served
-  queue names the message in `sendNowId` until then. A proposal the operator has not seen is withdrawn.
+- `steer` closes the current model request at once. A tool call always finishes and is recorded first, and the served
+  queue names the message in `steerId` until then. A proposal the operator has not seen is withdrawn.
 - An answer that carries out a yes, a chain, a retry or a confirmed check takes in no message. A message that Relay answers
-  itself, such as a worksheet check, waits for the answer to end or for `send-now`. A message taken in never counts as a yes.
+  itself, such as a worksheet check, waits for the answer to end or for `steer`. A message taken in never counts as a yes.
 - Stop ends the answer even when it names an earlier message of the same answer.
 - At most eight model calls run per turn, each tool output is at most 16 KB, and the history stays under 80,000 bytes.
 - The answer's references of the current generation are replaced by the served values before it leaves the backend.

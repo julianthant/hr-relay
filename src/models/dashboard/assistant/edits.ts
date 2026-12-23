@@ -55,7 +55,7 @@ const SavedTurnOperationSchema = z.discriminatedUnion("operation", [
 export type AssistantTurnOperation = z.input<typeof SavedTurnOperationSchema>;
 export const AssistantTurnOperationSchema = z.discriminatedUnion("operation", [
   SavedTurnOperationSchema,
-  z.strictObject({ operation: z.literal("send-now"), ...TurnQueueTarget }),
+  z.strictObject({ operation: z.literal("steer"), ...TurnQueueTarget }),
 ]);
 export const AssistantTurnOperationResultSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("updated") }),
@@ -65,5 +65,5 @@ export type AssistantTurnOperationResult = z.infer<typeof AssistantTurnOperation
 const QueuedMessageSchema = z.strictObject({ messageId: z.uuid(), message: AssistantM1RequestSchema.shape.message,
   attachments: AssistantStoredMessageSchema.shape.attachments });
 export const AssistantTurnQueueSchema = z.strictObject({ revision: QueueRevision, activeId: z.uuid().nullable(),
-  items: z.array(QueuedMessageSchema).max(ASSISTANT_TURN_QUEUE_MAX), sendNowId: z.uuid().optional() });
+  items: z.array(QueuedMessageSchema).max(ASSISTANT_TURN_QUEUE_MAX), steerId: z.uuid().optional() });
 export type AssistantTurnQueue = z.infer<typeof AssistantTurnQueueSchema>;

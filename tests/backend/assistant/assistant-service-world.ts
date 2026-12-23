@@ -122,6 +122,7 @@ export async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFa
     typed: () => typed, restartOwner() { typed = typedProposalFixture(storage, timestamp); service = createAssistantM1Service(options); },
     onPost, onBindings(hook: () => void | Promise<void>) { onBindings = hook; },
     failHistory, failIssue() { failIssue = true; }, onAnswer(hook: () => void) { onAnswer = hook; },
+    offerChecks(crossCheck: NonNullable<AssistantM1ServiceOptions["crossCheck"]>) { service = createAssistantM1Service({ ...options, crossCheck }); },
     offerEdit(candidate: AssistantChangeTool) { editTool = candidate; },
     changeModel() { current = false; }, pickEffort(next: typeof effort) { effort = next; }, offerSessions(owner?: AssistantM1Sessions) { sessionTools = true; sessions = owner; }, changeOwner() { profileId = randomUUID(); }, refuseTool() { refuseTool = true; },
     personLabel(value: string) { personLabel = value; },

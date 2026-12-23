@@ -81,7 +81,7 @@ function failureCode(options: AssistantM1ServiceOptions, error: unknown, signal:
 type LiveTurn = { readonly messageId: string; readonly controller: AbortController; readonly continues: readonly string[]; step?: AbortController | undefined };
 export function serviceState(options: AssistantM1ServiceOptions) {
   const references = createAssistantReferences(), live = new Map<string, LiveTurn>();
-  const carries = new Map<string, Carry>(), sendNow = new Map<string, string>();
+  const carries = new Map<string, Carry>(), steered = new Map<string, string>();
   const crossChecks = new Map<string, () => NonNullable<AssistantM1ConversationWire["crossCheck"]>>();
   const checks = createCheckMemory();
   const draining = new Set<Promise<void>>();
@@ -93,7 +93,7 @@ export function serviceState(options: AssistantM1ServiceOptions) {
   const answerCommand = (text: string) => options.proposals !== undefined && (isTypedYes(text) || isIncludeAnyway(text))
     || options.chains !== undefined && isChainRetry(text);
   const failure = (error: unknown, signal: AbortSignal) => failureCode(options, error, signal);
-  return { options, references, live, carries, sendNow, crossChecks, checks, draining, liveAnswers, operatorStop, atomic, skipped, now,
+  return { options, references, live, carries, steered, crossChecks, checks, draining, liveAnswers, operatorStop, atomic, skipped, now,
     answerCommand, failure, queueClosed: false, staging: false };
 }
 
@@ -176,7 +176,7 @@ function bindAnswer(ctx: ReturnType<typeof prepareRequest>) {
 
 export function admitTurn(state: ServiceState, incoming: Incoming) {
   const ownerContext = turnOwner(state, incoming);
-  const { history, original, owner, assertOwner, options, queued, conversationId, request, atomic, liveAnswers, messageId, controller, live, skipped, carries, sendNow } = ownerContext;
+  const { history, original, owner, assertOwner, options, queued, conversationId, request, atomic, liveAnswers, messageId, controller, live, skipped, carries, steered } = ownerContext;
   const prior = history.repeat(original());
   if (prior !== undefined) {
     if (prior.acceptedTurn.profileId !== owner.profileId || prior.acceptedTurn.epoch !== owner.epoch) throw new AssistantToolRefusal("ASSISTANT_CONTEXT_STALE");
@@ -202,7 +202,7 @@ export function admitTurn(state: ServiceState, incoming: Incoming) {
   if (liveAnswers.get(conversationId) === messageId) liveAnswers.delete(conversationId);
   const carry = queued === undefined ? undefined : carries.get(conversationId);
   carries.delete(conversationId);
-  if (sendNow.get(conversationId) === messageId) sendNow.delete(conversationId);
+  if (steered.get(conversationId) === messageId) steered.delete(conversationId);
   live.set(conversationId, { messageId, controller, continues: carry?.from ?? [] });
   skipped.delete(conversationId);
   const calls: (AssistantCallUsage | undefined)[] = [];

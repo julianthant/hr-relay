@@ -34,7 +34,7 @@ function queueFailure(state: ServiceState, error: unknown): void {
   emitFaultWithCauses(state.options.debugEvents, undefined, error, { category: "http", area: "assistant-turn", reason: "queue-drain-failed", code: "ASSISTANT_UNAVAILABLE" });
 }
 
-function changeQueue(state: ServiceState, history: AssistantM1HistoryRepository, operation: Exclude<Operation, { operation: "stop" | "send-now" }>, id: string) {
+function changeQueue(state: ServiceState, history: AssistantM1HistoryRepository, operation: Exclude<Operation, { operation: "stop" | "steer" }>, id: string) {
   const { options, answerCommand, now, liveAnswers } = state;
   const text = operation.operation === "enqueue" ? operation.request.message : operation.operation === "edit" ? operation.message : undefined;
   const approval = text !== undefined && answerCommand(text);
@@ -46,9 +46,9 @@ function changeQueue(state: ServiceState, history: AssistantM1HistoryRepository,
   else if (approval) liveAnswers.set(id, operation.request.messageId);
 }
 
-function forgetIntent({ liveAnswers, sendNow }: ServiceState, id: string, { operation, messageId }: Extract<Operation, { operation: "edit" | "remove" }>): void {
+function forgetIntent({ liveAnswers, steered }: ServiceState, id: string, { operation, messageId }: Extract<Operation, { operation: "edit" | "remove" }>): void {
   if (liveAnswers.get(id) === messageId) liveAnswers.delete(id);
-  if (operation === "remove" && sendNow.get(id) === messageId) sendNow.delete(id);
+  if (operation === "remove" && steered.get(id) === messageId) steered.delete(id);
 }
 
 type Target = Pick<Extract<Operation, { operation: "stop" }>, "conversationId" | "messageId">;
@@ -67,25 +67,25 @@ function stopAnswer(state: ServiceState, history: AssistantM1HistoryRepository, 
   options.changed?.(conversationId);
 }
 
-function sendWaitingNow(state: ServiceState, history: AssistantM1HistoryRepository, { conversationId, messageId }: Target): void {
-  const { live, now, sendNow, options } = state;
+function steerWaiting(state: ServiceState, history: AssistantM1HistoryRepository, { conversationId, messageId }: Target): void {
+  const { live, now, steered, options } = state;
   if (history.queueView(conversationId, now())?.items.some(item => item.messageId === messageId) !== true) {
     const accepted = history.conversation(conversationId, now())?.messages.some(row => row.id === messageId && row.role === "operator");
     if (accepted !== true) throw new AssistantHistoryRefusal("ASSISTANT_CONVERSATION_STALE");
     return;
   }
-  sendNow.set(conversationId, messageId);
+  steered.set(conversationId, messageId);
   live.get(conversationId)?.step?.abort();
   options.changed?.(conversationId);
 }
 
 export function servedQueue(state: ServiceState, conversationId: string, queue: AssistantTurnQueue | undefined): AssistantTurnQueue | undefined {
-  const sendNowId = state.sendNow.get(conversationId);
-  return queue === undefined || sendNowId === undefined || !queue.items.some(item => item.messageId === sendNowId) ? queue : { ...queue, sendNowId };
+  const steerId = state.steered.get(conversationId);
+  return queue === undefined || steerId === undefined || !queue.items.some(item => item.messageId === steerId) ? queue : { ...queue, steerId };
 }
 
 export function clearQueueIntent(state: ServiceState, conversationId: string): void {
-  state.sendNow.delete(conversationId);
+  state.steered.delete(conversationId);
   state.carries.delete(conversationId);
 }
 
@@ -99,7 +99,7 @@ export function changeTurn(state: ServiceState, input: unknown, respond: Respond
     const history = options.history();
     if (operation.operation === "stop") stopAnswer(state, history, operation);
     else {
-      if (operation.operation === "send-now") sendWaitingNow(state, history, operation);
+      if (operation.operation === "steer") steerWaiting(state, history, operation);
       else changeQueue(state, history, operation, id);
       kickQueue(state, id, respond);
     }

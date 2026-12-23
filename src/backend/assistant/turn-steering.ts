@@ -38,9 +38,9 @@ function firstWaiting({ history, conversationId, now }: ActiveTurn): Waiting {
 }
 
 export function messageWaits(ctx: ActiveTurn, step: number): boolean {
-  const { conversationId, sendNow, carry } = ctx, waiting = firstWaiting(ctx);
+  const { conversationId, steered, carry } = ctx, waiting = firstWaiting(ctx);
   if (waiting.state !== "message") return false;
-  return sendNow.has(conversationId) || (step > 0 || carry !== undefined) && !takesOwnAnswer(ctx, waiting.message);
+  return steered.has(conversationId) || (step > 0 || carry !== undefined) && !takesOwnAnswer(ctx, waiting.message);
 }
 
 type StepResult = Readonly<{ state: "interrupted" }> | Readonly<{ state: "completed"; response: AssistantInferenceResult }>;

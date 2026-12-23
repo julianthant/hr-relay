@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { it, vi } from "vitest";
+import { AssistantToolRefusal } from "../../../src/backend/assistant/plugins/plugin.js";
 import { EXECUTOR_EID } from "../../support/helpers/phase1f-executor-harness.js";
 import { answered, call, message, world } from "./assistant-service-world.js";
 
@@ -35,7 +36,7 @@ function chatOf(w: World) {
       const result = w.service().changeTurn({ operation: "enqueue", request, expectedQueueRevision: queue().revision });
       return { id: request.messageId, result };
     },
-    sendNow: (messageId: string) => w.service().changeTurn({ operation: "send-now", conversationId, messageId }),
+    steer: (messageId: string) => w.service().changeTurn({ operation: "steer", conversationId, messageId }),
     stop: (messageId: string) => w.service().changeTurn({ operation: "stop", conversationId, messageId }),
     served: async () => (await w.service().conversation(conversationId))?.turnQueue,
     order: () => rows().map(row => [row.role, row.role === "operator" ? row.id : row.payload.parts.map(part => part.kind).join(), row.delivery]),
@@ -72,6 +73,34 @@ it("takes every waiting message into the running answer after the current tool c
   }
 });
 
+it("takes in the messages before one that Relay answers itself and keeps that one and the later ones waiting in order", async () => {
+  const w = await world();
+  w.offerChecks({
+    workbooks() { throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE"); }, clock: w.account.clock,
+    runs: { read: () => undefined, result: () => null, observe: () => () => {}, cancel: () => Promise.resolve(false) },
+  });
+  const chat = chatOf(w), held = thinking(), ids: string[] = [];
+  try {
+    w.script.push(() => {
+      for (const text of ["Only this week", "Check the Tracker against UCPath", "Then list them"]) ids.push(chat.add(text).id);
+      return call();
+    }, held.step, message("Listed"));
+    const first = chat.add("What changed?").id;
+    await held.entered;
+    assert.equal(chat.queue().activeId, ids[0]);
+    assert.deepEqual(chat.queue().items.map(item => item.messageId), ids.slice(1));
+    assert.deepEqual(typed(w, 1), ["What changed?", "Only this week"]);
+    assert.deepEqual(chat.steer(ids[1] ?? ""), { state: "updated" });
+    await chat.idle();
+    assert.doesNotMatch(JSON.stringify(w.bodies), /Tracker/u);
+    assert.deepEqual(chat.rows().filter(row => row.role === "operator").map(row => [row.id, row.delivery]),
+      [[first, "answered"], [ids[0], "answered"], [ids[1], "refused"], [ids[2], "answered"]]);
+  } finally {
+    await chat.close();
+    await w.close();
+  }
+});
+
 it("starts the next answer with the message when the running answer ends first", async () => {
   const w = await world(), chat = chatOf(w);
   try {
@@ -88,7 +117,7 @@ it("starts the next answer with the message when the running answer ends first",
   }
 });
 
-it("closes the model step at once on Send now and goes on with the message", async () => {
+it("closes the model step at once on Steer and goes on with the message", async () => {
   const w = await world(), chat = chatOf(w), held = thinking();
   try {
     w.script.push(call(), held.step, message("Answer to both"));
@@ -96,22 +125,22 @@ it("closes the model step at once on Send now and goes on with the message", asy
     await held.entered;
     const next = chat.add("Only this week").id;
     assert.equal(held.closed(), false);
-    assert.deepEqual(chat.sendNow(next), { state: "updated" });
+    assert.deepEqual(chat.steer(next), { state: "updated" });
     await chat.idle();
     assert.equal(held.closed(), true);
     assert.equal(w.counts().tools, 1);
     assert.deepEqual(typed(w, 2), ["What changed?", "Only this week"]);
     assert.equal(outputs(w, 2).length, 1);
     assert.deepEqual(chat.order(), [["operator", first, "answered"], ["operator", next, "answered"], ["assistant", "text", "settled"]]);
-    assert.deepEqual(chat.sendNow(next), { state: "updated" });
-    assert.deepEqual(chat.sendNow(randomUUID()), { state: "refused", code: "ASSISTANT_CONVERSATION_STALE" });
+    assert.deepEqual(chat.steer(next), { state: "updated" });
+    assert.deepEqual(chat.steer(randomUUID()), { state: "refused", code: "ASSISTANT_CONVERSATION_STALE" });
   } finally {
     await chat.close();
     await w.close();
   }
 });
 
-it("lets a run start finish on Send now, says so, keeps its chip above the message and starts nothing again", async () => {
+it("lets a run start finish on Steer, says so, keeps its chip above the message and starts nothing again", async () => {
   const w = await world(), chat = chatOf(w), entered = Promise.withResolvers<void>(), started = Promise.withResolvers<void>();
   let starts = 0, aborted = false;
   try {
@@ -126,14 +155,14 @@ it("lets a run start finish on Send now, says so, keeps its chip above the messa
     const first = chat.add("Start Person Lookup").id;
     await entered.promise;
     const next = chat.add("Tell me when it is done").id;
-    chat.sendNow(next);
-    assert.equal((await chat.served())?.sendNowId, next);
+    chat.steer(next);
+    assert.equal((await chat.served())?.steerId, next);
     assert.equal(chat.queue().items.length, 1);
     started.resolve();
     await chat.idle();
     assert.equal(aborted, false);
     assert.equal(starts, 1);
-    assert.equal((await chat.served())?.sendNowId, undefined);
+    assert.equal((await chat.served())?.steerId, undefined);
     assert.deepEqual(chat.order(), [["operator", first, "answered"], ["assistant", "session", "settled"], ["operator", next, "answered"], ["assistant", "text", "settled"]]);
   } finally {
     started.resolve();
@@ -173,7 +202,7 @@ it("refuses a yes sent during an answer and closes a shown proposal when another
     await held.entered;
     assert.equal(w.typed().owner.open(chat.conversationId), undefined);
     assert.deepEqual(chat.add("yes").result, { state: "refused", code: "ASSISTANT_CONVERSATION_BUSY" });
-    chat.sendNow(chat.add("Never mind").id);
+    chat.steer(chat.add("Never mind").id);
     await chat.idle();
     chat.add("yes");
     await chat.idle();
@@ -194,7 +223,7 @@ it.each([false, true])("applies a stored yes once when a message arrives before 
     let next = "";
     w.onAnswer(() => {
       next = chat.add("What else is waiting?").id;
-      if (now) assert.deepEqual(chat.sendNow(next), { state: "updated" });
+      if (now) assert.deepEqual(chat.steer(next), { state: "updated" });
     });
     assert.deepEqual(w.service().changeTurn({ operation: "enqueue", request: yes, expectedQueueRevision: revision }), { state: "updated" });
     await chat.idle();
@@ -214,7 +243,7 @@ it("lets Stop win over a waiting message and over a message already taken in", a
     const first = chat.add("What changed?").id;
     await held.entered;
     const next = chat.add("Only this week").id;
-    chat.sendNow(next);
+    chat.steer(next);
     await again.entered;
     assert.deepEqual(chat.stop(first), { state: "updated" });
     await chat.idle();
@@ -226,14 +255,14 @@ it("lets Stop win over a waiting message and over a message already taken in", a
   }
 });
 
-it("prefers Stop when it is pressed together with Send now", async () => {
+it("prefers Stop when it is pressed together with Steer", async () => {
   const w = await world(), chat = chatOf(w), held = thinking();
   try {
     w.script.push(held.step, message("Next answer"));
     const first = chat.add("What changed?").id;
     await held.entered;
     const next = chat.add("Only this week").id;
-    assert.deepEqual(chat.sendNow(next), { state: "updated" });
+    assert.deepEqual(chat.steer(next), { state: "updated" });
     chat.stop(first);
     await chat.idle();
     assert.deepEqual(chat.order().slice(0, 2), [["operator", first, "refused"], ["operator", next, "answered"]]);
@@ -271,7 +300,7 @@ it("never resumes or repeats a message that was taken in before the restart", as
     chat.add("What changed?");
     await held.entered;
     const next = chat.add("Only this week").id;
-    chat.sendNow(next);
+    chat.steer(next);
     await again.entered;
     await chat.close();
     w.restart();
