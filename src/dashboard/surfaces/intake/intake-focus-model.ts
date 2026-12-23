@@ -1,6 +1,7 @@
 const CHECK_ROWS = "[data-intake-check]";
 const OPEN_ROW = "[data-intake-open]";
 const NEXT_PAGE = "[data-intake-next-page]:not(:disabled)";
+const TAB_STOP = ':is(a[href], button, input:not([type="hidden"]), select, textarea, [tabindex]):not(:disabled)';
 
 function canRestoreFocus(element: Element | null | undefined): element is HTMLElement {
   return element instanceof HTMLElement && element !== document.body && element.isConnected && !element.matches(":disabled");
@@ -45,13 +46,24 @@ function settleFocus(holder: HTMLElement, trigger: Element | null, nextRow: () =
   }
 }
 
+function wrapTab(event: KeyboardEvent): void {
+  const { currentTarget: holder, target } = event;
+  if (event.key !== "Tab" || event.shiftKey || !(holder instanceof HTMLElement) || target !== holder) return;
+  const stops = [...holder.closest('[role="dialog"]')?.querySelectorAll<HTMLElement>(TAB_STOP) ?? []].filter(stop => stop.tabIndex >= 0);
+  if (stops.some(stop => (holder.compareDocumentPosition(stop) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)) return;
+  event.preventDefault();
+  stops[0]?.focus();
+}
+
 export function holdStatusFocus(node: HTMLElement | null): (() => void) | undefined {
   const holder = node?.closest<HTMLElement>("[data-intake-status]");
   if (holder === null || holder === undefined) return undefined;
   const trigger = document.activeElement;
   const nextRow = afterEditing(holder, trigger);
   if (focusLost()) holder.focus();
+  holder.addEventListener("keydown", wrapTab);
   return () => {
+    holder.removeEventListener("keydown", wrapTab);
     queueMicrotask(() => settleFocus(holder, trigger, nextRow));
   };
 }

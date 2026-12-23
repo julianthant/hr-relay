@@ -60,10 +60,14 @@ function MappingRow({ target, session, busy, pending, onConfirm }: GridProps & R
   </TR>;
 }
 
+export function SheetPlaceholder({ title }: Readonly<{ title: string }>) {
+  return <EmptyState icon={<Table2 aria-hidden className={dsIcon.lg} />} title={title} />;
+}
+
 export function MappingGrid(props: GridProps) {
   const { session } = props;
   if (session.headerFingerprint === null) {
-    return <EmptyState icon={<Table2 aria-hidden className={dsIcon.lg} />} title={headerMissingText(session.headerDiscoveryReason)} />;
+    return <SheetPlaceholder title={headerMissingText(session.headerDiscoveryReason)} />;
   }
   return <Table label={`Columns in ${sourceLabel(session)}`} layout="fixed">
     <THead><TR><TH className="w-1/4">Field</TH><TH className="w-1/3">Column</TH><TH>In the file</TH></TR></THead>

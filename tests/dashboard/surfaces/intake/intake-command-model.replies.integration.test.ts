@@ -90,9 +90,19 @@ describe("Intake keeps keyboard focus on a useful place", () => {
     const holder = statusOf(host);
     assert.equal(document.activeElement?.matches("[data-intake-status]"), true);
     assert.equal(validate.disabled, true);
-    assert.match(holder.textContent ?? "", /No answer arrived for this step/u);
+    assert.match(holder.textContent ?? "", /No answer arrived May or may not be saved\. Check before repeating\./u);
     assert.equal(buttonIn(holder, "Check what happened").disabled, false);
     assert.equal(sent.length, 1);
+  });
+
+  it("moves Tab from the status to Close while every control below it waits", async () => {
+    const host = await mountWorkspace(clientFor(() => FIXTURE_INTAKE_MAPPING, () => new Promise(() => undefined)));
+    await press(buttonIn(host, "Check rows"));
+    assert.equal(document.activeElement === statusOf(host), true);
+    const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    await act(async () => { statusOf(host).dispatchEvent(tab); });
+    assert.equal(tab.defaultPrevented, true);
+    assert.equal(document.activeElement === buttonIn(host, "Close"), true);
   });
 
   it("offers safe guidance after repeated unavailable receipt checks and distinguishes a recorded refusal", async () => {
@@ -115,9 +125,7 @@ describe("Intake keeps keyboard focus on a useful place", () => {
     const receiptUrl = `http://intake.test/api/v1/intake/${FIXTURE_INTAKE_MAPPING.intakeSessionId}/commands/${sent[0].commandId}`;
     for (const count of [1, 2]) {
       await press(buttonIn(holder, "Check what happened"));
-      assert.match(holder.textContent ?? "", /May or may not be saved\./u);
-      assert.match(holder.textContent ?? "", /Check from the original session/u);
-      assert.match(holder.textContent ?? "", /before repeating it\. If you can’t, ask for help\./u);
+      assert.match(holder.textContent ?? "", /May or may not be saved\. Check before repeating\./u);
       assert.doesNotMatch(holder.textContent ?? "", /Nothing was saved|Relay refused this step/u);
       assert.equal(validate.disabled, true);
       assert.equal(buttonIn(holder, "Check what happened").disabled, false);

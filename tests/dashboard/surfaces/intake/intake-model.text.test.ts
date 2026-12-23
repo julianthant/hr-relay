@@ -1,13 +1,26 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { columnLabel, headerMissingText, lockReason, rejectRawText } from "../../../../src/dashboard/surfaces/intake/intake-model.js";
+import { INTAKE_STATUS_COPY, columnLabel, headerMissingText, intakeProblemView, lockReason, rejectRawText } from "../../../../src/dashboard/surfaces/intake/intake-model.js";
 import {
   FIXTURE_INTAKE_MANIFEST,
   FIXTURE_INTAKE_MAPPING,
   FIXTURE_INTAKE_VALIDATED,
 } from "../../../support/fixtures/dashboard/fixture-intake.js";
+import { WORD_LIMITS } from "../../../support/helpers/dashboard/smoke/state-rule-limits.js";
 
 describe("Intake stage text", () => {
+  it.each([
+    { kind: "lost-reply", message: "" },
+    { kind: "unverified", message: "" },
+    { kind: "unverified", message: "", checkBlocked: true },
+  ] as const)("keeps the unknown result short and asks to check before repeating: %o", problem => {
+    const { title, body, action } = intakeProblemView(problem);
+    assert.equal(action, "check");
+    assert.match(`${title} ${body}`, /May or may not be saved|Result still unknown/u);
+    assert.match(body, /Check .*before repeating/u);
+    assert.ok(`${title} ${body} ${INTAKE_STATUS_COPY.check}`.split(/\s+/u).length <= WORD_LIMITS.error.limit);
+  });
+
   it("explains why a picker is locked with terminal states taking priority", () => {
     assert.equal(lockReason(FIXTURE_INTAKE_MAPPING, false), undefined);
     assert.equal(lockReason(FIXTURE_INTAKE_MAPPING, true), "Waiting for the last change to finish.");

@@ -39,7 +39,7 @@ export function intakeStatusAnnouncement(pending: string | null, readFailed: boo
   return reloading ? INTAKE_STATUS_COPY.reloading : undefined;
 }
 
-const CHECK_BODY = "May or may not be saved. Check from the original session before repeating it. If you can’t, ask for help.";
+const CHECK_BODY = "May or may not be saved. Check before repeating.";
 
 const PROBLEM_TEXT = {
   rejected: ["Relay refused this step", "Nothing was saved."],
@@ -47,8 +47,8 @@ const PROBLEM_TEXT = {
   conflict: ["The session changed elsewhere", "Nothing was saved."],
   superseded: ["Saved, but the session changed again", "Reload to see the latest version."],
   "not-sent": ["This step was not sent", "Nothing was saved. You can do the step again."],
-  "lost-reply": ["No answer arrived for this step", CHECK_BODY],
-  unverified: ["Relay’s answer could not be confirmed", CHECK_BODY],
+  "lost-reply": ["No answer arrived", CHECK_BODY],
+  unverified: ["Answer not confirmed", CHECK_BODY],
 } as const;
 
 function servedDetail(reply: CommandExecutionReply | undefined): { readonly detail?: string } {
@@ -78,8 +78,8 @@ export function intakeCommandProblem(outcome: UnsettledOutcome): CommandProblem 
 
 export function intakeProblemView(problem: CommandProblem): IntakeProblemView {
   if (problem.kind === "unverified" && problem.checkBlocked) return {
-    title: "This dashboard session can’t check the earlier step",
-    body: "Check from the session that sent it before repeating the step. If you can’t, ask for help.",
+    title: "Result still unknown",
+    body: "Check from the original session before repeating, or get help.",
     action: "check",
     reason: undefined,
   };

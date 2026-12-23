@@ -37,7 +37,7 @@ it.each(["confirmed", "rejected", "failed readback"] as const)(
       await h.render(false);
       await h.render();
       assert.equal(h.host.querySelector('[data-intake-status] [role="status"]')?.textContent, "Waiting for Relay to answer…");
-      assert.doesNotMatch(h.host.textContent ?? "", /could not be confirmed|No answer arrived|May or may not be saved/u);
+      assert.doesNotMatch(h.host.textContent ?? "", /Answer not confirmed|No answer arrived|May or may not be saved/u);
       const check = h.button("Check what happened");
       await flush(() => {
         check.click();
@@ -66,7 +66,7 @@ it.each(["confirmed", "rejected", "failed readback"] as const)(
     assert.ok(h.readUrls.every(url => !url.includes("/commands/")));
     if (settlement === "failed readback") {
       await h.step("Rows");
-      assert.match(h.host.textContent ?? "", /Relay’s answer could not be confirmed/u);
+      assert.match(h.host.textContent ?? "", /Answer not confirmed/u);
       assert.equal(h.button("Check rows again").disabled, true);
       assert.equal(h.button("Check what happened").disabled, false);
       await flush(() => h.button("Check what happened").click());
@@ -173,8 +173,7 @@ async function assertDayRequestOutcome(
   if (settlement === "confirmed") assert.ok(h.host.textContent?.includes(`Checked ${formatTime(validatedAt)}`));
   if (settlement === "rejected") assert.match(h.host.textContent ?? "", /Relay refused this step/u);
   if (settlement === "lost") {
-    assert.match(h.host.textContent ?? "", /No answer arrived for this step/u);
-    assert.match(h.host.textContent ?? "", /May or may not be saved/u);
+    assert.match(h.host.textContent ?? "", /No answer arrived May or may not be saved\. Check before repeating\./u);
     assert.equal(h.button("Check what happened").disabled, false);
     await flush(() => h.button("Check what happened").click());
     assert.ok(h.readUrls.at(-1)?.endsWith(`/commands/${commandId}`));
@@ -217,13 +216,13 @@ it.each(["confirmed", "rejected", "lost"] as const)(
     await flush(() => h.button("Check rows again").click());
     const { commandId } = IntakeCommandRequestSchema.parse(h.calls[0]);
     assert.equal(h.host.querySelector('[data-intake-status] [role="status"]')?.textContent, "Waiting for Relay to answer…");
-    assert.doesNotMatch(h.host.textContent ?? "", /could not be confirmed|No answer arrived|May or may not be saved/u);
+    assert.doesNotMatch(h.host.textContent ?? "", /Answer not confirmed|No answer arrived|May or may not be saved/u);
     assert.equal(h.host.querySelector("[data-intake-problem]") === null, true);
     assert.equal(h.button("Check what happened").disabled, true);
     assert.equal(h.button("Check rows again").disabled, true);
     await h.render(true, 1);
     assert.equal(h.host.querySelector('[data-intake-status] [role="status"]')?.textContent, "Waiting for Relay to answer…");
-    assert.doesNotMatch(h.host.textContent ?? "", /could not be confirmed|No answer arrived|May or may not be saved/u);
+    assert.doesNotMatch(h.host.textContent ?? "", /Answer not confirmed|No answer arrived|May or may not be saved/u);
     const close = h.host.querySelector<HTMLButtonElement>('button[aria-label="Close"]');
     assert.ok(close);
     close.focus();
@@ -265,12 +264,12 @@ it("releases Check after reopening during a receipt read started on a new day re
     await h.render(false, 1);
     await h.render(true, 1);
     assert.equal(h.host.querySelector('[data-intake-status] [role="status"]')?.textContent, "Waiting for Relay to answer…", `reopen ${reopen}`);
-    assert.doesNotMatch(h.host.textContent ?? "", /could not be confirmed|No answer arrived|May or may not be saved/u);
+    assert.doesNotMatch(h.host.textContent ?? "", /Answer not confirmed|No answer arrived|May or may not be saved/u);
     assert.equal(h.button("Check what happened").disabled, true);
     assert.equal(h.button("Check rows again").disabled, true);
   }
   await flush(() => finishCheck(Response.json({ state: "unavailable" })));
-  assert.match(h.host.textContent ?? "", /No answer arrived for this step/u);
+  assert.match(h.host.textContent ?? "", /No answer arrived May or may not be saved\. Check before repeating\./u);
   assert.doesNotMatch(h.host.textContent ?? "", /Waiting for Relay to answer/u);
   assert.equal(h.button("Check what happened").disabled, false);
   assert.equal(h.button("Check rows again").disabled, true);
@@ -291,9 +290,8 @@ it("explains why Check cannot verify a lost reply after actor and authority repl
   await flush(() => lose(new Error("Synthetic delivery loss")));
   assert.equal(h.button("Check what happened").disabled, false);
   await flush(() => h.button("Check what happened").click());
-  assert.match(h.host.textContent ?? "", /This dashboard session can’t check the earlier step/u);
-  assert.match(h.host.textContent ?? "", /Check from the session that sent it before repeating the step\. If you can’t, ask for help\./u);
-  assert.match(h.host.textContent ?? "", /If you can’t, ask for help\./u);
+  assert.match(h.host.textContent ?? "", /Result still unknown/u);
+  assert.match(h.host.textContent ?? "", /Check from the original session before repeating, or get help\./u);
   assert.doesNotMatch(h.host.textContent ?? "", /This step was not sent|Nothing was saved/u);
   assert.equal(h.button("Check what happened").disabled, false);
   assert.equal(h.button("Check rows again").disabled, true);

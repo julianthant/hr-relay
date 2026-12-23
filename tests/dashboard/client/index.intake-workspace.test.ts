@@ -42,6 +42,7 @@ it("retries an unreadable initial session without reopening the workspace", asyn
     },
   });
   assert.match(h.host.textContent ?? "", /Could not read the latest session/u);
+  assert.equal(h.host.querySelector('[data-slot="dialog-body"]')?.textContent, "File not loaded");
   assert.equal(h.button("Retry reading the session").disabled, false);
   await flush(() => h.button("Retry reading the session").click());
   assert.equal(h.readUrls.length, 2);
@@ -173,7 +174,7 @@ it("requires explicit confirmation, then guards duplicate clicks and reads the e
   assert.equal(h.calls.length, 1); assert.equal(h.button("Start 2 runs").disabled, true);
   const minted = authority.mintedIds;
   authority.clock.advanceWall(5_000);
-  assert.ok(h.host.textContent?.includes("No answer arrived for this step"));
+  assert.match(h.host.textContent ?? "", /No answer arrived May or may not be saved\. Check before repeating\./u);
   await flush(() => h.button("Check what happened").click());
   assert.equal(h.calls.length, 1);
   assert.equal(h.bodies.length, 1); assert.deepEqual(authority.mintedIds, minted);
@@ -188,7 +189,7 @@ it("after an applied response, recovery reads the exact journaled command and re
   }, read: async (count, url) => count === 2 ? Promise.reject(new Error("readback failed")) : authority.app.request(url) });
   await confirm(h); await flush(() => h.button("Start 2 runs").click()); assert.equal(h.calls.length, 1);
   assert.equal(CommandResultSchema.parse(replies[0]).state, "applied");
-  assert.ok(h.host.textContent?.includes("Relay’s answer could not be confirmed"));
+  assert.ok(h.host.textContent?.includes("Answer not confirmed"));
   assert.doesNotMatch(h.host.textContent ?? "", /outcome is uncertain/u);
   assert.equal(h.button("Check what happened").disabled, false);
   assert.equal(h.enqueued, 0);
@@ -274,7 +275,7 @@ it("restores a retained lost reply in the remounted intake workspace and checks 
   });
   await flush(() => h.button("Check rows again").click());
   assert.equal(h.calls.length, 1);
-  assert.match(h.host.textContent ?? "", /No answer arrived for this step/u);
+  assert.match(h.host.textContent ?? "", /No answer arrived May or may not be saved\. Check before repeating\./u);
   const oldCheck = h.button("Check rows again");
   await h.render(false);
   assert.equal(oldCheck.isConnected, false);

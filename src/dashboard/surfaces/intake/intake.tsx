@@ -12,7 +12,7 @@ import { useIntakeChoices } from "./intake-review-model.js";
 import { useRowDraft, type RowDraft } from "./intake-row-draft-model.js";
 import { defaultIntakeStep, intakeRowLines, intakeStep, uncheckedChanges, useCheckedSession, type CheckedSession, type IntakeStep } from "./intake-stage-model.js";
 import { StartStepView } from "./manifest.js";
-import { MappingGrid } from "./mapping.js";
+import { MappingGrid, SheetPlaceholder } from "./mapping.js";
 import { IntakeCommandStatus, StepFooter } from "./outcome.js";
 import { LayoutPickers } from "./source.js";
 import { ValidationReview } from "./validation.js";
@@ -162,6 +162,7 @@ function IntakeSessionWorkspace({ workflowLabel, supportsDryRun, sessionId, onCl
       <div className="flex min-h-0 min-w-0 flex-col">
         <StageBar session={session} step={step} checked={checked} onStep={setStep} />
         {loading ? <DialogBody><IntakeSkeleton /></DialogBody> : <SessionStatus wiring={wiring} />}
+        {session === undefined && !loading && <DialogBody><SheetPlaceholder title="File not loaded" /></DialogBody>}
         {session !== undefined && <StepBody session={session} wiring={wiring} ask={ask} step={step} checked={checked} choices={choices} draft={draft} supportsDryRun={supportsDryRun} />}
       </div>
       {session === undefined
