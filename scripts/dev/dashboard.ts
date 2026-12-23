@@ -6,7 +6,6 @@ import { parseArgs } from "node:util";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { z } from "zod";
 import {
   DEVELOPMENT_DEBUG_MIRROR_ENV, DISPOSABLE_PROFILE_WORKSPACE_ENV, SEEDED_LAUNCH_ENV, readRuntimeProfile, RUNTIME_PROFILE_ENV,
   windowsLocalApplicationData, workerBootstrapEnvironment,
@@ -21,17 +20,11 @@ import { reserveSeededFolders, validateSeededLaunch } from "../../src/backend/ap
 import { runtimeProfiles, defineSeededLaunch, SeededLaunchRefusedError, type SeededLaunch, type RuntimeProfile } from "../../src/models/config/define-runtime-isolation.js";
 import { bindLauncherLock, closeServer } from "./launcher-bind.js";
 import { branchEnvironment, checkoutBranch, resolveCheckoutProfile, type CheckoutProfile } from "./checkout-profile.js";
+import { viteLaunchArgs, windowLaunch, windowOption } from "./frontend-launch.js";
 import { CopyDuoScreensSchema, type CopyDuoScreen } from "../../src/models/profiles/profile.js";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 const STARTUP_PROGRESS_MS = 30_000;
-const VitePackageSchema = z.object({ bin: z.object({ vite: z.string().min(1) }) });
-
-function viteLaunchArgs(): readonly string[] {
-  const viteRoot = join(repositoryRoot, "node_modules", "vite");
-  const { bin } = VitePackageSchema.parse(JSON.parse(readFileSync(join(viteRoot, "package.json"), "utf8")));
-  return [join(viteRoot, bin.vite), "--config", "vite.dashboard.config.ts"];
-}
 
 interface Managed {
   readonly name: string;
@@ -46,6 +39,7 @@ export interface DashboardLauncherOptions {
   readonly branch?: CheckoutProfile["branch"];
   readonly seeded?: SeededLaunch;
   readonly webArgs?: readonly string[];
+  readonly window?: true;
   readonly frontendOwnerFile?: string;
   readonly signals?: EventEmitter;
   readonly writeError?: (message: string) => void;
@@ -105,20 +99,22 @@ export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise
     writeError('[dashboard] Start npm run backend first and wait for "listening".\n');
     return Promise.resolve(1);
   }
-  const webArgs = mode === "backend" ? undefined : options.webArgs ?? viteLaunchArgs();
+  const webArgs = mode === "backend" ? undefined : options.webArgs ?? viteLaunchArgs(repositoryRoot);
+  const window = options.window === undefined ? undefined : windowLaunch(repositoryRoot, { ...options, profile });
   const childEnvironment = { ...(seededEnvironment ?? {
     ...process.env, [RUNTIME_PROFILE_ENV]: profile, ...branchEnvironment(options.branch), [SEEDED_LAUNCH_ENV]: undefined, [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1",
     ...(copySignin === undefined ? {} : { DEBUG: undefined, PWDEBUG: undefined, NODE_DEBUG: undefined }),
   }), [DASHBOARD_LAUNCH_NONCE_ENV]: launchNonce };
   const releaseSeeded = options.seeded === undefined ? () => undefined : reserveSeededFolders(options.seeded, launchNonce);
   const signals = options.signals ?? process;
-  const session = new DashboardSession({ ...config, launchNonce, webArgs, childEnvironment, releaseSeeded, signals });
+  const session = new DashboardSession({ ...config, launchNonce, webArgs, window, childEnvironment, releaseSeeded, signals });
   return session.start(options);
 }
 
 type SessionConfig = ReturnType<typeof launchConfig> & {
   launchNonce: string;
   webArgs: readonly string[] | undefined;
+  window: ReturnType<typeof windowLaunch> | undefined;
   childEnvironment: NodeJS.ProcessEnv;
   releaseSeeded: () => void;
   signals: EventEmitter;
@@ -181,9 +177,9 @@ class DashboardSession {
     this.completeIfClosed();
   }
 
-  private launch(name: string, args: readonly string[], ipc = false): ChildProcess {
+  private launch(name: string, args: readonly string[], { ipc = false, command = process.execPath } = {}): ChildProcess {
     const { childEnvironment, writeError } = this.config;
-    const child = spawn(process.execPath, args, {
+    const child = spawn(command, args, {
       cwd: repositoryRoot,
       stdio: ipc ? ["inherit", "inherit", "inherit", "ipc"] : "inherit",
       env: childEnvironment,
@@ -227,7 +223,7 @@ class DashboardSession {
       return done;
     }
     const backend = this.launch("bff", [...workerExecArgv(["--conditions=development"]), ...(options.seeded !== undefined
-      ? [fileURLToPath(new URL("../../src/backend/app/bootstrap/seeded-dashboard.ts", import.meta.url))] : backendCommand(profile, copySignin))], true);
+      ? [fileURLToPath(new URL("../../src/backend/app/bootstrap/seeded-dashboard.ts", import.meta.url))] : backendCommand(profile, copySignin))], { ipc: true });
     this.progress = setInterval(() => {
       if (this.stopping || this.ready) return;
       writeError("[dashboard] still starting (preparing saved data)...\n");
@@ -253,11 +249,12 @@ class DashboardSession {
   }
 
   private publishReady() {
-    const { copySignin, webArgs, launchNonce, frontendOwnerFile, writeError } = this.config;
+    const { copySignin, webArgs, window, launchNonce, frontendOwnerFile, writeError } = this.config;
     this.ready = true;
     this.stopProgress();
     if (webArgs !== undefined) {
       this.launch("web", webArgs);
+      if (window !== undefined) this.launch("window", window.args, { ipc: true, command: window.command });
       copySignin?.ready(launchNonce);
     }
     else {
@@ -278,18 +275,20 @@ export function launchOptionsFromArguments(args: readonly string[], checkout = r
   const { values } = parseArgs({ args: [...args], options: {
     profile: { type: "string" }, "backend-only": { type: "boolean" }, "web-only": { type: "boolean" },
     seeded: { type: "boolean" }, scenario: { type: "string" }, ref: { type: "string" },
+    window: { type: "boolean" },
   } });
   const mode = values["backend-only"] ? "backend" : values["web-only"] ? "web" : "dashboard";
   if (values.profile !== undefined) throw new TypeError("The checkout branch selects the profile. Start with npm run dashboard.");
+  const window = values.window ? windowOption(mode, values.ref) : {};
   if (values.seeded) {
     if (mode !== "dashboard") throw new SeededLaunchRefusedError("launch", "requires the combined dashboard");
     const branch = checkoutBranch(checkout);
     if (branch === "main") throw new SeededLaunchRefusedError("launch", "production cannot start seeded");
-    return { branch, profile: branch === "staging" ? "staging" : "development", scenario: values.scenario ?? "everyday",
+    return { branch, profile: branch === "staging" ? "staging" : "development", scenario: values.scenario ?? "everyday", ...window,
       ...(values.ref === undefined ? {} : { ref: values.ref }) };
   }
   if (values.ref !== undefined || values.scenario !== undefined) throw new SeededLaunchRefusedError("launch", "--ref and --scenario require --seeded");
-  return { mode, ...resolveCheckoutProfile(checkout) };
+  return { mode, ...window, ...resolveCheckoutProfile(checkout) };
 }
 
 const entryPath = process.argv[1];

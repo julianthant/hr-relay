@@ -115,7 +115,7 @@ function runNode(args: readonly string[], step: Step): Promise<void> {
   return runStep(process.execPath, [...workerExecArgv(["--conditions=development"]), ...args], step);
 }
 
-async function buildAndServe(step: Step, temporary: string, { scenario, ref, profile, branch }: SeededRequest): Promise<void> {
+async function buildAndServe(step: Step, temporary: string, { scenario, ref, profile, branch, window }: SeededRequest): Promise<void> {
   const store = join(temporary, "store"), bundle = join(temporary, "dashboard");
   mkdirSync(store, { mode: 0o700 });
   await runNode(["scripts/seeds/scenarios.ts", scenario, store],
@@ -123,7 +123,7 @@ async function buildAndServe(step: Step, temporary: string, { scenario, ref, pro
   await runNode(["--input-type=module", "--eval", BUILD, "--", bundle, ref ?? branch], step);
   if (step.signal.aborted) return;
   const binding = await allocate(store);
-  await runNode([SEEDED_SERVE_ENTRY, bundle, JSON.stringify(binding), profile], { ...step, ipc: true });
+  await runNode([SEEDED_SERVE_ENTRY, bundle, JSON.stringify(binding), profile, ...(window ? ["window"] : [])], { ...step, ipc: true });
 }
 
 export type SeededRequest = Readonly<{
@@ -131,6 +131,7 @@ export type SeededRequest = Readonly<{
   profile: "development" | "staging";
   scenario: string;
   ref?: string;
+  window?: true;
 }>;
 
 export async function runSeededDashboard(values: SeededRequest): Promise<void> {

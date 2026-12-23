@@ -41,7 +41,7 @@ function digestLine([day, isToday, grouped, [done, warned, failed, cancelled]]: 
   >
     <span className="font-semibold text-[color:var(--ds-fg-secondary)]">{isToday ? "Today:" : `${dayLabel(day)}:`}</span>
     <span title={grouped ? "Each Lookup batch counts once." : undefined}>
-      <span className="font-semibold text-[color:var(--ds-success-fg)]">{done}</span> completed
+      <span className="font-semibold text-[color:var(--ds-success-fg)]">{done}</span> done
     </span>
     {warned > 0 && <span className="text-[color:var(--ds-status-waiting-fg)]"><span className="font-semibold">{warned}</span> with warnings</span>}
     {failed > 0 && <span className="text-[color:var(--ds-status-failed-fg)]"><span className="font-semibold">{failed}</span> failed</span>}
