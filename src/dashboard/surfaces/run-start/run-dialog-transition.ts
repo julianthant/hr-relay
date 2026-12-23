@@ -1,15 +1,15 @@
 import type { RerunLoad, RunDialogEvent, RunDialogState, RunDialogStep, RunStartStage } from "./run-dialog-model.js";
 import { continueRefusal } from "./run-dialog-refusals.js";
 import { planSettled, settledFailure, submitSettled, submitThrew, warningsSettled } from "./run-dialog-settle.js";
-import { bindingChanged, replayTransition, retainedTransition, startTransition } from "./run-dialog-start.js";
-import { IDLE, catalogText, cleared, closeState, sendingExists, step, withoutAnswer } from "./run-dialog-state.js";
+import { bindingChanged, startTransition } from "./run-dialog-start.js";
+import { IDLE, catalogText, cleared, closeState, sendingExists, step } from "./run-dialog-state.js";
 import { rerunsInOneClick } from "./run-start-rerun-model.js";
 
 type NavigationEvent = Extract<RunDialogEvent, { type: "open" | "source-loaded" | "source-failed" | "retry-source" | "attend" | "pick-workflow" | "draft-changed" | "close" | "go-to" | "continue" }>;
 type RequestEvent = Exclude<RunDialogEvent, NavigationEvent>;
 
 function openDialog(state: RunDialogState, event: Extract<RunDialogEvent, { type: "open" }>): RunDialogStep {
-  const base = { ...cleared(state, ["shown", "problem", "unattended"]), activity: IDLE, detached: [], recovery: event.recovery };
+  const base = { ...cleared(state, ["shown", "problem", "prepared", "unattended"]), activity: IDLE, detached: [] };
   if (event.rerun === undefined) return step({ ...base, stage: "Input", source: { kind: "start" } });
   const request = state.nextRequest;
   return step({ ...base, nextRequest: request + 1, ...(event.unattended === true ? { stage: "Start", unattended: "waiting" } : { stage: "Steps" }),
@@ -58,12 +58,9 @@ function dialogTransition(state: RunDialogState, event: RunDialogEvent, fingerpr
     case "attend": return attend(state);
     case "pick-workflow":
       return sendingExists(state) ? { refused: "busy" }
-        : step({ ...cleared(state, ["shown", "problem"]), stage: "Input", activity: IDLE, detached: [], recovery: withoutAnswer(state.recovery) });
-    case "draft-changed": return step({ ...cleared(state, ["shown", "problem"]), recovery: withoutAnswer(state.recovery) });
-    case "close": {
-      const { next, effects } = closeState(state);
-      return step(next, effects);
-    }
+        : step({ ...cleared(state, ["shown", "problem"]), stage: "Input", activity: IDLE, detached: [] });
+    case "draft-changed": return step(cleared(state, ["shown", "problem"]));
+    case "close": return step(closeState(state));
     case "go-to": return goTo(state, event);
     case "continue": {
       const refusal = continueRefusal(state, event.gates);
@@ -79,11 +76,9 @@ function settleRequest(state: RunDialogState, event: RequestEvent, fingerprint: 
     case "warnings-failed": case "plan-failed": return settledFailure(state, event, fingerprint);
     case "plan-settled": return planSettled(state, event, fingerprint);
     case "start": return startTransition(state, event, fingerprint);
-    case "replay": return replayTransition(state, event, fingerprint);
-    case "retained": return retainedTransition(state, event);
     case "submit-threw": return submitThrew(state, event, fingerprint);
     case "submit-settled": return submitSettled(state, event, fingerprint);
-    case "binding-changed": return bindingChanged(state);
+    case "binding-changed": return bindingChanged(state, event.sameOperator);
   }
 }
 

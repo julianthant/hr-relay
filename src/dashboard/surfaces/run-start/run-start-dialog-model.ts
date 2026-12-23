@@ -68,7 +68,7 @@ export type RunStartDialogProps = {
   catalog: readonly WorkflowCatalogEntry[];
   panelWorkflowId: string;
   actorId: string;
-  onApplied?: (workflowId: string, count?: number, runId?: string) => void;
+  onApplied?: (workflowId: string, count: number, runId?: string) => void;
   onCloseAutoFocus?: (event: Event) => void;
   rerun?: RunStartRerun | undefined;
 };

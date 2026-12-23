@@ -11,7 +11,7 @@ interface Review {
   authority: object | undefined;
 }
 type View = Lifecycle["view"];
-type ReviewView = Pick<View, "unattended"> & Readonly<{ recovery: Pick<View["recovery"], "state">; activity: Pick<View["activity"], "kind">; source: Pick<View["source"], "kind"> }>;
+type ReviewView = Pick<View, "unattended"> & Readonly<{ activity: Pick<View["activity"], "kind">; source: Pick<View["source"], "kind"> }>;
 type ReviewLifecycle = Pick<Lifecycle, "workflowId" | "installed" | "currentStage" | "send"> & Readonly<{
   view: ReviewView;
   snapshot: Readonly<{ source: Readonly<{ workflow: string; runId: string; version: number }> }> | null;
@@ -21,7 +21,7 @@ type ReviewProps = Pick<RunStartDialogProps, "open" | "hidden" | "settingsFix" |
 type Visit = Review & { readonly check: string; returning: boolean };
 
 function canOpenAccount({ currentStage, view, snapshot, workflowId }: ReviewLifecycle, rerun: RunStartDialogProps["rerun"]) {
-  if (currentStage !== "Start" || view.recovery.state !== "none" || view.activity.kind !== "idle") return false;
+  if (currentStage !== "Start" || view.activity.kind !== "idle") return false;
   if (!rerun) return view.source.kind === "start";
   return snapshot?.source.workflow === workflowId && snapshot.source.runId === rerun.source.runId
     && snapshot.source.version === rerun.source.expectedVersion;

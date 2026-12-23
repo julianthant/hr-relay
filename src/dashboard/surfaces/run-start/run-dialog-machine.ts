@@ -5,7 +5,6 @@ import { commandAttemptView } from "../../app/commands/command-outcome.js";
 import type { RunDialogEffect, RunDialogEffects, RunDialogEvent, RunDialogState, RunDialogStep, RunStartStage } from "./run-dialog-model.js";
 import { runDialogTransition } from "./run-dialog-transition.js";
 import { catalogText, heldFingerprint, initialRunDialogState } from "./run-dialog-state.js";
-import type { LaunchVerificationPlan } from "./run-launch-recovery.js";
 import { sourceFailure } from "./run-source-failure.js";
 
 type MachineInput = Readonly<{ stage: RunStartStage; setStage: (stage: RunStartStage) => void; fingerprint: string; effects: RunDialogEffects }>;
@@ -34,23 +33,13 @@ function sourceLoaded(machine: Machine, request: number, snapshot: RerunValuesSn
   dispatch(machine, { type: "source-loaded", request, snapshot });
 }
 
-function retainAndSubmit(machine: Machine, fx: RunDialogEffects, effect: Extract<RunDialogEffect, { kind: "retain-and-submit" }>): void {
-  const { request, command } = effect;
-  const threw = () => dispatch(machine, { type: "submit-threw", request, message: catalogText("COMMAND_DISPATCH_FAILED") });
-  let verification: LaunchVerificationPlan | undefined;
-  try {
-    verification = fx.retain(command, effect.plan);
-  } catch {
-    threw();
-    return;
-  }
-  dispatch(machine, { type: "retained", request });
-  void fx.submit(command, verification).then(settled => {
+function submit(machine: Machine, fx: RunDialogEffects, { request, command, plan }: Extract<RunDialogEffect, { kind: "submit" }>): void {
+  void fx.submit(command, plan).then(settled => {
     const reply = settled.reply !== undefined && "state" in settled.reply && "commandId" in settled.reply ? settled.reply : undefined;
     machine.outcome = settled;
     try { dispatch(machine, { type: "submit-settled", request, view: commandAttemptView(settled), ...(reply === undefined ? {} : { reply }) }); }
     finally { machine.outcome = undefined; }
-  }).catch(threw);
+  }).catch(() => dispatch(machine, { type: "submit-threw", request, message: catalogText("COMMAND_DISPATCH_FAILED") }));
 }
 
 function runEffect(machine: Machine, fx: RunDialogEffects, effect: RunDialogEffect): void {
@@ -67,9 +56,7 @@ function runEffect(machine: Machine, fx: RunDialogEffects, effect: RunDialogEffe
         (caught: unknown) => dispatch(machine, { type: "plan-failed", request, message: messageOf(caught) }));
       break;
     }
-    case "retain-and-submit": retainAndSubmit(machine, fx, effect);
-      break;
-    case "dismiss-recovery": fx.dismissRecovery(effect.command); break;
+    case "submit": submit(machine, fx, effect); break;
     case "feedback": if (machine.outcome !== undefined) fx.feedback(machine.outcome);
       break;
     case "applied": fx.applied(effect.workflowId, effect.count, effect.workerStartup, effect.runId); break;

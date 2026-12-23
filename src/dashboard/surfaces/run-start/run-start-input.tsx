@@ -8,7 +8,6 @@ import { EmptyState, Spinner, Table, TBody, TD, TH, THead, TR, Well } from "../.
 import { dsIcon } from "../../ds/theme/tokens.js";
 import * as launchDraft from "./run-launch-draft-model.js";
 import * as launchOptions from "./run-launch-draft-options.js";
-import type { LaunchFinalCommand } from "./run-launch-recovery.js";
 import { RetryNotice } from "./run-launch-layout.js";
 import { RunSpreadsheets } from "./run-start-kit.js";
 import { TypedInput } from "./run-start-typed-input.js";
@@ -31,7 +30,6 @@ export type RunStartInputView = {
   preview: RunInputPreview;
   busy: boolean;
   sending: boolean;
-  recovery: LaunchFinalCommand | null;
   spreadsheets: ReturnType<typeof useRunStartSpreadsheets>;
   savedRows: ReturnType<typeof useRunStartWorkbookRows>;
 };

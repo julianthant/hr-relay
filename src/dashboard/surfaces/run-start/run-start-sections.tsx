@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
-import { Banner, Button, DialogBody, KeyValueList, Table, TBody, TD, TH, THead, TR } from "../../ds/ui.js";
+import { Banner, DialogBody, KeyValueList, Table, TBody, TD, TH, THead, TR } from "../../ds/ui.js";
 import { SYSTEM_NAME } from "../../../models/dashboard/status-vocabulary.js";
 import type { RunCheckRow } from "./run-checks-model.js";
 import { RunChecksStage } from "./run-checks.js";
@@ -10,7 +10,6 @@ import * as launchDraft from "./run-launch-draft-model.js";
 import * as launchOptions from "./run-launch-draft-options.js";
 import { RetryNotice, RunChoice, RunOptionsLayout, RunSwitchRow } from "./run-launch-layout.js";
 import { RunStartInput } from "./run-start-input.js";
-import { workflowById } from "./run-start-model.js";
 import { workbookRowLookupText, workbookRowsRunCount } from "./run-workbook-rows-model.js";
 import { typedDateControls, typedInputMode, usDateText } from "./run-start-typed-draft.js";
 import { pdfRunSelectValue, pdfRunSwitchValue } from "./run-start-pdfs.js";
@@ -22,7 +21,6 @@ type SectionActions = {
   fixCheck: (item: RunCheckRow) => void;
   recheck: (() => void) | null;
   retrySource: (() => void) | null;
-  replay: (() => void) | null;
 };
 type Fact = { key: string; value: string };
 
@@ -60,18 +58,11 @@ function stepLabelOf(steps: RunDialogView["steps"]) {
 }
 
 function SourceNotices({ view, actions }: { view: RunDialogView; actions: SectionActions }) {
-  const { isRerun, stepsView: { snapshot }, sourceError, recoveryError, readback, error, workflows, input: { busy, recovery } } = view;
-  const { retrySource, replay } = actions;
+  const { isRerun, stepsView: { snapshot }, sourceError, error } = view;
+  const { retrySource } = actions;
   return <>
     {isRerun && snapshot === null && sourceError === null && <p role="status">Loading source…</p>}
     {sourceError !== null && <RetryNotice sentence={sourceError} onRetry={retrySource ?? undefined} />}
-    {recoveryError !== null && <FailureNotice sentence={recoveryError} />}
-    {recovery !== null && !readback && !busy && (
-      <Banner tone="warning" title="A previous submission needs readback"
-        action={<Button size="sm" variant="link" disabled={busy || replay === null} onClick={replay ?? undefined}>Replay exact submission</Button>}>
-        {workflowById(workflows, recovery.target.workflowId)?.label ?? "An earlier start"}
-      </Banner>
-    )}
     {error !== null && <FailureNotice sentence={error} />}
   </>;
 }
