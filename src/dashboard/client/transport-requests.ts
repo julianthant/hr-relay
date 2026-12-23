@@ -1,5 +1,5 @@
 import type { ErrorCatalogCode } from "../../models/failures/error-catalog.js";
-import { PROFILE_WAIT_CODES, PublicProfileStateSchema } from "../../models/profiles/public-profile.js";
+import { PROFILE_UNREPORTED_REFUSALS, PublicProfileStateSchema } from "../../models/profiles/public-profile.js";
 import { debugFailureOutcomes, diagnosticRequestRoute } from "../../models/events/debug-report.js";
 import { DashboardClientError, WIRE_ERROR_BODY, httpError, networkError, dashboardRequestCancelled, markDashboardErrorReported, markDashboardRequestCancelled } from "./errors.js";
 import { BOUNDED_READ_ATTEMPTS, BOUNDED_READ_RETRY_MS, CHATGPT_ACCOUNT_READ_DEADLINE_MS, CHATGPT_COMPLETION_READ_DEADLINE_MS, SETTINGS_READ_DEADLINE_MS, readDeadlineExpired, readWithDeadline } from "./read-deadline.js";
@@ -22,9 +22,9 @@ const XLSX_ACCEPT = "application/vnd.openxmlformats-officedocument.spreadsheetml
 export const unansweredReason = (error: unknown): string => readDeadlineExpired(error) ? "read-deadline"
   : error instanceof DashboardClientError && error.kind === "http" ? "response-json-invalid" : "network-failed";
 
-function profileWait(body: unknown): boolean {
+function unreportedRefusal(body: unknown): boolean {
   const state = PublicProfileStateSchema.safeParse(body).data;
-  return state?.state === "refused" && PROFILE_WAIT_CODES.has(state.code);
+  return state?.state === "refused" && PROFILE_UNREPORTED_REFUSALS.has(state.code);
 }
 
 export function observeProfileSession(path: string, status: number, body: unknown, notify: (() => void) | undefined): void {
@@ -138,7 +138,7 @@ function superseded(status: number, body: unknown): boolean {
 function reportFailure(context: TransportContext, { path, body, status = 200, method = "GET", reason }: FailureReport): void {
   if (path === "/api/v1/debug/errors" || superseded(status, body)) return;
   if (EXPECTED_REFUSALS[`${method.toUpperCase()} ${path.split("?")[0] ?? path}`]?.includes(status) === true) return;
-  if (profileWait(body)) return;
+  if (unreportedRefusal(body)) return;
   const readRoute = method.toUpperCase() === "GET" ? path.split(/[?#]/u)[0] : undefined;
   for (const failure of debugFailureOutcomes(body, status, readRoute)) context.input.onFailure?.({ ...failure, ...(reason === undefined ? {} : { reason }), route: diagnosticRequestRoute(path) });
 }
