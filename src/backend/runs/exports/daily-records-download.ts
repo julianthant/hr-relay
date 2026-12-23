@@ -1,11 +1,12 @@
 import type { Sheet } from "write-excel-file/node";
 import { OPERATOR_XLSX_MEDIA_TYPE } from "../../../models/dashboard/xlsx-export.js";
-import type { DailyRecordsExportRequest, DailyRecordsExportRow } from "../../../models/dashboard/daily-records.js";
+import { SYSTEM_NAME } from "../../../models/dashboard/status-vocabulary.js";
+import { DAILY_RECORD_ACTION_LABELS, DAILY_RECORD_RESULT_LABELS, type DailyRecordsExportRequest, type DailyRecordsExportRow } from "../../../models/dashboard/daily-records.js";
 import { writeOperatorXlsx } from "./operator-xlsx-archive.js";
 import { selectionDownload } from "./selection-download.js";
 import { spreadsheetCsvRow } from "./spreadsheet-csv.js";
 
-const columns = ["Pacific day", "Workflow", "Outcome", "Attempt", "Employee", "Identity", "Job kind", "Job number", "Document", "Action system", "Action completion",
+const columns = ["Pacific day", "Workflow", "Result", "Attempt", "Employee", "Identity", "Job kind", "Job number", "Document", "Action system", "Action completion",
   "Action at", "Queued at", "Finished at"] as const;
 
 function cells(row: DailyRecordsExportRow, csv = false): (string | number)[] {
@@ -13,9 +14,9 @@ function cells(row: DailyRecordsExportRow, csv = false): (string | number)[] {
     if (value == null) return "";
     return csv && preserveDigits && /^\d/u.test(value) ? `'${value}` : value;
   };
-  return [row.day, text(row.workflowId, true), row.outcome, row.attempt, text(row.employee), row.identity,
-    text(row.job?.kind), text(row.job?.number, true), text(row.document, true), text(row.action?.system),
-    text(row.action?.completion), text(row.action?.at), row.queuedAt, text(row.finishedAt)];
+  return [row.day, text(row.workflowLabel, true), DAILY_RECORD_RESULT_LABELS[row.outcome], row.attempt, text(row.employee), row.identity,
+    text(row.job?.kind), text(row.job?.number, true), text(row.document, true), text(row.action && SYSTEM_NAME[row.action.system]),
+    text(row.action && DAILY_RECORD_ACTION_LABELS[row.action.completion]), text(row.action?.at), row.queuedAt, text(row.finishedAt)];
 }
 
 function dailySheets(rows: readonly DailyRecordsExportRow[]): Sheet<Buffer>[] {
