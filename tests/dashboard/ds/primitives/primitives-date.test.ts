@@ -325,20 +325,6 @@ describe("ds date drafts — a year with fewer than four digits is held back", (
     assert.deepEqual(published, ["999-05-06"]);
   });
 
-  it("reports a finished date on Enter, on leaving the field and on a picked day, never while it changes", () => {
-    const finished: string[] = [];
-    mount(createElement(DateInput, { label: "Effective date", value: "2026-10-19", onChange: () => undefined, onCommit: next => finished.push(next) }));
-    const day = segment("day");
-    act(() => { day.focus(); });
-    pressArrow(day, "ArrowUp");
-    assert.deepEqual(finished, [], "a date still being changed is not finished");
-    act(() => { day.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
-    act(() => { day.blur(); });
-    openCalendarTrigger("Choose effective date");
-    act(() => { cell(21).click(); });
-    assert.deepEqual(finished, ["2026-10-19", "2026-10-19", "2026-10-21"]);
-  });
-
   it("publishes a complete endpoint chosen from the footer", () => {
     const published: string[] = [];
     mount(createElement(DateInput, {

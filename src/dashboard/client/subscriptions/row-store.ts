@@ -92,6 +92,7 @@ function applyRow(state: RowStoreState, row: StreamRow, rowRevision: RowRevision
     return true;
   }
   if (row.model === "settings") return applySettingsRow(state, row);
+  if (row.model === "assistant") return false;
   return applyPanelRow(state, row, rowRevision);
 }
 

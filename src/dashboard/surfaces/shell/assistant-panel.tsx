@@ -131,7 +131,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   const settled = messages.some(message => message.role === 'assistant');
   useEffect(() => { if (title === 'New chat' && settled && firstPrompt !== undefined) onAutomaticTitle?.(firstPrompt.slice(0, 55)); }, [title, settled, firstPrompt, onAutomaticTitle]);
   const activeId = turnQueue?.activeId;
-  const stopTurn = queue === undefined || activeId == null ? undefined : () => { void model.changeQueue(() => queue.stopTurn(activeId)); };
+  const stopTurn = queue === undefined || activeId == null ? undefined : () => { void model.stopTurn(() => queue.stopTurn(activeId)); };
   const waiting = turn.state === 'waiting' || activeId != null;
   const sessions = useMemo(() => new Map(state.sessions?.map(view => [view.runId, view])), [state.sessions]);
   const phase = waiting ? 'waiting' : turn.state === 'failed' || turn.state === 'unknown' ? 'failed' : 'settled';
@@ -174,7 +174,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   </header>;
   const composer = () => <ComposerInput key={conversation.id} preview={false} onSend={onSend} onAttachFile={onAttachFile && model.attachFile}
     model={{ loading, preference: modelPreference, accountNoticeShown: showsAccountLine(served) }} draft={{ port: draft, initialText, onEdit: value => served.onAction({ type: 'edit', value }) }}
-    disabled={turn.state === 'unknown' || !served.canCompose} submission={{ onStop: crossCheck === undefined ? stopTurn : undefined, sendDisabled: busy || turn.state === 'waiting', awaitsReply,
+    disabled={turn.state === 'unknown' || !served.canCompose} submission={{ onStop: crossCheck === undefined ? stopTurn : undefined, sending: busy, sendDisabled: turn.state === 'waiting', awaitsReply,
       settlementKey: messages.findLast(message => message.role === 'assistant' && (queue === undefined || message.id.startsWith('assistant-')))?.id }} />;
   return <section ref={panel} id="hub-panel-assistant" className="hub-assistant-panel" role="region" aria-label="Relay assistant" data-source="served" data-turn-active={waiting || undefined}>
     {header()}
