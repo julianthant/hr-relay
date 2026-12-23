@@ -1,10 +1,14 @@
 import { DashboardAccessContext } from "../../../state/client-context-model.js";
 import { Form } from "@heroui/react";
+import { RotateCw, Trash2 } from "lucide-react";
+import { dsIcon } from "../../../ds/theme/tokens.js";
 import { SavingMark } from "../editor/settings-controls.js";
 import { useContext,useRef,useState,type ReactNode } from "react";
 import type { NativePathField } from "../../../../models/dashboard/native-path-picker.js";
 import type { EditableSettingsLeafWire } from "../../../../models/dashboard/settings-editor.js";
-import {BodySection,Button,DateInput,Dialog,DialogBody,DialogContent,DialogFooter,Field,FormGroup,Input,PageHeading,Select,Switch, Notice, ResultRow, FailureNotice } from "../../../ds/ui.js";
+import {
+  BodySection, Button, DateInput, Dialog, DialogBody, DialogContent, DialogFooter, FailureNotice, Field, FormGroup, IconButton, Input, Notice, PageHeading, ResultRow, Select, Switch,
+} from "../../../ds/ui.js";
 import { useSettingsFormFocus } from "../editor/settings-autosave-model.js";
 import { settingInput,type SettingsDraftOperation } from "../editor/settings-draft-model.js";
 import type { useEditableSettings } from "../editor/settings-editor-model.js";
@@ -132,9 +136,11 @@ export function DeleteAccountControl({ presentation }: { presentation: DeleteAcc
   const note = failed ? presentation.message : deleting ? "Erasing Relay data…" : undefined;
   return <BodySection title="Local data"><FormGroup label="Account">
     <ResultRow label="Runs, history and settings" description={note === undefined ? undefined : <span role={failed ? "alert" : deleting ? "status" : undefined} aria-atomic="true"><span ref={feedback} tabIndex={-1}>{note}</span></span>}
-      value={<Button ref={trigger} variant="danger" aria-label={deleting ? "Erasing Relay data" : "Erase Relay data"}
-        disabled={readOnly || presentation.state !== "ready"} onClick={() => setConfirming(true)}>{deleting ? "Erasing…" : "Erase"}</Button>}
-      evidence={failed ? <Button variant="secondary" onClick={() => window.location.reload()}>Reload</Button> : undefined} />
+      value={<span className="inline-flex items-center gap-2">
+        {failed && <IconButton label="Reload" variant="ghost" size="sm" icon={<RotateCw aria-hidden className={dsIcon.sm} />} onClick={() => window.location.reload()} />}
+        <IconButton ref={trigger} label={deleting ? "Erasing Relay data" : "Erase Relay data"} variant="ghost" size="sm" loading={deleting}
+          disabled={readOnly || presentation.state !== "ready"} icon={<Trash2 aria-hidden className={dsIcon.sm} />} onClick={() => setConfirming(true)} />
+      </span>} />
     <Dialog open={!readOnly && confirming && presentation.state === "ready"} onOpenChange={setConfirming}>
       <DialogContent title="Erase Relay data" size="sm"
         description="This permanently erases your local runs, history, settings, saved UCSD credentials and Duo keys. You can’t undo this."

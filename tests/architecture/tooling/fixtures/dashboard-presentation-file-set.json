@@ -182,6 +182,8 @@
   "src/dashboard/surfaces/shell/hub-chat-history.tsx",
   "src/dashboard/surfaces/shell/hub-shell.css",
   "src/dashboard/surfaces/shell/hub-shell.tsx",
+  "src/dashboard/surfaces/shell/mac-window.css",
+  "src/dashboard/surfaces/shell/mac-window.tsx",
   "src/dashboard/surfaces/shell/onboarding-setup.css",
   "src/dashboard/surfaces/shell/onboarding-setup.tsx",
   "src/dashboard/surfaces/shell/onboarding-steps.tsx",
