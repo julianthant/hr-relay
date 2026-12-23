@@ -59,6 +59,8 @@ function describeRow(error: unknown, describe: typeof failureStatus): { wire: z.
 function refusedRow(key: RunId, error: z.infer<typeof WireErrorSchema>): RunPanelRow {
   return { model: "run-panel", key, value: { state: "refused", error } };
 }
+const debugA4f2 = (label: string): void => console.log(`[DEBUG-a4f2] ${(performance.timeOrigin + performance.now()).toFixed(1)} ${label}`);
+
 export class StreamRunPanels {
   readonly #source: DashboardStreamRunPanels | undefined;
   readonly #projection: RunPanelProjection;
@@ -175,7 +177,9 @@ export class StreamRunPanels {
       cancelDeadline();
       settleOwn();
       if (row === undefined) return;
+      debugA4f2("panel: built, validation starts");
       this.#validateRow(read, row, retry, failure);
+      debugA4f2("panel: validated");
       this.#afterRead(read);
     };
     read.controller.signal.addEventListener("abort", () => finish(undefined, false), { once: true });

@@ -65,6 +65,8 @@ type ResumeDecision =
 
 type DaySubscription = Readonly<{ day: string; run?: RunId; lastEventId?: string; lastProjectionGeneration?: number; deferMonthCounts?: true }>;
 
+const debugA4f2 = (label: string): void => console.log(`[DEBUG-a4f2] ${(performance.timeOrigin + performance.now()).toFixed(1)} ${label}`);
+
 export class DashboardStreamHub {
   readonly #projection: DashboardStreamProjection;
   readonly #replay: StreamReplay;
@@ -168,6 +170,7 @@ export class DashboardStreamHub {
     const day = z.iso.date().parse(input.day);
     if (input.run !== undefined && !this.#runPanels.available) throw new Error("dashboard stream does not serve run topics");
     const decision = this.#resumeDecision(input);
+    debugA4f2(`connect run=${String(input.run)} resume=${decision.state}`);
     if (decision.state === "gap") {
       await this.#backfillGaps.detected({
         kind: "backfill-gap",
