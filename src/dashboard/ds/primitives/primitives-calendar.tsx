@@ -54,6 +54,13 @@ export function RangeCalendar({ label, value, onChange, onFirstDay, focusedValue
   </HeroRangeCalendar>;
 }
 
+function ShortcutButton({ shortcut, close }: { shortcut: DateShortcut; close: () => void }) {
+  return <BareButton type="button" className={cn("ds-menu-item ds-date-shortcut", dsFocus)} aria-pressed={shortcut.active} disabled={shortcut.disabled} onClick={() => {
+    close();
+    shortcut.onSelect();
+  }}>{shortcut.label}{shortcut.active && <Check aria-hidden className="ds-menu-check ml-auto" />}</BareButton>;
+}
+
 export function DateRangeMenu({ label, name, summary, value, range, shortcuts, onChange }: {
   label: string; name: string; summary: string; value: { from: string; to: string }; range: DateBounds;
   shortcuts: readonly DateShortcut[]; onChange: (value: { from: string; to: string }) => void;
@@ -72,10 +79,7 @@ export function DateRangeMenu({ label, name, summary, value, range, shortcuts, o
     <PopoverContent title={label} hideTitle hideClose className="ds-calendar-popover !w-auto" onEscapeKeyDown={() => { first.current = null; }}>
       <div className="flex">
         <ul className="m-0 mr-2 flex w-36 list-none flex-col border-r border-ui-stroke p-0 pr-2">{shortcuts.map(shortcut => <li key={shortcut.label}>
-          <BareButton type="button" className={cn("ds-menu-item ds-date-shortcut", dsFocus)} aria-pressed={shortcut.active} disabled={shortcut.disabled} onClick={() => {
-            setOpen(false);
-            shortcut.onSelect();
-          }}>{shortcut.label}{shortcut.active && <Check aria-hidden className="ds-menu-check ml-auto" />}</BareButton>
+          <ShortcutButton shortcut={shortcut} close={() => setOpen(false)} />
         </li>)}</ul>
         <RangeCalendar label={label} value={rangeSelection(from, to)} focusedValue={to ?? from ?? undefined}
           minValue={minimum} maxValue={maximum} onFirstDay={day => { first.current = day; }} onChange={dates => choose(dates.start, dates.end)} />

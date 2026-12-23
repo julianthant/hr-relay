@@ -123,7 +123,7 @@ export const REVIEWED_CATCH_DEFAULTS = [
     ]
   },
   {
-    path: "src/dashboard/ds/primitives/primitives-date.tsx",
+    path: "src/dashboard/ds/primitives/primitives-date-model.ts",
     reason: "Invalid editable dates remain invalid without substitution; a supplied invalid bound now throws DS_DATE_BOUND_INVALID instead of silently dropping the constraint.",
     statements: [
       statement("try", "65beca141e0c52bb1a195fa19f09b82703b4a58b2eae862d7eccbcff347f78ea", 1)
