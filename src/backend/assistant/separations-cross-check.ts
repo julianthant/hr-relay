@@ -138,10 +138,14 @@ export function prepareSeparationsCrossCheck(ports: CrossCheckPorts | undefined,
       const rows = readCrossCheckRows(ports, workbook, intent.choices);
       if ("parts" in rows) return rows;
       let completed = 0;
-      turn.progress(() => ({ messageId: turn.accepted.messageId, completed, total: rows.length, stopping: stopped(), label: "Cross-check · Separations tracker" }));
+      const view = () => ({ messageId: turn.accepted.messageId, completed, total: rows.length, stopping: stopped(), label: "Cross-check · Separations tracker" });
+      turn.progress(view);
       try {
         const result = await runSeparationsCrossCheck({ rows, runs: ports.runs, signal, operatorStopped: stopped,
-          assertOwner: turn.assertOwner, progress: count => { completed = count; },
+          assertOwner: turn.assertOwner, progress: count => {
+            completed = count;
+            turn.progress(view);
+          },
           start: entries => start(turn.accepted, { workflowId: "ucpath-check", entries }, { approvalMode: "ask", signal, assertCurrent: turn.assertCurrent }) });
         return renderSeparationsCrossCheck(result, rows.length);
       } finally { turn.progress(undefined); }

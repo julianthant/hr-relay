@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { afterEach, expect, it, vi } from "vitest";
+import { createAssistantChangeFeed, reportChainChanges, reportHistoryChanges } from "../../../src/backend/assistant/change-feed.js";
+import type { AssistantChainRepository } from "../../../src/backend/storage/sqlite/assistant-chains.js";
+import { ASSISTANT_CHANGED_CHATS_MAX } from "../../../src/models/dashboard/subscription.js";
+import { assistantHistoryServer } from "../../support/helpers/dashboard/assistant-history-server.js";
+
+afterEach(() => { vi.useRealTimers(); });
+
+it("announces changes close together once, within 100 ms", () => {
+  vi.useFakeTimers();
+  const feed = createAssistantChangeFeed();
+  const heard = vi.fn();
+  const stop = feed.onChange(heard);
+  const chat = randomUUID();
+  feed.changed(chat);
+  feed.changed(chat);
+  expect(heard).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(100);
+  expect(heard).toHaveBeenCalledTimes(1);
+  expect(feed.read()).toMatchObject({ change: 2, chats: [{ id: chat, change: 2 }] });
+  feed.changed(chat);
+  vi.advanceTimersByTime(100);
+  expect(heard).toHaveBeenCalledTimes(2);
+  stop();
+  feed.changed(chat);
+  vi.advanceTimersByTime(100);
+  expect(heard).toHaveBeenCalledTimes(2);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("keeps the most recently changed chats, each with its own number", () => {
+  const feed = createAssistantChangeFeed(() => undefined);
+  const chats = Array.from({ length: ASSISTANT_CHANGED_CHATS_MAX + 1 }, () => randomUUID());
+  for (const chat of chats) feed.changed(chat);
+  feed.changed(chats[1]);
+  const { chats: kept, change } = feed.read();
+  expect(change).toBe(ASSISTANT_CHANGED_CHATS_MAX + 2);
+  expect(kept).toHaveLength(ASSISTANT_CHANGED_CHATS_MAX);
+  expect(kept.some(({ id }) => id === chats[0])).toBe(false);
+  expect(kept.at(-1)).toEqual({ id: chats[1], change });
+});
+
+it("reports a stored chat change and stays quiet for a draft", () => {
+  const server = assistantHistoryServer();
+  try {
+    const changed = vi.fn();
+    const history = reportHistoryChanges(server.repository, changed);
+    const conversationId = randomUUID();
+    const created = history.apply({ operation: "create", conversationId, title: "New chat" }, server.now());
+    assert.equal(created.state, "saved");
+    expect(changed.mock.calls).toEqual([[conversationId]]);
+    history.apply({ operation: "draft", conversationId, draft: "unsent", composer: "unsent" }, server.now());
+    expect(changed).toHaveBeenCalledTimes(1);
+  } finally { server.close(); }
+});
+
+it("reports each recorded step of a task under its chat", () => {
+  const conversationId = randomUUID();
+  const changed = vi.fn();
+  const recordProgress = vi.fn(() => ({ conversationId }));
+  const store = reportChainChanges({ recordProgress } as unknown as AssistantChainRepository, changed);
+  store.recordProgress({ id: randomUUID(), expectedRevision: 1, state: "running" });
+  expect(recordProgress).toHaveBeenCalledTimes(1);
+  expect(changed.mock.calls).toEqual([[conversationId]]);
+});

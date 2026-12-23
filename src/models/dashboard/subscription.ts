@@ -87,6 +87,15 @@ const ReadSchema = <Value extends z.ZodType>(value: Value) => z.discriminatedUni
   z.strictObject({ state: z.literal("unavailable"), error: WireErrorSchema }),
 ]);
 
+export const ASSISTANT_CHANGED_CHATS_MAX = 20;
+const ChangeNumberSchema = z.number().int().nonnegative();
+const AssistantChangesSchema = z.strictObject({
+  serverId: z.uuid(),
+  change: ChangeNumberSchema,
+  chats: z.array(z.strictObject({ id: z.uuid(), change: ChangeNumberSchema })).max(ASSISTANT_CHANGED_CHATS_MAX),
+});
+export type AssistantChanges = z.infer<typeof AssistantChangesSchema>;
+
 export const StreamRowSchema = z.discriminatedUnion("model", [
   z.strictObject({ model: z.literal("run-panel"), key: RunIdSchema, value: RunPanelSchema }).superRefine((row, context) => {
     if (row.value.state === "available" && row.value.detail.runId !== row.key) context.addIssue({ code: "custom", path: ["value"], message: "run panel must belong to its key" });
@@ -104,6 +113,7 @@ export const StreamRowSchema = z.discriminatedUnion("model", [
     }
   }),
   z.strictObject({ model: z.literal("settings"), key: z.literal("editable"), value: ReadSchema(EditableSettingsWireSchema) }),
+  z.strictObject({ model: z.literal("assistant"), key: z.literal("chats"), value: ReadSchema(AssistantChangesSchema) }),
 ]);
 export type StreamRow = z.infer<typeof StreamRowSchema>;
 

@@ -46,11 +46,15 @@ async function checkPresence(source: Presence, { subjects, ...read }: CheckSubje
   if (start === undefined) throw new AssistantToolRefusal("ASSISTANT_PROPOSAL_REFUSED");
   if (subjects.length === 0) return { ...read, source: "onbase-presence", rows: [], stopped: false, startRefusal: undefined, stopUnconfirmed: 0 };
   let completed = 0;
-  turn.progress(() => ({ messageId: turn.accepted.messageId, completed, total: subjects.length, stopping: stopped(), label: "Worksheet check · Emergency Contact" }));
+  const view = () => ({ messageId: turn.accepted.messageId, completed, total: subjects.length, stopping: stopped(), label: "Worksheet check · Emergency Contact" });
+  turn.progress(view);
   try {
     const batch = await runCheckBatch({ rows: subjects, key: subject => subject.eid, runs: source.runs, signal, operatorStopped: stopped,
       admittedKey: run => run.envelope.workflow === source.workflowId && !run.envelope.dryRun ? source.admittedEid(run) : undefined,
-      assertOwner: turn.assertOwner, progress: count => { completed = count; },
+      assertOwner: turn.assertOwner, progress: count => {
+        completed = count;
+        turn.progress(view);
+      },
       start: eids => start(turn.accepted, { workflowId: source.workflowId, entries: eids.map(eid => source.entry(eid)) },
         { approvalMode: "ask", signal, assertCurrent: turn.assertCurrent }) });
     const settled = new Map<string, WorksheetCheckRow>();
