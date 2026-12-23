@@ -151,19 +151,22 @@ export function failedReadBackWriteAttempts(
     const attempt = connection.readWriteAttempt(intent.currentAttemptId);
     if (attempt?.outcome.state !== "parked"
       || canonicalJsonStringify(failure.writeAuthorityReason) !== canonicalJsonStringify(attempt.outcome.authorityReason)) return [];
-    const row = connection.prepare(`SELECT * FROM command_audits
-        WHERE json_extract(payload_json,'$.request.target.runId')=?
-          AND json_extract(payload_json,'$.request.type')='fail-read-back'
-          AND json_extract(payload_json,'$.request.target.writeIntentId')=?
-          AND json_extract(payload_json,'$.result.state')='applied'`).all(intent.runId, intent.writeIntentId)
-      .map(candidate => connection.parseNativeRow("command_audits", candidate, CommandAuditRecordSchema))
-      .find(audit => String(lifecycleCommandId("read-back-failure", audit.request.commandId)) === failure.failureId);
-    if (row === undefined) return [];
-    const proof = readWriteAudit(() => authenticateParkedWriteRecheck(row.writeResolution, attempt, connection.readCommand(row.request.commandId), row));
+    const proof = readWriteAudit(() => {
+      const row = connection.prepare(`SELECT * FROM command_audits
+          WHERE json_extract(payload_json,'$.request.target.runId')=?
+            AND json_extract(payload_json,'$.request.type')='fail-read-back'
+            AND json_extract(payload_json,'$.request.target.writeIntentId')=?
+            AND json_extract(payload_json,'$.result.state')='applied'`).all(intent.runId, intent.writeIntentId)
+        .map(candidate => connection.parseNativeRow("command_audits", candidate, CommandAuditRecordSchema))
+        .find(audit => String(lifecycleCommandId("read-back-failure", audit.request.commandId)) === failure.failureId);
+      if (row === undefined) return undefined;
+      return authenticateParkedWriteRecheck(row.writeResolution, attempt, connection.readCommand(row.request.commandId), row);
+    });
     if (proof.state === "audit-mismatch") {
       unreadable.add(intent.runId);
       return [];
     }
+    if (proof.value === undefined) return [];
     const { recheck: _recheck, ...before } = proof.value.intent;
     if (canonicalJsonStringify({ ...before, version: before.version + 1, updatedAt: lifecycle.endedAt }) !== canonicalJsonStringify(intent)) return [];
     const result = connection.readRunResult(run.envelope.runId);
