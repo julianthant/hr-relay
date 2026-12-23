@@ -270,7 +270,7 @@ function createKeyFile(options: ApiKeyAccountOptions) {
   };
   return {
     assertClosed,
-    read(): ApiKeyState {
+    read: (): ApiKeyState => {
       if (closure !== undefined) return { state: "unavailable" };
       try { return readApiKey(path); }
       catch (error) {
@@ -279,7 +279,7 @@ function createKeyFile(options: ApiKeyAccountOptions) {
         return { state: "unavailable" };
       }
     },
-    write(key: string | undefined) {
+    write: (key: string | undefined) => {
       assertClosed();
       try { writeApiKey(path, key); }
       catch (cause) {
@@ -341,14 +341,14 @@ function createAccessChoice(keys: ReturnType<typeof createKeySource>, assertCurr
   return {
     read,
     generation: () => generation,
-    set({ mode: choice, expectedMode }: z.infer<typeof AssistantAccessChangeSchema>) {
+    set: ({ mode: choice, expectedMode }: z.infer<typeof AssistantAccessChangeSchema>) => {
       const current = read();
       if (current.mode !== expectedMode || choice === "api-key" && !current.apiKeyAvailable) return undefined;
       if (choice !== current.mode) generation++;
       mode = choice;
       return read();
     },
-    async changeKey(change: AssistantKeyChange, signal?: AbortSignal) {
+    changeKey: async (change: AssistantKeyChange, signal?: AbortSignal) => {
       assertCurrent();
       if (change.action === "save") await keys.save(change.key, assertCurrent, signal);
       else keys.remove();

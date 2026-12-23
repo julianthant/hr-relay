@@ -1,4 +1,4 @@
-import { AssistantAccessViewSchema, AssistantAccessChangeSchema, type AssistantAccessView, ChatGptAccountStatusSchema, ChatGptAttemptIdSchema, ChatGptCancelResultSchema, ChatGptConnectionCheckRequestSchema, ChatGptEmptyRequestSchema,
+import { AssistantAccessViewSchema, AssistantAccessChangeSchema, type AssistantAccessView, type AssistantKeyChange, ChatGptAccountStatusSchema, ChatGptAttemptIdSchema, ChatGptCancelResultSchema, ChatGptConnectionCheckRequestSchema, ChatGptEmptyRequestSchema,
   ChatGptOcrTestResultSchema, ChatGptSignInCompletionSchema, ChatGptSignInRequestSchema, ChatGptSignOutResultSchema, ChatGptSignInStartResultSchema,
   type ChatGptSignInRequest } from "../../../models/dashboard/chatgpt-account.js";
 import type { z } from "zod";
@@ -9,6 +9,7 @@ import { schemaError } from "../errors.js";
 export interface ChatGptAccountQueries {
   chatGptAccount(): Promise<z.infer<typeof ChatGptAccountStatusSchema>>;
   setAssistantAccess?(input: z.infer<typeof AssistantAccessChangeSchema>): Promise<AssistantAccessView>;
+  changeAssistantKey?(change: AssistantKeyChange): Promise<AssistantAccessView>;
   checkChatGptAccount(signal?: AbortSignal, options?: z.input<typeof ChatGptConnectionCheckRequestSchema>): Promise<z.infer<typeof ChatGptAccountStatusSchema>>;
   startChatGptSignIn(input: ChatGptSignInRequest): Promise<z.infer<typeof ChatGptSignInStartResultSchema>>;
   completeChatGptSignIn(attemptId: string, signal?: AbortSignal): Promise<z.infer<typeof ChatGptSignInCompletionSchema>>;
@@ -24,6 +25,13 @@ export function createChatGptAccountQueries(transport: DashboardTransport): Chat
       const view = parseOrThrow(AssistantAccessViewSchema, `POST ${path}`, await transport.requestJson(path,
         { method: "POST", body: JSON.stringify(AssistantAccessChangeSchema.parse(input)) }));
       if (view.mode !== input.mode) throw schemaError(`POST ${path}`, "assistant access differs from request");
+      return view;
+    },
+    async changeAssistantKey(change: AssistantKeyChange) {
+      const path = "/api/v1/settings/chatgpt-account/assistant-key";
+      const view = parseOrThrow(AssistantAccessViewSchema, `POST ${path}`, await transport.requestJson(path, { method: "POST", body: JSON.stringify(change) }));
+      const mode = change.action === "remove" ? "subscription" : "api-key";
+      if (view.mode !== mode) throw schemaError(`POST ${path}`, "assistant access differs from request");
       return view;
     },
     async checkChatGptAccount(signal?: AbortSignal, options = {}) {

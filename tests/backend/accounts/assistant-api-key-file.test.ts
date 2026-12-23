@@ -103,9 +103,15 @@ it.each([["save", second], ["removal", undefined]])("clears a draft left by a cr
   expect(readdirSync(directory)).toEqual([NAME]);
 });
 
-it("refuses to edit a key line inside another multi-line value", () => {
-  const text = `NOTE="start\nOPENAI_API_KEY=inside-the-note\nend"\n`;
+it.each([
+  ["a key line inside another multi-line value", `NOTE="start\nOPENAI_API_KEY=inside-the-note\nend"\n`],
+  ["a key that runs over two lines", `OPENAI_API_KEY="synthetic-first-half\nsynthetic-second-half"\n`],
+  ["a two-line key before a later key", `OPENAI_API_KEY="synthetic-first-half\nsynthetic-second-half"\nOPENAI_API_KEY=${first}\n`],
+  ["a key on the line below its name", `OPENAI_API_KEY= \n${first}\n`],
+  ["bare carriage returns", `OTHER=one\rOPENAI_API_KEY=${first}\r`],
+])("refuses to edit or remove %s", (_name, text) => {
   seed(text);
-  expect(() => writeApiKey(keyFile, first)).toThrow("assistant-key-file-not-editable");
+  expect(() => writeApiKey(keyFile, second)).toThrow("assistant-key-file-not-editable");
+  expect(() => writeApiKey(keyFile, undefined)).toThrow("assistant-key-file-not-editable");
   expect(readFileSync(keyFile, "utf8")).toBe(text);
 });

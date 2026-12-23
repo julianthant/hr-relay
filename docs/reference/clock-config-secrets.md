@@ -236,10 +236,18 @@ the process using it. Production uses the ChatGPT account service.
 
 `POST /api/v1/settings/chatgpt-account/assistant-key` saves, replaces or removes the key. It is
 write-only: replies carry the current choice and whether a usable key exists, never the key, a part of it or a
-hash. A save first lists the models with the new key. A refused key (`CHATGPT_KEY_REFUSED`), a check without
-an answer (`CHATGPT_KEY_UNCHECKED`) and a failed or conflicting write (`CHATGPT_KEY_UNSAVED`) keep the earlier key.
-The file is replaced in one rename and keeps its other lines. Linked files, linked folders, other
-owners and wider permissions are refused. Saving selects API key and removing selects Subscription.
+hash. A save first lists the models with the new key. A refused key (`CHATGPT_KEY_REFUSED`) and a check without
+an answer (`CHATGPT_KEY_UNCHECKED`) keep the earlier key. `CHATGPT_KEY_UNSAVED` means that the change was not
+confirmed. The earlier key stays when the write fails before the rename. When the folder sync or the readback
+fails after it, the file already holds the change. A body that is not JSON or is over 8 KiB gets status 400.
+
+The file is replaced in one rename and keeps its other lines. A save stops when another copy changed the key during
+the check. When two copies write at the same moment, the last rename wins. A crash before the rename can leave the
+new key in a hidden draft with mode `600` beside the file, and the next save or removal deletes it. A key that runs
+over more than one line, and a file with bare carriage returns, are refused and stay unchanged, because an edit could
+leave a part of the key behind. Linked files, linked folders, other owners and a file with wider permissions are
+refused. A new folder gets mode `700`. An existing folder is accepted unless others can write to it.
+Saving selects API key and removing selects Subscription.
 
 The dashboard and its workers read the file at the start of each turn and OCR operation, so a change needs
 no restart and reaches every running copy. Work already running finishes with the key it started with. A copy using
