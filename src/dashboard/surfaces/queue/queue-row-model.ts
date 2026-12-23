@@ -92,12 +92,17 @@ function finishedLine(surface: QueueSurfaceWire, warning: ReturnType<typeof warn
   return [(outcome ?? surface.outcome)?.label, warning === undefined ? undefined : `${plural(warning.count, "warning")}: ${warning.title}`];
 }
 
+function pausedLine(surface: QueueSurfaceWire, message: string | undefined): readonly (string | undefined)[] {
+  const resumable = surface.pauseControl?.state === "paused" && surface.pauseControl.command === "resume";
+  return [queuePauseLabel(surface), resumable ? undefined : message];
+}
+
 function statusLine(surface: QueueSurfaceWire, status: ProposedStatus, { actions, need, outcome }: {
   actions: readonly Pick<ActionDescriptorWire, "key">[]; need?: MemberNeed; outcome?: QueueBusinessOutcome;
 }): readonly (string | undefined)[] {
   const message = surface.liveMessage.state === "present" ? surface.liveMessage.value : undefined;
   if (isNeedsDuo(surface)) return [NEEDS_DUO_MEANING];
-  if (queuePauseLabel(surface) !== undefined) return [queuePauseLabel(surface), message];
+  if (queuePauseLabel(surface) !== undefined) return pausedLine(surface, message);
   if (need !== undefined) return need.count > 0 ? [`${plural(need.count, "person", "people")} to check`] : finishedLine(surface, warningChip(surface, status, undefined), outcome);
   if (status === "running") return [stepPrefix(surface), message];
   if (status === "verifiedDone" || status === "doneWarnings") return finishedLine(surface, warningChip(surface, status, undefined), outcome);

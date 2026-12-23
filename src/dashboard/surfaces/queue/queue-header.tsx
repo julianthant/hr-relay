@@ -20,6 +20,11 @@ function calendarDay(day: string, today: string) {
   try { return parseDate(day); } catch { return parseDate(today); }
 }
 
+function dayLabel(day: string, today: string): string {
+  if (day === today) return "Today";
+  return /^\d{4}-\d{2}-\d{2}$/u.test(day) ? formatMonthDay(`${day}T00:00:00Z`, "UTC", "short") : day;
+}
+
 function OptionsTrigger({ changed }: Readonly<{ changed: number }>) {
   return <Tooltip side="bottom" content="Options">
     <DropdownMenuTrigger asChild>
@@ -30,9 +35,8 @@ function OptionsTrigger({ changed }: Readonly<{ changed: number }>) {
 }
 
 function DateMenu({ day, today, onDay }: Readonly<{ day: string; today: string; onDay: (day: string) => void }>) {
-  const dayLabel = day === today ? "Today" : /^\d{4}-\d{2}-\d{2}$/u.test(day) ? formatMonthDay(`${day}T00:00:00Z`, "UTC", "short") : day;
   return <DropdownMenuSub>
-    <DropdownMenuSubTrigger><CalendarDays aria-hidden />Date<span className="queue-options-value">{day !== today && <span aria-hidden className="queue-options-dot" />}{dayLabel}</span></DropdownMenuSubTrigger>
+    <DropdownMenuSubTrigger><CalendarDays aria-hidden />Date<span className="queue-options-value">{day !== today && <span aria-hidden className="queue-options-dot" />}{dayLabel(day, today)}</span></DropdownMenuSubTrigger>
     <DropdownMenuSubContent aria-label="Pick a date" className="queue-date-menu">
       <div onKeyDown={event => { if (event.key !== "Escape") event.stopPropagation(); }}>
         <Calendar autoFocus label="Dashboard date" value={calendarDay(day, today)} maxValue={parseDate(today)} onChange={date => onDay(date.toString())} />
@@ -98,7 +102,7 @@ export function QueueHeader({ title, startId, onStartRun, dayMark, days: { day, 
   const reset = () => { if (day !== today) onDay(today); onFilter(["all"]); onSort("attention", "newest"); };
   return <header aria-label="Queue header" className="queue-header">
     <h2 className="queue-header-title" title={title}>{title}</h2>
-    {day !== today && <span className="queue-header-day">{dayLabel(day)}</span>}
+    {day !== today && <span className="queue-header-day">{dayLabel(day, today)}</span>}
     <div className="queue-header-actions">
       {dayMark}
       <DropdownMenu>

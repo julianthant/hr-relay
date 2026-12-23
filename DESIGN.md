@@ -418,7 +418,7 @@ that member. Its name remains a keyboard-accessible button without a hover under
 under steps; read/fill observations use aligned label/value rows with shared facts at the heading. Timeline segments are
 categorical and equal width. Duration text carries elapsed time separately from segment width.
 
-Pause and Resume are row buttons. A paused run sits under Waiting to run with the pause mark.
+Pause and Resume are row buttons. A paused run sits under Waiting to run with the pause mark, and its line says only "Paused" unless something holds Resume back.
 At compact action widths, Start a run uses its existing icon and accessible name so every toolbar control stays visible.
 
 ### Shell and rail

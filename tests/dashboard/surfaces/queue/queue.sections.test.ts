@@ -150,6 +150,16 @@ it("counts the people of a batch and keeps the count apart from what went wrong"
   assert.equal(host.querySelector("[data-queue-line]")?.textContent, "3 of 3 finished · 1 failed");
 });
 
+it.each([
+  ["a pause that can be resumed", { state: "paused", expectedVersion: 1, command: "resume" }, "Pause recorded. Resume to continue.", "Paused"],
+  ["a pause that waits for retries", { state: "paused", expectedVersion: 1 }, "Retried members are still running. Resume when they finish.",
+    "Paused · Retried members are still running. Resume when they finish."],
+  ["a pause that is not recorded yet", { state: "pause-pending", expectedVersion: 1, command: "resume" }, "Restarts this step on Resume", "Pausing · Restarts this step on Resume"],
+] as const)("says no more than needed on %s", async (_name, pauseControl, message, line) => {
+  await render([run(1, "Ann", "running", { pauseControl, liveMessage: { state: "present", value: message } })]);
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, line);
+});
+
 it("shows the outcome handed to a run and opens its linked run without selecting it first", async () => {
   const linked = { runId: uuid(90), workflowId: "sections-fixture", label: "Review", partitionDay: "2026-08-03", status: "awaiting-approval", panelKind: "review" };
   const opened: string[] = [];

@@ -74,6 +74,18 @@ it.each([
   assert.equal(optionsTrigger().getAttribute("aria-label"), label);
 });
 
+it.each([
+  ["another day", "2026-10-29", "Oct 29"],
+  ["a day of another year", "2025-12-31", "Dec 31"],
+  ["today", TODAY, undefined],
+] as const)("names the day beside the title only when it is not today: %s", async (_name, day, label) => {
+  await render(setup({ days: { day } }).element);
+  assert.equal(document.querySelector("h2")?.textContent, "Person Lookup");
+  assert.equal(document.querySelector(".queue-header-day")?.textContent, label);
+  await openOptions();
+  assert.equal(menuItem("menuitem", "Date").querySelector(".queue-options-value")?.textContent, label ?? "Today");
+});
+
 it("routes Reset to defaults through the grouped day, sort and filter callbacks", async () => {
   const { element, days, options } = setup({ days: { day: "2026-10-29" }, options: { sort: "oldest", order: "oldest", active: ["failed"] } });
   await render(element);
