@@ -2,6 +2,7 @@ import { Notice } from "../ds/ui.js";
 import { BulkCommandFeedback } from "../surfaces/queue/queue-toolbar.js";
 import { SessionPanel } from "../surfaces/sessions/session-panel.js";
 import { DASHBOARD_MAIN_REGION_ID } from "../surfaces/settings/settings-model.js";
+import { AssistantLauncher } from "../surfaces/shell/assistant-launcher.js";
 import { StorageNotice } from "../surfaces/settings/storage/storage-settings.js";
 import { CommandResultFeed } from "../surfaces/shared/actions/actions.js";
 import { recoveryDetail, recoveryTitle } from "../surfaces/shared/actions/command-recovery-model.js";
@@ -52,6 +53,7 @@ function WorkspaceColumns({ workspace }: { workspace: Workspace }) {
         <WorkspaceQueueColumn workspace={workspace} />
         <WorkspaceLogColumn workspace={workspace} />
       </div>
+      <AssistantLauncher />
     </div>
   </div>;
 }

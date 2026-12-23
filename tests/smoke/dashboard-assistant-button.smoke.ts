@@ -1,0 +1,54 @@
+import type { Page } from "@playwright/test";
+import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
+
+const LAUNCHER = "button.assistant-launcher";
+
+async function boxOf(page: Page, selector: string) {
+  const found = await page.locator(selector).boundingBox();
+  if (found === null) throw new Error(`${selector} is not drawn`);
+  return found;
+}
+
+async function dragBy(page: Page, x: number, y: number) {
+  const from = await boxOf(page, LAUNCHER);
+  const start = { x: from.x + from.width / 2, y: from.y + from.height / 2 };
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + x, start.y + y, { steps: 12 });
+  await page.mouse.up();
+  await page.locator(LAUNCHER).evaluate(button => Promise.all(button.getAnimations().map(animation => animation.finished)));
+}
+
+test("the assistant button moves by dragging, stays put after a reload and opens the panel where it always opens", async ({ dashboard, failures, page }) => {
+  failures.allow(SEEDED_PREFERENCE_WRITE, "the seeded backend cannot save the chosen workflow");
+  await dashboard.open();
+  const launcher = page.locator(LAUNCHER), panel = page.locator("#hub-shell-assistant");
+  await launcher.click();
+  await expect(panel).toBeVisible();
+  const opensAt = await boxOf(page, "#hub-shell-assistant");
+  await page.keyboard.press("Escape");
+  await expect(launcher).toBeFocused();
+
+  await dragBy(page, -500, -300);
+  await expect(panel).toBeHidden();
+  const moved = await boxOf(page, LAUNCHER);
+  await page.reload();
+  await expect.poll(async () => Math.round((await boxOf(page, LAUNCHER)).x)).toBe(Math.round(moved.x));
+  expect(Math.round((await boxOf(page, LAUNCHER)).y)).toBe(Math.round(moved.y));
+
+  await launcher.click();
+  await expect(panel).toBeVisible();
+  expect(await boxOf(page, "#hub-shell-assistant")).toEqual(opensAt);
+});
+
+test("the assistant button rests above the Sessions console and stays inside a smaller window", async ({ dashboard, page }) => {
+  await dashboard.open();
+  await page.getByRole("button", { name: "Sessions console", exact: true }).click();
+  const console = await boxOf(page, "#sessions-console"), corner = await boxOf(page, LAUNCHER);
+  expect(corner.y + corner.height).toBeLessThan(console.y);
+
+  await page.setViewportSize({ width: 800, height: 500 });
+  const small = await boxOf(page, LAUNCHER);
+  expect(small.x + small.width).toBeLessThanOrEqual(800);
+  expect(small.y + small.height).toBeLessThanOrEqual(500);
+});

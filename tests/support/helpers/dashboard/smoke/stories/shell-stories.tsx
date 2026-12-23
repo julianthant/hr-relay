@@ -79,7 +79,7 @@ const RAIL = {
 type HeaderState = "kept-day" | "closed" | "options-open" | "options-changed" | "options-changed-open";
 const header = (title: string, changed: boolean, play?: Story["play"], { ready, dayMark }: { ready?: string; dayMark?: ReactNode } = {}): Story => ({
   title, ready: ready ?? '[aria-label="Queue header"]', ...(play === undefined ? {} : { play }),
-  render: () => <StoryFrame><QueueHeader title="Person Lookup" ask={<AssistantLauncher />} startId="story-start-run" onStartRun={noop}
+  render: () => <StoryFrame><QueueHeader title="Person Lookup" startId="story-start-run" onStartRun={noop}
     days={{ day: changed ? "2026-10-29" : "2026-10-30", today: "2026-10-30", onDay: noop }}
     options={{ sort: changed ? "oldest" : "attention", order: changed ? "oldest" : "newest", onSort: noop, active: changed ? ["failed"] : ["all"], counts: [], onFilter: noop }} {...(dayMark === undefined ? {} : { dayMark })} /></StoryFrame> });
 const openOptions: Story["play"] = async page => {
@@ -94,6 +94,18 @@ const HEADER = {
   "options-changed": header("The queue header with options changed from their defaults", true),
   "options-changed-open": header("The Options menu open with Date, Sort by and Status changed", true, openOptions),
 } satisfies Record<HeaderState, Story>;
+
+type LauncherState = "corner" | "focus" | "moved";
+const launcher = (title: string, play?: Story["play"]): Story => ({ title, ready: ".assistant-launcher", ...(play === undefined ? {} : { play }),
+  render: () => <StoryFrame><AssistantLauncher /></StoryFrame> });
+const LAUNCHER = {
+  corner: launcher("The assistant button in its corner"),
+  focus: launcher("The assistant button with keyboard focus", page => page.keyboard.press("Tab")),
+  moved: launcher("The assistant button moved up with the arrow keys", async page => {
+    await page.locator(".assistant-launcher").focus();
+    for (const key of ["ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp"]) await page.keyboard.press(key);
+  }),
+} satisfies Record<LauncherState, Story>;
 
 type ToggleState = "off" | "on" | "off-hover" | "on-hover" | "focus" | "locked-on" | "disabled-off" | "disabled-on";
 const toggle = (title: string, checked: boolean, disabled: boolean | "locked", play?: Story["play"]): Story => ({ title, ready: '[role="switch"]', ...(play === undefined ? {} : { play }),
@@ -137,4 +149,4 @@ const DIALOG = {
     render: () => <StoryFrame><QuitDialog requested canQuit onDismiss={noop} onQuit={noop} /></StoryFrame> },
 } satisfies Record<ShellDialog, Story>;
 
-export const SHELL_STORIES = defineSurface("shell", { startup: STARTUP, banner: BANNER, queue: QUEUE_SLOT, rail: RAIL, header: HEADER, toggle: TOGGLE, filter: SEARCH_FILTER, search: SEARCH_ANSWER, dialog: DIALOG });
+export const SHELL_STORIES = defineSurface("shell", { startup: STARTUP, banner: BANNER, queue: QUEUE_SLOT, rail: RAIL, header: HEADER, launcher: LAUNCHER, toggle: TOGGLE, filter: SEARCH_FILTER, search: SEARCH_ANSWER, dialog: DIALOG });

@@ -1,5 +1,9 @@
-.assistant-launcher { display: inline-flex; flex: none; height: 28px; width: 28px; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--ui-primary); cursor: pointer; }
-.assistant-launcher:hover, .assistant-launcher[aria-expanded="true"] { background: var(--ui-hover); }
-.assistant-launcher svg { flex: none; color: var(--ui-secondary); }
+.dashboard-panel-columns { anchor-name: --dashboard-columns; }
+.assistant-launcher { position: fixed; right: 24px; bottom: 24px; bottom: calc(max(0px, anchor(--dashboard-columns bottom, 0px)) + 24px); z-index: 30; display: inline-flex; height: 40px; width: 40px; align-items: center; justify-content: center; padding: 0; border: 1px solid var(--ui-stroke); border-radius: 9999px; background: var(--ui-panel); box-shadow: var(--ds-elev-2); color: var(--ui-primary); cursor: pointer; touch-action: none; user-select: none; transition: scale 200ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 200ms ease-out, opacity 120ms ease-out; }
+.assistant-launcher:hover { background: linear-gradient(var(--ui-hover), var(--ui-hover)), var(--ui-panel); }
+.assistant-launcher[data-held] { scale: 1.06; box-shadow: var(--ds-elev-3); cursor: grabbing; will-change: translate; }
+.assistant-launcher[aria-expanded="true"] { opacity: 0; pointer-events: none; }
+.assistant-launcher svg { flex: none; pointer-events: none; }
+.assistant-launcher:focus-visible { outline: 2px solid var(--ui-info); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .assistant-launcher { transition: none; } }
-.assistant-launcher:focus-visible { outline: 2px solid var(--ui-info); outline-offset: 1px; }
+html[data-motion="off"] .assistant-launcher { transition: none; }

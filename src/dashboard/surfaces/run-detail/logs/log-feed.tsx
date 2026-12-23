@@ -128,10 +128,10 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, trailingConte
   return <ServedDraftsContext.Provider value={drafts}><div className={cn("ui-theme-scope flex min-h-0 min-w-0 flex-1 flex-col bg-ui-panel font-ui text-body text-ui-primary")}>
     {navigation?.(scroll.jump, tools)}
     <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col")}>
-    {!scroll.atEnd && visual.length > 0 && <div className="order-last flex flex-none justify-end border-t border-ui-stroke px-4 py-1.5">
+    {!scroll.atEnd && visual.length > 0 && <div className="order-last flex flex-none justify-center border-t border-ui-stroke px-4 py-1.5">
       <Button size="sm" variant="ghost" icon={<ArrowDownToLine aria-hidden className="size-4" />} onClick={scroll.goLatest}>Jump to latest</Button>
     </div>}
-    <div className={cn("@container min-w-0 flex-1 px-4 pb-6 pt-5", "overflow-y-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ui-info")} onScroll={scroll.onScroll} ref={scroll.attachScroller} role="region" aria-label="Run logs" tabIndex={0}>
+    <div className={cn("@container min-w-0 flex-1 px-4 pb-16 pt-5", "overflow-y-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ui-info")} onScroll={scroll.onScroll} ref={scroll.attachScroller} role="region" aria-label="Run logs" tabIndex={0}>
       {windowed
         ? scroll.viewport !== null && <Virtuoso ref={scroll.list} customScrollParent={scroll.viewport} totalListHeightChanged={scroll.listHeightChanged}
           initialScrollTop={scroll.scroller.current?.scrollTop} data={visual} context={ctx} computeItemKey={(_, step) => step.id} increaseViewportBy={600}
