@@ -17,7 +17,7 @@ function displayedStatus({ status, readback }: ActivityRunRecord) {
 
 function RunStatus({ run }: { run: ActivityRunRecord }) {
   const status = displayedStatus(run);
-  return <TableStatus status={status}>{DS_STATUS[status].label}</TableStatus>;
+  return <TableStatus status={status}><span title={DS_STATUS[status].meaning}>{DS_STATUS[status].label}</span></TableStatus>;
 }
 
 export function ActivityBreadcrumbs({ report, selection, onSelection, browse }: {
