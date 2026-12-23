@@ -103,23 +103,33 @@ function useSessionPolling(client: AssistantQueries, controller: Controller, his
   }, [client, controller, history, sessionIds]);
 }
 
-function useQueuePolling(controller: Controller, readModels: boolean, servedQueue: boolean, queueBusy: boolean): void {
+function useQueuePolling(controller: Controller, watched: boolean, queueBusy: boolean): void {
   useEffect(() => {
-    if (!readModels || !servedQueue) return;
+    if (!watched) return;
     const request = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let reading = false;
     const tick = () => {
+      if (reading || !queueBusy && document.visibilityState === 'hidden') return;
+      reading = true;
       const scheduleNext = () => {
+        reading = false;
         if (!request.signal.aborted) timer = setTimeout(tick, queueBusy ? 500 : 2000);
       };
       void controller.refreshQueue(request.signal).then(scheduleNext, scheduleNext);
     };
+    const visibilityChanged = () => {
+      clearTimeout(timer);
+      tick();
+    };
+    document.addEventListener('visibilitychange', visibilityChanged);
     tick();
     return () => {
+      document.removeEventListener('visibilitychange', visibilityChanged);
       request.abort();
       clearTimeout(timer);
     };
-  }, [controller, queueBusy, readModels, servedQueue]);
+  }, [controller, queueBusy, watched]);
 }
 
 function useModelCatalog(client: AssistantQueries, readModels: boolean, accountAvailable: boolean, { accountBinding, checking }: AccountAccess) {
@@ -141,11 +151,11 @@ function hasServedQueue(client: AssistantQueries, state: ReturnType<Controller["
   return writable && state.turnQueue !== undefined && client.assistantChangeTurn !== undefined;
 }
 type AssistantControllerOptions = Readonly<Pick<Binding, "subjectRef" | "view" | "runLabel" | "preferenceChanged" | "toast" | "onNavigation"> & {
-  shellMounted?: boolean; chatId?: string; commands?: DashboardCommandBinding; history?: AssistantHistory; readModels?: boolean;
+  shellMounted?: boolean; chatId?: string; commands?: DashboardCommandBinding; history?: AssistantHistory; readModels?: boolean; panelOpen?: boolean;
 }>;
 
 export function useAssistantController(client: AssistantQueries, authority: unknown, options: AssistantControllerOptions = {}) {
-  const { subjectRef, view, runLabel, shellMounted = true, chatId = "default", commands, history, preferenceChanged, readModels = true, toast, onNavigation } = options;
+  const { subjectRef, view, runLabel, shellMounted = true, chatId = "default", commands, history, preferenceChanged, readModels = true, panelOpen = true, toast, onNavigation } = options;
   const access = useAccountAccess();
   const { accountBinding, accountPort, readOnlyReason } = access;
   const writable = readOnlyReason === undefined;
@@ -165,7 +175,8 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   useSessionPolling(client, controller, liveHistory, sessionRunIds(state));
   const { turnQueue } = state;
   const servedQueue = hasServedQueue(client, state, writable);
-  useQueuePolling(controller, readModels, servedQueue, turnQueue?.activeId != null || (turnQueue?.items.length ?? 0) > 0);
+  const queueBusy = turnQueue?.activeId != null || (turnQueue?.items.length ?? 0) > 0;
+  useQueuePolling(controller, readModels && servedQueue && (panelOpen || queueBusy), queueBusy);
   const queue: Omit<ReturnType<typeof createTurnQueue>, 'refreshQueue'> | undefined = servedQueue ? controller : undefined;
   const account = accountPresentation(access);
   const models = useModelCatalog(servedClient, readModels, account.accountAvailable, access);
