@@ -89,7 +89,7 @@
     "src/dashboard/surfaces/settings/preflight/preflight-ocr-model.ts": 1,
     "src/dashboard/surfaces/settings/settings-model.ts": 3,
     "src/dashboard/surfaces/settings/storage/storage-settings-model.ts": 1,
-    "src/dashboard/surfaces/shared/status/format.ts": 2,
+    "src/dashboard/surfaces/shared/status/format.ts": 1,
     "src/dashboard/surfaces/shared/status/system-chip-model.ts": 1,
     "src/dashboard/surfaces/shell/app-logo.ts": 2,
     "src/dashboard/surfaces/shell/assistant-mark-model.ts": 1,

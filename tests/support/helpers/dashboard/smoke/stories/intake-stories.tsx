@@ -77,17 +77,15 @@ const correct = async (page: Page, value: string) => {
 const saving = () => {
   let session = VALIDATED;
   const change = (next: Partial<IntakeSessionWire>) => {
-    session = { ...session, ...next, state: "mapping", validation: { state: "none" }, expectedVersion: session.expectedVersion + 1 };
+    const expectedVersion = PositiveIntSchema.parse(session.expectedVersion + 1);
+    session = { ...session, ...next, state: "mapping", validation: { state: "none" }, expectedVersion };
   };
   return runDialogClient({
     intakeSession: async () => session,
     executeCommand: async request => {
       const command = DashboardCommandRequestSchema.parse(request);
       if (command.type === "correct-intake-row") change({ corrections: [...session.corrections, { ...command.payload, correctedAt: VALIDATED.updatedAt }] });
-      if (command.type === "exclude-intake-row") {
-        const { sourceRow, reason } = command.payload;
-        change({ exclusions: [...session.exclusions, { sourceRow: PositiveIntSchema.parse(sourceRow), reason, excludedAt: VALIDATED.updatedAt }] });
-      }
+      if (command.type === "exclude-intake-row") change({ exclusions: [...session.exclusions, { ...command.payload, excludedAt: VALIDATED.updatedAt }] });
       return answer({ state: "applied", affectedTargets: [{ family: "intake", intakeSessionId: session.intakeSessionId }] })(request);
     },
   });
