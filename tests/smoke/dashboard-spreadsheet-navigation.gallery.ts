@@ -89,7 +89,9 @@ async function chooseWorksheetByKeyboard(page: Page, story: "loaded" | "sample")
     await page.keyboard.type(target);
     await expect(list.getByRole("button")).toHaveCount(1);
     await list.getByRole("button").focus();
-    await page.keyboard.press(key);
+    await page.keyboard.down(key);
+    await page.keyboard.down(key);
+    await page.keyboard.up(key);
     await expect(list).toHaveCount(0);
     await expect(worksheet).toHaveText(target);
     await expect(worksheet).toBeFocused();

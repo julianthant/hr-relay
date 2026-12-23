@@ -230,6 +230,36 @@ it('leaves focus on the Columns button when Escape closes the worksheet list fro
   assertElementIdentity(document.activeElement, columns);
 });
 
+it('ignores a held Enter on the worksheet button', async () => {
+  await openWorksheets('installed', '');
+  const pressEnter = async (repeat: boolean) => {
+    const event = new KeyboardEvent('keydown', { key: 'Enter', repeat, bubbles: true, cancelable: true });
+    await act(async () => {
+      worksheetButton()?.dispatchEvent(event);
+    });
+    return event.defaultPrevented;
+  };
+  assert.equal(await pressEnter(false), false);
+  assert.equal(await pressEnter(true), true);
+});
+
+it.each([
+  ['pointer', true],
+  ['keyboard', false],
+] as const)('scrolls to the worksheet button after a choice only for keyboard input (%s)', async (input, preventScroll) => {
+  await openWorksheets('installed', '');
+  document.documentElement.dataset.hubInput = input;
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+  try {
+    await click(worksheetRow('Sheet2'));
+    assertElementIdentity(document.activeElement, worksheetButton());
+    assert.deepEqual(focus.mock.calls, [[{ preventScroll }]]);
+  } finally {
+    focus.mockRestore();
+    delete document.documentElement.dataset.hubInput;
+  }
+});
+
 it.each(['field', 'search', 'outside'] as const)('keeps focus in the operator’s chosen location on access loss (%s)', async location => {
   const { client } = sheetsStoryServer();
   await render(client);
