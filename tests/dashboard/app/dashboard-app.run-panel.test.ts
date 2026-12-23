@@ -20,6 +20,7 @@ import { FIXTURE_DUO_KEYS } from '../../support/helpers/dashboard/profiles/fixtu
 
 Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 Reflect.set(globalThis, 'ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+Reflect.set(globalThis, 'IntersectionObserver', class { observe() {} disconnect() {} });
 let root: Root | undefined;
 function textOf(node: Element | null): string { return node?.textContent ?? ''; }
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); localStorage.clear(); window.history.replaceState(null, '', '/'); });

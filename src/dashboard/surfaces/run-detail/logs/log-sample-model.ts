@@ -113,7 +113,7 @@ function answerMarkOf(command: RunResource["command"], placed: boolean, seen: bo
 }
 
 export function useFailedRefresh(runId: string, { state, snapshot }: Pick<RunResource, "state" | "snapshot">): boolean {
-  const [failedRun, setFailedRun] = useState<string>();
+  const [failedRun, setFailedRun] = useState(state === "failed" ? runId : undefined);
   const kept = state === "loading" && failedRun === runId;
   const next = state === "failed" || kept ? runId : undefined;
   if (next !== failedRun) setFailedRun(next);

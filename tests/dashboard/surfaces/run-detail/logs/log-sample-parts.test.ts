@@ -26,7 +26,7 @@ describe("RunNotices", () => {
   it("says missing evidence in words, without announcing it again", () => {
     const host = draw({ evidence: ["Captures unavailable", "Decision details unavailable"] });
     assert.equal(host.textContent, "Captures unavailable · Decision details unavailable");
-    assert.equal(host.querySelector('[role="alert"], [role="status"]'), null);
+    assert.equal(host.querySelectorAll('[role="alert"], [role="status"]').length, 0);
   });
 
   it.each([["out-of-view", false], ["in-view", true]] as const)("keeps the line of an unconfirmed answer whose question is %s", (answerMark, hidden) => {

@@ -94,7 +94,8 @@ const COPY_STATUS = { idle: "", copied: "Copied", failed: "Copy unavailable" } a
 
 function PanelHead({ title, header, searching, onSearching, tools }: PanelHeadProps) {
   const { status, subtitle, notices, refreshing = false, toolbar, linkedRuns, onOpenLinkedRun, rerun, records, exportsBlocked } = header;
-  return <LogHeader title={title} status={status} subtitle={subtitle} notices={notices} refreshing={refreshing} searching={searching} layoutKey={[title, status, subtitle, toolbar, linkedRuns, !!tools]}>
+  return <LogHeader title={title} status={status} subtitle={subtitle} notices={notices} refreshing={refreshing} searching={searching}
+    layoutKey={[title, status, subtitle, toolbar, linkedRuns, !!tools]}>
     {toolbar}{linkedRuns && <LinkedRunsButton entries={linkedRuns} onOpen={onOpenLinkedRun} />}
     {tools && <>
       <span role="status" className="text-caption text-ui-muted">{COPY_STATUS[tools.copyState]}</span>
