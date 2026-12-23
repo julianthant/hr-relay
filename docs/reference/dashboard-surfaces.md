@@ -524,10 +524,11 @@ Closing the Records dialog returns to the same Logs panel.
 
 A finished Emergency Contact batch with an unresolved OnBase filing shows **Done with a filing
 exception** in Queue. Each person's row has one status that covers the Save and the filing, and that
-status links to the current filing attempt. An unfinished or troubled filing keeps the person out of
-the finished count. A stopped filing whose document is proved in OnBase counts as finished. The filing's Logs show its failure or decision and link to earlier and
-current attempts, including attempts started on another day. An attempt opened on another day keeps
-its batch's workflow as the Queue scope.
+status links to the current filing attempt. An unresolved filing keeps the person out of the
+finished count. If Relay has stored proof that OnBase saved the document, Queue counts the filing
+as finished even if the run stopped, failed or was interrupted. Logs keep the run's outcome, show
+its failure or decision and link to earlier and current attempts, including attempts started on
+another day. An attempt opened on another day keeps its batch's workflow as the Queue scope.
 
 For the current filing, Logs show Retry when Relay can prove a committed Save and an eligible
 pre-Import failure after the batch settles. Legacy held joins retain in-flight Retry and their
@@ -824,7 +825,7 @@ Origin-wide browser preferences are never read or adopted.
 
 ## Spreadsheets
 
-Spreadsheets opens References by default. References lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows a worksheet picker, searchable grid and a Columns panel. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
+Spreadsheets opens References by default. References lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows one row with the search and the worksheet picker above the grid, and a Columns panel beside it. A read-only workbook, including one with formulas or formatting Relay cannot edit, has Columns in that row instead of the panel. For formulas or formatting, the region around the grid describes the reason to screen readers. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
 Records is a separate read-only view in Spreadsheets. Choose a workflow and one day or range of up to
 31 Pacific days through today. The workflow choice includes declared workflows in every month. Each page
 groups rows by workflow and opaque person key, and leaves every row without a verified person on its own. The selection reports distinct identified people and
@@ -1149,8 +1150,8 @@ cancellation for active checks, skips later checks and returns the results alrea
 checks the exact assistant attribution. The launcher combines open proposal and run-watch attention counts.
 
 An Emergency Contact worksheet check (`src/backend/assistant/worksheet-check.ts`) reads up to 200 rows and needs a mapped
-Employee ID column. The operator selects cells, searches an open sheet or leaves the whole sheet displayed. Ask Relay beside
-Search this sheet opens the Assistant over the open sheet with focus in the composer, which names those
+Employee ID column. The operator selects cells, searches an open sheet or leaves the whole sheet displayed. The floating
+Assistant button opens the Assistant over the open sheet with focus in the composer, which names those
 rows and offers Remove. A later selection or search changes them. A new question uses the current
 capture and needs one. An answer to a pending source question, including the two full answers Relay
 suggests, uses the original capture. A repeat or short follow-up uses the current capture, or the
