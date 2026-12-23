@@ -49,7 +49,7 @@ it("sends canonical lane inputs for absent options, addressed filters and pagina
     const result = await app.request("/api/v1/records/daily/export", { method: "POST",
       headers: { host: "localhost", origin: "http://localhost", "content-type": "application/json" }, body: JSON.stringify(request) });
     expect(result.status).toBe(409);
-    expect(calls.at(-1)).toStrictEqual({ name: "daily-records-export", args: { request, personKey: "05".repeat(32) } });
+    expect(calls.at(-1)).toStrictEqual({ name: "daily-records-export", args: { request, personKey: "05".repeat(32), labels: dailyRecordsLabels } });
   }
   expect(calls.slice(0, 3)).toStrictEqual([query, filtered, { ...filtered, selectionDigest, offset: 100 }].map(addressed => ({
     name: "daily-records", args: { query: addressed, personKey: "05".repeat(32), labels: dailyRecordsLabels },
