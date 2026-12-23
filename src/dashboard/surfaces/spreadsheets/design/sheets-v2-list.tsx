@@ -34,9 +34,9 @@ export function SheetRow({ sheet, actions }: { sheet: Sheet; actions: RowActions
         if (!event.repeat) actions.open(sheet.id);
       }
     }}
-    className={`${COLS} sv2-row cursor-pointer border-t border-ui-stroke ds-text-ui hover:bg-ui-hover`}>
+    className={`${COLS} sv2-row cursor-pointer ds-text-ui`}>
     <div className="min-w-0">
-      <div className="sv2-row-title truncate" title={sheet.name}>{sheet.run
+      <div className="sv2-row-title truncate font-medium" title={sheet.name}>{sheet.run
         ? <button type="button" className="max-w-full truncate bg-transparent p-0 text-left hover:underline" aria-label={`${sheet.name}, open run logs`} onClick={event => { stop(event); actions.logs(sheet); }}>{sheet.name}</button> : sheet.name}</div>
       <div className="sv2-row-desc truncate tabular-nums text-ui-muted"><span>Updated {stamp(sheet.updatedAt)}</span></div>
     </div>
@@ -53,8 +53,8 @@ export function SheetTable({ title, heading = title, sheets, actions, fold }: { 
   const shown = fold && !fold.expanded ? sheets.slice(0, fold.limit) : sheets;
   const heads = ['Spreadsheet', 'Tags', 'Source'];
   const body = <>
-    <div className="overflow-hidden sv2-card border border-ui-stroke bg-[var(--ds-card-bg)]">
-      <div className={`${COLS} sv2-head bg-ui-table text-ui-muted`}>{heads.map(head => <div key={head}>{head}</div>)}<div /></div>
+    <div className="sv2-list">
+      <div className={`${COLS} sv2-head text-ui-muted`}>{heads.map(head => <div key={head}>{head}</div>)}<div /></div>
       <ul aria-label={title}>{shown.map(sheet => <SheetRow key={sheet.id} sheet={sheet} actions={actions} />)}</ul>
     </div>
     {fold && sheets.length > fold.limit && <V2Button look="plain" className="mt-1" onClick={fold.onToggle}>{fold.expanded ? 'Show fewer' : `Show ${sheets.length - fold.limit} more`}</V2Button>}

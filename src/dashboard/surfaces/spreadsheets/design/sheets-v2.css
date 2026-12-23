@@ -2,8 +2,12 @@
 .hub-sheets-library.settings-compact-page { gap:0; }
 .hub-sheets-library .ds-body-section { margin-bottom:var(--ds-space-cozy); }
 .sv2-card { border-radius:var(--ds-row-radius); background:var(--ui-panel); }
-.sv2-head { height:var(--ds-row-head-h); padding-inline:var(--ds-row-pad-x); font-size:12px; line-height:16px; }
-.sv2-row { min-height:var(--ds-row-h-2); padding:var(--ds-row-pad-y) var(--ds-row-pad-x); }
+.sv2-list { margin-inline: -8px; }
+.sv2-list > .sv2-head, .sv2-list .sv2-row { padding-inline: 8px; background: linear-gradient(var(--ui-stroke), var(--ui-stroke)) center bottom / calc(100% - 16px) 1px no-repeat; }
+.sv2-head { height: var(--ds-row-head-h); font-size: var(--text-control); line-height: 18px; }
+.sv2-row { min-height: var(--ds-row-h-2); padding-block: var(--ds-row-pad-y); border-radius: 6px; }
+.sv2-list .sv2-row:last-child { background-size: 0 0; }
+.sv2-list .sv2-row:is(:hover, :focus-visible) { background-color: var(--ui-fill); }
 .sv2-row-title { font-size:var(--ds-row-title); line-height:var(--ds-row-title-lh); }
 .sv2-row-desc { margin-top:var(--ds-row-gap); font-size:var(--ds-row-desc); line-height:var(--ds-row-desc-lh); }
 
