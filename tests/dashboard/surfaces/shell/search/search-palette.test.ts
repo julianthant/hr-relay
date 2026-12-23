@@ -52,7 +52,7 @@ it("puts the filter tabs after the results, gives workflows their rail icon and 
     await act(async () => { [...document.querySelectorAll<HTMLElement>(".search-palette-row")].find(row => row.textContent === label)!.click(); });
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Search"]')!.click());
   }
-  assert.deepEqual(actions, ["spreadsheets", "explorer", "analytics"]);
+  assert.deepEqual(actions, ["spreadsheets", "records", "explorer", "analytics"]);
 });
 
 const run = (n: number) => ({ id: `run-${n}`, subject: `Subject ${n}`, workflow: "Person Lookup", day: "2026-08-03", state: "Done" });

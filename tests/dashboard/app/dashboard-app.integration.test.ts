@@ -403,7 +403,7 @@ try {
   assert_m1.equal(document.querySelector('[aria-label="Archive"]') === null, true);
   assert_m1.equal(document.querySelector('a[href="?settings=archive"]') === null, true);
   assert_m1.deepEqual([...document.querySelectorAll('nav[aria-label="Settings sections"] a')].map(link => link.getAttribute("href")),
-    ["general", "account", "spreadsheets", "explorer", "activity", "keyboard"].map(id => `?settings=${id}`));
+    ["general", "account", "spreadsheets", "records", "explorer", "activity", "keyboard"].map(id => `?settings=${id}`));
   assert_m1.equal(document.querySelector('nav[aria-label="Settings sections"] a[href="?settings=subscription"]') === null, true);
   await click(button("Close settings"));
   assert_m1.equal(parseRoute_m1(location.search).archive, undefined);

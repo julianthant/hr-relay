@@ -146,6 +146,7 @@ it("returns from Logs to the same Records filters with a fresh first page", asyn
     await act(async () => outcome.click());
     const saved = { ...selection, outcome: "failed" };
     expect(view()).toMatchObject({ dailyRecords: saved });
+    expect(params().get("settings")).toBe("records");
     expect(dailyRecords).toHaveBeenCalledTimes(3);
     expect(params().get("view")).not.toContain(RECORD_DIGEST);
     expect(window.location.search).not.toContain("Synthetic");
@@ -157,6 +158,7 @@ it("returns from Logs to the same Records filters with a fresh first page", asyn
       await returnToRecords;
     });
     await vi.waitFor(() => expect(params().get("settings")).toBe("records"));
+    expect(view()?.dailyRecords).toEqual(saved);
     expect(dailyRecords.mock.lastCall?.[0]).toEqual(saved);
     expect(host.querySelector('[aria-label="Failed Result"]')).toBeTruthy();
   } finally {
