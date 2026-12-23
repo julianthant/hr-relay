@@ -22,7 +22,10 @@ const say = (...runs: AssistantInline[]): AssistantReplyPart => ({ kind: "text",
 const value = (text: string): AssistantInline => ({ kind: "value", value: text });
 const ANSWER: AssistantReplyPart[] = [say(value("Avery Sample"), plain(" is in UCPath as an active employee.")),
   { kind: "bullets", items: [[plain("Employee ID "), value("10101010")], [plain("Department: "), { kind: "bold", text: "Housing" }]] }];
-const LONG: AssistantReplyPart[] = [...ANSWER, say(plain("Each of these records was read from the live UCPath page. ".repeat(6).trim()))];
+const LONG: AssistantReplyPart[] = [...ANSWER,
+  say(plain("Avery works full time as a Residence Hall Coordinator. The appointment started 07/01/2026 and has no end date. Morgan Vega is the supervisor.")),
+  say(plain("The address and the emergency contact were last changed on 09/14/2026. No transaction is pending.")),
+  say(plain("Dining also has an Avery Samson. The birth date differs, so I left that record out."))];
 const proposal = (rows: AssistantInline[][]): AssistantReplyPart[] => [say({ kind: "bold", text: "Start Person Lookup" }),
   { kind: "bullets", items: rows }, say(plain("Runs in a hidden browser, screenshots on.")), say(plain("Reads data and saves nothing.")),
   say(plain(rows.length === 1 ? "Reply yes to start this read-only run, or tell me what to change." : `Reply yes to start all ${String(rows.length)} read-only runs, or tell me which to skip or change.`))];

@@ -85,14 +85,19 @@ const MODEL = {
 };
 
 const LONG = "Wolfeschlegelsteinhausenbergerdorff-Featherstonehaugh, Alexandria Cassiopeia Montgomery";
+const LONG_NAMES = [LONG, "Papadimitriou-Konstantinopoulos, Theodora Evangelina Anastasia Georgiadou-Stephanopoulou",
+  "Cholmondeley-Throckmorton, Bartholomew Maximilian Fitzgerald Ashworth-Pemberton", "Raghunathan-Venkataramanujan, Lakshminarasimhan Subramaniam Krishnamoorthy"];
+const TWENTY_PEOPLE = ["Ortega, Lin", "Brooks, Dana", "Sample, Avery", "Vega, Morgan", "Rivera, Alex", "Hale, Jordan", "Okafor, Sam", "Lindqvist, Robin", "Tanaka, Kai", "Moreau, Casey",
+  "Quinn, Taylor", "Santos, Jamie", "Weber, Reese", "Iyer, Rowan", "Novak, Drew", "Bennett, Skyler", "Castillo, Quinn", "Dufour, Emery", "Eriksen, Blake", "Farouk, Parker"];
 const STRESS = {
   "plan-long": scene("Five steps with long names, 20 people in one", [{ kind: "plan", steps: PLAN_NAMES.map((name, index) => step(STEP_STATES[Math.min(index + 1, 5)] ?? "pending",
-    plain(index === 1 ? `${name} for ` : LONG + " " + name), ...(index === 1 ? [{ kind: "value", value: "20" } as AssistantInline, plain(" people")] : []))) },
+    plain(index === 1 ? `${name} for ` : `${LONG_NAMES[Math.max(0, index - 1)] ?? LONG} ${name}`), ...(index === 1 ? [{ kind: "value", value: "20" } as AssistantInline, plain(" people")] : []))) },
     { ...SESSION, meta: "Step 2 of 5" }], { ...view("running"), meta: "Step 2 of 5" }),
   "long-names": scene("Long names", [say(plain(LONG.replaceAll(" ", ""))), list([[{ kind: "link", label: LONG, target: TARGET }, plain(" "), { kind: "value", previous: LONG, value: LONG.replaceAll(" ", "") }]]),
     { ...SESSION, meta: `Person Lookup · ${LONG}` }], { ...view("running"), meta: `Person Lookup · ${LONG}` }),
-  "twenty-bullets": scene("Twenty bullets", [list(Array.from({ length: 20 }, (_, index) => [plain(`Row ${String(index + 1)}: `), LINK]))]),
-  "many-runs": scene("A text part of 500 runs", [say(...Array.from({ length: 500 }, (_, index): AssistantInline => index % 2 === 0 ? plain("and ") : { kind: "value", value: "10101010 " }))]),
+  "twenty-bullets": scene("Twenty bullets", [list(TWENTY_PEOPLE.map((label, index): AssistantInline[] => [plain(`Row ${String(index + 1)}: `), { kind: "link", label, target: TARGET }]))]),
+  "many-runs": scene("A text part of 500 runs", [say(...Array.from({ length: 500 }, (_, index): AssistantInline => index % 2 === 0
+    ? plain(index === 0 ? "Employee IDs " : ", ") : { kind: "value", value: String(10101010 + index * 37) }))]),
 };
 
 export const ASSISTANT_REPLY_PARTS_STORIES = defineSurface("assistant-reply-parts", { part: PART, inline: INLINE, chip: CHIP, proposal: PROPOSAL, model: MODEL, stress: STRESS });
