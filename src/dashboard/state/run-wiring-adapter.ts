@@ -37,7 +37,7 @@ function failedState(diagnostic: unknown, error = catalogText("LOGS_READ_FAILED_
 function refusedPanelState(error: Extract<RunPanel, { state: "refused" }>["error"], kept: RunLogSnapshot | undefined, refusedAgain: boolean): RunWiringState {
   const { code, retryable } = error;
   if (code === "LOGS_IDENTITY_REFUSED") return failedState(error, identityRefusalReason(undefined));
-  if (code === "RUN_LOG_DISPLAY_VALUE_UNMAPPED") return failedState(error, catalogText(code), retryable);
+  if (code === "RUN_LOG_DISPLAY_VALUE_UNMAPPED") return failedState(error, catalogText("RUN_LOG_DISPLAY_VALUE_UNMAPPED"), retryable);
   if (code === "TARGET_NOT_FOUND") return { ...failedState(error), missing: true };
   const readAgain = retryable || code === "INTERNAL_FAILURE" || code === "DASHBOARD_READ_FAILED";
   if (kept !== undefined && !refusedAgain && readAgain) return { state: "loading", snapshot: kept };

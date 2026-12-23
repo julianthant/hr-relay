@@ -82,7 +82,8 @@ describe("served Logs wiring", () => {
     const envelope = sent[0]; assert.equal(envelope.family, "gate");
     if (envelope.family === "gate") assert.deepEqual(envelope.payload, { decision: "approved", gateRef: gate.gateRef, optionRef: gate.options[0].ref });
     matched = true;
-    const replay = [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.getAttribute("aria-label") === "Send the same answer again"); assert.ok(replay);
+    const replay = [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.getAttribute("aria-label") === "Send the same answer again");
+    assert.ok(replay);
     vi.useFakeTimers();
     try {
       await act(async () => replay.click());

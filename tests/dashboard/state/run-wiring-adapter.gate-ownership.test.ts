@@ -71,7 +71,8 @@ describe("served Logs wiring", () => {
     async function replayAfterRemount() {
       await act(async () => root.render(panel(next)));
       assert.equal(document.querySelector("[data-log-notices]")?.textContent, "Answer not confirmed yet");
-      const replay = [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.getAttribute("aria-label") === "Send the same answer again"); assert.ok(replay);
+      const replay = [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.getAttribute("aria-label") === "Send the same answer again");
+      assert.ok(replay);
       currentDetail = resolved;
       await act(async () => replay.click());
       assert.equal(sent.length, 2); assert.deepEqual(sent[1], sent[0]);
@@ -134,9 +135,12 @@ describe("served Logs wiring", () => {
     const first = approve(); assert.ok(first); await act(async () => first.click()); assert.equal(sent.length, 1);
     await act(async () => root.render(panel({ ...selected, row: { ...selected.row } })));
     assert.equal(document.querySelector("[data-log-notices]")?.textContent, "Answer not confirmed yet");
-    const blocked = approve(); assert.ok(blocked); assert.equal(blocked.disabled, true);
+    const blocked = approve();
+    assert.ok(blocked);
+    assert.equal(blocked.disabled, true);
     assert.equal(sent.length, 1); assert.equal(refreshed, 0);
-    const replay = [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.getAttribute("aria-label") === "Send the same answer again"); assert.ok(replay);
+    const replay = [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.getAttribute("aria-label") === "Send the same answer again");
+    assert.ok(replay);
     matched = true; await act(async () => replay.click()); assert.equal(sent.length, 2); assert.deepEqual(sent[1], sent[0]); assert.equal(refreshed, 0);
   });
   for (const outcome of ["uncertain", "refused"] as const) it(`stabilizes restored ${outcome} command and replay inputs until state or scope changes`, async () => {
