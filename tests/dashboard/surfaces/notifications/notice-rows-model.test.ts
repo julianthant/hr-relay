@@ -31,6 +31,12 @@ describe("one row for one event", () => {
     assert.deepEqual(ids(done("a", "A"), done("b", "B", extra)), [["a"], ["b"]]);
   });
 
+  it("says Dry run on the detail line of a dry run only", () => {
+    const failed = { event: { kind: "run-failed", text: "Kronos stopped" } };
+    assert.deepEqual(rows(done("a", "Morrow, Bea", failed), done("b", "Okafor, Ines", { ...failed, mode: "dry-run" })).map(row => [row.text, row.detail]),
+      [["Kronos stopped", "Bea Morrow in Onboarding"], ["Kronos stopped", "Ines Okafor in Onboarding · Dry run"]]);
+  });
+
   it("never groups runs whose mode is unknown, nor an unknown kind", () => {
     const { mode: _mode, ...unknownMode } = done("a", "A");
     const { event: _event, ...unknownKind } = done("c", "Morrow, Bea");

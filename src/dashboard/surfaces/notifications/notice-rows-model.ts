@@ -1,5 +1,5 @@
 import { formatInstantDate } from "../../lib/date-format.js";
-import { itemClearable, type NotificationItem } from "./notifications-view-model.js";
+import { itemClearable, itemSweepable, type NotificationItem } from "./notifications-view-model.js";
 
 export type NoticeRowView = Readonly<{ key: string; items: readonly NotificationItem[]; text: string; detail: string }>;
 export type NoticeSection = Readonly<{ label: string; rows: readonly NoticeRowView[] }>;
@@ -41,11 +41,13 @@ export function personDetail(item: NotificationItem, mixed: boolean): string {
 
 export const mixedWorkflows = (items: readonly NotificationItem[]): boolean => new Set(items.map(item => item.workflow)).size > 1;
 
+export const rowClearable = (items: readonly NotificationItem[]): boolean => items.every(items.length > 1 ? itemSweepable : itemClearable);
+
 function rowDetail(items: readonly NotificationItem[]): string {
   const [first] = items, workflow = mixedWorkflows(items) ? "" : first.workflow;
   const who = people(items), place = who !== "" && workflow !== "" ? `${who} in ${workflow}` : who || workflow;
   const subject = [place, occurrences(items)].filter(Boolean).join(", ");
-  return [subject, first.event === undefined && !first.gone ? first.detail : "", first.gone ? "This run was deleted" : ""].filter(Boolean).join(" · ");
+  return [subject, first.event === undefined && !first.gone ? first.detail : "", first.mode === "dry-run" ? "Dry run" : "", first.gone ? "This run was deleted" : ""].filter(Boolean).join(" · ");
 }
 
 function noticeRows(items: readonly NotificationItem[]): readonly NoticeRowView[] {

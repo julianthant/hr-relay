@@ -104,5 +104,9 @@ export const POPOVER_PEOPLE: NotificationsState = notificationsReady(
   ...["Morrow, Bea", "Okafor, Ines", "Lindqvist, Nora", "Abara, Femi", "Castellan, Rui"].map((subject, index) =>
     notice(`people-${index}`, { title: "Run completed", workflow: index === 4 ? "Separations" : "Onboarding", subject, detail: "Done.", tone: "positive", age: `${index + 3}m` })),
 );
+export const POPOVER_WAITING_PEOPLE: NotificationsState = notificationsReady(
+  { ...POPOVER_WAITING, id: "waiting-people-0", age: "4m" }, { ...POPOVER_WAITING, id: "waiting-people-1", subject: "Okafor, Ines", age: "9m" },
+  { ...POPOVER_FAILED, id: "waiting-people-2", mode: "dry-run" },
+);
 export const POPOVER_UNKNOWN = { ...NOTICE_BASE, id: "popover-unknown", kind: "run", title: "Run needs a look", workflow: "Person Lookup", subject: "Morrow, Bea",
   detail: "Open the run to see what happened.", tone: "info", age: "2m", action: "Open log" } satisfies NotificationItem;

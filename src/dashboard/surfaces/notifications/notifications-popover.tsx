@@ -7,7 +7,7 @@ import { useDashboardReadOnlyReason } from "../../state/client-context-model.js"
 import { useServedView } from "../../state/served-clock.js";
 import { LoadingRegion } from "../shared/loading/loading.js";
 import { entriesAround, entryAfterClear, moveBetweenNotices, type FocusMove } from "./notice-focus-model.js";
-import { mixedWorkflows, noticeSections, personDetail, personName, type NoticeRowView, type NoticeSection } from "./notice-rows-model.js";
+import { mixedWorkflows, noticeSections, personDetail, personName, rowClearable, type NoticeRowView, type NoticeSection } from "./notice-rows-model.js";
 import { itemClearable, itemSweepable, noticeTime, notificationAge, type NotificationItem, type NotificationsState } from "./notifications-view-model.js";
 import type { NotificationOpenError } from "./notification-rail-model.js";
 import "./notifications-popover.css";
@@ -43,9 +43,11 @@ function NoticeTarget({ item, handlers, children }: { item: NotificationItem; ha
 }
 
 function EraseAction({ id, items, handlers }: { id: string; items: readonly NotificationItem[]; handlers: RowHandlers }) {
-  if (!items.every(itemClearable)) return null;
-  return <span className="notice-action"><Tooltip side="bottom" content="Erase">
-    <IconButton label="Erase" title="" size="xs" icon={<Trash2 aria-hidden className={dsIcon.md} />} onClick={() => handlers.onErase(id, items)} disabled={!items.every(item => handlers.canClear(item.id))} />
+  if (!rowClearable(items)) return null;
+  const label = items.length > 1 ? `Erase all ${items.length}` : "Erase";
+  return <span className="notice-action"><Tooltip side="bottom" content={label}>
+    <IconButton label={label} title="" size="xs" icon={<Trash2 aria-hidden className={dsIcon.md} />}
+      onClick={() => handlers.onErase(id, items)} disabled={!items.every(item => handlers.canClear(item.id))} />
   </Tooltip></span>;
 }
 
@@ -59,7 +61,7 @@ function NoticePerson({ item, mixed, handlers }: { item: NotificationItem; mixed
 function NoticeRow({ row, handlers }: { row: NoticeRowView; handlers: RowHandlers }) {
   const [open, setOpen] = useState(false);
   const listId = useId();
-  const { items: [item], items, key } = row, several = items.length > 1, clearable = items.every(itemClearable) || undefined;
+  const { items: [item], items, key } = row, several = items.length > 1, clearable = rowClearable(items) || undefined;
   const text = <NoticeText item={item} text={row.text} detail={row.detail} />;
   return <li className="notice-row" data-key={key} data-id={item.id} data-unread={!item.read || undefined} data-gone={item.gone || undefined}
     data-clearable={clearable} data-read-only-history={item.readOnlyHistory}>

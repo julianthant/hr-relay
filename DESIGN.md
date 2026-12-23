@@ -643,8 +643,10 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
   first line. The same event on one day is one row that names up to three people, or two and how many
   more. A row with several people opens in place, and each person links to their own run. Read and
   unread, live and dry run, and runs whose mode is unknown never share a row. Unclear saves, reviews
-  and sign-in stand first under Needs you. An unknown kind keeps its own title. Erase, a small bin,
-  takes the time's place on hover and focus and erases exactly the people the row shows.
+  and sign-in stand first under Needs you. An unknown kind keeps its own title. A row of a dry run says Dry run
+  after who and where. Erase, a small bin, takes the time's place on hover and focus. A row with several people
+  names it Erase all and how many, and erases exactly those people. When its notices still wait on you, the
+  row has no bin and keeps its time; each one is erased on its own in the opened row.
 
 ### Motion
 

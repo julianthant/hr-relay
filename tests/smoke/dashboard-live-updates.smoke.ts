@@ -50,7 +50,7 @@ test("notification published: the inbox takes the row from the stream with no re
   expect(seen).toEqual([]);
 });
 
-test("notification row: hovering puts the read toggle and Clear in the time's place and moves nothing", async ({ dashboard, page, seeded }) => {
+test("notification row: hovering puts Erase in the time's place and moves nothing", async ({ dashboard, page, seeded }) => {
   await dashboard.open();
   const before = await unreadCount(page);
   await seeded.drive.publishNotification();

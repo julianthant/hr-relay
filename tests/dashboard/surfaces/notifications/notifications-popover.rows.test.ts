@@ -17,19 +17,22 @@ afterEach(async () => {
 
 const person = (id: string): NotificationItem => ({ id, kind: "run", title: "Run completed", subject: `Person ${id}`, workflow: "Onboarding", detail: "Done.", tone: "positive",
   age: "", at: "2026-08-03T19:00:00.000Z", read: false, action: "Open log", destination: { kind: "none" }, mode: "live", event: { kind: "verified-done", text: "Done" } });
+const waiting = (id: string): NotificationItem => ({ ...person(id), title: "Run waiting", detail: "Waiting for hire review.", tone: "warning", priority: true, standing: true, first: true,
+  event: { kind: "gate-opened", text: "Waiting for review" } });
 
-async function draw() {
+async function draw(itemOf = person) {
   const calls: string[] = [];
   root = createRoot(document.body.appendChild(document.createElement("div")));
   const render = (...ids: readonly string[]) => act(async () => root?.render(createElement(TooltipProvider, null, createElement(ToastProvider, null, createElement(NotificationsPopover, {
-    state: { state: "ready", items: ids.map(person), pinned: [] }, view: { open: true, onOpenChange() {}, show: "all", onShow() {} },
+    state: { state: "ready", items: ids.map(itemOf), pinned: [] }, view: { open: true, onOpenChange() {}, show: "all", onShow() {} },
     actions: { onReadAll() {}, onClearAll() {}, onClear: (...erased) => { calls.push(`erase:${erased.join("+")}`); }, onOpen: item => { calls.push(`open:${item.id}`); }, canAct: () => true, canClear: () => true },
   })))));
   await render("a", "b", "c");
   const buttons = () => [...document.querySelectorAll<HTMLButtonElement>("button.notice-main")];
+  const eraseAll = () => document.querySelector<HTMLButtonElement>(".notice-row > .notice-line .notice-action button");
   const erase = (key: string) => document.querySelector<HTMLButtonElement>(`li[data-key="${key}"] button[aria-label="Erase"]`);
   const press = (key: string) => act(async () => { document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
-  return { calls, render, buttons, erase, press };
+  return { calls, render, buttons, erase, eraseAll, press };
 }
 
 it("opens a row of several people in place and opens each person's own run", async () => {
@@ -46,7 +49,8 @@ it("opens a row of several people in place and opens each person's own run", asy
 
 it("erases every person of the row with its own bin, and one person with theirs", async () => {
   const view = await draw();
-  await act(async () => document.querySelector<HTMLButtonElement>('.notice-row > .notice-line button[aria-label="Erase"]')?.click());
+  assert.equal(view.eraseAll()?.getAttribute("aria-label"), "Erase all 3");
+  await act(async () => view.eraseAll()?.click());
   await act(async () => view.buttons()[0].click());
   await act(async () => view.erase("b")?.click());
   assert.deepEqual(view.calls, ["erase:a+b+c", "erase:b"]);
@@ -55,6 +59,22 @@ it("erases every person of the row with its own bin, and one person with theirs"
   await act(async () => view.erase("c")?.click());
   await view.render("a");
   assert.equal(document.activeElement === view.buttons()[0], true, "one person left is a plain row again");
+});
+
+it("gives a row of people who still wait no bin of its own, and erases one person at a time", async () => {
+  const view = await draw(waiting);
+  await view.render("a", "b");
+  const row = () => document.querySelector<HTMLElement>(".notice-row");
+  assert.equal(view.buttons().length, 1);
+  assert.equal(view.eraseAll(), null);
+  assert.deepEqual([row()?.dataset.clearable, row()?.querySelector<HTMLElement>(".notice-line")?.dataset.clearable], [undefined, undefined], "the time stays");
+  await act(async () => view.buttons()[0].click());
+  assert.deepEqual([...document.querySelectorAll(".notice-action button")].map(bin => bin.getAttribute("aria-label")), ["Erase", "Erase"]);
+  await act(async () => view.erase("a")?.click());
+  assert.deepEqual(view.calls, ["erase:a"]);
+  await view.render("b");
+  assert.equal(view.eraseAll()?.getAttribute("aria-label"), "Erase", "one waiting person left keeps the bin");
+  assert.equal(row()?.dataset.clearable, "true");
 });
 
 it("moves with the arrow keys, opens with Right and closes with Left", async () => {

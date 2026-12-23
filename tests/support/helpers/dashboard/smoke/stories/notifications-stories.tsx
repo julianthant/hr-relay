@@ -7,7 +7,7 @@ import { WorkflowRail } from "../../../../../../src/dashboard/surfaces/shell/wor
 import { useNotificationAlert } from "../../../../../../src/dashboard/surfaces/notifications/notification-rail-model.js";
 import { itemClearable, type NotificationItem, type NotificationKind, type NotificationsState } from "../../../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
 import {
-  NOTICE_BY_KIND, NOTICE_BY_TONE, POPOVER_DONE, POPOVER_FAILED, POPOVER_FEW, POPOVER_GONE, POPOVER_LONG_NOTICES, POPOVER_MANY, POPOVER_PEOPLE, POPOVER_UNKNOWN, notificationsReady,
+  NOTICE_BY_KIND, NOTICE_BY_TONE, POPOVER_DONE, POPOVER_FAILED, POPOVER_FEW, POPOVER_GONE, POPOVER_LONG_NOTICES, POPOVER_MANY, POPOVER_PEOPLE, POPOVER_UNKNOWN, POPOVER_WAITING_PEOPLE, notificationsReady,
 } from "../../../../fixtures/dashboard/sessions-notifications-story-fixtures.js";
 import { SHELL_STORY_COUNTS_IDLE, SHELL_STORY_WORKFLOWS } from "../../../../fixtures/dashboard/shell-story-fixtures.js";
 import { DashboardAccessContext } from "../../../../../../src/dashboard/state/client-context-model.js";
@@ -102,6 +102,7 @@ const openFirst: NonNullable<Story["play"]> = async page => {
 const COMBINATION = {
   people: popover("One event with five people", POPOVER_PEOPLE),
   opened: popover("One event opened: every person with their own run and Erase", POPOVER_PEOPLE, { play: openFirst }),
+  waiting: popover("One event with two people still waiting, opened: the row has no Erase, each person has one", POPOVER_WAITING_PEOPLE, { play: openFirst }),
   unknown: popover("An unknown kind keeps its own title", notificationsReady(POPOVER_UNKNOWN)),
   empty: popover("The popover with no notifications", notificationsReady()),
   grouped: popover("The popover with many grouped notifications", POPOVER_MANY),
