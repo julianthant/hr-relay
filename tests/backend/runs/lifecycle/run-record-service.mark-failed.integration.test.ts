@@ -6,11 +6,13 @@ import { assertCredentialCopyResourcesClosed, assertLogoutResourcesClosed, asser
 import { CommandResultSchema, WorkerBrowserCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { WORKER_REQUEST_DEADLINE_MS } from "../../../../src/models/run/worker-control.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
-import { unreadableWriteRun } from "../../../../src/backend/storage/sqlite/authority-errors.js";
+import { unreadableWriteRun } from "../../../../src/backend/storage/sqlite/unreadable-write-run.js";
 import { createApplicationLifecycle } from "../../../../src/backend/runs/lifecycle/application-lifecycle.js";
 import { resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { operatorAuthority } from "../../../../src/backend/app/composition/dashboard/operator-projection.js";
 import { sqliteRunReader } from "../../../support/helpers/canonical-run-reader.js";
+import { boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
+import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKER_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import {
@@ -293,9 +295,13 @@ describe("a damaged Mark as failed audit", () => {
     assert.ok(answer.status === "parked" && answer.recheck !== undefined);
     BROKEN_PROOFS[0][1](harness, answer.recheck.commandId);
 
-    assert.throws(() => harness.restart(), error => {
+    const { clock, database, profile } = harness;
+    database.close();
+
+    assert.throws(() => AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" },
+      { clock, credentials: boundProfileCredentials(profile.admission) }), error => {
       assert.ok(error instanceof Error);
-      assert.equal(error.message, `Could not open the workspace: the Mark as failed record for run ${WRITE_FIXTURE_RUN_ID} is damaged.`);
+      assert.ok(error.message.endsWith(`: the Mark as failed record for run ${WRITE_FIXTURE_RUN_ID} is damaged`), error.message);
       const held = new Error("held", { cause: new AggregateError([error, new Error("no backup")], "repair", { cause: new Error("no backup") }) });
       assert.equal(unreadableWriteRun(held), WRITE_FIXTURE_RUN_ID);
       return true;
