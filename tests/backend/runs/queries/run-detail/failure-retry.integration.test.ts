@@ -6,6 +6,7 @@ import { createOperatorRunDetail } from "../../../../../src/backend/app/composit
 import { buildReceiptFailureSection } from "../../../../../src/backend/runs/queries/run-detail/receipts-failures.js";
 import type { RunDetailQueryDeps } from "../../../../../src/backend/runs/queries/run-detail-types.js";
 import { FailureRecordSchema } from "../../../../../src/models/trust/failure.js";
+import { RunIdSchema } from "../../../../../src/rules/identity/ids.js";
 import { testRunService } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { WRITE_FIXTURE_EID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID } from "../../../../support/fixtures/write-sequencer-contracts.js";
 import { writeFixtureParallelDescriptor as descriptor } from "../../../../support/fixtures/write-sequencer-descriptors.js";
@@ -111,7 +112,7 @@ describe("the served text follows the earlier save", () => {
       const { canonical } = deps;
       assert.ok(canonical);
       return { ...deps, canonical: { ...canonical, reader: { ...canonical.reader, list: query => canonical.reader.list(query),
-        read: id => id === WRITE_FIXTURE_RUN_ID ? { state: "absent", runId: id } : canonical.reader.read(id) } } };
+        read: id => id === WRITE_FIXTURE_RUN_ID ? { state: "absent", runId: RunIdSchema.parse(id) } : canonical.reader.read(id) } } };
     });
     assert.equal(decision?.earlierRun, undefined);
     assert.equal(decision?.context, `${SENTENCE} Check and finish it in the target system.`);

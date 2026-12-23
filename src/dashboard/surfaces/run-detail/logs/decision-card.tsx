@@ -14,23 +14,25 @@ const answeredGlyph = {
   cancelled: <Ban aria-hidden className="size-4 shrink-0 text-ui-muted" />,
 } as const;
 
-const runLink = (href: string, label: string) => <a className={cn("block w-fit font-medium text-ui-info underline underline-offset-2", dsFocus)} href={href}>{label}</a>;
+export function RunLink({ href, label }: { href: string; label: string }) {
+  return <a className={cn("block w-fit font-medium text-ui-info underline underline-offset-2", dsFocus)} href={href}>{label}</a>;
+}
 
 const answeredLine = (answered: DecisionAnswered) => <p className={cn("m-0 flex gap-2 text-body text-ui-secondary", answered.evidenceHref ? "items-start [&>svg]:mt-0.5" : "items-center")} data-answered={answered.kind}>
   {answeredGlyph[answered.kind]}
   <span><span className="font-medium text-ui-primary">{answered.outcome}</span> · <span className="tabular-nums">{answered.time}</span>{answered.by && <> · {answered.by}</>}
-    {answered.evidenceHref && runLink(answered.evidenceHref, "Check in UCPath")}
+    {answered.evidenceHref && <RunLink href={answered.evidenceHref} label="Check in UCPath" />}
   </span>
 </p>;
 
 type DecisionCardProps = {
-  title: string; context?: string; earlierRunHref?: string; state?: string;
+  title: string; context?: string; state?: string;
   confirm?: Readonly<{ label?: string; disabled?: boolean; none?: boolean; extra?: ReactNode }>;
   answered?: DecisionAnswered; preview?: boolean; inline?: boolean;
   onConfirm?: () => void; onCancel?: () => void; children?: ReactNode;
 };
 
-export function DecisionCard({ title, context, earlierRunHref, state, confirm = {}, answered, preview, inline, onConfirm, onCancel, children }: DecisionCardProps) {
+export function DecisionCard({ title, context, state, confirm = {}, answered, preview, inline, onConfirm, onCancel, children }: DecisionCardProps) {
   const { label = "Confirm", disabled = false, none, extra } = confirm;
   const actions = answered ? answeredLine(answered) : !preview && <div className="flex flex-wrap gap-2">
     {!none && <Button type="submit" variant="primary" disabled={disabled}>{label}</Button>}
@@ -54,7 +56,6 @@ export function DecisionCard({ title, context, earlierRunHref, state, confirm = 
       <div className="flex flex-col gap-2">
         <div className="flex items-center gap-2"><h4 className={cn("m-0 text-heading", state === "failed" && "text-ui-danger")}>{title}</h4>{state === "held" && <Badge tone="warning">Held</Badge>}</div>
         {context && <p className="m-0 text-body text-ui-secondary">{context}</p>}
-        {earlierRunHref && <p className="m-0 text-body">{runLink(earlierRunHref, "Open the earlier run")}</p>}
       </div>
       {children}
       {actions}

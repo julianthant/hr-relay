@@ -137,13 +137,13 @@ function withRetiredKey(context: ReturnType<typeof contextFor>) {
 const sameContext = (context: ReturnType<typeof contextFor>) => context;
 
 it.each([
-  ["real run", "the same key", false, parkedSave, sameContext, /parked/u],
-  ["dry run", "the same key", true, parkedSave, sameContext, /parked/u],
-  ["real run", "a retired key", false, parkedSave, withRetiredKey, /immutable retired-key intent/u],
-  ["dry run", "a retired key", true, parkedSave, withRetiredKey, /immutable retired-key intent/u],
-  ["real run", "a repeat of the record", false, parkedRepeat, sameContext, /unresolved write occurrence/u],
-  ["dry run", "a repeat of the record", true, parkedRepeat, sameContext, /unresolved write occurrence/u],
-] as const)("names the earlier save when a %s meets one that waits under %s", async (_run, _key, dryRun, park, prepare, message) => {
+  { run: "real run", key: "the same key", dryRun: false, park: parkedSave, prepare: sameContext, message: /parked/u },
+  { run: "dry run", key: "the same key", dryRun: true, park: parkedSave, prepare: sameContext, message: /parked/u },
+  { run: "real run", key: "a retired key", dryRun: false, park: parkedSave, prepare: withRetiredKey, message: /immutable retired-key intent/u },
+  { run: "dry run", key: "a retired key", dryRun: true, park: parkedSave, prepare: withRetiredKey, message: /immutable retired-key intent/u },
+  { run: "real run", key: "a repeat of the record", dryRun: false, park: parkedRepeat, prepare: sameContext, message: /unresolved write occurrence/u },
+  { run: "dry run", key: "a repeat of the record", dryRun: true, park: parkedRepeat, prepare: sameContext, message: /unresolved write occurrence/u },
+] as const)("names the earlier save when a $run meets one that waits under $key", async ({ dryRun, park, prepare, message }) => {
   const { h, runId } = await park();
   const [earlier] = h.database.authority.writeIntents.listByRun(runId);
   assert.ok(earlier?.status === "parked");
