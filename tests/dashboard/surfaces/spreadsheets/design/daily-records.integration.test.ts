@@ -459,7 +459,7 @@ const datesStatus = (host: HTMLElement) => host.querySelector('[role="status"]:n
 
 async function withServerDay(clockDay: string, firstServerDay: string, run: (page: {
   host: HTMLElement; reads: () => string[]; server: (day: string, broken?: boolean) => void; press: () => Promise<void>;
-}) => Promise<void>) {
+}) => Promise<void>, firstDay = "2026-12-01") {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   const { client } = sheetsStoryServer();
@@ -468,7 +468,8 @@ async function withServerDay(clockDay: string, firstServerDay: string, run: (pag
   const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => {
     if (query.to > serverDay) throw RECORDS_FUTURE;
     if (failing && query.to === serverDay) throw new Error("read failed");
-    return { ...dailyRecordsFixture(query), today: serverDay };
+    const fixture = dailyRecordsFixture(query);
+    return { ...fixture, coverage: { ...fixture.coverage, firstDay }, today: serverDay };
   });
   const clock = createServedClock(`${clockDay}T20:00:00Z`);
   setupRecordsDom();
@@ -573,3 +574,13 @@ it("turns off the days after the server's day in a field's month", () =>
     assert.deepEqual([1, 21, 22].map(day => dayCell(day).getAttribute("aria-disabled")), [null, null, "true"]);
     assert.deepEqual([...document.querySelectorAll('[role="grid"] thead th')].map(cell => cell.textContent), ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]);
   }));
+
+it("keeps the last result under one line when a custom range is longer than 31 days", () =>
+  withServerDay("2026-12-21", "2026-12-21", async ({ host, reads }) => {
+    await chooseDates(host, "Custom date");
+    await act(async () => host.querySelector<HTMLElement>('[role="group"][aria-label="Custom dates"] button')?.click());
+    await act(async () => document.querySelector<HTMLElement>('button[aria-label="Previous month"]')?.click());
+    await act(async () => document.querySelector<HTMLElement>('[role="button"][aria-label*="November 10, 2026"]')?.click());
+    assert.equal(datesStatus(host), "Choose up to 31 days. Showing Today.");
+    assert.deepEqual(reads(), ["2026-12-21..2026-12-21"]);
+  }, "2026-11-01"));
