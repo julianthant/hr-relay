@@ -205,7 +205,7 @@ describe("Settings > Account Security group", () => {
     assert.ok(confirm);
     await act(async () => { confirm.click(); });
     assert.equal(change.mock.calls.length, 1);
-    assert.equal(duoRow()?.textContent, "Duo");
+    assert.equal(duoRow()?.textContent, "DuoNot set up");
     assert.ok(button("Set up"));
     assert.doesNotMatch(text(), /Relay Work Key/u);
   });
