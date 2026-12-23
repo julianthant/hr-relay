@@ -1,7 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { PositiveIntSchema } from "../../../rules/identity/ids.js";
 
 export const ProcessStartIdentitySchema = z.strictObject({
   platform: z.enum(["linux", "darwin", "win32"]),
@@ -36,7 +35,7 @@ export function observePid(pid: number): PidObservation {
 }
 
 export function observeProcessIdentity(pid: number): ProcessIdentityObservation {
-  const parsedPid = PositiveIntSchema.parse(pid);
+  const parsedPid = z.number().int().positive().parse(pid);
   if (parsedPid === process.pid && selfProcessIdentity !== undefined) return selfProcessIdentity;
   const observed = observeUncachedProcessIdentity(parsedPid);
   if (parsedPid === process.pid) selfProcessIdentity = observed;

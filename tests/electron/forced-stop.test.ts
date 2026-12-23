@@ -1,17 +1,20 @@
 import { expect, it, vi } from "vitest";
+import { browserOwnerArgument } from "../../src/backend/runtime/browser/browser-owner.js";
 import { forceStop } from "../../electron/forced-stop.js";
 
 const started = "Mon Jan  1 10:00:00 2024";
 const backend = `100 90 100 T ${started} node backend`;
 const worker = `101 100 100 T+ ${started} node worker`;
-const browser = `200 100 200 Ss ${started} Chromium --remote-debugging-pipe --relay-browser-owner=100 --user-data-dir=/sample/One Person --no-first-run`;
-const second = `201 101 201 Ss ${started} Chromium --relay-browser-owner=101 --user-data-dir=/sample/two --remote-debugging-pipe`;
+const browser = `200 100 200 Ss ${started} Chromium --remote-debugging-pipe ${browserOwnerArgument(100, "birth", "/sample/One Person")} --user-data-dir=/sample/One Person --no-first-run`;
+const second = `201 101 201 Ss ${started} Chromium ${browserOwnerArgument(101, "birth", "/sample/two")} --user-data-dir=/sample/two --remote-debugging-pipe`;
 
-function stop(first: string[], next = first) {
+function stop(first: string[], next = first, startToken = "birth") {
   const kill = vi.fn();
   const signal = vi.fn();
   const read = vi.fn().mockReturnValueOnce(first.join("\n")).mockReturnValue(next.join("\n"));
-  const failures = forceStop({ pid: 100, kill }, { signal, read, parent: 90 });
+  const failures = forceStop({ pid: 100, kill }, { signal, read, parent: 90,
+    observe: () => ({ state: "alive", identity: { platform: "darwin", startToken } }),
+  });
   expect(kill).toHaveBeenCalledExactlyOnceWith("SIGKILL");
   return { failures, signal };
 }
@@ -39,5 +42,18 @@ it.each([
 it.each(["", "invalid", backend.replace(" T ", " S "), backend.replace("100 90", "100 91")])("still ends the backend when custody is uncertain (%s)", row => {
   const { failures, signal } = stop([row, browser]);
   expect(failures).toEqual([{ code: "BROWSER_CLOSURE_UNPROVED", pid: 100 }]);
+  expect(signal.mock.calls).toEqual([[-100, "SIGSTOP"]]);
+});
+
+it("refuses a different profile even when both readings agree", () => {
+  const { failures, signal } = stop([backend, browser.replace("/sample/One Person", "/sample/other")]);
+  expect(failures).toEqual([{ code: "BROWSER_CLOSURE_UNPROVED", pid: 200 }]);
+  expect(signal.mock.calls).toEqual([[-100, "SIGSTOP"]]);
+});
+
+it("leaves the browser alone when the launch owner has a different birth token", () => {
+  const rows = [backend, browser];
+  const { failures, signal } = stop(rows, rows, "replacement");
+  expect(failures).toEqual([{ code: "BROWSER_CLOSURE_UNPROVED", pid: 200 }]);
   expect(signal.mock.calls).toEqual([[-100, "SIGSTOP"]]);
 });

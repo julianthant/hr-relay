@@ -509,7 +509,11 @@ Closing the terminal window sends `SIGHUP`, which stops Relay as Ctrl+C does.
 A second signal does not shorten the stop.
 On macOS and Linux, neither signal ends a browser that Relay opened for a workflow or a command.
 Relay closes each browser during its own stop.
-A browser also ends when the backend ends.
+If the desktop quit deadline expires, Electron pauses the backend group before the parents
+can reap their browsers. It checks the detached group leader, parent, start time and command twice.
+The launch argument binds the parent's process identity to the exact browser profile directory.
+Electron ends each proved browser group, reports `BROWSER_CLOSURE_UNPROVED` with the process ID
+for uncertain ownership, then ends the backend. It leaves save recovery to the next startup.
 Windows is not covered: a workflow's browser gets no process group of its own there, and Relay registers no `SIGHUP` handler.
 Each quiet check and closure check reads the profile's resource custody twice and refuses a
 change between the two. The store hands back the same reading while its database is unchanged:

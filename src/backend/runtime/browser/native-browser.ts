@@ -1,3 +1,5 @@
+import { observeProcessIdentity } from "../../storage/admission/process-identity.js";
+import { browserOwnerArgument } from "./browser-owner.js";
 import type { BrowserProfileProbeFactory, BrowserProfileProbeOptions } from "../../storage/browser-roots.js";
 import { createTimeoutDeadlineScheduler } from "../scheduling/timeout-deadline-scheduler.js";
 import { z } from "zod";
@@ -70,10 +72,17 @@ export class ChromiumSpawnRefusedError extends Error {
   }
 }
 
+function ownerArguments(directory: string) {
+  if (process.platform !== "darwin" && process.platform !== "linux") return [];
+  const owner = observeProcessIdentity(process.pid);
+  if (owner.state !== "alive") throw new NativeBrowserClosureUnprovedError([]);
+  return [browserOwnerArgument(process.pid, owner.identity.startToken, directory)];
+}
+
 function spawnOwnedChromium(input: Parameters<PersistentContextLauncher["launch"]>[0], chromium: typeof import("playwright").chromium) {
   try {
     const timeoutMs = z.number().positive().parse(input.timeoutMs);
-    const child = spawn(chromium.executablePath(), ["--remote-debugging-pipe",
+    const child = spawn(chromium.executablePath(), ["--remote-debugging-pipe", ...ownerArguments(input.profileDirectory),
       `--user-data-dir=${input.profileDirectory}`, "--no-first-run", "--no-default-browser-check", "--no-sandbox",
       "--enable-automation", "--enable-unsafe-extension-debugging", "--disable-dev-shm-usage",
       "--disable-background-networking", "--disable-component-update", "--disable-component-extensions-with-background-pages", "--disable-breakpad", "--disable-sync", "--disable-default-apps",
@@ -225,6 +234,7 @@ export const DEFAULT_BROWSER_LAUNCHER: PersistentContextLauncher = {
       downloadsPath: input.downloadsPath,
       viewport: input.viewport,
       args: [
+        ...ownerArguments(input.profileDirectory),
         ...(input.nativeOnly === true ? ["--disable-extensions"] : [`--disable-extensions-except=${input.extensionDirectory}`, `--load-extension=${input.extensionDirectory}`]),
         ...(input.disablePasswordManager === true ? ["--disable-features=PasswordManagerOnboarding,PasswordImport,PasswordManagerEnabled"] : []),
       ],
