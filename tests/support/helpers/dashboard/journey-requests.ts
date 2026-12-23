@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { SavedWorkbookWireSchema, WorkbookImportResultSchema } from "../../../../src/models/dashboard/editable-workbook.js";
+import { StartPlanWireSchema, type StartPlanRequest } from "../../../../src/models/dashboard/start-plan.js";
+import { CommandResultSchema } from "../../../../src/rules/commands/commands.js";
+import { systemClock } from "../../../../src/rules/time/clock.js";
+
+type StartOptions = Partial<Pick<StartPlanRequest, "dryRun" | "selectedStepKeys" | "stepOmissions" | "workbookReferences">>;
+type Submission = Readonly<Record<string, unknown>>;
+type Spreadsheet = Readonly<{ name: string; sheet: string; fields: readonly string[]; rows: readonly (readonly (string | null)[])[] }>;
+
+const SHEET_ID = "sheet";
+
+async function openSession(origin: string) {
+  const opened = await fetch(`${origin}/api/v1/profile/state`);
+  const session = opened.headers.get("x-relay-session");
+  assert.ok(session, await opened.text());
+  return async (route: string, body?: unknown): Promise<unknown> => {
+    const response = await fetch(`${origin}/api/v1/${route}`, { method: body === undefined ? "GET" : "POST",
+      headers: { origin, "content-type": "application/json", "x-relay-session": session }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const answer = await response.text();
+    assert.ok(response.ok, `${route} refused: ${answer}`);
+    return JSON.parse(answer);
+  };
+}
+
+async function startRun(origin: string, workflowId: string, submission: Submission, options: StartOptions): Promise<string> {
+  const request = await openSession(origin);
+  const plan = StartPlanWireSchema.parse(await request("start-plans", { workflowId, submissions: [submission], dryRun: false, ...options }));
+  assert.deepEqual(plan.refused, []);
+  const started = CommandResultSchema.parse(await request("commands", { commandId: randomUUID(), family: "start", type: "start-run",
+    requestedAt: systemClock.now().toISOString(), requestedBy: "local-operator", source: "run-start",
+    target: { workflowId: plan.workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints }));
+  assert.ok(started.state === "applied", JSON.stringify(started));
+  const run = started.affectedTargets.find(target => target.family === "run");
+  assert.ok(run?.family === "run", JSON.stringify(started));
+  return run.runId;
+}
+
+async function importSpreadsheet(origin: string, { name, sheet, fields, rows }: Spreadsheet) {
+  const request = await openSession(origin);
+  const columnBindings = fields.map((fieldId, index) => ({ id: `column-${String(index)}`, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" }));
+  const cells = [fields, ...rows].map((row, index) => ({ id: `row-${String(index + 1)}`, cells: row.map(value => ({ value })) }));
+  const { workbook } = WorkbookImportResultSchema.parse(await request("workbooks/import", { workbook: { name, themes: [], hasFormulas: false,
+    sheets: [{ id: SHEET_ID, name: sheet, width: fields.length, hidden: [], headerRow: 1, columnBindings, rows: cells }] } }));
+  return { entry: 1, libraryId: workbook.libraryId, sheetId: SHEET_ID, expectedVersion: workbook.version };
+}
+
+async function spreadsheetRows(origin: string, libraryId: string) {
+  const request = await openSession(origin);
+  const { workbook } = SavedWorkbookWireSchema.parse(await request(`workbooks/${libraryId}`));
+  return workbook.sheets.flatMap(sheet => sheet.rows.slice(1).map(row => row.cells.map(cell => cell.value)));
+}
+
+export function journeyRequests(origin: string) {
+  return {
+    start: (workflowId: string, submission: Submission, options: StartOptions = {}) => startRun(origin, workflowId, submission, options),
+    importSpreadsheet: (spreadsheet: Spreadsheet) => importSpreadsheet(origin, spreadsheet),
+    spreadsheetRows: (libraryId: string) => spreadsheetRows(origin, libraryId),
+  };
+}

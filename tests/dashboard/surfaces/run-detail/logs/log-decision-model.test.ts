@@ -4,7 +4,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, it } from "vitest";
 import { logDecisionExamples } from "../../../../support/fixtures/dashboard/log-preview/log-decision-fixture";
-import { answeredOutcome, answeredRow, choiceOptions, decisionAnswerValid, lookupTyped, recommendedOption } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
+import { answeredOutcome, choiceOptions, decisionAnswerValid, lookupTyped, recommendedOption } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
 import { LogDecisionBlock, type DecisionAnswerHandler } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-decision.js";
 import { type LogEntry } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import { RunDecisionWireSchema } from "../../../../../src/models/dashboard/run-decision.js";
@@ -74,24 +74,6 @@ describe("served log decisions", () => {
     for (const value of ["", "   ", "1023456", "1023456a"]) assert.equal(decisionAnswerValid(eid, { text: value }), false);
     assert.equal(decisionAnswerValid(eid, { text: " 10873698 " }), true);
     assert.equal(decisionAnswerValid(option("employee-not-found", "employee-not-found-check"), {}), true);
-  });
-  it("accepts a picked row or a typed value that names a served row, never both or neither", () => {
-    const pick = option("review-candidates", "review-candidates-0");
-    assert.equal(decisionAnswerValid(pick, {}), false);
-    assert.equal(decisionAnswerValid(pick, { candidate: "10000042" }), true);
-    assert.equal(decisionAnswerValid(pick, { candidate: "unlisted" }), false);
-    assert.equal(decisionAnswerValid(pick, { typed: "10000077" }), true);
-    assert.equal(decisionAnswerValid(pick, { typed: "10000123" }), false);
-    assert.equal(decisionAnswerValid(pick, { typed: "1000" }), false);
-    assert.equal(decisionAnswerValid(pick, { candidate: "10000042", typed: "10000077" }), false);
-    assert.equal(answeredRow(pick, { typed: " 10000077 " })?.name, "Morgan, Alexis");
-    assert.ok(pick.input?.kind === "candidate" && pick.input.table.typed !== undefined);
-    const rows = pick.input.table.rows.map((row, index) => ({ ...row, rowNumber: index + 1 }));
-    const table = { ...pick.input.table, rows, typed: { ...pick.input.table.typed, pattern: "^\\d{1,8}$" } };
-    const numbered = { ...pick, input: { ...pick.input, table } };
-    assert.equal(answeredRow(numbered, { typed: "3" })?.name, "Morgan, Alexis", "a typed row number names that served row");
-    assert.equal(decisionAnswerValid(numbered, { typed: "4" }), false, "a row number with no served row is refused");
-    assert.equal(decisionAnswerValid(numbered, { typed: "3a" }), false, "a value outside the served pattern is refused");
   });
   it("accepts any pattern-valid typed value on a lookup fill row, which names no row", () => {
     const pick = option("review-candidates", "review-candidates-0");

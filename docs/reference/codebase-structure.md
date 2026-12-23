@@ -677,6 +677,8 @@ Shared composition setup lives in `tests/support/helpers/backend/{capability-wir
 and `tests/support/helpers/dashboard/mounted-rerun-world.ts`; each test owns its allocation, hooks, and cleanup.
 `tests/support/helpers/dashboard/run-journey-world.ts` mounts the dashboard against the real backend process that
 `tests/support/helpers/backend/dashboard-journey-process.ts` starts over a temporary store, and reads the stored runs, answers and write intents.
+`tests/support/helpers/dashboard/journey-requests.ts` starts its runs and imports its spreadsheets over HTTP. `tests/support/helpers/onboarding-journey-sessions.ts`
+fakes the CRM, UCPath and I-9 sessions of one Onboarding run from `tests/support/helpers/onboarding-journey-data.ts`.
 `tests/support/helpers/dashboard/notification-mounts.ts` mounts the dashboard inbox with synthetic rows
 from `tests/support/fixtures/dashboard/notification-target-row.ts` for navigation and retry tests.
 `tests/support/helpers/dashboard/profiles/fixture-queue-seeds.ts` supplies the queue rows and worker cards for dashboard fixtures.

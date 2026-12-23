@@ -1,15 +1,13 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { act, createElement } from "react";
 import { DashboardApp } from "../../../../src/dashboard/app/dashboard-app.js";
 import { createDashboardClient, type DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { projectRunLogs, readRunLogs } from "../../../../src/dashboard/state/run-log-adapter.js";
-import { StartPlanWireSchema, type StartPlanRequest } from "../../../../src/models/dashboard/start-plan.js";
-import { CommandResultSchema } from "../../../../src/rules/commands/commands.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { scaledMs } from "../../time-scale.js";
 import { startDashboardJourneyProcess } from "../backend/dashboard-journey-process.js";
 import { createDashboardAppMount } from "./dashboard-app-mount.js";
+import { journeyRequests } from "./journey-requests.js";
 import { loadLazyPages } from "./lazy-pages.js";
 
 const POLL_MS = 25;
@@ -35,30 +33,6 @@ async function rereadLogs(client: DashboardClient, runId: string): Promise<strin
   } catch (error) {
     return String(error);
   }
-}
-
-type StartOptions = Partial<Pick<StartPlanRequest, "dryRun" | "selectedStepKeys" | "stepOmissions">>;
-
-async function startRun(origin: string, workflowId: string, submission: Readonly<Record<string, unknown>>, options: StartOptions): Promise<string> {
-  const opened = await fetch(`${origin}/api/v1/profile/state`);
-  const session = opened.headers.get("x-relay-session");
-  assert.ok(session, await opened.text());
-  const post = async (route: string, body: unknown): Promise<unknown> => {
-    const response = await fetch(`${origin}/api/v1/${route}`, { method: "POST",
-      headers: { origin, "content-type": "application/json", "x-relay-session": session }, body: JSON.stringify(body) });
-    const answer = await response.text();
-    assert.ok(response.ok, `${route} refused: ${answer}`);
-    return JSON.parse(answer);
-  };
-  const plan = StartPlanWireSchema.parse(await post("start-plans", { workflowId, submissions: [submission], dryRun: false, ...options }));
-  assert.deepEqual(plan.refused, []);
-  const started = CommandResultSchema.parse(await post("commands", { commandId: randomUUID(), family: "start", type: "start-run",
-    requestedAt: systemClock.now().toISOString(), requestedBy: "local-operator", source: "run-start",
-    target: { workflowId: plan.workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints }));
-  assert.ok(started.state === "applied", JSON.stringify(started));
-  const run = started.affectedTargets.find(target => target.family === "run");
-  assert.ok(run?.family === "run", JSON.stringify(started));
-  return run.runId;
 }
 
 export function buttonsIn(scope: ParentNode): HTMLButtonElement[] {
@@ -90,10 +64,14 @@ function screenActions(waitFor: WaitFor) {
     return labels;
   };
   const type = async (scope: () => ParentNode | null, label: string, text: string) => {
-    const input = await waitFor(() => [...scope()?.querySelectorAll("input") ?? []].find(node => node.labels?.[0]?.textContent === label), `the ${label} field`);
+    const input = await waitFor(() => [...scope()?.querySelectorAll("input") ?? []].find(node => (node.getAttribute("aria-label") ?? node.labels?.[0]?.textContent) === label), `the ${label} field`);
     await act(async () => { typeInto(input, text); });
   };
-  return { press, choose, type };
+  const pick = async (scope: () => ParentNode | null, row: string) => {
+    const radio = await waitFor(() => [...scope()?.querySelectorAll<HTMLButtonElement>('[role="radio"]:enabled') ?? []].find(node => node.getAttribute("aria-label") === row), `the ${row} row`);
+    await act(async () => { radio.click(); });
+  };
+  return { press, choose, type, pick };
 }
 
 export function createRunJourneyWorld() {
@@ -109,8 +87,7 @@ export function createRunJourneyWorld() {
     const diagnostics = () => JSON.stringify({ screen: document.body.textContent, runs: dashboard.stored.runs(), failures: dashboard.stored.failures(), output: dashboard.output().slice(-6_000) });
     const waitFor: WaitFor = (read, what) => seen(read, what, async () =>
       `logs read again: ${shown === undefined ? "no run is open" : await rereadLogs(shown.client, shown.runId)}\n${diagnostics()}`);
-    return { ...dashboard, waitFor, ...screenActions(waitFor),
-      start: (workflowId: string, submission: Readonly<Record<string, unknown>>, options: StartOptions = {}) => startRun(origin, workflowId, submission, options),
+    return { ...dashboard, waitFor, ...screenActions(waitFor), ...journeyRequests(origin),
       waitingOnAnswer: (runId: string, state: "parked-gate" | "parked-write" = "parked-gate") =>
         waitFor(() => dashboard.stored.runs().find(run => run.runId === runId && run.state === state), `run ${runId} to reach ${state}`),
       async ends(runId: string, outcome: string) {

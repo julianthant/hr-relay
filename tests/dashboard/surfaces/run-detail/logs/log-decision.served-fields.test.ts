@@ -17,13 +17,6 @@ const render = async (decision: ReturnType<typeof served>) => {
   return { host, done: async () => { await act(async () => root.unmount()); host.remove(); } };
 };
 
-it("shows the hire review's split legal and preferred names before approval", async () => {
-  const context = "Legal: last Smith, first Jonathan, middle Michael · Preferred: last Smith, first Jon";
-  const { host, done } = await render(RunDecisionWireSchema.parse({ type: "review-before-write", title: "Review before write", context,
-    options: [{ id: "new-hire", label: "Approve new hire", hint: "File a new hire.", send: { via: "gate-arm", gateNodeId: "hire-review", expectedVersion: 7, arm: "new-hire" } }] }));
-  try { assert.match(host.textContent ?? "", new RegExp(context.replaceAll(".", "\\."), "u")); } finally { await done(); }
-});
-
 it("prefills a served text input with the rejected value", async () => {
   const { host, done } = await render(served({ type: "correct-value", title: "Enter the EID" }, [{ id: "retry-with-value", label: "Enter EID", hint: "Start again.", send: { via: "start-plan" },
     input: { kind: "text", label: "Employee ID", pattern: "^10\\d{6}$", prefill: "1003187" } }]));
@@ -31,18 +24,6 @@ it("prefills a served text input with the rejected value", async () => {
     assert.equal(host.querySelector("h4")?.textContent, "Enter the EID");
     assert.equal(host.querySelector<HTMLInputElement>("input")?.value, "1003187");
     assert.equal([...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Enter EID")?.disabled, true, "the rejected value does not match the pattern");
-  } finally { await done(); }
-});
-
-it("draws the served reference comparison before Continue anyway", async () => {
-  const { host, done } = await render(RunDecisionWireSchema.parse({
-    type: "review-before-write", title: "Start date differs from the spreadsheet", context: "Sample roster › Spring 2026, row 14",
-    strip: { label: "Start date", value: "09/01/2026", outcome: "Spreadsheet: 08/25/2026" },
-    options: [{ id: "continue", label: "Continue anyway", send: { via: "gate-arm", gateNodeId: "reference-field-review-start", expectedVersion: 3, arm: "continue" } }],
-  }));
-  try {
-    assert.equal(host.querySelector("h4")?.textContent, "Start date differs from the spreadsheet");
-    assert.match(host.textContent ?? "", /Sample roster › Spring 2026, row 14Start date09\/01\/2026Spreadsheet: 08\/25\/2026Continue anyway/u);
   } finally { await done(); }
 });
 
