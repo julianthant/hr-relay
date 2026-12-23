@@ -1,7 +1,7 @@
 import { runClaim, type RunRecord } from "../../../models/run/record.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { authenticateParkedWriteRecheck } from "../../../rules/write-safety/parked-resolution.js";
+import { authenticateParkedWriteRecheck, ParkedWriteAuditMismatchError } from "../../../rules/write-safety/parked-resolution.js";
 import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 
@@ -67,12 +67,22 @@ export function recordedFailure(repositories: AuthorityRepositories, run: RunRec
     : { intent, commandId: command.commandId, reason: attempt.outcome.authorityReason };
 }
 
+function readRecordedEnding(repositories: AuthorityRepositories, run: RunRecord) {
+  try {
+    return { state: "read" as const, ending: recordedFailure(repositories, run) };
+  } catch (error) {
+    if (error instanceof ParkedWriteAuditMismatchError) return { state: "audit-mismatch" as const };
+    throw error;
+  }
+}
+
 export function recordedEndingWriteAttempts(repositories: AuthorityRepositories, writeIntents: readonly WriteIntentRecord[]): string[] {
   return writeIntents.flatMap(intent => {
     if (intent.status !== "parked" || intent.recheck === undefined) return [];
     const run = repositories.runs.get(intent.runId);
-    return run !== undefined && recordedFailure(repositories, run)?.intent.currentAttemptId === intent.currentAttemptId
-      ? [intent.currentAttemptId] : [];
+    if (run === undefined) return [];
+    const proof = readRecordedEnding(repositories, run);
+    return proof.state === "read" && proof.ending?.intent.currentAttemptId === intent.currentAttemptId ? [intent.currentAttemptId] : [];
   });
 }
 

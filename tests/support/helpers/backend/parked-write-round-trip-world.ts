@@ -112,10 +112,28 @@ async function backUpAndRestore(profile: BoundProfile, database: AuthorityDataba
   return AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, { clock, credentials });
 }
 
+type OpenFixtures = Readonly<{ profiles: Map<AuthorityDatabase, BoundProfile>; openDatabases: AuthorityDatabase[] }>;
+
+function replaceDatabase({ profiles, openDatabases }: OpenFixtures, database: AuthorityDatabase, successor: AuthorityDatabase, profile: BoundProfile) {
+  profiles.delete(database);
+  profiles.set(successor, profile);
+  openDatabases[openDatabases.indexOf(database)] = successor;
+  return successor;
+}
+
+async function reopenFromBackup(fixtures: OpenFixtures, database: AuthorityDatabase, clock: TestClock) {
+  const profile = fixtures.profiles.get(database);
+  assert.ok(profile);
+  const successor = replaceDatabase(fixtures, database, await backUpAndRestore(profile, database, clock), profile);
+  for (const { workerId } of successor.authority.workerSlots.active(WRITE_FIXTURE_WORKFLOW_ID)) {
+    registerBoundFixtureWorker({ database: successor, path: profile.path, workerId, clock });
+  }
+  return successor;
+}
+
 function fixtureResources() {
   const roots: string[] = [];
-  const profiles = new Map<AuthorityDatabase, Awaited<ReturnType<typeof createBoundProfileFixture>>>();
-
+  const profiles = new Map<AuthorityDatabase, BoundProfile>();
   const openDatabases: AuthorityDatabase[] = [];
 
   async function open() {
@@ -152,25 +170,10 @@ function fixtureResources() {
   function reopen(database: AuthorityDatabase, clock: TestClock) {
     const profile = profiles.get(database);
     assert.ok(profile);
-    const successor = profile.renewAfterSessionChange(database, clock);
-    profiles.delete(database);
-    profiles.set(successor, profile);
-    openDatabases[openDatabases.indexOf(database)] = successor;
-    return successor;
+    return replaceDatabase({ profiles, openDatabases }, database, profile.renewAfterSessionChange(database, clock), profile);
   }
-  async function reopenFromBackup(database: AuthorityDatabase, clock: TestClock) {
-    const profile = profiles.get(database);
-    assert.ok(profile);
-    const successor = await backUpAndRestore(profile, database, clock);
-    profiles.delete(database);
-    profiles.set(successor, profile);
-    openDatabases[openDatabases.indexOf(database)] = successor;
-    for (const { workerId } of successor.authority.workerSlots.active(WRITE_FIXTURE_WORKFLOW_ID)) {
-      registerBoundFixtureWorker({ database: successor, path: profile.path, workerId, clock });
-    }
-    return successor;
-  }
-  return { roots, openDatabases, cleanup, open, reopen, reopenFromBackup };
+  return { roots, openDatabases, cleanup, open, reopen,
+    reopenFromBackup: (database: AuthorityDatabase, clock: TestClock) => reopenFromBackup({ profiles, openDatabases }, database, clock) };
 }
 
 function prepareWorker({ database, clock, profile, active }: Awaited<ReturnType<ReturnType<typeof fixtureResources>["open"]>>,

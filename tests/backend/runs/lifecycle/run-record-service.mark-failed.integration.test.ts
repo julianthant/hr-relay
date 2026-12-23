@@ -267,16 +267,16 @@ function editStoredProof({ profile }: Harness, trigger: string | undefined, sql:
 }
 
 const BROKEN_PROOFS = [
-  ["a command audit that names another version", /parked-write-(?:recheck|resolution)-/u, (harness: Harness, commandId: string) => {
+  ["a command audit that names another version", (harness: Harness, commandId: string) => {
     editStoredProof(harness, "command_audits_immutable",
       "UPDATE command_audits SET payload_json=json_set(payload_json,'$.versionChanges[0].before',json_extract(payload_json,'$.versionChanges[0].before')-1) WHERE command_id=?",
       [commandId]);
   }],
-  ["no record of the queued run", /profile-shutdown-custody-unproved/u, (harness: Harness, commandId: string) => {
+  ["no record of the queued run", (harness: Harness, commandId: string) => {
     editStoredProof(harness, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?",
       [String(lifecycleCommandId("write-recheck", commandId))]);
   }],
-  ["a save that differs from the audited one", /profile-shutdown-custody-unproved/u, (harness: Harness) => {
+  ["a save that differs from the audited one", (harness: Harness) => {
     editStoredProof(harness, undefined, "UPDATE write_intents SET payload_json=json_set(payload_json,'$.message','Synthetic edit') WHERE id=?",
       [parkedIntent(harness.database).writeIntentId]);
   }],
@@ -295,14 +295,17 @@ describe("closing Relay between Mark as failed and the end of the run", () => {
     assert.throws(() => assertLogoutResourcesClosed(custody), /credential-maintenance-custody-unproved/u);
   });
 
-  it.each(BROKEN_PROOFS)("refuses the ending with %s", async (_name, refusal, change) => {
+  it.each(BROKEN_PROOFS)("refuses the ending with %s", async (_name, change) => {
     const { harness } = await recordedEnding();
     pauseForClose(harness);
     assert.doesNotThrow(() => closeForShutdown(harness));
     const answer = parkedIntent(harness.database);
     assert.ok(answer.status === "parked" && answer.recheck !== undefined);
     change(harness, answer.recheck.commandId);
-    assert.throws(() => closeForShutdown(harness), refusal);
+    const custody = harness.database.custody.readProfileResourceCustody();
+    assert.deepEqual(custody.writeIntents.map(({ writeIntentId, status }) => [writeIntentId, status]), [[answer.writeIntentId, "parked"]]);
+    assert.equal(custody.recordedEndingWriteAttempts, undefined);
+    assert.throws(() => assertShutdownResourcesClosed(custody), /profile-shutdown-custody-unproved/u);
   });
 
   it("closes and ends the run once after a backup from that moment is restored", async () => {
