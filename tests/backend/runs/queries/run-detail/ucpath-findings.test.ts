@@ -112,6 +112,12 @@ describe("retained UCPath findings", () => {
     f.ack.evidence = { schemaHash: deriveSchemaHash(UcpathReadTransactionFindings.output, "output"), value: scanOf([]) }; f.seal();
     const empty = read(f); assert.ok(empty.state === "found"); assert.equal(empty.findings.rows.length, 0); assert.equal(empty.authoritative, false);
   });
+  it.each([{ version: 2 }, { contractFingerprint: "a".repeat(64) }])("serves no findings of an earlier check after the workflow changed to %o", changed => {
+    const f = fixture();
+    const canonical = { ...f.deps.canonical, descriptors: { resolve: () => ({ ...descriptor, ...changed }) } };
+    const deps = { ...f.deps, canonical } as unknown as RunDetailQueryDeps;
+    assert.deepEqual(retainedUcpathFindings(deps, f.run, f.intent, f.record as unknown as CommandAuditRecord), { state: "unavailable" });
+  });
   for (const patch of [{ descriptorVersion: 2 }, { contractFingerprint: "a".repeat(64) }, { claimGeneration: 2 }, { implFingerprint: "a".repeat(64) }]) {
     it(`refuses mismatched retained ${Object.keys(patch)[0]} even when its digest agrees`, () => {
       const f = fixture(); Object.assign(f.ack.findingsIdentity!, patch); f.seal(); refuses(() => read(f));
