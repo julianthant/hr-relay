@@ -84,7 +84,7 @@ function assertOrigins(messages: AssistantState['messages'], reply: string): voi
 
 it.each([
   { label: 'typed yes message', message: 'yes', chain: false, reply: 'Received yes.' },
-  { label: 'running chain', message: 'Check and prepare separation', chain: true, reply: 'Chain finished.' },
+  { label: 'running chain', message: 'Check and prepare separation', chain: true, reply: 'Chain done.' },
   { label: 'queued message', message: 'Why did this run stop?', chain: false, reply: 'Stopped at review.' },
 ])('never stops a $label on screen change and retains origin labels until reload', async ({ message, chain, reply }) => {
   const operations: AssistantTurnOperation[] = [];

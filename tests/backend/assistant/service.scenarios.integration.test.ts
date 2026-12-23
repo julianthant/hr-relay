@@ -144,7 +144,7 @@ async function sessionStop(timing: "finished" | "waiting") {
     return;
   }
   assert.equal(stateAtStop, "done");
-  assert.equal(result.modelText, "Chain finished.");
+  assert.equal(result.modelText, "Chain done.");
   assert.deepEqual(chains.latest(conversationId)?.steps[0]?.events.map(event => event.phase), ["started", "runs", "done"]);
 }
 
@@ -209,7 +209,7 @@ async function saveStop(timing: "completed" | "approval" | "result") {
   assert.equal(stateAtStop, timing === "completed" ? "done" : "running");
   assert.equal(stepAtStop, stateAtStop);
   assert.equal(chains.latest(conversationId)?.state, "done");
-  assert.equal(result.modelText, "Chain finished.");
+  assert.equal(result.modelText, "Chain done.");
   assert.deepEqual(chains.latest(conversationId)?.steps[0]?.events.map(event => event.phase), ["proposal", "approved", "started", "done"]);
 }
 
