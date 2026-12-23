@@ -4,7 +4,7 @@ import { DISPLAY_STATUS_LABELS, type queueDisplayOf } from "../../../models/dash
 
 export type DsStatus = ReturnType<typeof queueDisplayOf>;
 
-type DsStatusTier = "solid" | "dashed" | "tinted" | "outline" | "ghost";
+type DsStatusTier = "solid" | "tinted" | "ghost";
 
 export interface DsStatusSpec {
   label: string;
@@ -51,9 +51,9 @@ export const DS_STATUS: Record<DsStatus, DsStatusSpec> = {
   },
   parked: {
     label: DISPLAY_STATUS_LABELS.parked,
-    tier: "dashed",
+    tier: "tinted",
     icon: PauseCircle,
-    chip: "bg-[var(--ds-status-parked-bg)] border-[color:var(--ds-status-parked-border)] ds-dashed",
+    chip: "bg-[var(--ds-status-parked-bg)] border-[color:var(--ds-status-parked-border)]",
     text: "text-[color:var(--ds-status-parked-fg)] font-medium",
     iconTone: "text-[color:var(--ds-status-parked-fg)]",
     soloTone: "text-[color:var(--ds-status-parked-fg)]",
@@ -102,9 +102,9 @@ export const DS_STATUS: Record<DsStatus, DsStatusSpec> = {
   },
   queued: {
     label: DISPLAY_STATUS_LABELS.queued,
-    tier: "outline",
+    tier: "tinted",
     icon: Clock,
-    chip: "bg-transparent border-[color:var(--ds-status-queued-border)]",
+    chip: "bg-[var(--ds-status-cancelled-bg)] border-[color:var(--ds-status-queued-border)]",
     text: "text-[color:var(--ds-status-queued-fg)]",
     iconTone: "text-[color:var(--ds-status-queued-fg)]",
     soloTone: "text-[color:var(--ds-status-queued-fg)]",

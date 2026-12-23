@@ -222,7 +222,7 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
 - `dsSurface.recess` is `ui-fill`, for a well or a table head on a panel.
 - Border widths are `--ds-border-w` 1px for structure, `--ds-border-w-emphasis` 2px for selection
   and the active tab, and `--ds-border-w-rail` 3px for the left marker on nav and attention rows.
-- A dashed border (`ds-dashed`) belongs to Write parked alone among statuses.
+- A status label has a fill and no frame.
 
 ## Shapes
 
@@ -285,17 +285,17 @@ One job has one part. Use it before drawing anything new.
 `DS_STATUS_ORDER` is the reading order. Status uses wording and shape as well as colour
 (`ds/primitives/primitives-status.tsx`; labels in `src/models/dashboard/status-vocabulary.ts`).
 
-Every mark has a light fill at most. The tier names the shape of the dot and the edge: `solid` is a filled dot.
+Every mark has a light fill and no frame. The tier names the shape of the dot: `solid` is filled, `tinted` is a ring.
 
 | Key | Label | Tier |
 | --- | --- | --- |
 | `waiting` | Review | solid |
 | `failed` | Failed | solid |
-| `parked` | Write parked | dashed |
+| `parked` | Write parked | tinted |
 | `doneWarnings` | Done | tinted |
 | `running` | Running | tinted |
 | `cancelling` | Cancelling | tinted |
-| `queued` | Queued | outline |
+| `queued` | Queued | tinted |
 | `cancelled` | Cancelled | tinted |
 | `verifiedDone` | Done | solid |
 
@@ -577,7 +577,7 @@ Each state keeps its own badge in the queue row and the run header, its own word
 | --- | --- | --- |
 | Waiting on Duo | Needs Duo (`awaiting-approval`, warning colour), hatched warning timeline bar | "Duo" and the wait time, warning colour; one muted line under the step title, "Approve the Duo push on your phone to sign in to <system>." |
 | Waiting for you | Review (`waiting`), hatched warning timeline bar | "Waiting" and the wait time, warning colour |
-| Write parked or uncertain submit | Write parked (`parked`, dashed), dashed warning outline timeline bar | "Parked" and the wait time, warning colour |
+| Write parked or uncertain submit | Write parked (`parked`), dashed warning outline timeline bar | "Parked" and the wait time, warning colour |
 | Failed | Failed (`failed`) | "Failed", danger colour |
 | Paused | Queued with the label Paused | "Paused", muted |
 | Cancelling | Cancelling (`cancelling`), muted timeline bar | "Cancelling", muted |
@@ -690,6 +690,8 @@ Keyboard focus is `dsFocus`: a 2px `--ds-focus-ring` outline (the info blue) wit
 `:focus-visible` only. A control that fills a clipped card, such as a Queue card, draws the ring 2px inside its
 edge. A container that owns focus for a child uses `dsFocusWithin`. A pointer
 press on a button, link or select blurs it, so pointer focus draws nothing (`ds/theme/motion.ts`).
+A surface that moves focus when it opens uses `focusOpened` (`lib/opened-focus.ts`): opened with the mouse, the focused
+control draws no ring until the next key press; opened with the keyboard, it draws the ring at once.
 
 ## Do's and Don'ts
 

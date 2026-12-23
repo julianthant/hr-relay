@@ -129,6 +129,7 @@
   --ds-h-topbar: 44px;
   --ds-h-micro-pipeline: 8px;
   --ds-h-member-line: 28px;
+  --ds-h-member-well-open: calc(20 * var(--ds-h-member-line) + 19 * var(--ds-border-w));
   --ds-w-member-detail: 104px;
   --ds-w-rail: 280px;
   --ds-w-side-panel: 376px;
@@ -304,7 +305,7 @@
   --ds-status-parked-fg: var(--ui-warning);
   --ds-status-parked-mark: var(--ui-warning);
   --ds-status-parked-bg: var(--ui-tint-warning);
-  --ds-status-parked-border: var(--ui-warning);
+  --ds-status-parked-border: transparent;
   --ds-status-done-warnings-fg: var(--ui-warning);
   --ds-status-done-warnings-mark: var(--ui-warning);
   --ds-status-done-warnings-bg: var(--ui-tint-warning);
@@ -324,14 +325,14 @@
   --ds-status-running-fg: var(--ui-muted);
   --ds-status-running-mark: var(--ui-muted);
   --ds-status-running-bg: var(--ui-fill);
-  --ds-status-running-border: var(--ui-stroke);
+  --ds-status-running-border: transparent;
   --ds-status-queued-fg: var(--ui-muted);
   --ds-status-queued-mark: var(--ui-muted);
-  --ds-status-queued-border: var(--ui-stroke);
+  --ds-status-queued-border: transparent;
   --ds-status-cancelled-fg: var(--ui-muted);
   --ds-status-cancelled-mark: var(--ui-muted);
   --ds-status-cancelled-bg: var(--ui-fill);
-  --ds-status-cancelled-border: var(--ui-stroke);
+  --ds-status-cancelled-border: transparent;
   --ds-rehearsal-fg: var(--ui-muted);
 
   --ds-elev-1: 0 1px 3px var(--ui-shadow);
@@ -1139,6 +1140,10 @@
   outline-offset: var(--ds-focus-ring-offset);
 }
 
+[data-quiet-focus][data-quiet-focus]:focus-visible {
+  outline: none;
+}
+
 .ds-focus-within:focus-within {
   outline: var(--ds-focus-ring-w) solid var(--ds-focus-ring);
   outline-offset: var(--ds-focus-ring-offset);
@@ -1174,10 +1179,6 @@
   transition-property: transform, opacity;
   transition-duration: var(--ds-dur-move);
   transition-timing-function: var(--ds-ease-standard);
-}
-
-.ds-dashed {
-  border-style: dashed;
 }
 
 .ds-nums {

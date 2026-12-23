@@ -1215,7 +1215,7 @@ live message then reads "Finishing the save first", and a pending pause otherwis
 this step on Resume".
 
 Queue footers expose Pause and Resume from served `pauseControl`, preserving their timing, attempt,
-trace and other actions. A recorded pause uses the outline Queued style with a Paused label; requests
+trace and other actions. A recorded pause uses the Queued style with a Paused label; requests
 remain Pausing until recorded. Logs marks the corresponding timeline boundary. The queue toolbar
 pauses every run in the application lifecycle snapshot, including runs outside the selected day.
 The served pause record identifies its origin as `operator`, `shutdown`, or `sign-out`. Operator
