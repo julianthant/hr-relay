@@ -88,5 +88,23 @@
     "title": "disables sample keyboard changes and emits no saved notice",
     "line": "expect(host.textContent).toContain('Read-only');",
     "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7982288885"
+  },
+  {
+    "path": "tests/dashboard/app/dashboard-app.records-navigation.test.ts",
+    "title": "returns from Logs to the same Records filters with a fresh first page",
+    "line": "expect(view()?.spreadsheetsView).toBe(\"records\");",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7997751315"
+  },
+  {
+    "path": "tests/dashboard/app/dashboard-app.records-navigation.test.ts",
+    "title": "keeps default Records dates after opening from %s and visiting Logs",
+    "line": "await vi.waitFor(() => expect(view()?.spreadsheetsView).toBe(\"references\"));",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7997751315"
+  },
+  {
+    "path": "tests/dashboard/app/dashboard-app.records-navigation.test.ts",
+    "title": "keeps default Records dates after opening from %s and visiting Logs",
+    "line": "await vi.waitFor(() => expect(view()?.spreadsheetsView).toBe(\"records\"));",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7997751315"
   }
 ]
