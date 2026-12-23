@@ -142,7 +142,9 @@ describe("Separations composition with a reference spreadsheet", () => {
             throw new Error("Synthetic lost UCPath submission");
           },
           readJobSummary: async (input: Parameters<typeof driver.readJobSummary>[0]) => {
-            if (options.personMissing?.() === true) return { state: "employee-not-found" as const, emplId: input.emplId, observedMarker: "No matching values were found." };
+            if (options.personMissing?.() === true) {
+              return { state: "employee-not-found" as const, emplId: input.emplId, observedMarker: "No matching values were found." };
+            }
             const title = options.onJobSummary?.();
             const read = await driver.readJobSummary(input);
             if (title === undefined || read.state !== "read") return read;
@@ -368,8 +370,12 @@ describe("Separations composition with a reference spreadsheet", () => {
     assert.equal(c.database.authority.writeIntents.get(writeIntentId)?.generation, Number(intentGeneration) + 1);
   });
 
-  async function answerSavedLater(waitedMs: number, onJobSummary: () => string | undefined = () => undefined) {
-    const c = await composition({ loseTermination: () => true, onJobSummary });
+  async function answerSavedLater(waitedMs: number, laterTitle?: string) {
+    const jobReads: (string | undefined)[] = [];
+    const c = await composition({ loseTermination: () => true, onJobSummary: () => {
+      jobReads.push(jobReads.length === 0 ? undefined : laterTitle);
+      return jobReads.at(-1);
+    } });
     c.ucpath.rows.push({ transactionId: "T009000777", emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending", startDate: "06/15/2026",
       displayedName: COMPOSITION_UCPATH_NAME });
     c.ucpath.employmentRecords.push({ transactionId: "T009000777", emplRecord: "0" });
@@ -390,7 +396,7 @@ describe("Separations composition with a reference spreadsheet", () => {
     const settled = c.database.authority.writeIntents.get(writeIntentId);
     assert.ok(settled?.status === "committed" && settled.generation === intentGeneration, JSON.stringify([ended.lifecycle, settled]));
     assert.deepEqual(c.ucpath.events.filter(event => event.startsWith("commit:")), filed);
-    return { c, ended };
+    return { c, ended, jobReads };
   }
 
   it("finalizes Kuali after Saved on a termination behind a committed pending sweep, without filing again", async () => {
@@ -400,18 +406,17 @@ describe("Separations composition with a reference spreadsheet", () => {
   });
 
   it("confirms the filing and reads the job again before Kuali when Saved comes five hours later", async () => {
-    let reads = 0;
-    const { c, ended } = await answerSavedLater(FIVE_HOURS_MS, () => { reads += 1; return undefined; });
+    const { c, ended, jobReads } = await answerSavedLater(FIVE_HOURS_MS);
     assert.ok(ended.lifecycle.state === "terminal" && ended.lifecycle.outcome === "done", JSON.stringify(ended.lifecycle));
-    assert.equal(reads, 2);
+    assert.equal(jobReads.length, 2);
     assert.ok(c.kuali.persistedFinalization);
   });
 
   it("confirms the filing but leaves Kuali alone when the job changed before Saved came five hours later", async () => {
-    let reads = 0;
-    const { c, ended } = await answerSavedLater(FIVE_HOURS_MS, () => { reads += 1; return reads > 1 ? "CHANGED TITLE" : undefined; });
+    const { c, ended, jobReads } = await answerSavedLater(FIVE_HOURS_MS, "CHANGED TITLE");
     assert.ok(ended.lifecycle.state === "terminal" && ended.lifecycle.outcome === "failed", JSON.stringify(ended.lifecycle));
-    assert.equal(reads, 2);
+    assert.equal(jobReads.length, 2);
+    assert.ok(!c.kuali.persistedFinalization);
     assert.equal(c.kuali.events.some(event => event.startsWith("commit:")), false);
   });
 
