@@ -25,7 +25,7 @@ The example uses sample data from `npm run dashboard -- --seeded`.
 
 A message I send while an answer is running waits as Queued. The answer takes it in after its current
 step and goes on with everything it already found. If the answer ends first, my message starts the next
-one. Relay answers a check of sheet rows separately, after the running answer.
+one. Relay handles a check of sheet rows or a request to change something, such as a setting, separately.
 
 ## Ask about an open sheet
 
