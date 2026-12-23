@@ -1,6 +1,6 @@
 import { useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { History, Pencil, Plus, Trash2, X } from "lucide-react";
-import { Button, Dialog, DialogBody, DialogContent, DialogFooter, EmptyState, Input, SearchInput, SegmentedChoice } from "../../ds/ui.js";
+import { Button, Dialog, DialogBody, DialogContent, DialogFooter, EmptyState, FailureNotice, Input, SearchInput, SegmentedChoice } from "../../ds/ui.js";
 import { useDashboardClient, useDashboardReadOnlyReason } from "../../state/client-context-model.js";
 import { AssistantServedActivity } from "./assistant-thread.js";
 import { chatAge, chatListView } from "./hub-shell-model.js";
@@ -60,7 +60,7 @@ export function ChatHistory({ heading, filter: [tab, setTab, query, setQuery], m
   <div className="hub-history"><div className="hub-history-bar"><SearchInput aria-label={placeholder} placeholder={placeholder} value={query} onChange={event => setQuery(event.target.value)} />
     <SegmentedChoice hideLabel label="History" value={tab} options={HISTORY_TABS} onChange={setTab} /></div>
     {tab === "chats" ? <div className="hub-transcript hub-chat-list" onKeyDown={moveChatFocus}>
-      {model.error && <p role="alert" className="hub-caption">{model.error}</p>}
+      {model.error && <FailureNotice className="mb-3" sentence={model.error} />}
       {chatGroups(model, query, reason === undefined ? edit : undefined, onLeave)}
     </div> : <div className="hub-transcript">
       {client.assistantActivity ? <AssistantServedActivity query={query} read={signal => client.assistantActivity!(signal)} onOpen={onOpenTarget} /> : <EmptyState title="No activity today" />}
