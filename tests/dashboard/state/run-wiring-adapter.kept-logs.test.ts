@@ -12,7 +12,7 @@ import type { LogSelection } from "../../../src/dashboard/surfaces/run-detail/lo
 import { RowRevisionSchema } from "../../../src/models/dashboard/primitives.js";
 import { NotePageSchema } from "../../../src/models/dashboard/run-detail.js";
 import { DashboardStreamEnvelopeSchema, type RunPanel } from "../../../src/models/dashboard/subscription.js";
-import { CommandResultSchema, DashboardCommandRequestSchema, type CommandResult } from "../../../src/rules/commands/commands.js";
+import { CommandResultSchema, DashboardCommandRequestSchema, type CommandResult, type DashboardCommandRequest } from "../../../src/rules/commands/commands.js";
 import { WorkflowIdSchema } from "../../../src/rules/identity/ids.js";
 import { OTHER, RUN, clientFor, detail, nativeOf, page, selection } from "../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
 import { TipClient, bound, commandBindingFixture, openStore, refused, serveRows, unreadable } from "../../support/helpers/dashboard/run-wiring-logs-harness.js";
@@ -274,17 +274,17 @@ describe("logs kept after a failed refresh", () => {
   });
   it.each([
     ["pending", () => new Promise<never>(() => undefined), "Pending", 0],
-    ["unclear", () => Promise.reject(new Error("reply lost")), "Not confirmed yet.", 1],
+    ["unclear", () => Promise.reject(new Error("reply lost")), "Answer not confirmed yet", 1],
   ] as const)("says the logs did not load beside a %s answer", async (_name, executeCommand, text, replays) => {
     const { gate, selected, bind } = prepareGate("ONE_CLICK");
     const { client, binding, serve, panel } = bind({ executeCommand });
-    const button = (label: string) => [...document.querySelectorAll("button")].filter(control => control.textContent === label);
+    const button = (label: string) => [...document.querySelectorAll("button")].filter(control => (control.getAttribute("aria-label") ?? control.textContent) === label);
     await serve();
     await mount(panel(selected));
     const [approve] = button(gate.decision!.options[0].label);
     assert.ok(approve);
     await act(async () => approve.click());
-    const answered = () => [alerts(), shows(text), button("Replay exact decision").length];
+    const answered = () => [alerts(), shows(text), button("Send the same answer again").length];
     assert.deepEqual(answered(), [[], true, replays]);
     for (const failed of failures()) await act(() => serveRows(binding.authority.dayState.rows, client, RUN, failed));
     assert.deepEqual(answered(), [["Could not load logs"], text === "Pending" ? "covered" : true, replays]);
@@ -297,37 +297,38 @@ describe("logs kept after a failed refresh", () => {
       return Promise.reject(new Error("reply lost"));
     } });
     const row = () => document.querySelector("[data-log-notices]");
-    const said = () => [row()?.textContent, spokenText(document.body).split("Not confirmed yet.").length - 1, document.querySelectorAll("[aria-label='Run logs'] [role=status]").length];
+    const said = () => [row()?.textContent, row()?.querySelector("button")?.title, spokenText(document.body).split("Answer not confirmed yet").length - 1,
+      document.querySelectorAll("[aria-label='Run logs'] [role=status]").length];
     await serve();
     await mount(panel(selected));
     assert.ok(row() === null);
     const approve = [...document.querySelectorAll("button")].find(control => control.textContent === gate.decision!.options[0].label);
     assert.ok(approve);
     await act(async () => approve.click());
-    assert.deepEqual(said(), ["Not confirmed yet.Replay exact decision", 1, 0]);
+    assert.deepEqual(said(), ["Answer not confirmed yet", "Send the same answer again", 1, 0]);
     assert.ok(row()?.previousElementSibling?.matches("nav[aria-label='Run timeline']"));
     assert.ok(row()?.nextElementSibling?.querySelector("[aria-label='Run logs']"));
     const answer = row()?.firstElementChild;
     for (const failed of failures()) await act(() => serveRows(binding.authority.dayState.rows, client, RUN, failed));
-    assert.deepEqual(said(), ["Not confirmed yet.Replay exact decision", 1, 0]);
+    assert.deepEqual(said(), ["Answer not confirmed yet", "Send the same answer again", 1, 0]);
     assert.equal(row()?.nextElementSibling?.textContent, "Could not load logs");
     assert.ok(row()?.firstElementChild === answer);
     const replay = row()?.querySelector("button");
     assert.ok(replay);
     await act(async () => replay.click());
-    assert.equal(sent.length, 2);
-    assert.deepEqual(sent[1], sent[0]);
+    assert.deepEqual(sent, [sent[0], sent[0]]);
   });
   it("holds the row at Pending without a button until a replay has a result, also after leaving the run", async () => {
     const { gate, selected, bind } = prepareGate("ONE_CLICK");
-    const sends: { commandId: string; resolve: (reply: CommandResult) => void; reject: (cause: Error) => void }[] = [];
+    const sends: { envelope: DashboardCommandRequest; resolve: (reply: CommandResult) => void; reject: (cause: Error) => void }[] = [];
     const { binding, serve, panel } = bind({ executeCommand: envelope => new Promise((resolve, reject) => {
-      sends.push({ commandId: DashboardCommandRequestSchema.parse(envelope).commandId, resolve, reject });
+      sends.push({ envelope: DashboardCommandRequestSchema.parse(envelope), resolve, reject });
     }) });
     const row = () => document.querySelector("[data-log-notices]");
-    const said = () => [row()?.textContent, row()?.querySelectorAll("button").length, spokenText(document.body).split("Pending").length - 1];
+    const said = () => [row()?.textContent, row()?.querySelectorAll("button").length, spokenText(document.body).split("Pending").length - 1,
+      sends.length, new Set(sends.map(send => JSON.stringify(send.envelope))).size];
     const press = async (label: string) => {
-      const button = [...document.querySelectorAll("button")].find(control => control.textContent === label);
+      const button = [...document.querySelectorAll("button")].find(control => (control.getAttribute("aria-label") ?? control.textContent) === label);
       assert.ok(button);
       await act(async () => button.click());
     };
@@ -337,17 +338,16 @@ describe("logs kept after a failed refresh", () => {
     assert.ok(row() === null);
     await act(async () => sends[0].reject(new Error("reply lost")));
     const kept = row();
-    await press("Replay exact decision");
-    assert.equal(sends.length, 2);
-    assert.deepEqual(said(), ["Pending", 0, 1]);
+    await press("Send the same answer again");
+    assert.deepEqual(said(), ["Pending", 0, 1, 2, 1]);
     assert.ok(row() === kept);
     await act(async () => sends[1].reject(new Error("reply lost")));
-    assert.deepEqual(said(), ["Not confirmed yet.Replay exact decision", 1, 0]);
+    assert.deepEqual(said(), ["Answer not confirmed yet", 1, 0, 2, 1]);
     assert.ok(row() === kept);
-    await press("Replay exact decision");
+    await press("Send the same answer again");
     await act(async () => root.render(panel(selected, binding, "opened again")));
-    assert.deepEqual(said(), ["Pending", 0, 1]);
-    const { commandId, resolve } = sends[2];
+    assert.deepEqual(said(), ["Pending", 0, 1, 3, 1]);
+    const { envelope: { commandId }, resolve } = sends[2];
     await act(async () => resolve(CommandResultSchema.parse({ state: "rejected", commandId, code: "policy-refused", message: "Refused" })));
     await act(async () => root.render(panel(selected, binding, "opened again")));
     assert.ok(row() === null);

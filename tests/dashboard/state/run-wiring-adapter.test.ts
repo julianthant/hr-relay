@@ -65,7 +65,7 @@ describe("served Logs wiring", () => {
     assert.equal(retry.disabled, true);
     assert.match(document.querySelector("header")?.textContent ?? "", /Pending/u);
     await act(async () => { assert.ok(release); release(); await pending; root.render(render()); });
-    const replay = [...document.querySelectorAll<HTMLButtonElement>("[data-log-notices] button")].find(button => button.textContent === "Replay exact decision");
+    const replay = [...document.querySelectorAll<HTMLButtonElement>("[data-log-notices] button")].find(button => button.getAttribute("aria-label") === "Send the same answer again");
     assert.ok(replay);
     assert.equal(retry.disabled, true);
     await act(async () => replay.click());

@@ -217,7 +217,7 @@ const LOGS = {
   "not-starting": panel("A run that cannot start", { steps: separationLogs, timeline: logTimelineSample("empty"), notices: <RunNotices setupProblem="Add your UCPath sign-in in Settings." /> }),
   "answer-unclear": panel("Logs of a run whose answer may not have arrived", { timeline: logTimelineSample("waiting"), initialStepId: "run-decision",
     steps: decisionSteps("run-decision-entry", RUN_DECISIONS["identity-mismatch"]),
-    logNotices: <LogNotices unconfirmed={{ feedback: "Not confirmed yet.", replay: noop }} /> }, DECISION_READY),
+    logNotices: <LogNotices unconfirmed={{ replay: noop }} /> }, DECISION_READY),
   "load-failed": panel("Logs that could not load", { steps: [], timeline: [], content: <LogsNotLoaded /> }),
   unavailable: panel("Logs for a step that is gone", { steps: [], timeline: [], content: <LogsNotLoaded sentence="This run or step no longer exists." /> }),
   empty: panel("A run that has logged nothing yet", { steps: [], timeline: logTimelineSample("empty") }),

@@ -2,7 +2,8 @@ import type { ReactNode } from "react";
 import { ArrowLeft, Info, RotateCcw, TriangleAlert } from "lucide-react";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/projection.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
-import { Banner, Button, EmptyState, IconButton, Notice, Spinner } from "../../../ds/ui.js";
+import { Banner, EmptyState, IconButton, Notice, Spinner } from "../../../ds/ui.js";
+import { dsIcon } from "../../../ds/theme/tokens.js";
 import { formatDuration } from "../../../lib/date-format.js";
 import { useServedView } from "../../../state/served-clock.js";
 import type { DashboardActionHandler } from "../../shared/actions/actions.js";
@@ -69,9 +70,10 @@ export function LogsNotLoaded({ sentence = ERROR_CATALOG.LOGS_READ_FAILED_TITLE.
 export function LogNotices({ unconfirmed }: { unconfirmed?: UnconfirmedAnswer }) {
   if (unconfirmed === undefined) return null;
   return <div data-log-notices className="shrink-0 border-b border-ui-stroke px-4 py-1.5">
-    <div className="flex min-h-[var(--ds-h-sm)] flex-wrap items-center gap-2">
-      <RunFact icon={unconfirmed.replaying && <Spinner />}><span role="status">{unconfirmed.replaying ? "Pending" : unconfirmed.feedback}</span></RunFact>
-      {unconfirmed.replay && !unconfirmed.replaying && <Button size="sm" onClick={unconfirmed.replay}>Replay exact decision</Button>}
+    <div className="flex min-h-[var(--ds-h-sm)] items-center justify-between gap-2">
+      <RunFact icon={unconfirmed.replaying && <Spinner />}><span role="status">{unconfirmed.replaying ? "Pending" : "Answer not confirmed yet"}</span></RunFact>
+      {unconfirmed.replay && !unconfirmed.replaying && <IconButton size="sm" variant="ghost" label="Send the same answer again"
+        icon={<RotateCcw aria-hidden className={dsIcon.sm} />} onClick={unconfirmed.replay} />}
     </div>
   </div>;
 }

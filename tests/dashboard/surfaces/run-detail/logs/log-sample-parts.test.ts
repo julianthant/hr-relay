@@ -47,14 +47,14 @@ describe("LogNotices", () => {
   });
 
   it("offers the replay of an unconfirmed answer", () => {
-    const host = row({ unconfirmed: { feedback: "Not confirmed yet.", replay } });
-    assert.equal(host.querySelector('[role="status"]')?.textContent, "Not confirmed yet.");
-    assert.deepEqual([...host.querySelectorAll("button")].map(button => button.textContent), ["Replay exact decision"]);
+    const host = row({ unconfirmed: { replay } });
+    assert.equal(host.querySelector('[role="status"]')?.textContent, "Answer not confirmed yet");
+    assert.deepEqual([...host.querySelectorAll("button")].map(button => [button.getAttribute("aria-label"), button.title]), [["Send the same answer again", "Send the same answer again"]]);
   });
 
   it("says an answer that cannot be replayed without a button", () => {
-    const host = row({ unconfirmed: { feedback: "Not confirmed yet." } });
-    assert.equal(host.textContent, "Not confirmed yet.");
+    const host = row({ unconfirmed: {} });
+    assert.equal(host.textContent, "Answer not confirmed yet");
     assert.equal(host.querySelectorAll("button").length, 0);
   });
 

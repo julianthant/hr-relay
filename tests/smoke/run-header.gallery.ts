@@ -3,7 +3,7 @@ import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixture
 
 const WIDTHS = [1024, 1280, 1440] as const;
 const STATES = ["refreshing", "refresh-failed", "refresh-retrying", "evidence-missing", "unconfirmed", "replaying", "refresh-failed-unconfirmed", "all-notices"] as const;
-const NOTICES = [["refresh-failed-unconfirmed", "Could not load logs"], ["all-notices", "Decision details unavailable"], ["all-notices", "Not confirmed yet."]] as const;
+const NOTICES = [["refresh-failed-unconfirmed", "Could not load logs"], ["all-notices", "Decision details unavailable"], ["all-notices", "Answer not confirmed yet"]] as const;
 const CONTROLS = ["Back to Emergency Contact batch", "Pause Alex Morgan", "Stop Alex Morgan", "Search logs", "More actions"] as const;
 
 async function controlsAt(page: Page) {
@@ -60,10 +60,11 @@ for (const width of WIDTHS) {
     await mount("run-panel/member/refresh-retrying");
     expect(await notice.boundingBox(), "Relay reads the logs again").toEqual(alone);
     await mount("run-panel/member/refresh-failed-unconfirmed");
-    const replay = page.getByRole("button", { name: "Replay exact decision", exact: true });
+    const replay = page.getByRole("button", { name: "Send the same answer again", exact: true });
     await expect(replay).toBeInViewport({ ratio: 1 });
     await expect(lines).toBeHidden();
-    const [answer, below] = [await replay.boundingBox(), await notice.boundingBox()];
+    const [answer, below, line] = [await replay.boundingBox(), await notice.boundingBox(), await page.locator("[data-log-notices]").boundingBox()];
+    expect(Math.abs(line!.x + line!.width - 16 - answer!.x - answer!.width), "the repeat icon stands at the far right").toBeLessThanOrEqual(1);
     expect(below!.y, "the message stands under the unconfirmed answer").toBeGreaterThanOrEqual(answer!.y + answer!.height);
     await mount("run-panel/logs/load-failed");
     const never = await notice.boundingBox();
@@ -84,7 +85,7 @@ for (const width of WIDTHS) {
     expect([await region.boundingBox(), await row.boundingBox()], "the log scrolls").toEqual([shown, notice]);
     await region.evaluate(node => { node.scrollTop = node.scrollHeight; });
     await expect(latest).toBeHidden();
-    await expect(page.getByText("Not confirmed yet.", { exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByText("Answer not confirmed yet", { exact: true })).toBeInViewport({ ratio: 1 });
     expect(await row.boundingBox(), "the notice stays at the end of the log").toEqual(notice);
     expect((await region.boundingBox())!.y, "the log lines start at the same place").toBe(shown!.y);
     await mount("run-panel/member/replaying");

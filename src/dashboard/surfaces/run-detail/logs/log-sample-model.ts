@@ -106,7 +106,7 @@ function placeCommand(steps: readonly LogStep[], entryId: string | undefined, co
 }
 
 function unconfirmedAnswer(command: RunResource["command"], replay: RunResource["replay"]): UnconfirmedAnswer | undefined {
-  return command?.state === "uncertain" || command?.replaying ? { ...command, replay } : undefined;
+  return command?.state === "uncertain" || command?.replaying ? { replay, replaying: command.replaying } : undefined;
 }
 
 function cancelRunOf(row: Row, writable: boolean, onAction: DashboardActionHandler | undefined, target: { runId: string; expectedVersion: number }) {

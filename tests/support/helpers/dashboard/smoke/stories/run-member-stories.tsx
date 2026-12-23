@@ -12,7 +12,7 @@ import { noop, panel } from "./run-panel-host.js";
 
 const RUN_ID = "00000000-0000-4000-8000-000000000041";
 const PARENT = queueParentFixture("00000000-0000-4000-8000-000000000001", { title: "Emergency Contact batch" });
-const UNCONFIRMED: UnconfirmedAnswer = { feedback: "Not confirmed yet.", replay: noop };
+const UNCONFIRMED: UnconfirmedAnswer = { replay: noop };
 const MISSING = ["Decision details unavailable"];
 
 type MemberNotices = ComponentProps<typeof RunNotices> & ComponentProps<typeof LogNotices> & Readonly<{ refreshFailed?: boolean }>;
