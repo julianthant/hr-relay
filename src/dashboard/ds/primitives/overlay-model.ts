@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 let openModalCount = 0;
 let openLayerCount = 0;
@@ -52,4 +52,18 @@ export function useEntered(): boolean {
 export function protectNestedPopupEscape(event: KeyboardEvent): void {
   const dialog = event.target instanceof Element ? event.target.closest('[role="dialog"]') : null;
   if (dialog?.querySelector('[data-slot="dropdown-menu-content"][data-open], [data-slot="dropdown-menu-sub-content"][data-open], [data-slot="select-content"][data-open]')) event.preventDefault();
+}
+
+export function handleSearchMenuKey(event: ReactKeyboardEvent<HTMLElement>, search: HTMLInputElement | null, close: () => void): void {
+  if (search === null) return;
+  if (event.key === "Escape" && event.target === search) {
+    event.preventDefault();
+    event.stopPropagation();
+    close();
+    return;
+  }
+  if (event.key !== "ArrowUp" || event.target !== event.currentTarget.querySelector('[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]')) return;
+  event.preventDefault();
+  event.stopPropagation();
+  search.focus();
 }

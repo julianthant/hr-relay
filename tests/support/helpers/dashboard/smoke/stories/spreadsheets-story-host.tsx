@@ -5,10 +5,11 @@ import { SheetsV2 } from "../../../../../../src/dashboard/surfaces/spreadsheets/
 import type { SheetsStoryServer } from "../../../../fixtures/dashboard/spreadsheets-story-fixtures.js";
 import { StoryFrame } from "./story-frame.js";
 
-export function SpreadsheetsHost({ server, sample = false, theme, clock }: {
-  server: SheetsStoryServer; sample?: boolean; theme?: "light" | "dark"; clock?: ServedClock;
+export function SpreadsheetsHost({ server, sample = false, narrow = false, theme, clock }: {
+  server: SheetsStoryServer; sample?: boolean; narrow?: boolean; theme?: "light" | "dark"; clock?: ServedClock;
 }) {
-  return <StoryFrame theme={theme}><DashboardClientProvider client={server.client}><main className="min-h-0 flex-1 overflow-y-auto px-8 py-[var(--ds-space-page)]">
+  const width = narrow ? { maxWidth: 600 } : undefined;
+  return <StoryFrame theme={theme}><DashboardClientProvider client={server.client}><main className="min-h-0 flex-1 overflow-y-auto px-8 py-[var(--ds-space-page)]" style={width}>
     <DashboardAccessContext.Provider value={sample ? "sample" : "installed"}>
       <ServedClockContext.Provider value={clock}><SheetsV2 /></ServedClockContext.Provider>
     </DashboardAccessContext.Provider>
