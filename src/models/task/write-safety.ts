@@ -24,6 +24,7 @@ export type ReadTaskReference = z.infer<typeof ReadTaskReferenceSchema>;
 export interface ProofCheck<Output extends z.ZodType, Proof extends z.ZodType> {
   readonly proofSchema: CanonicalJsonSchema<Proof>;
   readonly effectIdentity?: (proof: z.output<Proof>) => JsonValue;
+  readonly noWriteNeeded?: (proof: z.output<Proof>) => boolean;
   readonly proofFromOutput: (output: z.output<Output>) => z.input<Proof>;
   readonly proofFromPresentProbe: (
     verdict: Extract<ProbeVerdict<Proof>, { readonly state: "present" }>,
@@ -122,10 +123,10 @@ const RuntimeFunctionSchema = z.custom<(...args: never[]) => unknown>(
   (value) => typeof value === "function",
   "expected a function",
 );
-const RuntimeExampleSchema = z.custom<unknown>(() => true);
 const RuntimeProofCheckShape = {
   proofSchema: RuntimeZodTypeSchema,
   effectIdentity: RuntimeFunctionSchema.optional(),
+  noWriteNeeded: RuntimeFunctionSchema.optional(),
   proofFromOutput: RuntimeFunctionSchema,
   proofFromPresentProbe: RuntimeFunctionSchema,
   outputFromProof: RuntimeFunctionSchema,
@@ -144,7 +145,7 @@ export const CompletionCheckRuntimeSchema = z.discriminatedUnion("kind", [
     unverifiableByPage: z.strictObject({
       policy: z.literal("always-park"),
       reason: z.string().min(1),
-      operatorAttestationExample: RuntimeExampleSchema,
+      operatorAttestationExample: z.custom<unknown>(() => true),
     }).optional(),
     ...RuntimeProofCheckShape,
   }),

@@ -1,6 +1,6 @@
 import type { RunCheckpointRecord } from "../../../../models/workflow/checkpoint.js";
 import { RunRecordSchema } from "../../../../models/run/record.js";
-import { RepeatOccurrenceSchema, repeatEvidenceDigest, repeatOccurrenceKey, repeatProofDigest } from "../../../../models/run/rerun.js";
+import { neededNoWrite, observedWithoutWrite, RepeatOccurrenceSchema, repeatEvidenceDigest, repeatOccurrenceKey, repeatProofDigest } from "../../../../models/run/rerun.js";
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
 import { deriveSchemaHash } from "../../../../models/validation/schema-bound-value.js";
 import { containsDryRunSample } from "../../../../models/workflow/dry-run.js";
@@ -180,6 +180,7 @@ function assertOccurrenceConsent(deps: ReplayDeps, input: ReplayBinding, identit
     for (const intent of siblings) {
       if (intent.idempotencyKey === key && "runId" in intent && intent.runId === envelope.runId) continue;
       if (intent.status !== "committed" && intent.status !== "observed-present") continue;
+      if (observedWithoutWrite(input.commitContract, intent)) continue;
       if (!consent?.some((warning) => warning.writeIntentId === intent.writeIntentId
         && warning.evidenceDigest === repeatEvidenceDigest(intent, repeatBindings))) {
         throw new Error("confirmation-required: fresh transaction facts require renewed warning acknowledgment");
@@ -321,7 +322,10 @@ function settleAlreadyDiscovered(
   const { input, identity, durable } = state;
   const { context, commitContract, sourceBound } = input;
   const { keyDigest } = identity;
-  if (sourceBound !== undefined) throw new Error("confirmation-required: a newly discovered completed transaction requires acknowledgment");
+  const completion = commitContract.writeSafety.completion;
+  const proofRaw: unknown = Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]);
+  const proof = parseMatchingProof(input, proofRaw);
+  if (sourceBound !== undefined && !neededNoWrite(commitContract, proof)) throw new Error("confirmation-required: a newly discovered completed transaction requires acknowledgment");
   if (durable !== undefined) {
     throw new Error(
       `live probe found ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} present, but its permanent intent `
@@ -329,9 +333,6 @@ function settleAlreadyDiscovered(
       + `${durable.status}; a settled-absent key that now reads present needs the operator, not a guess`,
     );
   }
-  const completion = commitContract.writeSafety.completion;
-  const proofRaw: unknown = Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]);
-  const proof = parseMatchingProof(input, proofRaw);
   const outputRaw: unknown = Reflect.apply(completion.outputFromProof, undefined, [proof]);
   const outputValue = JsonValueSchema.parse(commitContract.output.parse(outputRaw));
   const now = IsoInstantSchema.parse(deps.clock.now().toISOString());

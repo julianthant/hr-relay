@@ -1,7 +1,7 @@
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
 import { deriveSchemaHash } from "../../../../models/validation/schema-bound-value.js";
 import { containsDryRunSample, DryRunSampleSchema } from "../../../../models/workflow/dry-run.js";
-import { repeatEvidenceDigest, repeatProofDigest } from "../../../../models/run/rerun.js";
+import { neededNoWrite, observedWithoutWrite, repeatEvidenceDigest, repeatProofDigest } from "../../../../models/run/rerun.js";
 import { hasProtectedTransactionInput, retainedRunProtectedBindings } from "../../../../models/write-safety/protected-input.js";
 import { IsoInstantSchema, TraceIdSchema, type BrowserSystemId } from "../../../../rules/identity/ids.js";
 import { idempotencyKeyDigestReference } from "../../../../rules/redaction/redaction.js";
@@ -105,6 +105,7 @@ function readPreviewState(deps: PreviewDeps, services: PreviewServices, input: P
     throw unresolvedSaveRefusal({ taskId: commitContract.id, runId: envelope.runId }, unresolved, "business key has an unresolved write occurrence");
   }
   if (source !== undefined && siblings.some((intent) => (intent.status === "committed" || intent.status === "observed-present")
+    && !observedWithoutWrite(commitContract, intent)
     && (source.acknowledgment !== source.warningDigest || !consent?.some((warning) => warning.writeIntentId === intent.writeIntentId
       && warning.evidenceDigest === repeatEvidenceDigest(intent, repeatBindings))))) {
     throw new Error("confirmation-required: preview completion evidence changed");
@@ -352,9 +353,10 @@ export async function executeTransactionPreview(
 ): Promise<TransactionDryRunPreview> {
   const input = bindPreviewInput(context);
   const state = readPreviewState(deps, services, input);
-  const { source, durable, usesSamples, node, envelope } = state;
+  const { source, durable, usesSamples, node, envelope, commitContract } = state;
   refuseUnsafePreview(state);
-  if (source === undefined && (durable?.status === "committed" || durable?.status === "observed-present")) {
+  if ((durable?.status === "committed" || durable?.status === "observed-present")
+    && (source === undefined || observedWithoutWrite(commitContract, durable))) {
     return previewFromDurable(deps, services, state, durable);
   }
   const mustProbe = !usesSamples && (source !== undefined || node.probePolicy === "always"
@@ -365,6 +367,8 @@ export async function executeTransactionPreview(
   }
   const verdict = await readPreviewProbe(services, state);
   if (verdict.state === "absent") return stagePreview(deps, services, input, previewAbsence(state, verdict));
-  if (source === undefined) return previewExistingEffect(deps, state, verdict);
+  if (source === undefined || neededNoWrite(commitContract, presentFromProbe(state, verdict).proof)) {
+    return previewExistingEffect(deps, state, verdict);
+  }
   return stagePreview(deps, services, input, previewRepeatEffect(state, verdict, source));
 }

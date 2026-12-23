@@ -3,6 +3,7 @@ import { createUcpathPendingRowFixtures } from "../../../support/helpers/ucpath-
 import assert from "node:assert/strict";
 import { describe,it } from "vitest";
 import {
+UcpathDeletePendingTerminations,
 ucpathPendingSweepIdempotencyKey
 } from "../../../../src/models/systems/ucpath/delete-pending-terminations.js";
 
@@ -26,6 +27,13 @@ const EMPTY_SET = {
 const SWEEP_TARGET = { emplId: EID, expectedName: NAME, observedSet: EMPTY_SET };
 
 describe("ucpath termination verdicts", () => {
+  it.each([["none", true], ["T002209631", false], ["T002209631,T002209999", false]])("clearing %s needs no write: %s", (selectedTransactionIds, expected) => {
+    const { completion } = UcpathDeletePendingTerminations.writeSafety;
+    const proof = completion.proofSchema.parse({ ...UcpathDeletePendingTerminations.example.cleared, selectedTransactionIds });
+    assert.ok(completion.noWriteNeeded);
+    assert.equal(completion.noWriteNeeded(proof), expected);
+  });
+
   it("keys a pending sweep by its exact machine-observed transaction set", () => {
     const first = {
       ...SWEEP_TARGET,

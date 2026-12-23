@@ -27,7 +27,7 @@ import { UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { FINALIZATION_JOB_SUMMARY_READ, FINALIZATION_NAME_SEARCH_OUTPUT } from "../../support/helpers/kuali-finalization-fixtures.js";
 import { KUALI_SEPARATION_FORM_TYPE } from "../../../src/models/ui/kuali-separation-document.js";
-import { COMPOSITION_ACTION_ID, COMPOSITION_DOCUMENT_NAME, COMPOSITION_LAST_DAY_WORKED, COMPOSITION_SEPARATION_DATE, COMPOSITION_DOCUMENT, COMPOSITION_EID, COMPOSITION_NOW, COMPOSITION_RECEIPT,
+import { COMPOSITION_ACTION_ID, COMPOSITION_DOCUMENT_NAME, COMPOSITION_LAST_DAY_WORKED, COMPOSITION_SEPARATION_DATE, COMPOSITION_DOCUMENT, COMPOSITION_EFFECTIVE_DATE, COMPOSITION_EID, COMPOSITION_NOW, COMPOSITION_RECEIPT,
   COMPOSITION_UCPATH_NAME } from "../../support/helpers/separations-composition-fixtures.js";
 
 const world = createReferenceCheckWriteWorld();
@@ -126,7 +126,7 @@ describe("Separations composition with a reference spreadsheet", () => {
   const OMIT_KRONOS = [{ step: "kronos-timecard", facts: { lastDayWorked: "06/12/2026", separationDate: "06/19/2026" } }];
 
   async function composition(options: Readonly<{ documentEid?: string; searchOutcome?: PersonOrgSearchPageOutcome; beforeKualiFinalization?: () => void;
-    loseTermination?: () => boolean }> = {}) {
+    loseTermination?: () => boolean; failStaging?: () => boolean }> = {}) {
     const clock = manualClock(new Date(COMPOSITION_NOW));
     const kuali = createKualiFakeWorld({ actionId: COMPOSITION_ACTION_ID, documentNumber: COMPOSITION_DOCUMENT, displayedEid: COMPOSITION_EID });
     kuali.separationForm = { formType: KUALI_SEPARATION_FORM_TYPE, employeeName: COMPOSITION_DOCUMENT_NAME, eid: options.documentEid ?? COMPOSITION_EID, employeeType: "Student",
@@ -149,7 +149,11 @@ describe("Separations composition with a reference spreadsheet", () => {
         const filing = createDeterministicUcpathSmartHrWorldDriver(ucpath, () => clock.now());
         const personScreens: readonly unknown[] = [UCPATH_PERSON_ORG_SEARCH_SCREEN, UCPATH_PERSON_ORG_DETAIL_SCREEN];
         const personStates: readonly unknown[] = [UCPATH_PERSON_ORG_SEARCH_READY, UCPATH_PERSON_ORG_DETAIL_READY];
-        return { ...person, scanTerminationTransactions: filing.scanTerminationTransactions, stageTermination: filing.stageTermination,
+        return { ...person, scanTerminationTransactions: filing.scanTerminationTransactions, 
+          stageTermination: (input: Parameters<typeof filing.stageTermination>[0]) => {
+            if (options.failStaging?.() === true) throw new Error("Synthetic UCPath outage");
+            return filing.stageTermination(input);
+          },
           stagePendingTerminationSweep: filing.stagePendingTerminationSweep,
           commit: async (id: never, capability: never) => {
             if (id !== UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON || options.loseTermination?.() !== true) return filing.commit(id, capability);
@@ -300,6 +304,45 @@ describe("Separations composition with a reference spreadsheet", () => {
       selectedStepKeys: separationsDescriptor.timeline.map(step => step.key).filter(key => !omissions.some(omitted => omitted.step === key)) });
     assert.ok(plan.warnings.some(warning => warning.nodeId === "file-termination"), JSON.stringify(plan.warnings));
   });
+
+  it.each([
+    { kind: "dry run", dryRun: true, commits: [], systems: [] },
+    { kind: "live run", dryRun: false, commits: ["commit:kuali.rrss-document.save-button", "commit:ucpath.smart-hr.save-and-submit-button"], systems: ["kuali", "ucpath"] },
+  ])("reruns a stopped $kind with no pending termination to clear without asking to confirm one", async ({ dryRun, commits, systems }) => {
+    let outage = true;
+    const c = await composition({ failStaging: () => outage });
+    const stopped = await c.execute(c.begin([], dryRun));
+    assert.ok(stopped.lifecycle.state === "terminal" && stopped.lifecycle.outcome === "failed", JSON.stringify(stopped.lifecycle));
+    assert.deepEqual(c.database.authority.failures.listByRun(stopped.envelope.runId).map(({ nodeId }) => nodeId), ["file-termination"]);
+    assert.deepEqual(c.commits(), []);
+    outage = false;
+    const selectedStepKeys = separationsDescriptor.timeline.map(step => step.key).filter(key => key !== "kronos-timecard");
+    const rerunSource = { runId: stopped.envelope.runId, expectedVersion: stopped.version, intent: "rerun" as const, selectedStepKeys };
+    assert.deepEqual(previewRerunWarnings(c.database.authority, separationsDescriptor, rerunSource).warnings, []);
+    const done = await c.execute(c.start({ documentNumber: COMPOSITION_DOCUMENT }, [], dryRun, { stepOmissions: OMIT_KRONOS, selectedStepKeys, rerunSource }));
+    assert.ok(done.lifecycle.state === "terminal" && done.lifecycle.outcome === "done",
+      JSON.stringify(c.database.authority.failures.listByRun(done.envelope.runId).map(({ nodeId, summary }) => ({ nodeId, summary }))));
+    assert.deepEqual(c.commits(), commits);
+    assert.deepEqual(c.writeIntents(done).map(intent => intent.system).sort(), systems);
+  });
+
+  it.each([{ kind: "dry run", dryRun: true }, { kind: "live run", dryRun: false }])(
+    "stops a $kind rerun when the termination was filed in UCPath after the first run", async ({ dryRun }) => {
+      let outage = true;
+      const c = await composition({ failStaging: () => outage });
+      const stopped = await c.execute(c.begin([], dryRun));
+      assert.ok(stopped.lifecycle.state === "terminal" && stopped.lifecycle.outcome === "failed", JSON.stringify(stopped.lifecycle));
+      outage = false;
+      c.ucpath.rows.push({ transactionId: "T009000002", emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Approved",
+        startDate: COMPOSITION_EFFECTIVE_DATE, displayedName: COMPOSITION_UCPATH_NAME });
+      c.ucpath.employmentRecords.push({ transactionId: "T009000002", emplRecord: "0" });
+      const selectedStepKeys = separationsDescriptor.timeline.map(step => step.key).filter(key => key !== "kronos-timecard");
+      const refused = await c.execute(c.start({ documentNumber: COMPOSITION_DOCUMENT }, [], dryRun, { stepOmissions: OMIT_KRONOS, selectedStepKeys,
+        rerunSource: { runId: stopped.envelope.runId, expectedVersion: stopped.version, intent: "rerun", selectedStepKeys } }));
+      assert.ok(refused.lifecycle.state === "terminal" && refused.lifecycle.outcome === "failed", JSON.stringify(refused.lifecycle));
+      assert.deepEqual(c.database.authority.failures.listByRun(refused.envelope.runId).map(({ nodeId }) => nodeId), ["file-termination"]);
+      assert.deepEqual(c.commits(), []);
+    });
 
   it("settles a saved Kuali finalization behind a committed UCPath termination", async () => {
     const c = await composition({ beforeKualiFinalization: () => {
