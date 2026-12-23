@@ -1,5 +1,5 @@
 import { Check, CircleAlert, TriangleAlert } from "lucide-react";
-import { useEffect, useRef, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Button, Spinner } from "../../ds/ui.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
@@ -26,8 +26,8 @@ function passedChecks(rows: readonly RunCheckRow[]) {
   return passed.size > named.length ? [...named, OTHER_CHECKS] : named;
 }
 
-function NamedMark({ name, children }: { name: string; children: ReactNode }) {
-  return <span role="img" aria-label={name} className="flex shrink-0">{children}</span>;
+function NamedMark({ id, name, children }: { id?: string; name: string; children: ReactNode }) {
+  return <span id={id} role="img" aria-label={name} className="flex shrink-0">{children}</span>;
 }
 
 function ResultMark({ verdict }: { verdict: RunCheckRow["verdict"] }) {
@@ -64,15 +64,15 @@ function CheckResults({ rows, onFix, onRecheck }: ChecksActions & { rows: readon
     {rows.filter(row => row.verdict !== "pass").map(item =>
       <RunListRow
         key={item.check}
-        title={<span data-run-check={item.check} tabIndex={-1} className="outline-none">{item.title}</span>}
+        title={<span data-run-check={item.check} tabIndex={-1} className="ds-focus">{item.title}</span>}
         description={item.description}
         wrapNote
       >
         <RowEnd item={item} onFix={onFix} onRecheck={onRecheck} />
       </RunListRow>)}
     {passedChecks(rows).map(({ check, passed }) =>
-      <RunListRow key={check} title={<span data-check-result={check} tabIndex={-1} className="outline-none">{passed}</span>}>
-        <NamedMark name="Passed"><ResultMark verdict="pass" /></NamedMark>
+      <RunListRow key={check} title={<span data-check-result={check} tabIndex={-1} aria-describedby={`${check}-passed`} className="ds-focus">{passed}</span>}>
+        <NamedMark id={`${check}-passed`} name="Passed"><ResultMark verdict="pass" /></NamedMark>
       </RunListRow>)}
   </>;
 }
@@ -85,31 +85,15 @@ function UnreadChecks({ message, onRecheck }: { message: string; onRecheck: Chec
   </div>;
 }
 
-function useFocusRecheckedRow(state: RunChecksState["state"]) {
-  const rechecked = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (state === "checking" || rechecked.current === undefined) return;
-    const row = `[data-run-check="${rechecked.current}"], [data-check-result="${rechecked.current}"], [data-check-result="other"]`;
-    if (document.activeElement?.matches(".launch-dialog")) document.querySelector<HTMLElement>(row)?.focus();
-    rechecked.current = undefined;
-  }, [state]);
-  return rechecked;
-}
-
-export function RunChecksStage({ checks, onFix, onRecheck }: { checks: RunChecksState; onFix: ChecksActions["onFix"]; onRecheck: (() => void) | null }) {
-  const rechecked = useFocusRecheckedRow(checks.state);
-  const recheck = onRecheck === null ? null : (check?: string) => {
-    rechecked.current = check;
-    onRecheck();
-  };
-  return <section aria-label="Checks" className="launch-section">
+export function RunChecksStage({ checks, onFix, onRecheck }: ChecksActions & { checks: RunChecksState }) {
+  return <section aria-label="Checks" className="launch-section last:-mb-3">
     <div className="launch-section-head"><h3>Checks</h3></div>
     <div role="status" className="sr-only">{checksStatus(checks)}</div>
     <RunList label="Check results" fullLines>
       {checks.state === "checking" && <PendingChecks />}
       {checks.state === "sample-read-only" && <RunListRow title="Not checked" dimmed />}
-      {checks.state === "unavailable" && <UnreadChecks message={checks.message} onRecheck={recheck} />}
-      {checks.state === "ready" && <CheckResults rows={checks.rows} onFix={onFix} onRecheck={recheck} />}
+      {checks.state === "unavailable" && <UnreadChecks message={checks.message} onRecheck={onRecheck} />}
+      {checks.state === "ready" && <CheckResults rows={checks.rows} onFix={onFix} onRecheck={onRecheck} />}
     </RunList>
   </section>;
 }
