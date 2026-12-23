@@ -307,11 +307,10 @@ it.each(["conflict", "unknown"] as const)("blocks filing when the second approve
     expect(saves).toEqual([OATH_TARGET.emplId]);
     expect(authority.runs.get(secondId)?.lifecycle).toMatchObject({ state: "terminal", outcome: "failed" });
     const { workflow, itemId, attempt } = second.envelope;
-    expect(authority.runCheckpoints.listByAttempt(workflow, itemId, "signature-profile", attempt)).toMatchObject([{
-      output: { value: { profile: { emplId: secondSigner.emplId, dates: [conflictingDate], observation: "persisted" } } },
-    }]);
-    expect(authority.failures.listByRun(secondId)).toMatchObject([{ nodeId: "signature-save", transient: false,
-      writeAuthorityReason: { code: "prewrite-probe-exception", evidence: { kind: "exception" } } }]);
+    expect(authority.runCheckpoints.listByAttempt(workflow, itemId, "signature-profile", attempt)).toEqual([]);
+    expect(authority.runCheckpoints.listByAttempt(workflow, itemId, "signature-save", attempt)).toEqual([]);
+    expect(authority.failures.listByRun(secondId)).toMatchObject([{ nodeId: "signature-profile", taskId: "ucpath/read-oath-profile",
+      code: "OATH_DATE_CONFLICT", transient: false }]);
     expect(authority.runs.get(id)?.lifecycle).toMatchObject({ state: "terminal", outcome: "failed" });
     expect(authority.failures.listByRun(id)).toMatchObject([{ nodeId: "read-signers", code: "OATH_SIGNERS_UNVERIFIED" }]);
     expect(authority.writeIntents.listByRun(secondId)).toEqual([]);

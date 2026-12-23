@@ -278,16 +278,18 @@ it.each(["unknown", "found", "mismatched"] as const)("preserves the original inq
 });
 
 it.each([
-  ["Saved", "applied"],
-  ["resolve-write-absent", "rejected"],
-  ["fail-read-back", "applied"],
-] as const)("answers a parked inquiry with %s without submitting again", async (answer, state) => {
+  ["Saved", "applied", undefined],
+  ["resolve-write-absent", "rejected", { reason: "none-eligible" }],
+  ["fail-read-back", "applied", { reason: "none-eligible", cancellationSettled: true }],
+] as const)("answers a parked inquiry with %s without submitting again", async (answer, state, refusal) => {
   const f = await run("lost");
   const { database, clock, root } = f.fixture;
   assert.ok(f.run?.lifecycle.state === "parked-write");
   const response = requestOathResolution({ database, clock, parked: f.run, descriptor: root.descriptor }, answer);
   expect(response.state).toBe(state);
-  await f.fixture.canonical.execute(f.run, new AbortController().signal);
+  const worker = f.fixture.canonical.execute(f.run, new AbortController().signal);
+  if (refusal === undefined) await worker;
+  else await expect(worker).rejects.toMatchObject({ cause: { message: JSON.stringify({ state: "refused", refusal }) } });
   expect(f.events.filter(event => event === "submit")).toHaveLength(1);
   expect(database.authority.writeIntents.listByRun(f.run.envelope.runId)).toMatchObject([{ status: "parked", generation: 1 }]);
   const settled = database.authority.runs.get(f.run.envelope.runId);
@@ -309,7 +311,7 @@ it("refuses to reuse a committed inquiry for the same PDF under a different file
   const [original] = intents;
   assert.ok(original?.status === "committed" && "workbookReferences" in fixture && fixture.workbookReferences);
   const input = OathUploadInputSchema.parse(parentRun.input.parsed.value);
-  const next = canonical.start(root.descriptor, { ...input, fileName: "Renamed.pdf" },
+  const next = canonical.start(root.descriptor, { ...input, roster: null, fileName: "Renamed.pdf" },
     { dryRun: false, workbookReferences: fixture.workbookReferences });
   const signal = new AbortController().signal;
   const { runId } = next.envelope;

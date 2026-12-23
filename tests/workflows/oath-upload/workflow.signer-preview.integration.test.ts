@@ -5,7 +5,7 @@ import { workflowModuleOf } from "../../../src/backend/app/registries/workflow-r
 import { deriveTerminalFailureDigest, readRunPreviewResult, RunDelegatedDryRunPreviewResultSchema, terminalEvidenceResult } from "../../../src/models/run/result.js";
 import { CrmOathWitnessSchema, type CrmReadOathWitness } from "../../../src/models/systems/crm/read-oath-witness.js";
 import { OathProfileSchema } from "../../../src/models/systems/ucpath/oath-signature.js";
-import { UcpathSaveOathSignature } from "../../../src/models/systems/ucpath/save-oath-signature.js";
+import { UcpathReadOathProfile } from "../../../src/models/systems/ucpath/read-oath-profile.js";
 import { CRM_ONBOARDING_DISPLAYED_EID, CrmSubjectBindingSchema } from "../../../src/models/ui/crm-onboarding.js";
 import type { UcpathStoreDriver } from "../../../src/models/ui/ucpath-driver.js";
 import { UCPATH_OATH_DISPLAYED_EID } from "../../../src/models/ui/ucpath-oath-signature.js";
@@ -158,10 +158,9 @@ function expectConflicts(f: Fixture, conflicts: readonly string[]) {
     const { runId, workflow, itemId, attempt } = run.envelope;
     const failures = f.authority.failures.listByRun(runId);
     if (conflicts.includes(emplId)) {
-      const checkpoints = f.authority.runCheckpoints.listByAttempt(workflow, itemId, "signature-profile", attempt);
-      expect(checkpoints).toMatchObject([{ output: { value: { profile: { emplId, observation: "persisted", dates: [conflictingDate] } } } }]);
-      expect(failures).toMatchObject([{ nodeId: "signature-save", taskId: UcpathSaveOathSignature.id, transient: false,
-        writeAuthorityReason: { code: "preview-probe-exception", evidence: { kind: "exception" } } }]);
+      expect(failures).toMatchObject([{ nodeId: "signature-profile", taskId: UcpathReadOathProfile.id, code: "OATH_DATE_CONFLICT", transient: false }]);
+      expect(f.authority.runCheckpoints.listByAttempt(workflow, itemId, "signature-profile", attempt)).toEqual([]);
+      expect(f.authority.runCheckpoints.listByAttempt(workflow, itemId, "signature-save", attempt)).toEqual([]);
     } else {
       expect(failures).toEqual([]);
     }
