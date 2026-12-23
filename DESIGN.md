@@ -101,13 +101,14 @@ development checkout, run `npm run web` and open `/kit.html` at the Vite address
 ## Colors
 
 - The palette is the `--ui-*` values in `ds/theme/dashboard-theme.css`, once per theme. They are also
-  Tailwind utilities (`bg-ui-panel`, `text-ui-secondary`, `border-ui-stroke`). No other file holds a colour.
+  Tailwind utilities (`bg-ui-panel`, `text-ui-secondary`, `border-ui-stroke`). The other theme files
+  hold no colour of their own beyond the two sheet inks in `ds/theme/tokens.css`.
 - There are five surfaces. The page is `ui-canvas`; a panel, card, table or list is `ui-panel`; a dialog,
   menu, popover, hover label or toast is `ui-raised`; a field, soft button, table head, well or hovered
-  row is `ui-fill`; the chosen row or tab, and a hovered control, is `ui-selected`.
+  row is `ui-fill`; the chosen row or segment, and a hovered filled control, is `ui-selected`.
 - There are two lines: `ui-stroke` for every hairline and `ui-stroke-control` for the edge of a field.
 - `ui-info` is the one blue: the main button, a switch that is on, links, focus and Fill values.
-- A tag, status mark or notice is its hue on a light tint of that hue, never a solid fill, so a run's state
+- A tag or status mark is its hue on a light tint of that hue, never a solid fill, so a run's state
   is one colour on every screen.
 - No text is paler than `ui-muted`.
 - A main button that is off is flat grey (`--ds-button-off-bg`), not a faded blue.
@@ -126,7 +127,7 @@ is a cut: `data-demo-theme-switching` zeroes every duration for the swap (`ds/th
 | `ui-panel` | Panels, cards, tables and lists | `#ffffff` | `#18181b` |
 | `ui-raised` | Dialogs, menus, popovers, hover labels and toasts | `#ffffff` | `#212125` |
 | `ui-fill` | Fields, soft buttons, table heads, wells and row hover | `#efeff2` | `#212125` |
-| `ui-selected` | The chosen row or tab, and hover on a filled control | `#e6e6ea` | `#2a2a2f` |
+| `ui-selected` | The chosen row or segment, and hover on a filled control | `#e6e6ea` | `#2a2a2f` |
 | `ui-stroke` | Every hairline | `#e1e1e5` | `#2a2a2f` |
 | `ui-stroke-control` | The edge of a field and a switch that is off | `#86868c` | `#74747d` |
 | `ui-primary` | Main text | `#1b1b1b` | `#e3e4e6` |
@@ -272,11 +273,12 @@ One job has one part. Use it before drawing anything new.
 | Command that removes | `Button variant="danger"` | Red on its tint |
 | Fact on a row | `Chip` | `ui-fill` |
 | Run status | `StatusPill` | Its hue on its tint |
-| Something failed or needs care | `FailureNotice`, `Banner` | Its hue on its tint |
+| Something failed or needs care | `FailureNotice`, `Banner` | No fill; `ui-primary` text, and only the icon of a `Banner` takes a hue |
 | Nothing to show | `EmptyState` | The panel |
 | Something just finished | `useToasts` | `ui-raised` |
 | Name of an icon | `Tooltip` | `ui-raised` |
-| Views of one thing | `Tabs`, `SegmentedChoice` | Chosen `ui-selected` |
+| Views of one thing | `Tabs` | No fill; the chosen one has a `ui-info` underline and semibold text |
+| One of a few choices | `SegmentedChoice` | Chosen `ui-selected` |
 
 ### Status
 

@@ -45,7 +45,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({ rail, profile, settin
   const notificationRail = useNotificationRailModel({ open, onAlert, setOpen, onOpenNotification, scope: notificationScope, served: inbox });
   const start = useShortcutPreferences().bindings.start[0];
   const [collapsed, setCollapsed] = useRailCollapsed();
-  return <aside aria-label="Workspace" className="workspace-rail ui-theme-scope" data-settings-open={settingsOpen} data-collapsed={collapsed || undefined}>
+  return <aside aria-label="Workspace" className="workspace-rail" data-settings-open={settingsOpen} data-collapsed={collapsed || undefined}>
     <header className="workspace-rail-header">
       <h2 className={dsText.brand}>Relay</h2>
       <div className="workspace-rail-actions">

@@ -38,7 +38,7 @@ function PopoverScene({ state: initialState, show: initial = "all", open = true,
   const keep = (kept: (item: NotificationItem) => boolean) => setState(current => current.state === "ready" ? { ...current, items: current.items.filter(kept) } : current);
   const emptyPanel = (title: string, description?: string) => <Panel className="min-h-0 flex-1"><PanelBody className="grid place-items-center p-[var(--ds-space-page)]"><EmptyState title={title} description={description} /></PanelBody></Panel>;
   return <StoryFrame>
-    <aside aria-label="Workspace" className="workspace-rail ui-theme-scope" data-collapsed={collapsed || undefined}><header className="workspace-rail-header"><h2 className={dsText.brand}>Relay</h2><div className="workspace-rail-actions">
+    <aside aria-label="Workspace" className="workspace-rail" data-collapsed={collapsed || undefined}><header className="workspace-rail-header"><h2 className={dsText.brand}>Relay</h2><div className="workspace-rail-actions">
       <IconButton variant="ghost" size="sm" label="Collapse sidebar" title="" icon={<PanelLeft aria-hidden className="size-4" />} />
       <NotificationsPopover state={state} view={{ open, onOpenChange: noop, show, onShow: setShow }} {...(notice === undefined ? {} : { notice })}
         {...(openError === undefined ? {} : { openError: { message: openError, revision: 0 } })}

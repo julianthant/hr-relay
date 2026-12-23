@@ -125,7 +125,7 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, trailingConte
     download: name => downloadLog(visual, name),
   };
   const ctx: FeedContext = [id, visual.length, windowed, scroll, search, timeNote, afterStep, onDecision, onCancelRun];
-  return <ServedDraftsContext.Provider value={drafts}><div className={cn("ui-theme-scope flex min-h-0 min-w-0 flex-1 flex-col bg-ui-panel font-ui text-body text-ui-primary")}>
+  return <ServedDraftsContext.Provider value={drafts}><div className={cn("flex min-h-0 min-w-0 flex-1 flex-col bg-ui-panel font-ui text-body text-ui-primary")}>
     {navigation?.(scroll.jump, tools)}
     <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col")}>
     {!scroll.atEnd && visual.length > 0 && <div className="order-last flex flex-none justify-center border-t border-ui-stroke px-4 py-1.5">

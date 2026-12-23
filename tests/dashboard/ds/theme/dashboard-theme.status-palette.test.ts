@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe,it } from "vitest";
 
-const THEME = resolve(import.meta.dirname, "../../../../src/dashboard/ds/theme");
+const DASHBOARD = resolve(import.meta.dirname, "../../../../src/dashboard");
+const THEME = resolve(DASHBOARD, "ds/theme");
 const tokens = readFileSync(resolve(THEME, "tokens.css"), "utf8");
 const theme = readFileSync(resolve(THEME, "dashboard-theme.css"), "utf8");
 
@@ -38,6 +39,26 @@ function named(colors: Record<string, string>, name: string): string {
   return color;
 }
 
+function tint(opener: string): number {
+  const share = /--ui-tint:\s*(\d+(?:\.\d+)?)%;/u.exec(block(theme, opener))?.[1];
+  assert.ok(share, `${opener} sets no --ui-tint`);
+  return Number(share) / 100;
+}
+
+function paint(colors: Record<string, string>, name: string): string {
+  const own = name.startsWith("ui-") ? colors[name.slice(3)] : undefined;
+  if (own) return own;
+  const next = new RegExp(`--${name}: var\\(--([a-z0-9-]+)\\);`, "u").exec(tokens)?.[1];
+  assert.ok(next, `--${name} has no colour`);
+  return paint(colors, next);
+}
+
+function fill(file: string, rule: RegExp): string {
+  const name = rule.exec(readFileSync(resolve(DASHBOARD, file), "utf8"))?.[1];
+  assert.ok(name, `${file} has no fill at ${String(rule)}`);
+  return name;
+}
+
 function mix(hue: string, surface: string, share: number): string {
   const channels = [1, 3, 5].map((i) => {
     const front = Number.parseInt(hue.slice(i, i + 2), 16);
@@ -53,9 +74,36 @@ const RAISED = "[data-demo-theme=\"dark\"] :is(";
 const TEXT = ["primary", "secondary", "muted", "info", "positive", "warning", "danger"];
 const SURFACES = ["canvas", "panel", "raised", "fill", "selected"];
 const STANDS = [
-  { mode: "light page", colors: ui(theme, LIGHT), tint: 0.1 },
-  { mode: "dark page", colors: ui(theme, DARK), tint: 0.14 },
-  { mode: "dark dialog or menu", colors: { ...ui(theme, DARK), ...ui(theme, RAISED) }, tint: 0.14 },
+  { mode: "light page", colors: ui(theme, LIGHT), tint: tint(LIGHT) },
+  { mode: "dark page", colors: ui(theme, DARK), tint: tint(DARK) },
+  { mode: "dark dialog or menu", colors: { ...ui(theme, DARK), ...ui(theme, RAISED) }, tint: tint(DARK) },
+];
+
+const HOVERS = [
+  {
+    control: "Change beside a folder path",
+    file: "surfaces/shell/permanent-shell.css",
+    rest: /\.ds-path-control > button \{[^}]*background: var\(--([a-z0-9-]+)\)/u,
+    hover: /\.ds-path-control > button:hover \{ background: var\(--([a-z0-9-]+)\)/u,
+  },
+  {
+    control: "the Assistant launcher",
+    file: "surfaces/shell/assistant-launcher.css",
+    rest: /\.assistant-launcher \{[^}]*background: var\(--([a-z0-9-]+)\)/u,
+    hover: /\.assistant-launcher:hover \{ background: var\(--([a-z0-9-]+)\)/u,
+  },
+  {
+    control: "plus and minus in Add workers",
+    file: "surfaces/sessions/add-workers.tsx",
+    rest: /border-ui-stroke-control bg-(ui-[a-z-]+)/u,
+    hover: /const STEP_BUTTON = "[^"]* hover:bg-(ui-[a-z-]+)/u,
+  },
+  {
+    control: "the calendar button in a date field",
+    file: "ds/theme/tokens.css",
+    rest: /\.ds-date-picker \{[^}]*--field: var\(--([a-z0-9-]+)\)/u,
+    hover: /\.date-picker__trigger:hover \{ background: var\(--([a-z0-9-]+)\)/u,
+  },
 ];
 
 describe("dashboard status palette", () => {
@@ -100,6 +148,13 @@ describe("dashboard status palette", () => {
     for (const surface of ["canvas", "panel", "fill"]) {
       const ratio = contrast(named(colors, "stroke-control"), named(colors, surface));
       assert.ok(ratio >= 3, `ui-stroke-control on ui-${surface} is ${ratio.toFixed(2)}:1`);
+    }
+  });
+
+  it.each(HOVERS)("changes the fill of $control on hover", ({ file, rest, hover }) => {
+    const [resting, hovered] = [fill(file, rest), fill(file, hover)];
+    for (const { mode, colors } of STANDS) {
+      assert.notEqual(paint(colors, hovered), paint(colors, resting), `${mode}: ${hovered} looks like ${resting}`);
     }
   });
 

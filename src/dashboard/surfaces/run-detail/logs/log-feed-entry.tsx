@@ -35,7 +35,7 @@ function decisionEntry(entry: EntryOf<"decision">, timeInStep: boolean, onDecisi
 
 function fieldsEntry(entry: EntryOf<"fields">) {
   const framed = entry.title !== undefined || entry.result !== undefined;
-  return <PageCard className="[--ds-surface-1:var(--ui-table)]" title={entry.title} bare={!framed}>
+  return <PageCard className="[--ds-surface-1:var(--ui-fill)]" title={entry.title} bare={!framed}>
     <FieldRows padded={framed}>
       {entry.fields.map(field => <FieldRow key={field.id} kind={field.kind} label={field.label} value={field.value} unread={field.unread} mark={field.mark} />)}
     </FieldRows>

@@ -15,7 +15,7 @@ name is also a Tailwind utility, such as `bg-ui-panel`, `text-ui-secondary` or `
 | `ui-panel` | Panels, cards, tables and lists | `#ffffff` | `#18181b` |
 | `ui-raised` | Dialogs, menus, popovers, hover labels and toasts | `#ffffff` | `#212125` |
 | `ui-fill` | Fields, soft buttons, table heads, wells and row hover | `#efeff2` | `#212125` |
-| `ui-selected` | The chosen row or tab, and hover on a filled control | `#e6e6ea` | `#2a2a2f` |
+| `ui-selected` | The chosen row or segment, and hover on a filled control | `#e6e6ea` | `#2a2a2f` |
 | `ui-stroke` | Every hairline | `#e1e1e5` | `#2a2a2f` |
 | `ui-stroke-control` | The edge of a field and a switch that is off | `#86868c` | `#74747d` |
 | `ui-primary` | Main text | `#1b1b1b` | `#e3e4e6` |
@@ -30,9 +30,12 @@ A dialog, menu, popover, hover label or toast stands on `ui-raised`. In the dark
 move one step up: `ui-panel` is `#212125`, `ui-fill` is `#2a2a2f`, `ui-selected` and `ui-stroke` are
 `#333339`. A part therefore uses the same names on a page and in a dialog.
 
-A tag, a status mark or a notice takes its hue as text and the matching `--ui-tint-*` as fill: 10% of the
-hue in the light theme and 14% in the dark theme, mixed into the panel. `ui-table`, `ui-field` and
-`ui-hover` are older names for `ui-panel` and `ui-fill`. Do not use them in new code.
+A tag or a status mark takes its hue as text and the matching `--ui-tint-*` as fill: 10% of the
+hue in the light theme and 14% in the dark theme, mixed into the panel. A control that rests on `ui-fill`
+hovers to `ui-selected`.
+
+Three older names remain. `ui-table` is `ui-panel` and exists only as a utility, such as `bg-ui-table`.
+`ui-field` and `ui-hover` are `ui-fill`. Do not use them in new code.
 
 Contrast of each text colour (WCAG ratio, at least 4.5). The page columns read canvas / panel / fill /
 selected; the dialog column reads panel / fill / selected.

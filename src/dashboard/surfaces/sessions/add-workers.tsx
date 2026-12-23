@@ -89,7 +89,7 @@ export function AddWorkers({ data, workflows, operations = {}, onAdd, onAdded }:
   };
   return <Dialog open={addOpen && firstScreenRevealed} onOpenChange={setAddOpen}>
     <AddTrigger addOff={addWorkersBlocked(data, workflows)} addLocked={addLocked} triggerRef={addTriggerRef} />
-    <DialogContent title="Add workers" className="ui-theme-scope overflow-visible bg-ui-panel font-ui text-ui-primary [--ds-control-bg:var(--ui-field)] [--ds-control-bg-hover:var(--ui-hover)] [--ds-control-fg:var(--ui-primary)] [--ds-border-strong:var(--ui-stroke-control)] [--ds-focus-ring:var(--ui-info)]" size="sm">
+    <DialogContent title="Add workers" className="overflow-visible bg-ui-panel font-ui text-ui-primary [--ds-control-bg:var(--ui-field)] [--ds-control-bg-hover:var(--ui-hover)] [--ds-control-fg:var(--ui-primary)] [--ds-border-strong:var(--ui-stroke-control)] [--ds-focus-ring:var(--ui-info)]" size="sm">
       <DialogBody><div className="grid grid-cols-[1fr_auto] items-end gap-3 [--ds-row-control-h:var(--ds-h-lg)]">
         <Field label="Workflow" className="gap-[var(--ds-space-cozy)]!"><Select value={selectedWorkflowId} onChange={event => setWorkflow(event.target.value)}>
           {workflows.map(item => <option key={item.id} value={item.id}>{item.label} · {workersNow(data, item.id)} now</option>)}
