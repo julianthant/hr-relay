@@ -284,6 +284,17 @@ const BROKEN_PROOFS = [
 ] as const;
 
 describe("a damaged Mark as failed audit", () => {
+  it("refuses to reopen the store when a paused run has a damaged Mark as failed audit", async () => {
+    const { harness, events } = await recordedEnding();
+    pauseForClose(harness);
+    const answer = parkedIntent(harness.database);
+    assert.ok(answer.status === "parked" && answer.recheck !== undefined);
+    BROKEN_PROOFS[0][1](harness, answer.recheck.commandId);
+
+    assert.throws(() => harness.restart(), /parked-write-resolution-audit-result-mismatch/u);
+    assert.deepEqual(harness.world.events, events);
+  });
+
   it("holds and reports only the damaged run while resuming another shutdown pause", async () => {
     const { harness, events } = await recordedEnding();
     const { database, clock } = harness;
