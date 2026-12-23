@@ -6,6 +6,11 @@ export const AssistantAccessModeSchema = z.enum(["subscription", "api-key"]);
 export const AssistantAccessViewSchema = z.strictObject({ mode: AssistantAccessModeSchema, apiKeyAvailable: z.boolean() });
 export const AssistantAccessChangeSchema = z.strictObject({ mode: AssistantAccessModeSchema, expectedMode: AssistantAccessModeSchema });
 export type AssistantAccessView = z.infer<typeof AssistantAccessViewSchema>;
+export const AssistantKeyChangeSchema = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("save"), key: z.string().trim().min(1).max(4096) }),
+  z.strictObject({ action: z.literal("remove") }),
+]);
+export type AssistantKeyChange = z.infer<typeof AssistantKeyChangeSchema>;
 
 export const ChatGptAccountCodeSchema = ErrorCatalogCodeSchema.refine(code => code.startsWith("CHATGPT_"));
 const FailureSchema = z.strictObject({ code: ChatGptAccountCodeSchema, message: z.string() })
