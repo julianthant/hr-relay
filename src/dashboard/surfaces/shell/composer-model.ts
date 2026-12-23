@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from '
 import type { AssistantFile } from './assistant-panel-model.js';
 import type { PersonPreferences } from '../../../models/config/person-preferences.js';
 import { worksheetCapture } from '../../state/worksheet-capture.js';
+import { usePersonPreferences } from '../../lib/person-preferences.js';
 import type { AssistantApprovalMode, AssistantModelPreferenceView, AssistantWorksheetScope } from '../../../models/dashboard/assistant.js';
 import type { AssistantModelPreference } from '../../../models/config/assistant-model-preference.js';
 
@@ -82,6 +83,11 @@ function useDraftMount(draft: ComposerDraftPort | undefined, setText: (text: str
     };
   }, [draft, setText, setFiles]);
   return mounted;
+}
+
+export function useFullAccessAllowed(): boolean {
+  const { value, state } = usePersonPreferences();
+  return value.assistantFullAccess && (state === 'ready' || state === 'saving');
 }
 
 type ComposerInput = {

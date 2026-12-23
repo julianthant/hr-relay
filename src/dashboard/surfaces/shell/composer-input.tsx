@@ -4,7 +4,7 @@ import { ArrowUp, ChevronDown, Hand, Paperclip, Mic, Table, Plus, ShieldAlert, S
 import { Skeleton, InputGroup, InputGroupTextarea, InputGroupAddon, InputGroupButton, DropdownMenu, DropdownMenuTrigger,
   DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuItem, DropdownMenuRadioGroup,
   DropdownMenuRadioItem, DropdownMenuSeparator } from '../../ds/ui.js';
-import { ASSISTANT_APPROVALS, ASSISTANT_MODEL, composerEnterAction, useAttachments, useComposer, usePickedModel, type ComposerMenu, type ComposerValue, type ComposerDraftPort } from './composer-model.js';
+import { ASSISTANT_APPROVALS, ASSISTANT_MODEL, composerEnterAction, useAttachments, useComposer, useFullAccessAllowed, usePickedModel, type ComposerMenu, type ComposerValue, type ComposerDraftPort } from './composer-model.js';
 import { readAssistantAttachment, type AssistantFile, type AssistantPorts } from './assistant-panel-model.js';
 import { useAssistantModelChoice } from './assistant-approval-model.js';
 import { ChatNotice } from './assistant-thread.js';
@@ -65,8 +65,8 @@ type QueuedEditorProps = {
 };
 const settlesAtOnce = () => false;
 const leftQueue = (files: readonly string[]) => files.length === 0
-  ? 'The original already left the queue. This sends a new message.'
-  : `The original already left the queue with ${files.join(', ')}. This sends a new message without files.`;
+  ? 'Original already left the queue.'
+  : `Original already left the queue. ${files.join(', ')} ${files.length === 1 ? 'is' : 'are'} not attached.`;
 
 export function QueuedMessageEditor({ edit: { item, queued }, disabled, onEdit, onSend, onCancel, children }: QueuedEditorProps) {
   const { sendShortcut } = usePersonPreferences().value;
@@ -93,9 +93,8 @@ export function QueuedMessageEditor({ edit: { item, queued }, disabled, onEdit, 
 export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, preview = true, children,
   draft: { port, initialText = '', initialApproval, onEdit } = NO_DRAFT, model: { loading: modelLoading, preference: modelPreference, accountNoticeShown } = NO_MODEL,
   submission: { onStop, sending, sendDisabled, settlementKey, awaitsReply } = NO_SUBMISSION }: ComposerInputProps) {
-  const preferences = usePersonPreferences();
-  const { sendShortcut, assistantFullAccess } = preferences.value;
-  const fullAccessAllowed = assistantFullAccess && (preferences.state === 'ready' || preferences.state === 'saving');
+  const { sendShortcut } = usePersonPreferences().value;
+  const fullAccessAllowed = useFullAccessAllowed();
   const composer = useComposer({ onSend, initialText, initialApproval, draft: port, settlementKey, awaitsReply, fullAccessAllowed });
   const { text, files, effort, textarea, fileInput, approvalMode } = composer;
   const id = useId();

@@ -39,12 +39,12 @@ function memoryDraft(initial: ComposerDraft) {
   };
 }
 
-const FULL_ACCESS = createPersonPreferences('preview', { ...NEUTRAL_PERSON_PREFERENCES, assistantFullAccess: true });
-
 async function mountQueue(historyNotice?: string) {
   const editQueued = vi.fn(async (_messageId: string, _message: string) => {});
   const removeQueued = vi.fn(async (_messageId: string) => {});
   const enqueue = vi.fn(async (_message: string) => {});
+  const preferences = createPersonPreferences('preview', { ...NEUTRAL_PERSON_PREFERENCES, assistantFullAccess: true });
+  const allowFullAccess = (enabled: boolean) => act(async () => { await preferences.change({ 'preferences.assistantFullAccess': { set: enabled } }); });
   const draft = memoryDraft({ text: 'Not sent yet', files: [] });
   function Harness({ items }: { items: AssistantTurnQueue['items'] }) {
     const served = useAssistantController(client, 'profile', { shellMounted: false });
@@ -58,7 +58,7 @@ async function mountQueue(historyNotice?: string) {
   const mounted = createRoot(host);
   root = mounted;
   const show = (items: AssistantTurnQueue['items']) => act(async () => {
-    mounted.render(createElement(PersonPreferencesContext.Provider, { value: FULL_ACCESS }, createElement(TooltipProvider, null, createElement(Harness, { items }))));
+    mounted.render(createElement(PersonPreferencesContext.Provider, { value: preferences }, createElement(TooltipProvider, null, createElement(Harness, { items }))));
   });
   await show([FIRST, SECOND]);
   const press = (label: string, index = 0) => act(async () => {
@@ -75,7 +75,14 @@ async function mountQueue(historyNotice?: string) {
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
   });
   const rows = () => [...host.querySelectorAll('[data-assistant-queued] li')].map(row => row.textContent);
-  return { host, show, press, type, rows, editQueued, removeQueued, enqueue, box: () => host.querySelector('textarea') };
+  const pickFullAccess = async () => {
+    await press('Ask before every action');
+    const choice = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(item => item.textContent?.startsWith('Full access'));
+    assert.ok(choice);
+    await act(async () => choice.click());
+    assert.ok(host.querySelector('button[aria-label="Full access"]'));
+  };
+  return { host, show, press, type, rows, pickFullAccess, allowFullAccess, editQueued, removeQueued, enqueue, box: () => host.querySelector('textarea') };
 }
 
 it('lists queued messages in sending order between the notice and the composer, without files', async () => {
@@ -116,13 +123,22 @@ it('leaves the queued message unchanged when editing is cancelled', async () => 
 
 it.each(['Save message', 'Cancel'])('keeps the approval choice of the box after an edit: %s', async finish => {
   const panel = await mountQueue();
-  await panel.press('Ask before every action');
-  const choice = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(item => item.textContent?.startsWith('Full access'));
-  assert.ok(choice);
-  await act(async () => choice.click());
+  await panel.pickFullAccess();
   await panel.press('Edit');
   await panel.press(finish);
   assert.ok(panel.host.querySelector('button[aria-label="Full access"]'));
+});
+
+it.each(['Save message', 'Cancel', 'original sent'])('asks again after an edit when Full access was withdrawn meanwhile: %s', async finish => {
+  const panel = await mountQueue();
+  await panel.pickFullAccess();
+  await panel.press('Edit');
+  await panel.allowFullAccess(false);
+  await panel.allowFullAccess(true);
+  if (finish === 'original sent') await panel.show([SECOND]);
+  else await panel.press(finish);
+  assert.ok(panel.host.querySelector('button[aria-label="Ask before every action"]'));
+  assert.equal(panel.host.querySelector('button[aria-label="Full access"]'), null);
 });
 
 it('says the original left with its files and sends changed text as a new message', async () => {
@@ -131,7 +147,7 @@ it('says the original left with its files and sends changed text as a new messag
   await panel.type('Show me the closed requests.');
   await panel.show([FIRST]);
   assert.equal(panel.box()?.value, 'Show me the closed requests.');
-  assert.equal(panel.host.querySelector('.hub-queue-left')?.textContent, 'The original already left the queue with requests.pdf. This sends a new message without files.');
+  assert.equal(panel.host.querySelector('.hub-queue-left')?.textContent, 'Original already left the queue. requests.pdf is not attached.');
   await panel.press('Send message');
   assert.equal(panel.editQueued.mock.calls.length, 0);
   assert.equal(panel.enqueue.mock.calls[0]?.[0], 'Show me the closed requests.');

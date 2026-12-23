@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { AssistantApprovalMode, AssistantTurnQueue } from "../../../models/dashboard/assistant.js";
-import type { ComposerValue } from "./composer-model.js";
+import { useFullAccessAllowed, type ComposerValue } from "./composer-model.js";
 
 type Item = AssistantTurnQueue["items"][number];
 export type QueueEdit = Readonly<{ item: Item; queued: boolean }>;
@@ -9,6 +9,8 @@ type Held = Readonly<{ chat: string; item: Item; text: string; boxApproval: Assi
 
 export function useQueueEdit(chat: string, items: readonly Item[], { save, send }: Ports) {
   const [last, setLast] = useState<Held>();
+  const fullAccessAllowed = useFullAccessAllowed();
+  if (!fullAccessAllowed && last?.boxApproval === "full-access") setLast({ ...last, boxApproval: "ask" });
   const held = last?.chat === chat ? last : undefined;
   const open = held?.ended === false ? held : undefined;
   const queued = open !== undefined && items.some(({ messageId }) => messageId === open.item.messageId);
