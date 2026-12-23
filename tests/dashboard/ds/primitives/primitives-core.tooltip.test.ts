@@ -48,6 +48,20 @@ describe("the hover label", () => {
     assert.equal(label(), undefined);
   });
 
+  it("waits the full delay again some time after a key closed the last label", async () => {
+    await draw();
+    await move(button("Settings"), "mouse");
+    await wait(520);
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift" })); });
+    await act(async () => { button("Settings").dispatchEvent(new MouseEvent("pointerout", { bubbles: true, relatedTarget: document.body })); });
+    await wait(400);
+    await move(button("Settings"), "mouse");
+    await wait(480);
+    assert.equal(label(), undefined);
+    await wait(40);
+    assert.equal(label(), "Settings");
+  });
+
   it("stays away for touch", async () => {
     await draw();
     await move(button("Settings"), "touch");

@@ -42,11 +42,14 @@ export function Tooltip({ content, side = "bottom", align, collisionBoundary, op
   const trigger = useRef<HTMLButtonElement>(null);
   const [shown, setShown] = useTooltipOpen();
   const empty = content === undefined || content === "";
+  const refuse = (event: { preventDefault: () => void }) => {
+    if (empty || (whenCut && !isCutOff(trigger.current))) event.preventDefault();
+  };
   return (
     <TooltipProvider>
-      <TooltipPrimitive.Root open={!empty && (open ?? shown)} onOpenChange={next => setShown(next && (!whenCut || isCutOff(trigger.current)))}>
+      <TooltipPrimitive.Root open={!empty && (open ?? shown)} onOpenChange={setShown}>
         <TooltipPrimitive.Trigger ref={trigger} asChild data-hover-label={typeof content === "string" && !empty ? content : undefined}
-          onFocus={event => { if (!event.target.matches(":focus-visible")) event.preventDefault(); }}>
+          onPointerMove={refuse} onFocus={event => { if (!event.target.matches(":focus-visible")) event.preventDefault(); else refuse(event); }}>
           {children}
         </TooltipPrimitive.Trigger>
         <TooltipPrimitive.Portal>

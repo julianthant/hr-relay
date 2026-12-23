@@ -274,6 +274,17 @@ Compose the primitives exported by `ds/ui.tsx`. Change a shared variant at its o
 - The queue bands are Needs you, Active, Queued and Finished today; waiting, parked and failed runs
   sit under Needs you (`surfaces/queue/queue-model.ts`).
 
+### Pointer and hover labels
+
+- One rule in `ds/theme/tokens.css` sets the pointer: the hand on every link, button, row, menu item, tab, summary, switch and
+  label, the text cursor in text fields, the arrow everywhere else and on anything off. Do not add `cursor-*` classes to those elements.
+- `Tooltip` is the only hover label; no native `title`. It opens after 500 ms, at once along neighbours and on keyboard focus,
+  fades in over 140 ms, and goes at once on a click, a key or a scroll. Touch never opens it and reduced motion drops the fade.
+- It sits below its control, above when there is no room. Only the workflow rail uses `side="right"`.
+- Three things get a label: an icon without words (`IconButton` does it from `label`), a text that is cut off (`whenCut`, only
+  while it is), and a reason that shows nowhere else (`variant="wrap"`). Close, Dismiss, Clear search and previous and next
+  arrows get none: pass `title=""`; the accessible name stays.
+
 ### Dialogs
 
 Action rows keep the title and any one-line description at the left and the action vertically

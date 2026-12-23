@@ -58,7 +58,7 @@ export function useTooltipOpen(): readonly [boolean, (open: boolean) => void] {
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (!open) return;
-    const close = () => setOpen(false);
+    const close = () => document.dispatchEvent(new CustomEvent("tooltip.open"));
     window.addEventListener("keydown", close, true);
     return () => window.removeEventListener("keydown", close, true);
   }, [open]);

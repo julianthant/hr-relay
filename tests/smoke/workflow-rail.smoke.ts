@@ -23,5 +23,14 @@ for (const viewport of DESKTOP_VIEWPORTS) {
       await expect(current).toHaveCSS("content", '""', { pseudo: "before" });
       await expect(current).toHaveCSS("height", "14px", { pseudo: "before" });
     });
+
+    test("everything clickable shows the hand and everything else the arrow", async ({ dashboard, page }) => {
+      await dashboard.open();
+      const wrong = await page.locator("button, a[href], summary, select, [role=button], [role=tab]").evaluateAll(found => found
+        .filter(element => getComputedStyle(element).cursor !== (element.matches(":disabled, [aria-disabled=true]") ? "default" : "pointer"))
+        .map(element => element.getAttribute("aria-label") ?? element.textContent));
+      expect(wrong).toEqual([]);
+      await expect(page.locator("body")).toHaveCSS("cursor", "default");
+    });
   });
 }
