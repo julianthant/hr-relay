@@ -26,8 +26,7 @@ it("shows why a run failed and what it was doing, then Retry step starts a run t
   const text = card.textContent ?? "";
   assert.equal(card.querySelector("h4")?.textContent, "Search for person");
   assert.match(text, /UCPath search failed\. No changes were made\./u);
-  assert.match(text, /While trying to Search for person/u);
-  assert.doesNotMatch(text, /Last completed|Confirm|Note/u);
+  assert.doesNotMatch(text, /While trying to|Last completed|Confirm|Note/u);
   assert.deepEqual(buttonsIn(card).map(button => button.textContent), ["Retry step"]);
   assert.ok(card.querySelector("a") === null, "no link to an earlier run");
   assert.equal(relay.stored.writeIntents(), 0);
