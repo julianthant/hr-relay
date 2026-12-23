@@ -1,7 +1,6 @@
 import { ASSISTANT_FAILURES, type AssistantM1ConversationWire, type AssistantReceipt } from '../../../models/dashboard/assistant.js';
-import { readWithDeadline } from '../../client/read-deadline.js';
 import {
-  changed, flagNotice, flagUnavailable, flagUnsaved, inTurn, observe, readServedList, refresh, reportServed, requireRevision, write, type DraftEntry, type HistoryStore,
+  changed, flagNotice, flagUnavailable, flagUnsaved, inTurn, observe, readBounded, readServedList, refresh, reportServed, requireRevision, write, type DraftEntry, type HistoryStore,
 } from './assistant-history-store.js';
 import type { AssistantMessage, AssistantState } from './assistant-model.js';
 import { restoredState } from './assistant-transcript-model.js';
@@ -14,7 +13,7 @@ async function followList(store: HistoryStore): Promise<void> {
   const kept = store.view.selectedId;
   const selectedId = listed(kept) ? kept : list.selectedId ?? list.chats[0]?.id ?? null;
   const missing = selectedId === null || conversations.has(selectedId) ? undefined
-    : await readWithDeadline(current => client.assistantConversation(selectedId, current), 'DASHBOARD_READ_FAILED', undefined, signal);
+    : await readBounded(store, current => client.assistantConversation(selectedId, current));
   signal.throwIfAborted();
   reportServed(store, list);
   if (missing !== undefined) conversations.set(missing.id, missing);

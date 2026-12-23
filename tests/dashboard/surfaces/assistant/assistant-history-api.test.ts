@@ -8,8 +8,8 @@ import { ASSISTANT_CHAT_TTL_MS, ASSISTANT_FAILURES } from '../../../../src/model
 import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
 
 let server: ReturnType<typeof assistantHistoryServer>;
-const openWindow = (client = server.client) =>
-  createAssistantHistory(client, { getItem: () => null, removeItem() {} }, server.profileId, new AbortController().signal);
+const openWindow = (client = server.client, signal = new AbortController().signal) =>
+  createAssistantHistory(client, { getItem: () => null, removeItem() {} }, server.profileId, signal);
 const titles = (history: Awaited<ReturnType<typeof openWindow>>) => history.chats.read().map(({ title }) => title).sort();
 
 beforeEach(() => { server = assistantHistoryServer(); });
@@ -155,4 +155,25 @@ it('reads the list and opens another chat after a conversation request that neve
   await opening;
   expect(history.chats.read()).toHaveLength(2);
   expect(history.chats.selectedId?.()).toBe(own);
+});
+
+it('cancels the running list read at once and never sends the queued ones when the window closes', async () => {
+  const closing = new AbortController();
+  const signals: AbortSignal[] = [];
+  let reply = () => server.client.assistantHistory();
+  const assistantHistory = (signal?: AbortSignal) => {
+    assert.ok(signal);
+    signals.push(signal);
+    return reply();
+  };
+  const history = await openWindow({ ...server.client, assistantHistory }, closing.signal);
+  reply = () => Promise.withResolvers<never>().promise;
+  signals.splice(0);
+  const settled = Promise.allSettled([history.poll(), history.poll()]);
+  await vi.waitFor(() => expect(signals).toHaveLength(1));
+  expect(signals[0]?.aborted).toBe(false);
+  closing.abort();
+  expect(signals[0]?.aborted).toBe(true);
+  expect((await settled).map(({ status }) => status)).toEqual(['rejected', 'rejected']);
+  expect(signals).toHaveLength(1);
 });
