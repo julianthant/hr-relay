@@ -283,7 +283,7 @@ describe("logs kept after a failed refresh", () => {
     const said = () => [row()?.textContent, spokenText(document.body).split("Not confirmed yet.").length - 1, document.querySelectorAll("[aria-label='Run logs'] [role=status]").length];
     await serve();
     await mount(panel(selected));
-    assert.equal(row(), null);
+    assert.ok(row() === null);
     const approve = [...document.querySelectorAll("button")].find(control => control.textContent === gate.decision!.options[0].label);
     assert.ok(approve);
     await act(async () => approve.click());
@@ -315,7 +315,7 @@ describe("logs kept after a failed refresh", () => {
     assert.ok(document.querySelector("[aria-label='Run logs']") === logs);
     assert.equal(logs.scrollTop, 120);
     await h.serve(undefined);
-    assert.equal(document.querySelector("[data-log-notices]"), null);
+    assert.ok(document.querySelector("[data-log-notices]") === null);
     assert.equal(logs.scrollTop, 120);
   });
   it("reports a linked step as gone only from loaded logs, never from old ones", async () => {
