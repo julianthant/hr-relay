@@ -148,6 +148,9 @@ Dialog cards use `--ds-dialog-bg`: `#ffffff` light, `#202022` dark (`ds/theme/to
 - `dsText.groupLabel` is the sentence-case group and column label: 11px, medium, muted, no tracking
   and no uppercase. `dsText.caps` is its alias.
 - `dsText.pageTitle` is every page title: the 20px display size at regular weight.
+- `dsText.brand` is the word Relay in the sidebar header, the loader and the setup title: the title face `--ds-font-title`,
+  Instrument Sans SemiBold (SIL OFL 1.1) cut to the letters of that word and inlined in `ds/theme/tokens.css`. Its licence
+  ships as `public/licenses/instrument-sans.txt`. Page and panel titles keep the platform face.
 - `dsText.nums` sets tabular figures in the data face. `dsText.flush` collapses the line box of a
   one-line label beside an icon or taller control; compose it after the size class.
 - Weights are 400, 500 and 600 only; px sizes are 10, 11, 12, 13, 14, 16, 20 and 27 only
@@ -426,7 +429,7 @@ the last item is passive text. Wizard Back changes stages, while dismissal close
 `DsBodyScope` supplies a shared content width and body rhythm. Tables hold dense records, grids
 hold aligned peer facts, and short chips carry facts that tolerate truncation.
 The workflow rail groups workflows under category headings, each with its own icon, and keeps a heading even over a single workflow of the same name. A row is plain text. Each row's start button is named `Start run: <workflow>`, matching its tooltip. Collapsed, each workflow shows its initials with its full name as accessible name. A short accent line beside the current workflow stays visible when focus moves to another tile.
-The Baton mark appears in the setup title and in an empty chat. In the setup title it is the 24 px accent symbol, then "Relay" at 23 px medium. Larger setup headers scale that pair together. The sidebar header is the Relay wordmark alone, at 23 px medium, beside the notifications bell and search. `favicon.svg` and the desktop icon sources come from `surfaces/shell/app-logo.ts`.
+The Baton mark appears in the setup title and in an empty chat. In the setup title it is the 24 px accent symbol, then "Relay" at 16 px in the title face. The sidebar header is the word Relay alone at 20 px in the title face and the list text colour (`--ds-fg-list`), at the left edge and not clickable, beside the sidebar toggle, the notifications bell and search: 16 px icons with a 1.5 stroke in 28 px buttons, 8 px apart, on one hover fill. `favicon.svg` and the desktop icon sources come from `surfaces/shell/app-logo.ts`.
 
 ### Page top
 
@@ -631,8 +634,9 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
   checks the earlier write. Later edits stay visible as unsaved when Reload confirms the earlier write.
 - Analytics: Export sits beside the page title because it exports the whole report; the period and workflow filters stay in the toolbar. A failed export says so in a warning `Banner` above the report. Runs is the one chart, stacked bars in the Done, Failed and Needs attention status colours, under five figures that double as its legend. Each Workflows row carries a thin result bar in the same colours; Messages and Proposed actions are small neutral lines. Counts and times in one row come from the same runs.
 - Analytics refresh keeps the active refusal or the loaded Runs and Logs controls mounted during a same-authority reset. Actions that depend on the old result stay blocked until the current read settles.
-- The bell carries one blue dot while something is unread, and no number. It opens Notifications in its
-  own popover and leaves the workflow rail in place. Storage
+- The bell's outline opens at the upper right around one blue dot while something is unread, and shows no
+  number. With nothing unread the outline is closed at the same size. It opens Notifications in its own
+  popover and leaves the workflow rail in place. Storage
   notices keep their details in Notifications. Items of the same kind and subject fold into one with a count
   and the latest time. Every item names its workflow and run and shows a relative time. The unread dot
   stands before the title and the count beside it; the read toggle and Clear take the time's place on
