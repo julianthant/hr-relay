@@ -11,7 +11,7 @@ import { LOCK_REASON } from "./run-steps-rows.js";
 import { childStepViews, includedRowCount, lastIncludedSwitch, retainedRowSteps, rowIncluded, sourceBadge, type OpenStepRow, type ManualRows, type SourceBadge, type StepRow, type StepsFailure } from "./run-steps-model.js";
 
 const SOURCE_LABELS: Readonly<Record<SourceBadge, string>> = {
-  completed: "Completed", skipped: "Skipped", failed: "Failed", cancelled: "Cancelled", interrupted: "Interrupted", "not-started": "Not started",
+  completed: "Done", skipped: "Skipped", failed: "Failed", cancelled: "Cancelled", interrupted: "Interrupted", "not-started": "Not started",
 };
 
 export type RunStartStepsView = {
