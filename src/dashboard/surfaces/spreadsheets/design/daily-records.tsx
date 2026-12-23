@@ -69,7 +69,10 @@ function ExportChoices({ model }: { model: DailyRecordsViewModel }) {
 function RecordExport({ model }: { model: DailyRecordsViewModel }) {
   const { snapshot: { exporting }, readOnly } = model;
   return <DropdownMenu>
-    <DropdownMenuTrigger asChild><Button className="ds-menu-trigger" disabled={exporting || readOnly !== undefined} title={readOnly} iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button></DropdownMenuTrigger>
+    <DropdownMenuTrigger asChild>
+      <Button className="ds-menu-trigger" disabled={exporting || readOnly !== undefined} title={readOnly}
+        iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button>
+    </DropdownMenuTrigger>
     <DropdownMenuContent align="end" aria-label="Export records" className="min-w-[220px]"><ExportChoices model={model} /></DropdownMenuContent>
   </DropdownMenu>;
 }
