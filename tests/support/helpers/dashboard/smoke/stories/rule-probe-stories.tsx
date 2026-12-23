@@ -1,8 +1,8 @@
-import { Button, Checkbox, Dialog, DialogBody, DialogContent, DialogFooter, IconButton, PageHeading, SegmentedChoice, Skeleton, Switch, Tab, TabList, TabPanel, Tabs } from "../../../../../../src/dashboard/ds/ui.js";
+import { Button, Checkbox, Dialog, DialogBody, DialogContent, DialogFooter, IconButton, PageHeading, SegmentedChoice, Skeleton, Switch, Tab, TabList, TabPanel, Tabs, Tooltip } from "../../../../../../src/dashboard/ds/ui.js";
 import type { StateRuleName } from "../state-rule-limits.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
-import { ToastOverSessions, ToastBelowTop, RaiseToasts, LateFailure } from "./rule-probe-feedback.js";
+import { ToastOverSessions, ToastBelowTop, RaiseToasts, LateFailure, LinkedRunsUnderALabel } from "./rule-probe-feedback.js";
 
 export interface RuleProbe {
   readonly story: Story;
@@ -50,6 +50,19 @@ export const RULE_PROBES = {
       </StoryFrame>,
     },
     finds: { "primary-button-accent": [/the button "Run" has no solid fill/u, /the button "Start" is filled rgb\(40, 40, 44\)/u] },
+  },
+  "hover-labels": {
+    story: {
+      title: "A hover label that uses a banned phrase and one that holds a cut text in full",
+      render: () => <StoryFrame>
+        <Tooltip content="Check outcome"><button type="button">Result</button></Tooltip>
+        <Tooltip content="a line that is cut and whole in its label" whenCut>
+          <div style={{ width: 60, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>a line that is cut and whole in its label</div>
+        </Tooltip>
+      </StoryFrame>,
+    },
+    finds: { "no-banned-text": [/"Check outcome" in "Check outcome"/u] },
+    clean: ["fits-viewport"],
   },
   "checkbox-accents": {
     story: {
@@ -279,4 +292,5 @@ export const RULE_PROBES = {
 export const RULE_PROBE_ENTRIES = defineSurface("probe", {
   rule: Object.fromEntries(Object.entries(RULE_PROBES).map(([name, probe]) => [name, probe.story])),
   motion: { toast: { title: "Toasts raised by a button over the open Sessions panel, with motion on", render: () => <StoryFrame animated><RaiseToasts /></StoryFrame> } },
+  label: { "linked-runs": { title: "Two linked runs whose names are cut off", render: () => <StoryFrame><LinkedRunsUnderALabel /></StoryFrame> } },
 });

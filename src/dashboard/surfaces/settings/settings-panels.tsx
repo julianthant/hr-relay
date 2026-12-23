@@ -132,7 +132,7 @@ export function SettingsNav({ header, groups, index, activeId, searchTarget, edi
 }
 
 export function SettingsNavHeader({ refreshMark, onClose }: { refreshMark: ReactNode; onClose: () => void }) {
-  return <header className="settings-nav-header"><h2>Settings</h2>{refreshMark}<IconButton label="Close settings" size="sm" icon={<X className={dsIcon.md} />} onClick={onClose} /></header>;
+  return <header className="settings-nav-header"><h2>Settings</h2>{refreshMark}<IconButton label="Close settings" title="" size="sm" icon={<X className={dsIcon.md} />} onClick={onClose} /></header>;
 }
 
 function credentialsReady(editor: Editor): boolean | "unknown" {

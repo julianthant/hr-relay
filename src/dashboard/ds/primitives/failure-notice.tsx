@@ -3,7 +3,6 @@ import type { ReactNode, Ref, MouseEventHandler } from "react";
 import { cn } from "../../lib/class-names.js";
 import { Button, IconButton } from "./primitives-core.js";
 import { EmptyState } from "./primitives-list.js";
-import { Tooltip, TooltipProvider } from "./primitives-popover.js";
 import { dsIcon } from "../theme/tokens.js";
 import { buttonVariants } from "./primitives-button-variants.js";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./shadcn-collapsible.js";
@@ -44,9 +43,7 @@ type NoticeAction = { label: string; onClick: MouseEventHandler<HTMLButtonElemen
 
 function noticeButton({ label, icon, ...button }: NoticeAction, { empty, form }: { empty: boolean; form: NoticeForm | undefined }) {
   if (form !== "row" || label !== "Retry") return <Button size="sm" variant={empty ? "secondary" : "link"} icon={icon} {...button}>{label}</Button>;
-  return <TooltipProvider delayDuration={200}><Tooltip content={label}>
-    <IconButton variant="ghost" size="sm" label={label} title="" icon={<RotateCcw aria-hidden className={dsIcon.sm} />} {...button} />
-  </Tooltip></TooltipProvider>;
+  return <IconButton variant="ghost" size="sm" label={label} icon={<RotateCcw aria-hidden className={dsIcon.sm} />} {...button} />;
 }
 
 export function FailureNotice({ sentence, detail, action, onDismiss, empty = false, form, className }: {
@@ -67,6 +64,6 @@ export function FailureNotice({ sentence, detail, action, onDismiss, empty = fal
     title={title} detail={detail}
     action={<>
       {button}
-      {onDismiss && <IconButton variant="ghost" size="sm" label="Dismiss" icon={<X aria-hidden width={14} height={14} />} onClick={onDismiss} />}
+      {onDismiss && <IconButton variant="ghost" size="sm" label="Dismiss" title="" icon={<X aria-hidden width={14} height={14} />} onClick={onDismiss} />}
     </>} />;
 }

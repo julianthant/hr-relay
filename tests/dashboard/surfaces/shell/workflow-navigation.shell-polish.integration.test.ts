@@ -58,7 +58,7 @@ it("names every rail start button Start run: <workflow>, matching its tooltip", 
   const host = await mount(createElement(TooltipProvider, null, createElement(WorkflowNavigation, { groups, active: "ocr", onSelect: () => undefined, onStart: () => undefined, canStart: () => true, label: "Workflows" })));
   const buttons = [...host.querySelectorAll<HTMLButtonElement>("button.workflow-rail-start")];
   assert.deepEqual(buttons.map(button => button.getAttribute("aria-label")).sort(), entries.map(entry => `Start run: ${entry.label}`).sort());
-  for (const button of buttons) assert.equal(button.title, button.getAttribute("aria-label"));
+  for (const button of buttons) assert.equal(button.getAttribute("data-hover-label"), button.getAttribute("aria-label"));
 });
 
 it("offers Reload when a saved setup stage has no server draft", async () => {

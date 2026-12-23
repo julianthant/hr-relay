@@ -124,7 +124,7 @@ it("recovers through Continue after an initial read failure without restarting a
     await act(async () => { await port.signIn({ usePlan: true }); });
     assert.equal(starts, 1);
     await act(async () => { completion.resolve({ state: "completed", attemptId: started.attemptId, account }); });
-    assert.match(host.innerHTML, /title="Exact held operator exact@example\.com"/u);
+    assert.match(host.innerHTML, /data-hover-label="Exact held operator exact@example\.com"/u);
     assert.equal(host.textContent?.includes(message), false); assert.equal(reads, 3); assert.equal(starts, 1);
   } finally { port.dispose(); }
 });
@@ -232,13 +232,31 @@ describe("ChatGPT card states", () => {
   const connected = { state: "connected", name: "N".repeat(80), email: `${"e".repeat(80)}@example.com`, planUsage: "enabled" } as const;
   it("shows a long email in one line that cuts, with the full name and email in its title", () => {
     const html = renderToStaticMarkup(createElement(ChatGptAccountSettings, { port: controlledPort(connected) }));
-    assert.ok(html.includes(`class="min-w-0 truncate" title="${connected.name} ${connected.email}">${connected.email}<`));
+    assert.ok(html.includes(`class="min-w-0 truncate" data-state="closed" data-hover-label="${connected.name} ${connected.email}">${connected.email}<`));
     assert.match(html, /min-w-0 max-w-full items-center/u);
+  });
+
+  it.each([
+    ["Operator", "operator@example.com", "Operator operator@example.com"],
+    ["", "operator@example.com", undefined],
+  ])("shows name %j with %s on hover only when the row does not already say it", async (name, email, shown) => {
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root?.render(createElement(ChatGptAccountSettings, { port: controlledPort({ ...connected, name, email }) })));
+    const text = [...host.querySelectorAll("span")].find(node => node.textContent === email && node.childElementCount === 0);
+    assert.ok(text);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { text.dispatchEvent(new MouseEvent("pointermove", { bubbles: true })); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+      assert.equal(document.querySelector('[role="tooltip"]')?.textContent, shown);
+    } finally { vi.useRealTimers(); }
   });
 
   it("shows the name when the email is missing", () => {
     const html = renderToStaticMarkup(createElement(ChatGptAccountSettings, { port: controlledPort({ ...connected, name: "J", email: "" }) }));
-    assert.match(html, /class="min-w-0 truncate" title="J">J</u);
+    assert.match(html, /class="min-w-0 truncate" data-state="closed" data-hover-label="J">J</u);
   });
 
   it("uses the disconnect sentence in the card for a failed disconnect and keeps Disconnect as the retry", async () => {

@@ -238,7 +238,7 @@ describe("the Run dialog's Checks section", () => {
     const fix = fixButton("Set fiscal year");
     assert.ok(fix && fix.tagName === "BUTTON" && fix.querySelector("svg") === null, "a plain button, not a status pill with an icon");
     const summary = [...(row?.querySelectorAll("div") ?? [])].find(node => node.textContent === FIXABLE.summary);
-    assert.equal(summary?.getAttribute("title"), FIXABLE.summary);
+    assert.equal(summary?.getAttribute("data-hover-label"), FIXABLE.summary);
     assert.ok(!summary?.className.includes("truncate"), "the summary wraps instead of cutting");
   });
 

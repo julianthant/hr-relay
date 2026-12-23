@@ -115,7 +115,7 @@ it("never paints unknown or warning completion evidence as verified", async () =
         data: { state: "loaded", report }, period: { range: report.range, today: selected.report.to, onRange: () => {} },
         browsing: { selection: { metric: "outstanding", page: 0 }, onSelection: () => {}, browse: { state: "loaded", total: 1, totalMatches: 1, start: 0, rows: [run] } },
       })));
-      const statusTitles = [...host.querySelectorAll<HTMLElement>("[title]")].map(element => element.title);
+      const statusTitles = [...host.querySelectorAll("[data-hover-label]")].map(element => element.getAttribute("data-hover-label"));
       assert.equal(statusTitles.includes(DS_STATUS.verifiedDone.meaning), false);
       assert.equal(statusTitles.includes(DS_STATUS.doneWarnings.meaning), true);
       assert.match(host.textContent ?? "", /Done/);

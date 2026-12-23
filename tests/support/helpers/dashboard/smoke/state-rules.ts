@@ -33,8 +33,8 @@ export async function noBannedText({ page }: StateRuleContext): Promise<readonly
   const texts = await page.evaluate(() => {
     const shownPaths = new Set([...document.body.querySelectorAll(".ds-path-value")].map(element => element.textContent?.trim()));
     const lines = document.body.innerText.split("\n").filter(line => !shownPaths.has(line.trim()));
-    for (const element of document.body.querySelectorAll("[aria-label], [title], [placeholder], [alt]")) {
-      for (const attribute of ["aria-label", "title", "placeholder", "alt"]) lines.push(element.getAttribute(attribute) ?? "");
+    for (const element of document.body.querySelectorAll("[aria-label], [title], [data-hover-label], [placeholder], [alt]")) {
+      for (const attribute of ["aria-label", "title", "data-hover-label", "placeholder", "alt"]) lines.push(element.getAttribute(attribute) ?? "");
     }
     return [...new Set(lines.map(line => line.trim()).filter(line => line !== ""))];
   });

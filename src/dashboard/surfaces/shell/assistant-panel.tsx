@@ -5,7 +5,7 @@ import type { useAssistantController } from "../assistant/assistant-controller-m
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
 import { ArrowDown, History, Paperclip, Plus, X } from "lucide-react";
 import { AssistantAttachments, AssistantReply, AssistantText, QueuedAssistantMessage } from "./assistant-thread.js";
-import { Button, FailureNotice, Skeleton } from '../../ds/ui.js';
+import { Button, FailureNotice, Skeleton, Tooltip } from '../../ds/ui.js';
 import { READ_ONLY_REASONS } from '../../state/dashboard-access-model.js';
 import type { ComposerDraftPort, ComposerValue } from './composer-model.js';
 import { ComposerInput } from './composer-input.js';
@@ -180,8 +180,8 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
     </>;
   };
   const header = () => <header {...headerProps} className="hub-panel-header"><div className="hub-panel-title">
-    <button type="button" className="hub-chat-title hub-plain" title="Rename chat" onClick={onRename} disabled={!onRename || loading}>
-      {loading ? <Skeleton className="h-4 w-28" /> : <span>{title ?? conversation.title}</span>}</button></div>
+    <Tooltip content={title ?? conversation.title} whenCut><button type="button" className="hub-chat-title hub-plain" onClick={onRename} disabled={!onRename || loading}>
+      {loading ? <Skeleton className="h-4 w-28" /> : <span>{title ?? conversation.title}</span>}</button></Tooltip></div>
     <div className="hub-header-actions">{headerAction("History", <History aria-hidden />, onChats)}
       {headerAction("New chat", <Plus aria-hidden />, () => { if (onNewChat) onNewChat(); else model.newChat(); }, busy || served.readOnlyReason !== undefined)}
       {headerAction("Close assistant", <X aria-hidden />, onClose)}</div>

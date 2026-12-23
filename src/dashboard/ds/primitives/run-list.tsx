@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { DsBodyScope } from "./primitives-layout.js";
+import { Tooltip } from "./primitives-core.js";
 import { Switch } from "./primitives-toggles.js";
 import { Skeleton } from "./primitives-atoms.js";
 import { cn } from "../../lib/class-names.js";
@@ -41,7 +42,8 @@ export function RunListRow({ title, description, wrapNote, check, locked, lead, 
     <div className="flex items-center justify-between gap-4">
       <div className="flex min-w-0 items-center gap-[var(--ds-space-base)]">
         {lead}
-        <div className="min-w-0"><div className={TITLE}>{title}</div>{description && <div className={wrapNote ? NOTE_WRAP : NOTE} title={typeof description === "string" ? description : undefined}>{description}</div>}</div>
+        <div className="min-w-0"><div className={TITLE}>{title}</div>
+          {description && <Tooltip content={typeof description === "string" ? description : undefined} whenCut variant="wrap"><div className={wrapNote ? NOTE_WRAP : NOTE}>{description}</div></Tooltip>}</div>
       </div>
       {(children || toggle) && <div className="flex shrink-0 items-center gap-3">{children}{toggle}</div>}
     </div>
