@@ -1,6 +1,6 @@
 import { CHATGPT_ACCOUNT_READ_DEADLINE_MS, readWithDeadline } from "../../../client/read-deadline.js";
 import type { ChatGptAccountQueries } from "../../../client/queries/chatgpt-account-queries.js";
-import { ChatGptAuthorizationUrlSchema, type AssistantAccessView, type ChatGptAccountState, type ChatGptAccountView } from "../../../../models/dashboard/chatgpt-account.js";
+import { ChatGptAuthorizationUrlSchema, type AssistantAccessView, type AssistantKeyChange, type ChatGptAccountState, type ChatGptAccountView } from "../../../../models/dashboard/chatgpt-account.js";
 import { ERROR_CATALOG, type ErrorCatalogCode } from "../../../../models/failures/error-catalog.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import { createContext, useSyncExternalStore } from "react";
@@ -21,6 +21,7 @@ export interface ChatGptAccountPort {
   readonly getResource?: () => ChatGptAccountResource;
   readonly getAssistantAccess?: () => AssistantAccessView | undefined;
   readonly chooseAssistantAccess?: (mode: AssistantAccessView["mode"]) => Promise<void>;
+  readonly changeAssistantKey?: (change: AssistantKeyChange) => Promise<void>;
   readonly getChecking?: () => boolean;
   readonly refresh?: () => Promise<void>;
   readonly mode: "preview" | "live";
@@ -84,7 +85,8 @@ export function openChatGptAuthorizationWindow(): ChatGptAuthorizationWindow | u
 function createAssistantAccessState(client: ChatGptAccountQueries, active: () => boolean, notify: () => void) {
   let view: AssistantAccessView | undefined, version = 0, saving = false;
   const publish = (value: AssistantAccessView | undefined) => {
-    if (!active() || value?.mode === view?.mode && value?.apiKeyAvailable === view?.apiKeyAvailable) return;
+    const same = value?.mode === view?.mode && value?.apiKeyAvailable === view?.apiKeyAvailable && value?.apiKeyProblem === view?.apiKeyProblem;
+    if (!active() || same) return;
     view = value;
     notify();
   };
@@ -94,16 +96,20 @@ function createAssistantAccessState(client: ChatGptAccountQueries, active: () =>
     if (!saving && started === version) publish(status.assistantAccess);
     return status;
   };
-  const chooseAssistantAccess = async (mode: AssistantAccessView["mode"]) => {
-    if (!active() || saving || view === undefined || client.setAssistantAccess === undefined) throw new Error("assistant-access-save-unavailable");
-    if (mode === view.mode) return;
+  const change = async (request: (() => Promise<AssistantAccessView>) | undefined) => {
+    if (!active() || saving || request === undefined) throw new Error("assistant-access-save-unavailable");
     saving = true;
     version++;
-    try {
-      publish(await client.setAssistantAccess({ mode, expectedMode: view.mode }));
-    } finally { saving = false; version++; }
+    try { publish(await request()); }
+    finally { saving = false; version++; }
   };
-  return { queryStatus, getAssistantAccess: () => view, chooseAssistantAccess };
+  const chooseAssistantAccess = async (mode: AssistantAccessView["mode"]) => {
+    const expectedMode = view?.mode;
+    if (mode === expectedMode) return;
+    await change(expectedMode === undefined || client.setAssistantAccess === undefined ? undefined : client.setAssistantAccess.bind(client, { mode, expectedMode }));
+  };
+  const changeAssistantKey = (key: AssistantKeyChange) => change(client.changeAssistantKey?.bind(client, key));
+  return { queryStatus, getAssistantAccess: () => view, chooseAssistantAccess, changeAssistantKey };
 }
 
 function expiryTimer(): ServedAccount["expiry"] {
