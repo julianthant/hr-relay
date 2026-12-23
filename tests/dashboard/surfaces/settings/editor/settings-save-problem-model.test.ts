@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { it, vi } from "vitest";
+import type { SettingsSaveProblemListener } from "../../../../../src/dashboard/surfaces/settings/editor/settings-attempt-model.js";
 import { SettingsPage } from "../../../../../src/dashboard/surfaces/settings/settings.js";
 import { mountReopenable, settingsClient } from "../settings.editor-harness.js";
 
@@ -27,7 +28,7 @@ it.each([
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   const { client } = await settingsClient([]);
   const readBack = Promise.withResolvers<typeof values>();
-  const onSaveProblem = vi.fn();
+  const onSaveProblem = vi.fn<SettingsSaveProblemListener>();
   const readAccount = vi.fn(() => readBack.promise);
   let section = "account";
   const render = mountReopenable(client, () => createElement(SettingsPage, {

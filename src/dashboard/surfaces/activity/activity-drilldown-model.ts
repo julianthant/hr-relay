@@ -65,6 +65,14 @@ function useRefreshRefusal(scope: string, refresh: ActivityRefresh | undefined, 
   return current;
 }
 
+function runsReadState({ retrying, reading, first, ready, refusal }: {
+  retrying: boolean; reading: boolean; first: boolean; ready: boolean; refusal: string | undefined;
+}) {
+  const reason = ready || first ? refusal : undefined;
+  const loading = retrying || (first ? !reason : reading);
+  return { loading, refreshReason: loading || !reason ? undefined : reason };
+}
+
 export function useActivityRunsRetry({ report, selection, browse, pending, refresh, onRetry }: {
   report?: ActivitySummary; selection: ActivityBrowse; browse?: ActivityDrilldownData | null; pending: boolean; refresh?: ActivityRefresh; onRetry?: () => void;
 }) {
@@ -78,12 +86,11 @@ export function useActivityRunsRetry({ report, selection, browse, pending, refre
   const refusal = useRefreshRefusal(scope, refresh, waiting);
   const { retrying, start } = useRetryLoading({ scope, owner, result, waiting });
   const { ready, showLogs } = activityDrilldownReadState(result);
-  const refreshReason = ready || result === null ? refusal : undefined;
-  const loading = retrying || (result === null ? !refreshReason : pending && browse === undefined);
-  const refused = !loading && !!refreshReason;
+  const { loading, refreshReason } = runsReadState({ retrying, reading: pending && browse === undefined, first: result === null, ready, refusal });
+  const refused = refreshReason !== undefined;
   const body = useDisplacedFocus();
   const { heading, logs, attachRetry, retry, cancel, settleFocus: settleRecoveryFocus } = useRunsRecoveryFocus({
-    scope, owner, ready: ready && !loading && !refreshReason, showLogs, onRetry: () => {
+    scope, owner, ready: ready && !loading && !refused, showLogs, onRetry: () => {
       start();
       if (!waiting) onRetry?.();
     },
@@ -101,7 +108,7 @@ export function useActivityRunsRetry({ report, selection, browse, pending, refre
     (visibleLogs ? logs.current : heading.current)?.focus({ preventScroll: true });
   };
   return { heading, logs, attachRetry, retry, cancel, settleFocus, result, loading, attachBody: body.attach, showLogs: visibleLogs,
-    keepBody: !loading && !refused, refreshReason: refused ? refreshReason : undefined };
+    keepBody: !loading && !refused, refreshReason };
 }
 
 export type ActivitySort = Readonly<{ column: 'name' | 'duration'; direction: 'ascending' | 'descending' }>;
