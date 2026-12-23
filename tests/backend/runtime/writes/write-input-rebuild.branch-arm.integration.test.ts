@@ -193,7 +193,7 @@ describe("a write that depends on a branch step", () => {
 
   it("keeps Not saved behind a branch parked when a step in the other arm has no stored result", async () => {
     assert.equal(await answerNotSavedBehindBranch(true),
-      "Relay cannot confirm the earlier results of this run, so nothing was saved again. Finish this record in the target system.");
+      "Relay cannot confirm the earlier results of this run, so nothing was saved again. Finish this record in the target system, then choose Mark as failed.");
   });
 
   it("settles Saved from the recorded arm and submits nothing again", async () => {

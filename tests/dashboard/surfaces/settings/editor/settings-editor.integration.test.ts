@@ -72,7 +72,7 @@ describe("typed Settings catalog controls", () => {
     assert.equal(host.querySelectorAll('.settings-performance-disclosure[data-state="closed"]').length, 4);
     const navigation = host.querySelector('[data-settings-path="timeouts.navigationMs"]'); assert.ok(navigation);
     assert.match(navigation.textContent ?? "", /Standard navigation/u);
-    assert.match(navigation.textContent ?? "", /Maximum wait for a regular page change/u);
+    assert.doesNotMatch(navigation.textContent ?? "", /Maximum wait/u);
     assert.equal(navigation.querySelector("input")?.value, "15");
     assert.equal(navigation.querySelector(".ds-unit-label")?.textContent, "seconds");
     const task = host.querySelector('[data-settings-path="timeouts.taskMs"]'); assert.ok(task);

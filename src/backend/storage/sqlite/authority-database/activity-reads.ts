@@ -8,7 +8,6 @@ import { lifecycleCommandId } from "../../../../rules/identity/identifiers.js";
 import { DuoCeremonyLeaseRecordSchema, type DuoCeremonyLeaseRecord } from "../../../../rules/sessions/duo-ceremony-lease.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { authenticateParkedWriteRecheck } from "../../../../rules/write-safety/parked-resolution.js";
-import { isFailedReadBack } from "../../../../rules/write-safety/write-authority-reason.js";
 import { WriteIntentRecordSchema, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import type { NativeOrdinaryTable } from "../native-record-row.js";
@@ -147,7 +146,7 @@ export function failedReadBackWriteAttempts(
     if (match === undefined) return [];
     const { run, failure, lifecycle } = match;
     const attempt = connection.readWriteAttempt(intent.currentAttemptId);
-    if (attempt?.outcome.state !== "parked" || !isFailedReadBack(attempt.outcome.authorityReason.code)
+    if (attempt?.outcome.state !== "parked"
       || canonicalJsonStringify(failure.writeAuthorityReason) !== canonicalJsonStringify(attempt.outcome.authorityReason)) return [];
     const row = connection.prepare(`SELECT * FROM command_audits
         WHERE json_extract(payload_json,'$.request.target.runId')=?

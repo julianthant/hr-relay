@@ -7,10 +7,8 @@ import { FailureRecordSchema } from "../../../models/trust/failure.js";
 import type { DiagnosticBundle } from "../../../models/trust/diagnostic.js";
 import { serializeErrorCauses } from "../../../models/failures/error-origins.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-import { isFailedReadBack } from "../../../rules/write-safety/write-authority-reason.js";
 import { requestedParkedWriteRecheck } from "./run-execution-write.js";
-import { buildEntryValidationFailureRecord, deriveFailureFingerprint } from "./run-failure.js";
+import { buildEntryValidationFailureRecord } from "./run-failure.js";
 import { buildTerminalAuthorization } from "../../runs/lifecycle/terminal-authorization.js";
 import { lifecycleCommandId, requireLifecycleApplied } from "../../runs/lifecycle/run-record-service.js";
 import type { ClaimedRunInput, RunExecutionContext, RunExecutorDependencies, TaskRuntimeNode } from "./run-execution-contract.js";
@@ -128,34 +126,12 @@ async function terminalize(base: ExecutionBase, failure: Failure) {
   }
 }
 
-function readBackFailure(context: RunExecutionContext) {
-  const { deps, initial, envelope, runId, nodes, instant, transitionTo, runningLifecycle, terminalizeAsFailure } = context;
-  const startNode = nodes.find(node => node.id === envelope.startAt);
-  const requested = startNode?.kind === "transaction"
-    ? deps.authority.withAuthorityTransaction?.(repositories => requestedParkedWriteRecheck(repositories, initial, startNode))
+function refuseUnsettledFailure({ deps, initial, envelope, nodes }: RunExecutionContext) {
+  const node = nodes.find(({ id }) => id === envelope.startAt);
+  const requested = node?.kind === "transaction"
+    ? deps.authority.withAuthorityTransaction?.(repositories => requestedParkedWriteRecheck(repositories, initial, node))
     : undefined;
-  if (requested?.command.type === "fail-read-back") {
-    const { outcome } = requested.attempt;
-    if (outcome.state !== "parked" || !isFailedReadBack(outcome.authorityReason.code)) {
-      throw new RunContinuationRefusedError("read-back-failure-reason-unproved");
-    }
-    if (startNode?.kind !== "transaction") throw new RunContinuationRefusedError("read-back-failure-node-unproved");
-    return (async () => {
-      await transitionTo(runningLifecycle(startNode.id));
-      const code = "RUN_READ_BACK_FAILED";
-      const summary = ERROR_CATALOG[code].text;
-      return terminalizeAsFailure(FailureRecordSchema.parse({
-        diagnosticSafetyVersion: 1, failureId: lifecycleCommandId("read-back-failure", requested.command.commandId),
-        fingerprint: deriveFailureFingerprint({ workflowId: envelope.workflow, nodeId: startNode.id, taskId: startNode.commit.uses.id, code }), runId,
-        nodeId: startNode.id, taskId: startNode.commit.uses.id,
-        traceId: envelope.traceId, attempt: envelope.attempt, workflowId: envelope.workflow,
-        code, summary, transient: false, writeState: "unknown", action: { operation: "commit" },
-        causeChain: [{ code, summary, role: "primary", transient: false }],
-        remediation: [{ kind: "operator-action", message: summary }],
-        writeAuthorityReason: outcome.authorityReason, occurredAt: instant(),
-      }));
-    })();
-  }
+  if (requested?.command.type === "fail-read-back") throw new RunContinuationRefusedError("recorded-failure-unsettled");
 }
 
 async function interpret(context: RunExecutionContext, base: ExecutionBase) {
@@ -164,8 +140,7 @@ async function interpret(context: RunExecutionContext, base: ExecutionBase) {
   await transitionTo({ state: "validating", workerId: claim.workerId, claimedAt, heartbeatAt: instant() });
 
   pauseAtBoundary();
-  const failed = readBackFailure(context);
-  if (failed !== undefined) return failed;
+  refuseUnsettledFailure(context);
   const accounting = deps.authority.withAuthorityTransaction?.(repositories => {
     const current = getRun();
     checkPause(current);

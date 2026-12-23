@@ -32,7 +32,11 @@ describe("served Logs wiring", () => {
     const projection = projectRunLogs(snapshot, client);
     const entry = projection.steps.find(step => step.id === FIXTURE_PARKED_WRITE.writeIntentId)?.entries[0];
     assert.equal(entry?.id, FIXTURE_PARKED_WRITE.writeIntentId); assert.equal(entry?.kind, "decision");
-    if (entry?.kind === "decision") { assert.equal(entry.decision.state, "parked"); assert.deepEqual(entry.decision.served?.options.map(option => option.label), ["Saved", "Not saved, write it again"]); assert.equal(entry.decision.footer, undefined); }
+    if (entry?.kind === "decision") {
+      assert.equal(entry.decision.state, "parked");
+      assert.deepEqual(entry.decision.served?.options.map(option => option.label), ["Saved", "Not saved, write it again", "Mark as failed"]);
+      assert.equal(entry.decision.footer, undefined);
+    }
     const h = commandBindingFixture();
     await serveRows(h.binding.authority.dayState.rows, client, RUN);
     await mount(createElement(TipClient, { client, children: createElement(DashboardCommandBindingProvider, { binding: h.binding,
@@ -60,7 +64,7 @@ describe("served Logs wiring", () => {
     assert.equal(entry?.kind, "decision");
     if (entry?.kind !== "decision") throw new Error("parked decision absent");
     assert.equal(entry.decision.state, "parked");
-    assert.deepEqual(entry.decision.served?.options.map(option => [option.label, option.input?.kind]), [["Saved", "text"], ["Not saved, write it again", undefined]]);
+    assert.deepEqual(entry.decision.served?.options.map(option => [option.label, option.input?.kind]), [["Saved", "text"], ["Not saved, write it again", undefined], ["Mark as failed", undefined]]);
     assert.equal(entry.decision.message, formatErrorCatalogFailure(createErrorCatalogFailure("PARKED_CHECK_OCCURRENCE_UNPROVED", {})).text);
     assert.equal(entry.decision.footer, undefined);
     const request = DashboardCommandRequestSchema.parse({ commandId: NOTE, requestedBy: "local-operator", requestedAt: AT, source: "run-detail",

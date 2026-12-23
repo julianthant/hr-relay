@@ -115,5 +115,5 @@ export function ChatGptAccountSettings({ port: override, grouped = false }: { po
     </div>
     <ConfirmDialog open={!readOnly && confirming} onOpenChange={setConfirming} title="Disconnect ChatGPT?" description={access?.mode === "api-key" ? "OCR stops until you sign in." : "Assistant and OCR stop until you sign in."} confirmLabel="Disconnect" destructive onConfirm={actions.disconnect} />
   </>;
-  return grouped ? content : <BodySection title="ChatGPT" description={access === undefined ? "Account the assistant signs in with." : undefined}>{content}</BodySection>;
+  return grouped ? content : <BodySection title="ChatGPT">{content}</BodySection>;
 }

@@ -6,7 +6,7 @@ import { IsoInstantSchema, type ActorId, type IsoInstant } from "../../../../rul
 import { canonicalJsonStringify, JsonValueSchema, type JsonValue } from "../../../../rules/validation/canonical-json.js";
 import { isFreshParkedWriteAbsence, savedAnswerFenceRefusal } from "../../../../rules/write-safety/parked-resolution.js";
 import { deriveWriteBindingProofDigest, type WriteAttemptRecord, type WriteAuthorityReason, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
-import { notSavedHoldMessage, savedRecordSystem } from "../../../runs/decisions/decision-catalog.js";
+import { finishByHand, notSavedHoldMessage, savedRecordSystem } from "../../../runs/decisions/decision-catalog.js";
 import { refuseStoppedRun, rethrowIfOwnerLost, RunLifecycleRefusedError } from "../../../runs/lifecycle/run-record-service.js";
 import type { WriteIntentParkCode } from "../../../storage/sqlite/write-commit-contracts.js";
 import { currentBuildId } from "../../build-id.js";
@@ -146,7 +146,7 @@ function uncertainMessage({ context, commitContract, absenceOperator }: InlineRe
   if (state === "ambiguous") return `Relay found results in ${system} that it cannot match to this save. Check ${system}, then answer again.`;
   if (state === "unknown") return `Relay could not read the result in ${system}. Try again.`;
   if (absenceOperator !== undefined && context.run.envelope.buildId !== currentBuildId()) {
-    return `Relay found no saved record in ${system}, but Relay was updated since this save and cannot save it again. Finish this record in ${system}.`;
+    return `Relay found no saved record in ${system}, but Relay was updated since this save and cannot save it again. ${finishByHand(system)}`;
   }
   return `Relay found no saved record in ${system}, and nothing was saved again. Check ${system}, then answer again.`;
 }

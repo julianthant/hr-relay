@@ -80,7 +80,8 @@ the Person Lookup subject check. The [release procedure](../../scripts/release/R
 `src/backend/runtime/writes/recovery-activity.ts` owns retained-run recovery read activity, action notes and required captures. `src/models/run/recovery-activity.ts` owns its exact operation identity and task-compatible note path.
 
 `src/backend/storage/sqlite/write-answer-authority.ts` authenticates a parked write answer against its
-run, attempt and command journals for cascade admission, Stop admission, Retry replacements and startup repair.
+run, attempt and command journals for cascade admission, Stop admission, Retry replacements, startup repair and a recorded Mark as failed.
+`src/backend/runs/lifecycle/queued-cancellation.ts` settles queued Stops and recorded Mark as failed endings when a worker claims.
 
 `src/backend/systems/ucpath/driver/transaction-findings-operation.ts` owns the shared Smart HR result-list/detail read and its complete-only operational projection. `src/models/ui/ucpath-transaction-findings.ts` owns findings, displayed Requested time and population accounting. The driver’s private `transaction-search.ts` checks how the search settled and captures timeout diagnostics. The UCPath UI registry keeps candidate findings recipes outside its verified registry until live match counts and visibility are confirmed.
 
@@ -367,6 +368,7 @@ Paths in this table are relative to `src/backend/`.
 | `src/models/trust/` | Import `evidence.ts` for receipt evidence, `failure.ts` for failures, and `scenario.ts` for scenarios. `evidence-field.ts` defines the scope, path and classification schemas used by the dashboard and registry. `evidence-classification.ts` owns lookups and is the sole importer of the frozen domain row lists in `evidence-classification/`. `evidence-leaf.ts` names and sorts leaves. `observed-ocr.ts` masks SSNs in observations. `evidence-classification/support/contact-leaves.ts` classifies emergency contact fields. Shared builders live in `evidence-classification/support/` and use `ucpath-read-evidence.ts` for Person Org and Check in UCPath. `failure.ts` uses `sign-in-registry.ts` for sign-in pages and messages. `gate-decisions.ts` parses the declarations in `gate-decision-entries.ts`. |
 | `src/rules/identity/logical-item.ts` | Browser-safe logical-item derivation, shared with runtime identity minting through `identifiers.ts`. |
 | `src/rules/identity/stable-uuid.ts` | Browser-safe deterministic UUID derivation shared with the runtime `identifiers.ts` entry; native and browser callers use the same digest and UUID bits. |
+| `src/rules/runs/failure-fingerprint.ts` | The failure class fingerprint, shared by worker failure records and the claim that settles Mark as failed, without browser code. |
 | `src/rules/runs/run-status.ts` | Shared run status and task/category state derivation for Queue, Logs, Activity and native summary filtering. |
 | `src/rules/storage/backup-health.ts` | Backup health derived from the doctor's candidate inspection: `current`, `stale`, `missing` or `invalid`, with the newest candidate deciding an invalid verdict. `backend/storage/sqlite/storage-doctor.ts` reports it; nothing stores it. |
 | `src/rules/storage/credential-head.ts` | Canonical credential head state derived from the head and credential operation files, and its frozen transition table with the store's refusal codes. `backend/storage/configuration/canonical-credential-store.ts` and the installation and account-deletion readers ask it instead of reading the head's `state` field. |

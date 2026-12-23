@@ -84,8 +84,13 @@ function coldPool({ database, clock, profile }: Pick<ControlHarness, "database" 
     assert.ok(outcome.state === "applied" && outcome.run.envelope.runId === runId, JSON.stringify(outcome));
     assert.equal(database.authority.runs.get(runId)?.lifecycle.state, "claimed");
   };
+  const settle = (slot: WorkerSlotRecord) => {
+    assert.deepEqual(failures, []);
+    assert.deepEqual(lifecycle.claimNext({ commandId: randomUUID(), workflow: slot.workflow, workerId: slot.workerId,
+      runtimeConfig: selectRunRuntime(database.authority) }), { state: "refused", refusal: { reason: "none-eligible", cancellationSettled: true } });
+  };
   const close = async () => { requireStoppedPool(await workers.pool.stopAll("shutdown")); };
-  return { workers, service, envelope, expire, claim, close, children, failures };
+  return { workers, service, envelope, expire, claim, settle, close, children, failures };
 }
 
 async function delegatedFixture(workflows: ReturnType<typeof childWaitModules>, mode: "ok" | "fail", maxWorkers = 1) {
@@ -264,7 +269,12 @@ async function resolveParkedWrite(type: "recheck-write" | "resolve-write-absent"
     assert.equal(database.authority.runs.get(run.envelope.runId)?.lifecycle.state, "queued");
     await vi.waitFor(() => assert.equal(cold.workers.pool.snapshot()[0]?.state, "running"));
     assert.deepEqual(cold.children.map(child => child.workerId), [slot.workerId, slot.workerId]);
-    cold.claim(slot, run.envelope.runId);
+    if (markFailed) {
+      const events = [...world.events];
+      cold.settle(slot);
+      assert.equal(database.authority.runs.get(run.envelope.runId)?.lifecycle.state, "terminal");
+      assert.deepEqual(world.events, events);
+    } else cold.claim(slot, run.envelope.runId);
   } finally { await cold.close(); }
 }
 
