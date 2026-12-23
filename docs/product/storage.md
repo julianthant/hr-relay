@@ -6,7 +6,7 @@ Relay keeps everything on the machine it runs on, in the operating system's per-
 data folder. An installation opens one workspace with its own database, browser profiles and
 encrypted credentials. My operating system login guards the installation. Two people who share a machine each use their own operating system user.
 
-**Settings → Account → Erase Relay data** asks for confirmation before removing my local
+**Settings → Account → Erase** asks for confirmation before removing my local
 runs, history, settings, credentials and keys. Once Relay confirms erasure, the dashboard opens a
 blank workspace. A refusal, pending result, incomplete closure or unconfirmed erasure keeps the erase control locked.
 I use Reload to check the workspace before continuing, and restart Relay first if closure is incomplete.
