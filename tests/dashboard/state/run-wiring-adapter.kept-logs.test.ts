@@ -96,6 +96,16 @@ describe("logs kept after a failed refresh", () => {
     assert.deepEqual(shownLogs(), LOAD_FAILED);
     await recovers(h);
   });
+  it.each(FINAL_REFUSALS)("hides a good read nobody has seen after %s", async (_name, final) => {
+    const h = await loadedLogs();
+    await h.closeLogs();
+    await h.serve(secondPanel());
+    await h.serve(final());
+    await h.serve(readFailure());
+    await h.openLogs();
+    assert.deepEqual([shownLogs(), shows("Second read")], [LOAD_FAILED, false]);
+    await recovers(h);
+  });
   it.each(FINAL_REFUSALS)("hides the old logs after %s, another run and back", async (_name, final) => {
     const h = await loadedLogs();
     await h.serve(final());
