@@ -66,7 +66,11 @@ it("shows one status line and one Retry after a rejected sign-in", async () => {
   const port = controlledPort({ state: "signed-out" }, { signIn: async () => { starts++; throw new Error("synthetic action failure"); } });
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   await act(async () => root?.render(createElement(ChatGptAccountSettings, { port })));
-  const click = async (label: string) => { const found = [...host!.querySelectorAll("button")].find(button => nameOf(button) === label); assert.ok(found); await act(async () => found.click()); };
+  const click = async (label: string) => {
+    const found = [...host!.querySelectorAll("button")].find(button => nameOf(button) === label);
+    assert.ok(found);
+    await act(async () => found.click());
+  };
   await click("Connect");
   const row = host.querySelector('[data-settings-path="chatgpt.account"]'); assert.ok(row);
   assert.equal(row.textContent, "ChatGPT" + "ChatGPT unavailable");
@@ -80,6 +84,7 @@ it("shows one Retry and no Connect while a held signed-out account cannot be rea
   const html = renderToStaticMarkup(createElement(ChatGptAccountSettings, { port: controlledPort({ state: "unavailable", message: "Account read failed", account: { state: "expired" } }) }));
   assert.match(html, /role="alert"[^>]*>ChatGPT unavailable</u);
   assert.match(html, /aria-label="Retry"/u);
+  assert.equal(html.match(/<svg/gu)?.length, 1, "only Retry draws an icon");
   assert.doesNotMatch(html, /Not connected|Account read failed|>Connect</u);
 });
 
@@ -97,7 +102,11 @@ it("recovers through Continue after an initial read failure without restarting a
     signOutChatGpt: async () => ({ state: "signed-out", remoteRevocation: "confirmed" }), testChatGptOcr: async () => ({ state: "completed", model: "Synthetic OCR" }),
   };
   const port = createServedChatGptAccountPort(queries, { open: () => ({ navigate() {}, close() {} }) });
-  const button = (label: string) => { const found = [...host!.querySelectorAll("button")].find(node => nameOf(node) === label); assert.ok(found); return found; };
+  const button = (label: string) => {
+    const found = [...host!.querySelectorAll("button")].find(node => nameOf(node) === label);
+    assert.ok(found);
+    return found;
+  };
   try {
     host = document.createElement("div"); document.body.append(host); root = createRoot(host);
     await act(async () => root?.render(createElement(ChatGptAccountSettings, { port })));
