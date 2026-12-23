@@ -88,7 +88,7 @@ for (const entry of QUEUE_CONFIRMED) it(`Queue ${entry.action} confirms, then se
   await click(dialogButton(entry.confirm));
   assert.equal(f.sent.length, 1);
   assertRunCommand(f.sent[0], entry.type, row, "queue");
-  assert.equal(strip(`${entry.feedback}: ${REFUSAL}.`), 1);
+  assert.equal(strip(`${entry.feedback}: ${REFUSAL}`), 1);
 });
 
 it("Queue rename sends the typed name for the row and shows its refusal", async () => {

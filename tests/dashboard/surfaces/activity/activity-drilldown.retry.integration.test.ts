@@ -372,7 +372,7 @@ function loadedRetry(host: HTMLElement) {
   assert.equal(retry.tabIndex, 0);
   assert.equal(retry.disabled, false);
   const alert = host.querySelector('[role="alert"]');
-  assert.equal(alert?.textContent, `Could not load Analytics. ${ERROR_CATALOG.DASHBOARD_READ_FAILED.text}Retry`);
+  assert.equal(alert?.textContent, `Could not load Analytics ${ERROR_CATALOG.DASHBOARD_READ_FAILED.text}Retry`);
   assert.equal(host.querySelector(`table, input[aria-label="Search runs"], ${logsSelector}`) === null, true, "nothing old stays under the message");
   return retry;
 }
@@ -413,7 +413,7 @@ it.each(["Runs", "Logs"] as const)("recovers an interrupted first %s read after 
     assert.ok(host.querySelector(loadingSelector));
     await act(async () => dropKeptResults(client));
     assert.equal(population.mock.calls.length, 2);
-    assert.deepEqual(alerts(), [`Could not load Analytics. ${ERROR_CATALOG.DASHBOARD_READ_FAILED.text}Retry`]);
+    assert.deepEqual(alerts(), [`Could not load Analytics ${ERROR_CATALOG.DASHBOARD_READ_FAILED.text}Retry`]);
     const retry = loadedRetry(host);
     retry.focus();
     await act(async () => changeRunData(client, selected.report.from));
@@ -422,7 +422,7 @@ it.each(["Runs", "Logs"] as const)("recovers an interrupted first %s read after 
     await act(async () => reconnect.reject(refused));
     await act(async () => original.resolve({ selection: selected, browse: browseResult(selected, browse) }));
     assert.equal(read.mock.calls.length, 1);
-    assert.deepEqual(alerts(), [`Could not load Analytics. ${ERROR_CATALOG.DASHBOARD_READ_FAILED.text}Retry`]);
+    assert.deepEqual(alerts(), [`Could not load Analytics ${ERROR_CATALOG.DASHBOARD_READ_FAILED.text}Retry`]);
     assert.equal(loadedRetry(host) === retry && document.activeElement === retry, true);
     assert.equal(host.querySelector(`table, ${logsSelector}`) === null, true);
     assert.equal(vi.mocked(client.runDetail).mock.calls.length, 0);
