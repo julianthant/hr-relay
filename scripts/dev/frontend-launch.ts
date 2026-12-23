@@ -23,6 +23,11 @@ function windowDataDirectory({ profile, branch, seeded }: WindowTarget): string 
   return join(branch?.workspace ?? installedApplicationDataWorkspace(currentApplicationDataHostFacts(), profile), "electron");
 }
 
+export function windowOption(mode: string): { readonly window: true } {
+  if (mode !== "dashboard") throw new TypeError("--window requires the combined dashboard.");
+  return { window: true };
+}
+
 export function windowArguments(root: string, target: WindowTarget): readonly string[] {
   if (target.profile === "production") throw new Error("A checkout window never opens production. Open the installed Relay app.");
   const { frontendPort } = target.seeded ?? target.branch?.binding ?? runtimeProfiles[target.profile];
