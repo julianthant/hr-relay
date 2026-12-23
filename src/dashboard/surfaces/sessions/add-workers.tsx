@@ -8,7 +8,7 @@ import type { SessionPreviewOperation } from "./session-preview-contract.js";
 
 type WorkflowOption = { id: string; label: string };
 
-const STEP_BUTTON = "grid h-full w-8 place-items-center text-ui-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ui-info hover:bg-ui-hover disabled:text-ui-muted disabled:hover:bg-transparent";
+const STEP_BUTTON = "grid h-full w-8 place-items-center text-ui-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ui-info hover:bg-ui-selected disabled:text-ui-muted disabled:hover:bg-transparent";
 
 function addWorkersBlocked(data: SessionsViewState, workflows: readonly WorkflowOption[]): string | undefined {
   if (data.state === "loading") return "Sessions are loading";

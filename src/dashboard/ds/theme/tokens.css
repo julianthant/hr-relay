@@ -1221,7 +1221,7 @@
 }
 
 .ds-date-picker .date-picker__trigger { border-radius: 6px; }
-.ds-date-picker .date-picker__trigger:hover { background: var(--ds-surface-3); }
+.ds-date-picker .date-picker__trigger:hover { background: var(--ui-selected); }
 
 .ds-calendar {
   --accent: var(--ui-info);
