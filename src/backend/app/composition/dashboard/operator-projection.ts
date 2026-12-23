@@ -3,6 +3,7 @@ import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import type { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import type { CopySamples } from "./copy-samples.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
+import { hasUnresolvedWrite } from "../../../runs/projections/queue-row-actions.js";
 import { createRunQueueProjection, type DashboardDayLane } from "../../../runs/projections/run-queue-projection.js";
 import { endedUnfinished, hostedOcrRun, offeredOcrReview, readQueueRecordMembers } from "../../../runs/queries/ocr-record-members.js";
 import { workflowQueueCapabilities } from "../../registries/workflow-descriptors.js";
@@ -64,6 +65,7 @@ export function operatorAuthority(input: Readonly<{ database: AuthorityDatabase;
     getRunBatch: (id) => database.authority.runSessions.get(id),
     getFailure: (failureId) => database.authority.failures.get(failureId),
     writeInFlight: runId => database.authority.writeIntents.listByRun(runId).some(intent => intent.status === "attempting"),
+    writeUnresolved: runId => hasUnresolvedWrite(database.authority.writeIntents.listByRun(runId)),
     changeKey, workerTablesKey,
     checkDaySources: (day, previous) => database.dashboard.checkQueueDaySources(day, previous),
     nextDuoLeaseExpiry: nowMs => database.custody.nextDuoLeaseExpiry(nowMs),

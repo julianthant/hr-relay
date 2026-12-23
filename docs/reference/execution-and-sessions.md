@@ -524,7 +524,12 @@ the runtime generation while update or shutdown admission is held. Startup recov
 interrupted read as failed with structured failure evidence; an unfinished submit remains parked
 UNKNOWN and is never automatically retried.
 
-Logout holds new-run admission and drains workers, command activity and account resources before
+Logout first refuses with its busy counts when an unresolved write belongs to a run that no worker
+holds, because stopping work cannot settle it. That refusal holds no admission, pauses no run and stops
+no worker, and logout can be tried again. A write whose run a worker still holds may settle while the
+worker stops.
+
+Logout then holds new-run admission and drains workers, command activity and account resources before
 publishing the logout operation or revoking the profile epoch. The drain cancels a claimed run that
 stands alone (no parent, no live children) with Relay's logout reason. It pauses every other live
 run, including claimed members of an operation or delegation, so never-claimed work and run graphs
