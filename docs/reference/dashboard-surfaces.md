@@ -659,11 +659,14 @@ When the earlier message is present and the text, message attachments and spread
 match, the notice keeps the draft for a deliberate repeat, including after a run or approval mode
 change. Spreadsheets are saved to the library. Attached files upload when Send is pressed, never in
 the background. A file whose read fails with `NotFoundError` is left out, and the request carries
-`attachmentsLeftOut: true` without a name. Any other read failure or a refusal stops the send with
+`attachmentsLeftOut: true` without a name. Chromium gives the same error for a file in a folder that
+cannot be opened, so that file is left out too. Any other read failure or a refusal stops the send with
 one line. The mark is stored in the accepted turn. File reads, PDF starts and replay ignore files
-from messages before the latest marked one. An unknown send keeps its uploaded copies and its
+from messages before the latest marked one. A marked message never answers a proposal or repeats a
+chain, so an open proposal is superseded. An unknown send keeps its uploaded copies and its
 left-out files for the comparison above. A received earlier message releases them, so the next Send
-reads the files again. A refusal for an unavailable copy releases them too, and the same Send uploads
+reads the files again. When the earlier message is absent or different, the same Send reads the
+left-out files again before its one new request. A refusal for an unavailable copy releases them too, and the same Send uploads
 the files again once with a new request. The server still refuses a copy that
 another message holds.
 A refused or unknown send keeps the draft and its file list. A successful queued send clears the

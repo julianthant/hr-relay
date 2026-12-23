@@ -97,11 +97,13 @@ it("keeps the left-out mark from the queue to the stored message and hides the f
 it("replays only answered turns in order, returns files in send order, repeats stored facts and never resumes an interrupted send", () => {
   const w = world(), conversationId = w.create();
   const usage = aggregateAssistantUsage([undefined]);
-  const attachments = ["first.pdf", "second.pdf"].map(name => {
+  const [second, first] = ["second.pdf", "first.pdf"].map(name => {
     const id = randomUUID();
     w.history.stage({ id, conversationId, mediaType: "application/pdf", name, bytes: new TextEncoder().encode(name), now: LATER });
     return id;
   });
+  assert.ok(first !== undefined && second !== undefined);
+  const attachments = [first, second];
   const send = (text: string, files: readonly string[] = []) => {
     const input = { ...w.input(conversationId, text), attachments: files };
     const attempt = w.history.accept(input);
@@ -118,7 +120,7 @@ it("replays only answered turns in order, returns files in send order, repeats s
   const replayed = () => w.history.replay(conversationId, w.history.nextOrdinal(conversationId, LATER), LATER).map(row => row.messageId);
   assert.deepEqual(replayed(), [answered.input.messageId, last.input.messageId]);
   assert.deepEqual(w.history.turnAttachments(answered.input.messageId, LATER).map(({ id, bytes }) => [id, new TextDecoder().decode(bytes)]),
-    [[attachments[0], "first.pdf"], [attachments[1], "second.pdf"]]);
+    [[first, "first.pdf"], [second, "second.pdf"]]);
 
   const repeat = w.history.accept(interrupted.input);
   assert.equal(repeat.state, "repeat");
