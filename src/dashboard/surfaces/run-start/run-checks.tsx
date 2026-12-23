@@ -41,7 +41,7 @@ function RowEnd({ item, onFix, onRecheck }: ChecksActions & { item: RunCheckRow 
     <Button variant="secondary" size="sm" onClick={() => onRecheck(item.check)} aria-label={`Check again: ${item.title}`}>Check again</Button>
   </>;
   if (item.fix === undefined) return <span className="flex items-center gap-2 text-body text-ui-secondary">Failed<ResultMark verdict="fail" /></span>;
-  return <Button variant="danger" size="sm" data-run-check-fix={item.check} onClick={() => onFix(item)}>{item.fix.label}</Button>;
+  return <Button variant="secondary" size="sm" data-run-check-fix={item.check} onClick={() => onFix(item)}>{item.fix.label}</Button>;
 }
 
 function checksStatus(checks: RunChecksState): string | undefined {

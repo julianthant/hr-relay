@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { RerunValuesSnapshot } from "../../../models/dashboard/rerun-values.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
-import { Badge, Switch, Tooltip } from "../../ds/ui.js";
+import { Badge, FailureNotice, Switch, Tooltip } from "../../ds/ui.js";
 import type * as launchDraft from "./run-launch-draft-model.js";
 import * as launchRows from "./run-launch-draft-rows.js";
 import { StepOmissionFactsForm } from "./run-start-kit.js";
@@ -150,7 +150,7 @@ export function RunStartSteps(props: Omit<StepsScope, "stepLabels" | "forcedByCh
       <RunList label="Steps">
         {rows.map(row => <StepListRow key={row.key} row={row} scope={scope} />)}
       </RunList>
-      {stepsFailure !== null && stepsFailure.rowKey === "" && <p role="alert" className="text-caption text-ui-danger">{stepsFailure.text}</p>}
+      {stepsFailure !== null && stepsFailure.rowKey === "" && <FailureNotice form="row" sentence={stepsFailure.text} />}
     </section>
   );
 }

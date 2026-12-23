@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { EditableSettingsLeafWire } from "../../../../models/dashboard/settings-editor.js";
 import { Form } from "@heroui/react";
-import { Banner, Button, FailureNotice, FormGroup, PageHeading, Spinner, Notice } from "../../../ds/ui.js";
+import { Banner, Button, FailureNotice, FormGroup, PageHeading, Spinner } from "../../../ds/ui.js";
 import { dsText } from "../../../ds/theme/tokens.js";
 import { cn } from "../../../lib/class-names.js";
 import type { useEditableSettings } from "./settings-editor-model.js";
@@ -39,19 +39,18 @@ export function EditableSettingsSection({ editor, sectionId, appearance }: { edi
   const settingsFocus = useSettingsFormFocus<HTMLFormElement>(editor.locked || editor.protectedEditor.locked, editor.onFieldBlur);
   if (sectionId === "general") return <CompactSettingsSection editor={editor} appearance={appearance} />;
   if (sectionId === "performance") return <PerformanceSettingsSection editor={editor} />;
-  if (sectionId === "providers") return <Banner tone="info" title="Provider settings retired">ChatGPT sign-in is available in General.</Banner>;
+  if (sectionId === "providers") return <Banner tone="info" title="ChatGPT sign-in is in General" />;
   if (editor.editor.state === "loading") return <Spinner label="Reading editable settings" />;
-  if (editor.editor.state === "failed") return <FailureNotice sentence="Settings unavailable; reopen Settings to try again." />;
+  if (editor.editor.state === "failed") return <FailureNotice empty sentence="Could not load settings" detail="Reopen Settings to try again." />;
   const document = editor.editor.document;
   const sections = document.sections.filter(section => section.id === sectionId);
-  if (sections.length === 0) return <FailureNotice sentence="Section unavailable." />;
+  if (sections.length === 0) return <FailureNotice empty sentence="Section unavailable." />;
   const leaves = sections.flatMap(section => section.leaves);
   const pageTitle = sections[0]?.label ?? sectionId;
   return <section className="settings-editor">
     <PageHeading title={pageTitle} description={sectionId === "routes" ? "Production addresses" : undefined} />
     <Form validationBehavior="aria" className="flex flex-col gap-[var(--ds-space-section)]" ref={settingsFocus} onSubmit={event => { event.preventDefault(); editor.submit(); }}>
-      {document.runtimeStatus.state === "restart-required" && <Notice sticky tone="warning" title="Restart Relay to apply saved settings." />}
-      {editor.readProblem !== undefined && <Notice sticky tone="warning" title="Current settings unavailable" description="Reopen Settings to refresh." />}
+      {document.runtimeStatus.state === "restart-required" && <Banner form="row" tone="warning" title="Restart Relay to apply saved settings." />}
       {settingsSectionGroups(sectionId, leaves).map(group => <section key={group.title} className="settings-editor-group">
         <div className="settings-group-heading"><h2 className={cn(dsText.title, "m-0 font-medium text-[color:var(--ds-fg)]")}>{group.title}</h2></div>
         <FormGroup label={group.title} className="settings-group">

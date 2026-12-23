@@ -163,7 +163,10 @@ it.each(["pending", "lost", "applied"] as const)("follows a Remove still in flig
     await settled(() => {
       assert.doesNotMatch(text(), /Check outcome|Removing/u);
       if (outcome === "applied") assert.equal(document.querySelectorAll(WORKER_ENTRY).length, 0, "its own applied reply confirms once served");
-      else { assert.equal(document.querySelectorAll(WORKER_ENTRY).length, 1, "a served removal is no proof for a command with no applied reply"); assert.match(text(), /Couldn't remove this worker\./u); }
+      else {
+        assert.equal(document.querySelectorAll(WORKER_ENTRY).length, 1, "a served removal is no proof for a command with no applied reply");
+        assert.match(text(), /Could not remove this worker/u);
+      }
     });
     assert.equal(h.sent.length, 1);
   } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }

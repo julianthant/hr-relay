@@ -135,6 +135,15 @@ it("replays a spawn failure raised before the backend watcher attaches", async (
   expect(decodeURIComponent(loadURL.mock.calls[1][0])).toContain("The backend could not start: spawn refused");
 });
 
+it("shows the backend stop notice while the app starts", async () => {
+  const { INCOMPLETE_STOP_NOTICE } = await import("../../src/backend/app/bootstrap/stop-limit.js");
+  const { child, loadURL } = await shell();
+  child.stderr.write(`${INCOMPLETE_STOP_NOTICE}\n`);
+  await vi.waitFor(() => { expect(loadURL).toHaveBeenCalledTimes(2); });
+  expect(decodeURIComponent(loadURL.mock.calls[1][0])).toContain(INCOMPLETE_STOP_NOTICE);
+  child.emit("exit", 1, null);
+});
+
 it("says it is saving a backup while a start makes up the one the last quit missed", async () => {
   const { child, loadURL } = await shell();
   child.stderr.write("[dashboard] another line\n[dashboard] finishing the last quit-time backup.\n");

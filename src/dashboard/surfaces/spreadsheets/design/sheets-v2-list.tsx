@@ -1,4 +1,4 @@
-import { ExternalLink } from 'lucide-react';
+import { ExternalLink, Table2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { BodySection, EmptyState, FailureNotice, Tooltip } from '../../../ds/ui.js';
 import { dsIcon } from '../../../ds/theme/tokens.js';
@@ -66,7 +66,7 @@ export function SheetTable({ title, heading = title, sheets, actions, fold }: { 
 export function SheetCatalogStatus({ error, loading, empty, retry, importMenu }: {
   error: string; loading: boolean; empty: boolean; retry: () => void; importMenu?: ReactNode;
 }) {
-  if (error) return <FailureNotice className={empty ? 'grid min-h-[60vh] place-content-center' : 'mb-5'} sentence="Couldn't load spreadsheets." action={{ label: 'Retry', onClick: retry }} />;
+  if (error) return <FailureNotice empty className="min-h-[60vh]" sentence="Could not load spreadsheets" action={{ label: 'Retry', onClick: retry }} />;
   if (loading) return <LoadingRegion label="Loading spreadsheets">{null}</LoadingRegion>;
-  return empty ? <EmptyState title="No spreadsheets yet" description="Import a workbook or add a SharePoint link." action={importMenu} /> : null;
+  return empty ? <EmptyState className="min-h-[60vh]" icon={<Table2 aria-hidden />} title="No spreadsheets yet" action={importMenu} /> : null;
 }

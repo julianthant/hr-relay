@@ -1,9 +1,7 @@
 import type { Page } from "@playwright/test";
 import type { DashboardClient } from "../../../../../../src/dashboard/client/index.js";
 import { CommandResultSchema } from "../../../../../../src/rules/commands/commands.js";
-import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
 import { DashboardClientError } from "../../../../../../src/dashboard/client/errors.js";
-import { RunStartDialog } from "../../../../../../src/dashboard/surfaces/run-start/run-start.js";
 import type { RunStartStage } from "../../../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
 import type { LaunchActivity, LaunchRecovery, RerunLoad } from "../../../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
 import { PreflightCheckIdSchema } from "../../../../../../src/models/preflight/preflight-contract.js";
@@ -21,18 +19,7 @@ import { FIXTURE_CHATGPT_OCR_SIGNED_OUT } from "../../../../fixtures/dashboard/f
 import { compileWorkflow } from "../../../../../../src/workflow-kit/workflow-definition.js";
 import { onboardingWorkflow } from "../../../../../../src/workflows/onboarding/workflow.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
-import { SceneBinding } from "./scene-binding.js";
-import { StoryFrame } from "./story-frame.js";
-
-const noop = () => undefined;
-
-function DialogScene({ client, rerun, before, catalog = RUN_DIALOG_CATALOG, workflowId = RUN_DIALOG_WORKFLOW }: { client: DashboardClient; rerun?: boolean; before?: () => void; catalog?: typeof RUN_DIALOG_CATALOG; workflowId?: string }) {
-  before?.();
-  return <StoryFrame><DashboardClientProvider client={client}><SceneBinding>
-    <RunStartDialog open onOpenChange={noop} catalog={catalog} panelWorkflowId={workflowId} actorId={RUN_DIALOG_ACTOR}
-      settingsFix={{ open: noop, duoNotSetUp: true }} {...(rerun === true ? { rerun: { source: RUN_DIALOG_RERUN_SOURCE } } : {})} />
-  </SceneBinding></DashboardClientProvider></StoryFrame>;
-}
+import { DialogScene, visitSettings } from "./run-dialog-story-host.js";
 
 const dialog = (page: Page) => page.getByRole("dialog");
 const press = (page: Page, name: string) => dialog(page).getByRole("button", { name, exact: true }).click();
@@ -116,7 +103,7 @@ const CHECK_COMBINATION = {
 } satisfies Record<string, Story>;
 
 const RERUN_LOAD = {
-  loading: stage("A rerun reading its source", () => runDialogClient({ rerunValues: never }), "Steps", { rerun: true }),
+  loading: stage("A rerun reading its source", () => runDialogClient({ rerunValues: never }), "Steps", { rerun: true, slowFetch: { region: '[aria-label="Loading the earlier run"]' } }),
   failed: stage("A rerun whose source could not be read", () => runDialogClient({ rerunValues: async () => { throw new Error("The source run could not be read."); } }), "Steps", { rerun: true }),
   ready: stage("A rerun with its source read", rerunClient(), "Steps", { rerun: true, catalog: RUN_DIALOG_RERUN_CATALOG }),
 } satisfies Record<RerunLoad["state"], Story>;
@@ -133,10 +120,27 @@ const REFUSAL_COPY: Readonly<Record<StartRefusalCode, string>> = {
   "input-invalid": "The employee number is not valid.", "active-run-exists": "A run for this person is already going.",
   "dry-run-unsupported": "This workflow cannot do a dry run.", "preflight-failed": "A check failed.", "capability-unavailable": "This workflow is not available.",
 };
-const refusal = (code: StartRefusalCode): Story => stage(REFUSAL_COPY[code], planning({ submitStartPlan: async () => ({ ...runDialogPlan(), planned: [], refused: [{ entry: 1, code, message: REFUSAL_COPY[code] }] }) }), "Start", { then: start });
+const refusedPlan = (code: StartRefusalCode) => ({ ...runDialogPlan(), planned: [], refused: [{ entry: 1, code, message: REFUSAL_COPY[code] }] });
+const refusal = (code: StartRefusalCode): Story => stage(REFUSAL_COPY[code], planning({ submitStartPlan: async () => refusedPlan(code) }), "Start", { then: start });
+const failingAtStart = () => {
+  let checks = ALL_PASS;
+  return planning({
+    readPreflight: async () => runDialogReadiness(checks),
+    submitStartPlan: async () => {
+      checks = [FIXABLE];
+      return refusedPlan("preflight-failed");
+    },
+  })();
+};
+const failedCheckRefusal = stage("A start refused by a check that failed after the list was read", failingAtStart, "Start", { then: async page => {
+  await start(page);
+  await dialog(page).getByText("A check failed.", { exact: true }).waitFor();
+  await visitSettings(page);
+  await dialog(page).getByText("A check failed. Fix it in Checks.").waitFor();
+} });
 const REFUSAL = {
   "input-invalid": refusal("input-invalid"), "active-run-exists": refusal("active-run-exists"), "dry-run-unsupported": refusal("dry-run-unsupported"),
-  "preflight-failed": refusal("preflight-failed"), "capability-unavailable": refusal("capability-unavailable"),
+  "preflight-failed": failedCheckRefusal, "capability-unavailable": refusal("capability-unavailable"),
 } satisfies Record<StartRefusalCode, Story>;
 
 const ANSWER = {
@@ -273,7 +277,7 @@ const SAVED_ROWS = {
   loading: reference("Saved rows still loading", { ...RUN_DIALOG_REFERENCE_READS, workbookOpen: never }, RUN_DIALOG_SAVED_ROWS_CATALOG, {
     then: chooseRoster, ready: '[role="status"][aria-label="Loading saved rows"]',
   }),
-  unavailable: reference("Saved rows that could not be read", rowsFailing(), RUN_DIALOG_SAVED_ROWS_CATALOG, { then: chooseRoster, ready: 'text="Couldn\'t read the rows of Roster."' }),
+  unavailable: reference("Saved rows that could not be read", rowsFailing(), RUN_DIALOG_SAVED_ROWS_CATALOG, { then: chooseRoster, ready: 'text="Could not read Roster"' }),
 } satisfies Record<"loading" | "unavailable", Story>;
 
 const SEPARATIONS_FLOW = { catalog: RUN_DIALOG_SEPARATIONS_CATALOG, workflowId: RUN_DIALOG_SEPARATIONS, typed: RUN_DIALOG_SEPARATIONS_TYPED } as const;

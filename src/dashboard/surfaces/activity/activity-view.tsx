@@ -1,9 +1,9 @@
 import { useState, type ComponentProps, type MouseEventHandler, type Ref } from "react";
 import { BarChart3 } from "lucide-react";
-import { Banner, Spinner, Button, EmptyState, FailureNotice } from "../../ds/ui.js";
+import { Notice, Spinner, Button, EmptyState, FailureNotice } from "../../ds/ui.js";
 import { dsFocus } from "../../ds/theme/tokens.js";
 import { ActivityBreadcrumbs, ActivityDrilldown } from './activity-drilldown.js';
-import { activityDrilldownReadState, type ActivityDrilldownData, type ActivityBrowse, type ActivitySelectionHandler } from './activity-drilldown-model.js';
+import { type ActivityDrilldownData, type ActivityBrowse, type ActivitySelectionHandler } from './activity-drilldown-model.js';
 import { ActivitySkeleton } from "./activity-loading.js";
 import type { ActivityDateRange } from "./activity-model.js";
 import { analyticsPeriodLabel, finished, type AnalyticsData } from "./analytics-model.js";
@@ -21,34 +21,26 @@ type ReportBodyProps = Readonly<{
   browsing?: ActivityBrowsing; onRetry?: () => void; refresh?: ComponentProps<typeof ActivityDrilldown>["refresh"];
 }>;
 
-function ReportPopulation({ data, range, workflow, held, blocked, browsing, onRetry, retryAction }: Omit<ReportBodyProps, "onRetry"> & {
-  retryAction?: Ref<HTMLButtonElement>; onRetry?: MouseEventHandler<HTMLButtonElement>;
+function ReportPopulation({ data, range, workflow, held, blocked, browsing, refused, onRetry, retryAction, attachReport }: Omit<ReportBodyProps, "onRetry" | "pending" | "refresh"> & {
+  refused: boolean; attachReport: Ref<HTMLDivElement>; retryAction?: Ref<HTMLButtonElement>; onRetry?: MouseEventHandler<HTMLButtonElement>;
 }) {
   if (data.state === "loading") return <ActivitySkeleton />;
-  if (data.state !== "loaded") return onRetry ? <FailureNotice sentence="Couldn't load Analytics." action={{ label: "Retry", onClick: onRetry, ref: retryAction }} />
-    : <p role="alert" className="m-0 text-body text-ui-danger">{data.reason}</p>;
-  if (noRuns(data.report.analytics)) return <EmptyState className="min-h-[60vh]" icon={<BarChart3 aria-hidden className="size-6 text-ui-muted" />} title="No runs in this period" description={held ? analyticsPeriodLabel(data.report.range) : undefined} />;
+  if (data.state !== "loaded" && !onRetry) return <p role="alert" className="m-0 text-body text-ui-danger">{data.reason}</p>;
+  if (data.state !== "loaded" || refused) return <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence="Could not load Analytics"
+    {...(onRetry === undefined ? {} : { action: { label: "Retry", onClick: onRetry, ref: retryAction } })} />;
+  if (noRuns(data.report.analytics)) return <EmptyState className="min-h-[60vh]" icon={<BarChart3 aria-hidden />} title="No runs in this period" description={held ? analyticsPeriodLabel(data.report.range) : undefined} />;
   const openRunsState = held ? "held-period" : blocked ? "unavailable" : "current";
-  return <AnalyticsSections data={data.report.analytics} range={held ? data.report.range : range} workflow={workflow} openRunsState={openRunsState}
-    onOpenRuns={browsing && data.report.runs ? (metric, id) => browsing.onSelection({ metric, ...(id === undefined ? {} : { workflow: id }), page: 0 }) : undefined} />;
-}
-
-function renderSummaryRefusal(reason: string | undefined, focus: ReportFocus, onRetry: ReportBodyProps["onRetry"]) {
-  if (reason === undefined || focus.joining) return null;
-  return <div className="mb-3 flex items-center gap-3">
-    <p role="alert" className="m-0 text-body text-ui-secondary">Couldn't load Analytics. {reason}</p>
-    {onRetry && <Button ref={focus.action} size="sm" variant="secondary" onClick={focus.run}>Retry</Button>}
-  </div>;
+  return <div ref={attachReport}><AnalyticsSections data={data.report.analytics} range={held ? data.report.range : range} workflow={workflow} openRunsState={openRunsState}
+    onOpenRuns={browsing && data.report.runs ? (metric, id) => browsing.onSelection({ metric, ...(id === undefined ? {} : { workflow: id }), page: 0 }) : undefined} /></div>;
 }
 
 function ReportBody({ focus, ...props }: ReportBodyProps & { focus: ReportFocus }) {
   const { browsing, data, onRetry } = props;
-  const summaryRefusal = browsing?.selection ? undefined : props.refresh?.reason;
-  const population = focus.joining && data.state !== "loaded" ? <ActivitySkeleton />
-    : <ReportPopulation {...props} retryAction={focus.action} onRetry={onRetry && focus.run} />;
+  const refused = !browsing?.selection && props.refresh?.reason !== undefined;
+  const population = focus.retrying ? <ActivitySkeleton />
+    : <ReportPopulation {...props} refused={refused} attachReport={focus.attachReport} retryAction={focus.action} onRetry={onRetry && focus.run} />;
   return <section ref={focus.attachRegion} tabIndex={-1} aria-label="Analytics results" onBlur={focus.cancel}
-    className={`min-w-0 ${dsFocus}`} aria-busy={focus.joining || data.state === "loading" || props.pending || props.held || undefined}>
-    {renderSummaryRefusal(summaryRefusal, focus, onRetry)}
+    className={`min-w-0 ${dsFocus}`} aria-busy={focus.retrying || data.state === "loading" || props.pending || props.held || undefined}>
     {browsing?.selection ? <ActivityDrilldown report={data.state === "loaded" ? data.report : undefined}
       selection={browsing.selection} onSelection={browsing.onSelection} browse={browsing.browse}
       pending={props.pending} blocked={props.blocked} onRetry={onRetry} refresh={props.refresh}>{population}</ActivityDrilldown> : population}
@@ -66,11 +58,10 @@ function ReportToolbar({ period: { range, today, onRange }, reading, loaded, hel
         icon={csv.exporting ? <span aria-hidden><Spinner /></span> : undefined} onClick={() => void csv.exportCsv()}>Export</Button>} />;
 }
 
-function ReportNotices({ exportFailure, notice, blocked, reading }: Readonly<{ exportFailure?: string; notice?: string; blocked: boolean; reading: boolean }>) {
-  const refused = blocked && !reading;
+function ReportNotices({ exportFailure, notice }: Readonly<{ exportFailure?: string; notice?: string }>) {
   return <>
-    {exportFailure !== undefined && <Banner tone="warning" title="Couldn't export the report.">{exportFailure}</Banner>}
-    {notice && <p role={refused ? "alert" : "status"} className="m-0 text-body text-ui-secondary">{refused ? "Couldn't load Analytics. " : ""}{notice}</p>}
+    {exportFailure !== undefined && <Notice tone="warning" title={exportFailure} />}
+    {notice && <p role="status" className="m-0 text-body text-ui-secondary">{notice}</p>}
   </>;
 }
 
@@ -90,7 +81,7 @@ function reportNotices({ data, target, browse, notice, blocked, busy }: {
 }) {
   if (data.state !== "loaded" || (target && browse?.state === "unavailable")) return {};
   if (!target && data.populationRefusal !== undefined) return { reason: data.populationRefusal };
-  if (target && blocked && !busy && (browse === null || activityDrilldownReadState(browse).ready)) return { reason: notice };
+  if (target && blocked && !busy) return { reason: notice };
   return { notice };
 }
 
@@ -114,15 +105,14 @@ export function ActivityView({ data, period, browsing, onExport, onRetry, notice
   const { browse, owner, selection } = browsing ?? {};
   const messages = reportNotices({ data, target: !!target, browse, notice, blocked, busy });
   const { focus, toolbarFocus } = useActivityPopulationFocus(JSON.stringify([range, selection]), {
-    loaded: loaded !== undefined, showRuns: target !== undefined, owner, reading, refusal: messages.reason, onRetry,
+    loaded, showRuns: target !== undefined, owner, reading, refusal: messages.reason, onRetry,
   });
   return <section aria-label="Analytics report" className="flex min-w-0 flex-col gap-[var(--ds-space-page-heading-content)] settings-reference-page settings-data-section text-ui-primary">
     {target && <ActivityBreadcrumbs report={target.report} selection={target.selection} onSelection={target.onSelection} browse={browse} />}
     {!target && <ReportToolbar toolbarFocus={selection ? toolbarFocus : undefined}
       period={period} reading={reading} loaded={loaded} held={held} workflow={workflow} onWorkflow={setWorkflow}
       csv={csv} />}
-    <ReportNotices exportFailure={csv.error ?? (loaded ? exportNotice : undefined)}
-      notice={messages.notice} blocked={blocked} reading={busy} />
+    <ReportNotices exportFailure={csv.error ?? (loaded ? exportNotice : undefined)} notice={messages.notice} />
     <ReportBody focus={focus} data={data} range={range} workflow={workflow} held={held} pending={pending} blocked={blocked} browsing={browsing}
       onRetry={onRetry} refresh={{ reason: messages.reason, reading, owner }} />
   </section>;

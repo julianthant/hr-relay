@@ -1,11 +1,9 @@
-/** Run panel smoke: each seeded run opens from its queue row, survives a reload and closes on Back. */
 import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
 test.use({ scenario: "live-lifecycle" });
 
 const OPENABLE_RUNS = ["queuedRun", "runningRun", "doneRun", "cancelledRun"] as const;
-/** Seeded runs whose logs the dashboard refuses today; each should open like the others. */
 const REFUSED_RUNS = ["failedRun", "openGateRun", "parkedRun"] as const;
 
 for (const viewport of DESKTOP_VIEWPORTS) {
@@ -15,7 +13,7 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     for (const key of OPENABLE_RUNS) {
       test(`${key} opens its logs`, async ({ dashboard, page }) => {
         await dashboard.open();
-        await expect(page.getByText("No run open")).toBeVisible();
+        await expect(page.getByText("Select a run", { exact: true })).toBeVisible();
         await dashboard.openRun(dashboard.runId(key));
         await expect(dashboard.runPanel.getByRole("heading", { level: 2 })).toBeVisible();
         await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
@@ -44,20 +42,18 @@ test("an open run survives Reload and closes on Back", async ({ dashboard, page 
   await dashboard.open();
   const runId = dashboard.runId("doneRun");
   await dashboard.openRun(runId);
-  // Reload only after the run read settles, or the reload aborts it mid-flight.
   await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
   await page.reload();
   await dashboard.expectRunOpen(runId);
   await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
   await page.goBack();
-  await expect(page.getByText("No run open")).toBeVisible();
+  await expect(page.getByText("Select a run", { exact: true })).toBeVisible();
 });
 
 test("switching runs replaces the panel with the newly chosen run", async ({ dashboard }) => {
   await dashboard.open();
   await dashboard.openRun(dashboard.runId("doneRun"));
   await expect(dashboard.runPanel.getByText("Done", { exact: true }).first()).toBeVisible();
-  // Switch only after the first run's reads settle, or the switch aborts them mid-flight.
   await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
   await dashboard.openRun(dashboard.runId("cancelledRun"));
   await expect(dashboard.runPanel.getByText("Cancelled", { exact: true }).first()).toBeVisible();

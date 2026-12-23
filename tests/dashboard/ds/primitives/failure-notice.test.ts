@@ -78,3 +78,28 @@ it.each([
 ])("shows %s", async (_case, props, expected) => {
   expect(await shown(props)).toBe(expected);
 });
+
+it("shows Retry in a row as an icon at the right end, named Retry", async () => {
+  const retry = vi.fn();
+  const host = await mount(createElement(FailureNotice, { form: "row", sentence: "Could not read Roster", action: { label: "Retry", onClick: retry } }));
+  assert.equal(host.querySelector('[role="alert"]')?.textContent, "Could not read Roster");
+  const action = host.querySelector<HTMLButtonElement>('[role="alert"] button');
+  assert.equal(action?.getAttribute("aria-label"), "Retry");
+  assert.equal(action?.parentElement?.lastElementChild === action, true);
+  assert.ok(action?.previousElementSibling?.classList.contains("flex-1"));
+  await act(async () => action?.click());
+  assert.equal(retry.mock.calls.length, 1);
+});
+
+it("keeps the words of any other action in a row", async () => {
+  const host = await mount(createElement(FailureNotice, { form: "row", sentence: "Already in the queue", action: button("Go to queue") }));
+  assert.equal(named(host, "Go to queue").dataset["variant"], "link");
+  assert.ok(named(host, "Go to queue").previousElementSibling?.classList.contains("flex-1"));
+});
+
+it("fills an empty page with an icon, one line and a button that says Retry", async () => {
+  const host = await mount(createElement(FailureNotice, { empty: true, sentence: "Could not load review", action: button("Retry") }));
+  assert.equal(host.querySelector('[role="alert"] span')?.textContent, "Could not load review");
+  assert.ok(host.querySelector('[role="alert"] svg'));
+  assert.equal(named(host, "Retry").dataset["variant"], "secondary");
+});

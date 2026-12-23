@@ -86,7 +86,7 @@ describe("notification rail producer", () => {
     click("Open panel");
     click("Open completed");
     assert.deepEqual(destinations[0], { kind: "run", runId: "00000000-0003-4000-8000-000000000003", day: "2026-08-03" });
-    assert.equal(model().dataset.refused, "Couldn't open this notification. This notification is unavailable.");
+    assert.equal(model().dataset.refused, "Could not open this notification. This notification is unavailable.");
     assert.equal(model().dataset.open, "true");
     assert.equal(model().dataset.unread, "1");
     click("Close panel");
@@ -108,7 +108,7 @@ describe("notification rail producer", () => {
     click("Open other run");
     act(() => finish[1]());
     act(() => finish[0]());
-    assert.equal(model().dataset.refused, "Couldn't open this notification. This sample run is unavailable.");
+    assert.equal(model().dataset.refused, "Could not open this notification. This sample run is unavailable.");
     assert.equal(model().dataset.open, "true");
     assert.equal(model().dataset.unread, "3");
   });

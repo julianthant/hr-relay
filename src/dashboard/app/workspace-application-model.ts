@@ -21,7 +21,7 @@ function quitHeld(attempt: RetainedCommandAttempt): boolean {
 }
 
 function quitCheckOutcome(check: AsyncResource<QuitCheck> | undefined): { passed: boolean; problem?: string; effect?: string } {
-  if (check?.state === "failed") return { passed: false, problem: "Could not check the saves." };
+  if (check?.state === "failed") return { passed: false, problem: "Could not check the saves" };
   if (check?.state !== "loaded") return { passed: false };
   return "unreadableWriteRunId" in check.value ? { passed: true, effect: UNREADABLE_SAVE_QUIT_EFFECT,
     problem: unreadableSaveMessage("quit", check.value.unreadableWriteRunId) } : { passed: true };

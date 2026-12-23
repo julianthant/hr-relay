@@ -116,7 +116,7 @@ function workerControls(page: Page) {
   const remove = worker.getByRole("button", { name: "Remove worker" });
   const toasts = page.locator('[data-slot="toast-title"]');
   const adding = page.locator("li[aria-busy]");
-  const failedAdd = toasts.filter({ hasText: "Couldn't add workers" });
+  const failedAdd = toasts.filter({ hasText: "Could not add workers" });
   const failedRemove = toasts.filter({ hasText: ERROR_CATALOG.COMMAND_REFUSED.text });
   const progress = page.getByRole("region", { name: "Session Panel" }).getByRole("status");
   const success = toasts.filter({ hasText: "Workers added" });

@@ -40,11 +40,16 @@ export async function ownDashboardUntilShutdown(
   compose: () => Promise<RunningDashboard>,
   signals: RuntimeShutdownSignals,
   started: (running: RunningDashboard) => () => void | Promise<void>,
+  beginStop?: () => void,
 ): Promise<void> {
   let stopRequested = false;
   let resolveShutdown!: () => void;
   const shutdownRequested = new Promise<void>((resolve) => { resolveShutdown = resolve; });
-  const dispose = signals.subscribe(() => { stopRequested = true; resolveShutdown(); });
+  const dispose = signals.subscribe(() => {
+    beginStop?.();
+    stopRequested = true;
+    resolveShutdown();
+  });
   const failures: unknown[] = [];
   let running: RunningDashboard | undefined;
   try {
@@ -54,6 +59,7 @@ export async function ownDashboardUntilShutdown(
     if (!stopRequested) await Promise.race([Promise.resolve().then(ready), stopped]);
     await stopped;
   } catch (error) { failures.push(error); }
+  beginStop?.();
   if (running !== undefined) {
     try { await running.stop(); }
     catch (error) {

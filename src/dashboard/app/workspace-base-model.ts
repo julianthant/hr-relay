@@ -28,7 +28,7 @@ export function useWorkspaceBase({ profile, preferences, workflowComposition, bo
   routeRef.current = route;
   const commandScope = useWorkspaceScope({ actorId: boot.actor.id, dayView, toast,
     authority: { epoch, catalog: catalog.workflowCatalog, profileTarget: profile.target, route, workflowId: rows.activeWorkflowId } });
-  const { confirmCloseDuringRun } = usePreferenceConnection(preferences, commandScope, dayView, toast);
+  const { confirmCloseDuringRun } = usePreferenceConnection(preferences, commandScope, dayView, { settingsOpen: route.settings !== undefined, toast });
   const commands = useWorkspaceCommands({ commandScope, dayView, rows, workflow, routeRef, setRoute, toast, initialResults: catalog.harness?.commandResults ?? [] });
   const application = useWorkspaceApplication(lifecycle, commandScope, commands.execute, dayView.clock);
   useConfirmCloseDuringRun(confirmCloseDuringRun, application.runsActive);

@@ -14,7 +14,7 @@ export function RunChoice<T extends string>({ locked, label, value, options, onC
 }
 
 export function RetryNotice({ sentence, onRetry }: { sentence: string; onRetry: (() => void) | undefined }) {
-  return <FailureNotice sentence={sentence} {...(onRetry === undefined ? {} : { action: { label: "Retry", onClick: onRetry } })} />;
+  return <FailureNotice form="row" sentence={sentence} {...(onRetry === undefined ? {} : { action: { label: "Retry", onClick: onRetry } })} />;
 }
 
 export function RunSwitchRow({ label, description, checked, locked, onChange }: {
@@ -30,7 +30,7 @@ export function RunOptionsLayout({ flags, locked = false, priority, onPriorityCh
 }) {
   return <RunList title="Options">
     {flags}
-    <RunSwitchRow label="Priority" description="Runs before bulk batches." checked={priority === "interactive"} locked={locked} onChange={value => onPriorityChange(value ? "interactive" : "bulk")} />
+    <RunSwitchRow label="Priority" checked={priority === "interactive"} locked={locked} onChange={value => onPriorityChange(value ? "interactive" : "bulk")} />
     <RunListRow title="Browser" description="Hidden runs in the background."><RunChoice locked={locked} label="Browser mode" value={browserMode} onChange={onBrowserModeChange} options={[{ value: "headed", label: "Visible" }, { value: "headless", label: "Hidden" }]} /></RunListRow>
   </RunList>;
 }

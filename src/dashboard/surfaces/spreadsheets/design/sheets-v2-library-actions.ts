@@ -25,22 +25,22 @@ export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], { 
   if (readOnly && dialog) setDialog(undefined);
   const send = (id: string, edit: Edit): Promise<LibraryChangeResult> =>
     canChange() ? writeLibrary(adapter, id, edit, canChange) : Promise.resolve(changesUnavailable);
-  const change = async (id: string, edit: Edit, done?: string, failure = "Couldn't save the change") =>
+  const change = async (id: string, edit: Edit, done?: string, failure = "Could not save the change") =>
     reportChange(toasts, await send(id, edit), { done, failure });
   const submit = async (id: string, edit: Edit, { done, after }: { done?: string; after?: () => void } = {}) => {
     const result = await send(id, edit);
     if (result.state === 'refused') return result.message;
-    if (reportChange(toasts, result, { done, failure: "Couldn't save the change" })) after?.();
+    if (reportChange(toasts, result, { done, failure: "Could not save the change" })) after?.();
     return undefined;
   };
   const setTags = async (id: string, tags: readonly string[]) => {
     const result = canChange() ? await writeTags(adapter, id, { tags, canEdit: canChange }) : changesUnavailable;
-    if (result && result.state !== 'recorded') reportChange(toasts, result, { failure: "Couldn't save the tags" });
+    if (result && result.state !== 'recorded') reportChange(toasts, result, { failure: "Could not save the tags" });
   };
   const menu = (id: string, action: MenuAction) => {
     const sheet = sheets.find(item => item.id === id);
     if (!sheet) return;
-    if (action === 'sync') void change(id, { kind: 'sync' }, `Synced ${sheet.name}`, `Couldn't sync ${sheet.name}`);
+    if (action === 'sync') void change(id, { kind: 'sync' }, `Synced ${sheet.name}`, `Could not sync ${sheet.name}`);
     else if (action === 'pin') void change(id, { kind: sheet.pinned ? 'unpin' : 'pin' });
     else setDialog({ kind: action, id });
   };

@@ -1,4 +1,3 @@
-/** The action vocabulary's pure half — the pill shell and the placement folds. */
 import { cn } from "../../../lib/class-names.js";
 import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../../../../models/failures/error-catalog.js";
 import type { CommandSettlement } from "../../../app/commands/command-result.js";
@@ -9,8 +8,6 @@ import {
 } from "../../../../models/dashboard/actions.js";
 import { dsFocus, dsMotion, dsRadius, dsText } from "../../../ds/theme/tokens.js";
 
-/** The wire's seven intents, as colour only. These are NOT `Button` variants
- * a descriptor's intent is chosen by the server for a command, and mapping four */
 const INTENT_PILL: Record<ActionIntent, string> = {
   primary: "border-transparent bg-[var(--ds-accent)] font-semibold text-[color:var(--ds-accent-fg)] hover:bg-[var(--ds-accent-hover)]",
   neutral: cn(
@@ -32,16 +29,12 @@ const INTENT_PILL: Record<ActionIntent, string> = {
   ),
 };
 
-/** ONE shell for every intent pill: the banner and the inline outcome button
- * share one height, padding and font size */
 export const intentPill = (intent: ActionIntent, size: "sm" | "md"): string =>
   cn(
     "inline-flex shrink-0 cursor-pointer items-center justify-center whitespace-nowrap border",
     size === "sm"
       ? "h-[var(--ds-h-xs)] gap-[var(--ds-space-tight)] px-[var(--ds-space-base)]"
       : "h-[var(--ds-h-sm)] gap-[var(--ds-space-snug)] px-[var(--ds-space-cozy)]",
-    // The INLINE pill drops its outline: it sits among chips that are a fill and no line.
-    // fill and no line, and an extra edge would outweigh the row's own status.
     size === "sm" && "border-transparent",
     dsRadius.md,
     size === "sm" ? dsText.meta : dsText.body,
@@ -54,12 +47,9 @@ export function outcomeAction(actions: readonly ActionDescriptorWire[]): ActionD
   return actionsAt(actions, "outcome")[0];
 }
 
-/** A client-side receipt that a command was refused. The
- * command result owns the verdict and server sentence */
 export interface CommandResultFeedEntry {
   readonly id: string;
   readonly targetRunId: string;
-  /** The day the command ran: the run's own partition day. */
   readonly partitionDay: string;
   readonly expectedVersion: number;
   readonly subject: string;
@@ -75,8 +65,6 @@ export function commandResultFeedEntry(input: {
   readonly targetRunId: string;
   readonly partitionDay: string;
   readonly expectedVersion: number;
-  /** The result's own durable identity. A replay deliberately replaces the
- * same feed card rather than looking like a second refusal. */
   readonly commandId: string;
   readonly subject: string;
   readonly workflowLabel: string;
@@ -99,7 +87,6 @@ export function commandResultFeedEntry(input: {
   };
 }
 
-/** The applied half of the settlement fold. */
 export function toastAppliedCommandResult(
   toast: (input: { tone: "success"; title: string; description: string }) => string,
   input: {
@@ -123,7 +110,6 @@ export function toastAppliedCommandResult(
   });
 }
 
-/** Operator copy per refusal code: the server's own sentence names run ids and internals. */
 const REFUSAL_REASON: Partial<Record<Extract<CommandSettlement, { reason: "rejected" }>["code"], string>> = {
   "invalid-state": "the run already finished or changed",
   "target-not-found": "the run no longer exists",
@@ -132,7 +118,6 @@ const REFUSAL_REASON: Partial<Record<Extract<CommandSettlement, { reason: "rejec
   "capability-unavailable": "it isn't available right now",
 };
 const lowerFirst = (text: string) => text.replace(/[.!?]+$/u, "").replace(/^\p{Lu}(?=\p{Ll})/u, letter => letter.toLowerCase());
-/** shortcut: the unresolved-write cancel refusal shares "invalid-state" with the terminal one and differs only by its sentence; give it its own code to drop this match. */
 const UNRESOLVED_WRITE = /holds \S+ write intent/u;
 const refusalReason = (entry: CommandResultFeedEntry): string => {
   const { settlement } = entry;
@@ -142,8 +127,7 @@ const refusalReason = (entry: CommandResultFeedEntry): string => {
   if (settlement.code === "invalid-state" && UNRESOLVED_WRITE.test(settlement.message)) return "a write is still unresolved; record whether it landed first";
   return REFUSAL_REASON[settlement.code] ?? "Relay refused it";
 };
-/** A conflict names the row; a refusal says why: "Couldn't cancel: the run already finished or changed." */
 export const commandResultTitle = (entry: CommandResultFeedEntry) => entry.settlement.reason === "conflict"
   ? `${entry.actionLabel}: row changed`
-  : `Couldn't ${entry.actionLabel.replace(/ run$/iu, "").toLowerCase()}: ${refusalReason(entry)}.`;
+  : `Could not ${entry.actionLabel.replace(/ run$/iu, "").toLowerCase()}: ${refusalReason(entry)}`;
 export const commandResultDetail = (entry: CommandResultFeedEntry) => `${entry.subject} · ${refusalReason(entry)}`;
