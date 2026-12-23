@@ -80,12 +80,12 @@ it("a confirmed Cancel run on a served queue row that is rejected publishes the 
     assert.equal(f.sent.length, 1);
     const request = f.sent[0]; assert.ok(request.family === "run" && request.type === "cancel");
     assert.equal(request.target.runId, row.runId);
-    const strips = () => [...document.querySelectorAll('[role="alert"]')].filter(node => node.textContent === "Couldn't cancel: the run already finished or changed.");
+    const strips = () => [...document.querySelectorAll('[role="alert"]')].filter(node => node.textContent === "Could not cancel: the run already finished or changed");
     assert.equal(strips().length, 1);
     await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]')?.click());
     assert.equal(strips().length, 0, "Dismiss hides the strip in place");
     const text = await openNotifications();
-    assert.match(text, /Couldn't cancel: the run already finished or changed\./u);
+    assert.match(text, /Could not cancel: the run already finished or changed/u);
     assert.ok(text.includes("Morrow, Bea · the run already finished or changed"), "the same entry stays in the Priority Inbox, without the internal sentence");
     assert.ok(!text.includes("already terminal"));
     const bell = document.querySelector<HTMLButtonElement>('button[aria-label^="Notifications"]'); assert.ok(bell);

@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { ChevronRight, Paperclip } from "lucide-react";
+import { ChevronRight, History, Paperclip, Search } from "lucide-react";
 import { Button, EmptyState, FailureNotice, Skeleton, Textarea } from "../../ds/ui.js";
 import type { AssistantActivityWire, AssistantDataTarget, AssistantTurnQueue } from "../../../models/dashboard/assistant.js";
 import { cn } from "../../lib/class-names.js";
@@ -100,8 +100,8 @@ export function AssistantServedActivity({ query, read, onOpen }: { query: string
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the read happens once per opening and once per Retry
   }, [attempt]);
   if (rows === undefined) return <ActivitySkeleton />;
-  if (rows === "failed") return <FailureNotice sentence="Couldn't load activity." action={{ label: "Retry", onClick: () => setAttempt(count => count + 1) }} />;
+  if (rows === "failed") return <FailureNotice empty sentence="Could not load activity" action={{ label: "Retry", onClick: () => setAttempt(count => count + 1) }} />;
   const needle = query.trim().toLowerCase(), shown = rows.filter(row => row.label.toLowerCase().includes(needle));
-  if (rows.length === 0) return <EmptyState title="No activity today" />;
-  return shown.length === 0 ? <div className="hub-empty">No matching activity.</div> : <Rows rows={shown} onOpen={onOpen} />;
+  if (rows.length === 0) return <EmptyState icon={<History aria-hidden />} title="No activity today" />;
+  return shown.length === 0 ? <EmptyState icon={<Search aria-hidden />} title="No matching activity" /> : <Rows rows={shown} onOpen={onOpen} />;
 }

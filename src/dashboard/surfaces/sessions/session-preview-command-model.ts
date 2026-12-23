@@ -94,6 +94,6 @@ export function useSessionAddFeedback(operation?: SessionPreviewOperation) {
   const { toast } = useToasts();
   useEffect(() => {
     if (operation?.state === "confirmed") toast({ tone: "success", title: operation.message });
-    if (operation?.state === "refused") toast({ tone: "danger", title: "Couldn't add workers", description: operation.message, duration: 6000 });
+    if (operation?.state === "refused") toast({ tone: "danger", title: "Could not add workers", description: operation.message, duration: 6000 });
   }, [operation, toast]);
 }

@@ -90,9 +90,12 @@ function DrilldownBody({ result, onRetry, retryAction, logs, locked, ...list }: 
 }>) {
   const header = useMemo(() => ({ exportsBlocked: locked }), [locked]);
   const action = onRetry ? { label: 'Retry', onClick: onRetry, ref: retryAction } : undefined;
-  if (result.state === 'unavailable') return <FailureNotice sentence={result.reason} action={result.outsideResult ? undefined : action} />;
+  if (result.state === 'unavailable') return result.outsideResult
+    ? <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence="This list is gone" action={{ label: 'Back to Analytics', onClick: () => list.onSelection(null) }} />
+    : <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence={result.reason} action={action} />;
   const { run } = result;
-  if (run && (run.steps === undefined || run.timeline === undefined)) return <FailureNotice sentence="Run details are unavailable for this report." action={action} />;
+  if (run && (run.steps === undefined || run.timeline === undefined)) return <FailureNotice empty className="min-h-[calc(100vh-14rem)]"
+    sentence="Run details are unavailable for this report." action={action} />;
   if (run?.steps !== undefined && run.timeline !== undefined) {
     return <div className="mt-3 flex h-[calc(var(--ds-space-base)*72)] min-w-0 flex-col">
       <LogPanel
@@ -109,17 +112,15 @@ function DrilldownBody({ result, onRetry, retryAction, logs, locked, ...list }: 
 }
 
 function renderRefreshRefusal(reason: string | undefined, onRetry: MouseEventHandler<HTMLButtonElement> | undefined, retryAction: Ref<HTMLButtonElement>) {
-  return reason && <div className="mb-3 flex items-center gap-3">
-    <p role="alert" className="m-0 text-body text-ui-secondary">Couldn't load Analytics. {reason}</p>
-    {onRetry && <Button ref={retryAction} size="sm" variant="secondary" onClick={onRetry}>Retry</Button>}
-  </div>;
+  return reason && <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence="Could not load Analytics" detail={reason}
+    {...(onRetry === undefined ? {} : { action: { label: "Retry", onClick: onRetry, ref: retryAction } })} />;
 }
 
 export function ActivityDrilldown({ report, selection, onSelection, browse, pending = false, blocked = false, refresh, onRetry, children }: {
   report?: ActivitySummary; selection: ActivityBrowse; onSelection: ActivitySelectionHandler; browse?: ActivityDrilldownData | null;
   pending?: boolean; blocked?: boolean; refresh?: ActivityRefresh; onRetry?: () => void; children: ReactNode;
 }) {
-  const { result, heading, logs, attachRetry, retry, cancel, settleFocus, loading, showLogs, keepBody, refreshReason } = useActivityRunsRetry({
+  const { result, heading, logs, attachBody, attachRetry, retry, cancel, settleFocus, loading, showLogs, keepBody, refreshReason } = useActivityRunsRetry({
     report, selection, browse, pending, refresh, onRetry,
   });
   useLayoutEffect(settleFocus);
@@ -131,7 +132,7 @@ export function ActivityDrilldown({ report, selection, onSelection, browse, pend
     <h2 ref={heading} onBlur={cancel} tabIndex={-1} className={`mb-1 mt-0 w-fit rounded-sm ${dsText.pageTitle} ${showLogs ? 'sr-only' : dsFocus}`}>{showLogs && openRun ? `${openRun.subject} logs` : title}</h2>
     {renderRefreshRefusal(refreshReason, retryHandler, attachRetry)}
     {loading && <LoadingRegion label="Loading Analytics runs"><SettingsRowsSkeleton rows={3} presentation="result" /></LoadingRegion>}
-    {keepBody && result && <DrilldownBody result={result} onRetry={retryHandler} retryAction={attachRetry} logs={logs}
-      selection={selection} onSelection={onSelection} title={title} locked={pending || blocked || loading} />}
+    {keepBody && result && <div ref={attachBody}><DrilldownBody result={result} onRetry={retryHandler} retryAction={attachRetry} logs={logs}
+      selection={selection} onSelection={onSelection} title={title} locked={pending || blocked} /></div>}
   </section>;
 }

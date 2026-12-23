@@ -85,7 +85,7 @@ function recordReply(state: Settlement, outcome: Turn, replyId: string) {
     if (settledRevision === undefined) throw new AssistantHistoryRefusal("ASSISTANT_CONVERSATION_STALE");
     if (chainPreview !== undefined && reply === undefined) {
       const text = reason === "ASSISTANT_LIMIT" ? "The proposal was too large to review."
-        : reason === undefined ? "The proposal couldn’t be recorded." : ASSISTANT_FAILURES[reason];
+        : reason === undefined ? "The proposal could not be recorded." : ASSISTANT_FAILURES[reason];
       options.chains?.refusePreview(chainPreview.id, chainPreview.stepId, text);
     }
     issueProposals(state, outcome, reply, settledRevision);

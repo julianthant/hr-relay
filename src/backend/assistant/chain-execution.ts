@@ -165,7 +165,7 @@ function remainingEntries(flow: Flow, operation: Extract<AssistantChainOperation
     return true;
   })) : undefined;
   if ([...completedFileDigests].some(([digest, count]) => matchedAttachments.get(digest)?.size !== count))
-    throw new StepFailure("ASSISTANT_PROPOSAL_REFUSED", "Couldn’t uniquely match the PDFs that already ran.");
+    throw new StepFailure("ASSISTANT_PROPOSAL_REFUSED", "Could not uniquely match the PDFs that already ran.");
   return remaining;
 }
 
@@ -327,7 +327,7 @@ function failureReason(error: unknown, step: Step) {
   const code: AssistantFailureCode | undefined = error instanceof AssistantToolRefusal || error instanceof AssistantAuthorizationError ? error.code : undefined;
   const unproved = code === unknown || error instanceof StepFailure && error.code === unknown
     || (code === undefined && !(error instanceof StepFailure) && step.state === "running" && step.kind === "saving");
-  const reason = error instanceof StepFailure ? error.text : code === undefined ? "Couldn’t finish this step." : ASSISTANT_FAILURES[code];
+  const reason = error instanceof StepFailure ? error.text : code === undefined ? "Could not finish this step." : ASSISTANT_FAILURES[code];
   return { unproved, reason };
 }
 

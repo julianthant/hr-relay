@@ -2,12 +2,13 @@ import { CURRENT_FISCAL_TARGET, runCheckForTarget } from "./preflight/preflight-
 import { CHECK_COPY } from "./preflight/preflight-check-copy.js";
 import { useMemo, useRef, type ReactNode } from "react";
 import type { SettingsExitGuard } from "../../app/navigation/navigation-model.js";
-import { Banner, DelayedSpinner, DsBodyScope, Notice, TakeoverFrame } from "../../ds/ui.js";
+import { Banner, DelayedSpinner, DsBodyScope, FailureNotice, Notice, TakeoverFrame } from "../../ds/ui.js";
 import { dsSurface } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
-import type { EditableSettingsWire } from "../../../models/dashboard/settings-editor.js";
+import { EditableSettingsSectionIdSchema, type EditableSettingsWire } from "../../../models/dashboard/settings-editor.js";
 import type { SettingsSaveListener, SettingsSaveProblemListener } from "./editor/settings-attempt-model.js";
 import { useEditableSettings } from "./editor/settings-editor-model.js";
+import { useSettingsSaveProblem } from "./editor/settings-save-problem-model.js";
 import "./settings-data.css";
 import "./hub-settings.css";
 import { settingsSearchIndex } from "./navigation/settings-search-model.js";
@@ -65,13 +66,22 @@ function openedCheck(backToRun: boolean, requestedTarget: string | undefined) {
   return { hold: check !== undefined, name: check === undefined ? undefined : CHECK_COPY[check]?.name };
 }
 
-function SettingsNotices({ checkName, missingTarget }: { checkName: string | undefined; missingTarget: boolean }) {
+function SettingsNotices({ checkName, missingTarget, stale, saveProblem }: {
+  checkName: string | undefined; missingTarget: boolean; stale: boolean; saveProblem: Readonly<{ attempt: number; title?: string | undefined }>;
+}) {
   return <>
-    {checkName !== undefined && <div className="settings-fix-banner"><Banner tone="info" title={`${checkName}: change the highlighted setting`}>
-      Close Settings to return to your run.
-    </Banner></div>}
-    {missingTarget && <Notice tone="warning" title="Setting unavailable" description="Not on the selected page." />}
+    {(saveProblem.title !== undefined || stale || checkName !== undefined) && <div className="settings-notices">
+      {saveProblem.title !== undefined && <FailureNotice key={saveProblem.attempt} form="row" sentence={saveProblem.title} />}
+      {stale && <Banner form="row" tone="warning" title="Settings may be out of date; reopen Settings" />}
+      {checkName !== undefined && <Banner tone="info" title={`${checkName}: change the highlighted setting`} />}
+    </div>}
+    {missingTarget && <Notice tone="warning" title="Setting unavailable" />}
   </>;
+}
+
+function showStaleSettings(editor: ReturnType<typeof useEditableSettings>, activeId: string | undefined) {
+  return editor.editor.state === "loaded" && editor.readProblem !== undefined
+    && (activeId === "account" || EditableSettingsSectionIdSchema.safeParse(activeId).success);
 }
 
 function settingsDestination(groups: ReturnType<typeof buildSettingsNav>, section: string) {
@@ -94,7 +104,13 @@ function showMissingTarget(searchTarget: string | undefined, document: EditableS
 export function SettingsPage(page: SettingsPageProps) {
   const { section, searchTarget: requestedTarget, onClose, onSection, onExitGuardChange, backToRun = false } = page.navigation;
   const { actorId, descriptorFingerprint } = page.profile;
-  const editor = useEditableSettings({ actorId, descriptorFingerprint, onSaved: page.save?.onSaved, onSaveProblem: page.save?.onSaveProblem });
+  const content = useRef<HTMLDivElement>(null);
+  const problem = useSettingsSaveProblem(content, section, page.save?.onSaveProblem);
+  const onSaved: SettingsSaveListener = notice => {
+    problem.clear();
+    page.save?.onSaved?.(notice);
+  };
+  const editor = useEditableSettings({ actorId, descriptorFingerprint, onSaved, onSaveProblem: problem.report });
   const exit = useExitGuard(editor, onClose, onExitGuardChange);
   const settingsDocument = editor.editor.state === "loaded" ? editor.editor.document : undefined;
   const groups = useMemo(() => buildSettingsNav(settingsDocument), [settingsDocument]);
@@ -106,7 +122,6 @@ export function SettingsPage(page: SettingsPageProps) {
   const check = openedCheck(backToRun, requestedTarget);
   const selected = index.find(result => result.target === searchTarget && result.entry.id === activeId);
   const target = selected?.target;
-  const content = useRef<HTMLDivElement>(null);
   const { searchContext, onVisit } = useSectionArrival(content, {
     activeId, searchTarget, requestedTarget, backToRun, selected, hold: check.hold, duoReturnFocus: page.profile.accountPage?.returnFocus,
   });
@@ -121,8 +136,8 @@ export function SettingsPage(page: SettingsPageProps) {
       <div id="dashboard-settings-content" data-settings-target={target} aria-describedby={accessNoticeId} tabIndex={-1} ref={content}
         className={cn("settings-content outline-none flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-[var(--ds-space-section)] py-[var(--ds-space-page)]", dsSurface.bodyPage)}>
         <SettingsSearchTargetContext.Provider value={searchContext}><DsBodyScope className={cn("settings-tab-body flex flex-col gap-[var(--ds-space-page)]")}>
-        <SettingsNotices checkName={check.name} missingTarget={showMissingTarget(searchTarget, settingsDocument, target)} />
-        <SettingsBody page={page} editor={editor} resolution={resolution} isDataSection={isDataSection} requestExit={exit.requestExit} />
+        <SettingsNotices saveProblem={problem} stale={showStaleSettings(editor, activeId)} checkName={check.name} missingTarget={showMissingTarget(searchTarget, settingsDocument, target)} />
+        <SettingsBody page={page} editor={editor} resolution={resolution} isDataSection={isDataSection} saveProblem={problem} requestExit={exit.requestExit} />
         </DsBodyScope></SettingsSearchTargetContext.Provider>
       </div>
       <DiscardDialog open={exit.pendingExit !== undefined} totalDirty={exit.totalDirty} focusTarget={exit.exitFocusTarget}

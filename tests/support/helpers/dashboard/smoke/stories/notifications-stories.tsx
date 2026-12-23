@@ -48,7 +48,7 @@ function PopoverScene({ state: initialState, show: initial = "all", open = true,
       <IconButton variant="ghost" size="sm" label="Search" title="" icon={<Search aria-hidden className="size-4" />} />
     </div></header><div className="workspace-rail-body"><WorkflowRail workflows={SHELL_STORY_WORKFLOWS} counts={SHELL_STORY_COUNTS_IDLE} active="person-lookup" onSelect={noop} collapsed={collapsed} /></div></aside>
     <main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns"><div className="dashboard-queue-column"><h1 className="sr-only">Person Lookup queue</h1>{emptyPanel("No runs on this day")}</div>
-      <div className="dashboard-log-column">{emptyPanel("No run open", "Select a run from the queue to open its logs.")}</div></div></main>
+      <div className="dashboard-log-column">{emptyPanel("Select a run")}</div></div></main>
   </StoryFrame>;
 }
 const POPOVER_SURFACE = '[aria-label="Notifications"][role="dialog"]';
@@ -117,7 +117,7 @@ const COMBINATION = {
   "read-only": popover("A read-only dashboard: Clear all is off", POPOVER_FEW, {
     render: () => <DashboardAccessContext value="sample"><PopoverScene state={POPOVER_FEW} /></DashboardAccessContext> }),
   gone: popover("A notice whose run was deleted", notificationsReady(POPOVER_GONE)),
-  "open-failed": popover("A run failed to open from Notifications", POPOVER_FEW, {}, { openError: "Couldn't open this run" }),
+  "open-failed": popover("A run failed to open from Notifications", POPOVER_FEW, {}, { openError: "Could not open this run" }),
   "history-gap": popover("Notification history is incomplete", POPOVER_FEW, {}, { notice: "Some earlier notifications could not be loaded." }),
 } satisfies Record<string, Story>;
 

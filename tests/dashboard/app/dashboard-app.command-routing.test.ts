@@ -76,9 +76,9 @@ function assertRunCommand(request: CommandRequest | undefined, type: string, row
 }
 
 const QUEUE_CONFIRMED = [
-  { title: "EID 10101010", action: "Delete run", confirm: "Delete run", type: "delete", feedback: "Couldn't delete" },
-  { title: "Onboarding cohort — July stragglers", action: "Delete group", confirm: "Delete group", type: "delete", feedback: "Couldn't delete group" },
-  { title: "Weekly HDH roster check (1)", action: "Cancel group", confirm: "Cancel the group", type: "cancel", feedback: "Couldn't cancel group" },
+  { title: "EID 10101010", action: "Delete run", confirm: "Delete run", type: "delete", feedback: "Could not delete" },
+  { title: "Onboarding cohort — July stragglers", action: "Delete group", confirm: "Delete group", type: "delete", feedback: "Could not delete group" },
+  { title: "Weekly HDH roster check (1)", action: "Cancel group", confirm: "Cancel the group", type: "cancel", feedback: "Could not cancel group" },
 ] as const;
 for (const entry of QUEUE_CONFIRMED) it(`Queue ${entry.action} confirms, then sends ${entry.type} for the row and shows its refusal`, async () => {
   const f = await mountApp(`/?day=${FIXTURE_DAY_WIRE.day}`, MOCK_WORKFLOW_COMPOSITION);
@@ -88,7 +88,7 @@ for (const entry of QUEUE_CONFIRMED) it(`Queue ${entry.action} confirms, then se
   await click(dialogButton(entry.confirm));
   assert.equal(f.sent.length, 1);
   assertRunCommand(f.sent[0], entry.type, row, "queue");
-  assert.equal(strip(`${entry.feedback}: ${REFUSAL}.`), 1);
+  assert.equal(strip(`${entry.feedback}: ${REFUSAL}`), 1);
 });
 
 it("Queue rename sends the typed name for the row and shows its refusal", async () => {
@@ -107,7 +107,7 @@ it("Queue rename sends the typed name for the row and shows its refusal", async 
   assertRunCommand(request, "rename", row, "queue");
   assert.ok(request.family === "run" && request.type === "rename");
   assert.deepEqual(request.payload, { displayName: "Morning lookup" });
-  assert.equal(strip(`Couldn't name this run…: ${REFUSAL}.`), 1);
+  assert.equal(strip(`Could not name this run…: ${REFUSAL}`), 1);
 });
 
 it("Queue Rerun opens the rerun values for the row and sends no command", async () => {
@@ -146,7 +146,7 @@ it("a refused queue command's bell entry opens that run and leaves the list", as
   await click(button(element, "Delete run"));
   await click(dialogButton("Delete run"));
   assert.equal(f.sent.length, 1);
-  const title = `Couldn't delete: ${REFUSAL}.`;
+  const title = `Could not delete: ${REFUSAL}`;
   const bell = document.querySelector<HTMLButtonElement>('button[aria-label^="Notifications"]'); assert.ok(bell);
   await click(bell);
   const entry = () => [...document.querySelectorAll<HTMLElement>("li.notice-row")].find(item => item.querySelector(".notice-title")?.textContent === title);
@@ -238,7 +238,7 @@ it("a pause bulk result has no destination and says so", async () => {
   const open = await openNotice(notice, target);
   assert.ok(document.querySelector("[data-queue-bulk-result]") === null);
   assert.equal(new URLSearchParams(location.search).get("run"), null);
-  assertPanelRefusal(open, /^Couldn't open this notification$/u);
+  assertPanelRefusal(open, /^Could not open this notification$/u);
 });
 
 it("a recovery notice has no destination and says so", async () => {
@@ -247,12 +247,12 @@ it("a recovery notice has no destination and says so", async () => {
     family: "run", type: "cancel", target: { runId: failedRun, expectedVersion: 1 } });
   const open = await openNotice(commandNotice({ kind: "recovery", commandId }), { kind: "recovery", commandId: request.commandId, request });
   assert.equal(new URLSearchParams(location.search).get("run"), null);
-  assertPanelRefusal(open, /^Couldn't open this notification$/u);
+  assertPanelRefusal(open, /^Could not open this notification$/u);
 });
 
 it("an archive notice is retired and says so", async () => {
   const notice = { ...NOTICE, kind: "notification", trigger: "failed", severity: "error", title: "Run failed", sourceEvent: { state: "available", kind: "run-failed" }, link: { kind: "run", runId: failedRun } };
   const open = await openNotice(notice, NotificationTargetSchema.parse({ kind: "archive", runId: failedRun, reportDigest: "b".repeat(64) }));
   assert.equal(new URLSearchParams(location.search).get("run"), null);
-  assertPanelRefusal(open, /^Couldn't open this .*Archived notification targets are no longer available\.$/u);
+  assertPanelRefusal(open, /^Could not open this .*Archived notification targets are no longer available\.$/u);
 });

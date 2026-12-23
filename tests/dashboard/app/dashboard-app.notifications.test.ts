@@ -116,7 +116,7 @@ it("opens the exact failure step through the existing Logs initial focus input",
   assert.equal(host.textContent?.includes(notificationTargetUnavailable()), false);
 });
 const notificationsDialog = () => document.querySelector('[role="dialog"][aria-label="Notifications"]');
-const OPEN_ERROR = "Couldn't open this run";
+const OPEN_ERROR = "Could not open this run";
 
 it("retries the same notification immediately after keeping unsaved Settings changes", async () => {
   requested.target = { kind: "run", runId: RunIdSchema.parse(FIXTURE_IDS.failedRun), day: FIXTURE_DAY_WIRE.day };

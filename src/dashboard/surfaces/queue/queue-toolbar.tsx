@@ -116,7 +116,7 @@ export function QuitDialog({ requested, canQuit, onDismiss, onQuit, problem, eff
       event.preventDefault();
       document.getElementById("dashboard-main-region")?.focus();
     }}>
-    {problem !== undefined && <DialogBody><FailureNotice sentence={problem} {...(effect !== undefined && { detail: effect })} /></DialogBody>}
+    {problem !== undefined && <DialogBody><FailureNotice form="row" sentence={problem} {...(effect !== undefined && { detail: effect })} /></DialogBody>}
     <DialogFooter><Button variant="secondary" autoFocus onClick={onDismiss}>Keep working</Button><Button disabled={!canQuit} onClick={() => {
       onDismiss();
       onQuit();
