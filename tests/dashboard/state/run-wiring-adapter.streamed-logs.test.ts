@@ -11,11 +11,12 @@ import type { LogSelection } from "../../../src/dashboard/surfaces/run-detail/lo
 import { OTHER, RUN, clientFor, detail, page, selection } from "../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
 import { TipClient, bound, commandBindingFixture, openStore, refused, serveRows, unreadable } from "../../support/helpers/dashboard/run-wiring-logs-harness.js";
 import { mountRunWiring } from "../../support/helpers/dashboard/run-wiring-harness.js";
+import { spokenText } from "../../support/helpers/dashboard/spoken-text.js";
 
 const mount = mountRunWiring();
 const servedRun = clientFor(path => path.endsWith("/logs") ? { section: "logs", payload: page() } : detail());
 const alerts = () => [...document.querySelectorAll('[role="alert"]')].map(alert => alert.textContent);
-const shows = (text: string) => (document.body.textContent ?? "").includes(text);
+const shows = (text: string) => spokenText(document.body).includes(text);
 
 describe("served Logs wiring", () => {
   it("takes the panel from the store under StrictMode without any client read", async () => {

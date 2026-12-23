@@ -17,7 +17,7 @@ export function PencilRow<P extends object>({ label, description, shown, pencilL
   const close = (): void => setOpen(false);
   return <>
     <ResultRow label={label} description={description} value={<span className="inline-flex items-center justify-end gap-3">
-      <span className="text-ui-primary">{shown}</span>
+      <span>{shown}</span>
       <IconButton ref={pencil} type="button" label={pencilLabel} variant="ghost" size="sm" disabled={readOnly} icon={<Pencil aria-hidden className={dsIcon.sm} />} onClick={() => setOpen(true)} />
     </span>} />
     {open && !readOnly && <Dialog open onOpenChange={next => { if (!next) close(); }}>

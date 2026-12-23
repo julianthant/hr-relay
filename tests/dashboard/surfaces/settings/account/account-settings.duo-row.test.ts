@@ -82,9 +82,9 @@ describe("Settings > Account Security group", () => {
     assert.doesNotMatch(text(), /Stale setup result/u);
   });
 
-  it("offers Set up again as an icon with no status text", async () => {
+  it("reads Set up beside the Set up again icon", async () => {
     await mount({});
-    assert.equal(duoRow()?.textContent, "Duo");
+    assert.equal(duoRow()?.textContent, "DuoSet up");
     assert.equal(button("Set up again")?.textContent, "");
     assert.equal(button("Set up again")?.getAttribute("title"), "Set up again");
   });
@@ -205,7 +205,7 @@ describe("Settings > Account Security group", () => {
     assert.ok(confirm);
     await act(async () => { confirm.click(); });
     assert.equal(change.mock.calls.length, 1);
-    assert.equal(duoRow()?.textContent, "Duo");
+    assert.equal(duoRow()?.textContent, "DuoNot set up");
     assert.ok(button("Set up"));
     assert.doesNotMatch(text(), /Relay Work Key/u);
   });

@@ -59,10 +59,11 @@ describe("served Logs wiring", () => {
     function checkSettlement() {
       if (roundTrip || authorityReplaced) {
         assert.equal(outcomes.length, 0); assert.equal(refreshed, 0);
-        assert.doesNotMatch(document.body.textContent ?? "", /Decision confirmed/);
+        assert.doesNotMatch(document.body.textContent ?? "", /Answer sent\./);
       } else {
         assert.equal(outcomes.at(-1)?.kind, "confirmed"); assert.equal(outcomes.length, 1); assert.equal(refreshed, 0);
-        assert.match(document.body.textContent ?? "", /Decision confirmed/); assert.doesNotMatch(document.body.textContent ?? "", /Pending/);
+        assert.match(document.body.textContent ?? "", /Answer sent\./);
+        assert.doesNotMatch(document.body.textContent ?? "", /Pending/);
       }
     }
     checkSettlement();
@@ -111,9 +112,11 @@ describe("served Logs wiring", () => {
     await serve(OTHER);
     await act(async () => root.render(panel(selected[1]))); await act(async () => approve().click()); assert.equal(sent.length, 2);
     resolved.add(OTHER); await act(async () => releases.get(OTHER)?.());
-    assert.match(document.body.textContent ?? "", /Decision confirmed/); assert.equal(approve().disabled, true);
+    assert.match(document.body.textContent ?? "", /Answer sent\./);
+    assert.equal(approve().disabled, true);
     resolved.add(RUN); await act(async () => releases.get(RUN)?.());
-    assert.match(document.body.textContent ?? "", /Decision confirmed/); assert.equal(approve().disabled, true);
+    assert.match(document.body.textContent ?? "", /Answer sent\./);
+    assert.equal(approve().disabled, true);
     assert.equal(outcomes.length, 1); assert.equal(outcomes[0].commandId, sent[1].commandId); assert.equal(refreshed, 0); assert.equal(sent.length, 2);
   });
   it("retains uncertain feedback and the exact replay envelope through identical row replacement", async () => {

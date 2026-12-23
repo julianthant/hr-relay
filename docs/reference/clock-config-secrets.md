@@ -226,7 +226,7 @@ mismatch, not a requirement on every ordinary save.
 
 ### Assistant model choice
 
-On development and staging copies, **Settings › ChatGPT › Assistant access** switches the next
+On development and staging copies, **Settings › General › Assistant › Connection** switches the next
 Assistant turn and OCR operation between Subscription and API key. At startup the dashboard reads `OPENAI_API_KEY` from the
 operator's `openai-api-key.env` under `~/.config/relay/`. The file must have mode `600`.
 Each restart selects API key when the file contains a usable key and Subscription otherwise.
