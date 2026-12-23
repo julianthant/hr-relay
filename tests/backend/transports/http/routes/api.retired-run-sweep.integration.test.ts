@@ -47,6 +47,7 @@ const SENTINELS = /sweepsentinel|retired-sweep-workflow|10611004/iu;
 const DAY = searchPartitionDay(new Date(NOW));
 const APPLIED_GATE = uuidOf(931), REFUSED_GATE = uuidOf(932), RETIRED_WORKER = uuidOf(935), REGISTERED_WORKER = uuidOf(936);
 const PAUSE_REGISTERED = uuidOf(948), REGISTERED_RESUME = uuidOf(949);
+const RETIRED_START = uuidOf(961), REGISTERED_START = uuidOf(962);
 const REGISTERED_GATE = "registered-fixture-gate";
 const REGISTERED_BUNDLE = uuidOf(941), RETIRED_BUNDLE = uuidOf(942);
 const BULK_COMMAND = uuidOf(943);
@@ -65,6 +66,12 @@ const UNREACHED_BY_FIXTURE: Readonly<Record<string, string>> = {
 function workerCommand(commandId: string, workflowId: string) {
   return { commandId, requestedAt: NOW, requestedBy: "local-operator", source: "dashboard", family: "worker-browser", type: "plan-worker-count",
     target: { workflowId, expectedVersion: 0 }, payload: { desiredWorkers: 1 } };
+}
+
+function startCommand(commandId: string, workflowId: string) {
+  return { commandId, requestedAt: NOW, requestedBy: "local-operator", source: "dashboard", family: "start", type: "start-run",
+    target: { workflowId, startPlanId: UUID_5, expectedVersion: 1 },
+    payload: { descriptorFingerprint: HASH_A, configFingerprint: HASH_B, ingressSchemaHash: HASH_A, canonicalInputSchemaHash: HASH_A, inputFingerprint: HASH_A } };
 }
 
 function gateCommand(commandId: string, runId: string) {
@@ -157,6 +164,12 @@ function seedMixedRuns(database: import("../../../../../src/backend/storage/sqli
       repositories.commands.insert(request);
       repositories.commandAudits.insert({ auditId: uuidOf(auditId), request, completedAt: NOW, versionChanges: [], affectedDependencyIds: [],
         result: { state: "rejected", commandId, code: "invalid-state", message: "The pool plan changed" } });
+    }
+    for (const [commandId, workflowId, auditId] of [[RETIRED_START, RETIRED_WORKFLOW, 963], [REGISTERED_START, registered.envelope.workflow, 964]] as const) {
+      const request = startCommand(commandId, workflowId);
+      repositories.commands.insert(request);
+      repositories.commandAudits.insert({ auditId: uuidOf(auditId), request, completedAt: NOW, versionChanges: [], affectedDependencyIds: [],
+        result: { state: "rejected", commandId, code: "replan-required", message: "The start plan expired" } });
     }
     admitFixtureSlot(repositories, RETIRED_WORKFLOW, 1, NOW);
   });
@@ -390,7 +403,7 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
     runId: [retiredRunId, registered.envelope.runId],
     section: RunDetailSectionSchema.options,
     notificationId: notificationIds,
-    commandId: [REFUSED_GATE, APPLIED_GATE, RETIRED_WORKER, REGISTERED_WORKER, REGISTERED_RESUME],
+    commandId: [REFUSED_GATE, APPLIED_GATE, RETIRED_WORKER, REGISTERED_WORKER, REGISTERED_RESUME, RETIRED_START, REGISTERED_START],
     sessionId: [UUID_5], libraryId: [UUID_5], versionId: [UUID_5], version: ["1"], attemptId: [UUID_5], conversationId: [UUID_5],
     bundleId: [REGISTERED_BUNDLE, RETIRED_BUNDLE, RETIRED_OPERATION_BUNDLE], artifactId: [UUID_5, sharedArtifactId, retiredArtifactId], operationId: [UUID_5], sourcePage: ["1"],
   };
@@ -409,7 +422,7 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
   };
   const paths = [...new Set(app.routes.filter(route => route.method === "GET" && route.path !== "/events/v1").map(route => route.path))];
   assert.ok(paths.length > 40, `the sweep enumerates the composed route table (${String(paths.length)} GETs)`);
-  const markers = [registered.envelope.runId, REGISTERED_WORKER, REGISTERED_BUNDLE, REGISTERED_RESUME];
+  const markers = [registered.envelope.runId, REGISTERED_WORKER, REGISTERED_BUNDLE, REGISTERED_RESUME, REGISTERED_START];
   const reached = new Set<string>();
   const answers = new Map<string, string[]>();
   const sweepPath = async (path: string) => {
