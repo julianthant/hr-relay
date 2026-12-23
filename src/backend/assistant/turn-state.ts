@@ -108,7 +108,8 @@ function turnOwner(state: ServiceState, incoming: Incoming) {
     if (current.profileId !== owner.profileId || current.epoch !== owner.epoch) throw new AssistantToolRefusal("ASSISTANT_CONTEXT_STALE");
     if (accepted !== undefined && (accepted.acceptedTurn.profileId !== owner.profileId || accepted.acceptedTurn.epoch !== owner.epoch)) throw new AssistantToolRefusal("ASSISTANT_CONTEXT_STALE");
   };
-  const original = () => ({ conversationId, messageId, text: request.message, subjectRef: request.subjectRef ?? null, attachments: request.attachments ?? [], now: now() });
+  const original = () => ({ conversationId, messageId, text: request.message, subjectRef: request.subjectRef ?? null, attachments: request.attachments ?? [],
+    attachmentsLeftOut: request.attachmentsLeftOut, now: now() });
   assertOwner();
   const history = options.history();
   return { ...state, request, signal, controller, queued, conversationId, messageId, approvalMode, history, owner, assertOwner, original };
@@ -151,7 +152,7 @@ function answerIntent(ctx: ReturnType<typeof prepareRequest>) {
   const open = options.proposals?.open(conversationId), shown = open?.snapshot;
   const lostAnswer = queued !== undefined && answerCommand(request.message) && liveAnswers.get(conversationId) !== messageId;
   const mayAnswer = queued?.mayAnswer !== false && !lostAnswer;
-  const retryChain = mayAnswer && !request.attachments?.length && isChainRetry(request.message);
+  const retryChain = mayAnswer && !request.attachments?.length && request.attachmentsLeftOut !== true && isChainRetry(request.message);
   const typedYes = mayAnswer && options.proposals !== undefined && isTypedYes(request.message, shown);
   const includeAnyway = mayAnswer && options.proposals !== undefined && isIncludeAnyway(request.message);
   return { shown, lostAnswer, retryChain, typedYes, includeAnyway };

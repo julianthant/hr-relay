@@ -77,10 +77,14 @@ attachments and spreadsheet files match, even after a run or approval change, a 
 draft and asks the operator to send again only for a deliberate repeat. A deliberate repeat
 uploads its files again, because the earlier message holds the first copies. Spreadsheets are
 saved to the library and never become message attachments. Attaching a file checks only its type
-and size. Send uploads the files, then sends the message. When a file is gone or refused, one line
-names it and nothing is sent. Files cannot be removed while a send is in progress, but a running
+and size. Send uploads the files, then sends the message. A file that is gone at Send is left out
+without a notice, and the sent message lists only the files that went. The send carries a mark
+that a file was left out, without its name, and the model never sees the mark. From that message on, the Assistant
+uses only files sent with it or after it, so a start never takes an earlier PDF instead, and Retry
+sent with it repeats no earlier step. When a file cannot be read or is refused, one line names it and
+nothing is sent. Files cannot be removed while a send is in progress, but a running
 reply can still be stopped. If the chat closes during the upload, a notice says that the message was
-not sent. If uploaded files expired, a line asks to send again, and Send uploads them again.
+not sent. If uploaded files expired, the same Send uploads them again once.
 A refused or unknown send keeps the draft and its file list.
 A successful queued send clears the unchanged sent draft, even when the chat is reopened before
 the send finishes. Any later edit to the text or files is preserved, including text changed back
