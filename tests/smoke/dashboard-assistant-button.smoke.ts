@@ -1,7 +1,9 @@
 import type { Page } from "@playwright/test";
+import { seedWorkbook } from "../support/helpers/dashboard/smoke/seed-workbook.js";
 import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
 const LAUNCHER = "button.assistant-launcher";
+const SHEETS = 8;
 
 async function boxOf(page: Page, selector: string) {
   const found = await page.locator(selector).boundingBox();
@@ -97,17 +99,21 @@ test("the assistant button rests above the Sessions console and stays inside a s
   expect(small.y + small.height).toBeLessThanOrEqual(500);
 });
 
-test("the assistant button keeps its place on Spreadsheets, clear of the last row, and stays off the rest of Settings", async ({ dashboard, page }) => {
+test("the assistant button keeps its place on Spreadsheets, clear of the last row, and stays off the rest of Settings", async ({ dashboard, page, seeded }) => {
   await page.setViewportSize({ width: 1024, height: 720 });
+  for (let index = 1; index <= SHEETS; index++) await seedWorkbook(page, seeded.baseUrl, { name: `Synthetic roster ${String(index)}`, csv: "Employee ID,Name\nS0,Sample 0" });
   await dashboard.open();
   const corner = await boxOf(page, LAUNCHER);
   await dashboard.openDataPage("Spreadsheets");
   await expect(page.locator(LAUNCHER)).toBeVisible();
   expect(await boxOf(page, LAUNCHER)).toEqual(corner);
-  const lastRow = page.locator(".sv2-row").last();
-  await page.locator(".settings-content").evaluate(content => { content.scrollTop = content.scrollHeight; });
-  const row = await lastRow.boundingBox();
-  if (row === null) throw new Error("the last spreadsheet is not drawn");
+  await expect(page.locator(".sv2-row")).toHaveCount(SHEETS);
+  const scrolled = await page.locator(".settings-content").evaluate(content => {
+    content.scrollTop = content.scrollHeight;
+    return content.scrollTop;
+  });
+  expect(scrolled, "the list is longer than the window").toBeGreaterThan(0);
+  const row = await boxOf(page, ".sv2-row >> nth=-1");
   expect(row.y + row.height).toBeLessThanOrEqual(corner.y);
   await dashboard.openDataPage("General");
   await expect(page.locator(LAUNCHER)).toHaveCount(0);

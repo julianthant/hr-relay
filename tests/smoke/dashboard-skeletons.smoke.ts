@@ -1,10 +1,9 @@
 import { primeSettings, tryDisabledLink } from "./interaction-probes.js";
 import type { Page } from "@playwright/test";
 import { analyticsPeriodLabel, shiftDate } from "../../src/dashboard/surfaces/activity/analytics-model.js";
-import { encodeEditableWorkbook, WorkbookImportResultSchema } from "../../src/models/dashboard/workbooks.js";
-import { importWorkbook } from "../../src/rules/spreadsheets/workbook-io.js";
 import { DESKTOP_VIEWPORTS, type DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { holdDashboardSkeletonRead, openWithColdSettingsHold } from "../support/helpers/dashboard/smoke/hold-dashboard-skeleton-read.js";
+import { seedWorkbook } from "../support/helpers/dashboard/smoke/seed-workbook.js";
 import { measure, OPEN_RUNS, REPORT_TOOLBAR, RUNS_SECTION } from "./skeleton-measurements.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 test.use({ scenario: "live-lifecycle" });
@@ -30,15 +29,6 @@ function navigate(page: Page, params: Record<string, string>) {
     history.replaceState(state, "", url);
     window.dispatchEvent(new PopStateEvent("popstate", { state }));
   }, params);
-}
-
-async function seedRoster(page: Page, baseUrl: string) {
-  const workbook = await importWorkbook(FILE_NAME, new TextEncoder().encode(CSV).buffer);
-  const response = await page.request.post(`${baseUrl}/api/v1/workbooks/import`, {
-    headers: { origin: baseUrl }, data: { workbook: encodeEditableWorkbook({ ...workbook, name: SHEET_NAME }) },
-  });
-  expect(response.status(), "seeded workbook import").toBe(201);
-  return WorkbookImportResultSchema.parse(await response.json()).workbook.libraryId;
 }
 
 async function dataPageLink(page: Page, label: string) {
@@ -143,7 +133,7 @@ function sheetReads() {
 
   test("a held large sheet read reserves the grid and keeps the sheet heading mounted", async ({ dashboard, page, seeded }) => {
     await page.route("**/api/v1/environment", route => route.fulfill({ json: { kind: "installed", profile: "development" } }));
-    const libraryId = await seedRoster(page, seeded.baseUrl);
+    const libraryId = await seedWorkbook(page, seeded.baseUrl, { name: SHEET_NAME, csv: CSV });
     await dashboard.openDataPage("Spreadsheets");
     const open = page.getByRole("listitem", { name: SHEET_NAME });
     const pin = page.getByRole("button", { name: `Pin ${SHEET_NAME}`, exact: true });
