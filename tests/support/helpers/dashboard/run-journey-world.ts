@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
-import { vi } from "vitest";
+import { afterAll, beforeAll, vi } from "vitest";
 import { DashboardApp } from "../../../../src/dashboard/app/dashboard-app.js";
 import { createDashboardClient, type DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { projectRunLogs, readRunLogs } from "../../../../src/dashboard/state/run-log-adapter.js";
@@ -9,9 +9,11 @@ import { scaledMs } from "../../time-scale.js";
 import { startDashboardJourneyProcess } from "../backend/dashboard-journey-process.js";
 import { createDashboardAppMount } from "./dashboard-app-mount.js";
 import { journeyRequests } from "./journey-requests.js";
+import { takeJourneyTurn } from "./journey-turn.js";
 import { loadLazyPages } from "./lazy-pages.js";
 
 const POLL_MS = 25;
+const TURN_WAIT_MS = 20 * 60_000;
 
 async function seen<T>(read: () => T | undefined | null, what: string, diagnostics: () => Promise<string>): Promise<T> {
   const deadline = systemClock.monotonicMs() + scaledMs(30_000);
@@ -75,9 +77,16 @@ function screenActions(waitFor: WaitFor) {
   return { press, choose, type, pick };
 }
 
+function runFilesInTurn() {
+  let endTurn = () => {};
+  beforeAll(async () => { endTurn = await takeJourneyTurn(); }, TURN_WAIT_MS);
+  afterAll(() => { endTurn(); });
+}
+
 export function createRunJourneyWorld() {
   const cleanups: (() => Promise<void> | void)[] = [];
   const screen = createDashboardAppMount();
+  runFilesInTurn();
   Element.prototype.scrollTo = () => undefined;
   Element.prototype.scrollIntoView = () => undefined;
 
