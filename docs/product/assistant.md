@@ -21,7 +21,8 @@ The example uses sample data from `npm run dashboard -- --seeded`.
 4. Proposal tools write a plan into the reply. Nothing runs yet.
 5. When I type yes, Relay claims one command per row and sends each through the normal start
    planner.
-6. A read-only session can start directly and shows a Stop control.
+6. A read-only session can start directly. The chat links each started run by name. I follow it in Queue
+   and Logs and stop it there.
 
 ## Ask about an open sheet
 
@@ -73,14 +74,13 @@ in the browser. Reloaded history without a recorded origin shows no screen claim
 screen identifier for those six travels with the send; Settings hides the Assistant except in Spreadsheets. Queued turns retain
 the identifier in their existing request metadata. An enqueue whose delivery outcome is unknown is
 verified by readback before any later send. If the earlier message was received and the text,
-attachments and spreadsheet files match, even after a run or approval change, a notice keeps the
-draft and asks the operator to send again only for a deliberate repeat. A deliberate repeat
-uploads its files again, because the earlier message holds the first copies. Spreadsheets are
+attachments and spreadsheet files match, even after a run or approval change, Relay counts that
+message as sent, clears the draft and sends nothing twice. Spreadsheets are
 saved to the library and never become message attachments. Attaching a file checks only its type
-and size. Send uploads the files, then sends the message. When a file is gone or refused, one line
-names it and nothing is sent. Files cannot be removed while a send is in progress, but a running
-reply can still be stopped. If the chat closes during the upload, a notice says that the message was
-not sent. If uploaded files expired, a line asks to send again, and Send uploads them again.
+and size. Send uploads the files, then sends the message. When a file is gone or refused, its
+tile says why, a toast says that the message was not sent, and the text and files stay in the message box. Files cannot be removed while a send is in progress, but a running
+reply can still be stopped. If the chat closes during the upload, a toast says that the message was
+not sent. If uploaded files expired, the toast asks to send again, and Send uploads them again.
 A refused or unknown send keeps the draft and its file list.
 A successful queued send clears the unchanged sent draft, even when the chat is reopened before
 the send finishes. Any later edit to the text or files is preserved, including text changed back

@@ -1115,10 +1115,10 @@ Inference runs under the selected profile's account and current model preference
 To answer a waiting UCPath save decision, Relay requires a unique prior operator transaction selection audited against the parked write attempt and a finished Check in UCPath run that reports that exact transaction saved. A chain can run the check and then request a separate typed yes. Relay verifies the binding again at yes and queues the existing read-only recheck. Run Detail serves the assistant’s attribution and a reference to the check run after the recheck proves the save.
 
 `start_session` uses a durable claim and the canonical start command. It permits transaction-free reads and supported
-dry runs when the turn and profile allow Full access. A single-run chip links to the run and can send the eligible cancel
-command. A Separations tracker cross-check reads up to 200 rows from the current spreadsheet and starts up to 20
+dry runs when the turn and profile allow Full access. The chat links each started run
+and shows no live state. A Separations tracker cross-check reads up to 200 rows from the current spreadsheet and starts up to 20
 UCPath checks at a time. Relay compares EID, name and termination date locally. It lists differences and separately
-lists rows missing from UCPath. The workbook stays read-only. One chip shows progress across the batch. Stop requests
+lists rows missing from UCPath. The workbook stays read-only. The chat shows only that Relay works on the reply. Stop requests
 cancellation for active checks, skips later checks and returns the results already available. The command effect hook
 checks the exact assistant attribution. The launcher combines open proposal and run-watch attention counts.
 
@@ -1165,7 +1165,7 @@ The result stays in memory until Relay restarts or the chat is cleared.
   Observation-only, recovery-only and unresolved Imports are uncertain. Invalid evidence fails the check. Earlier or
   deleted runs may be unavailable. A missing verified upload does not show that OnBase lacks the document. This read starts no run.
 - OnBase presence uses the shared `onbase-lookup` workflow. Relay starts it through `start_session` in Ask mode, which
-  admits only transaction-free reads, in the same waves of 20 with the same progress chip and Stop as the cross-check
+  admits only transaction-free reads, in the same waves of 20 with the same Stop as the cross-check
   (`src/backend/assistant/check-batch.ts`). If a person already has an active lookup, admission can
   refuse the group. That group and later groups remain unchecked. A found document does not show
   that Relay filed it.
