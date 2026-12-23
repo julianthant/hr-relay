@@ -4,6 +4,7 @@ import { afterEach, it } from "vitest";
 import { EXECUTOR_EID } from "../../../../support/helpers/executor-sessions.js";
 import { buttonsIn, createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
 
+const START_DIALOG_DEFAULTS = { mode: "search", crmCheck: true, keepNonHdh: false, includeCrmDates: true };
 const world = createRunJourneyWorld();
 afterEach(world.cleanup, 60_000);
 
@@ -13,7 +14,7 @@ const rerunDialog = () => document.querySelector<HTMLElement>('[role="dialog"]')
 it("shows why a run failed and what it was doing, then Retry step starts a run that finishes", async () => {
   const relay = await world.open();
   relay.breakUcpathSearch();
-  const failedRunId = await relay.start("person-lookup", { emplId: EXECUTOR_EID });
+  const failedRunId = await relay.start("person-lookup", { ...START_DIALOG_DEFAULTS, emplId: EXECUTOR_EID });
   assert.equal((await relay.settled(failedRunId)).outcome, "failed");
 
   await relay.show(failedRunId);
