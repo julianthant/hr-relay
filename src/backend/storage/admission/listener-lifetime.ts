@@ -108,6 +108,12 @@ export abstract class ListenerLifetime {
     assertSourceClosuresProved(this.#state.sourceFailures);
   }
 
+  terminateOwnedChildren(): void {
+    for (const child of this.#state.children) {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    }
+  }
+
   async abandonUnexitedChildren(cause: unknown): Promise<readonly (number | undefined)[]> {
     const survivors = [...this.#state.children].map(child => child.pid);
     if (survivors.length === 0) return survivors;
