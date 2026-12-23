@@ -88,17 +88,22 @@ function feedItemContent(index: number, step: LogStep, ctx: FeedContext) {
   return <div className="flow-root">{feedStep(index, step, ctx)}</div>;
 }
 
-export function LogFeed({ onCancelRun, steps, afterStep, timeNote, trailingContent, navigation, onDecision, initialStepId, openingReady = true, hideEmpty, searchNotes }: {
+type FeedEnding = Readonly<{ content?: ReactNode; hideEmpty?: boolean }>;
+
+function FeedEnd({ empty, content, hideEmpty }: FeedEnding & Readonly<{ empty: boolean }>) {
+  return <>{empty && !hideEmpty && <EmptyState className="min-h-64" title="No actions yet" />}{content}</>;
+}
+
+export function LogFeed({ onCancelRun, steps, afterStep, timeNote, ending, navigation, onDecision, initialStepId, openingReady = true, searchNotes }: {
   steps: readonly LogStep[];
   onDecision?: LogDecisionHandler;
   onCancelRun?: (entryId: string) => void;
   searchNotes?: SearchLogNotes;
   initialStepId?: string;
   openingReady?: boolean;
-  hideEmpty?: boolean;
   afterStep?: (id: string) => ReactNode;
   timeNote?: (id: string) => ReactNode;
-  trailingContent?: ReactNode;
+  ending?: FeedEnding;
   navigation?: (jump: (stepId: string, entryId?: string) => void, tools: LogTools) => ReactNode;
 }) {
   const id = useId();
@@ -138,8 +143,7 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, trailingConte
           initialScrollTop={scroll.scroller.current?.scrollTop} data={visual} context={ctx} computeItemKey={(_, step) => step.id} increaseViewportBy={600}
           itemContent={feedItemContent} />
         : visual.map((step, index) => feedStep(index, step, ctx))}
-      {!visual.length && !hideEmpty && <EmptyState className="min-h-64" title="No actions yet" />}
-      {trailingContent}
+      <FeedEnd {...ending} empty={visual.length === 0} />
       <div />
     </div>
     </div>
