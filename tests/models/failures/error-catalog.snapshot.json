@@ -76,7 +76,7 @@
   {"code":"BLANK_ROW_UNAVAILABLE","text":"UCPath did not offer exactly one blank row for this contact.","parameterKeys":[]},
   {"code":"BLANK_TERMINATION_TYPE","text":"The separation document has no termination type.","parameterKeys":[]},
   {"code":"BOUNDARY_VALIDATION_FAILED","text":"The data sent was not in the expected form.","parameterKeys":["source"]},
-  {"code":"BROWSER_CLOSURE_UNPROVED","text":"The browser may not have closed. No file or credential was changed.","parameterKeys":[]},
+  {"code":"BROWSER_CLOSURE_UNPROVED","text":"The browser may not have closed. No file or credential changed.","parameterKeys":[]},
   {"code":"BROWSER_PROFILE_STILL_CLOSING","text":"The browser profile is still closing. Wait for it to close.","parameterKeys":[]},
   {"code":"BROWSER_ROOT_UNAVAILABLE","text":"The browser could not be verified and stays unavailable until recovery succeeds.","parameterKeys":[]},
   {"code":"BROWSER_SCREENSHOT_CAPTURE_FAILED","text":"The browser screenshot could not be saved.","parameterKeys":[]},
