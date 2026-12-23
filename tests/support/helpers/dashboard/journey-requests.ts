@@ -24,17 +24,17 @@ async function openSession(origin: string) {
   };
 }
 
-async function startRun(origin: string, workflowId: string, submission: Submission, options: StartOptions): Promise<string> {
+async function startRuns(origin: string, workflowId: string, submissions: readonly Submission[], options: StartOptions): Promise<string[]> {
   const request = await openSession(origin);
-  const plan = StartPlanWireSchema.parse(await request("start-plans", { workflowId, submissions: [submission], dryRun: false, ...options }));
+  const plan = StartPlanWireSchema.parse(await request("start-plans", { workflowId, submissions, dryRun: false, ...options }));
   assert.deepEqual(plan.refused, []);
   const started = CommandResultSchema.parse(await request("commands", { commandId: randomUUID(), family: "start", type: "start-run",
     requestedAt: systemClock.now().toISOString(), requestedBy: "local-operator", source: "run-start",
     target: { workflowId: plan.workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints }));
   assert.ok(started.state === "applied", JSON.stringify(started));
-  const run = started.affectedTargets.find(target => target.family === "run");
-  assert.ok(run?.family === "run", JSON.stringify(started));
-  return run.runId;
+  const runIds = started.affectedTargets.flatMap(target => target.family === "run" ? [target.runId] : []);
+  assert.equal(runIds.length, submissions.length, JSON.stringify(started));
+  return runIds;
 }
 
 async function importSpreadsheet(origin: string, { name, sheet, fields, rows }: Spreadsheet) {
@@ -54,7 +54,8 @@ async function spreadsheetRows(origin: string, libraryId: string) {
 
 export function journeyRequests(origin: string) {
   return {
-    start: (workflowId: string, submission: Submission, options: StartOptions = {}) => startRun(origin, workflowId, submission, options),
+    start: async (workflowId: string, submission: Submission, options: StartOptions = {}) => (await startRuns(origin, workflowId, [submission], options))[0],
+    startBatch: (workflowId: string, submissions: readonly Submission[]) => startRuns(origin, workflowId, submissions, {}),
     importSpreadsheet: (spreadsheet: Spreadsheet) => importSpreadsheet(origin, spreadsheet),
     spreadsheetRows: (libraryId: string) => spreadsheetRows(origin, libraryId),
   };
