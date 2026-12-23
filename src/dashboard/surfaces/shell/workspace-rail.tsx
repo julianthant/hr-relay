@@ -48,7 +48,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({ rail, profile, settin
     actions={{ onReadAll: notificationRail.onReadAll, onClear: notificationRail.onClear, onClearAll: () => notificationRail.onClearAll(show), onOpen: notificationRail.onOpenItem,
       canAct: notificationRail.canAct, canClear: notificationRail.canClear }} />;
   const tiles = collapsed && !mac;
-  const sidebar = <aside aria-label="Workspace" className="workspace-rail ui-theme-scope" data-settings-open={settingsOpen} data-collapsed={tiles || undefined}>
+  const sidebar = <aside aria-label="Workspace" className="workspace-rail" data-settings-open={settingsOpen} data-collapsed={tiles || undefined}>
     <header className="workspace-rail-header">
       <h2 className={dsText.brand}>Relay</h2>
       <div className="workspace-rail-actions">

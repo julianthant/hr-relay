@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe,it } from "vitest";
 
-const THEME = resolve(import.meta.dirname, "../../../../src/dashboard/ds/theme");
+const DASHBOARD = resolve(import.meta.dirname, "../../../../src/dashboard");
+const THEME = resolve(DASHBOARD, "ds/theme");
 const tokens = readFileSync(resolve(THEME, "tokens.css"), "utf8");
 const theme = readFileSync(resolve(THEME, "dashboard-theme.css"), "utf8");
 
@@ -32,31 +33,122 @@ function ui(css: string, opener: string): Record<string, string> {
   );
 }
 
-describe("dashboard status palette", () => {
-  for (const mode of ["dark", "light"] as const) {
-    it(`${mode} theme holds no second status palette`, () => {
-      const css = block(tokens, `body[data-demo-theme="${mode}"]`);
-      const literals = css
-        .split("\n")
-        .filter((line) => /--ds-(?:danger|status-|info-|success-)/u.test(line))
-        .filter((line) => /#[0-9a-f]{6}/iu.test(line) && !/(?:-solid-fg|-fg|-bg|-hover):\s*#/u.test(line) && !/solid-hover/u.test(line) && !/cancelled|queued|running/u.test(line));
-      assert.deepEqual(literals, []);
-    });
-  }
+function named(colors: Record<string, string>, name: string): string {
+  const color = colors[name];
+  assert.ok(color, `ui-${name} has no value`);
+  return color;
+}
 
-  it("keeps informative text at 4.5:1 on every surface", () => {
-    const surfaces: Record<string, string[]> = {
-      light: ["#f9f9f9", "#fdfdfd", "#f6f6f6", "#efefef", "#e9e9e9", "#ffffff"],
-      dark: ["#0f0f11", "#18181b", "#1f1f23", "#222226", "#2a2a2f"],
-    };
-    for (const mode of ["light", "dark"] as const) {
-      const colors = ui(theme, mode === "light" ? ":root, [data-demo-theme=\"light\"]" : "[data-demo-theme=\"dark\"]");
-      for (const name of ["primary", "secondary", "muted", "info", "positive", "warning", "danger"]) {
-        for (const surface of surfaces[mode] ?? []) {
-          const ratio = contrast(colors[name] ?? "#000000", surface);
-          assert.ok(ratio >= 4.5, `${mode} ui-${name} on ${surface} is ${ratio.toFixed(2)}:1`);
-        }
+function tint(opener: string): number {
+  const share = /--ui-tint:\s*(\d+(?:\.\d+)?)%;/u.exec(block(theme, opener))?.[1];
+  assert.ok(share, `${opener} sets no --ui-tint`);
+  return Number(share) / 100;
+}
+
+function paint(colors: Record<string, string>, name: string): string {
+  const own = name.startsWith("ui-") ? colors[name.slice(3)] : undefined;
+  if (own) return own;
+  const next = new RegExp(`--${name}: var\\(--([a-z0-9-]+)\\);`, "u").exec(tokens)?.[1];
+  assert.ok(next, `--${name} has no colour`);
+  return paint(colors, next);
+}
+
+function fill(file: string, rule: RegExp): string {
+  const name = rule.exec(readFileSync(resolve(DASHBOARD, file), "utf8"))?.[1];
+  assert.ok(name, `${file} has no fill at ${String(rule)}`);
+  return name;
+}
+
+function mix(hue: string, surface: string, share: number): string {
+  const channels = [1, 3, 5].map((i) => {
+    const front = Number.parseInt(hue.slice(i, i + 2), 16);
+    const back = Number.parseInt(surface.slice(i, i + 2), 16);
+    return Math.round(front * share + back * (1 - share)).toString(16).padStart(2, "0");
+  });
+  return `#${channels.join("")}`;
+}
+
+const LIGHT = ":root, [data-demo-theme=\"light\"]";
+const DARK = "[data-demo-theme=\"dark\"] {";
+const RAISED = "[data-demo-theme=\"dark\"] :is(";
+const TEXT = ["primary", "secondary", "muted", "info", "positive", "warning", "danger"];
+const SURFACES = ["canvas", "panel", "raised", "fill", "selected"];
+const STANDS = [
+  { mode: "light page", colors: ui(theme, LIGHT), tint: tint(LIGHT) },
+  { mode: "dark page", colors: ui(theme, DARK), tint: tint(DARK) },
+  { mode: "dark dialog or menu", colors: { ...ui(theme, DARK), ...ui(theme, RAISED) }, tint: tint(DARK) },
+];
+
+const HOVERS = [
+  {
+    control: "the Assistant launcher",
+    file: "surfaces/shell/assistant-launcher.css",
+    rest: /\.assistant-launcher \{[^}]*background: var\(--([a-z0-9-]+)\)/u,
+    hover: /\.assistant-launcher:hover \{ background: var\(--([a-z0-9-]+)\)/u,
+  },
+  {
+    control: "plus and minus in Add workers",
+    file: "surfaces/sessions/add-workers.tsx",
+    rest: /border-ui-stroke-control bg-(ui-[a-z-]+)/u,
+    hover: /const STEP_BUTTON = "[^"]* hover:bg-(ui-[a-z-]+)/u,
+  },
+  {
+    control: "the calendar button in a date field",
+    file: "ds/theme/tokens.css",
+    rest: /\.ds-date-picker \{[^}]*--field: var\(--([a-z0-9-]+)\)/u,
+    hover: /\.date-picker__trigger:hover \{ background: var\(--([a-z0-9-]+)\)/u,
+  },
+];
+
+describe("dashboard status palette", () => {
+  it("keeps every raw colour in dashboard-theme.css", () => {
+    const allowed = new Set([
+      "--ds-sheet-contrast-light: #ffffff;",
+      "--ds-sheet-contrast-dark: #171717;",
+      "--tw-shadow: 0 0 #0000;",
+    ]);
+    const literals = tokens
+      .split("\n")
+      .filter((line) => /#[0-9a-f]{3,8}\b|\b(?:rgb|hsl|oklch|oklab)a?\(/iu.test(line))
+      .map((line) => line.trim())
+      .filter((line) => !allowed.has(line));
+    assert.deepEqual(literals, []);
+  });
+
+  it("defines each colour name once", () => {
+    const names = [...tokens.matchAll(/^\s*(--ds-[a-z0-9-]+):\s*[^;]*var\(--ui-/gmu)].map((match) => match[1] ?? "");
+    assert.ok(names.length > 80, `only ${String(names.length)} colour names found`);
+    assert.deepEqual(names.filter((name, index) => names.indexOf(name) !== index), []);
+  });
+
+  it.each(STANDS)("keeps text at 4.5:1 on every surface of a $mode", ({ mode, colors }) => {
+    for (const name of TEXT) {
+      for (const surface of SURFACES) {
+        const ratio = contrast(named(colors, name), named(colors, surface));
+        assert.ok(ratio >= 4.5, `${mode} ui-${name} on ${surface} is ${ratio.toFixed(2)}:1`);
       }
+    }
+  });
+
+  it.each(STANDS)("keeps a tag's text at 4.5:1 on its own tint on a $mode", ({ colors, tint }) => {
+    for (const name of ["info", "positive", "warning", "danger"]) {
+      const hue = named(colors, name);
+      const ratio = contrast(hue, mix(hue, named(colors, "panel"), tint));
+      assert.ok(ratio >= 4.5, `ui-${name} on its tint is ${ratio.toFixed(2)}:1`);
+    }
+  });
+
+  it.each(STANDS)("draws a control edge at 3:1 on a $mode", ({ colors }) => {
+    for (const surface of ["canvas", "panel", "fill"]) {
+      const ratio = contrast(named(colors, "stroke-control"), named(colors, surface));
+      assert.ok(ratio >= 3, `ui-stroke-control on ui-${surface} is ${ratio.toFixed(2)}:1`);
+    }
+  });
+
+  it.each(HOVERS)("changes the fill of $control on hover", ({ file, rest, hover }) => {
+    const [resting, hovered] = [fill(file, rest), fill(file, hover)];
+    for (const { mode, colors } of STANDS) {
+      assert.notEqual(paint(colors, hovered), paint(colors, resting), `${mode}: ${hovered} looks like ${resting}`);
     }
   });
 

@@ -3,7 +3,11 @@ import { cn } from "../../lib/class-names.js";
 import { dsFocus, dsMotion, dsRadius, dsText } from "../theme/tokens.js";
 
 const BUTTON_TEXT = "text-[13px]";
-const PRESS = "active:bg-[color-mix(in_srgb,var(--ds-fg)_14%,transparent)]";
+const PRESS = "active:bg-[var(--ds-press)]";
+const PRIMARY = cn(
+  "bg-[var(--ds-accent)] text-[color:var(--ds-accent-fg)] border-transparent hover:bg-[var(--ds-accent-hover)]",
+  "disabled:bg-[var(--ds-button-off-bg)] disabled:text-[color:var(--ds-button-off-fg)] disabled:opacity-100",
+);
 const SOFT = cn(
   "rounded-[8px] bg-[var(--ds-soft-bg)] text-[color:var(--ds-fg)] border-transparent",
   "hover:bg-[var(--ds-soft-bg-hover)]",
@@ -22,30 +26,24 @@ export const buttonVariants = cva(
   {
     variants: {
       variant: {
-        primary: cn(
-          "bg-[var(--ds-accent)] text-[color:var(--ds-accent-fg)] border-transparent",
-          "hover:bg-[var(--ds-accent-hover)] active:bg-[color-mix(in_srgb,var(--ds-accent)_82%,black)]",
-        ),
-        brand: cn(
-          "bg-[var(--ds-brand-solid-bg)] text-[color:var(--ds-brand-solid-fg)] border-transparent",
-          "hover:bg-[var(--ds-brand-solid-hover)] active:bg-[color-mix(in_srgb,var(--ds-brand-solid-bg)_82%,black)]",
-        ),
+        primary: PRIMARY,
+        brand: PRIMARY,
         secondary: SOFT,
         muted: SOFT,
         outline: cn(
           "bg-transparent text-[color:var(--ds-fg)]",
           "border-[color:var(--ds-border)]",
-          "hover:bg-[var(--ds-surface-3)]",
+          "hover:bg-[var(--ds-surface-selected)]",
           PRESS,
         ),
         ghost: cn(
           "bg-transparent border-transparent text-[color:var(--ds-fg-muted)]",
-          "hover:bg-[var(--ds-surface-3)] hover:text-[color:var(--ds-fg)]",
+          "hover:bg-[var(--ds-surface-selected)] hover:text-[color:var(--ds-fg)]",
           PRESS,
         ),
         danger: cn(
-          "bg-[color-mix(in_srgb,var(--ds-danger)_14%,transparent)] text-[color:var(--ds-danger)] border-transparent",
-          "hover:bg-[color-mix(in_srgb,var(--ds-danger)_22%,transparent)] active:bg-[color-mix(in_srgb,var(--ds-danger)_30%,transparent)]",
+          "bg-[var(--ds-danger-quiet)] text-[color:var(--ds-danger)] border-transparent",
+          "hover:border-[color:var(--ds-danger-border)]",
         ),
         link: cn(
           "bg-transparent border-transparent text-ui-info underline-offset-2",
@@ -54,7 +52,7 @@ export const buttonVariants = cva(
         dangerGhost: cn(
           "bg-transparent text-[color:var(--ds-danger)]",
           "border-[color:var(--ds-danger-border)]",
-          "hover:bg-[var(--ds-danger-quiet)] active:bg-[color-mix(in_srgb,var(--ds-danger)_20%,transparent)]",
+          "hover:bg-[var(--ds-danger-quiet)]",
         ),
       },
       size: {
@@ -87,29 +85,27 @@ export const iconButtonVariants = cva(
       variant: {
         ghost: cn(
           "bg-transparent border-transparent text-[color:var(--ds-fg-muted)]",
-          "hover:bg-[var(--ds-surface-3)] hover:text-[color:var(--ds-fg)]",
+          "hover:bg-[var(--ds-surface-selected)] hover:text-[color:var(--ds-fg)]",
           PRESS,
         ),
         input: cn(
           "bg-transparent border-transparent text-[color:var(--ds-fg-muted)]",
-          "hover:bg-[var(--ds-surface-3)] hover:text-[color:var(--ds-fg)]",
+          "hover:bg-[var(--ds-surface-selected)] hover:text-[color:var(--ds-fg)]",
           PRESS,
         ),
         outline: cn(
           "bg-transparent text-[color:var(--ds-fg-secondary)]",
           "border-[color:var(--ds-border-strong)]",
-          "hover:bg-[var(--ds-surface-3)] hover:text-[color:var(--ds-fg)]",
+          "hover:bg-[var(--ds-surface-selected)] hover:text-[color:var(--ds-fg)]",
           PRESS,
         ),
         danger: cn(
           "bg-transparent border-transparent text-[color:var(--ds-fg-muted)]",
           "hover:bg-[var(--ds-danger-quiet)] hover:text-[color:var(--ds-danger)]",
-          "active:bg-[color-mix(in_srgb,var(--ds-danger)_20%,transparent)]",
         ),
         "danger-outline": cn(
           "bg-transparent border-[color:var(--ds-border-strong)] text-[color:var(--ds-fg-secondary)]",
           "hover:bg-[var(--ds-danger-quiet)] hover:text-[color:var(--ds-danger)]",
-          "active:bg-[color-mix(in_srgb,var(--ds-danger)_20%,transparent)]",
         ),
       },
       size: {

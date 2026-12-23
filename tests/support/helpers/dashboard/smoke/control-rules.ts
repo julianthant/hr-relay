@@ -32,12 +32,11 @@ function buttonColors() {
   };
   const accent = token("--ds-accent");
   const canvasSurface = token("--ds-surface-page");
-  const off = token("--ds-button-off-bg");
   const same = (first: readonly number[], second: readonly number[]) => first.every((channel, index) => Math.abs(channel - (second[index] ?? 0)) <= 2);
-  return { rgba, contrast, accent, canvasSurface, off, same };
+  return { rgba, contrast, accent, canvasSurface, same };
 }
 
-function inspectButtons({ rgba, contrast, accent, canvasSurface, off, same }: ReturnType<typeof buttonColors>) {
+function inspectButtons({ rgba, contrast, accent, canvasSurface, same }: ReturnType<typeof buttonColors>) {
   const visible = (button: HTMLElement) => {
     if (button.getAttribute("role") === "checkbox") return false;
     const box = button.getBoundingClientRect();
@@ -46,11 +45,12 @@ function inspectButtons({ rgba, contrast, accent, canvasSurface, off, same }: Re
   const found: string[] = [];
   for (const button of document.querySelectorAll<HTMLElement>('body :is(button, [role="button"], a[data-slot="button"])')) {
     if (!visible(button)) continue;
-    const fill = rgba(getComputedStyle(button).backgroundColor);
+    const paintStyle = getComputedStyle(button);
+    const fill = rgba(paintStyle.backgroundColor);
     const declared = button.className.includes("bg-[var(--ds-accent)]") || button.className.includes("text-[color:var(--ds-accent-fg)]");
     const loud = fill[3] >= 250 && contrast(fill, canvasSurface) >= 3;
     if (!declared && !loud) continue;
-    if (button.matches(":disabled") && same(fill, off)) continue;
+    if (button.matches(":disabled") && same(fill, rgba(paintStyle.getPropertyValue("--ds-button-off-bg")))) continue;
     if (fill[3] < 250 || fill.some((channel, index) => Math.abs(channel - (accent[index] ?? 0)) > 2)) {
       const paint = fill[3] < 250 ? "has no solid fill" : `is filled rgb(${fill.slice(0, 3).join(", ")})`;
       found.push(`the button "${(button.getAttribute("aria-label") ?? button.innerText).trim().slice(0, 40)}" ${paint}, `

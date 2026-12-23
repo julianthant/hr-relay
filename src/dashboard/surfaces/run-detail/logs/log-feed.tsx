@@ -92,7 +92,7 @@ function feedItemContent(index: number, step: LogStep, ctx: FeedContext) {
 type FeedArea = Readonly<{ trailingContent?: ReactNode; covered?: boolean }>;
 
 function feedRootClass({ covered }: Pick<FeedArea, "covered">): string {
-  return cn("ui-theme-scope min-h-0 min-w-0 flex-1 bg-ui-panel font-ui text-body text-ui-primary",
+  return cn("min-h-0 min-w-0 flex-1 bg-ui-panel font-ui text-body text-ui-primary",
     covered ? "grid grid-cols-1 grid-rows-[auto_auto_auto_minmax(0,1fr)]" : "flex flex-col");
 }
 
