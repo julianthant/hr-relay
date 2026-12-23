@@ -169,7 +169,8 @@ describe("mounted Rerun uses source authority and the ordinary launch host", () 
     assert.equal(document.activeElement?.getAttribute("role"), "dialog", "the dialog opens with focus on its surface, no control ringed");
     const before = h.authoritySnapshot();
     for (const name of ["Read employee", "Check employee", "File transaction"]) assert.equal(checkbox(name).matches(":checked"), true);
-    assert.match(text(), /Completed/u); assert.match(text(), /3 of 3 included/u);
+    assert.match(text(), /Done/u);
+    assert.match(text(), /3 of 3 included/u);
     await press("Next");
     assert.equal(h.authoritySnapshot(), before); assert.equal(h.submissions.length, 0);
     await pressOnce("Start live run");
