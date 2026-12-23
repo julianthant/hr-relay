@@ -94,7 +94,8 @@ function DrilldownBody({ result, onRetry, retryAction, logs, locked, ...list }: 
     ? <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence="This list is gone" action={{ label: 'Back to Analytics', onClick: () => list.onSelection(null) }} />
     : <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence={result.reason} action={action} />;
   const { run } = result;
-  if (run && (run.steps === undefined || run.timeline === undefined)) return <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence="Run details are unavailable for this report." action={action} />;
+  if (run && (run.steps === undefined || run.timeline === undefined)) return <FailureNotice empty className="min-h-[calc(100vh-14rem)]"
+    sentence="Run details are unavailable for this report." action={action} />;
   if (run?.steps !== undefined && run.timeline !== undefined) {
     return <div className="mt-3 flex h-[calc(var(--ds-space-base)*72)] min-w-0 flex-col">
       <LogPanel

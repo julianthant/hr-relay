@@ -61,7 +61,8 @@ export function useWorkspaceScope({ authority: { epoch, catalog, profileTarget, 
   return { epoch, client, executor, scope, currentScope, feedback, binding, inboxBinding };
 }
 
-export function usePreferenceConnection(preferences: PersonPreferencesOwner, { client, epoch, scope, binding }: WorkspaceScope, { state }: WorkspaceDay, { settingsOpen, toast }: { settingsOpen: boolean; toast: ShowToast }) {
+export function usePreferenceConnection(preferences: PersonPreferencesOwner, { client, epoch, scope, binding }: WorkspaceScope, { state }: WorkspaceDay,
+  { settingsOpen, toast }: { settingsOpen: boolean; toast: ShowToast }) {
   const currentBinding = useRef(binding);
   currentBinding.current = binding;
   useEffect(() => {
