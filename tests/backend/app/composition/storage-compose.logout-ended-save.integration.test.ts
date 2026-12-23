@@ -64,7 +64,7 @@ function changeStoredFailure({ harness, failureId }: Marked) {
   raw.exec("COMMIT");
 }
 
-function signedIn({ harness: { database, profile, clock } }: Marked, whileStopping = () => {}) {
+function signedIn({ harness: { database, profile, clock } }: Marked) {
   database.close();
   const runtime = composeProfileRuntime({ admission: profile.machine, clock, hostFacts: { primaryDisplay: null } });
   const at = clock.now().toISOString();
@@ -74,10 +74,7 @@ function signedIn({ harness: { database, profile, clock } }: Marked, whileStoppi
     return { active, context: runtime.storage.selectedContext(active.token) };
   };
   const { active, context } = signIn();
-  const stopAll = vi.fn(async () => {
-    whileStopping();
-    return [];
-  });
+  const stopAll = vi.fn(async () => []);
   runtime.activity.beginSupervisorConstruction(active.token);
   runtime.activity.bindSupervisor(active.token, { snapshot: () => [], stopAll });
   const signOut = async () => {
