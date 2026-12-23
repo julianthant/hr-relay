@@ -53,7 +53,7 @@ try {
       } };
     };
     const separationsUcpath = () => {
-      const { ucpath: transactions, ucpathDriver } = createSeparationsSessionDrivers(systemClock), driver = ucpathDriver();
+      const drivers = createSeparationsSessionDrivers(systemClock), { ucpath: transactions } = drivers, driver = drivers.ucpathDriver();
       transactions.rows.push({ transactionId: "T009000777", emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending", startDate: "06/15/2026",
         displayedName: COMPOSITION_UCPATH_NAME });
       transactions.employmentRecords.push({ transactionId: "T009000777", emplRecord: "0" });
