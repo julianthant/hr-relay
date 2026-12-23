@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { SpawnOptions } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -70,10 +70,17 @@ async function launchWindow() {
 afterEach(() => { vi.useRealTimers(); });
 
 describe("dashboard launcher", () => {
-  it("bounds a hung stop once, ends only live children and leaves the notice to the backend", async () => {
+  it("bounds a hung stop once, ends only live children and records the forced backend stop", async () => {
     vi.useFakeTimers();
     const { SHUTDOWN_BACKUP_WAIT_MS } = await import("../../../src/backend/app/bootstrap/secure-env-bootstrap.js");
-    const directory = mkdtempSync(join(tmpdir(), "relay-stop-"));
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-stop-")));
+    const workspace = join(directory, "workspace");
+    mkdirSync(join(workspace, ".tracker", "control"), { recursive: true, mode: 0o700 });
+    mkdirSync(join(workspace, ".tracker", "data"), { mode: 0o700 });
+    writeFileSync(join(workspace, ".tracker", "control", "installation.json"), "{}");
+    vi.doMock("../../../src/backend/app/config/runtime-isolation.js", async original => ({
+      ...await original<object>(), applicationDataWorkspace: () => workspace,
+    }));
     const owner = join(directory, "owner");
     try {
       const { children, signals, done } = await launch(undefined, [], owner);
@@ -90,14 +97,18 @@ describe("dashboard launcher", () => {
       assert.equal(await done, 1);
       assert.equal(signals.listenerCount("SIGTERM"), 0);
       children[0].close();
-      assert.deepEqual(readdirSync(directory), []);
+      assert.deepEqual(readdirSync(directory), ["workspace"]);
+      assert.deepEqual(readdirSync(join(workspace, ".tracker", "data")), ["stop-incomplete"]);
       const next = await launch(undefined, [], owner);
       next.signals.emit("SIGTERM");
       next.children[0].close(124);
       assert.equal(await next.done, 124);
       assert.equal(vi.getTimerCount(), 0);
-      assert.deepEqual(readdirSync(directory), []);
-    } finally { rmSync(directory, { recursive: true, force: true }); }
+      assert.deepEqual(readdirSync(directory), ["workspace"]);
+    } finally {
+      vi.doUnmock("../../../src/backend/app/config/runtime-isolation.js");
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("starts the frontend only after its owned backend sends readiness, without npm wrappers", async () => {
