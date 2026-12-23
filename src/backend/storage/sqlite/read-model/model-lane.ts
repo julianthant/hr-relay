@@ -60,7 +60,10 @@ export async function runModelLane(port: MessagePort, input: unknown, notificati
   const model = createModelReplica({ closing: () => modelCloseRequested(activity),
     activity: phase => noteLaneActivity(activity, `read model ${phase}`), runView: runs.view, database: native, history, notifications,
     queueView: queue.view, emit: frame => { outbox.push(frame); } });
-  const sendFrame = (frame: ModelFrame) => port.postMessage({ kind: "model", frame } satisfies LaneReply);
+  const sendFrame = (frame: ModelFrame) => {
+    port.postMessage({ kind: "model", frame } satisfies LaneReply);
+    if (frame.state === "live") runs.warm();
+  };
   const reading = laneGate.readingAt(laneGate.laneIndex("model"));
   let work: NodeJS.Immediate | undefined, closed = false, waiting = false;
   const leave = () => { Atomics.store(gate, reading, 0); Atomics.notify(gate, reading); };
