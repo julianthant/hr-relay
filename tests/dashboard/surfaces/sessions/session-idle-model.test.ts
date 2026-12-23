@@ -15,6 +15,7 @@ import type { SessionPreviewRequest } from "../../../../src/dashboard/surfaces/s
 import { sessionsSample } from '../../../support/fixtures/dashboard/sessions-sample.js';
 import type { SessionsViewState } from '../../../../src/dashboard/surfaces/sessions/sessions-view-model.js';
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
+import { createServedClock, ServedClockContext } from '../../../../src/dashboard/state/served-clock.js';
 import { WorkerCard } from '../../../../src/dashboard/surfaces/sessions/worker-card.js';
 import { manualClock } from '../../../../src/rules/time/clock.js';
 
@@ -139,12 +140,46 @@ it('ticks only the ring while a countdown runs: no panel or worker card re-rende
   }
   const host = document.createElement('div'), root = createRoot(host);
   try {
-    await act(async () => root.render(createElement(Panel)));
+    const clock = createServedClock('2026-08-20T15:03:32.000Z');
+    await act(async () => root.render(createElement(ServedClockContext.Provider, { value: clock }, createElement(Panel))));
     const [panelAfterMount, cardAfterMount] = [panel, card];
     const ring = () => host.querySelector('[role="img"]')?.getAttribute('aria-label');
     const before = ring(); assert(before?.startsWith('Refreshes in'));
     await act(async () => vi.advanceTimersByTimeAsync(5000));
     assert.notEqual(ring(), before, 'the ring counts down');
     assert.deepEqual([panel, card], [panelAfterMount, cardAfterMount]);
+  } finally { await act(async () => root.unmount()); }
+});
+
+it('runs its timer only while a session counts down, and never after it unmounts', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const clock = manualClock(new Date('2026-10-08T12:00:00Z'));
+  const requests: SessionPreviewRequest[] = [];
+  let idle: ReturnType<typeof useIdleSessionRefresh> | undefined;
+  function Harness({ data }: { data: SessionsViewState }) {
+    idle = useIdleSessionRefresh(data, {}, async request => { requests.push(request); }, clock);
+    return null;
+  }
+  const root = createRoot(document.createElement('div'));
+  const show = (data: SessionsViewState) => act(async () => root.render(createElement(Harness, { data })));
+  const counting = sessionsSample('active');
+  try {
+    await show(sessionsSample('empty'));
+    assert.equal(vi.getTimerCount(), 0);
+    await show(counting);
+    assert.equal(vi.getTimerCount(), 1);
+    clock.advanceWall(IDLE_REFRESH_MS);
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    assert.equal(requests.length, 1);
+    assert.equal(vi.getTimerCount(), 0, 'an unanswered refresh is not repeated');
+    await act(async () => idle?.confirmed(requests[0]));
+    assert.equal(vi.getTimerCount(), 1);
+    clock.advanceWall(IDLE_REFRESH_MS);
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    assert.equal(requests.length, 2);
+    await act(async () => idle?.confirmed(requests[1]));
+    await act(async () => root.unmount());
+    assert.equal(vi.getTimerCount(), 0);
   } finally { await act(async () => root.unmount()); }
 });
