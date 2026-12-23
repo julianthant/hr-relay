@@ -3,7 +3,8 @@ import { useDashboardReadOnlyReason } from "../../state/client-context-model.js"
 import { z } from 'zod';
 import { ASSISTANT_FAILURES, AssistantModelPreferenceViewSchema, type AssistantModelPreferenceView } from '../../../models/dashboard/assistant.js';
 import type { AssistantQueries } from '../../client/index.js';
-import { createHistoryStore, historyApi, reload, type HistoryClient } from './assistant-history-store.js';
+import { historyApi } from './assistant-history-api.js';
+import { createHistoryStore, reload, type HistoryClient } from './assistant-history-store.js';
 import { convertOldHistory } from './assistant-history-convert.js';
 import { createChat, historyChats } from './assistant-history-chats.js';
 

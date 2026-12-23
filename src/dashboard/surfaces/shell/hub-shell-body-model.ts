@@ -79,7 +79,7 @@ export function useHistoryList([listed, keepListed]: readonly [boolean, (listed:
 export function useShellChats(chatsPort: HubChatsPort | undefined, history: AssistantHistory | undefined) {
   const localChats = useMemo(() => history?.chats ?? createLocalHubChatsPort(), [history]);
   const model = useHubChats(chatsPort ?? localChats);
-  const assistant = useHubAssistant((id, title) => { if (model.chats.some(chat => chat.id === id)) void model.rename(id, title); }, history);
+  const assistant = useHubAssistant((id, title) => { if (model.chats.some(chat => chat.id === id)) void model.nameAutomatically(id, title); }, history);
   return [model, assistant] as const;
 }
 

@@ -142,18 +142,23 @@ export function createTurnQueue(ctx: ControllerContext) {
   const displayedRevision = () => shown?.revision ?? restoredRevision;
   const target = (messageId: string) => ({ conversationId: ctx.conversationId, messageId });
   const revised = (messageId: string) => ({ ...target(messageId), expectedQueueRevision: ctx.state.turnQueue?.revision ?? 0 });
-  async function refreshQueue(signal: AbortSignal, owner = ctx.binding): Promise<AssistantM1ConversationWire | undefined> {
+  async function readQueue(signal: AbortSignal, owner: Binding): Promise<{ view: AssistantM1ConversationWire; shown: boolean } | undefined> {
     if (ctx.retired || client.assistantConversation === undefined || history?.observe === undefined) return undefined;
     const view = await client.assistantConversation(ctx.conversationId, signal);
     if (ctx.retired || signal.aborted || owner !== ctx.binding || view.turnQueue === undefined || !history.observe(view)) return undefined;
-    if (ctx.outstanding !== undefined) return view;
+    if (ctx.outstanding !== undefined) return { view, shown: false };
     if (queueViewChanged(shown, view)) {
       restoreQueueView(ctx, view, tracking.origins);
       shown = view;
     }
     settleReplies(tracking, view, ctx.conversationId, owner);
     settleRefusals(tracking, view, owner);
-    return view;
+    return { view, shown: true };
+  }
+  const refreshQueue = async (signal: AbortSignal, owner = ctx.binding) => (await readQueue(signal, owner))?.view;
+  async function followQueue(signal: AbortSignal): Promise<AssistantM1ConversationWire | undefined> {
+    const read = await readQueue(signal, ctx.binding);
+    return read?.shown === true ? read.view : undefined;
   }
   async function change(operation: AssistantTurnOperation): Promise<void> {
     if (ctx.retired || client.assistantChangeTurn === undefined) throw new Error(ASSISTANT_FAILURES.ASSISTANT_UNAVAILABLE);
@@ -167,6 +172,7 @@ export function createTurnQueue(ctx: ControllerContext) {
   }
   return {
     refreshQueue,
+    followQueue,
     displayedRevision,
     enqueue: createEnqueue(ctx, tracking, change, { displayedRevision, refresh: () => refreshQueue(new AbortController().signal) }),
     editQueued: (messageId: string, message: string) => change({ ...revised(messageId), operation: 'edit', message }),

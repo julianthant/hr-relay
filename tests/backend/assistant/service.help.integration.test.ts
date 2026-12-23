@@ -24,7 +24,7 @@ function helpTurn() {
       readAssistantModels: () => catalog, listAssistantModels: async () => ({ catalog, authority }) },
     tools: () => ({ plugins: [workflowsPlugin(facts)], bindings: () => [] }),
   });
-  return { storage, service, infer, reply: (output: unknown) => AssistantInferenceResultSchema.parse({ model, output: [output],
+  return { storage, service, infer, authority, reply: (output: unknown) => AssistantInferenceResultSchema.parse({ model, output: [output],
     responseId: randomUUID(), usage: { state: "measured", inputTokens: 2, outputTokens: 1, totalTokens: 3 } }) };
 }
 
@@ -61,6 +61,20 @@ it.each([
   assert.ok(initial.input.some(item => "role" in item && item.role === "developer"
     && typeof item.content === "string" && item.content.includes("Cite the returned dashboard location")));
   assert.equal(response.result.reply.navigation, undefined);
+});
+
+it("sends every request of a turn with the account authority the turn started on", async () => {
+  const { storage, service, infer, authority, reply } = helpTurn();
+  using _database = storage.database;
+  infer.mockResolvedValueOnce(reply({ type: "function_call", namespace: "relay", name: "describe_workflow",
+    call_id: randomUUID(), arguments: JSON.stringify({ workflow: "help: Check again" }) }));
+  infer.mockResolvedValueOnce(reply({ type: "message", role: "assistant", status: "completed",
+    content: [{ type: "output_text", text: "Open Checks." }] }));
+  const conversationId = storage.create();
+  await service.respond({ conversationId, expectedRevision: storage.revision(conversationId),
+    messageId: randomUUID(), message: "Check again", screen: "run-checks" }, new AbortController().signal);
+  assert.equal(infer.mock.calls.length, 2);
+  for (const [, , , used] of infer.mock.calls) assert.equal(used, authority);
 });
 
 it("refuses arbitrary screen content at the strict request boundary", () => {

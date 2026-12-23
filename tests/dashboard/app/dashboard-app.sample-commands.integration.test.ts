@@ -174,7 +174,7 @@ it("keeps the Assistant locked without a notice while the environment is still l
 });
 
 it("keeps existing Assistant history navigable without creating, selecting or editing durable history", async () => {
-  let now = Date.parse("2026-08-03T17:00:00Z");
+  let now = Date.now();
   const history = assistantHistoryServer(undefined, () => new Date(now).toISOString());
   try {
     const first = "11111111-1111-4111-8111-111111111111";
