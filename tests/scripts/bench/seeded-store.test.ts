@@ -7,9 +7,11 @@ import { SeededStoreSizeSchema } from "../../../scripts/bench/seeded-store-optio
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../../src/backend/app/registries/workflow-registry.js";
 import { COPY_HISTORY_SEED_BUILD } from "../../../src/backend/storage/sqlite/isolated-history-store.js";
 
+const child = vi.hoisted(() => ({ execFileSync: vi.fn() }));
+
 vi.mock("node:child_process", async importOriginal => ({
   ...await importOriginal<typeof import("node:child_process")>(),
-  execFileSync: vi.fn(),
+  execFileSync: child.execFileSync,
 }));
 
 it.each([
@@ -98,4 +100,24 @@ it.each([false, true])("preserves a failing seed only when closure is unproved (
     expect(directory).toBeDefined();
     expect(existsSync(directory ?? "")).toBe(retain);
   } finally { if (directory !== undefined) rmSync(directory, { recursive: true, force: true }); }
+});
+
+it.each([[12, 120_000], [4_565, 120_000], [18_260, 480_000]])("gives a store build of %i runs %i ms", async (runs, timeout) => {
+  await withSeededStore({ runs }, () => Promise.resolve());
+  expect(child.execFileSync).toHaveBeenLastCalledWith(process.execPath, expect.any(Array),
+    expect.objectContaining({ timeout, killSignal: "SIGKILL" }));
+});
+
+async function failStoreBuild(code: string) {
+  const cause = Object.assign(new Error("build failed"), { code });
+  child.execFileSync.mockImplementationOnce(() => { throw cause; });
+  await withSeededStore({ runs: 12 }, () => Promise.resolve());
+}
+
+it("names a store build that ran out of time", async () => {
+  await expect(failStoreBuild("ETIMEDOUT")).rejects.toThrow("seeded-store-build-timeout: 12 runs after 120000 ms");
+});
+
+it("passes on any other store build failure unchanged", async () => {
+  await expect(failStoreBuild("ENOENT")).rejects.toThrow("build failed");
 });

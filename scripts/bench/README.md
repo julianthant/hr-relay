@@ -47,6 +47,7 @@ before running that command.
 profile. The bench builds its own disposable Development store at the current schema, runs on its
 own ports and removes the store afterwards, whether it passes or fails. It reads no installed
 profile, takes no custody of the Development copy and needs no clone snapshot.
+A store build stops with `seeded-store-build-timeout` after 120 seconds for each started 4,565 runs.
 
 ```sh
 node --import tsx scripts/bench/read-lanes.ts --seeded

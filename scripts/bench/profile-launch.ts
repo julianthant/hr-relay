@@ -140,8 +140,19 @@ export function runBenchShape(args: string[], workspace: string, profile: string
   return execFileSync(process.execPath, args, { encoding: "utf8", env: benchServeEnvironment(workspace, seeded, profile) });
 }
 
-export function buildBenchStore(args: string[], cwd: string | undefined) {
-  execFileSync(process.execPath, args, { cwd, stdio: ["ignore", "inherit", "inherit"], env: benchServeEnvironment("", true) });
+const STORE_BUILD_TIMEOUT_MS = 120_000;
+const STORE_BUILD_RUNS = 4_565;
+
+export function buildBenchStore(args: string[], cwd: string | undefined, runs: number) {
+  const timeout = STORE_BUILD_TIMEOUT_MS * Math.ceil(runs / STORE_BUILD_RUNS);
+  try {
+    execFileSync(process.execPath, args, {
+      cwd, stdio: ["ignore", "inherit", "inherit"], env: benchServeEnvironment("", true), timeout, killSignal: "SIGKILL",
+    });
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ETIMEDOUT")) throw error;
+    throw new Error(`seeded-store-build-timeout: ${String(runs)} runs after ${String(timeout)} ms`, { cause: error });
+  }
 }
 
 export function launchReadBench(entry: string, workspace: string, profile: string) {

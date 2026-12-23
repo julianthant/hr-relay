@@ -193,7 +193,7 @@ export async function withSeededStore<T>(input: z.input<typeof SeededStoreSizeSc
   run: (directory: string, retainStore: () => void) => Promise<T>, build: SeededStoreBuild = {}): Promise<T> {
   const size = SeededStoreSizeSchema.parse(input);
   return withBenchClone({ source: "seed", run: async (directory, retain) => {
-    buildBenchStore(seededStoreBuilderArgs(directory, size, build), build.checkout);
+    buildBenchStore(seededStoreBuilderArgs(directory, size, build), build.checkout, size.runs);
     return run(directory, retain);
   } });
 }
