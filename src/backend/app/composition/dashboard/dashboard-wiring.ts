@@ -140,6 +140,7 @@ function dashboardShell(ctx: DashboardServices) {
         project: (runId, records) => readCommittedRunNotes(runDetailDeps, runId, records),
       },
     },
+    assistantChanges: ctx.composedAssistant.changes,
     settings: { read: settingsBoundary.editable, onChange: listener => {
       settingsChanges.add(listener);
       const stop = settingsBoundary.onChange(listener);
