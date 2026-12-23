@@ -12,7 +12,7 @@
 .hub-onboarding .skip { position:absolute; top:var(--ds-space-cozy); left:var(--ds-space-cozy); padding:var(--ds-space-base) var(--ds-space-loose); transform:translateY(-200%); z-index:90; }
 .hub-onboarding .skip:focus-visible { transform:none; }
 .hub-onboarding :is(.skip,button):focus-visible { outline:var(--ds-focus-ring-w) solid var(--ds-focus-ring); outline-offset:var(--ds-focus-ring-offset); }
-.hub-onboarding .brand { position:absolute; top:var(--ds-space-section); left:var(--ds-space-page); display:flex; align-items:center; gap:var(--ds-space-base); font-size:var(--ds-text-section); line-height:1.5; font-weight:500; }
+.hub-onboarding .brand { position:absolute; top:var(--ds-space-section); left:var(--ds-space-page); display:flex; align-items:center; gap:var(--ds-space-base); font-size:var(--ds-text-section); line-height:1.5; }
 .hub-onboarding .brand svg { display:block; width:24px; height:24px; }
 .hub-onboarding main { min-height:100dvh; box-sizing:border-box; padding:clamp(88px,18dvh,180px) var(--ds-space-page) var(--ds-space-page); display:flex; justify-content:center; align-items:flex-start; }
 .hub-onboarding .auth-layout { position:relative; width:var(--form-width); max-width:100%; }
