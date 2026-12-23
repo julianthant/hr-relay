@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { openDashboardWindow } from "../../electron/dashboard-window.ts";
+import { noticePage, openDashboardWindow } from "../../electron/dashboard-window.ts";
 
 const { platform } = process;
 const electron = vi.hoisted(() => ({ options: [] as unknown[] }));
@@ -27,8 +27,19 @@ it("hides the title bar on a Mac and keeps the window buttons in the page's row"
   expect(optionsOn("darwin")).toMatchObject({ titleBarStyle: "hiddenInset", titleBarOverlay: { height: 56 }, trafficLightPosition: { x: 15, y: 27 } });
 });
 
+it("never lets the Mac window become smaller than the dashboard, and keeps the sandbox", () => {
+  expect(optionsOn("darwin")).toMatchObject({ minWidth: 1024, minHeight: 720, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
+});
+
 it("keeps the system title bar and the sandbox on Windows", () => {
   const options = optionsOn("win32");
   expect(options).not.toHaveProperty("titleBarStyle");
   expect(options).toMatchObject({ webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
+});
+
+it.each([["darwin", true], ["win32", false]] as const)("leaves room for the window buttons on a notice page on %s: %s", (name, room) => {
+  Object.defineProperty(process, "platform", { value: name });
+  const page = decodeURIComponent(noticePage("Relay is starting", "This takes a few seconds."));
+  expect(page.includes("-webkit-app-region:drag")).toBe(room);
+  expect(page.includes(room ? "margin:68px 40px 40px;" : "margin:40px;")).toBe(true);
 });

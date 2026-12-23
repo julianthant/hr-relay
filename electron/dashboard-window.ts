@@ -1,7 +1,7 @@
 import { BrowserWindow, dialog } from "electron";
 
 const LIFECYCLE_TIMEOUT_MS = 5_000;
-const MAC_FRAME = { titleBarStyle: "hiddenInset", titleBarOverlay: { height: 56 }, trafficLightPosition: { x: 15, y: 27 } } as const;
+const MAC_FRAME = { titleBarStyle: "hiddenInset", titleBarOverlay: { height: 56 }, trafficLightPosition: { x: 15, y: 27 }, minWidth: 1024, minHeight: 720 } as const;
 
 interface DashboardWindowOptions {
   readonly show: boolean;
@@ -10,9 +10,10 @@ interface DashboardWindowOptions {
 }
 
 export function noticePage(title: string, detail: string): string {
+  const mac = process.platform === "darwin";
   const escape = (text: string) => text.replace(/[&<>"]/gu, character => `&#${String(character.charCodeAt(0))};`);
   return `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><meta charset="utf-8"><title>Relay</title>
-<body style="font:14px system-ui;margin:68px 40px 40px;max-width:640px"><div style="position:fixed;inset:0 0 auto;height:56px;-webkit-app-region:drag"></div>
+<body style="font:14px system-ui;margin:${mac ? "68px 40px 40px" : "40px"};max-width:640px">${mac ? '<div style="position:fixed;inset:0 0 auto;height:56px;-webkit-app-region:drag"></div>' : ""}
 <h1 style="font-size:18px">${escape(title)}</h1>
 <p style="white-space:pre-wrap">${escape(detail)}</p></body>`)}`;
 }

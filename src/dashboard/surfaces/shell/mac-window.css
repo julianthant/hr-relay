@@ -1,6 +1,6 @@
 [data-mac-window] { --window-row: 56px; --window-lights: env(titlebar-area-x, 0px); }
 [data-mac-window]::before { content: ""; position: fixed; inset: 0 0 auto; height: var(--window-row); pointer-events: none; -webkit-app-region: drag; }
-[data-mac-window] :is(button, a, [role="button"], [role="search"]), body > :not(#root), body > :not(#root) * { -webkit-app-region: no-drag; }
+[data-mac-window] :is(button, a, input, [role="button"], [role="search"], [data-slot="toast"], #hub-shell-assistant), body > :not(#root), body > :not(#root) * { -webkit-app-region: no-drag; }
 
 .window-controls { position: absolute; top: 0; left: 0; z-index: var(--ds-layer-launcher); box-sizing: border-box; display: flex; width: var(--ds-sidebar-width); height: var(--window-row); align-items: center; padding: 12px 8px 0 max(10px, var(--window-lights)); pointer-events: none; user-select: none; }
 .window-controls button { width: 28px; height: 28px; min-width: 28px; border-radius: 8px; pointer-events: auto; }
@@ -43,6 +43,12 @@
 [data-mac-window] .dashboard-workspace:has(> .window-sidebar[data-hidden]) [aria-label="Spreadsheet intake"] > header { padding-left: calc(var(--window-title-start) + 44px); }
 .dashboard-workspace:has([aria-label="Spreadsheet intake"]) > .window-controls[data-sidebar-hidden] .notice-bell { margin-left: 0; }
 [data-mac-window] main :first-child:has(~ * :is(.dashboard-panel-columns, .settings-takeover)) { margin-top: var(--window-row); }
+
+[data-mac-window] .ds-layer-skip-focus:focus { left: max(8px, var(--window-lights)); }
+[data-mac-window] .hub-onboarding .brand { left: max(var(--ds-space-page), var(--window-lights)); }
+[data-mac-window] .hub-onboarding .skip { left: max(var(--ds-space-cozy), var(--window-lights)); }
+[data-mac-window] .hub-duo-setup .setup-brand { padding-left: max(var(--ds-space-page), var(--window-lights)); }
+[data-mac-window] .hub-duo-setup .skip-link { left: max(var(--ds-space-section), var(--window-lights)); }
 
 [data-mac-window] .dashboard-shell .settings-takeover { position: relative; padding-top: var(--window-row); background: linear-gradient(var(--ds-surface-1) 0 0) top / 100% var(--window-row) no-repeat var(--ds-surface-page); }
 [data-mac-window] .settings-takeover::before { content: ""; position: absolute; inset: 0 0 auto calc(var(--ds-sidebar-width) - 1px); height: var(--window-row); border-left: 1px solid var(--ui-stroke); border-top-left-radius: 10px; background: var(--ds-surface-page); pointer-events: none; }

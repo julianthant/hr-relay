@@ -6,6 +6,20 @@ export function inMacWindow(agent: string): boolean {
   return /\bMacintosh\b.*\bElectron\//u.test(agent);
 }
 
+export const SIDEBAR_TOGGLE_ID = "sidebar-toggle";
+
+export function visibleFocusTarget(target: HTMLElement): HTMLElement {
+  if (target.closest(".window-sidebar[data-hidden]") === null) return target;
+  return document.getElementById(SIDEBAR_TOGGLE_ID) ?? target;
+}
+
+function leaveSidebar(): void {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || active.matches(".window-edge")) return;
+  const next = visibleFocusTarget(active);
+  if (next !== active) next.focus();
+}
+
 function subscribeHistory(notify: () => void): () => void {
   window.navigation.addEventListener("currententrychange", notify);
   return () => window.navigation.removeEventListener("currententrychange", notify);
@@ -30,17 +44,24 @@ function createSidebarPeek() {
     state.notify();
   };
   const onKey = (event: KeyboardEvent) => {
-    if (state.open && event.key === "Escape" && document.querySelector(OPEN_POPUPS) === null) set(false);
+    if (state.open && event.key === "Escape" && document.querySelector(OPEN_POPUPS) === null) {
+      leaveSidebar();
+      set(false);
+    }
+  };
+  const onPointerLeave = () => {
+    if (document.documentElement.dataset.hubInput !== "pointer") leaveSidebar();
+    set(false);
   };
   const subscribe = (notify: () => void) => {
     state.notify = notify;
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   };
-  return { subscribe, isOpen: () => state.open, set };
+  return { subscribe, isOpen: () => state.open, set, onPointerLeave };
 }
 
-export function useSidebarPeek(): readonly [boolean, (open: boolean) => void] {
+export function useSidebarPeek() {
   const [peek] = useState(createSidebarPeek);
-  return [useSyncExternalStore(peek.subscribe, peek.isOpen), peek.set];
+  return { peeking: useSyncExternalStore(peek.subscribe, peek.isOpen), peek: peek.set, onPointerLeave: peek.onPointerLeave };
 }

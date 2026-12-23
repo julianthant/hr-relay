@@ -435,13 +435,15 @@ The Baton mark appears in the loader, the setup title and an empty chat. In the 
 
 The Mac app has no title bar (`surfaces/shell/mac-window.tsx` and `mac-window.css`). Three parts stand on one line, 34 px from the top of the window. The sidebar starts with a 56 px strip in its own colour: the window buttons, the sidebar toggle and, at its right end, Back and Forward. The Queue panel starts with its header: the title at 14 px, and its actions at the panel's right end as 16 px icons in 28 px buttons, 8 px apart. That header has no box or line, and the list starts directly under it. Logs takes the full height with the same 12 px gap on every side, so its own header is the third part. The main part has a quiet edge and a 10 px corner at its top left. In full screen the window buttons leave and the toggle moves to the edge.
 
-A collapsed sidebar is gone, with no narrow version: the Queue panel starts at the left with the 12 px margin. The row then holds the window buttons, the toggle, the workflow name, the bell with its dot, the filter and Start run. Back and Forward leave it, because the name would be cut. The pointer or keyboard focus at the left window edge shows the full sidebar floating over the Queue with the `--ds-elev-3` shadow, Back and Forward included, after the 200 ms that labels wait. Nothing moves under it. It closes when the pointer or focus leaves and on Escape; the toggle keeps it open. The slide takes `--ds-dur-move`, which is 0 with reduced motion.
+A collapsed sidebar is gone, with no narrow version: the Queue panel starts at the left with the 12 px margin. The row then holds the window buttons, the toggle, the workflow name, the bell with its dot, the filter and Start run. Back and Forward leave it, because the name would be cut. The pointer or keyboard focus at the left window edge shows the full sidebar floating over the Queue with the `--ds-elev-3` shadow, Back and Forward included, after the 200 ms that labels wait. Nothing moves under it. It closes when the pointer or focus leaves and on Escape; the toggle keeps it open. Focus that would return to a control in the hidden sidebar goes to the toggle. The slide takes `--ds-dur-move`, which is 0 with reduced motion.
 
 The workflow name opens a menu of the workflows in their sidebar groups, with a check on the current one and an amber dot on one with runs that wait for the operator. It is there with the sidebar open too.
 
 Settings has none of these controls. The window buttons stand alone above its section list, which keeps the sidebar's colour, and the main part starts at the top of the window with the same edge and corner. Each page keeps its own title and actions.
 
-The top 56 px drag the window wherever they hold no control. A browser shows none of this.
+On the set-up screens the logo stands to the right of the window buttons, and so does a focused skip link everywhere. The window is never smaller than 1024 x 720.
+
+The top 56 px drag the window wherever they hold no control or notice. A browser shows none of this.
 
 ### Page top
 

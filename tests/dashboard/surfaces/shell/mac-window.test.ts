@@ -8,8 +8,9 @@ import { createDashboardClient, type DashboardClient } from "../../../../src/das
 import { TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { createPersonPreferences } from "../../../../src/dashboard/state/person-preferences-model.js";
+import { AddWorkers } from "../../../../src/dashboard/surfaces/sessions/add-workers.js";
 import { MacSidebar, WorkflowMenu } from "../../../../src/dashboard/surfaces/shell/mac-window.js";
-import { inMacWindow, MacWindowContext } from "../../../../src/dashboard/surfaces/shell/mac-window-model.js";
+import { inMacWindow, MacWindowContext, visibleFocusTarget } from "../../../../src/dashboard/surfaces/shell/mac-window-model.js";
 import type { WorkflowCatalogEntry } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
 import { WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { createFixtureBff } from "../../../support/helpers/dashboard/fixture-bff.js";
@@ -145,6 +146,50 @@ describe("the hidden sidebar at the window edge", () => {
     menu.remove();
     await escape();
     assert.equal(floating(), false);
+  });
+
+  it.each([
+    ["Escape", escape],
+    ["the pointer leaving", () => point("pointerout")],
+  ])("hands the focus inside it to the sidebar button when %s closes it", async (_name, close) => {
+    await render(sidebar(true));
+    await point("pointerover");
+    await focus("#inside");
+    await close();
+    assert.equal(floating(), false);
+    assert.equal(document.activeElement?.getAttribute("aria-label"), "Expand sidebar");
+  });
+
+  it("opens again when its edge is pressed after Escape", async () => {
+    await render(sidebar(true));
+    const expanded = () => document.querySelector(".window-edge")?.getAttribute("aria-expanded");
+    await focus(".window-edge");
+    assert.equal(expanded(), "true");
+    await escape();
+    assert.equal(expanded(), "false");
+    assert.equal(document.activeElement?.className, "window-edge");
+    await act(async () => document.querySelector<HTMLElement>(".window-edge")?.click());
+    assert.equal(expanded(), "true");
+    assert.equal(floating(), true);
+  });
+
+  it.each([[true, "Expand sidebar"], [false, null]])("returns focus to a control that can take it while hidden is %s", async (hidden, label) => {
+    await render(sidebar(hidden));
+    const inside = document.querySelector<HTMLElement>("#inside");
+    assert(inside);
+    assert.equal(visibleFocusTarget(inside).getAttribute("aria-label"), label);
+  });
+
+  it("takes the focus to the sidebar button when Add workers closes", async () => {
+    const workers = createElement(AddWorkers, {
+      data: { state: "ready", workers: [] }, workflows: [{ id: "person-lookup", label: "Person Lookup" }], onAdd: vi.fn(), onAdded: vi.fn(),
+    });
+    await render(createElement(MacSidebar, { hidden: true, onHide: vi.fn(), bell: null, children: workers }));
+    await act(async () => document.querySelector<HTMLElement>('button[aria-label="Add workers"]')?.click());
+    const cancel = [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(found => found.textContent === "Cancel");
+    assert(cancel);
+    await act(async () => cancel.click());
+    await vi.waitFor(() => assert.equal(document.activeElement?.getAttribute("aria-label"), "Expand sidebar"));
   });
 
   it("stays open for good with the sidebar button", async () => {
