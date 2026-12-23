@@ -71,7 +71,7 @@ export function LogNotices({ unconfirmed }: { unconfirmed?: UnconfirmedAnswer })
   return <div data-log-notices className="shrink-0 border-b border-ui-stroke px-4 py-1.5">
     <div className="flex min-h-[var(--ds-h-sm)] flex-wrap items-center gap-2">
       <RunFact icon={unconfirmed.replaying && <Spinner />}><span role="status">{unconfirmed.replaying ? "Pending" : unconfirmed.feedback}</span></RunFact>
-      {unconfirmed.replay && <Button size="sm" onClick={unconfirmed.replay}>Replay exact decision</Button>}
+      {unconfirmed.replay && !unconfirmed.replaying && <Button size="sm" onClick={unconfirmed.replay}>Replay exact decision</Button>}
     </div>
   </div>;
 }

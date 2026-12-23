@@ -34,14 +34,13 @@ function catalogText(code: "RUN_LOG_DISPLAY_VALUE_UNMAPPED" | "LOGS_READ_FAILED_
   return formatErrorCatalogFailure(createErrorCatalogFailure(code, {})).text;
 }
 
-const READ_AGAIN_BY_SERVER: ReadonlySet<string> = new Set(["DASHBOARD_READ_FAILED", "INTERNAL_FAILURE", "DASHBOARD_READ_MODEL_UNAVAILABLE",
-  "DATABASE_WRITER_UNAVAILABLE", "STORAGE_SNAPSHOT_CHANGED", "PROJECTION_DEGRADED"]);
+const READ_AGAIN_BY_SERVER = /^(?:DASHBOARD_READ_FAILED|INTERNAL_FAILURE|DASHBOARD_READ_MODEL_UNAVAILABLE|DATABASE_WRITER_UNAVAILABLE|STORAGE_SNAPSHOT_CHANGED|PROJECTION_DEGRADED)$/u;
 
 function refusedPanelState(error: Extract<RunPanel, { state: "refused" }>["error"], kept: RunLogSnapshot | undefined, refusedAgain: boolean): RunWiringState {
   if (error.code === "LOGS_IDENTITY_REFUSED") return failedState(error, identityRefusalReason(undefined));
   if (error.code === "RUN_LOG_DISPLAY_VALUE_UNMAPPED") return failedState(error, catalogText("RUN_LOG_DISPLAY_VALUE_UNMAPPED"), error.retryable);
   if (error.code === "TARGET_NOT_FOUND") return { ...failedState(error, catalogText("LOGS_READ_FAILED_TITLE")), missing: true };
-  if (kept !== undefined && !refusedAgain && READ_AGAIN_BY_SERVER.has(error.code)) return { state: "loading", snapshot: kept };
+  if (kept !== undefined && !refusedAgain && READ_AGAIN_BY_SERVER.test(error.code)) return { state: "loading", snapshot: kept };
   return { ...failedState(error, catalogText("LOGS_READ_FAILED_TITLE"), error.retryable), snapshot: kept };
 }
 

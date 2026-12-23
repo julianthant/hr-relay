@@ -493,7 +493,7 @@ Shared by every workflow's served Logs (`projectRunLogs`); display only, so evid
 
 #### Steps
 
-- One time per step, in the left column. Rows inside the step have no time.
+- One time per step, in the left column, on the baseline of the text beside it. Rows inside the step have no time.
 - A step reads in order: page cards, clicks, captures, then its outcome line, then any decision.
 - A page card shows the page name and its mode (Fill, Read) on the right. Its values sit in rows under it, or in one table when the page lists records.
 - A click is a plain line with the pointer icon: "Clicked Search". Never draw it as a button.

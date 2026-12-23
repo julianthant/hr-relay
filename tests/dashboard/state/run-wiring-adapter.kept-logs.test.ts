@@ -26,7 +26,7 @@ const servedRun = clientFor(path => path.endsWith("/logs") ? { section: "logs", 
 const readFailure = () => refused("DASHBOARD_READ_FAILED", true);
 const alerts = () => [...document.querySelectorAll('[role="alert"]')].map(alert => alert.textContent);
 function shows(text: string): boolean | "covered" {
-  const covered = [...document.querySelectorAll(".invisible")].map(layer => spokenText(layer));
+  const covered = [...document.querySelectorAll(".invisible.order-1")].map(layer => spokenText(layer));
   const whole = spokenText(document.body);
   if (!whole.includes(text)) return false;
   return covered.reduce((rest, layer) => rest.replace(layer, ""), whole).includes(text) || "covered";
@@ -263,9 +263,9 @@ describe("logs kept after a failed refresh", () => {
     assert.deepEqual([current?.state, current?.snapshot], ["failed", undefined]);
   });
   it.each([
-    ["pending", () => new Promise<never>(() => undefined), "Pending", 0, "covered"],
-    ["unclear", () => Promise.reject(new Error("reply lost")), "Not confirmed yet.", 1, true],
-  ] as const)("says the logs did not load beside a %s answer", async (_name, executeCommand, text, replays, kept) => {
+    ["pending", () => new Promise<never>(() => undefined), "Pending", 0],
+    ["unclear", () => Promise.reject(new Error("reply lost")), "Not confirmed yet.", 1],
+  ] as const)("says the logs did not load beside a %s answer", async (_name, executeCommand, text, replays) => {
     const { gate, selected, bind } = prepareGate("ONE_CLICK");
     const { client, binding, serve, panel } = bind({ executeCommand });
     const button = (label: string) => [...document.querySelectorAll("button")].filter(control => control.textContent === label);
@@ -277,7 +277,7 @@ describe("logs kept after a failed refresh", () => {
     const answered = () => [alerts(), shows(text), button("Replay exact decision").length];
     assert.deepEqual(answered(), [[], true, replays]);
     for (const failed of failures()) await act(() => serveRows(binding.authority.dayState.rows, client, RUN, failed));
-    assert.deepEqual(answered(), [["Could not load logs"], kept, replays]);
+    assert.deepEqual(answered(), [["Could not load logs"], text === "Pending" ? "covered" : true, replays]);
   });
   it("holds an unclear answer once, above the log lines, and keeps it when the logs cannot be read", async () => {
     const { gate, selected, bind } = prepareGate("ONE_CLICK");

@@ -106,8 +106,7 @@ function placeCommand(steps: readonly LogStep[], entryId: string | undefined, co
 }
 
 function unconfirmedAnswer(command: RunResource["command"], replay: RunResource["replay"]): UnconfirmedAnswer | undefined {
-  if (command?.state === "uncertain") return { feedback: command.feedback, replay };
-  return command?.replaying === true ? { replaying: true } : undefined;
+  return command?.state === "uncertain" || command?.replaying ? { ...command, replay } : undefined;
 }
 
 function cancelRunOf(row: Row, writable: boolean, onAction: DashboardActionHandler | undefined, target: { runId: string; expectedVersion: number }) {
@@ -139,7 +138,7 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
     [steps, blocked, writable, rerun, failure?.failureId]);
   const { command, commandEntryId, replay } = resource;
   const unconfirmed = useMemo(() => unconfirmedAnswer(command, replay), [command, replay]);
-  const shown = useMemo(() => placeCommand(visibleSteps, commandEntryId, command === undefined || command.state === "uncertain" || command.replaying === true ? undefined
+  const shown = useMemo(() => placeCommand(visibleSteps, commandEntryId, command === undefined || command.state === "uncertain" || command.replaying ? undefined
     : { state: command.state, feedback: command.feedback }),
     [visibleSteps, commandEntryId, command]);
   const decide = useCallback<LogDecisionHandler>((id, option, answer) => {

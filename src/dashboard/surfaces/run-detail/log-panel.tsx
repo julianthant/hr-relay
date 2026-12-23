@@ -110,10 +110,10 @@ function PanelHead({ title, header, searching, onSearching, tools }: PanelHeadPr
 function feedNavigation(head: PanelHeadProps, timeline: readonly LogTimelineStage[], { notices, cover }: Pick<LogPanelBody, "notices" | "cover">) {
   const covered = cover !== undefined;
   return (jump: (stepId: string) => void, tools: LogTools): ReactNode => <>
-    <PanelHead {...head} tools={covered ? { ...tools, canCopy: false, searchBlocked: true } : tools} />
+    <PanelHead {...head} tools={covered ? { ...tools, canCopy: false, total: 0, searchBlocked: true } : tools} />
     <LogTimeline stages={timeline} covered={covered} onJump={stepId => jump(stepId)} />
     {notices}
-    {covered && <div data-log-cover className="relative h-0 shrink-0"><div className="absolute inset-x-0 top-0">{cover}</div></div>}
+    {covered && <div data-log-cover className="h-0">{cover}</div>}
   </>;
 }
 
