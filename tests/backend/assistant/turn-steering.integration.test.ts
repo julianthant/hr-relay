@@ -1,57 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { it, vi } from "vitest";
+import { it } from "vitest";
 import { AssistantToolRefusal } from "../../../src/backend/assistant/plugins/plugin.js";
 import { EXECUTOR_EID } from "../../support/helpers/phase1f-executor-harness.js";
+import { chatOf, outputs, thinking, typed } from "./assistant-chat-world.js";
 import { answered, call, message, world } from "./assistant-service-world.js";
 
-type World = Awaited<ReturnType<typeof world>>;
 const START = { workflow: "person-lookup", entries: [String(EXECUTOR_EID)] };
 const PROPOSE = { workflow: "person-lookup", entries: ["10000001", "10000002"], dryRun: false };
-
-function thinking() {
-  const entered = Promise.withResolvers<void>();
-  let closed = false;
-  const step = (_body: unknown, signal: AbortSignal | null | undefined) => new ReadableStream<Uint8Array>({
-    start(controller) {
-      signal?.addEventListener("abort", () => {
-        closed = true;
-        controller.error(signal.reason);
-      }, { once: true });
-      entered.resolve();
-    },
-  });
-  return { step, entered: entered.promise, closed: () => closed };
-}
-
-function chatOf(w: World) {
-  const conversationId = w.create(), service = w.service();
-  const now = () => w.account.clock.now().toISOString();
-  const queue = () => w.storage.history.queueView(conversationId, now()) ?? assert.fail("queue missing");
-  const rows = () => (w.storage.history.conversation(conversationId, now()) ?? assert.fail("chat missing")).messages;
-  return {
-    conversationId, queue, rows,
-    add(text: string) {
-      const request = w.request(conversationId, text);
-      const result = w.service().changeTurn({ operation: "enqueue", request, expectedQueueRevision: queue().revision });
-      return { id: request.messageId, result };
-    },
-    steer: (messageId: string) => w.service().changeTurn({ operation: "steer", conversationId, messageId }),
-    stop: (messageId: string) => w.service().changeTurn({ operation: "stop", conversationId, messageId }),
-    served: async () => (await w.service().conversation(conversationId))?.turnQueue,
-    order: () => rows().map(row => [row.role, row.role === "operator" ? row.id : row.payload.parts.map(part => part.kind).join(), row.delivery]),
-    idle: () => vi.waitFor(() => {
-      assert.equal(queue().activeId, null);
-      assert.deepEqual(queue().items, []);
-    }),
-    close: () => service.closeQueuedTurns(),
-  };
-}
-
-const typed = (w: World, post: number) => (w.bodies[post] ?? assert.fail("missing model step")).input
-  .flatMap(item => "role" in item && item.role === "user" && typeof item.content === "string" ? [item.content] : []);
-const outputs = (w: World, post: number) => (w.bodies[post] ?? assert.fail("missing model step")).input
-  .flatMap(item => "type" in item && item.type === "function_call_output" ? [item.output] : []);
 
 it("takes every waiting message into the running answer after the current tool call, in order, and keeps its result", async () => {
   const w = await world(), chat = chatOf(w), ids: string[] = [];

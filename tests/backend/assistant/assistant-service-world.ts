@@ -61,10 +61,30 @@ function debugUsage(account: Awaited<ReturnType<typeof chatGptFixture>>) {
 
 function faultableHistory(storage: ReturnType<typeof assistantM1HistoryFixture>) {
   let historyFault: "read" | "write" | undefined;
+  const leftOut = new Set<string>();
   const history = { ...storage.history,
+    turnAttachments: (...args: Parameters<typeof storage.history.turnAttachments>) => leftOut.has(args[0]) ? [] : storage.history.turnAttachments(...args),
     repeat(...args: Parameters<typeof storage.history.repeat>) { if (historyFault === "read") throw new Error("PRIVATE_HISTORY_CANARY"); return storage.history.repeat(...args); },
     settle(...args: Parameters<typeof storage.history.settle>) { if (historyFault === "write") throw new Error("PRIVATE_HISTORY_CANARY"); return storage.history.settle(...args); } };
-  return { history, failHistory: (operation: "read" | "write") => { historyFault = operation; } };
+  return { history, failHistory: (operation: "read" | "write") => { historyFault = operation; }, leaveFilesOut: (messageId: string) => { leftOut.add(messageId); } };
+}
+
+function switchableAccount({ service }: Awaited<ReturnType<typeof chatGptFixture>>) {
+  const former = new WeakSet<object>();
+  let latest: object | undefined, switching = false;
+  const account: AssistantM1ServiceOptions["account"] = {
+    readAuthority: admission => service.readAuthority(admission),
+    readAssistantModels: () => service.readAssistantModels(),
+    inferAssistant: (...args) => service.inferAssistant(...args),
+    revalidateAuthority: (view, admission) => !former.has(view) && service.revalidateAuthority(view, admission),
+    async listAssistantModels(signal) {
+      const listed = await service.listAssistantModels(signal);
+      if (switching && latest !== undefined) former.add(latest);
+      latest = listed.authority;
+      return listed;
+    },
+  };
+  return { account, switchAccount: () => { switching = true; } };
 }
 
 function forwardedProposals(owner: () => ReturnType<typeof typedProposalFixture>["owner"], issueFails: () => boolean, answering: () => void): AssistantM1ServiceOptions["proposals"] {
@@ -88,13 +108,13 @@ function withForeignInput(row: z.output<typeof RunRecordSchema>) {
 export async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFacts>) {
   const account = await chatGptFixture(); await account.connected();
   const timestamp = account.clock.now().toISOString(), storage = assistantM1HistoryFixture({ now: timestamp, acceptedAt: timestamp, profileId: account.admission.profileBinding.profileId });
-  const debug = debugUsage(account), tokens = new Set<string>();
+  const debug = debugUsage(account), access = switchableAccount(account), tokens = new Set<string>();
   let current = true, profileId = storage.profileId(), personLabel = `Person ${EXECUTOR_EID}`, onBindings: (() => void | Promise<void>) | undefined;
   let effort: AssistantModelPreference["effort"] = "medium";
   let editTool: AssistantChangeTool | undefined;
   let sessions: AssistantM1Sessions | undefined, sessionTools = false, typed = typedProposalFixture(storage, timestamp);
   let tools = 0, facts = 0, refuseTool = false, failIssue = false, onAnswer: (() => void) | undefined;
-  const { history, failHistory } = faultableHistory(storage);
+  const { history, failHistory, leaveFilesOut } = faultableHistory(storage);
   let row = RunRecordSchema.parse(personLookupQueuedRun({ runId: randomUUID(), itemId: randomUUID() }));
   const { script, bodies, catalogs, onPost } = scriptedProvider(account);
   const tool: AssistantReadTool = { kind: "read", tier: "read", name: "read_fixture", description: "Read the canonical synthetic Lookup row.", parameters: z.strictObject({ query: z.literal("lookup") }),
@@ -105,7 +125,7 @@ export async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFa
       tokens.add(token);
       return { person: token };
     } };
-  const options: AssistantM1ServiceOptions = { account: account.service,
+  const options: AssistantM1ServiceOptions = { account: access.account,
     proposals: forwardedProposals(() => typed.owner, () => failIssue, () => onAnswer?.()), history: () => history, atomic: storage.outer, clock: account.clock, actorId: "local-operator",
     owner: () => ({ profileId, epoch: storage.epoch() }), assertComposition() { if (profileId !== storage.profileId()) throw new AssistantToolRefusal("ASSISTANT_CONTEXT_STALE"); },
     selectedModel() {
@@ -126,7 +146,7 @@ export async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFa
     counts: () => ({ catalogs: catalogs(), posts: bodies.length, tools, facts, usageAttempts: debug.attempts() }), restart() { service = createAssistantM1Service(options); },
     typed: () => typed, restartOwner() { typed = typedProposalFixture(storage, timestamp); service = createAssistantM1Service(options); },
     onPost, onBindings(hook: () => void | Promise<void>) { onBindings = hook; },
-    failHistory, failIssue() { failIssue = true; }, onAnswer(hook: () => void) { onAnswer = hook; },
+    failHistory, leaveFilesOut, switchAccount: access.switchAccount, failIssue() { failIssue = true; }, onAnswer(hook: () => void) { onAnswer = hook; },
     offerChecks(crossCheck: NonNullable<AssistantM1ServiceOptions["crossCheck"]>) { service = createAssistantM1Service({ ...options, crossCheck }); },
     offerEdit(candidate: AssistantChangeTool) { editTool = candidate; },
     changeModel() { current = false; }, pickEffort(next: typeof effort) { effort = next; }, offerSessions(owner?: AssistantM1Sessions) { sessionTools = true; sessions = owner; }, changeOwner() { profileId = randomUUID(); }, refuseTool() { refuseTool = true; },
