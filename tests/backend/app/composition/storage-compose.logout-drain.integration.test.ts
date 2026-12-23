@@ -218,6 +218,61 @@ it("retains a genuine UNKNOWN submit and its exact attempt without revoking the 
   }
 });
 
+async function signedInWithWaitingSave() {
+  const world = createParkedWriteRoundTripTestWorld();
+  const harness = await world.roundTrip();
+  const { clock, profile } = harness;
+  await harness.park();
+  stopSyntheticDatabaseWorkers({ database: harness.database, path: profile.path });
+  const intent = world.parkedIntent(harness.database);
+  harness.database.close();
+  const runtime = composeProfileRuntime({ admission: profile.machine, clock, hostFacts: { primaryDisplay: null } });
+  const active = runtime.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
+  if (active.state !== "active") throw new Error("retained profile must open");
+  const context = runtime.storage.selectedContext(active.token);
+  const stops: string[] = [];
+  runtime.activity.beginSupervisorConstruction(active.token);
+  runtime.activity.bindSupervisor(active.token, {
+    snapshot: () => [],
+    stopAll: async reason => {
+      stops.push(reason);
+      return [];
+    },
+  });
+  const close = async () => {
+    await assert.rejects(runtime.logout.close(), RuntimeCustodyUncertainError);
+    await context.account.close();
+    context.database.close();
+    context.admission.release();
+    await world.cleanup();
+  };
+  return { world, intent, runtime, active, context, stops, close };
+}
+
+it("refuses a sign-out over a waiting save before it holds admission, pauses a run or stops a worker", async () => {
+  const f = await signedInWithWaitingSave();
+  const { authority } = f.context.database;
+  try {
+    const config = authority.runtimeConfig.get();
+    assert.ok(config);
+    const queued = RunRecordSchema.parse({ ...QUEUED_RUN, envelope: { ...QUEUED_RUN.envelope, runId: randomUUID(), itemId: randomUUID(),
+      configSnapshotId: config.configSnapshotId, configFingerprint: config.configFingerprint } });
+    assert.equal(authority.runs.enqueue(queued).state, "inserted");
+    const before = authority.runs.get(queued.envelope.runId);
+    for (const attempt of ["first", "second"]) {
+      await assert.rejects(f.runtime.logout.drainForLogout(f.active.token), { name: "ProfileSessionRefusedError", code: "PROFILE_LOGOUT_BLOCKED",
+        busyCounts: { runs: 2, writes: 1, duo: 0, artifacts: 0, children: 0, commands: 0 } }, attempt);
+      assert.equal(authority.runs.admission().state, "open", attempt);
+      assert.deepEqual(authority.runs.get(queued.envelope.runId), before, attempt);
+      assert.equal(f.runtime.logout.logoutHeld(f.active.profileId), false, attempt);
+      assert.equal(f.runtime.storage.selectedContext(f.active.token), f.context, attempt);
+    }
+    assert.deepEqual(f.stops, []);
+    assert.deepEqual(f.world.parkedIntent(f.context.database), f.intent);
+    assert.deepEqual(f.runtime.storage.settlement.logoutOperations(), []);
+  } finally { await f.close(); }
+});
+
 it("signs out with a never-claimed run kept paused for the next sign-in", async () => {
   const f = await fixture();
   try {
