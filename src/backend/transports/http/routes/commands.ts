@@ -22,6 +22,24 @@ async function readCommandJson(request: HonoRequest): Promise<unknown> {
   }
 }
 
+function registerCommandResultReads(app: DashboardApp, deps: CommandsRouteDeps): void {
+  app.get("/api/v1/worker-commands/:commandId", c => {
+    const { commandId } = CommandPathSchema.parse(c.req.param());
+    if (deps.workerCommandResult === undefined) throw new Error("worker-command-result-unavailable");
+    return c.json(deps.workerCommandResult(commandId));
+  });
+  app.get("/api/v1/run-commands/:commandId/resume-result", c => {
+    const { commandId } = CommandPathSchema.parse(c.req.param());
+    if (deps.resumeCommandResult === undefined) throw new Error("resume-command-result-unavailable");
+    return c.json(deps.resumeCommandResult(commandId));
+  });
+  app.get("/api/v1/start-commands/:commandId", c => {
+    const { commandId } = CommandPathSchema.parse(c.req.param());
+    if (deps.startCommandResult === undefined) throw new Error("start-command-result-unavailable");
+    return c.json(deps.startCommandResult(commandId));
+  });
+}
+
 export function registerCommandsRoutes(app: DashboardApp, deps: CommandsRouteDeps): void {
   const operatorCommands = createOperatorCommandIngress({
     clock: deps.clock,
@@ -53,22 +71,7 @@ export function registerCommandsRoutes(app: DashboardApp, deps: CommandsRouteDep
     return c.json(result, status);
   });
 
-
-  app.get("/api/v1/worker-commands/:commandId", c => {
-    const { commandId } = CommandPathSchema.parse(c.req.param());
-    if (deps.workerCommandResult === undefined) throw new Error("worker-command-result-unavailable");
-    return c.json(deps.workerCommandResult(commandId));
-  });
-  app.get("/api/v1/run-commands/:commandId/resume-result", c => {
-    const { commandId } = CommandPathSchema.parse(c.req.param());
-    if (deps.resumeCommandResult === undefined) throw new Error("resume-command-result-unavailable");
-    return c.json(deps.resumeCommandResult(commandId));
-  });
-  app.get("/api/v1/start-commands/:commandId", c => {
-    const { commandId } = CommandPathSchema.parse(c.req.param());
-    if (deps.startCommandResult === undefined) throw new Error("start-command-result-unavailable");
-    return c.json(deps.startCommandResult(commandId));
-  });
+  registerCommandResultReads(app, deps);
 
   app.post("/api/v1/commands/bulk", async (c) => {
     const body = await readCommandJson(c.req);

@@ -131,6 +131,7 @@ describe("Start enqueue verification through the actual command and day transpor
     assert.equal(roots.length, 1);
     const again = await w.launch.submit(command, w.binding, plan);
     assert.ok(again.kind === "confirmed");
+    assert.ok(again.reply !== undefined && "state" in again.reply);
     assert.equal(again.reply.state, "already-applied");
     assert.deepEqual(w.h.queueRoots, roots);
     assert.deepEqual(w.h.finalCommands[1], w.h.finalCommands[0]);

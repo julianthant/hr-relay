@@ -9,7 +9,7 @@ import type { DashboardClient } from "../../client/index.js";
 
 type ReadbackClient = Pick<DashboardClient, "dashboardDay" | "itemAttemptHistory">;
 export type LaunchFinalCommand = z.infer<typeof StartCommandRequestSchema>;
-export type LaunchVerificationPlan = Readonly<Pick<StartPlanWire, "startPlanId" | "workflowId" | "expectedVersion" | "plannedBy" | "fingerprints">
+export type LaunchVerificationPlan = Readonly<Pick<StartPlanWire, "startPlanId" | "workflowId" | "expectedVersion" | "plannedBy" | "dryRun" | "fingerprints">
   & { planned: readonly Pick<StartPlanWire["planned"][number], "supersedeTargets">[] }>;
 type LiveRun = Extract<ItemAttemptHistoryRun, { disposition: "live" }>;
 type Mismatch = Readonly<{ state: "mismatch"; evidence: unknown }>;
