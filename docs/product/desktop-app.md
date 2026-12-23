@@ -27,6 +27,15 @@ window.
   and waits for its stop receipt; an active run stops after its current step.
 - A running Relay keeps using the build it started from.
 
+## The window during development
+
+`npm run app` opens a staging, development or branch checkout in the same window. It starts the
+services that `npm run dashboard` starts, with the same profile and live reload, and adds
+[`electron/dev-window.ts`](../../electron/dev-window.ts), which only shows them. Closing the window
+asks the same question about a run in progress, then stops the services. Each copy keeps its own
+window data, apart from the installed app's. The shell in `electron/main.ts` refuses to start from
+a checkout without a selected copy, so a checkout never opens production data.
+
 ## Updates on the Mac
 
 Mac releases check GitHub for signed updates in the background on launch and daily. Relay offers
