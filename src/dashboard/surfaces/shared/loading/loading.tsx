@@ -84,6 +84,12 @@ export function RunPanelSkeleton() {
   </section>;
 }
 
+function MappingTableSkeleton() {
+  return <TableScroll><Table label="Column mapping loading" on="page"><THead><TR><TH>Field</TH><TH>Column in your file</TH><TH>Suggested column</TH></TR></THead>
+    <TBody>{Array.from({ length: 5 }, (_, row) => <TR key={row}><TD className="align-top"><SkeletonText className="w-36 text-body" /><SkeletonText className="mt-1 w-48 text-caption" /></TD><TD className="align-top"><Skeleton className="h-9 w-full" /></TD><TD className="align-top"><SkeletonText className="w-40 text-body" /><SkeletonText className="mt-1 w-48 text-caption" /></TD></TR>)}</TBody>
+  </Table></TableScroll>;
+}
+
 export function IntakeSkeleton() {
   return <LoadingRegion label="Loading intake session" className="flex min-h-0 flex-1 flex-col gap-[var(--ds-space-loose)]">
     <section className="flex flex-col gap-[var(--ds-space-base)]"><SectionLabel>Source file</SectionLabel>
@@ -91,9 +97,7 @@ export function IntakeSkeleton() {
       <Field label="Header row" description={<SkeletonText className="w-60" />} className="w-[var(--ds-w-side-panel)] max-w-full"><Skeleton className="h-9" /></Field>
     </section>
     <div className="flex min-h-11 items-center gap-6 border-b border-ui-stroke">{["Mapping", "Review", "Manifest", "Rerun diff"].map(label => <span key={label} className="text-control">{label}</span>)}</div>
-    <div aria-hidden><TableScroll><Table label="Column mapping loading" on="page"><THead><TR><TH>Field</TH><TH>Column in your file</TH><TH>Suggested column</TH></TR></THead>
-      <TBody>{Array.from({ length: 5 }, (_, row) => <TR key={row}><TD className="align-top"><SkeletonText className="w-36 text-body" /><SkeletonText className="mt-1 w-48 text-caption" /></TD><TD className="align-top"><Skeleton className="h-9 w-full" /></TD><TD className="align-top"><SkeletonText className="w-40 text-body" /><SkeletonText className="mt-1 w-48 text-caption" /></TD></TR>)}</TBody>
-    </Table></TableScroll></div>
+    <div aria-hidden><MappingTableSkeleton /></div>
   </LoadingRegion>;
 }
 
