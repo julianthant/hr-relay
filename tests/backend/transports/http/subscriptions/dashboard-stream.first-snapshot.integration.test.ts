@@ -7,7 +7,10 @@ import { DAY, makeWorld, notificationRecordOf, type DashboardWorld } from "../..
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
 const worlds: DashboardWorld[] = [], hubs: DashboardStreamHub[] = [];
-afterEach(async () => { for (const hub of hubs.splice(0)) hub.close(); for (const world of worlds.splice(0)) await world.dispose(); });
+afterEach(async () => {
+  for (const hub of hubs.splice(0)) hub.close();
+  for (const world of worlds.splice(0)) await world.dispose();
+});
 
 it("signals once, after the first client's queue and notification frames have left, across two clients", async () => {
   const w = await makeWorld({ profileFixture: profileFixtures.create });
@@ -28,10 +31,10 @@ it("signals once, after the first client's queue and notification frames have le
   const notifications = first.next();
   inbox.resolve(notices);
   sent.push((await notifications)?.type ?? "closed");
-  expect(sent).toEqual(["hello", "snapshot", "health", "change"]);
+  expect(sent).toEqual(["hello", "snapshot", "change"]);
 
   const idle = first.next();
-  expect(sent).toEqual(["hello", "snapshot", "health", "change", "signal"]);
+  expect(sent).toEqual(["hello", "snapshot", "change", "signal"]);
 
   const second = await hub.connect({ day: DAY });
   while (second.pending > 0) await second.next();

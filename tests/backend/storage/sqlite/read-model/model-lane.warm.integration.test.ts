@@ -111,6 +111,7 @@ it("changes nothing on a failed early import until a run is opened, then reports
   expect(views(frames).map(view => view.key)).toContain("lifecycle");
   port1.postMessage({ kind: "model-open", key, request: 2 });
   await vi.waitFor(() => expect(order).toEqual(["live", "live", "rebuilding", "degraded"]));
+  await vi.waitFor(() => expect(frames.at(-1)?.state).toBe("degraded"));
   const last = frames.at(-1);
   expect(last?.state === "degraded" ? last.cause?.detail : undefined).toContain("caused by TypeError ERR_FIXTURE_IMPORT");
   expect(load).toHaveBeenCalledTimes(1);
