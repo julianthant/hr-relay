@@ -307,7 +307,7 @@ when it changes what the operator should do.
   neutral fact is a `Banner`; only its icon carries the tone.
 - Logs that cannot be read show only "Could not load logs", centered near the top of the log area, whether or not an earlier read worked: no log line,
   card, screenshot or timeline strip from that read. The run's header stays. The next good read brings the same place and every typed or chosen value back.
-  After a good read, one failed read shows nothing yet; the message comes when the next read fails too, 5 seconds later.
+  After a good read, one failed read shows nothing yet; the message comes when the next read fails too, about 5 seconds later.
 - Show one notice for one cause. When a part of a page shows its own failure, the page shows none.
 - Nothing carries a read-only tag. A control that cannot be used is dimmed, and keeps its accessible
   reason where it has one.

@@ -67,17 +67,17 @@ describe("logs whose read fails after a good one", () => {
   });
 
   it.each([
-    ["INTERNAL_FAILURE", false, undefined],
-    ["DASHBOARD_READ_MODEL_UNAVAILABLE", true, undefined],
-    ["DATABASE_WRITER_UNAVAILABLE", true, undefined],
-    ["STORAGE_SNAPSHOT_CHANGED", true, undefined],
-    ["PROJECTION_DEGRADED", true, undefined],
-    ["SECTION_UNAVAILABLE", false, "Could not load logs"],
-    ["READ_LANE_RESTARTED", true, "Could not load logs"],
+    ["INTERNAL_FAILURE", false, []],
+    ["DASHBOARD_READ_MODEL_UNAVAILABLE", true, []],
+    ["DATABASE_WRITER_UNAVAILABLE", true, []],
+    ["STORAGE_SNAPSHOT_CHANGED", true, []],
+    ["PROJECTION_DEGRADED", true, []],
+    ["SECTION_UNAVAILABLE", false, ["Could not load logs"]],
+    ["READ_LANE_RESTARTED", true, ["Could not load logs"]],
   ] as const)("waits for the server's next read after %s only when the server reads again", async (code, retryable, said) => {
     const h = await openLogs();
     await h.fail(code, retryable);
-    assert.equal(message(), said);
+    assert.deepEqual([...document.querySelectorAll("[role=alert]")].map(alert => alert.textContent), said);
   });
 
   it("brings back the picked row, its card and the reading position", async () => {
