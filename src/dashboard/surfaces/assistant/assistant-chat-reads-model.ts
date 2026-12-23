@@ -6,12 +6,14 @@ import type { ProgressTimer } from './assistant-respond-model.js';
 
 const MISSING_RUN_READS = 3;
 
-type ChatReadPorts = Readonly<{
+type ReadPorts = Readonly<{
+  read: (signal: AbortSignal) => Promise<unknown>;
+  timer: ProgressTimer;
+}>;
+type ChatReadPorts = ReadPorts & Readonly<{
   chatId: string;
   snapshot: () => AssistantState;
   subscribe: (listener: () => void) => () => void;
-  read: (signal: AbortSignal) => Promise<unknown>;
-  timer: ProgressTimer;
 }>;
 
 function chatVersion(changes: AssistantChanges | undefined, chatId: string): string | undefined {
@@ -51,7 +53,10 @@ function createRunFollow(snapshot: ChatReadPorts['snapshot']) {
 
 type Memory = { version: string | undefined; behind: boolean };
 
-function createReader({ read, timer }: ChatReadPorts, memory: Memory, { follows, newRuns, countRead }: ReturnType<typeof createRunFollow>) {
+type Follow = Readonly<{ follows: () => boolean; newRuns: () => boolean; countRead: () => void }>;
+const noFollow: Follow = { follows: () => false, newRuns: () => false, countRead: () => {} };
+
+function createReader({ read, timer }: ReadPorts, memory: Memory, { follows, newRuns, countRead }: Follow) {
   const closed = new AbortController();
   let handle: ReturnType<typeof setTimeout> | undefined;
   let reading = false;
@@ -88,13 +93,19 @@ function createReader({ read, timer }: ChatReadPorts, memory: Memory, { follows,
   return { follow, readNow, close };
 }
 
-export function createChatReads(ports: ChatReadPorts) {
+type ServedReads = ReadPorts & Readonly<{
+  runs: Follow;
+  version: (changes: AssistantChanges | undefined) => string | undefined;
+  subscribe?: ChatReadPorts['subscribe'];
+}>;
+
+function createServedReads(ports: ServedReads) {
   const memory: Memory = { version: undefined, behind: false };
-  const runs = createRunFollow(ports.snapshot);
+  const { runs, version } = ports;
   return (open: boolean, rows: RowStore | undefined): () => void => {
     const { follow, readNow, close } = createReader(ports, memory, runs);
     const rowsChanged = () => {
-      const next = chatVersion(rows?.assistantChanges(), ports.chatId);
+      const next = version(rows?.assistantChanges());
       if (next === undefined || next === memory.version) return;
       memory.version = next;
       memory.behind = true;
@@ -104,7 +115,7 @@ export function createChatReads(ports: ChatReadPorts) {
       if (open || memory.behind || runs.follows()) readNow();
       else follow();
     };
-    const stops = [ports.subscribe(follow), rows?.subscribe(rowsChanged)];
+    const stops = [ports.subscribe?.(follow), rows?.subscribe(rowsChanged)];
     document.addEventListener('visibilitychange', visibilityChanged);
     if (open) memory.behind = true;
     rowsChanged();
@@ -115,4 +126,12 @@ export function createChatReads(ports: ChatReadPorts) {
       for (const stop of stops) stop?.();
     };
   };
+}
+
+export function createChatReads({ chatId, snapshot, ...ports }: ChatReadPorts) {
+  return createServedReads({ ...ports, runs: createRunFollow(snapshot), version: changes => chatVersion(changes, chatId) });
+}
+
+export function createListReads(ports: ReadPorts) {
+  return createServedReads({ ...ports, runs: noFollow, version: changes => changes && `${changes.serverId}:${String(changes.change)}` });
 }

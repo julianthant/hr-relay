@@ -21,10 +21,19 @@ export async function createChat(store: HistoryStore): Promise<string> {
 
 export function historyChats(store: HistoryStore): HubChatsPort {
   const target = (id: string) => ({ conversationId: id, expectedRevision: requireRevision(store, id) });
+  const selectedId = () => store.view.selectedId ?? store.view.chats[0]?.id;
   return {
     source: 'local',
-    read: () => store.view.chats.map(chat => chatOf(chat, systemClock.nowMs())),
-    selectedId: () => store.view.selectedId ?? store.view.chats[0]?.id,
+    read: () => {
+      const now = systemClock.nowMs();
+      return store.view.chats.filter(({ id, expiresAt }) => id === selectedId() || Date.parse(expiresAt) > now).map(chat => chatOf(chat, now));
+    },
+    subscribe(listener) {
+      store.listeners.add(listener);
+      return () => { store.listeners.delete(listener); };
+    },
+    version: () => store.view,
+    selectedId,
     async select(id) {
       if (store.readOnlyReason === undefined) await write(store, { operation: 'select', ...target(id) });
       else if (!store.view.chats.some(chat => chat.id === id)) throw Error('HUB_CHAT_UNAVAILABLE');

@@ -13,11 +13,28 @@ interface WatcherOptions {
   run(runId: string): RunRecord | undefined;
   batch(batchId: string): readonly RunRecord[];
   label(workflowId: string): string;
+  changed?(conversationId: string): void;
   append(event: AssistantRunWatchEvent, part: AssistantReplyPart, now: string): Readonly<{ state: "appended" | "deferred" }>;
+}
+
+function linkedRunStates(store: RunWatchStore, now: string): ReadonlyMap<string, string> {
+  const states = new Map<string, string>();
+  for (const { conversationId, runId, state, watching } of store.runStates(now)) {
+    states.set(conversationId, `${states.get(conversationId) ?? ""}${runId}:${state}:${String(watching)};`);
+  }
+  return states;
 }
 
 export function createAssistantRunWatcher(options: WatcherOptions) {
   const { store } = options;
+  let reported: ReadonlyMap<string, string> | undefined;
+  const reportRunStates = (at: string) => {
+    const prior = reported;
+    const current = linkedRunStates(store, at);
+    reported = current;
+    if (prior === undefined) return;
+    for (const id of new Set([...prior.keys(), ...current.keys()])) if (prior.get(id) !== current.get(id)) options.changed?.(id);
+  };
   const now = () => options.clock.now().toISOString();
   return Object.freeze({
     change(conversationId: string, runId: string, request: Readonly<{ kind: RunWatchScope["kind"];
@@ -54,6 +71,7 @@ export function createAssistantRunWatcher(options: WatcherOptions) {
           target: { kind: "run", runId, day: searchPartitionDay(new Date(enqueuedAt)), section: "logs" } });
         if (options.append(event, assistantRunWatchPart(event), at).state === "appended") store.delivered(event);
       });
+      reportRunStates(at);
     },
     view() { options.assertCurrent(); return store.view(now()); },
   });

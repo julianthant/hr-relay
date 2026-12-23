@@ -2,11 +2,11 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createRowStore } from '../../../../src/dashboard/client/index.js';
-import { createChatReads } from '../../../../src/dashboard/surfaces/assistant/assistant-chat-reads-model.js';
+import { createChatReads, createListReads } from '../../../../src/dashboard/surfaces/assistant/assistant-chat-reads-model.js';
 import type { AssistantState } from '../../../../src/dashboard/surfaces/assistant/assistant-model.js';
 
 const chatId = randomUUID();
-const serverId = randomUUID();
+const firstServer = randomUUID();
 const idle: AssistantState['turnQueue'] = { revision: 1, activeId: null, items: [] };
 const waiting: AssistantState['turnQueue'] = { revision: 2, activeId: randomUUID(), items: [] };
 let visibility: DocumentVisibilityState;
@@ -26,7 +26,8 @@ function world() {
   return {
     read,
     open: (open: boolean) => { stop = start(open, rows); },
-    row: (change: number, id = chatId) => {
+    follow: (open: boolean) => { stop = createListReads({ read, timer: run => setTimeout(run, 2000) })(open, rows); },
+    row: (change: number, id = chatId, serverId = firstServer) => {
       chats.set(id, change);
       const changed = [...chats].map(([key, at]) => ({ id: key, change: at }));
       rows.apply([{ model: 'assistant', key: 'chats', value: { state: 'available', value: { serverId, change, chats: changed } } }]);
@@ -120,5 +121,37 @@ it('tries a failed read of a change again until it succeeds', async () => {
   chat.row(1);
   await pass(2000);
   expect(chat.read).toHaveBeenCalledTimes(2);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('reads the open chat again after a server restart, although its number is the same', async () => {
+  const chat = world();
+  chat.open(false);
+  chat.row(1);
+  await pass(0);
+  chat.read.mockClear();
+  chat.row(1);
+  await pass(10_000);
+  expect(chat.read).not.toHaveBeenCalled();
+  chat.row(1, chatId, randomUUID());
+  await pass(10_000);
+  expect(chat.read).toHaveBeenCalledTimes(1);
+});
+
+it('reads the chat list once for a change to any chat, holds it while hidden, and keeps no timer', async () => {
+  const list = world();
+  list.follow(false);
+  await pass(60_000);
+  expect(list.read).not.toHaveBeenCalled();
+  list.row(1, randomUUID());
+  await pass(60_000);
+  expect(list.read).toHaveBeenCalledTimes(1);
+  show('hidden');
+  list.row(2, randomUUID());
+  await pass(60_000);
+  expect(list.read).toHaveBeenCalledTimes(1);
+  show('visible');
+  await pass(60_000);
+  expect(list.read).toHaveBeenCalledTimes(2);
   expect(vi.getTimerCount()).toBe(0);
 });

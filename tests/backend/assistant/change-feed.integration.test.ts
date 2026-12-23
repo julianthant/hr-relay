@@ -44,7 +44,7 @@ it("keeps the most recently changed chats, each with its own number", () => {
   expect(kept.at(-1)).toEqual({ id: chats[1], change });
 });
 
-it("reports a stored chat change and stays quiet for a draft", () => {
+it("reports a created, renamed and deleted chat and stays quiet for a draft", () => {
   const server = assistantHistoryServer();
   try {
     const changed = vi.fn();
@@ -55,14 +55,24 @@ it("reports a stored chat change and stays quiet for a draft", () => {
     expect(changed.mock.calls).toEqual([[conversationId]]);
     history.apply({ operation: "draft", conversationId, draft: "unsent", composer: "unsent" }, server.now());
     expect(changed).toHaveBeenCalledTimes(1);
+    const renamed = history.apply({ operation: "rename", conversationId, expectedRevision: created.revision, title: "Renamed" }, server.now());
+    assert.equal(renamed.state, "saved");
+    expect(changed).toHaveBeenCalledTimes(2);
+    assert.equal(history.apply({ operation: "clear", conversationId, expectedRevision: renamed.revision }, server.now()).state, "cleared");
+    expect(changed.mock.calls).toEqual([[conversationId], [conversationId], [conversationId]]);
   } finally { server.close(); }
 });
 
-it("reports each recorded step of a task under its chat", () => {
+it("reports a new task and each recorded step of it under its chat", () => {
   const conversationId = randomUUID();
   const changed = vi.fn();
   const recordProgress = vi.fn(() => ({ conversationId }));
-  const store = reportChainChanges({ recordProgress } as unknown as AssistantChainRepository, changed);
+  const create = vi.fn(() => ({ conversationId }));
+  const store = reportChainChanges({ create, recordProgress } as unknown as AssistantChainRepository, changed);
+  store.create({ id: randomUUID(), conversationId, operatorId: "local-operator", steps: [] });
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(changed.mock.calls).toEqual([[conversationId]]);
+  changed.mockClear();
   store.recordProgress({ id: randomUUID(), expectedRevision: 1, state: "running" });
   expect(recordProgress).toHaveBeenCalledTimes(1);
   expect(changed.mock.calls).toEqual([[conversationId]]);

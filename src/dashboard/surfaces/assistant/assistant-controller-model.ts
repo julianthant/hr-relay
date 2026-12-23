@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } f
 import type { AssistantQueries, RowStore } from '../../client/index.js';
 import type { AssistantRunWatchEvent, AssistantModelCatalog } from '../../../models/dashboard/assistant.js';
 import { readWithDeadline } from '../../client/read-deadline.js';
-import { createChatReads } from './assistant-chat-reads-model.js';
+import { createChatReads, createListReads } from './assistant-chat-reads-model.js';
 import { sessionRunIds } from './assistant-model.js';
 import { originFor } from './assistant-origin-model.js';
 import type { AssistantHistory } from './assistant-history-model.js';
@@ -16,7 +16,6 @@ import { accountPresentation, useAccountAccess, type AccountAccess } from './ass
 
 const CHAT_READ_MS = 2000;
 const PROGRESS_POLL_MS = 500;
-const WATCH_POLL_MS = 15_000;
 const chatTimer: ProgressTimer = run => setTimeout(run, CHAT_READ_MS);
 const progressTimer: ProgressTimer = run => setTimeout(run, PROGRESS_POLL_MS);
 export function createAssistantController(client: AssistantQueries, initialBinding: Binding, history?: AssistantControllerHistory) {
@@ -63,16 +62,16 @@ function useControllerLifecycle(controller: Controller, controllers: Map<string,
   useEffect(() => () => { for (const current of controllers.values()) current.abort(); }, [controllers]);
 }
 
-function useRunWatch(history: AssistantHistory | undefined, toast: Binding["toast"]): void {
+function useListReads(history: AssistantHistory | undefined, toast: Binding["toast"], open: boolean, rows: RowStore | undefined): void {
+  const start = useMemo(() => history && createListReads({ read: history.poll, timer: chatTimer }), [history]);
   useEffect(() => {
-    if (history === undefined || toast === undefined) return;
-    const stop = history.onWatch(events => { for (const event of events) toast(watchToast(event)); });
-    const timer = setInterval(() => { void history.poll(); }, WATCH_POLL_MS);
+    const stopWatch = toast && history?.onWatch(events => { for (const event of events) toast(watchToast(event)); });
+    const stopReads = start?.(open, rows);
     return () => {
-      stop();
-      clearInterval(timer);
+      stopWatch?.();
+      stopReads?.();
     };
-  }, [history, toast]);
+  }, [history, toast, start, open, rows]);
 }
 
 function useChatReads(controller: Controller, chatId: string, served: Readonly<{ reads: boolean; queue: boolean; open: boolean; rows: RowStore | undefined }>): void {
@@ -125,7 +124,7 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   const { controller, controllers, servedClient } = useChatController(client, history, chatId);
   useControllerBinding(controller, controllers, binding, accountPort);
   useControllerLifecycle(controller, controllers, liveHistory, writable);
-  useRunWatch(liveHistory, toast);
+  useListReads(liveHistory, toast, opensChat(options), servedRows(commands));
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
   const servedQueue = hasServedQueue(client, state, writable);
   const canRead = liveHistory !== undefined && client.assistantConversation !== undefined;

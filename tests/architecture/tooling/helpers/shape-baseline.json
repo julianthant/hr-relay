@@ -269,7 +269,7 @@
     "src/dashboard/state/search-wiring-adapter.ts": 1,
     "src/dashboard/state/served-clock.ts": 1,
     "src/dashboard/surfaces/activity/activity.tsx": 1,
-    "src/dashboard/surfaces/assistant/assistant-controller-model.ts": 3,
+    "src/dashboard/surfaces/assistant/assistant-controller-model.ts": 2,
     "src/dashboard/surfaces/queue/queue-model.ts": 1,
     "src/dashboard/surfaces/run-detail/logs/log-feed-scroll.ts": 1,
     "src/dashboard/surfaces/run-detail/logs/log-feed-search.ts": 1,

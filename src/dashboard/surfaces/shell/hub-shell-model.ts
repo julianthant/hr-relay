@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 export interface HubChat { readonly id: string; readonly title: string; readonly minutes: number; readonly group: "Today" | "Yesterday" | "Earlier" }
 export interface HubChatsPort {
@@ -9,6 +9,8 @@ export interface HubChatsPort {
   create(): Promise<HubChat>;
   selectedId?(): string | undefined;
   select?(id: string): Promise<void>;
+  subscribe?(this: void, listener: () => void): () => void;
+  version?(this: void): unknown;
 }
 export function createLocalHubChatsPort(): HubChatsPort {
   let sequence = 0;
@@ -24,7 +26,6 @@ export function createLocalHubChatsPort(): HubChatsPort {
     async create() { const chat: HubChat = { id: `new-${++sequence}`, title: "New chat", minutes: 0, group: "Today" }; chats = [chat, ...chats]; return chat; },
   };
 }
-/** What the chat list shows: the saved chats, nothing saved yet, or nothing the search matches. */
 export type ChatListView = "listed" | "empty" | "no-match";
 export function chatListView(chats: readonly HubChat[], query: string): ChatListView {
   if (chats.length === 0) return "empty";
@@ -38,22 +39,26 @@ export function chatAge(minutes: number): string {
   const days = Math.floor(minutes / 1440);
   return `${days} ${days === 1 ? "day" : "days"} ago`;
 }
+const noSubscribe = () => () => {};
+const noVersion = () => undefined;
 export function useHubChats(supplied?: HubChatsPort) {
   const port = useMemo(() => supplied ?? createLocalHubChatsPort(), [supplied]);
-  const [chats, setChats] = useState(port.read);
-  const [currentId, setCurrentId] = useState<string | undefined>(() => port.selectedId?.() ?? chats[0]?.id);
+  useSyncExternalStore(port.subscribe ?? noSubscribe, port.version ?? noVersion);
+  const [, setSettled] = useState(0);
+  const chats = port.read();
+  const [openId, setCurrentId] = useState<string | undefined>(() => port.selectedId?.() ?? chats[0]?.id);
+  const currentId = chats.some(chat => chat.id === openId) ? openId : port.selectedId?.() ?? chats[0]?.id;
   const [error, setError] = useState('');
-  /** True once the port acknowledged the change; a failure stays visible in `error`. */
   const settle = async (work: () => Promise<void>, fallback: string) => {
     let saved = false;
     try { await work(); setError(''); saved = true; } catch (cause) { setError(cause instanceof Error ? cause.message : fallback); }
-    setChats(port.read());
+    setSettled(count => count + 1);
     return saved;
   };
   return { chats, currentId, error, source: port.source,
     select: (id: string) => settle(async () => { await port.select?.(id); setCurrentId(id); }, 'Chat could not be opened.'),
     rename: (id: string, title: string) => settle(() => port.rename(id, title), 'Chat could not be renamed.'),
-    remove: (id: string) => settle(async () => { await port.remove(id); const next = port.read(); if (currentId === id) setCurrentId(next[0]?.id); }, 'Chat could not be deleted.'),
+    remove: (id: string) => settle(() => port.remove(id), 'Chat could not be deleted.'),
     create: () => settle(async () => { const chat = await port.create(); setCurrentId(chat.id); }, 'Chat could not be created.'),
   };
 }
@@ -108,7 +113,6 @@ export function useHubPanelPosition(inset: number, altKeyOnly = false) {
   };
 }
 
-/** Publishes the top edge of the Logs card as `--logs-top`: the floating assistant never rises above it. */
 export function useLogsTop(active: boolean) {
   useEffect(() => {
     if (!active) return;
