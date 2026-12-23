@@ -194,8 +194,9 @@ it("keeps existing Assistant history navigable without creating, selecting or ed
     assert.ok(button("New chat").disabled);
     const composer = document.querySelector<HTMLTextAreaElement>("#hub-panel-assistant textarea");
     assert.ok(composer?.disabled);
-    assert.match(document.querySelector("#hub-panel-assistant")?.textContent ?? "", /Sample dashboard is read-only/u);
-    await vi.waitFor(() => assert.ok(button("View connection settings")));
+    const reason = [...document.querySelectorAll("#hub-panel-assistant .sr-only")].map(node => node.textContent);
+    assert.ok(reason.includes("Sample dashboard is read-only."));
+    assert.doesNotMatch(document.querySelector("#hub-panel-assistant")?.textContent ?? "", /View connection settings/u);
     await click(button("History"));
     const row = [...document.querySelectorAll<HTMLButtonElement>(".hub-chat-open")].find(node => node.textContent?.includes("Synthetic first chat"));
     assert.ok(row);
