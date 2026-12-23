@@ -26,7 +26,7 @@ const alerts = () => [...document.querySelectorAll('[role="alert"]')].map(alert 
 const shows = (text: string) => (document.body.textContent ?? "").includes(text);
 const shownLogs = () => [alerts(), shows("Authoritative note 0")];
 const REFRESH_FAILED = [["Couldn't refresh logs"], true];
-const LOAD_FAILED = [["Couldn't load logs."], false];
+const LOAD_FAILED = [["Couldn't load logs.Retry"], false];
 
 const FINAL_REFUSALS = [
   ["an identity refusal", () => refused("LOGS_IDENTITY_REFUSED", false)],

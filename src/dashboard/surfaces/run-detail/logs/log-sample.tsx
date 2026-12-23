@@ -27,7 +27,7 @@ function placeholderFor({ failureMissing, snapshot, state, retryable, error, onR
   if (snapshot !== undefined) return undefined;
   if (state === "loading") return <><LogTimelineSkeleton /><LogFeedPadding><LogSkeleton /></LogFeedPadding></>;
   if (state === "failed") return <div className="p-[var(--ds-space-section)]"><FailureNotice sentence={retryable === false && error !== undefined ? error : ERROR_CATALOG.LOGS_READ_FAILED_TITLE.text}
-    action={onReread && { label: "Retry", onClick: event => rereadFrom(event.currentTarget, onReread) }} /></div>;
+    action={retryable === false ? undefined : onReread && { label: "Retry", onClick: event => rereadFrom(event.currentTarget, onReread) }} /></div>;
   return undefined;
 }
 

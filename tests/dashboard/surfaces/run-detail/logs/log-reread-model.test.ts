@@ -74,6 +74,6 @@ describe("reading logs again after a failed read", () => {
     const h = await openLogs();
     await h.serve(refused("TARGET_NOT_FOUND", false));
     assert.ok(shows("This run or step no longer exists."));
-    assert.equal(buttonNamed("Retry"), undefined);
+    assert.equal(buttonNamed("Retry") === undefined, true);
   });
 });

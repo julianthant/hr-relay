@@ -31,7 +31,7 @@ afterEach(async () => {
 });
 
 const state = { nowIso: FIXTURE_NOW, openWells: new Set(["group"]) };
-const handlers = { onSelect: () => undefined, onToggleWell: () => undefined };
+const handlers = { onSelect: () => undefined, onToggleWell: () => undefined, onOpenMember: () => undefined };
 
 function runCard() {
   const single = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.surfaceKind === "single");
@@ -56,6 +56,7 @@ async function focusTitle() {
   const button = [...host.querySelectorAll("button")].find(candidate => candidate.getAttribute("aria-label")?.includes(LONG));
   assert.ok(button);
   await act(async () => button.focus());
+  assert.equal(document.activeElement === button, true);
   return button;
 }
 
