@@ -38,7 +38,7 @@ export function group(index: number, title: string, status: string, people: read
 type Listing = ComponentProps<typeof QueuePanel>["listing"];
 type Shown = Readonly<{ selectedRunId?: string; wells?: readonly string[]; listing?: Listing }>;
 
-export function drawnSections(host: ParentNode): readonly string[] {
+function drawnSections(host: ParentNode): readonly string[] {
   return [...host.querySelectorAll("[data-queue-band], [data-queue-title-head]")]
     .map(node => node instanceof HTMLHeadingElement ? `# ${node.dataset.queueBand}` : node.parentElement?.textContent ?? "");
 }

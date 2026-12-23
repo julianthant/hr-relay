@@ -87,7 +87,7 @@ it.each([
 
 it("shows no day beside the title on today", async () => {
   await render(setup({ days: { day: TODAY } }).element);
-  assert.equal(document.querySelector(".queue-header-day"), null);
+  assert.equal(document.querySelector(".queue-header-day") === null, true);
   await openOptions();
   assert.equal(menuItem("menuitem", "Date").querySelector(".queue-options-value")?.textContent, "Today");
 });

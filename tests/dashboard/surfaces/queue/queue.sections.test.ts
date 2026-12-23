@@ -122,7 +122,7 @@ it("draws every Done run and no fold line while a filter is on", async () => {
   assert.equal(host.querySelector("[data-queue-fold]")?.textContent, "Show 4 more");
   await render(surfaces, { listing: { filter: { kind: "status", word: "done" } } });
   assert.equal(sections().filter(title => title.startsWith("Done ")).length, 9);
-  assert.equal(host.querySelector("[data-queue-fold]"), null);
+  assert.equal(host.querySelector("[data-queue-fold]") === null, true);
 });
 
 it("opens the group's own run from the row of its only person, and that person's run from the link", async () => {
