@@ -39,7 +39,7 @@ describe("notification preview reads", () => {
 
 describe("local command notices", () => {
   const recovery: NotificationItem = { id: "command:k", kind: "command", priority: true, standing: true, title: "Result unconfirmed", subject: "", workflow: "", detail: "1 run",
-    tone: "warning", age: "Just now", read: false, action: "", destination: { kind: "none" } };
+    tone: "warning", age: "now", read: false, action: "", destination: { kind: "none" } };
 
   it("prepends local notices to ready inbox rows while preserving their identities", () => {
     const state = ready(notificationsSample("normal"));

@@ -20,7 +20,7 @@ const withId = (ids: ReadonlySet<string>, ...added: readonly string[]): Readonly
 
 function recoveryNotice(entry: CommandRecoveryEntry): NotificationItem {
   return { id: `command:${entry.inFlightKey}`, kind: "command", priority: true, standing: true, first: true, title: recoveryTitle(entry), subject: "", workflow: "",
-    detail: recoveryDetail(entry), tone: "warning", age: "Just now", read: false, action: "", destination: { kind: "none" } };
+    detail: recoveryDetail(entry), tone: "warning", age: "now", read: false, action: "", destination: { kind: "none" } };
 }
 
 function resultNotice(entry: CommandResultFeedEntry): NotificationItem {

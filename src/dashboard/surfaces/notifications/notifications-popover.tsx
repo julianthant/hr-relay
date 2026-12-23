@@ -1,4 +1,4 @@
-import { Bell, CheckCheck, Icon, Trash2, type IconNode } from "lucide-react";
+import { Bell, CheckCheck, Icon, Trash2, TriangleAlert, type IconNode } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { EmptyState, IconButton, Popover, PopoverContent, PopoverTrigger, SegmentedChoice, Skeleton, Tooltip } from "../../ds/ui.js";
 import { dsFocus, dsIcon } from "../../ds/theme/tokens.js";
@@ -86,8 +86,8 @@ function NoticeList({ state, all, items, show, handlers }: Readonly<{
   state: NotificationsState; all: readonly NotificationItem[]; items: readonly NotificationItem[]; show: NotificationsShow; handlers: RowHandlers;
 }>) {
   if (state.state === "loading") return <LoadingRegion label="Loading notifications"><div aria-hidden className="notice-loading">{[0, 1, 2, 3].map(index => <Skeleton key={index} className="h-14" />)}</div></LoadingRegion>;
-  if (state.state === "unavailable") return <EmptyState className="notice-empty" icon={<Bell aria-hidden className={dsIcon.lg} />}
-    title={<span role="alert">Notifications unavailable</span>} description={state.reason} />;
+  if (state.state === "unavailable") return <EmptyState className="notice-empty" icon={<TriangleAlert aria-hidden />}
+    title={<span role="alert">Could not load notifications</span>} description={state.reason} />;
   const filtered = show === "unread" && all.length > 0;
   if (items.length === 0) return <EmptyState className="notice-empty" icon={<Bell aria-hidden className={dsIcon.lg} />} title={filtered ? "No unread notifications" : "No notifications"} />;
   return noticeSections(items).map(section => <NoticeGroup key={section.label} section={section} handlers={handlers} />);
