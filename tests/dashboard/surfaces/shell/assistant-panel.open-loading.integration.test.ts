@@ -13,6 +13,7 @@ import { createDashboardClient } from "../../../../src/dashboard/client/index.js
 import { createFixtureBff } from "../../../support/helpers/dashboard/fixture-bff.js";
 import type { AssistantReplyPart } from "../../../../src/models/dashboard/assistant.js";
 import { assistantHistoryServer } from "../../../support/helpers/dashboard/assistant-history-server.js";
+import { READ_ONLY_REASONS } from "../../../../src/dashboard/state/dashboard-access-model.js";
 import { MeasurementFreeResizeObserver } from "../../../support/helpers/settings-storage-doctor-fixtures.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -59,7 +60,9 @@ it("opens an empty New chat panel with a header, empty state and composer when n
     await shell.render(); await act(async () => assistantOpen.set(true)); await settle();
     const panel = shell.host.querySelector("#hub-panel-assistant"); assert.ok(panel, "the panel renders");
     assert.equal(panel.querySelector(".hub-chat-title")?.textContent, "New chat");
-    assert.match(panel.textContent ?? "", /How can I help\?/u);
+    const conversation = panel.querySelector('[role="log"]');
+    assert.equal(conversation?.textContent, "How can I help?");
+    assert.ok(conversation?.querySelector('svg[aria-hidden="true"]'), "the Relay mark renders above the question");
     assert.ok(panel.querySelector('textarea[name="message"]'), "the composer renders");
     assert.ok(panel.querySelector('[aria-label="History"]') && panel.querySelector('[aria-label="Close assistant"]'));
   } finally { await shell.close(); }
@@ -122,6 +125,28 @@ it("renders a served reply's bullets and bold parts as a list and strong text, a
     assert.match(log.textContent ?? "", /\{\{link\}\} ~~gone~~/u);
     assert.equal(log.querySelector("button") === null, true, "no link buttons in served replies");
   } finally { await shell.close(); }
+});
+
+it.each([
+  ["the environment is unavailable", READ_ONLY_REASONS.unavailable, "View connection settings", false],
+  ["the dashboard shows samples", READ_ONLY_REASONS.sample, undefined, true],
+])("says the problem once when %s", async (_, readOnlyReason, action, namesModel) => {
+  const served = { state: { draft: "", messages: [], sequence: 0, turn: { state: "idle" as const } }, canCompose: false, readOnlyReason, accountAvailable: false,
+    accountAction: "settings" as const, accountNotice: readOnlyReason, accountRetry() {}, onAction() {} };
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(TooltipProvider, null, createElement(ToastProvider, null, createElement(AssistantPanel, {
+      conversationPort: { initial: () => ({ id: "chat", title: "New chat", files: [] }) }, served: served as never, controls: { onOpenSettings() {} },
+    })))));
+    const alert = host.querySelector('.hub-panel-content > [role="alert"]');
+    assert.equal(alert?.querySelector("button")?.textContent, action);
+    assert.equal(host.textContent?.includes(readOnlyReason), true);
+    assert.equal(host.textContent?.includes("Model unavailable"), namesModel);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
 });
 
 it("keeps the composer editable while showing the typing row", async () => {

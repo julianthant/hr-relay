@@ -1,7 +1,8 @@
 import { useDashboardReadOnlyReason } from "../../state/client-context-model.js";
 import { useId, type ReactNode } from "react";
-import { Ban, Check, Circle, CircleAlert, Hourglass, X } from "lucide-react";
+import { Ban, Check, Circle, CircleAlert, Hourglass, TriangleAlert, X } from "lucide-react";
 import type { AssistantDataTarget, AssistantInline, AssistantM1ConversationWire, AssistantPlanStepState, AssistantReplyPart, AssistantSessionView } from "../../../models/dashboard/assistant.js";
+import { NoticeLine } from "../../ds/ui.js";
 import { formatTime } from "../../lib/date-format.js";
 import { AssistantReply } from "../shell/assistant-thread.js";
 import { isRefusal, replyBlocks, SESSION_CHIP_STATE, sessionStatus, splitProposal, type ReplyProposal, type SaidPart, type SessionStop } from "./assistant-reply-parts-model.js";
@@ -57,7 +58,7 @@ function SessionChip({ label, status, state, outcome, stop }: {
 }
 
 export function ThreadNotice({ role, children }: { role: "alert" | "status"; children: ReactNode }) {
-  return <p role={role} className="reply-text reply-refusal"><CircleAlert aria-hidden /><span>{children}</span></p>;
+  return <NoticeLine live={role} icon={<TriangleAlert className="text-ui-muted" />} title={children} />;
 }
 
 function Said({ part, onOpen }: { part: SaidPart; onOpen: ReplyActions["onOpen"] }) {

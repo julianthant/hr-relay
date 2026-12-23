@@ -59,9 +59,10 @@ let mounted: Root | undefined;
 afterEach(async () => { await act(async () => { mounted?.unmount(); publishAssistantModelChoice(undefined); }); document.body.replaceChildren(); });
 
 const servedPreference = { slug: 'gpt-6.1-sol', effort: 'medium' } as const;
-async function mount(props: { preview: boolean; connected?: boolean; initialText?: string; onSend?: Parameters<typeof ComposerInput>[0]['onSend']; preferences?: ReturnType<typeof createPersonPreferences> }) {
+async function mount(props: { preview: boolean; connected?: boolean; accountNoticeShown?: boolean; initialText?: string;
+  onSend?: Parameters<typeof ComposerInput>[0]['onSend']; preferences?: ReturnType<typeof createPersonPreferences> }) {
   const host = document.createElement('div'); document.body.append(host); mounted = createRoot(host);
-  const served = props.preview ? {} : props.connected === false ? {} : { model: { preference: servedPreference } };
+  const served = props.preview ? {} : props.connected === false ? { model: { accountNoticeShown: props.accountNoticeShown } } : { model: { preference: servedPreference } };
   await act(async () => mounted?.render(createElement(PersonPreferencesContext.Provider, { value: props.preferences }, createElement(ComposerInput, {
     preview: props.preview, draft: { initialText: props.initialText }, onSend: props.onSend ?? (async () => true), ...served
   }))));
@@ -124,6 +125,7 @@ describe('served composer menus', () => {
     expect(fullAccess).toBeDefined();
     await act(async () => { fullAccess!.click(); });
     expect(button(host, 'Full access')?.classList.contains('hub-full-access')).toBe(true);
+    expect(button(host, 'Full access')?.textContent).toBe('Full access');
     await send();
     await setFullAccess(false);
     expect(button(host, 'Ask before every action')).not.toBeNull();
@@ -139,9 +141,11 @@ describe('served composer menus', () => {
     expect(text.closest('button')).toBeNull();
     expect(host.querySelector('#hub-model-trigger')).toBeNull();
   });
-  it('names the approval mode beside its glyph and the composer placeholder without an ellipsis', async () => {
+  it('shows the ask mode as a named icon and the composer placeholder without an ellipsis', async () => {
     const host = await mount({ preview: false });
-    expect(button(host, 'Ask before every action')!.textContent).toBe('Ask before every action');
+    expect(button(host, 'Ask before every action')!.textContent).toBe('');
+    expect(button(host, 'Ask before every action')!.title).toBe('Ask before every action');
+    expect(button(host, 'Ask before every action')!.querySelector('svg')).not.toBeNull();
     expect(host.querySelector('textarea')!.getAttribute('placeholder')).toBe('Ask Relay');
   });
   it('has no Voice button by role or name', async () => {
@@ -155,6 +159,11 @@ describe('served composer menus', () => {
     expect(menu?.getAttribute('data-menu')).toBe('attach');
     expect(menu!.textContent).not.toContain('Add to this chat');
     expect(menu!.textContent).toContain('Attach file');
+  });
+  it('leaves the model text out while the account line above names the problem', async () => {
+    const host = await mount({ preview: false, connected: false, accountNoticeShown: true });
+    expect(host.querySelector('#hub-model-text')).toBeNull();
+    expect(host.textContent).not.toContain('Model unavailable');
   });
   it('keeps every menu button off but Add files when ChatGPT is not connected', async () => {
     const host = await mount({ preview: false, connected: false });

@@ -47,6 +47,7 @@ html[data-motion=off] :is(#hub-panel-assistant,.hub-assistant-menu) *,html[data-
 #hub-panel-assistant .hub-sent-file svg{width:12px;height:12px;flex:none}
 #hub-panel-assistant .hub-queued-controls{display:flex;align-items:center;gap:4px;margin-top:4px}
 #hub-panel-assistant .hub-queued-controls .hub-caption{margin-right:auto}
+@media(hover:hover){#hub-panel-assistant [data-assistant-queued]:not(:hover,:focus-within)>.hub-queued-controls button{opacity:0}}
 #hub-panel-assistant .hub-assistant-line .hub-message{background:transparent;padding:0;max-width:100%;flex:1;min-width:0}
 
 #hub-panel-assistant strong{font-weight:500}
