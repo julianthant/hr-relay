@@ -1,9 +1,8 @@
-import { forwardRef, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
-import { Check, ChevronDown, ChevronRight, Icon, Loader2, LogOut, MoreHorizontal, Plus, Search, UserPlus, Users, type IconNode, type LucideIcon } from 'lucide-react';
+import { forwardRef, useId, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEventHandler, type ReactNode } from 'react';
+import { Check, ChevronDown, Icon, Loader2, LogOut, MoreHorizontal, Plus, Search, UserPlus, Users, type IconNode, type LucideIcon } from 'lucide-react';
 import { Button, Chip, IconButton, SearchInput, Tooltip, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../../../ds/ui.js';
 import { dsFocus, dsIcon, dsRadius, dsText } from '../../../ds/theme/tokens.js';
 import { DropdownMenuCheckboxItem } from '../../../ds/primitives/dropdown-menu-selection.js';
-import { askAssistant } from '../../shell/assistant-launcher-model.js';
 import { type Field, type Sheet, addTag, searchProps, stamp, syncFailureWhy, tagsOf, MAX_TAG_LENGTH } from './sheets-v2-model.js';
 import { leaveWorksheetList, MENU, PANEL_ROW } from './sheets-v2-menu.js';
 import { matchedCount, type Mapping } from './sheets-v2-dataset-model.js';
@@ -20,12 +19,15 @@ export const Picker = forwardRef<HTMLButtonElement, Omit<ComponentProps<typeof B
   return <Button ref={ref} variant="outline" className={`ds-menu-trigger min-w-0 justify-between ${className}`} iconAfter={<ChevronDown aria-hidden className={`${dsIcon.md} shrink-0 text-ui-muted`} />} {...props}><span className="min-w-0 truncate">{children}</span></Button>;
 });
 
-export function SheetToolbar({ query, onQuery, onCopy, saved }: { query: string; onQuery: (query: string) => void; onCopy?: () => void; saved: boolean }) {
-  return <div className="ds-toolbar-row mb-3 flex items-center gap-2">
-    <SearchInput aria-label="Search this sheet" placeholder="Search this sheet" {...searchProps(query, onQuery)} className="w-[280px]" />
-    {onCopy && <V2Button onClick={onCopy}>Copy</V2Button>}
-    {saved && <V2Button className="ml-auto" data-assistant-launcher="" onClick={askAssistant}>Ask Relay</V2Button>}
-  </div>;
+export interface SheetSearch { query: string; onQuery: (query: string) => void; onCopy?: () => void }
+export function SheetToolbar({ query, onQuery, onCopy, tracks, children }: SheetSearch & { tracks: string; children?: ReactNode }) {
+  return <div className="@container mb-3"><div className={`ds-toolbar-row grid items-center gap-3 [--ds-row-control-h:32px] ${tracks}`}>
+    <div className="flex min-w-0 items-center gap-3 @max-[640px]:col-span-full">
+      <SearchInput aria-label="Search this sheet" placeholder="Search this sheet" {...searchProps(query, onQuery)} className="flex-1" />
+      {onCopy && <V2Button className="h-8 shrink-0" onClick={onCopy}>Copy</V2Button>}
+    </div>
+    {children}
+  </div></div>;
 }
 
 export const Grey = ({ children, className = '' }: { children: ReactNode; className?: string }) => <span className={`${dsText.body} text-ui-muted ${className}`}>{children}</span>;
@@ -126,7 +128,7 @@ export function SheetMenu({ sheet, onAction, label }: { sheet: Sheet; onAction: 
   </DropdownMenuContent></DropdownMenu>;
 }
 
-export type MappingNotice = { reason: string; readOnly?: boolean; repair?: () => void; keepFields?: boolean };
+export type MappingNotice = { reason?: string; readOnly?: boolean; repair?: () => void; keepFields?: boolean };
 export interface WorksheetControl { items: readonly { name: string; matched: number }[]; current: string; onSelect: (name: string) => void }
 export interface CopyControl { count: number; busy: boolean; onCopy: () => void }
 function WorksheetItem({ item, current, total, onPick }: { item: { name: string; matched: number }; current: string; total: number; onPick: (row: HTMLElement) => void }) {
@@ -140,10 +142,12 @@ function WorksheetItem({ item, current, total, onPick }: { item: { name: string;
 }
 
 export function WorksheetPicker({ items, current, total, open, onOpen }: Pick<WorksheetControl, 'items' | 'current'> & { total: number; open: boolean; onOpen: (open: boolean) => void }) {
-  const partial = items.some(item => item.name === current && item.matched < total);
-  return <Picker aria-label="Worksheet" aria-expanded={open} className="w-full" onClick={() => onOpen(!open)}
+  const state = useId();
+  const partial = items.find(item => item.name === current && item.matched < total);
+  return <><Picker aria-label="Worksheet" aria-describedby={state} aria-expanded={open} className="w-full" onClick={() => onOpen(!open)}
     onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}>
-    {partial && <span aria-hidden className="mr-1.5 inline-block size-1.5 rounded-full align-middle bg-[var(--warning)]" />}{current}</Picker>;
+    {partial && <span aria-hidden className="mr-1.5 inline-block size-1.5 rounded-full align-middle bg-[var(--warning)]" />}{current}</Picker>
+    <span id={state} hidden>{partial ? `${current}, only ${partial.matched} of ${total} columns matched` : current}</span></>;
 }
 
 export function WorksheetList({ items, current, onSelect, total, onClose, className = '' }: WorksheetControl & { total: number; onClose: () => void; className?: string }) {
@@ -158,25 +162,16 @@ export function WorksheetList({ items, current, onSelect, total, onClose, classN
   </div>;
 }
 
-export function ReadOnlyColumns({ fields, existing, mapping, reason, worksheets }: {
-  fields: readonly Field[]; existing: readonly Field[]; mapping: Mapping; reason: string; worksheets?: WorksheetControl;
+export function ReadOnlyColumns({ fields, existing, mapping, picker, list, onKeyDown }: {
+  fields: readonly Field[]; existing: readonly Field[]; mapping: Mapping; picker: ReactNode; list: ReactNode; onKeyDown: KeyboardEventHandler<HTMLElement>;
 }) {
-  const [open, setOpen] = useState(false), [listing, setListing] = useState(false), names = useId();
-  const total = fields.length;
-  return <aside aria-label="Columns" className="mb-3 grid gap-2" onKeyDown={event => {
-    if (event.key !== 'Escape' || !listing) return;
-    event.stopPropagation();
-    leaveWorksheetList(event.currentTarget, () => setListing(false));
-  }}>
-    <div className="flex flex-wrap items-center gap-2">
-      {worksheets && worksheets.items.length > 1 && <div className="w-[280px]"><WorksheetPicker {...worksheets} total={total} open={listing} onOpen={setListing} /></div>}
-      <h3 className="m-0"><V2Button look="plain" size="sm" className={worksheets && worksheets.items.length > 1 ? '' : '-ml-2'} aria-expanded={open} aria-controls={open ? names : undefined}
-        icon={<ChevronRight aria-hidden className={`${dsIcon.sm} transition-transform motion-reduce:transition-none ${open ? 'rotate-90' : ''}`} />}
-        onClick={() => setOpen(!open)}>Columns <Grey className="tabular-nums">{matchedCount(fields, mapping)} of {total}</Grey></V2Button></h3>
-      {reason && <Grey>{reason}</Grey>}
-    </div>
-    {listing && worksheets && <div className="max-w-[304px]"><WorksheetList {...worksheets} total={total} onClose={() => setListing(false)} className={MENU} /></div>}
-    {open && <div id={names} className="sv2-card border border-ui-stroke p-2">
+  const [open, setOpen] = useState(false), names = useId();
+  return <aside aria-label="Columns" className="contents" onKeyDown={onKeyDown}>
+    {picker}
+    <h3 className="m-0"><Picker aria-expanded={open} aria-controls={open ? names : undefined} onClick={() => setOpen(!open)}>
+      Columns <span className="tabular-nums text-ui-muted">{matchedCount(fields, mapping)} of {fields.length}</span></Picker></h3>
+    {list && <div className="col-start-2 col-end-4 w-full max-w-[280px] @max-[640px]:col-start-1">{list}</div>}
+    {open && <div id={names} className="sv2-card col-span-full border border-ui-stroke p-2">
       <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-x-4">{[...fields, ...existing].filter(item => mapping[item.key]).map(item =>
         <div key={item.key} className={`${PANEL_ROW} gap-3`}><span>{item.label}</span><Grey className="truncate">{mapping[item.key]}</Grey></div>)}</div>
       <UnmappedFields labels={fields.filter(item => !mapping[item.key]).map(item => item.label)} />

@@ -1123,8 +1123,8 @@ cancellation for active checks, skips later checks and returns the results alrea
 checks the exact assistant attribution. The launcher combines open proposal and run-watch attention counts.
 
 An Emergency Contact worksheet check (`src/backend/assistant/worksheet-check.ts`) reads up to 200 rows and needs a mapped
-Employee ID column. The operator selects cells, searches an open sheet or leaves the whole sheet displayed. Ask Relay beside
-Search this sheet opens the Assistant over the open sheet with focus in the composer, which names those
+Employee ID column. The operator selects cells, searches an open sheet or leaves the whole sheet displayed. The floating
+Assistant button opens the Assistant over the open sheet with focus in the composer, which names those
 rows and offers Remove. A later selection or search changes them. A new question uses the current
 capture and needs one. An answer to a pending source question, including the two full answers Relay
 suggests, uses the original capture. A repeat or short follow-up uses the current capture, or the

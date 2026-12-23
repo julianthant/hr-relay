@@ -86,15 +86,15 @@ async function importRoster(page: Page, dashboard: DashboardPage, file: Locator,
   await entry.click();
   await expect(dashboard.pageHeading(name)).toBeVisible();
   if (windowed) {
-    const table = page.getByRole("region", { name: "Preview", exact: true }).getByRole("table");
+    const table = page.getByRole("region", { name: "Preview", exact: true }).getByRole("grid");
     await expect(table).toHaveAttribute("aria-rowcount", String(rows + 1));
-    await expect(table.getByRole("cell", { name: String(firstEid), exact: true })).toBeVisible();
+    await expect(table.getByRole("gridcell", { name: String(firstEid), exact: true })).toBeVisible();
     expect(await table.locator("tr").count()).toBeLessThan(100);
   } else {
     await expect(page.getByRole("row")).toHaveCount(rows + 1);
   }
   await page.getByRole("searchbox", { name: "Search this sheet" }).fill(lastEid);
-  await expect(page.getByRole("cell", { name: lastEid, exact: true })).toBeVisible();
+  await expect(page.getByRole("gridcell", { name: lastEid, exact: true })).toBeVisible();
   await expect(page.getByRole("row")).toHaveCount(2);
   await page.getByRole("button", { name: "Spreadsheets", exact: true }).click();
   await expect(dashboard.pageHeading("Spreadsheets")).toBeVisible();
@@ -169,11 +169,9 @@ test("keeps the keyboard mapping trigger focused and inert through compatibility
 for (const wide of [false, true]) test(`preserves pointer selection and focus through a successful mapping save (windowed: ${wide})`, async ({ dashboard, page }) => {
   const field = await openMappingWorkbook(page, dashboard, wide ? "Wide mapping" : "Small mapping", wide);
   const grid = page.getByRole("region", { name: "Worksheet cells", exact: true });
-  const selected = grid.getByRole("cell", { name: wide ? "Cell 40 x 52" : "10000001", exact: true });
+  const selected = grid.getByRole("gridcell", { name: wide ? "Cell 40 x 52" : "10000001", exact: true });
   const updated = page.getByRole("button", { name: "Employee ID column, Alternate key", exact: true });
   await page.getByRole("searchbox", { name: "Search this sheet" }).click();
-  await page.keyboard.press("Tab");
-  await expect(page.getByRole("button", { name: "Ask Relay", exact: true })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(grid).toBeFocused();
   const refresh = await holdMappingRequest(page, compatibility);
@@ -237,7 +235,7 @@ for (const { wide, moveToSearch } of [
   const field = await openMappingWorkbook(page, dashboard, wide ? "Unconfirmed wide mapping" : "Unconfirmed small mapping", wide);
   const failure = await failMappingReadback(page, (pattern, reason) => failures.allow(pattern, reason));
   const grid = page.getByRole("region", { name: "Worksheet cells", exact: true });
-  const selected = grid.getByRole("cell", { name: wide ? "Cell 40 x 52" : "10000001", exact: true });
+  const selected = grid.getByRole("gridcell", { name: wide ? "Cell 40 x 52" : "10000001", exact: true });
   const search = page.getByRole("searchbox", { name: "Search this sheet" });
   const focused = moveToSearch ? search : grid;
   let before: Awaited<ReturnType<typeof gridPosition>>;

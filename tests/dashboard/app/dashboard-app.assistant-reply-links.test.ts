@@ -281,7 +281,7 @@ it("keeps the edited import draft when the assistant opens Analytics and the ope
   assert.match(sheets()?.textContent ?? "", /Jordan Lee/u);
 });
 
-it("asks Relay from an open sheet and sends the rows selected there", async () => {
+it("opens from the floating button over an open sheet and sends the rows selected there", async () => {
   const sent: (AssistantWorksheetScope | undefined)[] = [];
   const mounted = await mount((_message, worksheet) => {
     sent.push(worksheet);
@@ -294,9 +294,10 @@ it("asks Relay from an open sheet and sends the rows selected there", async () =
   const closed = () => panel.hidden;
   assert.equal(closed(), true);
   const sheet = () => mounted.host.querySelector('section[aria-label="Spreadsheets"]');
-  const ask = [...sheet()?.querySelectorAll("button") ?? []].find(node => node.textContent?.trim() === "Ask Relay");
+  assert.equal(sheet()?.querySelector("[data-assistant-launcher]"), null, "the sheet has no Assistant button of its own");
+  const launcher = mounted.host.querySelector<HTMLButtonElement>("button.assistant-launcher");
   const captured = () => panel.querySelector("[data-worksheet-scope]")?.textContent;
-  await clickElement(ask);
+  await clickElement(launcher);
   assert.equal(closed(), false);
   assert.equal(captured(), `All 2 rows in Sheet 1, ${BOOK_NAME}`);
   assert.ok(document.activeElement === mounted.composer(), "the composer takes keyboard focus");
@@ -310,7 +311,10 @@ it("asks Relay from an open sheet and sends the rows selected there", async () =
   assert.equal(sheet()?.querySelector("h1")?.textContent, BOOK_NAME);
   await act(async () => { mounted.composer().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
   assert.equal(closed(), true);
-  assert.ok(document.activeElement === ask, "closing returns focus to Ask Relay");
+  assert.ok(document.activeElement === launcher, "closing returns focus to the floating button");
+  await clickElement(launcher);
+  assert.equal(closed(), false);
+  assert.equal(captured(), `1 selected row in Sheet 1, ${BOOK_NAME}`, "cells selected before opening are named");
 });
 
 it.each([false, true])("keeps each workbook's dirty columns until its own Back warning (late save: %s)", async late => {

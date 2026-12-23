@@ -1,17 +1,10 @@
-import { useId, useMemo, useRef, useState, type CSSProperties, type ReactNode, type UIEventHandler } from 'react';
-import { ChevronDown } from 'lucide-react';
-import { dsFocus, dsIcon, dsLayer } from '../../../ds/theme/tokens.js';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuTrigger } from '../../../ds/primitives/dropdown-menu.js';
-import { DropdownMenuRadioGroup, DropdownMenuRadioItem } from '../../../ds/primitives/dropdown-menu-selection.js';
+import { useMemo, useState, type CSSProperties, type UIEventHandler } from 'react';
+import { dsFocus, dsLayer } from '../../../ds/theme/tokens.js';
 import { useToasts } from '../../../ds/primitives/toast-model.js';
 import type { Field } from './sheets-v2-model.js';
-import { additionalMappedFields } from './sheets-v2-library-model.js';
-import { mappingPickerFinalFocus, panelTabIndex, useClearedMappingFocus } from './sheets-v2-focus-model.js';
-import { matchedCount, PREVIEW_GUTTER_WIDTH, PREVIEW_ROW_HEIGHT, samplesOf, useCellSelection, useGridScroll, type Cell, type CellPick, type Dataset, type Mapping, type previewWindow } from './sheets-v2-dataset-model.js';
-import { leaveWorksheetList, MENU, PANEL_ROW } from './sheets-v2-menu.js';
-import {
-  Grey, ReadOnlyColumns, SheetToolbar, V2Button, WorksheetList, WorksheetPicker, type CopyControl, type MappingNotice, type WorksheetControl,
-} from './sheets-v2-ui.js';
+import { PREVIEW_GUTTER_WIDTH, PREVIEW_ROW_HEIGHT, useCellSelection, useGridScroll, type Cell, type CellPick, type Dataset, type Mapping, type previewWindow } from './sheets-v2-dataset-model.js';
+import { ColumnsLayout } from './sheets-v2-columns.js';
+import type { CopyControl, MappingNotice, WorksheetControl } from './sheets-v2-ui.js';
 type Patch = Record<string, string | null>;
 const esc = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 const MAX_SCROLL_WIDTH_PX = 16_000_000;
@@ -70,7 +63,8 @@ function GridTable({ grid }: { grid: GridView }) {
   const { dataset, windowed, rowCount, columnWidth, columns, rows } = grid;
   const columnCount = dataset.headers.length, headers = dataset.headers.slice(columns.start, columns.end);
   const bodyWidth = 1 + headers.length + Number(columns.before > 0) + Number(columns.after > 0);
-  return <table {...windowed && { 'aria-rowcount': Math.max(1, rowCount) + 1, 'aria-colcount': columnCount + 1, style: { width: PREVIEW_GUTTER_WIDTH + columnCount * columnWidth } }}
+  return <table role="grid" aria-readonly="true" aria-label="Worksheet table"
+    {...windowed && { 'aria-rowcount': Math.max(1, rowCount) + 1, 'aria-colcount': columnCount + 1, style: { width: PREVIEW_GUTTER_WIDTH + columnCount * columnWidth } }}
     className={`sv2-grid select-none ds-text-body ${windowed ? 'min-w-full table-fixed border-separate border-spacing-0' : 'w-full border-collapse'}`}>
     {windowed && <colgroup><col style={{ width: PREVIEW_GUTTER_WIDTH }} />
       {columns.before > 0 && <col style={{ width: columns.before }} />}
@@ -99,14 +93,6 @@ function gridViewportProps(windowed: boolean, saved: boolean, canMap: boolean, o
     onScroll: windowed ? onScroll : undefined,
     className: `max-h-[min(70vh,640px)] overflow-auto sv2-card border border-ui-stroke ${windowed ? '[overflow-anchor:none]' : ''} ${focusable ? dsFocus : ''}`,
   };
-}
-function ColumnsLayout({ fields, mapping, notice, worksheets, panel, children }: {
-  fields: readonly Field[]; mapping: Mapping; notice?: MappingNotice; worksheets?: WorksheetControl; panel: ReactNode; children: ReactNode;
-}) {
-  return <>
-    {notice?.readOnly && <ReadOnlyColumns fields={fields} existing={additionalMappedFields(fields, Object.keys(mapping))} mapping={mapping} reason={notice.reason} worksheets={worksheets} />}
-    <div className={notice?.readOnly ? undefined : 'grid grid-cols-[minmax(0,1fr)_304px] items-start gap-3'}>{children}{!notice?.readOnly && panel}</div>
-  </>;
 }
 export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnFields, onMap, worksheets, copy, notice, headerReview, saved = false }: {
   fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap?: (patch: Patch) => void;
@@ -152,17 +138,18 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
     event.preventDefault();
     void copyCells();
   }}>
-    <SheetToolbar query={query} onQuery={updateQuery} onCopy={onMap && box ? () => void copyCells() : undefined} saved={saved} />
-    {headerReview?.invalid && <p role="status" className="mb-2 ds-text-body text-[color:var(--warning)]">{headerReview.invalid}</p>}
-    <ColumnsLayout fields={fields} mapping={mapping} notice={notice} worksheets={worksheets} panel={<ColumnsPanel fields={fields} dataset={dataset} bindings={{ mapping,
-        used: new Set(bound ? bound.map(([, header]) => header) : Object.values(mapping).filter((header): header is string => header !== null)) }} onMap={onMap && ((key, header) => {
-        clear();
-        toColumn(dataset.headers.indexOf(header ?? ''));
-        onMap({ [key]: header });
-      })} field={field} onField={key => {
-        setField(key);
-        toColumn(dataset.headers.indexOf(mapping[key] ?? ''));
-      }} worksheets={worksheets} copy={copy} notice={notice} competing={headerReview?.competing} />}>
+    <ColumnsLayout search={{ query, onQuery: updateQuery, onCopy: onMap && box ? () => void copyCells() : undefined }} invalid={headerReview?.invalid} worksheets={worksheets}
+      panel={{ fields, dataset, field, copy, notice, competing: headerReview?.competing,
+        bindings: { mapping, used: new Set(bound ? bound.map(([, header]) => header) : Object.values(mapping).filter((header): header is string => header !== null)) },
+        onMap: onMap && ((key, header) => {
+          clear();
+          toColumn(dataset.headers.indexOf(header ?? ''));
+          onMap({ [key]: header });
+        }),
+        onField: key => {
+          setField(key);
+          toColumn(dataset.headers.indexOf(mapping[key] ?? ''));
+        } }}>
       <div ref={wrap} {...gridViewportProps(windowed, saved, Boolean(onMap), onScroll)}>
         <GridTable grid={{ ...view, dataset, windowed, rowCount, columnWidth, marked, rowIndex, viewport: wrap, pick, query: q, headerReview }} />
       </div>
@@ -170,74 +157,4 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
 }
 function SpacerRow({ height, columns }: { height: number; columns: number }) {
   return height > 0 && <tr aria-hidden="true"><td colSpan={columns} className="p-0" style={{ height }} /></tr>;
-}
-function FieldRow({ field, dataset, value, used, on, onOpen, onChange, competing, onClear }: {
-  field: Field; dataset: Dataset; value: string | null; used: ReadonlySet<string>;
-  on: boolean; onOpen: () => void; onChange?: (header: string | null) => void; competing?: ReadonlyMap<number, string>;
-  onClear?: (trigger: HTMLButtonElement | null, popup: HTMLElement | null) => void;
-}) {
-  const [open, setOpen] = useState(false), pickerId = useId();
-  const trigger = useRef<HTMLButtonElement>(null), popup = useRef<HTMLDivElement>(null);
-  if (open && !onChange) setOpen(false);
-  return <DropdownMenu open={open} onOpenChange={next => {
-    if (next && !onChange) return;
-    setOpen(next);
-    if (next) onOpen();
-  }}><DropdownMenuTrigger aria-disabled={!onChange || undefined} render={<button ref={trigger} type="button" aria-label={`${field.label} column, ${value ?? 'not mapped'}`} data-on={on || undefined} data-mapping-field={pickerId}
-    className={`${PANEL_ROW} gap-2 ${on ? 'bg-[var(--ds-accent-quiet)]' : 'hover:bg-ui-hover'}`}>
-    <span className="min-w-0 truncate">{field.label}</span>
-    <span className={`inline-flex min-w-0 items-center gap-1 ds-text-body ${value ? 'text-[color:var(--ds-fg-secondary)]' : 'text-ui-muted'}`}><span className="truncate">{value ?? 'Choose'}</span><ChevronDown aria-hidden className={`${dsIcon.sm} shrink-0`} /></span>
-  </button>} />
-    <DropdownMenuContent ref={popup} data-mapping-popup={pickerId} finalFocus={interaction => mappingPickerFinalFocus(trigger.current, popup.current, interaction)}
-      align="end" className={`min-w-[340px] ${MENU}`}><DropdownMenuGroup><DropdownMenuLabel>{field.label} column</DropdownMenuLabel>
-      <DropdownMenuRadioGroup value={value ?? ''} onValueChange={next => {
-        if (onClear && next !== '') return;
-        if (onChange) onClear?.(trigger.current, popup.current);
-        onChange?.(next === '' ? null : next);
-      }}>
-        {open && dataset.headers.map((header, column) => (header === value || (!onClear && !used.has(header))) && <DropdownMenuRadioItem closeOnClick key={header} value={header}><span className="flex min-w-0 flex-1 items-baseline gap-3">
-          <span className="whitespace-nowrap">{header}</span>
-          {competing?.has(column) && <span className="shrink-0 text-[color:var(--warning)]">{competing.get(column)}</span>}
-          <Grey className="ml-auto truncate">{samplesOf(dataset, column)}</Grey>
-        </span></DropdownMenuRadioItem>)}
-        <DropdownMenuRadioItem closeOnClick value="">None</DropdownMenuRadioItem>
-      </DropdownMenuRadioGroup></DropdownMenuGroup></DropdownMenuContent></DropdownMenu>;
-}
-function keepPanelFocus(button: HTMLButtonElement | null) {
-  const heading = button?.closest('aside')?.querySelector<HTMLElement>('h3');
-  return () => { if (button !== null && document.activeElement === button) heading?.focus(); };
-}
-const PanelNotice = ({ reason, repair }: MappingNotice) => reason && <div className="grid gap-1 px-1.5 pb-2">
-  <Grey className="ds-text-body">{reason}</Grey>
-  {repair && <V2Button ref={keepPanelFocus} look="plain" onClick={repair}>Set up column mapping</V2Button>}
-</div>;
-const CopyAll = ({ count, busy, onCopy }: CopyControl) => count > 1 && <div className="mt-2 flex border-t border-ui-stroke pt-2">
-  <V2Button look="plain" disabled={busy} onClick={onCopy}>Use for all {count} worksheets</V2Button>
-</div>;
-function ColumnsPanel({ fields, dataset, bindings: { mapping, used }, onMap, field, onField, worksheets, copy, notice, competing }: {
-  fields: readonly Field[]; dataset: Dataset; bindings: { mapping: Mapping; used: ReadonlySet<string> }; onMap?: (key: string, header: string | null) => void;
-  field?: string; onField: (key: string) => void; worksheets?: WorksheetControl; copy?: CopyControl; notice?: MappingNotice; competing?: ReadonlyMap<number, string> }) {
-  const [listing, setListing] = useState(false);
-  const rememberClear = useClearedMappingFocus(mapping);
-  const matched = matchedCount(fields, mapping);
-  const close = () => setListing(false);
-  const existing = additionalMappedFields(fields, Object.keys(mapping));
-  const showControls = !notice || notice.keepFields, showFieldPickers = onMap && showControls;
-  return <aside aria-label="Columns" tabIndex={panelTabIndex(showFieldPickers)} className={`max-h-[min(70vh,640px)] overflow-y-auto sv2-card border border-ui-stroke p-2 ${dsFocus}`} onKeyDown={event => {
-    if (event.key !== 'Escape' || !listing) return;
-    event.stopPropagation();
-    leaveWorksheetList(event.currentTarget, close);
-  }}>
-    {worksheets && worksheets.items.length > 1 && <div className="pb-2"><WorksheetPicker {...worksheets} total={fields.length} open={listing} onOpen={setListing} /></div>}
-    {listing && worksheets ? <WorksheetList {...worksheets} total={fields.length} onClose={close} /> : <>
-      <div className="flex items-baseline justify-between px-1.5 pb-2 pt-1"><h3 tabIndex={-1} className="m-0 ds-text-ui font-medium">Columns</h3><Grey className="tabular-nums">{matched} of {fields.length}</Grey></div>
-      {notice && <PanelNotice {...notice} />}
-      {[...fields, ...existing].map((item, index) => showFieldPickers
-        ? <FieldRow key={item.key} field={item} dataset={dataset} value={mapping[item.key]} used={used}
-        competing={competing} on={field === item.key} onOpen={() => onField(item.key)} onClear={index >= fields.length ? (trigger, popup) => rememberClear(item.key, trigger, popup) : undefined}
-        onChange={notice ? undefined : header => onMap(item.key, header)} />
-        : <div key={item.key} className={PANEL_ROW}><span>{item.label}</span><Grey>{mapping[item.key] ?? 'Not mapped'}</Grey></div>)}
-      {showControls && copy && <CopyAll {...copy} />}
-    </>}
-  </aside>;
 }

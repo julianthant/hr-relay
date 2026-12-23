@@ -197,6 +197,7 @@
   "src/dashboard/surfaces/shell/workflow-rail.tsx",
   "src/dashboard/surfaces/shell/workspace-rail.tsx",
   "src/dashboard/surfaces/spreadsheets/design/daily-records.tsx",
+  "src/dashboard/surfaces/spreadsheets/design/sheets-v2-columns.tsx",
   "src/dashboard/surfaces/spreadsheets/design/sheets-v2-detail.tsx",
   "src/dashboard/surfaces/spreadsheets/design/sheets-v2-dialogs.tsx",
   "src/dashboard/surfaces/spreadsheets/design/sheets-v2-grid.tsx",

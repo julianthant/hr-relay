@@ -167,6 +167,59 @@ it('keeps the column names of a read-only spreadsheet behind the count', async (
   assert.match(columns(), /Legal name/u);
 });
 
+it('opens a spreadsheet with formulas for reading only, with one row of controls and no sentence', async () => {
+  const { client } = sheetsStoryServer({ seed: 'formulas' });
+  const served = { ...client };
+  const save = vi.spyOn(served, 'workbookSave');
+  const copyMapping = vi.spyOn(served, 'workbookCopyMapping');
+  await renderLibrary(served, 'installed');
+  await vi.waitFor(() => assert.ok(host.querySelector('li[aria-label="Onboarding list.xlsx"]')));
+  await click(host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]'));
+  await vi.waitFor(() => assert.ok(host.querySelector('section[aria-label="Preview"]')));
+  assert.doesNotMatch(host.textContent ?? '', /formulas|formatting|cannot edit|read.only/iu);
+  assert.equal(host.querySelector('[role="grid"]')?.getAttribute('aria-readonly'), 'true');
+  const row = host.querySelector('section[aria-label="Preview"] .ds-toolbar-row');
+  const controls = () => [...row?.querySelectorAll('input, button:not([aria-label="Clear search"])') ?? []].map(node => node.getAttribute('aria-label') ?? node.textContent);
+  assert.deepEqual(controls(), ['Search this sheet', 'Worksheet', 'Columns 1 of 1']);
+
+  const cell = host.querySelector<HTMLElement>('tbody td:nth-child(2)');
+  assert.ok(cell);
+  await act(async () => {
+    cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    window.dispatchEvent(new MouseEvent('mouseup'));
+    cell.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    cell.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  assert.deepEqual(controls(), ['Search this sheet', 'Copy', 'Worksheet', 'Columns 1 of 1']);
+  assert.equal(host.querySelector('[role="grid"] :is(input, textarea, [contenteditable])'), null);
+  await click(host.querySelector<HTMLElement>('aside[aria-label="Columns"] h3 button'));
+  assert.equal(host.querySelector('button[data-mapping-field]'), null);
+  assert.equal(save.mock.calls.length + copyMapping.mock.calls.length, 0);
+});
+
+it('describes a worksheet whose columns do not all match to a screen reader', async () => {
+  await openLibrary('sample');
+  await click(host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]'));
+  const picker = () => host.querySelector<HTMLElement>('button[aria-label="Worksheet"]');
+  const description = () => document.getElementById(picker()?.getAttribute('aria-describedby') ?? '')?.textContent;
+  assert.equal(description(), 'Sheet1');
+  await click(picker());
+  await click(host.querySelectorAll<HTMLElement>('ul[aria-label="Worksheets"] button')[1]);
+  assert.equal(description(), 'Sheet2, only 0 of 1 columns matched');
+});
+
+it('puts the worksheet choice beside the search in the editable view and leaves it out for one worksheet', async () => {
+  await openLibrary();
+  await click(host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]'));
+  await vi.waitFor(() => assert.ok(host.querySelector('section[aria-label="Preview"]')));
+  assert.ok(host.querySelector('.ds-toolbar-row input[aria-label="Search this sheet"]'));
+  assert.ok(host.querySelector('.ds-toolbar-row button[aria-label="Worksheet"]'));
+  await click(button('Spreadsheets'));
+  await click(host.querySelector<HTMLElement>('li[aria-label="Imported contacts.xlsx"]'));
+  await vi.waitFor(() => assert.ok(host.querySelector('section[aria-label="Preview"]')));
+  assert.equal(host.querySelector('button[aria-label="Worksheet"]'), null);
+});
+
 it('caps a long menu at 280px and scrolls the rest', async () => {
   await openLibrary();
   await click(host.querySelector<HTMLElement>('[aria-label="Actions for Onboarding list.xlsx"]'));
