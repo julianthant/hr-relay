@@ -86,11 +86,11 @@ const dailyRecordsLaneRead = defineLaneRead(import.meta.url, "daily-records", {
 
 const dailyRecordsExportLaneRead = defineLaneRead(import.meta.url, "daily-records-export", {
   lane: "search", priority: "background", sourceProof: "per-read", cache: false, nameRunFailures: true,
-  args: z.strictObject({ request: DailyRecordsExportRequestSchema, personKey: FingerprintSchema }),
-  *chunks({ history, nowMs, start }, { request, personKey }) {
+  args: z.strictObject({ request: DailyRecordsExportRequestSchema, personKey: FingerprintSchema, labels: z.record(z.string(), z.string()) }),
+  *chunks({ history, nowMs, start }, { request, personKey, labels }) {
     const sourceIdentity = AuthorityDatabase.stopped.sourceDatabaseIdentity({ kind: "profile", binding: start.binding });
     return yield* readDailyRecordsExportRows({ sourceIdentity, database: history, clock: { now: () => new Date(nowMs) },
-      personKey, records: WORKFLOW_RECORDS }, request, true);
+      personKey, labels, records: WORKFLOW_RECORDS }, request, true);
   },
 });
 
@@ -115,7 +115,7 @@ export function composeShellLaneReads(lanes: DashboardReadLanes, cursorSigningKe
       read: (query: z.output<typeof dailyRecordsLaneRead.args>["query"], signal?: AbortSignal) =>
         read(dailyRecordsLaneRead, { query, personKey: signingKey, labels: dailyRecordsLabels }, signal).catch(rethrowDailyRecordsLaneError),
       async readExport(request: DailyRecordsExportRequest, signal?: AbortSignal) {
-        const body = await read(dailyRecordsExportLaneRead, { request, personKey: signingKey }, signal).catch(rethrowDailyRecordsLaneError);
+        const body = await read(dailyRecordsExportLaneRead, { request, personKey: signingKey, labels: dailyRecordsLabels }, signal).catch(rethrowDailyRecordsLaneError);
         return DailyRecordsExportRowsSchema.parse(JSON.parse(body));
       },
     },

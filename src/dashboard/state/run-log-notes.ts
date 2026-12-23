@@ -2,7 +2,7 @@ import type { RunDetailWire } from "../../models/dashboard/run-detail.js";
 import { formatTimeWithSeconds } from "../lib/date-format.js";
 import type { LogEntry, LogScreenshot, LogStep } from "../surfaces/run-detail/logs/log-feed-model.js";
 import type { LogTimelineState } from "../surfaces/run-detail/logs/log-timeline-model.js";
-import { SYSTEM_NAME } from "../surfaces/shared/status/system-chip-model.js";
+import { SYSTEM_NAME } from "../../models/dashboard/status-vocabulary.js";
 
 type TimelineEventState = RunDetailWire["timeline"]["events"][number]["state"];
 

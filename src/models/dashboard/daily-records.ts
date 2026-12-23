@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DISPLAY_STATUS_LABELS } from "./status-vocabulary.js";
 import { BrowserSystemIdSchema, FingerprintSchema, IsoInstantSchema, ItemIdSchema, PositiveIntSchema, RunIdSchema, WorkflowIdSchema } from "../../rules/identity/ids.js";
 import { WriteCompletionKindSchema } from "../write-safety/write-resolution.js";
 import { CalendarMonthSchema } from "./calendar.js";
@@ -9,29 +10,55 @@ const DailyRecordOutcomeSchema = z.enum([
   "pending", "completed", "failed", "cancelled", "rejected", "preview", "observed-existing",
   "verified-submission", "verified-recovery", "unknown",
 ]);
+export const DAILY_RECORD_RESULT_LABELS: Readonly<Record<z.infer<typeof DailyRecordOutcomeSchema>, string>> = Object.freeze({
+  pending: "Pending",
+  completed: DISPLAY_STATUS_LABELS.verifiedDone,
+  failed: DISPLAY_STATUS_LABELS.failed,
+  cancelled: DISPLAY_STATUS_LABELS.cancelled,
+  rejected: "Rejected",
+  preview: "Preview",
+  "observed-existing": "Already in the system",
+  "verified-submission": "Submitted and confirmed",
+  "verified-recovery": "Submitted, confirmed later",
+  unknown: "Not confirmed",
+});
+export const DAILY_RECORD_ACTION_LABELS = Object.freeze({
+  receipt: "Receipt confirmed",
+  "save-verify": "Saved and verified",
+  "upload-verify": "Uploaded and verified",
+} satisfies Record<z.infer<typeof WriteCompletionKindSchema>, string>);
+
+export const DAILY_RECORDS_EXPORT_EMPTY = "No retained daily records match this selection.";
+export const DAILY_RECORDS_FUTURE = "Daily records are available through today.";
 export function emergencyContactPageLabel(page: number | null | undefined) {
   return page == null ? null : `Emergency Contact · page ${String(page)}`;
 }
 const DailyRecordJobSchema = z.strictObject({ kind: z.enum(["position-number", "employment-record-number"]), number: z.string().regex(/^\d{1,16}$/u) });
 const DailyRecordUnavailableReasonSchema = z.enum(["older-evidence-format", "identity-not-verified"]);
 
+const dailyRecordsRangeMessage = "Select up to 31 consecutive days in order.";
+const orderedDailyRecordsRange = ({ from, to }: { from: string; to: string }) =>
+  from <= to && Date.parse(to) - Date.parse(from) < 31 * 86_400_000;
+
 export const DailyRecordsSelectionSchema = z.strictObject({
   from: z.iso.date(),
   to: z.iso.date(),
   workflow: WorkflowIdSchema.optional(),
   outcome: DailyRecordOutcomeSchema.optional(),
-}).refine(({ from, to }) => from <= to && Date.parse(to) - Date.parse(from) < 31 * 86_400_000, {
-  message: "Select up to 31 consecutive days in order.",
-});
+}).refine(orderedDailyRecordsRange, { message: dailyRecordsRangeMessage });
+
+export const DailyRecordsViewSchema = z.strictObject({
+  month: CalendarMonthSchema,
+  ...DailyRecordsSelectionSchema.shape,
+}).refine(orderedDailyRecordsRange, { message: dailyRecordsRangeMessage })
+  .refine(({ month, from }) => month === from.slice(0, 7), { path: ["month"], message: "Use the month of the first date." });
 
 export const DailyRecordsQuerySchema = z.strictObject({
   month: CalendarMonthSchema,
   ...DailyRecordsSelectionSchema.shape,
   offset: z.number().int().nonnegative().optional(),
   selectionDigest: FingerprintSchema.optional(),
-}).refine(value => DailyRecordsSelectionSchema.safeParse({
-  from: value.from, to: value.to,
-}).success, { message: "Select up to 31 consecutive days in order." })
+}).refine(orderedDailyRecordsRange, { message: dailyRecordsRangeMessage })
   .refine(({ offset, selectionDigest }) => !offset || selectionDigest !== undefined, {
     path: ["selectionDigest"], message: "Use the selection digest when reading another page.",
   });
@@ -45,9 +72,7 @@ export const DailyRecordsExportRequestSchema = z.strictObject({
   }),
   scope: z.enum(["day", "range", "workbook"]),
   format: z.enum(["xlsx", "csv"]),
-}).refine(({ selection }) => DailyRecordsSelectionSchema.safeParse({
-  from: selection.from, to: selection.to,
-}).success, { path: ["selection"], message: "Select up to 31 consecutive days in order." })
+}).refine(({ selection }) => orderedDailyRecordsRange(selection), { path: ["selection"], message: dailyRecordsRangeMessage })
   .refine(({ scope, selection }) => scope !== "day" || selection.from === selection.to, {
     path: ["scope"], message: "A day export requires exactly one selected day.",
   });
@@ -82,8 +107,9 @@ export const DailyRecordSchema = z.strictObject({
 });
 
 const DailyRecordsExportRowSchema = DailyRecordSchema.pick({
-  day: true, workflowId: true, outcome: true, attempt: true, action: true, queuedAt: true, finishedAt: true,
+  day: true, outcome: true, attempt: true, action: true, queuedAt: true, finishedAt: true,
 }).extend({
+  workflowLabel: z.string().min(1),
   employee: DailyRecordSchema.shape.person.unwrap().shape.label,
   identity: z.enum(["identified", "label unavailable", "unidentified", "restricted", "older evidence format", "identity not verified"]),
   job: DailyRecordSchema.shape.job,

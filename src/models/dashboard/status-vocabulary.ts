@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { BrowserSystemIdSchema } from "../../rules/identity/ids.js";
 import type { QueueStatusSchema } from "./projection.js";
 
 type QueueStatus = z.infer<typeof QueueStatusSchema>;
@@ -59,3 +60,8 @@ export function displayStatusProseLabelOf(status: QueueStatus): string {
     case "cancelled": return "cancelled";
   }
 }
+
+export const SYSTEM_NAME: Readonly<Record<z.infer<typeof BrowserSystemIdSchema>, string>> = Object.freeze({
+  ucpath: "UCPath", crm: "CRM", onbase: "OnBase", kuali: "Kuali", servicenow: "ServiceNow", i9: "I-9",
+  "new-kronos": "Kronos", "old-kronos": "Kronos", sharepoint: "SharePoint",
+});
