@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { ChevronRight, File, FileImage, FileSpreadsheet, FileText, TriangleAlert } from "lucide-react";
-import { Button, EmptyState, Skeleton, Textarea } from "../../ds/ui.js";
+import { Fragment, useEffect, useId, useState } from "react";
+import { ChevronRight, CornerDownRight, File, FileImage, FileSpreadsheet, FileText, Pencil, Trash2, TriangleAlert } from "lucide-react";
+import { Button, EmptyState, Skeleton } from "../../ds/ui.js";
 import type { AssistantActivityWire, AssistantDataTarget, AssistantTurnQueue } from "../../../models/dashboard/assistant.js";
 import { cn } from "../../lib/class-names.js";
 import { formatTime } from "../../lib/date-format.js";
@@ -33,38 +33,25 @@ export function SentMessage({ files, children }: { files?: SentFiles | undefined
   </div>;
 }
 
-export function QueuedAssistantMessage({ item, disabled, origin, onEdit, onRemove }: {
-  item: AssistantTurnQueue['items'][number]; disabled: boolean; origin?: string; onEdit: (message: string) => Promise<boolean>; onRemove: () => void;
+function QueueAction({ label, icon: Icon, message, disabled, onClick }: { label: string; icon: typeof Pencil; message: string; disabled: boolean; onClick: () => void }) {
+  return <button type="button" className="hub-icon" aria-label={label} aria-describedby={message} title={label} disabled={disabled} onClick={onClick}><Icon aria-hidden /></button>;
+}
+
+type QueuedItem = AssistantTurnQueue["items"][number];
+
+export function QueueCard({ items, disabled, onEdit, onSteer, onRemove }: {
+  items: readonly QueuedItem[]; disabled: boolean; onEdit: (item: QueuedItem) => void; onSteer?: (item: QueuedItem) => void; onRemove: (item: QueuedItem) => void;
 }) {
-  const [draft, setDraft] = useState<string>();
   const id = useId();
-  const editor = useRef<HTMLTextAreaElement>(null), edit = useRef<HTMLButtonElement>(null);
-  const editing = draft !== undefined, restoreFocus = useRef(false);
-  useLayoutEffect(() => { if (editing) editor.current?.focus(); }, [editing]);
-  useLayoutEffect(() => {
-    if (!editing && !disabled && restoreFocus.current) { restoreFocus.current = false; edit.current?.focus(); }
-  }, [editing, disabled]);
-  const finish = () => { restoreFocus.current = true; setDraft(undefined); };
-  return <div className="operator hub-queued" data-assistant-queued="">
-    <SentMessage files={item.attachments}>{draft === undefined ? item.message : <form onSubmit={event => {
-      event.preventDefault();
-      if (!disabled && draft.trim()) void onEdit(draft).then(saved => { if (saved) finish(); });
-    }} onKeyDown={event => { if (event.key === 'Escape' && !disabled) { event.preventDefault(); finish(); } }}>
-      <label className="hub-sr-only" htmlFor={id}>Edit queued message</label>
-      <Textarea id={id} name="queuedMessage" ref={editor} rows={3} maxLength={4000} value={draft} onChange={event => setDraft(event.target.value)} />
-      <div className="hub-queued-controls">
-        <Button type="button" size="sm" variant="ghost" onClick={finish}>Cancel</Button>
-        <Button type="submit" size="sm" variant="secondary" disabled={disabled || !draft.trim()}>Save</Button>
-      </div>
-    </form>}</SentMessage>
-    <div className="hub-queued-controls">
-      <span className="hub-caption" data-assistant-origin={origin ? "" : undefined}>{origin ? `Queued · ${origin}` : 'Queued'}</span>
-      {!editing && <>
-        <Button ref={edit} type="button" size="sm" variant="ghost" aria-label="Edit queued message" disabled={disabled} onClick={() => setDraft(item.message)}>Edit</Button>
-        <Button type="button" size="sm" variant="ghost" aria-label="Remove queued message" disabled={disabled} onClick={onRemove}>Remove</Button>
-      </>}
-    </div>
-  </div>;
+  if (items.length === 0) return null;
+  return <ul className="hub-queue" data-assistant-queued="" aria-label="Queued messages">{items.map(item => {
+    const row = { message: `${id}-${item.messageId}`, disabled };
+    return <li key={item.messageId}><span id={row.message} title={item.message}>{item.message}</span>
+      <QueueAction {...row} label="Edit" icon={Pencil} onClick={() => onEdit(item)} />
+      {onSteer && <QueueAction {...row} label="Steer" icon={CornerDownRight} onClick={() => onSteer(item)} />}
+      <QueueAction {...row} label="Remove" icon={Trash2} onClick={() => onRemove(item)} />
+    </li>;
+  })}</ul>;
 }
 
 export function ChatNotice({ notice: { title, detail, live, action }, className }: { notice: ChatNoticeView; className?: string }) {

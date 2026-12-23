@@ -1,20 +1,20 @@
 import { assistantHistoryState, assistantSetupCommand } from "../assistant/assistant-model.js";
-import { originLabel } from "../assistant/assistant-origin-model.js";
 import { AssistantReplyParts, AssistantTranscript } from "../assistant/assistant-reply-parts.js";
 import type { useAssistantController } from "../assistant/assistant-controller-model.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
 import { ArrowDown, History, Paperclip, Plus, X } from "lucide-react";
-import { AssistantReply, CenteredNotice, ChatNotice, QueuedAssistantMessage } from "./assistant-thread.js";
+import { AssistantReply, CenteredNotice, ChatNotice, QueueCard } from "./assistant-thread.js";
 import { chatNotice, showsAccountNotice, type OpenSettings } from "./assistant-notices-model.js";
 import { Button, Skeleton } from '../../ds/ui.js';
 import { READ_ONLY_REASONS } from '../../state/dashboard-access-model.js';
 import type { ComposerDraftPort, ComposerValue } from './composer-model.js';
-import { ComposerInput } from './composer-input.js';
+import { ComposerInput, QueuedMessageEditor } from './composer-input.js';
+import { useQueueEdit } from './assistant-queue-edit-model.js';
 import { useAssistantPanel, type AssistantConversationPort, type AssistantFile, type AssistantPorts } from './assistant-panel-model.js';
 import { assistantActivity, focusAssistantPanel } from './assistant-launcher-model.js';
 import { appSymbolSvg } from './app-logo.js';
 import './assistant-panel.css';
-import type { AssistantDataTarget, AssistantModelPreferenceView } from '../../../models/dashboard/assistant.js';
+import type { AssistantDataTarget, AssistantModelPreferenceView, AssistantTurnQueue } from '../../../models/dashboard/assistant.js';
 
 export function AssistantFileChip({ file }: { file: AssistantFile }) {
   return <div className="hub-file-chip"><Paperclip aria-hidden /><span>{file.name}<small>{file.status} spreadsheet</small></span></div>;
@@ -36,13 +36,14 @@ type Served = ReturnType<typeof useAssistantController>;
 type Model = ReturnType<typeof useAssistantPanel>;
 type OpenTarget = (target: AssistantDataTarget) => void;
 
-function queuedMessages({ queue, state, currentOrigin }: Served, model: Model, panel: RefObject<HTMLElement | null>) {
-  return queue && state.turnQueue?.items.map(item => <QueuedAssistantMessage key={item.messageId} item={item} disabled={model.busy}
-    origin={originLabel(state.queuedOrigins?.[item.messageId], currentOrigin)}
-    onEdit={message => model.changeQueue(() => queue.editQueued(item.messageId, message))}
-    onRemove={() => { void model.changeQueue(() => queue.removeQueued(item.messageId)).then(removed => {
-      if (removed) panel.current?.querySelector<HTMLTextAreaElement>('textarea[name="message"]')?.focus();
-    }); }} />);
+const NO_ITEMS: AssistantTurnQueue['items'] = [];
+
+function queueCard({ queue }: Served, model: Model, { waiting, begin }: ReturnType<typeof useQueueEdit>, panel: RefObject<HTMLElement | null>) {
+  return queue && <QueueCard items={waiting} disabled={model.busy} onEdit={begin} onRemove={({ messageId }) => {
+    void model.changeQueue(() => queue.removeQueued(messageId)).then(removed => {
+      if (removed) panel.current?.querySelector<HTMLTextAreaElement>('.hub-composer textarea')?.focus();
+    });
+  }} />;
 }
 
 const returnToRun = (onReturn: (() => void) | undefined) => onReturn && <div className="mx-4 mb-2 flex items-center justify-between gap-3">
@@ -74,12 +75,6 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   const { messages, turn, turnQueue, crossCheck } = state;
   const panel = useRef<HTMLElement>(null);
   const wasAtLatest = useRef(true);
-  useLayoutEffect(() => {
-    const element = transcript.current;
-    if (element && wasAtLatest.current) element.scrollTop = element.scrollHeight;
-    const shell = panel.current?.closest<HTMLElement>("#hub-shell-assistant");
-    if (shell && document.activeElement === shell) focusAssistantPanel(shell);
-  }, [conversation, state, transcript]);
   const firstPrompt = messages.find(message => message.role === 'operator')?.text;
   const settled = messages.some(message => message.role === 'assistant');
   useEffect(() => { if (title === 'New chat' && settled && firstPrompt !== undefined) onAutomaticTitle?.(firstPrompt.slice(0, 55)); }, [title, settled, firstPrompt, onAutomaticTitle]);
@@ -95,6 +90,8 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
     onSendMessage?.();
     return await model.send(value) && !awaitsReply(value.text);
   };
+  const queueEdit = useQueueEdit(turnQueue?.items ?? NO_ITEMS, {
+    save: (messageId, message) => queue === undefined ? Promise.resolve(false) : model.changeQueue(() => queue.editQueued(messageId, message)), send: onSend });
   const onScroll = () => {
     model.onScroll();
     const element = transcript.current;
@@ -109,12 +106,17 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   const bare = messages.length === 0 && !turnQueue?.items.length;
   const historyFailed = bare && assistantHistoryState(loading, historyNotice) === 'failed';
   const notice = loading || historyFailed && !showsAccountNotice(served) ? undefined : chatNotice(served, { historyNotice, error: model.error, onOpenSettings, onRetryHistory });
+  useLayoutEffect(() => {
+    const element = transcript.current;
+    if (element && wasAtLatest.current) element.scrollTop = element.scrollHeight;
+    const shell = panel.current?.closest<HTMLElement>("#hub-shell-assistant");
+    if (shell && document.activeElement === shell) focusAssistantPanel(shell);
+  }, [conversation, state, transcript, notice?.title, queueEdit.edit]);
   const thread = () => <>
     {historyFailed ? <CenteredNotice title="Could not load chat history" action={onRetryHistory && { label: 'Retry', onClick: onRetryHistory }} /> : bare && <EmptyChat />}
     <AssistantTranscript messages={messages} active={waiting || crossCheck !== undefined} sessions={sessions} currentOrigin={served.currentOrigin} onOpen={onOpen} onStop={onStop} />
     {conversation.files.filter(file => file.status !== 'Attached').map(file => <AssistantFileChip key={file.id} file={file} />)}
     {progress()}
-    {queuedMessages(served, model, panel)}
   </>;
   const header = () => <header {...headerProps} className="hub-panel-header"><div className="hub-panel-title">
     <button type="button" className="hub-chat-title hub-plain" title="Rename chat" onClick={onRename} disabled={!onRename || loading}>
@@ -123,10 +125,13 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
       {headerAction("New chat", <Plus aria-hidden />, () => { if (onNewChat) onNewChat(); else model.newChat(); }, busy || served.readOnlyReason !== undefined)}
       {headerAction("Close assistant", <X aria-hidden />, onClose)}</div>
   </header>;
-  const composer = () => <ComposerInput key={conversation.id} preview={false} onSend={onSend} onAttachFile={onAttachFile && model.attachFile}
+  const card = queueCard(served, model, queueEdit, panel);
+  const editor = queueEdit.edit && <QueuedMessageEditor key={queueEdit.edit.item.messageId} edit={queueEdit.edit} disabled={busy}
+    onEdit={queueEdit.change} onSend={queueEdit.submit} onCancel={queueEdit.end}>{card}</QueuedMessageEditor>;
+  const composer = () => <ComposerInput key={conversation.id} preview={false} autoFocus={queueEdit.returned} onSend={onSend} onAttachFile={onAttachFile && model.attachFile}
     model={{ loading, preference: modelPreference, accountNoticeShown: showsAccountNotice(served) }} draft={{ port: draft, initialText, onEdit: value => served.onAction({ type: 'edit', value }) }}
     disabled={turn.state === 'unknown' || !served.canCompose} submission={{ onStop: crossCheck === undefined ? stopTurn : undefined, sending: busy, sendDisabled: turn.state === 'waiting', awaitsReply,
-      settlementKey: messages.findLast(message => message.role === 'assistant' && (queue === undefined || message.id.startsWith('assistant-')))?.id }} />;
+      settlementKey: messages.findLast(message => message.role === 'assistant' && (queue === undefined || message.id.startsWith('assistant-')))?.id }}>{card}</ComposerInput>;
   return <section ref={panel} id="hub-panel-assistant" className="hub-assistant-panel" role="region" aria-label="Relay assistant" data-source="served" data-turn-active={waiting || undefined}>
     {header()}
     <div className="hub-panel-content">
@@ -136,7 +141,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
       {!loading && served.readOnlyReason === READ_ONLY_REASONS.sample && !served.accountAvailable && <span className="sr-only">{served.accountNotice}</span>}
       {returnToRun(onReturnToRun)}
       {notice && <ChatNotice notice={notice} />}
-      {composer()}
+      {editor ?? composer()}
     </div>
   </section>;
 }

@@ -62,15 +62,6 @@ function deliveryMessages(row: Row, view: AssistantM1ConversationWire, explained
   return messages;
 }
 
-function queuedOriginsOf(view: AssistantM1ConversationWire, origins?: OriginMap): Readonly<Record<string, AssistantOrigin>> | undefined {
-  if (origins === undefined || view.turnQueue === undefined) return undefined;
-  const entries = view.turnQueue.items.flatMap(item => {
-    const origin = origins.get(item.messageId);
-    return origin === undefined ? [] : [[item.messageId, origin] as const];
-  });
-  return entries.length === 0 ? undefined : Object.fromEntries(entries);
-}
-
 export function restoredState(view: AssistantM1ConversationWire, origins?: OriginMap): AssistantState | undefined {
   const explained = quotaExplained(view), marks = new Map(view.proposals?.map(mark => [mark.messageId, mark]));
   const framed = new Set(view.proposals?.flatMap(mark => mark.state === 'answered' ? [mark.answer.messageId] : []));
@@ -80,11 +71,9 @@ export function restoredState(view: AssistantM1ConversationWire, origins?: Origi
     if (row.ordinal === view.importTotal) messages.push(...importNotice(view));
   }
   if (messages.length === 0 && !view.draft && view.turnQueue === undefined) return undefined;
-  const queuedOrigins = queuedOriginsOf(view, origins);
   return {
     draft: view.draft, messages, sequence: view.messages.length, restored: true, turn: { state: 'idle' }, sessions: view.sessions,
     ...(view.turnQueue === undefined ? {} : { turnQueue: view.turnQueue }),
-    ...(queuedOrigins === undefined ? {} : { queuedOrigins }),
     crossCheck: view.crossCheck,
   };
 }

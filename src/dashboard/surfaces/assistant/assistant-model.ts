@@ -50,7 +50,6 @@ export interface AssistantState {
   readonly restored?: boolean;
   readonly sessions?: readonly AssistantSessionView[];
   readonly turnQueue?: AssistantTurnQueue;
-  readonly queuedOrigins?: Readonly<Record<string, AssistantOrigin>>;
   readonly crossCheck?: AssistantM1ConversationWire["crossCheck"];
 }
 

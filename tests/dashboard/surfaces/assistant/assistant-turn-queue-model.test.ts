@@ -111,7 +111,6 @@ it.each([
     await fixture.controller.enqueue(message, 'ask', []);
     const enqueued = operations[0];
     assert.ok(enqueued && enqueued.operation === 'enqueue');
-    assert.equal(fixture.controller.snapshot().queuedOrigins?.[enqueued.request.messageId]?.view, 'queue');
 
     const queued = message === 'Why did this run stop?';
     const accepted = queued ? undefined : acceptInServer(fixture.server, fixture.id, enqueued);
