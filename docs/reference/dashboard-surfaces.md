@@ -669,11 +669,13 @@ origin show no screen claim. An unknown queued send reads back
 before a later send. Absent sends recover with the read revision and failed readbacks remain unknown.
 When the earlier message is present and the text, message attachments and spreadsheet identities
 match, the notice keeps the draft for a deliberate repeat, including after a run or approval mode
-change. Spreadsheets are saved to the library. Attached files upload when Send is pressed, never in
-the background. A file whose read fails with `NotFoundError` is left out, and the request carries
+change. A chat read that shows the earlier message clears the unchanged draft and the notice, so the
+same text sent later is a new message. Spreadsheets are saved to the library. Attached files upload
+when Send is pressed, never in the background. A file whose read fails with `NotFoundError` is left out, and the request carries
 `attachmentsLeftOut: true` without a name. Chromium gives the same error for a file in a folder that
-cannot be opened, so that file is left out too. Any other read failure or a refusal stops the send with
-one line. The mark is stored in the accepted turn. File reads, new PDF starts and replay ignore
+cannot be opened, so that file is left out too. A tile that shows a problem when Send is pressed
+is left out with the same mark and stays until the message is sent. Any other read failure or a
+refusal stops the send with one line. The mark is stored in the accepted turn. File reads, new PDF starts and replay ignore
 files from messages before the latest marked one. A message with attachments or the mark supersedes
 an open proposal and cannot approve, include skipped rows, confirm a worksheet check or retry a chain.
 A later Retry cannot reuse an approval from before that message. An unknown send keeps its uploaded copies and its

@@ -82,6 +82,29 @@ it('names the problem of a refused file on its tile and lets it be removed', asy
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Remove attachment notes.exe"]')?.click());
   expect(host.querySelector('.hub-file')).toBeNull();
 });
+it('leaves a refused file out quietly and keeps its tile until the message went', async () => {
+  const host = document.body.appendChild(document.createElement('div')), marks: unknown[] = [];
+  let goes = false;
+  mounted = createRoot(host);
+  await act(async () => mounted?.render(createElement(TooltipProvider, null, createElement(ComposerInput, { draft: { initialText: 'yes' },
+    onAttachFile: async () => { throw new Error(ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_UNSUPPORTED); },
+    onSend: async value => {
+      marks.push([value.text, value.fileLeftOut]);
+      return goes;
+    } }))));
+  const input = host.querySelector<HTMLInputElement>('input[type="file"]');
+  Object.defineProperty(input, 'files', { value: [new File(['x'], 'notes.exe')] });
+  await act(async () => { input?.dispatchEvent(new Event('change', { bubbles: true })); });
+  const send = () => act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')?.click());
+  await send();
+  expect(marks).toEqual([['yes', true]]);
+  expect(host.querySelectorAll('.hub-file')).toHaveLength(1);
+  goes = true;
+  await send();
+  expect(marks).toEqual([['yes', true], ['yes', true]]);
+  expect(host.querySelector('.hub-file')).toBeNull();
+  expect(host.querySelector('textarea')?.value).toBe('');
+});
 const button = (host: HTMLElement, name: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
 async function open(trigger: HTMLButtonElement) {
   await act(async () => { trigger.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })); trigger.click(); });

@@ -6,7 +6,7 @@ import { Skeleton, InputGroup, InputGroupTextarea, InputGroupAddon, InputGroupBu
   DropdownMenuRadioItem, DropdownMenuSeparator } from '../../ds/ui.js';
 import {
   ASSISTANT_APPROVALS, ASSISTANT_MODEL, composerEnterAction, useAttachments, useComposer, useFullAccessAllowed, usePickedModel,
-  type ComposerMenu, type ComposerValue, type ComposerDraftPort,
+  type ComposerMenu, type ComposerSend, type ComposerDraftPort,
 } from './composer-model.js';
 import { readAssistantAttachment, type AssistantPorts, type UnsentFile } from './assistant-panel-model.js';
 import { useAssistantModelChoice } from './assistant-approval-model.js';
@@ -50,14 +50,14 @@ const NO_SUBMISSION: ComposerSubmitControls = {};
 const sendHeld = ({ sending, sendDisabled }: ComposerSubmitControls) => sending === true || sendDisabled === true;
 
 type ComposerInputProps = Pick<AssistantPorts, 'onAttachFile'> & {
-  onSend: (value: ComposerValue) => Promise<boolean>; disabled?: boolean; autoFocus?: boolean; preview?: boolean;
+  onSend: ComposerSend; disabled?: boolean; autoFocus?: boolean; preview?: boolean;
   draft?: ComposerDraftControls; model?: ComposerModelControls; submission?: ComposerSubmitControls;
   children?: (approvalMode: AssistantApprovalMode) => ReactNode;
 };
 
 type QueuedEditorProps = {
   edit: QueueEdit; disabled: boolean; children: ReactNode;
-  onEdit: (text: string) => void; onSend: (value: ComposerValue) => Promise<boolean>; onCancel: () => void;
+  onEdit: (text: string) => void; onSend: ComposerSend; onCancel: () => void;
 };
 const settlesAtOnce = () => false;
 const leftQueue = (files: readonly string[]) => files.length === 0
@@ -134,8 +134,7 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, previ
   const blocked = disabled || sendHeld(submission) || attaching || picked !== undefined;
   const send = () => {
     if (blocked || empty) return;
-    dropFailed();
-    void composer.send();
+    void composer.send(dropFailed);
   };
   const setText = (next: string) => { composer.setText(next); onEdit?.(next); };
   const menu = (kind: ComposerMenu, label: string, trigger: ReactNode, children: ReactNode) => <DropdownMenu open={composer.menu === kind} onOpenChange={open => {

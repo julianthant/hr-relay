@@ -89,6 +89,15 @@ describe('assistant attachments', () => {
     return attached;
   }
 
+  it('marks a message whose refused file never became an attachment', async () => {
+    const { client, staged, requests } = recordingClient(async name => stagedResult(name, 8));
+    await mountServed(client);
+    await act(async () => { expect(await model.send({ ...sendValue('yes', []), fileLeftOut: true })).toBe(true); });
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    expect(staged).toEqual([]);
+    expect(requests[0]).toMatchObject({ message: 'yes', attachmentsLeftOut: true });
+  });
+
   it('uploads a PDF only when Send is pressed and names the uploaded id in the request', async () => {
     const ids: string[] = [];
     const { client, staged, requests } = recordingClient(async name => {
@@ -419,6 +428,21 @@ it('never sends a message twice when its reply was lost after a file was left ou
     expect(uploaded).toEqual([]);
     expect(sent).toHaveLength(1);
     expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
+  } finally {
+    await act(async () => root?.unmount());
+    root = undefined;
+    server.close();
+  }
+});
+
+it('marks a queued message whose refused file never became an attachment', async () => {
+  const { server, sent } = await mountUnknownDelivery();
+  const dropFailed = vi.fn();
+  try {
+    await act(async () => { await composer.send(dropFailed); });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ request: { message: 'yes', attachmentsLeftOut: true } });
+    expect(dropFailed).toHaveBeenCalledTimes(1);
   } finally {
     await act(async () => root?.unmount());
     root = undefined;

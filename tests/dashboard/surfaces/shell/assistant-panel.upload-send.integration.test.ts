@@ -247,3 +247,18 @@ it('stops a running reply while files upload', async () => {
   expect(panel.queued).not.toHaveBeenCalled();
   await release();
 });
+
+it('says that a reply is stopping until it ends, and takes that back when Stop fails', async () => {
+  const gate = Promise.withResolvers<undefined>();
+  const panel = await mountPanel(async name => staged(name), async () => undefined, ACTIVE, []);
+  const line = () => panel.host.querySelector('.hub-typing')?.textContent;
+  await type(panel.host, '');
+  expect(line()).toBe('Preparing a reply…');
+  panel.stopTurn.mockReturnValueOnce(gate.promise);
+  await panel.press('Stop reply');
+  expect(line()).toBe('Stopping…');
+  await act(async () => { gate.reject(new AssistantTurnDeliveryUnknown()); });
+  expect(line()).toBe('Preparing a reply…');
+  await panel.press('Stop reply');
+  expect(line()).toBe('Stopping…');
+});

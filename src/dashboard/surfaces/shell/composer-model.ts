@@ -14,7 +14,8 @@ export const ASSISTANT_APPROVALS = {
 } satisfies Record<AssistantApprovalMode, { label: string; description: string }>;
 export type ComposerMenu = 'attach' | 'approval' | 'model' | 'voice';
 export interface ComposerValue { readonly text: string; readonly files: readonly AssistantFile[]; readonly model: string; readonly effort: string; readonly approvalMode: AssistantApprovalMode;
-  readonly worksheet?: AssistantWorksheetScope }
+  readonly worksheet?: AssistantWorksheetScope; readonly fileLeftOut?: true }
+export type ComposerSend = (value: ComposerValue, onReceived?: () => void) => Promise<boolean>;
 export interface ComposerDraft { readonly text: string; readonly files: readonly AssistantFile[] }
 export interface ComposerDraftPort {
   read(): ComposerDraft;
@@ -28,7 +29,7 @@ export function composerEnterAction(shortcut: PersonPreferences['sendShortcut'],
   if (shortcut === 'enter') return modified ? 'new-line' : 'send';
   return modified ? 'send' : 'native';
 }
-type Submitted = readonly [version: number, text: string, files: readonly AssistantFile[]];
+type Submitted = readonly [version: number, text: string, files: readonly AssistantFile[], dropFailed: (() => void) | undefined];
 
 function useComposerPopup(menu: ComposerMenu | null) {
   const popup = useRef<HTMLDivElement>(null);
@@ -65,7 +66,10 @@ function useSettlement(settlementKey: string | undefined, { text, files }: Compo
     if (settled.current === settlementKey) return;
     settled.current = settlementKey;
     const sent = submitted.current; submitted.current = undefined;
-    if (sent?.[0] === draftVersion.current && sent[1] === text && sent[2] === files) clear();
+    if (sent?.[0] === draftVersion.current && sent[1] === text && sent[2] === files) {
+      clear();
+      sent[3]?.();
+    }
   }, [settlementKey, text, files, draftVersion, clear]);
   return submitted;
 }
@@ -92,7 +96,7 @@ export function useFullAccessAllowed(): boolean {
 }
 
 type ComposerInput = {
-  settlementKey?: string; awaitsReply?: (text: string) => boolean; onSend: (value: ComposerValue) => Promise<boolean>;
+  settlementKey?: string; awaitsReply?: (text: string) => boolean; onSend: ComposerSend;
   initialText?: string; initialApproval?: AssistantApprovalMode; draft?: ComposerDraftPort; fullAccessAllowed?: boolean;
 };
 
@@ -116,16 +120,25 @@ export function useComposer({ onSend, draft, initialText = '', initialApproval =
   const sending = useRef(false);
   const clear = useCallback(() => { setText(''); setFiles([]); setMenu(null); }, []);
   const submitted = useSettlement(settlementKey, { text, files }, draftVersion, clear);
-  async function send() {
+  async function send(dropFailed?: () => void) {
     if (!text.trim() || sending.current) return;
     sending.current = true;
     const version = draftVersion.current;
     const retained = draft?.read(), worksheet = worksheetCapture.read()?.scope;
-    submitted.current = awaitsReply(text) ? [version, text, files] : undefined;
+    submitted.current = awaitsReply(text) ? [version, text, files, dropFailed] : undefined;
+    const emptyClosedDraft = () => { if (!mounted.current && draft !== undefined && draft.read() === retained) draft.retain({ text: '', files: [] }); };
+    const received = () => {
+      emptyClosedDraft();
+      if (version !== draftVersion.current) return;
+      clear();
+      dropFailed?.();
+    };
     try {
-      if (await onSend({ text, files, model: ASSISTANT_MODEL, effort, approvalMode, ...(worksheet === undefined ? {} : { worksheet }) })) {
+      if (await onSend({ text, files, model: ASSISTANT_MODEL, effort, approvalMode,
+        ...(worksheet === undefined ? {} : { worksheet }), ...(dropFailed && { fileLeftOut: true as const }) }, received)) {
         submitted.current = undefined;
-        if (!mounted.current && draft !== undefined && draft.read() === retained) draft.retain({ text: '', files: [] });
+        emptyClosedDraft();
+        dropFailed?.();
         if (version === draftVersion.current) { setText(''); setMenu(null); }
         if (files.length) setFiles(current => current.filter(file => !files.some(sent => sent.id === file.id)));
       }
@@ -162,5 +175,7 @@ export function useAttachments(composer: Composer, load: (file: File) => Promise
     catch (cause) { show({ id, source, problem: fileProblem(cause) }); }
     finally { composer.textarea.current?.focus(); }
   }
-  return { pending, attaching: pending.some(file => file.problem === undefined), attach, drop, dropFailed: () => setPending(files => files.filter(file => file.problem === undefined)) };
+  const failed = pending.filter(file => file.problem !== undefined);
+  return { pending, attaching: failed.length < pending.length, attach, drop,
+    dropFailed: failed.length === 0 ? undefined : () => setPending(files => files.filter(file => !failed.includes(file))) };
 }

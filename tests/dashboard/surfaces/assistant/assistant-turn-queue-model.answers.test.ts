@@ -239,3 +239,103 @@ it('refuses the message sent after its files were read again when the earlier on
     server.close();
   }
 });
+
+async function loseYes() {
+  Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
+  const server = assistantHistoryServer();
+  const now = server.now();
+  const storage = assistantM1HistoryFixture({ now, acceptedAt: now, profileId: server.profileId }, server.database);
+  const sent: Enqueue[] = [];
+  const reads = { failing: false };
+  const client = answerClient(server, sent, () => reads.failing);
+  const history = await createAssistantHistory(client, { getItem: () => null, removeItem() {} }, server.profileId, new AbortController().signal);
+  const id = history.chats.selectedId?.();
+  assert.ok(id);
+  storeProposal(storage, storage.input(id), 'Start one dry run');
+  const controller = createAssistantController(client, { authority: 'selected' }, historyFor(history, id));
+  const conversationPort = { initial: () => ({ id, title: 'Chat', files: [] }) };
+  const shown: { composer?: ReturnType<typeof useComposer>; error?: string | null } = {};
+  function Harness() {
+    const served = useAssistantController(client, server.profileId, { readModels: false, shellMounted: false });
+    const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
+    const panel = useAssistantPanel({ conversationPort, ports: {}, served: { ...served, state, queue: controller } });
+    shown.composer = useComposer({ initialText: 'yes', onSend: panel.send });
+    shown.error = panel.error;
+    return null;
+  }
+  const root = createRoot(document.createElement('div'));
+  await act(async () => root.render(createElement(Harness)));
+  const read = () => act(async () => { await controller.followQueue(new AbortController().signal); });
+  const composer = () => shown.composer ?? assert.fail();
+  await read();
+  reads.failing = true;
+  await act(async () => { await composer().send(); });
+  assert.equal(shown.error, ASSISTANT_UNKNOWN_NOTICE);
+  assert.equal(composer().text, 'yes');
+  const lost = sent[0] ?? assert.fail();
+  const next = storeProposal(storage, { ...storage.input(id, 'yes'), messageId: lost.request.messageId, queued: true }, 'Start two dry runs');
+  reads.failing = false;
+  const close = async () => {
+    await act(async () => root.unmount());
+    controller.retire();
+    server.close();
+  };
+  return { server, storage, sent, lost, next, id, now, read, composer, error: () => shown.error, controller, close };
+}
+
+it('clears a yes whose reply was lost once the chat shows it, and takes a later yes as a new message', async () => {
+  const { server, storage, sent, lost, next, id, now, read, composer, error, controller, close } = await loseYes();
+  try {
+    await read();
+    assert.equal(controller.snapshot().messages.at(-1)?.text, 'Start two dry runs');
+    assert.equal(composer().text, '');
+    assert.equal(error(), null);
+    assert.equal(sent.length, 1);
+    await act(async () => composer().setText('yes'));
+    await act(async () => { await composer().send(); });
+    assert.equal(error(), null);
+    assert.equal(composer().text, '');
+    assert.equal(sent.length, 2);
+    const later = sent[1] ?? assert.fail();
+    assert.notEqual(later.request.messageId, lost.request.messageId);
+    assert.equal(later.request.expectedRevision, storage.revision(id));
+    const head = server.repository.queueHead(id, now);
+    assert.equal(head?.request.messageId, later.request.messageId);
+    assert.equal(head?.mayAnswer, true);
+    assert.equal(storage.proposals().open(id)?.snapshot.id, next);
+  } finally {
+    await close();
+  }
+});
+
+it('never lets the lost yes answer the proposal that came after it', async () => {
+  const { server, storage, sent, next, id, now, composer, error, close } = await loseYes();
+  try {
+    await act(async () => { await composer().send(); });
+    assert.equal(composer().text, '');
+    assert.equal(error(), null);
+    assert.equal(sent.length, 1);
+    assert.deepEqual(server.repository.queueView(id, now)?.items, []);
+    assert.equal(storage.proposals().open(id)?.snapshot.id, next);
+  } finally {
+    await close();
+  }
+});
+
+it('keeps a text and a file changed after the unclear send when the chat shows the message', async () => {
+  const { sent, read, composer, error, close } = await loseYes();
+  const file: AssistantFile = { id: 'later', name: 'later.pdf', status: 'Attached' };
+  try {
+    await act(async () => {
+      composer().setText('Also the second person');
+      composer().setFiles([file]);
+    });
+    await read();
+    assert.equal(composer().text, 'Also the second person');
+    assert.deepEqual(composer().files, [file]);
+    assert.equal(error(), null);
+    assert.equal(sent.length, 1);
+  } finally {
+    await close();
+  }
+});

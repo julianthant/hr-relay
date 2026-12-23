@@ -21,7 +21,7 @@ function attachmentType(name: string): { mediaType: AssistantAttachmentMediaType
 const uploads = new WeakMap<File, string | null>();
 const RELEASING_REFUSALS: ReadonlySet<string> = new Set(['ASSISTANT_ATTACHMENT_UNAVAILABLE', 'ASSISTANT_EARLIER_MESSAGE_RECEIVED']);
 export const attachedSources = (files: readonly AssistantFile[]) => files.flatMap(({ stage }) => stage?.state === 'ready' ? [stage.source] : []);
-export const leftOutMark = ({ gone }: AssistantUpload) => gone.length === 0 ? {} : { attachmentsLeftOut: true as const };
+export const leftOutMark = ({ gone }: AssistantUpload, { fileLeftOut }: ComposerValue) => gone.length === 0 && fileLeftOut !== true ? {} : { attachmentsLeftOut: true as const };
 
 export function checkAttachmentType(file: File | undefined): void {
   if (file === undefined || SPREADSHEET_NAME.test(file.name)) return;
@@ -75,15 +75,15 @@ export async function uploadFiles(files: readonly AssistantFile[], served: Serve
   return { staged, sent, gone };
 }
 
-type SendRevisions = Readonly<{ revision: number | undefined; checked: CheckedQueue }>;
+type SendTracking = Readonly<{ revision: number | undefined; checked: CheckedQueue; onReceived: () => void }>;
 type EnqueueOutcome = { readonly state: 'queued' | 'recalled' } | { readonly state: 'expired'; readonly cause: Error };
-export async function enqueueUpload(queue: AssistantSendQueue, value: ComposerValue, upload: AssistantUpload, revisions: SendRevisions): Promise<EnqueueOutcome> {
+export async function enqueueUpload(queue: AssistantSendQueue, value: ComposerValue, upload: AssistantUpload, tracking: SendTracking): Promise<EnqueueOutcome> {
   const spreadsheets = value.files.filter(file => file.workbook !== undefined).map(file => file.id);
   const filesRecalled = upload.gone.some(source => uploads.get(source) === null);
   for (const source of upload.gone) uploads.set(source, null);
   try {
     await queue.enqueue(value.text, value.approvalMode, upload.staged,
-      { ...revisions, spreadsheets, worksheet: value.worksheet, ...leftOutMark(upload), ...(filesRecalled && { filesRecalled }) });
+      { ...tracking, spreadsheets, worksheet: value.worksheet, ...leftOutMark(upload, value), ...(filesRecalled && { filesRecalled }) });
   } catch (error) {
     const recalled = error instanceof AssistantFilesRecalled;
     const refusal = catalogedError(error), code = refusal?.code;

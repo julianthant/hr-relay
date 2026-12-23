@@ -45,7 +45,7 @@ function activityOf(state: Served['state']): 'waiting' | 'failed' | 'settled' {
 function stopReply({ queue, state: { turnQueue } }: Served, model: Model): (() => void) | undefined {
   const activeId = turnQueue?.activeId;
   if (queue === undefined || activeId == null) return undefined;
-  return () => { void model.stopTurn(() => queue.stopTurn(activeId)); };
+  return () => { void model.stopTurn(activeId, () => queue.stopTurn(activeId)); };
 }
 
 function panelNotice(served: Served, loading: boolean, context: Parameters<typeof chatNotice>[1]) {
@@ -69,6 +69,10 @@ function queueCard({ queue }: Served, model: Model, { waiting, begin }: ReturnTy
     });
   }} />;
 }
+
+const waitingReply = ({ stoppingId }: Model, { state: { turnQueue } }: Served) => <AssistantReply>
+  <div className="hub-typing" role="status">{stoppingId !== undefined && stoppingId === turnQueue?.activeId ? 'Stopping…' : 'Preparing a reply…'}</div>
+</AssistantReply>;
 
 const returnToRun = (onReturn: (() => void) | undefined) => onReturn && <div className="mx-4 mb-2 flex items-center justify-between gap-3">
   <span role="status" className="hub-caption">Your run is kept.</span><Button size="sm" onClick={onReturn}>Back to run</Button>
@@ -106,10 +110,10 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   const sessions = useMemo(() => new Map(state.sessions?.map(view => [view.runId, view])), [state.sessions]);
   useEffect(() => { assistantActivity.report(phase); }, [phase]);
   const awaitsReply = (text: string) => queue === undefined || assistantSetupCommand(text) !== undefined;
-  const onSend = async (value: ComposerValue) => {
+  const onSend = async (value: ComposerValue, onReceived?: () => void) => {
     if (served.readOnlyReason !== undefined || model.refuseAttachments(value)) return false;
     onSendMessage?.();
-    return await model.send(value) && !awaitsReply(value.text);
+    return await model.send(value, onReceived) && !awaitsReply(value.text);
   };
   const queueEdit = useQueueEdit(conversation.id, queued, {
     save: (messageId, message) => queue === undefined ? Promise.resolve(false) : model.changeQueue(() => queue.editQueued(messageId, message)), send: onSend });
@@ -134,7 +138,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
     {changedFiles.length > 0 && <ul className="hub-files" aria-label="Spreadsheets">
       {changedFiles.map(({ id, name, status }) => <FileTile key={id} name={name} preview={{ detail: `${status} spreadsheet` }} />)}
     </ul>}
-    {waiting && <AssistantReply><div className="hub-typing" role="status">Preparing a reply…</div></AssistantReply>}
+    {waiting && waitingReply(model, served)}
   </>;
   const shownThread = () => {
     if (loading) return <TranscriptSkeleton />;

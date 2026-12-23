@@ -7,6 +7,7 @@ import { createDashboardClient } from '../../../../src/dashboard/client/index.js
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import type { AssistantMessage } from '../../../../src/dashboard/surfaces/assistant/assistant-model.js';
+import { AssistantTurnDeliveryUnknown } from '../../../../src/dashboard/surfaces/assistant/assistant-turn-queue-model.js';
 import type { ComposerDraftPort } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
 import { createHubAssistantSession } from '../../../../src/dashboard/surfaces/shell/hub-assistant-model.js';
 import { createSpreadsheetWiringAdapter } from '../../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
@@ -32,7 +33,9 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-async function mountPanel(initialText: string, enqueue: () => Promise<void>, draft?: ComposerDraftPort) {
+type Enqueue = NonNullable<ReturnType<typeof useAssistantController>['queue']>['enqueue'];
+
+async function mountPanel(initialText: string, enqueue: Enqueue, draft?: ComposerDraftPort) {
   const toast = vi.fn(() => 'toast');
   function Harness({ messages }: { messages: readonly AssistantMessage[] }) {
     const served = useAssistantController(client, 'profile', { shellMounted: false, toast });
@@ -110,6 +113,23 @@ it('clears the retained draft when a queued send succeeds after unmount', async 
   const remounted = await mountPanel('Check again', enqueue, draft);
   assert.equal(remounted.text(), '');
   assert.equal(other.read().text, 'Other draft');
+  assert.equal(enqueue.mock.calls.length, 1);
+});
+
+it('clears the retained draft of a closed chat when its unclear message turns out to be received', async () => {
+  const { draft, other } = sessionDraft();
+  const enqueue = vi.fn<Enqueue>(async () => { throw new AssistantTurnDeliveryUnknown(); });
+  const panel = await mountPanel('Check again', enqueue, draft);
+  await panel.send();
+  assert.equal(panel.text(), 'Check again');
+  await unmountPanel();
+  assert.equal(draft.read().text, 'Check again');
+  const context = enqueue.mock.calls[0]?.[3] ?? assert.fail();
+  await act(async () => context.onReceived?.());
+  assert.equal(draft.read().text, '');
+  assert.equal(other.read().text, 'Other draft');
+  const reopened = await mountPanel('', enqueue, draft);
+  assert.equal(reopened.text(), '');
   assert.equal(enqueue.mock.calls.length, 1);
 });
 

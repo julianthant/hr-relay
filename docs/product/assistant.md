@@ -6,7 +6,7 @@ The Assistant answers questions about the dashboard, runs, people, notifications
 and can propose work. It is a tool-calling agent over the same ChatGPT account that reads scanned forms. It reads
 through the same query owners the dashboard uses.
 
-![The Assistant panel open over the dashboard with the everyday seed scenario. A saved chat first answers who on the Work Study roster is pending review, with a link to the workbook. It then proposes a Separations dry run for one made-up person, says it stops before the commit and waits for my yes. The message box shows the permission mode, Ask before every action, and the model.](../images/screen-assistant.png)
+![The Assistant panel open over the dashboard with the everyday seed scenario. A saved chat first answers who on the Work Study roster is pending review, with a link to the workbook. It then proposes a Separations dry run for one made-up person, says it saves nothing and waits for my yes. The message box shows the permission mode, Ask before every action, and the model.](../images/screen-assistant.png)
 
 The example uses sample data from `npm run dashboard -- --seeded`.
 
@@ -82,7 +82,8 @@ attachments and spreadsheet files match, even after a run or approval change, Re
 message as sent, clears the draft and sends nothing twice. Spreadsheets are
 saved to the library and never become message attachments. Attaching a file checks only its type
 and size. Send uploads the files, then sends the message. A file that is gone at Send is left out
-without a notice, and the sent message lists only the files that went. The send carries a mark
+without a notice, and the sent message lists only the files that went. A file whose tile shows a problem
+is left out the same way. The send carries a mark
 that a file was left out, without its name, and the model never sees the mark. From that message on, the Assistant
 reads only files sent with it or after it, and a new start never takes an earlier PDF instead.
 If I attach a file or a file is left out, my message closes any open proposal. It cannot confirm a

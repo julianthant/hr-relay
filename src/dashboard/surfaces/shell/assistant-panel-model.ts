@@ -1,4 +1,4 @@
-import { assistantSetupCommand } from '../assistant/assistant-model.js';
+import { ASSISTANT_UNKNOWN_NOTICE, assistantSetupCommand } from '../assistant/assistant-model.js';
 import type { useAssistantController } from "../assistant/assistant-controller-model.js";
 import { useEffect, useRef, useState } from 'react';
 import { useTranscript } from './assistant-scroll-model.js';
@@ -47,14 +47,15 @@ const SOLVED_BY_SEND: ReadonlySet<string | undefined> = new Set(['ASSISTANT_CONV
 
 export type UnsentFile = FileProblem & { readonly id: string };
 type SendProgress = { requested: boolean; dispatched: boolean };
-type SendRound = Readonly<{ value: ComposerValue; conversation: AssistantConversation; served: Served; ports: AssistantPorts; isCurrent: () => boolean; progress: SendProgress }>;
+type SendRound = Readonly<{ value: ComposerValue; conversation: AssistantConversation; served: Served; ports: AssistantPorts;
+  isCurrent: () => boolean; progress: SendProgress; onReceived: () => void }>;
 
-async function sendQueued(queue: AssistantSendQueue, { value, served, isCurrent, progress }: SendRound, first: AssistantUpload, revision: number | undefined): Promise<AssistantUpload> {
-  const revisions = { revision, checked: {} };
+async function sendQueued(queue: AssistantSendQueue, { value, served, isCurrent, progress, onReceived }: SendRound, first: AssistantUpload, revision: number | undefined): Promise<AssistantUpload> {
+  const tracking = { revision, checked: {}, onReceived };
   let upload = first;
   let expired: Error | undefined;
   for (;;) {
-    const outcome = await enqueueUpload(queue, value, upload, revisions);
+    const outcome = await enqueueUpload(queue, value, upload, tracking);
     if (outcome.state === 'queued') return upload;
     if (expired !== undefined) throw expired;
     if (outcome.state === 'expired') expired = outcome.cause;
@@ -81,7 +82,7 @@ async function sendWork(round: SendRound): Promise<AssistantConversation> {
   if (served.state.turnQueue?.activeId != null || (served.state.turnQueue?.items.length ?? 0) > 0) throw new Error(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_BUSY);
   served.onAction({ type: 'edit', value: value.text });
   served.onAction({ type: 'send', approvalMode: value.approvalMode, attachments: upload.sent.map(({ id, name }) => ({ id, name })), staged: upload.staged,
-    ...(value.worksheet === undefined ? {} : { worksheet: value.worksheet }), ...leftOutMark(upload) });
+    ...(value.worksheet === undefined ? {} : { worksheet: value.worksheet }), ...leftOutMark(upload, value) });
   releaseUploads(value.files);
   progress.dispatched = true;
   return next(upload);
@@ -135,6 +136,7 @@ function reportSend({ failure, progress, shown, current }: SendResult, { notSent
 export function useAssistantPanel({ conversationPort, ports, served }: { served: Served; conversationPort: AssistantConversationPort; ports: AssistantPorts }) {
   const { conversation, setConversation, error, setError, busy, unsentFile, setUnsentFile, generation, perform } = usePanelWork(conversationPort);
   const scrolling = useTranscript();
+  const [stoppingId, setStoppingId] = useState<string>();
   const currentAuthority = useRef(served.authorityKey); currentAuthority.current = served.authorityKey;
   const notSent = (description?: string) => { served.toast?.({ tone: 'warning', title: 'Message not sent', description }); };
   function refuseAttachments(value: Pick<ComposerValue, 'text' | 'files'>) {
@@ -148,20 +150,31 @@ export function useAssistantPanel({ conversationPort, ports, served }: { served:
     const attached = await ports.onAttachFile?.(file) ?? null;
     return attached === null || file === undefined ? attached : { ...attached, stage: attachedStage(file), preview: await filePreview(file) };
   }
-  async function send(value: ComposerValue) {
+  async function send(value: ComposerValue, onReceived?: () => void) {
     if (refuseAttachments(value)) return false;
     const identity = generation.current, authority = currentAuthority.current;
     const progress = { requested: false, dispatched: false };
     const isShown = () => identity === generation.current;
     const isCurrent = () => isShown() && authority === currentAuthority.current;
+    const received = () => {
+      releaseUploads(value.files);
+      if (isShown()) setError(shown => shown === ASSISTANT_UNKNOWN_NOTICE ? null : shown);
+      onReceived?.();
+    };
     const failures: unknown[] = [];
-    await perform(() => sendWork({ value, conversation, served, ports, isCurrent, progress }), cause => { failures.push(cause); });
+    await perform(() => sendWork({ value, conversation, served, ports, isCurrent, progress, onReceived: received }), cause => { failures.push(cause); });
     reportSend({ failure: failures[0], progress, shown: isShown(), current: isCurrent() }, { notSent, setError, setUnsentFile });
     return progress.dispatched;
   }
   const changeQueue = (work: () => Promise<void>) => perform(async () => { await work(); return conversation; });
-  return { conversation, error, busy, unsentFile, refuseAttachments, attachFile, ...scrolling, send, changeQueue,
-    stopTurn: (stop: () => Promise<void>) => runStop(stop, generation, setError),
+  return { conversation, error, busy, unsentFile, stoppingId, refuseAttachments, attachFile, ...scrolling, send, changeQueue,
+    stopTurn: (activeId: string, stop: () => Promise<void>) => {
+      setStoppingId(activeId);
+      return runStop(stop, generation, sentence => {
+        setStoppingId(undefined);
+        setError(sentence);
+      });
+    },
     newChat: () => { generation.current += 1; setConversation({ id: crypto.randomUUID(), title: 'New chat', files: [] }); },
   };
 }
