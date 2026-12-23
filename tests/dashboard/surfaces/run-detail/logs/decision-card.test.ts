@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, it } from "vitest";
+import { afterEach, describe, it, vi } from "vitest";
 import { TooltipProvider } from "../../../../../src/dashboard/ds/ui.js";
 import { DecisionCard } from "../../../../../src/dashboard/surfaces/run-detail/logs/decision-card.js";
 import { LogDecisionBlock } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-decision.js";
@@ -36,6 +36,25 @@ describe("the answer's state at its question", () => {
     await act(async () => root!.render(createElement(TooltipProvider, null, createElement(LogDecisionBlock, { decision: exampleDecision("review-identity"), command }))));
     const notice = host.querySelector(`form [role="${role}"]`);
     assert.equal(notice?.textContent, text);
+  });
+
+  it("brings a refusal into view once, when it arrives", async () => {
+    const seen: unknown[] = [];
+    const scroll = vi.fn((options: unknown) => { seen.push(options); });
+    Reflect.set(Element.prototype, "scrollIntoView", scroll);
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    const show = (command: LogDecisionCommand, key = "first") => act(async () => root!.render(
+      createElement(TooltipProvider, null, createElement(LogDecisionBlock, { key, decision: exampleDecision("review-identity"), command }))));
+    await show({ state: "pending" });
+    assert.deepEqual(seen, []);
+    await show({ state: "refused", feedback: "Refused." });
+    await show({ state: "refused", feedback: "Refused." });
+    assert.deepEqual(seen, [{ block: "nearest" }]);
+    await show({ state: "refused", feedback: "Refused." }, "reopened");
+    assert.equal(seen.length, 1);
+    assert.equal(document.activeElement, document.body);
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   });
 });
 

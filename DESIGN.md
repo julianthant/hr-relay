@@ -506,7 +506,7 @@ Every manual choice or input is one `DecisionCard` (`surfaces/run-detail/logs/de
 - An unconfirmed write (parked, or uncertain after a restart) asks "Did the <record> save in <system>?". The note says what did not confirm and where to check. The dropdown offers "Saved in <system>" (preselected; with a number input when that system issues one) and "Not saved, <what Relay does next>".
 - An Emergency Contact batch is one parent run for the PDF plus one member run per person, each with its own log. The queue row is titled with the PDF file name ("Scan_0412.pdf") and shows the standard member list with each person's status; there is no summary line. A failed member’s Logs body shows the failure and Retry. A rejected value adds the fix-and-retry input. The parent log reads the document, records the approval and lists the records handed to members.
 - A cancel in progress is one line with a loading icon. It has no actions.
-- A refused answer is one `FailureNotice` line under the buttons of its own card; Pending and "Not confirmed yet." stand beside them. When that question is gone, the refusal is a toast with the same sentence. The transcript does not change.
+- A refused answer is one `FailureNotice` line under the buttons of its own card, brought into view once when it arrives; Pending and "Not confirmed yet." stand beside them. When that question is gone, the refusal is a toast with the same sentence. The transcript does not change.
 - Buttons are standard size: Confirm, then Cancel run. Cancel run is secondary, never ghost text.
 - No left rails, tinted bands, status pills inside the step, icon plus bold title plus grey subtitle, or helper paragraphs.
 

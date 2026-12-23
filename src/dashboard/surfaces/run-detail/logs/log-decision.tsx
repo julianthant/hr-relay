@@ -1,5 +1,5 @@
 import { SkeletonText } from "../../shared/loading/loading.js";
-import { useContext, type ReactNode } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import { Check, ImageOff, RotateCcw } from "lucide-react";
 import { Banner, FailureNotice, Table, THead, TBody, TR, TH, TD, DateInput, Field, Input, Spinner } from "../../../ds/ui.js";
 import type { DecisionOptionWire, RunDecisionWire } from "../../../../models/dashboard/run-decision.js";
@@ -72,15 +72,20 @@ export function CommandNote({ command: { state, feedback, replay }, className }:
     action={replay && <LogActionButton label="Replay exact decision" size="sm" variant="link" icon={compact && <RotateCcw aria-hidden className="size-4" />} onClick={replay} />} />;
 }
 
+const reveal = (node: HTMLDivElement | null): void => { node?.scrollIntoView({ block: "nearest" }); };
+
 function ServedDecision({ decision, served, command, onAnswer, onCancel }: {
   decision: LogDecision; served: RunDecisionWire; command?: LogDecisionCommand; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
   const [choices, option, answer, select, setAnswer] = useServedDraft(served);
+  const [openedRefused] = useState(command?.state === "refused");
   const disabled = onAnswer === undefined;
   const valid = option !== undefined && decisionAnswerValid(option, answer);
   return frame(decision, undefined,
     <DecisionCard title={decision.title} context={decisionContext(decision, served)} state={decision.state} inline={option?.input?.kind === "candidate"}
       confirm={{ none: option === undefined && decision.state === "failed", label: confirmLabel(choices, option), disabled: disabled || !valid,
-        note: command && <CommandNote command={command} className={command.state === "refused" ? "basis-full" : "py-0.5"} /> }}
+        note: command && (command.state === "refused"
+          ? <div ref={openedRefused ? undefined : reveal} className="scroll-mb-12 basis-full"><CommandNote command={command} /></div>
+          : <CommandNote command={command} className="py-0.5" />) }}
       onConfirm={() => { if (option !== undefined && valid) onAnswer?.(option, answer); }} onCancel={onCancel}>
       {decisionBody(decision)}
       {choices.length > 0 && (choices.length > 1 || option === undefined) && served.choiceLabel !== undefined && <DecisionChoice
