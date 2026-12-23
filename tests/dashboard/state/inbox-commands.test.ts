@@ -40,8 +40,10 @@ describe("erasing one row of several people", () => {
     h.setRows([first, second]);
     await h.render();
     const rendered = h.value;
+    const repeated = completed(1, 2);
     await act(async () => {
-      for (const listener of h.listeners) listener(publication(completed(1, 2)));
+      h.setRows([repeated, second]);
+      for (const listener of h.listeners) listener(publication(repeated));
       await rendered.clear(first.notificationId, second.notificationId);
     });
     assert.deepEqual(sent(h), [[[first.notificationId, 1], [second.notificationId, 1]]]);

@@ -143,12 +143,11 @@ it("confirms read and clear from the command replies without requesting the inbo
   await m.greet(READY);
   await m.openBell();
 
-  await act(async () => m.open().click()); await settle();
-  await m.openBell();
+  await act(async () => m.readAll().click()); await settle();
   assert.equal(m.unread(), false);
   await act(async () => m.control("Erase").click()); await settle();
   assert.deepEqual(m.listed(), []);
-  assert.deepEqual(m.commands, ["notification-read", "notification-clear"]);
+  assert.deepEqual(m.commands, ["notification-read-all", "notification-clear"]);
   assert(!m.requested.includes("/api/v1/notifications"));
   assert.doesNotMatch(m.notice(), /could not|replaced|pending/iu);
 });
@@ -254,7 +253,7 @@ it("keeps served clears off when a resumed stream is live before its status row,
   await m.openBell();
   const clearAll = () => { const found = document.querySelector<HTMLButtonElement>('button[aria-label="Clear all"]'); assert(found, "clear all"); return found; };
   const clearOf = (title: string) => {
-    const rows = [...document.querySelectorAll<HTMLElement>("li.notice-row")].filter(row => row.querySelector(".notice-title")?.textContent === title);
+    const rows = [...document.querySelectorAll<HTMLElement>("li.notice-row")].filter(row => [...row.querySelectorAll(".notice-title, .notice-detail")].some(line => [title, `${title} in Person Lookup`].includes(line.textContent ?? "")));
     const found = rows[0]?.querySelector<HTMLButtonElement>('button[aria-label="Erase"]'); assert(found, title); return found;
   };
   assert.deepEqual([...m.listed()].sort(), ["Resume: nothing was sent", "Served subject"]);

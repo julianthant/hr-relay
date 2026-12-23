@@ -152,7 +152,7 @@ it("shows repeats as one row with a count, and a storage notice with its title l
   const view = await draw({ state: "ready", items: ITEMS, pinned: [] });
   assert.equal(view.row(0).querySelector(".notice-title")?.textContent, "Run failed");
   assert.equal(view.row(0).querySelector(".notice-detail")?.textContent, "EID 10555001 in Person Lookup, 3 times · CRM sign-in failed.");
-  assert(view.row(0).textContent?.startsWith("Unread. "), "the read state is read out first");
+  assert(view.row(0).textContent?.startsWith("Run failed, unread. "), "the read state is read out with the event");
   const storage = view.row(1);
   assert.equal(storage.querySelector(".notice-title")?.textContent, "Storage needs attention");
   assert.equal(storage.querySelector(".notice-detail")?.textContent, "213 times · Relay could not save everything.");
