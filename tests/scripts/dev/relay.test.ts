@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("node:child_process", async original => ({ ...await original<object>(), spawn: mocks.spawn }));
 
 it("gives a queued stop its full drain after readiness and refuses a timeout exit", async () => {
-  const { LAUNCHER_STOP_MS } = await import("../../../src/backend/app/host/stop-limit.js");
+  const { LAUNCHER_STOP_MS } = await import("../../../src/backend/app/bootstrap/stop-limit.js");
   const root = mkdtempSync(join(tmpdir(), "relay-queued-"));
   const directory = join(root, "launcher");
   const signals = new EventEmitter();

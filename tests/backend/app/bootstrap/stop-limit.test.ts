@@ -10,7 +10,7 @@ vi.mock("node:fs", async original => {
 });
 
 it.each(["non-empty file", "directory", "busy file"])("continues startup with a %s at the stop marker", async kind => {
-  const { reportIncompleteStop } = await import("../../../../src/backend/app/host/stop-limit.js");
+  const { reportIncompleteStop } = await import("../../../../src/backend/app/bootstrap/stop-limit.js");
   const folder = mkdtempSync(join(tmpdir(), "relay-stop-"));
   const marker = join(folder, "stop-incomplete");
   const lines: string[] = [];

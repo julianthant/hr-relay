@@ -1,5 +1,5 @@
 import { createInterface } from "node:readline";
-import { INCOMPLETE_STOP_NOTICE, LAUNCHER_STOP_MS, noteIncompleteStop, reportIncompleteStop, STOP_NOTICE_FAILURE, STOP_RECORD_FAILURE } from "../../src/backend/app/host/stop-limit.js";
+import { INCOMPLETE_STOP_NOTICE, LAUNCHER_STOP_MS, noteIncompleteStop, reportIncompleteStop, STOP_NOTICE_FAILURE, STOP_RECORD_FAILURE } from "../../src/backend/app/bootstrap/stop-limit.js";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";

@@ -1,4 +1,4 @@
-import { LAUNCHER_STOP_MS, noteIncompleteStop, reportIncompleteStop } from "../../src/backend/app/host/stop-limit.js";
+import { LAUNCHER_STOP_MS, noteIncompleteStop, reportIncompleteStop } from "../../src/backend/app/bootstrap/stop-limit.js";
 import { runSeededDashboard, type SeededRequest } from "./seeded.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";

@@ -1,8 +1,7 @@
 import { z } from "zod";
-import type { RuntimeIsolation } from "../../../models/config/define-runtime-isolation.js";
 import { TEST_DATA_USAGE } from "../../runs/provenance/test-data-usage.js";
 import type { WorkerLoopReport } from "../../runtime/workers/worker-loop.js";
-import { DashboardFrontendModeSchema } from "../../../models/config/define-runtime-isolation.js";
+import { DashboardFrontendModeSchema, type RuntimeIsolation } from "../../../models/config/define-runtime-isolation.js";
 
 import { ownDashboardUntilShutdown, processShutdownSignals } from "./dashboard-lifetime.js";
 export { DashboardShutdownCompletedWithErrors } from "./dashboard-lifetime.js";
@@ -29,7 +28,6 @@ export interface RebuildRuntimeStart {
   readonly storage?: StorageComposer;
   readonly testData?: TestDataComposer;
   readonly stopSignal?: AbortSignal;
-
   readonly signals?: RuntimeShutdownSignals;
   readonly dashboardReady?: () => void | Promise<void>;
 }

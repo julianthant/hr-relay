@@ -5,8 +5,8 @@ import { acquireRuntimeLifetimeLock, receiveRuntimeLifetimeLock, RuntimeAlreadyR
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from '../../storage/source-closure.js';
 
 import { resolve } from "node:path";
-import type { HostConfigFacts } from "../../../models/config/host-display.js";
-import { assertNoMigratedEnvironmentKeys } from "../../../models/config/secrets.js";
+import { hostConfigFacts, type HostConfigFacts } from "../../../models/config/host-display.js";
+import { assertNoMigratedEnvironmentKeys,hostAwareResolutionEnvironmentAsync } from "../../../models/config/secrets.js";
 import { systemClock } from "../../../rules/time/clock.js";
 import { acquireExclusiveRuntimeAdmission,RuntimeAdmission } from "../../storage/admission/admission.js";
 import { acquireDashboardEntrypointAdmission, acquireEntrypointAdmission } from "../../storage/admission/bootstrap-admission.js";
@@ -15,12 +15,14 @@ import { registerDashboardStopSignal } from "../composition/runtime-composition.
 import { FINISH_SHUTDOWN_BACKUP, hasPendingShutdownBackup, readPendingShutdownBackup, removePendingShutdownBackup, writePendingShutdownBackup } from "../../storage/maintenance/shutdown-backup-launch.js";
 import { RuntimeCustodyUncertainError } from "../../storage/maintenance/startup-person-stores.js";
 import { applicationDataWorkspace, rebuildRuntimeIsolation, runtimeProfile } from "../config/runtime-isolation.js";
-import { WORKER_GRACEFUL_STOP_TIMEOUT_MS, WorkerPoolError } from "../../runtime/workers/worker-pool.js";
+import { probePrimaryDisplayAsync } from "../host/primary-display.js";
 import { dashboardStopCauses, installProcessCrashHandlers } from "./process-crash.js";
 import { ignoreClosedStandardOutputs, onTerminalStop } from "../host/closed-terminal.js";
 
-import { BACKEND_STOP_MS, clearStopMarker, noteIncompleteStop, reportIncompleteStop, SHUTDOWN_BACKUP_WAIT_MS, STOP_TIMEOUT_EXIT } from "../host/stop-limit.js";
-import { hostConfigFactsOnce, backendListening, finishBackup, prepareLayout, validateBundle } from "./startup-maintenance.js";
+import {
+  BACKEND_STOP_MS, clearStopMarker, noteIncompleteStop, reportIncompleteStop, SHUTDOWN_BACKUP_WAIT_MS, STOP_TIMEOUT_EXIT, WORKER_ORPHAN_EXIT_MS, workerExitCustodyUnproved,
+} from "./stop-limit.js";
+import { backendListening, finishBackup, prepareLayout, validateBundle } from "./startup-maintenance.js";
 
 export type SecureEnvironmentEntrypoint = "cli" | "test-target-document-number";
 
@@ -43,15 +45,6 @@ export interface SecureEnvironmentBootstrapDependencies {
   readonly exit?: (code: number) => never;
 }
 
-export const WORKER_ORPHAN_EXIT_MS = WORKER_GRACEFUL_STOP_TIMEOUT_MS;
-
-function workerExitCustodyUnproved(error: unknown, depth = 0): boolean {
-  if (depth > 8 || typeof error !== "object" || error === null) return false;
-  if (error instanceof WorkerPoolError && (error.code === "WORKER_EXIT_UNOBSERVED" || error.code === "WORKER_EXIT_SETTLEMENT_FAILED")) return true;
-  const nested: unknown[] = [...(error instanceof AggregateError ? error.errors as unknown[] : []), ..."cause" in error ? [error.cause] : []];
-  return nested.some(inner => workerExitCustodyUnproved(inner, depth + 1));
-}
-
 export function secureEnvironmentEntrypoint(
   selector: string | undefined,
 ): SecureEnvironmentEntrypoint {
@@ -61,7 +54,7 @@ export function secureEnvironmentEntrypoint(
   );
 }
 
-export { SHUTDOWN_BACKUP_WAIT_MS };
+export { SHUTDOWN_BACKUP_WAIT_MS, WORKER_ORPHAN_EXIT_MS };
 
 export interface ShutdownBackupLockWait {
   readonly acquire: (port: number) => Promise<RuntimeLifetimeLock>;
@@ -97,6 +90,23 @@ export async function completePendingShutdownBackup(deps: Readonly<{ read: () =>
     const remaining = [...record].filter(person => !settled.has(person));
     if (remaining.length === 0) deps.remove(); else deps.write(remaining);
   } catch (error) { if (deps.warn === undefined || hasUnprovedSourceClosure(error)) throw error; deps.warn(error); }
+}
+
+type SettledHostFacts = Readonly<{ facts: HostConfigFacts }> | Readonly<{ error: unknown }>;
+
+function hostConfigFactsOnce(eager: boolean): () => Promise<HostConfigFacts> {
+  let pending: Promise<SettledHostFacts> | undefined;
+  const settle = (): Promise<SettledHostFacts> => {
+    pending ??= hostAwareResolutionEnvironmentAsync(() => probePrimaryDisplayAsync())
+      .then(env => ({ facts: hostConfigFacts(env) }), (error: unknown) => ({ error }));
+    return pending;
+  };
+  if (eager) void settle();
+  return async () => {
+    const settled = await settle();
+    if ("error" in settled) throw settled.error instanceof Error ? settled.error : new Error("host-display-probe-failed", { cause: settled.error });
+    return settled.facts;
+  };
 }
 
 function validateLaunch(selector: string | undefined, entrypointArgs: readonly string[], dependencies: SecureEnvironmentBootstrapDependencies) {
