@@ -10,11 +10,19 @@ import type { ComposerDraftPort, ComposerValue } from './composer-model.js';
 import { ComposerInput } from './composer-input.js';
 import { useAssistantPanel, type AssistantConversationPort, type AssistantFile, type AssistantPorts } from './assistant-panel-model.js';
 import { assistantActivity, focusAssistantPanel } from './assistant-launcher-model.js';
+import { appSymbolSvg } from './app-logo.js';
 import './assistant-panel.css';
 import type { AssistantDataTarget, AssistantModelPreferenceView } from '../../../models/dashboard/assistant.js';
 
 export function AssistantFileChip({ file }: { file: AssistantFile }) {
   return <div className="hub-file-chip"><Paperclip aria-hidden /><span>{file.name}<small>{file.status} spreadsheet</small></span></div>;
+}
+const EMPTY_CHAT_MARK = { __html: appSymbolSvg(72) };
+function EmptyChat() {
+  return <div className="m-auto flex flex-col items-center gap-5 text-center">
+    <span className="flex text-ui-muted opacity-50" dangerouslySetInnerHTML={EMPTY_CHAT_MARK} />
+    <span className="ds-text-display">How can I help?</span>
+  </div>;
 }
 function TranscriptSkeleton() {
   return <div role="status" aria-label="Loading chat" className="hub-transcript-skeleton">
@@ -144,7 +152,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
     const historyFailed = assistantHistoryState(loading, historyNotice) === 'failed';
     return <>
       {historyFailed && <FailureNotice sentence="Couldn't load chat history." action={{ label: 'Reload', onClick: () => window.location.reload() }} />}
-      {!historyFailed && messages.length === 0 && !turnQueue?.items.length ? <div className="hub-empty"><strong>How can I help?</strong></div> : null}
+      {!historyFailed && messages.length === 0 && !turnQueue?.items.length ? <EmptyChat /> : null}
       {messages.map(message => <Fragment key={message.id}>{transcriptMessage(message, sessions, { onOpen, onStop }, served.currentOrigin)}</Fragment>)}
       {conversation.files.filter(file => file.status !== 'Attached').map(file => <AssistantFileChip key={file.id} file={file} />)}
       {progress()}
