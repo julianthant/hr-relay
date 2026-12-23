@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, it } from "vitest";
-import { assertShutdownResourcesClosed } from "../../../../src/backend/storage/maintenance/profile-custody.js";
+import { assertCredentialCopyResourcesClosed, assertLogoutResourcesClosed, assertShutdownResourcesClosed } from "../../../../src/backend/storage/maintenance/profile-custody.js";
 import { CommandResultSchema, WorkerBrowserCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { WORKER_REQUEST_DEADLINE_MS } from "../../../../src/models/run/worker-control.js";
+import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
 import { resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { operatorAuthority } from "../../../../src/backend/app/composition/dashboard/operator-projection.js";
 import { sqliteRunReader } from "../../../support/helpers/canonical-run-reader.js";
@@ -199,7 +200,7 @@ describe("Mark as failed on a waiting save", () => {
     assertEndedUnresolved(harness, intent, events);
   });
 
-  it("lets Relay close while the save waits and after its exact ending, but not between them", async () => {
+  it("lets Relay close while the save waits and after its exact ending, but not before the queued run is paused", async () => {
     const { harness, intent, target, events } = await lostSave();
     const { custody } = harness.database;
     assert.doesNotThrow(() => assertShutdownResourcesClosed(custody.readProfileResourceCustody()));
@@ -247,6 +248,86 @@ function pauseForClose({ clock, database }: Harness) {
   assert.equal(testRunService(database, clock).pause({ commandId: randomUUID(), runId: WRITE_FIXTURE_RUN_ID,
     expectedVersion: queuedRun(database).version, origin: "shutdown" }).state, "applied");
 }
+
+function closeForShutdown({ database }: Pick<Harness, "database">) {
+  assertShutdownResourcesClosed(database.custody.readProfileResourceCustody());
+}
+
+function editStoredProof({ profile }: Harness, trigger: string | undefined, sql: string, values: string[]) {
+  using raw = new DatabaseSync(profile.path);
+  raw.exec("BEGIN IMMEDIATE");
+  const guard = trigger === undefined ? undefined : raw.prepare("SELECT sql FROM sqlite_schema WHERE name=?").get(trigger)?.sql;
+  if (trigger !== undefined) raw.exec(`DROP TRIGGER ${trigger}`);
+  assert.equal(raw.prepare(sql).run(...values).changes, 1);
+  if (trigger !== undefined) {
+    assert.ok(typeof guard === "string");
+    raw.exec(guard);
+  }
+  raw.exec("COMMIT");
+}
+
+const BROKEN_PROOFS = [
+  ["a command audit that names another version", (harness: Harness, commandId: string) => {
+    editStoredProof(harness, "command_audits_immutable",
+      "UPDATE command_audits SET payload_json=json_set(payload_json,'$.versionChanges[0].before',json_extract(payload_json,'$.versionChanges[0].before')-1) WHERE command_id=?",
+      [commandId]);
+  }],
+  ["no record of the queued run", (harness: Harness, commandId: string) => {
+    editStoredProof(harness, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?",
+      [String(lifecycleCommandId("write-recheck", commandId))]);
+  }],
+  ["a save that differs from the audited one", (harness: Harness) => {
+    editStoredProof(harness, undefined, "UPDATE write_intents SET payload_json=json_set(payload_json,'$.message','Synthetic edit') WHERE id=?",
+      [parkedIntent(harness.database).writeIntentId]);
+  }],
+] as const;
+
+describe("closing Relay between Mark as failed and the end of the run", () => {
+  it("accepts only the recorded ending of that run and leaves the other closes as strict", async () => {
+    const { harness, intent } = await recordedEnding();
+    pauseForClose(harness);
+    const custody = harness.database.custody.readProfileResourceCustody();
+    assert.doesNotThrow(() => assertShutdownResourcesClosed(custody));
+    assert.deepEqual(custody.recordedEndingWriteAttempts, [intent.currentAttemptId]);
+    assert.throws(() => assertShutdownResourcesClosed({ ...custody, recordedEndingWriteAttempts: [] }), /profile-shutdown-custody-unproved/u);
+    assert.throws(() => assertShutdownResourcesClosed({ ...custody, runs: [] }), /profile-shutdown-custody-unproved/u);
+    assert.throws(() => assertCredentialCopyResourcesClosed(custody), /credential-maintenance-custody-unproved/u);
+    assert.throws(() => assertLogoutResourcesClosed(custody), /credential-maintenance-custody-unproved/u);
+  });
+
+  it.each(BROKEN_PROOFS)("refuses the ending with %s", async (_name, change) => {
+    const { harness } = await recordedEnding();
+    pauseForClose(harness);
+    assert.doesNotThrow(() => closeForShutdown(harness));
+    const answer = parkedIntent(harness.database);
+    assert.ok(answer.status === "parked" && answer.recheck !== undefined);
+    change(harness, answer.recheck.commandId);
+    const custody = harness.database.custody.readProfileResourceCustody();
+    assert.deepEqual(custody.writeIntents.map(({ writeIntentId, status }) => [writeIntentId, status]), [[answer.writeIntentId, "parked"]]);
+    assert.equal(custody.recordedEndingWriteAttempts, undefined);
+    assert.throws(() => assertShutdownResourcesClosed(custody), /profile-shutdown-custody-unproved/u);
+  });
+
+  it("closes and ends the run once after a backup from that moment is restored", async () => {
+    const { harness, intent, events } = await recordedEnding();
+    pauseForClose(harness);
+    const { database, resume } = await harness.restoreBackup();
+    assert.doesNotThrow(() => closeForShutdown({ database }));
+    resumeSystemPausedRuns(database, testRunService(database, harness.clock));
+    assert.deepEqual((await resume()).outcomes, []);
+    assertEndedUnresolved({ ...harness, database }, intent, events);
+    assert.equal(database.authority.failures.listByRun(WRITE_FIXTURE_RUN_ID).length, 1);
+    assert.doesNotThrow(() => closeForShutdown({ database }));
+  });
+
+  it.each(["recheck-write", "resolve-write-absent"] as const)("still refuses while %s waits", async answer => {
+    const { harness, target } = await lostSave();
+    assert.equal(harness.kernel.execute(resolutionCommand(answer, target, {})).state, "applied");
+    pauseForClose(harness);
+    assert.equal(harness.database.custody.readProfileResourceCustody().recordedEndingWriteAttempts, undefined);
+    assert.throws(() => closeForShutdown(harness), /profile-shutdown-custody-unproved/u);
+  });
+});
 
 describe("an interruption between Mark as failed and the end of the run", () => {
   it("refuses a stop and still ends the run", async () => {
@@ -304,6 +385,7 @@ describe("an interruption between Mark as failed and the end of the run", () => 
     "ends the run after Relay closes and reopens with %s workflow", async (_name, descriptor) => {
       const { harness, intent, events } = await recordedEnding();
       pauseForClose(harness);
+      assert.doesNotThrow(() => closeForShutdown(harness));
       const { database, resume } = harness.restart(descriptor);
       resumeSystemPausedRuns(database, testRunService(database, harness.clock));
       assert.equal(queuedRun(database).pause, undefined);

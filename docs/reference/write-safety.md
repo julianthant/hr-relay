@@ -509,8 +509,9 @@ state `unknown` with the original authority reason. The command audit names the 
 Stop and any later answer are refused once the ending is recorded. A run paused by the operator or by sign-out stays paused
 until Resume; a run Relay paused for closing resumes at the next start only to complete this ending. A
 crash before the ending commits leaves the run queued with the ending recorded. Between the command and the
-claim, the clean-close proof is refused, as it is for a queued Saved or Not saved answer; the recorded
-ending stays and completes after the next start. Once the run has ended, a clean close accepts its
+claim, a clean close accepts the paused run only with this exact recorded ending, authenticated against the
+command, its audit, the run's transition and the original attempt. The ending completes after the next start.
+Anything missing or different refuses the close, and so does a queued Saved or Not saved answer. Once the run has ended, a clean close accepts its
 unresolved intent only with this command, its audit and the matching failure record. Sign-out still
 requires settled writes, so the unresolved intent refuses it. A batch member that ends this way counts as
 failed for its batch. The run cannot be recovered, rerun or deleted,
