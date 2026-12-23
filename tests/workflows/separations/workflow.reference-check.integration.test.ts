@@ -143,9 +143,10 @@ describe("Separations composition with a reference spreadsheet", () => {
           },
           readJobSummary: async (input: Parameters<typeof driver.readJobSummary>[0]) => {
             if (options.personMissing?.() === true) return { state: "employee-not-found" as const, emplId: input.emplId, observedMarker: "No matching values were found." };
-            const payrollTitle = options.onJobSummary?.();
+            const title = options.onJobSummary?.();
             const read = await driver.readJobSummary(input);
-            return payrollTitle === undefined || !("jobRows" in read) ? read : { ...read, jobRows: read.jobRows.map(row => ({ ...row, payrollTitle })) };
+            if (title === undefined || read.state !== "read") return read;
+            return { ...read, summary: { ...read.summary, jobRows: read.summary.jobRows.map(row => ({ ...row, jobTitle: { state: "present" as const, value: title } })) } };
           },
           searchPersonOrg: (input: typeof searches[number]) => {
             searches.push(input);
