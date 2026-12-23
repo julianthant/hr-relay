@@ -239,8 +239,8 @@ export function createFinalizationTerminalTestWorld(retainedBinding?: import("..
 
   const signal = new AbortController().signal;
 
-  async function harness(): Promise<FinalizationHarness> {
-    const created = await finalizationHarness();
+  async function harness(options?: Parameters<typeof finalizationHarness>[0]): Promise<FinalizationHarness> {
+    const created = await finalizationHarness(options);
     open.push(created);
     return created;
   }

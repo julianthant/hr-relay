@@ -16,6 +16,7 @@ interface PrivateFileOptions {
   readonly label: "protected.json" | "lock" | "nonce lock" | "ChatGPT" | "Duo credential" | "erasure journal" | "authority database" | "managed data" | "launcher";
   readonly maxBytes: number;
   readonly allowedLinkCounts?: readonly number[];
+  readonly privacy?: "owner";
 }
 
 export function readPrivateFile(path: string, options: PrivateFileOptions): { bytes: Buffer; identity: DirectoryIdentity; stat: Stats | BigIntStats } | undefined {
@@ -39,11 +40,11 @@ export function digestPrivateAuthorityFile(path: string) {
 
 type FileStat = Stats | BigIntStats;
 
-function readPolicy({ label, maxBytes, allowedLinkCounts = [1] }: PrivateFileOptions) {
+function readPolicy({ label, maxBytes, allowedLinkCounts = [1], privacy }: PrivateFileOptions) {
   const ordinary = label === "authority database" || label === "managed data";
   const nonce = label === "nonce lock", lock = label === "lock" || nonce;
   const record = lock || ordinary || ["protected.json", "ChatGPT", "Duo credential", "erasure journal", "launcher"].includes(label);
-  const rule: "group-write" | "file-0600" = ordinary ? "group-write" : "file-0600";
+  const rule: "owner" | "group-write" | "file-0600" = privacy ?? (ordinary ? "group-write" : "file-0600");
   const unavailable = lock ? "directory-integrity: credential lock is unavailable" : `credential store ${label} is unavailable`;
   const invalid = lock ? "directory-integrity: credential lock permissions or identity are invalid" : `directory-integrity: ${label} permissions or identity are invalid`;
   return { label, maxBytes, allowedLinkCounts, lock, nonce, record, rule, invalid, unavailable } as const;

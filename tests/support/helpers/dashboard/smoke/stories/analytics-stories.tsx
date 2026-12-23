@@ -66,7 +66,7 @@ const PICK = {
 } satisfies Record<View, Story>;
 
 const METRIC = {
-  completed: drill("Completed runs of a workflow", { workflow: "sample-separations" }, '[aria-label="Search runs"]'),
+  completed: drill("Done runs of a workflow", { workflow: "sample-separations" }, '[aria-label="Search runs"]'),
   outstanding: drill("Outstanding runs", { metric: "outstanding" }, '[aria-label="Search runs"]'),
   failed: drill("Failed runs", { metric: "failed" }, '[aria-label="Search runs"]'),
   timed: drill("Runs with a recorded time", { metric: "timed" }, '[aria-label="Search runs"]'),

@@ -227,12 +227,41 @@ mismatch, not a requirement on every ordinary save.
 ### Assistant model choice
 
 On development and staging copies, **Settings › General › Assistant › Connection** switches the next
-Assistant turn and OCR operation between Subscription and API key. At startup the dashboard reads `OPENAI_API_KEY` from the
-operator's `openai-api-key.env` under `~/.config/relay/`. The file must have mode `600`.
+Assistant turn and OCR operation between Subscription and API key. `OPENAI_API_KEY` in the
+operator's `openai-api-key.env` under `~/.config/relay/` is the key's only home. The file must have mode `600`.
 Each restart selects API key when the file contains a usable key and Subscription otherwise.
 The choice stays in dashboard process memory. A copy worker reads the current choice over its
 parent IPC channel and reads the key file locally when it needs the API key. The key stays in
 the process using it. Production uses the ChatGPT account service.
+
+`POST /api/v1/settings/chatgpt-account/assistant-key` saves, replaces or removes the key. It is
+write-only: replies carry the current choice, whether a usable key exists and whether the key file is refused, never
+the key, a part of it or a hash. A save trims both ends and refuses text with white space inside
+without a request to OpenAI. It then lists the models with the new key. A refused key (`CHATGPT_KEY_REFUSED`) and a check without
+an answer (`CHATGPT_KEY_UNCHECKED`) keep the earlier key. `CHATGPT_KEY_UNSAVED` means that the change was not
+confirmed. The earlier key stays when the write fails before the rename. When the folder sync or the readback
+fails after it, the file already holds the change. A body that is not JSON or is over 8 KiB gets status 400.
+
+`apiKeyProblem: "CHATGPT_KEY_FILE_REFUSED"` in the choice means that Relay cannot use the key file or its folder, so it
+never looks like a missing key. A linked or unsafe folder gives this code even when it holds no key file. A save then
+stops before the new key is checked. Removing works when the file is the operator's own regular file with one name,
+whatever its mode. Other lines move to a new file with mode `600`. A failed removal leaves the old file and its mode as
+they were, so Relay still refuses that key. The reply is then `CHATGPT_KEY_NOT_REMOVED`, and the operator deletes the key
+in `~/.config/relay/openai-api-key.env` by hand or repairs the folder.
+
+The file is replaced in one rename and keeps its other lines. The key line keeps its `export` and loses a comment
+after the key. A save stops when another copy changed the key during
+the check. When two copies write at the same moment, the last rename wins. A crash before the rename can leave the
+new key in a hidden draft with mode `600` beside the file, and the next save or removal deletes it. A key that runs
+over more than one line, and a file with bare carriage returns, are refused and stay unchanged, because an edit could
+leave a part of the key behind. Linked files, linked folders and other owners are
+refused, and a file with wider permissions can only have its key removed. A new folder gets mode `700`. An existing folder is accepted unless others can write to it.
+Saving selects API key and removing selects Subscription.
+
+The dashboard and its workers read the file at the start of each turn and OCR operation, so a change needs
+no restart and reaches every running copy. Work already running finishes with the key it started with. A copy using
+the API key moves to Subscription when the key is removed elsewhere, and refuses new work when the
+file exists but cannot be trusted.
 
 The `assistant_model_preference` singleton is separate from Settings, grants and account
 credentials. Its repository authenticates the current row against command/audit history. Only a

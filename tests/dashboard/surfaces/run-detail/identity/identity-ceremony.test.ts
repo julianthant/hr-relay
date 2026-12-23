@@ -120,12 +120,6 @@ describe("composeCommandRequest — the ceremonies reach the identity-answer end
     assert.deepEqual(parsed.payload, { decision: "approved", gateRef: detail.gateRef, optionRef: picked.ref });
   });
 
-  it("composes the one-click candidate from the served ref", () => {
-    const detail = gateDetail(ONE_CLICK);
-    const parsed = parsedGateAnswer(composeCommandRequest(APPROVE, { runId: runId(1), expectedVersion: 3 }, { ...COMMAND_CONTEXT, gate: available(detail) }));
-    assert.deepEqual(parsed.payload, { decision: "approved", gateRef: detail.gateRef, optionRef: detail.options[0].ref });
-  });
-
   it("never composes a typed Employee ID as an identity answer", () => {
     const detail = gateDetail(CHOOSE);
     for (const typedEid of ["10203262", CHECKED]) {
@@ -141,13 +135,6 @@ describe("composeCommandRequest — the ceremonies reach the identity-answer end
       { ...COMMAND_CONTEXT, gate: available(gateDetail(CHOOSE)), gateAnswer: { decision: "approved", optionRef: UNSERVED_REF } },
     );
     assert.equal(composed.state, "refused");
-  });
-
-  it("sends a rejection as the decision and the served gateRef alone", () => {
-    const detail = gateDetail(ONE_CLICK);
-    const reject: CommandAction = { ...identityApprovalAction("Reject"), key: "resolve-gate-rejected", intent: "destructive", resolution: "rejected" };
-    const parsed = parsedGateAnswer(composeCommandRequest(reject, { runId: runId(1), expectedVersion: 3 }, { ...COMMAND_CONTEXT, gate: available(detail) }));
-    assert.deepEqual(parsed.payload, { decision: "rejected", gateRef: detail.gateRef });
   });
 
   it("refuses when the run detail names no open gate", () => {

@@ -55,6 +55,10 @@ const ALL_PASS = ["secrets.ucpath-sso", "browser.assets", "config.valid", "files
 const WARN: ServedCheck = { check: PreflightCheckIdSchema.parse("provider.census"), status: "warning", summary: "The address lookup is slow." };
 const FIXABLE: ServedCheck = { check: PreflightCheckIdSchema.parse("fiscal.current"), status: "fail", summary: "The fiscal dates are missing." };
 const UNFIXABLE: ServedCheck = { check: PreflightCheckIdSchema.parse("filesystem.health"), status: "fail", summary: "Relay is out of disk space." };
+const servedCheck = (check: string, status: ServedCheck["status"], summary?: string): ServedCheck => ({ check: PreflightCheckIdSchema.parse(check), status, ...(summary === undefined ? {} : { summary }) });
+const NINE_LINES = [FIXABLE, UNFIXABLE, servedCheck("secrets.sharepoint-roster", "fail", "The roster is missing."), WARN,
+  servedCheck("provider.nominatim", "warning", "The map lookup is slow, so finding a mailing address can take a few minutes longer than usual."),
+  ...["secrets.ucpath-sso", "browser.assets", "config.valid", "runtime.compatibility"].map(check => servedCheck(check, "pass"))];
 const rerunClient = (served: Partial<DashboardClient> = {}, outcome: "failed" | "done" = "failed") => () => runDialogClient({ rerunValues: async () => runDialogRerunSnapshot(outcome), previewRerunWarnings: async () => runDialogRerunWarning(false), ...served });
 const writeRerunClient = (served: Partial<DashboardClient> = {}) => () => runDialogClient({ rerunValues: async () => runDialogWriteRerunSnapshot(), previewRerunWarnings: async () => runDialogRerunWarning(false), ...served });
 const planning = (served: Partial<DashboardClient> = {}) => () => runDialogClient({ submitStartPlan: async () => runDialogPlan(), executeCommand: async () => RUN_DIALOG_APPLIED, ...served });
@@ -93,6 +97,7 @@ const CHECK_COMBINATION = {
   "fixable-failure": stage("A failed check with a Fix button", reading(PASS, FIXABLE), "Start"),
   "unfixable-failure": stage("A failed check with no Fix button", reading(UNFIXABLE, PASS), "Start"),
   "failure-and-warning": stage("A failed check and a warning together", reading(FIXABLE, WARN, PASS), "Start"),
+  "nine-lines": stage("Three failed checks, two warnings and four passed lines", reading(...NINE_LINES), "Start"),
   "duo-key-missing": stage("A missing Duo key blocks Start", reading({ check: PreflightCheckIdSchema.parse("browser.duo-key"), status: "fail",
     summary: ERROR_CATALOG.DUO_READY_CREDENTIAL_REQUIRED.text }), "Start", { ready: '[data-run-check-fix="browser.duo-key"]' }),
 } satisfies Record<string, Story>;
