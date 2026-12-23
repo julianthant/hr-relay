@@ -36,6 +36,7 @@ function assertRetainedProfile(root: string) {
   const copies = backups.filter(name => name.endsWith(".shutdown.sqlite"));
   assert.equal(copies.length, 3);
   for (const copy of copies) assert.ok(backups.includes(copy + ".manifest.json"));
+  return copies.sort();
 }
 
 it("seeds a private startup profile and retains it through shell boot and resume", () => {
@@ -48,7 +49,7 @@ it("seeds a private startup profile and retains it through shell boot and resume
     const ids = readdirSync(profiles);
     assert.equal(ids.length, 1);
     const root = join(profiles, ...ids);
-    assertRetainedProfile(root);
+    const seededCopies = assertRetainedProfile(root);
     {
       using dashboard = new DatabaseSync(join(root, "dashboard.db"), { readOnly: true });
       assert.equal(dashboard.prepare("SELECT count(*) AS n FROM debug_events WHERE json_extract(payload_json, '$.payload.event.reason') = 'synthetic-startup-profile'").get()?.n, 52_042);
@@ -61,6 +62,8 @@ it("seeds a private startup profile and retains it through shell boot and resume
     assert.match(boot, /recovery authority open/u);
     assert.match(boot, /launch to shell ready/u);
     assertStopped(workspace);
+    const bootCopies = assertRetainedProfile(root);
+    assert.equal(bootCopies.filter(copy => !seededCopies.includes(copy)).length, 1);
     rmSync(receipt);
     const resumed = probe(workspace);
     assert.match(resumed, /recovery authority open/u);
@@ -68,7 +71,7 @@ it("seeds a private startup profile and retains it through shell boot and resume
     for (const phase of ["timeline-fold", "timeline-observer", "notification-observer"]) {
       assert.match(resumed, new RegExp(phase + ".*(completed|superseded)", "u"));
     }
-    assertRetainedProfile(root);
+    assert.equal(assertRetainedProfile(root).filter(copy => !bootCopies.includes(copy)).length, 1);
     assertStopped(workspace);
   } finally {
     rmSync(workspace, { recursive: true });

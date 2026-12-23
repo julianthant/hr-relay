@@ -376,8 +376,11 @@ the field in that explanation. Unavailable spreadsheets cannot be selected.
 
 The shared layouts provide Input or Values, Options, and Checks. The stage rail
 contains only reachable stages. The same live region announces Checking and the result.
+Each check has its own line with its mark at the right. While Relay checks, UCSD sign-in, Browser tools,
+Relay settings and Other checks each show a spinner; the one answer replaces them all together.
 Problems come first, then the sign-in, browser and settings checks that passed, then Other checks for
 every other passed check. When every check passes the region announces All checks passed.
+After Check again on a failed check, focus moves from the dialog to that check's new result.
 When a workflow check fails for UCSD sign-in or Duo, Start and Rerun open Settings → Account
 once at review for confirmed missing setup. A failed Duo check uses current workspace-bound key
 inventory, including verified empty inventory after removal of the last key. The first missing username, password or Duo control

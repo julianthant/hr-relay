@@ -9,6 +9,7 @@ export const dsText = {
   section: "ds-text-section",
   display: "ds-text-display",
   pageTitle: "ds-text-page-title",
+  brand: "ds-text-brand",
   groupLabel: "ds-text-group-label",
   caps: "ds-text-group-label",
   nums: "ds-nums",
