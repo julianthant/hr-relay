@@ -80,13 +80,13 @@ function ToastOnMount({ toast }: { toast: ToastInput }) {
 }
 const toast = (title: string, input: ToastInput): Story => ({ title, ready: `text=/^${String(input.title)}/`, render: () => <StoryFrame><ToastOnMount toast={input} /></StoryFrame> });
 const WATCHER = {
-  finished: toast("A watcher toast: check finished", { tone: "success", title: "Check in UCPath finished", description: "Sample, Avery · T01234567 saved 11/28" }),
+  finished: toast("A watcher toast: check finished", { tone: "success", title: "Check in UCPath done", description: "Sample, Avery · T01234567 saved 11/28" }),
   failed: toast("A watcher toast: check failed", { tone: "danger", title: "Check in UCPath failed", description: "Sample, Avery · UCPath signed this browser out", duration: 6000 }),
   "needs-you": toast("A watcher toast: check needs you", { tone: "warning", title: "Check in UCPath needs you", description: "Sample, Avery · sign in again to continue" }),
 };
 
 const CHAT = {
-  finished: reply("The chat line for a finished check", [say(plain("Check in UCPath finished for "), link("Sample, Avery"), plain(": "), value("T01234567"), plain(" saved "), value("11/28"), plain("."))]),
+  finished: reply("The chat line for a finished check", [say(plain("Check in UCPath done for "), link("Sample, Avery"), plain(": "), value("T01234567"), plain(" saved "), value("11/28"), plain("."))]),
   failed: reply("The chat line for a failed check", [say(plain("Check in UCPath "), { kind: "failure", code: "ASSISTANT_HISTORY_UNAVAILABLE", text: "Failed" }, plain(" for "), link("Sample, Avery"), plain(": UCPath signed this browser out."))]),
   "needs-you": reply("The chat line for a check that needs you", [say(plain("Check in UCPath needs you for "), link("Sample, Avery"), plain(": sign in to UCPath again, then say continue."))]),
 };

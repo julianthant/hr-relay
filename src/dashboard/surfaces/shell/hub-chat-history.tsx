@@ -3,7 +3,8 @@ import { History, Pencil, Plus, Trash2, X } from "lucide-react";
 import { Button, Dialog, DialogBody, DialogContent, DialogFooter, EmptyState, FailureNotice, Input, SearchInput, SegmentedChoice } from "../../ds/ui.js";
 import { useDashboardClient, useDashboardReadOnlyReason } from "../../state/client-context-model.js";
 import { AssistantServedActivity, CenteredNotice } from "./assistant-thread.js";
-import { chatAge, chatListView } from "./hub-shell-model.js";
+import { shortAge } from "../notifications/notifications-view-model.js";
+import { chatListView } from "./hub-shell-model.js";
 import type { ChatEditor, ChatModel, EditChat, HistoryFilter } from "./hub-shell-body-model.js";
 import type { HubShellProps } from "./hub-shell.js";
 
@@ -28,7 +29,7 @@ function chatRow({ id, title, minutes }: ChatModel["chats"][number], current: bo
       event.preventDefault();
       edit("delete", id);
     }
-  }}><button tabIndex={0} className="hub-chat-open" type="button" aria-current={current ? "true" : undefined} onClick={onOpen}><strong>{title}</strong><small>{chatAge(minutes)}{current && " · Current"}</small></button>
+  }}><button tabIndex={0} className="hub-chat-open" type="button" aria-current={current ? "true" : undefined} onClick={onOpen}><strong>{title}</strong><small>{shortAge(minutes)}{current && " · Current"}</small></button>
     {iconAction(`Rename chat ${title}`, <Pencil aria-hidden />, () => edit?.("rename", id), edit === undefined)}{iconAction(`Delete chat ${title}`, <Trash2 aria-hidden />, () => edit?.("delete", id), edit === undefined)}</div>;
 }
 

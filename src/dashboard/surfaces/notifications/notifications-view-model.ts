@@ -41,6 +41,12 @@ export function notificationAge(at: string, nowIso: string): string {
   const days = Math.floor(elapsed / 1440);
   return days === 1 ? "1 day ago" : `${days} days ago`;
 }
+
+export function shortAge(minutes: number): string {
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  return minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`;
+}
 export type NotificationPinned = Readonly<{ id: string; title: string; detail: string }>;
 export type NotificationsState = Readonly<{ state: "ready"; items: readonly NotificationItem[]; pinned: readonly NotificationPinned[] }>
   | Readonly<{ state: "loading" }> | Readonly<{ state: "unavailable"; reason: string }>;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { notificationsSample } from "../../../support/fixtures/dashboard/notifications-sample.js";
-import { applyNotificationReads, notificationAge, notificationLead, withCommandNotices, type NotificationItem, type NotificationsState } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
+import { applyNotificationReads, notificationAge, notificationLead, shortAge, withCommandNotices, type NotificationItem, type NotificationsState } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
 
 function ready(state: NotificationsState) {
   if (state.state !== "ready") throw new Error("Expected ready notifications");
@@ -92,4 +92,8 @@ it.each([
   ["2026-08-03T00:00:00Z", "2 days ago"],
 ])("keeps hours and plural days beside the singular day at %s", (now, expected) => {
   assert.equal(notificationAge("2026-08-01T00:00:00Z", now), expected);
+});
+
+it("writes a short age with one unit at every boundary", () => {
+  assert.deepEqual([0, 1, 59, 60, 1439, 1440, 4320].map(shortAge), ["now", "1m", "59m", "1h", "23h", "1d", "3d"]);
 });
