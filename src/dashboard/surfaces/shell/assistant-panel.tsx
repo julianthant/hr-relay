@@ -10,7 +10,7 @@ import { READ_ONLY_REASONS } from '../../state/dashboard-access-model.js';
 import type { ComposerDraftPort, ComposerValue } from './composer-model.js';
 import { ComposerInput } from './composer-input.js';
 import { useAssistantPanel, type AssistantConversationPort, type AssistantFile, type AssistantPorts } from './assistant-panel-model.js';
-import { assistantActivity, focusAssistantPanel } from './assistant-launcher-model.js';
+import { assistantActivity, focusAssistant, focusAssistantPanel } from './assistant-launcher-model.js';
 import { appSymbolSvg } from './app-logo.js';
 import './assistant-panel.css';
 import type { AssistantDataTarget, AssistantModelPreferenceView } from '../../../models/dashboard/assistant.js';
@@ -30,6 +30,13 @@ function TranscriptSkeleton() {
     <div className="hub-message operator"><Skeleton className="h-4 w-36" /></div>
     <div className="hub-assistant-line"><div className="hub-message"><Skeleton className="mb-2 h-4 w-full" /><Skeleton className="mb-2 h-4 w-11/12" /><Skeleton className="h-4 w-2/3" /></div></div>
   </div>;
+}
+function ChatUnavailable({ onRetry }: { onRetry: (() => void) | undefined }) {
+  const retry = onRetry && (() => {
+    focusAssistant();
+    onRetry();
+  });
+  return <FailureNotice empty className="h-auto flex-1" sentence="Could not load chat history" action={retry && { label: 'Retry', onClick: retry }} />;
 }
 type Served = ReturnType<typeof useAssistantController>;
 type Model = ReturnType<typeof useAssistantPanel>;
@@ -58,6 +65,12 @@ function transcriptMessage(
     <AssistantReplyParts parts={message.parts} proposal={message.proposal} sessions={sessions} onOpen={actions.onOpen} onStop={actions.onStop} /></>;
 }
 
+function justSent(messages: readonly Message[], waiting: boolean): readonly Message[] {
+  const sent = messages.findLastIndex(message => message.role === 'operator');
+  const answered = !waiting && sent < messages.length - 1;
+  return sent < 0 || answered ? [] : messages.slice(sent);
+}
+
 function queuedMessages({ queue, state, currentOrigin }: Served, model: Model, panel: RefObject<HTMLElement | null>) {
   return queue && state.turnQueue?.items.map(item => <QueuedAssistantMessage key={item.messageId} item={item} disabled={model.busy}
     origin={originLabel(state.queuedOrigins?.[item.messageId], currentOrigin)}
@@ -67,9 +80,8 @@ function queuedMessages({ queue, state, currentOrigin }: Served, model: Model, p
     }); }} />);
 }
 
-function turnNotices(served: Served, historyNotice: string | false | undefined, error: string | null) {
-  const { turn, messages, draft } = served.state;
-  const lastMessage = messages.at(-1);
+function turnNotices(served: Served, lastMessage: Message | undefined, historyNotice: string | false | undefined, error: string | null) {
+  const { turn, draft } = served.state;
   const retry = turn.state === 'failed' && served.accountAvailable && draft === turn.prompt ? { label: 'Retry', onClick: () => served.onAction({ type: 'retry' }) } : undefined;
   return <>
     {lastMessage?.role === 'assistant' && lastMessage.code !== undefined && lastMessage.code !== 'ASSISTANT_CANCELLED' && <FailureNotice sentence={lastMessage.text} />}
@@ -99,7 +111,7 @@ const returnToRun = (onReturn: (() => void) | undefined) => onReturn && <div cla
 const headerAction = (label: string, glyph: ReactNode, onClick: (() => void) | undefined, disabled = !onClick) =>
   <button type="button" className="hub-icon" aria-label={label} onClick={onClick} disabled={disabled}>{glyph}</button>;
 
-type AssistantPanelHistory = { loading?: boolean; notice?: string; modelPreference?: AssistantModelPreferenceView['preference'] };
+type AssistantPanelHistory = { loading?: boolean; notice?: string; onRetry?: () => void; modelPreference?: AssistantModelPreferenceView['preference'] };
 type AssistantPanelControls = {
   title?: string; headerProps?: HTMLAttributes<HTMLElement>; onClose?: () => void; onChats?: () => void; onNewChat?: () => void; onRename?: () => void;
   onOpenSettings?: (section?: string, target?: string) => void; onOpenTarget?: OpenTarget; onAutomaticTitle?: (title: string) => void;
@@ -109,7 +121,7 @@ const NO_HISTORY: AssistantPanelHistory = {};
 const NO_CONTROLS: AssistantPanelControls = {};
 
 export function AssistantPanel({ served, conversationPort, draft, onAttachFile, onRegisterSpreadsheet, onSendMessage, initialText,
-  history: { loading: historyLoading, notice: historyNotice, modelPreference } = NO_HISTORY,
+  history: { loading: historyLoading, notice: historyNotice, onRetry, modelPreference } = NO_HISTORY,
   controls: { title, headerProps, onClose, onChats, onNewChat, onRename, onOpenSettings, onOpenTarget, onAutomaticTitle, onReturnToRun } = NO_CONTROLS }: AssistantPorts & {
   served: Served; conversationPort: AssistantConversationPort; draft?: ComposerDraftPort; onSendMessage?: () => void; initialText?: string;
   history?: AssistantPanelHistory; controls?: AssistantPanelControls;
@@ -155,14 +167,16 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   };
   const thread = () => {
     const historyFailed = assistantHistoryState(loading, historyNotice) === 'failed';
+    const shown = historyFailed ? justSent(messages, waiting) : messages;
+    const files = historyFailed ? [] : conversation.files.filter(file => file.status !== 'Attached');
     return <>
-      {historyFailed && <FailureNotice sentence="Could not load chat history" action={{ label: 'Reload', onClick: () => window.location.reload() }} />}
+      {historyFailed && <ChatUnavailable onRetry={onRetry} />}
       {!historyFailed && messages.length === 0 && !turnQueue?.items.length ? <EmptyChat /> : null}
-      {messages.map(message => <Fragment key={message.id}>{transcriptMessage(message, sessions, { onOpen, onStop }, served.currentOrigin)}</Fragment>)}
-      {conversation.files.filter(file => file.status !== 'Attached').map(file => <AssistantFileChip key={file.id} file={file} />)}
-      {progress()}
+      {shown.map(message => <Fragment key={message.id}>{transcriptMessage(message, sessions, { onOpen, onStop }, served.currentOrigin)}</Fragment>)}
+      {files.map(file => <AssistantFileChip key={file.id} file={file} />)}
+      {(waiting || !historyFailed) && progress()}
       {queuedMessages(served, model, panel)}
-      {turnNotices(served, !historyFailed && historyNotice, model.error)}
+      {turnNotices(served, shown.at(-1), !historyFailed && historyNotice, model.error)}
     </>;
   };
   const header = () => <header {...headerProps} className="hub-panel-header"><div className="hub-panel-title">
