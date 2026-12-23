@@ -246,4 +246,25 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   }, {
     message: "yes", provider: [start(1)], check: asksForPdfs,
   }],
+}, {
+  name: "Include them anyway sent with a file that was left out proposes nothing and closes the open proposal",
+  budget: { largestRequest: 1600, total: 4800 },
+  guard: { previous: [["4502", { state: "terminal", outcome: "done", endedAt: "2026-10-12T12:00:00.000Z" }]] },
+  turns: [{
+    message: "Start Separations for 4502 and 4503.",
+    provider: [{ tool: "propose_workflow_start", args: { workflow: "separations", entries: ["4502", "4503"], dryRun: false } }],
+    check(observation) {
+      assert.match(JSON.stringify(parts(observation)), /4502.*Reply yes to file it/u);
+      assert.equal(observation.proposalStarts, 0);
+    },
+  }, {
+    message: "Include them anyway", attachmentsLeftOut: true, provider: ["Which documents should I include?"],
+    check(observation) {
+      assert.deepEqual(parts(observation), [{ kind: "text", runs: [{ kind: "plain", text: "Which documents should I include?" }] }]);
+      assert.equal(observation.proposalStarts, 0);
+    },
+  }, {
+    message: "yes", provider: ["There is no open proposal."],
+    check(observation) { assert.equal(observation.proposalStarts, 0); },
+  }],
 }];
