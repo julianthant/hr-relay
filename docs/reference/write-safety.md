@@ -387,7 +387,7 @@ recovery probe therefore parks for:
 | `ucpath/submit-paypath-work-study` | Stays parked because the read does not identify the reviewed position. |
 | `ucpath/delete-pending-terminations` | Stays parked because absence of selected rows is set evidence. |
 | `ucpath/save-emergency-contact` | Complete persisted contact set, employee and matching contact effect. An indistinguishable prior effect keeps it parked. |
-| `ucpath/save-oath-signature` | Stays parked because the contract does not declare Saved eligibility. |
+| `ucpath/save-oath-signature` | Complete persisted profile, employee and signature date. An indistinguishable earlier date keeps it parked. |
 | `i9/create-profile` | Stays parked because search completeness and stable membership are unproved. |
 | `i9/create-remote-record` | Stays parked because membership and remote mode are unproved. |
 | `kuali/save-separation-finalization` | Exact action document, employee and finalization fields. |
