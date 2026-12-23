@@ -1,7 +1,7 @@
 import type { AssistantCallUsage } from "../../models/dashboard/assistant-usage.js";
 import {
   AssistantM1RequestSchema, AssistantM1RespondEnvelopeSchema, AssistantReplySchema, type AssistantM1RespondEnvelope,
-  ASSISTANT_FAILURES, type AssistantReplyPart, type AssistantFailureCode,
+  ASSISTANT_FAILURES, type AssistantReplyPart, type AssistantFailureCode, type AssistantM1ConversationWire,
 } from "../../models/dashboard/assistant.js";
 import { type AssistantM1Acceptance, type AssistantQueuedTurn, AssistantHistoryRefusal } from "../storage/sqlite/assistant-history.js";
 import { emitFaultWithCauses } from "../logs/debug-events.js";
