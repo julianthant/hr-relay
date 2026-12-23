@@ -622,6 +622,7 @@ In `tests/backend/runtime/browser/`, `browser-session-factory.integration.test.t
 worker session acquisition, authentication, reset, and closure.
 `browser-session-factory.screenshot.integration.test.ts` covers screenshot admission, capture,
 and failures during frame changes.
+`native-browser.signals.integration.test.ts` covers terminal signals and a killed backend with a real browser.
 
 Under `tests/backend/systems/`, the New Kronos interpreter suite uses
 `new-kronos/driver/interpreter-locators.ts` for masked fields and locator behavior.
