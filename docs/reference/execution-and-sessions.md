@@ -505,9 +505,12 @@ the database committed. Each surviving worker keeps its inherited listener until
 The dashboard and each worker keep running when the reader of their standard output or error closes.
 Two errors are ignored: the closed-pipe error (`EPIPE`), and `EIO` on an output that is a terminal. Any
 other output error ends the process as an uncaught exception. Debug events still reach the debug log.
-Closing the terminal window sends `SIGHUP`, which stops Relay as Ctrl+C does. A second signal does not
-shorten the stop. A workflow's browser shares the terminal's process group and still ends with it.
-Windows registers no `SIGHUP` handler.
+Closing the terminal window sends `SIGHUP`, which stops Relay as Ctrl+C does.
+A second signal does not shorten the stop.
+On macOS and Linux, a workflow's browser runs in its own process group, so neither signal ends it.
+Relay closes that browser during its own stop.
+The browser also ends when the backend ends.
+Windows is not covered: the browser gets no process group of its own there, and Relay registers no `SIGHUP` handler.
 Each quiet check and closure check reads the profile's resource custody twice and refuses a
 change between the two. The store hands back the same reading while its database is unchanged:
 no commit from this or another connection, no open write transaction and no run deletion
