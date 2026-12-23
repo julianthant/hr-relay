@@ -31,7 +31,7 @@ it("a failed lifecycle read has its own notice and never claims Relay is unreach
   const { host, close } = await mountApp({ applicationLifecycle: async () => { throw new DashboardClientError({ kind: "network", message: "lifecycle down" }); } });
   try {
     const text = host.ownerDocument.body.textContent ?? "";
-    assert.ok(text.includes("Pause and quit controls are unavailable"));
+    assert.ok(text.includes("Relay is running, but Pause and Quit are unavailable. Reopen the app."));
     assert.ok(!text.includes("Can't reach Relay"));
   } finally { await close(); }
 });
