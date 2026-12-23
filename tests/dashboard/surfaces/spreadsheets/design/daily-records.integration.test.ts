@@ -68,7 +68,7 @@ it('exposes Records alongside References and preserves the library search', asyn
     });
     assert.ok(document.activeElement === records);
     assert.ok(host.querySelector('[aria-label="Daily records"]'));
-    await vi.waitFor(() => assert.match(host.textContent ?? '', /Couldn't load records/u));
+    await vi.waitFor(() => assert.match(host.textContent ?? '', /Could not load records/u));
     assert.doesNotMatch(host.textContent ?? '', /0 records/u);
     const references = host.querySelector<HTMLInputElement>('input[type="radio"][value="references"]');
     assert.ok(references);
@@ -140,7 +140,7 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     assert.equal(dailyRecords.mock.lastCall?.[0].to, '2026-12-20');
     assert.equal(dailyRecords.mock.lastCall?.[0].offset, undefined);
     assert.equal(dailyRecords.mock.lastCall?.[0].selectionDigest, undefined);
-    await vi.waitFor(() => assert.match(host.textContent ?? '', /Couldn't load records/u));
+    await vi.waitFor(() => assert.match(host.textContent ?? '', /Could not load records/u));
     assert.doesNotMatch(host.textContent ?? '', /\d+ records?/u);
     assert.ok(button('Open Logs') === undefined);
     await click(button('Retry'));
@@ -232,11 +232,11 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     assert.equal(downloads.mock.calls.length, 4);
     assert.equal((await exportItems(host)).length, 0);
     assert.ok(button('Export')?.disabled);
-    assert.equal(button('Export')?.closest('[title]') === null, true);
+    assert.equal(button('Export')?.closest('[data-hover-label]') === null, true);
     assert.equal(exportDailyRecords.mock.calls.length, 5);
     await render('unavailable');
     assert.ok(button('Export')?.disabled);
-    assert.equal(button('Export')?.closest<HTMLElement>('[title]')?.title, 'Dashboard environment is unavailable.');
+    assert.equal(button('Export')?.closest('[data-hover-label]')?.getAttribute('data-hover-label'), 'Dashboard environment is unavailable.');
 
     await verifyWorksheetFailureAndRetry();
   } finally {
@@ -258,7 +258,7 @@ const recordsCases: Record<RecordsCase, RegExp> = {
   paged: /101–101 of 101/u,
   "stale-page": /Records changed/u,
   "stale-export": /Records changed/u,
-  "export-error": /Couldn't download records/u,
+  "export-error": /Could not download records/u,
   "unreadable-export": new RegExp(`run ${shortRun} \\(Person Lookup\\).*Open that run’s Logs`, "u"),
 };
 
@@ -361,6 +361,7 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
     assert.doesNotMatch(host.querySelector('[role="alert"]')?.textContent ?? '', /Synthetic person|001234/u);
     assert.equal(downloads.mock.calls.length, 0);
     assert.equal(host.querySelector('[aria-label="Loading records"]') === null, state !== "loading");
+    assert.equal(host.querySelector('[aria-label="Daily record worksheet"]') !== null, state === "paged" || state.includes("export"));
     await verifyPageState();
     await verifyStaleState();
     await verifyUnreadableState();
@@ -460,7 +461,7 @@ it("shows the normal failure when the follow-up read fails", () =>
     server("2026-12-21", true);
     await press();
     assert.deepEqual(reads(), ["2026-12-20..2026-12-20", "2026-12-20..2026-12-20", "2026-12-21..2026-12-21"]);
-    assert.match(alertText(host) ?? "", /^Couldn't load records\./u);
+    assert.match(alertText(host) ?? "", /^Could not load records/u);
   }));
 
 it("offers the shortcuts and Custom date as plain rows with a check on the present one", () =>

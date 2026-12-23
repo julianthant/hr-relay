@@ -23,8 +23,6 @@
 .hub-chat-open { flex:1;min-width:0;padding:5px 8px;display:grid;gap:2px;border-radius:6px;text-align:left; }
 .hub-chat-open strong { font-size:13px;font-weight:400;color:var(--ui-primary);line-height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .hub-chat-open small { font-size:12px;color:var(--ui-muted); }
-.hub-empty { padding:50px 16px;text-align:center;color:var(--ui-muted); }
-.hub-empty strong { display:block;color:var(--ui-primary);font-size:var(--ds-text-title);margin-bottom:7px; }
 .hub-slot :is(button,a),.hub-chat-row { transition:background-color var(--hub-dur-hover) ease,color var(--hub-dur-hover) ease,border-color var(--hub-dur-hover) ease,opacity var(--hub-dur-hover) ease; }
 .hub-slot { transition:opacity 200ms var(--hub-ease),transform 200ms var(--hub-ease),display 200ms allow-discrete; }
 .hub-slot[hidden] { opacity:0;transition-duration:120ms; }

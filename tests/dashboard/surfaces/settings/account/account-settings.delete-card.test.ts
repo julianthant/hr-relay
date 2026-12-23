@@ -32,7 +32,7 @@ describe("Settings > Account erasure", () => {
     assert.deepEqual(names(card), ["Erase Relay data"]);
     const button = card.querySelector("button");
     assert.equal(button?.textContent, "");
-    assert.equal(button?.getAttribute("title"), "Erase Relay data");
+    assert.equal(button?.getAttribute("data-hover-label"), "Erase Relay data");
     assert.equal(button?.getAttribute("aria-label"), "Erase Relay data");
     assert.equal(button?.className, host?.querySelector("#reference button")?.className);
   });
@@ -52,8 +52,8 @@ describe("Settings > Account erasure", () => {
     assert.ok(dialog);
     assert.equal(dialog.querySelector("h1, h2, h3, h4")?.textContent, "Erase Relay data");
     const description = document.getElementById(dialog.getAttribute("aria-describedby") ?? "");
-    assert.equal(description?.textContent, "This permanently erases your local runs, history, settings, saved UCSD credentials and Duo keys. You can’t undo this.");
-    assert.equal(dialog.textContent?.match(/You can’t undo this\./gu)?.length, 1);
+    assert.equal(description?.textContent, "This permanently erases your local runs, history, settings, saved UCSD credentials and Duo keys. You cannot undo this.");
+    assert.equal(dialog.textContent?.match(/You cannot undo this\./gu)?.length, 1);
     assert.match(dialog.textContent ?? "", /Devices stay registered in Duo\./u);
     assert.doesNotMatch(dialog.textContent ?? "", /blank dashboard|Devices remain/u);
     assert.equal(document.activeElement?.textContent, "Cancel");

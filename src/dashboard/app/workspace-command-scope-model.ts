@@ -61,7 +61,8 @@ export function useWorkspaceScope({ authority: { epoch, catalog, profileTarget, 
   return { epoch, client, executor, scope, currentScope, feedback, binding, inboxBinding };
 }
 
-export function usePreferenceConnection(preferences: PersonPreferencesOwner, { client, epoch, scope, binding }: WorkspaceScope, { state }: WorkspaceDay, toast: ShowToast) {
+export function usePreferenceConnection(preferences: PersonPreferencesOwner, { client, epoch, scope, binding }: WorkspaceScope, { state }: WorkspaceDay,
+  { settingsOpen, toast }: { settingsOpen: boolean; toast: ShowToast }) {
   const currentBinding = useRef(binding);
   currentBinding.current = binding;
   useEffect(() => {
@@ -70,6 +71,8 @@ export function usePreferenceConnection(preferences: PersonPreferencesOwner, { c
   }, [preferences, client, epoch, scope]);
   useEffect(() => { preferences.streamChanged(); }, [preferences, state.rows, state.connection.state]);
   const { value, problem } = usePersonPreferences();
-  useEffect(() => { if (problem) toast({ ...settingsSaveFailure(), title: problem }); }, [problem, toast]);
+  const shownInSettings = useRef(settingsOpen);
+  shownInSettings.current = settingsOpen;
+  useEffect(() => { if (problem && !shownInSettings.current) toast({ ...settingsSaveFailure(), title: problem }); }, [problem, toast]);
   return value;
 }

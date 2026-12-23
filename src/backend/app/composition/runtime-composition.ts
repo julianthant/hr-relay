@@ -1,11 +1,10 @@
 import { z } from "zod";
-import type { RuntimeIsolation } from "../../../models/config/define-runtime-isolation.js";
 import { TEST_DATA_USAGE } from "../../runs/provenance/test-data-usage.js";
 import type { WorkerLoopReport } from "../../runtime/workers/worker-loop.js";
-import { DashboardFrontendModeSchema } from "../../../models/config/define-runtime-isolation.js";
+import { DashboardFrontendModeSchema, type RuntimeIsolation } from "../../../models/config/define-runtime-isolation.js";
 
 import { ownDashboardUntilShutdown, processShutdownSignals } from "./dashboard-lifetime.js";
-export { DashboardShutdownCompletedWithErrors } from "./dashboard-lifetime.js";
+export { DashboardShutdownCompletedWithErrors, processShutdownSignals } from "./dashboard-lifetime.js";
 
 export interface RunningDashboard {
   readonly shutdownRequested?: Promise<void>;
@@ -29,7 +28,6 @@ export interface RebuildRuntimeStart {
   readonly storage?: StorageComposer;
   readonly testData?: TestDataComposer;
   readonly stopSignal?: AbortSignal;
-
   readonly signals?: RuntimeShutdownSignals;
   readonly dashboardReady?: () => void | Promise<void>;
 }
@@ -66,10 +64,13 @@ export function registerDashboardComposer(composer: DashboardComposer): void {
   registeredDashboardComposer = composer;
 }
 
-let registeredDashboardStopSignal: AbortSignal | undefined;
+let registeredDashboardStop: { signal: AbortSignal; begin: () => void } | undefined;
 
-export function registerDashboardStopSignal(signal: AbortSignal): void {
-  registeredDashboardStopSignal = signal;
+export function registerDashboardStopSignal(signal: AbortSignal, begin: () => void): () => void {
+  registeredDashboardStop = { signal, begin };
+  return () => {
+    if (registeredDashboardStop?.signal === signal) registeredDashboardStop = undefined;
+  };
 }
 
 let registeredOcrComposer: OcrComposer | undefined;
@@ -138,7 +139,7 @@ async function runDashboard(input: RebuildRuntimeStart, args: readonly string[],
   }
 
   const options = parseDashboardCommandOptions(args.slice(1));
-  const stopSignal = input.stopSignal ?? registeredDashboardStopSignal;
+  const stopSignal = input.stopSignal ?? registeredDashboardStop?.signal;
   if (stopSignal?.aborted === true) return;
   await ownDashboardUntilShutdown(
     () => compose(input.isolation, options),
@@ -150,7 +151,7 @@ async function runDashboard(input: RebuildRuntimeStart, args: readonly string[],
         if (send === undefined || !process.connected) { resolve(); return; }
         send({ type: "hrauto-dashboard-ready" }, (error: Error | null) => { if (error) reject(error); else resolve(); });
       }));
-    });
+    }, input.stopSignal === undefined ? registeredDashboardStop?.begin : undefined);
 }
 
 function runExplain(input: RebuildRuntimeStart, args: readonly string[], write: Write) {

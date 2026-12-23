@@ -68,7 +68,7 @@ function proposalPlans(inputs: Map<string, PlannedInputs>, clock: ReturnType<typ
   } };
 }
 
-export function typedProposalFixture(storage: Pick<ReturnType<typeof assistantM1HistoryFixture>, "proposals" | "profileId" | "epoch">, at: string) {
+export function typedProposalFixture(storage: Pick<ReturnType<typeof assistantM1HistoryFixture>, "proposals" | "profileId" | "epoch" | "history">, at: string) {
   const inputs = new Map<string, PlannedInputs>(), runs = new Map<string, unknown>(), submitted: { command: CommandRequest; attribution: unknown }[] = [];
   const receipts = new Map<string, RunEvidenceReceipt>();
   const knobs: { configFingerprint: string; workbookVersion: number; submit?: (command: CommandRequest) => unknown; guardReads: number; failure?: ProposalCheckFailure;
@@ -76,7 +76,8 @@ export function typedProposalFixture(storage: Pick<ReturnType<typeof assistantM1
     { configFingerprint: hex("b"), workbookVersion: 1, guardReads: 0 };
   const clock = manualClock(new Date(at));
   const { run, separation } = proposalRuns(runs, receipts);
-  const ports: AssistantTypedProposalPorts = { store: storage.proposals(), descriptors: { resolve: id => DESCRIPTORS.find(descriptor => descriptor.id === id) }, served: () => true,
+  const ports: AssistantTypedProposalPorts = { store: storage.proposals(), chainHistory: storage.history,
+    descriptors: { resolve: id => DESCRIPTORS.find(descriptor => descriptor.id === id) }, served: () => true,
     workflowChoices: () => DESCRIPTORS,
     plans: proposalPlans(inputs, clock, knobs, at),
     plannedInputs: startPlanId => inputs.get(startPlanId),

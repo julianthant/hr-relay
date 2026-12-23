@@ -40,7 +40,7 @@ describe("Chip and Kbd", () => {
 
   it("gives a clipped chip value its full text on hover when no title is passed", () => {
     const out = html(createElement(Chip, { label: "ticket", children: "filed after signing" }));
-    assert.match(out, /title="filed after signing"/u);
+    assert.match(out, /data-hover-label="filed after signing"/u);
   });
 
   it("draws a keycap with a border and a corner under the pill radius", () => {

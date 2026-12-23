@@ -16,7 +16,7 @@ const renderQueueBody = (body: ReactNode) => <FocusQueueHeader>{body}</FocusQueu
 
 function QueueAbsence({ workspace: { dayView, catalog, rows } }: { workspace: Workspace }) {
   if (dayView.problem !== undefined) return <EmptyState icon={<CalendarDays aria-hidden />} title="Choose a valid date" description={dayView.problem} />;
-  if (dayView.failed) return <FailureNotice sentence="Couldn't load the queue." action={{ label: "Retry", onClick: dayView.state.refresh }} />;
+  if (dayView.failed) return <FailureNotice empty sentence="Could not load the queue" action={{ label: "Retry", onClick: dayView.state.refresh }} />;
   if (dayView.shown === undefined) return <EmptyState title="Loading queue" description={`Waiting for the queue for ${dayView.day}.`} />;
   if (catalog.workflows.length === 0) return <EmptyState icon={<TriangleAlert aria-hidden />} title="No workflows available" description="Check Settings." />;
   return <EmptyState icon={<TriangleAlert aria-hidden />} title="Workflow unavailable" description={`Workflow ${rows.activeWorkflowId} is not served by this build. Choose an available workflow.`} />;

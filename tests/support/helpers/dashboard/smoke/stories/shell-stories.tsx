@@ -40,8 +40,8 @@ const STARTUP = {
 
 type Banner = "unreachable" | "quitting" | "no-worker";
 const BANNER = {
-  unreachable: { title: "Relay cannot be reached, reconnecting", ready: 'text=/Can.t reach Relay/',
-    render: () => <StoryFrame><LateNotice sticky tone="warning" title="Can't reach Relay" description="Reconnecting…" /></StoryFrame> },
+  unreachable: { title: "Relay cannot be reached, reconnecting", ready: 'text=/Could not reach Relay/',
+    render: () => <StoryFrame><LateNotice sticky tone="warning" title="Could not reach Relay" description="Reconnecting…" /></StoryFrame> },
   quitting: { title: "Relay will quit once runs pause", ready: 'text=/Relay quits after runs pause/',
     render: () => <StoryFrame><LateNotice sticky tone="info" title="Relay quits after runs pause" /></StoryFrame> },
   "no-worker": { title: "Queued runs and no worker to take them", ready: 'text=/Person Lookup has no worker/',
@@ -56,7 +56,7 @@ const emptyPanel = (icon: ReactNode, title: string, description: string) => <Pan
   <PanelBody className="grid place-items-center p-[var(--ds-space-page)]"><EmptyState icon={icon} title={title} description={description} /></PanelBody></Panel>;
 const QUEUE_SLOT = {
   failed: slot("The queue could not be loaded", () => <Panel className="min-h-0"><PanelBody className="grid place-items-center p-[var(--ds-space-page)]">
-    <FailureNotice sentence="Couldn't load the queue." action={{ label: "Retry", onClick: noop }} /></PanelBody></Panel>, { ready: 'text="Couldn\'t load the queue."' }),
+    <FailureNotice empty sentence="Could not load the queue" action={{ label: "Retry", onClick: noop }} /></PanelBody></Panel>, { ready: 'text="Could not load the queue"' }),
   "deletion-withdrawn": slot("An account deletion that did not finish", () => <Panel className="min-h-0"><PanelBody className="p-[var(--ds-space-page)]">
     <FailureNotice {...deletionNoticeText({ noticeId: "00000000-0000-4000-8000-000000000001", reason: "storage-full", assistant: "unconfirmed" })} onDismiss={noop} /></PanelBody></Panel>, { ready: 'text="Account not deleted: disk full."' }),
   loading: slot("The queue loading", () => <QueueSkeleton />, { slowFetch: { region: '[aria-label="Queue"]' } }),

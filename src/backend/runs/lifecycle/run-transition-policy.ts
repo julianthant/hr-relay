@@ -86,7 +86,7 @@ function resolutionEvidence(repositories: AuthorityRepositories, request: Resolu
 }
 
 export function verifyResolution(repositories: AuthorityRepositories, request: Resolution,
-  lifecycle: Extract<RunRecord["lifecycle"], { state: "parked-write" }>, readAudit: (id: string) => unknown) {
+  lifecycle: Extract<RunRecord["lifecycle"], { state: "parked-write" }>, readAudit: (id: string) => unknown): string | undefined {
   const { intent, attempt } = resolutionEvidence(repositories, request, lifecycle);
   const resolution = request.writeResolution;
   const auditId = resolution.kind === "operator" ? resolution.binding.auditId
@@ -98,9 +98,9 @@ export function verifyResolution(repositories: AuthorityRepositories, request: R
       || request.commandId !== lifecycleCommandId("write-recheck", resolution.commandId)) throw new Error("write-recheck-continuation-binding-mismatch");
     authenticateParkedWriteRecheck(intent, attempt, repositories.commands.get(resolution.commandId),
       audit);
-  } else {
-    verifySettlement(repositories, { request, resolution }, { intent, attempt }, audit);
+    return intent.recheck.requestedAt;
   }
+  verifySettlement(repositories, { request, resolution }, { intent, attempt }, audit);
 }
 
 function verifySettlement(repositories: AuthorityRepositories, { request, resolution }: { request: Resolution; resolution: Settlement },

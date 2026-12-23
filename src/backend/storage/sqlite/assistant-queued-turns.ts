@@ -20,6 +20,8 @@ export function queuedRequest(input: Extract<QueueOperation, { operation: "enque
   return { ...request, ...(subjectRef === undefined ? {} : { subjectRef }), ...(attachments === undefined ? {} : { attachments }) };
 }
 
+export const hasQueuedAttachment = ({ request }: AssistantQueuedTurn) => Boolean(request.attachments?.length || request.attachmentsLeftOut);
+
 export function changeQueuedTurn(items: AssistantQueuedTurn[], index: number, operation: QueueChange): void {
   if (operation.operation === "remove") {
     items.splice(index, 1);

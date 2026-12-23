@@ -95,7 +95,7 @@ afterEach_m0(_afterEachFixture1);
     };
     try {
       assert_m0.deepEqual(await show({ metric: 'completed', page: 99 }, 'ACTIVITY_POPULATION_PAGE_UNAVAILABLE'),
-        ['This page is unavailable. Return to Analytics and choose a total.', []]);
+        ['This list is gone', ['Back to Analytics']]);
       assert_m0.deepEqual(await show({ metric: 'completed', page: 0, run: 'nowhere' }, 'ACTIVITY_POPULATION_RUN_UNAVAILABLE'),
         ['This run is not part of the selected Analytics result.', ['Retry']]);
     } finally {

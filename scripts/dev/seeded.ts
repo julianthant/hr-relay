@@ -1,3 +1,4 @@
+import { onTerminalStop } from "../../src/backend/app/host/closed-terminal.js";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -141,8 +142,7 @@ export async function runSeededDashboard(values: SeededRequest): Promise<void> {
     [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined, LOCALAPPDATA: windowsLocalApplicationData() };
   const controller = new AbortController();
   const stop = (): void => controller.abort();
-  process.on("SIGINT", stop);
-  process.on("SIGTERM", stop);
+  const dispose = onTerminalStop(stop);
   const temporary = mkdtempSync(join(realpathSync(tmpdir()), "relay-seeded-"));
   const checkout = join(temporary, "checkout");
   try {
@@ -157,8 +157,7 @@ export async function runSeededDashboard(values: SeededRequest): Promise<void> {
       if (existsSync(join(checkout, ".git"))) gitOutput(source, ["worktree", "remove", "--force", checkout]);
       rmSync(temporary, { recursive: true, force: true });
     } finally {
-      process.removeListener("SIGINT", stop);
-      process.removeListener("SIGTERM", stop);
+      dispose();
     }
   }
 }

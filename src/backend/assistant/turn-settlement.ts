@@ -85,7 +85,7 @@ function recordReply(state: Settlement, outcome: Turn, replyId: string) {
     if (settledRevision === undefined) throw new AssistantHistoryRefusal("ASSISTANT_CONVERSATION_STALE");
     if (chainPreview !== undefined && reply === undefined) {
       const text = reason === "ASSISTANT_LIMIT" ? "The proposal was too large to review."
-        : reason === undefined ? "The proposal couldn’t be recorded." : ASSISTANT_FAILURES[reason];
+        : reason === undefined ? "The proposal could not be recorded." : ASSISTANT_FAILURES[reason];
       options.chains?.refusePreview(chainPreview.id, chainPreview.stepId, text);
     }
     issueProposals(state, outcome, reply, settledRevision);
@@ -147,6 +147,11 @@ function storeTurn(state: Settlement): AssistantM1RespondEnvelope {
 }
 
 export function settleTurn(ctx: ActiveTurn, outcome: Turn) {
+  if ((ctx.yesWithFiles || ctx.carry?.closedProposal) && "parts" in outcome) {
+    const parts = [...outcome.parts];
+    parts.splice(parts[0]?.kind === "plan" ? 1 : 0, 0, { kind: "text", runs: [{ kind: "plain", text: "Nothing was started." }] });
+    outcome = { ...outcome, parts };
+  }
   const state = settlement(ctx, outcome);
   return { usage: state.usage, envelope: storeTurn(state) };
 }

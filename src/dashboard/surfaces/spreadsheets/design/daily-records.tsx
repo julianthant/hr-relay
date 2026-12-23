@@ -2,7 +2,7 @@ import { Fragment, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, ArrowUpRight, ChevronDown, ChevronRight } from "lucide-react";
 import {
   Button, ChoicePicker, DateInput, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger, EmptyState,
-  FailureNotice, IconButton, KeyValueList, Popover, PopoverContent, PopoverTrigger, Spinner, StatusDot,
+  FailureNotice, IconButton, KeyValueList, Notice, Popover, PopoverContent, PopoverTrigger, Spinner, StatusDot, Tooltip,
 } from "../../../ds/ui.js";
 import { dsFocus, dsIcon } from "../../../ds/theme/tokens.js";
 import { DAILY_RECORD_RESULT_LABELS, DailyRecordSchema, DAILY_RECORDS_PAGE_SIZE, type DailyRecord } from "../../../../models/dashboard/daily-records.js";
@@ -74,12 +74,12 @@ function ExportChoices({ model }: { model: DailyRecordsViewModel }) {
 function RecordExport({ model }: { model: DailyRecordsViewModel }) {
   const { snapshot: { exporting }, readOnly } = model;
   return <DropdownMenu>
-    <span className="inline-flex" title={readOnly === READ_ONLY_REASONS.sample ? undefined : readOnly}>
+    <Tooltip content={readOnly === READ_ONLY_REASONS.sample ? undefined : readOnly} variant="wrap"><span className="inline-flex">
       <DropdownMenuTrigger asChild>
         <Button className="ds-menu-trigger" disabled={exporting || readOnly !== undefined}
           iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button>
       </DropdownMenuTrigger>
-    </span>
+    </span></Tooltip>
     <DropdownMenuContent align="end" aria-label="Export records" className="min-w-[220px]"><ExportChoices model={model} /></DropdownMenuContent>
   </DropdownMenu>;
 }
@@ -87,7 +87,7 @@ function RecordExport({ model }: { model: DailyRecordsViewModel }) {
 function CopyRunId({ runId }: { runId: string }) {
   const [result, setResult] = useState("Copy run ID");
   return <Button variant="ghost" size="sm" aria-live="polite" onClick={() => {
-    navigator.clipboard.writeText(runId).then(() => setResult("Copied"), () => setResult("Couldn't copy"));
+    navigator.clipboard.writeText(runId).then(() => setResult("Copied"), () => setResult("Could not copy"));
   }}>{result}</Button>;
 }
 
@@ -208,7 +208,7 @@ function UnreadableRecordsFailure({ failure, metadata, exporting, retry }: {
   metadata: DailyRecordsViewModel["metadata"]; exporting?: boolean; retry: () => void;
 }) {
   const { run, label } = useUnreadableRun(failure, metadata);
-  return <FailureNotice sentence={`Couldn’t ${exporting ? "export" : "load"} records for run ${run}${label ? ` (${label})` : ""}.`} detail="Open that run’s Logs."
+  return <FailureNotice sentence={`Could not ${exporting ? "export" : "load"} records for run ${run}${label ? ` (${label})` : ""}.`} empty={!exporting} detail="Open that run’s Logs."
     action={{ label: exporting ? "Refresh selection" : "Retry", onClick: retry }} />;
 }
 
@@ -218,7 +218,8 @@ function RecordsFailure({ failure, metadata, exporting, retry }: {
 }) {
   if (failure.kind === "unreadable") return <UnreadableRecordsFailure failure={failure} metadata={metadata} exporting={exporting} retry={retry} />;
   const { sentence, action } = failureText(failure, exporting === true);
-  return <FailureNotice sentence={sentence} action={action === undefined ? undefined : { label: action, onClick: retry }} />;
+  if (exporting && failure.kind !== "stale") return <Notice tone="warning" title={sentence} />;
+  return <FailureNotice empty={!exporting} className={exporting ? undefined : "min-h-[calc(100vh-14rem)]"} sentence={sentence} action={action === undefined ? undefined : { label: action, onClick: retry }} />;
 }
 
 export function DailyRecords({ onOpenRun }: { onOpenRun?: OpenRun }) {
@@ -235,6 +236,6 @@ export function DailyRecords({ onOpenRun }: { onOpenRun?: OpenRun }) {
     {snapshot.failure && <RecordsFailure failure={snapshot.failure} metadata={metadata} retry={retry} />}
     {snapshot.exportFailure && <RecordsFailure failure={snapshot.exportFailure} metadata={metadata} exporting retry={retry} />}
     {snapshot.exporting && <p role="status" className="sr-only">Preparing download…</p>}
-    {snapshot.value ? <RecordsTable model={model} value={snapshot.value} onOpenRun={onOpenRun} /> : snapshot.loading && <RecordsSkeleton />}
+    {!snapshot.failure && (snapshot.value ? <RecordsTable model={model} value={snapshot.value} onOpenRun={onOpenRun} /> : snapshot.loading && <RecordsSkeleton />)}
   </section>;
 }

@@ -15,7 +15,7 @@ export function ConsoleToggle({ data, open, onOpenChange }: { data: SessionsView
     focusOnOpen.current = false;
     document.getElementById(SESSIONS_CONSOLE_ID)?.focus({ preventScroll: true });
   }, [open]);
-  return <Tooltip side="right" content="Sessions console">
+  return <Tooltip content="Sessions console">
     <span className="relative inline-flex">
       <IconButton variant="ghost" size="sm" label="Sessions console" title="" aria-expanded={open} aria-controls={SESSIONS_CONSOLE_ID} onClick={() => { focusOnOpen.current = !open; onOpenChange(!open); }} icon={<SquareTerminal aria-hidden className="size-4" />} />
       {dot !== undefined && <span aria-hidden data-sessions-dot={dot} className="session-rail-dot" />}

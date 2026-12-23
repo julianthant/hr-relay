@@ -1,7 +1,8 @@
-import { type ComponentProps, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { Button as HeroButton, Chip as HeroChip } from "@heroui/react";
 import { X } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
+import { Tooltip } from "./primitives-core.js";
 import { dsClip, dsFocus, dsMotion, dsRadius, dsText } from "../theme/tokens.js";
 
 export interface DsChipProps {
@@ -39,7 +40,6 @@ export function Chip({
 }: DsChipProps) {
   const interactive = Boolean(onSelect);
   const text = typeof children === "string" ? children : undefined;
-  const hoverText = title ?? text;
   const body = (
     <>
       {icon}
@@ -62,12 +62,11 @@ export function Chip({
   );
 
   if (interactive) {
-    return (
+    const button = (
       <HeroButton
         type="button"
         aria-pressed={selected ?? false}
         onClick={onSelect}
-        {...(hoverText === undefined ? {} : { title: hoverText } as ComponentProps<typeof HeroButton>)}
         variant="ghost"
         className={cn(
           shell,
@@ -81,28 +80,31 @@ export function Chip({
         {body}
       </HeroButton>
     );
+    return <Tooltip content={title ?? text} whenCut={title === undefined}><span className="inline-flex min-w-0">{button}</span></Tooltip>;
   }
 
   return (
-    <HeroChip className={shell} title={hoverText}>
-      {body}
-      {onRemove && (
-        <HeroButton
-          type="button"
-          aria-label={`${removeLabel} ${typeof children === "string" ? children : ""}`.trim()}
-          onClick={onRemove}
-          isIconOnly
-          variant="ghost"
-          className={cn(
-            "-mr-0.5 inline-flex size-3.5 cursor-pointer items-center justify-center rounded-full",
-            dsFocus,
-            dsMotion.fast,
-            "hover:bg-[var(--ds-surface-3)] hover:text-[color:var(--ds-fg)]",
-          )}
-        >
-          <X aria-hidden className="size-2.5" />
-        </HeroButton>
-      )}
-    </HeroChip>
+    <Tooltip content={title ?? text} whenCut={title === undefined}>
+      <HeroChip className={shell}>
+        {body}
+        {onRemove && (
+          <HeroButton
+            type="button"
+            aria-label={`${removeLabel} ${typeof children === "string" ? children : ""}`.trim()}
+            onClick={onRemove}
+            isIconOnly
+            variant="ghost"
+            className={cn(
+              "-mr-0.5 inline-flex size-3.5 cursor-pointer items-center justify-center rounded-full",
+              dsFocus,
+              dsMotion.fast,
+              "hover:bg-[var(--ds-surface-3)] hover:text-[color:var(--ds-fg)]",
+            )}
+          >
+            <X aria-hidden className="size-2.5" />
+          </HeroButton>
+        )}
+      </HeroChip>
+    </Tooltip>
   );
 }

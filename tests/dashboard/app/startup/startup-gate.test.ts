@@ -37,7 +37,7 @@ it.each(["deadline", "unmount"])("cancels a pending startup read on %s", async o
       assert.equal(loadingLabel(app.host), "Starting Relay");
       await act(async () => vi.advanceTimersByTimeAsync(1));
       assert.equal(loadingLabel(app.host), undefined);
-      assert.match(app.host.querySelector('[role="alert"]')?.textContent ?? "", /couldn’t read the workspace status/u);
+      assert.match(app.host.querySelector('[role="alert"]')?.textContent ?? "", /could not read the workspace status/u);
       assert.equal(app.host.querySelector("button")?.textContent, "Reload");
     }
     assert.equal(signal?.aborted, true);
@@ -47,7 +47,7 @@ it.each(["deadline", "unmount"])("cancels a pending startup read on %s", async o
     });
     assert.deepEqual(app.paths, ["/api/v1/profile/state"]);
     assert.equal(app.host.querySelector(".dashboard-shell") === null, true);
-    if (!stopped) assert.match(app.host.querySelector('[role="alert"]')?.textContent ?? "", /couldn’t read the workspace status/u);
+    if (!stopped) assert.match(app.host.querySelector('[role="alert"]')?.textContent ?? "", /could not read the workspace status/u);
   } finally {
     if (!stopped) await app.stop();
     vi.useRealTimers();
@@ -90,17 +90,17 @@ it.each([
   ["PROFILE_MULTIPLE_PEOPLE", "2 people are set up in this installation. Relay opens for only one.", "Relay found 2 local workspace records. Ask support to check which one to open."],
   ["PROFILE_MULTIPLE_PEOPLE", "3 untrusted service details", "Relay found multiple local workspace records. Ask support to check which one to open."],
   ["PROFILE_AUTHORITY_UNAVAILABLE", "untrusted service details", "The workspace is unavailable. Try reloading Relay. If it still won’t open, contact support."],
-  ["PROFILE_TRANSITION_BLOCKED", "untrusted service details", "Relay can’t open the workspace yet. Wait a moment, then reload."],
+  ["PROFILE_TRANSITION_BLOCKED", "untrusted service details", "Relay cannot open the workspace yet. Wait a moment, then reload."],
   ["PROFILE_SESSION_STALE", "untrusted service details", "Workspace access changed. Reload Relay to reconnect."],
   ["PROFILE_AUTHORITY_CHANGED", "untrusted service details", "Workspace access changed. Reload Relay to reconnect."],
-  ["PROFILE_RUNTIME_START_FAILED", "untrusted service details", "The workspace couldn’t start. Quit Relay completely, then reopen it."],
-  ["PROFILE_ACCOUNT_DELETION_REFUSED", "untrusted service details", "Relay couldn’t finish or confirm the account deletion. Quit Relay completely, then reopen it."],
+  ["PROFILE_RUNTIME_START_FAILED", "untrusted service details", "The workspace could not start. Quit Relay completely, then reopen it."],
+  ["PROFILE_ACCOUNT_DELETION_REFUSED", "untrusted service details", "Relay could not finish or confirm the account deletion. Quit Relay completely, then reopen it."],
 ])("shows workspace recovery for %s with %s", async (code, message, expected) => {
   const app = await start({ "/api/v1/profile/state": () => Response.json({ state: "refused", code, message }) });
   try {
     const alerts = app.host.querySelectorAll('[role="alert"]');
     assert.equal(alerts.length, 1);
-    assert.match(alerts[0]?.textContent ?? "", /Couldn.t start Relay/u);
+    assert.match(alerts[0]?.textContent ?? "", /Could not start Relay/u);
     const cause = alerts[0]?.querySelector("[data-start-failure-cause]");
     assert.equal(cause?.textContent, expected);
     const reload = app.host.querySelector("button");
@@ -114,12 +114,24 @@ it.each([
   } finally { await app.stop(); }
 });
 
+it.each([
+  { state: "refused", code: "STORAGE_AUTOMATIC_REPAIR_REFUSED" },
+  { state: "error", code: "PROFILE_RUNTIME_START_FAILED" },
+])("names the run whose damaged record stops the start for $code", async reply => {
+  const runId = "00000000-0000-4000-8000-000000000001";
+  const app = await start({ "/api/v1/profile/state": () => Response.json({ ...reply, unreadableWriteRunId: runId }) });
+  try {
+    assert.equal(app.host.querySelector('[role="alert"] [data-start-failure-cause]')?.textContent,
+      `Could not open the workspace: the Mark as failed record for run ${runId} is damaged. The data is kept. Reopening Relay does not help. Ask support to repair the record.`);
+  } finally { await app.stop(); }
+});
+
 it("shows the existing failure state, not an endless loader, when the session read fails", async () => {
   const app = await start({ "/api/v1/profile/state": () => { throw new TypeError("synthetic read failure"); } });
   try {
     assert.equal(loadingLabel(app.host), undefined);
     const cause = app.host.querySelector('[role="alert"] [data-start-failure-cause]');
-    assert.equal(cause?.textContent, "Relay couldn’t read the workspace status. Reload to check again.");
+    assert.equal(cause?.textContent, "Relay could not read the workspace status. Reload to check again.");
     const reload = app.host.querySelector("button");
     assert.equal(reload?.textContent, "Reload");
     assert.equal(reload?.getAttribute("aria-describedby"), cause?.id);

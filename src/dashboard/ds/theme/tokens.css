@@ -335,6 +335,12 @@
 
 .hub-assistant-menu { --ui-field: var(--ui-raised); }
 
+body { cursor: default; }
+:where(a[href], button, summary, select, label[for], label:has(input, select, textarea, button), input:is([type="button"], [type="submit"], [type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"])),
+:where([role="button"], [role="link"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"], [role="option"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="slider"]) { cursor: pointer; }
+:where(textarea, [contenteditable="true"], [role="spinbutton"], input:not([type="button"], [type="submit"], [type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"])) { cursor: text; }
+:where(:disabled, [aria-disabled="true"], [data-disabled]:not([data-disabled="false"]), label:has(:disabled)) { cursor: default; }
+
 .ds-text-micro {
   font-size: var(--ds-text-micro);
   line-height: var(--ds-lh-micro);
@@ -394,17 +400,19 @@
   box-shadow: var(--ds-elev-2);
 }
 
-.ds-tooltip { display: inline-flex; align-items: center; gap: 8px; box-sizing: border-box; height: 28px; max-width: 280px; padding: 0 5px 0 12px; border-radius: 8px; font-size: 14px; line-height: 20px; white-space: nowrap; color: var(--ui-primary);
+.ds-tooltip { display: inline-flex; align-items: center; gap: 8px; box-sizing: border-box; min-height: 28px; max-width: min(280px, calc(100vw - 16px)); padding: 4px 5px 4px 12px; border-radius: 8px; font-size: 14px; line-height: 20px; color: var(--ui-primary);
   background: var(--ui-raised); box-shadow: 0 0 0 1px var(--ui-stroke), var(--ds-elev-2); }
-
-.ds-tooltip.ds-tooltip--wrap { height: auto; min-height: 28px; max-width: min(280px, calc(100vw - 16px)); padding-block: 4px; white-space: normal; overflow-wrap: anywhere; }
+.ds-tooltip, [data-radix-popper-content-wrapper]:has(> .ds-tooltip) { pointer-events: none !important; }
+.ds-tooltip.ds-tooltip--wrap { overflow-wrap: anywhere; }
 .ds-tooltip:not(:has(.ds-tooltip-key)) { padding-right: 12px; }
-
 .ds-tooltip.ds-tooltip--card { display: block; height: auto; width: 256px; max-width: calc(100vw - 16px); padding: 0; border-radius: 12px; white-space: normal; }
+.ds-tooltip[data-state="delayed-open"] { animation: ds-tooltip-in var(--ds-dur-2) ease-out; }
+@keyframes ds-tooltip-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .ds-tooltip[data-state="delayed-open"] { animation: none; } }
 .ds-tooltip-key { display: inline-flex; align-items: center; height: 20px; min-width: 20px; justify-content: center; padding: 0 6px; border-radius: 6px; font: inherit; font-size: 13px; color: var(--ui-primary); background: var(--ui-selected); }
 .ds-menu-item {
   position: relative; display: flex; min-height: var(--ds-menu-item-h); align-items: center; gap: 8px; box-sizing: border-box;
-  padding: 4px 8px; border-radius: 8px; outline: none; cursor: default; user-select: none;
+  padding: 4px 8px; border-radius: 8px; outline: none; user-select: none;
   font-size: 14px; font-weight: 400; line-height: 20px; color: var(--ds-menu-fg);
 }
 .ds-menu-item[data-highlighted], .ds-menu-item[data-popup-open], .ds-menu-item[data-open] { background: var(--ui-fill); color: var(--ds-menu-fg); }

@@ -170,7 +170,7 @@ it.each([false, true])("keeps saved synthetic credentials out of launcher respon
   assert.equal(dialog.disabled("Start live run"), true);
   assert.equal(responses.length, 1);
   assert.equal(/jordan\.lee|story-password/u.test(responses[0]), false);
-  assert.match(dialog.text(), /couldn’t verify UCSD sign-in\./u);
+  assert.match(dialog.text(), /could not verify UCSD sign-in\./u);
 });
 
 it("opens the password before Duo when only the username is present", async () => {
@@ -299,7 +299,7 @@ it.each([false, true])("identifies an unavailable settings read and requires exp
   const checks = document.querySelector('section[aria-label="Checks"]');
   assert.ok(checks);
   const alert = checks.querySelector('[role="alert"]');
-  assert.equal(alert?.textContent, "Relay couldn’t check UCSD or Duo settings.Check again");
+  assert.equal(alert?.textContent, "Relay could not check UCSD or Duo settings.Check again");
   assert.equal(alert?.querySelector("[title]") === null, true);
   assert.equal(dialog.disabled("Start live run"), true);
   assert.equal(await dialog.enter({ on: document.body }), false);
@@ -347,7 +347,7 @@ it("does not offer to fix Duo when its setup status is unknown", async () => {
   await dialog.rerender({ settingsFix: { open } });
   await dialog.type(h.TYPED);
   await dialog.press("Next");
-  assert.match(dialog.text(), /couldn’t verify the Duo security key/u);
+  assert.match(dialog.text(), /could not verify the Duo security key/u);
   assert.ok(h.buttons().some(button => h.buttonName(button) === "Check again: Duo security key"));
   assert.equal(document.querySelectorAll('[aria-label="Check results"] .ds-run-row:first-child [role="img"][aria-label="Failed"] svg').length, 1);
   assert.ok(document.querySelector("[data-run-check-fix]") === null);
@@ -432,7 +432,7 @@ it.each([false, true].flatMap(rerun => ["empty", "foreign", "stale", "unavailabl
   assert.equal(inventory.mock.calls.length, 1);
   assert.equal(dialog.disabled("Start live run"), true);
   if (inventoryState !== "empty") {
-    assert.match(dialog.text(), /couldn’t verify the Duo security key/u);
+    assert.match(dialog.text(), /could not verify the Duo security key/u);
     assert.equal(document.querySelector("[data-run-check-fix]") === null, true);
     assert.deepEqual([planned.mock.calls, executed.mock.calls, h.closed], [[], [], []]);
     return;

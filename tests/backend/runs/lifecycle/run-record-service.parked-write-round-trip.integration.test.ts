@@ -5,7 +5,7 @@ import { lifecycleCommandId } from "../../../../src/backend/runs/lifecycle/run-r
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, it } from "vitest";
+import { afterEach, describe, it, vi } from "vitest";
 import { absentProbeEvidence, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { unprovableWriteFixture, writeFixtureDescriptor, writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 
@@ -71,6 +71,29 @@ describe("post-fence park → typed outcome arm → typed operator resolution", 
     assert.equal((await harness.resume()).outcomes[0]?.state, "done");
     assert.equal(parkedIntent(harness.database).status, "committed");
     assert.equal(harness.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
+  });
+
+  it.each(["recheck-write", "resolve-write-absent", "fail-read-back"] as const)("accepts %s while the clock keeps running", async type => {
+    const harness = await roundTrip();
+    const { clock, database, kernel, world } = harness;
+    world.afterCommitClickBeforeTaskSettlement = async () => { throw new Error("Save response lost"); };
+    await harness.park(false);
+    const intent = parkedIntent(database);
+    const parked = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.ok(parked?.lifecycle.state === "parked-write");
+    const command = resolutionCommand(type, { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: parked.version,
+      writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {});
+    let at = clock.nowMs();
+    const running = vi.spyOn(clock, "now").mockImplementation(() => new Date(at++));
+    try { assert.equal(kernel.execute(command).state, "applied"); }
+    finally { running.mockRestore(); }
+
+    const answered = parkedIntent(database);
+    const queued = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.ok(answered.status === "parked" && answered.recheck !== undefined);
+    assert.equal(queued?.lifecycle.state, "queued");
+    assert.equal(queued.updatedAt, answered.recheck.requestedAt);
+    assert.equal(world.events.filter(event => event.startsWith("commit-click:")).length, 1);
   });
 
   it("recheck settles the same beat ⑦ bundle and resumes the run", async () => {
