@@ -338,6 +338,7 @@ describe("claiming past a damaged Mark as failed record", () => {
     assert.ok(result.state === "applied" && "run" in result);
     assert.equal(result.run.envelope.runId, runId);
     unchanged();
+    recoverInterruptedTestRun(database, clock, runId, profile.lifetime);
   });
 
   it("returns idle with only the damaged run and still refuses close and sign-out", async () => {

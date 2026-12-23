@@ -319,7 +319,7 @@ it("resumes a batch without its damaged child and refuses to resume that child b
       assert.equal(execution.lifecycle.pause({ commandId, runId: id, expectedVersion: current(id).version }).state, "applied");
     }
   });
-  const resume = (id: string) => f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "resume", source: "dashboard",
+  const resume = (id: typeof f.runId) => f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "resume", source: "dashboard",
     requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(), target: { runId: id, expectedVersion: f.current(id).version } });
   const resumed = resume(f.current().envelope.runId);
   assert.equal(resumed.state, "applied", JSON.stringify(resumed));
