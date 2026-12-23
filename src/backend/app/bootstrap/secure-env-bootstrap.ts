@@ -17,7 +17,7 @@ import { RuntimeCustodyUncertainError } from "../../storage/maintenance/startup-
 import { applicationDataWorkspace, rebuildRuntimeIsolation, runtimeProfile } from "../config/runtime-isolation.js";
 import { probePrimaryDisplayAsync } from "../host/primary-display.js";
 import { WORKER_GRACEFUL_STOP_TIMEOUT_MS, WorkerPoolError } from "../../runtime/workers/worker-pool.js";
-import { installProcessCrashHandlers } from "./process-crash.js";
+import { dashboardStopCauses, installProcessCrashHandlers } from "./process-crash.js";
 
 import { backendListening, finishBackup, prepareLayout, validateBundle } from "./startup-maintenance.js";
 
@@ -196,7 +196,7 @@ async function runRoot(args: readonly string[], dependencies: SecureEnvironmentB
     }
     if (dashboard && retain) {
       process.stderr.write(`${JSON.stringify({ code: "RUNTIME_CUSTODY_UNCERTAIN",
-        causes: serializeErrorCauses(error).map(({ name, code }) => ({ name, code })) })}\n`);
+        causes: dashboardStopCauses(error) })}\n`);
       return exit(1);
     }
     throw error;
