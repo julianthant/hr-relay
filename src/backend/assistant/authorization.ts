@@ -79,7 +79,10 @@ function sessionWorkflow(ports: AssistantSessionPorts, { acceptedTurn, request, 
 function sessionPlan(ports: AssistantSessionPorts, args: SessionStart) {
   const { request, assertCurrent, fullAccessHeld } = args;
   const { turn, descriptor, dryRun } = sessionWorkflow(ports, args);
-  const stillAllowed = () => { assertCurrent(); if (dryRun && !fullAccessHeld()) throw sessionRefusal(); };
+  const stillAllowed = () => {
+    assertCurrent();
+    if (dryRun && !fullAccessHeld()) throw sessionRefusal();
+  };
   const parser = descriptor.surfaces.inputRun?.parser;
   const submissions = request.entries.map(entry => {
     const [parsed, ...rest] = parser === undefined ? [] : parseInputRunText(parser, entry);

@@ -136,7 +136,8 @@ export async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFa
       return { preference, assertCurrent() { if (!current || preference.effort !== effort) throw new Error("model changed"); } };
     },
     facts: () => { facts++; return fixtureFacts ?? assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => ["person-lookup", "separations"].includes(descriptor.id))); }, runReferenceLabel: () => "Lookup",
-    tools: approvalMode => ({ plugins: [{ domain: "fixture", tools: [tool, ...(editTool === undefined ? [] : [editTool])] }, typed.owner.plugin, ...(sessionTools ? [sessionsPlugin()] : [])], ...(sessions === undefined ? {} : { sessions: turnSessions(sessions, approvalMode) }), bindings(table) {
+    tools: approvalMode => ({ plugins: [{ domain: "fixture", tools: [tool, ...(editTool === undefined ? [] : [editTool])] }, typed.owner.plugin, ...(sessionTools ? [sessionsPlugin()] : [])],
+      ...(sessions === undefined ? {} : { sessions: turnSessions(sessions, approvalMode) }), bindings(table) {
       const held = onBindings?.(), collect = () => [...tokens].map(token => assistantPersonBinding(table, token, row));
       return held === undefined ? collect() : held.then(collect);
     } }),
