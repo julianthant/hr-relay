@@ -17,7 +17,8 @@ export class AssistantTurnDeliveryUnknown extends Error {
 
 export class AssistantFilesRecalled extends Error {}
 
-const progressOf = ({ chain, sessions, proposals }: AssistantM1ConversationWire) => JSON.stringify([chain, sessions, proposals]);
+const progressOf = ({ chain, sessions, proposals, turnQueue }: AssistantM1ConversationWire) =>
+  JSON.stringify([chain, sessions, proposals, turnQueue?.steerId]);
 
 function queueViewChanged(last: AssistantM1ConversationWire | undefined, view: AssistantM1ConversationWire): boolean {
   return last?.revision !== view.revision || last.turnQueue?.revision !== view.turnQueue?.revision || progressOf(last) !== progressOf(view);
@@ -61,6 +62,7 @@ function readbackSettled(operation: AssistantTurnOperation, readback: AssistantM
   switch (operation.operation) {
     case 'enqueue': return saved !== undefined || queued !== undefined;
     case 'edit': return queued?.message === operation.message;
+    case 'steer': return saved !== undefined || readback.turnQueue?.steerId === id;
     case 'stop': return saved?.code === 'ASSISTANT_CANCELLED';
     case 'remove': return saved === undefined && queued === undefined;
   }

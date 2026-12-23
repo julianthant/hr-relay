@@ -23,7 +23,7 @@ function startIntent(text: string, named: readonly Workflow[]) {
   return { personCheck, asksToStart };
 }
 
-export function requestedWorkflows(operatorText: string, workflows: readonly Workflow[]): readonly Workflow[] {
+function requestedWorkflows(operatorText: string, workflows: readonly Workflow[]): readonly Workflow[] {
   const text = workflowWords(operatorValueSpans(operatorText).join(" "))
     .replace(/^(?:(?:please|(?:can|could|would|will) you|i (?:want|need|d like)(?: you)? to) )+/u, "");
   if (/\b(?:don t|do not|should i|instead of)\b/u.test(text)) return [];
@@ -41,6 +41,21 @@ export function requestedWorkflows(operatorText: string, workflows: readonly Wor
     return overlapping.length > 1 ? overlapping : [];
   }
   return lookUp ? workflows.filter(workflow => workflow.id === lookup) : [];
+}
+
+export type WorkflowRequest = Readonly<{ choices: readonly Workflow[]; ordered: boolean }>;
+export function workflowRequest(text: string, workflows: readonly Workflow[]): WorkflowRequest {
+  return { choices: requestedWorkflows(text, workflows), ordered: /\b(?:then|followed by)\b/iu.test(text) && !/\bor\b/iu.test(text) };
+}
+
+export function joinedWorkflowRequest(earlier: WorkflowRequest, text: string, workflows: readonly Workflow[]): WorkflowRequest | undefined {
+  const own = workflowRequest(text, workflows);
+  if (earlier.choices.length === 0) return own;
+  const earlierIds = new Set(earlier.choices.map(choice => choice.id)), words = workflowWords(operatorValueSpans(text).join(" "));
+  const named = workflows.filter(workflow => names(workflow).some(name => hasPhrase(words, name)));
+  if ([...own.choices, ...named].some(workflow => !earlierIds.has(workflow.id))) return undefined;
+  if (own.choices.length === 0 || own.choices.length === earlier.choices.length) return { choices: earlier.choices, ordered: earlier.ordered };
+  return earlier.ordered ? undefined : own;
 }
 
 export function workflowQuestion(choices: readonly Workflow[]): string {

@@ -20,6 +20,7 @@ let current: ReturnType<typeof useAssistantController>;
 let chatId: string;
 let reads = 0;
 let listReads = 0;
+let steerId: string | undefined;
 let preference: PromiseWithResolvers<never>;
 let visibility: DocumentVisibilityState = 'visible';
 let render: (panelOpen: boolean, commands?: DashboardCommandBinding) => Promise<void>;
@@ -59,7 +60,8 @@ beforeEach(async () => {
     },
     async assistantConversation(id: string) {
       reads += 1;
-      return { ...await server.client.assistantConversation(id), turnQueue: server.repository.queueView(id, server.now()) };
+      const turnQueue = server.repository.queueView(id, server.now());
+      return { ...await server.client.assistantConversation(id), turnQueue: turnQueue && steerId ? { ...turnQueue, steerId } : turnQueue };
     },
     async assistantChangeTurn(operation: AssistantTurnOperation) {
       assert.ok(operation.operation === 'enqueue');
@@ -81,6 +83,7 @@ beforeEach(async () => {
   render = (panelOpen, commands) => act(async () => root.render(createElement(Harness, { panelOpen, commands })));
   reads = 0;
   listReads = 0;
+  steerId = undefined;
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -120,6 +123,16 @@ it('reads a waiting reply every two seconds with the panel closed, not while hid
   const before = reads;
   await show('visible');
   expect(reads - before).toBe(1);
+});
+
+it('shows the Send now mark of a waiting message when nothing else in the chat changed', async () => {
+  await render(true);
+  await act(async () => { await current.queue?.enqueue('Check this', 'ask', []); });
+  await pass(2_000);
+  steerId = current.state.turnQueue?.items[0]?.messageId;
+  assert.ok(steerId);
+  await pass(4_000);
+  expect(current.state.turnQueue?.steerId).toBe(steerId);
 });
 
 it('stops reading and listening after it unmounts', async () => {

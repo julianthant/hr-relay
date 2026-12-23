@@ -13,12 +13,14 @@ import { PreflightAdmissionRefusal } from "../../rules/preflight/preflight-admis
 import { AssistantReferenceError, createAssistantReferences, maskOperatorText } from "./references.js";
 import { AssistantAuthorizationError } from "./authorization.js";
 import { AssistantToolRefusal, type AssistantProposalDraft } from "./plugins/plugin.js";
-import { assistantProposalParts, isIncludeAnyway, isTypedYes } from "./typed-proposals.js";
+import { assistantProposalParts, changesFiles, isIncludeAnyway, isTypedYes } from "./typed-proposals.js";
 import { isChainRetry, type AssistantChains } from "./chains.js";
 import { answersProposal, CHECK_MODEL_TEXT, createCheckMemory, planWorksheetCheck, PROPOSAL_ENDED, PROPOSED_MODEL_TEXT } from "./worksheet-check-plan.js";
 import type { CheckStage } from "./worksheet-check-reply.js";
 import type { AssistantM1ServiceOptions } from "./service.js";
+import type { Carry } from "./turn-steering.js";
 
+export const MAX_MODEL_CALLS = 8, MAX_TOOL_OUTPUT_BYTES = 16_000;
 export class AssistantModelChangedError extends Error {}
 export class AssistantProtocolError extends Error {}
 export const closure = (error: unknown) => error instanceof ChatGptResourceClosureUnprovedError || error instanceof AuthoritySourceClosureUnprovedError;
@@ -35,9 +37,11 @@ export class AssistantInferenceFenceError extends ChatGptAccountError {
   constructor(readonly fence: unknown) { super("CHATGPT_ASSISTANT_REFUSED"); this.name = "AssistantInferenceFenceError"; }
 }
 export type Turn = Readonly<{ reason: AssistantFailureCode; refusalText?: string }> | Readonly<{ uncertain: true }> | Readonly<{ edit(): AssistantReplyPart }>
+  | Readonly<{ joined: true }>
   | Readonly<{ modelText: string; parts: z.infer<typeof AssistantReplySchema>["parts"]; navigation?: z.infer<typeof AssistantReplySchema>["navigation"];
       assertCurrent(): void; rendered?(replyId: string): void; proposal?: AssistantProposalDraft; include?: AssistantProposalDraft["include"];
       chainId?: string; drafts?: Parameters<AssistantChains["issue"]>[1] }>;
+export const startedSessionsText = (count: number) => `Started ${String(count)} read-only session(s)`;
 type Accepted = Extract<AssistantM1Acceptance, { state: "accepted" }>;
 export const proposalTurn = (proposal: AssistantProposalDraft, assertCurrent: () => void, sessionParts: readonly AssistantReplyPart[] = []): Turn => ({
   parts: [...sessionParts, ...assistantProposalParts(proposal)], proposal, assertCurrent,
@@ -76,8 +80,10 @@ function failureCode(options: AssistantM1ServiceOptions, error: unknown, signal:
   return "ASSISTANT_UNAVAILABLE";
 }
 
+type LiveTurn = { readonly messageId: string; readonly controller: AbortController; readonly continues: readonly string[]; step?: AbortController | undefined };
 export function serviceState(options: AssistantM1ServiceOptions) {
-  const references = createAssistantReferences(), live = new Map<string, { messageId: string; controller: AbortController }>();
+  const references = createAssistantReferences(), live = new Map<string, LiveTurn>();
+  const steered = new Map<string, string>();
   const checks = createCheckMemory();
   const draining = new Set<Promise<void>>();
   const liveAnswers = new Map<string, string>();
@@ -88,7 +94,7 @@ export function serviceState(options: AssistantM1ServiceOptions) {
   const answerCommand = (text: string) => options.proposals !== undefined && (isTypedYes(text) || isIncludeAnyway(text))
     || options.chains !== undefined && isChainRetry(text);
   const failure = (error: unknown, signal: AbortSignal) => failureCode(options, error, signal);
-  return { options, references, live, checks, draining, liveAnswers, operatorStop, atomic, skipped, now,
+  return { options, references, live, steered, checks, draining, liveAnswers, operatorStop, atomic, skipped, now,
     answerCommand, failure, queueClosed: false, staging: false };
 }
 
@@ -111,7 +117,7 @@ function turnOwner(state: ServiceState, incoming: Incoming) {
     attachmentsLeftOut: request.attachmentsLeftOut, now: now() });
   assertOwner();
   const history = options.history();
-  return { ...state, request, signal, controller, queued, conversationId, messageId, approvalMode, history, owner, assertOwner, original };
+  return { ...state, state, request, signal, controller, queued, conversationId, messageId, approvalMode, history, owner, assertOwner, original };
 }
 
 const latestMessage = ({ history, conversationId, now }: Pick<ReturnType<typeof turnOwner>, "history" | "conversationId" | "now">) =>
@@ -121,7 +127,7 @@ function plannedCheck(ctx: ReturnType<typeof turnOwner>) {
   const { options, checks, conversationId, history, now, owner, queued, request } = ctx;
   if (options.crossCheck === undefined) return undefined;
   const memory = checks.read(conversationId, owner);
-  const answerable = memory?.proposal !== undefined && queued?.mayAnswer !== false && request.attachmentsLeftOut !== true && latestMessage(ctx)?.id === memory.proposal.replyId;
+  const answerable = memory?.proposal !== undefined && queued?.mayAnswer !== false && !changesFiles(request) && latestMessage(ctx)?.id === memory.proposal.replyId;
   const plan = planWorksheetCheck(request, memory, answerable);
   if (plan !== undefined || memory?.proposal !== undefined || !answersProposal(request.message)) return plan;
   const latest = history.replay(conversationId, history.nextOrdinal(conversationId, now()), now()).at(-1);
@@ -150,8 +156,8 @@ function answerIntent(ctx: ReturnType<typeof prepareRequest>) {
   const { options, conversationId, queued, answerCommand, request, liveAnswers, messageId } = ctx;
   const open = options.proposals?.open(conversationId), shown = open?.snapshot;
   const lostAnswer = queued !== undefined && answerCommand(request.message) && liveAnswers.get(conversationId) !== messageId;
-  const mayAnswer = queued?.mayAnswer !== false && !lostAnswer && request.attachmentsLeftOut !== true;
-  const retryChain = mayAnswer && !request.attachments?.length && isChainRetry(request.message);
+  const mayAnswer = queued?.mayAnswer !== false && !lostAnswer && !changesFiles(request);
+  const retryChain = mayAnswer && isChainRetry(request.message);
   const typedYes = mayAnswer && options.proposals !== undefined && isTypedYes(request.message, shown);
   const includeAnyway = mayAnswer && options.proposals !== undefined && isIncludeAnyway(request.message);
   return { shown, lostAnswer, retryChain, typedYes, includeAnyway };
@@ -170,9 +176,9 @@ function bindAnswer(ctx: ReturnType<typeof prepareRequest>) {
   return { ...intent, include, proposalAnswer, failedReply };
 }
 
-export function admitTurn(state: ServiceState, incoming: Incoming) {
+export function acceptTurn(state: ServiceState, incoming: Incoming) {
   const ownerContext = turnOwner(state, incoming);
-  const { history, original, owner, assertOwner, options, queued, conversationId, request, atomic, liveAnswers, messageId, controller, live, skipped } = ownerContext;
+  const { history, original, owner, assertOwner, options, queued, conversationId, request, atomic } = ownerContext;
   const prior = history.repeat(original());
   if (prior !== undefined) {
     if (prior.acceptedTurn.profileId !== owner.profileId || prior.acceptedTurn.epoch !== owner.epoch) throw new AssistantToolRefusal("ASSISTANT_CONTEXT_STALE");
@@ -195,11 +201,21 @@ export function admitTurn(state: ServiceState, incoming: Incoming) {
   });
   if (acceptance.state === "repeat") return { repeat: AssistantM1RespondEnvelopeSchema.parse(repeated(acceptance)) };
   incoming.accepted = acceptance;
-  if (liveAnswers.get(conversationId) === messageId) liveAnswers.delete(conversationId);
-  live.set(conversationId, { messageId, controller });
-  skipped.delete(conversationId);
-  const calls: (AssistantCallUsage | undefined)[] = [];
-  return { active: { ...ctx, ...answer, calls, acceptance, priorChain, effectful: false, checkStage: "waiting" as CheckStage } };
+  return { stored: { ...ctx, ...answer, acceptance, priorChain } };
 }
 
-export type ActiveTurn = NonNullable<ReturnType<typeof admitTurn>["active"]>;
+type StoredTurn = NonNullable<ReturnType<typeof acceptTurn>["stored"]>;
+export function activeTurn(stored: StoredTurn, carry?: Carry) {
+  const calls: (AssistantCallUsage | undefined)[] = [];
+  const approvalMode = carry?.approvalMode === "ask" ? carry.approvalMode : stored.approvalMode;
+  return { ...stored, approvalMode, carry, calls, effectful: false, checkStage: "waiting" as CheckStage };
+}
+
+export type ActiveTurn = ReturnType<typeof activeTurn>;
+
+export function beginTurn({ liveAnswers, steered, live, skipped, conversationId, messageId, controller, carry }: ActiveTurn): void {
+  if (liveAnswers.get(conversationId) === messageId) liveAnswers.delete(conversationId);
+  if (steered.get(conversationId) === messageId) steered.delete(conversationId);
+  live.set(conversationId, { messageId, controller, continues: carry?.turns.map(turn => turn.messageId) ?? [] });
+  skipped.delete(conversationId);
+}

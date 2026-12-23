@@ -608,16 +608,16 @@ the handoff, and a rows-only `change` when the projection folds records that sti
 refresh. Rows are never retained or replayed. The hub reads each run's panel one read at a
 time in envelope order, and each connection's outbox hands envelopes out in cursor order once its
 own rows are in, so one connection's slow read holds no other connection. A read is cut off after
-5 s and sent as a retryable refusal; a timed-out or failed read is read again every 5 s while a
-connection still has the run open. A cut-off read's cause row names the phase it was in and the time
-it spent preparing, waiting for pending timeline writes, on the read lane and finishing. A run read
+5 s and sent as a retryable refusal; a timed-out or failed read, or one refused with
+`READ_LANE_RESTARTED`, is read again every 5 s while a connection still has the run open. A cut-off read's cause row names the phase
+it was in and the time it spent preparing, waiting for pending timeline writes, on the read lane and finishing. A run read
 waits for queued timeline work that affects its requested runs before opening the lane's log snapshot.
 If that work is pending without a queued drain, the read asks the writer to flush the batch
 and waits only for the relevant acknowledgments. An unrelated flush can remain queued while the read
 serves. If the read is aborted, its commit wait ends and the writer continues processing its queue.
-After a failed read, Logs keeps the run's last logs under a warning. `subscriptions/row-store.ts`
-records each `LOGS_IDENTITY_REFUSED` or `TARGET_NOT_FOUND` refusal and each panel not yet checked, and
-the old logs stay hidden until a panel passes the identity check. The record outlives a run or day change.
+After one failed read, Logs keeps showing the run's last logs. After a second in a row it hides them until a
+read works. `subscriptions/row-store.ts` records which runs failed twice, each `LOGS_IDENTITY_REFUSED` or
+`TARGET_NOT_FOUND` refusal and each panel not yet checked, and the old logs stay hidden until a panel passes the identity check. These records outlive a run or day change.
 The model lane pins active and open run details and panels. Each render records the run keys,
 checkpoint items and SQLite tables it reads across native and history snapshots. A matching commit
 refreshes pinned bodies at the committed sequence and drops unpinned copies. The model also refreshes
@@ -625,8 +625,8 @@ pinned bodies when the presentation log advances or worker facts change. A read 
 model within its deadline or fails with `DASHBOARD_READ_MODEL_UNAVAILABLE`. Capture availability
 is verified for each request. In one tab, a newer detail request for the same run or a panel batch
 for the same set of runs supersedes the pending read with HTTP 409 and `READ_SUPERSEDED`.
-Navigation serves lazy sections, log search and attempt history. A refusal the read returned is not retried. Overflow, close and
-generation change empty the outbox and abort reads nobody else is owed.
+Navigation serves lazy sections, log search and attempt history. Any other refusal the read
+returned is not retried. Overflow, close and generation change empty the outbox and abort reads nobody else is owed.
 
 Eligible native step notes ride a `run-notes` envelope directly from the timeline writer after commit.
 It leaves the day cursor alone and can pass a pending panel read once the run's initial panel has
