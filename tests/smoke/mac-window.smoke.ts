@@ -41,7 +41,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 1024, height: 720
       await expect(expand).toBeFocused();
 
       await (await floatSidebar(page, "Search")).click();
-      await expect(page.getByLabel("Search Relay")).toBeFocused();
+      await expect(page.getByRole("combobox", { name: "Search Relay" })).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(expand).toBeFocused();
 
