@@ -89,8 +89,7 @@ function NoticeList({ state, all, items, show, handlers }: Readonly<{
 }
 
 function BellIcon({ unread }: Readonly<{ unread: number }>) {
-  return <><Bell aria-hidden className="size-4" />
-    {unread > 0 && <span aria-hidden className="notice-bell-status"><span className="notice-bell-dot" /><span className="notice-bell-count">{unread > 99 ? "99+" : unread}</span></span>}</>;
+  return <><Bell aria-hidden className="size-4" />{unread > 0 && <span aria-hidden className="notice-bell-dot" />}</>;
 }
 
 type FocusMove = { cleared: readonly string[]; after?: readonly (string | undefined)[] };
