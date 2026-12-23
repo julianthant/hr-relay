@@ -124,7 +124,7 @@ is a cut: `data-demo-theme-switching` zeroes every duration for the swap (`ds/th
 | `ui-canvas` | The page behind everything | `#f5f5f7` | `#0f0f11` |
 | `ui-panel` | Panels, cards, tables and lists | `#ffffff` | `#18181b` |
 | `ui-raised` | Dialogs, menus, popovers, hover labels and toasts | `#ffffff` | `#212125` |
-| `ui-fill` | Fields, soft buttons, table heads, wells and row hover | `#efeff2` | `#212125` |
+| `ui-fill` | Fields, soft buttons, wells and row hover | `#efeff2` | `#212125` |
 | `ui-selected` | The chosen row or segment, and hover on a filled control | `#e6e6ea` | `#2a2a2f` |
 | `ui-stroke` | Every hairline | `#e1e1e5` | `#2a2a2f` |
 | `ui-stroke-control` | The edge of a field and a switch that is off | `#86868c` | `#74747d` |
@@ -218,7 +218,7 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
 - Depth is a surface step plus a hairline. Elevation 0 is the default and only floating
   things take a shadow: `dsElev.low` for a card on a busy background, `dsElev.mid` for menus,
   popovers and tooltips, `dsElev.high` for dialogs and drawers (`ds/theme/tokens.ts`).
-- `dsSurface.recess` is `ui-fill`, for a well or a table head on a panel.
+- `dsSurface.recess` is `ui-fill`, for a well on a panel.
 - Border widths are `--ds-border-w` 1px for structure, `--ds-border-w-emphasis` 2px for selection
   and the active tab, and `--ds-border-w-rail` 3px for the left marker on nav and attention rows.
 - A status label has a fill and no frame.
@@ -247,7 +247,7 @@ Compose the primitives exported by `ds/ui.tsx`. Change a shared variant at its o
 | Commands and short facts | `Button`, `BareButton`, `ButtonLink`, `IconButton`, `Badge`, `CountBadge`, `Chip`, `Kbd`, `Spinner`, `DelayedSpinner`, `Skeleton`, `Separator`, `VisuallyHidden`, `NavRow` |
 | Status | `StatusPill`, `StatusDot`, `DS_STATUS`, `DS_STATUS_ORDER`, `DS_ATTENTION_STATUSES` |
 | Frames | `Panel`, `PanelHeader`, `PanelToolbar`, `PanelBody`, `PanelBase`, `PanelFooter`, `CompareGrid`, `CompareCard`, `TakeoverFrame`, `FloatingSurface`. Use `variant="card"` on `Panel`, `PanelHeader`, `PanelBody` and `PanelFooter` for cards. |
-| Product bodies | `DsBodyScope`, `PageHeading`, `PageHeader`, `PageBreadcrumbs`, `BodySection`, `TableList`, `TableToolbar`, `FormGroup`, `ResultRow`, `SectionLabel`, `ActionBar`, `ActionBarRow` |
+| Product bodies | `DsBodyScope`, `PageHeading`, `PageHeader`, `PageBreadcrumbs`, `BodySection`, `FormGroup`, `ResultRow`, `SectionLabel`, `ActionBar`, `ActionBarRow` |
 | State and disclosure | `FailureNotice`, `Banner`, `Refusal`, `EmptyState`, `Disclosure`, `Well`, `MetaLine`, `ChipRow`, `BulletList`, `Collapsible`, `Tabs`, `TabList`, `Tab`, `TabPanel` |
 | Forms | `Field`, `Input`, `PathControl`, `Textarea`, `Select`, `Checkbox`, `RadioGroup`, `Switch`, `SearchInput`, `UnitField`, `SecretField`, `ValueField`, `LockedValue`, `Dropzone`, `InputGroup` |
 | Dates and choices | `Calendar`, `DateInput` (also exported as `DatePicker`), `DateRangeInput`, `RangeCalendar`, `ChoicePicker`, `SegmentedChoice`, `ToggleGroup` |
@@ -262,8 +262,8 @@ One job has one part. Use it before drawing anything new.
 | --- | --- | --- |
 | Page, panel and its header | `Panel`, `PanelHeader`, `PageHeading` | `ui-panel` on `ui-canvas`; the header has no band |
 | Question or form over the page | `Dialog`, `ConfirmDialog` | `ui-raised`, header and footer included |
-| Runs, people and records in a list | `ResultRow` in `TableList` | `ui-panel`; hover `ui-fill`, chosen `ui-selected` |
-| Columns of values | `Table` | `ui-panel` with a `ui-fill` head |
+| Runs, people and records in a list | `ResultRow` | `ui-panel`; hover `ui-fill`, chosen `ui-selected` |
+| Columns of values | `Table` | No frame or head fill; `ui-stroke` hairlines, hover `ui-fill`, chosen `ui-selected` |
 | Search, filters and commands above a list | `SearchInput`, `Select`, `Button` in one row | The panel, no band |
 | Typing or picking a value | `Field` with `Input`, `Select`, `DateInput` | `ui-fill` with the `ui-stroke-control` edge |
 | Choices behind a button | `DropdownMenu` | `ui-raised` |
