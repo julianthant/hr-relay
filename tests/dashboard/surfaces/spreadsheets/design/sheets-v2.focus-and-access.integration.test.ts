@@ -161,6 +161,105 @@ it('keeps worksheet selection and reads across access changes without dispatchin
   assert.deepEqual([workbookLibraryAction, workbookImport, workbookCopyMapping, workbookSave, workbookClone].map(call => call.mock.calls.length), [0, 0, 0, 0, 0]);
 });
 
+const worksheetButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="Worksheet"]');
+const worksheetRow = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('ul[aria-label="Worksheets"] button')]
+  .find(row => row.querySelector('span')?.textContent === name);
+
+async function openWorksheets(access: 'installed' | 'sample', query: string) {
+  await render(sheetsStoryServer().client, access);
+  await enterRow();
+  await readyPreview();
+  worksheetButton()?.focus();
+  await click(worksheetButton());
+  const search = host.querySelector<HTMLInputElement>('input[aria-label="Find a worksheet"]');
+  assert.ok(search);
+  await act(async () => {
+    search.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, query);
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  return search;
+}
+
+const pressEscape = (element: Element) => act(async () => {
+  element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+});
+
+it.each([
+  ['installed', '', 'Sheet2'],
+  ['installed', '3', 'Sheet3'],
+  ['installed', '', 'Sheet1'],
+  ['sample', '', 'Sheet2'],
+  ['sample', '3', 'Sheet3'],
+  ['sample', '', 'Sheet1'],
+] as const)('focuses the chosen worksheet after a choice (%s, search "%s", %s)', async (access, query, name) => {
+  await openWorksheets(access, query);
+  const row = worksheetRow(name);
+  assert.ok(row);
+  row.focus();
+  await click(row);
+  assert.equal(row.isConnected, false);
+  assert.equal(worksheetButton()?.textContent, name);
+  assert.equal(worksheetButton()?.getAttribute('aria-expanded'), 'false');
+  assertElementIdentity(document.activeElement, worksheetButton());
+});
+
+it.each([
+  ['installed', 'the search', ''],
+  ['installed', 'a filtered row', '3'],
+  ['sample', 'the search', ''],
+  ['sample', 'a filtered row', '3'],
+] as const)('returns focus to the worksheet button after Escape (%s, from %s)', async (access, _from, query) => {
+  const search = await openWorksheets(access, query);
+  const held = query === '' ? search : worksheetRow('Sheet3');
+  assert.ok(held);
+  held.focus();
+  await pressEscape(held);
+  assert.equal(held.isConnected, false);
+  assert.equal(worksheetButton()?.textContent, 'Sheet1');
+  assertElementIdentity(document.activeElement, worksheetButton());
+});
+
+it('leaves focus on the Columns button when Escape closes the worksheet list from there', async () => {
+  const search = await openWorksheets('sample', '');
+  const columns = host.querySelector<HTMLButtonElement>('aside[aria-label="Columns"] h3 button');
+  assert.ok(columns);
+  columns.focus();
+  await pressEscape(columns);
+  assert.equal(search.isConnected, false);
+  assertElementIdentity(document.activeElement, columns);
+});
+
+it('ignores a held Enter on the worksheet button', async () => {
+  await openWorksheets('installed', '');
+  const pressEnter = async (repeat: boolean) => {
+    const event = new KeyboardEvent('keydown', { key: 'Enter', repeat, bubbles: true, cancelable: true });
+    await act(async () => {
+      worksheetButton()?.dispatchEvent(event);
+    });
+    return event.defaultPrevented;
+  };
+  assert.equal(await pressEnter(false), false);
+  assert.equal(await pressEnter(true), true);
+});
+
+it.each([
+  ['pointer', true],
+  ['keyboard', false],
+] as const)('scrolls to the worksheet button after a choice only for keyboard input (%s)', async (input, preventScroll) => {
+  await openWorksheets('installed', '');
+  document.documentElement.dataset.hubInput = input;
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+  try {
+    await click(worksheetRow('Sheet2'));
+    assertElementIdentity(document.activeElement, worksheetButton());
+    assert.deepEqual(focus.mock.calls, [[{ preventScroll }]]);
+  } finally {
+    focus.mockRestore();
+    delete document.documentElement.dataset.hubInput;
+  }
+});
+
 it.each(['field', 'search', 'outside'] as const)('keeps focus in the operator’s chosen location on access loss (%s)', async location => {
   const { client } = sheetsStoryServer();
   await render(client);
