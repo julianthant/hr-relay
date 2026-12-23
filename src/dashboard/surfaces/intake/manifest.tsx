@@ -1,22 +1,6 @@
 import { Info } from "lucide-react";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
-import {
-  Badge,
-  Banner,
-  Button,
-  EmptyState,
-  IconButton,
-  KeyValueList,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-  Table,
-  TBody,
-  TD,
-  TH,
-  THead,
-  TR,
-} from "../../ds/ui.js";
+import { Badge, Banner, Button, EmptyState, IconButton, KeyValueList, Popover, PopoverContent, PopoverTrigger, Table, TBody, TD, TH, THead, TR, Tooltip } from "../../ds/ui.js";
 import { dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { abbreviated, manifestIdentifierFacts, manifestRowDetailFacts, manifestStage, type ManifestStageRow } from "./intake-stage-model.js";
@@ -68,7 +52,7 @@ function ManifestRow({ row }: { row: ManifestStageRow }) {
       <TD numeric>{row.inputHash === undefined ? "—" : row.inputHash.slice(0, 10)}</TD>
       <TD className="max-w-[var(--ds-w-member-detail)]">
         <div className="flex min-w-0 items-center gap-[var(--ds-space-tight)]">
-          <span className="min-w-0 flex-1 truncate" title={row.parsedInput}>{row.parsedInput}</span>
+          <Tooltip content={row.parsedInput} whenCut><span className="min-w-0 flex-1 truncate">{row.parsedInput}</span></Tooltip>
           <IdentifierPopover
             label={`Show full evidence for source row ${String(row.sourceRow)}`}
             title={`Source row ${String(row.sourceRow)} evidence`}

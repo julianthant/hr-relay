@@ -32,7 +32,7 @@ describe("Settings > Account erasure", () => {
     assert.deepEqual(names(card), ["Erase Relay data"]);
     const button = card.querySelector("button");
     assert.equal(button?.textContent, "");
-    assert.equal(button?.getAttribute("title"), "Erase Relay data");
+    assert.equal(button?.getAttribute("data-hover-label"), "Erase Relay data");
     assert.equal(button?.getAttribute("aria-label"), "Erase Relay data");
     assert.equal(button?.className, host?.querySelector("#reference button")?.className);
   });

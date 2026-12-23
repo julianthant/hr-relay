@@ -1,18 +1,7 @@
 import { Info } from "lucide-react";
 import { useState } from "react";
 import type { z } from "zod";
-import {
-  Button,
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogFooter,
-  Field,
-  IconButton,
-  Input,
-  MetaLine,
-  Well,
-} from "../../../ds/ui.js";
+import { Button, Dialog, DialogBody, DialogContent, DialogFooter, Field, IconButton, Input, MetaLine, Well, Tooltip } from "../../../ds/ui.js";
 import { dsIcon } from "../../../ds/theme/tokens.js";
 import type { ActionDescriptorWire } from "../../../../models/dashboard/actions.js";
 import {
@@ -143,9 +132,9 @@ function RenameDialogBody({
         <Button variant="muted" onClick={onCancel}>
           Cancel
         </Button>
-        <Button variant="primary" disabled={problem !== undefined} title={problem} onClick={submit}>
+        <Tooltip content={problem} variant="wrap"><span className="inline-flex"><Button variant="primary" disabled={problem !== undefined} onClick={submit}>
           Save the name
-        </Button>
+        </Button></span></Tooltip>
       </DialogFooter>
     </DialogContent>
   );
