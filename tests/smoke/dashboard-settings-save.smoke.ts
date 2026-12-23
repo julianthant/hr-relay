@@ -137,6 +137,12 @@ async function checkSleepSave(switchControl: Locator, failure: Locator, whileRep
   }, true);
   await expect(failure).toBeVisible();
   await expect(failure).toHaveCount(1);
+  const scrolled = await switchControl.page().locator("#dashboard-settings-content").evaluate(content => {
+    content.scrollTo({ top: content.scrollHeight, behavior: "instant" });
+    return content.scrollTop;
+  });
+  expect(scrolled, "General is longer than the window").toBeGreaterThan(0);
+  await expect(failure).toBeInViewport({ ratio: 1 });
   await expect(switchControl).toBeChecked();
   await expect(switchControl).toBeEnabled();
   await whileReplyIsHeld(async () => {

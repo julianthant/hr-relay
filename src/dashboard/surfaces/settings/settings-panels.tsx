@@ -11,6 +11,7 @@ import { SheetsV2 } from "../spreadsheets/design/sheets-v2.js";
 import { AccountSettings } from "./account/account-settings.js";
 import { SettingsAuthoritySection } from "./editor/settings-authorities.js";
 import type { useEditableSettings } from "./editor/settings-editor-model.js";
+import type { SettingsSaveProblemRow } from "./editor/settings-save-problem-model.js";
 import { EditableSettingsSection } from "./editor/settings-editor.js";
 import type { useExitGuard } from "./settings-page-model.js";
 import { DeleteAccountControl } from "./general/ui-settings-records-general-paths.js";
@@ -142,7 +143,9 @@ function credentialsReady(editor: Editor): boolean | "unknown" {
   return store.readback.entries.ucpathUserId.present && store.readback.entries.ucpathPassword.present;
 }
 
-function AccountSection({ page, editor, requestExit }: { page: SettingsPageProps; editor: Editor; requestExit: SettingsExitGuard }) {
+function AccountSection({ page, editor, saveProblem, requestExit }: {
+  page: SettingsPageProps; editor: Editor; saveProblem: SettingsSaveProblemRow; requestExit: SettingsExitGuard;
+}) {
   const { accountPage, profileName, deleteAccount } = page.profile;
   if (accountPage === undefined) return <SettingsAuthoritySection editor={editor} sectionId="credentials" profileName={profileName} />;
   const store = editor.editor.state === "loaded" ? editor.editor.document.protectedSettings : undefined;
@@ -162,7 +165,7 @@ function AccountSection({ page, editor, requestExit }: { page: SettingsPageProps
   const account = begin ? { ...accountPage, onDuoSetup: (present = () => true) => new Promise<string | undefined>(resolve => {
     requestExit(() => resolve(present() ? openSetup(present) : undefined), () => resolve(undefined));
   }) } : accountPage;
-  return <AccountSettings page={account} credentialsReady={credentialsReady(editor)} ucpath={<SettingsAuthoritySection editor={editor} sectionId="credentials" profileName={profileName} embedded />}
+  return <AccountSettings page={account} saveProblem={saveProblem} credentialsReady={credentialsReady(editor)} ucpath={<SettingsAuthoritySection editor={editor} sectionId="credentials" profileName={profileName} embedded />}
     credentialsNotice={editor.editor.state === "failed" ? <FailureNotice sentence={CREDENTIALS_UNAVAILABLE} action={{ label: "Retry", onClick: editor.reload }} /> : undefined}
     deleteAccount={deleteAccount ?? <DeleteAccountControl presentation={{ state: "unavailable" }} />} />;
 }
@@ -176,19 +179,21 @@ function UnrenderedSection({ entry }: { entry: SettingsNavEntry }) {
   </section>;
 }
 
-function OpenSectionBody({ page, editor, entry, requestExit }: { page: SettingsPageProps; editor: Editor; entry: SettingsNavEntry; requestExit: SettingsExitGuard }) {
+function OpenSectionBody({ page, editor, entry, saveProblem, requestExit }: {
+  page: SettingsPageProps; editor: Editor; entry: SettingsNavEntry; saveProblem: SettingsSaveProblemRow; requestExit: SettingsExitGuard;
+}) {
   const editable = editor.editor.state !== "failed" && EditableSettingsSectionIdSchema.safeParse(entry.id).success;
   return <>
     {entry.id === "spreadsheets" && <SheetsV2 onOpenRun={page.onOpenRun} />}
     {entry.id === SETTINGS_KEYBOARD_SECTION_ID && <KeyboardSection onSaved={page.save?.onSaved} />}
     {editable && <EditableSettingsSection editor={editor} sectionId={entry.id} appearance={page.appearance} />}
-    {entry.id === "account" && <AccountSection page={page} editor={editor} requestExit={requestExit} />}
+    {entry.id === "account" && <AccountSection page={page} editor={editor} saveProblem={saveProblem} requestExit={requestExit} />}
     {entry.source === "served" && !RENDERED_SERVED_SECTION_IDS.has(entry.id) && <UnrenderedSection entry={entry} />}
   </>;
 }
 
-export function SettingsBody({ page, editor, resolution, isDataSection, requestExit }: {
-  page: SettingsPageProps; editor: Editor; resolution: SettingsSectionResolution; isDataSection: boolean; requestExit: SettingsExitGuard;
+export function SettingsBody({ page, editor, resolution, isDataSection, saveProblem, requestExit }: {
+  page: SettingsPageProps; editor: Editor; resolution: SettingsSectionResolution; isDataSection: boolean; saveProblem: SettingsSaveProblemRow; requestExit: SettingsExitGuard;
 }) {
   const active = resolution.state === "open" ? resolution.entry : undefined;
   const failed = editor.editor.state === "failed" && !isDataSection && active?.id !== "spreadsheets" && active?.id !== "account";
@@ -199,7 +204,7 @@ export function SettingsBody({ page, editor, resolution, isDataSection, requestE
     )}
     {resolution.state === "empty" && <Banner tone="warning" title="No settings sections" />}
     {isDataSection && page.dataContent}
-    {resolution.state === "open" && <OpenSectionBody page={page} editor={editor} entry={resolution.entry} requestExit={requestExit} />}
+    {resolution.state === "open" && <OpenSectionBody page={page} editor={editor} entry={resolution.entry} saveProblem={saveProblem} requestExit={requestExit} />}
   </>;
 }
 

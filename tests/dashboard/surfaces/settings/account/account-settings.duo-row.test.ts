@@ -25,7 +25,7 @@ async function mount(over: Partial<AccountPage>, credentialsReady?: boolean) {
     details: async () => ({ state: "changed", account: values }),
     ...over };
   const render = (access: "installed" | "sample" | "unavailable") => act(async () => root?.render(createElement(DashboardAccessContext, { value: access },
-    createElement(ToastProvider, { children: createElement(AccountSettings, { page, credentialsReady, ucpath: null, deleteAccount: null }) }))));
+    createElement(ToastProvider, { children: createElement(AccountSettings, { page, saveProblem: { report() {}, clear() {} }, credentialsReady, ucpath: null, deleteAccount: null }) }))));
   await render("installed");
   return render;
 }

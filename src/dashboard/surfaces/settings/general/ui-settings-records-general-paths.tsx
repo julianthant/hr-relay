@@ -115,7 +115,6 @@ function CompactSettingsForm({ editor, appearance }: { editor: Editor; appearanc
   const document = editor.editor.document;
   return <Form validationBehavior="aria" className="settings-compact-form" ref={settingsFocus} onSubmit={event => { event.preventDefault(); editor.submit(); }}>
       {document.runtimeStatus.state === "restart-required" && <Banner form="row" tone="warning" title="Restart Relay to apply saved settings." />}
-      {editor.readProblem !== undefined && <Banner form="row" tone="warning" title="Settings may be out of date; reopen Settings" />}
       <div className="ds-body-stack"><GeneralContent editor={editor} year={document.currentFiscalYear} appearance={appearance} /><RunGroups editor={editor} /></div>
     </Form>;
 }

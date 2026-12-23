@@ -18,11 +18,6 @@ import { useSettingsFormFocus } from "./settings-autosave-model.js";
 
 type Editor = ReturnType<typeof useEditableSettings>;
 
-function CredentialsNotice({ unknown, stale }: { unknown: boolean; stale: boolean }) {
-  if (unknown) return <Banner form="row" tone="warning" title="Credentials unavailable; reopen Settings" />;
-  return stale ? <Banner form="row" tone="warning" title="Values may be out of date; reopen Settings" /> : null;
-}
-
 function CredentialsSection({ editor, profileName, embedded }: { editor: Editor; profileName: string; embedded: boolean }) {
   const settingsFocus = useSettingsFormFocus<HTMLFormElement>(editor.locked || editor.protectedEditor.locked, editor.onFieldBlur);
   if (editor.editor.state === "loading") return <SettingsSectionSkeleton section="credentials" contentOnly={embedded} />;
@@ -42,7 +37,7 @@ function CredentialsSection({ editor, profileName, embedded }: { editor: Editor;
   );
   return <Root {...embedded ? {} : { className: "settings-compact-page settings-credentials-page" }}>
     {!embedded && <PageHeading title="Account" />}
-    <CredentialsNotice unknown={authority.state === "unknown"} stale={editor.readProblem !== undefined} />
+    {authority.state === "unknown" && <Banner form="row" tone="warning" title="Credentials unavailable; reopen Settings" />}
     <SettingsSaveFeedback save={credentials.save} />
     <Form validationBehavior="aria" className="settings-compact-form" ref={settingsFocus} onSubmit={event => { event.preventDefault(); credentials.submit(); }}>
       {embedded ? fields : <BodySection title="UCSD sign-in">{fields}</BodySection>}

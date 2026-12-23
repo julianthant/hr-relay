@@ -55,7 +55,6 @@ export function EditableSettingsSection({ editor, sectionId, appearance }: { edi
     <PageHeading title={pageTitle} description={sectionId === "routes" ? "Production addresses" : undefined} />
     <Form validationBehavior="aria" className="flex flex-col gap-[var(--ds-space-section)]" ref={settingsFocus} onSubmit={event => { event.preventDefault(); editor.submit(); }}>
       {document.runtimeStatus.state === "restart-required" && <Banner form="row" tone="warning" title="Restart Relay to apply saved settings." />}
-      {editor.readProblem !== undefined && <Banner form="row" tone="warning" title="Settings may be out of date; reopen Settings" />}
       {settingsSectionGroups(sectionId, leaves).map(group => <section key={group.title} className="settings-editor-group">
         <div className="settings-group-heading"><h2 className={cn(dsText.title, "m-0 font-medium text-[color:var(--ds-fg)]")}>{group.title}</h2></div>
         <FormGroup label={group.title} className="settings-group">

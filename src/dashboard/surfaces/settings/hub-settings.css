@@ -56,6 +56,7 @@
 .settings-takeover .settings-account-page .ds-result-row-value button[data-slot="button"]:not([aria-label]) { width:112px; }
 .settings-takeover .settings-account-page button[aria-label$=" Relay data"] { min-width:84px; }
 .settings-search-arrival[data-held="true"]::before { animation: none; opacity: 1; }
-.settings-fix-banner { position: sticky; top: 0; z-index: 2; background: var(--ui-canvas); }
+.settings-notices { position: sticky; top: -32px; z-index: 2; display: flex; flex-direction: column; gap: var(--ds-space-base); margin-block: -16px -8px; padding-block: 16px 8px; background: var(--ui-canvas); }
+.settings-content:has(.settings-notices) { scroll-padding-top: 72px; }
 .settings-edit-dialog [data-slot="dialog-body"] { display:flex;flex-direction:column;gap:16px; }
 .settings-edit-dialog .ds-field-copy { gap:0; }

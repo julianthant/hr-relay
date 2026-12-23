@@ -50,7 +50,6 @@ export function PerformanceSettingsSection({ editor }: { editor: Editor }) {
     <PageHeading title="Performance" />
     <Form validationBehavior="aria" className="settings-compact-form" ref={settingsFocus} onSubmit={event => { event.preventDefault(); editor.submit(); }}>
       {document.runtimeStatus.state === "restart-required" && <Banner form="row" tone="warning" title="Restart Relay to apply saved settings." />}
-      {editor.readProblem !== undefined && <Banner form="row" tone="warning" title="Settings may be out of date; reopen Settings" />}
       <div className="ds-body-stack">
         {primary.map(group => <BodySection key={group.title} title={group.title}><FormGroup label={group.title}>
           {group.leaves.map(leaf => <PerformanceRow key={leaf.path} editor={editor} leaf={leaf} />)}

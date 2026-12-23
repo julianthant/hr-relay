@@ -5,7 +5,7 @@ import type { SettingsExitGuard } from "../../app/navigation/navigation-model.js
 import { Banner, DelayedSpinner, DsBodyScope, FailureNotice, Notice, TakeoverFrame } from "../../ds/ui.js";
 import { dsSurface } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
-import type { EditableSettingsWire } from "../../../models/dashboard/settings-editor.js";
+import { EditableSettingsSectionIdSchema, type EditableSettingsWire } from "../../../models/dashboard/settings-editor.js";
 import type { SettingsSaveListener, SettingsSaveProblemListener } from "./editor/settings-attempt-model.js";
 import { useEditableSettings } from "./editor/settings-editor-model.js";
 import { useSettingsSaveProblem } from "./editor/settings-save-problem-model.js";
@@ -66,12 +66,22 @@ function openedCheck(backToRun: boolean, requestedTarget: string | undefined) {
   return { hold: check !== undefined, name: check === undefined ? undefined : CHECK_COPY[check]?.name };
 }
 
-function SettingsNotices({ checkName, missingTarget, saveProblem }: { checkName: string | undefined; missingTarget: boolean; saveProblem: string | undefined }) {
+function SettingsNotices({ checkName, missingTarget, stale, saveProblem }: {
+  checkName: string | undefined; missingTarget: boolean; stale: boolean; saveProblem: Readonly<{ attempt: number; title?: string | undefined }>;
+}) {
   return <>
-    {saveProblem !== undefined && <FailureNotice form="row" sentence={saveProblem} />}
-    {checkName !== undefined && <div className="settings-fix-banner"><Banner tone="info" title={`${checkName}: change the highlighted setting`} /></div>}
+    {(saveProblem.title !== undefined || stale || checkName !== undefined) && <div className="settings-notices">
+      {saveProblem.title !== undefined && <FailureNotice key={saveProblem.attempt} form="row" sentence={saveProblem.title} />}
+      {stale && <Banner form="row" tone="warning" title="Settings may be out of date; reopen Settings" />}
+      {checkName !== undefined && <Banner tone="info" title={`${checkName}: change the highlighted setting`} />}
+    </div>}
     {missingTarget && <Notice tone="warning" title="Setting unavailable" />}
   </>;
+}
+
+function showStaleSettings(editor: ReturnType<typeof useEditableSettings>, activeId: string | undefined) {
+  return editor.editor.state === "loaded" && editor.readProblem !== undefined
+    && (activeId === "account" || EditableSettingsSectionIdSchema.safeParse(activeId).success);
 }
 
 function settingsDestination(groups: ReturnType<typeof buildSettingsNav>, section: string) {
@@ -126,8 +136,8 @@ export function SettingsPage(page: SettingsPageProps) {
       <div id="dashboard-settings-content" data-settings-target={target} aria-describedby={accessNoticeId} tabIndex={-1} ref={content}
         className={cn("settings-content outline-none flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-[var(--ds-space-section)] py-[var(--ds-space-page)]", dsSurface.bodyPage)}>
         <SettingsSearchTargetContext.Provider value={searchContext}><DsBodyScope className={cn("settings-tab-body flex flex-col gap-[var(--ds-space-page)]")}>
-        <SettingsNotices saveProblem={problem.title} checkName={check.name} missingTarget={showMissingTarget(searchTarget, settingsDocument, target)} />
-        <SettingsBody page={page} editor={editor} resolution={resolution} isDataSection={isDataSection} requestExit={exit.requestExit} />
+        <SettingsNotices saveProblem={problem} stale={showStaleSettings(editor, activeId)} checkName={check.name} missingTarget={showMissingTarget(searchTarget, settingsDocument, target)} />
+        <SettingsBody page={page} editor={editor} resolution={resolution} isDataSection={isDataSection} saveProblem={problem} requestExit={exit.requestExit} />
         </DsBodyScope></SettingsSearchTargetContext.Provider>
       </div>
       <DiscardDialog open={exit.pendingExit !== undefined} totalDirty={exit.totalDirty} focusTarget={exit.exitFocusTarget}

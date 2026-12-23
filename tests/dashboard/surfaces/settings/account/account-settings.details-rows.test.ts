@@ -12,14 +12,17 @@ Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 let root: Root | undefined;
 let host: HTMLElement | undefined;
 beforeEach(() => { vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }); });
-afterEach(() => { act(() => root?.unmount()); host?.remove(); root = undefined; host = undefined; vi.unstubAllGlobals(); });
+afterEach(() => { act(() => root?.unmount()); host?.remove(); root = undefined; host = undefined; vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
+const saveProblem = { report: vi.fn(), clear: vi.fn() };
 const values = { name: "Jordan Lee", initials: "JL", timekeeper: "Casey Morgan Park", timekeeperInitials: "CMP" };
 const account = (over: Partial<typeof values> = {}) => ({ ...values, ...over });
 function page(details: AccountPage["details"], shown: typeof values = values, readAccount?: AccountPage["readAccount"]): AccountPage {
   return { values: shown, details, ...(readAccount === undefined ? {} : { readAccount }) };
 }
-const render = (value: AccountPage) => act(async () => root?.render(createElement(ToastProvider, { children: createElement(AccountSettings, { page: value, ucpath: null, deleteAccount: null }) })));
+const render = (value: AccountPage) => act(async () => root?.render(createElement(ToastProvider, {
+  children: createElement(AccountSettings, { page: value, saveProblem, ucpath: null, deleteAccount: null }),
+})));
 async function mount(details: AccountPage["details"], readAccount?: AccountPage["readAccount"]): Promise<void> {
   host = document.createElement("div");
   document.body.append(host);
@@ -149,6 +152,7 @@ describe("Settings > Account details rows", () => {
     assert.equal(dialog() === null, true);
     assert.match(text(), /Timekeeper nameSam Rivera/u);
     assert.doesNotMatch(text(), /not saved|not confirmed/u);
+    assert.equal(saveProblem.report.mock.calls.length, 0);
   });
 
   it("cancels the stalled account read and recovers the lost details reply", async () => {
@@ -171,14 +175,14 @@ describe("Settings > Account details rows", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it("reads a lost reply back and keeps the old timekeeper name with one failure toast when the change did not land", async () => {
+  it("reads a lost reply back and keeps the old timekeeper name and reports one failure when the change did not land", async () => {
     await mount(async () => { throw new Error("offline"); }, async () => account());
     await click("Edit timekeeper name");
     await typeInto("Timekeeper name", "Sam Rivera");
     await press("Save");
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 2700)); });
     assert.match(text(), /Timekeeper nameCasey Morgan Park/u);
-    assert.equal(text().match(/Timekeeper name not saved/gu)?.length, 1);
+    assert.deepEqual(saveProblem.report.mock.calls, [[{ key: "account-details-Timekeeper name", tone: "danger", title: "Timekeeper name not saved" }]]);
     assert.doesNotMatch(text(), new RegExp(ERROR_CATALOG.COMMAND_OUTCOME_UNCERTAIN.text.slice(0, 30), "u"));
   });
 

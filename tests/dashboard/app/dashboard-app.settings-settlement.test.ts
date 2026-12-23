@@ -20,6 +20,24 @@ const liveToasts = () => [...document.querySelectorAll('[data-slot="toast"]')].f
 
 async function settledToast(text: RegExp) { await vi.waitFor(async () => { await settle(); assert.ok(liveToasts().some(node => text.test(node.textContent ?? "")), `no toast ${text}`); }, { timeout: 8000, interval: 50 }); }
 
+async function editField(host: HTMLElement, field: string, value: string) {
+  const find = () => [...host.querySelectorAll("label")].find(candidate => candidate.textContent?.trim() === field);
+  for (let tries = 0; find() === undefined && tries < 20; tries++) await settle();
+  const label = find();
+  assert.ok(label);
+  const input = document.getElementById(label.htmlFor);
+  assert.ok(input instanceof HTMLInputElement);
+  await act(async () => {
+    input.focus();
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+    if (typeof descriptor?.set !== "function") throw new Error("fixture input setter missing");
+    descriptor.set.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => input.blur());
+  await settle();
+}
+
 describe("real mounted dashboard through the typed mock transport", () => {
   for (const stored of [false, true]) it(`settles an ordinary save whose reply was lost from its read-back (${stored ? "stored" : "not stored"})`, async () => {
     const commands: unknown[] = [];
@@ -77,7 +95,7 @@ describe("real mounted dashboard through the typed mock transport", () => {
     assert.equal(commands.length, 1, "a lost reply is read back, never resent");
   });
 
-  for (const settlement of ["confirmed", "conflict", "refused"] as const) it(`settles an ordinary Settings save on a ${settlement} reply with one toast`, async () => {
+  for (const settlement of ["confirmed", "conflict", "refused"] as const) it(`settles an ordinary Settings save on a ${settlement} reply with one message`, async () => {
     const commands: unknown[] = [];
     const authority = await syntheticSettingsAuthority(); disposers.push(authority.close);
     const h = await mount({ search: "settings=performance", settingsRead: authority.read, command: body => {
@@ -122,6 +140,28 @@ describe("real mounted dashboard through the typed mock transport", () => {
     }
     assert.equal([...document.querySelectorAll("button")].some(candidate => candidate.textContent === "Retry exact attempt"), false);
     await settle(); assert.equal(commands.length, 1, "a settled save is never retried");
+  });
+
+  it("shows each refused Settings save as a new message, so a second failure is announced again", async () => {
+    const commands: unknown[] = [];
+    const authority = await syntheticSettingsAuthority();
+    disposers.push(authority.close);
+    const h = await mount({ search: "settings=performance", settingsRead: authority.read, command: body => {
+      const command = CommandRequestSchema.parse(body);
+      commands.push(command);
+      return Promise.resolve(Response.json({ state: "rejected", commandId: command.commandId, code: "invalid-value", message: "Synthetic refusal" }));
+    } });
+    await editField(h.host, "Task", "240");
+    await settledRow(/Settings weren't saved/u);
+    const [first] = saveRows();
+    await editField(h.host, "Task", "250");
+    await vi.waitFor(async () => {
+      await settle();
+      assert.equal(commands.length, 2);
+      assert.equal(first?.isConnected, false);
+    }, { timeout: 3000 });
+    await settledRow(/Settings weren't saved/u);
+    assert.equal(liveToasts().length, 0);
   });
 
   it("ends a display preference save at once when the stream stops while it waits for its row", async () => {
@@ -217,20 +257,7 @@ describe("real mounted dashboard through the typed mock transport", () => {
       if (attempts === 1) return Promise.reject(new Error("Synthetic lost response"));
       return Promise.resolve(Response.json(authority.execute(command)));
     } });
-    const edit = async (field: string, value: string) => {
-      const find = () => [...h.host.querySelectorAll("label")].find(candidate => candidate.textContent?.trim() === field);
-      for (let tries = 0; find() === undefined && tries < 20; tries++) await settle();
-      const label = find();
-      assert.ok(label);
-      const input = document.getElementById(label.htmlFor); assert.ok(input instanceof HTMLInputElement);
-      await act(async () => {
-        input.focus();
-        const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
-        if (typeof descriptor?.set !== "function") throw new Error("fixture input setter missing");
-        descriptor.set.call(input, value); input.dispatchEvent(new Event("input", { bubbles: true }));
-      });
-      await act(async () => input.blur()); await settle();
-    };
+    const edit = (field: string, value: string) => editField(h.host, field, value);
     await edit("Task", "240");
     await settledRow(/Settings weren't saved/u);
     const credentials = [...h.host.querySelectorAll<HTMLAnchorElement>("a")].find(button => button.textContent?.trim() === "Account");
