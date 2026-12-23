@@ -30,13 +30,13 @@ function failedState(diagnostic: unknown, error: string, retryable = false): Run
   return { state: "failed", retryable, diagnostic, error };
 }
 
-function catalogText(code: "RUN_LOG_DISPLAY_VALUE_UNMAPPED" | "DASHBOARD_READ_FAILED"): string {
+function catalogText(code: "RUN_LOG_DISPLAY_VALUE_UNMAPPED" | "LOGS_READ_FAILED_TITLE"): string {
   return formatErrorCatalogFailure(createErrorCatalogFailure(code, {})).text;
 }
 
 function refusedPanelState(error: Extract<RunPanel, { state: "refused" }>["error"]): RunWiringState {
   if (error.code === "LOGS_IDENTITY_REFUSED") return failedState(error, identityRefusalReason(undefined));
-  return failedState(error, catalogText(error.code === "RUN_LOG_DISPLAY_VALUE_UNMAPPED" ? "RUN_LOG_DISPLAY_VALUE_UNMAPPED" : "DASHBOARD_READ_FAILED"), error.retryable);
+  return failedState(error, catalogText(error.code === "RUN_LOG_DISPLAY_VALUE_UNMAPPED" ? "RUN_LOG_DISPLAY_VALUE_UNMAPPED" : "LOGS_READ_FAILED_TITLE"), error.retryable);
 }
 
 type StreamedRun = Readonly<{ client: Pick<DashboardClient, "artifactUrl">; authority: RunLogAuthority; row: RowIdentity; panel: RunPanel | undefined; behind: boolean }>;
@@ -50,7 +50,7 @@ function streamedRunState({ client, authority, row, panel, behind }: StreamedRun
     projectRunLogs(snapshot, client);
     return { state: snapshot.detail.rowRevision >= row.rowRevision ? "loaded" : "loading", snapshot };
   } catch (cause) {
-    return failedState(cause, cause instanceof RunLogIdentityError ? identityRefusalReason(cause) : catalogText("DASHBOARD_READ_FAILED"));
+    return failedState(cause, cause instanceof RunLogIdentityError ? identityRefusalReason(cause) : catalogText("LOGS_READ_FAILED_TITLE"));
   }
 }
 

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { ArrowLeft, RotateCcw } from "lucide-react";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/projection.js";
-import { Badge, Button, FailureNotice, IconButton, Notice } from "../../../ds/ui.js";
+import { Badge, Button, IconButton, Notice } from "../../../ds/ui.js";
 import { formatDuration } from "../../../lib/date-format.js";
 import { useServedView } from "../../../state/served-clock.js";
 import type { DashboardActionHandler } from "../../shared/actions/actions.js";
@@ -12,6 +12,8 @@ import { LogActionButton } from "./log-action-button.js";
 import { FilingAttemptLinks, MemberRunControls } from "./log-member-controls.js";
 import type { LogSelection } from "./log-selection-model.js";
 import type { RunCommands, RunDetail, RunResource } from "./log-sample-model.js";
+
+const WRAPPED = "h-auto min-h-[var(--ds-h-xs)] max-w-full shrink py-px leading-4! whitespace-normal [overflow-wrap:anywhere]";
 
 type Row = LogSelection["row"];
 
@@ -42,11 +44,15 @@ export function RunToolbar({ runId, parentRun, onOpenLinked, filingAttempts }: {
     {filingAttempts !== undefined && <FilingAttemptLinks history={filingAttempts} runId={runId} />}</>;
 }
 
-export function RunFeedback({ command, replay, state, snapshot, failedTitle }: { command: RunResource["command"]; replay: RunResource["replay"]; state: RunResource["state"]; snapshot: RunResource["snapshot"]; failedTitle: string }) {
-  if (command) return <><Badge tone="neutral">{command.state === "pending" ? "Pending" : command.feedback}</Badge>{replay && <Button size="sm" onClick={replay}>Replay exact decision</Button>}</>;
-  if (state === "failed" && snapshot !== undefined) return <FailureNotice sentence={`${failedTitle}: Relay could not refresh these logs.`} />;
+export function RunFeedback({ command, replay, state, snapshot }: {
+  command?: Pick<NonNullable<RunResource["command"]>, "state" | "feedback">; replay?: RunResource["replay"];
+  state: RunResource["state"]; snapshot?: Pick<NonNullable<RunResource["snapshot"]>, "unavailableEvidence">;
+}) {
+  if (command) return <>
+    <Badge tone="neutral" className={WRAPPED}>{command.state === "pending" ? "Pending" : command.feedback}</Badge>
+    {replay && <Button size="sm" onClick={replay}>Replay exact decision</Button>}</>;
   if (state === "loading" && snapshot) return <Badge tone="neutral">Refreshing</Badge>;
-  return <>{snapshot?.unavailableEvidence.map(message => <Badge key={message} tone="neutral">{message}</Badge>)}</>;
+  return <>{snapshot?.unavailableEvidence.map(message => <Badge key={message} tone="neutral" className={WRAPPED}>{message}</Badge>)}</>;
 }
 
 export function RunActionControls({ selection, onAction, filingAttempts, detail, retry, feedback }: {
