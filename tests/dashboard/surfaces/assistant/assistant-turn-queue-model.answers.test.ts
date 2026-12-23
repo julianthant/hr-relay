@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { useAssistantPanel, type AssistantFile } from '../../../../src/dashboard/surfaces/shell/assistant-panel-model.js';
 import { useComposer } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
 import assert from 'node:assert/strict';
-import { it } from 'vitest';
+import { it, vi } from 'vitest';
 import { isTypedYes } from '../../../../src/backend/assistant/typed-proposals.js';
 import { AssistantHistoryRefusal } from '../../../../src/backend/storage/sqlite/assistant-history.js';
 import type { AssistantQueries } from '../../../../src/dashboard/client/index.js';
@@ -131,11 +131,11 @@ it.each(['held spreadsheet save', 'history refresh before queue read'])('keeps a
     workbook: { name: 'Book.csv', themes: {}, hasFormulas: false, sheets: [] } };
   const controller = createAssistantController(client, { authority: 'selected', view: 'queue' }, historyFor(history, id));
   let composer!: ReturnType<typeof useComposer>;
-  let panel!: ReturnType<typeof useAssistantPanel>;
+  const toast = vi.fn(() => 'toast');
   function Harness() {
-    const served = useAssistantController(client, server.profileId, { readModels: false, shellMounted: false });
+    const served = useAssistantController(client, server.profileId, { readModels: false, shellMounted: false, toast });
     const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
-    panel = useAssistantPanel({ conversationPort, ports, served: { ...served, state, queue: controller } });
+    const panel = useAssistantPanel({ conversationPort, ports, served: { ...served, state, queue: controller } });
     composer = useComposer({ initialText: 'yes', onSend: panel.send });
     return null;
   }
@@ -164,7 +164,7 @@ it.each(['held spreadsheet save', 'history refresh before queue read'])('keeps a
       gate.resolve();
       await sending;
     });
-    assert.equal(panel.error, ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_BUSY);
+    assert.deepEqual(toast.mock.calls, [[{ tone: 'warning', title: 'Message not sent', description: ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_BUSY }]]);
     assert.equal(composer.text, 'yes');
     assert.deepEqual(composer.files, [file]);
     assert.equal(storage.proposals().open(id)?.snapshot.id, second);

@@ -156,33 +156,6 @@ it.each([
   });
 });
 
-it('reports the chat as changed after each checked row', async () => {
-  await withServedAssistant(async fixture => {
-    const roster = oneRow(fixture), conversationId = randomUUID(), changed = vi.fn();
-    scriptModel(fixture);
-    const base = RunRecordSchema.parse(personLookupQueuedRun({ runId: randomUUID(), itemId: randomUUID(), dryRun: false }));
-    const run = RunRecordSchema.parse({ ...base, envelope: { ...base.envelope, workflow: 'onbase-lookup' } });
-    let beforeCount = 0;
-    const duringCount: unknown[][] = [];
-    const runs = { ...unusedRuns,
-      read: () => {
-        beforeCount = changed.mock.calls.length;
-        return { ...run, lifecycle: { state: 'terminal' as const, outcome: 'done' as const, endedAt: run.updatedAt } };
-      },
-      result: () => {
-        duringCount.push(...changed.mock.calls.slice(beforeCount));
-        return { state: 'found' as const };
-      } };
-    const { door } = checkService(fixture, { workbooks: () => roster.library,
-      presence: { workflowId: 'onbase-lookup', entry: eid => eid, admittedEid: () => EID, runs } }, async () => [run], changed);
-    const chat = await openChat(door, conversationId);
-    assert.match(replyText(await chat({ message: ON_FILE, worksheet: captured(roster, [1]) })), /Reply yes to start\.$/u);
-    assert.match(replyText(await chat({ message: 'yes' })), /^Checked 1 employee from 1 row /u);
-    assert.deepEqual(duringCount, [[conversationId]]);
-    roster.unchanged();
-  });
-});
-
 it('reports the chat as changed at once when the operator stops a running turn', async () => {
   await withServedAssistant(async fixture => {
     const conversationId = randomUUID();

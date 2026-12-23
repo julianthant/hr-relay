@@ -3,14 +3,13 @@ import { Suspense, useContext, useEffect, useLayoutEffect, useState } from "reac
 import { ChatHistory, EditChatDialog } from "./hub-chat-history.js";
 import { assistantOpen, focusAssistantLauncher, useAssistantOpen, createAssistantPanelFocus } from "./assistant-launcher-model.js";
 import type { HubChatsPort } from "./hub-shell-model.js";
-import { useChatEditing, useHistoryList, useShellAssistant, useShellChats, useShellPanel, type HubRunAside, type ShellHistory } from "./hub-shell-body-model.js";
+import { useChatEditing, useHistoryList, useShellAssistant, useShellChats, useShellHistory, useShellPanel, type HubRunAside, type ShellHistory } from "./hub-shell-body-model.js";
 import "./hub-shell.css";
 import { useDashboardClient } from '../../state/client-context-model.js';
 import { FirstScreenRevealedContext, STARTUP_READ_DEADLINE_MS } from '../../app/startup/first-screen.js';
 import { CodeLoading } from '../../lib/code-loading.js';
 import { preloadable } from '../../lib/preloadable.js';
 import { PanelBoundary } from '../shared/panel-boundary.js';
-import { useAssistantHistory } from '../assistant/assistant-history-model.js';
 import type { AssistantDataTarget } from '../../../models/dashboard/assistant.js';
 import type { AssistantView } from '../assistant/assistant-origin-model.js';
 
@@ -33,8 +32,7 @@ export function HubShell(props: HubShellProps) {
   const canRead = opened && revealed;
   const [everOpened, setEverOpened] = useState(canRead);
   if (canRead && !everOpened) setEverOpened(true);
-  const history = useAssistantHistory(client, true, props.authority);
-  const listed = useState(false);
+  const [history, listed] = useShellHistory(client, props.authority);
   return <HubShellBody key={history.session ?? (history.pending ? 'loading' : 'session')} shell={props} history={history} everOpened={everOpened} listed={listed} restoreFocus={focus.restore} />;
 }
 const assistantPanel = preloadable(() => import("./assistant-panel.js").then(module => module.AssistantPanel));

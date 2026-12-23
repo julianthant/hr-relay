@@ -35,6 +35,31 @@ type OpenTarget = (target: AssistantDataTarget) => void;
 
 const NO_ITEMS: AssistantTurnQueue['items'] = [];
 
+const replyWaits = ({ turn, turnQueue }: Served['state']) => turn.state === 'waiting' || turnQueue?.activeId != null;
+
+function activityOf(state: Served['state']): 'waiting' | 'failed' | 'settled' {
+  if (replyWaits(state)) return 'waiting';
+  return state.turn.state === 'failed' || state.turn.state === 'unknown' ? 'failed' : 'settled';
+}
+
+function stopReply({ queue, state: { turnQueue } }: Served, model: Model): (() => void) | undefined {
+  const activeId = turnQueue?.activeId;
+  if (queue === undefined || activeId == null) return undefined;
+  return () => { void model.stopTurn(() => queue.stopTurn(activeId)); };
+}
+
+function panelNotice(served: Served, loading: boolean, context: Parameters<typeof chatNotice>[1]) {
+  const historyFailed = assistantHistoryState(loading, context.historyNotice) === 'failed';
+  const hidden = loading || historyFailed && !showsAccountNotice(served);
+  return { historyFailed, notice: hidden ? undefined : chatNotice(served, context) };
+}
+
+function useAutomaticTitle(title: string | undefined, messages: Served['state']['messages'], onAutomaticTitle: ((title: string) => void) | undefined): void {
+  const firstPrompt = messages.find(message => message.role === 'operator')?.text;
+  const settled = messages.some(message => message.role === 'assistant');
+  useEffect(() => { if (title === 'New chat' && settled && firstPrompt !== undefined) onAutomaticTitle?.(firstPrompt.slice(0, 55)); }, [title, settled, firstPrompt, onAutomaticTitle]);
+}
+
 function queueCard({ queue }: Served, model: Model, { waiting, begin }: ReturnType<typeof useQueueEdit>, panel: RefObject<HTMLElement | null>) {
   return (approvalMode?: AssistantApprovalMode) => queue && <QueueCard items={waiting} disabled={model.busy} onEdit={item => begin(item, approvalMode)} onRemove={({ messageId }) => {
     void model.changeQueue(() => queue.removeQueued(messageId)).then(removed => {
@@ -72,14 +97,9 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   const { messages, turn, turnQueue } = state;
   const panel = useRef<HTMLElement>(null);
   const wasAtLatest = useRef(true);
-  const firstPrompt = messages.find(message => message.role === 'operator')?.text;
-  const settled = messages.some(message => message.role === 'assistant');
-  useEffect(() => { if (title === 'New chat' && settled && firstPrompt !== undefined) onAutomaticTitle?.(firstPrompt.slice(0, 55)); }, [title, settled, firstPrompt, onAutomaticTitle]);
-  const activeId = turnQueue?.activeId;
-  const stopTurn = queue === undefined || activeId == null ? undefined : () => { void model.stopTurn(() => queue.stopTurn(activeId)); };
-  const waiting = turn.state === 'waiting' || activeId != null;
+  useAutomaticTitle(title, messages, onAutomaticTitle);
+  const waiting = replyWaits(state), phase = activityOf(state);
   const sessions = useMemo(() => new Map(state.sessions?.map(view => [view.runId, view])), [state.sessions]);
-  const phase = waiting ? 'waiting' : turn.state === 'failed' || turn.state === 'unknown' ? 'failed' : 'settled';
   useEffect(() => { assistantActivity.report(phase); }, [phase]);
   const awaitsReply = (text: string) => queue === undefined || assistantSetupCommand(text) !== undefined;
   const onSend = async (value: ComposerValue) => {
@@ -96,8 +116,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   };
   const onOpen: OpenTarget = target => onOpenTarget?.(target);
   const bare = messages.length === 0 && !turnQueue?.items.length, changedFiles = conversation.files.filter(file => file.status !== 'Attached');
-  const historyFailed = assistantHistoryState(loading, historyNotice) === 'failed';
-  const notice = loading || historyFailed && !showsAccountNotice(served) ? undefined : chatNotice(served, { historyNotice, error: model.error, onOpenSettings });
+  const { historyFailed, notice } = panelNotice(served, loading, { historyNotice, error: model.error, onOpenSettings });
   useLayoutEffect(() => {
     const element = transcript.current;
     if (element && wasAtLatest.current) element.scrollTop = element.scrollHeight;
@@ -113,6 +132,10 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
     </ul>}
     {waiting && <AssistantReply><div className="hub-typing" role="status">Preparing a reply…</div></AssistantReply>}
   </>;
+  const shownThread = () => {
+    if (loading) return <TranscriptSkeleton />;
+    return historyFailed ? lost() : thread();
+  };
   const header = () => <header {...headerProps} className="hub-panel-header"><div className="hub-panel-title">
     <button type="button" className="hub-chat-title hub-plain" title="Rename chat" onClick={onRename} disabled={!onRename || loading}>
       {loading ? <Skeleton className="h-4 w-28" /> : <span>{title ?? conversation.title}</span>}</button></div>
@@ -125,13 +148,13 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
     onEdit={queueEdit.change} onSend={queueEdit.submit} onCancel={queueEdit.end}>{card()}</QueuedMessageEditor>;
   const composer = () => <ComposerInput key={conversation.id} preview={false} autoFocus={queueEdit.returned} onSend={onSend} onAttachFile={onAttachFile && model.attachFile}
     model={{ loading, preference: modelPreference, accountNoticeShown: showsAccountNotice(served) }} draft={{ port: draft, initialText, initialApproval: queueEdit.boxApproval, onEdit: value => served.onAction({ type: 'edit', value }) }}
-    disabled={turn.state === 'unknown' || !served.canCompose} submission={{ onStop: stopTurn, sending: busy, sendDisabled: turn.state === 'waiting', awaitsReply, unsentFile: model.unsentFile,
+    disabled={turn.state === 'unknown' || !served.canCompose} submission={{ onStop: stopReply(served, model), sending: busy, sendDisabled: turn.state === 'waiting', awaitsReply, unsentFile: model.unsentFile,
       settlementKey: messages.findLast(message => message.role === 'assistant' && (queue === undefined || message.id.startsWith('assistant-')))?.id }}>{card}</ComposerInput>;
   return <section ref={panel} id="hub-panel-assistant" className="hub-assistant-panel" role="region" aria-label="Relay assistant" data-source="served" data-turn-active={waiting || undefined}>
     {header()}
     <div className="hub-panel-content">
       <div className="hub-thread-wrap"><div className="hub-transcript" ref={transcript} role="log" aria-label="Assistant conversation" onScroll={onScroll}>
-        {loading ? <TranscriptSkeleton /> : historyFailed ? lost() : thread()}
+        {shownThread()}
       </div>{model.showLatest ? <button type="button" className="hub-scroll-bottom" aria-label="Scroll to latest message" onClick={() => { wasAtLatest.current = true; model.latest(); }}><ArrowDown aria-hidden /></button> : null}</div>
       {!loading && served.readOnlyReason === READ_ONLY_REASONS.sample && !served.accountAvailable && <span className="sr-only">{served.accountNotice}</span>}
       {returnToRun(onReturnToRun)}

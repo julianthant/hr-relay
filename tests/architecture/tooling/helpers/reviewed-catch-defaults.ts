@@ -231,9 +231,9 @@ export const REVIEWED_CATCH_DEFAULTS = [
   },
   {
     path: "src/backend/app/composition/dashboard/queue.ts",
-    reason: "Only the typed AssistantToolRefusal from a stale or missing session run drops that chip's live status and Stop; the stored chip label still renders. It grants no command, claim or Stop. Every other session-read failure propagates.",
+    reason: "Only the typed AssistantToolRefusal from a stale or missing session run drops that run's link; the stored run label still renders. It grants no command, claim or Stop. Every other session-read failure propagates.",
     statements: [
-      statement("try", "a046a7cb2c03a36c81c4b4f0a39a02c628b7103e9429b4ab4439a25d3d3ca4a3", 1)
+      statement("try", "1219ccdc8778e5228568202ff5afa9f012688294231c6f91c9df80cab17c079a", 1)
     ]
   }
 ] as const satisfies readonly ReviewedCatchDefault[];

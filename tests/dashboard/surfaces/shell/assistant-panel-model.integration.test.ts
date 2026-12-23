@@ -255,7 +255,7 @@ async function mountUnknownDelivery() {
   const server = assistantHistoryServer();
   const sent: AssistantTurnOperation[] = [];
   const uploaded: string[] = [];
-  const reads = { failing: false };
+  const reads: { failing: boolean; held?: Promise<void> } = { failing: false };
   const sends = { lost: false };
   const client = resultClient({
     ...server.client,
@@ -266,6 +266,7 @@ async function mountUnknownDelivery() {
     },
     async assistantConversation(id: string) {
       if (reads.failing) throw new TypeError('readback unavailable');
+      await reads.held;
       return { ...await server.client.assistantConversation(id), turnQueue: server.repository.queueView(id, server.now()) };
     },
     async assistantChangeTurn(operation: AssistantTurnOperation) {
@@ -325,6 +326,9 @@ it.each(['text', 'same spreadsheet', 'different spreadsheet'])('reconciles the c
     expect(composer.files).toEqual([]);
     expect(sent).toHaveLength(1);
     expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
+    await act(async () => { await composer.send(); });
+    expect(sent).toHaveLength(1);
+    expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
   } finally {
     await act(async () => root?.unmount());
     root = undefined;
@@ -349,6 +353,41 @@ it('never uploads or sends a received message with its file a second time after 
     expect(uploaded).toHaveLength(1);
     expect(sent.map(operation => operation.operation === 'enqueue' ? operation.request.attachments : undefined)).toEqual([uploaded]);
     expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
+    await act(async () => { await composer.send(); });
+    expect(uploaded).toHaveLength(1);
+    expect(sent).toHaveLength(1);
+    expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
+  } finally {
+    await act(async () => root?.unmount());
+    root = undefined;
+    server.close();
+  }
+});
+
+it('keeps a text the operator changed while Relay confirms the earlier message, and sends it as its own', async () => {
+  const { server, sent, reads, id } = await mountUnknownDelivery();
+  try {
+    reads.failing = true;
+    await act(async () => { await composer.send(); });
+    expect(model.error).toBe(ASSISTANT_UNKNOWN_NOTICE);
+    reads.failing = false;
+    const gate = Promise.withResolvers<void>();
+    reads.held = gate.promise;
+    let confirming!: Promise<void>;
+    await act(async () => { confirming = composer.send(); });
+    await act(async () => composer.setText('yes, both rows'));
+    await act(async () => {
+      gate.resolve();
+      await confirming;
+    });
+    expect(model.error).toBeNull();
+    expect(composer.text).toBe('yes, both rows');
+    expect(sent).toHaveLength(1);
+    expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
+    await act(async () => { await composer.send(); });
+    expect(composer.text).toBe('');
+    expect(sent.map(operation => operation.operation === 'enqueue' ? operation.request.message : undefined)).toEqual(['yes', 'yes, both rows']);
+    expect(server.repository.queueView(id, server.now())?.items).toHaveLength(2);
   } finally {
     await act(async () => root?.unmount());
     root = undefined;
@@ -375,6 +414,10 @@ it('never sends a message twice when its reply was lost after a file was left ou
     expect(uploaded).toEqual([]);
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ request: { attachmentsLeftOut: true } });
+    expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
+    await act(async () => { await composer.send(); });
+    expect(uploaded).toEqual([]);
+    expect(sent).toHaveLength(1);
     expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
   } finally {
     await act(async () => root?.unmount());

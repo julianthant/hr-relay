@@ -76,7 +76,7 @@ export async function uploadFiles(files: readonly AssistantFile[], served: Serve
 }
 
 type SendRevisions = Readonly<{ revision: number | undefined; checked: CheckedQueue }>;
-type EnqueueOutcome = { readonly state: 'queued' | 'recalled' } | { readonly state: 'expired'; readonly cause: unknown };
+type EnqueueOutcome = { readonly state: 'queued' | 'recalled' } | { readonly state: 'expired'; readonly cause: Error };
 export async function enqueueUpload(queue: AssistantSendQueue, value: ComposerValue, upload: AssistantUpload, revisions: SendRevisions): Promise<EnqueueOutcome> {
   const spreadsheets = value.files.filter(file => file.workbook !== undefined).map(file => file.id);
   const filesRecalled = upload.gone.some(source => uploads.get(source) === null);
@@ -86,12 +86,12 @@ export async function enqueueUpload(queue: AssistantSendQueue, value: ComposerVa
       { ...revisions, spreadsheets, worksheet: value.worksheet, ...leftOutMark(upload), ...(filesRecalled && { filesRecalled }) });
   } catch (error) {
     const recalled = error instanceof AssistantFilesRecalled;
-    const code = catalogedError(error)?.code;
+    const refusal = catalogedError(error), code = refusal?.code;
     if (code === undefined && !recalled) throw error;
     for (const source of upload.gone) uploads.delete(source);
     if (recalled) return { state: 'recalled' };
     if (code !== undefined && RELEASING_REFUSALS.has(code)) releaseUploads(value.files);
-    if (code === 'ASSISTANT_ATTACHMENT_UNAVAILABLE') return { state: 'expired', cause: error };
+    if (refusal?.code === 'ASSISTANT_ATTACHMENT_UNAVAILABLE') return { state: 'expired', cause: refusal };
     if (code === 'ASSISTANT_EARLIER_MESSAGE_RECEIVED') return { state: 'queued' };
     throw error;
   }

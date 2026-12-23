@@ -33,8 +33,9 @@ afterEach(async () => {
 });
 
 async function mountPanel(initialText: string, enqueue: () => Promise<void>, draft?: ComposerDraftPort) {
+  const toast = vi.fn(() => 'toast');
   function Harness({ messages }: { messages: readonly AssistantMessage[] }) {
-    const served = useAssistantController(client, 'profile', { shellMounted: false });
+    const served = useAssistantController(client, 'profile', { shellMounted: false, toast });
     return createElement(AssistantPanel, { conversationPort, initialText, draft, served: {
       ...served, canCompose: true, onAction() {}, state: { ...served.state, messages },
       queue: { displayedRevision: () => 0, enqueue, editQueued: unexpected, removeQueued: unexpected, stopTurn: unexpected },
@@ -59,7 +60,7 @@ async function mountPanel(initialText: string, enqueue: () => Promise<void>, dra
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(textarea, text);
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  return { host, show, send, edit, text: () => host.querySelector('textarea')?.value };
+  return { host, toast, show, send, edit, text: () => host.querySelector('textarea')?.value };
 }
 
 it.each(['while the send is pending', 'after the send is refused'])('keeps a queued draft when a stored reply replaces the local one %s', async order => {
@@ -73,7 +74,7 @@ it.each(['while the send is pending', 'after the send is refused'])('keeps a que
   await panel.show([STORED_REPLY]);
   if (order === 'while the send is pending') await refuse();
   assert.equal(panel.text(), 'Check again');
-  assert.match(panel.host.textContent ?? '', /Synthetic refusal/u);
+  assert.deepEqual(panel.toast.mock.calls, [[{ tone: 'warning', title: 'Message not sent', description: 'Synthetic refusal' }]]);
 });
 
 it('clears a setup command when its local reply arrives beside a served queue', async () => {

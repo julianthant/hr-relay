@@ -108,7 +108,7 @@ it('saves an edited message in its place and brings the unsent draft back', asyn
   await panel.press('Save message');
   assert.deepEqual(panel.editQueued.mock.calls, [[SECOND.messageId, 'Read this file first.']]);
   assert.equal(panel.box()?.value, 'Not sent yet');
-  assert.equal(document.activeElement, panel.box());
+  assert.ok(document.activeElement === panel.box());
 });
 
 it('leaves the queued message unchanged when editing is cancelled', async () => {
@@ -138,7 +138,7 @@ it.each(['Save message', 'Cancel', 'original sent'])('asks again after an edit w
   if (finish === 'original sent') await panel.show([SECOND]);
   else await panel.press(finish);
   assert.ok(panel.host.querySelector('button[aria-label="Ask before every action"]'));
-  assert.equal(panel.host.querySelector('button[aria-label="Full access"]'), null);
+  assert.equal(panel.host.querySelector('button[aria-label="Full access"]') === null, true);
 });
 
 it('says the original left with its files and sends changed text as a new message', async () => {
@@ -164,7 +164,7 @@ it('removes one message and returns to the composer', async () => {
   const panel = await mountQueue();
   await panel.press('Remove', 1);
   assert.deepEqual(panel.removeQueued.mock.calls, [[SECOND.messageId]]);
-  assert.equal(document.activeElement, panel.box());
+  assert.ok(document.activeElement === panel.box());
 });
 
 it.each([{ steer: false, names: ['Edit', 'Remove'] }, { steer: true, names: ['Edit', 'Steer', 'Remove'] }])('offers Steer only with a function for it: $steer', async ({ steer, names }) => {
@@ -172,7 +172,8 @@ it.each([{ steer: false, names: ['Edit', 'Remove'] }, { steer: true, names: ['Ed
   const host = document.body.appendChild(document.createElement('div'));
   const mounted = createRoot(host);
   root = mounted;
-  await act(async () => mounted.render(createElement(QueueCard, { items: [FIRST], disabled: false, onEdit() {}, onRemove() {}, ...(steer ? { onSteer } : {}) })));
+  await act(async () => mounted.render(createElement(TooltipProvider, null,
+    createElement(QueueCard, { items: [FIRST], disabled: false, onEdit() {}, onRemove() {}, ...(steer ? { onSteer } : {}) }))));
   assert.deepEqual([...host.querySelectorAll('button')].map(button => button.getAttribute('aria-label')), names);
   host.querySelector<HTMLButtonElement>('button[aria-label="Steer"]')?.click();
   assert.equal(onSteer.mock.calls.length, steer ? 1 : 0);

@@ -5,13 +5,13 @@
 #hub-panel-assistant .hub-panel-title{min-width:0;font-size:14px;line-height:20px;display:flex;overflow:visible}
 #hub-panel-assistant>.hub-panel-content{padding:0;gap:0;flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 #hub-panel-assistant .hub-header-actions{display:flex;gap:2px;flex:none}
-#hub-panel-assistant .hub-transcript{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:16px;scrollbar-width:thin;display:flex;flex-direction:column;gap:16px;font-size:13px;line-height:20px;mask-image:linear-gradient(transparent,#000 12px,#000 calc(100% - 12px),transparent)}
+#hub-panel-assistant .hub-transcript{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:16px;scrollbar-width:thin;display:flex;flex-direction:column;gap:16px;font-size:13px;line-height:20px;mask-image:linear-gradient(transparent,var(--ui-primary) 12px,var(--ui-primary) calc(100% - 12px),transparent)}
 #hub-panel-assistant .hub-transcript>.operator:not(:first-child,.hub-turn-time+*){margin-top:8px}
 #hub-panel-assistant .hub-turn-time{align-self:center;color:var(--ui-muted);font-variant-numeric:tabular-nums}
 #hub-panel-assistant .hub-turn-time:not(:first-child){margin-top:8px}
 #hub-panel-assistant .hub-reply-actions{display:flex;margin:-8px 0 0 -6px}
 #hub-panel-assistant .hub-sent{display:flex;flex-direction:column;align-items:flex-end;gap:8px;width:100%}
-#hub-panel-assistant .hub-files{display:flex;gap:8px;max-width:100%;margin:0;padding:0;overflow:auto hidden;overscroll-behavior-x:contain;list-style:none;scrollbar-width:none;mask:linear-gradient(90deg,transparent,#000 var(--hub-files-start,0px),#000 calc(100% - var(--hub-files-end,0px)),transparent);animation:hub-files linear both;animation-timeline:scroll(self inline)}
+#hub-panel-assistant .hub-files{display:flex;gap:8px;max-width:100%;margin:0;padding:0;overflow:auto hidden;overscroll-behavior-x:contain;list-style:none;scrollbar-width:none;mask:linear-gradient(90deg,transparent,var(--ui-primary) var(--hub-files-start,0px),var(--ui-primary) calc(100% - var(--hub-files-end,0px)),transparent);animation:hub-files linear both;animation-timeline:scroll(self inline)}
 @property --hub-files-start{syntax:"<length>";inherits:false;initial-value:0px}
 @property --hub-files-end{syntax:"<length>";inherits:false;initial-value:0px}
 @keyframes hub-files{0%{--hub-files-start:0px;--hub-files-end:32px}10%,90%{--hub-files-start:32px;--hub-files-end:32px}100%{--hub-files-start:32px;--hub-files-end:0px}}
@@ -21,7 +21,7 @@
 #hub-panel-assistant [data-picture] .hub-file-page{width:100%;height:100%;border:0;border-radius:12px}
 #hub-panel-assistant [data-picture] span.hub-file-page{background:transparent}
 #hub-panel-assistant .hub-file-page svg{width:16px;height:16px;stroke-width:1.5}
-#hub-panel-assistant .hub-file-page small{display:flex;font-size:9px;font-weight:500;line-height:12px}
+#hub-panel-assistant .hub-file-page small{display:flex;font-size:10px;font-weight:500;line-height:12px}
 #hub-panel-assistant .hub-file-copy{display:flex;flex:1;flex-direction:column;min-width:0;font-size:13px;line-height:18px}
 #hub-panel-assistant .hub-file-copy>small{min-height:16px;overflow:hidden;color:var(--ui-secondary);font-size:12px;line-height:16px;text-overflow:ellipsis;white-space:nowrap}
 #hub-panel-assistant .hub-file:not([aria-busy]) .hub-file-copy>small:empty{display:none}

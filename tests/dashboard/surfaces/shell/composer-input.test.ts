@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { PersonPreferencesContext } from '../../../../src/dashboard/lib/person-preferences.js';
 import { createPersonPreferences } from '../../../../src/dashboard/state/person-preferences-model.js';
 import { worksheetCapture } from '../../../../src/dashboard/state/worksheet-capture.js';
@@ -71,7 +72,8 @@ async function mount(props: { preview: boolean; connected?: boolean; accountNoti
 it('names the problem of a refused file on its tile and lets it be removed', async () => {
   const host = document.body.appendChild(document.createElement('div')), refusal = ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_UNSUPPORTED;
   mounted = createRoot(host);
-  await act(async () => mounted?.render(createElement(ComposerInput, { onSend: async () => true, onAttachFile: async () => { throw new Error(refusal); } })));
+  await act(async () => mounted?.render(createElement(TooltipProvider, null,
+    createElement(ComposerInput, { onSend: async () => true, onAttachFile: async () => { throw new Error(refusal); } }))));
   const input = host.querySelector<HTMLInputElement>('input[type="file"]');
   Object.defineProperty(input, 'files', { value: [new File(['x'], 'notes.exe')] });
   await act(async () => { input?.dispatchEvent(new Event('change', { bubbles: true })); });

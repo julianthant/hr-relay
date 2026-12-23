@@ -7,7 +7,7 @@ import { assistantOpen, focusAssistantLauncher, useAssistantOpen } from "./assis
 import { createLocalHubChatsPort, useHubChats, useHubPanelPosition, useLogsTop, type HubChatsPort } from "./hub-shell-model.js";
 import { useHubAssistant } from "./hub-assistant-model.js";
 import { FirstScreenRevealedContext } from "../../app/startup/first-screen.js";
-import type { AssistantHistory, useAssistantHistory } from "../assistant/assistant-history-model.js";
+import { useAssistantHistory, type AssistantHistory } from "../assistant/assistant-history-model.js";
 import type { AssistantDataTarget } from "../../../models/dashboard/assistant.js";
 import { shortcutActionForEvent, useShortcutPreferences } from "../settings/navigation/keyboard-preferences-model.js";
 import type { HubShellProps } from "./hub-shell.js";
@@ -55,6 +55,10 @@ export function useShellPanel(settingsOpen: boolean, runAside?: HubRunAside) {
     return () => document.removeEventListener("keydown", toggle);
   }, [settingsOpen, panelPosition, revealed, preferences, runAside]);
   return [opened, element, reset] as const;
+}
+
+export function useShellHistory(client: Parameters<typeof useAssistantHistory>[0], authority: unknown) {
+  return [useAssistantHistory(client, true, authority), useState(false)] as const;
 }
 
 export function useHistoryList([listed, keepListed]: readonly [boolean, (listed: boolean) => void]) {

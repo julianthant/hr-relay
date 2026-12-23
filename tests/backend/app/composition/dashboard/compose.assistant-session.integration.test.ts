@@ -243,7 +243,7 @@ it.each([
       }, { timeout: 8_000, interval: 50 });
       const table = host.querySelector('.reply-list');
       assert.equal(table?.querySelector('.reply-heading')?.textContent, 'Started Person Lookup');
-      assert.equal(table.querySelector('button, .spinner, [role="status"]'), null);
+      assert.equal(table.querySelector('button, .spinner, [role="status"]') === null, true);
       assert.doesNotMatch(host.textContent ?? '', /Queued|Running|Done|Stop/u);
       const [run] = runs.listByWorkflow(workflow); assert.ok(run?.runNumber);
       const link = started(); assert.ok(link);

@@ -9,22 +9,20 @@ import { assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistan
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { createFixtureBff } from "../../../support/helpers/dashboard/fixture-bff.js";
+import { AssistantHistoryOperationSchema } from "../../../../src/models/dashboard/assistant.js";
 import { assistantHistoryServer } from "../../../support/helpers/dashboard/assistant-history-server.js";
 import { MeasurementFreeResizeObserver } from "../../../support/helpers/settings-storage-doctor-fixtures.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 const CHAT = "22222222-2222-4222-8222-222222222222";
-const POLL_MS = 15_000;
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
   sessionStorage.clear();
 });
 afterEach(() => {
   assistantOpen.set(false);
   vi.unstubAllGlobals();
-  vi.useRealTimers();
 });
 
 async function shell(downAtStart: boolean, openAtOnce = true) {
@@ -34,7 +32,10 @@ async function shell(downAtStart: boolean, openAtOnce = true) {
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     const path = new URL(String(url)).pathname, reads = (init?.method ?? "GET") === "GET";
     if (path === "/api/v1/assistant/history" && reads) return state.down ? new Response("down", { status: 503 }) : Response.json(await server.client.assistantHistory());
-    if (path === "/api/v1/assistant/history") return Response.json(await server.client.assistantHistoryWrite(JSON.parse(String(init?.body))));
+    if (path === "/api/v1/assistant/history") {
+      assert.ok(typeof init?.body === "string");
+      return Response.json(await server.client.assistantHistoryWrite(AssistantHistoryOperationSchema.parse(JSON.parse(init.body))));
+    }
     if (path.startsWith("/api/v1/assistant/conversations/")) return Response.json(await server.client.assistantConversation(path.split("/").at(-1)!));
     return app.request(url, init);
   } });
@@ -94,8 +95,10 @@ it("hides the rows it already had when a later read fails, and keeps the open ch
     await view.press("History");
     assert.deepEqual(view.rows(), ["Saved chat"]);
     view.state.down = true;
-    await act(async () => { await vi.advanceTimersByTimeAsync(POLL_MS); });
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
     await view.settle();
+    assertNoList(view.host);
+    await view.press("Retry");
     assertNoList(view.host);
     view.state.down = false;
     await view.press("Retry");

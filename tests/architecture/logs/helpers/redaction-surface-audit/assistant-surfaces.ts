@@ -73,7 +73,6 @@ export const assistantCatalog: {
     { surface: "wire/assistant-conversation", path: "chain.parts[].runs[].text", origin: "repository-authored" },
     { surface: "wire/assistant-conversation", path: "chain.parts[].steps[].runs[].text", origin: "repository-authored" },
     { surface: "wire/assistant-conversation", path: "sessions[].label", origin: "captured-hr-value" },
-    { surface: "wire/assistant-conversation", path: "sessions[].meta", origin: "repository-authored" },
-    { surface: "wire/assistant-conversation", path: "sessions[].stop.descriptor", origin: "repository-authored" },
+    { surface: "wire/assistant-conversation", path: "sessions[].workflow", origin: "repository-authored" },
   ],
 };

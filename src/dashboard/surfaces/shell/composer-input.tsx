@@ -83,20 +83,42 @@ export function QueuedMessageEditor({ edit: { item, queued }, disabled, onEdit, 
   </div>;
 }
 
+type Attachments = Pick<ReturnType<typeof useAttachments>, 'pending' | 'attach' | 'drop'>;
+
+function AttachedFiles({ composer: { files, setFiles }, attachments: { pending, attach, drop }, submission: { sending, unsentFile } }: {
+  composer: ReturnType<typeof useComposer>; attachments: Attachments; submission: ComposerSubmitControls;
+}) {
+  if (files.length + pending.length === 0) return null;
+  return <ul className="hub-files" aria-label="Attached files">
+    {files.map(({ id, name, preview, stage }) => <FileTile key={id} name={name} preview={preview} disabled={sending} problem={unsentFile?.id === id ? unsentFile.words : undefined}
+      note={stage?.state === 'spreadsheet' ? 'Added to Spreadsheets only' : undefined} onRemove={() => setFiles(current => current.filter(file => file.id !== id))} />)}
+    {pending.map(({ id, source, problem }) => <FileTile key={id} name={source.name} reading={problem === undefined} problem={problem?.words}
+      onRetry={problem?.retry ? () => { void attach(source, id); } : undefined} onRemove={problem && (() => drop(id))} />)}
+  </ul>;
+}
+
+function SendButton({ stop, empty, disabled, onStop }: { stop: boolean; empty: boolean; disabled: boolean | undefined; onStop: (() => void) | undefined }) {
+  return <InputGroupButton type={stop ? "button" : "submit"} id="hub-send" data-stop-reply={stop || undefined} aria-label={stop ? "Stop reply" : "Send message"}
+    disabled={disabled} aria-disabled={!stop && empty || undefined} onClick={stop ? onStop : undefined}>
+    {stop ? <Square aria-hidden fill="currentColor" /> : <ArrowUp aria-hidden />}
+  </InputGroupButton>;
+}
+
 export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, preview = true, children,
   draft: { port, initialText = '', initialApproval, onEdit } = NO_DRAFT, model: { loading: modelLoading, preference: modelPreference, accountNoticeShown } = NO_MODEL,
-  submission: { onStop, sending, sendDisabled, settlementKey, awaitsReply, unsentFile } = NO_SUBMISSION }: ComposerInputProps) {
+  submission = NO_SUBMISSION }: ComposerInputProps) {
+  const { onStop, sendDisabled, settlementKey, awaitsReply } = submission;
   const { sendShortcut } = usePersonPreferences().value;
   const fullAccessAllowed = useFullAccessAllowed();
   const composer = useComposer({ onSend, initialText, initialApproval, draft: port, settlementKey, awaitsReply, fullAccessAllowed });
-  const { text, files, effort, textarea, fileInput, approvalMode } = composer;
+  const { text, effort, textarea, fileInput, approvalMode } = composer;
   const id = useId();
   const choice = useAssistantModelChoice();
   const [picked, setPicked] = usePickedModel(modelPreference);
   const focusOnClose = useRef(false);
-  const { pending, attaching, attach, drop, dropFailed } = useAttachments(composer, onAttachFile ?? readAssistantAttachment);
+  const attachments = useAttachments(composer, onAttachFile ?? readAssistantAttachment), { attaching, attach, dropFailed } = attachments;
   const empty = !text.trim(), stop = onStop !== undefined && empty;
-  const blocked = disabled || sendHeld({ sending, sendDisabled }) || attaching || picked !== undefined;
+  const blocked = disabled || sendHeld(submission) || attaching || picked !== undefined;
   const send = () => {
     if (blocked || empty) return;
     dropFailed();
@@ -162,24 +184,15 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, previ
       composer.setText('Check the current employment details for Alex Rivera.');
     }}><Mic aria-hidden />{optionCopy('Use sample transcript', 'Add a sample request to the composer')}</DropdownMenuItem>
   </>);
-  const attached = () => files.length + pending.length > 0 && <ul className="hub-files" aria-label="Attached files">
-    {files.map(({ id: fileId, name, preview: made, stage }) => <FileTile key={fileId} name={name} preview={made} disabled={sending} problem={unsentFile?.id === fileId ? unsentFile.words : undefined}
-      note={stage?.state === 'spreadsheet' ? 'Added to Spreadsheets only' : undefined} onRemove={() => composer.setFiles(current => current.filter(file => file.id !== fileId))} />)}
-    {pending.map(({ id: fileId, source, problem }) => <FileTile key={fileId} name={source.name} reading={problem === undefined} problem={problem?.words}
-      onRetry={problem?.retry ? () => { void attach(source, fileId); } : undefined} onRemove={problem && (() => drop(fileId))} />)}
-  </ul>;
-  const sendButton = () => <InputGroupButton type={stop ? "button" : "submit"} id="hub-send" data-stop-reply={stop || undefined} aria-label={stop ? "Stop reply" : "Send message"}
-    disabled={stop ? sendDisabled : blocked} aria-disabled={!stop && empty || undefined} onClick={stop ? onStop : undefined}>
-    {stop ? <Square aria-hidden fill="currentColor" /> : <ArrowUp aria-hidden />}
-  </InputGroupButton>;
   return <div className="hub-composer-wrap">
     {children?.(approvalMode)}
     <InputGroup aria-label="Message composer" onSubmit={event => { event.preventDefault(); send(); }}>
-      <CapturedRows preview={preview} />{attached()}
+      <CapturedRows preview={preview} /><AttachedFiles composer={composer} attachments={attachments} submission={submission} />
       <label className="hub-sr-only" htmlFor={id}>Message Relay</label>
       <InputGroupTextarea id={id} name="message" autoFocus={autoFocus} ref={textarea} autoComplete="off" rows={1} maxLength={4000} placeholder="Ask Relay" value={text} disabled={disabled}
         onChange={event => setText(event.target.value)} onKeyDown={event => handleEnter(event, sendShortcut, send, setText)} />
-      <InputGroupAddon aria-label="Message controls">{attachMenu()}{approvalMenu()}{modelMenu()}{preview && voiceMenu()}{sendButton()}</InputGroupAddon>
+      <InputGroupAddon aria-label="Message controls">{attachMenu()}{approvalMenu()}{modelMenu()}{preview && voiceMenu()}
+        <SendButton stop={stop} empty={empty} disabled={stop ? sendDisabled : blocked} onStop={onStop} /></InputGroupAddon>
     </InputGroup>
     <input type="file" hidden ref={fileInput} onChange={event => {
       const file = event.target.files?.[0]; event.target.value = '';

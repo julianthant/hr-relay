@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useId, useState } from "react";
 import { ChevronRight, CornerDownRight, File, Pencil, RotateCw, Table, Trash2, TriangleAlert, X } from "lucide-react";
-import { Button, EmptyState, Skeleton, Spinner } from "../../ds/ui.js";
+import { Button, EmptyState, Skeleton, Spinner, Tooltip } from "../../ds/ui.js";
 import type { AssistantActivityWire, AssistantDataTarget, AssistantTurnQueue } from "../../../models/dashboard/assistant.js";
 import { cn } from "../../lib/class-names.js";
 import { formatTime } from "../../lib/date-format.js";
@@ -18,6 +18,11 @@ function FilePage({ name, thumbnail, reading }: { name: string; thumbnail: strin
   return <span className="hub-file-page" aria-hidden>{isSheet(name) && <Table />}<small>{fileType(name) ?? <File />}</small></span>;
 }
 
+function TileNote({ problem, reading, detail }: { problem: string | undefined; reading: boolean; detail: string | undefined }) {
+  if (problem !== undefined) return <small role="status">{problem}</small>;
+  return <small>{reading ? "" : detail}</small>;
+}
+
 type FileTileProps = {
   name: string; preview?: FilePreview | undefined; reading?: boolean; problem?: string | undefined; note?: string;
   disabled?: boolean | undefined; onRetry?: (() => void) | undefined; onRemove?: () => void;
@@ -26,16 +31,16 @@ type FileTileProps = {
 export function FileTile({ name, preview, reading = false, problem, note, disabled, onRetry, onRemove }: FileTileProps) {
   const picture = isPicture(name) && problem === undefined && (reading || preview?.thumbnail !== undefined);
   const [start, end] = nameParts(name);
-  return <li className="hub-file" data-picture={picture || undefined} title={[name, note].filter(Boolean).join(" · ")} aria-busy={reading || undefined}>
+  return <Tooltip content={[name, note].filter(Boolean).join(" · ")}><li className="hub-file" data-picture={picture || undefined} aria-busy={reading || undefined}>
     <FilePage name={name} thumbnail={preview?.thumbnail} reading={reading} />
     <span className={picture ? "sr-only" : "hub-file-copy"}>
       <span className="hub-file-name"><span>{start}</span><span>{end}</span></span>
-      <small role={problem === undefined ? undefined : "status"} title={problem}>{problem ?? (reading ? "" : preview?.detail)}</small>
+      <TileNote problem={problem} reading={reading} detail={preview?.detail} />
       {note && <span className="sr-only">{note}</span>}
     </span>
-    {onRetry && <button className="hub-icon" type="button" aria-label={`Retry ${name}`} title="Retry" onClick={onRetry}><RotateCw aria-hidden /></button>}
+    {onRetry && <Tooltip content="Retry"><button className="hub-icon" type="button" aria-label={`Retry ${name}`} onClick={onRetry}><RotateCw aria-hidden /></button></Tooltip>}
     {onRemove && <button className="hub-file-remove" type="button" aria-label={`Remove attachment ${name}`} disabled={disabled} onClick={onRemove}><X aria-hidden /></button>}
-  </li>;
+  </li></Tooltip>;
 }
 
 type SentFiles = readonly { readonly id: string; readonly name: string }[];
@@ -48,7 +53,7 @@ export function SentMessage({ files, children }: { files?: SentFiles | undefined
 }
 
 function QueueAction({ label, icon: Icon, message, disabled, onClick }: { label: string; icon: typeof Pencil; message: string; disabled: boolean; onClick: () => void }) {
-  return <button type="button" className="hub-icon" aria-label={label} aria-describedby={message} title={label} disabled={disabled} onClick={onClick}><Icon aria-hidden /></button>;
+  return <Tooltip content={label}><button type="button" className="hub-icon" aria-label={label} aria-describedby={message} disabled={disabled} onClick={onClick}><Icon aria-hidden /></button></Tooltip>;
 }
 
 type QueuedItem = AssistantTurnQueue["items"][number];
@@ -73,7 +78,7 @@ export function ChatNotice({ notice: { title, detail, live, action } }: { notice
     <TriangleAlert aria-hidden strokeWidth={1.5} />
     <div className="hub-chat-notice-copy" title={detail === undefined ? title : `${title}. ${detail}`}><span>{title}<span className="sr-only">. </span></span>{detail && <span>{detail}</span>}</div>
     {action && (action.label === "Retry"
-      ? <button type="button" className="hub-icon" aria-label="Retry" title="Retry" onClick={action.onClick}><RotateCw aria-hidden /></button>
+      ? <Tooltip content="Retry"><button type="button" className="hub-icon" aria-label="Retry" onClick={action.onClick}><RotateCw aria-hidden /></button></Tooltip>
       : <button type="button" className="hub-chat-notice-action" onClick={action.onClick}>{action.label}</button>)}
   </div>;
 }

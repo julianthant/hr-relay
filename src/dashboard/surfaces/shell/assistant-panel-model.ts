@@ -52,7 +52,7 @@ type SendRound = Readonly<{ value: ComposerValue; conversation: AssistantConvers
 async function sendQueued(queue: AssistantSendQueue, { value, served, isCurrent, progress }: SendRound, first: AssistantUpload, revision: number | undefined): Promise<AssistantUpload> {
   const revisions = { revision, checked: {} };
   let upload = first;
-  let expired: unknown;
+  let expired: Error | undefined;
   for (;;) {
     const outcome = await enqueueUpload(queue, value, upload, revisions);
     if (outcome.state === 'queued') return upload;
@@ -95,16 +95,14 @@ async function runStop(stop: () => Promise<void>, generation: { readonly current
   catch (cause) { if (identity === generation.current) report(failureSentence(cause)); }
 }
 
-export function useAssistantPanel({ conversationPort, ports, served }: { served: Served; conversationPort: AssistantConversationPort; ports: AssistantPorts }) {
+function usePanelWork(conversationPort: AssistantConversationPort) {
   const [conversation, setConversation] = useState(() => conversationPort.initial());
   useEffect(() => { conversationPort.retain?.(conversation); }, [conversationPort, conversation]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [unsentFile, setUnsentFile] = useState<UnsentFile>();
-  const scrolling = useTranscript();
   const generation = useRef(0);
   const pending = useRef(false);
-  const currentAuthority = useRef(served.authorityKey); currentAuthority.current = served.authorityKey;
   useEffect(() => () => { generation.current += 1; }, []);
   async function perform(work: () => Promise<AssistantConversation>, onFailed?: (cause: unknown) => void): Promise<boolean> {
     if (pending.current) return false;
@@ -116,7 +114,28 @@ export function useAssistantPanel({ conversationPort, ports, served }: { served:
     finally { pending.current = false; if (identity === generation.current) setBusy(false); }
     return committed;
   }
-  const notSent = (description?: string) => served.toast?.({ tone: 'warning', title: 'Message not sent', description });
+  return { conversation, setConversation, error, setError, busy, unsentFile, setUnsentFile, generation, perform };
+}
+
+type SendResult = Readonly<{ failure: unknown; progress: SendProgress; shown: boolean; current: boolean }>;
+type SendReport = Readonly<{ notSent: (description?: string) => void; setError: (sentence: string) => void; setUnsentFile: (file: UnsentFile) => void }>;
+
+function reportSend({ failure, progress, shown, current }: SendResult, { notSent, setError, setUnsentFile }: SendReport): void {
+  if (failure instanceof AssistantTurnDeliveryUnknown) {
+    if (shown) setError(failureSentence(failure));
+  } else if (!current) {
+    if (!progress.requested || catalogedError(failure) !== undefined) notSent('Open the chat and send it again.');
+  } else if (failure instanceof FileNotSent) {
+    setUnsentFile({ id: failure.fileId, ...fileProblem(failure) });
+    notSent();
+  } else if (failure !== undefined) notSent(SOLVED_BY_SEND.has(catalogedError(failure)?.code) ? undefined : failureSentence(failure));
+}
+
+export function useAssistantPanel({ conversationPort, ports, served }: { served: Served; conversationPort: AssistantConversationPort; ports: AssistantPorts }) {
+  const { conversation, setConversation, error, setError, busy, unsentFile, setUnsentFile, generation, perform } = usePanelWork(conversationPort);
+  const scrolling = useTranscript();
+  const currentAuthority = useRef(served.authorityKey); currentAuthority.current = served.authorityKey;
+  const notSent = (description?: string) => { served.toast?.({ tone: 'warning', title: 'Message not sent', description }); };
   function refuseAttachments(value: Pick<ComposerValue, 'text' | 'files'>) {
     const refusal = attachmentRefusal(value);
     if (refusal !== undefined) notSent(refusal);
@@ -136,15 +155,7 @@ export function useAssistantPanel({ conversationPort, ports, served }: { served:
     const isCurrent = () => isShown() && authority === currentAuthority.current;
     const failures: unknown[] = [];
     await perform(() => sendWork({ value, conversation, served, ports, isCurrent, progress }), cause => { failures.push(cause); });
-    const [failure] = failures;
-    if (failure instanceof AssistantTurnDeliveryUnknown) {
-      if (isShown()) setError(failureSentence(failure));
-    } else if (!isCurrent()) {
-      if (!progress.requested || catalogedError(failure) !== undefined) notSent('Open the chat and send it again.');
-    } else if (failure instanceof FileNotSent) {
-      setUnsentFile({ id: failure.fileId, ...fileProblem(failure) });
-      notSent();
-    } else if (failure !== undefined) notSent(SOLVED_BY_SEND.has(catalogedError(failure)?.code) ? undefined : failureSentence(failure));
+    reportSend({ failure: failures[0], progress, shown: isShown(), current: isCurrent() }, { notSent, setError, setUnsentFile });
     return progress.dispatched;
   }
   const changeQueue = (work: () => Promise<void>) => perform(async () => { await work(); return conversation; });

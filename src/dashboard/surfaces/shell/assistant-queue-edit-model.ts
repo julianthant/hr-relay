@@ -23,7 +23,7 @@ export function useQueueEdit(chat: string, items: readonly Item[], { save, send 
     waiting: queued ? items.filter(({ messageId }) => messageId !== open.item.messageId) : items,
     begin: (item: Item, boxApproval: AssistantApprovalMode = held?.boxApproval ?? "ask") => setLast({ chat, item, text: item.message, boxApproval, ended: false }),
     change: (text: string) => setLast(current => current && { ...current, text }),
-    async submit({ text, files, model, effort, approvalMode }: ComposerValue): Promise<boolean> {
+    submit: async ({ text, files, model, effort, approvalMode }: ComposerValue): Promise<boolean> => {
       if (edit === undefined) return false;
       const settled = queued ? await save(edit.item.messageId, text) : await send({ text, files, model, effort, approvalMode });
       if (settled) end();

@@ -7,7 +7,6 @@ import { DAY, runRecordOf } from "../../../support/helpers/backend/dashboard-har
 import { disposeHttpRouteHarness, harness } from "../../../support/helpers/backend/http-route-harness.js";
 import { chatGptStatusFixture } from "../../../support/helpers/chatgpt-status-fixture.js";
 import { STARTUP_READ_DEADLINE_MS } from "../../../../src/dashboard/app/startup/first-screen.js";
-import { ASSISTANT_FAILURES } from "../../../../src/models/dashboard/assistant.js";
 import { assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import { FIXTURE_DAY_WIRE } from "../../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { browseResult, selection } from "../../../support/helpers/dashboard/activity-wiring-fixtures.js";
@@ -318,16 +317,19 @@ it("shows the unsaved chat history notice, not a skeleton, when an old history i
   sessionStorage.setItem(`relay-assistant-history:${ASSISTANT_PROFILE_ID}`, JSON.stringify({ format: 1, profileId: ASSISTANT_PROFILE_ID,
     chats: [{ id: chat, title: "Old chat", minutes: 0, group: "Today" }], transcripts: {} }));
   const server = dashboardServer();
+  const connected = chatGptStatusFixture({ state: "connected", name: "Synthetic", email: "synthetic@example.com", expiresAt: "2099-01-01T00:00:00.000Z", planUsage: "enabled" });
   const app = await start({}, (url, init) => {
     const path = new URL(url).pathname;
     return path === "/api/v1/profile/state" ? Response.json(active)
+      : path === "/api/v1/settings/chatgpt-account" ? Response.json(connected)
       : path === "/api/v1/assistant/history" && init?.method === "POST" ? new Response("refused", { status: 500 }) : server(url, init);
   });
   try {
     await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 10_000, interval: 50 });
     assert.deepEqual(app.frames, ["loading", "dashboard"]);
     const panel = app.host.querySelector('[aria-label="Relay assistant"]');
-    assert.ok(panel?.textContent?.includes(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNSAVED), panel?.textContent ?? "no panel");
+    assert.equal(panel?.querySelector(".hub-chat-notice-copy")?.getAttribute("title"), "Chat not saved. Sending is paused.", panel?.textContent ?? "no panel");
+    assert.equal(panel?.querySelector("[data-slot='skeleton']") === null, true);
     assert.equal(panel?.querySelector<HTMLButtonElement>('button[title="Rename chat"]')?.disabled, true);
   } finally { await app.stop(); sessionStorage.clear(); }
 }, 20_000);

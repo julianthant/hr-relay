@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
+import { TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { AssistantTranscript } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
 import type { AssistantMessage } from "../../../../src/dashboard/surfaces/assistant/assistant-model.js";
 import { AssistantReplyPartsSchema, AssistantSessionViewSchema } from "../../../../src/models/dashboard/assistant.js";
@@ -28,13 +29,14 @@ afterEach(async () => {
 async function draw(messages = MESSAGES, active = false) {
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
-  await act(async () => root?.render(createElement(AssistantTranscript, { messages, active, sessions: SESSIONS, currentOrigin: {} as never, onOpen() {} })));
+  await act(async () => root?.render(createElement(TooltipProvider, null,
+    createElement(AssistantTranscript, { messages, active, sessions: SESSIONS, currentOrigin: {} as never, onOpen() {} }))));
   return host;
 }
 
 it("shows every sent file as its own tile above the text, with its type when the name has one", async () => {
   const host = await draw();
-  assert.deepEqual([...host.querySelectorAll<HTMLElement>(".hub-file")].map(file => [file.title, file.querySelector(".hub-file-page")?.textContent]),
+  assert.deepEqual([...host.querySelectorAll<HTMLElement>(".hub-file")].map(file => [file.querySelector(".hub-file-name")?.textContent, file.querySelector(".hub-file-page")?.textContent]),
     [["contacts.xlsx", "XLSX"], ["scan.pdf", "PDF"], ["notes", ""]]);
   assert.equal(host.querySelector(".hub-sent")?.lastElementChild?.textContent, "Look up Avery Sample.");
   assert.ok(host.querySelector("time.hub-turn-time"));
@@ -44,7 +46,7 @@ it("shows a run as a link and the answer after it, without a time or a step list
   const host = await draw();
   assert.equal(host.querySelector(".reply-list tbody a")?.textContent, "Sample, Avery");
   assert.ok([...host.querySelectorAll("p")].some(line => line.textContent === "Avery works in Housing."));
-  assert.equal(host.querySelector("details"), null);
+  assert.equal(host.querySelector("details") === null, true);
   assert.doesNotMatch(host.textContent ?? "", /Worked for/u);
 });
 

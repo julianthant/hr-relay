@@ -59,7 +59,7 @@ it('says chats could not load only until a later read succeeds', async () => {
   } };
   const history = await createAssistantHistory(client, sessionStorage, server.profileId, new AbortController().signal);
   down = true;
-  await history.poll();
+  await assert.rejects(history.poll(), /synthetic lost read/u);
   assert.equal(history.notice(), ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
   down = false;
   await history.poll();

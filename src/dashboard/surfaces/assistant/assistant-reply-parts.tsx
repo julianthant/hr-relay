@@ -3,6 +3,7 @@ import { Ban, Check, ChevronRight, CircleAlert, Copy, Hourglass } from "lucide-r
 import type { AssistantDataTarget, AssistantInline, AssistantReplyPart } from "../../../models/dashboard/assistant.js";
 import { formatTime } from "../../lib/date-format.js";
 import { systemClock } from "../../../rules/time/clock.js";
+import { Tooltip } from "../../ds/ui.js";
 import { AssistantReply, AssistantText, SentMessage } from "../shell/assistant-thread.js";
 import { approvalView, type ApprovalBlock } from "./assistant-approval-model.js";
 import type { AssistantMessage } from "./assistant-model.js";
@@ -144,8 +145,8 @@ function CopyReply({ text }: { text: string }) {
     }
   };
   return <div className="hub-reply-actions">
-    <button type="button" className="hub-icon" aria-label="Copy" title={COPY_WORDS[state]} onClick={() => { void copy(); }} onPointerLeave={reset} onBlur={reset}>
-      {state === "copied" ? <Check aria-hidden /> : <Copy aria-hidden />}</button>
+    <Tooltip content={COPY_WORDS[state]}><button type="button" className="hub-icon" aria-label="Copy" onClick={() => { void copy(); }} onPointerLeave={reset} onBlur={reset}>
+      {state === "copied" ? <Check aria-hidden /> : <Copy aria-hidden />}</button></Tooltip>
     <span role="status" className="hub-sr-only">{state === "idle" ? "" : COPY_WORDS[state]}</span>
   </div>;
 }

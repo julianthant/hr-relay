@@ -45,7 +45,7 @@ async function mountPanel(upload: (name: string) => Promise<AssistantStageResult
   function Harness() {
     const served = useAssistantController(client, 'profile', { shellMounted: false, toast });
     return createElement(AssistantPanel, { conversationPort, draft, served: {
-      ...served, canCompose: true, onAction() {}, state: { ...served.state, turnQueue: { revision: 1, activeId, items: [] } },
+      ...served, canCompose: true, accountAvailable: true, onAction() {}, state: { ...served.state, turnQueue: { revision: 1, activeId, items: [] } },
       stageAttachment: ({ name }) => {
         uploaded.push(name);
         return upload(name);
@@ -126,6 +126,7 @@ it('uploads expired copies again in the same Send', async () => {
   await panel.press('Send message');
   await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(2));
   expect(panel.toast).not.toHaveBeenCalled();
+  expect(panel.host.textContent).not.toContain('expired');
   expect(panel.uploaded).toEqual(['a.pdf', 'b.pdf', 'a.pdf', 'b.pdf']);
   expect(panel.host.querySelector('.hub-file')).toBeNull();
 });
@@ -148,6 +149,7 @@ it('uploads expired copies again only once for one Send', async () => {
   await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(3));
   expect(panel.uploaded).toHaveLength(6);
   expect(panel.toast).toHaveBeenCalledTimes(1);
+  expect(panel.host.textContent).not.toContain('expired');
   expect(panel.host.querySelector('.hub-file')).toBeNull();
 });
 
@@ -183,6 +185,7 @@ it('leaves an expired file out when it is gone by the second upload', async () =
   await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(2));
   expect(panel.uploaded).toEqual(['a.pdf', 'b.pdf', 'a.pdf']);
   expect(panel.queued.mock.calls.map(([, , ids, context]) => [ids.length, context?.attachmentsLeftOut])).toEqual([[2, undefined], [1, true]]);
+  expect(panel.host.querySelector('.hub-transcript [role="alert"]')).toBeNull();
   expect(panel.host.querySelector('.hub-chat-notice')).toBeNull();
   expect(panel.toast).not.toHaveBeenCalled();
   expect(panel.host.querySelector('.hub-file')).toBeNull();
@@ -191,7 +194,8 @@ it('leaves an expired file out when it is gone by the second upload', async () =
 it('does not send again when the delivery is unknown', async () => {
   const panel = await mountPanel(async name => staged(name), async () => { throw new AssistantTurnDeliveryUnknown(); });
   await panel.press('Send message');
-  await vi.waitFor(() => expect(panel.host.querySelector('.hub-chat-notice')?.textContent).toContain('It is unclear whether this finished'));
+  await vi.waitFor(() => expect(panel.host.textContent).toContain('It is unclear whether this finished'));
+  expect(panel.host.querySelector('.hub-chat-notice')?.textContent).toContain('It is unclear whether this finished');
   expect(panel.toast).not.toHaveBeenCalled();
   expect(panel.queued).toHaveBeenCalledTimes(1);
   expect(panel.uploaded).toHaveLength(2);

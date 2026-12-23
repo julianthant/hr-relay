@@ -82,7 +82,7 @@ export function useAssistantHistory(client: AssistantQueries, enabled: boolean, 
   const shown = enabled ? ready : undefined;
   const blocked = ready?.store.blocked() === true;
   const shownNotice = current?.state === 'failed' ? current.error : notice;
-  const retry = () => { if (ready === undefined || blocked) readAgain(); else void ready.store.poll(); };
+  const retry = () => { if (ready === undefined || blocked) readAgain(); else void Promise.allSettled([ready.store.poll()]); };
   return { readOnlyReason, preferenceChanged, store: shown?.store, preference: shown?.preference, pending: enabled && current === undefined,
     blocked, notice: shownNotice, failed: shownNotice === ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE, retry,
     session: ready === undefined ? undefined : `${ready.store.profileId}:${String(ready.attempt)}` };

@@ -269,6 +269,7 @@ it('refuses setup attachments before send callbacks, file readers and registrati
   for (const text of [ASSISTANT_MODEL_COMMAND, ASSISTANT_MODEL_COMMAND + ' fixture-selected ' + ASSISTANT_DEFAULT_EFFORT]) {
     const account = setupAccount(); let requests = 0, sends = 0, registrations = 0, reads = 0, attachments = 0;
     let current!: ReturnType<typeof useAssistantController>;
+    const toast = vi.fn<(input: { description?: string | undefined }) => string>(() => 'toast');
     const file: AssistantFile = { id: 'fixture-file', name: 'fixture.txt', status: "Attached" };
     Object.defineProperty(file, 'workbook', { get() { reads++; throw new Error('unexpected-file-read'); } });
     let retained: ComposerDraft = { text, files: [file] };
@@ -276,14 +277,14 @@ it('refuses setup attachments before send callbacks, file readers and registrati
     const producer = { initial: () => ({ id: 'chat', title: 'New chat', files: [] }) };
     const client = resultClient({ async assistantRespond(): Promise<ScriptedReply> { requests++; return { state: 'answered', text: 'Unexpected' }; } });
     function Harness() {
-      current = useAssistantController(client, 'profile', { shellMounted: false });
+      current = useAssistantController(client, 'profile', { shellMounted: false, toast });
       return createElement(ShellAssistantPanel, { conversationPort: producer, served: current, draft,
         async onSendMessage() { sends++; }, async onRegisterSpreadsheet() { registrations++; },
         async onAttachFile() { attachments++; return null; } });
     }
     const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
     try {
-      await act(async () => root?.render(createElement(ChatGptAccountContext.Provider, { value: account.port, children: createElement(Harness) })));
+      await act(async () => root?.render(createElement(ChatGptAccountContext.Provider, { value: account.port, children: createElement(TooltipProvider, { children: createElement(Harness) }) })));
       await vi.waitFor(() => assert.equal(current.canCompose, true));
       await act(async () => current.onAction({ type: "edit", value: text }));
       const input = host.querySelector<HTMLInputElement>('input[type="file"]'); assert.ok(input);
@@ -292,7 +293,7 @@ it('refuses setup attachments before send callbacks, file readers and registrati
       const send = host.querySelector<HTMLButtonElement>('button[type="submit"]'); assert.ok(send); assert.equal(send.disabled, false);
       await act(async () => { send.click(); await Promise.resolve(); });
       assert.equal(sends, 0); assert.equal(registrations, 0); assert.equal(requests, 0); assert.equal(reads, 0); assert.equal(attachments, 0);
-      assert.ok(host.textContent?.includes('text only'));
+      assert.deepEqual(toast.mock.calls.map(([{ description }]) => description), ['Assistant setup commands accept text only. Remove attachments before sending.']);
     } finally { await act(async () => root?.unmount()); root = undefined; host.remove(); account.port.dispose(); }
   }
 });
@@ -314,7 +315,7 @@ it('shows one retryable failure after a lost chat response', async () => {
   assert.match(document.body.textContent ?? '', /Reply unavailable\./u);
   assert.equal(document.body.textContent?.includes('lost workflow proposal response'), false);
   assert.equal(calls, 1);
-  await act(async () => { [...document.querySelectorAll('button')].find(button => button.textContent === 'Retry')?.click(); });
+  await act(async () => { document.querySelector<HTMLButtonElement>('button[aria-label="Retry"]')?.click(); });
   assert.equal(calls, 2);
 });
 
@@ -332,7 +333,7 @@ it('offers no Retry for a recorded refusal the server marked not resendable, so 
   await act(async () => root?.render(createElement(ChatGptAccountContext.Provider, { value: account, children: createElement(TooltipProvider, { children: createElement(Harness) }) })));
   await act(async () => { current.onAction({ type: 'edit', value: 'check UCPath for 10000001' }); current.onAction({ type: 'send' }); });
   assert.match(document.body.textContent ?? '', /The assistant could not reply\./u);
-  assert.equal([...document.querySelectorAll('button')].some(button => button.textContent === 'Retry'), false);
+  assert.equal([...document.querySelectorAll('button')].some(button => [button.textContent, button.ariaLabel].includes('Retry')), false);
   assert.equal(calls, 1);
 });
 

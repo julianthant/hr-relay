@@ -115,11 +115,13 @@ it.each([false, true])("keeps focus ownership when held history loads (outside f
 it("renders a served reply's bullets and bold parts as a list and strong text, and leaves markup in text literal", async () => {
   const shell = servedShell(await served([{ kind: "text", runs: [{ kind: "plain", text: "Two people filed:" }] },
     { kind: "bullets", items: [[{ kind: "plain", text: "Lin Ortega: filed 04/30" }], [{ kind: "plain", text: "Sam Patel: filed 05/02" }]] },
+    { kind: "bullets", items: [[{ kind: "plain", text: "Lin Ortega has a phone number" }], [{ kind: "plain", text: "Sam Patel has none" }]] },
     { kind: "text", runs: [{ kind: "bold", text: "Next steps:" }, { kind: "plain", text: " confirm. {{link}} ~~gone~~" }] }]));
   try {
     await shell.render(); await act(async () => assistantOpen.set(true)); await settle(); await settle();
     const log = shell.host.querySelector('[role="log"]'); assert.ok(log);
-    assert.deepEqual([...log.querySelectorAll("li")].map(item => item.textContent), ["Lin Ortega: filed 04/30", "Sam Patel: filed 05/02"]);
+    assert.deepEqual([...log.querySelectorAll("li")].map(item => item.textContent), ["Lin Ortega has a phone number", "Sam Patel has none"]);
+    assert.deepEqual([...log.querySelectorAll("dl.reply-facts :is(dt, dd)")].map(item => item.textContent), ["Lin Ortega", "filed 04/30", "Sam Patel", "filed 05/02"]);
     assert.equal(log.querySelector("strong")?.textContent, "Next steps:");
     assert.doesNotMatch(log.textContent ?? "", /\*\*|^- /mu);
     assert.match(log.textContent ?? "", /\{\{link\}\} ~~gone~~/u);
