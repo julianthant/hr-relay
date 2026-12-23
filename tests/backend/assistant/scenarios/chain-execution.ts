@@ -107,6 +107,24 @@ export const chainExecutionScenarios: readonly AssistantScenario[] = [{
     },
   }],
 }, {
+  name: "Retry sent with a file that was left out repeats no earlier step",
+  chain: true,
+  budget: { largestRequest: 2800, total: 5600 },
+  turns: [{
+    message: "Start a dry run for 4502, look up a person, then start a dry run for 4503.",
+    provider: [plan(separation("4502"), lookup(first), separation("4503"))],
+    check(observation) { assert.deepEqual(states(observation), ["waiting-for-yes", "pending", "waiting-for-yes"]); },
+  }, {
+    message: "yes", provider: [], failLookup: first,
+    check(observation) { assert.deepEqual(states(observation), ["done", "failed", "skipped"]); },
+  }, {
+    message: "Retry", attachmentsLeftOut: true, provider: ["What should I repeat?"],
+    check(observation) {
+      assert.deepEqual(observation.chainLookups, [first]);
+      assert.equal(observation.proposalStarts, 1);
+    },
+  }],
+}, {
   name: "Retry after an epoch changes asks again before an unstarted saving step",
   chain: true,
   budget: { largestRequest: 2600, total: 2600 },
