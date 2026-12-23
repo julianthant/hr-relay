@@ -39,7 +39,7 @@ export function useRunAside(runOpen: boolean, activeWorkflowId: string) {
     assistantOpen.set(false);
   }, []);
   const assistant = useMemo<RunAssistant>(() => ({
-    ask, focus: active ? focusAssistant : undefined, returning, report,
-  }), [ask, active, returning]);
+    focus: active ? focusAssistant : undefined, returning, report,
+  }), [active, returning]);
   return { active, drawn: shown !== "none", checks, ask, resume, assistant, panelWorkflowId: askedFrom ?? activeWorkflowId };
 }

@@ -70,7 +70,7 @@ it("shows the failure notice rather than a guessed label when the environment re
   stamp({ branch: "main", commit: "3bd36f7" });
   const host = await renderLabel(() => new Response("unavailable", { status: 500 }));
   assert.ok(host.querySelector('[aria-label="Runtime profile"]') === null);
-  assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /Couldn't read which environment is open\./u);
+  assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /Dashboard environment is unavailable\./u);
 });
 
 

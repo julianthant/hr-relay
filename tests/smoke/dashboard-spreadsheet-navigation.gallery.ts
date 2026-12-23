@@ -22,11 +22,8 @@ async function openSampleWorkbookByKeyboard({ page }: { page: Page }) {
   await expect(page.getByRole("button", { name: "Import", exact: true })).toHaveCount(0);
   await row.press("Enter");
   await expect(page.getByRole("region", { name: "Preview" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Back", exact: true })).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button", { name: "Spreadsheets" })).toBeFocused();
-  await page.keyboard.press("Shift+Tab");
-  await expect(page.getByRole("button", { name: "Back", exact: true })).toBeFocused();
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button")).toBeFocused();
+  await expect(page.getByText("Read-only", { exact: true })).toHaveCount(0);
   await page.keyboard.press("Enter");
   await expect(row).toBeFocused();
   await expect(search).toHaveValue("Onboarding");
@@ -54,9 +51,9 @@ async function openInstalledWorkbookByKeyboard({ page }: { page: Page }) {
   const row = page.getByRole("listitem", { name, exact: true });
   await row.press("Enter");
   await expect(page.getByRole("region", { name: "Preview" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Back", exact: true })).toBeFocused();
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button")).toBeFocused();
   await expect(page.getByRole("button", { name: `Pin ${name}`, exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Back", exact: true }).press("Enter");
+  await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button").press("Enter");
   await expect(row).toBeFocused();
 }
 
@@ -70,8 +67,35 @@ async function recoverFailedWorkbookOpenByKeyboard({ page }: { page: Page }) {
   await expect(retry).toBeFocused();
   await retry.press("Enter");
   await expect(retry).toBeFocused();
-  await page.getByRole("button", { name: "Back", exact: true }).press("Enter");
+  await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button").press("Enter");
   await expect(row).toBeFocused();
+}
+
+async function chooseWorksheetByKeyboard(page: Page, story: "loaded" | "sample") {
+  await mount(page, `spreadsheets/catalog/${story}`);
+  await page.getByRole("listitem", { name, exact: true }).press("Enter");
+  const worksheet = page.getByRole("button", { name: "Worksheet", exact: true });
+  const search = page.getByRole("searchbox", { name: "Find a worksheet" });
+  const list = page.getByRole("list", { name: "Worksheets" });
+  await worksheet.press("Enter");
+  await search.focus();
+  await page.keyboard.press("Escape");
+  await expect(list).toHaveCount(0);
+  await expect(worksheet).toBeFocused();
+  for (const key of ["Enter", "Space"]) {
+    const target = key === "Enter" ? "Sheet3" : "Sheet2";
+    await page.keyboard.press("Enter");
+    await search.focus();
+    await page.keyboard.type(target);
+    await expect(list.getByRole("button")).toHaveCount(1);
+    await list.getByRole("button").focus();
+    await page.keyboard.down(key);
+    await page.keyboard.down(key);
+    await page.keyboard.up(key);
+    await expect(list).toHaveCount(0);
+    await expect(worksheet).toHaveText(target);
+    await expect(worksheet).toBeFocused();
+  }
 }
 
 for (const viewport of VIEWPORTS) {
@@ -81,6 +105,9 @@ for (const viewport of VIEWPORTS) {
     test("opens a sample workbook by keyboard and returns to the filtered row", openSampleWorkbookByKeyboard);
     test("names the failed sync status and exposes its explanation by keyboard", explainFailedSyncByKeyboard);
     test("opens an installed workbook by keyboard and keeps library edits available", openInstalledWorkbookByKeyboard);
+    for (const story of ["loaded", "sample"] as const) {
+      test(`keeps keyboard focus on the worksheet button after a choice or Escape (${story})`, ({ page }) => chooseWorksheetByKeyboard(page, story));
+    }
     test("announces a failed workbook open and keeps keyboard recovery available after Retry", recoverFailedWorkbookOpenByKeyboard);
   });
 }

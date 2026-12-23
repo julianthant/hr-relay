@@ -2,7 +2,7 @@ import type { ComponentProps } from "react";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
 import { Banner, Button, DialogBody, KeyValueList, Table, TBody, TD, TH, THead, TR } from "../../ds/ui.js";
-import { SYSTEM_NAME } from "../shared/status/system-chip-model.js";
+import { SYSTEM_NAME } from "../../../models/dashboard/status-vocabulary.js";
 import type { RunCheckRow } from "./run-checks-model.js";
 import { RunChecksStage } from "./run-checks.js";
 import type { RunDialogView } from "./run-dialog-view.js";
@@ -20,7 +20,7 @@ type SectionActions = {
   update: ComponentProps<typeof RunStartInput>["update"];
   setCustomizeSteps: (next: boolean) => void;
   fixCheck: (item: RunCheckRow) => void;
-  recheck: (() => void) | null;
+  recheck: ((check?: string) => void) | null;
   retrySource: (() => void) | null;
   replay: (() => void) | null;
 };
@@ -68,7 +68,7 @@ function SourceNotices({ view, actions }: { view: RunDialogView; actions: Sectio
     {recoveryError !== null && <FailureNotice sentence={recoveryError} />}
     {recovery !== null && !readback && !busy && (
       <Banner tone="warning" title="A previous submission needs readback"
-        action={<Button size="sm" variant="secondary" disabled={busy || replay === null} onClick={replay ?? undefined}>Replay exact submission</Button>}>
+        action={<Button size="sm" variant="link" disabled={busy || replay === null} onClick={replay ?? undefined}>Replay exact submission</Button>}>
         {workflowById(workflows, recovery.target.workflowId)?.label ?? "An earlier start"}
       </Banner>
     )}

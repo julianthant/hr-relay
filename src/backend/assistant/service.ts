@@ -17,7 +17,7 @@ import { emitFaultWithCauses } from "../logs/debug-events.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import type { RunRecord } from "../../models/run/record.js";
 import { z } from "zod";
-import type { ChatGptAccountService } from "../accounts/chatgpt-account-service.js";
+import type { AssistantAccount } from "../accounts/assistant-access-router.js";
 import type { Clock } from "../../rules/time/clock.js";
 import { type AssistantReferenceTable, maskOperatorText, maskStoredSsn } from "./references.js";
 import type { createAssistantSessionAuthorization } from "./authorization.js";
@@ -40,7 +40,7 @@ export interface AssistantServiceOptions {
   readonly activity?: { read(this: void, search?: string): AssistantActivityWire };
   readonly debugEvents?: { emit(event: Omit<z.input<typeof DebugEventSchema>, "build" | "pid">): void | Promise<void> };
   readonly readModelPreference?: () => AssistantModelPreferenceView;
-  readonly account: Pick<ChatGptAccountService, "inferAssistant" | "listAssistantModels" | "readAssistantModels" | "readAuthority" | "revalidateAuthority">;
+  readonly account: AssistantAccount;
   readonly assertComposition?: () => void;
   readonly owner: () => Readonly<{ profileId: string; epoch: number }>;
   readonly actorId: string;
@@ -107,6 +107,7 @@ export type AssistantService = Pick<ReturnType<typeof createAssistantM1Service>,
 export interface AssistantM1ServiceOptions extends Omit<AssistantServiceOptions, "debugEvents"> {
   readonly history: () => AssistantM1HistoryRepository;
   readonly atomic?: <T>(work: () => T) => T;
+  readonly changed?: (conversationId: string) => void;
   readonly debugEvents: NonNullable<AssistantServiceOptions["debugEvents"]>;
   readonly proposals?: Pick<AssistantTypedProposals, "open" | "marks" | "supersede" | "issue" | "answer" | "needsYou">;
   readonly chains?: AssistantChains;
@@ -220,6 +221,7 @@ function changeTurn(state: ServiceState, input: unknown): AssistantTurnOperation
       const active = live.get(id);
       if (active?.messageId !== operation.messageId || history.queueView(id, now())?.activeId !== operation.messageId) throw new AssistantHistoryRefusal("ASSISTANT_CONVERSATION_STALE");
       active.controller.abort(operatorStop);
+      options.changed?.(id);
     } else changeQueue(state, history, operation, id);
     return { state: "updated" };
   } catch (error) { return { state: "refused", code: failure(error, new AbortController().signal) }; }

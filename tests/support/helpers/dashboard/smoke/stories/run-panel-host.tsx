@@ -1,0 +1,45 @@
+import type { ReactNode } from "react";
+import type { LinkedRunEntry } from "../../../../../../src/dashboard/surfaces/run-detail/linked-runs-model.js";
+import { LogPanel } from "../../../../../../src/dashboard/surfaces/run-detail/log-panel.js";
+import type { LogStep } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
+import type { LogTimelineStage } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
+import { OperatorLabelContext } from "../../../../../../src/dashboard/state/operator-label.js";
+import { withInlineCaptures } from "../../../../fixtures/dashboard/run-panel-story-fixtures.js";
+import type { Story } from "../story-catalogue.js";
+import { StoryFrame } from "./story-frame.js";
+
+export const noop = () => undefined;
+export const READY = "section[aria-label='Selected run logs']";
+export const DECISION_READY = "[data-decision-state]";
+
+interface PanelProps {
+  steps: readonly LogStep[];
+  timeline: readonly LogTimelineStage[];
+  status?: ReactNode;
+  subtitle?: ReactNode;
+  operator?: string;
+  toolbar?: ReactNode;
+  notices?: ReactNode;
+  refreshing?: boolean;
+  headerActions?: ReactNode;
+  linkedRuns?: readonly LinkedRunEntry[];
+  content?: ReactNode;
+  trailingContent?: ReactNode;
+  timeNote?: (id: string) => ReactNode;
+  initialStepId?: string;
+  rerun?: { label: string; run: () => void };
+}
+
+function PanelStory({ steps, timeline, operator, status, subtitle, toolbar, notices, refreshing, headerActions, linkedRuns, rerun, content, trailingContent, timeNote, initialStepId }: PanelProps) {
+  const logPanel = <LogPanel title="Alex Morgan" steps={withInlineCaptures(steps)} timeline={timeline} onDecision={noop} onCancelRun={saveWaits(steps) ? undefined : noop}
+    header={{ status, subtitle, notices, refreshing, toolbar: <>{toolbar}{headerActions}</>, linkedRuns, rerun }} body={{ content, trailingContent, timeNote, initialStepId }} />;
+  return <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
+    <div className="dashboard-queue-column" />
+    <div className="dashboard-log-column">
+      {operator === undefined ? logPanel : <OperatorLabelContext.Provider value={operator}>{logPanel}</OperatorLabelContext.Provider>}
+    </div>
+  </div></main></StoryFrame>;
+}
+
+export const panel = (title: string, props: PanelProps, ready = READY): Story => ({ title, ready, render: () => <PanelStory {...props} /> });
+const saveWaits = (steps: readonly LogStep[]) => steps.some(({ entries }) => entries.some(entry => entry.kind === "decision" && entry.decision.state === "parked"));

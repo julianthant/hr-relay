@@ -1,5 +1,5 @@
 import type { FormEvent, ReactNode } from "react";
-import { Ban, Check, CircleHelp, RotateCcw, X } from "lucide-react";
+import { Ban, Check, RotateCcw, X } from "lucide-react";
 import { Badge, Button, Panel, ChoicePicker } from "../../../ds/ui.js";
 import { dsFocus } from "../../../ds/theme/tokens.js";
 import { cn } from "../../../lib/class-names.js";
@@ -34,10 +34,10 @@ type DecisionCardProps = {
 
 export function DecisionCard({ title, context, state, confirm = {}, answered, preview, inline, onConfirm, onCancel, children }: DecisionCardProps) {
   const { label = "Confirm", disabled = false, none, extra } = confirm;
-  const actions = answered ? answeredLine(answered) : !preview && <div className="flex flex-wrap gap-2">
+  const actions = answered ? answeredLine(answered) : !preview && <div className="flex flex-wrap items-start gap-2">
     {!none && <Button type="submit" variant="primary" disabled={disabled}>{label}</Button>}
-    {extra}
     {onCancel && <Button type="button" variant="secondary" onClick={onCancel}>Cancel run</Button>}
+    {extra}
   </div>;
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -45,10 +45,7 @@ export function DecisionCard({ title, context, state, confirm = {}, answered, pr
   };
   if (inline) return <form aria-label={title} tabIndex={-1} onSubmit={submit} className="flex flex-col gap-3 rounded-lg focus:outline-2 focus:outline-offset-2 focus:outline-ui-info">
     {children}
-    <p className="m-0 flex items-center gap-2.5 text-body">
-      <CircleHelp aria-hidden className="size-3.5 shrink-0 text-ui-muted" />
-      <span><span className="font-medium">{title}</span>{context && <span className="text-ui-secondary"> {context}</span>}</span>
-    </p>
+    {context && <p className="m-0 text-body text-ui-secondary">{context}</p>}
     {actions}
   </form>;
   return <Panel variant="card" className="gap-3 p-4">

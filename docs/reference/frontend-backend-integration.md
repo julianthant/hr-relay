@@ -136,7 +136,7 @@ Preflight, storage and Intake use typed clients. Fixtures provide data in the de
 | Historical reports (unmounted) | Archive is absent from navigation and Queue actions | Legacy Archive URLs show a removal notice with a return to the dashboard. Cross-date run search uses the canonical search route. |
 | Analytics | `activity-wiring-adapter.ts` feeds `ActivityView` from the AP1 population and authoritative browse; explicit fixture composition retains `activitySample` | The complete ordered population supplies generic counts. Successful root runs alone enter workflow timing averages; duration tiles cover all terminal runs. Zero and unavailable timing remain distinct. Browse revalidates the exact snapshot and injects server paging once; pending filter reads retain controls and mark stale authority. Mock workflow detail never joins fictional logs to served IDs. The Export CSV control awaits the snapshot-bound AP1 download and reports refusal. AS1 retains distinct summary/XLSX export. |
 | Explorer | `WorkflowExplorer` reads the served review spec through `useExplorerWiring` | Stable workflow/node/operation/field IDs, source metadata and ordered timeline. Public display conditions compare string, boolean and null values exactly; withheld/missing values are not guessed. |
-| Spreadsheets | `SheetsV2` uses `spreadsheet-wiring-adapter.ts` and the workbook import worker | The served catalogue and worksheet reads bind the library, current content revision, and row and column identities. Local Add to library sends the prepared workbook, tags and a draft-scoped import ID to `POST /api/v1/workbooks/import`. The service saves the workbook and tags atomically. A retry with the same ID and payload returns the original receipt. Mapping saves, copy, download and Sync stay under the corresponding library authority. [Dashboard surfaces](dashboard-surfaces.md#spreadsheets) describes the mounted page. |
+| Spreadsheets | `SheetsV2` uses `spreadsheet-wiring-adapter.ts` and the workbook import worker | The served catalogue and worksheet reads bind the library, current content revision, and row and column identities. Local Add to library sends the prepared workbook, tags and a draft-scoped import ID to `POST /api/v1/workbooks/import`. The service saves the workbook and tags atomically. A retry with the same ID and payload returns the original receipt. Mapping saves, copy, download and Sync stay under the corresponding library authority. Records uses the strict daily records wire at `GET /api/v1/records/daily`. It sends the calendar month, date range, optional workflow and outcome, and the digest and offset for paging. Explicit downloads use `POST /api/v1/records/daily/export` with the currently served selection and scope. [Dashboard surfaces](dashboard-surfaces.md#spreadsheets) describes the mounted page. |
 
 `QueueSurfaceWire.outcome` is an optional `{ label, tone }` value with tone `success`, `warning`, or `neutral`. The backend projects it only for a `done` run with a verified `completion.terminal-result` receipt. The receipt must match the Queue row's run, trace, attempt, workflow, descriptor, and config identities. A declared workflow outcome must match a satisfied, unredacted fact at the declared field path. A missing receipt, unverified result, or absent or unvalidated fact leaves the outcome unset. A mismatched identity or undeclared raw value throws a projection error. Served Queue wiring maps canonical outcomes by run ID to UI2's existing badge. Rows without an outcome keep the lifecycle badge.
 
@@ -191,7 +191,7 @@ for a workflow. Malformed JSON never selects general readiness.
 | Run detail, attempts | `queries/detail-queries.ts` | `run-detail.ts`: `GET /api/v1/runs/:runId`, `/attempt-history` |
 | Lazy run sections and rerun values | `queries/detail-queries.ts`, `queries/rerun-queries.ts` | `data.ts`, `trust.ts`: `GET /api/v1/runs/:runId/:section`; `data.ts`: `/rerun-values` |
 | Verified diagnostic bytes | `queries/detail-queries.ts` | `diagnostic-bundles.ts` serves `GET /api/v1/diagnostic-bundles/:bundleId/manifest` and `/attachments/:artifactId` under the bundle path. `trust.ts` serves `GET /artifacts/v1/:artifactId` |
-| ChatGPT account | `queries/chatgpt-account-queries.ts` | `chatgpt-account.ts`: `GET /api/v1/settings/chatgpt-account`, `/sign-in/:attemptId`; `POST /check`, `/sign-in`, `/sign-in/:attemptId/cancel` under the account path |
+| ChatGPT account | `queries/chatgpt-account-queries.ts` | `chatgpt-account.ts`: `GET /api/v1/settings/chatgpt-account`, `/sign-in/:attemptId`; `POST /assistant-key`, `/check`, `/sign-in`, `/sign-in/:attemptId/cancel` under the account path |
 | Settings | `queries/settings-queries.ts`, `commands/settings-commands.ts` | `settings.ts`: `GET /api/v1/settings/editable`, with `?view=launch` for runtime status and presence only; `POST /api/v1/settings/path-picker`; commands through `/api/v1/commands` |
 | Preflight | `queries/preflight-queries.ts`, `queries/chatgpt-account-queries.ts` | `settings-preflight.ts`: `GET /api/v1/preflight`, `POST /api/v1/preflight/rerun`; explicit diagnostic through the existing `chatgpt-account.ts`: `POST /api/v1/settings/chatgpt-account/test-ocr` |
 | Clear run history | `commands/settings-commands.ts` | `storage.ts`: confirmed `POST /api/v1/storage/run-history/clear`, result-only `POST /api/v1/storage/run-history/result` (never starts an unrecorded command); requires the selected-person `runHistory` service in composition; Clear/result carry the confirmed profile ID and session epoch, admitted before effects and stripped from the internal journal request |
@@ -222,16 +222,22 @@ backend paths are connected to that preview.
 
 `GET /api/v1/records/daily` accepts a worksheet `month` and inclusive Pacific `from` and
 `to` dates spanning up to 31 days. Optional `workflow` and `outcome` filters apply to the
-record selection. Label worksheet day counts as **retained source runs**. The navigation field
+record selection. The navigation field `workflows` includes every declared Records workbook with
+its label each month. Workbooks with no runs that month have empty `days` lists. Label worksheet
+day counts as **retained source runs**. The navigation field
 `workflows[].days[].records` counts indexed runs by their displayed workflow and their own
 Pacific enqueue date, before selection filters. It includes batch owners and eligible members,
 and a run can project zero, one or several selected records. Coverage spans retained run
-history through today. The selected range alone supplies Records and distinct-people totals. Some runs lack retained person or write
+history through today. The selected range supplies the record total and the distinct identified people count. Some runs lack retained person or write
 evidence.
+
+The seeded dashboard serves this read from its sample runs and mounts no export route.
 
 The dashboard client calls the read and the export through
 `src/dashboard/client/queries/daily-records-queries.ts` and refuses a response that does not match
-the requested selection.
+the requested selection. The shared `view` URL state holds the Spreadsheets view and Records
+filters. The month must match the first date. Records writes the default dates with a history
+replace. Personal data, selection digests and pagination stay outside the URL.
 
 The route serves at most 100 rows per page. Omit unused filters and pagination options.
 Reuse the authenticated `selectionDigest` with `nextOffset` to read more pages.
@@ -250,8 +256,8 @@ and `notVerified` as exclusive buckets that add up to `records`. `distinctPeople
 opaque keys of identified rows. The nullable `job` object has `kind` (`position-number` or
 `employment-record-number`) and `number` (a digit string). Both export formats use separate
 `Job kind` and `Job number` columns. Unreadable current evidence fails the day, range, month or
-export with `DAILY_RECORDS_RUN_UNREADABLE` and names the run's ID and workflow so the operator
-can open its Logs.
+export with `DAILY_RECORDS_RUN_UNREADABLE` and names the run's ID and workflow when known. The
+dashboard displays the short ID and workflow label so the operator can find its Logs.
 A receipt can expose a `verified-submission`,
 a `verified-recovery` (for any write verified by a `recovery-probe`) or an
 `observed-existing` item. A write settled on the operator's word alone (`operator-attestation`)
@@ -271,13 +277,14 @@ requires a fresh digest.
 - `scope: "day"` requires equal dates and exports that Pacific day.
 - `scope: "range"` exports the inclusive Pacific date range.
 - `scope: "workbook"` exports every retained matching day through today for the
-  selected workflow and outcome, across months.
+  selected workflow and outcome, across months. An empty visible selection can export a workbook
+  after the server checks its digest. An empty export scope returns `SECTION_UNAVAILABLE`.
 
 Both formats use the Records population under a bounded read snapshot and include
 every matching row in scope. XLSX uses one worksheet per matching Pacific day, named
 `YYYY-MM-DD`. CSV uses one table with a Pacific day column. Downloads use a fixed
-attachment name and `Cache-Control: no-store`. They include workflow identifiers as
-text, outcome, attempt, action facts and timestamps. The Employee column uses the bounded
+attachment name and `Cache-Control: no-store`. They include the served workflow name, shared
+result and action labels, attempt and timestamps. The Employee column uses the bounded
 label from each visible Records row. Identity indicates when the label is unavailable or the
 subject is unidentified, restricted, in an older evidence format, or not verified by a lookup.
 Job preserves leading zeros. Document uses
@@ -644,6 +651,17 @@ list as `GET /api/v1/notifications`. Inbox refreshes carry that row independentl
 when read state, membership, snooze expiry or display evidence changes. Display context is reused
 while the notice and linked run revisions and their display evidence still match.
 
+An `assistant` row says which chats changed. It holds a server start ID, a change number and up to 20
+recently changed chat IDs with their own numbers, and no text or person. Relay sends it at most 100 ms
+after a stored message, reply, queue or chat change, a run notice, a new task, a task step, a stop or
+cross-check progress. A run that a chat started or watches also reports the chat within about a second
+of a state change. A saved draft or an expired chat does not send it. When the change number moves, the
+dashboard reads the chat list with the attention count. When the number of the open chat changes, it
+also reads that chat, even with the panel closed. A hidden window reads once on return. A new server ID
+makes the dashboard read the list and the open chat again. When the row lists 20 chats and the open
+one is not among them, the dashboard reads the open chat after every change, because a dropped chat has
+no number to compare.
+
 After each authority commit the stream opens the listed row and destination together at one
 model position. It retains the original occurrence even if another arrival folds into the same
 notice while the read waits. The stream assigns cursors in publication order and requests a
@@ -659,7 +677,8 @@ Snapshot/status reads remain the inbox authority. Read state does not resolve ur
 Keep loaded rows during reconnect and show connection authority separately. A new day/request
 cannot paint the previous request's result. Detail refresh follows the selected run's revision,
 not a remembered timestamp. `state/served-clock.ts` derives elapsed time from the server instant
-and monotonic browser time. Terminal durations stop at `endedAt`; missing timing remains explicit.
+and monotonic browser time, once a second or once a minute while the window is hidden. A pending
+pause, update or recovery is read every second in a visible window and at once on return. Terminal durations stop at `endedAt`; missing timing remains explicit.
 
 ## Acceptance
 
@@ -869,6 +888,8 @@ Frames keep only build-relative `src/`, `scripts/`, `node_modules/` or `assets/`
 Unexpected inner API failures emit one event per cause row with one correlation id for that failure,
 after the request's outcome event. Each `request-cause` row's `code` names its cause: the error's own code,
 else its closed reason, else its constructor name; message text never reaches it.
+The first row of a failure adds its refusal detail to the row's `message`: `TimeoutError`, `AbortError` or the read
+model's value-free refusal text.
 On a copy that serves imported history, a dashboard read pins the native store first and reads history only at
 that same commit, starting over when a worker commits between the two; after five tries it answers 503 `STORAGE_SNAPSHOT_CHANGED`.
 Screenshot verification exceptions share `sessionId`. Worker supervisor and transfer faults emit one

@@ -3,7 +3,6 @@ import { createContext, useCallback } from "react";
 export type RunDialogShown = "none" | "drawn" | "checks";
 
 export type RunAssistant = Readonly<{
-  ask: () => void;
   focus: (() => void) | undefined;
   returning: () => boolean;
   report: (shown: RunDialogShown) => void;

@@ -6,15 +6,24 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, type ComponentPr
 import { ArrowDown, History, Paperclip, Plus, X } from "lucide-react";
 import { AssistantAttachments, AssistantReply, AssistantText, QueuedAssistantMessage } from "./assistant-thread.js";
 import { Button, FailureNotice, Skeleton } from '../../ds/ui.js';
+import { READ_ONLY_REASONS } from '../../state/dashboard-access-model.js';
 import type { ComposerDraftPort, ComposerValue } from './composer-model.js';
 import { ComposerInput } from './composer-input.js';
 import { useAssistantPanel, type AssistantConversationPort, type AssistantFile, type AssistantPorts } from './assistant-panel-model.js';
 import { assistantActivity, focusAssistantPanel } from './assistant-launcher-model.js';
+import { appSymbolSvg } from './app-logo.js';
 import './assistant-panel.css';
 import type { AssistantDataTarget, AssistantModelPreferenceView } from '../../../models/dashboard/assistant.js';
 
 export function AssistantFileChip({ file }: { file: AssistantFile }) {
   return <div className="hub-file-chip"><Paperclip aria-hidden /><span>{file.name}<small>{file.status} spreadsheet</small></span></div>;
+}
+const EMPTY_CHAT_MARK = { __html: appSymbolSvg(72) };
+function EmptyChat() {
+  return <div className="m-auto flex flex-col items-center gap-5 text-center">
+    <span className="flex text-ui-muted opacity-50" dangerouslySetInnerHTML={EMPTY_CHAT_MARK} />
+    <span className="ds-text-display">How can I help?</span>
+  </div>;
 }
 function TranscriptSkeleton() {
   return <div role="status" aria-label="Loading chat" className="hub-transcript-skeleton">
@@ -72,8 +81,12 @@ function turnNotices(served: Served, historyNotice: string | false | undefined, 
   </>;
 }
 
+const showsAccountLine = ({ readOnlyReason, accountAvailable, accountAction }: Served) =>
+  readOnlyReason !== READ_ONLY_REASONS.sample && !accountAvailable && accountAction !== undefined;
+
 function accountNotice({ accountAvailable, accountAction, accountRetry, accountNotice: sentence, readOnlyReason }: Served, onOpenSettings: ((section?: string, target?: string) => void) | undefined) {
   if (accountAvailable || accountAction === undefined) return null;
+  if (readOnlyReason === READ_ONLY_REASONS.sample) return <span className="sr-only">{sentence}</span>;
   const action = accountAction === 'retry' ? { label: 'Retry', onClick: accountRetry }
     : onOpenSettings && { label: readOnlyReason !== undefined ? 'View connection settings' : accountAction === 'sign-in' ? 'Sign in' : 'Open Settings', onClick: () => onOpenSettings('general', 'chatgpt.account') };
   return <FailureNotice className="mx-3 mb-2" sentence={sentence} action={action} />;
@@ -118,7 +131,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   const settled = messages.some(message => message.role === 'assistant');
   useEffect(() => { if (title === 'New chat' && settled && firstPrompt !== undefined) onAutomaticTitle?.(firstPrompt.slice(0, 55)); }, [title, settled, firstPrompt, onAutomaticTitle]);
   const activeId = turnQueue?.activeId;
-  const stopTurn = queue === undefined || activeId == null ? undefined : () => { void model.changeQueue(() => queue.stopTurn(activeId)); };
+  const stopTurn = queue === undefined || activeId == null ? undefined : () => { void model.stopTurn(() => queue.stopTurn(activeId)); };
   const waiting = turn.state === 'waiting' || activeId != null;
   const sessions = useMemo(() => new Map(state.sessions?.map(view => [view.runId, view])), [state.sessions]);
   const phase = waiting ? 'waiting' : turn.state === 'failed' || turn.state === 'unknown' ? 'failed' : 'settled';
@@ -144,7 +157,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
     const historyFailed = assistantHistoryState(loading, historyNotice) === 'failed';
     return <>
       {historyFailed && <FailureNotice sentence="Couldn't load chat history." action={{ label: 'Reload', onClick: () => window.location.reload() }} />}
-      {!historyFailed && messages.length === 0 && !turnQueue?.items.length ? <div className="hub-empty"><strong>How can I help?</strong></div> : null}
+      {!historyFailed && messages.length === 0 && !turnQueue?.items.length ? <EmptyChat /> : null}
       {messages.map(message => <Fragment key={message.id}>{transcriptMessage(message, sessions, { onOpen, onStop }, served.currentOrigin)}</Fragment>)}
       {conversation.files.filter(file => file.status !== 'Attached').map(file => <AssistantFileChip key={file.id} file={file} />)}
       {progress()}
@@ -160,8 +173,8 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
       {headerAction("Close assistant", <X aria-hidden />, onClose)}</div>
   </header>;
   const composer = () => <ComposerInput key={conversation.id} preview={false} onSend={onSend} onAttachFile={onAttachFile && model.attachFile}
-    model={{ loading, preference: modelPreference }} draft={{ port: draft, initialText, onEdit: value => served.onAction({ type: 'edit', value }) }}
-    disabled={turn.state === 'unknown' || !served.canCompose} submission={{ onStop: crossCheck === undefined ? stopTurn : undefined, sendDisabled: busy || turn.state === 'waiting', awaitsReply,
+    model={{ loading, preference: modelPreference, accountNoticeShown: showsAccountLine(served) }} draft={{ port: draft, initialText, onEdit: value => served.onAction({ type: 'edit', value }) }}
+    disabled={turn.state === 'unknown' || !served.canCompose} submission={{ onStop: crossCheck === undefined ? stopTurn : undefined, sending: busy, sendDisabled: turn.state === 'waiting', awaitsReply,
       settlementKey: messages.findLast(message => message.role === 'assistant' && (queue === undefined || message.id.startsWith('assistant-')))?.id }} />;
   return <section ref={panel} id="hub-panel-assistant" className="hub-assistant-panel" role="region" aria-label="Relay assistant" data-source="served" data-turn-active={waiting || undefined}>
     {header()}

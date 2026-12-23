@@ -47,6 +47,10 @@ export const buttonVariants = cva(
           "bg-[color-mix(in_srgb,var(--ds-danger)_14%,transparent)] text-[color:var(--ds-danger)] border-transparent",
           "hover:bg-[color-mix(in_srgb,var(--ds-danger)_22%,transparent)] active:bg-[color-mix(in_srgb,var(--ds-danger)_30%,transparent)]",
         ),
+        link: cn(
+          "bg-transparent border-transparent text-ui-info underline-offset-2",
+          "hover:underline",
+        ),
         dangerGhost: cn(
           "bg-transparent text-[color:var(--ds-danger)]",
           "border-[color:var(--ds-danger-border)]",
@@ -65,6 +69,7 @@ export const buttonVariants = cva(
       },
       block: { true: "w-full", false: "" },
     },
+    compoundVariants: [{ variant: "link", className: "px-[var(--ds-space-tight)]" }],
     defaultVariants: { variant: "secondary", size: "md", block: false },
   },
 );

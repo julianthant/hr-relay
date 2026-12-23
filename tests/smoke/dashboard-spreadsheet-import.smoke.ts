@@ -77,7 +77,7 @@ async function importRoster(page: Page, dashboard: DashboardPage, file: Locator,
   await page.keyboard.press("Escape");
   await file.setInputFiles({ name: `${name}.csv`, mimeType: "text/csv", buffer: Buffer.from(csv) });
   await expect(page.getByRole("textbox", { name: "Name", exact: true })).toHaveValue(name);
-  await expect(page.getByText("Not in the library yet", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add to library", exact: true })).toBeVisible();
   await expect(page.getByRole("listitem", { name, exact: true })).toHaveCount(0);
 
   await saveRoster(page, name);
@@ -226,7 +226,7 @@ test("focuses Reload when a keyboard mapping loses its save reply and readback",
   await expect(page.getByText("Column save confirmed", { exact: true })).toBeVisible();
   await expect(reload).toHaveCount(0);
   await expect(updated).toBeEnabled();
-  await expect(page.getByRole("button", { name: "Back", exact: true })).toBeFocused();
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button")).toBeFocused();
 });
 
 for (const { wide, moveToSearch } of [

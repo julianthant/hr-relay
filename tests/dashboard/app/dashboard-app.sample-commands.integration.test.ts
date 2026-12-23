@@ -111,7 +111,7 @@ it("keeps queue and notification navigation local in a sample with all writes bl
   assert.ok(pause);
   assert.ok(pause.disabled);
   await click(pause);
-  assert.equal(document.querySelectorAll('[aria-label="Read-only"]').length, 1);
+  assert.doesNotMatch(document.querySelector('[aria-label="Queue header"]')?.textContent ?? "", /Read-only/u);
   const bell = document.querySelector<HTMLButtonElement>('button[aria-label="Notifications, 1 unread"]');
   assert.ok(bell);
   await click(bell);
@@ -145,15 +145,13 @@ it("leaves queue controls blocked until an installed environment recovers", asyn
   await act(async () => pending.reject(new DashboardClientError({ kind: "network", message: "Synthetic environment failure" })));
   assert.ok(pause().disabled);
   assert.equal(sentences(), 1);
-  assert.equal(document.querySelectorAll('[aria-label="Read-only"]').length, 0);
-  const alert = [...document.querySelectorAll('[role="alert"]')].find(node => node.textContent?.includes("Couldn't read which environment is open."));
+  const alert = [...document.querySelectorAll('[role="alert"]')].find(node => node.textContent?.includes("Dashboard environment is unavailable."));
   assert.ok(alert);
   const retry = alert.querySelector<HTMLButtonElement>("button");
   assert.ok(retry);
   await click(retry);
   await vi.waitFor(() => assert.equal(pause().disabled, false));
   assert.equal(sentences(), 0);
-  assert.equal(document.querySelectorAll('[aria-label="Read-only"]').length, 0);
   await click(pause());
   await vi.waitFor(() => assert.ok(writes.some(path => path.includes("command"))));
 });
@@ -176,7 +174,7 @@ it("keeps the Assistant locked without a notice while the environment is still l
 });
 
 it("keeps existing Assistant history navigable without creating, selecting or editing durable history", async () => {
-  let now = Date.parse("2026-08-03T17:00:00Z");
+  let now = Date.now();
   const history = assistantHistoryServer(undefined, () => new Date(now).toISOString());
   try {
     const first = "11111111-1111-4111-8111-111111111111";
@@ -196,8 +194,9 @@ it("keeps existing Assistant history navigable without creating, selecting or ed
     assert.ok(button("New chat").disabled);
     const composer = document.querySelector<HTMLTextAreaElement>("#hub-panel-assistant textarea");
     assert.ok(composer?.disabled);
-    assert.match(document.querySelector("#hub-panel-assistant")?.textContent ?? "", /Sample dashboard is read-only/u);
-    await vi.waitFor(() => assert.ok(button("View connection settings")));
+    const reason = [...document.querySelectorAll("#hub-panel-assistant .sr-only")].map(node => node.textContent);
+    assert.ok(reason.includes("Sample dashboard is read-only."));
+    assert.doesNotMatch(document.querySelector("#hub-panel-assistant")?.textContent ?? "", /View connection settings/u);
     await click(button("History"));
     const row = [...document.querySelectorAll<HTMLButtonElement>(".hub-chat-open")].find(node => node.textContent?.includes("Synthetic first chat"));
     assert.ok(row);

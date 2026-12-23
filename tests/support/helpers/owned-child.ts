@@ -1,10 +1,16 @@
-import { spawn, spawnSync, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFile, spawn, spawnSync, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
+import { beforeDeadline } from "./owned-child-deadline.js";
 
 export function mockedChildProcesses(vi: Pick<typeof import("vitest").vi, "isMockFunction" | "mocked">) {
   if (!vi.isMockFunction(spawn) || !vi.isMockFunction(spawnSync)) throw new Error("Expected mocked child process functions");
   return { spawn: vi.mocked(spawn), spawnSync: vi.mocked(spawnSync) };
+}
+
+export function captureNode(args: readonly string[], options: { env: NodeJS.ProcessEnv; timeoutMs: number }) {
+  return promisify(execFile)(process.execPath, args, { env: options.env, timeout: options.timeoutMs, maxBuffer: 64 * 1024 * 1024 });
 }
 
 interface StartOptions {
@@ -76,36 +82,6 @@ async function terminate(pid: number, deadline: number, cleanup: unknown[], forc
     }
   }
   return false;
-}
-
-async function beforeDeadline(
-  deadline: number,
-  expired: Error,
-  controller: AbortController,
-  run: (assertActive: () => void) => Promise<void> | void,
-) {
-  const wake = Promise.withResolvers<void>();
-  let timer: NodeJS.Timeout | undefined;
-  function schedule() {
-    const remaining = deadline - performance.now();
-    if (remaining <= 0) wake.resolve();
-    else timer = setTimeout(schedule, Math.ceil(remaining));
-  }
-  function assertActive() {
-    if (performance.now() >= deadline) controller.abort(expired);
-    controller.signal.throwIfAborted();
-  }
-  try {
-    schedule();
-    assertActive();
-    await Promise.race([wake.promise, run(assertActive)]);
-  } catch (error) {
-    assertActive();
-    throw error;
-  } finally {
-    clearTimeout(timer);
-  }
-  assertActive();
 }
 
 async function releaseFolder({ release, stopMs }: StartOptions, deadline: number) {

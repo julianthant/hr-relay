@@ -1,4 +1,4 @@
-import { Bell, CheckCheck, Info, Mail, MailOpen, Trash2, X } from "lucide-react";
+import { Bell, CheckCheck, Icon, Info, Mail, MailOpen, Trash2, X, type IconNode } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { EmptyState, IconButton, Popover, PopoverContent, PopoverTrigger, SegmentedChoice, Skeleton, StatusIcon, Tooltip } from "../../ds/ui.js";
 import { dsFocus, dsIcon } from "../../ds/theme/tokens.js";
@@ -40,7 +40,7 @@ function NoticeRow({ item, handlers }: { item: NotificationItem; handlers: RowHa
       <ToneIcon item={item} />
       {lead !== item.title && <span className="sr-only">{item.title}: </span>}
       <span className="notice-title">{lead}</span>
-      {item.count !== undefined && <span className="notice-count"><span className="sr-only">{item.count} times</span><span aria-hidden>{item.count > 999 ? "999+" : item.count}</span></span>}
+      {item.count !== undefined && <span className="notice-count"><span className="sr-only">{item.count} times</span><span aria-hidden>×{item.count > 999 ? "999+" : item.count}</span></span>}
       {!item.read && <><span aria-hidden className="notice-unread" /><span className="sr-only">Unread</span></>}
       <Age item={item} />
     </span>
@@ -88,9 +88,14 @@ function NoticeList({ state, all, items, show, handlers }: Readonly<{
   </>;
 }
 
+const OPEN_BELL: IconNode = [
+  ["path", { key: "clapper", d: "M10.268 21a2 2 0 0 0 3.464 0" }],
+  ["path", { key: "outline", d: "M11.68 2.009A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673c-.824-.85-1.678-1.731-2.21-3.348" }],
+  ["circle", { key: "dot", className: "notice-bell-dot", cx: 19.5, cy: 4.5, r: 4.5 }],
+];
+
 function BellIcon({ unread }: Readonly<{ unread: number }>) {
-  return <><Bell aria-hidden className="size-4" />
-    {unread > 0 && <span aria-hidden className="notice-bell-status"><span className="notice-bell-dot" /><span className="notice-bell-count">{unread > 99 ? "99+" : unread}</span></span>}</>;
+  return unread > 0 ? <Icon iconNode={OPEN_BELL} aria-hidden className="size-4" /> : <Bell aria-hidden className="size-4" />;
 }
 
 type FocusMove = { cleared: readonly string[]; after?: readonly (string | undefined)[] };

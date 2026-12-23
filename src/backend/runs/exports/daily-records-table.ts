@@ -12,9 +12,9 @@ function identityOf(
   return person.label === null ? "label unavailable" : "identified";
 }
 
-export function dailyRecordsExportRows(rows: readonly DailyRecord[]): DailyRecordsExportRow[] {
+export function dailyRecordsExportRows(rows: readonly DailyRecord[], label: (workflowId: string) => string): DailyRecordsExportRow[] {
   return rows.map(({ day, workflowId, outcome, attempt, action, queuedAt, finishedAt, person, identityRestricted, unavailableReason, job, document }) => ({
-    day, workflowId, outcome, attempt, action, queuedAt, finishedAt,
+    day, workflowLabel: label(workflowId), outcome, attempt, action, queuedAt, finishedAt,
     employee: identityRestricted === true ? null : person?.label ?? null,
     identity: identityOf(person, identityRestricted, unavailableReason),
     job: identityRestricted !== true && DailyRecordSchema.shape.job.safeParse(job).success ? job : null,

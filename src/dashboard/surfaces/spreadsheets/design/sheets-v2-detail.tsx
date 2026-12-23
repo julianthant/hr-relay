@@ -1,6 +1,6 @@
-import { Component, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Component, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { ArrowLeft, ExternalLink } from 'lucide-react';
-import { PageBreadcrumbs, PageHeading, Skeleton } from '../../../ds/ui.js';
+import { PageHeading, Skeleton } from '../../../ds/ui.js';
 import { dsIcon, dsRadius } from '../../../ds/theme/tokens.js';
 import { useToasts } from '../../../ds/primitives/toast-model.js';
 import { LoadingRegion, SkeletonText } from '../../shared/loading/loading.js';
@@ -31,6 +31,11 @@ function focusedMappingPicker(detail: HTMLElement): MappingFocus | null {
   return trigger ? { trigger, active } : null;
 }
 
+export const LibraryLink = ({ onClick, disabled }: { onClick: (event: MouseEvent<HTMLButtonElement>) => void; disabled?: boolean }) => <nav aria-label="Breadcrumb" className="mb-2">
+  <V2Button look="plain" size="sm" className="-ml-2" disabled={disabled} icon={<ArrowLeft aria-hidden className={dsIcon.sm} />} onClick={onClick}
+    onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}>Spreadsheets</V2Button>
+</nav>;
+
 export class SheetDetail extends Component<SheetDetailProps, object> {
   private detail: HTMLDivElement | null = null;
 
@@ -56,8 +61,7 @@ export class SheetDetail extends Component<SheetDetailProps, object> {
   override render() {
     const { sheet, onBack, onMenu, children } = this.props;
     return <div ref={this.bindDetail} role="group" aria-label={sheet.name} data-sheet={sheet.id} className="min-w-0">
-      <V2Button look="plain" icon={<ArrowLeft aria-hidden className={dsIcon.sm} />} onClick={onBack} onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}>Back</V2Button>
-      <PageBreadcrumbs items={[{ label: 'Spreadsheets', onClick: onBack }, { label: sheet.name }]} />
+      <LibraryLink onClick={onBack} />
       <PageHeading className="mb-[var(--ds-space-page-heading-content)]" title={sheet.name} description={<span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
         {(sheet.workflow || sheet.tags.length > 0) && <><SheetChips sheet={sheet} /><span aria-hidden>·</span></>}
         {sheet.sharePoint && onMenu
@@ -99,7 +103,7 @@ export function WorkbookGrid({ document, fields, onMap, onCopy, readOnly, repair
   const canMap = !readOnly && intent?.worksheetId === undefined;
   const needsRepair = canMap && repair?.missing.has(worksheet.id);
   const catalogReadFailed = mappingUnavailable?.catalogReadFailed;
-  const notice = readOnlyReason ? { reason: readOnlyReason } : needsRepair && !catalogReadFailed
+  const notice = readOnlyReason !== undefined ? { reason: readOnlyReason, readOnly: true } : needsRepair && !catalogReadFailed
     ? { reason: 'Column mapping has not been set up for this worksheet.', repair: () => repair?.onRepair(worksheet.id) }
     : mappingUnavailable && { reason: mappingUnavailable.reason, keepFields: true };
   return <MappingGrid saved={draft !== undefined} notice={notice} headerReview={headerReview} key={worksheet.id} fields={fields} dataset={dataset} mapping={mapping}
@@ -111,22 +115,24 @@ export function WorkbookGrid({ document, fields, onMap, onCopy, readOnly, repair
 
 export function SheetDetailGrid({ sheet, draft, ...grid }: { sheet: Sheet; draft: SpreadsheetDraft } & Omit<Parameters<typeof WorkbookGrid>[0], 'document' | 'draft'>) {
   const { toast } = useToasts();
-  const readOnlyReason = useDashboardReadOnlyReason() ?? grid.readOnlyReason ?? (draft.document.hasFormulas || draft.document.unsupportedMetadata ? 'This spreadsheet contains formulas or formatting Relay cannot edit.' : undefined);
+  const readOnlyReason = useDashboardReadOnlyReason() ? '' : grid.readOnlyReason ?? (draft.document.hasFormulas || draft.document.unsupportedMetadata ? 'This spreadsheet contains formulas or formatting Relay cannot edit.' : undefined);
   const why = syncFailureWhy(sheet), failedAt = sheet.sync?.lastFinishedAt;
   useEffect(() => { if (why) toast({ tone: 'danger', key: `sheets-sync-${sheet.id}`, title: 'Sync failed', description: why }); }, [why, failedAt, sheet.id, toast]);
   return <WorkbookGrid {...grid} document={draft.document} draft={draft} readOnlyReason={readOnlyReason} />;
 }
 
 export function SheetDetailGridSkeleton({ name }: { name: string }) {
+  const readOnly = useDashboardReadOnlyReason() !== undefined;
   return <LoadingRegion label={`Opening ${name}`}><div aria-hidden>
-    <div className="ds-toolbar-row mb-2 flex items-center gap-2"><Skeleton className="h-8 min-w-0 flex-1 rounded-full" /></div>
-    <div className="grid grid-cols-[minmax(0,1fr)_304px] items-start gap-3">
+    <div className="ds-toolbar-row mb-3 flex items-center justify-between gap-2"><Skeleton className="h-8 w-[280px] rounded-full" /><Skeleton className={`h-8 w-24 ${dsRadius.lg}`} /></div>
+    {readOnly && <SkeletonText className="mb-3 h-[var(--ds-row-control-h)] w-36" />}
+    <div className={readOnly ? undefined : 'grid grid-cols-[minmax(0,1fr)_304px] items-start gap-3'}>
       <div className="h-[min(70vh,640px)] overflow-hidden sv2-card border border-ui-stroke">
         <div className="bg-ui-table px-2.5 py-1.5 ds-text-meta"><SkeletonText className="w-2/5" /></div>
         {Array.from({ length: 16 }, (_, row) => <div key={row} className="border-t border-ui-stroke px-2.5 py-1 ds-text-body"><SkeletonText className={row % 2 ? "w-3/5" : "w-4/5"} /></div>)}
       </div>
-      <div className="grid gap-2 sv2-card border border-ui-stroke p-2"><Skeleton className={`h-[var(--ds-row-control-h)] w-full ${dsRadius.lg}`} />
-        {Array.from({ length: 8 }, (_, row) => <div key={row} className="flex min-h-6 items-center justify-between px-2 ds-text-ui"><SkeletonText className="w-24" /><SkeletonText className="w-16" /></div>)}</div>
+      {!readOnly && <div className="grid gap-2 sv2-card border border-ui-stroke p-2"><Skeleton className={`h-[var(--ds-row-control-h)] w-full ${dsRadius.lg}`} />
+        {Array.from({ length: 8 }, (_, row) => <div key={row} className="flex min-h-6 items-center justify-between px-2 ds-text-ui"><SkeletonText className="w-24" /><SkeletonText className="w-16" /></div>)}</div>}
     </div>
   </div></LoadingRegion>;
 }

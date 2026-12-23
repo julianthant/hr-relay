@@ -63,9 +63,15 @@ const scene = (title: string, client: () => DashboardClient, stage: RunStartStag
 };
 const reading = (...checks: ServedCheck[]) => () => runDialogClient({ readPreflight: async () => runDialogReadiness(checks) });
 const PASS: ServedCheck = { check: PreflightCheckIdSchema.parse("config.valid"), status: "pass" };
+const ALL_PASS = ["secrets.ucpath-sso", "browser.assets", "config.valid", "filesystem.health", "fiscal.current"]
+  .map((check): ServedCheck => ({ check: PreflightCheckIdSchema.parse(check), status: "pass" }));
 const WARN: ServedCheck = { check: PreflightCheckIdSchema.parse("provider.census"), status: "warning", summary: "The address lookup is slow." };
 const FIXABLE: ServedCheck = { check: PreflightCheckIdSchema.parse("fiscal.current"), status: "fail", summary: "The fiscal dates are missing." };
 const UNFIXABLE: ServedCheck = { check: PreflightCheckIdSchema.parse("filesystem.health"), status: "fail", summary: "Relay is out of disk space." };
+const servedCheck = (check: string, status: ServedCheck["status"], summary?: string): ServedCheck => ({ check: PreflightCheckIdSchema.parse(check), status, ...(summary === undefined ? {} : { summary }) });
+const NINE_LINES = [FIXABLE, UNFIXABLE, servedCheck("secrets.sharepoint-roster", "fail", "The roster is missing."), WARN,
+  servedCheck("provider.nominatim", "warning", "The map lookup is slow, so finding a mailing address can take a few minutes longer than usual."),
+  ...["secrets.ucpath-sso", "browser.assets", "config.valid", "runtime.compatibility"].map(check => servedCheck(check, "pass"))];
 const rerunClient = (served: Partial<DashboardClient> = {}, outcome: "failed" | "done" = "failed") => () => runDialogClient({ rerunValues: async () => runDialogRerunSnapshot(outcome), previewRerunWarnings: async () => runDialogRerunWarning(false), ...served });
 const writeRerunClient = (served: Partial<DashboardClient> = {}) => () => runDialogClient({ rerunValues: async () => runDialogWriteRerunSnapshot(), previewRerunWarnings: async () => runDialogRerunWarning(false), ...served });
 const planning = (served: Partial<DashboardClient> = {}) => () => runDialogClient({ submitStartPlan: async () => runDialogPlan(), executeCommand: async () => RUN_DIALOG_APPLIED, ...served });
@@ -81,7 +87,7 @@ const STAGE = {
   RerunSteps: stage("A rerun's Steps, each step as the source ended", rerunClient(), "Steps", { rerun: true, catalog: RUN_DIALOG_RERUN_CATALOG }),
   Warning: stage("A succeeded write run's rerun, warned that the source already filed", rerunClient({ previewRerunWarnings: async () => runDialogRerunWarning() }, "done"), "Steps", { rerun: true, catalog: RUN_DIALOG_RERUN_CATALOG,
     then: async page => { await press(page, "Next"); await press(page, "Start run"); await dialog(page).getByText("already submitted").waitFor(); } }),
-  Start: stage("Start, options and checks, every check ready", reading(PASS), "Start"),
+  Start: stage("Start, options and checks, every check ready", reading(...ALL_PASS), "Start"),
   StartCustomized: stage("Start with Customize steps on, Next to Steps", reading(PASS), "Start", { then: customizeSteps }),
   StartSteps: stage("A customized start's Steps, the last page", reading(PASS), "Start", {
     then: async page => { await customizeSteps(page); await press(page, "Next"); await at(page, "Steps"); } }),
@@ -95,7 +101,7 @@ const STAGE = {
 const CHECKS = {
   checking: stage("Checks still being read", () => runDialogClient({ readPreflight: never }), "Start"),
   ready: stage("Checks with a warning", reading(PASS, WARN), "Start"),
-  "sample-read-only": stage("Read-only sample readiness", () => runDialogClient({
+  "sample-read-only": stage("Checks in a sample, not made", () => runDialogClient({
     readPreflight: async () => ({ state: "unavailable", code: "PREFLIGHT_SAMPLE_READ_ONLY", reason: "Synthetic sample reason." }) }), "Start"),
   unavailable: stage("Checks that could not be read", () => runDialogClient({ readPreflight: async () => ({ state: "unavailable", reason: "The runtime is restarting." }) }), "Start"),
 } satisfies Record<RunChecksState["state"], Story>;
@@ -104,6 +110,7 @@ const CHECK_COMBINATION = {
   "fixable-failure": stage("A failed check with a Fix button", reading(PASS, FIXABLE), "Start"),
   "unfixable-failure": stage("A failed check with no Fix button", reading(UNFIXABLE, PASS), "Start"),
   "failure-and-warning": stage("A failed check and a warning together", reading(FIXABLE, WARN, PASS), "Start"),
+  "nine-lines": stage("Three failed checks, two warnings and four passed lines", reading(...NINE_LINES), "Start"),
   "duo-key-missing": stage("A missing Duo key blocks Start", reading({ check: PreflightCheckIdSchema.parse("browser.duo-key"), status: "fail",
     summary: ERROR_CATALOG.DUO_READY_CREDENTIAL_REQUIRED.text }), "Start", { ready: '[data-run-check-fix="browser.duo-key"]' }),
 } satisfies Record<string, Story>;

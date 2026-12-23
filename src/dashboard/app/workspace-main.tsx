@@ -1,10 +1,8 @@
-import { useContext } from "react";
-import { DashboardAccessContext } from "../state/client-context-model.js";
-import { READ_ONLY_REASONS } from "../state/dashboard-access-model.js";
-import { Banner, Notice } from "../ds/ui.js";
+import { Notice } from "../ds/ui.js";
 import { BulkCommandFeedback } from "../surfaces/queue/queue-toolbar.js";
 import { SessionPanel } from "../surfaces/sessions/session-panel.js";
 import { DASHBOARD_MAIN_REGION_ID } from "../surfaces/settings/settings-model.js";
+import { AssistantLauncher } from "../surfaces/shell/assistant-launcher.js";
 import { StorageNotice } from "../surfaces/settings/storage/storage-settings.js";
 import { CommandResultFeed } from "../surfaces/shared/actions/actions.js";
 import { recoveryDetail, recoveryTitle } from "../surfaces/shared/actions/command-recovery-model.js";
@@ -49,9 +47,7 @@ function WorkspaceFeedback({ workspace: { recovery, commands, bulk, navigation, 
 }
 
 function WorkspaceColumns({ workspace }: { workspace: Workspace }) {
-  const access = useContext(DashboardAccessContext);
   return <div className="flex min-h-0 flex-1 flex-col">
-    {access === "unavailable" && <Banner tone="info" shape="band" title={READ_ONLY_REASONS.unavailable} />}
     <div className="relative min-h-0 min-w-0 flex-1">
       <div className="dashboard-panel-columns">
         <WorkspaceQueueColumn workspace={workspace} />
@@ -62,7 +58,9 @@ function WorkspaceColumns({ workspace }: { workspace: Workspace }) {
 }
 
 export function WorkspaceMain({ workspace, input }: { workspace: Workspace; input: WorkspaceInput }) {
-  const { route, setRoute, pageCovered, sessionsOpen, setSessionsOpen } = workspace;
+  const { route, setRoute, takeover, pageCovered, sessionsOpen, setSessionsOpen } = workspace;
+  const profileId = input.profile.target?.profileId;
+  const assistantOffered = takeover === "none" || takeover === "settings" && route.settings === "spreadsheets";
   return <main id={DASHBOARD_MAIN_REGION_ID} tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col">
     <DashboardPageBoundary resetKey={JSON.stringify(route)} onRecover={() => setRoute({ start: false }, "replace")}>
       {input.profile.deletionNotice}
@@ -73,6 +71,7 @@ export function WorkspaceMain({ workspace, input }: { workspace: Workspace; inpu
             <WorkspaceFeedback workspace={workspace} />
             <WorkspaceColumns workspace={workspace} />
           </DashboardTakeovers>
+          {assistantOffered && <AssistantLauncher key={profileId} profileId={profileId} />}
           {!pageCovered && <SessionPanel open={sessionsOpen} onOpenChange={setSessionsOpen} />}
         </div>
       </div>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { PanelLeft, Search } from "lucide-react";
 import { EmptyState, IconButton, Panel, PanelBody } from "../../../../../../src/dashboard/ds/ui.js";
+import { dsText } from "../../../../../../src/dashboard/ds/theme/tokens.js";
 import { NotificationsPopover, type NotificationsShow } from "../../../../../../src/dashboard/surfaces/notifications/notifications-popover.js";
 import { WorkflowRail } from "../../../../../../src/dashboard/surfaces/shell/workflow-rail.js";
 import { useNotificationAlert } from "../../../../../../src/dashboard/surfaces/notifications/notification-rail-model.js";
@@ -37,7 +38,7 @@ function PopoverScene({ state: initialState, show: initial = "all", open = true,
   const keep = (kept: (item: NotificationItem) => boolean) => setState(current => current.state === "ready" ? { ...current, items: current.items.filter(kept) } : current);
   const emptyPanel = (title: string, description?: string) => <Panel className="min-h-0 flex-1"><PanelBody className="grid place-items-center p-[var(--ds-space-page)]"><EmptyState title={title} description={description} /></PanelBody></Panel>;
   return <StoryFrame>
-    <aside aria-label="Workspace" className="workspace-rail ui-theme-scope" data-collapsed={collapsed || undefined}><header className="workspace-rail-header"><h2>Relay</h2><div className="workspace-rail-actions">
+    <aside aria-label="Workspace" className="workspace-rail ui-theme-scope" data-collapsed={collapsed || undefined}><header className="workspace-rail-header"><h2 className={dsText.brand}>Relay</h2><div className="workspace-rail-actions">
       <IconButton variant="ghost" size="sm" label="Collapse sidebar" title="" icon={<PanelLeft aria-hidden className="size-4" />} />
       <NotificationsPopover state={state} view={{ open, onOpenChange: noop, show, onShow: setShow }} {...(notice === undefined ? {} : { notice })}
         {...(openError === undefined ? {} : { openError: { message: openError, revision: 0 } })}
@@ -116,24 +117,12 @@ const BELL_STATE: Readonly<Record<BellState, NotificationsState>> = { read: noti
 const BELL_LABEL: Readonly<Record<BellState, string>> = { read: "Notifications, 0 unread", unread: "Notifications, 2 unread", loading: "Notifications loading", unavailable: "Notifications unavailable" };
 const bell = (title: string, state: BellState): Story => ({ title, ready: `button[aria-label="${BELL_LABEL[state]}"]`, render: () => <PopoverScene state={BELL_STATE[state]} open={false} /> });
 const BELL = {
-  read: bell("The bell, everything read", "read"), unread: bell("The bell with its unread count", "unread"),
+  read: bell("The bell, everything read", "read"), unread: bell("The bell with unread notifications", "unread"),
   loading: bell("The bell while notifications load", "loading"), unavailable: bell("The bell when notifications cannot be read", "unavailable"),
 } satisfies Record<BellState, Story>;
 
-const countClearOfSearch: NonNullable<Story["play"]> = async page => {
-  const count = await page.locator(".notice-bell-count").boundingBox();
-  const search = await page.getByRole("button", { name: "Search", exact: true }).boundingBox();
-  if (count === null || search === null) throw new Error("the bell's count or the search button is not drawn");
-  if (count.x < search.x + search.width && search.x < count.x + count.width && count.y < search.y + search.height && search.y < count.y + count.height) {
-    throw new Error("the bell's count covers the search button");
-  }
-};
-const counted = (unread: number, collapsed: boolean): Story => ({
-  title: `The bell with ${String(unread)} unread, sidebar ${collapsed ? "minimized" : "open"}`, ready: `button[aria-label="Notifications, ${String(unread)} unread"]`, play: countClearOfSearch,
-  render: () => <PopoverScene state={notificationsReady(...Array.from({ length: unread }, (_, index) => ({ ...NOTICE_BY_TONE.info, id: `unread-${String(index)}`, read: false })))} open={false} collapsed={collapsed} />,
-});
-type BellCount = 1 | 14 | 66 | 140;
-const BELL_COUNT = { 1: counted(1, false), 14: counted(14, false), 66: counted(66, false), 140: counted(140, false) } satisfies Record<BellCount, Story>;
-const BELL_COUNT_COLLAPSED = { 1: counted(1, true), 14: counted(14, true), 66: counted(66, true), 140: counted(140, true) } satisfies Record<BellCount, Story>;
+const BELL_COLLAPSED = {
+  unread: { ...BELL.unread, title: "The bell with unread notifications, sidebar minimized", render: () => <PopoverScene state={BELL_STATE.unread} open={false} collapsed /> },
+} satisfies Record<"unread", Story>;
 
-export const NOTIFICATIONS_STORIES = defineSurface("notifications", { popover: POPOVER_STATE, tone: TONE, kind: KIND, combination: COMBINATION, bell: BELL, "bell-count": BELL_COUNT, "bell-count-collapsed": BELL_COUNT_COLLAPSED, toast: TOAST });
+export const NOTIFICATIONS_STORIES = defineSurface("notifications", { popover: POPOVER_STATE, tone: TONE, kind: KIND, combination: COMBINATION, bell: BELL, "bell-collapsed": BELL_COLLAPSED, toast: TOAST });

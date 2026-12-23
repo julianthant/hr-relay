@@ -11,8 +11,11 @@ import { gateTimelineOwner, requireNative, requireOrder } from "./run-log-identi
 import { failureScreenshotReason, writeStateNote } from "./run-log-notes.js";
 import type { PlacedStep } from "./run-log-rows.js";
 
+const gateJoined = ({ gate }: RunDetailWire): boolean => gate.state === "open" && gate.nodeId !== undefined;
+const capturesRead = ({ captures }: RunDetailWire): boolean => captures !== undefined && captures.state !== "error";
+
 export function gateOpen(detail: RunDetailWire): boolean {
-  return detail.gate.state === "open" && detail.gate.nodeId !== undefined && detail.captures !== undefined && detail.captures.state !== "error";
+  return gateJoined(detail) && capturesRead(detail);
 }
 
 function referenceStep(choice: WorkbookReferenceChoice, detail: RunDetailWire): PlacedStep {
@@ -66,6 +69,7 @@ function identityDecision(gate: IdentityGateDetailWire, detail: RunDetailWire): 
     ...(ceremony.kind === "confirm" ? { field: { label: "Approving employee", value: `${ceremony.option.displayName} · ${directIdentifierDisplay(ceremony.option.maskedEid)}`,
       outcome: ceremony.option.origin } } : {}),
     ...(served === undefined ? {} : { served }),
+    ...(gateJoined(detail) && !capturesRead(detail) ? { unavailableCapture: "Screenshot unavailable." } : {}),
     ...(detail.gate.state === "resolved" && detail.gate.answer !== undefined ? { answered: detail.gate.answer } : {}) };
 }
 

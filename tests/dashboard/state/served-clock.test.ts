@@ -8,7 +8,6 @@ import { createServedClock, deriveServedNow, ServedClockContext, useServedView }
 import { runTiming } from "../../../src/dashboard/surfaces/shared/status/format.js";
 import { isTerminalQueueStatus } from "../../../src/models/dashboard/projection.js";
 
-/** The proof's own numbers: the tab loaded at 15:03:32, the run started at 15:12:17. */
 const BOOTSTRAP_INSTANT = "2026-08-20T15:03:32.000Z";
 const RUN_STARTED = "2026-08-20T15:12:17.000Z";
 
@@ -40,7 +39,6 @@ describe("the served clock", () => {
 
   it("makes a run that started AFTER page load report its real age instead of 0s", () => {
     const frozen = runTiming(parkedRow, deriveServedNow(BOOTSTRAP_INSTANT, 0), isTerminalQueueStatus);
-    // 15:03:32 + 11m 43s of ticking = 15:15:15, the instant the proof reloaded at.
     const ticking = runTiming(parkedRow, deriveServedNow(BOOTSTRAP_INSTANT, 703_000), isTerminalQueueStatus);
     assert.deepEqual(ticking, { text: "2m 58s" });
 
@@ -89,4 +87,160 @@ it("shows the frozen instant when no clock is mounted", async () => {
     await act(async () => root.render(createElement(Probe)));
     assert.ok(seen.length > 0 && seen.every(value => value === BOOTSTRAP_INSTANT));
   } finally { await act(async () => root.unmount()); }
+});
+
+it("ticks once a minute while the window is hidden, and at once and every second on return", () => {
+  let monotonic = 0;
+  let visibility: DocumentVisibilityState = "visible";
+  const performanceNow = vi.spyOn(performance, "now").mockImplementation(() => monotonic);
+  const visible = vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const seen: string[] = [];
+  const show = (next: DocumentVisibilityState) => {
+    visibility = next;
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  const pass = (ms: number) => {
+    monotonic += ms;
+    vi.advanceTimersByTime(ms);
+  };
+  try {
+    const clock = createServedClock(BOOTSTRAP_INSTANT);
+    const stop = clock.subscribe(() => { seen.push(clock.current()); });
+    show("hidden");
+    seen.length = 0;
+    pass(59_000);
+    assert.deepEqual(seen, []);
+    pass(1_000);
+    assert.deepEqual(seen, ["2026-08-20T15:04:32.000Z"]);
+    pass(5_000);
+    show("visible");
+    assert.equal(seen.at(-1), "2026-08-20T15:04:37.000Z");
+    pass(1_000);
+    assert.equal(seen.at(-1), "2026-08-20T15:04:38.000Z");
+    stop();
+    seen.length = 0;
+    show("visible");
+    pass(120_000);
+    assert.deepEqual(seen, []);
+    assert.equal(vi.getTimerCount(), 0);
+  } finally {
+    vi.useRealTimers();
+    visible.mockRestore();
+    performanceNow.mockRestore();
+  }
+});
+
+function sleepingLaptop(readInstant: () => Promise<string>) {
+  const time = { monotonic: 0, wall: Date.parse(BOOTSTRAP_INSTANT) };
+  vi.spyOn(performance, "now").mockImplementation(() => time.monotonic);
+  vi.spyOn(Date, "now").mockImplementation(() => time.wall);
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const clock = createServedClock(BOOTSTRAP_INSTANT, 1000, readInstant);
+  const stop = clock.subscribe(() => undefined);
+  return {
+    clock,
+    awake: (ms: number) => {
+      time.monotonic += ms;
+      time.wall += ms;
+      return vi.advanceTimersByTimeAsync(ms);
+    },
+    sleep: (ms: number) => { time.wall += ms; },
+    focus: async () => {
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(0);
+    },
+    show: async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
+    },
+    end: () => {
+      stop();
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    },
+  };
+}
+
+it("reads the server instant once after the laptop slept, and not on an ordinary return", async () => {
+  const read = vi.fn(async () => "2026-08-20T23:03:33.000Z");
+  const laptop = sleepingLaptop(read);
+  try {
+    await laptop.awake(60_000);
+    await laptop.show();
+    assert.equal(read.mock.calls.length, 0);
+    laptop.sleep(8 * 3_600_000);
+    await laptop.show();
+    assert.equal(laptop.clock.now(), "2026-08-20T23:03:33.000Z");
+    assert.equal(laptop.clock.current(), "2026-08-20T23:03:33.000Z");
+    await laptop.awake(2000);
+    assert.equal(laptop.clock.current(), "2026-08-20T23:03:35.000Z");
+    assert.equal(read.mock.calls.length, 1);
+  } finally { laptop.end(); }
+});
+
+it("notices the sleep on the next tick when the window stayed visible", async () => {
+  const read = vi.fn(async () => "2026-08-20T23:03:33.000Z");
+  const laptop = sleepingLaptop(read);
+  try {
+    laptop.sleep(8 * 3_600_000);
+    await laptop.awake(1000);
+    assert.equal(laptop.clock.current(), "2026-08-20T23:03:33.000Z");
+    assert.equal(read.mock.calls.length, 1);
+  } finally { laptop.end(); }
+});
+
+it("keeps the old instant after a failed read and tries again only when the window becomes visible", async () => {
+  const read = vi.fn<() => Promise<string>>().mockRejectedValueOnce(new Error("offline")).mockResolvedValue("2026-08-20T23:03:33.000Z");
+  const laptop = sleepingLaptop(read);
+  try {
+    laptop.sleep(8 * 3_600_000);
+    await laptop.awake(10_000);
+    assert.equal(laptop.clock.current(), "2026-08-20T15:03:42.000Z");
+    assert.equal(read.mock.calls.length, 1);
+    await laptop.show();
+    assert.equal(laptop.clock.current(), "2026-08-20T23:03:33.000Z");
+    assert.equal(read.mock.calls.length, 2);
+  } finally { laptop.end(); }
+});
+
+it("tries a failed read again when a window that stayed visible gets the focus", async () => {
+  const read = vi.fn<() => Promise<string>>().mockRejectedValueOnce(new Error("offline")).mockResolvedValue("2026-08-20T23:03:33.000Z");
+  const laptop = sleepingLaptop(read);
+  try {
+    laptop.sleep(8 * 3_600_000);
+    await laptop.awake(10_000);
+    assert.equal(read.mock.calls.length, 1);
+    await laptop.focus();
+    assert.equal(laptop.clock.current(), "2026-08-20T23:03:33.000Z");
+    await laptop.focus();
+    assert.equal(read.mock.calls.length, 2);
+  } finally { laptop.end(); }
+});
+
+it("reads once more when the laptop slept again during the read", async () => {
+  const first = Promise.withResolvers<string>();
+  const read = vi.fn<() => Promise<string>>().mockReturnValueOnce(first.promise).mockResolvedValue("2026-08-21T07:03:33.000Z");
+  const laptop = sleepingLaptop(read);
+  try {
+    laptop.sleep(8 * 3_600_000);
+    await laptop.awake(1000);
+    laptop.sleep(8 * 3_600_000);
+    first.resolve("2026-08-20T23:03:33.000Z");
+    await laptop.awake(0);
+    assert.equal(laptop.clock.current(), "2026-08-21T07:03:33.000Z");
+    assert.equal(read.mock.calls.length, 2);
+  } finally { laptop.end(); }
+});
+
+it("reads the server instant when the wall time was set back", async () => {
+  const read = vi.fn(async () => "2026-08-20T15:03:33.000Z");
+  const laptop = sleepingLaptop(read);
+  try {
+    laptop.sleep(-3_600_000);
+    await laptop.awake(1000);
+    assert.equal(read.mock.calls.length, 1);
+    await laptop.awake(10_000);
+    assert.equal(read.mock.calls.length, 1);
+  } finally { laptop.end(); }
 });

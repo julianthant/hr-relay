@@ -53,14 +53,14 @@ async function draw(state: NotificationsState, show: "all" | "unread" = "all", c
   return { host, calls, groups, row, rerender };
 }
 
-it("lists unread failures and waits under Needs you and everything read under Earlier, with the unread count on the bell", async () => {
+it("lists unread failures and waits under Needs you and everything read under Earlier, with a dot on the bell", async () => {
   const view = await draw({ state: "ready", items: ITEMS, pinned: [] });
   assert.deepEqual(view.groups(), [["Needs you", ["failed", "storage"]], ["Earlier", ["read", "gone"]]]);
   assert(view.host.querySelector('button[aria-label="Notifications, 2 unread"]'));
-  assert.equal(view.host.querySelector(".notice-bell-count")?.textContent, "2");
   assert.equal(view.row(0).dataset.unread, "true");
   assert.equal(view.row(2).dataset.unread, undefined);
-  assert(view.host.querySelector(".notice-bell-dot"), "an unread dot sits with the count");
+  assert(view.host.querySelector(".notice-bell-dot"), "a dot marks unread notifications");
+  assert.equal(view.host.querySelector(".notice-bell")?.textContent, "");
 });
 
 it("keeps a standing notice under Needs you and archive rows out of Earlier, and clears an Earlier row by keyboard through the served command", async () => {
@@ -136,27 +136,39 @@ it("distinguishes a loading or unavailable inbox from an empty inbox", async () 
   assert.deepEqual(view.groups(), []);
 });
 
-it("draws no dot and no number on the bell with nothing unread", async () => {
+it("draws no dot on the bell with nothing unread", async () => {
   const view = await draw({ state: "ready", items: [item("read", { read: true })], pinned: [] });
   assert(view.host.querySelector('button[aria-label="Notifications, 0 unread"]'));
-  assert.ok(view.host.querySelector(".notice-bell-dot, .notice-bell-count") === null);
+  assert.ok(view.host.querySelector(".notice-bell-dot") === null);
 });
 
-it("reads 99+ on the bell above 99 and keeps the exact count in its name", async () => {
+it("draws the unread dot inside the bell's own drawing at the size of the plain bell", async () => {
+  const view = await draw({ state: "ready", items: [item("one")], pinned: [] });
+  const drawing = () => view.host.querySelector<SVGElement>(".notice-bell svg");
+  assert(view.host.querySelector(".notice-bell svg circle"), "the dot is a circle of the bell's svg");
+  const unread = ["width", "height", "viewBox", "stroke-width"].map(name => drawing()?.getAttribute(name));
+  assert(drawing()?.classList.contains("size-4"));
+  await view.rerender({ state: "ready", items: [item("one", { read: true })], pinned: [] });
+  assert.ok(view.host.querySelector(".notice-bell svg circle") === null);
+  assert.deepEqual(["width", "height", "viewBox", "stroke-width"].map(name => drawing()?.getAttribute(name)), unread);
+  assert(drawing()?.classList.contains("size-4"));
+});
+
+it("shows no number on the bell and keeps the exact count in its name", async () => {
   const view = await draw({ state: "ready", items: Array.from({ length: 140 }, (_, index) => item(`n${String(index)}`)), pinned: [] });
   assert(view.host.querySelector('button[aria-label="Notifications, 140 unread"]'));
-  assert.equal(view.host.querySelector(".notice-bell-count")?.textContent, "99+");
+  assert.equal(view.host.querySelector(".notice-bell")?.textContent, "");
 });
 
-it("shows repeats as one row with a count badge, and a storage notice with its title leading and no workflow", async () => {
+it("shows repeats as one row with a count, and a storage notice with its title leading and no workflow", async () => {
   const view = await draw({ state: "ready", items: ITEMS, pinned: [] });
-  assert.equal(view.row(0).querySelector(".notice-count")?.textContent, "3 times3");
+  assert.equal(view.row(0).querySelector(".notice-count")?.textContent, "3 times×3");
   assert.equal(view.row(0).querySelector(".notice-title")?.textContent, "EID 10555001");
   assert.equal(view.row(0).querySelector(".notice-detail")?.textContent, "Person Lookup · CRM sign-in failed.");
   assert(view.row(0).textContent?.includes("Run failed: "), "the status icon's meaning is still read out");
   const storage = view.row(1);
   assert.equal(storage.querySelector(".notice-title")?.textContent, "Storage needs attention");
-  assert.equal(storage.querySelector(".notice-count")?.textContent, "213 times213");
+  assert.equal(storage.querySelector(".notice-count")?.textContent, "213 times×213");
   assert.equal(storage.querySelector(".notice-detail")?.textContent, "Relay could not save everything.");
 });
 

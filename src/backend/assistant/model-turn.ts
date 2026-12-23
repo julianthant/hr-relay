@@ -150,7 +150,7 @@ function modelTools(ctx: ActiveTurn, ready: Ready, setup: { sessionParts: Assist
   const context = { signal, references: table, actorId: options.actorId, conversationId, operatorText: masked, screen: ctx.request.screen, assertCurrent: assertAuthority,
     acceptedTurn: acceptance.acceptedTurn, editReads: new Map<string, string>(), ...(selectedRun === undefined ? {} : { selectedRunId: selectedRun.runId }),
     assertRetainedCurrent: () => { assertOwner(); modelCurrent(); if (!options.account.revalidateAuthority(authority)) throw new AssistantModelChangedError(); } };
-  return { tools: { ...ready, ...selection, ctx, sessionParts, assertAuthority, input, outcomes, callIds, unrecovered, startedLinks,
+  return { tools: { ...ready, ...selection, ctx, sessionParts, assertAuthority, authority, input, outcomes, callIds, unrecovered, startedLinks,
     startSession, propose, context, get proposal() { return proposal; } } };
 }
 
@@ -202,7 +202,11 @@ function toolAction(tools: Tools, call: Call, { tool, parameters }: ParsedCall) 
     ctx.effectful = true;
     const report = crossCheck.execute(parameters, { accepted: acceptance.acceptedTurn, start: recordLookups(ctx, reads.sessions?.start), signal,
       stopped: () => signal.reason === operatorStop, assertOwner: assertRetained, assertCurrent: assertAuthority,
-      progress: read => { if (read === undefined) crossChecks.delete(conversationId); else crossChecks.set(conversationId, read); } });
+      progress: read => {
+        if (read === undefined) crossChecks.delete(conversationId);
+        else crossChecks.set(conversationId, read);
+        options.changed?.(conversationId);
+      } });
     return { kind: "report" as const, report };
   }
   if (tool.name === ASSISTANT_CHAIN_TOOL) {
@@ -260,7 +264,7 @@ function recordOutput(tools: Tools, call: Call, outcome: { code?: AssistantFailu
 }
 
 function requestInference(tools: Tools, historyFull: HistoryFull) {
-  const { input, assertAuthority, registry } = tools;
+  const { input, assertAuthority, authority, registry } = tools;
   const { options, calls, signal, assertCurrent, selected } = tools.ctx;
   const { slug: model, effort } = selected.preference;
   assertAuthority();
@@ -272,7 +276,7 @@ function requestInference(tools: Tools, historyFull: HistoryFull) {
       if (recordedQuota) assertCurrent();
       else assertAuthority();
     } catch (error) { if (closure(error)) throw error; throw new AssistantInferenceFenceError(error); }
-  });
+  }, authority);
   return { response, slot, model };
 }
 

@@ -50,7 +50,7 @@ test("notification published: the inbox takes the row from the stream with no re
   expect(seen).toEqual([]);
 });
 
-test("notification row: hovering shows the read toggle and moves nothing", async ({ dashboard, page, seeded }) => {
+test("notification row: hovering puts the read toggle and Clear in the time's place and moves nothing", async ({ dashboard, page, seeded }) => {
   await dashboard.open();
   const before = await unreadCount(page);
   await seeded.drive.publishNotification();
@@ -65,16 +65,19 @@ test("notification row: hovering shows the read toggle and moves nothing", async
   const remove = row.getByRole("button", { name: "Clear notification" });
   await page.mouse.move(0, 0);
   await expect(toggle).toHaveCSS("opacity", "0");
-  await expect(remove).toHaveCSS("opacity", "1");
+  await expect(remove).toHaveCSS("opacity", "0");
+  await expect(row.locator(".notice-age")).toBeVisible();
   const resting = await boxes();
   await row.hover();
   await expect(toggle).toHaveCSS("opacity", "1");
+  await expect(remove).toHaveCSS("opacity", "1");
+  await expect(row.locator(".notice-age")).toBeHidden();
   expect(await boxes()).toEqual(resting);
   const [title, age] = await Promise.all([row.locator(".notice-title").boundingBox(), row.locator(".notice-age").boundingBox()]);
   expect(title !== null && age !== null && title.x + title.width <= age.x).toBe(true);
 });
 
-test("notification row: Tab reaches the visible clear control and Enter clears it through the served command", async ({ dashboard, page, seeded }) => {
+test("notification row: Tab reaches the clear control and Enter clears it through the served command", async ({ dashboard, page, seeded }) => {
   await dashboard.open();
   const unreadBefore = await unreadCount(page);
   await seeded.drive.publishNotification();

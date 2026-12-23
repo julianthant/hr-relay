@@ -75,10 +75,9 @@ function UnavailableWorkflow({ reason, onClose, reportRef }: { reason: string; o
 function focusOpened(event: Event, isRerun: boolean, returning: boolean): void {
   const dialog = event.currentTarget;
   if (!(dialog instanceof HTMLElement)) return;
-  const ask = returning ? dialog.querySelector<HTMLElement>("[data-ask-assistant]") : null;
-  if (ask === null && !isRerun) return;
+  if (!returning && !isRerun) return;
   event.preventDefault();
-  (ask ?? dialog).focus({ preventScroll: true });
+  dialog.focus({ preventScroll: true });
 }
 
 function handleCloseFocus(event: Event, current: { hidden: boolean; focus: (() => void) | undefined; onCloseAutoFocus: ((event: Event) => void) | undefined }): void {
@@ -101,7 +100,7 @@ export function RunStartDialog(props: RunStartDialogProps) {
   const closeState = useRef({ hidden, focus: assistant?.focus, onCloseAutoFocus });
   closeState.current = { hidden, focus: assistant?.focus, onCloseAutoFocus };
   const closeFocus = (event: Event) => handleCloseFocus(event, closeState.current);
-  const { lifecycle, checks, fixCheck, submit, gates, dialogView, notice } = useRunStartDialog(props);
+  const { lifecycle, checks, fixCheck, recheck, submit, gates, dialogView, notice } = useRunStartDialog(props);
   const { isRerun, workflowId, sending, pickerQuery, setPickerQuery, pickWorkflow, drawn, draftKept, closeAndReset, update, setCustomizeSteps, send, authority } = lifecycle;
   const launchRefusal = unavailableReason(catalog, workflowId);
   const reportRef = useRunDialogReportRef(assistant, drawn, launchRefusal === undefined && dialogView.showChecks);
@@ -125,7 +124,7 @@ export function RunStartDialog(props: RunStartDialogProps) {
               reportRef={reportRef}
               view={dialogView}
               actions={{
-                update, setCustomizeSteps, fixCheck, recheck: checks.recheck, retrySource: retrySourceOf(lifecycle),
+                update, setCustomizeSteps, fixCheck, recheck, retrySource: retrySourceOf(lifecycle),
                 replay: checks.readOnlyReason === undefined ? () => send({ type: "replay", authority: authority() }) : null,
               }}
             />

@@ -118,11 +118,10 @@ describe("canonical Settings navigation", () => {
     assert.ok(![...page.querySelectorAll("button")].some(button => button.textContent?.includes("Try again")));
   });
 
-  it("keeps the General title and its access notice when the environment is unavailable and the read fails", async () => {
+  it("shows one notice under the General title when the environment is unavailable and the read fails", async () => {
     const page = await mountFailedRead("general", "unavailable");
-    const notice = page.querySelector(".ds-page-heading #settings-access-notice");
-    assert.match(notice?.textContent ?? "", /Dashboard environment is unavailable\./u);
-    assert.equal(page.querySelector("#dashboard-settings-content")?.getAttribute("aria-describedby"), notice?.id);
+    assert.equal(page.querySelector("#dashboard-settings-content")?.getAttribute("aria-describedby"), "dashboard-environment-notice");
+    assert.equal(page.querySelectorAll("[data-notice]").length, 1);
     assert.equal(page.querySelector(".ds-page-heading-title")?.textContent, "General");
     assert.match(page.textContent ?? "", /Couldn't load settings\./u);
   });
@@ -130,8 +129,8 @@ describe("canonical Settings navigation", () => {
   it("reports a credential read failure instead of leaving its loading spinner", async () => {
     const page = await mountFailedRead("credentials");
     assert.ok(page.textContent?.includes("Credentials unavailable"), page.textContent ?? "");
-    assert.ok(page.textContent?.includes("reopen Settings to try again"), page.textContent ?? "");
-    assert.ok(page.textContent?.includes("Couldn't load settings."), page.textContent ?? "");
+    assert.equal(page.querySelectorAll("[data-notice]").length, 1);
+    assert.ok([...page.querySelectorAll("button")].some(button => button.textContent === "Retry"));
     assert.ok(![...page.querySelectorAll("button")].some(button => button.textContent?.includes("Try again")));
     assert.ok(!page.textContent?.includes("Reading settings authorities"), page.textContent ?? "");
   });

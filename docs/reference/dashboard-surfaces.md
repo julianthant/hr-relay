@@ -113,6 +113,10 @@ shows `MM/DD/YYYY`, includes Today, and is capped at the served local Today. A f
 date produces Choose a valid date. Date changes clear the served run selection. Live elapsed
 values use `state/served-clock.ts`, calibrated from the bootstrap server instant with monotonic
 browser time. A completed duration uses its terminal bound rather than advancing with now.
+While the window is hidden the clock ticks once a minute, which still moves the day at midnight.
+The browser's monotonic time stops while the computer sleeps. When the clock finds itself 5 seconds
+or more apart from the browser's wall time, it reads the server instant again. A failed read keeps the
+old instant and is tried again when the window next becomes visible or gets the focus.
 
 `app/navigation/url-state.ts` is the single public route owner. Top-level coordinates include
 `day`, `run`, `section`, `start`, `intake`, `explore`, `activity`, and `settings`. `view` serializes
@@ -182,7 +186,7 @@ and served outcome, including successful Inactive and Not found results. Its att
 prior attempts reachable at their exact Logs and timeline. Different starts stay separate even when
 they contain the same person. Single starts and other workflows keep their ordinary item rows.
 
-A failed Person Lookup batch member may serve one Retry icon in its own Logs body. It targets
+A failed Person Lookup batch member may serve one Retry icon in its own Logs header. It targets
 that native root run and revision through the existing command executor. Admission requires the
 current descriptor and runtime authority, open run admission, no reserved reset and no active attempt
 for that person. A source may retain older saved configuration when native root Retry can select the
@@ -285,9 +289,16 @@ sections through the dashboard client. Failed served reads retain their unavaila
 `LogPanel` receives selected-run header data, ordered `LogStep[]`, timeline stages, status,
 and decision callbacks. The header shows the row’s status, navigation, search and More.
 More offers log exports and, when available, opens Rerun or Records. Opening either dialog leaves the run unchanged.
-The Logs body holds member Pause and Stop, Retry, pending feedback and Replay exact decision.
+The header also holds member Pause and Stop and Retry. Nothing sits between the timeline strip and the log lines.
+An answer that is pending, unconfirmed or refused says so beside the buttons of its own decision card, with Replay
+exact decision for an unconfirmed one. The header says "Not confirmed" while that card is out of view, and holds a pending or
+unconfirmed answer whose card is gone. Every refusal is also a toast. A finished check says what it found,
+or "Checked. Still unclear." when it could not tell. A screenshot that cannot be read is said on its log line, and in the card
+of an identity review that offers no answers because of it.
+A run that cannot start says why under its title.
 Decision cards hold the actions for their steps. Opening a decision never approves it.
-The server sends a refused log panel again. The dashboard shows the refusal without a client Retry button.
+The server sends a refused log panel again, so Logs has no Retry button. When a read fails after a good one,
+the loaded lines stay, decisions are off, and the header says "Couldn't refresh logs" until the next good read.
 
 `LogFeed` displays steps and chronological `fields`, `click`, `note`, and `decision` entries.
 A field has `id`, `time`, `kind` (`read`, `fill`, or `compute`), `label`, and `value`.
@@ -364,7 +375,11 @@ the field in that explanation. Unavailable spreadsheets cannot be selected.
 
 The shared layouts provide Input or Values, Options, and Checks. The stage rail
 contains only reachable stages. The same live region announces Checking and the result.
-When every check passes it announces All checks passed, and the visible row says Ready to start.
+Each check has its own line with its mark at the right. While Relay checks, UCSD sign-in, Browser tools,
+Relay settings and Other checks each show a spinner; the one answer replaces them all together.
+Problems come first, then the sign-in, browser and settings checks that passed, then Other checks for
+every other passed check. When every check passes the region announces All checks passed.
+After Check again on a failed check, focus moves from the dialog to that check's new result.
 When a workflow check fails for UCSD sign-in or Duo, Start and Rerun open Settings → Account
 once at review for confirmed missing setup. A failed Duo check uses current workspace-bound key
 inventory, including verified empty inventory after removal of the last key. The first missing username, password or Duo control
@@ -377,7 +392,7 @@ again. Even a one-click rerun now waits for an explicit launch. If setup is stil
 the failed check’s button to return to Account. Failed or unverified sign-in and key checks without
 confirmed missing setup keep Start blocked and offer Check again. They do not offer an Account fix.
 
-Read-only sample readiness shows the Read-only tag beside Checks in Start and Rerun with no repair or Check again action. Both live and dry-run Start remain disabled.
+Sample readiness shows Not checked in Start and Rerun with no repair or Check again action. Both live and dry-run Start remain disabled.
 Rerun shows source outcomes and retains lineage while creating a
 new attempt. Input methods follow declared workflow capability: typed identifiers, saved workbook rows,
 PDF documents or parent-only delegation. Served spreadsheet intake uploads in the launcher before opening a
@@ -519,10 +534,10 @@ completion time and receipt.
 
 ## Notifications
 
-The bell names loading, unavailable, or unread count and opens the inbox popover.
+The bell names loading, unavailable, or unread count and opens the inbox popover. A blue dot in the bell's open outline means something is unread.
 The inbox has All/Unread tabs, Mark all read, Clear all, individual read/unread controls, and exact destination actions.
 A row leads with the person or run (else the notice title) beside a status icon, with workflow and reason under it, and the age. Ages use whole elapsed days starting at 24 hours.
-A row that can be cleared always shows its Clear button; the read/unread control appears on hover or focus. A cleared notice stays
+The read/unread control and Clear, where a row can be cleared, take the place of the age on hover or focus. A cleared notice stays
 cleared after a reload until it repeats. Clearing a notice never changes its run, gate, write or storage state. Clear all skips notices
 still waiting on the operator. An unsettled recovery-command notice and read-only archive notices have no Clear.
 No notifications and no unread notifications are separate empty states.
@@ -558,9 +573,9 @@ The mounted inbox reads the canonical notification snapshot and resolves targets
 
 ## Sessions and workers
 
-The read-only sample shows retained session cards with worker actions and idle refreshes unavailable. Workflow selection stays local while navigating through Settings and the queue. Sample keyboard, appearance, General and Account changes are unavailable. A Read-only tag beside the page title says why. Account and connection controls, credential editors, and native path selection require a confirmed installed environment. A failed environment read leaves these controls unavailable until Retry succeeds.
+The read-only sample shows retained session cards with worker actions and idle refreshes unavailable. Workflow selection stays local while navigating through Settings and the queue. Sample keyboard, appearance, General and Account changes are unavailable. Account and connection controls, credential editors, and native path selection require a confirmed installed environment. A failed environment read leaves these controls unavailable until Retry succeeds.
 
-Queue and Logs expose the retained runs and decision details in a sample. Run commands and decision answers are unavailable until the environment is confirmed installed. Opening related runs, searching, filtering and opening Start or Rerun for review remain available. Start and Rerun launch and readiness preparation require a confirmed installed environment, including when readiness or a plan is already available. Notifications can open a linked run without marking it read, and their read and clear commands are unavailable. Assistant History opens saved conversations without saving the selection. New chats, changes to saved chats and sending are unavailable. The unavailable environment state uses its own notice.
+Queue and Logs expose the retained runs and decision details in a sample. Run commands and decision answers are unavailable until the environment is confirmed installed. Opening related runs, searching, filtering and opening Start or Rerun for review remain available. Start and Rerun launch and readiness preparation require a confirmed installed environment, including when readiness or a plan is already available. Notifications can open a linked run without marking it read, and their read and clear commands are unavailable. Assistant History opens saved conversations without saving the selection. New chats, changes to saved chats and sending are unavailable, and Export in Records is off. The unavailable environment state uses its own notice.
 
 `SessionPanel` mounts `SessionsView` with the served day and `createSessionPreviewPort`; a harness may replace both through `sessionsHarness`.
 Catalog IDs resolve worker labels. Unknown worker workflows throw. Loading, unavailable, ready
@@ -596,9 +611,14 @@ Declared requirements stay visible when the open-session list is empty.
 ## Assistant
 
 The assistant starts closed and opens through its launcher or keyboard shortcut. Opening focuses
-the available composer, the account action or a panel control. Escape and Close return focus to the
-launcher. The floating panel leaves the dashboard available. The launcher counts unread priority
-notifications and open Assistant proposals.
+the available composer, the account action or a panel control. Escape, Close and the shortcut return
+focus from the panel to the launcher. The floating panel leaves the dashboard available. The launcher
+counts unread priority notifications and open Assistant proposals.
+
+The launcher floats over the queue, Logs and Spreadsheets in the same place. Drag it, or move it with
+the arrow keys while it has focus; press Home or drop it near its corner to return it.
+`shell/assistant-launcher-place.ts` keeps a place for each profile in the browser's local storage,
+outside the served preferences. The panel opens in the same place wherever the launcher is.
 
 The HUB shell mounts the assistant with a controller per chat and the selected profile's served history. Account or profile authority changes invalidate in-flight work. Replies use structured parts for actions, run links and server-owned results.
 
@@ -629,7 +649,7 @@ operator topics, public readiness error messages and served workflow facts. Ever
 origin. Run Checks, Logs, Queue, Spreadsheets, Explorer and Analytics each have a closed screen
 identifier, and only those six identifiers travel with a send, including queued requests. Records,
 Intake, the Run dialog and "another view" are local names, and a send from them carries no screen
-identifier. From a drawn modal Run dialog, Ask Assistant in Checks or the Open assistant shortcut
+identifier. From a drawn modal Run dialog, the Open assistant shortcut
 sets the dialog aside while preserving its draft and stage, opens and focuses the Assistant, and
 restores the dialog and focus on Escape, Close, the shortcut or Back to run; starting or rerunning a different run while one is
 set aside resumes the kept dialog with a notice. Changing screens, days or the selected run never
@@ -640,11 +660,22 @@ origin show no screen claim. An unknown queued send reads back
 before a later send. Absent sends recover with the read revision and failed readbacks remain unknown.
 When the earlier message is present and the text, message attachments and spreadsheet identities
 match, the notice keeps the draft for a deliberate repeat, including after a run or approval mode
-change. Spreadsheets are saved to the library. Reusing uploaded message attachments is refused.
+change. Spreadsheets are saved to the library. Attached files upload when Send is pressed, never in
+the background, and a file that is gone or refused stops the send with one line. An unknown send
+keeps its uploaded copies for the comparison above. A received earlier message or an unavailable
+copy releases them, so the next Send uploads the files again. The server still refuses a copy that
+another message holds.
 A refused or unknown send keeps the draft and its file list. A successful queued send clears the
 unchanged sent draft, even when the chat is reopened before the send finishes. Any later edit to
 the text or files is preserved, including text changed back to its original value. Other chats
 retain their own drafts.
+The open chat is read when the server reports a change to it, when the panel opens and when the window
+returns. While a reply waits or a run from the chat is live, it is also read two seconds after the
+last read, even when the panel is closed. An idle chat has no timer, and a hidden window reads nothing.
+The chat list, run notices and attention count are read when the server reports a change to any chat,
+when the panel opens and when the window returns with the panel open or a change waiting. Each window
+keeps its own open chat. If that chat was deleted, the window opens the last selected chat. The list
+leaves out a chat whose served expiry has passed. An expired open chat stays until the next list read.
 A typed yes uses the displayed conversation revision captured before spreadsheet registration.
 The help tool uses the screen identifier to disambiguate close matches. Navigation, sessions and
 proposals use their separate action checks.
@@ -699,8 +730,9 @@ with ChatGPT invokes `signIn` directly with plan use requested. There is no inte
 sign-in dialog. The model distinguishes loading, signed-out, expired, unavailable, and connected,
 with plan-use state separate from identity. An expired session reads `Session expired` with Reconnect,
 which signs the expired account out and then starts sign-in. Where the runtime refuses renewal (staging
-and development copies) it reads `Reconnect not allowed on this copy` with Disconnect. A failed check
-reads `ChatGPT unavailable` with Retry; unknown unavailable state never implies stored credentials. OCR diagnostics
+and development copies) it offers Disconnect instead, and the question says that this copy can't renew
+the session. A copy also shows the Connection row. Choosing Subscription there toasts that it lasts until
+Relay restarts. A failed check reads `ChatGPT unavailable` with Retry; unknown unavailable state never implies stored credentials. OCR diagnostics
 live in Preflight, outside the account panel. Sign-out requires acknowledgment. Usage links to
 `https://chatgpt.com/settings/usage`. OAuth, consent, eligibility, usage limits, and secure token
 persistence require the backend account adapter. A displayed preview identity never proves plan access.
@@ -773,7 +805,34 @@ Origin-wide browser preferences are never read or adopted.
 
 ## Spreadsheets
 
-Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows a worksheet picker, searchable grid and a Columns panel. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
+Spreadsheets opens References by default. References lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows a worksheet picker, searchable grid and a Columns panel. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
+Records is a separate read-only view in Spreadsheets. Choose a workflow and one day or range of up to
+31 Pacific days through today. The workflow choice includes declared workflows in every month. Each page
+groups rows by workflow and opaque person key, and leaves every row without a verified person on its own. The selection reports distinct identified people and
+five exclusive counts that add up to the record total. Rows explain restricted, unidentified and
+unverified identities, older evidence, and identified people whose labels are unavailable. Expand
+a row for its evidence, copy the run ID or open Logs at the served run partition.
+
+The URL retains the selected view, workflow, month, dates and result for Back from Logs. Records
+saves its initial dates in its own history entry, and opening Records from References starts
+from today again. The server decides whether a date is in the future, and a refused date shows
+"Choose dates through today (Pacific)." without Retry. Today reads the later of the
+dashboard clock's Pacific day and the last day the server reported. When the answer or refusal shows
+that the server is on another day, Records selects that day once and reads it, and prefers the
+server's day until the clock's day changes. A refused default day is corrected the same way. A refusal
+that names no day falls back to the last known server day, otherwise the day before the refused one.
+Typed and linked dates are never changed.
+Paging and download authority stay in memory. A pending download disables paging.
+Changing Records filters invalidates paging and downloads. Settings search leaves them intact. A stale digest
+keeps the previous results marked and disables paging, Logs navigation and exports until the
+operator refreshes. An unreadable run failure displays the short run ID and the workflow label
+when available, directs the operator to Logs and offers Retry or Refresh selection after an export.
+Day and range downloads include every matching page and are disabled when the selection is empty.
+Workbook exports include all retained dates for the selected workflow and result, even from an
+empty day. Exports require an installed dashboard and verify the attachment against the current
+selection digest before saving. Switching back to References retains its open workbook, search and
+filters. OCR Records remains in run review.
+
 A saved worksheet without column bindings keeps its preview and picker. Set up column mapping is
 available with write access. Field pickers return after readback confirms the saved setup.
 If a mapping save or copy remains unconfirmed, Back and the Spreadsheets breadcrumb return to the

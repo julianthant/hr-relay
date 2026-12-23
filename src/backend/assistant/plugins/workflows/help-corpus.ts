@@ -39,7 +39,7 @@ export const helpTopics: readonly Topic[] = [
   { title: "Run checks", source: "Run dialog → Checks",
     terms: "preflight checks checking check again fix ready start failed warning",
     detail: `Checks appears on the Start stage of the Start run or Rerun dialog. If results are unavailable, choose Check again. A fixable failure shows a button ` +
-      `that opens the matching Settings field, and Ask Assistant opens Assistant while keeping your run. Start run stays disabled until checks finish with no failing check.` },
+      `that opens the matching Settings field. Start run stays disabled until checks finish with no failing check.` },
   { title: "Unknown write", source: "Queue → Run → Logs → Decision",
     terms: "unknown write unknown submit parked save not saved transaction check again read back failed mark as failed",
     detail: `If a write is parked or unknown, open its decision in Logs. The title names the record and system, such as Did the ${EXAMPLE_WRITE.record} save in ` +
@@ -69,7 +69,7 @@ export const helpTopics: readonly Topic[] = [
       `(Command-J when unclaimed) and Send shortcut. The Assistant launcher tooltip shows the assigned shortcut.` },
   { title: "ChatGPT and model settings", source: "Settings → General → Assistant",
     terms: "settings general chatgpt account openai api key subscription access model effort assistant model",
-    detail: `In Settings → General → Assistant, connect or disconnect your ChatGPT account and choose Assistant access (Subscription, or API key when available on ` +
+    detail: `In Settings → General → Assistant, connect or disconnect your ChatGPT account and choose the Connection (Subscription, or API key when available on ` +
       `this copy). Use the model picker in the Assistant composer or ${ASSISTANT_MODEL_COMMAND} to choose the model and thinking effort.` },
   { title: "Action approval", source: "Assistant composer → Approval",
     terms: "full access ask before every action approval permissions consent yes proposal stop",

@@ -1,8 +1,7 @@
 import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
-import { EmptyState, FailureNotice, Notice, PageHeading, Panel, PanelBody, ReadOnlyTag, Switch } from "../../../../../../src/dashboard/ds/ui.js";
+import { EmptyState, FailureNotice, Notice, Panel, PanelBody, Switch } from "../../../../../../src/dashboard/ds/ui.js";
 import { deletionNoticeText } from "../../../../../../src/dashboard/app/deletion-notice-model.js";
-import { PageTagContext } from "../../../../../../src/dashboard/ds/primitives/page-notice-model.js";
 import "../../../../../../src/dashboard/surfaces/shared/codex-text.css";
 import { QueueSkeleton } from "../../../../../../src/dashboard/surfaces/shared/loading/loading.js";
 import { KeptDayMark } from "../../../../../../src/dashboard/app/workspace-queue-column.js";
@@ -77,10 +76,10 @@ const RAIL = {
   "start-focus": rail("The sidebar with keyboard focus on a workflow's Start run +", SHELL_STORY_COUNTS_IDLE, false, page => page.locator(".workflow-rail-start").first().focus()),
 } satisfies Record<RailState, Story>;
 
-type HeaderState = "read-only" | "read-only-explorer" | "kept-day" | "closed" | "options-open" | "options-changed" | "options-changed-open";
-const header = (title: string, changed: boolean, play?: Story["play"], { ready, dayMark, tag }: { ready?: string; dayMark?: ReactNode; tag?: ReactNode } = {}): Story => ({
+type HeaderState = "kept-day" | "closed" | "options-open" | "options-changed" | "options-changed-open";
+const header = (title: string, changed: boolean, play?: Story["play"], { ready, dayMark }: { ready?: string; dayMark?: ReactNode } = {}): Story => ({
   title, ready: ready ?? '[aria-label="Queue header"]', ...(play === undefined ? {} : { play }),
-  render: () => <StoryFrame><QueueHeader title="Person Lookup" tag={tag} ask={<AssistantLauncher />} startId="story-start-run" onStartRun={noop}
+  render: () => <StoryFrame><QueueHeader title="Person Lookup" startId="story-start-run" onStartRun={noop}
     days={{ day: changed ? "2026-10-29" : "2026-10-30", today: "2026-10-30", onDay: noop }}
     options={{ sort: changed ? "oldest" : "attention", order: changed ? "oldest" : "newest", onSort: noop, active: changed ? ["failed"] : ["all"], counts: [], onFilter: noop }} {...(dayMark === undefined ? {} : { dayMark })} /></StoryFrame> });
 const openOptions: Story["play"] = async page => {
@@ -89,16 +88,30 @@ const openOptions: Story["play"] = async page => {
   await page.keyboard.press("End");
 };
 const HEADER = {
-  "read-only": header("The queue header in a sample, the tag open from the keyboard", false,
-    async page => { await page.getByLabel("Read-only").focus(); }, { ready: '[role="tooltip"]', tag: <ReadOnlyTag /> }),
-  "read-only-explorer": { title: "The Explorer heading in a sample", ready: '[aria-label="Read-only"]',
-    render: () => <StoryFrame><div className="codex-text"><PageTagContext.Provider value={<ReadOnlyTag />}><PageHeading title="Explorer" /></PageTagContext.Provider></div></StoryFrame> },
   "kept-day": header("The queue header over a kept day, the spinner beside Options once the read is slow", false, undefined, { ready: '[data-queue-stale] [role="status"]', dayMark: <KeptDayMark /> }),
   closed: header("The queue header with Options closed", false),
   "options-open": header("The Options menu open: Date, Sort by, Status, Attention first, Reset", false, openOptions),
   "options-changed": header("The queue header with options changed from their defaults", true),
   "options-changed-open": header("The Options menu open with Date, Sort by and Status changed", true, openOptions),
 } satisfies Record<HeaderState, Story>;
+
+type LauncherState = "corner" | "focus" | "moved" | "held";
+const launcher = (title: string, play?: Story["play"]): Story => ({ title, ready: ".assistant-launcher", ...(play === undefined ? {} : { play }),
+  render: () => <StoryFrame><AssistantLauncher /></StoryFrame> });
+const LAUNCHER = {
+  corner: launcher("The assistant button in its corner"),
+  focus: launcher("The assistant button with keyboard focus", page => page.keyboard.press("Tab")),
+  moved: launcher("The assistant button moved up with the arrow keys", async page => {
+    await page.locator(".assistant-launcher").focus();
+    for (const key of ["ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp"]) await page.keyboard.press(key);
+  }),
+  held: launcher("The assistant button held during a drag", async page => {
+    await page.locator(".assistant-launcher").hover();
+    await page.mouse.down();
+    await page.mouse.move(900, 500, { steps: 4 });
+    await page.locator(".assistant-launcher[data-held]").waitFor();
+  }),
+} satisfies Record<LauncherState, Story>;
 
 type ToggleState = "off" | "on" | "off-hover" | "on-hover" | "focus" | "locked-on" | "disabled-off" | "disabled-on";
 const toggle = (title: string, checked: boolean, disabled: boolean | "locked", play?: Story["play"]): Story => ({ title, ready: '[role="switch"]', ...(play === undefined ? {} : { play }),
@@ -142,4 +155,5 @@ const DIALOG = {
     render: () => <StoryFrame><QuitDialog requested canQuit onDismiss={noop} onQuit={noop} /></StoryFrame> },
 } satisfies Record<ShellDialog, Story>;
 
-export const SHELL_STORIES = defineSurface("shell", { startup: STARTUP, banner: BANNER, queue: QUEUE_SLOT, rail: RAIL, header: HEADER, toggle: TOGGLE, filter: SEARCH_FILTER, search: SEARCH_ANSWER, dialog: DIALOG });
+export const SHELL_STORIES = defineSurface("shell", { startup: STARTUP, banner: BANNER, queue: QUEUE_SLOT, rail: RAIL, header: HEADER, launcher: LAUNCHER,
+  toggle: TOGGLE, filter: SEARCH_FILTER, search: SEARCH_ANSWER, dialog: DIALOG });

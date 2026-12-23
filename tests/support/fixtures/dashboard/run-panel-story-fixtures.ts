@@ -41,8 +41,31 @@ const LONG_PEOPLE: CandidateTableWire = {
   typed: { label: "Enter employee ID", placeholder: "8 digits", pattern: "^\\d{8}$" },
 };
 
-export const LONG_PICK = decision("Several people with long names", "review", projectDecision("pick-person",
-  [action("confirm", { input: { kind: "candidate", table: LONG_PEOPLE } })], { context: "UCPath found 3 people." }));
+export const LONG_PICK = decision("Which Alex Morgan is this run about?", "review", projectDecision("pick-person",
+  [action("confirm", { input: { kind: "candidate", table: LONG_PEOPLE } })], { title: "Which Alex Morgan is this run about?", context: "3 UCPath name matches" }));
+
+export const ONE_PICK = decision("Which Alex Morgan is this run about?", "review", projectDecision("pick-person",
+  [action("confirm", { input: { kind: "candidate", table: { ...LONG_PEOPLE, rows: LONG_PEOPLE.rows.slice(0, 1) } } })],
+  { title: "Which Alex Morgan is this run about?", context: "1 UCPath name matches" }));
+
+export const HIRE_REVIEW_CONTEXT = "Legal: Alex Morgan · UCPath: 3 matches, 0 confirmed · Searched: name, DOB";
+export const HIRE_REVIEW = decision("Review before writing", "review", projectDecision("review-before-write", [
+  { id: "existing-person", label: "Use existing employee", send: { via: "gate-arm", gateNodeId: "review-write", expectedVersion: 3, arm: "existing-person" },
+    input: { kind: "candidate", table: { ...LONG_PEOPLE, title: "UCPath matches", typed: undefined } } },
+  { id: "new-hire", label: "File as a new hire", send: { via: "gate-arm", gateNodeId: "review-write", expectedVersion: 3, arm: "new-hire" } },
+], { context: HIRE_REVIEW_CONTEXT }));
+
+type Comparison = NonNullable<LogDecision["comparison"]>;
+const comparing = (comparison: Comparison): LogDecision => ({ ...exampleDecision("review-identity"), screenshots: undefined, comparison });
+const LONG_COMPARISON: Comparison = [
+  { label: "Name", expected: "Maximiliano Alexander Christopherson-Montgomery", observed: "Christopherson-Montgomery, Maximiliano Alexander" },
+  { label: "Employee ID", expected: "DEMO-1042", observed: "DEMO-1042" },
+  { label: "Department", expected: "Housing, Dining and Hospitality Environmental Services Administration", observed: "Telecommunications Administration" },
+  { label: "Preferred name", expected: "", observed: "Max" },
+];
+const TEN_COMPARISONS: Comparison = ["Name", "Employee ID", "Department", "Job title", "Start date", "End date", "Supervisor", "Work location", "Employment", "Name search"]
+  .map((label, index) => ({ label, expected: `Sample value ${String(index + 1)}`, observed: index === 3 ? "Another value" : `Sample value ${String(index + 1)}` }));
+export const COMPARISONS = { "long-values": comparing(LONG_COMPARISON), "one-row": comparing(LONG_COMPARISON.slice(1, 2)), "ten-rows": comparing(TEN_COMPARISONS) };
 
 export const RUN_DECISIONS: Readonly<Record<RunDecisionType, LogDecision>> = {
   "identity-mismatch": exampleDecision("review-identity"),

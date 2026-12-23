@@ -63,12 +63,12 @@ type RunDialogViewInput = Readonly<{
 
 export type RunDialogView = ReturnType<typeof runDialogView>;
 
-type Reasons = readonly [blocked: string | null, steps: string | null, options: string | null, plan: string | null];
+type Reasons = readonly [blocked: string | null, steps: string | null, options: string | null];
 
-function stageHint(stage: RunDialogState["stage"], onLastStage: boolean, [blocked, steps, options, plan]: Reasons, hideInput: boolean): string | null {
+function stageHint(stage: RunDialogState["stage"], onLastStage: boolean, [blocked, steps, options]: Reasons, hideInput: boolean): string | null {
   if (stage === "Input") return hideInput ? null : blocked;
-  if (stage === "Steps") return steps ?? (onLastStage ? plan : null);
-  return options ?? (onLastStage ? steps ?? plan : null);
+  if (stage === "Steps") return steps;
+  return options ?? (onLastStage ? steps : null);
 }
 
 function visibleStages(stage: RunDialogState["stage"], display: Pick<RunDialogViewInput, "input" | "isRerun" | "customizeSteps" | "stepsView">) {
@@ -97,7 +97,7 @@ export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerpr
   const stages = visibleStages(currentStage, display);
   const plan = view.shown?.plan ?? null;
   const planRefusal = onLastStage && plan !== null ? planRefusalNotice(plan.refused, submittedPreviewEntries(input.preview), isRerun) : null;
-  const reasons: Reasons = [blockedReason, stepsBlockedReason, optionsBlockedReason, planRefusal?.sentence.replace(/\. .*$/u, ".") ?? null];
+  const reasons: Reasons = [blockedReason, stepsBlockedReason, optionsBlockedReason];
   const hint = stageHint(currentStage, onLastStage, reasons, input.spreadsheets.compatibilityMissing || nothingEntered(input));
   const { primary } = runDialogControls(view, gates, fingerprint);
   return {
