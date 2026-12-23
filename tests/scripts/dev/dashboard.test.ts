@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import type { SpawnOptions } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach,describe,it,vi } from "vitest";
@@ -34,7 +35,7 @@ class Child extends EventEmitter {
   close(code = 0): void { this.exitCode = code; this.emit("exit", code, null); this.emit("close", code, null); }
 }
 
-async function launch(checkout?: string, args: readonly string[] = []) {
+async function launch(checkout?: string, args: readonly string[] = [], frontendOwnerFile?: string) {
   vi.resetModules();
   const children: Child[] = [];
   mocks.spawn.mockReset().mockImplementation(() => {
@@ -47,7 +48,7 @@ async function launch(checkout?: string, args: readonly string[] = []) {
   const module = await import("../../../scripts/dev/dashboard.js");
   const options = checkout === undefined ? {} : module.launchOptionsFromArguments(args, checkout);
   assert.ok(!("scenario" in options));
-  const done = module.runDevDashboard({ ...options, signals, writeError: message => output.push(message) });
+  const done = module.runDevDashboard({ ...options, signals, frontendOwnerFile, writeError: message => output.push(message) });
   return { children, signals, output, done };
 }
 
@@ -67,6 +68,35 @@ async function launchWindow() {
 afterEach(() => { vi.useRealTimers(); });
 
 describe("dashboard launcher", () => {
+  it("bounds a hung stop once, ends only live children and warns on the next launch", async () => {
+    vi.useFakeTimers();
+    const directory = mkdtempSync(join(tmpdir(), "relay-stop-"));
+    const owner = join(directory, "owner");
+    try {
+      const { children, signals, done } = await launch(undefined, [], owner);
+      children[0].emit("message", { type: "hrauto-dashboard-ready" });
+      signals.emit("SIGTERM");
+      children[1].close();
+      await vi.advanceTimersByTimeAsync(820_000 - 1);
+      signals.emit("SIGINT");
+      assert.deepEqual(children[0].kill.mock.calls, [["SIGTERM"]]);
+      await vi.advanceTimersByTimeAsync(1);
+      assert.deepEqual(children[0].kill.mock.calls, [["SIGTERM"], ["SIGKILL"]]);
+      assert.deepEqual(children[1].kill.mock.calls, [["SIGTERM"]]);
+      assert.equal(await done, 1);
+      assert.equal(signals.listenerCount("SIGTERM"), 0);
+      children[0].close();
+      for (const expected of [1, 0]) {
+        const next = await launch(undefined, [], owner);
+        assert.equal(next.output.filter(line => line.includes("The last stop did not finish.")).length, expected);
+        next.signals.emit("SIGTERM");
+        next.children[0].close();
+        assert.equal(await next.done, 0);
+        assert.equal(vi.getTimerCount(), 0);
+      }
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  });
+
   it("starts the frontend only after its owned backend sends readiness, without npm wrappers", async () => {
     const { children, signals, done } = await launch();
     assert.equal(children.length, 1, "Vite must wait for BFF readiness");
