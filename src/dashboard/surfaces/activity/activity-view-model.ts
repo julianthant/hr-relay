@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { formatDuration } from "../../lib/date-format.js";
-import { useReportRetryFocus } from "../shared/report-retry-focus-model.js";
+import { useDisplacedFocus, useReportRetryFocus, useRetryLoading } from "../shared/report-retry-focus-model.js";
 import type { ActivityVolume } from "../../../models/dashboard/activity.js";
 import type { ActivityDateRange } from "./activity-model.js";
 import type { AnalyticsData } from "./analytics-model.js";
@@ -50,10 +50,15 @@ export type ActivityViewState =
   | { readonly state: "unavailable"; readonly reason: string };
 
 export function useActivityPopulationFocus(scope: string, { loaded, showRuns, owner, reading, refusal, onRetry }: {
-  loaded: boolean; showRuns: boolean; owner?: object; reading: boolean; refusal?: string; onRetry?: () => void;
+  loaded: ActivitySummary | undefined; showRuns: boolean; owner?: object; reading: boolean; refusal?: string; onRetry?: () => void;
 }) {
-  const settledWithoutRetry = loaded && (showRuns || (!reading && refusal === undefined));
-  const focus = useReportRetryFocus(scope, settledWithoutRetry, onRetry, { owner, reading });
+  const { retrying, start } = useRetryLoading({ scope, owner, result: loaded, waiting: reading });
+  const settledWithoutRetry = loaded !== undefined && (showRuns || (!reading && refusal === undefined));
+  const focus = useReportRetryFocus(scope, settledWithoutRetry, onRetry && (() => {
+    start();
+    onRetry();
+  }), { owner, reading });
+  const report = useDisplacedFocus();
   const { identity } = focus;
   const removed = useRef<{ identity: typeof identity; toolbar: HTMLDivElement; active: Element }>(undefined);
   const menu = useRef<HTMLDivElement>(null);
@@ -73,8 +78,9 @@ export function useActivityPopulationFocus(scope: string, { loaded, showRuns, ow
     removed.current = undefined;
     if (showRuns && loss?.identity === identity && !loss.toolbar.isConnected && !loss.active.isConnected
       && document.activeElement === document.body) node.focus({ preventScroll: true });
+    report.recover(node, refusal !== undefined);
   };
-  return { focus: { ...focus, attachRegion }, toolbarFocus: { row, menu } };
+  return { focus: { ...focus, attachRegion, attachReport: report.attach, retrying: focus.joining || retrying }, toolbarFocus: { row, menu } };
 }
 
 export const activityDuration = (seconds: number | null): string => seconds === null ? "Unavailable" : formatDuration(seconds);

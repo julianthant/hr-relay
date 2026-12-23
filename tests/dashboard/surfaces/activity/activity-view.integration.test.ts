@@ -8,13 +8,13 @@ import { dropKeptResults } from "../../../../src/dashboard/state/async-resource.
 import { ActivityReport } from "../../../../src/dashboard/surfaces/activity/activity.js";
 import { activityRangeValue } from "../../../../src/dashboard/surfaces/activity/activity-model.js";
 import { analyticsPeriodLabel } from "../../../../src/dashboard/surfaces/activity/analytics-model.js";
-import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import { changeRunData, clientOf, selection } from "../../../support/helpers/dashboard/activity-wiring-fixtures.js";
 
 const refusal = httpError(503, {
   state: "error", code: "DASHBOARD_READ_FAILED", message: "Population unavailable", retryable: true,
 });
-const failureText = `Could not load Analytics. ${ERROR_CATALOG.DASHBOARD_READ_FAILED.text}`;
+const failureText = "Could not load AnalyticsRetry";
+const reportSelector = '[aria-label="Runs"], table[aria-label="Workflows"]';
 
 function summaryAlerts(host: HTMLElement) {
   return [...host.querySelectorAll('[role="alert"]')];
@@ -75,6 +75,7 @@ it.each([
     assert.equal(action.getAttribute("aria-disabled"), outcome === "refusal" ? "true" : null);
     assert.equal(action.disabled, false);
     assert.deepEqual(summaryAlerts(host).map(alert => alert.textContent), outcome === "refusal" ? [failureText] : []);
+    assert.equal(host.querySelector(reportSelector) === null, outcome === "refusal", "a report that failed to load is not shown");
     assert.equal(exportCsv.mock.calls.length, 0);
     await act(async () => action.click());
     assert.equal(exportCsv.mock.calls.length, outcome === "refusal" ? 0 : 1);
@@ -92,7 +93,7 @@ it.each([
   ["Open failed runs", "1", { metric: "failed", page: 0 }],
   ["Open needs attention runs", "1", { metric: "outstanding", page: 0 }],
   ["Open runs", "Open runs", { metric: "failed", workflow: "fixture", page: 0 }],
-] as const)("keeps %s focused and unavailable through a same-period passive refusal", async (label, text, browse) => {
+] as const)("takes %s away while the report cannot load and brings it back with the next good read", async (label, text, browse) => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   const selected = selection([{ status: "failed" }, { status: "blocked" }]);
@@ -121,37 +122,31 @@ it.each([
     assert.equal(action.getAttribute("aria-disabled"), "true");
     await act(async () => refresh.reject(refusal));
     assert.deepEqual(summaryAlerts(host).map(alert => alert.textContent), [failureText]);
-    assert.equal(findAction() === action, true, `${label} stays the same mounted node through the passive refusal`);
-    assert.equal(document.activeElement === action, true, `${label} keeps focus through the passive refusal`);
-    assert.equal(action.textContent?.trim(), text);
-    assert.equal(action.getAttribute("aria-disabled"), "true");
-    assert.equal(action.disabled, false);
-    assert.equal(action.tabIndex, 0);
-    await act(async () => {
-      for (const key of ["Enter", " "]) {
-        const press = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
-        action.dispatchEvent(press);
-        assert.equal(press.defaultPrevented, true);
-      }
-      action.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 }));
-      action.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
-    });
+    assert.equal(findAction() === undefined, true, `${label} is not offered from a report that failed to load`);
+    assert.equal(host.querySelector(reportSelector) === null, true);
+    assert.equal(document.activeElement === host.querySelector('[aria-label="Analytics results"]'), true, "focus moves to the results");
     assert.equal(read.mock.calls.length, 0);
     assert.equal(host.querySelector('[aria-label="Analytics runs"]') === null, true, `${label} opens no Analytics runs while unavailable`);
     await act(async () => changeRunData(client, selected.report.from));
     assert.deepEqual(population.mock.calls.map(([from, to]) => [from, to]),
       Array.from({ length: 3 }, () => [selected.report.from, selected.report.to]));
     assert.deepEqual(summaryAlerts(host).map(alert => alert.textContent), []);
-    assert.equal(findAction() === action, true, `${label} stays the same mounted node after the reconnect`);
-    assert.equal(document.activeElement === action, true, `${label} keeps focus after the reconnect`);
-    assert.equal(action.getAttribute("aria-disabled"), null);
+    const collapsed = host.querySelector<HTMLButtonElement>('button[aria-expanded="false"][aria-label^="Show "]');
+    assert.ok(collapsed);
+    await act(async () => collapsed.click());
+    const restored = findAction();
+    assert.ok(restored);
+    assert.equal(restored.textContent?.trim(), text);
+    assert.equal(restored.getAttribute("aria-disabled"), null);
+    assert.equal(restored.disabled, false);
+    assert.equal(restored.tabIndex, 0);
     await act(async () => {
       for (const key of ["Enter", " "]) {
         const press = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
-        action.dispatchEvent(press);
+        restored.dispatchEvent(press);
         assert.equal(press.defaultPrevented, false);
       }
-      action.click();
+      restored.click();
     });
     assert.equal(read.mock.calls.length, 1);
     assert.deepEqual(read.mock.calls[0]?.slice(0, 2), [selected, browse]);
@@ -163,7 +158,7 @@ it.each([
   }
 });
 
-it.each(["focus stays", "focus moves"] as const)("retries the retained Analytics summary after two reconnect refusals when %s", async mode => {
+it.each(["focus stays", "focus moves"] as const)("hides the Analytics report from the first refusal until a good read when %s", async mode => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   const selected = selection([{ status: "done" }, { status: "failed" }]);
@@ -186,24 +181,24 @@ it.each(["focus stays", "focus moves"] as const)("retries the retained Analytics
     const drilldown = host.querySelector<HTMLButtonElement>('button[aria-label="Open failed runs"]');
     const exportButton = [...host.querySelectorAll("button")].find(button => button.textContent === "Export");
     assert.ok(results && details && drilldown && exportButton);
-    await act(async () => details.click());
-    details.focus();
+    const period = host.querySelector<HTMLButtonElement>('[aria-label="Previous period"]');
+    assert.ok(period);
+    period.focus();
     assert.equal(population.mock.calls.length, 1);
     await act(async () => dropKeptResults(client));
     const retry = summaryRetry(host, results);
     const [alert] = summaryAlerts(host);
-    assert.equal(document.activeElement === details, true);
+    assert.equal(document.activeElement === period, true);
+    assert.equal(details.isConnected || drilldown.isConnected || host.querySelector(reportSelector) !== null, false);
     assert.equal(population.mock.calls.length, 2);
     await act(async () => changeRunData(client, selected.report.from));
     assert.equal(summaryRetry(host, results) === retry && summaryAlerts(host)[0] === alert, true);
-    assert.equal(document.activeElement === details, true);
+    assert.equal(document.activeElement === period, true);
     await act(async () => reconnect.reject(refusal));
     assert.equal(population.mock.calls.length, 3);
     assert.equal(summaryRetry(host, results) === retry && summaryAlerts(host)[0] === alert, true);
-    assert.equal(document.activeElement === details, true);
+    assert.equal(document.activeElement === period, true);
     assert.equal(exportButton.getAttribute("aria-disabled"), "true");
-    await act(async () => drilldown.click());
-    assert.equal(host.querySelector('[aria-label="Analytics runs"]') === null, true);
     await act(async () => {
       retry.focus();
       retry.click();
@@ -212,11 +207,12 @@ it.each(["focus stays", "focus moves"] as const)("retries the retained Analytics
     assert.equal(document.activeElement === results, true);
     assert.equal(retry.isConnected, false);
     assert.equal(summaryAlerts(host).length, 0);
-    assert.equal(details.isConnected && details.getAttribute("aria-expanded") === "true", true);
-    if (mode === "focus moves") details.focus();
+    assert.ok(results.querySelector('[aria-label="Loading analytics report"]'));
+    assert.equal(host.querySelector(reportSelector) === null, true, "the old report does not come back while Retry reads");
+    if (mode === "focus moves") period.focus();
     await act(async () => failedRetry.reject(refusal));
     const restored = summaryRetry(host, results);
-    assert.equal(document.activeElement === (mode === "focus moves" ? details : restored), true);
+    assert.equal(document.activeElement === (mode === "focus moves" ? period : restored), true);
     await act(async () => {
       restored.focus();
       restored.click();
@@ -226,8 +222,8 @@ it.each(["focus stays", "focus moves"] as const)("retries the retained Analytics
     assert.equal(document.activeElement === results, true);
     assert.equal(restored.isConnected, false);
     assert.equal(summaryAlerts(host).length, 0);
-    assert.equal(details.isConnected && details.getAttribute("aria-expanded") === "true", true);
-    assert.equal(drilldown.isConnected, false);
+    assert.ok(host.querySelector('[aria-label="Runs"]'));
+    assert.equal(host.querySelector('button[aria-label="Open failed runs"]') === null, true);
     assert.equal(exportButton.hasAttribute("aria-disabled"), false);
     assert.equal(population.mock.calls.length, 5);
     assert.equal(vi.mocked(client.readActivityPopulation).mock.calls.length, 0);
@@ -271,7 +267,7 @@ it.each([
     const [alert] = summaryAlerts(host);
     assert.ok(results && previousPeriod && retry && alert);
     assert.equal(results.contains(alert) && alert.contains(retry), true);
-    assert.match(alert.textContent ?? "", /Could not load Analytics/u);
+    assert.equal(alert.textContent, failureText);
     assert.equal(shownPeriod(), analyticsPeriodLabel(requested.report));
     retry.focus();
     await act(async () => dropKeptResults(client));

@@ -320,7 +320,7 @@ function loadedDrilldown(selected: Population, surface: "Runs" | "Logs") {
 }
 it.each([
   ["Runs", "success"], ["Runs", "failure"], ["Logs", "success"], ["Logs", "failure"],
-] as const)("keeps the loaded %s search mounted through an isolated reset and %s", async (surface, outcome) => {
+] as const)("keeps the loaded %s search mounted through an isolated reset until %s", async (surface, outcome) => {
   const selected = selection([{ status: "done" }]);
   const { client, browse } = loadedDrilldown(selected, surface);
   const refreshed = { ...selected, snapshot: { ...selected.snapshot, token: "ap1.reset.signature" } };
@@ -354,10 +354,15 @@ it.each([
       if (outcome === "failure") read.reject(new Error("synthetic refreshed browse refusal"));
       else read.resolve({ selection: refreshed, browse: browseResult(refreshed, browse) });
     });
+    if (outcome === "failure") {
+      loadedRetry(host);
+      assert.equal(document.activeElement === host.querySelector(headingSelector), true);
+      return;
+    }
     assert.equal(host.querySelector(selector) === search, true);
     assert.equal(document.activeElement === search, true);
     assert.equal(search.value, "Person");
-    if (row) assert.equal(row.getAttribute("aria-disabled"), outcome === "failure" ? "true" : null);
+    if (row) assert.equal(row.getAttribute("aria-disabled"), null);
   } finally { await dispose(); }
 });
 function loadedRetry(host: HTMLElement) {
@@ -368,6 +373,7 @@ function loadedRetry(host: HTMLElement) {
   assert.equal(retry.disabled, false);
   const alert = host.querySelector('[role="alert"]');
   assert.equal(alert?.textContent, `Could not load Analytics. ${ERROR_CATALOG.DASHBOARD_READ_FAILED.text}Retry`);
+  assert.equal(host.querySelector(`table, input[aria-label="Search runs"], ${logsSelector}`) === null, true, "nothing old stays under the message");
   return retry;
 }
 async function activateLoadedRetry(host: HTMLElement, retry: HTMLButtonElement) {
@@ -450,23 +456,16 @@ it.each([
   try {
     await render();
     const { search, selector } = await focusReportSearch(host, surface);
-    const assertSearch = () => {
-      assert.equal(host.querySelector(selector) === search, true);
-      assert.equal(search.value, "Person");
-    };
+    const assertNothingOld = () => assert.equal(host.querySelector(`table, ${selector}, ${logsSelector}`) === null, true);
     if (refusal === "population") population.mockRejectedValueOnce(new Error("passive population refusal"));
     else {
       population.mockResolvedValueOnce(rejected);
       read.mockRejectedValueOnce(new Error("passive browse refusal"));
     }
     await act(async () => changeRunData(client, selected.report.from));
-    assertSearch();
-    assert.equal(document.activeElement === search, true);
+    assert.equal(search.isConnected, false);
+    assert.equal(document.activeElement === host.querySelector(headingSelector), true);
     const retry = loadedRetry(host);
-    const row = host.querySelector('a[aria-label^="Open logs for"]');
-    if (row) assert.equal(row.getAttribute("aria-disabled"), "true");
-    const logMenu = host.querySelector('button[aria-label="More actions"]');
-    if (surface === "Logs") assert.ok(logMenu);
     retry.focus();
     let action = retry;
     if (mode === "repeat refusal") {
@@ -476,7 +475,6 @@ it.each([
       await act(async () => repeat.reject(new Error("repeated population refusal")));
       action = loadedRetry(host);
       assert.equal(document.activeElement === action, true);
-      assertSearch();
     }
     population.mockReturnValueOnce(nextPopulation.promise);
     read.mockReturnValueOnce(nextBrowse.promise);
@@ -487,20 +485,19 @@ it.each([
     }
     await activateLoadedRetry(host, action);
     assert.equal(population.mock.calls.length, mode === "repeat refusal" ? 4 : 3);
-    assertSearch();
-    if (row) assert.equal(row.getAttribute("aria-disabled"), "true");
-    if (logMenu) assert.equal(logMenu.isConnected, true);
+    assertNothingOld();
     if (mode === "outside") outside.focus();
     await act(async () => nextPopulation.resolve(recovered));
     assert.deepEqual(read.mock.lastCall?.slice(0, 2), [recovered, browse]);
-    assertSearch();
+    assertNothingOld();
     await act(async () => nextBrowse.resolve({ selection: recovered, browse: browseResult(recovered, browse) }));
-    assertSearch();
+    if (surface === "Runs") assert.equal(host.querySelector<HTMLInputElement>(selector)?.value, "Person");
+    else assert.ok(host.querySelector('button[aria-label="More actions"]'));
     assert.equal(host.querySelector(loadingSelector) === null, true);
     assert.equal(host.querySelector('[role="alert"]') === null, true);
     assert.equal([...host.querySelectorAll("button")].some(node => node.textContent === "Retry"), false);
     assert.equal(document.activeElement === (mode === "outside" ? outside : host.querySelector(focusTarget)), true);
-    if (row) assert.equal(row.getAttribute("aria-disabled"), null);
+    if (surface === "Runs") assert.equal(host.querySelector('a[aria-label^="Open logs for"]')?.getAttribute("aria-disabled"), null);
     assert.equal(vi.mocked(client.exportActivityPopulationCsv).mock.calls.length, 0);
   } finally {
     await dispose();
