@@ -115,7 +115,7 @@ it("keeps queue and notification navigation local in a sample with all writes bl
   const bell = document.querySelector<HTMLButtonElement>('button[aria-label="Notifications, 1 unread"]');
   assert.ok(bell);
   await click(bell);
-  for (const label of ["Mark all read", "Mark as read", "Clear notification", "Clear all"]) {
+  for (const label of ["Mark all read", "Erase", "Clear all"]) {
     const control = button(label);
     assert.ok(control.disabled, label);
     await click(control);

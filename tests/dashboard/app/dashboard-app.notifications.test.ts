@@ -332,12 +332,11 @@ it("shows a storage notice as dismiss-only text that opens nothing", async () =>
   const bell = host.querySelector<HTMLButtonElement>('button[aria-label="Notifications, 0 unread"]'); assert(bell);
   await act(async () => bell.click());
   const row = document.querySelector<HTMLElement>("li.notice-row"); assert(row);
-  assert.equal(row.querySelector(".notice-count")?.textContent, "213 times×213", "the count stands beside a one-line title");
-  assert.equal(row.querySelector(".notice-title")?.textContent, "Storage needs attention", "a storage notice leads with its title");
+  assert.equal(row.querySelector(".notice-title")?.textContent, "Relay made a fresh backup", "a storage notice leads with what happened");
   assert.ok(row.querySelector("button.notice-main") === null, "a storage notice is not a button");
-  assert.equal(row.querySelector(".notice-detail")?.textContent, "Relay made a fresh backup.");
+  assert.equal(row.querySelector(".notice-detail")?.textContent, "213 times");
   assert.equal(new URLSearchParams(location.search).get("settings"), null);
-  assert.ok(row.querySelector('button[aria-label="Clear notification"]'), "it can be dismissed");
+  assert.ok(row.querySelector('button[aria-label="Erase"]'), "it can be dismissed");
   assert.equal(document.body.textContent?.includes(notificationTargetUnavailable()), false);
 });
 

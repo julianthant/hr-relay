@@ -123,10 +123,14 @@ async function mount(day: string = FIXTURE_DAY_WIRE.day, bulkOutcome?: BulkBatch
   };
   const open = () => { const found = document.querySelector<HTMLButtonElement>("li.notice-row button.notice-main"); assert(found, "open"); return found; };
   const control = (label: string) => { const found = document.querySelector<HTMLButtonElement>(`li.notice-row button[aria-label="${label}"]`); assert(found, label); return found; };
-  const listed = () => [...document.querySelectorAll(".notice-title")].map(title => title.textContent);
+  const listed = () => [...document.querySelectorAll<HTMLElement>("li.notice-row")].flatMap(row => {
+    const people = row.querySelector(".notice-detail")?.textContent?.split(" in Person Lookup") ?? [];
+    return people.length > 1 ? people[0].split(" and ") : [row.querySelector(".notice-title")?.textContent];
+  });
+  const unread = () => document.querySelector<HTMLElement>("li.notice-row")?.dataset.unread === "true";
   const notice = () => document.querySelector(".notice-status")?.textContent ?? "";
   const targetReads = () => requested.filter(path => path.endsWith("/target")).length;
-  return { host, opened, commands, cleared, serve: (next: readonly NotificationWire[]) => { rest = [...next]; }, requested, greet, change, resume, snapshotThenPublication, openBell, open, control, listed, notice, targetReads };
+  return { host, opened, commands, cleared, serve: (next: readonly NotificationWire[]) => { rest = [...next]; }, requested, greet, change, resume, snapshotThenPublication, openBell, open, control, listed, unread, notice, targetReads };
 }
 
 it("confirms read and clear from the command replies without requesting the inbox list", async () => {
@@ -134,9 +138,10 @@ it("confirms read and clear from the command replies without requesting the inbo
   await m.greet(READY);
   await m.openBell();
 
-  await act(async () => m.control("Mark as read").click()); await settle();
-  assert.equal(m.control("Mark as unread").disabled, false);
-  await act(async () => m.control("Clear notification").click()); await settle();
+  await act(async () => m.open().click()); await settle();
+  await m.openBell();
+  assert.equal(m.unread(), false);
+  await act(async () => m.control("Erase").click()); await settle();
   assert.deepEqual(m.listed(), []);
   assert.deepEqual(m.commands, ["notification-read", "notification-clear"]);
   assert(!m.requested.includes("/api/v1/notifications"));
@@ -150,8 +155,9 @@ it("clears only the chosen notice through the served command, and a fresh served
   await m.greet(READY);
   await m.openBell();
   assert.deepEqual([...m.listed()].sort(), ["Second subject", "Served subject"]);
-  const row = [...document.querySelectorAll<HTMLElement>("li.notice-row")].find(found => found.querySelector(".notice-title")?.textContent === "Second subject");
-  const clear = row?.querySelector<HTMLButtonElement>('button[aria-label="Clear notification"]');
+  const row = [...document.querySelectorAll<HTMLElement>("li.notice-row")].find(found => found.querySelector(".notice-detail")?.textContent?.includes("Second subject"));
+  await act(async () => row?.querySelector<HTMLButtonElement>("button.notice-main")?.click());
+  const clear = row?.querySelector<HTMLButtonElement>(`li.notice-person[data-key="${second.notificationId}"] button[aria-label="Erase"]`);
   assert(clear, "the second notice has Clear");
   await act(async () => clear.click()); await settle();
   assert.deepEqual(m.commands, ["notification-clear"]);
@@ -168,7 +174,7 @@ it("keeps a read storage notice under Needs you while it stands, clears it there
   await m.greet(READY);
   await m.openBell();
   const group = (label: string) => [...document.querySelectorAll(`section[aria-label="${label}"] .notice-title`)].map(title => title.textContent);
-  const clearOf = () => [...document.querySelectorAll<HTMLElement>("li.notice-row")].find(row => row.dataset.id !== undefined && row.querySelector(".notice-title")?.textContent === "Storage needs attention")?.querySelector<HTMLButtonElement>('button[aria-label="Clear notification"]') ?? null;
+  const clearOf = () => [...document.querySelectorAll<HTMLElement>("li.notice-row")].find(row => row.dataset.id !== undefined && row.querySelector(".notice-title")?.textContent === "Storage needs attention")?.querySelector<HTMLButtonElement>('button[aria-label="Erase"]') ?? null;
   assert.deepEqual(group("Needs you"), ["Storage needs attention"], "standing and read, it stays under Needs you");
   const clear = clearOf();
   assert(clear, "a standing storage notice can be cleared");
@@ -182,10 +188,10 @@ it("shows another tab's read and clear from actor-keyed stream rows", async () =
   const m = await mount();
   await m.greet(READY);
   await m.openBell();
-  assert.equal(m.control("Mark as read").disabled, false);
+  assert.equal(m.unread(), true);
 
   await m.change(READY, true, [NotificationWireSchema.parse({ ...NOTIFICATION, readState: "read", state: "read", revision: 2 })]);
-  assert.equal(m.control("Mark as unread").disabled, false);
+  assert.equal(m.unread(), false);
   await m.change(READY, true, []);
   assert.deepEqual(m.listed(), []);
   assert.deepEqual(m.commands, []);
@@ -198,17 +204,14 @@ it("shows a first snapshot whose status could not be read as display-only rows, 
   await m.openBell();
   assert.deepEqual(m.listed(), ["Served subject"], "the day's rows show while the status is unavailable");
   assert.match(m.notice(), /could not load/u);
-  assert.equal(m.control("Mark as read").disabled, true);
   assert.equal(m.open().disabled, true, "Open cannot act or take focus while the status is unavailable");
 
   await m.change(READY);
 
   assert.doesNotMatch(m.notice(), /could not load/u);
-  assert.equal(m.control("Mark as read").disabled, false);
   assert.equal(m.open().disabled, false);
-  await act(async () => m.control("Mark as read").click()); await m.change(READY);
+  await act(async () => m.open().click()); await m.change(READY);
   assert.deepEqual(m.commands, ["notification-read"]);
-  await act(async () => m.open().click()); await settle();
   assert.equal(m.targetReads(), 1, "Open reads the row's target once the status is back");
 });
 
@@ -216,25 +219,23 @@ it("turns the controls off when a status update cannot be read, and back on when
   const m = await mount();
   await m.greet(READY);
   await m.openBell();
-  assert.equal(m.control("Mark as read").disabled, false);
+  assert.equal(m.unread(), true);
 
   await m.change(UNAVAILABLE);
 
   assert.deepEqual(m.listed(), ["Served subject"], "the held rows stay");
   assert.match(m.notice(), /could not load/u);
-  assert.equal(m.control("Mark as read").disabled, true);
   assert.equal(m.open().disabled, true, "Open cannot act or take focus while the status is unavailable");
   const clearAll = () => document.querySelector<HTMLButtonElement>('button[aria-label="Clear all"]');
-  assert.equal(m.control("Clear notification").disabled, true);
+  assert.equal(m.control("Erase").disabled, true);
   assert.equal(clearAll()?.disabled, true, "Clear all has nothing it may clear");
   assert.deepEqual(m.commands, []);
 
   await m.change(READY);
 
-  assert.equal(m.control("Clear notification").disabled, false);
+  assert.equal(m.control("Erase").disabled, false);
   assert.equal(clearAll()?.disabled, false);
   assert.doesNotMatch(m.notice(), /could not load/u);
-  assert.equal(m.control("Mark as read").disabled, false);
   assert.equal(m.open().disabled, false);
   await act(async () => m.open().click()); await settle();
   assert.equal(m.targetReads(), 1, "Open reads the row's target once the status is back");
@@ -248,7 +249,7 @@ it("keeps served clears off when a resumed stream is live before its status row,
   const clearAll = () => { const found = document.querySelector<HTMLButtonElement>('button[aria-label="Clear all"]'); assert(found, "clear all"); return found; };
   const clearOf = (title: string) => {
     const rows = [...document.querySelectorAll<HTMLElement>("li.notice-row")].filter(row => row.querySelector(".notice-title")?.textContent === title);
-    const found = rows[0]?.querySelector<HTMLButtonElement>('button[aria-label="Clear notification"]'); assert(found, title); return found;
+    const found = rows[0]?.querySelector<HTMLButtonElement>('button[aria-label="Erase"]'); assert(found, title); return found;
   };
   assert.deepEqual([...m.listed()].sort(), ["Resume: nothing was sent", "Served subject"]);
   assert.equal(clearOf("Served subject").disabled, false);
@@ -290,11 +291,12 @@ for (const link of ["2099-01-01", "not-a-date"]) it(`loads the inbox from today'
   await m.greet(READY);
   await m.openBell();
   assert.deepEqual(m.listed(), ["Served subject"]);
-  assert.equal(m.control("Mark as read").disabled, false);
+  assert.equal(m.unread(), true);
 
-  await act(async () => m.control("Mark as read").click()); await settle();
+  await act(async () => m.open().click()); await settle();
+  await m.openBell();
 
   assert.deepEqual(m.commands, ["notification-read"]);
-  assert.equal(m.control("Mark as unread").disabled, false, "the accepted mark-read's readback shows the row as read");
+  assert.equal(m.unread(), false, "the accepted mark-read's readback shows the row as read");
   assert.doesNotMatch(m.notice(), /could not|replaced/iu);
 });

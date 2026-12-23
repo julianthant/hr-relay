@@ -61,15 +61,12 @@ test("notification row: hovering puts the read toggle and Clear in the time's pl
   const boxes = () => row.evaluate(node => [node, ...node.querySelectorAll(".notice-title, .notice-age, .notice-detail")].map(part => {
     const box = part.getBoundingClientRect(); return [box.x, box.y, box.width, box.height];
   }));
-  const toggle = row.getByRole("button", { name: /^Mark as (read|unread)$/u });
-  const remove = row.getByRole("button", { name: "Clear notification" });
+  const remove = row.getByRole("button", { name: "Erase" });
   await page.mouse.move(0, 0);
-  await expect(toggle).toHaveCSS("opacity", "0");
   await expect(remove).toHaveCSS("opacity", "0");
   await expect(row.locator(".notice-age")).toBeVisible();
   const resting = await boxes();
   await row.hover();
-  await expect(toggle).toHaveCSS("opacity", "1");
   await expect(remove).toHaveCSS("opacity", "1");
   await expect(row.locator(".notice-age")).toBeHidden();
   expect(await boxes()).toEqual(resting);
@@ -90,8 +87,7 @@ test("notification row: Tab reaches the clear control and Enter clears it throug
   const row = rows.first();
   await row.locator("button.notice-main").focus();
   await page.keyboard.press("Tab");
-  await page.keyboard.press("Tab");
-  const clear = row.getByRole("button", { name: "Clear notification" });
+  const clear = row.getByRole("button", { name: "Erase" });
   await expect(clear).toBeFocused();
   await expect(clear).toHaveCSS("opacity", "1");
   const listedIds = async () => (await (await page.request.get(new URL("/api/v1/notifications", page.url()).href)).json() as { notificationId: string }[]).map(entry => entry.notificationId);
