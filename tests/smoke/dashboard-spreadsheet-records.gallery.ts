@@ -75,3 +75,29 @@ test("breaks a long name between words and lets the keyboard reach a wide table"
   await page.keyboard.press("ArrowRight");
   await expect.poll(() => frame.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
 });
+
+test("draws the date menu as one column and previews a range from its first day", async ({ mount, page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await openRecords(page, mount, "loaded");
+  const dates = page.getByRole("button", { name: /^Dates:/u });
+  await dates.click();
+  const menu = page.getByRole("dialog", { name: "Choose record dates" });
+  const day = (date: string) => menu.locator(`[role="button"][aria-label*="${date}, 2026"]`);
+  const list = await menu.locator("ul").boundingBox();
+  const grid = await menu.getByRole("grid").boundingBox();
+  if (!list || !grid) throw new Error("the date menu has no shortcut list or month");
+  expect(list.y + list.height).toBeLessThanOrEqual(grid.y);
+  expect(Math.round(list.width)).toBe(Math.round(grid.width));
+  await expect(menu).toBeInViewport({ ratio: 1 });
+  await expect(day("November 30")).toHaveCount(1);
+  await expect(day("November 30")).toBeHidden();
+  await expect(day("December 22")).toBeVisible();
+  await day("December 9").click();
+  await day("December 12").hover();
+  await expect(day("December 9")).toHaveAttribute("data-selection-start", "true");
+  await expect(day("December 11")).toHaveAttribute("data-selected", "true");
+  await expect(day("December 12")).toHaveAttribute("data-selection-end", "true");
+  await day("December 12").click();
+  await expect(menu).toBeHidden();
+  await expect(dates).toHaveText("Dec 9 – 12, 2026");
+});

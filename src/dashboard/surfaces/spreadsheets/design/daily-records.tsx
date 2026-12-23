@@ -29,7 +29,7 @@ function RecordDates({ model }: { model: DailyRecordsViewModel }) {
   const shortcuts = dateShortcuts({ from, to }, today, firstDay).map(({ label, active, disabled, ...dates }) => (
     { label, active, disabled, onSelect: label === "Today" ? showToday : () => select(dates) }));
   return <DateRangeMenu label="Choose record dates" name="Dates" summary={datesLabel(from, to, today)} value={{ from, to }}
-    range={{ min: firstDay, max: today }} shortcuts={shortcuts} onChange={select} />;
+    range={{ min: firstDay, max: today }} today={today} shortcuts={shortcuts} onChange={select} />;
 }
 
 function RecordsToolbar({ model }: { model: DailyRecordsViewModel }) {

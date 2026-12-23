@@ -520,7 +520,7 @@ it("shows the normal failure when the follow-up read fails", () =>
     assert.match(alertText(host) ?? "", /^Couldn't load records\./u);
   }));
 
-it("opens five shortcuts beside one month bounded by the first covered day and today", () =>
+it("opens five shortcuts above one month bounded by the first covered day and today", () =>
   withServerDay("2026-12-21", "2026-12-21", async ({ host }) => {
     await openDates(host);
     const menu = document.querySelector('[role="dialog"]');
@@ -529,6 +529,8 @@ it("opens five shortcuts beside one month bounded by the first covered day and t
     assert.deepEqual(shortcuts.filter(shortcut => shortcut.getAttribute("aria-pressed") === "true").map(shortcut => shortcut.textContent), ["Today"]);
     assert.deepEqual(shortcuts.filter(shortcut => shortcut.disabled).map(shortcut => shortcut.textContent), ["Last month"]);
     assert.equal(menu?.querySelectorAll('[role="grid"]').length, 1);
+    assert.ok(menu?.querySelector("ul + .ds-calendar"));
+    assert.deepEqual([...menu?.querySelectorAll("thead th") ?? []].map(cell => cell.textContent), ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]);
     assert.equal(menu?.querySelectorAll('[role="spinbutton"]').length, 0);
     assert.doesNotMatch(menu?.textContent ?? "", /Records cover|Pacific/u);
     assert.deepEqual([1, 21, 22].map(day => dayCell(day).getAttribute("aria-disabled")), [null, null, "true"]);
@@ -548,6 +550,17 @@ it("reads a range from two days and a single day from one", () =>
     await act(async () => host.querySelector<HTMLElement>('[aria-label^="Dates:"]')?.click());
     assert.deepEqual(reads().slice(1), ["2026-12-14..2026-12-16", "2026-12-09..2026-12-09", "2026-12-11..2026-12-11"]);
     assert.equal(host.querySelector('[aria-label^="Dates:"]')?.textContent, "Dec 11, 2026");
+  }));
+
+it("marks the server's day and both ends of a range", () =>
+  withServerDay("2026-12-22", "2026-12-21", async ({ host }) => {
+    await openDates(host);
+    assert.deepEqual([21, 22].map(day => dayCell(day).classList.contains("ds-calendar-today")), [true, false]);
+    await chooseDay(14);
+    await chooseDay(16);
+    await openDates(host);
+    const marks = (day: number) => ["selectionStart", "selected", "selectionEnd"].filter(mark => dayCell(day).dataset[mark] === "true");
+    assert.deepEqual([13, 14, 15, 16, 17].map(marks), [[], ["selectionStart", "selected"], ["selected"], ["selected", "selectionEnd"], []]);
   }));
 
 it("keeps the old dates when Escape follows the first day", () =>

@@ -24,7 +24,7 @@ export function Calendar({ label, value, onChange, minValue, maxValue, autoFocus
       <HeroCalendar.NavButton slot="next" aria-label="Next month" />
     </HeroCalendar.Header>
     <HeroCalendar.Grid>
-      <HeroCalendar.GridHeader>{day => <HeroCalendar.HeaderCell>{day}</HeroCalendar.HeaderCell>}</HeroCalendar.GridHeader>
+      <HeroCalendar.GridHeader>{day => <HeroCalendar.HeaderCell>{day.slice(0, 2)}</HeroCalendar.HeaderCell>}</HeroCalendar.GridHeader>
       <HeroCalendar.GridBody>{date => <HeroCalendar.Cell date={date} />}</HeroCalendar.GridBody>
     </HeroCalendar.Grid>
     <HeroCalendar.YearPickerGrid>
@@ -33,22 +33,23 @@ export function Calendar({ label, value, onChange, minValue, maxValue, autoFocus
   </HeroCalendar>;
 }
 
-export function RangeCalendar({ label, value, onChange, onFirstDay, focusedValue, minValue, maxValue, disabled }: {
+export function RangeCalendar({ label, value, onChange, onFirstDay, focusedValue, minValue, maxValue, today, disabled }: {
   label: string; value: { start: CalendarDate; end: CalendarDate } | null;
   onChange: (value: { start: CalendarDate; end: CalendarDate }) => void; onFirstDay?: (day: CalendarDate | null) => void;
-  focusedValue?: CalendarDate; minValue?: CalendarDate; maxValue?: CalendarDate; disabled?: boolean;
+  focusedValue?: CalendarDate; minValue?: CalendarDate; maxValue?: CalendarDate; today?: CalendarDate | null; disabled?: boolean;
 }) {
   return <HeroRangeCalendar aria-label={label} className="ds-calendar" autoFocus={!onFirstDay} commitBehavior={onFirstDay ? "reset" : "select"}
     value={value} onChange={onChange} defaultFocusedValue={focusedValue} minValue={minValue} maxValue={maxValue} isDisabled={disabled}>
     {({ state }) => <div onBlur={event => event.stopPropagation()} ref={element => { if (element) onFirstDay?.(state.anchorDate); }}>
       <HeroRangeCalendar.Header>
-        <HeroRangeCalendar.Heading />
         <HeroRangeCalendar.NavButton slot="previous" aria-label="Previous month" />
+        <HeroRangeCalendar.Heading />
         <HeroRangeCalendar.NavButton slot="next" aria-label="Next month" />
       </HeroRangeCalendar.Header>
       <HeroRangeCalendar.Grid>
-        <HeroRangeCalendar.GridHeader>{day => <HeroRangeCalendar.HeaderCell>{day}</HeroRangeCalendar.HeaderCell>}</HeroRangeCalendar.GridHeader>
-        <HeroRangeCalendar.GridBody>{date => <HeroRangeCalendar.Cell date={date} />}</HeroRangeCalendar.GridBody>
+        <HeroRangeCalendar.GridHeader>{day => <HeroRangeCalendar.HeaderCell>{day.slice(0, 2)}</HeroRangeCalendar.HeaderCell>}</HeroRangeCalendar.GridHeader>
+        <HeroRangeCalendar.GridBody className={today ? "ds-calendar-dated" : ""}>{date =>
+          <HeroRangeCalendar.Cell date={date} className={today?.compare(date) === 0 ? "ds-calendar-today" : ""} />}</HeroRangeCalendar.GridBody>
       </HeroRangeCalendar.Grid>
     </div>}
   </HeroRangeCalendar>;
@@ -61,8 +62,8 @@ function ShortcutButton({ shortcut, close }: { shortcut: DateShortcut; close: ()
   }}>{shortcut.label}{shortcut.active && <Check aria-hidden className="ds-menu-check ml-auto" />}</BareButton>;
 }
 
-export function DateRangeMenu({ label, name, summary, value, range, shortcuts, onChange }: {
-  label: string; name: string; summary: string; value: { from: string; to: string }; range: DateBounds;
+export function DateRangeMenu({ label, name, summary, value, range, today, shortcuts, onChange }: {
+  label: string; name: string; summary: string; value: { from: string; to: string }; range: DateBounds; today: string;
   shortcuts: readonly DateShortcut[]; onChange: (value: { from: string; to: string }) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -77,13 +78,11 @@ export function DateRangeMenu({ label, name, summary, value, range, shortcuts, o
   return <I18nProvider locale="en-US"><Popover open={open} onOpenChange={next => !next && first.current ? choose(first.current, first.current) : setOpen(next)}>
     <PopoverTrigger asChild><Button className="ds-menu-trigger" aria-label={`${name}: ${summary}`} iconAfter={<ChevronDown aria-hidden className={dsIcon.md} />}>{summary}</Button></PopoverTrigger>
     <PopoverContent title={label} hideTitle hideClose className="ds-calendar-popover !w-auto" onEscapeKeyDown={() => { first.current = null; }}>
-      <div className="flex">
-        <ul className="m-0 mr-2 flex w-36 list-none flex-col border-r border-ui-stroke p-0 pr-2">{shortcuts.map(shortcut => <li key={shortcut.label}>
-          <ShortcutButton shortcut={shortcut} close={() => setOpen(false)} />
-        </li>)}</ul>
-        <RangeCalendar label={label} value={rangeSelection(from, to)} focusedValue={to ?? from ?? undefined}
-          minValue={minimum} maxValue={maximum} onFirstDay={day => { first.current = day; }} onChange={dates => choose(dates.start, dates.end)} />
-      </div>
+      <ul className="ds-date-shortcuts">{shortcuts.map(shortcut => <li key={shortcut.label}>
+        <ShortcutButton shortcut={shortcut} close={() => setOpen(false)} />
+      </li>)}</ul>
+      <RangeCalendar label={label} value={rangeSelection(from, to)} focusedValue={to ?? from ?? undefined} today={dateValue(today)}
+        minValue={minimum} maxValue={maximum} onFirstDay={day => { first.current = day; }} onChange={dates => choose(dates.start, dates.end)} />
     </PopoverContent>
   </Popover></I18nProvider>;
 }
