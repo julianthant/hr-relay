@@ -148,7 +148,9 @@ describe("Settings > Account Security group", () => {
     await mount({});
     for (const label of ["Rename Relay Work Key", "Remove Relay Work Key"]) {
       const action = document.querySelector(`button[aria-label="${label}"]`);
-      assert.ok(action); assert.equal(action.textContent, ""); assert.equal(action.getAttribute("data-hover-label"), label);
+      assert.ok(action);
+      assert.equal(action.textContent, "");
+      assert.equal(action.getAttribute("data-hover-label"), label);
     }
     assert.match(document.body.textContent ?? "", /Added /u);
     assert.doesNotMatch(document.body.textContent ?? "", /Last used|Duo name unrecorded/u);

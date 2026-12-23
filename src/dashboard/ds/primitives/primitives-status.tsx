@@ -25,8 +25,7 @@ function pillSpec(status: DsStatus, pause: PillPause): DsStatusSpec {
 }
 
 function pillExplanation(status: DsStatus, pause: PillPause, spec: DsStatusSpec): string | undefined {
-  if (pause === "paused") return spec.meaning;
-  return pause === undefined && EXPLAINED_STATUSES.includes(status) ? spec.meaning : undefined;
+  return pause !== undefined || EXPLAINED_STATUSES.includes(status) ? spec.meaning : undefined;
 }
 
 function pillTones(status: DsStatus, pause: PillPause, queue: boolean, spec: DsStatusSpec) {

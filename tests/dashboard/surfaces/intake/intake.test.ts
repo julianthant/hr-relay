@@ -49,7 +49,6 @@ async function mountSurface(client: DashboardClient, children: ReactNode): Promi
   });
 }
 
-// jsdom does not implement Tab navigation; assert the first enabled descendant order directly.
 function takeFirstTab(frame: HTMLElement): HTMLElement {
   const first = frame.querySelector<HTMLElement>(
     "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex='-1'])",
