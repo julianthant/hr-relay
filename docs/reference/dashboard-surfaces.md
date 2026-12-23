@@ -518,10 +518,10 @@ completion time and receipt.
 
 ## Notifications
 
-The bell names loading, unavailable, or unread count and opens the inbox popover.
+The bell names loading, unavailable, or unread count and opens the inbox popover. A blue dot on it means something is unread.
 The inbox has All/Unread tabs, Mark all read, Clear all, individual read/unread controls, and exact destination actions.
 A row leads with the person or run (else the notice title) beside a status icon, with workflow and reason under it, and the age. Ages use whole elapsed days starting at 24 hours.
-A row that can be cleared always shows its Clear button; the read/unread control appears on hover or focus. A cleared notice stays
+The read/unread control and Clear, where a row can be cleared, take the place of the age on hover or focus. A cleared notice stays
 cleared after a reload until it repeats. Clearing a notice never changes its run, gate, write or storage state. Clear all skips notices
 still waiting on the operator. An unsettled recovery-command notice and read-only archive notices have no Clear.
 No notifications and no unread notifications are separate empty states.
@@ -559,7 +559,7 @@ The mounted inbox reads the canonical notification snapshot and resolves targets
 
 The read-only sample shows retained session cards with worker actions and idle refreshes unavailable. Workflow selection stays local while navigating through Settings and the queue. Sample keyboard, appearance, General and Account changes are unavailable. Account and connection controls, credential editors, and native path selection require a confirmed installed environment. A failed environment read leaves these controls unavailable until Retry succeeds.
 
-Queue and Logs expose the retained runs and decision details in a sample. Run commands and decision answers are unavailable until the environment is confirmed installed. Opening related runs, searching, filtering and opening Start or Rerun for review remain available. Start and Rerun launch and readiness preparation require a confirmed installed environment, including when readiness or a plan is already available. Notifications can open a linked run without marking it read, and their read and clear commands are unavailable. Assistant History opens saved conversations without saving the selection. New chats, changes to saved chats and sending are unavailable. The unavailable environment state uses its own notice.
+Queue and Logs expose the retained runs and decision details in a sample. Run commands and decision answers are unavailable until the environment is confirmed installed. Opening related runs, searching, filtering and opening Start or Rerun for review remain available. Start and Rerun launch and readiness preparation require a confirmed installed environment, including when readiness or a plan is already available. Notifications can open a linked run without marking it read, and their read and clear commands are unavailable. Assistant History opens saved conversations without saving the selection. New chats, changes to saved chats and sending are unavailable, and Export in Records is off. The unavailable environment state uses its own notice.
 
 `SessionPanel` mounts `SessionsView` with the served day and `createSessionPreviewPort`; a harness may replace both through `sessionsHarness`.
 Catalog IDs resolve worker labels. Unknown worker workflows throw. Loading, unavailable, ready

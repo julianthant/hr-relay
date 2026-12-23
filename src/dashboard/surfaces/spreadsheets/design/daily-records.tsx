@@ -53,8 +53,7 @@ function RecordsToolbar({ model }: { model: DailyRecordsViewModel }) {
 }
 
 function ExportChoices({ model }: { model: DailyRecordsViewModel }) {
-  const { snapshot, query, metadata, readOnly, change, download } = model;
-  if (readOnly) return <DropdownMenuGroup><DropdownMenuLabel>{readOnly}</DropdownMenuLabel></DropdownMenuGroup>;
+  const { snapshot, query, metadata, change, download } = model;
   if (!query.workflow) return <DropdownMenuGroup><DropdownMenuLabel>Export which workflow?</DropdownMenuLabel>
     {metadata?.workflows.map(({ workflowId, label }) => <DropdownMenuItem key={workflowId} closeOnClick={false} onSelect={() => change({ workflow: workflowId })}>{label}</DropdownMenuItem>)}
   </DropdownMenuGroup>;
@@ -68,9 +67,9 @@ function ExportChoices({ model }: { model: DailyRecordsViewModel }) {
 }
 
 function RecordExport({ model }: { model: DailyRecordsViewModel }) {
-  const { exporting } = model.snapshot;
+  const { snapshot: { exporting }, readOnly } = model;
   return <DropdownMenu>
-    <DropdownMenuTrigger asChild><Button className="ds-menu-trigger" disabled={exporting} iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button></DropdownMenuTrigger>
+    <DropdownMenuTrigger asChild><Button className="ds-menu-trigger" disabled={exporting || readOnly !== undefined} title={readOnly} iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button></DropdownMenuTrigger>
     <DropdownMenuContent align="end" aria-label="Export records" className="min-w-[220px]"><ExportChoices model={model} /></DropdownMenuContent>
   </DropdownMenu>;
 }
