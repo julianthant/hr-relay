@@ -20,18 +20,12 @@ export type NotificationItem = Readonly<{
   at?: string;
   gone?: boolean;
   standing?: true;
+  event?: Readonly<{ kind: string; text: string }>;
+  mode?: "live" | "dry-run";
+  first?: true;
 }>;
 export const itemClearable = (item: NotificationItem) => item.readOnlyHistory !== true && !(item.kind === "command" && item.standing === true);
 export const itemSweepable = (item: NotificationItem) => itemClearable(item) && item.standing !== true;
-
-const BARE_ID = /^\d+$/;
-export function notificationLead(item: NotificationItem): Readonly<{ lead: string; parts: readonly string[] }> {
-  const named = (item.kind === "run" || item.kind === "command") && item.subject !== "";
-  const idOnly = named && BARE_ID.test(item.subject) && item.workflow !== "";
-  const lead = idOnly ? item.workflow : named ? item.subject : item.title;
-  const parts = idOnly ? [`ID ${item.subject}`] : [item.workflow];
-  return { lead, parts: [...parts, item.gone ? "This run was deleted." : item.detail].filter(part => part !== "") };
-}
 
 export function notificationAge(at: string, nowIso: string): string {
   const elapsed = Math.max(0, Math.floor((Date.parse(nowIso) - Date.parse(at)) / 60000));
@@ -41,6 +35,14 @@ export function notificationAge(at: string, nowIso: string): string {
   const days = Math.floor(elapsed / 1440);
   return days === 1 ? "1 day ago" : `${days} days ago`;
 }
+
+export function noticeTime(at: string, nowIso: string): string {
+  const elapsed = Math.max(0, Math.floor((Date.parse(nowIso) - Date.parse(at)) / 60000));
+  if (elapsed < 1) return "now";
+  if (elapsed < 60) return `${elapsed}m`;
+  return elapsed < 1440 ? `${Math.floor(elapsed / 60)}h` : `${Math.floor(elapsed / 1440)}d`;
+}
+
 export type NotificationPinned = Readonly<{ id: string; title: string; detail: string }>;
 export type NotificationsState = Readonly<{ state: "ready"; items: readonly NotificationItem[]; pinned: readonly NotificationPinned[] }>
   | Readonly<{ state: "loading" }> | Readonly<{ state: "unavailable"; reason: string }>;

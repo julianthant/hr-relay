@@ -8,6 +8,7 @@ import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { DashboardClient } from "../client/index.js";
 import type { NotificationControl } from "../surfaces/notifications/notifications-view-model.js";
 import { inboxMessage, type ListedRow } from "./inbox-rows.js";
+import type { RunModes } from "./notice-events.js";
 
 export type InboxAction = NotificationControl | "snooze" | "unsnooze";
 export type ClearedRows = ReadonlyMap<string, number>;
@@ -34,6 +35,7 @@ export interface InboxSession {
   readonly request: InboxRequest;
   readonly live: RefObject<InboxLive>;
   readonly groups: readonly RowGroup[];
+  readonly modes: RunModes;
   readonly refresh: () => void;
   readonly notify: (text: string) => void;
   readonly overlay: (rows: readonly NotificationWire[]) => void;
@@ -146,19 +148,20 @@ function clearEntries({ live }: InboxSession, groups: readonly RowGroup[]): read
   return groups.flatMap(group => group.flatMap(durableRows)).filter(([id, revision]) => (live.current.cleared?.get(id) ?? -1) < revision);
 }
 
-export async function clearNotice(session: InboxSession, id: string): Promise<boolean> {
+export async function clearNotice(session: InboxSession, ids: readonly string[]): Promise<boolean> {
   if (!ownsInbox(session) || !session.live.current.clearsNow) return false;
-  const group = session.groups.find(members => members.some(row => row.notificationId === id));
-  if (group === undefined) {
+  const groups = session.groups.filter(members => members.some(row => ids.includes(row.notificationId)));
+  const rows = groups.flat();
+  if (rows.length === 0) {
     session.notify(inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE"));
     return false;
   }
-  if (!group.every(clearable)) return false;
-  if (heldAttempt(session, new Set(group.flatMap(durableRows).map(([memberId]) => memberId))) !== undefined) {
+  if (!rows.every(clearable)) return false;
+  if (heldAttempt(session, new Set(rows.flatMap(durableRows).map(([memberId]) => memberId))) !== undefined) {
     session.notify(inboxMessage("NOTIFICATION_COMMAND_PENDING"));
     return false;
   }
-  const entries = clearEntries(session, [group]);
+  const entries = clearEntries(session, groups);
   return entries.length > 0 && sendClear(session, entries);
 }
 

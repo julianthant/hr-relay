@@ -1,20 +1,19 @@
-import type { NotificationWire } from "../../models/dashboard/notification-wire.js";
 import type { NotificationTarget } from "../../models/notifications/notification-target.js";
 import type { NotificationCollectionTarget } from "../../models/notifications/notifications.js";
 import type { CommandOutcome } from "../app/commands/command-executor.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { NotificationDestination, NotificationItem } from "../surfaces/notifications/notifications-view-model.js";
 import { executeNotification, heldAttempt, notificationCommand, ownsInbox, publishAction, usableInbox, type InboxAction, type InboxSession } from "./inbox-commands.js";
-import { foldRows, inboxMessage, noticeTargetKey, notificationTargetMatches, shownRows } from "./inbox-rows.js";
+import { foldRows, inboxMessage, noticeTargetKey, notificationTargetMatches, shownRows, type ListedRow } from "./inbox-rows.js";
 
-type ControlledRow = Extract<NotificationWire, { kind: "notification" }>;
 type RowRevision = Readonly<{ notificationId: string; revision: number }>;
 
-function actionMembers({ live }: InboxSession, row: ControlledRow, action: InboxAction): readonly RowRevision[] {
+function actionMembers({ live, modes }: InboxSession, row: ListedRow, action: InboxAction): readonly RowRevision[] {
   const { rows, cleared } = live.current;
-  const group = action === "read" ? foldRows(shownRows(rows ?? [], cleared)).find(members => members.includes(row)) ?? [] : [];
+  const group = action === "read" ? foldRows(shownRows(rows ?? [], cleared), modes).find(members => members.includes(row)) ?? [] : [];
   const repeats = group.flatMap(other => other.kind === "notification" && other !== row && other.readState !== "read" ? [{ notificationId: other.notificationId, revision: other.revision }] : []);
-  return [...(row.group?.members ?? [{ notificationId: row.notificationId, revision: row.revision }]), ...repeats];
+  const grouped = row.kind === "notification" ? row.group?.members : undefined;
+  return [...(grouped ?? [{ notificationId: row.notificationId, revision: row.revision }]), ...repeats];
 }
 
 function heldNotice(session: InboxSession, members: readonly RowRevision[]): string | undefined {
@@ -50,7 +49,7 @@ export async function controlNotice(session: InboxSession, id: string, action: I
   if (!usableInbox(session) || session.live.current.binding.scope.readOnlyReason !== undefined) return false;
   const { binding: owner, rows } = session.live.current;
   const row = rows?.find(row => row.notificationId === id);
-  if (row?.kind !== "notification" || row.actorId !== session.request.scope.actorId) {
+  if (row === undefined || row.kind === "backfill-gap" || row.actorId !== session.request.scope.actorId) {
     session.notify(inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE"));
     return false;
   }
@@ -119,7 +118,7 @@ function openTarget(session: InboxSession, item: NotificationItem, target: Notif
       return;
     }
     opened();
-    if (row.kind === "notification" && !item.read) void controlNotice(session, item.id, "read");
+    if (row.kind !== "backfill-gap" && !item.read) void controlNotice(session, item.id, "read");
   }, refused, { current, ignored });
 }
 

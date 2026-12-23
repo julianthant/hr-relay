@@ -53,7 +53,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({ rail, profile, settin
         <NotificationsPopover state={notificationRail.state} notice={inbox.notice} openError={notificationRail.openError}
           view={{ open, onOpenChange: notificationRail.changeOpen, show, onShow: setShow }}
           actions={{ onReadAll: notificationRail.onReadAll, onClear: notificationRail.onClear, onClearAll: () => notificationRail.onClearAll(show), onOpen: notificationRail.onOpenItem,
-            onControl: (id, control) => { void notificationRail.onControl(id, control); }, canAct: notificationRail.canAct, canClear: notificationRail.canClear }} />
+            canAct: notificationRail.canAct, canClear: notificationRail.canClear }} />
         <RailSearch data={searchData} workflows={rail.workflows} startKey={start && shortcutLabel(start).toUpperCase()} onAction={onSearchAction} onWorkflow={rail.onSelect} onResult={onSearch} />
       </div>
     </header>

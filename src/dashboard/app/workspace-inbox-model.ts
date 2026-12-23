@@ -19,7 +19,7 @@ const noHarnessInbox = (): undefined => undefined;
 const withId = (ids: ReadonlySet<string>, ...added: readonly string[]): ReadonlySet<string> => new Set([...ids, ...added]);
 
 function recoveryNotice(entry: CommandRecoveryEntry): NotificationItem {
-  return { id: `command:${entry.inFlightKey}`, kind: "command", priority: true, standing: true, title: recoveryTitle(entry), subject: "", workflow: "",
+  return { id: `command:${entry.inFlightKey}`, kind: "command", priority: true, standing: true, first: true, title: recoveryTitle(entry), subject: "", workflow: "",
     detail: recoveryDetail(entry), tone: "warning", age: "Just now", read: false, action: "", destination: { kind: "none" } };
 }
 
@@ -46,7 +46,10 @@ function useLocalNotices(inbox: InboxWiring, recovery: readonly CommandRecoveryE
     open: (item, navigation) => {
       if (!ids.has(item.id)) inbox.open(item, navigation);
       else if (item.destination.kind === "none") navigation.refused(inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE"));
-      else navigation.navigate(item.destination, navigation.opened, navigation.refused, navigation);
+      else navigation.navigate(item.destination, () => {
+        navigation.opened();
+        if (writable) mark(item.id, true);
+      }, navigation.refused, navigation);
     },
     canAct: id => ids.has(id) || inbox.canAct(id),
     canClear: id => writable && (ids.has(id) || inbox.canClear(id)),
@@ -61,12 +64,11 @@ function useLocalNotices(inbox: InboxWiring, recovery: readonly CommandRecoveryE
       setRead(previous => withId(previous, ...ids));
       await inbox.readAll();
     },
-    clear: async id => {
-      if (!writable) return false;
-      if (!ids.has(id)) return inbox.clear(id);
-      if (notices.some(notice => notice.id === id && notice.standing === true)) return false;
-      setCleared(previous => withId(previous, id));
-      return true;
+    clear: async (...chosen) => {
+      if (!writable || notices.some(notice => notice.standing === true && chosen.includes(notice.id))) return false;
+      setCleared(previous => withId(previous, ...chosen.filter(id => ids.has(id))));
+      const served = chosen.filter(id => !ids.has(id));
+      return served.length === 0 || inbox.clear(...served);
     },
     clearAll: async show => {
       if (!writable) return;

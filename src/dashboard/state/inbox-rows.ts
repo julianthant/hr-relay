@@ -5,6 +5,7 @@ import type { NotificationTarget } from "../../models/notifications/notification
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import type { NotificationTriggerEvent } from "../../rules/notifications/notification-triggers.js";
 import { notificationAge, type NotificationItem, type NotificationsState } from "../surfaces/notifications/notifications-view-model.js";
+import { noticeEvent, type RunModes } from "./notice-events.js";
 import { storageNoticeDetail } from "./storage-notice-text.js";
 
 const policies = {
@@ -71,34 +72,42 @@ const linkedRun = (row: ListedRow) => row.kind === "notification" && row.link !=
 const repeatingNotice = (row: ListedRow) => row.kind === "notification" && row.trigger === "repeating";
 const historyKey = (row: ListedRow, key: string) => row.readOnlyHistory === true ? `history\u0000${key}` : key;
 
-function foldKey(row: ListedRow): string | undefined {
+const NO_MODES: RunModes = new Map();
+
+function runMode(row: ListedRow, modes: RunModes): NotificationItem["mode"] {
+  const run = linkedRun(row);
+  if (run === undefined || row.kind !== "notification") return undefined;
+  return row.trigger === "verified-done" || row.trigger === "operator-confirmed" ? "live" : modes.get(run);
+}
+
+function foldKey(row: ListedRow, modes: RunModes): string | undefined {
   if (row.kind !== "notification" || row.link === undefined) return undefined;
   if (row.link.kind === "storage") return `${row.trigger}\u0000${row.title}\u0000storage`;
-  if (row.trigger === "failed" && row.context.state === "available" && row.context.workflow !== UNAVAILABLE_WORKFLOW_LABEL) return `failed\u0000${row.title}\u0000${row.context.workflow}\u0000${row.context.subject}\u0000${notificationDetail(row) ?? ""}`;
+  if (row.trigger === "failed" && row.context.state === "available" && row.context.workflow !== UNAVAILABLE_WORKFLOW_LABEL) return `failed\u0000${row.title}\u0000${row.context.workflow}\u0000${row.context.subject}\u0000${runMode(row, modes) ?? ""}\u0000${notificationDetail(row) ?? ""}`;
   return `${row.trigger}\u0000${row.title}\u0000${row.link.runId}`;
 }
 
-function failureFolds(rows: readonly ListedRow[]): ReadonlyMap<string, string> {
+function failureFolds(rows: readonly ListedRow[], modes: RunModes): ReadonlyMap<string, string> {
   const failures = new Map<string, string>();
   for (const row of rows) {
-    const run = linkedRun(row), key = foldKey(row);
+    const run = linkedRun(row), key = foldKey(row, modes);
     if (run !== undefined && key !== undefined && row.kind === "notification" && row.trigger === "failed") failures.set(historyKey(row, run), key);
   }
   return failures;
 }
 
-function groupKey(row: ListedRow, failures: ReadonlyMap<string, string>): string | undefined {
+function groupKey(row: ListedRow, failures: ReadonlyMap<string, string>, modes: RunModes): string | undefined {
   const run = linkedRun(row);
-  const fold = (repeatingNotice(row) && run !== undefined ? failures.get(historyKey(row, run)) : undefined) ?? foldKey(row);
+  const fold = (repeatingNotice(row) && run !== undefined ? failures.get(historyKey(row, run)) : undefined) ?? foldKey(row, modes);
   return fold === undefined ? undefined : historyKey(row, fold);
 }
 
-export function foldRows(served: readonly NotificationWire[]): readonly (readonly ListedRow[])[] {
+export function foldRows(served: readonly NotificationWire[], modes: RunModes = NO_MODES): readonly (readonly ListedRow[])[] {
   const rows = served.flatMap(row => row.kind === "backfill-gap" ? [] : [row]);
-  const failures = failureFolds(rows);
+  const failures = failureFolds(rows, modes);
   const byKey = new Map<string, ListedRow[]>(), groups: ListedRow[][] = [];
   for (const row of rows.sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt))) {
-    const key = groupKey(row, failures);
+    const key = groupKey(row, failures, modes);
     const group = key === undefined ? undefined : byKey.get(key);
     if (group === undefined) {
       const made = [row];
@@ -122,14 +131,19 @@ function notificationOrigin(row: ListedRow, urgent: boolean): Pick<NotificationI
   return row.link?.kind === "storage" ? { kind: "storage", priority: urgent, action: "" } : { kind: "run", priority: urgent, action: "Open log" };
 }
 
+const knownEvent = (row: ListedRow, detail: string) =>
+  notificationPolicy(row) !== undefined && row.sourceEvent?.state === "available" ? noticeEvent(row.sourceEvent.kind, detail) : {};
+
 export const noticeTargetKey = (row: ListedRow) =>
   canonicalJsonStringify([row.actorId, row.kind, row.readOnlyHistory === true, row.link ?? null]);
 
-export function notificationItem(row: ListedRow, nowIso: string): NotificationItem {
+export function notificationItem(row: ListedRow, nowIso: string, modes: RunModes = NO_MODES): NotificationItem {
+  const detail = notificationDetail(row) ?? "", mode = runMode(row, modes);
   const tone = notificationPolicy(row)?.tone ?? SEVERITY_TONE[row.severity] ?? "info";
   return { id: row.notificationId, targetKey: noticeTargetKey(row), title: row.title, tone,
     ...notificationOrigin(row, tone === "danger" || tone === "warning"), ...notificationContext(row),
-    detail: notificationDetail(row) ?? "",
+    detail, ...knownEvent(row, detail),
+    ...(mode === undefined ? {} : { mode }),
     ...(row.kind === "notification" && row.count > 1 ? { count: row.count } : {}),
     age: notificationAge(row.occurredAt, nowIso), at: row.occurredAt,
     ...(row.readOnlyHistory === true ? { readOnlyHistory: true } : {}),
@@ -146,14 +160,12 @@ export const shownRows = (rows: readonly NotificationWire[], cleared: ReadonlyMa
 export function inboxProjection(
   rows: readonly NotificationWire[],
   nowIso: string,
-  gone: ReadonlySet<string> = new Set(),
-  cleared: ReadonlyMap<string, number> = new Map(),
+  { gone, cleared, modes }: Readonly<{ gone?: ReadonlySet<string> | undefined; cleared?: ReadonlyMap<string, number> | undefined; modes?: RunModes }> = {},
 ): { state: NotificationsState; needsYou: number } {
-
-  const items = foldRows(shownRows(rows, cleared)).map((group): NotificationItem => {
-    const shown = notificationItem(group[0], nowIso);
+  const items = foldRows(shownRows(rows, cleared), modes).map((group): NotificationItem => {
+    const shown = notificationItem(group[0], nowIso, modes);
     const counted = group.filter(row => row === group[0] || !repeatingNotice(row)).reduce((sum, row) => sum + (row.kind === "notification" ? row.count : 1), 0);
-    return { ...shown, read: group.every(row => row.readState === "read"), ...(counted > 1 ? { count: counted } : {}), ...(group.some(row => gone.has(row.notificationId)) ? { gone: true } : {}),
+    return { ...shown, read: group.every(row => row.readState === "read"), ...(counted > 1 ? { count: counted } : {}), ...(group.some(row => gone?.has(row.notificationId)) ? { gone: true } : {}),
       ...(group.some(row => row.standing === true) ? { standing: true as const } : {}) };
   });
   const needsYou = items.filter(item => !item.read && (item.tone === "danger" || item.tone === "warning")).length;
