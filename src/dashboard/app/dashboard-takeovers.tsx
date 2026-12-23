@@ -89,16 +89,18 @@ function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
 function IntakeTakeover({ workspace, sessionId }: { workspace: Workspace; sessionId: string }) {
   const { boot, route, setRoute, closeTakeoverTo, activeLabel, catalog, rows } = workspace;
   const inputRun = catalog.startWorkflows.find(flow => flow.workflowId === rows.activeWorkflowId)?.inputRun;
-  return <Suspense fallback={<CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS} />}>
-    <IntakeWorkspace
-      workflowLabel={activeLabel}
-      actorId={boot.actor.id}
-      supportsDryRun={inputRun?.state === "present" && inputRun.surface.supportsDryRun === true}
-      sessionId={sessionId}
-      onClose={() => closeTakeoverTo(RUN_START_DOOR_ID, routeWithoutTakeovers(route))}
-      onEnqueued={() => setRoute(routeWithoutTakeovers(route))}
-    />
-  </Suspense>;
+  return <PanelBoundary resetKey={sessionId} sentence="Couldn't open the spreadsheet intake." className="fixed left-1/2 top-4 z-50 -translate-x-1/2">
+    <Suspense fallback={null}>
+      <IntakeWorkspace
+        workflowLabel={activeLabel}
+        actorId={boot.actor.id}
+        supportsDryRun={inputRun?.state === "present" && inputRun.surface.supportsDryRun === true}
+        sessionId={sessionId}
+        onClose={() => closeTakeoverTo(RUN_START_DOOR_ID, routeWithoutTakeovers(route))}
+        onEnqueued={() => setRoute(routeWithoutTakeovers(route))}
+      />
+    </Suspense>
+  </PanelBoundary>;
 }
 
 export function DashboardTakeovers({ children, ...takeover }: TakeoverProps & Readonly<{ children: ReactNode }>) {
@@ -107,5 +109,8 @@ export function DashboardTakeovers({ children, ...takeover }: TakeoverProps & Re
     for (const page of [settingsPage, activityReport, workflowExplorer, intakeWorkspace]) page.preload().catch((error: unknown) => { window.reportError(error); });
   }, []);
   if (workspace.pageCovered) return <SettingsTakeover {...takeover} />;
-  return workspace.takeover === "intake" && route.intake !== undefined ? <IntakeTakeover workspace={workspace} sessionId={route.intake} /> : children;
+  return <>
+    {children}
+    {workspace.revealed && workspace.takeover === "intake" && route.intake !== undefined && <IntakeTakeover workspace={workspace} sessionId={route.intake} />}
+  </>;
 }

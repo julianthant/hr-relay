@@ -33,8 +33,9 @@ afterEach(async () => {
 });
 
 function frameOf(label: string): HTMLElement {
-  const node = document.querySelector(`section[aria-label="${label}"]`);
-  assert.ok(node instanceof HTMLElement, `no takeover frame is labelled "${label}"`);
+  const node = document.querySelector('[role="dialog"]');
+  assert.ok(node instanceof HTMLElement, `no dialog is titled "${label}"`);
+  assert.equal(document.getElementById(node.getAttribute("aria-labelledby") ?? "")?.textContent, label);
   return node;
 }
 
@@ -53,13 +54,13 @@ function takeFirstTab(frame: HTMLElement): HTMLElement {
   const first = frame.querySelector<HTMLElement>(
     "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex='-1'])",
   );
-  assert.ok(first instanceof HTMLElement, "the takeover has no first Tab target");
+  assert.ok(first instanceof HTMLElement, "the dialog has no first Tab target");
   first.focus();
   assert.equal(document.activeElement === first, true);
   return first;
 }
 
-describe("the two remaining takeovers use the shared focus boundary (UF-FU-1)", () => {
+describe("the intake dialog takes focus when it opens (UF-FU-1)", () => {
   it("Spreadsheet intake receives frame focus, then Tab reaches Close first", async () => {
 
     const client = {

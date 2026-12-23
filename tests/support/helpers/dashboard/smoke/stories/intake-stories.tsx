@@ -24,7 +24,7 @@ function IntakeScene({ client, sessionId }: { client: DashboardClient; sessionId
 }
 
 const served = (session: IntakeSessionWire, extra: Partial<DashboardClient> = {}) => runDialogClient({ intakeSession: async () => session, ...extra });
-const tab = (page: Page, name: string) => page.getByRole("tab", { name: new RegExp(`^${name}`, "u") }).click();
+const tab = (page: Page, name: string) => page.getByRole("button", { name: new RegExp(`^\\d ${name}$`, "u") }).click();
 const press = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).click();
 
 const startKeyboardAtTop = (page: Page) => page.evaluate(() => {
@@ -37,7 +37,7 @@ const startKeyboardAtTop = (page: Page) => page.evaluate(() => {
 
 interface Options { readonly then?: (page: Page) => Promise<void>; readonly extra?: Partial<Story> }
 const scene = (title: string, client: () => DashboardClient, sessionId: string, { then, extra }: Options = {}): Story => ({
-  title, render: () => <IntakeScene client={client()} sessionId={sessionId} />, ready: '[aria-label="Spreadsheet intake"]',
+  title, render: () => <IntakeScene client={client()} sessionId={sessionId} />, ready: '[aria-label="Intake steps"]',
   play: async page => { await then?.(page); await page.mouse.move(0, 0); await startKeyboardAtTop(page); }, ...extra,
 });
 const MAPPING = intakeSession("mapping");
@@ -73,7 +73,7 @@ const saving = () => {
 };
 
 const RESOURCE = {
-  loading: scene("The session being read", () => runDialogClient({ intakeSession: never }), MAPPING.intakeSessionId, { extra: { slowFetch: { region: '[aria-label="Spreadsheet intake"]' } } }),
+  loading: scene("The session being read", () => runDialogClient({ intakeSession: never }), MAPPING.intakeSessionId, { extra: { slowFetch: { region: '[role="dialog"]' } } }),
   failed: scene("A session that could not be read", () => runDialogClient({ intakeSession: async () => { throw new Error("read failed"); } }), MAPPING.intakeSessionId),
   loaded: of(MAPPING, "A session read, columns open"),
 } satisfies Record<IntakeResource["state"], Story>;
@@ -95,7 +95,7 @@ const ROWS = {
   all: of(VALIDATED, "Every row", { then: page => page.getByText(/^All \d/u).click() }),
   fixing: of(VALIDATED, "A cell being corrected", { then: page => page.getByRole("button", { name: /^Fix row /u }).first().click() }),
   changed: scene("Rows corrected and excluded, not checked again", saving, VALIDATED.intakeSessionId, { then: async page => {
-    await correct(page, "10104567");
+    await correct(page, "10101010");
     await page.getByRole("button", { name: "Exclude row 1" }).click();
     await page.getByRole("textbox", { name: "Reason" }).fill("Listed twice");
     await press(page, "Exclude");

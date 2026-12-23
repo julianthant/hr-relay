@@ -24,7 +24,7 @@ function afterChange(change: Partial<IntakeSessionWire>): IntakeSessionWire {
   });
 }
 
-const CORRECTED = afterChange({ corrections: [{ sourceRow: 3, field: "emplId", correctedValue: "10104567", correctedAt: CHANGED_AT }] });
+const CORRECTED = afterChange({ corrections: [{ sourceRow: 3, field: "emplId", correctedValue: "10873698", correctedAt: CHANGED_AT }] });
 
 describe("the step a session opens on", () => {
   it("follows what the session still needs", () => {
@@ -80,7 +80,7 @@ describe("one table holds every row", () => {
     const session = afterChange({ corrections: CORRECTED.corrections, exclusions: [{ sourceRow: 1, reason: "Listed twice", excludedAt: CHANGED_AT }] });
     const [first, second] = intakeRowLines(session, checkedFixture(), "rejected");
     assert.deepEqual([first?.status, first?.reason, first?.editable], ["Excluded", "Listed twice", false]);
-    assert.deepEqual([second?.status, second?.value, second?.editable], ["Corrected", "10104567", true]);
+    assert.deepEqual([second?.status, second?.value, second?.editable], ["Corrected", "10873698", true]);
   });
 
   it("shows a correction the last check still refused as Rejected", () => {
@@ -109,7 +109,7 @@ describe("a rejection keeps the reason Relay served", () => {
     const crossField = validation.rejected.find(reject => reject.kind === "cross-field");
     assert.ok(cell !== undefined && crossField !== undefined);
     assert.equal(rejectReasonText({ ...cell, reason: "is too short (Employee ID)" }, "Employee ID"), "Is too short");
-    assert.equal(rejectReasonText({ ...crossField, reason: "Invalid input" }, ""), "Fields disagree");
+    assert.equal(rejectReasonText({ ...crossField, reason: "Invalid input" }, ""), "Invalid input");
     assert.equal(rejectReasonText({ ...crossField, reason: "End is before start" }, ""), "Fields disagree: End is before start");
   });
 });

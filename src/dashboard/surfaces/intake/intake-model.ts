@@ -104,7 +104,7 @@ function settleFocus(holder: HTMLElement, trigger: Element | null): void {
   }
   if (trigger !== holder && canRestoreFocus(trigger)) trigger.focus();
   if (document.activeElement === holder || focusLost()) {
-    holder.parentElement?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+    holder.parentElement?.querySelector<HTMLElement>('[aria-current="step"] button')?.focus();
   }
 }
 
@@ -171,7 +171,6 @@ export function rejectReasonText(reject: RowReject, fieldLabel: string): string 
   if (reject.kind === "unmapped-required") return REJECT_KIND_LABEL[reject.kind];
   const suffix = ` (${fieldLabel})`;
   const reason = fieldLabel !== "" && reject.reason.endsWith(suffix) ? reject.reason.slice(0, -suffix.length) : reject.reason;
-  if (reason === "Invalid input") return REJECT_KIND_LABEL[reject.kind];
-  return reject.kind === "cross-field" || reject.kind === "workflow-schema"
-    ? `${REJECT_KIND_LABEL[reject.kind]}: ${reason}` : sentenceStart(reason);
+  const labelled = reason !== "Invalid input" && (reject.kind === "cross-field" || reject.kind === "workflow-schema");
+  return labelled ? `${REJECT_KIND_LABEL[reject.kind]}: ${reason}` : sentenceStart(reason);
 }

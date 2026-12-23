@@ -1,3 +1,4 @@
+import { useRef, useState } from "react";
 import type { JsonValue } from "../../../rules/validation/canonical-json.js";
 import type { RowReject } from "../../../models/intake/manifest.js";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
@@ -129,4 +130,31 @@ export function uncheckedChanges(session: IntakeSessionWire, checked: CheckedSes
   const facts = rowFacts(session, checked);
   const excluded = new Set(checked.exclusions.map(row => row.sourceRow));
   return new Set([...facts.unchecked, ...session.exclusions.map(row => row.sourceRow).filter(row => !excluded.has(row))]).size;
+}
+
+export type RowEditing = Readonly<{ line: string; sourceRow: number; field?: string; fieldLabel: string; text: string }>;
+export type RowDraft = ReturnType<typeof useRowDraft>;
+
+export function rowEditKey({ sourceRow, field }: Pick<RowEditing, "sourceRow" | "field">): string {
+  return field === undefined ? `exclude:${String(sourceRow)}` : `fix:${String(sourceRow)}:${field}`;
+}
+
+export function useRowDraft(session: IntakeSessionWire | undefined, checked: CheckedSession | undefined, pending: string | null) {
+  const [editing, edit] = useState<RowEditing | null>(null);
+  const openers = useRef(new Map<string, HTMLButtonElement>());
+  const open = editing === null || session === undefined
+    || (checked !== undefined && intakeRowLines(session, checked, "all").some(line => line.key === editing.line && line.editable));
+  if (!open) edit(null);
+  return {
+    editing, edit,
+    unsaved: editing !== null && editing.text.trim() !== "" && pending !== rowEditKey(editing),
+    opener: (key: string) => (node: HTMLButtonElement | null) => {
+      if (node === null) openers.current.delete(key);
+      else openers.current.set(key, node);
+    },
+    cancel: () => {
+      if (editing !== null) openers.current.get(rowEditKey(editing))?.focus();
+      edit(null);
+    },
+  };
 }

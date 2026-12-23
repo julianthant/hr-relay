@@ -1,5 +1,5 @@
 import { ListChecks } from "lucide-react";
-import { useRef, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
 import { Button, EmptyState, Input, SegmentedChoice, Table, TBody, TD, TH, THead, TR, VisuallyHidden } from "../../ds/ui.js";
 import { dsIcon, dsText } from "../../ds/theme/tokens.js";
@@ -7,32 +7,27 @@ import { formatTime } from "../../lib/date-format.js";
 import { cn } from "../../lib/class-names.js";
 import { ListPager } from "./manifest.js";
 import { useIntakeListPage } from "./intake-list-page-model.js";
-import { intakeRowLines, type CheckedSession, type IntakeRowLine } from "./intake-stage-model.js";
+import { intakeRowLines, rowEditKey, type CheckedSession, type IntakeRowLine, type RowDraft, type RowEditing } from "./intake-stage-model.js";
 import { correctionEditorLabel, exclusionEditorLabel, INTAKE_REVIEW_CONTROL_NAMES, INTAKE_REVIEW_COPY } from "./intake-review-model.js";
 
-type Editing = Readonly<{ line: string; sourceRow: number; field?: string; fieldLabel: string; text: string }>;
-type Opener = (key: string) => (node: HTMLButtonElement | null) => void;
 type RowCommands = Readonly<{
   onCorrect: (sourceRow: number, field: string, correctedValue: string) => void;
   onExclude: (sourceRow: number, reason: string) => void;
 }>;
 type RowsLock = Readonly<{ locked: boolean; correctionLocked: boolean; pending: string | null }>;
 
-const editKey = ({ sourceRow, field }: Pick<Editing, "sourceRow" | "field">) =>
-  field === undefined ? `exclude:${String(sourceRow)}` : `fix:${String(sourceRow)}:${field}`;
-
-function RowActions({ line, lock, opener, onEdit }: Readonly<{ line: IntakeRowLine; lock: RowsLock; opener: Opener; onEdit: (next: Editing) => void }>) {
+function RowActions({ line, lock, opener, onEdit }: Readonly<{ line: IntakeRowLine; lock: RowsLock; opener: RowDraft["opener"]; onEdit: (next: RowEditing) => void }>) {
   const { sourceRow, fix } = line;
   const start = (field?: string) => onEdit({ line: line.key, sourceRow, field, fieldLabel: line.field, text: "" });
   return <span className="flex justify-end gap-[var(--ds-space-tight)]">
-    {fix !== undefined && <Button ref={opener(editKey({ sourceRow, field: fix }))} size="sm" variant="outline" disabled={lock.correctionLocked}
+    {fix !== undefined && <Button ref={opener(rowEditKey({ sourceRow, field: fix }))} size="sm" variant="outline" disabled={lock.correctionLocked}
       aria-label={`${INTAKE_REVIEW_COPY.fixCell} row ${String(sourceRow)}, ${line.field}`} onClick={() => start(fix)}>{INTAKE_REVIEW_COPY.fixCell}</Button>}
-    {line.editable && line.first && <Button ref={opener(editKey({ sourceRow }))} size="sm" variant="ghost" disabled={lock.locked}
+    {line.editable && line.first && <Button ref={opener(rowEditKey({ sourceRow }))} size="sm" variant="ghost" disabled={lock.locked}
       aria-label={exclusionEditorLabel(sourceRow)} onClick={() => start()}>{INTAKE_REVIEW_COPY.exclude}</Button>}
   </span>;
 }
 
-function RowLine({ line, ...actions }: Readonly<{ line: IntakeRowLine; lock: RowsLock; opener: Opener; onEdit: (next: Editing) => void }>) {
+function RowLine({ line, ...actions }: Readonly<{ line: IntakeRowLine; lock: RowsLock; opener: RowDraft["opener"]; onEdit: (next: RowEditing) => void }>) {
   return <TR className="h-10">
     <TD align="right" className="tabular-nums">{line.first ? String(line.sourceRow) : <VisuallyHidden>{String(line.sourceRow)}</VisuallyHidden>}</TD>
     <TD className={cn(line.status === "Rejected" ? "text-[color:var(--ds-status-failed-fg)]" : "text-[color:var(--ds-fg-muted)]")}>
@@ -46,7 +41,7 @@ function RowLine({ line, ...actions }: Readonly<{ line: IntakeRowLine; lock: Row
 }
 
 function RowEditor({ editing, lock, onChange, onCancel, onCorrect, onExclude }: RowCommands & Readonly<{
-  editing: Editing; lock: RowsLock; onChange: (next: Editing) => void; onCancel: () => void;
+  editing: RowEditing; lock: RowsLock; onChange: (next: RowEditing) => void; onCancel: () => void;
 }>) {
   const { sourceRow, field, fieldLabel, text } = editing;
   const fixing = field !== undefined;
@@ -67,7 +62,7 @@ function RowEditor({ editing, lock, onChange, onCancel, onCorrect, onExclude }: 
           name={INTAKE_REVIEW_CONTROL_NAMES[fixing ? "correctedValue" : "exclusionReason"]}
           disabled={fixing ? lock.correctionLocked : lock.locked} onChange={event => onChange({ ...editing, text: event.currentTarget.value })} />
         <Button size="sm" variant="ghost" disabled={lock.locked} onClick={onCancel}>{INTAKE_REVIEW_COPY.cancel}</Button>
-        <Button size="sm" type="submit" variant="secondary" disabled={lock.locked || empty} loading={lock.pending === editKey(editing)}>
+        <Button size="sm" type="submit" variant="secondary" disabled={lock.locked || empty} loading={lock.pending === rowEditKey(editing)}>
           {fixing ? INTAKE_REVIEW_COPY.save : INTAKE_REVIEW_COPY.exclude}
         </Button>
       </form>
@@ -75,41 +70,36 @@ function RowEditor({ editing, lock, onChange, onCancel, onCorrect, onExclude }: 
   </TR>;
 }
 
-function RowsTable({ owner, lines, lock, onCorrect, onExclude }: RowCommands & Readonly<{ owner: string; lines: readonly IntakeRowLine[]; lock: RowsLock }>) {
-  const [editing, setEditing] = useState<Editing | null>(null);
+function RowsTable({ owner, lines, lock, draft, onCorrect, onExclude }: RowCommands & Readonly<{
+  owner: string; lines: readonly IntakeRowLine[]; lock: RowsLock; draft: RowDraft;
+}>) {
+  const { editing, edit, opener, cancel } = draft;
   const page = useIntakeListPage(owner, lines);
-  if (editing !== null && !lines.some(line => line.key === editing.line && line.editable)) setEditing(null);
-  const openers = useRef(new Map<string, HTMLButtonElement>());
-  const opener: Opener = key => node => {
-    if (node === null) openers.current.delete(key);
-    else openers.current.set(key, node);
-  };
-  const cancel = () => {
-    if (editing !== null) openers.current.get(editKey(editing))?.focus();
-    setEditing(null);
-  };
   return <>
-    <Table label={INTAKE_REVIEW_COPY.tableLabel} layout="fixed">
-      <THead><TR>
-        {INTAKE_REVIEW_COPY.columns.map((column, index) => <TH key={column} align={index === 0 ? "right" : undefined}
-          className={["w-16", "w-28", "w-1/6", "w-1/5", undefined][index]}>{column}</TH>)}
-        <TH className="w-36"><VisuallyHidden>Actions</VisuallyHidden></TH>
-      </TR></THead>
-      <TBody>{page.items.flatMap(line => [
-        <RowLine key={line.key} line={line} lock={lock} opener={opener} onEdit={setEditing} />,
-        ...(editing?.line === line.key && line.editable
-          ? [<RowEditor key={`${line.key}:edit`} editing={editing} lock={lock} onChange={setEditing} onCancel={cancel} onCorrect={onCorrect} onExclude={onExclude} />] : []),
-      ])}</TBody>
-    </Table>
+    <div className="min-h-0 overflow-y-auto">
+      <Table label={INTAKE_REVIEW_COPY.tableLabel} layout="fixed">
+        <THead><TR>
+          {INTAKE_REVIEW_COPY.columns.map((column, index) => <TH key={column} align={index === 0 ? "right" : undefined}
+            className={["w-14", "w-24", "w-1/6", "w-1/6", undefined][index]}>{column}</TH>)}
+          <TH className="w-32"><VisuallyHidden>Actions</VisuallyHidden></TH>
+        </TR></THead>
+        <TBody>{page.items.flatMap(line => [
+          <RowLine key={line.key} line={line} lock={lock} opener={opener} onEdit={edit} />,
+          ...(editing?.line === line.key && line.editable
+            ? [<RowEditor key={`${line.key}:edit`} editing={editing} lock={lock} onChange={edit} onCancel={cancel} onCorrect={onCorrect} onExclude={onExclude} />] : []),
+        ])}</TBody>
+      </Table>
+    </div>
     <ListPager label={INTAKE_REVIEW_COPY.tableLabel} page={page} />
   </>;
 }
 
 type ReviewProps = RowCommands & Readonly<{
-  session: IntakeSessionWire; checked: CheckedSession | undefined; busy: boolean; canDraftCorrection: boolean; readConfirmed: boolean; pending: string | null;
+  session: IntakeSessionWire; checked: CheckedSession | undefined; draft: RowDraft; busy: boolean; canDraftCorrection: boolean;
+  readConfirmed: boolean; pending: string | null; recheck: (() => void) | undefined;
 }>;
 
-export function ValidationReview({ session, checked, busy, canDraftCorrection, readConfirmed, pending, onCorrect, onExclude }: ReviewProps) {
+export function ValidationReview({ session, checked, draft, busy, canDraftCorrection, readConfirmed, pending, recheck, onCorrect, onExclude }: ReviewProps) {
   const [chosen, setChosen] = useState<"rejected" | "all">();
   if (checked === undefined) {
     return <EmptyState icon={<ListChecks aria-hidden className={dsIcon.lg} />} title={INTAKE_REVIEW_COPY.notChecked} />;
@@ -118,15 +108,16 @@ export function ValidationReview({ session, checked, busy, canDraftCorrection, r
   const scope = chosen ?? (rejected > 0 && session.state !== "enqueued" ? "rejected" : "all");
   const closed = session.state === "enqueued" || session.state === "discarded";
   const lines = intakeRowLines(session, checked, scope);
-  return <div className="flex min-w-0 flex-col gap-[var(--ds-space-cozy)]">
-    <div className="flex items-center justify-between gap-[var(--ds-space-base)]">
+  return <>
+    <div className="flex shrink-0 items-center gap-[var(--ds-space-cozy)]">
       <SegmentedChoice hideLabel label="Show rows" value={scope} onChange={setChosen}
         options={[{ value: "rejected", label: `Rejected ${String(rejected)}` }, { value: "all", label: `All ${String(session.rowCount)}` }]} />
-      {readConfirmed && <span className={cn(dsText.body, "text-[color:var(--ds-fg-muted)]")}>{`Checked ${formatTime(checked.validation.validatedAt)}`}</span>}
+      <span className={cn(dsText.body, "ml-auto text-[color:var(--ds-fg-muted)]")}>{readConfirmed && `Checked ${formatTime(checked.validation.validatedAt)}`}</span>
+      {recheck !== undefined && <Button size="sm" variant="secondary" loading={pending === "validate"} disabled={busy} onClick={recheck}>Check rows again</Button>}
     </div>
     {lines.length === 0
       ? <EmptyState title={INTAKE_REVIEW_COPY.noRejections} />
-      : <RowsTable owner={`${session.intakeSessionId}:${scope}`} lines={lines} onCorrect={onCorrect} onExclude={onExclude}
+      : <RowsTable owner={`${session.intakeSessionId}:${scope}`} lines={lines} draft={draft} onCorrect={onCorrect} onExclude={onExclude}
         lock={{ locked: busy || closed, correctionLocked: closed || (busy && !canDraftCorrection), pending }} />}
-  </div>;
+  </>;
 }

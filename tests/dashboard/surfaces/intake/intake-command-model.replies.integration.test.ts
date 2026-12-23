@@ -58,7 +58,8 @@ async function mountWorkspace(client: ReturnType<typeof createDashboardClient>):
     sessionId: FIXTURE_INTAKE_MAPPING.intakeSessionId, onClose: () => undefined, onEnqueued: () => undefined,
   });
   const bound = createElement(FixtureCommandBinding, { actorId: ACTOR, children: createElement(UnsubscribedDay, { children: workspace }) });
-  return renderRoot(createElement(DashboardClientProvider, { client, children: bound }));
+  await renderRoot(createElement(DashboardClientProvider, { client, children: bound }));
+  return document.body;
 }
 function buttonIn(scope: ParentNode, name: string): HTMLButtonElement {
   const found = [...scope.querySelectorAll("button")].find(button => button.textContent?.trim() === name || button.getAttribute("aria-label") === name);
@@ -186,8 +187,7 @@ describe("Intake keeps keyboard focus on a useful place", () => {
     await press(buttonIn(host, "Check rows again"));
     assert.match(statusOf(host).textContent ?? "", /The session changed elsewhere/u);
     assert.equal(document.activeElement?.matches("[data-intake-status]"), true);
-    await press(buttonIn(statusOf(host), "Details"));
-    assert.match(statusOf(host).textContent ?? "", /Latest session version/u);
+    assert.match(statusOf(host).textContent ?? "", /Nothing was saved/u);
     const readsBefore = reads.length;
     await press(buttonIn(statusOf(host), "Reload the session"));
     assert.equal(sent.length, 1);
@@ -205,7 +205,7 @@ describe("Intake keeps keyboard focus on a useful place", () => {
     assert.equal(buttonIn(host, "Check rows again").disabled, false);
     if (moveFocus) assert.equal(document.activeElement?.getAttribute("aria-label"), "Close");
     else {
-      assert.equal(document.activeElement?.matches('[role="tab"][aria-selected="true"]'), true);
+      assert.equal(document.activeElement?.matches('[aria-current="step"] button'), true);
       assert.match(document.activeElement?.textContent ?? "", /^Review/u);
     }
   });

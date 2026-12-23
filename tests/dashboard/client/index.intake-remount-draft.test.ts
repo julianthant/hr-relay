@@ -104,7 +104,7 @@ it("keeps the retained session and tab focus while retrying a failed reopen read
   });
   await h.render(false);
   await h.render();
-  const tab = h.host.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]');
+  const tab = h.host.querySelector<HTMLButtonElement>('[aria-current="step"] button');
   assert.ok(tab);
   tab.focus();
   await flush(() => h.button("Retry reading the session").click());
@@ -152,7 +152,7 @@ it("keeps editing and preparation locked below a recovered conflict version afte
   await h.render(false);
   await h.render();
   assert.match(h.host.textContent ?? "", /Could not read the latest session/u);
-  assert.ok(h.host.querySelector('[role="tablist"]'));
+  assert.ok(h.host.querySelector('[aria-label="Intake steps"] button:not(:disabled)'));
   assert.equal(h.button("Check rows again").disabled, true);
   assert.equal(h.button("Fix").disabled, true);
   assert.ok(!h.host.textContent?.includes("Check what happened"));
@@ -230,11 +230,11 @@ it.each(["actor", "epoch"] as const)("drops the exact session when the %s change
     actorId: changed === "actor" ? "other-operator" : "local-operator",
     nowIso: changed === "epoch" ? "2026-08-03T17:01:00.000Z" : nowIso,
   });
-  assert.ok(h.host.querySelector('[role="tablist"]') === null);
+  assert.ok(h.host.querySelector('[aria-label="Intake steps"] button:not(:disabled)') === null);
   assert.equal(original.isConnected, false);
   await flush(() => replacement.reject(new Error("Synthetic replacement read failure")));
   assert.match(h.host.textContent ?? "", /Could not read the latest session/u);
-  assert.ok(h.host.querySelector('[role="tablist"]') === null);
+  assert.ok(h.host.querySelector('[aria-label="Intake steps"] button:not(:disabled)') === null);
   assert.equal(h.calls.length, 0);
 });
 
@@ -271,9 +271,9 @@ it("keeps Columns and its focus when Check confirms validation before a newer co
     expectedVersion: before.expectedVersion + 2, updatedAt: correctedAt,
     corrections: [{ sourceRow: 2, field: "emplId", correctedValue: "10456712", correctedAt }] });
   const h = await reopenAfterLostValidation(latest, before.expectedVersion + 1);
-  const mapping = h.host.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]');
+  const mapping = h.host.querySelector<HTMLButtonElement>('[aria-current="step"] button');
   assert.ok(mapping);
-  assert.match(mapping.textContent ?? "", /^Columns/u);
+  assert.match(mapping.textContent ?? "", /Columns$/u);
   mapping.focus();
   const check = h.button("Check what happened");
   assert.equal(check.disabled, false);
@@ -284,7 +284,7 @@ it("keeps Columns and its focus when Check confirms validation before a newer co
   assert.ok(document.activeElement === mapping);
   await h.finishCheck();
 
-  assert.equal(mapping.getAttribute("aria-selected"), "true");
+  assert.equal(mapping.closest("li")?.getAttribute("aria-current"), "step");
   assert.ok(document.activeElement === mapping);
   assert.equal(h.button("Check rows").disabled, false);
   assert.doesNotMatch(h.host.textContent ?? "", /Check what happened|Check rows again/u);
@@ -299,16 +299,16 @@ it("opens Rows when an advanced validation receipt settles at the displayed revi
   const latest = IntakeSessionWireSchema.parse({ ...before, expectedVersion: before.expectedVersion + 2,
     updatedAt: validatedAt, validation: { ...before.validation, validatedAt, readAt: validatedAt } });
   const h = await reopenAfterLostValidation(latest, latest.expectedVersion);
-  const mapping = h.host.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="false"]');
+  const mapping = h.host.querySelector<HTMLButtonElement>('[aria-label="Intake steps"] li:not([aria-current]) button');
   assert.ok(mapping);
-  assert.match(mapping.textContent ?? "", /^Columns/u);
-  await flush(() => mapping.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })));
-  assert.equal(mapping.getAttribute("aria-selected"), "true");
+  assert.match(mapping.textContent ?? "", /Columns$/u);
+  await flush(() => mapping.click());
+  assert.equal(mapping.closest("li")?.getAttribute("aria-current"), "step");
   await flush(() => h.button("Check what happened").click());
   await h.finishCheck();
 
-  assert.equal(mapping.getAttribute("aria-selected"), "false");
-  assert.match(h.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? "", /^Rows/u);
+  assert.equal(mapping.closest("li")?.getAttribute("aria-current"), null);
+  assert.match(h.host.querySelector('[aria-current="step"] button')?.textContent ?? "", /Rows$/u);
   assert.ok(h.host.textContent?.includes(`Checked ${formatTime(validatedAt)}`));
   assert.doesNotMatch(h.host.textContent ?? "", /Check what happened/u);
   assert.deepEqual(h.readUrls, [h.sessionUrl, h.sessionUrl, h.receiptUrl, h.sessionUrl]);
@@ -326,9 +326,9 @@ it("returns focus to Columns when Check reads an older validation snapshot after
     expectedVersion: saved.expectedVersion + 1, updatedAt: correctedAt,
     corrections: [{ sourceRow: 3, field: "emplId", correctedValue: "10456712", correctedAt }] });
   const h = await reopenAfterLostValidation(latest, saved.expectedVersion, saved);
-  const mapping = h.host.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]');
+  const mapping = h.host.querySelector<HTMLButtonElement>('[aria-current="step"] button');
   assert.ok(mapping);
-  assert.match(mapping.textContent ?? "", /^Columns/u);
+  assert.match(mapping.textContent ?? "", /Columns$/u);
   assert.equal(h.button("Check rows").disabled, true);
 
   const check = h.button("Check what happened");
@@ -343,8 +343,8 @@ it("returns focus to Columns when Check reads an older validation snapshot after
   assert.deepEqual(h.readUrls, [h.sessionUrl, h.sessionUrl, h.receiptUrl, h.sessionUrl]);
   assert.equal(h.button("Check rows").disabled, false);
   assert.doesNotMatch(h.host.textContent ?? "", /Check what happened|Check rows again/u);
-  assert.equal(mapping.getAttribute("aria-selected"), "true");
-  assert.ok(h.host.querySelector('[role="tab"][aria-selected="true"]') === mapping);
+  assert.equal(mapping.closest("li")?.getAttribute("aria-current"), "step");
+  assert.ok(h.host.querySelector('[aria-current="step"] button') === mapping);
   assert.ok(document.activeElement === mapping);
 
   const source = h.host.querySelector('section[aria-label="File layout"]');

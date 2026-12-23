@@ -27,13 +27,15 @@ export async function mountIntakeWorkspace(wire = FIXTURE_INTAKE_VALIDATED, opti
   nowIso?: string;
   unbound?: boolean;
 } = {}) {
-  const host = document.createElement("div");
-  document.body.append(host);
-  root = createRoot(host);
+  const container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  const host = document.body;
   const calls: unknown[] = [];
   const bodies: string[] = [];
   const readUrls: string[] = [];
   let enqueued = 0;
+  let closed = 0;
   const client = createDashboardClient({ baseUrl: "http://intake.test", fetchImpl: (url, init) => {
     if (init?.method === "POST") {
       assert.ok(typeof init.body === "string");
@@ -51,7 +53,7 @@ export async function mountIntakeWorkspace(wire = FIXTURE_INTAKE_VALIDATED, opti
       actorId: binding?.actorId ?? "local-operator",
       supportsDryRun: true,
       sessionId: wire.intakeSessionId,
-      onClose: () => {},
+      onClose: () => { closed++; },
       onEnqueued: () => { enqueued++; },
     }) : null;
     const children = options.unbound ? workspace : createElement(FixtureCommandBinding, {
@@ -70,10 +72,10 @@ export async function mountIntakeWorkspace(wire = FIXTURE_INTAKE_VALIDATED, opti
     return element;
   };
   const step = async (name: string) => {
-    const tab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(node => node.textContent === name);
+    const tab = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Intake steps"] button')].find(node => node.textContent?.endsWith(name));
     assert.ok(tab, `Missing step ${name}`);
-    await flush(() => tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })));
-    assert.equal(tab.getAttribute("aria-selected"), "true");
+    await flush(() => tab.click());
+    assert.equal(tab.closest("li")?.getAttribute("aria-current"), "step");
     return tab;
   };
   const tick = async (label: string) => {
@@ -89,5 +91,5 @@ export async function mountIntakeWorkspace(wire = FIXTURE_INTAKE_VALIDATED, opti
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
   };
-  return { host, button, step, tick, type, calls, bodies, readUrls, render, get enqueued() { return enqueued; } };
+  return { host, button, step, tick, type, calls, bodies, readUrls, render, get enqueued() { return enqueued; }, get closed() { return closed; } };
 }

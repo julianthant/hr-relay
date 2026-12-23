@@ -85,13 +85,10 @@ export function RunPanelSkeleton() {
 }
 
 export function IntakeSkeleton() {
-  return <LoadingRegion label="Loading intake session" className="flex min-h-0 flex-1 flex-col">
-    <div className="flex min-h-11 shrink-0 items-center gap-6 border-b border-ui-stroke px-[var(--ds-space-loose)]">{["Columns", "Rows", "Start"].map(label => <span key={label} className="text-control">{label}</span>)}</div>
-    <div className="flex flex-col gap-[var(--ds-space-loose)] p-[var(--ds-space-loose)]">
-      <Field label="Header row" className="w-full max-w-xl"><Skeleton className="h-9" /></Field>
-      <Table label="Columns loading" layout="fixed"><THead><TR><TH className="w-1/4">Field</TH><TH className="w-1/3">Column</TH><TH>In the file</TH></TR></THead>
-        <TBody>{Array.from({ length: 5 }, (_, row) => <TR key={row}><TD><SkeletonText className="w-36 text-body" /></TD><TD><Skeleton className="h-9 w-full" /></TD><TD><SkeletonText className="w-40 text-body" /></TD></TR>)}</TBody>
-      </Table>
-    </div>
+  return <LoadingRegion label="Loading intake session" className="launch-sections">
+    <Field label="Header row" className="w-full max-w-xl"><Skeleton className="h-9" /></Field>
+    <Table label="Columns loading" layout="fixed"><THead><TR><TH className="w-1/4">Field</TH><TH className="w-1/3">Column</TH><TH>In the file</TH></TR></THead>
+      <TBody>{Array.from({ length: 5 }, (_, row) => <TR key={row}><TD><SkeletonText className="w-36 text-body" /></TD><TD><Skeleton className="h-9 w-full" /></TD><TD><SkeletonText className="w-40 text-body" /></TD></TR>)}</TBody>
+    </Table>
   </LoadingRegion>;
 }

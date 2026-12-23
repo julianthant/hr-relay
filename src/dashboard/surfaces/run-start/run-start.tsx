@@ -1,15 +1,14 @@
 import { useContext, useRef, type Ref } from "react";
-import { Check } from "lucide-react";
 import type { WorkflowStartWire } from "../../../models/dashboard/bootstrap.js";
 import type { InputRunSurface, UploadRunSurface } from "../../../models/workflow/ingress.js";
 import type { EnqueuePolicy, IconName } from "../../../models/workflow/presentation.js";
 import type { WorkflowModuleRole } from "../../../workflow-kit/validation/module-role.js";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
-import { BareButton, Button, Dialog, DialogBody, DialogContent, DialogFooter, EmptyState } from "../../ds/ui.js";
-import { dsFocus, dsIcon } from "../../ds/theme/tokens.js";
+import { Button, Dialog, DialogBody, DialogContent, DialogFooter, EmptyState } from "../../ds/ui.js";
 import { cn } from "../../lib/class-names.js";
 import "./launch-presentation.css";
 import { RunAssistantContext, useRunDialogReportRef } from "./run-assistant-model.js";
+import { LaunchStageBar } from "./run-launch-layout.js";
 import { useRunStartDialog, type RunStartDialogProps } from "./run-start-dialog-model.js";
 import { RunStartFooter } from "./run-start-footer.js";
 import { RunWorkflowPicker } from "./run-start-picker.js";
@@ -44,19 +43,8 @@ type Lifecycle = DialogState["lifecycle"];
 function StageBar({ lifecycle, path }: { lifecycle: Lifecycle; path: DialogState["gates"]["gates"]["path"] }) {
   const { launchStages, currentStage, sending, send } = lifecycle;
   const activeIndex = launchStages.findIndex(entry => entry.label === currentStage);
-  return <ol aria-label="Run configuration path" className="launch-stagebar">
-    {launchStages.map((stage, index) => {
-      const current = index === activeIndex;
-      return <li key={stage.label} aria-current={current ? "step" : undefined}>
-        <BareButton disabled={index > activeIndex || sending} aria-label={`${stage.number} ${stage.label}`} className={dsFocus} onClick={() => send({ type: "go-to", stage: stage.label, path })}>
-          <span aria-hidden className="launch-stage-marker" data-current={current || undefined} data-completed={index < activeIndex || undefined}>
-            {index < activeIndex ? <Check aria-hidden className={dsIcon.sm} /> : stage.number}
-          </span>
-          <span className={cn("text-body", current ? "font-medium" : "text-ui-secondary")}>{stage.label}</span>
-        </BareButton>
-      </li>;
-    })}
-  </ol>;
+  return <LaunchStageBar label="Run configuration path" current={currentStage} onGo={stage => send({ type: "go-to", stage, path })}
+    stages={launchStages.map(({ label }, index) => ({ label, done: index < activeIndex, locked: index > activeIndex || sending }))} />;
 }
 
 function retrySourceOf({ view, sending, send }: Lifecycle): (() => void) | null {

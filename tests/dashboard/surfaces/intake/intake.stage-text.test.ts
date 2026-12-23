@@ -57,16 +57,16 @@ async function mountWorkspace(session: IntakeSessionWire): Promise<HTMLElement> 
       }),
     }));
   });
-  return host;
+  return document.body;
 }
 
 async function openStage(host: HTMLElement, name: string): Promise<void> {
-  const tab = [...host.querySelectorAll('[role="tab"]')].find((node) => node.textContent === name);
+  const tab = [...host.querySelectorAll('[aria-label="Intake steps"] button')].find((node) => node.textContent?.endsWith(name));
   assert.ok(tab instanceof HTMLButtonElement, `missing ${name} tab`);
   await act(async () => {
-    tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+    tab.click();
   });
-  assert.equal(tab.getAttribute("aria-selected"), "true");
+  assert.equal(tab.closest("li")?.getAttribute("aria-current"), "step");
 }
 
 function withUnresolvedRow(session: IntakeSessionWire): IntakeSessionWire {
@@ -117,7 +117,7 @@ describe("Intake renders each step through the workspace", () => {
       ["1", "Rejected", "", "", "Same person as row 5"],
       ["3", "Rejected", "Employee ID (EID)", "10-4567", "Is not a UCPath EID (must be 10xxxxxx, 8 digits)"],
       ["5", "Rejected", "", "", "Same person as row 1"],
-      ["6", "Rejected", "", "", "Fields disagree"],
+      ["6", "Rejected", "", "", "Invalid input"],
     ]);
   });
 

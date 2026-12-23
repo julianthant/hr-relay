@@ -1,9 +1,29 @@
 import type { ReactNode } from "react";
-import { SegmentedChoice, Switch } from "../../ds/ui.js";
-import { dsFg, dsText } from "../../ds/theme/tokens.js";
+import { Check } from "lucide-react";
+import { BareButton, SegmentedChoice, Switch } from "../../ds/ui.js";
+import { dsFg, dsFocus, dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
 import { cn } from "../../lib/class-names.js";
+
+export function LaunchStageBar<T extends string>({ label, stages, current, onGo }: {
+  label: string; stages: readonly { label: T; done: boolean; locked: boolean }[]; current: T; onGo: (stage: T) => void;
+}) {
+  return <ol aria-label={label} className="launch-stagebar">
+    {stages.map((stage, index) => {
+      const active = stage.label === current;
+      const done = stage.done && !active;
+      return <li key={stage.label} aria-current={active ? "step" : undefined}>
+        <BareButton disabled={stage.locked} aria-label={`${index + 1} ${stage.label}`} className={dsFocus} onClick={() => onGo(stage.label)}>
+          <span aria-hidden className="launch-stage-marker" data-current={active || undefined} data-completed={done || undefined}>
+            {done ? <Check aria-hidden className={dsIcon.sm} /> : index + 1}
+          </span>
+          <span className={cn("text-body", active ? "font-medium" : "text-ui-secondary")}>{stage.label}</span>
+        </BareButton>
+      </li>;
+    })}
+  </ol>;
+}
 
 export function RunChoice<T extends string>({ locked, label, value, options, onChange }: {
   locked: boolean; label: string; value: T; options: readonly { value: T; label: string }[]; onChange: (value: T) => void;
