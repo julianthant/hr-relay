@@ -86,7 +86,7 @@ it("offers a private field and Save in place of ChatGPT without switching the co
   assert.equal(field()?.value, "");
   assert.deepEqual([changes, choices], [[], []]);
   await pick("subscription");
-  assert.equal(field(), null);
+  assert.ok(field() === null);
   assert.match(host.textContent ?? "", /ChatGPT/u);
   assert.deepEqual([changes, choices], [[], []]);
 });
@@ -101,7 +101,7 @@ it("clears the field before the answer arrives and then shows only that a key is
   assert.equal(input.disabled, true);
   assert.deepEqual(changes, [{ action: "save", key }]);
   await act(async () => reply.resolve(USING_KEY));
-  assert.equal(field(), null);
+  assert.ok(field() === null);
   assert.match(host.textContent ?? "", /Saved/u);
   assert.deepEqual(buttons(), ["Replace", "Remove"]);
   assert.equal(document.documentElement.outerHTML.includes(key), false);
@@ -137,7 +137,7 @@ it.each([
 it("replaces a saved key, or keeps it after Cancel", async () => {
   const { changes } = await mount(USING_KEY, async () => USING_KEY);
   await press("Replace");
-  assert.equal(document.activeElement, field());
+  assert.ok(document.activeElement === field());
   assert.equal(field()?.value, "");
   await press("Cancel");
   assert.deepEqual(buttons(), ["Replace", "Remove"]);
