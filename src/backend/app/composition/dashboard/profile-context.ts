@@ -8,7 +8,7 @@ import { ConfigSchema } from "../../../../models/config/schema.js";
 import { runtimeProfiles, DashboardFrontendModeSchema } from "../../../../models/config/define-runtime-isolation.js";
 import { assertNoMigratedEnvironmentKeys, hostAwareResolutionEnvironment } from "../../../../models/config/secrets.js";
 import { readyPeople } from "../../../../models/profiles/profile.js";
-import { PublicProfileStateSchema, PROFILE_WAIT_CODES, type PublicProfileState } from "../../../../models/profiles/public-profile.js";
+import { PublicProfileStateSchema, PROFILE_UNREPORTED_REFUSALS, PROFILE_WAIT_CODES, type PublicProfileState } from "../../../../models/profiles/public-profile.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import { appendEmergencyFault } from "../../../logs/emergency-faults.js";
 import { serializeTokenedErrorCauses } from "../../../../models/failures/error-origins.js";
@@ -102,7 +102,7 @@ function profileFailures({ machine, clock, repoRoot }: Environment) {
   const appVersion = PackageVersionSchema.parse(JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"))).version;
   const debugEvents = { emit(input: unknown) {
     const failure = z.object({ code: z.string(), reason: z.string(), method: z.string().optional(), route: z.string().optional() }).parse(input);
-    if (PROFILE_WAIT_CODES.has(failure.code)) return;
+    if (PROFILE_UNREPORTED_REFUSALS.has(failure.code)) return;
     appendEmergencyFault({ stateRoot: machine.stateRoot, build: appVersion, code: failure.code, area: "profile-request",
       reason: failure.reason, now: clock.now() });
   } };

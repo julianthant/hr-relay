@@ -14,7 +14,7 @@ import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validati
 import type { JsonValue } from "../../../rules/validation/canonical-json.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
-import { FingerprintSchema, PositiveIntSchema } from "../../../rules/identity/ids.js";
+import { FingerprintSchema, NodeIdSchema, PositiveIntSchema } from "../../../rules/identity/ids.js";
 import { deriveIdempotencyKeyDigest, IdempotencyKeySchema, type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { delegationEvidenceOutput } from "../../../models/run/result.js";
@@ -26,19 +26,20 @@ import type { TransactionRuntimeNode, WriteBindingRepositories, WriteCommitInput
 export const WriteCommitInputRebuildFailureSchema = z.strictObject({
   category: z.enum(["missing-evidence", "schema-failure", "key-drift"]),
   evidenceDigest: FingerprintSchema,
+  unprovedGate: NodeIdSchema.optional(),
 });
 
 export class WriteCommitInputRebuildError extends Error {
   readonly failure: WriteCommitInputRebuildFailure;
 
-  constructor(category: WriteCommitInputRebuildFailure["category"], detail: string, cause?: unknown) {
+  constructor(category: WriteCommitInputRebuildFailure["category"], detail: string, cause?: unknown, unprovedGate?: string) {
     const evidenceDigest = FingerprintSchema.parse(sha256Hex(
       `hrauto:write-input-rebuild-failure:v1\0${category}\0${detail}`,
     ));
     super(`commit-input re-derivation refused (${category}; evidence ${evidenceDigest.slice(0, 12)}…)`,
       cause === undefined ? undefined : { cause });
     this.name = "WriteCommitInputRebuildError";
-    this.failure = WriteCommitInputRebuildFailureSchema.parse({ category, evidenceDigest });
+    this.failure = WriteCommitInputRebuildFailureSchema.parse({ category, evidenceDigest, ...(unprovedGate === undefined ? {} : { unprovedGate }) });
   }
 }
 
@@ -79,9 +80,8 @@ function matchesRunConfirmation(
     && consent.writeIntentId === occurrence.writeIntentId && consent.evidenceDigest === occurrence.evidenceDigest;
 }
 
-type RebuildRepositories = WriteBindingRepositories & {
+type RebuildRepositories = Omit<WriteBindingRepositories, "timelineEvents"> & Partial<Pick<WriteBindingRepositories, "timelineEvents">> & {
   readonly dependencies?: Pick<AuthorityRepositories["dependencies"], "evidence" | "cancellationOutcome">;
-  readonly timelineEvents?: Pick<AuthorityRepositories["timelineEvents"], "page">;
 };
 
 function originalAttemptForRebuild(descriptor: AnyWorkflowDescriptor, run: RunRecord, intent: WriteIntentRecord, originalAttempt: boolean): OriginalAttempt | undefined {
@@ -104,7 +104,7 @@ export function rebuildCommitInput(
 ): unknown {
   try {
     const attempt = originalAttemptForRebuild(descriptor, run, intent, originalAttempt);
-    const scope = rebuildScope(repositories, descriptor, node, { run, attempt, arm });
+    const scope = rebuildScope(repositories, descriptor, node, { run, intent, attempt, arm });
     const commitInput: unknown = node.commit.uses.input.parse(node.commit.bind(scope));
     const policy = node.commit.uses.writeSafety.idempotency;
     const deriveKey = (rule: typeof policy.key) =>
@@ -134,7 +134,7 @@ export function rebuildCommitInput(
 
 export function rebuildPrepareInput(repositories: RebuildRepositories, descriptor: AnyWorkflowDescriptor, node: TransactionRuntimeNode,
   { run, intent }: { run: RunRecord; intent: OriginalAttempt }): unknown {
-  const scope = rebuildScope(repositories, descriptor, node, { run, attempt: intent, arm: "recovery-probe" });
+  const scope = rebuildScope(repositories, descriptor, node, { run, intent, attempt: intent, arm: "recovery-probe" });
   return node.prepare.uses.input.parse(node.prepare.bind(scope));
 }
 
@@ -142,14 +142,14 @@ function rebuildScope(
   repositories: RebuildRepositories,
   descriptor: AnyWorkflowDescriptor,
   node: TransactionRuntimeNode,
-  { run, attempt, arm }: { run: RunRecord; attempt: OriginalAttempt | undefined; arm: WriteResolutionArm },
+  { run, intent, attempt, arm }: { run: RunRecord; intent: WriteIntentRecord; attempt: OriginalAttempt | undefined; arm: WriteResolutionArm },
 ): RuntimeScope {
   const input = JsonValueSchema.parse(descriptor.canonicalInput.parse(run.input.parsed.value));
   const nodesById = new Map(descriptorRuntimeNodes(descriptor).map(candidate => [String(candidate.id), candidate]));
 
   let recorded: AttemptHistory | undefined;
   const history = (original: OriginalAttempt) => recorded ??= readAttemptHistory(repositories, run, original);
-  const context = { repositories, descriptor, node, run, nodesById, input, attempt, arm, history };
+  const context = { repositories, descriptor, node, run, nodesById, input, intent, attempt, arm, history };
   const outputs: Record<string, JsonValue> = {};
   for (const dependency of node.dependsOn) {
     const value = dependencyOutput(context, String(dependency), false);
@@ -172,6 +172,7 @@ interface RebuildContext {
   run: RunRecord;
   nodesById: ReadonlyMap<string, RuntimeFlowNode>;
   input: JsonValue;
+  intent: WriteIntentRecord;
   attempt: OriginalAttempt | undefined;
   arm: WriteResolutionArm;
   history: (original: OriginalAttempt) => AttemptHistory;
@@ -320,9 +321,27 @@ function gateOutput(context: RebuildContext, dependency: Extract<RuntimeFlowNode
     return JsonValueSchema.parse(dependency.result.parse(stored.result.value));
   }
 
-  if (dependency.resolvedBy === "operator" && dependency.when !== undefined && originalGraph
+  if (dependency.resolvedBy === "operator" && dependency.when !== undefined
+    && (originalGraph || skippedBeforeFence(context, id))
     && !conditionHolds(context, dependency.when)) return undefined;
-  throw new WriteCommitInputRebuildError("missing-evidence", `gate-result:${id}`);
+  throw new WriteCommitInputRebuildError("missing-evidence", `gate-result:${id}`, undefined, id);
+}
+
+function skippedBeforeFence({ repositories, descriptor, run: { envelope }, intent }: RebuildContext, gateId: string): boolean {
+  if (intent.status !== "parked" || descriptor.contractFingerprint !== envelope.contractFingerprint
+    || intent.runId !== envelope.runId || intent.runAttempt !== envelope.attempt) return false;
+  const execution = `${envelope.traceId}/${gateId}#`;
+  const last = repositories.runStateFacts.list(envelope.runId).filter(({ runId, fact }) => runId === envelope.runId
+    && fact.kind === "step-finished" && fact.attempt === envelope.attempt && fact.execution.startsWith(execution)
+    && Date.parse(fact.at) <= Date.parse(intent.fencedAt)).at(-1)?.fact;
+  return last?.kind === "step-finished" && last.outcome === "skipped" && last.notRunReason === "condition-false"
+    && neverOpened(repositories, envelope, gateId);
+}
+
+function neverOpened(repositories: RebuildRepositories, envelope: RunRecord["envelope"], gateId: string): boolean {
+  const opened = repositories.timelineEvents?.page({ runId: envelope.runId, after: 0, limit: 1000, spanTypes: ["gate.opened"] });
+  return opened !== undefined && opened.length < 1000 && !opened.some(({ payload }) => payload.kind === "span" && payload.event.t === "gate.opened"
+    && String(payload.event.gate) === gateId && payload.event.attempt === envelope.attempt);
 }
 
 function requirePreFenceEvidence(context: RebuildContext, writtenAt: string) {

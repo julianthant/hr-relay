@@ -1,6 +1,8 @@
 import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/storage/source-closure.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
 import { createRunRecordServiceTestWorld } from "../../../support/helpers/backend/run-record-service-world.js";
 import { attemptingOwnedWrite } from "../../../support/helpers/backend/worker-lifetime-world.js";
@@ -9,7 +11,8 @@ import { reconcileStartupCrash, StartupCrashRecoveryRefusedError } from "../../.
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { requireLifecycleApplied, resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { deriveIdempotencyKeyDigest, deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-safety.js";
-import { WRITE_ATTEMPT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { assertLogoutResourcesClosed, assertShutdownResourcesClosed } from "../../../../src/backend/storage/maintenance/profile-custody.js";
+import { ABSENCE_1, ABSENCE_2, WRITE_ATTEMPT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { writeFenceFixtureInput } from "../../../support/helpers/write-fence-fixture.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
@@ -227,6 +230,31 @@ it("ends a run whose attempt was settled as safe to retry without claiming a sav
   assert.equal(failure?.code, "RUN_INTERRUPTED_BY_CRASH");
   assert.equal(failure.writeState, "not-attempted");
   assert.deepEqual(f.database.authority.writeIntents.get(intent.writeIntentId), settled);
+});
+
+it("lets Relay close after an ended run whose automatic check proved the save absent, only with that stored proof", async () => {
+  const f = await world.interruptedFixture();
+  const { writeIntentId, currentAttemptId, idempotencyKeyDigest, generation, version, fencedAt } = await firstSave(f);
+  const now = f.clock.now().toISOString();
+  const evidence = [ABSENCE_1, ABSENCE_2].map(absence => ({ ...absence, idempotencyKeyDigest, observedAt: fencedAt }));
+  f.database.authority.writeIntents.settleRetryable({ writeIntentId, generation, expectedVersion: version, now,
+    settlement: { state: "safe-to-retry", writeIntentId, generation, decidedAt: now, evidence } });
+  const read = () => f.database.custody.readProfileResourceCustody();
+  assert.throws(() => assertShutdownResourcesClosed(read()), /profile-shutdown-custody-unproved/u);
+  reconcileStartupCrash({ ...f, lifecycle: f.service });
+  assert.doesNotThrow(() => assertShutdownResourcesClosed(read()));
+  assert.throws(() => assertLogoutResourcesClosed(read()), /credential-maintenance-custody-unproved/u);
+
+  using raw = new DatabaseSync(join(f.root, "state.db"));
+  const guard = raw.prepare("SELECT sql FROM sqlite_schema WHERE name = 'write_attempts_immutable'").get();
+  assert.ok(typeof guard?.sql === "string");
+  raw.exec("BEGIN; DROP TRIGGER write_attempts_immutable");
+  assert.equal(raw.prepare("UPDATE write_attempts SET payload_json = json_set(payload_json, '$.outcome.settlement.evidence[0].queryDigest', ?) WHERE id = ?")
+    .run("0".repeat(64), currentAttemptId).changes, 1);
+  raw.exec(guard.sql);
+  raw.exec("COMMIT");
+  assert.equal(read().provedAbsentWriteAttempts, undefined);
+  assert.throws(() => assertShutdownResourcesClosed(read()), /profile-shutdown-custody-unproved/u);
 });
 
 it("refuses other unfinished write states and rolls back all cleanup", async () => {

@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { ERROR_CATALOG } from '../../../models/failures/error-catalog.js';
 import { useReportRetryFocus } from '../shared/report-retry-focus-model.js';
 import type { QueueStatus } from "../shared/status/status-model.js";
 import type { LogStep } from '../run-detail/logs/log-feed-model.js';
@@ -13,7 +14,7 @@ export type ActivityRunRecord = Readonly<{
 }>;
 
 export type ActivityDrilldownData =
-  | Readonly<{ state: "unavailable"; reason: string }>
+  | Readonly<{ state: "unavailable"; reason: string; outsideResult?: true }>
   | Readonly<{ state: "loaded"; total: number; totalMatches: number; rows: readonly ActivityRunRecord[];
       run?: ActivityRunRecord; start: number; workflowLabel?: string }>;
 
@@ -170,7 +171,9 @@ export function activityDrilldown(records: readonly ActivityRunRecord[], selecti
   });
   const sort = selection.sort;
   if (sort) matches.sort((a, b) => compareRuns(a, b, sort));
-  if (!Number.isInteger(selection.page) || selection.page < 0 || selection.page > Math.max(0, Math.ceil(matches.length / ACTIVITY_RUN_PAGE_SIZE) - 1)) return { state: 'unavailable' as const, reason: 'This page is unavailable. Return to Analytics and choose a total.' };
+  if (!Number.isInteger(selection.page) || selection.page < 0 || selection.page > Math.max(0, Math.ceil(matches.length / ACTIVITY_RUN_PAGE_SIZE) - 1)) {
+    return { state: 'unavailable' as const, outsideResult: true as const, reason: ERROR_CATALOG.ACTIVITY_POPULATION_PAGE_UNAVAILABLE.text };
+  }
   const run = selection.run ? matches.find(row => row.id === selection.run) : undefined;
   if (selection.run && !run) return { state: 'unavailable' as const, reason: 'This run is not part of the selected Analytics result.' };
   const start = selection.page * ACTIVITY_RUN_PAGE_SIZE;

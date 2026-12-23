@@ -498,7 +498,19 @@ escalation policy, then observes owned child exits. Failure to observe exit is a
 Run recovery follows an observed child exit once the worker's shared-browser tabs are proved
 closed, even if log reconciliation fails. A tab closure failure holds the worker's runs and leases.
 Either failure still refuses custody. On uncertain dashboard shutdown, Relay reports the named refusal
-and exits nonzero. Each surviving worker keeps its inherited listener until it exits.
+and exits nonzero. Each reported cause includes an allowlisted reason or the first checked source
+location when available. Slow authority transactions in the development boot output include the duration
+and the invocation result in the existing `phase` field. A failed invocation can include an error after
+the database committed. Each surviving worker keeps its inherited listener until it exits.
+The dashboard and each worker keep running when the reader of their standard output or error closes.
+Two errors are ignored: the closed-pipe error (`EPIPE`), and `EIO` on an output that is a terminal. Any
+other output error ends the process as an uncaught exception. Debug events still reach the debug log.
+Closing the terminal window sends `SIGHUP`, which stops Relay as Ctrl+C does.
+A second signal does not shorten the stop.
+On macOS and Linux, neither signal ends a browser that Relay opened for a workflow or a command.
+Relay closes each browser during its own stop.
+A browser also ends when the backend ends.
+Windows is not covered: a workflow's browser gets no process group of its own there, and Relay registers no `SIGHUP` handler.
 Each quiet check and closure check reads the profile's resource custody twice and refuses a
 change between the two. The store hands back the same reading while its database is unchanged:
 no commit from this or another connection, no open write transaction and no run deletion
@@ -517,14 +529,21 @@ pause on every nonterminal run except parked UNKNOWN writes. Active callbacks, i
 submit, settle before claim release and worker drainage. Queued, gate and delegation holds retain
 their exact state. Shutdown closure proves stopped resources and unchanged browser and credential
 membership while retaining paused runs and their exact parked write intents. A run ended by Mark as failed
-keeps its parked intent, and the proof accepts it only with the recorded command. A failed profile
+keeps its parked intent, and the proof accepts it only with the recorded command. A paused run whose
+[Mark as failed ending](write-safety.md#41-parked-write-resolution) is recorded but not complete is accepted with the same proof its next claim requires. An ended run can also keep a
+save proved absent, and the proof accepts it only with the [stored evidence](write-safety.md#4-crash-recovery-and-unknown-refusal). A failed profile
 activation closes the same way. Credential-copy closure requires settled writes and terminal runs;
 logout closure requires settled writes and accepts paused runs. Settings saves cannot advance
 the runtime generation while update or shutdown admission is held. Startup recovery classifies an
 interrupted read as failed with structured failure evidence; an unfinished submit remains parked
 UNKNOWN and is never automatically retried.
 
-Logout holds new-run admission and drains workers, command activity and account resources before
+Only account deletion starts a logout. It first refuses with its busy counts when an unresolved write
+belongs to a run that no worker holds, because stopping work cannot settle it. That refusal holds no
+admission, pauses no run and stops no worker, and the deletion can be tried again. A write whose run a
+worker still holds may settle while the worker stops.
+
+Logout then holds new-run admission and drains workers, command activity and account resources before
 publishing the logout operation or revoking the profile epoch. The drain cancels a claimed run that
 stands alone (no parent, no live children) with Relay's logout reason. It pauses every other live
 run, including claimed members of an operation or delegation, so never-claimed work and run graphs

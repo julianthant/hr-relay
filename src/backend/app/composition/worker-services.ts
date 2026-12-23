@@ -28,6 +28,7 @@ import { createNoteTimelineWriter } from "../../storage/events/note-timeline-wri
 import { createTimeoutDeadlineScheduler } from "../../runtime/scheduling/timeout-deadline-scheduler.js";
 
 import type { WorkerContext } from "./worker-startup.js";
+import { TERMINAL_CLOSE_SIGNALS } from "../host/closed-terminal.js";
 
 export function workerSessionDiagnostics(writer: DebugEventEmitter): NonNullable<Parameters<typeof createRunResourcesFactory>[0]["onDebug"]> {
   return (category, workerId, event) => {
@@ -163,8 +164,8 @@ export function listenForStop({ stopController, workerId, input, custody, databa
     custody.receivedProcessSignal = true;
     stopController.abort(new Error(reason));
   };
-  const onSigint = forwardStop(`worker ${workerId} received SIGINT`);
-  const onSigterm = forwardStop(`worker ${workerId} received SIGTERM`);
+  const signalStops = (["SIGINT", "SIGTERM", ...TERMINAL_CLOSE_SIGNALS] as const)
+    .map(signal => ({ signal, stop: forwardStop(`worker ${workerId} received ${signal}`) }));
   const externalStop = input.stopSignal;
   const onExternalStop = (): void => {
     stopController.abort(externalStop?.reason instanceof Error
@@ -175,12 +176,10 @@ export function listenForStop({ stopController, workerId, input, custody, databa
     if (externalStop.aborted) onExternalStop();
     else externalStop.addEventListener("abort", onExternalStop, { once: true });
   }
-  process.once("SIGINT", onSigint);
-  process.once("SIGTERM", onSigterm);
+  for (const { signal, stop } of signalStops) process.on(signal, stop);
   custody.removeStopListeners = () => {
     if (externalStop !== undefined) externalStop.removeEventListener("abort", onExternalStop);
-    process.removeListener("SIGINT", onSigint);
-    process.removeListener("SIGTERM", onSigterm);
+    for (const { signal, stop } of signalStops) process.removeListener(signal, stop);
   };
   const stillHeld = database.authority.runs.listByWorker(workerId)
     .filter(({ lifecycle }) => lifecycle.state === "claimed"

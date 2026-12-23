@@ -25,7 +25,7 @@ import { RunReplayResultError } from "../run-state-presentation.js";
 
 type RowAuthority = Pick<QueueProjectionReadDeps["authority"], "aggregateMemberRetryAvailable" | "batchMemberRetryAvailable" | "resumeAwaitsRetriedMembers"
   | "delegationWait" | "getFailure" | "getRunBatch" | "listCheckpoints" | "listGateResults" | "readReplayEvent" | "readRunResult" | "listWorkerSlots" | "recordMembers"
-  | "startedByAssistant" | "workerMembers" | "workerStartupPending" | "writeInFlight">;
+  | "startedByAssistant" | "workerMembers" | "workerStartupPending" | "writeInFlight" | "writeUnresolved">;
 
 type QueueRowInput = Readonly<{
   run: RunRecord;
@@ -294,6 +294,11 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
   };
 }
 
+function endedWithUnresolvedWrite({ run, deps }: Pick<QueueRowInput, "run" | "deps">): boolean {
+  return run.lifecycle.state === "terminal" && run.lifecycle.outcome !== "done"
+    && deps.authority.writeUnresolved?.(run.envelope.runId) === true;
+}
+
 function actionsOf({ run, deps }: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds }: PreparedRow) {
   return queueRowActions(descriptor === undefined
     ? { enabled: claim === undefined ? ["rename", "delete", "cancel"] : ["rename", "delete"] }
@@ -306,6 +311,7 @@ function actionsOf({ run, deps }: QueueRowInput, { descriptor, pauseControl, cla
     dryRun: run.envelope.dryRun,
     isChild: run.envelope.parent !== undefined,
     parkedWrite: run.lifecycle.state === "parked-write",
+    unresolvedWrite: endedWithUnresolvedWrite({ run, deps }),
     memberCount: run.envelope.shape === "operation" ? memberChildIds.length : 0,
     isMember: run.envelope.shape === "operation-member",
     named: run.displayName !== undefined,

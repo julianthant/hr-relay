@@ -141,7 +141,7 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, previ
     {stop ? <Square aria-hidden fill="currentColor" /> : <ArrowUp aria-hidden />}
   </InputGroupButton>;
   return <div className="hub-composer-wrap">
-    {error ? <FailureNotice className="hub-composer-error mb-2" sentence={error} whole /> : null}
+    {error ? <FailureNotice className="hub-composer-error mb-2" sentence={error} /> : null}
     <InputGroup aria-label="Message composer" onSubmit={event => { event.preventDefault(); send(); }}>
       <CapturedRows preview={preview} />{files.map(attachment)}
       <label className="hub-sr-only" htmlFor={id}>Message Relay</label>

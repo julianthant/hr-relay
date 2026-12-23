@@ -70,6 +70,8 @@ export const DecisionOptionWireSchema = z.strictObject({
 });
 export type DecisionOptionWire = z.infer<typeof DecisionOptionWireSchema>;
 
+const RunLinkSchema = z.strictObject({ runId: RunIdSchema, day: LocalDateSchema });
+
 export const DecisionAnswerWireSchema = z.strictObject({
   optionId: Text,
   label: Text,
@@ -78,7 +80,7 @@ export const DecisionAnswerWireSchema = z.strictObject({
     z.strictObject({ kind: z.literal("person"), name: Text.optional() }),
     z.strictObject({ kind: z.literal("assistant"), onBehalfOf: z.strictObject({ name: Text.optional() }) }),
   ]),
-  evidence: z.strictObject({ runId: RunIdSchema, day: LocalDateSchema }).optional(),
+  evidence: RunLinkSchema.optional(),
 }).refine(answer => answer.evidence === undefined || answer.actor.kind === "assistant" && answer.optionId === "saved");
 export type DecisionAnswerWire = z.infer<typeof DecisionAnswerWireSchema>;
 
@@ -86,6 +88,7 @@ export const RunDecisionWireSchema = z.strictObject({
   type: RunDecisionTypeSchema,
   title: Text,
   context: Text.optional(),
+  earlierRun: RunLinkSchema.optional(),
   choiceLabel: Text.optional(),
   strip: z.strictObject({ label: Text, value: Text, outcome: Text }).optional(),
   options: z.array(DecisionOptionWireSchema),

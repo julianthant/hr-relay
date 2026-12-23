@@ -151,6 +151,19 @@ for (const outcome of ["refused", "error", "busy", "cancelling", "lost"] as cons
   assert.equal(document.querySelector('[aria-label="Duo security keys"] button[aria-label="Retry"]') === null, true);
 });
 
+it("names the unresolved save when it refuses a deletion", async () => {
+  const { requests } = await mount(async () => Response.json({ state: "refused", code: "PROFILE_DELETION_SAVE_UNRESOLVED",
+    busyCounts: { runs: 1, writes: 1, duo: 0, artifacts: 0, children: 0, commands: 0 } }, { status: 409 }));
+  await act(async () => button("Erase Relay data").click());
+  const dialog = document.querySelector('[role="dialog"]');
+  assert.ok(dialog);
+  await act(async () => button("Erase Relay data", dialog).click());
+  await vi.waitFor(() => assert.equal(document.querySelector('[aria-label="Account"] [role="alert"]')?.textContent,
+    "Your account can't be deleted while a save is unresolved."));
+  assert.equal(button("Reload").disabled, false);
+  assert.equal(requests.length, 1);
+});
+
 it.each([
   { state: "refused", code: "PROFILE_LOGOUT_BLOCKED" },
   { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED" },
