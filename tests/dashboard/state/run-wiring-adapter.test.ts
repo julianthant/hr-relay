@@ -29,7 +29,7 @@ const mount = mountRunWiring();
 const prepareGate = mountedGateHarness(mount);
 
 describe("served Logs wiring", () => {
-  it("keeps child Retry in its log body and locks it to the exact pending or uncertain command", async () => {
+  it("keeps child Retry in the header and locks it to the exact pending or uncertain command", async () => {
     const h = commandBindingFixture();
     let selected: LogSelection = { ...selection(), row: QueueSurfaceWireSchema.parse({ ...selection().row,
       parent: queueParentFixture(OTHER), status: "failed", endedAt: { state: "present", value: AT },
