@@ -44,3 +44,28 @@ for (const viewport of DESKTOP_VIEWPORTS) for (const story of STORIES) {
     await saveStateFrame(page, story, viewport.width);
   });
 }
+
+function reasonsUnderActions(group: Locator) {
+  return group.evaluate(element => {
+    const view = element.getBoundingClientRect();
+    return [...element.querySelectorAll("tbody td:last-child")].flatMap(actions => {
+      const reason = actions.previousElementSibling;
+      if (reason === null) throw new Error("the row has no reason cell");
+      const held = actions.getBoundingClientRect();
+      const text = document.createRange();
+      text.selectNodeContents(reason);
+      const clear = [...text.getClientRects()].every(line => line.right <= held.left);
+      return clear && held.right <= view.right ? [] : [reason.textContent];
+    });
+  });
+}
+
+for (const viewport of DESKTOP_VIEWPORTS) {
+  test(`every rejected row shows its whole reason beside Fix and Exclude at ${viewport.width}`, async ({ mount, page }) => {
+    await page.setViewportSize(viewport);
+    await mount("intake/rows/many");
+    const group = page.getByRole("group", { name: "Rows", exact: true });
+    await expect(group.getByRole("button", { name: "Fix row 2, Full Name as written on the department onboarding roster" })).toBeVisible();
+    expect(await reasonsUnderActions(group), "reasons that run under the row actions").toEqual([]);
+  });
+}

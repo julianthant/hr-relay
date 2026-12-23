@@ -32,6 +32,7 @@ type LineProps = Readonly<{ line: IntakeRowLine; lock: RowsLock; opener: RowDraf
 
 const HELD_ACTIONS = "sticky right-0";
 const FULL_TEXT = "block w-max max-w-56 [overflow-wrap:anywhere]";
+const REASON_TEXT = "block min-w-24 max-w-56 [overflow-wrap:anywhere]";
 
 function RowActions({ line, lock, opener, onStart }: LineProps) {
   const { sourceRow, fix } = line;
@@ -53,7 +54,7 @@ function RowLine({ line, shown, ...actions }: LineProps & Readonly<{ shown: bool
     </TD>
     <TD><span className={FULL_TEXT}>{line.field}</span></TD>
     <TD className="text-[color:var(--ds-fg)]"><span className={FULL_TEXT}>{line.value}</span></TD>
-    <TD><span className={FULL_TEXT}>{line.reason}</span></TD>
+    <TD><span className={REASON_TEXT}>{line.reason}</span></TD>
     <TD className={cn(HELD_ACTIONS, "bg-ui-panel")}><RowActions line={line} {...actions} /></TD>
   </TR>;
 }
