@@ -30,7 +30,6 @@
     "src/backend/storage/sqlite/offline-restore.ts": 3,
     "src/backend/storage/sqlite/profile-local-databases.ts": 2,
     "src/backend/storage/sqlite/readonly-authority-snapshot.ts": 2,
-    "src/backend/storage/sqlite/restore-write-fences.ts": 1,
     "src/backend/storage/sqlite/run-continuation-delegation.ts": 1,
     "src/backend/storage/sqlite/run-continuation.ts": 2,
     "src/backend/storage/sqlite/run-search-index.ts": 5,
