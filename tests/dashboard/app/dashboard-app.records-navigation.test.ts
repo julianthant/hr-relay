@@ -150,6 +150,8 @@ it.each(["references", "records"] as const)("keeps default Records dates after o
   window.history.pushState(null, "", "/");
   const historyLength = window.history.length;
   const monotonic = vi.spyOn(performance, "now").mockReturnValue(0);
+  const wallStart = Date.now();
+  const wall = vi.spyOn(Date, "now").mockImplementation(() => wallStart + performance.now());
   const root = await mountSpreadsheets({ spreadsheetsView }, { ...transport, dailyRecords }, host);
   try {
     if (spreadsheetsView === "references") {
@@ -189,6 +191,7 @@ it.each(["references", "records"] as const)("keeps default Records dates after o
       expect(dailyRecords.mock.lastCall?.[0]).toEqual(defaultQuery);
     }
   } finally {
+    wall.mockRestore();
     monotonic.mockRestore();
     await act(async () => root.unmount());
     host.remove();

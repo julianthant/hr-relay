@@ -6,7 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, it, vi } from "vitest";
 import { z } from "zod";
 import { RequestIdentityRefusedError } from "../../../../../src/backend/runs/commands/refusals.js";
-import { AuthoritySnapshotChangedError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
+import { AuthoritySnapshotChangedError, DashboardReadModelError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
+import { ModelRefusalError } from "../../../../../src/backend/storage/sqlite/read-model/refusal-cause.js";
 import { DashboardClientDisconnectedError } from "../../../../../src/backend/transports/http/http-server.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
 import { PreflightRunnerTimeoutError } from "../../../../../src/models/preflight/preflight.js";
@@ -36,6 +37,21 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
     assert.equal(diagnostics[0]?.stack, "TypeError\n    at src/backend/runs/queries/run-detail.ts:42:7");
     assert.equal(diagnostics[0]?.status, 500);
     assert.equal(/Quillan|Petra|private record/u.test(JSON.stringify(diagnostics)), false);
+  });
+
+  it.each([
+    { label: "timed-out", cause: new DOMException("fictional private record", "TimeoutError"), detail: "TimeoutError" },
+    { label: "refused", cause: new ModelRefusalError({ detail: "body-limit-exceeded" }), detail: "body-limit-exceeded" },
+  ])("names the refusal detail in the log row of a $label run read", async ({ cause, detail }) => {
+    const h = await harness();
+    const logs = { debug: () => faultAuthoritySnapshot(h).debug };
+    h.database.authority.runs.enqueue(personLookupQueuedRun({ runId: UUID_4 }));
+    vi.spyOn(h.projection, "runFold").mockImplementation(() => { throw new DashboardReadModelError(cause); });
+    const response = await h.app.request(`/api/v1/runs/${UUID_4}`);
+    assert.equal(response.status, 503);
+    const rows = logs.debug().flatMap(record => record.payload.kind === "debug" && record.payload.event.reason === "request-cause" ? [record.payload.event] : []);
+    assert.equal(rows.filter(row => row.message?.endsWith(`; ${detail}`)).length, 1);
+    assert.doesNotMatch(JSON.stringify(rows), /fictional private record/u);
   });
 
   it.each(["/api/v1/commands", "/api/v1/commands/bulk"])("returns fixed text for malformed JSON at %s and logs the private cause", async (path) => {

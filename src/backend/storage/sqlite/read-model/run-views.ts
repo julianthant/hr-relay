@@ -35,16 +35,20 @@ export function retainRunView(sources: Pick<LaneReadContext, "start" | "native" 
   const retained: { close(): void }[] = [];
   let loaded: RunView | undefined, factory: Factory | undefined, facts: string | undefined;
   let pending: Promise<void> | undefined;
+  const warm = () => {
+    if (loader === undefined) return;
+    pending ??= loader().then(create => {
+      factory = create;
+    }, (cause: unknown) => {
+      factory = () => { throw new Error("dashboard-run-view-load-failed", { cause }); };
+    }).then(schedule);
+  };
   const view: RunView | undefined = loader === undefined ? undefined : {
     withSnapshot(read, dirty, repin) {
       if (loaded === undefined) {
         if (!needsRun(dirty) && !needsRun(repin)) return read();
         if (factory === undefined) {
-          pending ??= loader().then(create => {
-            factory = create;
-          }, (cause: unknown) => {
-            factory = () => { throw new Error("dashboard-run-view-load-failed", { cause }); };
-          }).then(schedule);
+          warm();
           return false;
         }
         const current = factory({ ...sources, retain: resource => { retained.push(resource); } });
@@ -63,7 +67,7 @@ export function retainRunView(sources: Pick<LaneReadContext, "start" | "native" 
       return loaded.render(input);
     },
   };
-  return { view, close() { for (const resource of retained.reverse()) resource.close(); } };
+  return { view, warm, close() { for (const resource of retained.reverse()) resource.close(); } };
 }
 
 interface RunSource {
