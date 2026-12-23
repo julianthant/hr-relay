@@ -72,7 +72,6 @@ describe("ref data-intake-and-edit-data §5 intake validation", () => {
     assert.equal(second.rejected.length, 0);
 
     const manifest = manifestFrom(second, 2, {
-      // The history is the union of both passes — the event survives the fix.
       rejectionHistory: first.rejected,
       corrections: [{
         sourceRow: 1,

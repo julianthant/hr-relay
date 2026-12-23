@@ -16,7 +16,6 @@ import { workflowPlanning } from "../../../../src/workflow-kit/workflow.js";
 import { personLookupIntake } from "../../../../src/workflows/person-lookup/workflow.js";
 import { personLookupDescriptor } from "../../helpers/registered-workflows.js";
 
-// Use separate session ids for separate flow states; a hidden phase switch would not model the real route.
 export const FIXTURE_INTAKE_IDS = Object.freeze({
   mapping: "7f1c9d20-4b6e-4a51-9c33-0b21d7e5a840",
   validated: "9a34be71-2c08-4d19-88f5-6e0b7c214d95",
@@ -29,7 +28,6 @@ const READ_AT = "2026-08-03T10:02:00.000-07:00";
 const UPLOADED_AT = "2026-08-03T10:01:12.000-07:00";
 const CONFIRMED_AT = "2026-08-03T10:02:40.000-07:00";
 
-/** The whole sheet, header discovery included — row 0 is the export's title. */
 const SHEET_ROWS: readonly (readonly string[])[] = [
   ["Onboarding roster — Cohort 7", "", "", ""],
   ["", "", "", ""],
@@ -59,7 +57,6 @@ const NAME_COLUMN = COLUMNS[1];
 
 const planning = workflowPlanning(personLookupDescriptor);
 
-/** The one binding the operator has confirmed — `name` is left for the grid. */
 const BINDINGS: readonly ColumnBinding[] = [
   ColumnBindingSchema.parse({
     targetFieldId: "emplId",
@@ -149,7 +146,6 @@ export const FIXTURE_INTAKE_MAPPING = sessionWire({
   validated: false,
 });
 
-/** Post-validation: the rejection review over the real pipeline's verdicts. */
 export const FIXTURE_INTAKE_VALIDATED = sessionWire({
   intakeSessionId: FIXTURE_INTAKE_IDS.validated,
   bindings: BINDINGS,
@@ -189,7 +185,6 @@ const FIXTURE_MANIFEST = {
   validRows: VALIDATION.valid,
 };
 
-/** A committed identity and immutable terminal projection for the Manifest tab. */
 export const FIXTURE_INTAKE_MANIFEST = IntakeSessionWireSchema.parse({
   ...FIXTURE_INTAKE_VALIDATED,
   intakeSessionId: FIXTURE_INTAKE_IDS.manifest,
