@@ -81,13 +81,13 @@ export function createMountedRerunWorld(profileFixture?: NonNullable<Parameters<
   }
   type Harness = Awaited<ReturnType<typeof setup>>;
   const { text, button, press, pressOnce, reachChecks, checkbox, field, fill } = rerunControls();
-  async function mount(h: Harness, source: RunRecord | undefined, client: DashboardClient = h.client) {
+  async function mount(h: Harness, source: RunRecord | undefined, client: DashboardClient = h.client, inOneClick = false) {
     const workflows = [h.workflow]; const sourceRef = source === undefined ? undefined : { runId: source.envelope.runId, expectedVersion: source.version };
     function Launcher({ actorId, requestKey, nowIso, bound }: { actorId: string; requestKey: number; nowIso: string; bound: boolean }) {
       const { toast } = useToasts();
       const controller = useRunLaunch(false, "launch-main");
       return createElement("main", { id: "launch-main", tabIndex: -1 },
-        createElement("button", { onClick: () => sourceRef === undefined ? controller.openStart() : controller.openRerun(sourceRef) }, sourceRef === undefined ? "Run workflow" : "Rerun source"),
+        createElement("button", { onClick: () => sourceRef === undefined ? controller.openStart() : controller.openRerun(sourceRef, undefined, inOneClick) }, sourceRef === undefined ? "Run workflow" : "Rerun source"),
         bound ? createElement(FixtureCommandBinding, { actorId, requestKey, nowIso, feedback: outcome => {
           if (outcome.kind === "refused" || outcome.kind === "conflict") toast(runStartRefusalToast(outcome.feedback.text));
         }, children: createElement(RunLaunchHost, { controller, catalog: buildWorkflowCatalog(workflows, servedFixtureSources(workflows)), panelWorkflowId: h.descriptor.id, actorId,

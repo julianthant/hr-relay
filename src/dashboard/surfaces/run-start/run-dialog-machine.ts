@@ -36,7 +36,8 @@ function sourceLoaded(machine: Machine, request: number, snapshot: RerunValuesSn
 
 function submit(machine: Machine, fx: RunDialogEffects, effect: Extract<RunDialogEffect, { kind: "submit" }>): void {
   const { request } = effect;
-  void fx.submit(effect, () => machine.mounted && stillSubmitting(machine.live, request)).then(settled => {
+  const wanted = () => machine.mounted && stillSubmitting(machine.live, request);
+  void fx.submit(effect, wanted, waiting => dispatch(machine, { type: "submit-unanswered", request, waiting })).then(settled => {
     const reply = settled.reply !== undefined && "state" in settled.reply && "commandId" in settled.reply ? settled.reply : undefined;
     machine.outcome = settled;
     try { dispatch(machine, { type: "submit-settled", request, view: commandAttemptView(settled), ...(reply === undefined ? {} : { reply }) }); }

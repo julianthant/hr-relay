@@ -25,6 +25,7 @@ async function lostStart() {
 }
 
 const wanted = () => true;
+const unanswered = () => undefined;
 
 describe("looking up a lost start", () => {
   it("confirms a start that arrives while it looks, through the binding of that moment", async () => {
@@ -38,7 +39,7 @@ describe("looking up a lost start", () => {
         return h.client.startCommandResult(id);
       });
     };
-    const found = await lookUpStart(command, { binding, wanted });
+    const found = await lookUpStart(command, { binding, wanted, unanswered });
     assert.ok(found?.kind === "confirmed");
     assert.equal(found.commandId, command.commandId);
     assert.equal(reads, 3);
@@ -52,7 +53,7 @@ describe("looking up a lost start", () => {
       reads += 1;
       return { state: "unavailable" };
     });
-    assert.equal(await lookUpStart(command, { binding: () => binding, wanted }), undefined);
+    assert.equal(await lookUpStart(command, { binding: () => binding, wanted, unanswered }), undefined);
     assert.equal(reads, READBACK_WAITS_MS.length);
     assert.equal(h.finalCommands.length, 1);
     assert.equal(h.queueRoots.length, 0);
@@ -71,7 +72,7 @@ describe("looking up a lost start", () => {
       if (answer === "unreadable") throw new Error("connection lost");
       return { state: "pending" };
     });
-    const found = await lookUpStart(command, { binding: () => binding, wanted });
+    const found = await lookUpStart(command, { binding: () => binding, wanted, unanswered });
     assert.equal(found?.kind, "confirmed");
     assert.equal(reads, READBACK_WAITS_MS.length + 1);
     assert.equal(h.queueRoots.length, 1);
@@ -84,7 +85,7 @@ describe("looking up a lost start", () => {
       reads += 1;
       return { state: "pending" };
     });
-    assert.equal(await lookUpStart(command, { binding: () => binding, wanted: () => reads < 2 }), undefined);
+    assert.equal(await lookUpStart(command, { binding: () => binding, wanted: () => reads < 2, unanswered }), undefined);
     assert.equal(reads, 2);
   });
 
@@ -96,7 +97,7 @@ describe("looking up a lost start", () => {
       reads += 1;
       return { state: "unavailable" };
     }, "other-operator");
-    const lookup = { wanted: () => looks < 2, binding: () => {
+    const lookup = { unanswered, wanted: () => looks < 2, binding: () => {
       looks += 1;
       return binding;
     } };
@@ -109,7 +110,7 @@ describe("looking up a lost start", () => {
     const { h, command } = await lostStart();
     await h.client.executeCommand(command);
     const other = StartCommandRequestSchema.parse({ ...command, target: { ...command.target, startPlanId: h.ids.uuid() } });
-    await assert.rejects(lookUpStart(other, { binding: () => h.binding, wanted }), /RUN_LAUNCH_RECORD_MISMATCH/u);
+    await assert.rejects(lookUpStart(other, { binding: () => h.binding, wanted, unanswered }), /RUN_LAUNCH_RECORD_MISMATCH/u);
   });
 });
 
@@ -123,7 +124,7 @@ describe("looking for a start that ran before an edited plan", () => {
       if (reads === 3) await h.client.executeCommand(command);
       return h.client.startCommandResult(id);
     });
-    const found = await startedEarlier([command], { binding: () => binding, wanted });
+    const found = await startedEarlier([command], { binding: () => binding, wanted, unanswered });
     assert.equal(found?.commandId, command.commandId);
     assert.equal(reads, 3);
   });
@@ -138,7 +139,7 @@ describe("looking for a start that ran before an edited plan", () => {
       read.push(id);
       return h.client.startCommandResult(id);
     });
-    assert.equal(await startedEarlier([refused, command], { binding: () => binding, wanted }), undefined);
+    assert.equal(await startedEarlier([refused, command], { binding: () => binding, wanted, unanswered }), undefined);
     assert.deepEqual(read, [refused.commandId, command.commandId]);
   });
 });

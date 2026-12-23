@@ -18,6 +18,9 @@ export const sendingExists = (state: RunDialogState) => requests(state).some(sen
 export const stillSubmitting = (state: RunDialogState, request: number) =>
   requests(state).some(entry => entry.kind === "submitting" && entry.request === request);
 
+export const startUnanswered = (state: RunDialogState) =>
+  requests(state).some(entry => entry.kind === "submitting" && entry.unanswered === true);
+
 export function heldFingerprint(state: RunDialogState, fingerprint: string): string {
   return requests(state).find(sending)?.for ?? fingerprint;
 }

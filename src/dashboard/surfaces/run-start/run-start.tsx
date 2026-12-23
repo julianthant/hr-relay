@@ -59,6 +59,13 @@ function StageBar({ lifecycle, path }: { lifecycle: Lifecycle; path: DialogState
   </ol>;
 }
 
+function StatusRow({ unanswered, draftKept }: { unanswered: boolean; draftKept: boolean }) {
+  if (!unanswered && !draftKept) return null;
+  return <p role="status" className="m-0 shrink-0 border-b border-ui-stroke px-5 py-2 text-caption text-ui-muted">
+    {unanswered ? "Relay has not answered yet. Check the Queue before you start this again." : "Draft kept. Your earlier entries are still here."}
+  </p>;
+}
+
 function retrySourceOf({ view, sending, send }: Lifecycle): (() => void) | null {
   return view.source.kind === "rerun" && view.source.load.state === "failed" && view.source.load.retryable && !sending ? () => send({ type: "retry-source" }) : null;
 }
@@ -119,7 +126,7 @@ export function RunStartDialog(props: RunStartDialogProps) {
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <StageBar lifecycle={lifecycle} path={gates.gates.path} />
             {notice !== null && <div className="shrink-0 border-b border-ui-stroke px-5 py-3"><FailureNotice {...notice} /></div>}
-            {notice === null && draftKept && <p role="status" className="m-0 shrink-0 border-b border-ui-stroke px-5 py-2 text-caption text-ui-muted">Draft kept. Your earlier entries are still here.</p>}
+            <StatusRow unanswered={dialogView.unanswered} draftKept={notice === null && draftKept} />
             <RunStartSections
               reportRef={reportRef}
               view={dialogView}

@@ -5,7 +5,7 @@ import { failedCheckSentence, type RunChecksState } from "./run-checks-model.js"
 import type { AuthorityCheck, LaunchGates, RunDialogEvent, RunDialogState } from "./run-dialog-model.js";
 import type { LaunchFinalCommand } from "./run-launch-readback.js";
 import { continueRefusal, startRefusal } from "./run-dialog-refusals.js";
-import { shownRepeatWarning } from "./run-dialog-state.js";
+import { shownRepeatWarning, startUnanswered } from "./run-dialog-state.js";
 import { planRefusalNotice, submittedPreviewEntries, type BrowserMode, type StartPriority } from "./run-start-model.js";
 import type { RunStartInputView } from "./run-start-input.js";
 import type { runStartGates } from "./run-start-gates.js";
@@ -100,7 +100,7 @@ export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerpr
   return {
     ...display, currentStage, onLastStage, ...stages, plan, planRefusal,
     warning: shownRepeatWarning(view, fingerprint) ?? null, expiredPlan: view.shown?.expired ?? false,
-    omissionMismatch: gates.omissionMismatch, primary,
+    omissionMismatch: gates.omissionMismatch, unanswered: startUnanswered(view), primary,
     footer: footerView(hint, onLastStage || stages.showChecks, checks, primary.loading),
   };
 }

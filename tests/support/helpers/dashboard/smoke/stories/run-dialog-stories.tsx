@@ -144,6 +144,9 @@ const ANSWER = {
   conflict: stage("The start answered with a version conflict", planning({
     executeCommand: async input => CommandResultSchema.parse({ ...RUN_DIALOG_CONFLICT, commandId: StartCommandRequestSchema.parse(input).commandId }),
   }), "Start", { then: start }),
+  lost: stage("The answer was lost, Relay not reached yet", planning({
+    executeCommand: async () => { throw new DashboardClientError({ kind: "network", message: "offline", retryable: true }); }, startCommandResult: never,
+  }), "Start", { then: async page => { await start(page); await dialog(page).getByText("Relay has not answered yet").waitFor(); } }),
 } satisfies Record<string, Story>;
 
 type OptionsControl = "priority" | "dry-run" | "browser-mode";

@@ -56,8 +56,8 @@ function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: 
       return launchService.previewWarnings({ workflowId, source: { runId: snapshot.source.runId,
         expectedVersion: snapshot.source.version, intent: "rerun", selectedStepKeys } });
     },
-    submit: async ({ command, plan, earlier }, wanted) => {
-      const lookup: StartLookup = { binding: () => commandBindingRef.current, wanted };
+    submit: async ({ command, plan, earlier }, wanted, unanswered) => {
+      const lookup: StartLookup = { binding: () => commandBindingRef.current, wanted, unanswered };
       const started = earlier === undefined ? undefined : await startedEarlier(earlier, lookup);
       if (started !== undefined) return started;
       const binding = commandBindingRef.current;

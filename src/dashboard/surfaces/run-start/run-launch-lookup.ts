@@ -9,7 +9,7 @@ import { checkedCommandResult } from "../../client/commands/shared-commands.js";
 import type { LaunchFinalCommand } from "./run-launch-readback.js";
 
 type RecordedStart = Extract<StartCommandResultWire, { state: "recorded" }>;
-export type StartLookup = Readonly<{ binding: () => DashboardCommandBinding | undefined; wanted: () => boolean }>;
+export type StartLookup = Readonly<{ binding: () => DashboardCommandBinding | undefined; wanted: () => boolean; unanswered: (waiting: boolean) => void }>;
 
 function recordedOutcome({ request, result }: RecordedStart, command: LaunchFinalCommand): CommandOutcome {
   if (canonicalJsonStringify([request.target, request.payload]) !== canonicalJsonStringify([command.target, command.payload])) throw new Error("RUN_LAUNCH_RECORD_MISMATCH");
@@ -17,7 +17,7 @@ function recordedOutcome({ request, result }: RecordedStart, command: LaunchFina
   return unlandedOutcome(command, reply) ?? { kind: "confirmed", commandId: command.commandId, reply, readback: request };
 }
 
-async function lookUp(command: LaunchFinalCommand, { binding, wanted }: StartLookup, waits: readonly number[]): Promise<CommandOutcome | undefined> {
+async function lookUp(command: LaunchFinalCommand, { binding, wanted, unanswered }: StartLookup, waits: readonly number[]): Promise<CommandOutcome | undefined> {
   const read = async (signal: AbortSignal) => {
     const current = binding();
     if (current === undefined || current.scope.actorId !== command.requestedBy) throw new Error("RUN_LAUNCH_AUTHORITY_UNAVAILABLE");
@@ -27,11 +27,13 @@ async function lookUp(command: LaunchFinalCommand, { binding, wanted }: StartLoo
     const record = await readBack(read, undefined, [waits[look] ?? Math.max(...READBACK_WAITS_MS)]);
     if (record?.state === "recorded") return recordedOutcome(record, command);
     if (record?.state === "unavailable" && look >= waits.length - 1) return undefined;
+    unanswered(true);
   }
   return undefined;
 }
 
 export function lookUpStart(command: LaunchFinalCommand, lookup: StartLookup): Promise<CommandOutcome | undefined> {
+  lookup.unanswered(true);
   return lookUp(command, lookup, READBACK_WAITS_MS);
 }
 
@@ -40,5 +42,6 @@ export async function startedEarlier(commands: readonly LaunchFinalCommand[], lo
     const found = await lookUp(command, lookup, [0]);
     if (found !== undefined && commandAttemptView(found).view === "landed") return found;
   }
+  lookup.unanswered(false);
   return undefined;
 }

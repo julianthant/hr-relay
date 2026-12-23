@@ -21,6 +21,8 @@ const START = "Start dry run";
 const EDITED_START = "Start live run";
 const WAIT = { timeout: 10_000 };
 const MESSAGE = /not confirmed|readback|Replay|previous submission|Run not started/iu;
+const UNANSWERED = "Relay has not answered yet. Check the Queue before you start this again.";
+const says = () => [...document.querySelectorAll('[role="dialog"] [role="status"]')].some(node => node.textContent === UNANSWERED);
 const typed = () => {
   const box = document.querySelector("textarea");
   assert.ok(box);
@@ -38,8 +40,14 @@ async function openWith(h: Harness, client: DashboardClient = h.client) {
   await enter("10812345");
   return replaceBinding;
 }
-const unlocked = () => vi.waitFor(() => assert.equal(button(START).disabled, false), WAIT);
-const closed = () => vi.waitFor(() => assert.equal(drawn(), false), WAIT);
+async function unlocked() {
+  await vi.waitFor(() => assert.equal(button(START).disabled, false), WAIT);
+  assert.equal(text().includes(UNANSWERED), false);
+}
+async function closed() {
+  await vi.waitFor(() => assert.equal(drawn(), false), WAIT);
+  assert.equal(text().includes(UNANSWERED), false);
+}
 
 function counted(h: Harness, read: DashboardClient["startCommandResult"] = (id, signal) => h.client.startCommandResult(id, signal)) {
   const seen = { reads: 0 };
@@ -49,11 +57,12 @@ function counted(h: Harness, read: DashboardClient["startCommandResult"] = (id, 
   };
   return { seen, client: { ...h.client, startCommandResult } };
 }
-async function stillLocked(seen: Readonly<{ reads: number }>, start = START) {
+async function stillLocked(seen: Readonly<{ reads: number }>, start = START, first = "1 Input") {
   const past = seen.reads + READBACK_WAITS_MS.length + 1;
   await vi.waitFor(() => assert.ok(seen.reads >= past), WAIT);
   assert.equal(button(start).disabled, true);
-  assert.equal(button("1 Input").disabled, true);
+  assert.equal(button(first).disabled, true);
+  assert.equal(says(), true);
   assert.equal(button("Close").disabled, false);
   assert.doesNotMatch(text(), MESSAGE);
 }
@@ -306,10 +315,47 @@ describe("a Start that Relay cannot answer for yet", () => {
     assert.equal(h.queueRoots.length, 1);
     assert.doesNotMatch(text(), MESSAGE);
     await press("Run workflow");
+    assert.equal(text().includes(UNANSWERED), false);
     await enter("10812346");
     await press(START);
     await closed();
     assert.equal(h.queueRoots.length, 2);
+  });
+});
+
+describe("a one-click Rerun whose answer is lost", () => {
+  async function lostRerun() {
+    const h = await setup();
+    const source = await h.completeSource(true);
+    const before = h.queueRoots.length;
+    let reachable = false;
+    const { seen, client } = counted(h, async (id, signal) => {
+      if (!reachable) throw new Error("connection lost");
+      return h.client.startCommandResult(id, signal);
+    });
+    h.loseResponse();
+    await mount(h, source, client, true);
+    await vi.waitFor(() => assert.equal(drawn(), true), WAIT);
+    assert.equal(h.finalCommands.length, 1, "the dialog appears only after the start was sent");
+    await stillLocked(seen, START, "1 Steps");
+    return { h, before, reach: () => { reachable = true; } };
+  }
+
+  it("shows its locked dialog, which closes when the start is found", async () => {
+    const { h, before, reach } = await lostRerun();
+    reach();
+    await closed();
+    assert.equal(h.finalCommands.length, 1);
+    assert.equal(h.queueRoots.length, before + 1);
+  });
+
+  it("can be closed while Relay has not answered", async () => {
+    const { h, before } = await lostRerun();
+    await press("Close");
+    assert.equal(drawn(), false);
+    assert.equal(text().includes(UNANSWERED), false);
+    assert.equal(h.finalCommands.length, 1);
+    assert.equal(h.queueRoots.length, before + 1);
   });
 });
 

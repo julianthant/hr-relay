@@ -42,7 +42,7 @@ export type LaunchActivity =
   | { readonly kind: "checking-warnings"; readonly request: number; readonly for: string;
       readonly acknowledgmentAtDispatch?: string }
   | { readonly kind: "submitting"; readonly request: number; readonly for: string; readonly command: LaunchFinalCommand;
-      readonly expiryRequest: StartPlanRequest; readonly plannedCount: number }
+      readonly expiryRequest: StartPlanRequest; readonly plannedCount: number; readonly unanswered?: boolean }
   | { readonly kind: "replanning"; readonly request: number; readonly for: string; readonly planRequest: StartPlanRequest };
 
 export type DetachedRequest = Exclude<LaunchActivity, { kind: "idle" }>;
@@ -86,6 +86,7 @@ export type RunDialogEvent =
   | { type: "start"; gates: LaunchGates; authority: AuthorityCheck; planRequest: () => StartPlanRequest;
       prepare: (plan: StartPlanResponse) => LaunchFinalCommand }
   | { type: "submit-settled"; request: number; view: CommandAttemptView; reply?: CommandResult }
+  | { type: "submit-unanswered"; request: number; waiting: boolean }
   | { type: "submit-threw"; request: number; message: string }
   | { type: "binding-changed"; sameOperator: boolean }
   | { type: "close" };
@@ -108,7 +109,7 @@ export type RunDialogEffects = Readonly<{
   loadSource: (source: RerunLaunchSource) => Promise<RerunValuesSnapshot>;
   restoreSource: (snapshot: RerunValuesSnapshot) => void;
   requestPlan: (planRequest: StartPlanRequest) => Promise<StartPlanResponse>;
-  submit: (start: Extract<RunDialogEffect, { kind: "submit" }>, wanted: () => boolean) => Promise<CommandOutcome>;
+  submit: (start: Extract<RunDialogEffect, { kind: "submit" }>, wanted: () => boolean, unanswered: (waiting: boolean) => void) => Promise<CommandOutcome>;
   feedback: (outcome: CommandOutcome) => void;
   applied: (workflowId: string, count: number, workerStartup?: RunWorkerStartupFailure, runId?: string) => void;
   closeDialog: () => void;

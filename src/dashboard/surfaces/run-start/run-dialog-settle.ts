@@ -110,6 +110,13 @@ export function submitSettled(state: RunDialogState, event: SubmitSettled, finge
   return settle(state, [event.request, fingerprint], ["submitting"], released => settledSubmit(released, event, owner));
 }
 
+export function submitUnanswered(state: RunDialogState, { request, waiting }: Extract<RunDialogEvent, { type: "submit-unanswered" }>): RunDialogStep {
+  const owner = findOwner(state, request, ["submitting"]);
+  if (owner?.kind !== "submitting" || (owner.unanswered ?? false) === waiting) return { refused: "superseded" };
+  const next = replaceOwner(state, owner, { ...owner, unanswered: waiting });
+  return step(waiting ? cleared(next, ["unattended"]) : next);
+}
+
 export function submitThrew(state: RunDialogState, event: Extract<RunDialogEvent, { type: "submit-threw" }>, fingerprint: string): RunDialogStep {
   return settle(state, [event.request, fingerprint], ["submitting"], released => step({ ...released, problem: event.message }));
 }
