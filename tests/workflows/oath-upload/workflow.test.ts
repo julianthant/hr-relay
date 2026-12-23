@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { InquiryProofSchema, InquiryTargetSchema, inquiryExample, inquiryProofExample, sameInquiry } from "../../../src/models/systems/servicenow/inquiry.js";
 import { SubmitInquiry } from "../../../src/models/systems/servicenow/submit-inquiry.js";
+import { buildApprovedOathSignerInput } from "../../../src/models/workflows/oath-signature/input.js";
+import { EidSchema } from "../../../src/rules/identity/ids.js";
 import { ReadSigners } from "../../../src/models/workflows/oath-upload/read-signers.js";
 import { readSignersTask } from "../../../src/workflows/oath-upload/tasks/read-signers.js";
 import { OcrApprovedSnapshotSchema, ocrSnapshotDigest } from "../../../src/models/ocr/review.js";
@@ -24,6 +26,32 @@ it("requires a released PDF and all signer outcomes before the protected inquiry
   expect(nodes.at(-1)).toMatchObject({ kind: "transaction", commit: { uses: { writeSafety: {
     idempotency: { repeat: "forbidden", recoveryAbsence: { kind: "unprovable" } },
   } } } });
+});
+
+const signed = approvedOathRecord();
+const unreadableDate = approvedOathRecord({ state: "read", raw: "13/45/26", confidence: 1 });
+const unsigned = { ...signed, fields: { ...signed.fields, answers: signed.fields.answers.map(answer =>
+  answer.path === "employeeSigned" && answer.state === "read" ? { ...answer, raw: "no", value: false } : answer) } };
+const secondSigner = { ...signed, recordId: `${"b".repeat(64)}#oath#2`, assertedEid: EidSchema.parse("10000002") };
+
+it("releases signed oaths with their own Employee IDs and a readable or blank date", () => {
+  const refusal = compileWorkflow(registration.definition).descriptor.approvedOcrRecordsRefusal;
+  const blankDate = approvedOathRecord({ state: "absent", reason: "blank" });
+  expect(refusal?.([signed, secondSigner])).toBeUndefined();
+  expect(refusal?.([blankDate, secondSigner])).toBeUndefined();
+  expect(buildApprovedOathSignerInput(OATH_APPROVAL, blankDate).signatureDate).toBeUndefined();
+});
+
+it.each([
+  ["an unreadable date", [secondSigner, unreadableDate]],
+  ["no employee signature", [secondSigner, unsigned]],
+  ["no Employee ID", [secondSigner, { ...signed, assertedEid: null }]],
+  ["a repeated Employee ID", [signed, { ...secondSigner, assertedEid: signed.assertedEid }]],
+  ["no records", []],
+])("refuses to release oaths with %s", (_reason, records) => {
+  const refusal = compileWorkflow(registration.definition).descriptor.approvedOcrRecordsRefusal;
+  expect(unreadableDate.fields.answers).toContainEqual(expect.objectContaining({ path: "signatureDate", state: "unreadable" }));
+  expect(refusal?.(records)).toBe("OATH_RELEASE_INCOMPLETE");
 });
 
 it("holds live upload and delegated signer runs without an attachment reader", () => {
@@ -53,7 +81,6 @@ it("uses the reviewed digest for duplicate prevention and rejects an invalid or 
 });
 
 it.each([
-  ["artifact ID", { id: "00000000-0000-4000-8000-000000000099" }],
   ["SHA256", { sha256: "f".repeat(64) }],
   ["byte count", { bytes: inquiryExample.document.bytes + 1 }],
   ["file name", { fileName: "Another.pdf" }],
@@ -62,10 +89,15 @@ it.each([
   expect(sameInquiry(inquiryExample, proof)).toBe(false);
 });
 
-it.each([
-  ["artifact ID", InquiryTargetSchema.parse({ ...inquiryExample, document: { ...inquiryExample.document, id: randomUUID() } })],
-  ["file name", { ...inquiryExample, fileName: "Another.pdf" }],
-] as const)("refuses retained proof for the same PDF digest with a different %s", (_field, target) => {
+it("proves the same PDF without the artifact ID, which only Relay knows", () => {
+  const uploadedAgain = InquiryTargetSchema.parse({ ...inquiryExample, document: { ...inquiryExample.document, id: randomUUID() } });
+  expect(sameInquiry(uploadedAgain, inquiryProofExample)).toBe(true);
+  expect(InquiryProofSchema.safeParse({ ...inquiryProofExample,
+    attachment: { ...inquiryProofExample.attachment, id: inquiryExample.document.id } }).success).toBe(false);
+});
+
+it("refuses retained proof for the same PDF digest with a different file name", () => {
+  const target = { ...inquiryExample, fileName: "Another.pdf" };
   expect(SubmitInquiry.writeSafety.idempotency.key(target)).toBe(SubmitInquiry.writeSafety.idempotency.key(inquiryExample));
   expect(SubmitInquiry.writeSafety.matchesRetainedProof?.(target, inquiryProofExample)).toBe(false);
 });

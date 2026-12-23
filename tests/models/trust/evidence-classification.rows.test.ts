@@ -166,7 +166,7 @@ it.each([
   ["workflow-result:oath-upload", "proof."],
   ["workflow-result:oath-upload-inquiry", "proof."],
 ])("protects the complete inquiry identity in %s", (scope, prefix) => {
-  for (const path of ["ticketNumber", "attachment.ticketNumber", "attachment.id", "attachment.sha256", "attachment.fileName"]) {
+  for (const path of ["ticketNumber", "attachment.ticketNumber", "attachment.sha256", "attachment.fileName"]) {
     assert.deepEqual(classification(scope, prefix + path), ["sensitive-hr", "drop"]);
   }
   for (const path of ["attachment.bytes", "attachment.mediaType"]) {

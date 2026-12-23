@@ -37,7 +37,8 @@ type MemberEvidence = ReturnType<Fixture["database"]["authority"]["dependencies"
 function foundInquiry(recheck: "found" | "mismatched", saved: InquiryTarget) {
   const ticketNumber = "HRC0000001";
   const sha256 = recheck === "mismatched" ? "1".repeat(64) : saved.document.sha256;
-  return InquiryProofSchema.parse({ ticketNumber, attachment: { ...saved.document, sha256, fileName: saved.fileName, ticketNumber } });
+  const { bytes, mediaType } = saved.document;
+  return InquiryProofSchema.parse({ ticketNumber, attachment: { bytes, mediaType, sha256, fileName: saved.fileName, ticketNumber } });
 }
 
 function approveReview({ canonical }: Fixture, review: Pick<Fixture, "command" | "approval">) {
@@ -121,8 +122,8 @@ async function run(mode: "success" | "lost" | "preview" | "missing" | "wrong" | 
   const verification = mode === "disabled" || mode === "preview" ? {} : { inquiryReceipt: { async readAttachment(ticketNumber: string) {
     if (mode === "missing") return null;
     assert.ok(saved);
-    const document = mode === "wrong" ? { ...saved.document, sha256: "1".repeat(64) } : saved.document;
-    return { ...saved, document, ticketNumber };
+    const { bytes, mediaType, sha256 } = saved.document;
+    return { document: { bytes, mediaType, sha256: mode === "wrong" ? "1".repeat(64) : sha256 }, fileName: saved.fileName, ticketNumber };
   } } };
   const sessions = oathSessions(events, { ...(mode === "skipped" ? { witness: { state: "no-record" as const, emplId: OATH_TARGET.emplId } } : {}), servicenow: () => ({
     system: "servicenow", ...verification,
@@ -243,7 +244,7 @@ it("rejects a prepared live Start command after the receipt reader is withdrawn"
     const planner = createStartPlanService({ authority: database, authorityRead: database, descriptors: { resolve: f.resolve },
       workbooks, clock, ids: { uuid: randomUUID }, planTtlMs: 600_000, plannedBy: "local-operator", ocrProviderAvailable: () => true,
       configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId,
-      inquiryReceipt: { async readAttachment() { return { ...inquiryExample, ticketNumber: "HRC0000001" }; } } });
+      inquiryReceipt: { async readAttachment() { return null; } } });
     const plan = planner.plan({ workflowId: root.descriptor.id, dryRun: false, selectedStepKeys: root.descriptor.timeline.map(step => step.key),
       submissions: [{ ...inquiryExample, readingId: OCR_INPUT_EXAMPLE.readingId, roster: null, reading: { kind: "subscription" } }],
       workbookReferences: [{ entry: 1, libraryId: roster.libraryId, sheetId: "people", expectedVersion: workbooks.read(roster.libraryId).version }] });

@@ -103,7 +103,8 @@ function fakeInquiry() {
     events.push("receipt");
     assert.equal(ticket, ticketNumber);
     assert.ok(submitted);
-    return { ...submitted, ticketNumber };
+    const { bytes, mediaType, sha256 } = submitted.document;
+    return { document: { bytes, mediaType, sha256 }, fileName: submitted.fileName, ticketNumber };
   } };
   const driver: ServicenowDriver = {
     system: "servicenow", inquiryReceipt,
@@ -254,7 +255,8 @@ it("files one verified inquiry for the original PDF after both approved signers 
   const [intent] = intents;
   assert.ok(intent?.status === "committed");
   expect(authority.runResults.get(id)?.result.value).toEqual({
-    disposition: "committed", proof: { ticketNumber, attachment: { ...document, fileName, ticketNumber } },
+    disposition: "committed", proof: { ticketNumber,
+      attachment: { bytes: document.bytes, mediaType: document.mediaType, sha256: document.sha256, fileName, ticketNumber } },
   });
   expect(authority.writeAttempts.listByIntent(intent.writeIntentId)).toMatchObject([{ outcome: { state: "committed" } }]);
   const receipt = createReceiptService({ database: f.database, runReader: f.canonical.lifecycle, descriptors: [f.root.descriptor] }).ensureReceipt(id);
