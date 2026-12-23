@@ -9,6 +9,7 @@ import { PreflightReportWireSchema } from "../preflight/preflight-contract.js";
 import { DuoKeyChangeSchema, DuoKeyIdSchema, DuoKeyNameSchema } from "../config/duo-credential-store.js";
 
 export const PROFILE_WAIT_CODES: ReadonlySet<string> = new Set(["PROFILE_DUO_REENROL_BUSY", "PROFILE_LOGOUT_BLOCKED", "PROFILE_TRANSITION_BLOCKED"]);
+export const PROFILE_UNREPORTED_REFUSALS: ReadonlySet<string> = new Set([...PROFILE_WAIT_CODES, "PROFILE_DELETION_SAVE_UNRESOLVED"]);
 
 export function multiplePeopleRefusal(profiles: readonly ProfileRegistryRow[]) {
   const { length } = readyPeople(profiles);

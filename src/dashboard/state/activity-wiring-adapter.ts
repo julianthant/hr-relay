@@ -1,25 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ActivityPopulationBrowseSchema, type ActivityPopulationSelection } from "../../models/dashboard/activity.js";
-import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../../models/failures/error-catalog.js";
+import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
 import { systemClock } from "../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import type { WorkflowSourcePolicy } from "../app/workflow-sources.js";
-import { DashboardClientError } from "../client/errors.js";
 import type { DashboardClient } from "../client/index.js";
 import type { ActivityBrowse, ActivityDrilldownData } from "../surfaces/activity/activity-drilldown-model.js";
 import type { ActivityViewState } from "../surfaces/activity/activity-view-model.js";
 import type { ActivityDateRange } from "../surfaces/activity/activity-model.js";
 import { projectActivityPopulation } from "./activity-population.js";
-import { projectActivityBrowse, refused } from "./activity-browse.js";
+import { activityFailureText, browseFailure, projectActivityBrowse, refused } from "./activity-browse.js";
 import { rememberRefusal, retainedBrowse, sameBrowseSelection, type BrowseRequest, type SettledBrowse } from "./activity-browse-view-model.js";
 import { useDashboardCommandBinding } from "./client-context-model.js";
 import { keptActivityRanges, subscribeRunData } from "./run-data-changes.js";
 import { SettingsReadSuperseded, useSettingsRead, type SettingsRead, type SettingsReadInvalidation } from "./settings-read-model.js";
 export type ActivityClient = Pick<DashboardClient, "activityPopulation" | "readActivityPopulation" | "exportActivityPopulationCsv" | "dashboardDay" | "runDetail" | "runSection" | "artifactUrl">;
-export function activityFailureText(error: unknown): string {
-  const code = ErrorCatalogCodeSchema.safeParse(error instanceof DashboardClientError ? error.code : undefined);
-  return ERROR_CATALOG[code.success ? code.data : "DASHBOARD_READ_FAILED"].text;
-}
 const unavailableActivityClient = {};
 type ActivityRequest = { client: ActivityClient | undefined; from: string; to: string; enabled: boolean };
 function useActivityRead<Value>(client: ActivityClient | undefined, name: string, invalidation: SettingsReadInvalidation) {
@@ -105,7 +100,7 @@ function useActivityBrowse(range: ActivityRange, browse: ActivityBrowse | null, 
     const fail = (error: unknown) => {
       if (!active || !current() || error instanceof SettingsReadSuperseded) return;
       expirePopulation(client, owner, rangeKey, selection);
-      settle({ state: "unavailable", reason: activityFailureText(error) });
+      settle(browseFailure(error));
     };
     queueMicrotask(() => {
       if (!active || !current()) return;
@@ -122,7 +117,7 @@ function useActivityBrowse(range: ActivityRange, browse: ActivityBrowse | null, 
   }, [base, client, selection, browseInput, browseRequest, sources, browseResource, owner, rangeKey, resource, reset]);
   const retainedRefusal = refusal !== undefined && sameBrowseSelection(refusal.request, browseRequest) ? refusal.result : undefined;
   const currentFailure = useMemo(() => base.state === "loaded" && cachedBrowse.state === "failed"
-    ? { state: "unavailable" as const, reason: activityFailureText(cachedBrowse.error) } : undefined, [base.state, cachedBrowse]);
+    ? browseFailure(cachedBrowse.error) : undefined, [base.state, cachedBrowse]);
   return { browseInput, browseRequest, cachedBrowse, settled, loaded, retainedRefusal, currentFailure };
 }
 type ActivityBrowseState = ReturnType<typeof useActivityBrowse>;

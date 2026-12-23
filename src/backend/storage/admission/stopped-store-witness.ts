@@ -36,7 +36,7 @@ type Store = Readonly<{ control: string; stateRoot: string; binding: ProfileData
 type Source = Parameters<typeof readMetaRow>[0];
 export class StoreWitnessRefused extends Error {
   readonly code = "STORAGE_STOPPED_STORE_WITNESS_REFUSED";
-  constructor(reason: string, cause?: unknown) {
+  constructor(reason: import("./store-witness-reasons.js").StoreWitnessReason, cause?: unknown) {
     super(`stopped-store-witness-${reason}`, { cause });
     this.name = "StoreWitnessRefused";
   }

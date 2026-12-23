@@ -23,10 +23,10 @@ function slowOperationEvents(logs: ReturnType<typeof captureLogs>): DebugEvent[]
     record.payload.kind === "debug" && record.payload.event.reason === "slow-operation" ? [record.payload.event] : []);
 }
 
-function assertSlowOperation(event: DebugEvent | undefined, category: "http" | "worker"): void {
+function assertSlowOperation(event: DebugEvent | undefined, category: "http" | "worker", phase: "settled" | "failed" = "settled"): void {
   assert.ok(event);
   assert.equal(event.category, category);
-  assert.equal(event.phase, "settled");
+  assert.equal(event.phase, phase);
   assert.equal(event.area, "storage");
   assert.equal(event.reason, "slow-operation");
   assert.equal(event.code, "authority-transaction");
@@ -103,7 +103,7 @@ describe("slow storage operations in the debug report", () => {
       }), (error: unknown) => error === unrelated);
       const events = slowOperationEvents(logs);
       assert.equal(events.length, 1, "the same hook still reports a slow transaction that failed for any other reason");
-      assertSlowOperation(events[0], "http");
+      assertSlowOperation(events[0], "http", "failed");
     } finally {
       await context.account.close();
       context.database.close();
@@ -130,7 +130,7 @@ describe("slow storage operations in the debug report", () => {
       }), (error: unknown) => error instanceof Error && error.message === "publication-failed");
       const events = slowOperationEvents(logs);
       assert.equal(events.length, 1);
-      assertSlowOperation(events[0], "http");
+      assertSlowOperation(events[0], "http", "failed");
     } finally {
       await context.account.close();
       context.database.close();

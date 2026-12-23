@@ -85,7 +85,7 @@ const BROWSE = {
   "second-page": drill("The second page of runs", { page: 1 }, 'text=/21–\\d+ of/'),
   "run-open": drill("One run's logs", { workflow: "sample-person-lookup", run: "activity-sample-29" }, 'text="Run input"'),
   "run-missing": drill("A run that is not in the result", { run: "nowhere" }, 'text="This run is not part of the selected Analytics result."'),
-  "page-missing": scene("A page past the last one", { browse: browse({ page: 9 }), story: { ready: 'text="This page is unavailable."' } }),
+  "page-missing": scene("A page past the last one", { browse: browse({ page: 9 }), story: { ready: 'text="This page is unavailable. Return to Analytics and choose a total."' } }),
   reading: scene("A list being read", { browse: browse({}), report: { browsePending: true }, story: { ready: '[aria-label="Loading Analytics runs"]', slowFetch: { region: '[aria-label="Loading Analytics runs"]' } } }),
   "outstanding-status": drill("Outstanding runs show their status", { metric: "outstanding" }, 'text="Status"'),
 } satisfies Record<Browse, Story>;
