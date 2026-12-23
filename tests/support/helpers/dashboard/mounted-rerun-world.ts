@@ -86,8 +86,9 @@ export function createMountedRerunWorld(profileFixture?: NonNullable<Parameters<
     function Launcher({ actorId, requestKey, nowIso, bound }: { actorId: string; requestKey: number; nowIso: string; bound: boolean }) {
       const { toast } = useToasts();
       const controller = useRunLaunch(false, "launch-main");
+      const launch = () => sourceRef === undefined ? controller.openStart() : controller.openRerun(sourceRef, undefined, inOneClick);
       return createElement("main", { id: "launch-main", tabIndex: -1 },
-        createElement("button", { onClick: () => sourceRef === undefined ? controller.openStart() : controller.openRerun(sourceRef, undefined, inOneClick) }, sourceRef === undefined ? "Run workflow" : "Rerun source"),
+        createElement("button", { onClick: launch }, sourceRef === undefined ? "Run workflow" : "Rerun source"),
         bound ? createElement(FixtureCommandBinding, { actorId, requestKey, nowIso, feedback: outcome => {
           if (outcome.kind === "refused" || outcome.kind === "conflict") toast(runStartRefusalToast(outcome.feedback.text));
         }, children: createElement(RunLaunchHost, { controller, catalog: buildWorkflowCatalog(workflows, servedFixtureSources(workflows)), panelWorkflowId: h.descriptor.id, actorId,

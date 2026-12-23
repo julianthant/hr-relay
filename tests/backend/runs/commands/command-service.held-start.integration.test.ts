@@ -30,7 +30,7 @@ it("answers pending for a Start that waits behind another Start of its workflow"
     return runner.run(context);
   } }));
   const first = await reviewed(h, "10873698");
-  const second = await reviewed(h, "10873699");
+  const second = await reviewed(h, "10812346");
   const answer = createStartCommandResultQuery(h.database, REGISTERED, h.service.heldStart);
   holding = true;
   const running = h.service.submit(first);
