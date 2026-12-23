@@ -179,7 +179,8 @@ describe("dashboard launcher", () => {
   it.skipIf(process.platform === "win32")("forwards a closed terminal's SIGHUP once and waits for both children", async () => {
     const { children, signals, done } = await launch();
     children[0].emit("message", { type: "hrauto-dashboard-ready" });
-    signals.emit("SIGHUP"); signals.emit("SIGHUP");
+    signals.emit("SIGHUP");
+    signals.emit("SIGHUP");
     assert.deepEqual(children.map(child => child.kill.mock.calls), [[["SIGHUP"]], [["SIGHUP"]]]);
     children.forEach(child => child.close());
     assert.equal(await done, 0);

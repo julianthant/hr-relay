@@ -378,10 +378,8 @@ it("lets exactly one of two simultaneous starts build and launch while the other
   }
 });
 
-// Two simultaneous starts through one entry, each with no bundle in its folder: a real build writes its output line, so the lines count builds.
 async function coldStarts(entry: (options: RelayStartOptions) => Promise<number>, builds = 1, publishEarlier: (outdir: string, events: string) => void = () => undefined) {
   const root = mkdtempSync(join(tmpdir(), "relay-cold-")), directory = join(root, "launcher"), events = join(root, "events");
-  // Inside the checkout, as dist/backend is, so the bundles resolve packages from its node_modules.
   const outdir = mkdtempSync(join(fileURLToPath(new URL("../../../node_modules/.cache/relay/", import.meta.url)), "relay-cold-"));
   const backend = join(root, "backend.cjs");
   writeFileSync(backend, [
@@ -417,7 +415,6 @@ it("builds and launches once from two simultaneous cold relay.cmd starts", { tim
 
 it("rebuilds an incompatible published launcher under the bind before any start imports it", { timeout: 120_000 }, async () => {
   await coldStarts(options => startRelayFromCheckout(["start"], { ...options, openWindow: async () => undefined }), 1, (outdir, events) => {
-    // A launcher from an earlier source: importing it is recorded beside the launches, and it would answer for the start itself.
     const earlier = `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(events)}, "earlier launcher imported\\n");\nexport const runRelayCommand = async () => 7;\n`;
     const generation = join(outdir, "e".repeat(64));
     mkdirSync(join(generation, "app"), { recursive: true });
@@ -437,7 +434,6 @@ it("imports only the generation the owner names, reopens without launching, and 
     calls.push(`load ${generation}`);
     return { runRelayCommand: async (args, launcher) => { calls.push(`${args.join()} ${launcher.bind === undefined ? "without" : "with"} the bind`); return answers.shift() ?? 0; } } satisfies BundledLauncher;
   } };
-  // The owner is mid-publication: another generation is whole and current, and the one it will name is not there yet.
   mkdirSync(join(outdir, "f".repeat(64)));
   writeFileSync(join(outdir, "f".repeat(64), "relay.js"), "");
   writeFileSync(join(outdir, "current"), "f".repeat(64));
@@ -450,7 +446,6 @@ it("imports only the generation the owner names, reopens without launching, and 
     assert.equal(await loser, 0);
     assert.deepEqual(calls, [`load ${join(outdir, named)}`, "reopen without the bind"], "pinned to the named generation, and reopen only");
 
-    // The owner answers and is then lost before the reopen: the start asks the bind again instead of launching.
     calls.length = 0;
     const retried = startRelayFromCheckout(["start"], options);
     await vi.waitFor(() => { assert.equal(sockets.length, 2); });

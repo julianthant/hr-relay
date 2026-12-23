@@ -1,5 +1,6 @@
 import { DashboardStopSchema } from "../../../models/runtime/dashboard-control.js";
 import type { RunningDashboard, RuntimeShutdownSignals } from "./runtime-composition.js";
+import { TERMINAL_CLOSE_SIGNALS } from "../host/closed-terminal.js";
 
 export class DashboardShutdownCompletedWithErrors extends AggregateError {}
 
@@ -17,6 +18,7 @@ export function processShutdownSignals(stopSignal: AbortSignal | undefined): Run
       };
       process.on("SIGINT", onInterrupt);
       process.on("SIGTERM", onTerminate);
+      for (const signal of TERMINAL_CLOSE_SIGNALS) process.on(signal, onInterrupt);
       process.on("message", onMessage);
       process.on("disconnect", onTerminate);
       stopSignal?.addEventListener("abort", onTerminate);
@@ -25,6 +27,7 @@ export function processShutdownSignals(stopSignal: AbortSignal | undefined): Run
         stopSignal?.removeEventListener("abort", onTerminate);
         process.removeListener("SIGINT", onInterrupt);
         process.removeListener("SIGTERM", onTerminate);
+        for (const signal of TERMINAL_CLOSE_SIGNALS) process.removeListener(signal, onInterrupt);
         process.removeListener("message", onMessage);
         process.removeListener("disconnect", onTerminate);
       };

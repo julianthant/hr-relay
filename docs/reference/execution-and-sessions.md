@@ -503,8 +503,11 @@ location when available. Slow authority transactions in the development boot out
 and the invocation result in the existing `phase` field. A failed invocation can include an error after
 the database committed. Each surviving worker keeps its inherited listener until it exits.
 The dashboard and each worker keep running when the reader of their standard output or error closes.
-Only that closed-pipe error (`EPIPE`) is ignored; any other output error ends the process as an uncaught
-exception. Debug events still reach the debug log.
+Two errors are ignored: the closed-pipe error (`EPIPE`), and `EIO` on an output that is a terminal. Any
+other output error ends the process as an uncaught exception. Debug events still reach the debug log.
+Closing the terminal window sends `SIGHUP`, which stops Relay as Ctrl+C does. A second signal does not
+shorten the stop. A workflow's browser shares the terminal's process group and still ends with it.
+Windows registers no `SIGHUP` handler.
 Each quiet check and closure check reads the profile's resource custody twice and refuses a
 change between the two. The store hands back the same reading while its database is unchanged:
 no commit from this or another connection, no open write transaction and no run deletion

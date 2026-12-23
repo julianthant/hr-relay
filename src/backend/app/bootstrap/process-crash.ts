@@ -5,6 +5,7 @@ import { serializeErrorCauses, serializeTokenedErrorCauses } from "../../../mode
 import { systemClock } from "../../../rules/time/clock.js";
 import { STORE_WITNESS_REASONS } from "../../storage/admission/store-witness-reasons.js";
 import { appendLocalDebug } from "../../storage/events/local-debug-log.js";
+import { ignoreClosedStandardOutputs } from "../host/closed-terminal.js";
 
 const buildRoot = new URL("../../../../", import.meta.url);
 const errorTypes = new Set(["TypeError", "RangeError", "ReferenceError", "SyntaxError", "AggregateError", "Error", "UnknownCause"]);
@@ -113,16 +114,6 @@ export function recordDashboardStopFailure(stateRoot: string, reason: string, er
   appendLocalDebug({ stateRoot, build: processBuild(), now,
     event: { category: "boot", phase: "failed", area: "dashboard-shutdown", reason,
       code: "INTERNAL_FAILURE", ...rejectionDetails(error), pinned: true } });
-}
-
-function ignoreClosedPipe(error: NodeJS.ErrnoException): void {
-  if (error.code !== "EPIPE") throw error;
-}
-
-export function ignoreClosedStandardOutputs(): void {
-  for (const stream of [process.stdout, process.stderr]) {
-    if (!stream.listeners("error").includes(ignoreClosedPipe)) stream.on("error", ignoreClosedPipe);
-  }
 }
 
 export function installProcessCrashHandlers(input: { stateRoot: string; processKind: "dashboard" | "worker"; build?: string }): void {

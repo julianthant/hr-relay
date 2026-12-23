@@ -1,27 +1,45 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { it } from "vitest";
 import { testProcessImport } from "../../../../support/compiled-process.js";
+import { startOwnedChild } from "../../../../support/helpers/owned-child.js";
 import { scaledMs } from "../../../../support/time-scale.js";
 
 const SERVICES_MODULE = new URL("../../../../../src/backend/app/composition/worker-services.ts", import.meta.url).href;
 
-it.skipIf(process.platform === "win32").each(["SIGINT", "SIGHUP"])("asks the worker to stop on %s and survives a second one", signal => {
-  const child = spawnSync(process.execPath, ["--conditions=development", "--import", testProcessImport(), "--input-type=module", "--eval", `
-    import { listenForStop } from ${JSON.stringify(SERVICES_MODULE)};
-    const stopController = new AbortController();
-    const custody = { receivedProcessSignal: false };
-    listenForStop({ stopController, workerId: "synthetic", input: {}, custody,
-      database: { authority: { runs: { listByWorker: () => [] } } } });
-    for (const attempt of [1, 2]) {
-      process.kill(process.pid, ${JSON.stringify(signal)});
-      await new Promise(resolve => setTimeout(resolve, 100));
-    }
-    process.stdout.write(JSON.stringify({ reason: stopController.signal.reason.message, received: custody.receivedProcessSignal }));
-    custody.removeStopListeners();
-  `], { encoding: "utf8", timeout: scaledMs(30_000) });
-  assert.equal(child.error, undefined);
-  assert.equal(child.signal, null);
-  assert.equal(child.status, 0);
-  assert.deepEqual(JSON.parse(child.stdout), { reason: `worker synthetic received ${signal}`, received: true });
+it.skipIf(process.platform === "win32").each(["SIGINT", "SIGHUP"] as const)("asks the worker to stop on %s and survives a second one", async signal => {
+  let output = "";
+  const closure = Promise.withResolvers<{ code: number | null; signal: NodeJS.Signals | null }>();
+  const owned = await startOwnedChild({
+    command: process.execPath, args: ["--conditions=development", "--import", testProcessImport(), "--input-type=module", "--eval", `
+      import { listenForStop } from ${JSON.stringify(SERVICES_MODULE)};
+      const stopController = new AbortController();
+      const custody = { receivedProcessSignal: false };
+      stopController.signal.addEventListener("abort", () => process.stdout.write("asked\\n"));
+      listenForStop({ stopController, workerId: "synthetic", input: {}, custody,
+        database: { authority: { runs: { listByWorker: () => [] } } } });
+      const step = setInterval(() => undefined, 1000);
+      process.stdin.once("data", () => {
+        process.stdout.write(stopController.signal.reason.message + " " + custody.receivedProcessSignal + "\\n");
+        custody.removeStopListeners();
+        clearInterval(step);
+        process.stdin.destroy();
+      });
+      process.stdout.write("listening\\n");
+    `], readyMs: scaledMs(30_000), stopMs: 5_000, expectedExit: 0,
+    async ready(child) {
+      child.stdout.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
+      child.once("close", (code, closedBy) => closure.resolve({ code, signal: closedBy }));
+      await new Promise(resolve => child.stdout.once("data", resolve));
+    },
+  });
+  const pause = () => new Promise(resolve => setTimeout(resolve, scaledMs(100)));
+  try {
+    owned.child.kill(signal);
+    await pause();
+    owned.child.kill(signal);
+    await pause();
+    owned.child.stdin.write("report\n");
+    assert.deepEqual(await closure.promise, { code: 0, signal: null }, output);
+    assert.equal(output, `listening\nasked\nworker synthetic received ${signal} true\n`);
+  } finally { await owned.stop(); }
 });
