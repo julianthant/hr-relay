@@ -112,6 +112,14 @@ it("delegates tab list focus only to an enabled selected tab", async () => {
   assert.match((await focus()).join(" "), /Sections.*cannot be reached/u);
 });
 
+it("walks a native date field's segments and still reports one that holds Tab", async () => {
+  await page.setContent("<style>:focus {outline: 3px solid blue}</style>"
+    + '<input type="date" aria-label="From"><input type="month" aria-label="Month"><button>Run</button>');
+  assert.deepEqual(await focus(), []);
+  await page.getByLabel("From").evaluate(field => field.addEventListener("keydown", event => event.preventDefault()));
+  assert.match((await focus()).join(" "), /Run.*cannot be reached/u);
+});
+
 it("lets the previous focus ring clear before reading unfocused styles", async () => {
   await page.setContent("<button>Run</button>");
   await page.getByRole("button").evaluate(button => {

@@ -16,6 +16,7 @@ const row: DailyRecord = {
 };
 const source = {
   today: query.from, coverage: { firstDay: query.from, lastDay: query.from },
+  workbooks: [workflowId],
   sourceIdentity: "synthetic-profile", generation: 0, personKey: "f".repeat(64), label: () => "Separations",
 };
 
