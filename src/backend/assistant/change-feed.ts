@@ -70,6 +70,11 @@ export function reportHistoryChanges(history: AssistantM1HistoryRepository, chan
 export function reportChainChanges(store: AssistantChainRepository, changed: Changed): AssistantChainRepository {
   return Object.freeze({
     ...store,
+    create(input: Parameters<AssistantChainRepository["create"]>[0]) {
+      const chain = store.create(input);
+      changed(chain.conversationId);
+      return chain;
+    },
     recordProgress(input: Parameters<AssistantChainRepository["recordProgress"]>[0]) {
       const chain = store.recordProgress(input);
       changed(chain.conversationId);
