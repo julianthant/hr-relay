@@ -106,10 +106,11 @@ function rowBelongsTo(props: QueueRowProps, id: string | undefined): boolean {
 export function queueRowPropsEqual(before: QueueRowProps, after: QueueRowProps): boolean {
   const { state: beforeState, handlers: beforeHandlers, ...beforeProps } = before;
   const { state: afterState, handlers: afterHandlers, ...afterProps } = after;
-  const { selectedRunId: beforeSelected, ...beforeView } = beforeState;
-  const { selectedRunId: afterSelected, ...afterView } = afterState;
+  const { selectedRunId: beforeSelected, kept: beforeKept, ...beforeView } = beforeState;
+  const { selectedRunId: afterSelected, kept: afterKept, ...afterView } = afterState;
   if (!shallowEqual(beforeProps, afterProps) || !shallowEqual(beforeHandlers, afterHandlers)
     || !shallowEqual(beforeView, afterView)) return false;
+  if (beforeKept !== afterKept && (after.batch !== undefined || after.surface.surfaceKind === "operation")) return false;
   if (beforeSelected === afterSelected) return true;
   return !rowBelongsTo(after, beforeSelected) && !rowBelongsTo(after, afterSelected);
 }

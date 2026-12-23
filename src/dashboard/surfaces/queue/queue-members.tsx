@@ -157,7 +157,8 @@ function MembersFooter({ surface, group, hidden, canOpenRoster, handlers }: Read
 
 type MemberGroup = Readonly<{ key: string; fold: MembersFold }>;
 
-function memberSelected(line: QueueMemberLine, state: QueueViewState, kept: ReadonlySet<string> | undefined): boolean {
+function memberSelected(line: QueueMemberLine, state: QueueViewState): boolean {
+  const { kept } = state;
   if (kept !== undefined && (line.kind === "record" ? kept.has(line.key) : line.item.attempts.some(attempt => kept.has(String(attempt.runId))))) return true;
   if (line.kind === "record") return state.selectedMember !== undefined && queueMemberKey(state.selectedMember) === line.key;
   return line.item.attempts.some(attempt => String(attempt.runId) === state.selectedRunId);
@@ -169,7 +170,6 @@ export function GroupMemberList({
   members,
   membersOf,
   state,
-  kept,
   handlers,
   workflowLabelOf,
 }: {
@@ -179,14 +179,13 @@ export function GroupMemberList({
   members: readonly QueueSurfaceWire[];
   membersOf?: ReadonlyMap<string, readonly QueueSurfaceWire[]>;
   state: QueueViewState;
-  kept?: ReadonlySet<string>;
   handlers: QueueHandlers;
 }) {
   const ordered = queueMemberLines(surface, members, membersOf);
   const rollup = queueMemberRollup(surface, members, membersOf);
   const batch = "kind" in surface;
   const status = dsStatusOf(surface.status);
-  const shown = shownMembers(ordered, group.fold, status === "running" || status === "cancelling", line => memberSelected(line, state, kept));
+  const shown = shownMembers(ordered, group.fold, status === "running" || status === "cancelling", line => memberSelected(line, state));
   if (group.fold === "folded" && shown.length === 0) return null;
   const title = batch ? "Person Lookup" : queueRowTitle(surface);
   const canOpenRoster = !batch && canViewAllMembers(rollup.total) && handlers.onOpenRoster !== undefined;

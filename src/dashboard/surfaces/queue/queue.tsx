@@ -20,6 +20,7 @@ export interface QueueViewState {
   selectedRunId?: string;
   selectedMember?: QueueMemberSelection;
   openWells: ReadonlySet<string>;
+  kept?: ReadonlySet<string>;
   panelWorkflowId?: string;
   nowIso: string;
 }
@@ -106,7 +107,7 @@ export const QueuePanel = memo(function QueuePanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new selection scrolls; live reorders must not pull the view back
   }, [selectedRunId]);
   const ctx: QueueLineContext = { grouped: displayTop.some(row => "kind" in row), onToggleDone: () => { setDoneOpen(open => !open); },
-    state, kept, handlers, actionsOf, workflowLabelOf, outcomes, itemByRunId, membersOf };
+    state: { ...state, ...(kept === undefined ? {} : { kept }) }, handlers, actionsOf, workflowLabelOf, outcomes, itemByRunId, membersOf };
   const body = (
     <div ref={setScroller} data-queue-scroll className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-3"
       onPointerEnter={() => { setHeld(queuePlaces(bands)); }}

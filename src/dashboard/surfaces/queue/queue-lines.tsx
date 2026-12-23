@@ -14,7 +14,6 @@ export interface QueueLineContext {
   readonly grouped: boolean;
   readonly onToggleDone: () => void;
   readonly state: QueueViewState;
-  readonly kept: ReadonlySet<string> | undefined;
   readonly handlers: QueueHandlers;
   readonly actionsOf: QueueActionsOf;
   readonly workflowLabelOf: (workflowId: string) => string;
@@ -51,9 +50,9 @@ function foldLine(hidden: number, onToggle: () => void) {
 }
 
 function rowLine(surface: Extract<QueueLine, { kind: "row" }>["surface"], ctx: QueueLineContext) {
-  const { state, kept, handlers, actionsOf, workflowLabelOf, outcomes, itemByRunId, membersOf } = ctx;
+  const { state, handlers, actionsOf, workflowLabelOf, outcomes, itemByRunId, membersOf } = ctx;
   if ("kind" in surface) return <MemoQueueRow batch={surface} surface={surface.representative}
-    state={state} kept={kept} handlers={handlers} actionsOf={actionsOf} workflowLabelOf={workflowLabelOf} />;
+    state={state} handlers={handlers} actionsOf={actionsOf} workflowLabelOf={workflowLabelOf} />;
   const item = itemByRunId.get(String(surface.runId));
   if (item === undefined) throw new Error(`queue row lost item ${String(surface.itemId)}`);
   const selectedAttempt = item.attempts.find((attempt) => String(attempt.runId) === state.selectedRunId);
@@ -65,7 +64,6 @@ function rowLine(surface: Extract<QueueLine, { kind: "row" }>["surface"], ctx: Q
     members={membersOf.get(String(visible.runId)) ?? NO_MEMBERS}
     membersOf={membersOf}
     state={state}
-    kept={visible.surfaceKind === "operation" ? kept : undefined}
     handlers={handlers}
     actionsOf={actionsOf}
     workflowLabelOf={workflowLabelOf}

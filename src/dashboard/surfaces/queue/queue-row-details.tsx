@@ -89,7 +89,7 @@ function StatusLine({ row, derived }: { row: QueueRowProps; derived: RowDerived 
 }
 
 export function RowDetails({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
-  const { surface, batch, membersOf, state, kept, handlers, workflowLabelOf } = row;
+  const { surface, batch, membersOf, state, handlers, workflowLabelOf } = row;
   const memberSurface = batch ?? (surface.surfaceKind === "operation" ? surface : undefined);
   return <div className="flex min-w-0 flex-col pl-6">
     <StatusLine row={row} derived={derived} />
@@ -99,7 +99,6 @@ export function RowDetails({ row, derived }: { row: QueueRowProps; derived: RowD
       members={derived.members}
       membersOf={membersOf}
       state={state}
-      kept={kept}
       handlers={handlers}
       workflowLabelOf={workflowLabelOf}
     />}
