@@ -58,7 +58,7 @@ export function retainedUcpathFindings(deps: RunDetailQueryDeps, run: RunRecord,
     || intent.bindingProof.afterPrepareSpanPath !== `${target.traceId}/${target.nodeId}/prepare`;
   const identityMismatch = () =>
     identity.descriptorVersion !== descriptor.version || identity.contractFingerprint !== descriptor.contractFingerprint
-    || Number(identity.claimGeneration) !== Number(run.claimGeneration) || identity.implFingerprint !== taskImplFingerprint(UcpathReadTransactionFindings)
+    || Number(identity.claimGeneration) !== Number(run.claimGeneration)
     || result.probeTaskId !== UcpathReadTransactionFindings.id || result.provenance !== "system-probe" || result.state !== "unknown";
   const mismatched = () => commandMismatch() || runMismatch() || intentMismatch() || identityMismatch();
   if (mismatched()
@@ -71,7 +71,8 @@ export function retainedUcpathFindings(deps: RunDetailQueryDeps, run: RunRecord,
   if (!parsed.success) throw new LogIdentityRefusedError("UCPATH_FINDINGS_PAYLOAD_INVALID");
   const { node } = requireWriteResolutionBinding({ arm: "recovery-probe", descriptor, run, intent, repositories: canonical.database.authority });
   if (node.id !== target.nodeId) throw new LogIdentityRefusedError("UCPATH_FINDINGS_NODE_MISMATCH");
-  return projectUcpathFindings(parsed.data, rebuildCommitInput(canonical.database.authority, descriptor, node, { run, intent }));
+  const detail = projectUcpathFindings(parsed.data, rebuildCommitInput(canonical.database.authority, descriptor, node, { run, intent }));
+  return identity.implFingerprint === taskImplFingerprint(UcpathReadTransactionFindings) ? detail : { state: "unavailable" };
 }
 
 type Check = NonNullable<CommandAuditRecord["parkedWriteCheck"]>;

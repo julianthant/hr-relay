@@ -69,7 +69,8 @@ export function assertStoppedProfileResourcesClosed(facts: Pick<ReturnType<Autho
 
 export function assertCredentialCopyResourcesClosed(facts: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>) {
   assertStoppedProfileResourcesClosed(facts);
-  if (facts.writeIntents.some(intent => intent.status !== "committed" && intent.status !== "observed-present") || facts.pendingArtifacts.length > 0
+  if (facts.unreadableWriteRunIds !== undefined
+    || facts.writeIntents.some(intent => intent.status !== "committed" && intent.status !== "observed-present") || facts.pendingArtifacts.length > 0
     || facts.runs.some(run => run.lifecycle.state !== "terminal")) throw new Error("credential-maintenance-custody-unproved");
 }
 
@@ -100,7 +101,7 @@ export function assertShutdownResourcesClosed(facts: ReturnType<AuthorityDatabas
     && ((run.lifecycle.state === "parked-write" && run.lifecycle.writeIntentId === intent.writeIntentId
       && run.lifecycle.intentGeneration === intent.generation)
       || endedWithProof(facts, run, intent) || endsAtNextClaim(facts, run, intent));
-  if (facts.pendingArtifacts.length > 0 || facts.runs.some(run => runClaim(run) !== undefined
+  if (facts.unreadableWriteRunIds !== undefined || facts.pendingArtifacts.length > 0 || facts.runs.some(run => runClaim(run) !== undefined
     || run.lifecycle.state !== "terminal" && run.pause?.state !== "paused" && run.lifecycle.state !== "parked-write"
     || run.lifecycle.state === "parked-write" && !unresolved.some(intent => owns(run, intent)))
     || unresolved.some(intent => !facts.runs.some(run => owns(run, intent)))) {

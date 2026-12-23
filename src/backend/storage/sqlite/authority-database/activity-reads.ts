@@ -19,6 +19,7 @@ import { runStateFactFromRow } from "../run-state-facts.js";
 import type { createRunSummaries } from "../run-summaries.js";
 import type { ArtifactOutboxStorageRecord } from "../storage-records.js";
 import type { DatabaseSync } from "node:sqlite";
+import { readWriteAudit } from "../write-answer-authority.js";
 import { namedRead } from "../authority-errors.js";
 import { readActivityRuns as readPagedActivityRuns, type ActivityPage, type ActivityPageSources } from "./activity-run-pages.js";
 import { dailyRecordsGroupSql } from "../run-summaries.js";
@@ -139,6 +140,7 @@ function matchingReadBackFailure(
 export function failedReadBackWriteAttempts(
   connection: Pick<ActivityReadConnection, "prepare" | "parseNativeRow" | "readFailure" | "readWriteAttempt" | "readCommand" | "readRunResult">,
   activity: Readonly<{ runs: readonly PredecessorRunRecord[]; writeIntents: readonly WriteIntentRecord[] }>,
+  unreadable: Set<string>,
 ) {
   const runs = new Map(activity.runs.map(run => [run.envelope.runId, run]));
   return activity.writeIntents.flatMap(intent => {
@@ -157,8 +159,12 @@ export function failedReadBackWriteAttempts(
       .map(candidate => connection.parseNativeRow("command_audits", candidate, CommandAuditRecordSchema))
       .find(audit => String(lifecycleCommandId("read-back-failure", audit.request.commandId)) === failure.failureId);
     if (row === undefined) return [];
-    const { intent: authorized } = authenticateParkedWriteRecheck(row.writeResolution, attempt, connection.readCommand(row.request.commandId), row);
-    const { recheck: _recheck, ...before } = authorized;
+    const proof = readWriteAudit(() => authenticateParkedWriteRecheck(row.writeResolution, attempt, connection.readCommand(row.request.commandId), row));
+    if (proof.state === "audit-mismatch") {
+      unreadable.add(intent.runId);
+      return [];
+    }
+    const { recheck: _recheck, ...before } = proof.value.intent;
     if (canonicalJsonStringify({ ...before, version: before.version + 1, updatedAt: lifecycle.endedAt }) !== canonicalJsonStringify(intent)) return [];
     const result = connection.readRunResult(run.envelope.runId);
     if (result === undefined || terminalEvidenceResult(result)?.kind !== "failed-evidence") return [];

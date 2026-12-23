@@ -304,9 +304,11 @@ describe("a damaged Mark as failed audit", () => {
 
     assert.deepEqual(queuedRun(database), paused);
     assert.deepEqual(parkedIntent(database), answer);
+    assert.deepEqual(database.custody.readProfileResourceCustody().unreadableWriteRunIds, [WRITE_FIXTURE_RUN_ID]);
     assert.ok(database.authority.lifecycleJournal.findRunResume(runId));
     const notes = database.authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID).filter(note => note.title === "RUN_WRITE_AUDIT_MISMATCH");
     assert.equal(notes.length, 1);
+    assert.match(notes[0]?.summary ?? "", /needs attention/u);
     assert.deepEqual(notes[0]?.links, [{ kind: "run", runId: WRITE_FIXTURE_RUN_ID }]);
     assert.deepEqual(harness.world.events, events);
   });

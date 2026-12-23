@@ -120,7 +120,8 @@ describe("retained UCPath findings", () => {
   });
   it("hides findings from an older implementation only after verifying the evidence", () => {
     const f = fixture();
-    Object.assign(f.ack.findingsIdentity!, { implFingerprint: "a".repeat(64) });
+    assert.ok(f.ack.findingsIdentity);
+    Object.assign(f.ack.findingsIdentity, { implFingerprint: "a".repeat(64) });
     refuses(() => read(f));
     f.seal();
     assert.deepEqual(read(f), { state: "unavailable" });

@@ -67,22 +67,26 @@ export function recordedFailure(repositories: AuthorityRepositories, run: RunRec
     : { intent, commandId: command.commandId, reason: attempt.outcome.authorityReason };
 }
 
-function readRecordedEnding(repositories: AuthorityRepositories, run: RunRecord) {
+export function readWriteAudit<T>(read: () => T) {
   try {
-    return { state: "read" as const, ending: recordedFailure(repositories, run) };
+    return { state: "read" as const, value: read() };
   } catch (error) {
-    if (error instanceof ParkedWriteAuditMismatchError) return { state: "audit-mismatch" as const };
+    if (error instanceof ParkedWriteAuditMismatchError) return { state: "audit-mismatch" as const, error };
     throw error;
   }
 }
 
-export function recordedEndingWriteAttempts(repositories: AuthorityRepositories, writeIntents: readonly WriteIntentRecord[]): string[] {
+export function recordedEndingWriteAttempts(repositories: AuthorityRepositories, writeIntents: readonly WriteIntentRecord[], unreadable: Set<string>): string[] {
   return writeIntents.flatMap(intent => {
     if (intent.status !== "parked" || intent.recheck === undefined) return [];
     const run = repositories.runs.get(intent.runId);
     if (run === undefined) return [];
-    const proof = readRecordedEnding(repositories, run);
-    return proof.state === "read" && proof.ending?.intent.currentAttemptId === intent.currentAttemptId ? [intent.currentAttemptId] : [];
+    const proof = readWriteAudit(() => recordedFailure(repositories, run));
+    if (proof.state === "audit-mismatch") {
+      unreadable.add(intent.runId);
+      return [];
+    }
+    return proof.value?.intent.currentAttemptId === intent.currentAttemptId ? [intent.currentAttemptId] : [];
   });
 }
 

@@ -4,16 +4,14 @@ import { AuthoritySourceClosureUnprovedError } from "../../storage/source-closur
 import type { RuntimeAdmission } from "../../storage/admission/admission.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { capturedInstantClock, type Clock } from "../../../rules/time/clock.js";
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
 import { deriveStableUuid, lifecycleCommandId } from "../../../rules/identity/identifiers.js";
-import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { ParkedWriteAuditMismatchError } from "../../../rules/write-safety/parked-resolution.js";
 import { CatalogedError } from "../../../models/failures/cataloged-error.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { runClaim, type RunRecord } from "../../../models/run/record.js";
+import { appendRecoveryNotification, type CleanupCode } from "./recovery-notification.js";
 import { hasStartupResume, requireLifecycleApplied, RunRecordService } from "./run-record-service.js";
 
 export class StartupCrashRecoveryRefusedError extends CatalogedError<"STARTUP_CRASH_RECOVERY_REFUSED"> {
@@ -22,21 +20,8 @@ export class StartupCrashRecoveryRefusedError extends CatalogedError<"STARTUP_CR
   }
 }
 
-type CleanupCode = "RUN_CRASH_RESOURCES_RELEASED" | "RUN_STALE_QUEUE_CANCELLED" | "RUN_CRASH_WRITE_UNRESOLVED" | "RUN_CRASH_BEFORE_SAVE" | "RUN_SIGN_IN_HOLD_CANCELLED"
-  | "RUN_STOPPED_WRITE_RECOVERY_UNPROVED";
-
 function parkedCrashCode(lifecycle: Extract<RunRecord["lifecycle"], { state: "parked-write" }>): CleanupCode {
   return lifecycle.message.startsWith("RUN_CRASH_BEFORE_SAVE:") ? "RUN_CRASH_BEFORE_SAVE" : "RUN_CRASH_WRITE_UNRESOLVED";
-}
-
-export function appendRecoveryNotification(repositories: AuthorityRepositories, code: CleanupCode, identity: unknown, { now, runId }: { now: string; runId?: string | undefined }): void {
-  const fingerprint = sha256Hex(canonicalJsonStringify({ code, identity }));
-  if (repositories.notifications.findByDedupe(LOCAL_OPERATOR_ACTOR_ID, fingerprint) !== undefined) return;
-  repositories.notifications.create({ notificationId: lifecycleCommandId("startup-notification", fingerprint),
-    actorId: LOCAL_OPERATOR_ACTOR_ID, dedupeFingerprint: fingerprint, trigger: "storage", channel: "ping", status: "unread",
-    snooze: { state: "not-snoozed" }, title: code, summary: ERROR_CATALOG[code].text,
-    links: runId === undefined ? [{ kind: "storage", diagnosticFingerprint: fingerprint }] : [{ kind: "run", runId }],
-    count: 1, lastSeenAt: now, version: 1, createdAt: now, updatedAt: now });
 }
 
 export function reconcileStoppedLogout(database: AuthorityDatabase, operation: LogoutOperation, lifetime: RuntimeLifetimeLock): void {

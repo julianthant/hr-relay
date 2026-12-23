@@ -186,9 +186,9 @@ export async function drainForLogout(state: DrainDependencies, token: string, bo
 function holdLogoutAdmission(entry: Owned, profileId: string, commandId: string): void {
   const { database } = entry.context!;
   database.withAuthorityTransaction(repositories => {
-    const { runs, writeIntents } = database.custody.readProfileResourceCustody();
+    const { runs, writeIntents, unreadableWriteRunIds } = database.custody.readProfileResourceCustody();
     const claimed = new Set<string>(runs.filter(run => runClaim(run) !== undefined).map(run => run.envelope.runId));
-    if (strandedSaves(writeIntents, claimed) > 0) throw new DrainBusyRefusal(entry.activity!.busyCounts(profileId));
+    if (unreadableWriteRunIds !== undefined || strandedSaves(writeIntents, claimed) > 0) throw new DrainBusyRefusal(entry.activity!.busyCounts(profileId));
     const runtime = repositories.runtimeConfig.get();
     if (runtime === undefined) throw new Error("application-runtime-unavailable");
     repositories.runs.holdAdmission({ commandId, runtimeGeneration: runtime.generation, reason: "logout" });
