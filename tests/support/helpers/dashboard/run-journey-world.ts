@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { act, createElement } from "react";
+import { vi } from "vitest";
 import { DashboardApp } from "../../../../src/dashboard/app/dashboard-app.js";
 import { createDashboardClient, type DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { projectRunLogs, readRunLogs } from "../../../../src/dashboard/state/run-log-adapter.js";
@@ -100,6 +101,10 @@ export function createRunJourneyWorld() {
   Element.prototype.scrollIntoView = () => undefined;
 
   async function open() {
+    vi.stubGlobal("IntersectionObserver", class {
+      observe() {}
+      disconnect() {}
+    });
     const dashboard = await startDashboardJourneyProcess(cleanups);
     const { origin } = dashboard;
     let shown: Readonly<{ client: DashboardClient; runId: string }> | undefined;
@@ -129,6 +134,7 @@ export function createRunJourneyWorld() {
 
   async function cleanup() {
     await screen.dispose();
+    vi.unstubAllGlobals();
     window.sessionStorage.clear();
     for (const step of cleanups.splice(0).reverse()) await step();
   }
