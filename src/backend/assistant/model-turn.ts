@@ -153,7 +153,7 @@ function modelTools(ctx: ActiveTurn, ready: Ready, setup: { sessionParts: Assist
   const context = { signal, references: table, actorId: options.actorId, conversationId, operatorText: masked, screen: ctx.request.screen, assertCurrent: assertAuthority,
     acceptedTurn: acceptance.acceptedTurn, editReads: new Map<string, string>(), ...(selectedRun === undefined ? {} : { selectedRunId: selectedRun.runId }),
     assertRetainedCurrent: () => { assertOwner(); modelCurrent(); if (!options.account.revalidateAuthority(authority)) throw new AssistantModelChangedError(); } };
-  return { tools: { ...ready, ...selection, ctx, sessionParts, assertAuthority, input, textBytes, outcomes, unshown, callIds, unrecovered, startedLinks,
+  return { tools: { ...ready, ...selection, ctx, sessionParts, assertAuthority, authority, input, textBytes, outcomes, unshown, callIds, unrecovered, startedLinks,
     startSession, propose, context, get proposal() { return proposal; } } };
 }
 
@@ -268,7 +268,7 @@ function recordOutput(tools: Tools, call: Call, outcome: { code?: AssistantFailu
 }
 
 function requestInference(tools: Tools, historyFull: HistoryFull) {
-  const { input, assertAuthority, registry } = tools;
+  const { input, assertAuthority, authority, registry } = tools;
   const { options, calls, assertCurrent, selected } = tools.ctx;
   const { slug: model, effort } = selected.preference;
   assertAuthority();
@@ -281,7 +281,7 @@ function requestInference(tools: Tools, historyFull: HistoryFull) {
       if (recordedQuota) assertCurrent();
       else assertAuthority();
     } catch (error) { if (closure(error)) throw error; throw new AssistantInferenceFenceError(error); }
-  });
+  }, authority);
   return { infer, slot, model };
 }
 
