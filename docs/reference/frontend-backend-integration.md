@@ -323,15 +323,23 @@ toasts once. A recorded success still needs exact served readback. A command wit
 whose recorded request differs, stays uncertain.
 
 Read-only `/api/v1/start-commands/:commandId` returns a local-operator Start's journaled request and
-audited result, `pending` while the command has no audit, or `unavailable` when Relay never received
-it. The Start dialog reads it when the answer to Start run or Rerun is lost, and goes on through the
-current client after a backend restart. A recorded start closes the dialog as an answered one does,
-and a recorded refusal shows as an answered refusal does. Otherwise the dialog unlocks with its input
-and shows no message; Start with the same reviewed plan sends the same command ID. The browser keeps
-nothing of a start after the dialog closes or the page reloads. The Queue shows each recorded run.
+audited result, or `pending` while the command has no audit. It returns `unavailable` when Relay has no
+such Start for the local operator: the command never arrived, or it belongs to another operator, another
+command family or a workflow that is no longer registered.
 
-A Start is refused with `replan-required` when its item got another run after the plan was made, so a
-start request that arrives late cannot add a second run.
+The Start dialog reads it when the answer to Start run or Rerun is lost, and goes on through the
+current client after a backend restart. A recorded start closes the dialog as an answered one does, and
+a recorded refusal shows as an answered refusal does. The dialog stays locked, and can be closed, while
+the record is `pending` or cannot be read. It unlocks with its input and without a message only when the
+last read after every wait is `unavailable`. Start with the same reviewed plan then sends the same
+command ID. Before a changed plan for one of the same items is sent, the dialog reads the earlier start
+again: if that start ran, the dialog closes with its result and sends nothing. The browser keeps nothing
+of a start after the dialog closes or the page reloads. The Queue shows each recorded run.
+
+In a workflow that allows one active run per item, a Start is refused with `RUN_START_ITEM_RAN_AGAIN`
+when a run of its item was created after the plan and has ended. An active run of the item refuses the
+Start as before. A start request that arrives late therefore cannot add a second run. Workflows that
+allow parallel runs have no such check.
 
 Read-only `/api/v1/run-commands/:commandId/resume-result` returns a local-operator Resume's target
 and the runs its audit changed, with each run's version before and after, or `unavailable`. Resume

@@ -220,7 +220,7 @@ describe("a Start whose answer is lost", () => {
 });
 
 describe("a Start that Relay cannot answer for yet", () => {
-  it.each(["runs", "is refused"] as const)("stays locked while the start is undecided, and closes when it %s", async result => {
+  async function undecided() {
     const readiness = heldStartReadiness();
     const h = await setup(readiness.create);
     const release = Promise.withResolvers<() => void>();
@@ -233,20 +233,36 @@ describe("a Start that Relay cannot answer for yet", () => {
     await press(START);
     await stillLocked(seen);
     assert.equal(h.queueRoots.length, 0);
-    if (result === "is refused") h.clock.advanceWall(601_000);
-    (await release.promise)();
+    return { h, release: await release.promise };
+  }
+
+  it("stays locked while the start is undecided, and closes when it runs", async () => {
+    const { h, release } = await undecided();
+    release();
     await closed();
     assert.equal(h.finalCommands.length, 1);
-    assert.equal(h.queueRoots.length, result === "runs" ? 1 : 0);
+    assert.equal(h.queueRoots.length, 1);
+  });
+
+  it("stays locked while the start is undecided, and rebuilds the plan when it is refused as expired", async () => {
+    const { h, release } = await undecided();
+    h.clock.advanceWall(601_000);
+    release();
+    await vi.waitFor(() => assert.match(text(), /The plan expired and was rebuilt\. Review it again\./u), WAIT);
+    await unlocked();
+    assert.equal(h.finalCommands.length, 1);
+    assert.equal(h.queueRoots.length, 0);
   });
 
   it("stays locked while no answer can be read, also after an early answer that the start is not known", async () => {
     const h = await setup();
     let reachable = false;
+    let early = true;
     const { seen, client } = counted(h, async (id, signal) => {
       if (reachable) return h.client.startCommandResult(id, signal);
-      if (seen.reads === 1) return { state: "unavailable" };
-      throw new Error("connection lost");
+      if (!early) throw new Error("connection lost");
+      early = false;
+      return { state: "unavailable" };
     });
     await openWith(h, client);
     h.loseResponse();
@@ -344,6 +360,7 @@ describe("an edited plan after an unanswered Start", () => {
 
   it("starts once when Relay still does not know the first start, which is refused when it arrives", async () => {
     const { h, sent } = await unanswered();
+    h.clock.advanceWall(1_000);
     await edit();
     await press(EDITED_START);
     await closed();
