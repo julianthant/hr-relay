@@ -21,8 +21,8 @@ const authorities: Authority[] = [];
 const correction = { type: "correct-intake-row", payload: { sourceRow: 2, field: "emplId", correctedValue: "10456712" } } satisfies IntakeCommand;
 
 afterEach(async () => {
-  await unmountRoot();
   await unmountIntakeWorkspace();
+  await unmountRoot();
   for (const authority of authorities.splice(0)) await authority.close();
 });
 
@@ -50,11 +50,13 @@ function assertReceiptMismatch(session: IntakeSessionWire, receipt: Receipt) {
   assert.deepEqual(outcome.cause.cause, { state: "mismatch", evidence: { session, reply: receipt.result } });
 }
 
-it("releases an audited stale check to Reload and keeps edits locked through a failed read", async () => {
+it("releases an audited stale start to Reload and keeps edits locked through a failed read", async () => {
   const authority = await createIntakeAuthority();
   authorities.push(authority);
   const uploaded = (await authority.upload("Employee ID#,Effective Date,Dept\n10456712,07/01/2026,Housing\n")).session;
-  const firstView = await bind(authority, uploaded, "emplId", 0);
+  const matched = await bind(authority, await bind(authority, uploaded, "emplId", 0), "effectiveDate", 1);
+  const firstView = await send(authority, matched, "validate-intake");
+  assert.ok(firstView.reviewBinding);
   let result: unknown;
   const workspace = await mountIntakeWorkspace(firstView, {
     nowIso: authority.clock.now().toISOString(),
@@ -67,11 +69,14 @@ it("releases an audited stale check to Reload and keeps edits locked through a f
       return authority.app.request(url);
     },
   });
-  const latest = await bind(authority, firstView, "effectiveDate", 1);
-  await flush(() => workspace.button("Check rows").click());
+  await workspace.step("Start");
+  await workspace.tick("I confirm");
+  const latest = await send(authority, firstView, "validate-intake");
+  await flush(() => workspace.button("Start 1 run").click());
   const sent = IntakeCommandRequestSchema.parse(workspace.calls[0]);
-  assert.ok(sent.type === "validate-intake");
+  assert.ok(sent.type === "enqueue-intake-manifest");
   assert.deepEqual(sent.target, { intakeSessionId: firstView.intakeSessionId, expectedVersion: firstView.expectedVersion });
+  assert.deepEqual(sent.payload, { dryRun: false, reviewBinding: firstView.reviewBinding });
   const reply = CommandResultSchema.parse(result);
   assert.ok(reply.state === "conflict");
   assert.equal(reply.currentVersion, latest.expectedVersion);
@@ -84,11 +89,13 @@ it("releases an audited stale check to Reload and keeps edits locked through a f
   const receipt = await receiptAt(authority, receiptUrl);
   assert.deepEqual(receipt, { state: "recorded", request: { ...sent, requestedAt: receipt.request.requestedAt }, result: reply, appliedVersion: null });
   assert.equal(workspace.host.textContent?.includes("Check what happened"), false);
-  assert.equal(workspace.button("Check rows").disabled, true);
+  assert.equal(workspace.button("Start 1 run").disabled, true);
+  await workspace.step("Rows");
+  assert.equal(workspace.button("Check rows again").disabled, true);
   await flush(() => workspace.button("Reload the session").click());
-  assert.equal(workspace.button("Check rows").disabled, true);
+  assert.equal(workspace.button("Check rows again").disabled, true);
   await flush(() => workspace.button("Retry reading the session").click());
-  assert.equal(workspace.button("Check rows").disabled, false);
+  assert.equal(workspace.button("Check rows again").disabled, false);
   assert.deepEqual(workspace.readUrls, [sessionUrl, receiptUrl, sessionUrl, sessionUrl]);
   assert.equal(workspace.calls.length, 1);
   assert.equal(workspace.enqueued, 0);

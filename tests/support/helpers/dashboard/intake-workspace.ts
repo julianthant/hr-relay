@@ -21,21 +21,17 @@ export async function unmountIntakeWorkspace() {
   root = undefined;
   document.body.replaceChildren();
 }
-export async function mountIntakeWorkspace(wire = FIXTURE_INTAKE_VALIDATED, options: {
+type WorkspaceOptions = {
   post?: (request: unknown, count: number) => Promise<Response>;
   read?: (count: number, url: string) => Promise<Response>;
   nowIso?: string;
   unbound?: boolean;
-} = {}) {
-  const container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-  const host = document.body;
+};
+
+function workspaceTransport(wire: typeof FIXTURE_INTAKE_VALIDATED, options: WorkspaceOptions) {
   const calls: unknown[] = [];
   const bodies: string[] = [];
   const readUrls: string[] = [];
-  let enqueued = 0;
-  let closed = 0;
   const client = createDashboardClient({ baseUrl: "http://intake.test", fetchImpl: (url, init) => {
     if (init?.method === "POST") {
       assert.ok(typeof init.body === "string");
@@ -47,25 +43,10 @@ export async function mountIntakeWorkspace(wire = FIXTURE_INTAKE_VALIDATED, opti
     if (options.read !== undefined) return options.read(readUrls.length, url);
     return Promise.resolve(new Response(JSON.stringify(wire), { status: 200, headers: { "content-type": "application/json" } }));
   } });
-  const render = (visible = true, requestKey = 0, binding?: { actorId: string; nowIso: string }) => {
-    const workspace = visible ? createElement(IntakeWorkspace, {
-      workflowLabel: "Synthetic intake",
-      actorId: binding?.actorId ?? "local-operator",
-      supportsDryRun: true,
-      sessionId: wire.intakeSessionId,
-      onClose: () => { closed++; },
-      onEnqueued: () => { enqueued++; },
-    }) : null;
-    const children = options.unbound ? workspace : createElement(FixtureCommandBinding, {
-      actorId: "local-operator",
-      requestKey,
-      ...(options.nowIso === undefined ? {} : { nowIso: options.nowIso }),
-      ...binding,
-      children: workspace,
-    });
-    return flush(() => root?.render(createElement(DashboardClientProvider, { client, children })));
-  };
-  await render();
+  return { client, calls, bodies, readUrls };
+}
+
+function workspaceControls(host: HTMLElement) {
   const button = (text: string) => {
     const element = [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === text);
     assert.ok(element, `Missing ${text}: ${host.textContent}`);
@@ -91,5 +72,40 @@ export async function mountIntakeWorkspace(wire = FIXTURE_INTAKE_VALIDATED, opti
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
   };
-  return { host, button, step, tick, type, calls, bodies, readUrls, render, get enqueued() { return enqueued; }, get closed() { return closed; } };
+  const description = () => {
+    const id = host.querySelector('[role="dialog"]')?.getAttribute("aria-describedby");
+    assert.ok(id, "Missing dialog description");
+    return document.getElementById(id)?.textContent ?? "";
+  };
+  return { button, step, tick, type, description };
+}
+
+export async function mountIntakeWorkspace(wire = FIXTURE_INTAKE_VALIDATED, options: WorkspaceOptions = {}) {
+  const container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  const host = document.body;
+  const { client, ...sent } = workspaceTransport(wire, options);
+  let enqueued = 0;
+  let closed = 0;
+  const render = (visible = true, requestKey = 0, binding?: { actorId: string; nowIso: string }) => {
+    const workspace = visible ? createElement(IntakeWorkspace, {
+      workflowLabel: "Synthetic intake",
+      actorId: binding?.actorId ?? "local-operator",
+      supportsDryRun: true,
+      sessionId: wire.intakeSessionId,
+      onClose: () => { closed++; },
+      onEnqueued: () => { enqueued++; },
+    }) : null;
+    const children = options.unbound ? workspace : createElement(FixtureCommandBinding, {
+      actorId: "local-operator",
+      requestKey,
+      ...(options.nowIso === undefined ? {} : { nowIso: options.nowIso }),
+      ...binding,
+      children: workspace,
+    });
+    return flush(() => root?.render(createElement(DashboardClientProvider, { client, children })));
+  };
+  await render();
+  return { host, ...workspaceControls(host), ...sent, render, get enqueued() { return enqueued; }, get closed() { return closed; } };
 }

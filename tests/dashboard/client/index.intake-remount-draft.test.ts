@@ -4,7 +4,7 @@ import { afterEach, it } from "vitest";
 import { formatTime } from "../../../src/dashboard/lib/date-format.js";
 import { IntakeSessionWireSchema, type IntakeSessionWire } from "../../../src/models/intake/wire.js";
 import { IntakeCommandRequestSchema } from "../../../src/rules/commands/commands.js";
-import { FIXTURE_INTAKE_VALIDATED } from "../../support/fixtures/dashboard/fixture-intake.js";
+import { FIXTURE_INTAKE_MANIFEST, FIXTURE_INTAKE_VALIDATED } from "../../support/fixtures/dashboard/fixture-intake.js";
 import { flush, mountIntakeWorkspace, unmountIntakeWorkspace } from "../../support/helpers/dashboard/intake-workspace.js";
 
 afterEach(unmountIntakeWorkspace);
@@ -119,7 +119,10 @@ it("keeps the retained session and tab focus while retrying a failed reopen read
 });
 
 it("keeps editing and preparation locked below a recovered conflict version after reopening Intake", async () => {
-  const current = FIXTURE_INTAKE_VALIDATED;
+  const { validation } = FIXTURE_INTAKE_VALIDATED;
+  assert.ok(validation.state === "validated");
+  const current = IntakeSessionWireSchema.parse({ ...FIXTURE_INTAKE_VALIDATED, reservedManifestId: FIXTURE_INTAKE_MANIFEST.intakeManifestId,
+    reviewBinding: "a".repeat(64), validation: { ...validation, unresolvedRows: [] } });
   const before = IntakeSessionWireSchema.parse({ ...current, expectedVersion: 2 });
   const sessionUrl = `http://intake.test/api/v1/intake/${before.intakeSessionId}`;
   let served = before;
@@ -127,21 +130,27 @@ it("keeps editing and preparation locked below a recovered conflict version afte
   const h = await mountIntakeWorkspace(before, {
     post: async body => {
       request = IntakeCommandRequestSchema.parse(body);
-      throw new Error("Synthetic lost check reply");
+      throw new Error("Synthetic lost start reply");
     },
     read: async (_count, url) => {
       if (url === sessionUrl) return Response.json(served);
       assert.ok(request);
       assert.equal(url, `${sessionUrl}/commands/${request.commandId}`);
       return Response.json({ state: "recorded", request, appliedVersion: null,
-        result: { state: "conflict", commandId: request.commandId, currentVersion: 3, message: "Synthetic check conflict." } });
+        result: { state: "conflict", commandId: request.commandId, currentVersion: 3, message: "Synthetic start conflict." } });
     },
   });
-  await flush(() => h.button("Check rows again").click());
+  await h.tick("I have read");
+  await h.step("Start");
+  await h.tick("I confirm");
+  await flush(() => h.button("Start 3 runs").click());
   const sent = IntakeCommandRequestSchema.parse(h.calls[0]);
-  assert.ok(sent.type === "validate-intake");
+  assert.ok(sent.type === "enqueue-intake-manifest");
   assert.deepEqual(sent.target, { intakeSessionId: before.intakeSessionId, expectedVersion: 2 });
+  assert.deepEqual(sent.payload, { dryRun: false, reviewBinding: before.reviewBinding });
   await flush(() => h.button("Check what happened").click());
+  assert.equal(h.button("Start 3 runs").disabled, true);
+  await h.step("Rows");
   assert.equal(h.button("Fix").disabled, true);
   served = current;
   await flush(() => h.button("Reload the session").click());

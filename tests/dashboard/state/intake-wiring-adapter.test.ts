@@ -380,7 +380,7 @@ it("uses real intake mapping validation, keeps excluded rows and admits only the
   assert.equal(session().bindings.filter(entry => entry.targetFieldId === binding.targetFieldId).length, 1);
   await issue({ type: "validate-intake" });
   let reviewed = session(); assert.equal(reviewed.validation.state, "validated");
-  assert.ok(intakeReadinessBlockers(reviewed).some(text => text.includes("unresolved")));
+  assert.ok(intakeReadinessBlockers(reviewed).some(text => text === "1 rejected row to fix or exclude"));
   await issue({ type: "exclude-intake-row", payload: { sourceRow: 2, reason: "Reviewed invalid source value" } });
   await issue({ type: "validate-intake" });
   reviewed = session(); assert.equal(reviewed.validation.state, "validated");

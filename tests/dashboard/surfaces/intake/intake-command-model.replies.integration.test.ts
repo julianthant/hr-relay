@@ -148,7 +148,7 @@ describe("Intake keeps keyboard focus on a useful place", () => {
     assert.equal(document.activeElement?.matches("[data-intake-status]"), true);
     await act(async () => { release(); });
     await settle();
-    assert.equal(validate.textContent?.trim(), "Check rows again");
+    assert.equal(buttonIn(host, "Check rows again").disabled, false);
     assert.equal(document.activeElement?.textContent?.trim(), "Check rows again");
   });
 
@@ -206,7 +206,7 @@ describe("Intake keeps keyboard focus on a useful place", () => {
     if (moveFocus) assert.equal(document.activeElement?.getAttribute("aria-label"), "Close");
     else {
       assert.equal(document.activeElement?.matches('[aria-current="step"] button'), true);
-      assert.match(document.activeElement?.textContent ?? "", /^Review/u);
+      assert.match(document.activeElement?.textContent ?? "", /^2Rows$/u);
     }
   });
 });

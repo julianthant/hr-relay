@@ -9,6 +9,7 @@ import type { IntakeStep } from "../../../../../../src/dashboard/surfaces/intake
 import type { RerunStage } from "../../../../../../src/dashboard/surfaces/intake/intake-rerun-model.js";
 import type { IntakeSessionWire } from "../../../../../../src/models/intake/wire.js";
 import { CommandResultSchema, DashboardCommandRequestSchema } from "../../../../../../src/rules/commands/commands.js";
+import { PositiveIntSchema } from "../../../../../../src/rules/identity/ids.js";
 import { RUN_DIALOG_ACTOR, intakeSession, never, runDialogClient } from "../../../../fixtures/dashboard/run-dialog-story-fixtures.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { SceneBinding } from "./scene-binding.js";
@@ -83,7 +84,10 @@ const saving = () => {
     executeCommand: async request => {
       const command = DashboardCommandRequestSchema.parse(request);
       if (command.type === "correct-intake-row") change({ corrections: [...session.corrections, { ...command.payload, correctedAt: VALIDATED.updatedAt }] });
-      if (command.type === "exclude-intake-row") change({ exclusions: [...session.exclusions, { ...command.payload, excludedAt: VALIDATED.updatedAt }] });
+      if (command.type === "exclude-intake-row") {
+        const { sourceRow, reason } = command.payload;
+        change({ exclusions: [...session.exclusions, { sourceRow: PositiveIntSchema.parse(sourceRow), reason, excludedAt: VALIDATED.updatedAt }] });
+      }
       return answer({ state: "applied", affectedTargets: [{ family: "intake", intakeSessionId: session.intakeSessionId }] })(request);
     },
   });
@@ -117,6 +121,7 @@ const ROWS = {
     await page.getByRole("textbox", { name: "Reason" }).fill("Listed twice");
     await press(page, "Exclude");
   } }),
+  unchecked: of(intakeSession("mapping", { reservedManifestId: CLEAN.reservedManifestId }), "Start step before the rows are checked", { then: page => tab(page, "Start") }),
   unreserved: of(intakeSession("mapping", { reservedManifestId: undefined }), "An older session that cannot start runs", { then: page => tab(page, "Start") }),
 };
 

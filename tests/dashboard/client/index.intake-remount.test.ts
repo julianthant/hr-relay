@@ -61,7 +61,7 @@ it.each(["confirmed", "rejected", "failed readback"] as const)(
 
     assert.doesNotMatch(h.host.textContent ?? "", /Waiting for Relay to answer/u);
     assert.equal(document.activeElement === close, true);
-    assert.equal(mapping.getAttribute("aria-selected"), "true");
+    assert.equal(mapping.closest("li")?.getAttribute("aria-current"), "step");
     assert.doesNotMatch(h.host.textContent ?? "", /This step was not sent/u);
     assert.ok(h.readUrls.every(url => !url.includes("/commands/")));
     if (settlement === "failed readback") {
@@ -359,7 +359,7 @@ it.each([[true, false], [false, false], [true, true], [false, true]] as const)("
   }
   const status = () => h.host.querySelector('[data-intake-status] [role="status"]')?.textContent;
   assert.equal(status(), "Could not read the latest session.");
-  assert.match(h.host.textContent ?? "", new RegExp(`(?<!\\d)${checked.rowCount} rows\\b`, "u"));
+  assert.match(h.description(), new RegExp(`(?<!\\d)${checked.rowCount} rows$`, "u"));
   assert.equal(h.button("Check rows").disabled, true);
   const stale = FIXTURE_INTAKE_VALIDATED;
   for (const response of [stale, contradictory, new Error("Synthetic Retry failure"), stale]) {
@@ -367,7 +367,7 @@ it.each([[true, false], [false, false], [true, true], [false, true]] as const)("
     await flush(() => h.button("Retry reading the session").click());
     assert.equal(h.button("Check rows").disabled, true);
     assert.equal(status(), "Could not read the latest session.");
-    assert.match(h.host.textContent ?? "", new RegExp(`(?<!\\d)${checked.rowCount} rows\\b`, "u"));
+    assert.match(h.description(), new RegExp(`(?<!\\d)${checked.rowCount} rows$`, "u"));
   }
   serveReload(stale);
   await h.render(false);
@@ -380,7 +380,7 @@ it.each([[true, false], [false, false], [true, true], [false, true]] as const)("
   await flush(() => h.button("Retry reading the session").click());
   assert.equal(h.button("Check rows").disabled, false);
   assert.equal(status(), "");
-  assert.match(h.host.textContent ?? "", new RegExp(`(?<!\\d)${fresh.rowCount} rows\\b`, "u"));
+  assert.match(h.description(), new RegExp(`(?<!\\d)${fresh.rowCount} rows$`, "u"));
   assert.equal(h.calls.length, 1);
   assert.deepEqual(h.readUrls.slice(4), Array<string>(6).fill(sessionUrl));
 });
@@ -390,7 +390,7 @@ it("accepts same-version correction reads with different fetched overlays", asyn
   await flush(() => check.resolve(Response.json(checked)));
   await flush(() => reopen.resolve(Response.json({ ...checked, rowCount: checked.rowCount + 1, suggestions: [] })));
   assert.equal(h.button("Check rows").disabled, false);
-  assert.match(h.host.textContent ?? "", new RegExp(`(?<!\\d)${checked.rowCount + 1} rows\\b`, "u"));
+  assert.match(h.description(), new RegExp(`(?<!\\d)${checked.rowCount + 1} rows$`, "u"));
   assert.equal(h.readUrls.length, 4);
   assert.equal(h.calls.length, 1);
 });

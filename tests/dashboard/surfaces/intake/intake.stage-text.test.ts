@@ -88,8 +88,8 @@ const IDENTIFIERS = [
 describe("Intake renders each step through the workspace", () => {
   it("names the file, its workflow and its rows in the header", async () => {
     const host = await mountWorkspace(FIXTURE_INTAKE_MANIFEST);
-    assert.equal(host.querySelector("h2")?.textContent, "cohort-7-onboarding.csv");
-    assert.match(host.textContent ?? "", /Fixture workflow · 7 rows/u);
+    assert.equal(host.querySelector("h2")?.textContent, "Spreadsheet intake");
+    assert.match(host.textContent ?? "", /Fixture workflow · cohort-7-onboarding\.csv · 7 rows/u);
   });
 
   it("locks the header row of an enqueued session", async () => {
