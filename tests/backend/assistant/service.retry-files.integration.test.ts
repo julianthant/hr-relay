@@ -147,10 +147,10 @@ it.each(["first run", "step preflight", "single proposal preflight"])("leaves un
   assertScenarioBudget(scenario.name, scenario.budget, await runAssistantScenario(scenario));
 });
 
-it("uses the closed proposal choices for a bare yes with a corrected PDF and waits for fresh approval", async () => {
+it.each([1, 2])("uses the closed proposal choices for %i consecutive PDF corrections and waits for fresh approval", async count => {
   const start = (entry: string) => ({ tool: "propose_workflow_start", args: { workflow: contact.workflow, entries: [entry], dryRun: false } });
   const scenario: AssistantScenario = {
-    name: "Corrected PDF with bare yes", pdfRoster: "saved", budget: { largestRequest: 3000, total: 10000 },
+    name: "Corrected PDF with bare yes", pdfRoster: "saved", budget: { largestRequest: 3000, total: count === 1 ? 10000 : 15000 },
     turns: [{
       message: "File this as Emergency Contact. File to OnBase.", uploads: [pdf("old.pdf", 1)], provider: [start("[[A1.g1]]"), "Ready for review."],
       check(observation) { assert.match(JSON.stringify(reply(observation)), /old\.pdf/u); },
@@ -161,7 +161,14 @@ it("uses the closed proposal choices for a bare yes with a corrected PDF and wai
         assert.match(JSON.stringify(reply(observation)), /Nothing was started\..*new\.pdf.*File to OnBase.*Reply yes to start this run/u);
         assert.doesNotMatch(JSON.stringify(reply(observation)), /old\.pdf/u);
       },
-    }, {
+    }, ...count === 1 ? [] : [{
+      message: "yes", uploads: [pdf("final.pdf", 3)], provider: [start("[[A3.g1]]"), "Ready for review."],
+      check(observation) {
+        assert.equal(observation.proposalStarts, 0);
+        assert.match(JSON.stringify(reply(observation)), /Nothing was started\..*final\.pdf.*File to OnBase.*Reply yes to start this run/u);
+        assert.doesNotMatch(JSON.stringify(reply(observation)), /old\.pdf|new\.pdf/u);
+      },
+    } satisfies ScenarioTurn], {
       message: "yes", provider: [], check(observation) { assert.equal(observation.proposalStarts, 1); },
     }],
   };
