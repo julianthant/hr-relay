@@ -161,7 +161,7 @@ export function createTurnQueue(ctx: ControllerContext) {
     try { result = await client.assistantChangeTurn(operation, signal); }
     catch { return readBackChange(operation, refreshQueue(signal, owner)); }
     await Promise.allSettled([refreshQueue(signal, owner)]);
-    if (result.state === 'refused') throw new Error(ASSISTANT_FAILURES[result.code]);
+    if (result.state === 'refused') throw new CatalogedError(result.code, { disposition: 'refused', retryable: false, wireText: 'catalog' });
   }
   return {
     refreshQueue,
