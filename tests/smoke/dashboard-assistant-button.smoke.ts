@@ -41,6 +41,26 @@ test("the assistant button moves by dragging, stays put after a reload and opens
   expect(await boxOf(page, "#hub-shell-assistant")).toEqual(opensAt);
 });
 
+test("the held assistant button lifts, and does not with reduced motion", async ({ dashboard, page }) => {
+  await dashboard.open();
+  const launcher = page.locator(LAUNCHER);
+  const heldScale = (button: Element) => getComputedStyle(button).scale;
+  const holdAt = async (x: number, y: number) => {
+    await launcher.hover();
+    await page.mouse.down();
+    await page.mouse.move(x, y, { steps: 4 });
+    await expect(launcher).toHaveAttribute("data-held", "true");
+  };
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await holdAt(640, 360);
+  expect(await launcher.evaluate(heldScale)).toBe("none");
+  await page.mouse.up();
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await holdAt(800, 420);
+  await expect.poll(() => launcher.evaluate(heldScale)).toBe("1.06");
+  await page.mouse.up();
+});
+
 test("the assistant button rests above the Sessions console and stays inside a smaller window", async ({ dashboard, page }) => {
   await dashboard.open();
   await page.getByRole("button", { name: "Sessions console", exact: true }).click();

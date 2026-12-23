@@ -1,7 +1,7 @@
 import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent } from "react";
 import { z } from "zod";
 
-const PLACE_KEY = "relay-assistant-button-place";
+const PLACE_KEY = "relay-assistant-button-place:";
 const EDGE = 12;
 const CORNER_REACH = 48;
 const ARROW_STEP = 16;
@@ -13,19 +13,22 @@ const PlaceSchema = z.tuple([ShareSchema, ShareSchema]);
 type Point = readonly [x: number, y: number];
 type Place = z.infer<typeof PlaceSchema> | undefined;
 type Launcher = HTMLElement;
+type Press = Readonly<{ id: number; grip: Point; start: Point; spot: Point; room: Point }>;
 
 const KEY_STEPS: Readonly<Record<string, Point | "corner">> = {
   ArrowLeft: [-ARROW_STEP, 0], ArrowRight: [ARROW_STEP, 0], ArrowUp: [0, -ARROW_STEP], ArrowDown: [0, ARROW_STEP], Home: "corner",
 };
 
-function readPlace(): Place {
-  try { return PlaceSchema.optional().parse(JSON.parse(localStorage.getItem(PLACE_KEY) ?? "null") ?? undefined); } catch { return; }
+function readPlace(profileId: string | undefined): Place {
+  if (profileId === undefined) return;
+  try { return PlaceSchema.optional().parse(JSON.parse(localStorage.getItem(PLACE_KEY + profileId) ?? "null") ?? undefined); } catch { return; }
 }
 
-function savePlace(place: Place): void {
+function savePlace(profileId: string | undefined, place: Place): void {
+  if (profileId === undefined) return;
   try {
-    if (place === undefined) localStorage.removeItem(PLACE_KEY);
-    else localStorage.setItem(PLACE_KEY, JSON.stringify(place));
+    if (place === undefined) localStorage.removeItem(PLACE_KEY + profileId);
+    else localStorage.setItem(PLACE_KEY + profileId, JSON.stringify(place));
   } catch { return; }
 }
 
@@ -41,10 +44,12 @@ function spotOf(launcher: Launcher): Point {
   return [box.left + (box.width - launcher.offsetWidth) / 2, box.top + (box.height - launcher.offsetHeight) / 2];
 }
 
+const roomFor = (launcher: Launcher): Point => [window.innerWidth - launcher.offsetWidth, window.innerHeight - launcher.offsetHeight];
+
 const within = (value: number, most: number) => Math.min(Math.max(value, 0), Math.max(most, 0));
 
-function follow(launcher: Launcher, [x, y]: Point): void {
-  const left = within(x, window.innerWidth - launcher.offsetWidth), top = within(y, window.innerHeight - launcher.offsetHeight);
+function follow(launcher: Launcher, [x, y]: Point, [roomX, roomY]: Point): void {
+  const left = within(x, roomX), top = within(y, roomY);
   Object.assign(launcher.style, { left: "0", top: "0", right: "auto", bottom: "auto", translate: `${String(left)}px ${String(top)}px` });
 }
 
@@ -53,7 +58,8 @@ function placeAt(launcher: Launcher, [x, y]: Point, cornerReach: number): Place 
   const [cornerX, cornerY] = spotOf(launcher);
   if (Math.hypot(x - cornerX, y - cornerY) <= cornerReach) return;
   const share = (at: number, room: number) => room <= 0 ? 0 : within((at - EDGE) / room, 1);
-  return [share(x, window.innerWidth - launcher.offsetWidth - EDGE * 2), share(y, window.innerHeight - launcher.offsetHeight - EDGE * 2)];
+  const [roomX, roomY] = roomFor(launcher);
+  return [share(x, roomX - EDGE * 2), share(y, roomY - EDGE * 2)];
 }
 
 function motionIsOff(): boolean {
@@ -65,6 +71,11 @@ function glideFrom(launcher: Launcher, [fromX, fromY]: Point): Animation | undef
   if (Math.hypot(fromX - x, fromY - y) < 1 || motionIsOff()) return;
   return launcher.animate({ translate: [`${String(fromX - x)}px ${String(fromY - y)}px`, "0px 0px"] },
     { duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)", composite: "add" });
+}
+
+function pressOf(event: PointerEvent<Launcher>): Press {
+  const { currentTarget: launcher, pointerId: id, clientX, clientY } = event, spot = spotOf(launcher);
+  return { id, grip: [clientX - spot[0], clientY - spot[1]], start: [clientX, clientY], spot, room: roomFor(launcher) };
 }
 
 function leavesPress(event: PointerEvent<Launcher>, [x, y]: Point): boolean {
@@ -83,11 +94,11 @@ function placeAfterKey(launcher: Launcher, step: Point | "corner"): Place {
   return placeAt(launcher, [x + step[0], y + step[1]], 1);
 }
 
-export function createLauncherPlace(onHeld: (held: boolean) => void) {
-  let place = readPlace(), glide: Animation | undefined;
-  let press: { readonly id: number; readonly grip: Point; readonly start: Point } | undefined, dragged = false;
+export function createLauncherPlace(profileId: string | undefined, onHeld: (held: boolean) => void) {
+  let place = readPlace(profileId), glide: Animation | undefined;
+  let press: Press | undefined, dragged = false;
   const settle = (launcher: Launcher, next: Place, from: Point) => {
-    if (next !== place) savePlace(next);
+    if (next !== place) savePlace(profileId, next);
     place = next;
     Object.assign(launcher.style, placeStyle(next));
     glide = glideFrom(launcher, from);
@@ -103,18 +114,18 @@ export function createLauncherPlace(onHeld: (held: boolean) => void) {
     style: placeStyle(place),
     onPointerDown(this: void, event: PointerEvent<Launcher>) {
       if (event.button !== 0 || !event.isPrimary) return;
-      const launcher = event.currentTarget, [x, y] = spotOf(launcher);
       dragged = false;
-      press = { id: event.pointerId, grip: [event.clientX - x, event.clientY - y], start: [event.clientX, event.clientY] };
-      if (glide?.playState === "running") follow(launcher, [x, y]);
+      if (event.ctrlKey) return;
+      press = pressOf(event);
+      if (glide?.playState === "running") follow(event.currentTarget, press.spot, press.room);
       glide?.cancel();
-      launcher.setPointerCapture(event.pointerId);
+      event.currentTarget.setPointerCapture(event.pointerId);
     },
     onPointerMove(this: void, event: PointerEvent<Launcher>) {
       if (press?.id !== event.pointerId) return;
-      const { grip, start } = press;
-      follow(event.currentTarget, [event.clientX - grip[0], event.clientY - grip[1]]);
-      if (dragged || !leavesPress(event, start)) return;
+      if (event.buttons === 0) return release(event, () => place);
+      follow(event.currentTarget, [event.clientX - press.grip[0], event.clientY - press.grip[1]], press.room);
+      if (dragged || !leavesPress(event, press.start)) return;
       dragged = true;
       onHeld(true);
     },

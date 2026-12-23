@@ -11,7 +11,9 @@ Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
 const SIZE = 40;
 const CORNER = [1216, 736];
-const PLACE_KEY = "relay-assistant-button-place";
+const PROFILE = "00000000-0000-4000-8000-0000000000a1";
+const OTHER_PROFILE = "00000000-0000-4000-8000-0000000000a2";
+const PLACE_KEY = `relay-assistant-button-place:${PROFILE}`;
 let root: Root | undefined;
 let renders = 0;
 let reducedMotion = false;
@@ -43,21 +45,22 @@ function button(): HTMLButtonElement {
 
 const spot = () => drawnAt(button()).map(Math.round);
 
-async function mount() {
+async function mount(profileId = PROFILE) {
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
-  const counted = createElement(Profiler, { id: "launcher", onRender: () => { renders += 1; } }, createElement(AssistantLauncher));
+  const counted = createElement(Profiler, { id: "launcher", onRender: () => { renders += 1; } }, createElement(AssistantLauncher, { profileId }));
   await act(async () => root?.render(createElement(TooltipProvider, { children: counted })));
 }
 
-async function reload() {
+async function reload(profileId = PROFILE) {
   await act(async () => root?.unmount());
   document.body.replaceChildren();
-  await mount();
+  await mount(profileId);
 }
 
-function pointer(type: string, [x, y]: readonly [number, number], pointerType = "mouse") {
-  const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y });
+function pointer(type: string, [x, y]: readonly [number, number], pointerType = "mouse", init: MouseEventInit = {}) {
+  const buttons = type === "pointerdown" || type === "pointermove" ? 1 : 0;
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons, clientX: x, clientY: y, ...init });
   Object.defineProperties(event, { pointerId: { value: 1 }, isPrimary: { value: true }, pointerType: { value: pointerType } });
   return act(async () => { button().dispatchEvent(event); });
 }
@@ -149,10 +152,56 @@ it("lets a finger wobble more than a mouse before it counts as a drag", async ()
 it("renders at the start and the end of a drag and not once per move", async () => {
   await pointer("pointerdown", [1236, 756]);
   await pointer("pointermove", [1200, 700]);
+  assert.equal(button().hasAttribute("data-held"), true);
   const held = renders;
   for (let step = 1; step <= 60; step += 1) await pointer("pointermove", [1200 - step * 5, 700 - step * 5]);
   assert.equal(renders, held);
+  assert.deepEqual(spot(), [880, 380]);
   await pointer("pointerup", [900, 400]);
+});
+
+it("ends the press where it began when a move arrives with no button down", async () => {
+  await pointer("pointerdown", [1236, 756]);
+  await pointer("pointermove", [900, 500]);
+  assert.deepEqual(spot(), [880, 480]);
+  await pointer("pointermove", [880, 480], "mouse", { buttons: 0 });
+  assert.deepEqual(spot(), CORNER);
+  assert.equal(button().hasAttribute("data-held"), false);
+  await pointer("pointermove", [640, 400], "mouse", { buttons: 0 });
+  assert.deepEqual(spot(), CORNER);
+  assert.equal(localStorage.getItem(PLACE_KEY), null);
+});
+
+it("does not start a press on Ctrl+click, and that click still opens after an earlier drag", async () => {
+  await drag([1236, 756], [640, 400]);
+  assert.deepEqual(spot(), [620, 380]);
+  await pointer("pointerdown", [640, 400], "mouse", { ctrlKey: true });
+  await pointer("pointermove", [300, 200]);
+  assert.deepEqual(spot(), [620, 380]);
+  assert.equal(button().hasAttribute("data-held"), false);
+  await click(1);
+  assert.equal(assistantOpen.get(), true);
+});
+
+it("reads its size at the start of a press and not on the moves", async () => {
+  const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(SIZE);
+  const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(SIZE);
+  await pointer("pointerdown", [1236, 756]);
+  await pointer("pointermove", [1200, 700]);
+  width.mockClear();
+  height.mockClear();
+  for (let step = 1; step <= 20; step += 1) await pointer("pointermove", [1200 - step * 5, 700 - step * 5]);
+  assert.deepEqual(spot(), [1080, 580]);
+  assert.equal(width.mock.calls.length + height.mock.calls.length, 0);
+  await pointer("pointerup", [1100, 600]);
+});
+
+it("keeps a place for each profile", async () => {
+  await drag([1236, 756], [640, 400]);
+  await reload(OTHER_PROFILE);
+  assert.deepEqual(spot(), CORNER);
+  await reload();
+  assert.deepEqual(spot(), [620, 380]);
 });
 
 it("keeps its place after a reload and inside a smaller window", async () => {
@@ -174,6 +223,7 @@ it("falls back to its corner when dropped beside it, and forgets the saved place
 });
 
 it("moves by the arrow keys, returns with Home and leaves other keys alone", async () => {
+  assert.equal(button().getAttribute("aria-keyshortcuts"), "ArrowUp ArrowDown ArrowLeft ArrowRight Home");
   assert.equal(await press("ArrowLeft"), true);
   assert.deepEqual(spot(), [1200, 736]);
   await press("ArrowUp");

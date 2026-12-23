@@ -95,7 +95,7 @@ const HEADER = {
   "options-changed-open": header("The Options menu open with Date, Sort by and Status changed", true, openOptions),
 } satisfies Record<HeaderState, Story>;
 
-type LauncherState = "corner" | "focus" | "moved";
+type LauncherState = "corner" | "focus" | "moved" | "held";
 const launcher = (title: string, play?: Story["play"]): Story => ({ title, ready: ".assistant-launcher", ...(play === undefined ? {} : { play }),
   render: () => <StoryFrame><AssistantLauncher /></StoryFrame> });
 const LAUNCHER = {
@@ -104,6 +104,12 @@ const LAUNCHER = {
   moved: launcher("The assistant button moved up with the arrow keys", async page => {
     await page.locator(".assistant-launcher").focus();
     for (const key of ["ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp"]) await page.keyboard.press(key);
+  }),
+  held: launcher("The assistant button held during a drag", async page => {
+    await page.locator(".assistant-launcher").hover();
+    await page.mouse.down();
+    await page.mouse.move(900, 500, { steps: 4 });
+    await page.locator(".assistant-launcher[data-held]").waitFor();
   }),
 } satisfies Record<LauncherState, Story>;
 

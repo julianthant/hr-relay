@@ -598,14 +598,14 @@ Declared requirements stay visible when the open-session list is empty.
 ## Assistant
 
 The assistant starts closed and opens through its launcher or keyboard shortcut. Opening focuses
-the available composer, the account action or a panel control. Escape and Close return focus to the
-launcher. The floating panel leaves the dashboard available. The launcher counts unread priority
-notifications and open Assistant proposals.
+the available composer, the account action or a panel control. Escape, Close and the shortcut return
+focus from the panel to the launcher. The floating panel leaves the dashboard available. The launcher
+counts unread priority notifications and open Assistant proposals.
 
-The launcher floats over the queue, Logs and Spreadsheets in one shared place. Drag it, or move it with the arrow keys while it has
-focus; press Home or drop it near its corner to return it. `shell/assistant-launcher-place.ts` keeps
-the place in the browser's local storage, separate from the profile's preferences. The panel opens in
-the same place wherever the launcher is.
+The launcher floats over the queue, Logs and Spreadsheets in the same place. Drag it, or move it with
+the arrow keys while it has focus; press Home or drop it near its corner to return it.
+`shell/assistant-launcher-place.ts` keeps a place for each profile in the browser's local storage,
+outside the served preferences. The panel opens in the same place wherever the launcher is.
 
 The HUB shell mounts the assistant with a controller per chat and the selected profile's served history. Account or profile authority changes invalidate in-flight work. Replies use structured parts for actions, run links and server-owned results.
 
