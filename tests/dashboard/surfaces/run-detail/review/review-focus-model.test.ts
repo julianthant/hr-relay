@@ -74,3 +74,20 @@ it("brings a requested record to the top of the list and leaves the list in plac
   assert.equal(document.activeElement === second(HEADING), true);
   assert.equal(list.scrollTop, 640);
 });
+
+it.each([
+  { problem: "Needs review", expected: FIELD, lands: "the first field to check" },
+  { problem: undefined, expected: HEADING, lands: "the name when no field has a problem" },
+])("opens a blocked record from beside Approve at $lands", async ({ problem, expected }) => {
+  vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockReturnValue(640);
+  const second = await mount(false);
+  const props = view(false);
+  const blocked = props.cards.map(card => card.record.id === "first" ? card
+    : { ...card, record: { ...card.record, blockers: ["Not looked up"], fields: card.record.fields.map(field => ({ ...field, problem })) } });
+  await act(async () => root?.render(createElement(RecordReview, { ...props, cards: blocked, actions: { onApprove: () => {} } })));
+  const open = document.querySelector<HTMLButtonElement>('[aria-label="Blocking records"] button');
+  assert.equal(open?.textContent, "Record 2 needs review");
+  await act(async () => open?.click());
+  assert.equal(document.activeElement === second(expected), true);
+  assert.equal(second(HEADING).closest<HTMLElement>('[aria-label="Record review cards"]')?.scrollTop, 640);
+});

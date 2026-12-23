@@ -75,10 +75,9 @@ function fieldLabels(fields: readonly ReviewField[]): ReadonlyMap<string, string
     ? `${field.section}: ${field.label}` : field.label]));
 }
 
-function recordWarnings(record: RevisionRecord, label: (path: string) => string): string[] {
-  const flagged = (answer: Answer) => record.fields.blockingPaths.includes(answer.path) ? [`${label(answer.path)} needs review`]
-    : answer.state === "absent" && answer.reason === "illegible" ? [`${label(answer.path)} is illegible`] : [];
-  return [...(record.provenance === undefined ? [] : ["Operator-added record"]), ...record.fields.answers.flatMap(flagged)];
+function recordWarnings(record: RevisionRecord, fields: readonly ReviewField[]): string[] {
+  const unshown = record.fields.blockingPaths.filter(path => !fields.some(field => field.key === path));
+  return [...(record.provenance === undefined ? [] : ["Operator-added record"]), ...unshown.map(path => `${path} needs review`)];
 }
 
 function recordView(review: OcrReview, record: RevisionRecord, fields: readonly ReviewField[], sourcePages: readonly number[]) {
@@ -90,7 +89,7 @@ function recordView(review: OcrReview, record: RevisionRecord, fields: readonly 
     ...(unconfirmed === undefined ? {} : { unconfirmed }), blockers: [...(unconfirmed === undefined ? [] : [unconfirmed]),
       ...record.fields.blockingPaths.map(path => `${label(path)} needs review`)],
     ...(record.provenance === undefined ? {} : { manualEntry: true, sourcePageCount: review.revision.seed.review.accounting.manifest.pages.length }),
-    fields, warnings: recordWarnings(record, label) };
+    fields, warnings: recordWarnings(record, fields) };
 }
 
 function originalField(field: ReviewField, source: SeedRecord, original: InitialRecord, eidPath: string): ReviewField {

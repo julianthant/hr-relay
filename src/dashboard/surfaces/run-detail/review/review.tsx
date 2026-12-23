@@ -3,7 +3,7 @@ import type { DelegatedRecordRef } from "../../../../models/workflow/delegated-r
 import { useDashboardClient, useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { useOcrReviewEditor } from "../../../state/review-wiring-adapter.js";
 import type { LogSelection } from "../logs/log-selection-model.js";
-import { Badge, Button, Notice, FailureNotice } from "../../../ds/ui.js";
+import { Badge, BareButton, Button, Notice, FailureNotice } from "../../../ds/ui.js";
 import { dsFocus } from "../../../ds/theme/tokens.js";
 import { LogSkeleton } from "../../shared/loading/loading.js";
 import { cn } from "../../../lib/class-names.js";
@@ -67,27 +67,29 @@ const editableTarget = (event: KeyboardEvent<HTMLElement>): boolean => event.tar
 const isUndoKey = (event: KeyboardEvent<HTMLElement>): boolean => !(event.defaultPrevented || event.repeat || event.altKey || event.shiftKey)
   && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z";
 
-function ReviewFooter({ cards, approval, disabled, actions, refocus }: {
+function ReviewFooter({ cards, approval, disabled, actions, refocus, openProblem }: {
   cards: readonly RecordReviewCard[]; approval: RecordReviewProps["approval"]; disabled: boolean;
-  actions: Pick<RecordReviewActions, "onApprove" | "onDiscard">; refocus: () => void;
+  actions: Pick<RecordReviewActions, "onApprove" | "onDiscard">; refocus: () => void; openProblem: (id: string) => void;
 }) {
   const { onApprove, onDiscard } = actions;
   if (!onApprove && !onDiscard) return null;
   const { selectedCount: count, error } = approval;
   const blocked = cards.flatMap(({ record, approvalError }, index) => {
-    const reasons = [...(record.blockers ?? []), ...(approvalError === undefined ? [] : [approvalError])];
-    return record.selected && reasons.length > 0 ? [{ record, row: index + 1, reasons }] : [];
+    const needsReview = Boolean(record.blockers?.length) || approvalError !== undefined;
+    return record.selected && needsReview ? [{ id: record.id, row: index + 1 }] : [];
   });
   const settle = (act: () => void) => () => {
     act();
     refocus();
   };
-  return <footer data-slot="dialog-footer" className="flex shrink-0 items-center gap-3 border-t border-ui-stroke bg-ui-table px-[var(--ds-dialog-pad)] py-3">
+  return <footer data-slot="dialog-footer" className="flex shrink-0 items-center gap-3 border-t border-ui-stroke bg-[var(--ds-dialog-bg)] px-[var(--ds-dialog-pad)] py-3">
     {onApprove && <div className="min-w-0 flex-1 text-caption">
       <span className="text-ui-muted">{count} selected for approval</span>
-      {error && <p role="status" className="m-0 mt-1 text-ui-warning">{error}</p>}
-      {blocked.length > 0 && <ul aria-label="Blocking records" className="m-0 mt-1 max-h-20 list-none space-y-0.5 overflow-y-auto p-0 text-ui-warning">
-        {blocked.map(({ record, row, reasons }) => <li key={record.id}>Record {row} · Page {record.page}: {reasons.join(". ")}</li>)}
+      {error && blocked.length === 0 && <p role="status" className="m-0 mt-1 text-ui-warning">{error}</p>}
+      {blocked.length > 0 && <ul aria-label="Blocking records" className="m-0 mt-1 flex max-h-20 list-none flex-wrap gap-x-4 gap-y-1 overflow-y-auto p-0 text-ui-warning">
+        {blocked.map(({ id, row }) => <li key={id}>
+          <BareButton type="button" className={cn("underline underline-offset-2", dsFocus)} onClick={() => openProblem(id)}>Record {row} needs review</BareButton>
+        </li>)}
       </ul>}
     </div>}
     <div className="ml-auto flex shrink-0 items-center gap-[var(--ds-dialog-footer-gap)]">
@@ -135,6 +137,6 @@ export function RecordReview({ runId, subject, cards, readOnly, discarded, appro
           onEdit={(key, value) => onEditField?.(card.record.id, key, value)} onChange={onChange} />)}
     </div>
     {!discarded && !fullscreen && <ReviewFooter cards={cards} approval={approval} disabled={Boolean(disabled || actionsDisabled)}
-      actions={actions} refocus={focus.refocus} />}
+      actions={actions} refocus={focus.refocus} openProblem={focus.openProblem} />}
   </section>;
 }

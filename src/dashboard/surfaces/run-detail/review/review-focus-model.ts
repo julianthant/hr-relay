@@ -3,9 +3,20 @@ import { ReviewEscape } from "./review-escape.js";
 import type { RecordReviewCard } from "./review-record-model.js";
 
 const HEADING = "[data-ocr-review-heading]";
+const CONTROL = "input:not([disabled]):not([type=hidden]), textarea:not([disabled]), button:not([disabled])";
+
+function reviewCard(body: HTMLElement | null, id: string | undefined): HTMLElement | undefined {
+  return [...body?.querySelectorAll<HTMLElement>("[data-review-record-id]") ?? []].find(node => node.dataset.reviewRecordId === id);
+}
+
+export function focusFirstProblem(card: HTMLElement | null | undefined): void {
+  const field = card?.querySelector<HTMLElement>("[data-review-problem]");
+  const target = field?.querySelector<HTMLElement>(CONTROL) ?? field ?? card?.querySelector<HTMLElement>(HEADING);
+  target?.focus();
+}
 
 function focusRecord(body: HTMLElement | null, id: string | undefined, selector: string, keepScroll = false): void {
-  const card = [...body?.querySelectorAll<HTMLElement>("[data-review-record-id]") ?? []].find(node => node.dataset.reviewRecordId === id);
+  const card = reviewCard(body, id);
   const target = card?.querySelector<HTMLElement>(selector);
   target?.focus({ preventScroll: true });
   if (body !== null && card !== undefined && target && !keepScroll) body.scrollTop = card.offsetTop;
@@ -58,6 +69,11 @@ export function useReviewFocus(runId: string, cards: readonly RecordReviewCard[]
     body, fullscreen,
     setFullscreen: setFullscreenId,
     trackFocus: (id: string) => { focusId.current = id; },
+    openProblem: (id: string) => {
+      const card = reviewCard(body.current, id);
+      if (body.current !== null && card !== undefined) body.current.scrollTop = card.offsetTop;
+      focusFirstProblem(card);
+    },
     refocus: () => refocusRecord(body.current, focusId.current),
   };
 }
