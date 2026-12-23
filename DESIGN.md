@@ -101,9 +101,10 @@ development checkout, run `npm run web` and open `/kit.html` at the Vite address
 - The palette is the `--ui-*` values in `ds/theme/dashboard-theme.css`, once per theme. They are also
   Tailwind utilities (`bg-ui-panel`, `text-ui-secondary`, `border-ui-stroke`). The other theme files
   hold no colour of their own beyond the two sheet inks in `ds/theme/tokens.css`.
-- There are five surfaces. The page is `ui-canvas`; a panel, card, table or list is `ui-panel`; a dialog,
-  menu, popover, hover label or toast is `ui-raised`; a field, soft button, table head, well or hovered
+- There are five surfaces. The page is `ui-canvas`; a panel, card or list is `ui-panel`; a dialog,
+  menu, popover, hover label or toast is `ui-raised`; a field, soft button, well or hovered
   row is `ui-fill`; the chosen row or segment, and a hovered filled control, is `ui-selected`.
+- A table and its head have no surface of their own. They stand on the page, panel or card that holds them.
 - There are two lines: `ui-stroke` for every hairline and `ui-stroke-control` for the edge of a field.
 - `ui-info` is the one blue: the main button, a switch that is on, links, focus and Fill values.
 - A tag or status mark is its hue on a light tint of that hue, never a solid fill, so a run's state
@@ -122,7 +123,7 @@ is a cut: `data-demo-theme-switching` zeroes every duration for the swap (`ds/th
 | Token | Use it for | Light | Dark |
 | --- | --- | --- | --- |
 | `ui-canvas` | The page behind everything | `#f5f5f7` | `#0f0f11` |
-| `ui-panel` | Panels, cards, tables and lists | `#ffffff` | `#18181b` |
+| `ui-panel` | Panels, cards and lists | `#ffffff` | `#18181b` |
 | `ui-raised` | Dialogs, menus, popovers, hover labels and toasts | `#ffffff` | `#212125` |
 | `ui-fill` | Fields, soft buttons, wells and row hover | `#efeff2` | `#212125` |
 | `ui-selected` | The chosen row or segment, and hover on a filled control | `#e6e6ea` | `#2a2a2f` |
@@ -252,7 +253,7 @@ Compose the primitives exported by `ds/ui.tsx`. Change a shared variant at its o
 | Forms | `Field`, `Input`, `PathControl`, `Textarea`, `Select`, `Checkbox`, `RadioGroup`, `Switch`, `SearchInput`, `UnitField`, `SecretField`, `ValueField`, `LockedValue`, `Dropzone`, `InputGroup` |
 | Dates and choices | `Calendar`, `DateInput` (also exported as `DatePicker`), `DateRangeInput`, `RangeCalendar`, `ChoicePicker`, `SegmentedChoice`, `ToggleGroup` |
 | Overlays | `Dialog`, `ConfirmDialog`, `Drawer`, `Popover`, `ContextMenu`, `DropdownMenu`, `Tooltip`, `ToastProvider`, `useToasts`, `Notice` |
-| Data | `Table`, `THead`, `TBody`, `TR`, `TH`, `TD`, `ProgressBar`, `TimelineSteps`, `KeyValueList`, `RankedList` |
+| Data | `Table` (`list`, `compare` or `sheet`), `THead`, `TBody`, `TR`, `TH`, `TD`, `TableStatus`, `TableMark`, `TableActions`, `TableDiffers`, `TableScroll`, `TableSkeleton`, `TableMessage`, `ProgressBar`, `TimelineSteps`, `KeyValueList`, `RankedList` |
 
 ### Which part goes where
 

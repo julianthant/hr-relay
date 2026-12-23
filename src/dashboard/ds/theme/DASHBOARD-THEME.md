@@ -12,9 +12,9 @@ name is also a Tailwind utility, such as `bg-ui-panel`, `text-ui-secondary` or `
 | Token | Use it for | Light | Dark |
 | --- | --- | --- | --- |
 | `ui-canvas` | The page behind everything | `#f5f5f7` | `#0f0f11` |
-| `ui-panel` | Panels, cards, tables and lists | `#ffffff` | `#18181b` |
+| `ui-panel` | Panels, cards and lists | `#ffffff` | `#18181b` |
 | `ui-raised` | Dialogs, menus, popovers, hover labels and toasts | `#ffffff` | `#212125` |
-| `ui-fill` | Fields, soft buttons, table heads, wells and row hover | `#efeff2` | `#212125` |
+| `ui-fill` | Fields, soft buttons, wells and row hover | `#efeff2` | `#212125` |
 | `ui-selected` | The chosen row or segment, and hover on a filled control | `#e6e6ea` | `#2a2a2f` |
 | `ui-stroke` | Every hairline | `#e1e1e5` | `#2a2a2f` |
 | `ui-stroke-control` | The edge of a field and a switch that is off | `#86868c` | `#74747d` |
@@ -78,7 +78,7 @@ wiring must feed the same renderers and interactions.
 
 Queue, Activity, and Explorer share `ActionBar`/`ActionBarRow`. Activity keeps four metrics in one
 row: `text-page` values at 1024px and `text-workflow` values at wider desktop widths. Use `text-body`
-for labels, ordinary counts, and shared `RecordTable` values—including confirmed transactions,
+for labels, ordinary counts, and shared `Table` values—including confirmed transactions,
 evidence coverage, and Run performance (12px / 18px, weight 400); `text-caption` for notes and
 metadata; and `text-section` for group headings. Keep metric values tabular; unavailable durations
 and evidence remain explicit. The Activity chart uses opaque bars. Explorer uses `text-workflow` for
@@ -94,7 +94,7 @@ The Add workers dialog is 320px wide, with a 12px gap between fields and no fixe
 For Logs, hover/focus reveals named substeps and measured durations; unfinished steps disclose state
 without a duration. Hover leaves the background unchanged; green bars darken to 90% brightness. Keep Completed
 out of the header while retaining unfinished and failure states. The header, timeline and content use
-`ui-panel`; table heads use `ui-fill`. Leave tables open, keep 16px between a
+`ui-panel`. Tables use the shared `Table` with no frame and no head fill; keep 16px between a
 heading and its table, and put timestamps before action icons. Balance displayed values while keeping
 identifiers unsplit. Filled values use plain blue text without an input-like border. Logs shows reads,
 fills, and clicks; internal computations are omitted. Screenshots appear at the end of their associated
