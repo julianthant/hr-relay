@@ -131,11 +131,16 @@ async function mount(day: string = FIXTURE_DAY_WIRE.day, bulkOutcome?: BulkBatch
     const people = row.querySelector(".notice-detail")?.textContent?.split(" in Person Lookup") ?? [];
     return people.length > 1 ? people[0].split(" and ") : [row.querySelector(".notice-title")?.textContent];
   });
-  const readAll = () => { const found = document.querySelector<HTMLButtonElement>('button[aria-label="Mark all read"]'); assert(found, "mark all read"); return found; };
+  const readAll = () => {
+    const found = document.querySelector<HTMLButtonElement>('button[aria-label="Mark all read"]');
+    assert(found, "mark all read");
+    return found;
+  };
   const unread = () => document.querySelector<HTMLElement>("li.notice-row")?.dataset.unread === "true";
   const notice = () => document.querySelector(".notice-status")?.textContent ?? "";
   const targetReads = () => requested.filter(path => path.endsWith("/target")).length;
-  return { host, opened, commands, cleared, serve: (next: readonly NotificationWire[]) => { rest = [...next]; }, requested, greet, change, resume, snapshotThenPublication, openBell, open, control, listed, readAll, unread, notice, targetReads };
+  return { host, opened, commands, cleared, serve: (next: readonly NotificationWire[]) => { rest = [...next]; }, requested, greet, change, resume, snapshotThenPublication,
+    openBell, open, control, listed, readAll, unread, notice, targetReads };
 }
 
 it("confirms read and clear from the command replies without requesting the inbox list", async () => {
@@ -143,9 +148,11 @@ it("confirms read and clear from the command replies without requesting the inbo
   await m.greet(READY);
   await m.openBell();
 
-  await act(async () => m.readAll().click()); await settle();
+  await act(async () => m.readAll().click());
+  await settle();
   assert.equal(m.unread(), false);
-  await act(async () => m.control("Erase").click()); await settle();
+  await act(async () => m.control("Erase").click());
+  await settle();
   assert.deepEqual(m.listed(), []);
   assert.deepEqual(m.commands, ["notification-read-all", "notification-clear"]);
   assert(!m.requested.includes("/api/v1/notifications"));
@@ -217,7 +224,8 @@ it("shows a first snapshot whose status could not be read as display-only rows, 
 
   assert.doesNotMatch(m.notice(), /could not load/u);
   assert.equal(m.open().disabled, false);
-  await act(async () => m.readAll().click()); await m.change(READY);
+  await act(async () => m.readAll().click());
+  await m.change(READY);
   assert.deepEqual(m.commands, ["notification-read-all"]);
   await act(async () => m.open().click()); await settle();
   assert.equal(m.targetReads(), 1, "Open reads the row's target once the status is back");
@@ -260,7 +268,9 @@ it("keeps served clears off when a resumed stream is live before its status row,
   const clearAll = () => { const found = document.querySelector<HTMLButtonElement>('button[aria-label="Clear all"]'); assert(found, "clear all"); return found; };
   const clearOf = (title: string) => {
     const rows = [...document.querySelectorAll<HTMLElement>("li.notice-row")].filter(row => [...row.querySelectorAll(".notice-title, .notice-detail")].some(line => [title, `${title} in Person Lookup`].includes(line.textContent ?? "")));
-    const found = rows[0]?.querySelector<HTMLButtonElement>('button[aria-label="Erase"]'); assert(found, title); return found;
+    const found = rows[0]?.querySelector<HTMLButtonElement>('button[aria-label="Erase"]');
+    assert(found, title);
+    return found;
   };
   assert.deepEqual([...m.listed()].sort(), ["Resume: nothing was sent", "Served subject"]);
   assert.equal(clearOf("Served subject").disabled, false);
@@ -304,7 +314,8 @@ for (const link of ["2099-01-01", "not-a-date"]) it(`loads the inbox from today'
   assert.deepEqual(m.listed(), ["Served subject"]);
   assert.equal(m.unread(), true);
 
-  await act(async () => m.readAll().click()); await settle();
+  await act(async () => m.readAll().click());
+  await settle();
 
   assert.deepEqual(m.commands, ["notification-read-all"]);
   assert.equal(m.unread(), false, "the accepted Mark all read's readback shows the row as read");

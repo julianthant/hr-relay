@@ -32,7 +32,10 @@ async function draw(state: NotificationsState, show: "all" | "unread" = "all", c
         onPublication: () => () => undefined,
         async control(id, control) { calls.push(`${control}:${id}`); return true; },
         async readAll() { calls.push("read-all"); },
-        async clear(...ids) { calls.push(`clear:${ids.join("+")}`); return true; },
+        async clear(...ids) {
+          calls.push(`clear:${ids.join("+")}`);
+          return true;
+        },
         async clearAll() { calls.push("clear-all"); },
         open(opened) { calls.push(`open:${opened.id}`); },
       },

@@ -61,7 +61,8 @@ function NoticeRow({ row, handlers }: { row: NoticeRowView; handlers: RowHandler
   const listId = useId();
   const { items: [item], items, key } = row, several = items.length > 1, clearable = items.every(itemClearable) || undefined;
   const text = <NoticeText item={item} text={row.text} detail={row.detail} />;
-  return <li className="notice-row" data-key={key} data-id={item.id} data-unread={!item.read || undefined} data-gone={item.gone || undefined} data-clearable={clearable} data-read-only-history={item.readOnlyHistory}>
+  return <li className="notice-row" data-key={key} data-id={item.id} data-unread={!item.read || undefined} data-gone={item.gone || undefined}
+    data-clearable={clearable} data-read-only-history={item.readOnlyHistory}>
     <div className="notice-line" data-clearable={clearable}>
       {several ? <button type="button" className={cn("notice-main", dsFocus)} aria-expanded={open} {...(open ? { "aria-controls": listId } : {})} onClick={() => setOpen(!open)}>{text}</button>
         : <NoticeTarget item={item} handlers={handlers}>{text}</NoticeTarget>}

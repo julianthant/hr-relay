@@ -7,7 +7,7 @@ type EventKind = NotificationTriggerEvent["kind"];
 
 const eventKinds = (...kinds: readonly EventKind[]): ReadonlySet<string> => new Set(kinds);
 const EVENT_TEXT: ReadonlyMap<string, string> = new Map<EventKind, string>([
-  ["gate-opened", "Waiting for review"], ["write-parked", "Save not confirmed"], ["verified-done", "Done and verified"],
+  ["gate-opened", "Waiting for review"], ["write-parked", "Save not confirmed"], ["verified-done", "Done"],
 ]);
 const TOLD_BY_DETAIL = eventKinds("run-failed", "subject-mismatch", "repeating-failure", "storage-degraded");
 const NEEDS_ANSWER = eventKinds("gate-opened", "write-parked", "command-unknown");

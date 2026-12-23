@@ -298,8 +298,9 @@ it("mounts served inbox controls and reports only the served search authority to
   await act(async () => { root?.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, { workflowComposition: () => PRODUCT_WORKFLOW_COMPOSITION }) })); await new Promise(resolve => setTimeout(resolve, 20)); });
   const bell = host.querySelector<HTMLButtonElement>('button[aria-label="Notifications, 1 unread"]'); assert(bell);
   await act(async () => bell.click());
-  assert(document.body.textContent?.includes("Relay could not save everything")); assert.equal(document.body.textContent?.includes("Canonical history"), false);
-  const read = document.querySelector<HTMLButtonElement>('button[aria-label="Mark all read"]'); assert(read);
+  assert.deepEqual(["Relay could not save everything", "Canonical history"].map(text => document.body.textContent?.includes(text)), [true, false]);
+  const read = document.querySelector<HTMLButtonElement>('button[aria-label="Mark all read"]');
+  assert(read);
   await act(async () => { read.click(); await new Promise(resolve => setTimeout(resolve, 20)); });
   assert.equal(writes.length, 1); assert(host.querySelector('button[aria-label="Notifications, 0 unread"]'));
   assert.equal(queries.length, 0);
@@ -333,8 +334,8 @@ it("shows a storage notice as dismiss-only text that opens nothing", async () =>
   const bell = host.querySelector<HTMLButtonElement>('button[aria-label="Notifications, 0 unread"]'); assert(bell);
   await act(async () => bell.click());
   const row = document.querySelector<HTMLElement>("li.notice-row"); assert(row);
-  assert.equal(row.querySelector(".notice-title")?.textContent, "Relay made a fresh backup", "a storage notice leads with what happened");
-  assert.ok(row.querySelector("button.notice-main") === null, "a storage notice is not a button"); assert.equal(row.querySelector(".notice-detail")?.textContent, "213 times");
+  assert.deepEqual([".notice-title", ".notice-detail"].map(line => row.querySelector(line)?.textContent), ["Relay made a fresh backup", "213 times"], "a storage notice leads with what happened");
+  assert.ok(row.querySelector("button.notice-main") === null, "a storage notice is not a button");
   assert.equal(new URLSearchParams(location.search).get("settings"), null);
   assert.ok(row.querySelector('button[aria-label="Erase"]'), "it can be dismissed");
   assert.equal(document.body.textContent?.includes(notificationTargetUnavailable()), false);
@@ -394,7 +395,6 @@ it("refreshes the destination inbox after a delayed cross-day mark-read settles"
   assert(days.length > before, "settlement must read current destination authority");
   const read = host.querySelector<HTMLButtonElement>('button[aria-label="Notifications, 0 unread"]'); assert(read, "the bell count follows the read");
   await act(async () => read.click());
-  const row = document.querySelector<HTMLElement>("li.notice-row"); assert(row); assert.equal(row.dataset.unread, undefined);
-  assert(row.querySelector(".notice-detail")?.textContent?.startsWith("Historical subject in "));
+  assert(document.querySelector("li.notice-row:not([data-unread]) .notice-detail")?.textContent?.startsWith("Historical subject in "), "the row is read");
   assert.equal(writes, 1);
 });

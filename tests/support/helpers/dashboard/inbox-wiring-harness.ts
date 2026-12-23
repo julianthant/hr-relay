@@ -124,7 +124,9 @@ function changedRow(type: NotificationCommand["type"], item: ListedNotification)
 
 function changeReply(server: FixtureServer, command: NotificationCommand): Response {
   const target = command.target;
-  const affected = server.rows.filter(item => item.kind !== "backfill-gap" && ("members" in target ? target.members.some(member => member.notificationId === item.notificationId) && item.readState === "unread" : item.notificationId === target.notificationId));
+  const affected = server.rows.filter(item => item.kind !== "backfill-gap" && ("members" in target
+    ? target.members.some(member => member.notificationId === item.notificationId) && item.readState === "unread"
+    : item.notificationId === target.notificationId));
   server.rows = server.rows.map(item => item.kind === "backfill-gap" || !affected.some(row => row.notificationId === item.notificationId) ? item : changedRow(command.type, item));
   if (server.lose) { server.lose = false; throw new Error("response lost after commit"); }
   return Response.json({ state: "applied", commandId: command.commandId, affectedTargets: affected.map(row => ({ family: "notification", notificationId: row.notificationId })),

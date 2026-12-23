@@ -23,7 +23,10 @@ it("marks a served command notice read once its result has opened", async () => 
   const steps: string[] = [];
   await act(async () => {
     h.value.open(firstItem(h.value), { current: () => true, ignored: () => steps.push("ignored"), refused: () => steps.push("refused"),
-      opened: () => steps.push("opened"), navigate: (target, opened) => { steps.push(target.kind); opened(); } });
+      opened: () => steps.push("opened"), navigate: (target, opened) => {
+        steps.push(target.kind);
+        opened();
+      } });
     await tick();
     await tick();
   });
