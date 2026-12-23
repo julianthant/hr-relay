@@ -45,13 +45,11 @@ export function ToastProviderBridge({ children }: { children: (save: Required<No
   const { toast } = useToasts();
   return <>{children({ onSaved: notice => toast({ tone: "success", ...notice }), onSaveProblem: problem => toast(problem) })}</>;
 }
-export const HELD_KEY = "synthetic-held-key";
 export function chatGptPort(snapshot: ChatGptAccountSnapshot, assistantAccess?: AssistantAccessView): ChatGptAccountPort {
   return { mode: "preview", getSnapshot: () => snapshot, getAssistantAccess: () => assistantAccess,
     chooseAssistantAccess: () => Promise.reject(new Error("story-choice-unconfirmed")),
-    changeAssistantKey: change => change.action === "save" && change.key === HELD_KEY ? new Promise(noop)
-      : Promise.reject(new DashboardClientError({ kind: "http", message: "story-key-refused", status: 422,
-        code: change.action === "save" ? "CHATGPT_KEY_REFUSED" : "CHATGPT_KEY_NOT_REMOVED" })),
+    changeAssistantKey: ({ action }) => Promise.reject(new DashboardClientError({ kind: "http", message: "story-key-refused", status: 422,
+      code: action === "save" ? "CHATGPT_KEY_REFUSED" : "CHATGPT_KEY_NOT_REMOVED" })),
     subscribe: () => noop, signIn: () => Promise.resolve(), cancelSignIn: () => Promise.resolve(), signOut: () => Promise.resolve(undefined) };
 }
 

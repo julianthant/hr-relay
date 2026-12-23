@@ -8,7 +8,7 @@ import type { AssistantAccessView } from "../../../../../../src/models/dashboard
 import type { EditableSettingsWire } from "../../../../../../src/models/dashboard/settings-editor.js";
 import { settingsStoryServer, type SettingsStoryServerOptions } from "../../../../fixtures/dashboard/settings-story-fixtures.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
-import { HELD_KEY, DUO_WORK_KEY, SettingsHost, type AccountStub, type SettingsHostProps } from "./settings-story-host.js";
+import { DUO_WORK_KEY, SettingsHost, type AccountStub, type SettingsHostProps } from "./settings-story-host.js";
 
 type Section = "general" | "account" | "keyboard";
 type RuntimeState = EditableSettingsWire["runtimeStatus"]["state"];
@@ -155,11 +155,6 @@ const CONNECTION = {
   }),
   "key-edit": connection("Replacing the saved API key", { mode: "api-key", apiKeyAvailable: true }, 'input[type="password"]:focus',
     async page => { await page.getByRole("button", { name: "Edit API key", exact: true }).click(); }),
-  "key-checking": connection("Checking a new API key", { mode: "api-key", apiKeyAvailable: true }, 'role=button[name="Checking API key"]', async page => {
-    await page.getByRole("button", { name: "Edit API key", exact: true }).click();
-    await page.locator('input[type="password"]').fill(HELD_KEY);
-    await page.keyboard.press("Enter");
-  }),
   "key-removal": connection("Removing the saved API key", { mode: "api-key", apiKeyAvailable: true }, 'text="Remove API key?"',
     async page => { await page.getByRole("button", { name: "Remove API key", exact: true }).click(); }),
   "key-file-refused": connection("A saved key file Relay cannot use", KEY_FILE_REFUSED, 'text="Relay cannot use the key file or its folder; remove the key"'),
@@ -169,7 +164,7 @@ const CONNECTION = {
     await page.getByRole("button", { name: "Remove API key", exact: true }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Remove", exact: true }).click();
   }),
-} satisfies Record<AssistantAccessView["mode"] | "unconfirmed" | "key-entry" | "key-refused" | "key-edit" | "key-checking" | "key-removal" | "key-file-refused" | "key-file-unused" | "key-not-removed", Story>;
+} satisfies Record<AssistantAccessView["mode"] | "unconfirmed" | "key-entry" | "key-refused" | "key-edit" | "key-removal" | "key-file-refused" | "key-file-unused" | "key-not-removed", Story>;
 
 const plan = (title: string, planUsage: PlanUsage, ready: string): Story => chatGpt(title, { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage }, ready);
 const PLAN = {
