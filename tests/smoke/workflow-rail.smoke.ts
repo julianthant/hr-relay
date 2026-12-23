@@ -1,6 +1,11 @@
 import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
+const headerButtons = (found: Element[]) => found.map(button => {
+  const { x, width } = button.getBoundingClientRect();
+  return { x, width, cursor: getComputedStyle(button).cursor };
+});
+
 for (const viewport of DESKTOP_VIEWPORTS) {
   test.describe(`workflow sidebar at ${viewport.width}x${viewport.height}`, () => {
     test.use({ viewport, scenario: "live-lifecycle" });
@@ -22,6 +27,21 @@ for (const viewport of DESKTOP_VIEWPORTS) {
       await expect(current).toHaveAccessibleName("Search Smart HR Transactions");
       await expect(current).toHaveCSS("content", '""', { pseudo: "before" });
       await expect(current).toHaveCSS("height", "14px", { pseudo: "before" });
+    });
+
+    test("the sidebar header is the word Relay in the title face beside three equal icon buttons", async ({ dashboard, page }) => {
+      await dashboard.open();
+      const expand = page.getByRole("button", { name: "Expand sidebar" });
+      if (await expand.isVisible()) await expand.click();
+      const header = page.locator(".workspace-rail-header");
+      const title = header.getByRole("heading", { name: "Relay", exact: true });
+      await expect(title).toBeVisible();
+      await expect(title.locator("svg, button, a")).toHaveCount(0);
+      expect(await page.evaluate(async () => (await document.fonts.load('600 20px "Relay Title"', "Relay")).length)).toBe(1);
+      await expect(title).toHaveCSS("font-family", /^"Relay Title"/u);
+      const buttons = await header.getByRole("button").evaluateAll(headerButtons);
+      expect(buttons.map(({ width, cursor }) => ({ width, cursor }))).toEqual(Array(3).fill({ width: 28, cursor: "pointer" }));
+      expect(buttons.slice(1).map(({ x }, index) => x - buttons[index].x)).toEqual([36, 36]);
     });
   });
 }
