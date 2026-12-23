@@ -1,7 +1,7 @@
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import type { AssistantFailureCode, AssistantWorksheetScope } from "../../models/dashboard/assistant.js";
 import type { RunRecord } from "../../models/run/record.js";
-import { runCheckBatch, type CheckRuns, type CheckTurn } from "./check-batch.js";
+import { runCheckBatch, type CheckRuns, type CheckProgress, type CheckTurn } from "./check-batch.js";
 import type { RelayFilingEvidence } from "./onbase-filing-evidence.js";
 import { AssistantToolRefusal } from "./plugins/plugin.js";
 import { WorksheetCheckArguments } from "./plugins/sessions/index.js";
@@ -46,7 +46,7 @@ async function checkPresence(source: Presence, { subjects, ...read }: CheckSubje
   if (start === undefined) throw new AssistantToolRefusal("ASSISTANT_PROPOSAL_REFUSED");
   if (subjects.length === 0) return { ...read, source: "onbase-presence", rows: [], stopped: false, startRefusal: undefined, stopUnconfirmed: 0 };
   let completed = 0;
-  const view = () => ({ messageId: turn.accepted.messageId, completed, total: subjects.length, stopping: stopped(), label: "Worksheet check · Emergency Contact" });
+  const view = (): CheckProgress => ({ messageId: turn.accepted.messageId, completed, total: subjects.length, stopping: stopped(), label: "Worksheet check · Emergency Contact" });
   turn.progress(view);
   try {
     const batch = await runCheckBatch({ rows: subjects, key: subject => subject.eid, runs: source.runs, signal, operatorStopped: stopped,
