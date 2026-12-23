@@ -16,7 +16,7 @@ import { JsonRowSchema } from "../authority-run-evidence.js";
 import { commandFromRow } from "../command-record-row.js";
 import type { AuthorityConnection, AuthorityNativeOperations } from "./connection.js";
 
-type IdentityConnection = Pick<AuthorityConnection, "ownsCredentialCommandId" | "prepare" | "readCommandRow" | "transactionMode">;
+type IdentityConnection = Pick<AuthorityConnection, "bulkReservations" | "ownsCredentialCommandId" | "prepare" | "readCommandRow" | "transactionMode">;
 type CommandConnection = IdentityConnection & Pick<AuthorityConnection, "authorityWrite" | "parseNativeRow" | "readRecord"> & Readonly<{
   nativeOperations: Pick<AuthorityNativeOperations, "insertNativeCommand" | "settleNativeCommand">;
 }>;
@@ -50,11 +50,35 @@ function assertParentMembership(connection: IdentityConnection, record: StoredCo
   }
 }
 
-function assertReservedChildHasParent(connection: IdentityConnection, record: StoredCommand, parentCommandId?: string): void {
+type ReservationConnection = Pick<AuthorityConnection, "prepare"> & Readonly<{ savepointRollbacks(): number }>;
+
+function readBulkReservations(connection: ReservationConnection): ReadonlyMap<string, readonly string[]> {
+  const parents = new Map<string, string[]>();
   for (const row of connection.prepare("SELECT request_json AS payload_json FROM commands WHERE family = 'bulk-parent'").all()) {
-    const accepted = BulkParentCommandRecordSchema.parse(JSON.parse(JsonRowSchema.parse(row).payload_json)).acceptance;
-    if (accepted.request.targets.some((target) => deriveBulkChildCommandId(accepted.bulkCommandId, target.runId) === record.commandId)
-      && parentCommandId !== accepted.bulkCommandId) throw new CommandIdentityConflictError("command-group child identity requires its parent");
+    const { bulkCommandId, request } = BulkParentCommandRecordSchema.parse(JSON.parse(JsonRowSchema.parse(row).payload_json)).acceptance;
+    for (const target of request.targets) {
+      const childId = deriveBulkChildCommandId(bulkCommandId, target.runId);
+      parents.set(childId, [...parents.get(childId) ?? [], bulkCommandId]);
+    }
+  }
+  return parents;
+}
+
+export function createBulkReservationReads(connection: ReservationConnection): AuthorityConnection["bulkReservations"] {
+  let held: Readonly<{ rollbacks: number; parents: ReadonlyMap<string, readonly string[]> }> | undefined;
+  return Object.freeze({
+    parentsOf(childId: string): readonly string[] {
+      const rollbacks = connection.savepointRollbacks();
+      if (held?.rollbacks !== rollbacks) held = { rollbacks, parents: readBulkReservations(connection) };
+      return held.parents.get(childId) ?? [];
+    },
+    forget(): void { held = undefined; },
+  });
+}
+
+function assertReservedChildHasParent(connection: IdentityConnection, record: StoredCommand, parentCommandId?: string): void {
+  if (connection.bulkReservations.parentsOf(record.commandId).some(parentId => parentId !== parentCommandId)) {
+    throw new CommandIdentityConflictError("command-group child identity requires its parent");
   }
 }
 
@@ -156,6 +180,7 @@ function acceptBulk(connection: CommandConnection, input: unknown) {
     const existing = getBulk(connection, parent.commandId);
     if (existing !== undefined) return { result: Object.freeze({ state: "existing" as const, record: existing }), changes: 0 };
     const result = { changes: connection.nativeOperations.insertNativeCommand(parent) };
+    connection.bulkReservations.forget();
     return { result: Object.freeze({ state: "inserted" as const, record: acceptance }), changes: sqliteChanges(result.changes) };
   });
 }

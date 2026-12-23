@@ -118,6 +118,7 @@ export function finishRepositoryConnection(session: SessionReader<"admission" | 
         && session().readSnapshotState.validatedExternalDataVersion === session().readSnapshotState.snapshotExternalDataVersion,
       updateRunRow: (run) => { session().runRows.write(run, "update"); },
       readCommandRow: (commandId) => session().nativeRows.readCommandRow(commandId),
+      savepointRollbacks: () => session().transactionState.savepointRollbacks,
       ownsCredentialCommandId: (commandId) => session().credentialCommandIds(commandId),
       afterAuthorityCommit: (publish) => session().afterAuthorityCommit(publish),
       repositories: () => session().repositories(),
