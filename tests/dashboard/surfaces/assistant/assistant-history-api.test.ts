@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { SETTINGS_READ_DEADLINE_MS } from '../../../../src/dashboard/client/read-deadline.js';
 import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
 import { assistantNeeds } from '../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js';
 import { ASSISTANT_CHAT_TTL_MS, ASSISTANT_FAILURES } from '../../../../src/models/dashboard/assistant.js';
@@ -135,4 +136,23 @@ it('keeps the newer attention count when an older list answer arrives last', asy
   await reading;
   expect(assistantNeeds.get() - before).toBe(2);
   assistantNeeds.reportProposals(0);
+});
+
+it('reads the list and opens another chat after a conversation request that never answers', async () => {
+  const assistantConversation = vi.fn(server.client.assistantConversation.bind(server.client));
+  const history = await openWindow({ ...server.client, assistantConversation });
+  const own = history.chats.selectedId?.();
+  assert.ok(own);
+  vi.useFakeTimers();
+  assistantConversation.mockReturnValueOnce(Promise.withResolvers<never>().promise);
+  const creating = expect(history.chats.create()).rejects.toThrow();
+  await vi.advanceTimersByTimeAsync(0);
+  const reading = history.poll();
+  const opening = history.chats.select?.(own);
+  await vi.advanceTimersByTimeAsync(SETTINGS_READ_DEADLINE_MS);
+  await creating;
+  expect(await reading).toBe(true);
+  await opening;
+  expect(history.chats.read()).toHaveLength(2);
+  expect(history.chats.selectedId?.()).toBe(own);
 });

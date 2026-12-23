@@ -59,9 +59,10 @@ it("the chat list follows its port and moves off a chat that was deleted elsewhe
   } finally { await act(async () => root.unmount()); }
 });
 
-it("shows a refused rename by the operator and stays silent when an automatic title is refused", async () => {
+it("shows every failed rename except an automatic title for a chat that changed elsewhere", async () => {
   Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
-  const port: HubChatsPort = { ...createLocalHubChatsPort(), rename: () => Promise.reject(new Error("refused")) };
+  let failure = new Error("changed elsewhere", { cause: "ASSISTANT_CONVERSATION_STALE" });
+  const port: HubChatsPort = { ...createLocalHubChatsPort(), rename: () => Promise.reject(failure) };
   const shown: ReturnType<typeof useHubChats>[] = [];
   function List() {
     shown.push(useHubChats(port));
@@ -73,7 +74,10 @@ it("shows a refused rename by the operator and stays silent when an automatic ti
     await act(async () => { await shown.at(-1)?.nameAutomatically("initial", "Automatic"); });
     assert.equal(shown.at(-1)?.error, "");
     await act(async () => { await shown.at(-1)?.rename("initial", "By hand"); });
-    assert.equal(shown.at(-1)?.error, "refused");
+    assert.equal(shown.at(-1)?.error, "changed elsewhere");
+    failure = new Error("connection lost");
+    await act(async () => { await shown.at(-1)?.nameAutomatically("initial", "Automatic"); });
+    assert.equal(shown.at(-1)?.error, "connection lost");
   } finally { await act(async () => root.unmount()); }
 });
 

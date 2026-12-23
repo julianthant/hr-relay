@@ -61,7 +61,7 @@ export async function write(store: HistoryStore, operation: AssistantHistoryOper
   store.signal.throwIfAborted();
   if (result.state === 'refused') {
     if (result.code === 'ASSISTANT_CONVERSATION_STALE') await reload(store);
-    throw Error(ASSISTANT_FAILURES[result.code]);
+    throw Error(ASSISTANT_FAILURES[result.code], { cause: result.code });
   }
   return result;
 }
@@ -93,14 +93,15 @@ export const reload = (store: HistoryStore, all = false): Promise<void> => inTur
 async function readChats(store: HistoryStore, all: boolean): Promise<void> {
   const { client, signal, conversations } = store;
   signal.throwIfAborted();
-  const list = await client.assistantHistory(signal);
+  const list = await readServedList(store);
   signal.throwIfAborted();
   const selected = store.view.selectedId;
   store.view = store.readOnlyReason !== undefined && selected !== null && list.chats.some(chat => chat.id === selected) ? { ...list, selectedId: selected } : list;
   reportServed(store, list);
   const open = store.view.selectedId ?? store.view.chats[0]?.id;
   const wanted = store.view.chats.filter(({ id }) => all || id === open || conversations.has(id));
-  const loaded = await Promise.all(wanted.map(({ id }) => client.assistantConversation(id, signal)));
+  const loaded = await Promise.all(wanted.map(({ id }) =>
+    readWithDeadline(current => client.assistantConversation(id, current), 'DASHBOARD_READ_FAILED', undefined, signal)));
   signal.throwIfAborted();
   conversations.clear();
   for (const conversation of loaded) conversations.set(conversation.id, conversation);

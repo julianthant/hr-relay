@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import type { AssistantFailureCode } from "../../../models/dashboard/assistant.js";
 
 export interface HubChat { readonly id: string; readonly title: string; readonly minutes: number; readonly group: "Today" | "Yesterday" | "Earlier" }
 export interface HubChatsPort {
@@ -48,6 +49,10 @@ async function attempt(work: () => Promise<void>): Promise<Attempt> {
     return { saved: true };
   } catch (cause) { return { saved: false, cause }; }
 }
+function changedElsewhere(result: Attempt): boolean {
+  const stale: AssistantFailureCode = 'ASSISTANT_CONVERSATION_STALE';
+  return !result.saved && result.cause instanceof Error && result.cause.cause === stale;
+}
 function refusalText(result: Attempt, fallback: string): string {
   if (result.saved) return '';
   return result.cause instanceof Error ? result.cause.message : fallback;
@@ -70,7 +75,8 @@ export function useHubChats(supplied?: HubChatsPort) {
     select: (id: string) => settle(async () => { await port.select?.(id); setCurrentId(id); }, 'Chat could not be opened.'),
     rename: (id: string, title: string) => settle(() => port.rename(id, title), 'Chat could not be renamed.'),
     nameAutomatically: async (id: string, title: string) => {
-      await attempt(() => port.rename(id, title));
+      const result = await attempt(() => port.rename(id, title));
+      if (!result.saved && !changedElsewhere(result)) setError(refusalText(result, 'Chat could not be renamed.'));
       setSettled(count => count + 1);
     },
     remove: (id: string) => settle(() => port.remove(id), 'Chat could not be deleted.'),
