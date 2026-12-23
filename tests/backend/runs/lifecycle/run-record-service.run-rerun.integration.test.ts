@@ -72,7 +72,7 @@ describe("mounted Rerun uses source authority and the ordinary launch host", () 
     assert.equal(checkbox("File transaction").checked, true);
     // The failed run's finished step stays off with its recorded value; the interrupted run recorded nothing to keep.
     assert.equal(checkbox("Check employee").checked, outcome === "interrupted");
-    if (outcome === "failed") assert.match(text(), /CompletedInclude Check employee.*From the earlier run.*File transactionAutomaticFailed/u);
+    if (outcome === "failed") assert.match(text(), /DoneInclude Check employee.*From the earlier run.*File transactionAutomaticFailed/u);
     else { assert.equal((text().match(/Not started/gu) ?? []).length, 3); assert.doesNotMatch(text(), /From the earlier run/u); }
   });
 
