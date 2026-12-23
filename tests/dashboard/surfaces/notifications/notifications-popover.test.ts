@@ -30,7 +30,6 @@ async function draw(state: NotificationsState, show: "all" | "unread" = "all", c
       served: {
         state, notice: "", canAct, canClear: canAct,
         onPublication: () => () => undefined,
-        async control(id, control) { calls.push(`${control}:${id}`); return true; },
         async readAll() { calls.push("read-all"); },
         async clear(...ids) {
           calls.push(`clear:${ids.join("+")}`);

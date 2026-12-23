@@ -70,12 +70,12 @@ it("folds a failure repeated across runs into one item per workflow, person and 
   assert.deepEqual(foldRows(rows)[0].map(entry => entry.notificationId.slice(-2)), ["a2", "a4", "a3", "a1"]);
 });
 it.each([
-  ["a review", "gate-opened", undefined, "Waiting for review", true],
-  ["an unclear save", "write-parked", undefined, "Save not confirmed", true],
-  ["a finished run", "verified-done", undefined, "Done", undefined],
-  ["a failed sign-in", "run-failed", "UCPath sign-in failed.", "UCPath sign-in failed", true],
-  ["another failure", "run-failed", "UCPath could not be reached.", "UCPath could not be reached", undefined],
-])("names the event of %s and says whether it stands first", (_name, kind, summary, text, first) => {
+  { kind: "gate-opened", summary: undefined, text: "Waiting for review", first: true },
+  { kind: "write-parked", summary: undefined, text: "Save not confirmed", first: true },
+  { kind: "verified-done", summary: undefined, text: "Done", first: undefined },
+  { kind: "run-failed", summary: "UCPath sign-in failed.", text: "UCPath sign-in failed", first: true },
+  { kind: "run-failed", summary: "UCPath could not be reached.", text: "UCPath could not be reached", first: undefined },
+])("reads a stored $kind notice as $text and says whether it stands first", ({ kind, summary, text, first }) => {
   const { state } = inboxProjection([row(kind, summary === undefined ? {} : { title: "Run failed", summary })], now);
   assert(state.state === "ready");
   assert.deepEqual(state.items.map(item => [item.event, item.first]), [[{ kind, text }, first]]);

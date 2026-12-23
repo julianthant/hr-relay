@@ -66,7 +66,7 @@ it("gives a row of people who still wait no bin of its own, and erases one perso
   await view.render("a", "b");
   const row = () => document.querySelector<HTMLElement>(".notice-row");
   assert.equal(view.buttons().length, 1);
-  assert.equal(view.eraseAll(), null);
+  assert.equal(view.eraseAll() === null, true);
   assert.deepEqual([row()?.dataset.clearable, row()?.querySelector<HTMLElement>(".notice-line")?.dataset.clearable], [undefined, undefined], "the time stays");
   await act(async () => view.buttons()[0].click());
   assert.deepEqual([...document.querySelectorAll(".notice-action button")].map(bin => bin.getAttribute("aria-label")), ["Erase", "Erase"]);
