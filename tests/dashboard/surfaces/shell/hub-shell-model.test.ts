@@ -59,6 +59,24 @@ it("the chat list follows its port and moves off a chat that was deleted elsewhe
   } finally { await act(async () => root.unmount()); }
 });
 
+it("shows a refused rename by the operator and stays silent when an automatic title is refused", async () => {
+  Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
+  const port: HubChatsPort = { ...createLocalHubChatsPort(), rename: () => Promise.reject(new Error("refused")) };
+  const shown: ReturnType<typeof useHubChats>[] = [];
+  function List() {
+    shown.push(useHubChats(port));
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  try {
+    await act(async () => root.render(createElement(List)));
+    await act(async () => { await shown.at(-1)?.nameAutomatically("initial", "Automatic"); });
+    assert.equal(shown.at(-1)?.error, "");
+    await act(async () => { await shown.at(-1)?.rename("initial", "By hand"); });
+    assert.equal(shown.at(-1)?.error, "refused");
+  } finally { await act(async () => root.unmount()); }
+});
+
 it("publishes the top edge of the Logs card while the assistant floats, so the panel never rises above it", async () => {
   Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });

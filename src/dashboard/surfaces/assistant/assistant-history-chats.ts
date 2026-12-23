@@ -20,7 +20,10 @@ export async function createChat(store: HistoryStore): Promise<string> {
 }
 
 export function historyChats(store: HistoryStore): HubChatsPort {
-  const target = (id: string) => ({ conversationId: id, expectedRevision: requireRevision(store, id) });
+  const target = (id: string) => {
+    const listed = store.view.chats.find(chat => chat.id === id)?.revision ?? 0;
+    return { conversationId: id, expectedRevision: Math.max(requireRevision(store, id), listed) };
+  };
   const selectedId = () => store.view.selectedId ?? store.view.chats[0]?.id;
   return {
     source: 'local',

@@ -25,16 +25,20 @@ function linkedRunStates(store: RunWatchStore, now: string): ReadonlyMap<string,
   return states;
 }
 
-export function createAssistantRunWatcher(options: WatcherOptions) {
-  const { store } = options;
+function createRunStateReport({ store, changed }: Pick<WatcherOptions, "store" | "changed">) {
   let reported: ReadonlyMap<string, string> | undefined;
-  const reportRunStates = (at: string) => {
+  return (at: string): void => {
     const prior = reported;
     const current = linkedRunStates(store, at);
     reported = current;
     if (prior === undefined) return;
-    for (const id of new Set([...prior.keys(), ...current.keys()])) if (prior.get(id) !== current.get(id)) options.changed?.(id);
+    for (const id of new Set([...prior.keys(), ...current.keys()])) if (prior.get(id) !== current.get(id)) changed?.(id);
   };
+}
+
+export function createAssistantRunWatcher(options: WatcherOptions) {
+  const { store } = options;
+  const reportRunStates = createRunStateReport(options);
   const now = () => options.clock.now().toISOString();
   return Object.freeze({
     change(conversationId: string, runId: string, request: Readonly<{ kind: RunWatchScope["kind"];
@@ -62,6 +66,7 @@ export function createAssistantRunWatcher(options: WatcherOptions) {
     reconcile(): void {
       options.assertCurrent();
       const at = now();
+      reportRunStates(at);
       for (const observed of store.pending(at)) options.atomic(() => {
         const { id, conversationId, runId, runNumber, workflow, enqueuedAt, outcome, state } = observed;
         const number = runNumber === null ? "" : ` #${String(runNumber)}`;
@@ -71,7 +76,6 @@ export function createAssistantRunWatcher(options: WatcherOptions) {
           target: { kind: "run", runId, day: searchPartitionDay(new Date(enqueuedAt)), section: "logs" } });
         if (options.append(event, assistantRunWatchPart(event), at).state === "appended") store.delivered(event);
       });
-      reportRunStates(at);
     },
     view() { options.assertCurrent(); return store.view(now()); },
   });

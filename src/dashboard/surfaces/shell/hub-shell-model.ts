@@ -58,6 +58,10 @@ export function useHubChats(supplied?: HubChatsPort) {
   return { chats, currentId, error, source: port.source,
     select: (id: string) => settle(async () => { await port.select?.(id); setCurrentId(id); }, 'Chat could not be opened.'),
     rename: (id: string, title: string) => settle(() => port.rename(id, title), 'Chat could not be renamed.'),
+    nameAutomatically: async (id: string, title: string) => {
+      await port.rename(id, title).catch(() => undefined);
+      setSettled(count => count + 1);
+    },
     remove: (id: string) => settle(() => port.remove(id), 'Chat could not be deleted.'),
     create: () => settle(async () => { const chat = await port.create(); setCurrentId(chat.id); }, 'Chat could not be created.'),
   };

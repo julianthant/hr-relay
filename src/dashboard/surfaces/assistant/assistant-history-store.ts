@@ -3,6 +3,7 @@ import {
   type AssistantHistoryView, type AssistantHistoryWire,
 } from '../../../models/dashboard/assistant.js';
 import type { AssistantQueries } from '../../client/index.js';
+import { readWithDeadline } from '../../client/read-deadline.js';
 import { assistantNeeds } from '../shell/assistant-launcher-model.js';
 import { createHistoryWatch } from './assistant-history-watch.js';
 
@@ -78,6 +79,9 @@ export function observe(store: HistoryStore, conversation: AssistantM1Conversati
   return true;
 }
 
+export const readServedList = ({ client, signal }: HistoryStore): Promise<AssistantHistoryWire> =>
+  readWithDeadline(current => client.assistantHistory(current), 'DASHBOARD_READ_FAILED', undefined, signal);
+
 export function inTurn(store: HistoryStore, readList: () => Promise<void>): Promise<void> {
   const next = store.lists.then(readList);
   store.lists = next.catch(() => undefined);
@@ -103,14 +107,22 @@ async function readChats(store: HistoryStore, all: boolean): Promise<void> {
   changed(store);
 }
 
-export async function refresh(store: HistoryStore, id: string): Promise<void> {
-  const { client, signal } = store;
-  signal.throwIfAborted();
-  const [conversation, list] = await Promise.all([client.assistantConversation(id, signal), client.assistantHistory(signal)]);
-  signal.throwIfAborted();
-  reportServed(store, list);
+async function readChat(store: HistoryStore, id: string): Promise<void> {
+  const conversation = await store.client.assistantConversation(id, store.signal);
+  store.signal.throwIfAborted();
   observe(store, conversation);
   changed(store);
+}
+
+async function readServed(store: HistoryStore): Promise<void> {
+  const list = await readServedList(store);
+  store.signal.throwIfAborted();
+  reportServed(store, list);
+}
+
+export async function refresh(store: HistoryStore, id: string): Promise<void> {
+  store.signal.throwIfAborted();
+  await Promise.all([readChat(store, id), inTurn(store, () => readServed(store))]);
 }
 
 export function requireRevision(store: HistoryStore, id: string): number {

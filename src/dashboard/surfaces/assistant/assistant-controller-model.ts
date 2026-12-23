@@ -77,7 +77,7 @@ function useListReads(history: AssistantHistory | undefined, toast: Binding["toa
 function useChatReads(controller: Controller, chatId: string, served: Readonly<{ reads: boolean; queue: boolean; open: boolean; rows: RowStore | undefined }>): void {
   const { reads, queue, open, rows } = served;
   const start = useMemo(() => createChatReads({ chatId, snapshot: controller.snapshot, subscribe: controller.subscribe, timer: chatTimer,
-    read: signal => queue ? readWithDeadline(current => controller.refreshQueue(current), 'DASHBOARD_READ_FAILED', undefined, signal) : controller.refreshSessions(signal),
+    read: signal => queue ? readWithDeadline(current => controller.followQueue(current), 'DASHBOARD_READ_FAILED', undefined, signal) : controller.refreshSessions(signal),
   }), [controller, chatId, queue]);
   useEffect(() => reads ? start(open, rows) : undefined, [start, reads, open, rows]);
 }
@@ -130,7 +130,7 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   const canRead = liveHistory !== undefined && client.assistantConversation !== undefined;
   useChatReads(controller, chatId, { reads: canRead && hasChatToRead(state, servedQueue), queue: servedQueue,
     open: servedQueue && opensChat(options), rows: servedRows(commands) });
-  const queue: Omit<ReturnType<typeof createTurnQueue>, 'refreshQueue'> | undefined = servedQueue ? controller : undefined;
+  const queue: Omit<ReturnType<typeof createTurnQueue>, 'refreshQueue' | 'followQueue'> | undefined = servedQueue ? controller : undefined;
   const account = accountPresentation(access);
   const models = useModelCatalog(servedClient, readModels, account.accountAvailable, access);
   return {
