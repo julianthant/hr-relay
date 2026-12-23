@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { fileProblem, type FileProblem } from './assistant-file-model.js';
 import type { AssistantFile } from './assistant-panel-model.js';
 import type { PersonPreferences } from '../../../models/config/person-preferences.js';
 import { worksheetCapture } from '../../state/worksheet-capture.js';
@@ -145,21 +146,21 @@ export function usePickedModel(modelPreference: AssistantModelPreferenceView['pr
 
 type Composer = ReturnType<typeof useComposer>;
 
-export function useAttachments(composer: Composer) {
-  const [error, setError] = useState<string | null>(null);
-  const [attaching, setAttaching] = useState(false);
-  async function attach(load: () => Promise<AssistantFile | null | void>) {
-    setAttaching(true);
-    setError(null);
+type PendingFile = Readonly<{ id: string; source: File; problem?: FileProblem }>;
+
+export function useAttachments(composer: Composer, load: (file: File) => Promise<AssistantFile | null>) {
+  const [pending, setPending] = useState<readonly PendingFile[]>([]);
+  const show = (entry: PendingFile) => setPending(files => files.some(file => file.id === entry.id) ? files.map(file => file.id === entry.id ? entry : file) : [...files, entry]);
+  const drop = (id: string) => setPending(files => files.filter(file => file.id !== id));
+  async function attach(source: File, id: string = crypto.randomUUID()) {
+    show({ id, source });
     try {
-      const file = await load();
+      const file = await load(source);
       if (file) composer.setFiles(files => [...files.filter(existing => existing.id !== file.id), file]);
+      drop(id);
     }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not attach the file. Try again.'); }
-    finally {
-      setAttaching(false);
-      composer.textarea.current?.focus();
-    }
+    catch (cause) { show({ id, source, problem: fileProblem(cause) }); }
+    finally { composer.textarea.current?.focus(); }
   }
-  return [error, attaching, attach] as const;
+  return { pending, attaching: pending.some(file => file.problem === undefined), attach, drop, dropFailed: () => setPending(files => files.filter(file => file.problem === undefined)) };
 }

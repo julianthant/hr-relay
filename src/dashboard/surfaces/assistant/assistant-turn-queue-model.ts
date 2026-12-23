@@ -15,6 +15,8 @@ class AssistantTurnDeliveryUnknown extends Error {
   constructor() { super(ASSISTANT_UNKNOWN_NOTICE); }
 }
 
+export const isDeliveryUnknown = (cause: unknown) => cause instanceof AssistantTurnDeliveryUnknown;
+
 const progressOf = ({ chain, sessions, proposals }: AssistantM1ConversationWire) => JSON.stringify([chain, sessions, proposals]);
 
 function queueViewChanged(last: AssistantM1ConversationWire | undefined, view: AssistantM1ConversationWire): boolean {

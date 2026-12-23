@@ -1,9 +1,10 @@
 import { Fragment, useEffect, useId, useState } from "react";
-import { ChevronRight, CornerDownRight, File, FileImage, FileSpreadsheet, FileText, Pencil, Trash2, TriangleAlert } from "lucide-react";
-import { Button, EmptyState, Skeleton } from "../../ds/ui.js";
+import { ChevronRight, CornerDownRight, File, Pencil, RotateCw, Table, Trash2, TriangleAlert, X } from "lucide-react";
+import { Button, EmptyState, Skeleton, Spinner } from "../../ds/ui.js";
 import type { AssistantActivityWire, AssistantDataTarget, AssistantTurnQueue } from "../../../models/dashboard/assistant.js";
 import { cn } from "../../lib/class-names.js";
 import { formatTime } from "../../lib/date-format.js";
+import { fileType, isPicture, isSheet, nameParts, type FilePreview } from "./assistant-file-model.js";
 import type { ChatNoticeView, NoticeAction } from "./assistant-notices-model.js";
 type Row = AssistantActivityWire["rows"][number];
 
@@ -11,24 +12,37 @@ export function AssistantReply({ children }: { children: React.ReactNode }) {
   return <div className="hub-assistant-line"><div className="hub-message">{children}</div></div>;
 }
 
-type SentFiles = readonly { readonly id: string; readonly name: string }[];
-const FILE_ICONS = [
-  { icon: FileSpreadsheet, tone: "sheet", types: ["XLSX", "XLSM", "XLS", "CSV"] },
-  { icon: FileText, tone: "pdf", types: ["PDF"] },
-  { icon: FileImage, tone: "image", types: ["PNG", "JPG", "JPEG", "GIF", "WEBP", "HEIC"] },
-] as const;
-
-function SentFile({ name }: { name: string }) {
-  const type = /\.([a-z\d]{1,5})$/iu.exec(name)?.[1].toUpperCase();
-  const known = FILE_ICONS.find(({ types }) => types.some(entry => entry === type));
-  const Icon = known?.icon ?? File;
-  return <li className="hub-sent-file"><span className="hub-sent-file-icon" data-tone={known?.tone}><Icon aria-hidden /></span>
-    <span className="hub-sent-file-copy"><span title={name}>{name}</span>{type && <small>{type}</small>}</span></li>;
+function FilePage({ name, thumbnail, reading }: { name: string; thumbnail: string | undefined; reading: boolean }) {
+  if (reading) return <span className="hub-file-page"><Spinner label="Reading file" /></span>;
+  if (thumbnail !== undefined) return <img className="hub-file-page" src={thumbnail} alt="" />;
+  return <span className="hub-file-page" aria-hidden>{isSheet(name) && <Table />}<small>{fileType(name) ?? <File />}</small></span>;
 }
+
+type FileTileProps = {
+  name: string; preview?: FilePreview | undefined; reading?: boolean; problem?: string | undefined; note?: string;
+  disabled?: boolean | undefined; onRetry?: (() => void) | undefined; onRemove?: () => void;
+};
+
+export function FileTile({ name, preview, reading = false, problem, note, disabled, onRetry, onRemove }: FileTileProps) {
+  const picture = isPicture(name) && problem === undefined && (reading || preview?.thumbnail !== undefined);
+  const [start, end] = nameParts(name);
+  return <li className="hub-file" data-picture={picture || undefined} title={[name, note].filter(Boolean).join(" · ")} aria-busy={reading || undefined}>
+    <FilePage name={name} thumbnail={preview?.thumbnail} reading={reading} />
+    <span className={picture ? "sr-only" : "hub-file-copy"}>
+      <span className="hub-file-name"><span>{start}</span><span>{end}</span></span>
+      <small role={problem === undefined ? undefined : "status"} title={problem}>{problem ?? (reading ? "" : preview?.detail)}</small>
+      {note && <span className="sr-only">{note}</span>}
+    </span>
+    {onRetry && <button className="hub-icon" type="button" aria-label={`Retry ${name}`} title="Retry" onClick={onRetry}><RotateCw aria-hidden /></button>}
+    {onRemove && <button className="hub-file-remove" type="button" aria-label={`Remove attachment ${name}`} disabled={disabled} onClick={onRemove}><X aria-hidden /></button>}
+  </li>;
+}
+
+type SentFiles = readonly { readonly id: string; readonly name: string }[];
 
 export function SentMessage({ files, children }: { files?: SentFiles | undefined; children: React.ReactNode }) {
   return <div className="operator hub-sent">
-    {files !== undefined && files.length > 0 && <ul className="hub-sent-files" aria-label="Files">{files.map(file => <SentFile key={file.id} name={file.name} />)}</ul>}
+    {files !== undefined && files.length > 0 && <ul className="hub-files" aria-label="Files">{files.map(file => <FileTile key={file.id} name={file.name} />)}</ul>}
     <div className="hub-message operator">{children}</div>
   </div>;
 }
@@ -54,19 +68,19 @@ export function QueueCard({ items, disabled, onEdit, onSteer, onRemove }: {
   })}</ul>;
 }
 
-export function ChatNotice({ notice: { title, detail, live, action }, className }: { notice: ChatNoticeView; className?: string }) {
-  return <div role={live} data-notice="" className={cn("hub-chat-notice", className)}>
-    <TriangleAlert aria-hidden />
-    <div className="hub-chat-notice-body">
-      <div className="hub-chat-notice-copy"><strong>{title}<span className="sr-only">{detail ? ". " : "."}</span></strong>{detail && <span>{detail}</span>}</div>
-      {action && <Button size="sm" variant="secondary" onClick={action.onClick}>{action.label}</Button>}
-    </div>
+export function ChatNotice({ notice: { title, detail, live, action } }: { notice: ChatNoticeView }) {
+  return <div role={live} data-notice="" className="hub-chat-notice">
+    <TriangleAlert aria-hidden strokeWidth={1.5} />
+    <div className="hub-chat-notice-copy" title={detail === undefined ? title : `${title}. ${detail}`}><span>{title}<span className="sr-only">. </span></span>{detail && <span>{detail}</span>}</div>
+    {action && (action.label === "Retry"
+      ? <button type="button" className="hub-icon" aria-label="Retry" title="Retry" onClick={action.onClick}><RotateCw aria-hidden /></button>
+      : <button type="button" className="hub-chat-notice-action" onClick={action.onClick}>{action.label}</button>)}
   </div>;
 }
 
 export function CenteredNotice({ title, action }: { title: string; action: NoticeAction | undefined }) {
   return <div role="alert" data-notice="" className="m-auto">
-    <EmptyState icon={<TriangleAlert aria-hidden className="size-6" />} title={title}
+    <EmptyState icon={<TriangleAlert aria-hidden strokeWidth={1.5} className="size-6" />} title={title}
       action={action && <Button size="sm" variant="secondary" onClick={action.onClick}>{action.label}</Button>} />
   </div>;
 }
