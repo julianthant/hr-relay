@@ -122,8 +122,9 @@ old instant and is tried again when the window next becomes visible or gets the 
 `day`, `run`, `section`, `start`, `intake`, `explore`, `activity`, and `settings`. `view` serializes
 bounded `ViewRouteSchema` coordinates for filters, chosen workflow, selected run and Records, launcher
 stages, notification filters, Settings search, Explorer choices, and spreadsheet pages/disclosures.
-Search typing replaces history; selection, pages, and stages push history. Native Back/Forward
-and breadcrumbs use the same owner.
+Search typing replaces history; selection, pages, and stages push history. A push names the
+workflow on screen in the entry it leaves, and in the new entry unless that names its own. Back and Forward
+return to the workflow each entry names. Native Back/Forward and breadcrumbs use the same owner.
 
 Private input values, document bytes, OCR edits, credentials, read state, pending commands, and
 workbook history remain outside URLs. They survive navigation within the mounted session, not
@@ -662,9 +663,17 @@ before a later send. Absent sends recover with the read revision and failed read
 When the earlier message is present and the text, message attachments and spreadsheet identities
 match, the notice keeps the draft for a deliberate repeat, including after a run or approval mode
 change. Spreadsheets are saved to the library. Attached files upload when Send is pressed, never in
-the background, and a file that is gone or refused stops the send with one line. An unknown send
-keeps its uploaded copies for the comparison above. A received earlier message or an unavailable
-copy releases them, so the next Send uploads the files again. The server still refuses a copy that
+the background. A file whose read fails with `NotFoundError` is left out, and the request carries
+`attachmentsLeftOut: true` without a name. Chromium gives the same error for a file in a folder that
+cannot be opened, so that file is left out too. Any other read failure or a refusal stops the send with
+one line. The mark is stored in the accepted turn. File reads, new PDF starts and replay ignore
+files from messages before the latest marked one. A marked message never answers a proposal or repeats a
+chain, so an open proposal is superseded. An unknown send keeps its uploaded copies and its
+left-out files for the comparison above. A received earlier message releases them, so the next Send
+reads the files again. When the earlier message is absent or different, the same Send reads the
+left-out files again before its one new request. That request keeps the queue revision of the check, so
+it is refused if the earlier message arrives in the meantime. A refusal for an unavailable copy releases them too, and the same Send uploads
+the files again once with a new request. The server still refuses a copy that
 another message holds.
 A refused or unknown send keeps the draft and its file list. A successful queued send clears the
 unchanged sent draft, even when the chat is reopened before the send finishes. Any later edit to

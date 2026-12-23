@@ -47,6 +47,7 @@ export interface AssistantScenario {
     provider: readonly ProviderStep[];
     uploads?: readonly Readonly<{ name: string; mediaType: string; bytes(): Promise<Uint8Array> }>[];
     repeatSend?: boolean;
+    attachmentsLeftOut?: true;
     changePlan?: boolean;
     separationBeforeTurn?: Readonly<Parameters<ReturnType<typeof typedProposalFixture>["separation"]>>;
     approvalMode?: AssistantM1Request["approvalMode"];
@@ -106,7 +107,7 @@ function conversation({ composed, personRun }: ReturnType<typeof scenarioAssista
   const service = composed.assistant;
   const conversationId = randomUUID(), signal = new AbortController().signal;
   assert.equal(service.history({ operation: "create", conversationId, title: scenario.name }).state, "saved");
-  const respond = (request: Pick<AssistantM1Request, "expectedRevision" | "messageId" | "message" | "approvalMode" | "attachments">) =>
+  const respond = (request: Pick<AssistantM1Request, "expectedRevision" | "messageId" | "message" | "approvalMode" | "attachments" | "attachmentsLeftOut">) =>
     service.respond({ ...request, conversationId }, signal);
   const privateValues = new Set<string>([SCENARIO_PERSON.name, SCENARIO_PERSON.eid, personRun.envelope.runId]);
   return { composed, service, conversationId, signal, respond, privateValues };
@@ -141,7 +142,7 @@ async function sendTurn(state: State, chat: Conversation, provider: Provider, tu
   const { attachmentIds, firstRequest } = await stageAttachments(chat, turn, provider);
   const request = {
     expectedRevision: view.revision, messageId: randomUUID(), message: turn.message, approvalMode: turn.approvalMode,
-    ...(attachmentIds.length === 0 ? {} : { attachments: attachmentIds }),
+    ...(attachmentIds.length === 0 ? {} : { attachments: attachmentIds }), ...(turn.attachmentsLeftOut && { attachmentsLeftOut: true as const }),
   };
   const envelope = AssistantM1RespondEnvelopeSchema.parse(await respond(request));
   if (turn.repeatSend) {

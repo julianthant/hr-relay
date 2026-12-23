@@ -70,8 +70,8 @@ export type PlannedInputs = Readonly<{ capturedAt: string; runs: readonly Readon
 export function latestAssistantPdfBatch(messages: AssistantM1ConversationView["messages"]) {
   const end = messages.at(-1);
   if (end?.role !== "operator" || end.kind !== "turn" || end.delivery !== "sending") return undefined;
-  const start = messages.findLastIndex(message => message.role === "operator" && (message.attachments.length > 0
-    || (message.payload.recording.kind === "accepted-turn" && message.payload.recording.acceptedTurn.proposalAnswer !== null)));
+  const start = messages.findLastIndex(({ role, attachments, payload: { recording } }) => role === "operator" && (attachments.length > 0
+    || recording.kind === "accepted-turn" && (recording.acceptedTurn.proposalAnswer !== null || recording.acceptedTurn.attachmentsLeftOut === true)));
   const attached = messages[start]?.attachments;
   if (attached === undefined || !attached.some(file => /\.pdf$/iu.test(file.name))) return undefined;
   const operatorText = end.payload.parts.flatMap(part => part.kind === "text" ? part.runs.flatMap(run => run.kind === "plain" ? [run.text] : []) : []).join("\n");
