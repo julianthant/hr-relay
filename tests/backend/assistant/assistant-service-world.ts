@@ -80,6 +80,11 @@ function forwardedProposals(owner: () => ReturnType<typeof typedProposalFixture>
     needsYou: () => owner().needsYou() };
 }
 
+function withForeignInput(row: z.output<typeof RunRecordSchema>) {
+  const value = parseCanonicalInputSnapshot(PersonLookupCanonicalInput, row.input.parsed);
+  return RunRecordSchema.parse({ ...row, input: { ...row.input, parsed: { ...row.input.parsed, value: { ...value, emplId: "10000001" } } } });
+}
+
 export async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFacts>) {
   const account = await chatGptFixture(); await account.connected();
   const timestamp = account.clock.now().toISOString(), storage = assistantM1HistoryFixture({ now: timestamp, acceptedAt: timestamp, profileId: account.admission.profileBinding.profileId });
@@ -127,8 +132,7 @@ export async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFa
     changeModel() { current = false; }, pickEffort(next: typeof effort) { effort = next; }, offerSessions(owner?: AssistantM1Sessions) { sessionTools = true; sessions = owner; }, changeOwner() { profileId = randomUUID(); }, refuseTool() { refuseTool = true; },
     personLabel(value: string) { personLabel = value; },
     logFailure: debug.logFailure, changeRevision() { row = RunRecordSchema.parse({ ...row, version: row.version + 1 }); },
-    foreignInput() { const value = parseCanonicalInputSnapshot(PersonLookupCanonicalInput, row.input.parsed);
-      row = RunRecordSchema.parse({ ...row, input: { ...row.input, parsed: { ...row.input.parsed, value: { ...value, emplId: "10000001" } } } }); },
+    foreignInput() { row = withForeignInput(row); },
     async close() { storage.database.close(); await account.cleanup(); } };
 }
 
