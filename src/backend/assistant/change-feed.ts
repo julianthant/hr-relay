@@ -59,7 +59,11 @@ export function reportHistoryChanges(history: AssistantM1HistoryRepository, chan
     },
     accept: (input: Parameters<AssistantM1HistoryRepository["accept"]>[0]) => report(input.conversationId, history.accept(input)),
     settle: (...args: Parameters<AssistantM1HistoryRepository["settle"]>) => report(args[0].acceptedTurn.conversationId, history.settle(...args)),
-    appendRunWatch: (...args: Parameters<AssistantM1HistoryRepository["appendRunWatch"]>) => report(args[0].conversationId, history.appendRunWatch(...args)),
+    appendRunWatch(...args: Parameters<AssistantM1HistoryRepository["appendRunWatch"]>) {
+      const result = history.appendRunWatch(...args);
+      if (result.state === "appended") changed(args[0].conversationId);
+      return result;
+    },
   });
 }
 

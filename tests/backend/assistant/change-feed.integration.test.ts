@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import { createAssistantChangeFeed, reportChainChanges, reportHistoryChanges } from "../../../src/backend/assistant/change-feed.js";
 import type { AssistantChainRepository } from "../../../src/backend/storage/sqlite/assistant-chains.js";
+import { assistantRunWatchPart, AssistantRunWatchEventSchema } from "../../../src/models/dashboard/assistant.js";
+import { aggregateAssistantUsage } from "../../../src/models/dashboard/assistant-usage.js";
 import { ASSISTANT_CHANGED_CHATS_MAX } from "../../../src/models/dashboard/subscription.js";
 import { assistantHistoryServer } from "../../support/helpers/dashboard/assistant-history-server.js";
 
@@ -64,4 +66,26 @@ it("reports each recorded step of a task under its chat", () => {
   store.recordProgress({ id: randomUUID(), expectedRevision: 1, state: "running" });
   expect(recordProgress).toHaveBeenCalledTimes(1);
   expect(changed.mock.calls).toEqual([[conversationId]]);
+});
+
+it("reports a run notice once it is in the chat, not while a reply holds it back", () => {
+  const server = assistantHistoryServer();
+  try {
+    const conversationId = randomUUID();
+    const at = server.now();
+    server.repository.apply({ operation: "create", conversationId, title: "New chat" }, at);
+    const changed = vi.fn();
+    const history = reportHistoryChanges(server.repository, changed);
+    const event = AssistantRunWatchEventSchema.parse({ id: randomUUID(), conversationId, at, state: "finished", title: "Person Lookup finished",
+      target: { kind: "run", runId: randomUUID(), day: at.slice(0, 10), section: "logs" } });
+    const part = assistantRunWatchPart(event);
+    const turn = server.repository.accept({ conversationId, messageId: randomUUID(), expectedRevision: 1, text: "Hello", modelText: "Hello",
+      subjectRef: null, attachments: [], proposalAnswer: null, now: at });
+    assert.equal(turn.state, "accepted");
+    assert.deepEqual(history.appendRunWatch(event, part, at), { state: "deferred" });
+    expect(changed).not.toHaveBeenCalled();
+    assert.ok(server.repository.settle(turn, { delivery: "answered", usage: aggregateAssistantUsage([]) }, at));
+    assert.deepEqual(history.appendRunWatch(event, part, at), { state: "appended" });
+    expect(changed.mock.calls).toEqual([[conversationId]]);
+  } finally { server.close(); }
 });
