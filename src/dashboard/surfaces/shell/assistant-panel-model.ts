@@ -47,6 +47,10 @@ function checkAttachmentType(file: File | undefined): void {
   if (file.size > type.maxBytes) throw new Error(ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_TOO_LARGE);
 }
 
+function attachedStage(source: File): AssistantFileStage {
+  return SPREADSHEET_NAME.test(source.name) ? { state: 'spreadsheet' } : { state: 'ready', source };
+}
+
 function releaseUploads(files: readonly AssistantFile[]): void {
   for (const source of uploadSources(files)) uploads.delete(source);
 }
@@ -142,8 +146,7 @@ export function useAssistantPanel({ conversationPort, ports, served }: { served:
     }
     checkAttachmentType(file);
     const attached = await ports.onAttachFile?.(file) ?? null;
-    if (attached === null || file === undefined) return attached;
-    return { ...attached, stage: SPREADSHEET_NAME.test(file.name) ? { state: 'spreadsheet' } : { state: 'ready', source: file } };
+    return attached === null || file === undefined ? attached : { ...attached, stage: attachedStage(file) };
   }
   async function send(value: ComposerValue) {
     if (refuseAttachments(value)) return false;
