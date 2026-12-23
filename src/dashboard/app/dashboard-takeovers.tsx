@@ -65,7 +65,7 @@ function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
   const section = dataSectionOf(workspace), dataContent = dataContentOf(workspace, section);
   const passThrough = <SettingsPassThrough onExitGuardChange={onSettingsExitGuardChange} />;
   const loading = <CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS} />;
-  return <PanelBoundary resetKey={route.settings ?? takeover} sentence="Couldn't open Settings." className="m-4" failed={passThrough}>
+  return <PanelBoundary resetKey={route.settings ?? takeover} sentence="Could not open Settings." className="m-4" failed={passThrough}>
     <Suspense fallback={<>{passThrough}{loading}</>}>
       <SettingsPage
         navigation={{

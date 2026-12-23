@@ -1,6 +1,6 @@
 import { useState, type ComponentProps, type MouseEventHandler, type Ref } from "react";
 import { BarChart3 } from "lucide-react";
-import { Banner, Spinner, Button, EmptyState, FailureNotice } from "../../ds/ui.js";
+import { Notice, Spinner, Button, EmptyState, FailureNotice } from "../../ds/ui.js";
 import { dsFocus } from "../../ds/theme/tokens.js";
 import { ActivityBreadcrumbs, ActivityDrilldown } from './activity-drilldown.js';
 import { activityDrilldownReadState, type ActivityDrilldownData, type ActivityBrowse, type ActivitySelectionHandler } from './activity-drilldown-model.js';
@@ -25,7 +25,7 @@ function ReportPopulation({ data, range, workflow, held, blocked, browsing, onRe
   retryAction?: Ref<HTMLButtonElement>; onRetry?: MouseEventHandler<HTMLButtonElement>;
 }) {
   if (data.state === "loading") return <ActivitySkeleton />;
-  if (data.state !== "loaded") return onRetry ? <FailureNotice sentence="Couldn't load Analytics." action={{ label: "Retry", onClick: onRetry, ref: retryAction }} />
+  if (data.state !== "loaded") return onRetry ? <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence="Could not load Analytics." action={{ label: "Retry", onClick: onRetry, ref: retryAction }} />
     : <p role="alert" className="m-0 text-body text-ui-danger">{data.reason}</p>;
   if (noRuns(data.report.analytics)) return <EmptyState className="min-h-[60vh]" icon={<BarChart3 aria-hidden className="size-6 text-ui-muted" />} title="No runs in this period" description={held ? analyticsPeriodLabel(data.report.range) : undefined} />;
   const openRunsState = held ? "held-period" : blocked ? "unavailable" : "current";
@@ -36,7 +36,7 @@ function ReportPopulation({ data, range, workflow, held, blocked, browsing, onRe
 function renderSummaryRefusal(reason: string | undefined, focus: ReportFocus, onRetry: ReportBodyProps["onRetry"]) {
   if (reason === undefined || focus.joining) return null;
   return <div className="mb-3 flex items-center gap-3">
-    <p role="alert" className="m-0 text-body text-ui-secondary">Couldn't load Analytics. {reason}</p>
+    <p role="alert" className="m-0 text-body text-ui-secondary">Could not load Analytics. {reason}</p>
     {onRetry && <Button ref={focus.action} size="sm" variant="secondary" onClick={focus.run}>Retry</Button>}
   </div>;
 }
@@ -69,8 +69,8 @@ function ReportToolbar({ period: { range, today, onRange }, reading, loaded, hel
 function ReportNotices({ exportFailure, notice, blocked, reading }: Readonly<{ exportFailure?: string; notice?: string; blocked: boolean; reading: boolean }>) {
   const refused = blocked && !reading;
   return <>
-    {exportFailure !== undefined && <Banner tone="warning" title="Couldn't export the report.">{exportFailure}</Banner>}
-    {notice && <p role={refused ? "alert" : "status"} className="m-0 text-body text-ui-secondary">{refused ? "Couldn't load Analytics. " : ""}{notice}</p>}
+    {exportFailure !== undefined && <Notice tone="warning" title="Could not export report" />}
+    {notice && <p role={refused ? "alert" : "status"} className="m-0 text-body text-ui-secondary">{refused ? "Could not load Analytics. " : ""}{notice}</p>}
   </>;
 }
 

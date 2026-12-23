@@ -90,9 +90,11 @@ function DrilldownBody({ result, onRetry, retryAction, logs, locked, ...list }: 
 }>) {
   const header = useMemo(() => ({ exportsBlocked: locked }), [locked]);
   const action = onRetry ? { label: 'Retry', onClick: onRetry, ref: retryAction } : undefined;
-  if (result.state === 'unavailable') return <FailureNotice sentence={result.reason} action={result.outsideResult ? undefined : action} />;
+  if (result.state === 'unavailable') return result.outsideResult
+    ? <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence="This list is gone" action={{ label: 'Back to Analytics', onClick: () => list.onSelection(null) }} />
+    : <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence={result.reason} action={action} />;
   const { run } = result;
-  if (run && (run.steps === undefined || run.timeline === undefined)) return <FailureNotice sentence="Run details are unavailable for this report." action={action} />;
+  if (run && (run.steps === undefined || run.timeline === undefined)) return <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence="Run details are unavailable for this report." action={action} />;
   if (run?.steps !== undefined && run.timeline !== undefined) {
     return <div className="mt-3 flex h-[calc(var(--ds-space-base)*72)] min-w-0 flex-col">
       <LogPanel
@@ -109,10 +111,8 @@ function DrilldownBody({ result, onRetry, retryAction, logs, locked, ...list }: 
 }
 
 function renderRefreshRefusal(reason: string | undefined, onRetry: MouseEventHandler<HTMLButtonElement> | undefined, retryAction: Ref<HTMLButtonElement>) {
-  return reason && <div className="mb-3 flex items-center gap-3">
-    <p role="alert" className="m-0 text-body text-ui-secondary">Couldn't load Analytics. {reason}</p>
-    {onRetry && <Button ref={retryAction} size="sm" variant="secondary" onClick={onRetry}>Retry</Button>}
-  </div>;
+  return reason && <FailureNotice className="mb-3" sentence="Could not load Analytics." detail={reason}
+    {...(onRetry === undefined ? {} : { action: { label: "Retry", onClick: onRetry, ref: retryAction } })} />;
 }
 
 export function ActivityDrilldown({ report, selection, onSelection, browse, pending = false, blocked = false, refresh, onRetry, children }: {

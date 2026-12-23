@@ -87,7 +87,7 @@ function RecordSelection({ card, position, flags, onChange }: {
           : <Checkbox checked={record.selected} disabled={disabled || selectionDisabled || readOnly || record.unknown}
             label={<><span className="sr-only">Include </span>{heading}</>}
             onCheckedChange={selected => onChange?.({ ...record, selected: selected === true })} />}</div>
-        {record.unconfirmed !== undefined && <Badge tone="warning">Unconfirmed</Badge>}
+        {record.unconfirmed !== undefined && <span className="text-caption text-ui-secondary">Unconfirmed</span>}
         {disposition && <Badge tone={disposition.tone}>{disposition.label}</Badge>}
       </div>
       {record.unconfirmed !== undefined && <p role="status" className="m-0 text-caption text-ui-warning">Identity not confirmed: {record.unconfirmed}</p>}

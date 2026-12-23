@@ -115,7 +115,7 @@ export function useSheetImport(adapter: Adapter, toasts: SheetToasts, { readOnly
     } catch {
       if (readImportDraft()?.id !== id) return;
       setImportDraft(undefined);
-      toasts.failed("Couldn't read that file", 'Choose an .xlsx or .csv file.');
+      toasts.failed("Could not read that file", 'Choose an .xlsx or .csv file.');
     }
   };
   const onDiscard = () => {

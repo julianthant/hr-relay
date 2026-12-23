@@ -5,7 +5,10 @@ import { Button, IconButton } from "./primitives-core.js";
 import { buttonVariants } from "./primitives-button-variants.js";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./shadcn-collapsible.js";
 
-export function NoticeLine({ live, icon, title, detail, more, action, className }: {
+export type NoticeForm = "centered" | "row";
+
+export function NoticeLine({ form = "centered", live, icon, title, detail, more, action, className }: {
+  form?: NoticeForm;
   live: "alert" | "status";
   icon: ReactNode;
   title: ReactNode;
@@ -14,17 +17,18 @@ export function NoticeLine({ live, icon, title, detail, more, action, className 
   action?: ReactNode;
   className?: string;
 }) {
-  return <Collapsible role={live} data-notice="" className={cn("min-w-0 text-[13px] leading-5 text-ui-primary", className)}>
-    <div className="flex items-start gap-2">
+  return <Collapsible role={live} data-notice="" className={cn("min-w-0 text-[13px] leading-5 text-ui-primary",
+    form === "row" && "rounded-[var(--ds-row-radius)] border border-ui-stroke px-4 py-2", className)}>
+    <div className={cn("flex items-start gap-2", form === "centered" && "justify-center")}>
       <div aria-hidden className="flex h-6 shrink-0 items-center [&>svg]:size-3.5">{icon}</div>
-      <div className="min-w-0 flex-1 py-0.5 [overflow-wrap:anywhere]">
+      <div className="min-w-0 py-0.5 [overflow-wrap:anywhere]">
         <span>{title}</span>
         {detail && <>{" "}<span className="text-ui-secondary">{detail}</span></>}
       </div>
       {more && <CollapsibleTrigger className={cn(buttonVariants({ variant: "link", size: "sm" }))}>Details</CollapsibleTrigger>}
       {action}
     </div>
-    {more && <CollapsibleContent className="pt-1 pl-[22px]">{more}</CollapsibleContent>}
+    {more && <CollapsibleContent className="pt-1">{more}</CollapsibleContent>}
   </Collapsible>;
 }
 
@@ -33,15 +37,26 @@ function withoutButtonStep(sentence: string, label: string): string {
   return step === undefined ? sentence : sentence.slice(0, -step.length);
 }
 
-export function FailureNotice({ sentence, detail, action, onDismiss, className }: {
+function withoutLoneStop(sentence: string): string {
+  return /^[^.!?]+\.$/u.test(sentence) ? sentence.slice(0, -1) : sentence;
+}
+
+function failureTitle(sentence: string, detail: string | undefined, label: string | undefined): string {
+  const words = label === undefined ? sentence : withoutButtonStep(sentence, label);
+  return detail === undefined ? withoutLoneStop(words) : words;
+}
+
+export function FailureNotice({ sentence, detail, action, onDismiss, empty = false, form, className }: {
   sentence: string;
   detail?: string;
   action?: { label: string; onClick: MouseEventHandler<HTMLButtonElement>; icon?: ReactNode; disabled?: boolean; ref?: Ref<HTMLButtonElement> };
   onDismiss?: () => void;
+  empty?: boolean;
+  form?: NoticeForm;
   className?: string;
 }) {
-  return <NoticeLine live="alert" className={className} icon={<TriangleAlert className="text-ui-muted" />}
-    title={action ? withoutButtonStep(sentence, action.label) : sentence} detail={detail}
+  return <NoticeLine live="alert" {...(form === undefined ? {} : { form })} className={cn(empty && "grid h-full min-h-60 content-center", className)} icon={<TriangleAlert className="text-ui-muted" />}
+    title={failureTitle(sentence, detail, action?.label)} detail={detail}
     action={<>
       {action && <Button ref={action.ref} size="sm" variant="link" icon={action.icon} disabled={action.disabled} onClick={action.onClick}>{action.label}</Button>}
       {onDismiss && <IconButton variant="ghost" size="sm" label="Dismiss" icon={<X aria-hidden width={14} height={14} />} onClick={onDismiss} />}

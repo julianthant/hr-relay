@@ -118,5 +118,5 @@ export function failureText({ kind }: Exclude<RecordsFailure, { kind: "unreadabl
   if (kind === "future") return { sentence: "Choose dates through today (Pacific)." };
   if (kind === "empty") return { sentence: DAILY_RECORDS_EXPORT_EMPTY };
   if (kind === "stale") return { sentence: "Records changed. Refresh the selection.", action: "Refresh selection" };
-  return exporting ? { sentence: "Couldn't download records.", action: "Refresh selection" } : { sentence: "Couldn't load records.", action: "Retry" };
+  return exporting ? { sentence: "Could not download records.", action: "Refresh selection" } : { sentence: "Could not load records.", action: "Retry" };
 }

@@ -1,10 +1,11 @@
 import type { ComponentProps } from "react";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
-import { Banner, Button, DialogBody, KeyValueList, Table, TBody, TD, TH, THead, TR } from "../../ds/ui.js";
+import { Banner, DialogBody, KeyValueList, Table, TBody, TD, TH, THead, TR } from "../../ds/ui.js";
 import { SYSTEM_NAME } from "../../../models/dashboard/status-vocabulary.js";
 import type { RunCheckRow } from "./run-checks-model.js";
 import { RunChecksStage } from "./run-checks.js";
+import type { RunStartNoticeText } from "./run-start-launch-view.js";
 import type { RunDialogView } from "./run-dialog-view.js";
 import * as launchDraft from "./run-launch-draft-model.js";
 import * as launchOptions from "./run-launch-draft-options.js";
@@ -22,7 +23,6 @@ type SectionActions = {
   fixCheck: (item: RunCheckRow) => void;
   recheck: (() => void) | null;
   retrySource: (() => void) | null;
-  replay: (() => void) | null;
 };
 type Fact = { key: string; value: string };
 
@@ -60,19 +60,11 @@ function stepLabelOf(steps: RunDialogView["steps"]) {
 }
 
 function SourceNotices({ view, actions }: { view: RunDialogView; actions: SectionActions }) {
-  const { isRerun, stepsView: { snapshot }, sourceError, recoveryError, readback, error, workflows, input: { busy, recovery } } = view;
-  const { retrySource, replay } = actions;
+  const { isRerun, stepsView: { snapshot }, sourceError } = view;
+  const { retrySource } = actions;
   return <>
     {isRerun && snapshot === null && sourceError === null && <p role="status">Loading source…</p>}
     {sourceError !== null && <RetryNotice sentence={sourceError} onRetry={retrySource ?? undefined} />}
-    {recoveryError !== null && <FailureNotice sentence={recoveryError} />}
-    {recovery !== null && !readback && !busy && (
-      <Banner tone="warning" title="A previous submission needs readback"
-        action={<Button size="sm" variant="link" disabled={busy || replay === null} onClick={replay ?? undefined}>Replay exact submission</Button>}>
-        {workflowById(workflows, recovery.target.workflowId)?.label ?? "An earlier start"}
-      </Banner>
-    )}
-    {error !== null && <FailureNotice sentence={error} />}
   </>;
 }
 
@@ -80,7 +72,7 @@ function RepeatWarning({ view, stepLabel }: { view: RunDialogView; stepLabel: (k
   const { warning, stepsView: { snapshot } } = view;
   if (warning === null) return null;
   return <section aria-label="Repeat transaction warning" className="launch-section">
-    <Banner tone="warning" title="These transactions were already submitted">
+    <Banner form="row" tone="warning" title="These transactions were already submitted">
       Running them again may create duplicates.
     </Banner>
     <RunList label="Already submitted">{warning.rerun.warnings.map((entry) => {
@@ -154,8 +146,29 @@ function PlanSection({ view }: { view: RunDialogView }) {
   const { expiredPlan, omissionMismatch, sentOmittedSteps, planOmittedSteps } = view;
   return <section id="run-start-plan" aria-label="Plan" className="flex flex-col gap-[var(--ds-space-cozy)]">
     {expiredPlan && <p className="text-body text-ui-secondary">The plan expired and was rebuilt. Review it again.</p>}
-    {omissionMismatch && <FailureNotice sentence={`You omitted ${omittedText(sentOmittedSteps)}, but the plan omits ${omittedText(planOmittedSteps)}.`} />}
+    {omissionMismatch && <FailureNotice form="row" sentence={`You omitted ${omittedText(sentOmittedSteps)}, but the plan omits ${omittedText(planOmittedSteps)}.`} />}
   </section>;
+}
+
+function unconfirmedStart({ workflows, readback, input: { busy, recovery } }: RunDialogView): string | null {
+  if (recovery === null || readback || busy) return null;
+  const label = workflowById(workflows, recovery.target.workflowId)?.label;
+  return label === undefined ? "Your last start is not confirmed" : `Your last ${label} start is not confirmed`;
+}
+
+export function RunStartNotice({ view, notice, replay, onGoToQueue }: {
+  view: RunDialogView; notice: RunStartNoticeText | null; replay: (() => void) | null; onGoToQueue: () => void;
+}) {
+  const { recoveryError, error, planRefusal } = view;
+  const unconfirmed = unconfirmedStart(view);
+  const start = recoveryError ?? error ?? planRefusal?.sentence ?? unconfirmed;
+  if (start === null && notice === null) return null;
+  const queue = planRefusal?.goesToQueue === true ? { label: "Go to queue", onClick: onGoToQueue } : undefined;
+  const action = unconfirmed === null ? queue : { label: "Check last start", disabled: replay === null, onClick: () => replay?.() };
+  return <div className="flex shrink-0 flex-col gap-2 px-5 py-4">
+    {start !== null && <FailureNotice form="row" sentence={start} {...(action === undefined ? {} : { action })} />}
+    {notice !== null && <FailureNotice form="row" {...notice} />}
+  </div>;
 }
 
 export function RunStartSections({ view, actions, reportRef }: { view: RunDialogView; actions: SectionActions; reportRef?: ComponentProps<typeof DialogBody>["ref"] }) {

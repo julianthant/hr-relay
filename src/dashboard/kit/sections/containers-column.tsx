@@ -14,7 +14,6 @@ import {
   PanelBody,
   PanelFooter,
   PanelHeader,
-  Refusal,
   SectionLabel,
   StatusPill,
   Well,
@@ -67,18 +66,7 @@ export function AttentionCard() {
 export function BannerStack() {
   return (
     <>
-      <Banner
-        tone="danger"
-        title="UCPath write parked"
-        action={
-          <Button size="sm" variant="link">
-            Resolve
-          </Button>
-        }
-      >
-        The transaction was submitted but the read-back did not confirm it. Nothing will be
-        retried automatically — check UCPath and mark it present or absent.
-      </Banner>
+      <Banner tone="warning" title="Your last start isn't confirmed" action={<Button size="sm" variant="link">Check last start</Button>} />
       <Banner tone="warning" title="OCR fell back to tier 2 on 3 pages">
         Handwritten SSNs on those pages were re-read by a weaker model. Verify them.
       </Banner>
@@ -86,21 +74,6 @@ export function BannerStack() {
         Nothing on this page touches a real system.
       </Banner>
       <Banner tone="success" title="12 records verified" />
-
-      <Refusal
-        title="Nothing was enqueued — this form was built on a stale contract"
-        code="workflow-version-conflict"
-        outcome="nothing is enqueued"
-        meta={["form built at v5", "server serves v6"]}
-        action={
-          <Button size="sm" variant="link">
-            Reload the form
-          </Button>
-        }
-      >
-        Separations changed behaviour after this modal opened. Starting on the old contract
-        would run retired code against a live person.
-      </Refusal>
     </>
   );
 }

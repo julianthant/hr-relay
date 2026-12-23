@@ -14,7 +14,7 @@ export function RunChoice<T extends string>({ locked, label, value, options, onC
 }
 
 export function RetryNotice({ sentence, onRetry }: { sentence: string; onRetry: (() => void) | undefined }) {
-  return <FailureNotice sentence={sentence} {...(onRetry === undefined ? {} : { action: { label: "Retry", onClick: onRetry } })} />;
+  return <FailureNotice form="row" sentence={sentence} {...(onRetry === undefined ? {} : { action: { label: "Retry", onClick: onRetry } })} />;
 }
 
 export function RunSwitchRow({ label, description, checked, locked, onChange }: {

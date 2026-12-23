@@ -93,4 +93,3 @@ div.launch-dialog[data-size="lg"][data-band] > footer { @apply items-start borde
 
 .required-capture-row { display: flex; align-items: center; justify-content: space-between; gap: var(--ds-space-loose); padding: var(--ds-space-cozy) var(--ds-space-loose); }
 
-.launch-dialog section[aria-label="Repeat transaction warning"] > :first-child { border-radius: var(--ds-row-radius); }

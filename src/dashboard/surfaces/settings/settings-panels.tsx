@@ -3,7 +3,7 @@ import { useMemo, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { EditableSettingsSectionIdSchema } from "../../../models/dashboard/settings-editor.js";
 import type { SettingsExitGuard } from "../../app/navigation/navigation-model.js";
 import { useViewState } from "../../app/navigation/view-route-model.js";
-import { Button, Dialog, DialogContent, DialogFooter, FailureNotice, IconButton, NavRow, Notice, PageHeading, SearchInput, SectionLabel } from "../../ds/ui.js";
+import { Button, Dialog, DialogContent, DialogFooter, FailureNotice, IconButton, NavRow, Banner, PageHeading, SearchInput, SectionLabel } from "../../ds/ui.js";
 import { dsFocus, dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { plural } from "../shared/status/format.js";
@@ -195,9 +195,9 @@ export function SettingsBody({ page, editor, resolution, isDataSection, requestE
   return <>
     {failed && active !== undefined && EditableSettingsSectionIdSchema.safeParse(active.id).success && <PageHeading title={active.label} />}
     {failed && (
-      <FailureNotice sentence="Couldn't load settings." action={{ label: "Retry", onClick: editor.reload }} />
+      <FailureNotice empty sentence="Could not load settings." action={{ label: "Retry", onClick: editor.reload }} />
     )}
-    {resolution.state === "empty" && <Notice tone="warning" title="No settings sections" />}
+    {resolution.state === "empty" && <Banner tone="warning" title="No settings sections" />}
     {isDataSection && page.dataContent}
     {resolution.state === "open" && <OpenSectionBody page={page} editor={editor} entry={resolution.entry} requestExit={requestExit} />}
   </>;

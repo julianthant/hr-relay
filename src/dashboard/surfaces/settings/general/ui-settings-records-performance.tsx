@@ -1,7 +1,7 @@
 import { SettingsSectionSkeleton } from "../settings-loading.js";
 import { Form } from "@heroui/react";
 import type { EditableSettingsLeafWire } from "../../../../models/dashboard/settings-editor.js";
-import { BodySection, Field, FormGroup, PageHeading, UnitField, Notice, FailureNotice } from "../../../ds/ui.js";
+import { BodySection, Field, FormGroup, PageHeading, UnitField, Banner, FailureNotice } from "../../../ds/ui.js";
 import { settingInput } from "../editor/settings-draft-model.js";
 import type { useEditableSettings } from "../editor/settings-editor-model.js";
 import { performancePresentation, performanceSectionGroups } from "./settings-performance-model.js";
@@ -49,8 +49,8 @@ export function PerformanceSettingsSection({ editor }: { editor: Editor }) {
   return <section className="settings-compact-page settings-performance-page">
     <PageHeading title="Performance" />
     <Form validationBehavior="aria" className="settings-compact-form" ref={settingsFocus} onSubmit={event => { event.preventDefault(); editor.submit(); }}>
-      {document.runtimeStatus.state === "restart-required" && <Notice sticky tone="warning" title="Restart Relay to apply saved settings." />}
-      {editor.readProblem !== undefined && <Notice sticky tone="warning" title="Current settings unavailable" description="Reopen Settings to refresh." />}
+      {document.runtimeStatus.state === "restart-required" && <Banner form="row" tone="warning" title="Restart Relay to apply saved settings." />}
+      {editor.readProblem !== undefined && <Banner form="row" tone="warning" title="Settings may be out of date; reopen Settings" />}
       <div className="ds-body-stack">
         {primary.map(group => <BodySection key={group.title} title={group.title}><FormGroup label={group.title}>
           {group.leaves.map(leaf => <PerformanceRow key={leaf.path} editor={editor} leaf={leaf} />)}

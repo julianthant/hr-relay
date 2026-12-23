@@ -4,7 +4,7 @@ import { SettingsSectionSkeleton } from "../settings-loading.js";
 import { Fragment } from "react";
 import { Server } from "lucide-react";
 import { Form } from "@heroui/react";
-import { BodySection, FormGroup, PageHeading, Panel, PanelBody, PanelHeader, ResultRow, Spinner, Notice, FailureNotice } from "../../../ds/ui.js";
+import { BodySection, FormGroup, PageHeading, Panel, PanelBody, PanelHeader, ResultRow, Spinner, Banner, FailureNotice } from "../../../ds/ui.js";
 import { dsIcon, dsText } from "../../../ds/theme/tokens.js";
 import { cn } from "../../../lib/class-names.js";
 import type { useEditableSettings } from "./settings-editor-model.js";
@@ -37,8 +37,8 @@ function CredentialsSection({ editor, profileName, embedded }: { editor: Editor;
   );
   return <Root {...embedded ? {} : { className: "settings-compact-page settings-credentials-page" }}>
     {!embedded && <PageHeading title="Account" />}
-    {editor.readProblem !== undefined && <Notice sticky tone="warning" title="Current values unavailable" description="Reopen Settings to refresh." />}
-    {authority.state === "unknown" && <Notice sticky tone="warning" title="Credentials unavailable" description="Reopen Settings to try again." />}
+    {editor.readProblem !== undefined && authority.state !== "unknown" && <Banner form="row" tone="warning" title="Values may be out of date; reopen Settings" />}
+    {authority.state === "unknown" && <Banner form="row" tone="warning" title="Credentials unavailable; reopen Settings" />}
     <SettingsSaveFeedback save={credentials.save} />
     <Form validationBehavior="aria" className="settings-compact-form" ref={settingsFocus} onSubmit={event => { event.preventDefault(); credentials.submit(); }}>
       {embedded ? fields : <BodySection title="UCSD sign-in">{fields}</BodySection>}

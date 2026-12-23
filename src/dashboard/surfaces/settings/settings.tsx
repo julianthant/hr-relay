@@ -67,10 +67,8 @@ function openedCheck(backToRun: boolean, requestedTarget: string | undefined) {
 
 function SettingsNotices({ checkName, missingTarget }: { checkName: string | undefined; missingTarget: boolean }) {
   return <>
-    {checkName !== undefined && <div className="settings-fix-banner"><Banner tone="info" title={`${checkName}: change the highlighted setting`}>
-      Close Settings to return to your run.
-    </Banner></div>}
-    {missingTarget && <Notice tone="warning" title="Setting unavailable" description="Not on the selected page." />}
+    {checkName !== undefined && <div className="settings-fix-banner"><Banner tone="info" title={`${checkName}: change the highlighted setting`} /></div>}
+    {missingTarget && <Notice tone="warning" title="Setting unavailable" />}
   </>;
 }
 

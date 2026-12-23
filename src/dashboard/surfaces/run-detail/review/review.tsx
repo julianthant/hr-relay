@@ -20,8 +20,8 @@ function ReviewUnavailable() {
 }
 
 function ReviewReadFailed({ refusal, onReread }: { refusal?: string; onReread: () => void }) {
-  if (refusal !== undefined) return <FailureNotice sentence={refusal} />;
-  return <FailureNotice sentence="Couldn't load the review." action={{ label: "Retry", onClick: event => {
+  if (refusal !== undefined) return <FailureNotice empty sentence={refusal} />;
+  return <FailureNotice empty sentence="Could not load review" action={{ label: "Retry", onClick: event => {
     event.currentTarget.closest<HTMLElement>('[role="dialog"]')?.focus();
     onReread();
   } }} />;

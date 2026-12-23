@@ -4,7 +4,6 @@ import type { WorkflowStartWire } from "../../../models/dashboard/bootstrap.js";
 import type { InputRunSurface, UploadRunSurface } from "../../../models/workflow/ingress.js";
 import type { EnqueuePolicy, IconName } from "../../../models/workflow/presentation.js";
 import type { WorkflowModuleRole } from "../../../workflow-kit/validation/module-role.js";
-import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { BareButton, Button, Dialog, DialogBody, DialogContent, DialogFooter, EmptyState } from "../../ds/ui.js";
 import { dsFocus, dsIcon } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
@@ -13,7 +12,7 @@ import { RunAssistantContext, useRunDialogReportRef } from "./run-assistant-mode
 import { useRunStartDialog, type RunStartDialogProps } from "./run-start-dialog-model.js";
 import { RunStartFooter } from "./run-start-footer.js";
 import { RunWorkflowPicker } from "./run-start-picker.js";
-import { RunStartSections } from "./run-start-sections.js";
+import { RunStartNotice, RunStartSections } from "./run-start-sections.js";
 import type { StartStep } from "./run-steps-model.js";
 
 export interface RunStartWorkflow {
@@ -118,14 +117,14 @@ export function RunStartDialog(props: RunStartDialogProps) {
         {launchRefusal ? <UnavailableWorkflow reason={launchRefusal} onClose={() => closeAndReset(false)} reportRef={reportRef} /> : <>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <StageBar lifecycle={lifecycle} path={gates.gates.path} />
-            {notice !== null && <div className="shrink-0 border-b border-ui-stroke px-5 py-3"><FailureNotice {...notice} /></div>}
-            {notice === null && draftKept && <p role="status" className="m-0 shrink-0 border-b border-ui-stroke px-5 py-2 text-caption text-ui-muted">Draft kept. Your earlier entries are still here.</p>}
+            <RunStartNotice view={dialogView} notice={notice} onGoToQueue={() => closeAndReset(false)}
+              replay={checks.readOnlyReason === undefined ? () => send({ type: "replay", authority: authority() }) : null} />
+            {notice === null && draftKept && <p role="status" className="m-0 shrink-0 px-5 pt-3 text-center text-caption text-ui-muted">Draft kept</p>}
             <RunStartSections
               reportRef={reportRef}
               view={dialogView}
               actions={{
                 update, setCustomizeSteps, fixCheck, recheck: checks.recheck, retrySource: retrySourceOf(lifecycle),
-                replay: checks.readOnlyReason === undefined ? () => send({ type: "replay", authority: authority() }) : null,
               }}
             />
           </div>

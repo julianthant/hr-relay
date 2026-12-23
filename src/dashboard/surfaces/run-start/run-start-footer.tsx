@@ -14,7 +14,7 @@ export function RunStartFooter({ view, submit }: {
   const { rows, selectedStepKeys, manualRows, snapshot } = view.stepsView;
   return (
     <DialogFooter
-      meta={failedChecks !== undefined
+      meta={failedChecks !== undefined && view.planRefusal === null
         ? <span className="flex items-center gap-1.5 text-ui-danger"><CircleAlert aria-hidden className={dsIcon.md} />{failedChecks}</span>
         : stageHint ?? <MetaLine
           tone="faint"

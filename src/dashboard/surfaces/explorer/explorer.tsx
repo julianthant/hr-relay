@@ -25,11 +25,11 @@ function ExplorerDefinition({ id, read, onWorkflow }: { id: string; read: Explor
   const refused = state.state === "refused";
   return <section ref={focus.attachRegion} tabIndex={-1} aria-label="Workflow definition" aria-busy={reading && spec !== undefined || undefined} className={`flex min-w-0 flex-col gap-[var(--ds-space-page-heading-content)] ${dsFocus}`} onBlur={focus.cancel}>
     {refused && spec !== undefined && !focus.joining && <FailureNotice
-      sentence="Couldn't refresh the workflow definition."
+      sentence="Could not refresh the workflow definition."
       action={{ label: "Retry", ref: focus.action, onClick: focus.run }} />}
     {spec !== undefined ? <ExplorerSpecView key={id} spec={spec} onWorkflow={onWorkflow} blocked={reading || refused} />
       : state.state === "unavailable" ? <EmptyState title="Workflow unavailable" description={state.reason} />
-      : refused && !focus.joining ? <EmptyState title={<span role="alert">Couldn’t read the workflow definition.</span>}
+      : refused && !focus.joining ? <EmptyState title={<span role="alert">Could not read the workflow definition.</span>}
         description={formatErrorCatalogFailure(state.failure).text}
         action={<Button ref={focus.action} onClick={focus.run}>Retry</Button>} />
       : <LoadingRegion label="Loading workflow definition">{null}</LoadingRegion>}
