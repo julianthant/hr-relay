@@ -45,7 +45,7 @@ export function AnalyticsToolbar({ range, shown = range, reading = false, today,
     <PageHeading title="Analytics" actions={exportButton} />
     <div ref={toolbarFocus?.row} className="ds-toolbar-row flex flex-wrap items-end gap-x-3 gap-y-2">
       <DateRangeChoice dates={dates} />
-      <span className="flex min-h-8 items-center gap-2">
+      <span className="flex min-h-7 items-center gap-2">
         {isActivityCalendarDate(shown.from) && isActivityCalendarDate(shown.to) && shown.from <= shown.to
           && <span data-analytics-period className={told ? "sr-only" : "text-control tabular-nums text-ui-secondary"}>{analyticsPeriodLabel(shown)}</span>}
         <ReadingSpinner reading={reading} />
