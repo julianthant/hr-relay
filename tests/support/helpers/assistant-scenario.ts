@@ -54,6 +54,8 @@ export interface AssistantScenario {
     fullAccess?: boolean;
     revokeAtEffect?: boolean;
     failLookup?: string;
+    duringPreflight?(chat: Pick<Conversation, "service" | "conversationId" | "signal">, call: number): Promise<void>;
+    duringRun?(chat: Pick<Conversation, "service" | "conversationId" | "signal">): Promise<void>;
     duringLookup?(chat: Pick<Conversation, "service" | "conversationId" | "signal">): Promise<void>;
     afterReply?(chat: Pick<Conversation, "service" | "conversationId">): Promise<void>;
     unknownStart?: boolean;
@@ -141,6 +143,10 @@ async function sendTurn(state: State, chat: Conversation, provider: Provider, tu
   const view = await service.conversation(conversationId);
   assert.ok(view);
   prepareTurn(state, turn);
+  let preflight = 0;
+  const { duringPreflight } = turn;
+  proposals.knobs.beforePreflight = duringPreflight === undefined ? undefined : () => duringPreflight(chat, ++preflight);
+  state.controls.duringRun = turn.duringRun?.bind(turn, chat);
   state.controls.duringLookup = turn.duringLookup?.bind(turn, chat);
   const { attachmentIds, firstRequest } = await stageAttachments(chat, turn, provider);
   const request = {

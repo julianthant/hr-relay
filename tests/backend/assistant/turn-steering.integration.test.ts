@@ -290,22 +290,46 @@ it("answers a direct send that took in a message with its stored receipt", async
 it("queues yes with a file during an answer and replies once without approval after restart", async () => {
   const w = await world(), chat = chatOf(w), held = thinking();
   try {
-    w.script.push(held.step);
+    w.script.push(held.step, message("Noted."));
     chat.add("What changed?");
     await held.entered;
-    const next = chat.add("Yes!", { attachments: [await chat.textFile(12)] });
+    const next = chat.add("Correction", { attachments: [await chat.textFile(12)] });
     assert.deepEqual(next.result, { state: "updated" });
+    assert.deepEqual(chat.edit(next.id, "Yes!"), { state: "updated" });
     await chat.close();
     assert.deepEqual(chat.queue().items.map(item => item.messageId), [next.id]);
     w.restart();
     w.service().resumeQueuedTurns();
     await chat.idle();
     assert.equal(chat.rows().filter(row => row.id === next.id && row.delivery === "answered").length, 1);
-    assert.deepEqual(chat.rows().at(-1)?.payload.parts, [{ kind: "text", runs: [{ kind: "plain", text: "Nothing was started." }] }]);
-    assert.equal(w.counts().posts, 1);
+    assert.deepEqual(chat.rows().at(-1)?.payload.parts, [{ kind: "text", runs: [{ kind: "plain", text: "Noted." }] }]);
+    assert.equal(w.counts().posts, 2);
     assert.equal(w.typed().submitted.length, 0);
   } finally {
     await w.service().closeQueuedTurns();
+    await w.close();
+  }
+});
+
+it("keeps the closed proposal notice when the model hands the file message to another turn", async () => {
+  const w = await world(), chat = chatOf(w);
+  try {
+    w.script.push(call("propose_workflow_start", PROPOSE), message("Review these"), () => {
+      chat.add("Please summarize.");
+      return call();
+    }, message("Summary"));
+    chat.add("Look these up");
+    await chat.idle();
+    assert.ok(w.typed().owner.open(chat.conversationId));
+    chat.add("yes", { attachments: [await chat.textFile(12)] });
+    await chat.idle();
+    assert.deepEqual(chat.rows().at(-1)?.payload.parts, [
+      { kind: "text", runs: [{ kind: "plain", text: "Nothing was started." }] },
+      { kind: "text", runs: [{ kind: "plain", text: "Summary" }] },
+    ]);
+    assert.equal(w.typed().submitted.length, 0);
+  } finally {
+    await chat.close();
     await w.close();
   }
 });
