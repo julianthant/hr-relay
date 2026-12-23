@@ -17,13 +17,13 @@ export function parseModelLaneMessage(message: unknown): Readonly<{ kind: "close
 }
 
 function takeModelRequest(request: ModelRequest | Readonly<{ kind: "model-warm" }>, lane: {
-  runs: ReturnType<typeof retainRunView>;
+  renderer: ReturnType<typeof retainRunView>;
   queue: ReturnType<typeof deferredQueue>;
   model: ReturnType<typeof createModelReplica>;
   schedule: () => void;
 }) {
   if (request.kind === "model-warm") {
-    lane.runs.warm();
+    lane.renderer.warm();
     return;
   }
   lane.queue.open(request);
@@ -107,7 +107,7 @@ export async function runModelLane(port: MessagePort, input: unknown, notificati
       noteLaneActivity(activity, "closed");
       return;
     }
-    takeModelRequest(request, { runs, queue, model, schedule });
+    takeModelRequest(request, { renderer: runs, queue, model, schedule });
   });
   port.postMessage({ kind: "ready" } satisfies LaneReply);
   schedule();

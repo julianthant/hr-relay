@@ -2,10 +2,9 @@ import { once } from "node:events";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { MessageChannel } from "node:worker_threads";
 import { afterEach, expect, it, vi } from "vitest";
-import { createLaneActivity } from "../../../../../src/backend/storage/sqlite/dashboard-read-lane-close.js";
-import { ReplySchema } from "../../../../../src/backend/storage/sqlite/dashboard-read-protocol.js";
+import { z } from "zod";
 import { runModelLane } from "../../../../../src/backend/storage/sqlite/read-model/model-lane.js";
-import type { ModelFrame } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
+import { ModelFrameSchema, type ModelFrame } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
 import { registerRunView } from "../../../../../src/backend/storage/sqlite/read-model/run-views.js";
 import { prepareReadLaneStart, ReadLaneNameSchema } from "../../../../../src/backend/storage/sqlite/read-lane-admission.js";
 import { CONFIG_SNAPSHOT } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -15,6 +14,7 @@ import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harne
 type Factory = Awaited<ReturnType<Parameters<typeof registerRunView>[0]>>;
 const factory: Factory = () => ({ highWaterMark: () => undefined, render: () => ({ served: true }) });
 const key = "run-detail:warm-fixture";
+const Reply = z.looseObject({ kind: z.string(), frame: ModelFrameSchema.optional() });
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
@@ -27,13 +27,13 @@ async function startLane(load: () => Promise<Factory>, order: string[]) {
   const { port1, port2 } = new MessageChannel();
   const frames: ModelFrame[] = [];
   port1.on("message", (message: unknown) => {
-    const reply = ReplySchema.parse(message);
-    if (reply.kind === "model") frames.push(reply.frame);
+    const { frame } = Reply.parse(message);
+    if (frame !== undefined) frames.push(frame);
   });
   const post = port2.postMessage.bind(port2);
   vi.spyOn(port2, "postMessage").mockImplementation((message: unknown) => {
-    const reply = ReplySchema.parse(message);
-    if (reply.kind === "model") order.push(reply.frame.state);
+    const { frame } = Reply.parse(message);
+    if (frame !== undefined) order.push(frame.state);
     post(message);
   });
   cleanups.push(async () => {
@@ -43,7 +43,7 @@ async function startLane(load: () => Promise<Factory>, order: string[]) {
   });
   const gate = new Int32Array(new SharedArrayBuffer((1 + ReadLaneNameSchema.options.length) * Int32Array.BYTES_PER_ELEMENT));
   const start = prepareReadLaneStart(fixture.profile.admission, fixture.database, "model");
-  await runModelLane(port2, { start, activity: createLaneActivity(), gate, clock: "system" });
+  await runModelLane(port2, { start, activity: new Uint8Array(new SharedArrayBuffer(1_024)), gate, clock: "system" });
   return { database: fixture.database, port1, port2, frames };
 }
 
