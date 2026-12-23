@@ -132,6 +132,8 @@ successful open, holds each call's result in a separate replay, and starts close
 the open finish. After both settle it checks for retained resources and names
 the failing dependency and call position. If the contract requires a resource to be gone at the
 instant close resolves, capture that state in the close callback.
+When one replay is slow, such as a whole dashboard start, give each step its own case with
+`closeAtStep` and check the list of steps with `discoverSteps`.
 
 Retain each test that uniquely protects a failure mode. Consolidation requires the same failure
 mode, seam, and oracle, with a mapped surviving test that still fails for the defect. Expected
