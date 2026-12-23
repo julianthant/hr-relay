@@ -113,6 +113,11 @@ function answerMarkOf(command: RunResource["command"], placed: boolean, { seen, 
   return left ? "in-view" : undefined;
 }
 
+function cancelRunOf(row: Row, writable: boolean, onAction: DashboardActionHandler | undefined, target: { runId: string; expectedVersion: number }) {
+  const cancel = row.actions.find(action => action.kind === "command" && action.command === "cancel");
+  return writable && cancel !== undefined && onAction !== undefined ? () => onAction(withoutConfirm(cancel), target) : undefined;
+}
+
 export function useFailedRefresh(runId: string, { state, snapshot }: Pick<RunResource, "state" | "snapshot">): boolean {
   const [failedRun, setFailedRun] = useState(state === "failed" ? runId : undefined);
   const kept = state === "loading" && failedRun === runId;
@@ -148,7 +153,6 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
   const writable = binding?.scope.readOnlyReason === undefined;
   const target = useMemo(() => ({ runId: row.runId, expectedVersion: row.rowRevision }), [row.runId, row.rowRevision]);
   const retry = retryActionOf(row, resource);
-  const cancel = row.actions.find(action => action.kind === "command" && action.command === "cancel");
   const batchRetry = batchMemberRetryAction(row);
   const failure = row.parent === null && batchRetry === undefined && resource.failure?.decision?.type === "failed-retryable" ? resource.failure : undefined;
   const rerun = useMemo(() => failureRerun(failure, selection, onAction), [failure, selection, onAction]);
@@ -177,7 +181,7 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
   return {
     decide, navigationDecision: !writable && rerun !== undefined, steps: shown.steps, looseCommand: shown.loose, answerMark: answerMarkOf(command, shown.loose === undefined, { seen, left }),
     retry, retryRun, batchRetry, retryEnabled: writable && retryEnabledOf(resource, binding, onAction),
-    cancelRun: writable && cancel !== undefined && onAction !== undefined ? () => onAction(withoutConfirm(cancel), target) : undefined,
+    cancelRun: cancelRunOf(row, writable, onAction, target),
   };
 }
 
