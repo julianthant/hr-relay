@@ -170,7 +170,7 @@ const RECORDS = {
   failed: recordsScene("failed", "text=/Couldn't load records/"),
   unreadable: recordsScene("unreadable", "text=/run [0-9]{8} .*Person Lookup.*Open that run’s Logs/", chooseWorkbook),
   paged: recordsScene("paged", "text=/101–101 of 101/", click("Next page")),
-  stale: recordsScene("stale", 'text="Records changed."', click("Next page")),
+  stale: recordsScene("stale", 'text="Records changed. Refresh the selection."', click("Next page")),
   "export-failed": recordsScene("export-failed", "text=/Couldn't download records/", then(
     async page => page.getByRole("table", { name: "Daily record worksheet" }).waitFor(), chooseWorkbook, click("Export day"),
   )),

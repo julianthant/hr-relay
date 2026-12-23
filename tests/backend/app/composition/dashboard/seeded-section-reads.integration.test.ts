@@ -430,6 +430,21 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
     assert.deepEqual(storeFiles(directory), before);
   }), 120_000);
 
+async function readDailyRecordPages(read: (path: string) => Promise<unknown>, day: string) {
+  const view = { month: day.slice(0, 7), from: day, to: day };
+  const page = async (paging: Record<string, string>) =>
+    DailyRecordsWireSchema.parse(await read(`/api/v1/records/daily?${String(new URLSearchParams({ ...view, ...paging }))}`));
+  let last = await page({});
+  const rows = [...last.rows];
+  while (last.nextOffset !== null) {
+    assert.equal(last.nextOffset, rows.length);
+    last = await page({ offset: String(last.nextOffset), selectionDigest: last.selectionDigest });
+    assert.ok(last.rows.length > 0);
+    rows.push(...last.rows);
+  }
+  return { ...last, rows };
+}
+
 it("serves a day of sample Records with its workflows, rows and totals and no export", () =>
   withSeeded(async (start, directory, seed) => {
     await seed("everyday");
@@ -440,9 +455,8 @@ it("serves a day of sample Records with its workflows, rows and totals and no ex
     const queue = DashboardDayWireSchema.parse(await read(`/api/v1/dashboard?day=${day}`));
     const source = queue.queueSurfaces.find(row => row.status === "done" && row.workflowId === "person-lookup" && row.session.state === "absent");
     assert.ok(source, "everyday seeded must have a completed standalone Person Lookup run");
-    const selection = { from: day, to: day };
-    const records = DailyRecordsWireSchema.parse(await read(`/api/v1/records/daily?${String(new URLSearchParams({ month: day.slice(0, 7), ...selection }))}`));
-    assert.deepEqual(records.selection, selection);
+    const records = await readDailyRecordPages(read, day);
+    assert.deepEqual(records.selection, { from: day, to: day });
     const workbook = records.workflows.find(workflow => workflow.workflowId === "person-lookup");
     assert.equal(workbook?.label, "Person Lookup");
     assert.ok(workbook.days.some(sheet => sheet.day === day));
