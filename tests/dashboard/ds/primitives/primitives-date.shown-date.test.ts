@@ -76,6 +76,7 @@ describe("a date field gives exactly the date it shows, or none", () => {
     if (calendar === "open") await openCalendar();
     await pressMouse(send());
     assert.deepEqual(sent, day === undefined ? [] : [written(day, iso)]);
+    await typeDateKeys(part("day"), []);
     assert.equal(/^\d{2}\/\d{2}\/\d{4}$/u.test(shown()), day !== undefined, "a whole date is shown only when it counts");
   });
 

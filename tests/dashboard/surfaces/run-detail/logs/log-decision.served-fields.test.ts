@@ -130,6 +130,7 @@ it.each(NO_DATES.flatMap(row => ["closed", "open"].map(calendar => ({ ...row, ca
     await pressMouse(confirm());
     assert.equal(sent.length, 0);
     assert.equal(confirm().disabled, true);
+    await typeDateKeys(part("day"), []);
     assert.doesNotMatch(["month", "day", "year"].map(type => part(type).textContent).join("/"), /^\d{2}\/\d{2}\/\d{4}$/u);
     await typeDateKeys(part("day"), ["0", "6"]);
     await typeDateKeys(part("month"), ["1", "1"]);
