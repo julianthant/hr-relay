@@ -81,7 +81,7 @@ const correctedValue = (host: HTMLElement) => host.querySelector<HTMLInputElemen
 
 it("open rejected rows alone keep Next and Start locked, with no tick to read them", async () => {
   const h = await mountIntakeWorkspace({ ...RESERVED, reviewBinding: BINDING });
-  assert.equal(h.host.querySelector('footer [role="checkbox"]'), null);
+  assert.equal(h.host.querySelector('footer [role="checkbox"]') === null, true);
   assert.equal(h.button("Next").disabled, true);
   await h.step("Start");
   await h.tick("I confirm");
@@ -180,7 +180,7 @@ it("closes the editor when an already corrected cell is corrected again", async 
     await flush(() => named(h.host, "Fix row 3").click());
     await h.type("intake-corrected-value", value);
     await flush(() => h.button("Save").click());
-    assert.equal(correctedValue(h.host), null);
+    assert.equal(correctedValue(h.host) === null, true);
   }
   assert.equal(h.calls.length, 2);
 });
@@ -232,7 +232,7 @@ it("asks before Check rows discards a cell that is being corrected again", async
   await press(h.button("Check rows"));
   await press(h.button("Discard changes"));
   assert.deepEqual(h.calls.map(call => IntakeCommandRequestSchema.parse(call).type), ["correct-intake-row", "validate-intake"]);
-  assert.equal(correctedValue(h.host), null);
+  assert.equal(correctedValue(h.host) === null, true);
 });
 
 it.each(["Check rows again", "Use Employee Name for Full Name"])("asks before %s discards a first correction", async label => {
