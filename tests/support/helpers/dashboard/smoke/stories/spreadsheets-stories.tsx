@@ -170,8 +170,10 @@ const RECORDS = {
   empty: recordsScene("empty", 'text="No retained records yet"'),
   "no-match": recordsScene("no-match", 'text="No records match this selection."', then(chooseWorkbook, chooseFailed)),
   "future-date": recordsScene("future-date", 'text="Choose dates through today (Pacific)."', async page => {
-    await page.getByRole("button", { name: /^Dates:/ }).click();
-    await page.getByRole("button", { name: /December 22, 2026/ }).dblclick();
+    await page.getByRole("button", { name: / Dates$/u }).click();
+    await page.getByRole("menuitemradio", { name: "Custom date", exact: true }).click();
+    await page.getByRole("button", { name: /^Choose end date/u }).click();
+    await page.getByRole("button", { name: /December 22, 2026/ }).click();
   }),
   failed: recordsScene("failed", "text=/Couldn't load records/"),
   unreadable: recordsScene("unreadable", "text=/run [0-9]{8} .*Person Lookup.*Open that run’s Logs/", chooseWorkbook),

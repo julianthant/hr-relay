@@ -1,7 +1,7 @@
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, ArrowUpRight, ChevronDown, ChevronRight } from "lucide-react";
 import {
-  Button, ChoicePicker, DateRangeMenu, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger, EmptyState,
+  Button, ChoicePicker, DateInput, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger, EmptyState,
   FailureNotice, IconButton, KeyValueList, Popover, PopoverContent, PopoverTrigger, Spinner, StatusDot,
 } from "../../../ds/ui.js";
 import { dsFocus, dsIcon } from "../../../ds/theme/tokens.js";
@@ -12,28 +12,33 @@ import { searchPartitionDay } from "../../../../models/dashboard/search-calendar
 import { formatCalendarDate } from "../../../lib/date-format.js";
 import { LoadingRegion, SkeletonText } from "../../shared/loading/loading.js";
 import { useDashboardCommandBinding } from "../../../state/client-context-model.js";
+import { READ_ONLY_REASONS } from "../../../state/dashboard-access-model.js";
 import { canExportRecords, failureText } from "./daily-records-read.js";
 import { groupRecordPage, useDailyRecords, useSidewaysScroll, useUnreadableRun, type DailyRecordsViewModel } from "./daily-records-model.js";
 import {
-  coverageLabel, dateShortcuts, datesLabel, evidenceNames, exportGroups, FIRST_RECORD_DATE, groupCount, identityExceptions,
-  outsideCoverage, recordEvidence, recordTitle, isStale, RESULT_STATUS, RESULTS, recordGroups,
+  coverageLabel, evidenceNames, exportGroups, groupCount, identityExceptions,
+  outsideCoverage, recordEvidence, recordTitle, isStale, RESULT_STATUS, RESULTS, recordGroups, useRecordDates,
 } from "./daily-records-presentation.js";
 
 type OpenRun = (runId: string, day: string) => void;
 type RecordsValue = NonNullable<DailyRecordsViewModel["snapshot"]["value"]>;
 
-function RecordDates({ model }: { model: DailyRecordsViewModel }) {
-  const { query: { from, to }, today, metadata, change, showToday } = model;
-  const firstDay = metadata?.coverage.firstDay ?? FIRST_RECORD_DATE;
-  const select = (dates: { from: string; to: string }) => change({ ...dates, month: dates.from.slice(0, 7) });
-  const shortcuts = dateShortcuts({ from, to }, today, firstDay).map(({ label, active, disabled, ...dates }) => (
-    { label, active, disabled, onSelect: label === "Today" ? showToday : () => select(dates) }));
-  return <DateRangeMenu label="Choose record dates" name="Dates" summary={datesLabel(from, to, today)} value={{ from, to }}
-    range={{ min: firstDay, max: today }} shortcuts={shortcuts} onChange={select} />;
+function RecordDateFields({ dates: { draft, problem, range, edit, finish } }: { dates: ReturnType<typeof useRecordDates> }) {
+  if (!draft) return null;
+  return <>
+    <div role="group" aria-label="Custom dates" className="record-dates flex items-center gap-2">
+      <DateInput name="from" label={{ text: "Start", inline: true }} value={draft.from} range={range}
+        onChange={from => edit({ ...draft, from })} text={{ onCommit: from => finish({ ...draft, from }) }} />
+      <DateInput name="to" label={{ text: "End", inline: true }} value={draft.to} range={range}
+        onChange={to => edit({ ...draft, to })} text={{ onCommit: to => finish({ ...draft, to }) }} />
+    </div>
+    <p role="status" className={problem ? "m-0 basis-full text-[12px] leading-4 text-ui-secondary" : "sr-only"}>{problem}</p>
+  </>;
 }
 
 function RecordsToolbar({ model }: { model: DailyRecordsViewModel }) {
   const { query, metadata, change } = model;
+  const dates = useRecordDates(model);
   const bootstrap = useDashboardCommandBinding()?.authority.epoch.bootstrap.workflows;
   const workflows = metadata?.workflows ?? [];
   const options = [{ value: "", label: "All workflows" }, ...workflows.map(workflow => ({ value: workflow.workflowId, label: workflow.label }))];
@@ -42,14 +47,14 @@ function RecordsToolbar({ model }: { model: DailyRecordsViewModel }) {
       : bootstrap?.find(workflow => workflow.id === query.workflow)?.label ?? "Selected workflow";
     options.push({ value: query.workflow, label });
   }
-  return <div className="ds-toolbar-row flex flex-wrap items-center gap-2">
+  return <div className="ds-toolbar-row flex items-start gap-2"><div className="records-choices flex min-w-0 flex-1 flex-wrap items-center gap-2">
     <ChoicePicker hideLabel label="Workflow" value={query.workflow ?? ""} options={options}
       onChange={value => change({ workflow: value === "" ? undefined : WorkflowIdSchema.parse(value) })} />
-    <RecordDates model={model} />
+    <ChoicePicker hideLabel label="Dates" className="min-w-[136px]" value={dates.value} options={dates.options} onChange={dates.choose} />
     <ChoicePicker hideLabel label="Result" value={query.outcome ?? ""} options={RESULTS}
       onChange={value => change({ outcome: value === "" ? undefined : DailyRecordSchema.shape.outcome.parse(value) })} />
-    <div className="ml-auto"><RecordExport model={model} /></div>
-  </div>;
+    <RecordDateFields dates={dates} />
+  </div><div className="self-start"><RecordExport model={model} /></div></div>;
 }
 
 function ExportChoices({ model }: { model: DailyRecordsViewModel }) {
@@ -69,10 +74,12 @@ function ExportChoices({ model }: { model: DailyRecordsViewModel }) {
 function RecordExport({ model }: { model: DailyRecordsViewModel }) {
   const { snapshot: { exporting }, readOnly } = model;
   return <DropdownMenu>
-    <DropdownMenuTrigger asChild>
-      <Button className="ds-menu-trigger" disabled={exporting || readOnly !== undefined} title={readOnly}
-        iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button>
-    </DropdownMenuTrigger>
+    <span className="inline-flex" title={readOnly === READ_ONLY_REASONS.sample ? undefined : readOnly}>
+      <DropdownMenuTrigger asChild>
+        <Button className="ds-menu-trigger" disabled={exporting || readOnly !== undefined}
+          iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button>
+      </DropdownMenuTrigger>
+    </span>
     <DropdownMenuContent align="end" aria-label="Export records" className="min-w-[220px]"><ExportChoices model={model} /></DropdownMenuContent>
   </DropdownMenu>;
 }
@@ -196,7 +203,7 @@ function RecordsTable({ model, value, onOpenRun }: { model: DailyRecordsViewMode
 }
 
 function RecordsSkeleton() {
-  return <LoadingRegion label="Loading records"><div aria-hidden className="ds-table-list-frame">
+  return <LoadingRegion label="Loading records"><span className="sr-only">Loading records…</span><div aria-hidden className="ds-table-list-frame">
     {Array.from({ length: 8 }, (_, row) => <div key={row} className="flex h-[41px] items-center gap-8 border-b border-ui-stroke px-4 text-control last:border-b-0">
       <SkeletonText className={row % 2 ? "w-1/4" : "w-1/3"} /><SkeletonText className="w-1/5" /><SkeletonText className="ml-auto w-16" /></div>)}
   </div></LoadingRegion>;

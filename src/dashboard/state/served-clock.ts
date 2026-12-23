@@ -1,11 +1,9 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
 import { systemClock } from "../../rules/time/clock.js";
 
-/** One second: `formatDuration`'s smallest unit, so nothing finer would be visible. */
 const SERVED_CLOCK_TICK_MS = 1000;
+const HIDDEN_CLOCK_TICK_MS = 60_000;
 
-/** The instant a page derives from ONE served instant plus the monotonic time
- * since it arrived. */
 export function deriveServedNow(servedInstant: string, sinceReceiptMs: number): string {
   const servedMs = Date.parse(servedInstant);
   if (Number.isNaN(servedMs)) {
@@ -21,15 +19,11 @@ export function deriveServedNow(servedInstant: string, sinceReceiptMs: number): 
 }
 
 export interface ServedClock {
-  /** The instant right now; commands read it when they run. */
   readonly now: () => string;
-  /** The instant of the last tick; stable between ticks so subscribers render it. */
   readonly current: () => string;
-  /** One shared tick for every subscriber, plus a recalibration when the tab becomes visible again. */
   readonly subscribe: (listener: () => void) => () => void;
 }
 
-/** One clock per served instant; a new served instant needs a new clock. */
 export function createServedClock(servedInstant: string, tickMs: number = SERVED_CLOCK_TICK_MS): ServedClock {
   const origin = systemClock.monotonicMs();
   const now = (): string => deriveServedNow(servedInstant, systemClock.monotonicMs() - origin);
@@ -47,9 +41,21 @@ export function createServedClock(servedInstant: string, tickMs: number = SERVED
       listeners.add(listener);
       if (stop === undefined) {
         current = now();
-        const handle = setInterval(advance, tickMs);
-        document.addEventListener("visibilitychange", advance);
-        stop = () => { clearInterval(handle); document.removeEventListener("visibilitychange", advance); };
+        let handle: ReturnType<typeof setInterval> | undefined;
+        const restart = () => {
+          clearInterval(handle);
+          handle = setInterval(advance, document.visibilityState === "hidden" ? Math.max(tickMs, HIDDEN_CLOCK_TICK_MS) : tickMs);
+        };
+        const visibilityChanged = () => {
+          restart();
+          advance();
+        };
+        restart();
+        document.addEventListener("visibilitychange", visibilityChanged);
+        stop = () => {
+          clearInterval(handle);
+          document.removeEventListener("visibilitychange", visibilityChanged);
+        };
       }
       return () => {
         listeners.delete(listener);
@@ -63,14 +69,11 @@ export const ServedClockContext = createContext<ServedClock | undefined>(undefin
 
 const NO_TICKS = (): (() => void) => () => {};
 
-/** What `view` shows at the clock's instant (at `frozenIso` without a clock: tests, mocks). A tick re-renders only when
- * that value changes, so `view` returns a primitive: the text on screen, never a key for it. */
 export function useClockView<T extends string | number | boolean | undefined>(clock: ServedClock | undefined, frozenIso: string, view: (nowIso: string) => T): T {
   const snapshot = (): T => view(clock?.current() ?? frozenIso);
   return useSyncExternalStore(clock?.subscribe ?? NO_TICKS, snapshot, snapshot);
 }
 
-/** For the small components that show an age or elapsed time: they tick, their parents do not. */
 export function useServedView<T extends string | number | boolean | undefined>(frozenIso: string, view: (nowIso: string) => T): T {
   return useClockView(useContext(ServedClockContext), frozenIso, view);
 }

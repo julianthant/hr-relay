@@ -651,6 +651,11 @@ list as `GET /api/v1/notifications`. Inbox refreshes carry that row independentl
 when read state, membership, snooze expiry or display evidence changes. Display context is reused
 while the notice and linked run revisions and their display evidence still match.
 
+An `assistant` row says which chats changed. It holds a server start ID, a change number and up to 20
+recently changed chat IDs with their own numbers, and no text or person. Relay sends it at most 100 ms
+after a stored message, reply, queue or chat change, a run notice, a task step or cross-check progress.
+A saved draft does not send it. The dashboard does not act on this row yet.
+
 After each authority commit the stream opens the listed row and destination together at one
 model position. It retains the original occurrence even if another arrival folds into the same
 notice while the read waits. The stream assigns cursors in publication order and requests a
@@ -666,7 +671,8 @@ Snapshot/status reads remain the inbox authority. Read state does not resolve ur
 Keep loaded rows during reconnect and show connection authority separately. A new day/request
 cannot paint the previous request's result. Detail refresh follows the selected run's revision,
 not a remembered timestamp. `state/served-clock.ts` derives elapsed time from the server instant
-and monotonic browser time. Terminal durations stop at `endedAt`; missing timing remains explicit.
+and monotonic browser time, once a second or once a minute while the window is hidden. A pending
+pause, update or recovery is read every second in a visible window and at once on return. Terminal durations stop at `endedAt`; missing timing remains explicit.
 
 ## Acceptance
 

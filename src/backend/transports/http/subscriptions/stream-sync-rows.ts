@@ -1,4 +1,4 @@
-import { StreamRowSchema, type StreamRow } from "../../../../models/dashboard/subscription.js";
+import { StreamRowSchema, type AssistantChanges, type StreamRow } from "../../../../models/dashboard/subscription.js";
 import type { NotificationWire } from "../../../../models/dashboard/notification-wire.js";
 import type { EditableSettingsWire } from "../../../../models/dashboard/settings-editor.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../rules/identity/ids.js";
@@ -24,6 +24,10 @@ export interface StreamSyncRowSources {
   };
   readonly settings?: {
     readonly read: () => EditableSettingsWire | Promise<EditableSettingsWire>;
+    readonly onChange: (listener: () => void) => () => void;
+  };
+  readonly assistantChanges?: {
+    readonly read: () => AssistantChanges;
     readonly onChange: (listener: () => void) => () => void;
   };
 }
@@ -74,6 +78,10 @@ export class StreamSyncRows {
     if (settings !== undefined) this.#addSyncRow("settings", settings.onChange,
       () => rowOf(settings.read(), value => ({ model: "settings", key: "editable", value: { state: "available", value } })),
       () => ({ model: "settings", key: "editable", value: { state: "unavailable", error: readFailed() } }));
+    const assistant = sources.assistantChanges;
+    if (assistant !== undefined) this.#addSyncRow("assistant", assistant.onChange,
+      () => ({ model: "assistant", key: "chats", value: { state: "available", value: assistant.read() } }),
+      () => ({ model: "assistant", key: "chats", value: { state: "unavailable", error: readFailed() } }));
   }
 
   async handoffInbox(signal: AbortSignal) {

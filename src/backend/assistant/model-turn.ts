@@ -202,7 +202,11 @@ function toolAction(tools: Tools, call: Call, { tool, parameters }: ParsedCall) 
     ctx.effectful = true;
     const report = crossCheck.execute(parameters, { accepted: acceptance.acceptedTurn, start: recordLookups(ctx, reads.sessions?.start), signal,
       stopped: () => signal.reason === operatorStop, assertOwner: assertRetained, assertCurrent: assertAuthority,
-      progress: read => { if (read === undefined) crossChecks.delete(conversationId); else crossChecks.set(conversationId, read); } });
+      progress: read => {
+        if (read === undefined) crossChecks.delete(conversationId);
+        else crossChecks.set(conversationId, read);
+        options.changed?.(conversationId);
+      } });
     return { kind: "report" as const, report };
   }
   if (tool.name === ASSISTANT_CHAIN_TOOL) {

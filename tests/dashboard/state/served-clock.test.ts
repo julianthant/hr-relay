@@ -8,7 +8,6 @@ import { createServedClock, deriveServedNow, ServedClockContext, useServedView }
 import { runTiming } from "../../../src/dashboard/surfaces/shared/status/format.js";
 import { isTerminalQueueStatus } from "../../../src/models/dashboard/projection.js";
 
-/** The proof's own numbers: the tab loaded at 15:03:32, the run started at 15:12:17. */
 const BOOTSTRAP_INSTANT = "2026-08-20T15:03:32.000Z";
 const RUN_STARTED = "2026-08-20T15:12:17.000Z";
 
@@ -40,7 +39,6 @@ describe("the served clock", () => {
 
   it("makes a run that started AFTER page load report its real age instead of 0s", () => {
     const frozen = runTiming(parkedRow, deriveServedNow(BOOTSTRAP_INSTANT, 0), isTerminalQueueStatus);
-    // 15:03:32 + 11m 43s of ticking = 15:15:15, the instant the proof reloaded at.
     const ticking = runTiming(parkedRow, deriveServedNow(BOOTSTRAP_INSTANT, 703_000), isTerminalQueueStatus);
     assert.deepEqual(ticking, { text: "2m 58s" });
 
@@ -89,4 +87,46 @@ it("shows the frozen instant when no clock is mounted", async () => {
     await act(async () => root.render(createElement(Probe)));
     assert.ok(seen.length > 0 && seen.every(value => value === BOOTSTRAP_INSTANT));
   } finally { await act(async () => root.unmount()); }
+});
+
+it("ticks once a minute while the window is hidden, and at once and every second on return", () => {
+  let monotonic = 0;
+  let visibility: DocumentVisibilityState = "visible";
+  const performanceNow = vi.spyOn(performance, "now").mockImplementation(() => monotonic);
+  const visible = vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const seen: string[] = [];
+  const show = (next: DocumentVisibilityState) => {
+    visibility = next;
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  const pass = (ms: number) => {
+    monotonic += ms;
+    vi.advanceTimersByTime(ms);
+  };
+  try {
+    const clock = createServedClock(BOOTSTRAP_INSTANT);
+    const stop = clock.subscribe(() => { seen.push(clock.current()); });
+    show("hidden");
+    seen.length = 0;
+    pass(59_000);
+    assert.deepEqual(seen, []);
+    pass(1_000);
+    assert.deepEqual(seen, ["2026-08-20T15:04:32.000Z"]);
+    pass(5_000);
+    show("visible");
+    assert.equal(seen.at(-1), "2026-08-20T15:04:37.000Z");
+    pass(1_000);
+    assert.equal(seen.at(-1), "2026-08-20T15:04:38.000Z");
+    stop();
+    seen.length = 0;
+    show("visible");
+    pass(120_000);
+    assert.deepEqual(seen, []);
+    assert.equal(vi.getTimerCount(), 0);
+  } finally {
+    vi.useRealTimers();
+    visible.mockRestore();
+    performanceNow.mockRestore();
+  }
 });

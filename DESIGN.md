@@ -222,6 +222,12 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
   and panels, `xl`, `pill`. `sm` to `xl` derive from `--radius` (0.5rem, `app/index.css`).
 - Every dialog card uses `--ds-radius-dialog`. Menus, selects and popovers share one surface,
   `ds-menu-surface`, with a 16px corner (`ds/theme/tokens.css`).
+- A small menu keeps the base menu rows: 4px surface padding, 28px rows (`--ds-menu-item-h`) with 8px
+  inline padding, an 8px gap and an 8px corner, 14px text and 14px row icons. A row's current value is
+  13px secondary at the right, a count 12px muted with tabular figures. A choice list puts a 14px check
+  at the left 8px and starts its text at 30px; a group label is 11px medium muted at the same inset;
+  separators are the inset 1px hairline. A row is one line with no description. The Queue options menu
+  is 240px wide and its Sort by and Status lists fit their rows (`surfaces/shell/permanent-shell.css`).
 - The search field is a full pill; a body-page row group uses `--ds-row-radius`.
 
 ## Components
@@ -237,7 +243,7 @@ Compose the primitives exported by `ds/ui.tsx`. Change a shared variant at its o
 | Product bodies | `DsBodyScope`, `PageHeading`, `PageHeader`, `PageBreadcrumbs`, `BodySection`, `TableList`, `TableToolbar`, `FormGroup`, `ResultRow`, `SectionLabel`, `ActionBar`, `ActionBarRow` |
 | State and disclosure | `FailureNotice`, `Banner`, `Refusal`, `EmptyState`, `Disclosure`, `Well`, `MetaLine`, `ChipRow`, `BulletList`, `Collapsible`, `Tabs`, `TabList`, `Tab`, `TabPanel` |
 | Forms | `Field`, `Input`, `PathControl`, `Textarea`, `Select`, `Checkbox`, `RadioGroup`, `Switch`, `SearchInput`, `UnitField`, `SecretField`, `ValueField`, `LockedValue`, `Dropzone`, `InputGroup` |
-| Dates and choices | `Calendar`, `DateInput` (also exported as `DatePicker`), `DateRangeInput`, `DateRangeMenu`, `RangeCalendar`, `ChoicePicker`, `SegmentedChoice`, `ToggleGroup` |
+| Dates and choices | `Calendar`, `DateInput` (also exported as `DatePicker`), `DateRangeInput`, `RangeCalendar`, `ChoicePicker`, `SegmentedChoice`, `ToggleGroup` |
 | Overlays | `Dialog`, `ConfirmDialog`, `Drawer`, `Popover`, `ContextMenu`, `DropdownMenu`, `Tooltip`, `ToastProvider`, `useToasts`, `Notice` |
 | Data | `Table`, `THead`, `TBody`, `TR`, `TH`, `TD`, `ProgressBar`, `TimelineSteps`, `KeyValueList`, `RankedList` |
 
@@ -329,7 +335,8 @@ shows its data with no placeholder frame.
 - A `SegmentedChoice` has no track: the selected option is a soft pill (`--ds-segment-thumb`) and
   nothing slides.
 - Date-only values display as MM/DD/YYYY (`formatCalendarDate`); wire values stay ISO dates. A control that
-  picks a day names it "Dec 21" (`formatMonthDay`), as the queue's Date option does. Records shows its dates on one button: "Today", one day or one range. The button opens `DateRangeMenu`: a plain list of shortcuts with a check on the active one, beside one month at the queue calendar's size. One click on a shortcut selects and closes. Two days make a range; one day, chosen twice or left alone when a click closes the menu, is a single day. Escape keeps the old dates. Days without records or after today are disabled, not explained.
+  picks a day names it "Dec 21" (`formatMonthDay`), as the queue's Date option does. Records chooses its dates in a `ChoicePicker` beside the workflow one: Today, Yesterday, Last 7 days, Last 30 days, This month, Last month and Custom date, with the check on the choice the dates equal. A shortcut that ends before the first day with records is left out. Only Custom date shows two `DateInput` fields, Start and End, after the result dropdown, filled with the dates shown before; each takes typed MM/DD/YYYY segments or one day from its own calendar, which closes on the pick. A date is finished when its field loses focus, on Enter, or when a day is picked; Records reads once then, and never while a date is typed. Opening the field's own calendar or switching windows does not finish it. A day the month does not have becomes the month's last day, in the field and in the read. A finished date after today, a year that is not four digits, a missing date, an End before Start or more than 31 days leaves the last result in place under one 12px secondary line that says why and names the dates of the result on screen; no date is swapped or cut. A date left with an empty part is cleared and counts as missing. A range that was read gets the server's answer instead of that line. The line names the result's dates as dates, never as Today. Beside an alert with no result under it the line says only why, and is left out when it would repeat the alert: a date after today beside the alert for dates after today. The line is judged with the day the dates were finished on, so it stays over midnight until the date is finished again, which reads the dates if they can be read then. The date part being typed is `--ui-primary` on `--ds-accent-quiet`. Below 728px of toolbar width the two fields take their own row under the dropdowns, in reading order, and Export stays at the top right.
+- A calendar (`ds-calendar`) is 224px wide: seven 32px columns, two-letter weekdays at 11px muted, 13px day numbers with tabular figures and a 13px medium heading. A range month centres the heading between two 24px arrows; its range is one `--ds-accent-quiet` band 28px high with 8px caps at its start, its end and every row and month edge, and a solid accent start and end. Today is the accent colour, semibold, with a 3px dot under the number. Days of other months are not drawn. A day that cannot be chosen is muted at 45% opacity; nothing else uses that look. Hover is an 8% foreground tint. Transitions use `--ds-dur-1`, so reduced motion removes them.
 
 ### Time
 
@@ -354,7 +361,8 @@ Every date and time goes through `lib/date-format.ts`: `formatTime` "1:55 PM",
   (`surfaces/run-detail/logs/log-decision-model.ts`).
 - Picking one of several records switches the step's own table to a pick table whose last row is
   the fill row for the operator's own value; typing selects it and picking a row clears it. The table
-  scrolls sideways in a narrow panel with the choice and name columns held in view. A cell
+  scrolls sideways in a narrow panel with the choice and name columns held in view;
+  names and values wrap between words there, so each value fits beside the name. A cell
   that needs attention takes the warning colour (`surfaces/run-detail/logs/pick-table.tsx`,
   `surfaces/shared/steps/pick-table-view.tsx`).
 - A step whose condition is false keeps one note, "Not needed for this run"
