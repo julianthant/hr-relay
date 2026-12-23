@@ -26,7 +26,7 @@ const ANSWERS: readonly [LogDecisionCommand, string, string][] = [
   [{ state: "pending" }, "status", "Pending"],
   [{ state: "uncertain", feedback: "Not confirmed yet.", replay }, "status", "Not confirmed yet.Replay exact decision"],
   [{ state: "refused", feedback: "The run changed. Read the newest question." }, "alert", "The run changed. Read the newest question."],
-  [{ state: "settled", feedback: "Decision confirmed" }, "status", "Decision confirmed"],
+  [{ state: "settled", feedback: "Checked. Still unclear." }, "status", "Checked. Still unclear."],
 ];
 
 describe("the answer's state at its question", () => {
@@ -36,6 +36,7 @@ describe("the answer's state at its question", () => {
     await act(async () => root!.render(createElement(TooltipProvider, null, createElement(LogDecisionBlock, { decision: exampleDecision("review-identity"), command }))));
     const notice = host.querySelector(`form [role="${role}"]`);
     assert.equal(notice?.textContent, text);
+    assert.doesNotMatch(notice?.innerHTML ?? "", /--ds-success-fg/u);
   });
 
   it("brings a refusal into view once, when it arrives", async () => {

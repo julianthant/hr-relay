@@ -256,7 +256,7 @@ describe("served parked-write Logs decisions", () => {
   });
 
   for (const { result, facts, toasts } of [
-    { result: "rejected", facts: { code: "invalid-state" }, toasts: ["refused"] },
+    { result: "rejected", facts: { code: "invalid-state" }, toasts: ["refused", "refused"] },
     { result: "conflict", facts: { currentVersion: 4 }, toasts: ["refused", "conflict"] },
   ]) it(`retains pending and ${result} feedback and allows a new confirmed decision after refusal`, async () => {
     let release: ((value: unknown) => void) | undefined;
@@ -276,6 +276,37 @@ describe("served parked-write Logs decisions", () => {
     await h.render(selectionAt(3), 1);
     assert.equal(h.state?.command?.state, "refused"); assert.ok(h.state?.command?.feedback); assert.ok(h.state?.onDecision);
     await act(async () => h.state?.onDecision?.(write.writeIntentId, action, SAVED)); assert.equal(confirms.length, 2);
+  });
+
+  it("keeps a refused answer's sentence in a toast after the run moves on", async () => {
+    const selected = selectionAt(3);
+    const sent: DashboardCommandRequest[] = [];
+    const confirms: (() => void)[] = [];
+    const fixture = parkedClient(selected, sent, { execute: async request => CommandResultSchema.parse({ state: "rejected", commandId: request.commandId,
+      message: "No longer parked", code: "invalid-state" }) });
+    const h = await harness(fixture.client, (_pending, send) => confirms.push(send));
+    await h.render(selected);
+    const write = parkedAt();
+    await act(async () => h.state?.onDecision?.(write.writeIntentId, savedOf(write), SAVED));
+    await act(async () => confirms[0]());
+    const sentence = h.state?.command?.feedback;
+    assert.ok(sentence);
+    fixture.setWrite(parkedAt(4), 4);
+    await h.serve();
+    await h.render(selectionAt(4));
+    assert.equal(h.state?.command, undefined);
+    assert.deepEqual(h.outcomes.map(outcome => "feedback" in outcome && outcome.feedback.text), [sentence]);
+  });
+
+  it("says a check that found nothing certain is still unclear, never confirmed", async () => {
+    const selected = selectionAt(3);
+    const confirms: (() => void)[] = [];
+    const h = await harness(parkedClient(selected, [], { write: findingsWrite() }).client, (_pending, send) => confirms.push(send));
+    await h.render(selected);
+    await act(async () => h.state?.onUcpathDecision?.({ kind: "check-again" }));
+    await act(async () => confirms[0]());
+    assert.equal(h.state?.command?.state, "settled");
+    assert.equal(h.state?.command?.feedback, "Checked. Still unclear.");
   });
 
   it("restores uncertainty after remount, replays the exact request and settles on matching readback", async () => {

@@ -62,6 +62,19 @@ describe("Logs timeline shows the served pause control and interrupt", () => {
   });
 });
 
+it("says why a run cannot start before its first recorded step, inside the log area", () => {
+  const queued = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.status === "queued");
+  assert.ok(queued);
+  const row = QueueSurfaceWireSchema.parse({ ...queued, notStarting: { code: "DUO_READY_CREDENTIAL_REQUIRED", summary: "Duo isn't set up. Set it up in Settings." } });
+  projectRunLogs.mockReturnValue({ timeline,
+    steps: [{ id: "first", time: "09:31:00", title: "First recorded step", entries: [{ kind: "note", id: "note", time: "09:31:00", message: "Recorded" }] }] });
+  const host = document.createElement("div");
+  host.innerHTML = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(LogSample, { selection: { row, workflowLabel: "Person Lookup" } })));
+  const text = host.querySelector('[role="region"][aria-label="Run logs"]')?.textContent ?? "";
+  assert.ok(text.includes("Duo isn't set up. Set it up in Settings."));
+  assert.ok(text.indexOf("Duo isn't set up.") < text.indexOf("First recorded step"));
+});
+
 it("shows a queued run's served worker setup refusal in Logs", () => {
   const queued = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.status === "queued");
   assert.ok(queued);
