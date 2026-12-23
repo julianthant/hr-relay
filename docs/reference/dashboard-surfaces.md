@@ -595,6 +595,11 @@ the available composer, the account action or a panel control. Escape and Close 
 launcher. The floating panel leaves the dashboard available. The launcher counts unread priority
 notifications and open Assistant proposals.
 
+The launcher floats over the queue and Logs. Drag it, or move it with the arrow keys while it has
+focus; press Home or drop it near its corner to return it. `shell/assistant-launcher-place.ts` keeps
+the place in the browser's local storage, separate from the profile's preferences. The panel opens in
+the same place wherever the launcher is.
+
 The HUB shell mounts the assistant with a controller per chat and the selected profile's served history. Account or profile authority changes invalidate in-flight work. Replies use structured parts for actions, run links and server-owned results.
 
 Send `/assistant-model` to read the selected profile's served model and effort. Send
