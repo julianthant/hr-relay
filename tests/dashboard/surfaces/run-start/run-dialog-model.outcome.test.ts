@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { shownRepeatWarning } from "../../../../src/dashboard/surfaces/run-start/run-dialog-state.js";
 import type { RunDialogEvent, RunDialogState } from "../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
+import { StartCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import {
   FP, OLD, HASH, kinds, DIGEST, WORKFLOW, PLAN_A, PLAN_B, plan, REQUEST, EXPIRY_REQUEST, command, RERUN_PLAN_SOURCE,
   REPEAT, WARNING, ANSWER, applied, feedback, authorityText, at, rerunReady, shownA, startEvent, submitting, moved,
@@ -82,9 +83,11 @@ describe("start and the outcome", () => {
 
   it("a new plan names the unanswered starts that share one of its items", () => {
     const first = command(PLAN_B);
+    const otherWorkflow = StartCommandRequestSchema.parse({ ...first, commandId: "c4000000-0000-4000-8000-000000000004",
+      target: { ...first.target, workflowId: "separations" } });
     const others = [
       { command: command(PLAN_B, "c3000000-0000-4000-8000-000000000003"), items: ["eid:E7654321"] },
-      { command: { ...first, commandId: "c4000000-0000-4000-8000-000000000004", target: { ...first.target, workflowId: "separations" } }, items: ["eid:E1234567"] },
+      { command: otherWorkflow, items: ["eid:E1234567"] },
     ];
     const state = at({ stage: "Start", shown: shownA, prepared: first, sent: [{ command: first, items: ["eid:E7654321", "eid:E1234567"] }, ...others] });
     const result = moved(state, startEvent({}, "ok", []));
