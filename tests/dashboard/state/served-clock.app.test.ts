@@ -52,6 +52,8 @@ afterEach(async () => {
 const fakeClock = () => {
   monotonic = 0;
   vi.spyOn(performance, "now").mockImplementation(() => monotonic);
+  const wallStart = Date.now();
+  vi.spyOn(Date, "now").mockImplementation(() => wallStart + monotonic);
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
 };
 const tick = (ms: number) => act(async () => { monotonic += ms; vi.advanceTimersByTime(ms); });
