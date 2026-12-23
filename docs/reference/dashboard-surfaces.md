@@ -701,7 +701,7 @@ Settings sidebar has no Advanced or Status group, and no Preflight, Storage or c
 
 ### General and ChatGPT account
 
-General composes ChatGPT account, appearance, ordinary General fields and annual dates. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a toast if saving fails. The Full access setting governs whether the assistant can directly start supported dry runs.
+General composes ChatGPT account, appearance, ordinary General fields and annual dates. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a row at the top of the page if saving fails. The Full access setting governs whether the assistant can directly start supported dry runs.
 
 **Erase Relay data** in Account uses the active ready profile's session owner and the typed delete client. Its confirmation
 is keyed to the profile and session epoch, and the request carries both as expected authority. The server
@@ -761,7 +761,7 @@ pseudonym field. Storage credential checks list only the three current protected
 Ordinary typing saves after 700 ms and credential typing after 1200 ms, or when focus leaves the
 whole field. Moving between segments of a composite does not flush. Invalid drafts keep inline
 validation. Pending saves lock controls. Matching acknowledgment and readback produce the shared
-value-free toast; refusal uses danger and conflict/uncertainty uses warning. Save recovery remains
+value-free toast; a refusal, conflict or save that did not land is one row at the top of the page, or a toast once Settings is closed. Save recovery remains
 after toast expiry. Blur never retries a failed/uncertain attempt. Text fields keep native undo,
 while unsaved date/folder choices revert within their field.
 
