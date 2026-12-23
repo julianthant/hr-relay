@@ -12,7 +12,8 @@ export function AssistantLauncher() {
   const [held, setHeld] = useState(false);
   const [{ endsDrag, ...place }] = useState(() => createLauncherPlace(setHeld));
   return <Tooltip content="Assistant" shortcut={chord && shortcutLabel(chord)} {...(held ? { open: false } : {})}>
-    <button type="button" data-assistant-launcher className="assistant-launcher" aria-label={needs > 0 ? `Assistant, ${String(needs)} needs you` : "Assistant"} aria-expanded={open} aria-controls="hub-shell-assistant"
+    <button type="button" data-assistant-launcher className="assistant-launcher"
+      aria-label={needs > 0 ? `Assistant, ${String(needs)} needs you` : "Assistant"} aria-expanded={open} aria-controls="hub-shell-assistant"
       data-held={held || undefined} tabIndex={open ? -1 : undefined} {...place} onClick={event => { if (!endsDrag(event)) assistantOpen.toggle(); }}>
       {state === "idle"
         ? <svg aria-hidden viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.75}><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="3" /></svg>
