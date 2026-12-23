@@ -44,6 +44,7 @@ it("releases signed oaths with their own Employee IDs and a readable or blank da
 
 it.each([
   ["an unreadable date", [secondSigner, unreadableDate]],
+  ["an illegible date", [secondSigner, approvedOathRecord({ state: "absent", reason: "illegible" })]],
   ["no employee signature", [secondSigner, unsigned]],
   ["no Employee ID", [secondSigner, { ...signed, assertedEid: null }]],
   ["a repeated Employee ID", [signed, { ...secondSigner, assertedEid: signed.assertedEid }]],

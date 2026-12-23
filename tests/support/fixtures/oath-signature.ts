@@ -12,7 +12,7 @@ export const OATH_APPROVAL = OcrApprovalReferenceSchema.parse({ sourceRunId: "00
   snapshotId: "00000000-0000-4000-8000-000000000002", revision: 1, digest: "a".repeat(64) });
 export const OATH_PROFILE = oathProfileExample;
 
-type SubmittedDate = Readonly<{ state: "read"; raw: string; confidence: number }> | Readonly<{ state: "absent"; reason: "blank" }>;
+type SubmittedDate = Readonly<{ state: "read"; raw: string; confidence: number }> | Readonly<{ state: "absent"; reason: "blank" | "illegible" }>;
 
 export function approvedOathRecord(signatureDate: SubmittedDate = { state: "read", raw: "11/01/2026", confidence: 1 }) {
   const sourceSha256 = "b".repeat(64);
