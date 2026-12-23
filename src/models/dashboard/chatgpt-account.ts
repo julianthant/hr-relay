@@ -3,7 +3,8 @@ import { IsoInstantSchema } from "../../rules/identity/ids.js";
 import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../failures/error-catalog.js";
 
 export const AssistantAccessModeSchema = z.enum(["subscription", "api-key"]);
-export const AssistantAccessViewSchema = z.strictObject({ mode: AssistantAccessModeSchema, apiKeyAvailable: z.boolean() });
+export const AssistantAccessViewSchema = z.strictObject({ mode: AssistantAccessModeSchema, apiKeyAvailable: z.boolean(),
+  apiKeyProblem: z.literal("CHATGPT_KEY_FILE_REFUSED").optional() });
 export const AssistantAccessChangeSchema = z.strictObject({ mode: AssistantAccessModeSchema, expectedMode: AssistantAccessModeSchema });
 export type AssistantAccessView = z.infer<typeof AssistantAccessViewSchema>;
 export const AssistantKeyChangeSchema = z.discriminatedUnion("action", [

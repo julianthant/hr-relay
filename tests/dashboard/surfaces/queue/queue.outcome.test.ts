@@ -33,7 +33,7 @@ it('preserves every other lifecycle badge even when supplied a business outcome'
   }
 });
 
-it('describes the lifecycle done count as completed without claiming receipt verification', async () => {
+it('describes the lifecycle done count as done without claiming receipt verification', async () => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
   const run = seedMockRuns().find(run => run.workflowId === 'person-lookup'); assert(run);
   const surface = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
@@ -42,7 +42,7 @@ it('describes the lifecycle done count as completed without claiming receipt ver
   const selected: string[] = [];
   try {
     await act(async () => root.render(createElement(QueuePanel, { surfaces: [surface], state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set<string>() }, handlers: { onSelect(id) { selected.push(id); } }, workflowLabelOf: () => 'Person Lookup', panel: { panelLabel: 'Person Lookup', day: '2026-08-03', isToday: true } })));
-    assert.match(host.textContent ?? '', /Finished today\s*1\s*Today:\s*1 completed/u);
+    assert.match(host.textContent ?? '', /Finished today\s*1\s*Today:\s*1 done/u);
     assert.doesNotMatch(host.textContent ?? '', /1 verified/u);
     assert.equal(host.querySelectorAll('[data-demo-row-id]').length, 1);
     await act(async () => host.querySelector<HTMLElement>('[data-demo-row-id]')?.click());
