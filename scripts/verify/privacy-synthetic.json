@@ -141,6 +141,10 @@
       "sha256": "d03f8e503870565735cefa6ebcd76b42fa3861e11e61d70603e40221628e7ed5"
     },
     {
+      "path": "src/dashboard/ds/theme/relay-title.woff2",
+      "sha256": "cd3e2dc3bbafa66868881812749c5fe4ab06a0fad5c0d57660e84feb29dce2c2"
+    },
+    {
       "path": "tests/support/fixtures/documents/synthetic-sample.pdf",
       "sha256": "e1b051ce61d6164f44a8cf16b65c3fb14e3786446e785c9b9d299a680e9c5e23"
     },

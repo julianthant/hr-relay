@@ -548,3 +548,15 @@ it("bounds a stalled rerun response, ignores its late completion and permits an 
     await settle();
   }
 });
+
+it.each(WORKFLOW_MODULES.map(module => module.descriptor.id))("lists the same four lines for %s while checking and once all checks passed", async workflowId => {
+  const pending = Promise.withResolvers<void>();
+  const h = checksHarness(workflowId, { failingCheck: false, beforeRead: () => pending.promise });
+  await mount(h.client, workflowId);
+  assert.deepEqual(sampleRows(), ["UCSD sign-in", "Browser tools", "Relay settings", "Other checks"]);
+  assert.equal(document.querySelectorAll('[aria-label="Passed"]').length, 0);
+  await act(async () => { pending.resolve(); });
+  await settle();
+  assert.deepEqual(sampleRows(), ["UCSD sign-in saved", "Browser tools", "Relay settings", "Other checks"]);
+  assert.equal(document.querySelectorAll('[aria-label="Passed"]').length, 4);
+});
