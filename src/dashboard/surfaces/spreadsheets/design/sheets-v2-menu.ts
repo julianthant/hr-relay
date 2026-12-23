@@ -12,11 +12,13 @@ export function leaveWorksheetList(from: HTMLElement, leave: () => void) {
   view?.querySelector<HTMLElement>('button[aria-label="Worksheet"]')?.focus({ preventScroll });
 }
 
-export function toggleWorksheetList(picker: HTMLElement, toggle: () => void) {
-  flushSync(toggle);
-  const search = picker.closest('section')?.querySelector<HTMLElement>('input[aria-label="Find a worksheet"]');
-  const preventScroll = document.documentElement.dataset.hubInput === 'pointer';
-  (search ?? picker).focus({ preventScroll });
+export function worksheetListFinalFocus(trigger: HTMLElement | null, menu: HTMLElement | null) {
+  const { activeElement } = document;
+  return activeElement?.contains(trigger) || menu?.contains(activeElement) ? trigger : false;
+}
+
+export function holdMenuWidth(menu: HTMLElement | null) {
+  if (menu?.style.minWidth === '') menu.style.minWidth = `${menu.offsetWidth}px`;
 }
 
 export const TOOLBAR_ROW = 'ds-toolbar-row grid items-center gap-3 [--ds-row-control-h:32px]';

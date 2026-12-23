@@ -157,7 +157,7 @@ it('shows the title of an open sample spreadsheet with no read-only tag', async 
 it('keeps the column names of a read-only spreadsheet behind the count', async () => {
   await openLibrary('sample');
   await click(host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]'));
-  const columns = () => host.querySelector('aside[aria-label="Columns"]')?.textContent ?? '';
+  const columns = () => document.body.querySelector('[role="dialog"][aria-label="Columns"]')?.textContent ?? '';
   const count = host.querySelector<HTMLElement>('aside[aria-label="Columns"] h3 button');
   assert.match(count?.textContent ?? '', /^Columns \d+ of \d+$/u);
   assert.equal(count?.getAttribute('aria-expanded'), 'false');
@@ -208,8 +208,23 @@ it('describes a worksheet whose columns do not all match to a screen reader', as
   assert.equal(description(), 'Sheet1');
   assert.equal(cells()?.hasAttribute('aria-description'), false);
   await click(picker());
-  await click(host.querySelectorAll<HTMLElement>('ul[aria-label="Worksheets"] button')[1]);
+  await click(document.body.querySelectorAll<HTMLElement>('[role="menu"][aria-label="Worksheets"] [role="menuitemradio"]')[1]);
   assert.equal(description(), 'Sheet2, only 0 of 1 columns matched');
+});
+
+it.each(['installed', 'sample'] as const)('leaves the page as it is while the worksheet list or the columns are open (%s)', async access => {
+  await openLibrary(access);
+  await click(host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]'));
+  await vi.waitFor(() => assert.ok(host.querySelector('section[aria-label="Preview"]')));
+  const outline = () => [...host.querySelectorAll('section[aria-label="Preview"] :is(div, input, button, table)')].map(node => `${node.tagName} ${node.className}`);
+  const closed = outline();
+  await click(host.querySelector<HTMLElement>('button[aria-label="Worksheet"]'));
+  assert.ok(document.body.querySelector('[role="menu"][aria-label="Worksheets"]'));
+  assert.deepEqual(outline(), closed);
+  if (access === 'installed') return;
+  await click(host.querySelector<HTMLElement>('aside[aria-label="Columns"] h3 button'));
+  assert.ok(document.body.querySelector('[role="dialog"][aria-label="Columns"]'));
+  assert.deepEqual(outline(), closed);
 });
 
 it('puts the worksheet choice beside the search in the editable view and leaves it out for one worksheet', async () => {

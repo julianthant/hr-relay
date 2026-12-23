@@ -126,9 +126,9 @@ it('keeps worksheet selection and reads across access changes without dispatchin
   await readyPreview();
   assert.ok(host.querySelector('button[aria-label^="Actions for "]'));
   await click(host.querySelector('button[aria-label="Worksheet"]'));
-  const alternate = host.querySelectorAll('ul[aria-label="Worksheets"] button')[1];
+  const alternate = document.body.querySelectorAll('[role="menu"][aria-label="Worksheets"] [role="menuitemradio"]')[1];
   assert.ok(alternate);
-  const alternateName = alternate.querySelector('span')?.textContent;
+  const alternateName = alternate.querySelector('span.truncate')?.textContent;
   assert.ok(alternateName);
   assert.notEqual(host.querySelector('button[aria-label="Worksheet"]')?.textContent, alternateName);
   await click(alternate);
@@ -162,16 +162,17 @@ it('keeps worksheet selection and reads across access changes without dispatchin
 });
 
 const worksheetButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="Worksheet"]');
-const worksheetRow = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('ul[aria-label="Worksheets"] button')]
-  .find(row => row.querySelector('span')?.textContent === name);
+const worksheetRow = (name: string) => [...document.body.querySelectorAll<HTMLElement>('[role="menu"][aria-label="Worksheets"] [role="menuitemradio"]')]
+  .find(row => row.querySelector('span.truncate')?.textContent === name);
+const worksheetSearch = () => document.body.querySelector<HTMLInputElement>('input[aria-label="Find a worksheet"]');
 
 async function openWorksheets(access: 'installed' | 'sample', query: string) {
-  await render(sheetsStoryServer().client, access);
+  await render(sheetsStoryServer({ seed: 'many' }).client, access);
   await enterRow();
   await readyPreview();
   worksheetButton()?.focus();
   await click(worksheetButton());
-  const search = host.querySelector<HTMLInputElement>('input[aria-label="Find a worksheet"]');
+  const search = worksheetSearch();
   assert.ok(search);
   await act(async () => {
     search.focus();
@@ -186,15 +187,17 @@ const pressEscape = (element: Element) => act(async () => {
 });
 
 it.each(['installed', 'sample'] as const)('moves focus to the worksheet search when the list opens and back when it closes (%s)', async access => {
-  await render(sheetsStoryServer().client, access);
+  await render(sheetsStoryServer({ seed: 'many' }).client, access);
   await enterRow();
   await readyPreview();
   worksheetButton()?.focus();
   await click(worksheetButton());
-  assertElementIdentity(document.activeElement, host.querySelector('input[aria-label="Find a worksheet"]'));
-  await click(worksheetButton());
-  assert.equal(host.querySelector('input[aria-label="Find a worksheet"]') === null, true);
-  assertElementIdentity(document.activeElement, worksheetButton());
+  await vi.waitFor(() => assertElementIdentity(document.activeElement, worksheetSearch()));
+  const search = worksheetSearch();
+  assert.ok(search);
+  await pressEscape(search);
+  await vi.waitFor(() => assert.equal(worksheetSearch() === null, true));
+  await vi.waitFor(() => assertElementIdentity(document.activeElement, worksheetButton()));
 });
 
 it.each([
@@ -210,10 +213,10 @@ it.each([
   assert.ok(row);
   row.focus();
   await click(row);
-  assert.equal(row.isConnected, false);
+  await vi.waitFor(() => assert.equal(row.isConnected, false));
   assert.equal(worksheetButton()?.textContent, name);
   assert.equal(worksheetButton()?.getAttribute('aria-expanded'), 'false');
-  assertElementIdentity(document.activeElement, worksheetButton());
+  await vi.waitFor(() => assertElementIdentity(document.activeElement, worksheetButton()));
 });
 
 it.each([
@@ -227,19 +230,9 @@ it.each([
   assert.ok(held);
   held.focus();
   await pressEscape(held);
-  assert.equal(held.isConnected, false);
+  await vi.waitFor(() => assert.equal(held.isConnected, false));
   assert.equal(worksheetButton()?.textContent, 'Sheet1');
-  assertElementIdentity(document.activeElement, worksheetButton());
-});
-
-it('leaves focus on the Columns button when Escape closes the worksheet list from there', async () => {
-  const search = await openWorksheets('sample', '');
-  const columns = host.querySelector<HTMLButtonElement>('aside[aria-label="Columns"] h3 button');
-  assert.ok(columns);
-  columns.focus();
-  await pressEscape(columns);
-  assert.equal(search.isConnected, false);
-  assertElementIdentity(document.activeElement, columns);
+  await vi.waitFor(() => assertElementIdentity(document.activeElement, worksheetButton()));
 });
 
 it('ignores a held Enter on the worksheet button', async () => {
@@ -265,7 +258,7 @@ it.each([
   try {
     await click(worksheetRow('Sheet2'));
     assertElementIdentity(document.activeElement, worksheetButton());
-    assert.deepEqual(focus.mock.calls, [[{ preventScroll }]]);
+    assert.deepEqual(focus.mock.calls.filter((_, index) => focus.mock.contexts[index] === worksheetButton()), [[{ preventScroll }]]);
   } finally {
     focus.mockRestore();
     delete document.documentElement.dataset.hubInput;
@@ -408,7 +401,7 @@ it('keeps a sample library readable from the start without sending writes', asyn
   await readyPreview();
   assert.equal(document.activeElement === button('Spreadsheets'), true);
   await click(host.querySelector('button[aria-label="Worksheet"]'));
-  const alternate = host.querySelectorAll('ul[aria-label="Worksheets"] button')[1];
+  const alternate = document.body.querySelectorAll('[role="menu"][aria-label="Worksheets"] [role="menuitemradio"]')[1];
   assert.ok(alternate);
   await click(alternate);
   assert.equal(host.querySelector('button[aria-label*=" column,"]') === null, true);

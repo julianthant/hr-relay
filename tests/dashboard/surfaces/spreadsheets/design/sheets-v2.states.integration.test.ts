@@ -166,8 +166,8 @@ it('keeps a long worksheet list of a read-only spreadsheet in a short scrolling 
   await render(undefined, 'sample');
   await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
   await click(host.querySelector('aside[aria-label="Columns"] button[aria-label="Worksheet"]'));
-  const list = host.querySelector('ul[aria-label="Worksheets"]');
-  assert.equal(list?.querySelectorAll('li').length, 40);
+  const list = document.body.querySelector('[role="menu"][aria-label="Worksheets"] [role="group"]');
+  assert.equal(list?.querySelectorAll('[role="menuitemradio"]').length, 40);
   assert.ok(list.classList.contains('max-h-[280px]'));
   assert.ok(list.classList.contains('overflow-y-auto'));
 });
@@ -359,7 +359,7 @@ it('maps a draft\'s columns in the side panel, copies them to the worksheets wit
   assert.equal(host.querySelector('th[data-marked]')?.textContent, 'Contact', 'the picked column is marked');
   await click(button('Use for all 2 worksheets'));
   await click(host.querySelector('button[aria-label="Worksheet"]'));
-  assert.deepEqual([...host.querySelectorAll('ul[aria-label="Worksheets"] button')].map(node => node.textContent), ['July1 of 1', 'August1 of 1']);
+  assert.deepEqual([...document.body.querySelectorAll('[role="menu"][aria-label="Worksheets"] [role="menuitemradio"]')].map(node => node.textContent), ['July1 of 1', 'August1 of 1']);
   await click(button('Add to library'));
   const saved = wiring.adapter.importLocal.mock.calls.at(-1)?.[1] as EditableWorkbook;
   assert.deepEqual(saved.sheets.map(item => item.columnBindings?.[0]?.fieldId), ['email', 'email']);
@@ -407,7 +407,7 @@ it('shows competing and blank headers separately from ordinary unmapped columns'
   assert.equal(host.contains(field), false);
   assert.match(headers()[1]?.textContent ?? '', /Competing field match/u);
   await click(host.querySelector('button[aria-label="Worksheet"]'));
-  await click([...host.querySelectorAll('ul[aria-label="Worksheets"] button')].find(item => item.textContent?.startsWith('Blank')));
+  await click([...document.body.querySelectorAll('[role="menu"][aria-label="Worksheets"] [role="menuitemradio"]')].find(item => item.textContent?.startsWith('Blank')));
   assert.equal(host.querySelector('section[aria-label="Preview"] [role="status"]')?.textContent, 'Invalid header row. All header cells are blank.');
   assert.deepEqual(headers().map(header => header.textContent), ['Column A', 'Column B', 'Column C']);
   assert.match(host.querySelector('tbody')?.textContent ?? '', /Review later/u);
@@ -459,7 +459,7 @@ it('bounds a large preview while reaching, finding, mapping and copying rows out
   assert.equal(table.querySelector('th[data-marked]')?.textContent, 'Contact');
   await click(button('Use for all 2 worksheets'));
   await click(host.querySelector('button[aria-label="Worksheet"]'));
-  assert.deepEqual([...host.querySelectorAll('ul[aria-label="Worksheets"] button')].map(node => node.textContent), ['Current1 of 1', 'Archive1 of 1']);
+  assert.deepEqual([...document.body.querySelectorAll('[role="menu"][aria-label="Worksheets"] [role="menuitemradio"]')].map(node => node.textContent), ['Current1 of 1', 'Archive1 of 1']);
   assert.equal(inactiveValue.mock.calls.length, 0, 'applying mappings does not format inactive rows');
 
   const write = vi.fn(async (_items: { formats: Record<string, Blob> }[]) => {});

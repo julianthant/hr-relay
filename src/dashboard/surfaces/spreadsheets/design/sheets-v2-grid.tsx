@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent, type ReactNode, type UIEventHandler } from 'react';
+import { useId, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode, type UIEventHandler } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { dsFocus, dsIcon, dsLayer } from '../../../ds/theme/tokens.js';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuTrigger } from '../../../ds/primitives/dropdown-menu.js';
@@ -8,9 +8,9 @@ import type { Field } from './sheets-v2-model.js';
 import { additionalMappedFields } from './sheets-v2-library-model.js';
 import { mappingPickerFinalFocus, panelTabIndex, useClearedMappingFocus } from './sheets-v2-focus-model.js';
 import { matchedCount, PREVIEW_GUTTER_WIDTH, PREVIEW_ROW_HEIGHT, samplesOf, useCellSelection, useGridScroll, type Cell, type CellPick, type Dataset, type Mapping, type previewWindow } from './sheets-v2-dataset-model.js';
-import { keepPanelFocus, leaveWorksheetList, MENU, PANEL_ROW, TOOLBAR_TRACKS } from './sheets-v2-menu.js';
+import { keepPanelFocus, MENU, PANEL_ROW, TOOLBAR_TRACKS } from './sheets-v2-menu.js';
 import {
-  Grey, ReadOnlyColumns, SheetToolbar, V2Button, WorksheetList, WorksheetPicker, type CopyControl, type MappingNotice, type SheetSearch, type WorksheetControl,
+  Grey, ReadOnlyColumns, SheetToolbar, V2Button, WorksheetPicker, type CopyControl, type MappingNotice, type SheetSearch, type WorksheetControl,
 } from './sheets-v2-ui.js';
 type Patch = Record<string, string | null>;
 const esc = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
@@ -204,47 +204,37 @@ const PanelNotice = ({ reason, repair }: MappingNotice) => reason && <div classN
 const CopyAll = ({ count, busy, onCopy }: CopyControl) => count > 1 && <div className="mt-2 flex border-t border-ui-stroke pt-2">
   <V2Button look="plain" disabled={busy} onClick={onCopy}>Use for all {count} worksheets</V2Button>
 </div>;
-function ColumnsPanel({ fields, dataset, bindings: { mapping, used }, onMap, field, onField, list, copy, notice, competing }: {
+function ColumnsPanel({ fields, dataset, bindings: { mapping, used }, onMap, field, onField, copy, notice, competing }: {
   fields: readonly Field[]; dataset: Dataset; bindings: { mapping: Mapping; used: ReadonlySet<string> }; onMap?: (key: string, header: string | null) => void;
-  field?: string; onField: (key: string) => void; list: ReactNode; copy?: CopyControl; notice?: MappingNotice; competing?: ReadonlyMap<number, string> }) {
+  field?: string; onField: (key: string) => void; copy?: CopyControl; notice?: MappingNotice; competing?: ReadonlyMap<number, string> }) {
   const rememberClear = useClearedMappingFocus(mapping);
   const matched = matchedCount(fields, mapping);
   const existing = additionalMappedFields(fields, Object.keys(mapping));
   const showControls = !notice || notice.keepFields, showFieldPickers = onMap && showControls;
   return <aside aria-label="Columns" tabIndex={panelTabIndex(showFieldPickers)} className={`max-h-[min(70vh,640px)] overflow-y-auto sv2-card border border-ui-stroke p-2 ${dsFocus}`}>
-    {list || <>
-      <div className="flex items-baseline justify-between px-1.5 pb-2 pt-1"><h3 tabIndex={-1} className="m-0 ds-text-ui font-medium">Columns</h3><Grey className="tabular-nums">{matched} of {fields.length}</Grey></div>
-      {notice && <PanelNotice {...notice} />}
-      {[...fields, ...existing].map((item, index) => showFieldPickers
-        ? <FieldRow key={item.key} field={item} dataset={dataset} value={mapping[item.key]} used={used}
-        competing={competing} on={field === item.key} onOpen={() => onField(item.key)} onClear={index >= fields.length ? (trigger, popup) => rememberClear(item.key, trigger, popup) : undefined}
-        onChange={notice ? undefined : header => onMap(item.key, header)} />
-        : <div key={item.key} className={PANEL_ROW}><span>{item.label}</span><Grey>{mapping[item.key] ?? 'Not mapped'}</Grey></div>)}
-      {showControls && copy && <CopyAll {...copy} />}
-    </>}
+    <div className="flex items-baseline justify-between px-1.5 pb-2 pt-1"><h3 tabIndex={-1} className="m-0 ds-text-ui font-medium">Columns</h3><Grey className="tabular-nums">{matched} of {fields.length}</Grey></div>
+    {notice && <PanelNotice {...notice} />}
+    {[...fields, ...existing].map((item, index) => showFieldPickers
+      ? <FieldRow key={item.key} field={item} dataset={dataset} value={mapping[item.key]} used={used}
+      competing={competing} on={field === item.key} onOpen={() => onField(item.key)} onClear={index >= fields.length ? (trigger, popup) => rememberClear(item.key, trigger, popup) : undefined}
+      onChange={notice ? undefined : header => onMap(item.key, header)} />
+      : <div key={item.key} className={PANEL_ROW}><span>{item.label}</span><Grey>{mapping[item.key] ?? 'Not mapped'}</Grey></div>)}
+    {showControls && copy && <CopyAll {...copy} />}
   </aside>;
 }
 function ColumnsLayout({ search, invalid, worksheets, panel, children }: {
-  search: SheetSearch; invalid?: string; worksheets?: WorksheetControl; panel: Omit<ComponentProps<typeof ColumnsPanel>, 'list'>; children: ReactNode;
+  search: SheetSearch; invalid?: string; worksheets?: WorksheetControl; panel: ComponentProps<typeof ColumnsPanel>; children: ReactNode;
 }) {
-  const [listing, setListing] = useState(false);
   const { fields, bindings: { mapping }, notice } = panel;
-  const total = fields.length, readOnly = notice?.readOnly;
-  const several = worksheets && worksheets.items.length > 1 ? worksheets : undefined;
-  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== 'Escape' || !listing) return;
-    event.stopPropagation();
-    leaveWorksheetList(event.currentTarget, () => setListing(false));
-  };
-  const picker = several && <div onKeyDown={onKeyDown}><WorksheetPicker {...several} total={total} open={listing} onOpen={setListing} /></div>;
-  const list = several && listing && <WorksheetList {...several} total={total} onClose={() => setListing(false)} className={readOnly ? MENU : ''} />;
+  const readOnly = notice?.readOnly;
+  const picker = worksheets && worksheets.items.length > 1 && <WorksheetPicker {...worksheets} total={fields.length} />;
   return <>
-    <SheetToolbar {...search} tracks={TOOLBAR_TRACKS[readOnly ? 'readOnly' : 'panel'][several ? 1 : 0]}>
-      {readOnly ? <ReadOnlyColumns fields={fields} existing={additionalMappedFields(fields, Object.keys(mapping))} mapping={mapping} picker={picker} list={list} onKeyDown={onKeyDown} /> : picker}
+    <SheetToolbar {...search} tracks={TOOLBAR_TRACKS[readOnly ? 'readOnly' : 'panel'][picker ? 1 : 0]}>
+      {readOnly ? <ReadOnlyColumns fields={fields} existing={additionalMappedFields(fields, Object.keys(mapping))} mapping={mapping} picker={picker} /> : picker}
     </SheetToolbar>
     {invalid && <p role="status" className="mb-2 ds-text-body text-[color:var(--warning)]">{invalid}</p>}
-    <div className={readOnly ? undefined : 'grid grid-cols-[minmax(0,1fr)_304px] items-start gap-3'} onKeyDown={readOnly ? undefined : onKeyDown}>
-      {children}{!readOnly && <ColumnsPanel {...panel} list={list} />}
+    <div className={readOnly ? undefined : 'grid grid-cols-[minmax(0,1fr)_304px] items-start gap-3'}>
+      {children}{!readOnly && <ColumnsPanel {...panel} />}
     </div>
   </>;
 }
