@@ -13,10 +13,10 @@ export function leaveWorksheetList(from: HTMLElement, leave: () => void) {
 }
 
 export function toggleWorksheetList(picker: HTMLElement, toggle: () => void) {
-  const view = picker.closest('section');
   flushSync(toggle);
+  const search = picker.closest('section')?.querySelector<HTMLElement>('input[aria-label="Find a worksheet"]');
   const preventScroll = document.documentElement.dataset.hubInput === 'pointer';
-  view?.querySelector<HTMLElement>('input[aria-label="Find a worksheet"]')?.focus({ preventScroll });
+  (search ?? picker).focus({ preventScroll });
 }
 
 export const TOOLBAR_ROW = 'ds-toolbar-row grid items-center gap-3 [--ds-row-control-h:32px]';

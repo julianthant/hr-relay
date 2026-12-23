@@ -93,10 +93,10 @@ function GridTable({ grid }: { grid: GridView }) {
     </tbody>
   </table>;
 }
-function gridViewportProps(windowed: boolean, saved: boolean, canMap: boolean, onScroll: UIEventHandler<HTMLDivElement>) {
+function gridViewportProps({ windowed, saved, canMap, onScroll, notice }: { windowed: boolean; saved: boolean; canMap: boolean; onScroll: UIEventHandler<HTMLDivElement>; notice?: MappingNotice }) {
   const focusable = saved || windowed || !canMap;
   return {
-    ...focusable && { tabIndex: 0, role: 'region', 'aria-label': 'Worksheet cells' },
+    ...focusable && { tabIndex: 0, role: 'region', 'aria-label': 'Worksheet cells', 'aria-description': notice?.readOnly ? notice.reason : undefined },
     onScroll: windowed ? onScroll : undefined,
     className: `max-h-[min(70vh,640px)] overflow-auto sv2-card border border-ui-stroke ${windowed ? '[overflow-anchor:none]' : ''} ${focusable ? dsFocus : ''}`,
   };
@@ -157,7 +157,7 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
           setField(key);
           toColumn(dataset.headers.indexOf(mapping[key] ?? ''));
         } }}>
-      <div ref={wrap} {...gridViewportProps(windowed, saved, Boolean(onMap), onScroll)} aria-description={notice?.readOnly ? notice.reason : undefined}>
+      <div ref={wrap} {...gridViewportProps({ windowed, saved, canMap: Boolean(onMap), onScroll, notice })}>
         <GridTable grid={{ ...view, dataset, windowed, rowCount, columnWidth, marked, rowIndex, viewport: wrap, pick, query: q, headerReview }} />
       </div>
     </ColumnsLayout></section>;
