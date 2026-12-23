@@ -22,14 +22,14 @@ const member = (title: string, notices: ComponentProps<typeof RunNotices>, refre
     <LogHeaderButton label="Stop Alex Morgan" icon={<Square aria-hidden className="size-4" />} onClick={noop} /></>,
 });
 
-const MISSING = ["Captures unavailable"];
+const MISSING = ["Decision details unavailable"];
 
 export const MEMBER = {
   loaded: member("A running child run", {}),
   refreshing: member("A running child run while its logs refresh", {}, true),
   "refresh-failed": member("A running child run whose logs could not refresh", { refreshFailed: true }),
-  "evidence-missing": member("A running child run without its screenshots", { evidence: MISSING }),
-  "answer-in-view": member("A running child run whose unconfirmed answer is in view", { answerMark: "in-view" }),
+  "evidence-missing": member("A running child run without its decision details", { evidence: MISSING }),
+  "answer-in-view": member("A running child run whose unconfirmed answer is back in view", { answerMark: "in-view" }),
   "answer-out-of-view": member("A running child run with an unconfirmed answer out of view", { answerMark: "out-of-view" }),
   "all-notices": member("A running child run with every notice, while its logs refresh", { refreshFailed: true, evidence: MISSING, answerMark: "out-of-view" }, true),
   unconfirmed: member("A running child run whose answer may not have arrived", { refreshFailed: true, evidence: MISSING, command: UNCONFIRMED }),

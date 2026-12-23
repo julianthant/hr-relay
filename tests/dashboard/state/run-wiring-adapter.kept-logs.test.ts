@@ -281,17 +281,20 @@ describe("logs kept after a failed refresh", () => {
     });
     const { gate, selected, bind } = prepareGate("ONE_CLICK");
     const { serve, panel } = bind({ executeCommand: () => Promise.reject(new Error("reply lost")) });
-    const mark = () => [...document.querySelectorAll("header [data-run-notices] > span")].filter(span => span.textContent === "Not confirmed" && !span.classList.contains("invisible")).length;
+    const marks = () => [...document.querySelectorAll("header [data-run-notices] > span")].filter(span => span.textContent === "Not confirmed")
+      .map(span => span.classList.contains("invisible") ? "reserved" : "shown");
     await serve();
     await mount(panel(selected));
     const approve = [...document.querySelectorAll("button")].find(control => control.textContent === gate.decision!.options[0].label);
     assert.ok(approve);
     await act(async () => approve.click());
-    assert.equal(mark(), 0);
-    await act(async () => report?.([{ isIntersecting: false }]));
-    assert.equal(mark(), 1);
+    assert.deepEqual(marks(), []);
     await act(async () => report?.([{ isIntersecting: true }]));
-    assert.equal(mark(), 0);
+    assert.deepEqual(marks(), []);
+    await act(async () => report?.([{ isIntersecting: false }]));
+    assert.deepEqual(marks(), ["shown"]);
+    await act(async () => report?.([{ isIntersecting: true }]));
+    assert.deepEqual(marks(), ["reserved"]);
   });
   it("reports a linked step as gone only from loaded logs, never from old ones", async () => {
     const h = commandBindingFixture();

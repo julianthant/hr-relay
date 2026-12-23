@@ -107,9 +107,10 @@ function placeCommand(steps: readonly LogStep[], entryId: string | undefined, co
 
 export type AnswerMark = "in-view" | "out-of-view";
 
-function answerMarkOf(command: RunResource["command"], placed: boolean, seen: boolean): AnswerMark | undefined {
+function answerMarkOf(command: RunResource["command"], placed: boolean, { seen, left }: Pick<ReturnType<typeof useWatchedNote>, "seen" | "left">): AnswerMark | undefined {
   if (command?.state !== "uncertain" || !placed) return undefined;
-  return seen ? "in-view" : "out-of-view";
+  if (!seen) return "out-of-view";
+  return left ? "in-view" : undefined;
 }
 
 export function useFailedRefresh(runId: string, { state, snapshot }: Pick<RunResource, "state" | "snapshot">): boolean {
@@ -120,19 +121,24 @@ export function useFailedRefresh(runId: string, { state, snapshot }: Pick<RunRes
   return next !== undefined && snapshot !== undefined;
 }
 
-function useWatchedNote() {
+function useWatchedNote(commandId: string | undefined) {
   const [seen, setSeen] = useState(false);
+  const [leftId, setLeftId] = useState<string>();
   const watch = useCallback((node: HTMLElement | null) => {
     if (node === null) return undefined;
     setSeen(true);
-    const observer = new IntersectionObserver(entries => setSeen(entries.at(-1)?.isIntersecting === true));
+    const observer = new IntersectionObserver(entries => {
+      const inView = entries.at(-1)?.isIntersecting === true;
+      setSeen(inView);
+      if (!inView) setLeftId(commandId);
+    });
     observer.observe(node);
     return () => {
       observer.disconnect();
       setSeen(false);
     };
-  }, []);
-  return { seen, watch };
+  }, [commandId]);
+  return { seen, left: commandId !== undefined && leftId === commandId, watch };
 }
 
 export function useRunCommands({ selection, resource, binding, onAction, steps }: {
@@ -150,7 +156,7 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
   const visibleSteps = useMemo(() => writable ? disableRetry(steps, blocked) : disableCommands(steps, rerun === undefined ? undefined : failure?.failureId),
     [steps, blocked, writable, rerun, failure?.failureId]);
   const { command, commandEntryId, replay } = resource;
-  const { seen, watch } = useWatchedNote();
+  const { seen, left, watch } = useWatchedNote(command?.envelope.commandId);
   const shown = useMemo(() => placeCommand(visibleSteps, commandEntryId, command === undefined ? undefined
     : { state: command.state, feedback: command.feedback, replay, watch: command.state === "uncertain" ? watch : undefined }),
     [visibleSteps, commandEntryId, command, replay, watch]);
@@ -169,7 +175,7 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
     if (retry !== undefined) void onAction?.(retry, { runId: row.runId, expectedVersion: row.rowRevision });
   }, [retry, onAction, row.runId, row.rowRevision]);
   return {
-    decide, navigationDecision: !writable && rerun !== undefined, steps: shown.steps, looseCommand: shown.loose, answerMark: answerMarkOf(command, shown.loose === undefined, seen),
+    decide, navigationDecision: !writable && rerun !== undefined, steps: shown.steps, looseCommand: shown.loose, answerMark: answerMarkOf(command, shown.loose === undefined, { seen, left }),
     retry, retryRun, batchRetry, retryEnabled: writable && retryEnabledOf(resource, binding, onAction),
     cancelRun: writable && cancel !== undefined && onAction !== undefined ? () => onAction(withoutConfirm(cancel), target) : undefined,
   };

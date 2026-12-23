@@ -42,7 +42,7 @@ type CaptureKind = NonNullable<LogScreenshot["kind"]> | "plain";
 type PauseState = "paused" | "pause-pending";
 type FailureCase = "SUBJECT_MISMATCH" | "EMPLOYMENT_RECORD_MISMATCH" | "PROTECTED_SUBJECT_DISPLAY_REFUSED" | "DOCUMENT_READ_TIMEOUT" | "other";
 type CaptureProblem = "load-error" | "dimension-mismatch" | "unavailable";
-type LogsResource = "loading" | "refreshing" | "refresh-failed" | "answer-unclear" | "captures-missing" | "not-starting" | "load-failed" | "unavailable" | "empty" | "needs-duo" | "claimed";
+type LogsResource = "loading" | "refreshing" | "refresh-failed" | "answer-unclear" | "captures-missing" | "answers-withheld" | "not-starting" | "load-failed" | "unavailable" | "empty" | "needs-duo" | "claimed";
 type ReviewCase = keyof typeof REVIEW_CARDS;
 type DryRunState = DryRunPreviewStage["state"];
 
@@ -145,7 +145,7 @@ const COMMAND = {
   pending: commandStory("An answer being sent", { state: "pending" }),
   uncertain: commandStory("An answer Relay could not confirm", { state: "uncertain", feedback: "Not confirmed yet.", replay: noop }),
   refused: commandStory("A refused answer", { state: "refused", feedback: "This answer was refused. The run no longer waits for it." }),
-  settled: commandStory("A check that found nothing certain", { state: "settled", feedback: "Checked. Still unclear." }),
+  settled: commandStory("A check that found a state it could not tie to the attempt", { state: "settled", feedback: ERROR_CATALOG.PARKED_CHECK_OCCURRENCE_UNPROVED.text }),
 } satisfies Record<LogDecisionCommand["state"], Story>;
 
 const writeStory = (state: WriteState, id: string): Story => {
@@ -198,7 +198,10 @@ const LOGS = {
   loading: { ...panel("Logs still loading", { steps: [], timeline: [], content: <LogFeedPadding><LogSkeleton /></LogFeedPadding> }), slowFetch: { region: READY } },
   refreshing: panel("Logs refreshing", { steps: readingSteps, timeline: reading, refreshing: true }),
   "refresh-failed": panel("Logs that could not refresh", { steps: readingSteps, timeline: reading, notices: <RunNotices refreshFailed /> }),
-  "captures-missing": panel("Logs whose screenshots could not be read", { steps: readingSteps, timeline: reading, notices: <RunNotices evidence={["Captures unavailable"]} /> }),
+  "captures-missing": panel("Logs whose screenshots could not be read", { timeline: reading, initialStepId: "entry",
+    steps: [...readingSteps, entryStep({ id: "note", kind: "note", time: "09:31:03", message: "Screenshot unavailable." })] }),
+  "answers-withheld": decisionStory("A review whose screenshots could not be read",
+    { ...exampleDecision("review-identity"), served: undefined, screenshots: undefined, unavailableCapture: "Screenshot unavailable." }),
   "not-starting": panel("A run that cannot start", { steps: separationLogs, timeline: logTimelineSample("empty"), notices: <RunNotices setupProblem="Add your UCPath sign-in in Settings." /> }),
   "answer-unclear": panel("Logs of a run whose answer may not have arrived", { steps: readingSteps, timeline: reading,
     notices: <RunNotices command={{ state: "uncertain", feedback: "Not confirmed yet.", replay: noop }} /> }),

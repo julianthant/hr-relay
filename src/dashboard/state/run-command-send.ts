@@ -1,6 +1,6 @@
 import type { RefObject } from "react";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../models/failures/error-catalog.js";
-import type { DashboardCommandRequest } from "../../rules/commands/commands.js";
+import { ParkedWriteCheckResultSchema, type DashboardCommandRequest } from "../../rules/commands/commands.js";
 import { verifyShellCommandEffect } from "../app/commands/command-dispatch.js";
 import type { CommandExecutionOptions, CommandOutcome } from "../app/commands/command-executor.js";
 import { commandAttemptView } from "../app/commands/command-outcome.js";
@@ -53,14 +53,15 @@ function sendableBinding(session: RunCommandSession, envelope: DashboardCommandR
   return isRetry(envelope) && current.authority.dayState.day.state !== "loaded" ? undefined : binding;
 }
 
-function settledText(envelope: DashboardCommandRequest): string {
-  if (envelope.type === "check-parked-write") return "Checked. Still unclear.";
-  return envelope.family === "run" && "writeIntentId" in envelope.target ? "Answer sent." : "Decision confirmed";
+function settledText(envelope: DashboardCommandRequest, readback: unknown): string {
+  if (envelope.type !== "check-parked-write") return "Answer sent.";
+  const { code } = ParkedWriteCheckResultSchema.parse(readback);
+  return code === "PARKED_CHECK_UNKNOWN" ? "Checked. Still unclear." : formatErrorCatalogFailure(createErrorCatalogFailure(code, {})).text;
 }
 
 function settledAttempt(owner: RunCommandOwner, envelope: DashboardCommandRequest, outcome: CommandOutcome): RunCommandAttempt {
   return { owner, envelope, state: runCommandState(commandAttemptView(outcome)),
-    feedback: outcome.kind === "confirmed" ? settledText(envelope) : "feedback" in outcome ? outcome.feedback.text : undefined };
+    feedback: outcome.kind === "confirmed" ? settledText(envelope, outcome.readback) : "feedback" in outcome ? outcome.feedback.text : undefined };
 }
 
 function refreshAfter(session: RunCommandSession, binding: DashboardCommandBinding, envelope: DashboardCommandRequest, outcome: CommandOutcome): void {

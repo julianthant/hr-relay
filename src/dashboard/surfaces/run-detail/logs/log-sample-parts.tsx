@@ -56,9 +56,9 @@ export function RunNotices({ setupProblem, refreshFailed = false, evidence = [],
   return <div data-run-notices className="flex flex-wrap items-center gap-x-4 empty:hidden">
     {setupProblem !== undefined && <Banner tone="warning" title={setupProblem} className="basis-full" />}
     {answer && <CommandNote command={answer} className={answer.state === "settled" ? "sr-only" : "basis-full text-ui-secondary"} />}
+    {answerMark && <RunFact icon={<CircleAlert aria-hidden className="text-[color:var(--ds-status-waiting-fg)]" />} className={answerMark === "in-view" ? "invisible order-last" : undefined}>Not confirmed</RunFact>}
     {refreshFailed && <FailureNotice sentence="Couldn't refresh logs" className="text-ui-secondary" />}
     {evidence.length > 0 && <RunFact icon={<Info aria-hidden className="text-ui-muted" />}>{evidence.join(" · ")}</RunFact>}
-    {answerMark && <RunFact icon={<CircleAlert aria-hidden className="text-[color:var(--ds-status-waiting-fg)]" />} className={answerMark === "in-view" ? "invisible" : undefined}>Not confirmed</RunFact>}
   </div>;
 }
 

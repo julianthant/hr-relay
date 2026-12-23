@@ -24,8 +24,8 @@ describe("RunNotices", () => {
   });
 
   it("says missing evidence in words, without announcing it again", () => {
-    const host = draw({ evidence: ["Captures unavailable", "Decision details unavailable"] });
-    assert.equal(host.textContent, "Captures unavailable · Decision details unavailable");
+    const host = draw({ evidence: ["Decision details unavailable"] });
+    assert.equal(host.textContent, "Decision details unavailable");
     assert.equal(host.querySelectorAll('[role="alert"], [role="status"]').length, 0);
   });
 
@@ -33,6 +33,13 @@ describe("RunNotices", () => {
     const mark = draw({ answerMark }).firstElementChild?.firstElementChild;
     assert.equal(mark?.textContent, "Not confirmed");
     assert.equal(mark?.classList.contains("invisible"), hidden);
+    assert.equal(mark?.classList.contains("order-last"), hidden);
+  });
+
+  it("says an unconfirmed answer before the failed refresh and the missing evidence", () => {
+    const host = draw({ refreshFailed: true, evidence: ["Decision details unavailable"], answerMark: "out-of-view" });
+    assert.deepEqual([...host.firstElementChild?.children ?? []].map(notice => notice.textContent),
+      ["Not confirmed", "Couldn't refresh logs", "Decision details unavailable"]);
   });
 
   it("offers the replay of an unconfirmed answer whose question is gone", () => {

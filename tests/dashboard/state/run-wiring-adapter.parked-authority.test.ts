@@ -27,8 +27,11 @@ function parkedAt(revision = 3, acceptsTransactionId = true) {
   return withParkedDecision(ParkedWriteDetailWireSchema.parse({ ...FIXTURE_PARKED_WRITE, acceptsTransactionId, runId: RUN,
     native: native(50), actions: FIXTURE_PARKED_WRITE.actions.map(action => ({ ...action, expectedVersion: revision })) }));
 }
+const unseen = (state: string, code: string) => ({ state, code, provenance: "not-observed" });
+const probed = (state: string, code: string) => ({ state, code, provenance: "system-probe", probeTaskId: "ucpath/read-transaction-findings" });
 function parkedClient(selected: LogSelection, sent: DashboardCommandRequest[], options: {
   write?: ReturnType<typeof parkedAt>;
+  check?: ReturnType<typeof unseen>;
   execute?: (request: DashboardCommandRequest) => Promise<unknown>;
 } = {}) {
   let version = selected.row.rowRevision.valueOf();
@@ -42,7 +45,7 @@ function parkedClient(selected: LogSelection, sent: DashboardCommandRequest[], o
       if (options.execute !== undefined) return options.execute(request);
       if (request.family === "worker-browser" && request.type === "check-parked-write") {
         write = ParkedWriteDetailWireSchema.parse({ ...write, lastCheck: { commandId: request.commandId, requestedBy: request.requestedBy,
-          target: request.target, observedAt: AT, held: true, state: "unknown", code: "PARKED_CHECK_UNKNOWN", provenance: "not-observed", evidenceDigest: "a".repeat(64) } });
+          target: request.target, observedAt: AT, held: true, evidenceDigest: "a".repeat(64), ...(options.check ?? unseen("unknown", "PARKED_CHECK_UNKNOWN")) } });
         return CommandResultSchema.parse({ state: "applied", commandId: request.commandId,
           affectedTargets: [{ family: "run", runId: RUN }, { family: "worker-browser", workerId: request.target.workerId }] });
       }
@@ -227,6 +230,7 @@ describe("served parked-write Logs decisions", () => {
     assert.deepEqual(request.payload, { occurrenceKeyDigest, ...(verb === "recheck-write" ? { choice: "saved" } : {}),
       ...(transactionId === undefined ? {} : { transactionId }) });
     assert.equal(h.state?.command?.state, "settled"); assert.equal(h.refreshed, 0);
+    assert.equal(h.state?.command?.feedback, "Answer sent.");
   });
 
   it("sends nothing for Saved without its transaction number when the system issues one", async () => {
@@ -298,15 +302,22 @@ describe("served parked-write Logs decisions", () => {
     assert.deepEqual(h.outcomes.map(outcome => "feedback" in outcome && outcome.feedback.text), [sentence]);
   });
 
-  it("says a check that found nothing certain is still unclear, never confirmed", async () => {
+  it.each([
+    { check: unseen("unknown", "PARKED_CHECK_UNKNOWN"), says: "Checked. Still unclear." },
+    { check: unseen("unavailable", "PARKED_CHECK_UNAVAILABLE"), says: "This held write cannot be checked right now. It stays held." },
+    { check: probed("absent", "PARKED_CHECK_ABSENT"), says: "The target state was not found. The write stays held." },
+    { check: probed("ambiguous", "PARKED_CHECK_AMBIGUOUS"), says: "The target state is unclear. The write stays held." },
+    { check: probed("ambiguous", "PARKED_CHECK_OCCURRENCE_UNPROVED"),
+      says: "A matching state was found, but not tied to the original attempt. Write stays held." },
+  ])("says what a finished check found, never that it saved ($check.code)", async ({ check, says }) => {
     const selected = selectionAt(3);
     const confirms: (() => void)[] = [];
-    const h = await harness(parkedClient(selected, [], { write: findingsWrite() }).client, (_pending, send) => confirms.push(send));
+    const h = await harness(parkedClient(selected, [], { write: findingsWrite(), check }).client, (_pending, send) => confirms.push(send));
     await h.render(selected);
     await act(async () => h.state?.onUcpathDecision?.({ kind: "check-again" }));
     await act(async () => confirms[0]());
     assert.equal(h.state?.command?.state, "settled");
-    assert.equal(h.state?.command?.feedback, "Checked. Still unclear.");
+    assert.equal(h.state?.command?.feedback, says);
   });
 
   it("restores uncertainty after remount, replays the exact request and settles on matching readback", async () => {

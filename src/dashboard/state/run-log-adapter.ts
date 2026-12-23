@@ -74,18 +74,17 @@ export async function readRunLogs(client: RunReads, selection: LogSelection, sig
   if (section.section !== "logs" || section.payload.runId !== row.runId) throw new RunLogIdentityError("RUN_SECTION_IDENTITY_MISMATCH");
   logRowsOf(section.payload, "initial");
   const logs = await readRemainingLogs(client, row.runId, section.payload, signal);
-  const unavailableEvidence = checkRunPanelLogs(row, detail, logs);
+  checkRunPanelLogs(row, detail, logs);
   signal.throwIfAborted();
   const sections = await Promise.all(panelSections(detail).map(name => client.runSection(row.runId, name, { signal })));
-  const snapshot = checkRunPanelSections(row, { detail, logs, sections, unavailableEvidence });
+  const snapshot = checkRunPanelSections(row, { detail, logs, sections, unavailableEvidence: [] });
   if (detail.rowRevision > row.rowRevision) throw new RunLogSelectionBehindError(snapshot);
   return snapshot;
 }
 
-function checkRunPanelLogs(row: RowIdentity, detail: RunDetailWire, logs: NotePage): readonly string[] {
+function checkRunPanelLogs(row: RowIdentity, detail: RunDetailWire, logs: NotePage): void {
   if (detail.captures !== undefined && detail.captures.state !== "error" && ((detail.captures.state === "available") !== detail.availableSections.includes("captures"))) throw new RunLogIdentityError("RUN_CAPTURE_CAPABILITY_MISMATCH");
   if (logRowsOf(logs, "identity").some(log => log.kind !== "note" && (log.attempt > row.attempt || log.traceId !== row.traceId))) throw new RunLogIdentityError("RUN_LOG_ROW_IDENTITY_MISMATCH");
-  return detail.captures?.state === "error" ? ["Captures unavailable"] : [];
 }
 
 function checkWorkbookSection(row: RowIdentity, { rowRevision, gate }: RunDetailWire, { payload }: RunLogSection<"workbook-writes">): void {
@@ -174,5 +173,6 @@ export function runPanelSnapshot(row: RowIdentity, panel: Extract<RunPanel, { st
   if (logs.runId !== row.runId) throw new RunLogIdentityError("RUN_SECTION_IDENTITY_MISMATCH");
   logRowsOf(logs, "initial");
   checkCarriedSections(detail, sections, row.runId);
-  return checkRunPanelSections(row, { detail, logs, sections, unavailableEvidence: checkRunPanelLogs(row, detail, logs) });
+  checkRunPanelLogs(row, detail, logs);
+  return checkRunPanelSections(row, { detail, logs, sections, unavailableEvidence: [] });
 }

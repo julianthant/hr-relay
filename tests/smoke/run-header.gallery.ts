@@ -29,7 +29,7 @@ for (const width of WIDTHS) {
   test(`every header notice reads without hovering at ${width}`, async ({ mount, page }) => {
     await page.setViewportSize({ width, height: 720 });
     await mount("run-panel/member/all-notices");
-    for (const words of ["Couldn't refresh logs", "Captures unavailable", "Not confirmed"]) {
+    for (const words of ["Couldn't refresh logs", "Decision details unavailable", "Not confirmed"]) {
       const notice = page.getByText(words, { exact: true });
       await expect(notice).toBeInViewport({ ratio: 1 });
       expect(await notice.evaluate(node => node.scrollWidth <= node.clientWidth || getComputedStyle(node).display === "inline"), words).toBe(true);
