@@ -524,10 +524,11 @@ Closing the Records dialog returns to the same Logs panel.
 
 A finished Emergency Contact batch with an unresolved OnBase filing shows **Done with a filing
 exception** in Queue. Each person's row has one status that covers the Save and the filing, and that
-status links to the current filing attempt. An unfinished or troubled filing keeps the person out of
-the finished count. A stopped filing whose document is proved in OnBase counts as finished. The filing's Logs show its failure or decision and link to earlier and
-current attempts, including attempts started on another day. An attempt opened on another day keeps
-its batch's workflow as the Queue scope.
+status links to the current filing attempt. An unresolved filing keeps the person out of the
+finished count. If Relay has stored proof that OnBase saved the document, Queue counts the filing
+as finished even if the run stopped, failed or was interrupted. Logs keep the run's outcome, show
+its failure or decision and link to earlier and current attempts, including attempts started on
+another day. An attempt opened on another day keeps its batch's workflow as the Queue scope.
 
 For the current filing, Logs show Retry when Relay can prove a committed Save and an eligible
 pre-Import failure after the batch settles. Legacy held joins retain in-flight Retry and their
