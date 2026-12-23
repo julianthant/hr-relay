@@ -8,11 +8,12 @@ const THUMBNAIL_PIXELS = 128;
 const PICTURE = /\.(png|jpe?g|webp|gif|heic)$/iu;
 const SHEET = /\.(xls[xm]?|csv|tsv)$/iu;
 const PDF = /\.pdf$/iu;
+export const FILE_UNREADABLE = 'Could not read the file. Attach it again.';
 const PROBLEMS: ReadonlyMap<string, string> = new Map([
   [ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_UNSUPPORTED, 'Type not supported'],
   [ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_TOO_LARGE, 'Too large'],
   [ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_INVALID, 'Damaged file'],
-  [ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_UNAVAILABLE, 'No longer available'],
+  [FILE_UNREADABLE, 'Could not read the file'],
   [ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_STORAGE_LIMIT, 'Chat storage is full'],
 ]);
 

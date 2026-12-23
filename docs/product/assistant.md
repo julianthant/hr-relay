@@ -77,10 +77,17 @@ verified by readback before any later send. If the earlier message was received 
 attachments and spreadsheet files match, even after a run or approval change, Relay counts that
 message as sent, clears the draft and sends nothing twice. Spreadsheets are
 saved to the library and never become message attachments. Attaching a file checks only its type
-and size. Send uploads the files, then sends the message. When a file is gone or refused, its
-tile says why, a toast says that the message was not sent, and the text and files stay in the message box. Files cannot be removed while a send is in progress, but a running
+and size. Send uploads the files, then sends the message. A file that is gone at Send is left out
+without a notice, and the sent message lists only the files that went. The send carries a mark
+that a file was left out, without its name, and the model never sees the mark. From that message on, the Assistant
+reads only files sent with it or after it, and a new start never takes an earlier PDF instead. Such a
+message never counts as a yes, as "include them anyway" or as Retry: an open proposal closes, none of
+its rows start, and the Assistant replies to the text as to any other message. When a file cannot be
+read or is refused, its tile says why, a toast says that the message was not sent, and the text
+and files stay in the message box. Files cannot be removed while a send is in progress, but a running
 reply can still be stopped. If the chat closes during the upload, a toast says that the message was
-not sent. If uploaded files expired, the toast says that the message was not sent, and Send uploads them again.
+not sent. If uploaded files expired, the same Send uploads them again once. If they expire a second
+time, the toast says that the message was not sent.
 A refused or unknown send keeps the draft and its file list.
 A successful queued send clears the unchanged sent draft, even when the chat is reopened before
 the send finishes. Any later edit to the text or files is preserved, including text changed back

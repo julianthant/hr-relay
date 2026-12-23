@@ -1,7 +1,7 @@
 {
   "roleBudgetVersion": 1,
   "files": {
-    "src/backend/storage/sqlite/assistant-history.ts": 562,
+    "src/backend/storage/sqlite/assistant-history.ts": 556,
     "src/backend/storage/sqlite/authority-inspection.ts": 308,
     "src/backend/storage/sqlite/authority-repositories.ts": 494,
     "src/backend/storage/sqlite/authority-run-evidence.ts": 425,
@@ -21,7 +21,7 @@
     "src/backend/storage/sqlite/worker-custody-migration.ts": 327
   },
   "functions": {
-    "src/backend/storage/sqlite/assistant-history.ts#createAssistantM1HistoryRepository": 413,
+    "src/backend/storage/sqlite/assistant-history.ts#createAssistantM1HistoryRepository": 409,
     "src/backend/storage/sqlite/dashboard-read-host.ts#createDashboardReadHost": 311,
     "src/backend/storage/sqlite/generated-artifacts.ts#createGeneratedArtifactRepository": 204,
     "src/backend/storage/sqlite/offline-restore.ts#OfflineAuthorityRestoreService.#restoreHeld": 296,

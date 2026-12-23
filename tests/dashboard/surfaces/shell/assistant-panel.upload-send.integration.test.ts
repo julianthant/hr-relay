@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
+import { AssistantFilesRecalled, AssistantTurnDeliveryUnknown } from '../../../../src/dashboard/surfaces/assistant/assistant-turn-queue-model.js';
 import { AssistantPanel } from '../../../../src/dashboard/surfaces/shell/assistant-panel.js';
 import type { AssistantFile } from '../../../../src/dashboard/surfaces/shell/assistant-panel-model.js';
 import type { AssistantStageResult } from '../../../../src/models/dashboard/assistant.js';
@@ -32,12 +33,15 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-async function mountPanel(upload: (name: string) => Promise<AssistantStageResult>, enqueue: () => Promise<void>, activeId: string | null = null) {
+type Enqueue = NonNullable<ReturnType<typeof useAssistantController>['queue']>['enqueue'];
+
+async function mountPanel(upload: (name: string) => Promise<AssistantStageResult>, enqueue: Enqueue, activeId: string | null = null,
+  files: readonly AssistantFile[] = [ready('a.pdf'), ready('b.pdf')]) {
   const toast = vi.fn(() => 'toast');
   const stopTurn = vi.fn(async () => undefined);
   const uploaded: string[] = [];
-  const queued = vi.fn(enqueue);
-  const draft = { read: () => ({ text: 'Check these', files: [ready('a.pdf'), ready('b.pdf')] }), retain() {} };
+  const queued = vi.fn<Enqueue>(enqueue);
+  const draft = { read: () => ({ text: 'Check these', files }), retain() {} };
   function Harness() {
     const served = useAssistantController(client, 'profile', { shellMounted: false, toast });
     return createElement(AssistantPanel, { conversationPort, draft, served: {
@@ -110,19 +114,103 @@ it('does not claim an unsent message when the chat closes after the message left
   expect(panel.toast).not.toHaveBeenCalled();
 });
 
-it('asks for another Send when the uploaded copies expired, and uploads them again', async () => {
-  const expired = new CatalogedError('ASSISTANT_ATTACHMENT_UNAVAILABLE', { disposition: 'refused', retryable: false, wireText: 'catalog' });
+const expired = new CatalogedError('ASSISTANT_ATTACHMENT_UNAVAILABLE', { disposition: 'refused', retryable: false, wireText: 'catalog' });
+
+it('uploads expired copies again in the same Send', async () => {
   let refuse = true;
-  const panel = await mountPanel(async name => staged(name), async () => { if (refuse) throw expired; });
+  const panel = await mountPanel(async name => staged(name), async () => {
+    if (!refuse) return;
+    refuse = false;
+    throw expired;
+  });
   await panel.press('Send message');
-  expect(panel.toast).toHaveBeenLastCalledWith(notSent());
+  await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(2));
+  expect(panel.toast).not.toHaveBeenCalled();
+  expect(panel.uploaded).toEqual(['a.pdf', 'b.pdf', 'a.pdf', 'b.pdf']);
+  expect(panel.host.querySelector('.hub-file')).toBeNull();
+});
+
+it('uploads expired copies again only once for one Send', async () => {
+  let refusals = 2;
+  const panel = await mountPanel(async name => staged(name), async () => {
+    if (refusals === 0) return;
+    refusals--;
+    throw expired;
+  });
+  await panel.press('Send message');
+  await vi.waitFor(() => expect(panel.toast.mock.calls).toEqual([[notSent()]]));
   expect(panel.host.querySelector('.hub-chat-notice')).toBeNull();
   expect(panel.host.querySelector('textarea')?.value).toBe('Check these');
-  expect(panel.uploaded).toHaveLength(2);
-  refuse = false;
-  await panel.press('Send message');
-  expect(panel.uploaded).toEqual(['a.pdf', 'b.pdf', 'a.pdf', 'b.pdf']);
   expect(panel.queued).toHaveBeenCalledTimes(2);
+  expect(panel.uploaded).toHaveLength(4);
+  expect(panel.host.querySelectorAll('.hub-file')).toHaveLength(2);
+  await panel.press('Send message');
+  await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(3));
+  expect(panel.uploaded).toHaveLength(6);
+  expect(panel.toast).toHaveBeenCalledTimes(1);
+  expect(panel.host.querySelector('.hub-file')).toBeNull();
+});
+
+it.each([
+  { name: 'left-out files are read again', stop: () => new AssistantFilesRecalled() },
+  { name: 'expired copies upload again', stop: () => expired },
+])('keeps the queue revision of the check when $name', async ({ stop }) => {
+  const seen: (number | undefined)[] = [];
+  const panel = await mountPanel(async name => staged(name), async (_message, _mode, _attachments, context) => {
+    seen.push(context?.checked?.revision);
+    if (seen.length > 1) return;
+    assert.ok(context?.checked);
+    context.checked.revision = 7;
+    throw stop();
+  });
+  await panel.press('Send message');
+  await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(2));
+  expect(seen).toEqual([undefined, 7]);
+});
+
+it('leaves an expired file out when it is gone by the second upload', async () => {
+  let refuse = true;
+  const [first, second] = [ready('a.pdf'), ready('b.pdf')];
+  assert.ok(second.stage?.state === 'ready');
+  const read = vi.spyOn(second.stage.source, 'arrayBuffer');
+  const panel = await mountPanel(async name => staged(name), async () => {
+    if (!refuse) return;
+    refuse = false;
+    read.mockRejectedValue(new DOMException('The file could not be found.', 'NotFoundError'));
+    throw expired;
+  }, null, [first, second]);
+  await panel.press('Send message');
+  await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(2));
+  expect(panel.uploaded).toEqual(['a.pdf', 'b.pdf', 'a.pdf']);
+  expect(panel.queued.mock.calls.map(([, , ids, context]) => [ids.length, context?.attachmentsLeftOut])).toEqual([[2, undefined], [1, true]]);
+  expect(panel.host.querySelector('.hub-chat-notice')).toBeNull();
+  expect(panel.toast).not.toHaveBeenCalled();
+  expect(panel.host.querySelector('.hub-file')).toBeNull();
+});
+
+it('does not send again when the delivery is unknown', async () => {
+  const panel = await mountPanel(async name => staged(name), async () => { throw new AssistantTurnDeliveryUnknown(); });
+  await panel.press('Send message');
+  await vi.waitFor(() => expect(panel.host.querySelector('.hub-chat-notice')?.textContent).toContain('It is unclear whether this finished'));
+  expect(panel.toast).not.toHaveBeenCalled();
+  expect(panel.queued).toHaveBeenCalledTimes(1);
+  expect(panel.uploaded).toHaveLength(2);
+});
+
+it('says that the message was not sent when the chat closes while expired copies upload again', async () => {
+  const gate = Promise.withResolvers<void>();
+  let uploads = 0;
+  const panel = await mountPanel(async name => {
+    uploads++;
+    if (uploads > 2) await gate.promise;
+    return staged(name);
+  }, async () => { throw expired; });
+  await panel.press('Send message');
+  await vi.waitFor(() => expect(uploads).toBe(3));
+  await act(async () => root?.unmount());
+  await act(async () => { gate.resolve(); });
+  await vi.waitFor(() => expect(panel.toast).toHaveBeenCalledWith(notSent('Open the chat and send it again.')));
+  expect(panel.queued).toHaveBeenCalledTimes(1);
 });
 
 it('keeps new text and the files when a message surely did not reach Relay', async () => {
