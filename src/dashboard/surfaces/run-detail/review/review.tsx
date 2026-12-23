@@ -3,7 +3,6 @@ import type { DelegatedRecordRef } from "../../../../models/workflow/delegated-r
 import { useDashboardClient, useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { useOcrReviewEditor } from "../../../state/review-wiring-adapter.js";
 import type { LogSelection } from "../logs/log-selection-model.js";
-import { rereadFrom } from "../logs/log-reread-model.js";
 import { Badge, Button, Notice, FailureNotice } from "../../../ds/ui.js";
 import { dsFocus } from "../../../ds/theme/tokens.js";
 import { LogSkeleton } from "../../shared/loading/loading.js";
@@ -22,7 +21,10 @@ function ReviewUnavailable() {
 
 function ReviewReadFailed({ refusal, onReread }: { refusal?: string; onReread: () => void }) {
   if (refusal !== undefined) return <FailureNotice sentence={refusal} />;
-  return <FailureNotice sentence="Couldn't load the review." action={{ label: "Retry", onClick: event => rereadFrom(event.currentTarget, onReread) }} />;
+  return <FailureNotice sentence="Couldn't load the review." action={{ label: "Retry", onClick: event => {
+    event.currentTarget.closest<HTMLElement>('[role="dialog"]')?.focus();
+    onReread();
+  } }} />;
 }
 
 function renderNotices(resource: OcrEditor) {

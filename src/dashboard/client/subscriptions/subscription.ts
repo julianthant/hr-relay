@@ -39,16 +39,9 @@ function selectRun(session: DaySession, value: string | undefined): void {
   if (session.phase.phase !== "waiting") openStream(session, true);
 }
 
-function rereadRun(session: DaySession): boolean {
-  if (session.phase.phase === "stopped") return false;
-  if (session.phase.phase !== "waiting") openStream(session, true);
-  return true;
-}
-
 export function subscribeDashboardDay(deps: DashboardDaySubscriptionDeps): DashboardDaySubscription {
   const session = createDaySession(deps, handleEnvelope);
   deps.rows?.open(session.run);
-  deps.rows?.rereadWith(() => rereadRun(session));
   enter(session, session.phase, { state: "connecting" });
   openStream(session, false);
   return Object.freeze({

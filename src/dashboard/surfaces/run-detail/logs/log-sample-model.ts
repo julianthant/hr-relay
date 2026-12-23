@@ -51,20 +51,12 @@ function setupProblemOf(row: Row): string | undefined {
   return startup !== undefined && WorkerSetupRefusalCodeSchema.safeParse(startup.code).success ? startup.summary : undefined;
 }
 
-function useLogsReread(binding: Binding): (() => void) | undefined {
-  const { rows, refresh } = binding?.authority.dayState ?? {};
-  return useMemo(() => rows === undefined || refresh === undefined ? undefined : () => {
-    if (!rows.reread()) refresh();
-  }, [rows, refresh]);
-}
-
 export function useRunLogData(selection: LogSelection, confirm: RunWiringConfirm | undefined, initialStepId: string | undefined) {
   const client = useDashboardClient();
   const { row } = selection;
   const searchNotes = useMemo(() => client.searchRunLogs?.bind(client, row.runId), [client, row.runId]);
   const binding = useDashboardCommandBinding();
   const resource = useRunWiring(client, selection, binding, confirm);
-  const onReread = useLogsReread(binding);
   const projection = useMemo(() => projectRun(resource.snapshot, client, row), [resource.snapshot, client, row]);
   const setupProblem = setupProblemOf(row);
   const duoWait = setupProblem === undefined && row.operatorWait.state === "present" ? row.operatorWait : undefined;
@@ -75,7 +67,7 @@ export function useRunLogData(selection: LogSelection, confirm: RunWiringConfirm
     [resource.snapshot, claimed, duoWait, projection, row.updatedAt, row.status]);
   const failureMissing = resource.missing === true
     || resource.state === "loaded" && initialStepId !== undefined && !projection.steps.some(step => step.id === initialStepId);
-  return { binding, resource, onReread, searchNotes, projection, shown, setupProblem, duoWait, failureMissing };
+  return { binding, resource, searchNotes, projection, shown, setupProblem, duoWait, failureMissing };
 }
 
 const retryActionOf = (row: Row, resource: RunResource) => row.parent === null || resource.snapshot?.detail.childRetry !== undefined ? undefined

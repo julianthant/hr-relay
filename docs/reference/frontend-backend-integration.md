@@ -610,8 +610,6 @@ serves. If the read is aborted, its commit wait ends and the writer continues pr
 After a failed read, Logs keeps the run's last logs under a warning. `subscriptions/row-store.ts`
 records each `LOGS_IDENTITY_REFUSED` or `TARGET_NOT_FOUND` refusal and each panel not yet checked, and
 the old logs stay hidden until a panel passes the identity check. The record outlives a run or day change.
-Retry and Refresh in Logs reopen the stream at its cursor (`subscriptions/run-panel-reread.ts`), which
-reads the open run's panel again and sends no command.
 The model lane pins active and open run details and panels. Each render records the run keys,
 checkpoint items and SQLite tables it reads across native and history snapshots. A matching commit
 refreshes pinned bodies at the committed sequence and drops unpinned copies. The model also refreshes
