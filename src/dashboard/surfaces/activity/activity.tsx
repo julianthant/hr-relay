@@ -1,4 +1,5 @@
-import { activityFailureText, useActivityWiring, type ActivityClient } from "../../state/activity-wiring-adapter.js";
+import { activityFailureText } from "../../state/activity-browse.js";
+import { useActivityWiring, type ActivityClient } from "../../state/activity-wiring-adapter.js";
 import { WORKFLOW_SOURCES, type WorkflowSourcePolicy } from "../../app/workflow-sources.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { useCallback, useMemo, useState } from "react";

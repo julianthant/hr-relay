@@ -6,6 +6,8 @@ import { createRoot as createRoot_m0 } from 'react-dom/client';
 import { afterEach as afterEach_m0,beforeEach as beforeEach_m0,describe as describe_m0,it as it_m0 } from 'vitest';
 import { type ActivityBrowse as ActivityBrowse_m0 } from '../../../../src/dashboard/surfaces/activity/activity-drilldown-model.js';
 import { ActivityDrilldown as ActivityDrilldown_m0 } from '../../../../src/dashboard/surfaces/activity/activity-drilldown.js';
+import { DashboardClientError } from '../../../../src/dashboard/client/errors.js';
+import { browseFailure } from '../../../../src/dashboard/state/activity-browse.js';
 import { ACTIVITY_SAMPLE_RANGE as ACTIVITY_SAMPLE_RANGE_m0,activitySample as activitySample_m0 } from '../../../support/fixtures/dashboard/activity-sample.js';
 import assert_m1 from 'node:assert/strict';
 import { act as act_m1,createElement as createElement_m1 } from 'react';
@@ -80,6 +82,23 @@ it("returns focus after a repeated Runs refusal only while the heading owns focu
 describe_m0('Activity drilldown records and navigation', () => {
 beforeEach_m0(_beforeEachFixture0);
 afterEach_m0(_afterEachFixture1);
+
+  it_m0.each([['the sample report', false], ['a served refusal', true]] as const)('offers no Retry for a page outside the result in %s, and keeps it for other failures', async (_source, served) => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot_m0(host);
+    const failure = (code: string) => browseFailure(new DashboardClientError({ kind: 'http', status: 409, code, message: 'Synthetic refusal' }));
+    const show = async (selection: ActivityBrowse_m0, code: string) => {
+      await act_m0(async () => root.render(createElement_m0(ActivityDrilldown_m0, { report: report(), selection, onSelection() {}, onRetry() {}, children: null,
+        ...(served ? { browse: failure(code) } : {}) })));
+      return [host.querySelector('[role="alert"] span')?.textContent, [...host.querySelectorAll('[role="alert"] button')].map(button => button.textContent)];
+    };
+    try {
+      assert_m0.deepEqual(await show({ metric: 'completed', page: 99 }, 'ACTIVITY_POPULATION_PAGE_UNAVAILABLE'),
+        ['This page is unavailable. Return to Analytics and choose a total.', []]);
+      assert_m0.deepEqual(await show({ metric: 'completed', page: 0, run: 'nowhere' }, 'ACTIVITY_POPULATION_RUN_UNAVAILABLE'),
+        ['This run is not part of the selected Analytics result.', ['Retry']]);
+    } finally { await act_m0(async () => root.unmount()); host.remove(); }
+  });
 
   it_m0('names the chosen workflow and only repeats facts that vary within the selected scope', async () => {
     const host = document.createElement('div'); document.body.append(host);

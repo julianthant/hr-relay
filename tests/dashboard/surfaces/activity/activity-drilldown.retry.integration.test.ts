@@ -256,11 +256,11 @@ it("announces and retains the latest cold Runs refusal for the exact requested p
   const replacement = Promise.withResolvers<BrowseReply>();
   const refresh = Promise.withResolvers<Population>();
   const read = vi.mocked(client.readActivityPopulation);
-  const code = "ACTIVITY_POPULATION_PAGE_UNAVAILABLE";
+  const code = "ACTIVITY_POPULATION_WORKFLOW_UNAVAILABLE";
   const unavailable = httpError(503, { state: "error", code: "DASHBOARD_READ_FAILED", message: "Selected read unavailable", retryable: true });
   read.mockRejectedValueOnce(unavailable).mockReturnValueOnce(replacement.promise);
   const { host, render, dispose } = mountReport(client, selected, browse);
-  const alerts = () => [...host.querySelectorAll('[role="alert"]')].map(node => node.querySelector("span[title]")?.textContent);
+  const alerts = () => [...host.querySelectorAll('[role="alert"]')].map(node => node.querySelector("span")?.textContent);
   try {
     await render();
     assert.deepEqual(alerts(), ["This could not load."]);
