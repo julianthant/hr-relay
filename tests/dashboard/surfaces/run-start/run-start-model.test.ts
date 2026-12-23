@@ -227,6 +227,14 @@ describe("planRefusalNotice", () => {
     assert.equal(planRefusalNotice(refused("input-invalid"))?.sentence, "Relay could not use This item. Fix it, then try again.");
     assert.equal(planRefusalNotice(refused("dry-run-unsupported"))?.sentence, "No dry run here. Turn Dry run off.");
   });
+  it("sends the operator to Checks only when a listed check failed, and names the served reason otherwise", () => {
+    const message = "The worker pool is paused.";
+    const served = [{ entry: 1, code: "preflight-failed", message }] as unknown as Parameters<typeof planRefusalNotice>[0];
+    assert.equal(planRefusalNotice(served, undefined, false, true)?.sentence, "A check failed. Fix it in Checks.");
+    assert.equal(planRefusalNotice(served)?.sentence, message);
+    const unavailable = [{ entry: 1, code: "capability-unavailable", message }] as unknown as Parameters<typeof planRefusalNotice>[0];
+    assert.equal(planRefusalNotice(unavailable, undefined, false, true)?.sentence, message);
+  });
   it("leaves the other codes the same on rerun", () => {
     for (const code of ["preflight-failed", "other"]) assert.deepEqual(planRefusalNotice(refused(code), undefined, true), planRefusalNotice(refused(code)));
   });
