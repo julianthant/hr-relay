@@ -223,9 +223,8 @@ manual starts with a required title. `codeql.yml` supplies the separate required
 The workflows share local actions and the typed selection, result and timing policy in
 `scripts/test/ci-plan.ts`, retaining explicit budgets.
 The root check rules own platform placement and release authorization.
-`scripts/test/ci-files.ts` names the native
-files: `NATIVE_FILES` (storage closure, backup and restore proofs requiring native runners, unit and
-integration) and `SERIAL_FILES` (native browser process proofs that require file isolation). `scripts/test/ci-run.sh` lists a project through
+`scripts/test/ci-files.ts` lists desktop forced shutdown, storage closure, backup and restore tests
+in `NATIVE_FILES`. Browser process tests that require file isolation belong in `SERIAL_FILES`. `scripts/test/ci-run.sh` lists a project through
 Vitest, selects the job's files with that script, and passes the paths explicitly. Local unit and integration projects exclude every
 `NATIVE_FILES`, `SERIAL_FILES` and `SERIAL_STORAGE_FILES` entry unless `RELAY_TEST_NATIVE=1`.
 `ci-run.sh` sets that variable before it lists, so each slice still selects the same files. Naming
@@ -446,8 +445,8 @@ fail CI.
 
 Membership verification compares an unsharded `vitest list --filesOnly --json` for unit,
 integration and architecture with the union of the exact CI selections.
-`tests/scripts/test/ci-files.test.ts` checks that each file lands in one job per shard plan without
-further Vitest sharding. It verifies that Windows selects both native and serial Windows proofs
+`tests/scripts/test/ci-files.test.ts` checks that each file lands in one job per shard plan and that
+Ubuntu and macOS both select the forced shutdown test. It verifies that Windows selects both native and serial Windows proofs
 and rejects a Windows proof without an eligible runner.
 `tests/scripts/test/ci-plan.test.ts` tests the shared typed plan, proof and timing policy.
 `tests/scripts/test/ci-files.workflow.test.ts` checks triggers, gates, local action calls and sparse checkout paths.
