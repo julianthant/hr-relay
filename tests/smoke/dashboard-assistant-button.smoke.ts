@@ -44,8 +44,8 @@ test("the assistant button moves by dragging, stays put after a reload and opens
 test("the assistant button rests above the Sessions console and stays inside a smaller window", async ({ dashboard, page }) => {
   await dashboard.open();
   await page.getByRole("button", { name: "Sessions console", exact: true }).click();
-  const console = await boxOf(page, "#sessions-console"), corner = await boxOf(page, LAUNCHER);
-  expect(corner.y + corner.height).toBeLessThan(console.y);
+  const dock = await boxOf(page, "#sessions-console"), corner = await boxOf(page, LAUNCHER);
+  expect(corner.y + corner.height).toBeLessThan(dock.y);
 
   await page.setViewportSize({ width: 800, height: 500 });
   const small = await boxOf(page, LAUNCHER);

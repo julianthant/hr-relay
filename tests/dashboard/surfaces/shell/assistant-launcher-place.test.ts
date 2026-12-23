@@ -199,7 +199,7 @@ it.each(["{", "[2,0]", "[0.5]", "\"left\""])("starts in its corner when the save
   assert.deepEqual(spot(), CORNER);
 });
 
-it("leaves the tab order while the panel is open and takes focus when it closes", async () => {
+it("leaves the tab order while the panel is open", async () => {
   await click(0);
   assert.equal(button().tabIndex, -1);
   assert.equal(button().getAttribute("aria-expanded"), "true");
