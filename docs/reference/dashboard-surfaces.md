@@ -918,15 +918,20 @@ outlast the dashboard session.
 ## Intake workspace
 
 The served intake workspace opens only with a real `intakeSessionId`. The Run launcher uploads the
-file first; there is no empty-session sentinel page. The takeover header identifies the target workflow.
+file first; there is no empty-session sentinel page. The header names the file, the workflow and the row count.
 `intake-client.ts` wraps the typed session queries and command operations.
 
 The workspace distinguishes proposed source-column suggestions from explicit confirmed bindings.
-It shows inspected sheets, header fingerprint, target fields, samples, validation, row rejections,
-corrections/exclusions, and the manifest/enqueue outcome. Selection and mapping bind the exact session
-revision. Suggested identity is not an operator decision. Validation and enqueue use canonical field
-IDs rather than labels or column positions; the review names each rejected field by its operator label.
-The outcome band states run blockers once.
+Three steps carry the session: Columns, Rows and Start. A session opens on the step it still needs, and
+the footer holds that step's one main action. Selection and mapping bind the exact session revision.
+Suggested identity is not an operator decision. Validation and enqueue use canonical field IDs rather
+than labels or column positions; Rows names each rejected field by its operator label.
+
+Rows shows one table with a Rejected or All filter and the served reason in the row. A correction or
+exclusion clears validation, so the workspace keeps the last check it read in this view and marks the changed
+rows until the next check. It drops that check when the layout, matched columns or row count change.
+Start shows the number of runs, and the served comparison with an earlier import by date, counts and
+rows. It states run blockers once. The steps show no fingerprint, hash, plan ID or suggestion score.
 
 Commands are `inspect-intake`, `confirm-intake-mapping`, `correct-intake-row`, `exclude-intake-row`,
 `validate-intake`, and `enqueue-intake-manifest`. Each binds `intakeSessionId` and `expectedVersion`.

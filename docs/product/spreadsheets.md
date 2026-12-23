@@ -46,12 +46,13 @@ Employee names and job numbers appear in Records and its downloads.
 
 ## Intake
 
-Intake turns a roster into runs:
+Intake turns a roster into runs in three steps:
 
-1. Map the roster's columns to canonical fields.
-2. Validate every row.
-3. Build a manifest. A rejected row has to be corrected or excluded before anything is queued.
-4. Enqueue one run per valid row.
+1. **Columns:** choose the sheet and header row, match columns to fields, then **Check rows**.
+2. **Rows:** **Rejected** lists each refused row with its value and reason, and **All** lists every row.
+   Fix or exclude each rejected row, check again and confirm that you read them.
+3. **Start:** review the number of runs. When Relay finds an earlier import of the same file, the step
+   shows its date and the rows that differ. Confirm, then start one run per valid row.
 
 The owners are [`src/backend/workbooks/`](../../src/backend/workbooks),
 [`src/rules/spreadsheets/`](../../src/rules/spreadsheets) and
