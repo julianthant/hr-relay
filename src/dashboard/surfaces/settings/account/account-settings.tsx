@@ -96,7 +96,7 @@ export function AccountSettings({ page, ucpath, credentialsNotice, credentialsRe
           : <DuoSecurityKeys key={access} port={duoKeys} onSetup={onDuoSetup} />}
       </FormGroup></div>
     </BodySection>
-    <Group label="Workflow configuration" description="Names workflows put on the forms they file.">
+    <Group label="Workflow configuration" description="Used on filed forms.">
       {details("Timekeeper name", values.timekeeper, timekeeperName => ({ timekeeperName }), "profile.displayName")}
       {details("Timekeeper initials", values.timekeeperInitials, timekeeperInitials => ({ timekeeperInitials }), "profile.initials")}
     </Group>

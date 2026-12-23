@@ -114,7 +114,7 @@ function CompactSettingsForm({ editor, appearance }: { editor: Editor; appearanc
   if (editor.editor.state !== "loaded") throw new Error("settings-form-document-unavailable");
   const document = editor.editor.document;
   return <Form validationBehavior="aria" className="settings-compact-form" ref={settingsFocus} onSubmit={event => { event.preventDefault(); editor.submit(); }}>
-      {document.runtimeStatus.state === "restart-required" && <Notice sticky tone="warning" title="Restart required" description="Saved settings apply after Relay restarts." />}
+      {document.runtimeStatus.state === "restart-required" && <Notice sticky tone="warning" title="Restart Relay to apply saved settings." />}
       {editor.readProblem !== undefined && <Notice sticky tone="warning" title="Current settings unavailable" description="Reopen Settings to refresh." />}
       <div className="ds-body-stack"><GeneralContent editor={editor} year={document.currentFiscalYear} appearance={appearance} /><RunGroups editor={editor} /></div>
     </Form>;
@@ -145,7 +145,7 @@ export function DeleteAccountControl({ presentation }: { presentation: DeleteAcc
           event.preventDefault();
           if (document.activeElement === document.body) (feedback.current ?? trigger.current)?.focus();
         }}>
-        <DialogBody><p>Relay will open a blank dashboard. Devices remain registered in Duo.</p></DialogBody>
+        <DialogBody><p>Devices stay registered in Duo.</p></DialogBody>
         <DialogFooter>
           <Button ref={cancel} variant="secondary" onClick={() => setConfirming(false)}>Cancel</Button>
           <Button variant="danger" onClick={() => { if (!readOnly && presentation.state === "ready") { setConfirming(false); presentation.onConfirm(); } }}>Erase Relay data</Button>
