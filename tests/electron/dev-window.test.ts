@@ -63,8 +63,8 @@ it("loads the dashboard once its address answers, in a sandboxed window", async 
   await vi.waitFor(() => { expect(loadURL).toHaveBeenLastCalledWith(ORIGIN); });
   expect(net.fetch).toHaveBeenCalledTimes(2);
   expect(loadURL).toHaveBeenCalledTimes(2);
-  expect(opened).toEqual([expect.objectContaining({ options: expect.objectContaining({
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } }) })]);
+  expect(opened).toHaveLength(1);
+  expect(opened[0]).toHaveProperty("options.webPreferences", { contextIsolation: true, nodeIntegration: false, sandbox: true });
 });
 
 it.each([

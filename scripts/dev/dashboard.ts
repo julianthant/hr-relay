@@ -20,7 +20,7 @@ import { reserveSeededFolders, validateSeededLaunch } from "../../src/backend/ap
 import { runtimeProfiles, defineSeededLaunch, SeededLaunchRefusedError, type SeededLaunch, type RuntimeProfile } from "../../src/models/config/define-runtime-isolation.js";
 import { bindLauncherLock, closeServer } from "./launcher-bind.js";
 import { branchEnvironment, checkoutBranch, resolveCheckoutProfile, type CheckoutProfile } from "./checkout-profile.js";
-import { viteLaunchArgs, windowLaunch } from "./frontend-launch.js";
+import { viteLaunchArgs, windowLaunch, windowOption } from "./frontend-launch.js";
 import { CopyDuoScreensSchema, type CopyDuoScreen } from "../../src/models/profiles/profile.js";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
@@ -279,8 +279,7 @@ export function launchOptionsFromArguments(args: readonly string[], checkout = r
   } });
   const mode = values["backend-only"] ? "backend" : values["web-only"] ? "web" : "dashboard";
   if (values.profile !== undefined) throw new TypeError("The checkout branch selects the profile. Start with npm run dashboard.");
-  const window = values.window === true ? { window: true } as const : {};
-  if (values.window && mode !== "dashboard") throw new TypeError("--window requires the combined dashboard.");
+  const window = values.window ? windowOption(mode) : {};
   if (values.seeded) {
     if (mode !== "dashboard") throw new SeededLaunchRefusedError("launch", "requires the combined dashboard");
     const branch = checkoutBranch(checkout);
