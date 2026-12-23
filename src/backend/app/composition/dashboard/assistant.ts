@@ -163,7 +163,7 @@ export function composeAssistant(options: AssistantOptions) {
   const chains = options.chainStore === undefined ? undefined : createAssistantChains({ store: reportChainChanges(options.chainStore, changes.changed), proposals, session: sessions,
     runs: options.starts.runs, readClaim: id => store.sessions.byAction(id), attachment: options.starts.attachment, plugins, atomic, clock: service.clock, onRunChange: options.onRunChange,
     label: id => options.starts.descriptors.resolve(id)?.label ?? "workflow" });
-  const watcher = options.watchStore === undefined ? undefined : createAssistantRunWatcher({ store: options.watchStore, atomic, clock: service.clock,
+  const watcher = options.watchStore === undefined ? undefined : createAssistantRunWatcher({ store: options.watchStore, atomic, clock: service.clock, changed: changes.changed,
     assertCurrent: () => { service.owner(); },
     run: id => { const read = options.starts.runs.read(id); return read.state === 'present' && read.disposition === 'live' ? read.run : undefined; },
     batch: id => database.withAuthorityReadSnapshot(() => database.authority.runs.listBySession(id)),
