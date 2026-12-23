@@ -288,10 +288,14 @@ when it changes what the operator should do.
   a 14px icon, normal text, at most one short muted detail in the same line, and its action at the right
   as a `link` button. It has no border, fill, bold title or code. Facts that help only sometimes sit
   behind a Details link, closed (`more`).
-- A failure of a list, page or panel is `FailureNotice`: a small triangle, the first sentence, which
-  wraps and is never cut off (the full text is its hover title), at most one action and an optional
-  dismiss X. A refused file above the Assistant composer shows every sentence, because the next one says
-  which files work. A warning, refusal or neutral fact is a `Banner`; only its icon carries the tone.
+- A failure of a list, page or panel is `FailureNotice`: a small triangle, one short sentence that says
+  what failed and, without a button, one next step. The whole text shows and wraps, with no hover
+  title. It can add one action and a dismiss X. A button replaces the step it repeats: Retry drops "Try
+  again." "Couldn't load logs." needs no step, because Relay retries by itself. "Couldn't load the
+  review." has Retry, which only repeats the read; a final refusal has none. A warning, refusal or
+  neutral fact is a `Banner`; only its icon carries the tone.
+- A failed refresh that keeps the loaded logs is a small warning tag, "Couldn't refresh logs", where
+  the Refreshing tag shows.
 - Show one notice for one cause. When a part of a page shows its own failure, the page shows none.
 - Nothing carries a read-only tag. A control that cannot be used is dimmed, and keeps its accessible
   reason where it has one.
@@ -397,7 +401,7 @@ cancelled member uses "1 of 2 done" so the count distinguishes completed people 
 Queue group headings (Needs you, Active, Finished today) are a label, a count pill and a hairline rule; under Finished today a separate dashed "Today:" box holds the outcome breakdown. A run card draws its title on the left and truncating, and the labels (test, dry run, warning count, status, member count) on the same line at the right; a long title gives way before the labels wrap. A run with one member keeps the member table like any group or batch. A member with an OnBase result shows it under the save status, at the right, so the name keeps half the row. The selected card keeps the card fill and takes the loud border only. The search palette's filters (All, Actions, Runs, Workflows, Spreadsheets) are one row at the bottom, after the results, under a top border. Every page title, Settings and Analytics alike, is the 20px `pageTitle` step with no per-page size. A day with no runs shows one title, "No runs on this day", and the Start run button.
 The queue column is `--ds-w-queue-column` (360px, the smallest width where a running card's footer fits; 336px below 1100px window width, where the footer also drops the run id). A running card's footer has Pause beside Cancel; a batch footer has only the selected person's actions. Queue footers stay on one line. They show time, `#attempt`, trace text, and duration. Context about
 how a run was created belongs in its information disclosure. Clicking anywhere on a member line selects
-that member. Its name remains a keyboard-accessible button without a hover underline. Logs group ordered action entries
+that member. Its name remains a keyboard-accessible button without a hover underline. A cut title or member name shows in full on keyboard focus. Logs group ordered action entries
 under steps; read/fill observations use aligned label/value rows with shared facts at the heading. Timeline segments are
 categorical and equal width. Duration text carries elapsed time separately from segment width.
 
@@ -616,7 +620,8 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
   checks the earlier write. Later edits stay visible as unsaved when Reload confirms the earlier write.
 - Analytics: Export sits beside the page title because it exports the whole report; the period and workflow filters stay in the toolbar. A failed export says so in a warning `Banner` above the report. Runs is the one chart, stacked bars in the Done, Failed and Needs attention status colours, under five figures that double as its legend. Each Workflows row carries a thin result bar in the same colours; Messages and Proposed actions are small neutral lines. Counts and times in one row come from the same runs.
 - Analytics refresh keeps the active refusal or the loaded Runs and Logs controls mounted during a same-authority reset. Actions that depend on the old result stay blocked until the current read settles.
-- The bell opens Notifications in its own popover and leaves the workflow rail in place. Storage
+- The bell carries one blue dot while something is unread, and no number. It opens Notifications in its
+  own popover and leaves the workflow rail in place. Storage
   notices keep their details in Notifications. Items of the same kind and subject fold into one with a count
   and the latest time. Every item names its workflow and run and shows a relative time. The unread dot
   stands before the title and the count beside it; the read toggle and Clear take the time's place on
@@ -637,7 +642,8 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
 ### Focus
 
 Keyboard focus is `dsFocus`: a 2px `--ds-focus-ring` outline (the info blue) with a 1px offset, on
-`:focus-visible` only. A container that owns focus for a child uses `dsFocusWithin`. A pointer
+`:focus-visible` only. A control that fills a clipped card, such as a Queue card, draws the ring 2px inside its
+edge. A container that owns focus for a child uses `dsFocusWithin`. A pointer
 press on a button, link or select blurs it, so pointer focus draws nothing (`ds/theme/motion.ts`).
 
 ## Do's and Don'ts

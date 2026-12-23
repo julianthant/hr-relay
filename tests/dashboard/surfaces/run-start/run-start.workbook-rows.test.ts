@@ -325,3 +325,18 @@ it("launches OnBase employee submissions from the selected worksheet with exact 
   assert.deepEqual(planned?.workbookReferences, [0, 4].map((index, entryIndex) => ({ typeId: "reference-check", entry: entryIndex + 1,
     libraryId: "roster", sheetId: "first", expectedVersion: 1, selectedRow: { sheetId: "first", rowId: `row-${index}` } })));
 });
+
+it("shows only the spinner while saved rows load, and one sentence with its button when they fail", async () => {
+  let fail: (error: Error) => void = () => undefined;
+  const dialog = await h.openDialog(h.stubClient({ ...libraryReads, workbookOpen: () => new Promise((_resolve, reject) => { fail = reject; }) }),
+    { workflows: [workflow], panelWorkflowId: descriptor.id });
+  const alerts = () => [...document.querySelectorAll('[role="dialog"] [role="alert"]')].map(alert => alert.querySelector("span")?.textContent);
+  await h.settle();
+  await chooseCurrent();
+  assert.ok(document.querySelector('[role="status"][aria-label="Loading saved rows"]'), dialog.text());
+  assert.deepEqual(alerts(), []);
+  await act(async () => fail(new Error("offline")));
+  await h.settle();
+  assert.deepEqual(alerts(), [`Couldn't read the rows of ${entry.name}.`]);
+  assert.ok(h.buttons().some(button => h.buttonName(button) === "Refresh reference data"));
+});

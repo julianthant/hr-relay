@@ -1,5 +1,5 @@
-import { SavedWorkbookSchema } from "../../../../src/models/dashboard/workbooks.js";
 // @vitest-environment jsdom
+import { SavedWorkbookSchema } from "../../../../src/models/dashboard/workbooks.js";
 import { emergencyContactModule, i9CheckStartModule } from "../../../support/helpers/registered-workflows.js";
 import assert from "node:assert/strict";
 import { act } from "react";
@@ -241,12 +241,11 @@ it("keeps the accepted selection and refuses invalid PDFs before planning or upl
   expect(dialog.text()).toContain("No PDFs selected"); expect(dialog.disabled("Next")).toBe(true);
 });
 
-/** The failure strip (8580181254) shows the first sentence on one line and keeps the full catalog text as its title. */
 function expectFailureStrip(full: string): void {
   const strip = document.querySelector<HTMLElement>('[role="alert"]');
   expect(strip).not.toBeNull();
-  expect(strip?.querySelector("span[title]")?.getAttribute("title")).toBe(full);
-  expect(strip?.textContent).toContain(full.split(/(?<=[.!?])\s/u)[0]);
+  expect(strip?.querySelector("span")?.textContent).toBe(full);
+  expect(strip?.querySelector("[title]")).toBeNull();
 }
 
 it("refuses the same PDF bytes under another filename without replacing the accepted draft", async () => {
@@ -331,7 +330,6 @@ it("plans one Emergency Contact run per uploaded PDF", async () => {
   await dialog.press("Next");
   const dryRun = [...document.querySelectorAll<HTMLElement>('[role="checkbox"], [role="switch"]')].find(node => node.closest("label")?.textContent?.startsWith("Dry run"));
   assert.ok(dryRun); await act(async () => dryRun.click());
-  // File to OnBase has no default: no choice is selected, and the plan cannot be asked for until one is.
   const picks = [...document.querySelectorAll<HTMLInputElement>('input[type="radio"][name^="File to OnBase-"]')];
   expect(picks.map(radio => [radio.value, radio.checked])).toEqual([["file", false], ["skip", false]]);
   expect(picks[0]?.closest(".ds-run-row")?.textContent).toContain("File to OnBase");
@@ -346,7 +344,6 @@ it("plans one Emergency Contact run per uploaded PDF", async () => {
   expect(request.submissions).toHaveLength(2);
   expect(request.submissions.map(submission => EmergencyContactInputSchema.parse(submission).fileName)).toEqual(uploads);
   expect(request.submissions.map(submission => EmergencyContactInputSchema.parse(submission).onbaseFiling)).toEqual(["skip", "skip"]);
-  // The last stage shows the pick before Start.
   expect(dialog.text()).toContain("File to OnBase");
   expect(dialog.text()).toContain("Do not file");
 });

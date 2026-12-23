@@ -13,6 +13,14 @@ describe("RunDecisionWireSchema", () => {
     assert.ok(!RunDecisionWireSchema.safeParse({ type: "paused", title: "Paused", options: [option("a")], extra: true }).success);
   });
 
+  it("links an earlier run by its ID and day only, and accepts a decision without the link", () => {
+    const decision = { type: "failed-retryable", title: "A step failed", options: [] };
+    const earlierRun = { runId: "00000000-0000-4000-8000-000000000001", day: "2026-11-07" };
+    assert.deepEqual(RunDecisionWireSchema.parse({ ...decision, earlierRun }).earlierRun, earlierRun);
+    assert.equal(RunDecisionWireSchema.parse(decision).earlierRun, undefined);
+    assert.ok(!RunDecisionWireSchema.safeParse({ ...decision, earlierRun: { ...earlierRun, name: "Sam Lee" } }).success);
+  });
+
   it("keeps cancelling a line and an answer on a declared option", () => {
     assert.ok(!RunDecisionWireSchema.safeParse({ type: "cancelling", title: "Cancelling", options: [option("a")] }).success);
     const answer = { optionId: "resume", label: "Resume", at: "2026-11-07T10:00:00.000Z", actor: { kind: "assistant", onBehalfOf: { name: "Sam Lee" } } };

@@ -58,12 +58,13 @@ function DeleteAccount({ publicProfile: { accountDeletion, deleteAccount }, onEr
     return <DeleteAccountControl presentation={{ state: accountDeletion.state, message: startupProblem("PROFILE_ACCOUNT_DELETION_REFUSED") }} />;
   }
   const restart = accountDeletion.state === "refused" ? startupNeedsRestart(accountDeletion.code) : accountDeletion.reason === "incomplete";
+  const complete = restart || accountDeletion.state === "refused" && accountDeletion.code === "PROFILE_DELETION_SAVE_UNRESOLVED";
   const message = accountDeletion.state === "refused"
     ? accountDeletion.code === "PROFILE_ACCOUNT_DELETION_REFUSED" ? `Account not deleted. ${REOPEN_RELAY}` : operatorFailureSentence(accountDeletion.code)
     : accountDeletion.reason === "pending" ? "Data erasure is still pending."
       : accountDeletion.reason === "incomplete" ? `Workspace closure is incomplete. ${REOPEN_RELAY}`
         : "Relay couldn’t confirm data erasure.";
-  return <DeleteAccountControl presentation={{ state: accountDeletion.state, message: restart ? message : `${message} Reload Relay to check the workspace.` }} />;
+  return <DeleteAccountControl presentation={{ state: accountDeletion.state, message: complete ? message : `${message} Reload Relay to check the workspace.` }} />;
 }
 
 function DeletionNotice({ session: { active, client, publicProfile } }: { session: DashboardSession }) {

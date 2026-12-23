@@ -6,6 +6,7 @@ import { buildGateParkSection } from "../../../../src/backend/runs/queries/run-d
 import type { RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail-types.js";
 import { createWriteSequencer } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { assertLogoutResourcesClosed, assertShutdownResourcesClosed } from "../../../../src/backend/storage/maintenance/profile-custody.js";
 import { runClaim } from "../../../../src/models/run/record.js";
 import { childPrerequisiteModules, childSaveAndFileBatch, childSaveAndFileOwner } from "../../../support/fixtures/child-execution-write-workflow.js";
 import { testAdmittedWorker, testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
@@ -157,6 +158,23 @@ it.each([["batch", childSaveAndFileBatch], ["cascading grandparent", childSaveAn
     f.assertNothingFiledAgain();
     f.settleRoot();
   });
+
+it("lets Relay close after a stopped batch ended on a proved absence, but not before", async () => {
+  const f = await parkedSave(childSaveAndFileBatch, true);
+  const { custody } = f.database;
+  f.answer(false);
+  assert.throws(() => assertShutdownResourcesClosed(custody.readProfileResourceCustody()), /profile-shutdown-custody-unproved/u);
+  assert.equal((await f.step()).outcome.state, "abandoned");
+  f.assertNothingFiledAgain();
+  f.settleRoot();
+
+  const facts = custody.readProfileResourceCustody();
+  assert.doesNotThrow(() => assertShutdownResourcesClosed(facts));
+  assert.deepEqual(facts.provedAbsentWriteAttempts, [f.intent.currentAttemptId]);
+  assert.throws(() => assertShutdownResourcesClosed({ ...facts, runs: facts.runs.filter(run => run.envelope.runId !== f.runId) }),
+    /profile-shutdown-custody-unproved/u);
+  assert.throws(() => assertLogoutResourcesClosed(facts), /credential-maintenance-custody-unproved/u);
+});
 
 it.each([["batch that was not stopped", childSaveAndFileBatch, false], ["stopped grandparent that does not cascade", childSaveAndFileOwner("independent"), true]] as const)(
   "saves again when Not saved is answered under a %s", async (_name, compiled, stopped) => {

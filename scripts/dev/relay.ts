@@ -6,6 +6,7 @@ import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { backendEntry, isBackendEntrypoint, workerExecArgv } from "../../src/backend/app/host/backend-entry.js";
+import { ignoreClosedStandardOutputs, TERMINAL_CLOSE_SIGNALS } from "../../src/backend/app/host/closed-terminal.js";
 import { applicationDataWorkspace, rebuildRuntimeIsolation } from "../../src/backend/app/config/runtime-isolation.js";
 import { DashboardFailedSchema, DashboardStopSchema, DashboardStoppedSchema } from "../../src/models/runtime/dashboard-control.js";
 import { windowsProgramFilesRoots } from "../../src/models/config/secrets.js";
@@ -111,6 +112,8 @@ class Launcher {
     const signals = this.options.signals ?? process;
     signals.on("SIGINT", this.stop);
     signals.on("SIGTERM", this.stop);
+    ignoreClosedStandardOutputs();
+    for (const signal of TERMINAL_CLOSE_SIGNALS) signals.on(signal, this.stop);
     try {
       await this.options.prepare?.(bind);
       this.child = spawn(process.execPath, this.options.backendArguments
@@ -132,6 +135,7 @@ class Launcher {
     } finally {
       signals.removeListener("SIGINT", this.stop);
       signals.removeListener("SIGTERM", this.stop);
+      for (const signal of TERMINAL_CLOSE_SIGNALS) signals.removeListener(signal, this.stop);
     }
   }
 

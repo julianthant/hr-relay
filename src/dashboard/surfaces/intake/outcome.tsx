@@ -22,7 +22,7 @@ function ProblemNotice({ problem, recovery }: Readonly<{ problem: CommandProblem
   const action = view.action === undefined || run === undefined ? undefined
     : { label: view.action === "check" ? INTAKE_STATUS_COPY.check : INTAKE_STATUS_COPY.reload, disabled: recovery.busy, onClick: run };
   return <div data-intake-problem="">
-    <FailureNotice whole sentence={view.reason === undefined ? view.title : `${view.title}: ${view.reason}`} detail={view.body} action={action} />
+    <FailureNotice sentence={view.reason === undefined ? view.title : `${view.title}: ${view.reason}`} detail={view.body} action={action} />
   </div>;
 }
 
