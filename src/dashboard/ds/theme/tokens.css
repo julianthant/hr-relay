@@ -1007,9 +1007,7 @@ body[data-demo-theme="light"] {
   font-size: 14px; font-weight: 400; line-height: 20px; color: var(--ds-menu-fg);
 }
 .ds-menu-item[data-highlighted], .ds-menu-item[data-popup-open], .ds-menu-item[data-open] { background: color-mix(in srgb, var(--ds-fg) 8%, transparent); color: var(--ds-menu-fg); }
-.ds-date-shortcut { width: 100%; justify-content: flex-start; border: 0; background: transparent; cursor: pointer; transition: background-color var(--ds-dur-1) var(--ds-ease-out); }
-.ds-date-shortcut:hover { background: color-mix(in srgb, var(--ds-fg) 8%, transparent); }
-.ds-menu-item[data-disabled], .ds-menu-item[aria-disabled="true"], .ds-date-shortcut:disabled { pointer-events: none; opacity: 0.5; }
+.ds-menu-item[data-disabled], .ds-menu-item[aria-disabled="true"] { pointer-events: none; opacity: 0.5; }
 .ds-menu-item:is([data-disabled], [aria-disabled="true"]):has(.ds-menu-copy > span + span) { opacity: 1; --ds-menu-fg: var(--ui-secondary); }
 .ds-menu-item > svg:not(.ds-menu-check) { width: 16px; height: 16px; flex: none; color: var(--ui-muted); }
 .ds-menu-item[data-selected] , .ds-menu-item[data-checked] { padding-right: 34px; }
@@ -1937,9 +1935,9 @@ body[data-demo-theme="light"] {
 .ds-calendar .range-calendar__cell-button[data-selected="true"] { font-weight: 500; }
 .ds-calendar .range-calendar__cell[data-today="true"] .range-calendar__cell-button:not([data-selected="true"]) { background: transparent; }
 .ds-calendar .calendar__cell[data-today="true"]:not([data-selected="true"]),
-.ds-calendar :is(.ds-calendar-today, tbody:not(.ds-calendar-dated) [data-today="true"]) .range-calendar__cell-button:not([data-selected="true"]) { background: transparent; color: var(--ds-accent); font-weight: 600; }
+.ds-calendar [data-today="true"] .range-calendar__cell-button:not([data-selected="true"]) { background: transparent; color: var(--ds-accent); font-weight: 600; }
 .ds-calendar .calendar__cell[data-today="true"]::after,
-.ds-calendar :is(.ds-calendar-today, tbody:not(.ds-calendar-dated) [data-today="true"]) .range-calendar__cell-button::after { content: ""; position: absolute; bottom: 3px; left: 50%; width: 3px; height: 3px; border-radius: 50%; background: currentColor; translate: -50% 0; }
+.ds-calendar [data-today="true"] .range-calendar__cell-button::after { content: ""; position: absolute; bottom: 3px; left: 50%; width: 3px; height: 3px; border-radius: 50%; background: currentColor; translate: -50% 0; }
 .ds-calendar .calendar__cell[data-selected="true"] { font-weight: 500; }
 .ds-calendar .calendar__cell[data-outside-month="true"],
 .ds-calendar .range-calendar__cell[data-outside-month="true"] { visibility: hidden; }
@@ -1952,8 +1950,6 @@ body[data-demo-theme="light"] {
   .ds-calendar .calendar__nav-button:hover,
   .ds-calendar .range-calendar__nav-button:hover { background: color-mix(in srgb, var(--ds-fg) 8%, transparent); color: var(--ui-primary); }
 }
-.ds-date-shortcuts { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
-.ds-date-shortcuts::after { content: ""; height: 1px; margin: 4px 8px 8px; background: var(--ui-stroke); }
 
 .ds-date-picker--inline {
   flex-direction: row;

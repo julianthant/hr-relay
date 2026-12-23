@@ -227,7 +227,7 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
   13px secondary at the right, a count 12px muted with tabular figures. A choice list puts a 14px check
   at the left 8px and starts its text at 30px; a group label is 11px medium muted at the same inset;
   separators are the inset 1px hairline. A row is one line with no description. The Queue options menu
-  is 240px wide and its Sort by and Status lists 216px (`surfaces/shell/permanent-shell.css`).
+  is 240px wide and its Sort by and Status lists fit their rows (`surfaces/shell/permanent-shell.css`).
 - The search field is a full pill; a body-page row group uses `--ds-row-radius`.
 
 ## Components
@@ -243,7 +243,7 @@ Compose the primitives exported by `ds/ui.tsx`. Change a shared variant at its o
 | Product bodies | `DsBodyScope`, `PageHeading`, `PageHeader`, `PageBreadcrumbs`, `BodySection`, `TableList`, `TableToolbar`, `FormGroup`, `ResultRow`, `SectionLabel`, `ActionBar`, `ActionBarRow` |
 | State and disclosure | `FailureNotice`, `Banner`, `Refusal`, `EmptyState`, `Disclosure`, `Well`, `MetaLine`, `ChipRow`, `BulletList`, `Collapsible`, `Tabs`, `TabList`, `Tab`, `TabPanel` |
 | Forms | `Field`, `Input`, `PathControl`, `Textarea`, `Select`, `Checkbox`, `RadioGroup`, `Switch`, `SearchInput`, `UnitField`, `SecretField`, `ValueField`, `LockedValue`, `Dropzone`, `InputGroup` |
-| Dates and choices | `Calendar`, `DateInput` (also exported as `DatePicker`), `DateRangeInput`, `DateRangeMenu`, `RangeCalendar`, `ChoicePicker`, `SegmentedChoice`, `ToggleGroup` |
+| Dates and choices | `Calendar`, `DateInput` (also exported as `DatePicker`), `DateRangeInput`, `RangeCalendar`, `ChoicePicker`, `SegmentedChoice`, `ToggleGroup` |
 | Overlays | `Dialog`, `ConfirmDialog`, `Drawer`, `Popover`, `ContextMenu`, `DropdownMenu`, `Tooltip`, `ToastProvider`, `useToasts`, `Notice` |
 | Data | `Table`, `THead`, `TBody`, `TR`, `TH`, `TD`, `ProgressBar`, `TimelineSteps`, `KeyValueList`, `RankedList` |
 
@@ -335,8 +335,8 @@ shows its data with no placeholder frame.
 - A `SegmentedChoice` has no track: the selected option is a soft pill (`--ds-segment-thumb`) and
   nothing slides.
 - Date-only values display as MM/DD/YYYY (`formatCalendarDate`); wire values stay ISO dates. A control that
-  picks a day names it "Dec 21" (`formatMonthDay`), as the queue's Date option does. Records shows its dates on one button: "Today", one day or one range. The button opens `DateRangeMenu`: one column 242px wide, the shortcuts as menu rows with a check on the one the dates equal, an inset hairline, then one month. One click on a shortcut selects and closes. Two days make a range; one day, chosen twice or left alone when a click closes the menu, is a single day. Escape keeps the old dates. Days before the first day with records or after today are disabled, not explained.
-- A calendar (`ds-calendar`) is 224px wide: seven 32px columns, two-letter weekdays at 11px muted, 13px day numbers with tabular figures. A range month centres its 13px medium heading between two 24px arrows over the first and last columns. A range is one `--ds-accent-quiet` band 28px high on a 30px row pitch, with 8px caps at its start, its end and every row and month edge; the start and end are solid accent with an 8px corner. While the second day is chosen the band follows the pointer. Today is the server's day in the accent colour, semibold, with a 3px dot under the number. Days of other months are not drawn. A day that cannot be chosen is muted at 45% opacity; nothing else uses that look. Hover is an 8% foreground tint. Transitions use `--ds-dur-1`, so reduced motion removes them.
+  picks a day names it "Dec 21" (`formatMonthDay`), as the queue's Date option does. Records chooses its dates in a `ChoicePicker` beside the workflow one: Today, Yesterday, Last 7 days, Last 30 days, This month, Last month and Custom date, with the check on the choice the dates equal. A shortcut that ends before the first day with records is left out. Only Custom date shows two `DateInput` fields, Start and End, filled with the dates shown before; each takes typed MM/DD/YYYY segments or one day from its own calendar, which closes on the pick. Records reads again when both dates are complete and allowed. A date after today, a Start before the first day with records, an End before Start or more than 31 days leaves the last result in place under one 12px secondary line that says why and names the dates shown; no date is swapped or cut. Below 728px of toolbar width the two fields move to their own row under the dropdowns, and Export stays at the top right.
+- A calendar (`ds-calendar`) is 224px wide: seven 32px columns, two-letter weekdays at 11px muted, 13px day numbers with tabular figures and a 13px medium heading. A range month centres the heading between two 24px arrows; its range is one `--ds-accent-quiet` band 28px high with 8px caps at its start, its end and every row and month edge, and a solid accent start and end. Today is the accent colour, semibold, with a 3px dot under the number. Days of other months are not drawn. A day that cannot be chosen is muted at 45% opacity; nothing else uses that look. Hover is an 8% foreground tint. Transitions use `--ds-dur-1`, so reduced motion removes them.
 
 ### Time
 

@@ -109,7 +109,6 @@
 .queue-options-toggle .ds-menu-indicator { display: none; }
 .queue-options-switch { display: inline-flex; flex: none; }
 .queue-options-menu > .queue-options-reset.ds-menu-item { color: var(--ds-fg-link); }
-.queue-options-sub.ds-menu-surface { width: 216px; }
 .queue-options-sub .ds-menu-item { padding-left: 30px; }
 .queue-options-sub .ds-menu-indicator { left: 8px; right: auto; }
 .queue-options-sub .ds-menu-indicator, .queue-options-sub .ds-menu-check { width: 14px; height: 14px; }

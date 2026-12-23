@@ -15,3 +15,7 @@ html[data-motion=off] .hub-sheets-library button { translate:none!important; }
 .records-frame tbody:not(:last-child) > tr:last-child { border-bottom:1px solid var(--ui-stroke); }
 .records-frame .records-group th { top:calc(var(--records-top) + var(--ds-row-head-h)); z-index:1; background:linear-gradient(var(--ds-soft-bg), var(--ds-soft-bg)), var(--ds-card-bg); }
 .records-frame tbody button { scroll-margin-top:calc(var(--ds-row-head-h) + 48px); }
+.record-dates.record-dates .ds-date-picker--inline { width:auto; padding-block:0; gap:4px; }
+.record-dates .date-input-group .date-input-group__input { padding-inline:6px 0; }
+.records-choices { container-type:inline-size; }
+@container (max-width: 728px) { .record-dates { order:1; flex-basis:100%; } }
