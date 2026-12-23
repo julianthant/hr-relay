@@ -1,0 +1,74 @@
+// @vitest-environment jsdom
+import assert from "node:assert/strict";
+import { act } from "react";
+import { it, vi } from "vitest";
+import { typeDateKeys } from "../../../support/helpers/dashboard/date-keys.js";
+import { JOB_END_DATE, savedJobEndDate } from "./settings.editor-harness.js";
+
+const saveTimer = () => act(async () => {
+  await vi.advanceTimersByTimeAsync(701);
+});
+
+it.each([
+  { typed: "with its day cleared", shows: "06/dd/2027", keys: [["day", ["Backspace", "Backspace"]]], left: "06/19/2027" },
+  { typed: "with another day typed, then cleared", shows: "06/dd/2027", keys: [["day", ["2", "0"]], ["day", ["Backspace", "Backspace"]]], left: "06/19/2027" },
+  { typed: "with every part cleared", shows: "mm/dd/yyyy", left: "06/19/2027",
+    keys: [["month", ["Backspace"]], ["day", ["Backspace", "Backspace"]], ["year", ["Backspace", "Backspace", "Backspace", "Backspace"]]] },
+  { typed: "with another day and a short year", shows: "06/20/20", keys: [["day", ["2", "0"]], ["year", ["2", "0"]]], left: "06/20/20" },
+] as const)("sends no job-end date $typed, nor after the field is left", async ({ shows, keys, left }) => {
+  const { part, shown, sent } = await savedJobEndDate("06/19/2027");
+  vi.useFakeTimers();
+  for (const [type, typedKeys] of keys) await typeDateKeys(part(type), typedKeys, false);
+  assert.equal(shown(), shows);
+  await saveTimer();
+  assert.deepEqual([sent(), shown()], [[], shows]);
+  await typeDateKeys(part("day"), []);
+  await saveTimer();
+  assert.deepEqual([sent(), shown()], [[], left]);
+});
+
+it("shows the saved job-end date again when Enter is pressed on an empty day", async () => {
+  const { part, shown, sent } = await savedJobEndDate("06/19/2027");
+  vi.useFakeTimers();
+  await typeDateKeys(part("day"), ["Backspace", "Backspace", "Enter"], false);
+  await saveTimer();
+  assert.deepEqual([sent(), shown()], [[], "06/19/2027"]);
+});
+
+it("sends no job-end date between two slow presses of Backspace", async () => {
+  const { part, shown, sent } = await savedJobEndDate("06/19/2027");
+  vi.useFakeTimers();
+  await typeDateKeys(part("day"), ["Backspace"], false);
+  assert.equal(shown(), "06/01/2027");
+  await saveTimer();
+  assert.deepEqual(sent(), []);
+  await typeDateKeys(part("day"), ["Backspace"]);
+  await saveTimer();
+  assert.deepEqual([sent(), shown()], [[], "06/19/2027"]);
+});
+
+it.each([
+  { how: "while the field keeps the focus", keys: ["2", "0"], leave: false, date: "06/20/2027" },
+  { how: "when a day finished with Backspace is left", keys: ["Backspace"], leave: true, date: "06/01/2027" },
+])("sends a complete job-end date once $how", async ({ keys, leave, date }) => {
+  const { part, sent } = await savedJobEndDate("06/19/2027");
+  vi.useFakeTimers();
+  await typeDateKeys(part("day"), keys, leave);
+  await saveTimer();
+  await saveTimer();
+  assert.deepEqual(sent(), [{ [JOB_END_DATE]: { set: date } }]);
+});
+
+it("does not send a job-end date taken back with Ctrl+Z when the field is left", async () => {
+  const { part, shown, sent } = await savedJobEndDate("06/19/2027");
+  vi.useFakeTimers();
+  await typeDateKeys(part("day"), ["2", "0"], false);
+  assert.equal(shown(), "06/20/2027");
+  await act(async () => {
+    part("day").dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+  });
+  assert.equal(shown(), "06/19/2027");
+  await typeDateKeys(part("day"), []);
+  await saveTimer();
+  assert.deepEqual([sent(), shown()], [[], "06/19/2027"]);
+});

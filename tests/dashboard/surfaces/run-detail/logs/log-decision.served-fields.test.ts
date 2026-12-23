@@ -134,3 +134,19 @@ it.each([
     await done();
   }
 });
+
+it("sends the day just cleared after it is picked again in the calendar", async () => {
+  const { sent, part, confirm, openCalendar, done } = await typedStartDate();
+  try {
+    await typeDateKeys(part("day"), ["Backspace"], false);
+    assert.equal(part("day").getAttribute("data-placeholder"), "true");
+    await openCalendar();
+    await act(async () => document.querySelector<HTMLElement>('[role="button"][aria-label*="October 5, 2026"]')?.click());
+    await settleFocus();
+    assert.equal(part("day").textContent, "05");
+    await pressMouse(confirm());
+    assert.deepEqual(sent, ["2026-10-05"]);
+  } finally {
+    await done();
+  }
+});

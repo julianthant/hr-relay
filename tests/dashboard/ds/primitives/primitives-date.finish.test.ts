@@ -121,3 +121,22 @@ it("publishes nothing when a field that cannot show its value is left untouched"
   await typeDateKeys(date.part("day"), []);
   assert.deepEqual(date.published, []);
 });
+
+it("fills and publishes the day just cleared when it is picked in the calendar", async () => {
+  const date = controlledDate("2026-10-05");
+  await typeDateKeys(date.part("day"), ["Backspace"], false);
+  assert.equal(date.part("day").getAttribute("data-placeholder"), "true");
+  date.openCalendar();
+  act(() => {
+    document.querySelector<HTMLElement>('[role="button"][aria-label*="October 5, 2026"]')?.click();
+  });
+  assert.equal(date.part("day").textContent, "05");
+  assert.deepEqual([date.published, date.finished], [["2026-10-05"], ["2026-10-05"]]);
+});
+
+it("shows the kept date again when a field that keeps its date is left with an empty part", async () => {
+  let kept = 0;
+  const date = controlledDate("2026-10-05", { onLeftEmpty: () => { kept += 1; } });
+  await typeDateKeys(date.part("day"), ["Backspace"]);
+  assert.deepEqual([date.published, kept, date.part("day").textContent, date.value()], [[], 1, "05", "2026-10-05"]);
+});

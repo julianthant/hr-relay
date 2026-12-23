@@ -3,12 +3,13 @@ import { ToastProvider } from "../../../../src/dashboard/ds/ui.js";
 import { FixtureCommandBinding } from "../../../support/helpers/dashboard/command-binding.js";
 import { syntheticSettingsAuthority } from "../../../support/helpers/dashboard/settings-harness.js";
 import { ProtectedSettingsApplyInputSchema } from "../../../../src/models/config/protected-settings.js";
-import { ProtectedSettingsCommandRequestSchema, deriveSettingsCommandFingerprint } from "../../../../src/rules/commands/commands.js";
+import { ProtectedSettingsCommandRequestSchema, SettingsCommandRequestSchema, deriveSettingsCommandFingerprint } from "../../../../src/rules/commands/commands.js";
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, vi } from "vitest";
 import { createDashboardClient, createRowStore, type DashboardClient, type RowStoreWriter } from "../../../../src/dashboard/client/index.js";
+import { EditableSettingsWireSchema } from "../../../../src/models/dashboard/settings-editor.js";
 import { StreamRowSchema } from "../../../../src/models/dashboard/subscription.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { SettingsPage, type SettingsPageProps } from "../../../../src/dashboard/surfaces/settings/settings.js";
@@ -33,7 +34,23 @@ afterEach(async () => {
   streamRows = undefined;
 });
 
-async function settingsClient(applied: unknown[], mode: "confirmed" | "held" | "lost" = "confirmed") {
+const JOB_END_DATE = `annualDates.FY${String(DOCUMENT.currentFiscalYear)}.jobEndDate`;
+
+async function savedJobEndDate(date: string, options: MountOptions = {}) {
+  const applied: unknown[] = [];
+  const saved = { source: "settings", validity: "valid", settingsValue: date, effectiveValue: date, activeValue: date } as const;
+  const served = { ...DOCUMENT, sections: DOCUMENT.sections.map(section => ({ ...section, leaves: section.leaves.map(leaf => leaf.path === JOB_END_DATE ? { ...leaf, ...saved } : leaf) })) };
+  const transport = await settingsClient(applied, "confirmed", EditableSettingsWireSchema.parse(served));
+  const page = await mountSettingsPage(transport.client, "general", options);
+  const row = page.querySelector<HTMLElement>(`[data-settings-path="${JOB_END_DATE}"]`) ?? assert.fail("Settings has no job end date");
+  const part = (type: string) => row.querySelector<HTMLElement>(`[role="spinbutton"][data-type="${type}"]`) ?? assert.fail(`the job end date has no ${type}`);
+  const shown = () => ["month", "day", "year"].map(type => part(type).textContent).join("/");
+  const sent = () => applied.map(command => SettingsCommandRequestSchema.parse(command).payload.patch);
+  assert.equal(shown(), date);
+  return { page, part, shown, sent };
+}
+
+async function settingsClient(applied: unknown[], mode: "confirmed" | "held" | "lost" = "confirmed", served = DOCUMENT) {
   const authority = await syntheticSettingsAuthority();
   authorities.push(authority);
   let stored = false;
@@ -42,7 +59,7 @@ async function settingsClient(applied: unknown[], mode: "confirmed" | "held" | "
   let release!: () => void;
   const responseReady = mode === "held" ? new Promise<void>(resolve => { release = resolve; }) : Promise.resolve();
   const client = createDashboardClient({ baseUrl: "http://127.0.0.1:43210", fetchImpl: async (url, init) => {
-    if (url.endsWith("/settings/editable")) return new Response(JSON.stringify(stored || mode === "lost" ? authority.read() : DOCUMENT), { status: 200 });
+    if (url.endsWith("/settings/editable")) return new Response(JSON.stringify(stored || mode === "lost" ? authority.read() : served), { status: 200 });
     if (url.endsWith("/commands") && typeof init?.body === "string") {
       const request: unknown = JSON.parse(init.body);
       applied.push(request);
@@ -125,4 +142,4 @@ async function mountSurface(client: DashboardClient, Surface: () => ReturnType<t
   return host;
 }
 
-export { DOCUMENT, authorities, button, host, mountReopenable, mountSettingsPage, mountSurface, overlayButton, root, settingsClient };
+export { DOCUMENT, JOB_END_DATE, authorities, button, host, mountReopenable, mountSettingsPage, mountSurface, overlayButton, root, savedJobEndDate, settingsClient };
