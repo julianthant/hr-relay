@@ -161,14 +161,13 @@ it('reports the chat as changed after each checked row', async () => {
     const roster = oneRow(fixture), conversationId = randomUUID(), changed = vi.fn();
     scriptModel(fixture);
     const base = RunRecordSchema.parse(personLookupQueuedRun({ runId: randomUUID(), itemId: randomUUID(), dryRun: false }));
-    const run = RunRecordSchema.parse({ ...base, envelope: { ...base.envelope, workflow: 'onbase-lookup' },
-      lifecycle: { state: 'terminal', outcome: 'done', endedAt: base.updatedAt } });
+    const run = RunRecordSchema.parse({ ...base, envelope: { ...base.envelope, workflow: 'onbase-lookup' } });
     let beforeCount = 0;
     const duringCount: unknown[][] = [];
     const runs = { ...unusedRuns,
       read: () => {
         beforeCount = changed.mock.calls.length;
-        return run;
+        return { ...run, lifecycle: { state: 'terminal' as const, outcome: 'done' as const, endedAt: run.updatedAt } };
       },
       result: () => {
         duringCount.push(...changed.mock.calls.slice(beforeCount));
