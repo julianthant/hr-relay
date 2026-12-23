@@ -4,9 +4,10 @@ import { useEffect, useRef, useState } from 'react';
 import { importSpreadsheetInWorker } from '../spreadsheets/spreadsheet-import-client.js';
 import type { EditableWorkbook } from '../../../rules/spreadsheets/workbook-io.js';
 import type { ComposerValue } from './composer-model.js';
+import { catalogedError } from '../../../models/failures/cataloged-error.js';
 import { ASSISTANT_ATTACHMENT_TYPES, ASSISTANT_ATTACHMENTS_PER_SEND, ASSISTANT_FAILURES, type AssistantAttachmentMediaType } from '../../../models/dashboard/assistant.js';
 
-export type AssistantFileStage = { readonly state: 'staged' } | { readonly state: 'failed'; readonly message: string } | { readonly state: 'spreadsheet' };
+export type AssistantFileStage = { readonly state: 'ready'; readonly source: File } | { readonly state: 'spreadsheet' };
 export interface AssistantFile { readonly id: string; readonly name: string; readonly status: 'Attached' | 'Updated' | 'Generated'; readonly workbook?: EditableWorkbook; readonly stage?: AssistantFileStage }
 const SPREADSHEET_NAME = /\.(xlsx?|csv|tsv)$/i;
 function attachmentType(name: string): { mediaType: AssistantAttachmentMediaType; maxBytes: number } | undefined {
@@ -29,12 +30,13 @@ export async function readAssistantAttachment(file: File): Promise<AssistantFile
   return { id: crypto.randomUUID(), name: file.name, status: 'Attached', ...(workbook ? { workbook } : {}) };
 }
 type Served = ReturnType<typeof useAssistantController>;
+const uploads = new WeakMap<File, string>();
+const uploadSources = (files: readonly AssistantFile[]) => files.flatMap(({ stage }) => stage?.state === 'ready' ? [stage.source] : []);
 const SETUP_TEXT_ONLY = 'Assistant setup commands accept text only. Remove attachments before sending.';
 
 function attachmentRefusal(value: Pick<ComposerValue, 'text' | 'files'>): string | undefined {
   if (assistantSetupCommand(value.text) !== undefined && value.files.length > 0) return SETUP_TEXT_ONLY;
-  if (value.files.some(file => file.stage?.state === 'failed')) return 'An attachment did not upload. Retry or remove it before sending.';
-  if (value.files.filter(file => file.stage?.state === 'staged').length > ASSISTANT_ATTACHMENTS_PER_SEND) return `Attach at most ${ASSISTANT_ATTACHMENTS_PER_SEND} files to one message.`;
+  if (uploadSources(value.files).length > ASSISTANT_ATTACHMENTS_PER_SEND) return `Attach at most ${ASSISTANT_ATTACHMENTS_PER_SEND} files to one message.`;
   return undefined;
 }
 
@@ -45,35 +47,97 @@ function checkAttachmentType(file: File | undefined): void {
   if (file.size > type.maxBytes) throw new Error(ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_TOO_LARGE);
 }
 
-async function stageAttachment(file: File, attached: AssistantFile, served: Served): Promise<AssistantFile> {
-  if (SPREADSHEET_NAME.test(file.name)) return { ...attached, stage: { state: 'spreadsheet' } };
-  try {
-    const result = await served.stageAttachment({ name: file.name, mediaType: attachmentType(file.name)!.mediaType, bytes: new Uint8Array(await file.arrayBuffer()) });
-    return result.state === 'staged' ? { ...attached, id: result.attachment.id, stage: { state: 'staged' } }
-      : { ...attached, stage: { state: 'failed', message: ASSISTANT_FAILURES[result.code] } };
-  } catch { return { ...attached, stage: { state: 'failed', message: 'Could not attach the file. Try again.' } }; }
+function attachedStage(source: File): AssistantFileStage {
+  return SPREADSHEET_NAME.test(source.name) ? { state: 'spreadsheet' } : { state: 'ready', source };
 }
 
-type SendRound = Readonly<{ value: ComposerValue; conversation: AssistantConversation; served: Served; ports: AssistantPorts; isCurrent: () => boolean; onDispatched: () => void }>;
+function releaseUploads(files: readonly AssistantFile[]): void {
+  for (const source of uploadSources(files)) uploads.delete(source);
+}
 
-async function sendWork({ value, conversation, served, ports, isCurrent, onDispatched }: SendRound): Promise<AssistantConversation> {
+async function uploadAttachment(source: File, served: Served): Promise<string> {
+  const held = uploads.get(source);
+  if (held !== undefined) return held;
+  const { name } = source;
+  const type = attachmentType(name);
+  if (type === undefined) throw new Error(ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_UNSUPPORTED);
+  const bytes = await source.arrayBuffer().catch((cause: unknown) => {
+    throw new Error(`${name}: ${ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_UNAVAILABLE}`, { cause });
+  });
+  const result = await served.stageAttachment({ name, mediaType: type.mediaType, bytes: new Uint8Array(bytes) }).catch((cause: unknown) => {
+    throw new Error(`${name}: Could not attach the file. Try again.`, { cause });
+  });
+  if (result.state === 'refused') throw new Error(`${name}: ${ASSISTANT_FAILURES[result.code]}`);
+  uploads.set(source, result.attachment.id);
+  return result.attachment.id;
+}
+
+async function uploadAll(files: readonly AssistantFile[], served: Served): Promise<string[]> {
+  const staged: string[] = [];
+  for (const source of uploadSources(files)) staged.push(await uploadAttachment(source, served));
+  return staged;
+}
+
+const RELEASING_REFUSALS: ReadonlySet<string | undefined> = new Set(['ASSISTANT_ATTACHMENT_UNAVAILABLE', 'ASSISTANT_EARLIER_MESSAGE_RECEIVED']);
+
+async function enqueueWork(queue: NonNullable<Served['queue']>, value: ComposerValue, staged: string[], revision: number | undefined): Promise<void> {
+  const spreadsheets = value.files.filter(file => file.workbook !== undefined).map(file => file.id);
+  try {
+    await queue.enqueue(value.text, value.approvalMode, staged, { revision, spreadsheets, worksheet: value.worksheet });
+  } catch (error) {
+    const code = catalogedError(error)?.code;
+    if (RELEASING_REFUSALS.has(code)) releaseUploads(value.files);
+    if (code === 'ASSISTANT_ATTACHMENT_UNAVAILABLE') throw new Error('Files expired. Send again.', { cause: error });
+    throw error;
+  }
+}
+
+type SendProgress = { requested: boolean; dispatched: boolean };
+type SendRound = Readonly<{ value: ComposerValue; conversation: AssistantConversation; served: Served; ports: AssistantPorts; isCurrent: () => boolean; progress: SendProgress }>;
+
+async function sendWork({ value, conversation, served, ports, isCurrent, progress }: SendRound): Promise<AssistantConversation> {
   const revision = served.queue?.displayedRevision();
   const attachments = value.files.map(file => ({ id: file.id, name: file.name }));
   const next = { ...conversation, files: [...conversation.files, ...value.files] };
+  const staged = await uploadAll(value.files, served);
   for (const file of value.files) if (file.workbook) await ports.onRegisterSpreadsheet?.(file);
   if (!isCurrent()) return next;
-  const staged = value.files.filter(file => file.stage?.state === 'staged').map(file => file.id);
+  progress.requested = true;
   if (served.queue !== undefined && assistantSetupCommand(value.text) === undefined) {
-    const spreadsheets = value.files.filter(file => file.workbook !== undefined).map(file => file.id);
-    await served.queue.enqueue(value.text, value.approvalMode, staged, { revision, spreadsheets, worksheet: value.worksheet });
-    onDispatched();
+    await enqueueWork(served.queue, value, staged, revision);
+    releaseUploads(value.files);
+    progress.dispatched = true;
     return next;
   }
   if (served.state.turnQueue?.activeId != null || (served.state.turnQueue?.items.length ?? 0) > 0) throw new Error(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_BUSY);
   served.onAction({ type: 'edit', value: value.text });
   served.onAction({ type: 'send', approvalMode: value.approvalMode, attachments, staged, ...(value.worksheet === undefined ? {} : { worksheet: value.worksheet }) });
-  onDispatched();
+  releaseUploads(value.files);
+  progress.dispatched = true;
   return next;
+}
+
+const failureSentence = (cause: unknown) => cause instanceof Error ? cause.message : 'The assistant action failed. Try again.';
+
+async function runStop(stop: () => Promise<void>, generation: { readonly current: number }, report: (sentence: string) => void): Promise<void> {
+  const identity = generation.current;
+  try { await stop(); }
+  catch (cause) { if (identity === generation.current) report(failureSentence(cause)); }
+}
+
+function useTranscript() {
+  const transcript = useRef<HTMLDivElement>(null);
+  const [showLatest, setShowLatest] = useState(false);
+  function latest() {
+    const element = transcript.current;
+    if (element) element.scrollTop = element.scrollHeight;
+    setShowLatest(false);
+  }
+  function onScroll() {
+    const element = transcript.current;
+    if (element) setShowLatest(element.scrollHeight - element.clientHeight - element.scrollTop >= 48);
+  }
+  return { transcript, showLatest, latest, onScroll };
 }
 
 export function useAssistantPanel({ conversationPort, ports, served }: { served: Served; conversationPort: AssistantConversationPort; ports: AssistantPorts }) {
@@ -81,8 +145,7 @@ export function useAssistantPanel({ conversationPort, ports, served }: { served:
   useEffect(() => { conversationPort.retain?.(conversation); }, [conversationPort, conversation]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const transcript = useRef<HTMLDivElement>(null);
-  const [showLatest, setShowLatest] = useState(false);
+  const scrolling = useTranscript();
   const generation = useRef(0);
   const pending = useRef(false);
   const currentAuthority = useRef(served.authorityKey); currentAuthority.current = served.authorityKey;
@@ -93,7 +156,7 @@ export function useAssistantPanel({ conversationPort, ports, served }: { served:
     const identity = generation.current;
     let committed = false;
     try { const next = await work(); if (identity !== generation.current) return false; setConversation(next); committed = true; }
-    catch (cause) { if (identity === generation.current) setError(cause instanceof Error ? cause.message : 'The assistant action failed. Try again.'); }
+    catch (cause) { if (identity === generation.current) setError(failureSentence(cause)); }
     finally { pending.current = false; if (identity === generation.current) setBusy(false); }
     return committed;
   }
@@ -109,20 +172,20 @@ export function useAssistantPanel({ conversationPort, ports, served }: { served:
     }
     checkAttachmentType(file);
     const attached = await ports.onAttachFile?.(file) ?? null;
-    return attached === null || file === undefined ? attached : stageAttachment(file, attached, served);
+    return attached === null || file === undefined ? attached : { ...attached, stage: attachedStage(file) };
   }
   async function send(value: ComposerValue) {
     if (refuseAttachments(value)) return false;
     const identity = generation.current, authority = currentAuthority.current;
-    let dispatched = false;
+    const progress = { requested: false, dispatched: false };
     const isCurrent = () => identity === generation.current && authority === currentAuthority.current;
-    await perform(() => sendWork({ value, conversation, served, ports, isCurrent, onDispatched: () => { dispatched = true; } }));
-    return dispatched;
+    await perform(() => sendWork({ value, conversation, served, ports, isCurrent, progress }));
+    if (!progress.requested && !isCurrent()) served.toast?.({ tone: 'warning', title: 'Message not sent. Open the chat and send it again.' });
+    return progress.dispatched;
   }
   const changeQueue = (work: () => Promise<void>) => perform(async () => { await work(); return conversation; });
-  function latest() { const element = transcript.current; if (element) element.scrollTop = element.scrollHeight; setShowLatest(false); }
-  return { conversation, error, busy, refuseAttachments, attachFile, transcript, showLatest, latest, send, changeQueue,
-    onScroll: () => { const el = transcript.current; if (el) setShowLatest(el.scrollHeight - el.clientHeight - el.scrollTop >= 48); },
+  return { conversation, error, busy, refuseAttachments, attachFile, ...scrolling, send, changeQueue,
+    stopTurn: (stop: () => Promise<void>) => runStop(stop, generation, setError),
     newChat: () => { generation.current += 1; setConversation({ id: crypto.randomUUID(), title: 'New chat', files: [] }); },
   };
 }
