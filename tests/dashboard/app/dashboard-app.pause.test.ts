@@ -6,6 +6,7 @@ import { it } from "vitest";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
+import { DashboardClientError } from "../../../src/dashboard/client/errors.js";
 import { ApplicationLifecycleSchema, QuitCheckSchema, type QuitCheck } from "../../../src/models/dashboard/application-lifecycle.js";
 import { CommandRequestSchema, CommandResultSchema, type CommandRequest, type CommandResult } from "../../../src/rules/commands/commands.js";
 import { MOCK_WORKFLOW_COMPOSITION } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
@@ -129,7 +130,7 @@ it("quit stays disabled while a pause is pending", async () => {
 });
 
 it("quit says that the saves could not be checked and stays disabled", async () => {
-  const f = await mount("running", FIXTURE_DAY_WIRE, new Error("Synthetic quit check refusal"));
+  const f = await mount("running", FIXTURE_DAY_WIRE, new DashboardClientError({ kind: "network", message: "Synthetic quit check refusal" }));
   try {
     await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "q", metaKey: true, cancelable: true })));
     assert.equal(document.querySelector('[role="dialog"] [role="alert"]')?.textContent, "Could not check the saves");
