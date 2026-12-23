@@ -57,16 +57,17 @@ export const HIRE_REVIEW = decision("Review before writing", "review", projectDe
 ], { context: HIRE_REVIEW_CONTEXT }));
 
 type FoundPresentation = Extract<UcpathFoundPresentation, { state: "found" }>;
-const foundRow = (transactionNumber: string, person: string, employeeId: string, match: FoundPresentation["rows"][number]["match"], detailVerified = true) => ({
-  transactionNumber, person, employeeId, match, detailVerified,
-  transactionType: match === "different" ? "Data Change" : "Termination", effectiveDate: "12/31/2026", submittedAt: "12/21/2026 09:31",
+type FoundRow = FoundPresentation["rows"][number];
+const foundRow = (transactionNumber: string, person: string, employeeId: string, state: Pick<FoundRow, "match" | "detailVerified">): FoundRow => ({
+  transactionNumber, person, employeeId, ...state,
+  transactionType: state.match === "different" ? "Data Change" : "Termination", effectiveDate: "12/31/2026", submittedAt: "12/21/2026 09:31",
 });
 export const FOUND_TRANSACTIONS: FoundPresentation = { state: "found", complete: true, authoritative: true, rows: [
-  foundRow("T009000001", "Morgan, Alex A.", "10000001", "exact"),
-  foundRow("T009000002", "Hernandez, Christopher", "10000042", "ambiguous"),
-  foundRow("T009000003", "Christopherson, Maximiliano", "10000077", "different"),
-  foundRow("T009000004", "Morgan, Alex A.", "10000001", "ambiguous", false),
-  foundRow("T009000005", "Morgan, Alexandria", "10000002", "different"),
+  foundRow("T009000001", "Morgan, Alex A.", "10000001", { match: "exact", detailVerified: true }),
+  foundRow("T009000002", "Hernandez, Christopher", "10000042", { match: "ambiguous", detailVerified: true }),
+  foundRow("T009000003", "Christopherson, Maximiliano", "10000077", { match: "different", detailVerified: true }),
+  foundRow("T009000004", "Morgan, Alex A.", "10000001", { match: "ambiguous", detailVerified: false }),
+  foundRow("T009000005", "Morgan, Alexandria", "10000002", { match: "different", detailVerified: true }),
 ] };
 
 type Comparison = NonNullable<LogDecision["comparison"]>;

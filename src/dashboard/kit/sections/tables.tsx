@@ -101,7 +101,10 @@ function StateTable({ children }: { children: ReactNode }) {
 export function TablesSection() {
   return <Section id="tables" title="Tables" note="List and compare.">
     <div data-table-states className="flex flex-col gap-10">
-      <Specimen title="List"><Table label="People" on="page"><PeopleHead /><TBody>{TABLE_PEOPLE.map((person, index) => <PersonRow key={person.employeeId} person={person} selected={index === 1} />)}</TBody></Table></Specimen>
+      <Specimen title="List"><Table label="People" on="page">
+        <PeopleHead />
+        <TBody>{TABLE_PEOPLE.map((person, index) => <PersonRow key={person.employeeId} person={person} selected={index === 1} />)}</TBody>
+      </Table></Specimen>
       <div className="grid grid-cols-2 gap-x-14 gap-y-10">
         <Specimen title="List in a card, tight"><PickCard /></Specimen>
         <Specimen title="Compare"><Comparison /></Specimen>
