@@ -45,5 +45,6 @@ export function registerDashboardFeatures(app: DashboardApp, deps: DashboardAppD
     resolveSavedWriteAnswer: (answer, journaled) => resolveSavedWriteAnswer(deps.runDetail, answer, journaled),
     ...(deps.workerCommandResult === undefined ? {} : { workerCommandResult: deps.workerCommandResult }),
     ...(deps.resumeCommandResult === undefined ? {} : { resumeCommandResult: deps.resumeCommandResult }),
+    ...(deps.startCommandResult === undefined ? {} : { startCommandResult: deps.startCommandResult }),
     ...(deps.refuseSampleCommand === undefined ? {} : { refuseSampleCommand: deps.refuseSampleCommand }) });
 }

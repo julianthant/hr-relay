@@ -10,7 +10,7 @@ import type { HonoRequest } from "hono";
 import type { DashboardApp } from "./api-types.js";
 import type { CommandsRouteDeps } from "./commands-types.js";
 
-const WorkerCommandPathSchema = z.strictObject({ commandId: CommandIdSchema });
+const CommandPathSchema = z.strictObject({ commandId: CommandIdSchema });
 
 async function readCommandJson(request: HonoRequest): Promise<unknown> {
   const text = await request.text();
@@ -55,14 +55,19 @@ export function registerCommandsRoutes(app: DashboardApp, deps: CommandsRouteDep
 
 
   app.get("/api/v1/worker-commands/:commandId", c => {
-    const { commandId } = WorkerCommandPathSchema.parse(c.req.param());
+    const { commandId } = CommandPathSchema.parse(c.req.param());
     if (deps.workerCommandResult === undefined) throw new Error("worker-command-result-unavailable");
     return c.json(deps.workerCommandResult(commandId));
   });
   app.get("/api/v1/run-commands/:commandId/resume-result", c => {
-    const { commandId } = WorkerCommandPathSchema.parse(c.req.param());
+    const { commandId } = CommandPathSchema.parse(c.req.param());
     if (deps.resumeCommandResult === undefined) throw new Error("resume-command-result-unavailable");
     return c.json(deps.resumeCommandResult(commandId));
+  });
+  app.get("/api/v1/start-commands/:commandId", c => {
+    const { commandId } = CommandPathSchema.parse(c.req.param());
+    if (deps.startCommandResult === undefined) throw new Error("start-command-result-unavailable");
+    return c.json(deps.startCommandResult(commandId));
   });
 
   app.post("/api/v1/commands/bulk", async (c) => {

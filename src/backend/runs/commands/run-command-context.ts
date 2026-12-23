@@ -5,7 +5,8 @@ import { runTarget, type VersionChange } from "../lifecycle/run-fan-out.js";
 import { applied } from "./command-application.js";
 import type { RunExistence, RunRecordRefusal } from "../../../models/config/authority.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
-import type { RunRecord } from "../../../models/run/record.js";
+import { isTerminalRunState, type RunRecord } from "../../../models/run/record.js";
+import type { StartPlanRecord } from "../../../models/run/start-plan.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
@@ -77,6 +78,13 @@ export function requireRun(
   const run = repositories.runs.get(runId);
   if (run === undefined) reject(request, "target-not-found", `run ${runId} does not exist`);
   return run;
+}
+
+export function refuseRunAfterPlan(repositories: AuthorityRepositories, request: CommandRequest, plan: StartPlanRecord): void {
+  const plannedAt = Date.parse(plan.plannedAt);
+  const ranSince = plan.planned.some(entry => repositories.runs.listByItem({ workflow: plan.workflowId, itemId: entry.itemId })
+    .some(run => isTerminalRunState(run.lifecycle) && Date.parse(run.createdAt) > plannedAt));
+  if (ranSince) reject(request, "replan-required", "This item ran again after the plan was reviewed; review a fresh plan before starting");
 }
 
 export function lifecycleRefusal(request: CommandRequest, refusal: RunRecordRefusal): never {
