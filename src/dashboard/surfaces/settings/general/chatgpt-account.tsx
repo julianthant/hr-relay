@@ -1,6 +1,6 @@
 import { useContext, useState, type RefObject } from "react";
 import { ExternalLink } from "lucide-react";
-import { BodySection, Button, ButtonLink, ConfirmDialog, FormGroup, ResultRow, SegmentedChoice, Skeleton } from "../../../ds/ui.js";
+import { BodySection, Button, ButtonLink, ConfirmDialog, FormGroup, ResultRow, SegmentedChoice, Skeleton, Tooltip } from "../../../ds/ui.js";
 import { useToasts } from "../../../ds/primitives/toast-model.js";
 import { DashboardAccessContext } from "../../../state/client-context-model.js";
 import { dsIcon } from "../../../ds/theme/tokens.js";
@@ -34,7 +34,7 @@ function accountStatus(account: Exclude<ChatGptAccountSnapshot, { state: "loadin
   if (account.state === "unavailable") return null;
   if (account.state !== "connected") return <span className="shrink-0">{ACCOUNT_STATUS[account.state]}</span>;
   return <>
-    <span className="min-w-0 truncate" title={`${account.name} ${account.email}`.trim()}>{account.email || account.name}</span>
+    <Tooltip content={account.email || account.name} whenCut><span className="min-w-0 truncate">{account.email || account.name}</span></Tooltip>
     {account.planUsage !== "enabled" && <span className="shrink-0 text-[color:var(--ds-fg)]">{account.planUsage === "limit-reached" ? "Usage limit reached" : "No plan access"}</span>}
   </>;
 }
@@ -104,7 +104,7 @@ function AssistantAccessRow({ access, port, mounted, readOnly }: { access: Assis
     value={access.apiKeyAvailable
       ? <SegmentedChoice hideLabel label="Connection" value={accessDraft ?? access.mode} disabled={readOnly || accessDraft !== undefined}
         options={[{ value: "subscription", label: "Subscription" }, { value: "api-key", label: "API key" }]} onChange={choose} />
-      : <span title={ASSISTANT_API_KEY_UNAVAILABLE}>Subscription</span>} />;
+      : <Tooltip content={ASSISTANT_API_KEY_UNAVAILABLE} variant="wrap"><span tabIndex={0} className={dsFocus}>Subscription</span></Tooltip>} />;
 }
 
 function disconnectEffect(account: ChatGptAccountSnapshot, access: AssistantAccessView | undefined) {

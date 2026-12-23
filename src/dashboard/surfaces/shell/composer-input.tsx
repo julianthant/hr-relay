@@ -1,9 +1,7 @@
 import { useId, useRef, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { ArrowUp, ChevronDown, Hand, Paperclip, Mic, Table, Plus, ShieldAlert, Square, X } from 'lucide-react';
-import { FailureNotice, Skeleton, InputGroup, InputGroupTextarea, InputGroupAddon, InputGroupButton, DropdownMenu, DropdownMenuTrigger,
-  DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuItem, DropdownMenuRadioGroup,
-  DropdownMenuRadioItem, DropdownMenuSeparator } from '../../ds/ui.js';
+import { FailureNotice, Skeleton, InputGroup, InputGroupTextarea, InputGroupAddon, InputGroupButton, DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, Tooltip } from '../../ds/ui.js';
 import { ASSISTANT_APPROVALS, ASSISTANT_MODEL, composerEnterAction, useAttachments, useComposer, usePickedModel, type ComposerMenu, type ComposerValue, type ComposerDraftPort } from './composer-model.js';
 import { readAssistantAttachment, type AssistantFile, type AssistantPorts } from './assistant-panel-model.js';
 import { useAssistantModelChoice } from './assistant-approval-model.js';
@@ -37,7 +35,7 @@ export function CapturedRows({ preview }: { preview: boolean }) {
   const capture = useSyncExternalStore(worksheetCapture.subscribe, worksheetCapture.read, worksheetCapture.read);
   if (preview || capture === undefined) return null;
   const { label, refusal } = capture;
-  return <div className="hub-attachment" data-worksheet-scope=""><Table aria-hidden /><span title={label}>{label}</span>
+  return <div className="hub-attachment" data-worksheet-scope=""><Table aria-hidden /><Tooltip content={label} whenCut><span>{label}</span></Tooltip>
     {refusal !== undefined && <small className="hub-caption" role="status">{refusal}</small>}
     <button className="hub-icon" type="button" aria-label={`Remove ${label}`} onClick={worksheetCapture.dismiss}><X aria-hidden /></button></div>;
 }
@@ -76,9 +74,9 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, previ
     if (open) focusOnClose.current = false;
     composer.setMenu(open ? kind : null);
   }}>
-    <DropdownMenuTrigger asChild><InputGroupButton id={`hub-${kind}-trigger`} size={kind === 'model' || kind === 'approval' && approvalMode === 'full-access' ? 'sm' : 'icon-sm'} aria-label={label} title={label}
+    <Tooltip content={kind === 'model' ? undefined : label}><DropdownMenuTrigger asChild><InputGroupButton id={`hub-${kind}-trigger`} size={kind === 'model' || kind === 'approval' && approvalMode === 'full-access' ? 'sm' : 'icon-sm'} aria-label={label}
       className={kind === 'approval' && approvalMode === 'full-access' ? 'hub-full-access' : undefined}
-      disabled={disabled || attaching || !preview && kind === 'approval' && modelPreference === undefined}>{trigger}</InputGroupButton></DropdownMenuTrigger>
+      disabled={disabled || attaching || !preview && kind === 'approval' && modelPreference === undefined}>{trigger}</InputGroupButton></DropdownMenuTrigger></Tooltip>
     <DropdownMenuContent ref={composer.popup} finalFocus={() => kind === 'voice' && focusOnClose.current ? textarea.current : true} side="top" align="start"
       sideOffset={8} collisionAvoidance={{ side: 'none', align: 'shift' }} collisionPadding={8} className="hub-assistant-menu hub-menu" data-menu={kind}>
       <DropdownMenuGroup>{children}</DropdownMenuGroup>
@@ -91,7 +89,7 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, previ
     const model = preview ? ASSISTANT_MODEL : shown === undefined ? 'Model unavailable' : assistantModelLabel(shown.slug);
     const shownEffort = preview ? effort : shown && ASSISTANT_EFFORT_LABELS[shown.effort];
     const label = shownEffort === undefined ? model : `${model} · ${shownEffort}`;
-    if (preview || shown === undefined || choice === undefined) return <span id="hub-model-text" className="hub-model-text" title={label}>{label}</span>;
+    if (preview || shown === undefined || choice === undefined) return <Tooltip content={label} whenCut><span id="hub-model-text" className="hub-model-text">{label}</span></Tooltip>;
     const pick = (next: AssistantModelPreference) => {
       setPicked(next);
       void choice.choose(next).finally(() => setPicked(undefined));

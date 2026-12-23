@@ -24,7 +24,7 @@ export function Checkbox({
           "border-[color:var(--ds-control-border)] bg-[var(--ds-surface-2)]",
           "data-[state=checked]:border-transparent data-[state=checked]:bg-[var(--ds-accent)]",
           "data-[state=indeterminate]:border-transparent data-[state=indeterminate]:bg-[var(--ds-accent)]",
-          "disabled:cursor-not-allowed disabled:opacity-50",
+          "disabled:opacity-50",
           dsRadius.xs,
           dsFocus,
           dsMotion.fast,
@@ -84,7 +84,7 @@ export function RadioGroup<T extends string>({
           isDisabled={option.disabled}
           className={cn(
             "ds-radio-option group m-0 flex min-w-0 cursor-pointer items-start gap-[var(--ds-space-base)]",
-            option.disabled && "cursor-not-allowed opacity-50",
+            option.disabled && "opacity-50",
           )}
         >
           <HeroRadio.Control

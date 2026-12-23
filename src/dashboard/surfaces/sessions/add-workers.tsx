@@ -42,11 +42,11 @@ function restoreAddFocus(origin: Element | null, trigger: HTMLButtonElement | nu
 function AddTrigger({ addOff, addLocked, triggerRef }: { addOff: string | undefined; addLocked: boolean; triggerRef: RefObject<HTMLButtonElement | null> }) {
   const icon = <UserPlus aria-hidden className="size-4" />;
   if (addOff === undefined) {
-    return <Tooltip side="right" content="Add workers"><DialogTrigger asChild>
+    return <Tooltip content="Add workers"><DialogTrigger asChild>
       <IconButton ref={triggerRef} variant="ghost" size="sm" label="Add workers" title="" disabled={addLocked} aria-busy={addLocked || undefined} icon={icon} />
     </DialogTrigger></Tooltip>;
   }
-  return <Tooltip side="right" content={addOff}><span role="group" tabIndex={0} aria-label={addOff} className="inline-flex rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-ui-info"><DialogTrigger asChild>
+  return <Tooltip content={addOff}><span role="group" tabIndex={0} aria-label={addOff} className="inline-flex rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-ui-info"><DialogTrigger asChild>
     <IconButton ref={triggerRef} variant="ghost" size="sm" label="Add workers" title="" disabled icon={icon} />
   </DialogTrigger></span></Tooltip>;
 }

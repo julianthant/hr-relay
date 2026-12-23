@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { DsBodyScope } from "./primitives-layout.js";
+import { Tooltip } from "./primitives-core.js";
 import { Switch } from "./primitives-toggles.js";
 import { Skeleton } from "./primitives-atoms.js";
 import { cn } from "../../lib/class-names.js";
@@ -13,7 +14,6 @@ export function RunHeading({ title, description, aside }: { title: string; descr
   return <div className="flex flex-col gap-0.5"><div className="flex items-baseline justify-between gap-3"><h4 className="m-0 text-[14px] font-medium leading-5 text-[color:var(--ds-fg)]">{title}</h4>{aside && <span className="text-[13px] text-ui-muted">{aside}</span>}</div>{description && <p className="m-0 text-[12px] leading-4 text-[color:var(--ds-fg-muted)]">{description}</p>}</div>;
 }
 
-/** The one card every list in the Run and Rerun dialogs uses (input, spreadsheets, options, steps, blockers), so their rows cannot drift. Without children it is just the heading. */
 export function RunList({ title, label, description, aside, children }: { title?: string; label?: string; description?: ReactNode; aside?: ReactNode; children?: ReactNode }) {
   return <DsBodyScope role="region" aria-label={label ?? title} className="flex min-w-0 flex-col gap-3" style={{ background: "transparent" }}>
     {title && <RunHeading title={title} description={description} aside={aside} />}
@@ -21,12 +21,10 @@ export function RunList({ title, label, description, aside, children }: { title?
   </DsBodyScope>;
 }
 
-/** A heading with its grey description above a control that is not a row list (a textbox). */
 export function RunSection({ title, description, children }: { title: string; description?: ReactNode; children: ReactNode }) {
   return <section aria-label={title} className="flex min-w-0 flex-col gap-3"><RunHeading title={title} description={description} />{children}</section>;
 }
 
-/** One row: a title with its grey line directly under it on the left, controls vertically centred on the right. `check` puts an include toggle at the far right, `locked` a disabled on toggle, `lead` an icon. */
 export function RunListRow({ title, description, wrapNote, check, locked, lead, dimmed, below, children }: {
   title: ReactNode; description?: ReactNode; wrapNote?: boolean;
   check?: { checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean };
@@ -42,7 +40,7 @@ export function RunListRow({ title, description, wrapNote, check, locked, lead, 
     <div className="flex items-center justify-between gap-4">
       <div className="flex min-w-0 items-center gap-[var(--ds-space-base)]">
         {lead}
-        <div className="min-w-0"><div className={TITLE}>{title}</div>{description && <div className={wrapNote ? NOTE_WRAP : NOTE} title={typeof description === "string" ? description : undefined}>{description}</div>}</div>
+        <div className="min-w-0"><div className={TITLE}>{title}</div>{description && <Tooltip content={description} whenCut variant="wrap"><div className={wrapNote ? NOTE_WRAP : NOTE}>{description}</div></Tooltip>}</div>
       </div>
       {(children || toggle) && <div className="flex shrink-0 items-center gap-3">{children}{toggle}</div>}
     </div>
@@ -50,7 +48,6 @@ export function RunListRow({ title, description, wrapNote, check, locked, lead, 
   </div>;
 }
 
-/** Placeholder rows built from the real row, so a list that loads has the height of the list that arrives and does not jump. */
 export function RunListSkeleton({ rows }: { rows: number }) {
   return <div aria-hidden>{Array.from({ length: rows }, (_, index) => <RunListRow key={index}
     title={<div className="flex h-[var(--ds-row-title-lh)] items-center"><Skeleton className="w-40" /></div>}

@@ -1,5 +1,5 @@
 import { Loader2, Monitor, Pause, Play, RotateCw, Square, Trash2 } from "lucide-react";
-import { Button, Tooltip, TooltipProvider } from "../../ds/ui.js";
+import { Button, Tooltip } from "../../ds/ui.js";
 import { IconActionButton } from "../shared/actions/icon-action-button.js";
 import { cn } from "../../lib/class-names.js";
 import { systemClock } from "../../../rules/time/clock.js";
@@ -35,7 +35,7 @@ function BrowserRow({ browser }: { browser: WorkerBrowser }) {
 
 function Browsers({ worker, wide }: { worker: SessionWorker; wide: boolean }) {
   if (worker.browsers.length === 0) return <p className="m-0 min-h-[4.5rem] flex-1 py-3 text-caption text-ui-muted">{worker.browsersNote ?? "No browser sessions open"}</p>;
-  return <TooltipProvider delayDuration={200}><ul aria-label={`${worker.label} systems`} className={cn("m-0 grid min-h-[4.5rem] flex-1 list-none content-start gap-1.5 py-3 pl-0", wide ? "grid-cols-3" : "grid-cols-2")}>{worker.browsers.map(browser => <BrowserRow key={browser.id} browser={browser} />)}</ul></TooltipProvider>;
+  return <ul aria-label={`${worker.label} systems`} className={cn("m-0 grid min-h-[4.5rem] flex-1 list-none content-start gap-1.5 py-3 pl-0", wide ? "grid-cols-3" : "grid-cols-2")}>{worker.browsers.map(browser => <BrowserRow key={browser.id} browser={browser} />)}</ul>;
 }
 
 function WorkerElapsed({ worker }: { worker: SessionWorker }) {
@@ -49,13 +49,14 @@ type WorkerCardProps = { worker: SessionWorker; countdown?: IdleSessionCountdown
 function WorkerStatus({ worker, countdown, removing, note }: { worker: SessionWorker; countdown?: IdleSessionCountdown; removing: boolean; note: string | undefined }) {
   const mark = removing ? <Loader2 aria-hidden className="size-3 animate-spin motion-reduce:animate-none" />
     : worker.state === "idle" && countdown ? <IdleRefreshRing countdown={countdown} /> : <span aria-hidden className="size-1.5 rounded-full bg-current" />;
-  return <span title={note} className={cn("inline-flex shrink-0 items-center gap-1.5 pt-0.5 text-caption", sessionStateColor(worker.state))}>{mark}{removing ? "Removing" : SESSION_STATE_LABELS[worker.state]}{note !== undefined && <span className="sr-only">. {note}</span>}</span>;
+  const status = <span tabIndex={note === undefined ? undefined : 0} className={cn("inline-flex shrink-0 items-center gap-1.5 pt-0.5 text-caption", sessionStateColor(worker.state))}>{mark}{removing ? "Removing" : SESSION_STATE_LABELS[worker.state]}{note !== undefined && <span className="sr-only">. {note}</span>}</span>;
+  return note === undefined ? status : <Tooltip content={note} variant="wrap">{status}</Tooltip>;
 }
 
 function WorkerControls({ worker, locked, onControl }: { worker: SessionWorker; locked: boolean; onControl: (id: string, control: SessionControl) => void }) {
   const icon = (label: string, control: SessionControl, Glyph: typeof Pause) => <IconActionButton tone="muted" label={label} disabled={locked} icon={<Glyph aria-hidden className="size-3.5" />} onClick={() => onControl(worker.id, control)} />;
   if (worker.state === "failed" || worker.state === "stopped") {
-    return <Button size="sm" variant="secondary" className="h-6 gap-1 px-2" disabled={locked} aria-label="Restart" title="Restart" icon={<RotateCw aria-hidden className="size-3.5" />} onClick={() => onControl(worker.id, "retry")}>Restart</Button>;
+    return <Button size="sm" variant="secondary" className="h-6 gap-1 px-2" disabled={locked} aria-label="Restart" icon={<RotateCw aria-hidden className="size-3.5" />} onClick={() => onControl(worker.id, "retry")}>Restart</Button>;
   }
   return <>{worker.state === "running" && icon("Pause", "pause", Pause)}{worker.state === "paused" && icon("Resume", "resume", Play)}
     {worker.state === "unavailable" ? null : worker.state !== "idle" ? icon("Stop", "stop", Square) : icon("Remove worker", "remove", Trash2)}</>;
@@ -68,8 +69,8 @@ export function WorkerCard({ worker, countdown, operation, disabled = false, onC
   const note = cardNote(worker);
   const wide = worker.browsers.length > MAX_SYSTEMS;
   return <article aria-label={`${worker.label} · ${worker.workflow}`} className={cn("flex shrink-0 flex-col rounded-xl border border-ui-stroke bg-[var(--ds-worker-card-bg)] px-3.5 pb-2.5 pt-3.5", wide ? "w-[32rem]" : "w-[25rem]")}>
-    <header className="flex items-start justify-between gap-3"><h3 className="m-0 min-w-0 truncate text-control font-semibold" title={worker.workflow}>{worker.workflow}</h3><WorkerStatus worker={worker} countdown={countdown} removing={removing} note={note} /></header>
-    <p className="mb-0 mt-1 truncate text-caption text-ui-secondary" title={worker.subject}>{worker.subject ?? "No run assigned"}</p>
+    <header className="flex items-start justify-between gap-3"><Tooltip content={worker.workflow} whenCut><h3 className="m-0 min-w-0 truncate text-control font-semibold">{worker.workflow}</h3></Tooltip><WorkerStatus worker={worker} countdown={countdown} removing={removing} note={note} /></header>
+    <Tooltip content={worker.subject ?? "No run assigned"} whenCut><p className="mb-0 mt-1 truncate text-caption text-ui-secondary">{worker.subject ?? "No run assigned"}</p></Tooltip>
     <Browsers worker={worker} wide={wide} />
     {!removing && <WorkerOperationNote operation={operation} />}
     <footer className="flex items-center justify-between gap-2 border-t border-ui-stroke pt-2"><WorkerElapsed worker={worker} /><span className="flex h-7 items-center gap-1">
@@ -80,7 +81,7 @@ export function WorkerCard({ worker, countdown, operation, disabled = false, onC
 
 export function StartingCard({ workflow, count }: { workflow: string; count: number }) {
   return <ul aria-label="Workers being added" className="m-0 flex shrink-0 list-none p-0"><li aria-busy className="flex w-[25rem] flex-col rounded-xl border border-ui-stroke bg-[var(--ds-worker-card-bg)] px-3.5 pb-2.5 pt-3.5">
-    <header className="flex items-start justify-between gap-3"><h3 className="m-0 min-w-0 truncate text-control font-semibold" title={workflow}>{workflow}{count > 1 && <span className="text-ui-muted"> × {count}</span>}</h3><span className={cn("inline-flex shrink-0 items-center gap-1.5 pt-0.5 text-caption", sessionStateColor("starting"))}><Loader2 aria-hidden className="size-3 animate-spin motion-reduce:animate-none" />{SESSION_STATE_LABELS.starting}</span></header>
+    <header className="flex items-start justify-between gap-3"><Tooltip content={workflow} whenCut><h3 className="m-0 min-w-0 truncate text-control font-semibold">{workflow}{count > 1 && <span className="text-ui-muted"> × {count}</span>}</h3></Tooltip><span className={cn("inline-flex shrink-0 items-center gap-1.5 pt-0.5 text-caption", sessionStateColor("starting"))}><Loader2 aria-hidden className="size-3 animate-spin motion-reduce:animate-none" />{SESSION_STATE_LABELS.starting}</span></header>
     <p className="mb-0 mt-1 truncate text-caption text-ui-secondary">No run assigned</p>
     <p className="m-0 min-h-[4.5rem] flex-1 py-3 text-caption text-ui-muted">No browser sessions open</p>
     <footer className="border-t border-ui-stroke pt-2"><span className="flex h-7" /></footer>
@@ -90,7 +91,7 @@ export function StartingCard({ workflow, count }: { workflow: string; count: num
 export function IdleRefreshRing({ countdown }: { countdown: IdleSessionCountdown }) {
   const seconds = useServedView("", () => Math.ceil(Math.max(0, countdown.dueAt - systemClock.nowMs()) / 1000));
   const label = countdown.waiting ? 'Checking the session' : `Refreshes in ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} to stay signed in`;
-  return <Tooltip side="top" content={label}>
+  return <Tooltip content={label}>
     <span role="img" aria-label={label} className="inline-flex size-4 shrink-0 text-ui-secondary">
       <svg aria-hidden viewBox="0 0 20 20" className="size-4 -rotate-90">
         <circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" opacity=".25" strokeWidth="2" />

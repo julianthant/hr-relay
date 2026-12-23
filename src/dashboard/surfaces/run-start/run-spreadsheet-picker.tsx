@@ -1,6 +1,6 @@
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronDown, Plus, Table2, X } from "lucide-react";
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuItemCopy, DropdownMenuTrigger, IconButton, SearchInput, Tooltip, TooltipProvider } from "../../ds/ui.js";
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuItemCopy, DropdownMenuTrigger, IconButton, SearchInput, Tooltip } from "../../ds/ui.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
 import { DropdownMenuGroup, DropdownMenuLabel } from "../../ds/primitives/dropdown-menu.js";
 import { DropdownMenuCheckboxItem, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "../../ds/primitives/dropdown-menu-selection.js";
@@ -45,11 +45,11 @@ export function SpreadsheetPicker({ label, options, busy, onPick }: {
       </div>
       {needle === "" && found.length > 0 && <DropdownMenuGroup><DropdownMenuLabel>Pinned</DropdownMenuLabel></DropdownMenuGroup>}
       {found.length === 0 && <p className="m-0 p-2 text-body text-ui-muted">{needle === "" ? GUIDANCE : "No spreadsheets match."}</p>}
-      {found.length > 0 && <TooltipProvider>{found.map(option => <Tooltip key={option.libraryId} content={option.name} side="left" variant="wrap"><div role="group" aria-label={option.name}>
+      {found.length > 0 && <>{found.map(option => <Tooltip key={option.libraryId} content={option.name} variant="wrap"><div role="group" aria-label={option.name}>
         <DropdownMenuItem disabled={option.disabled} onClick={() => onPick(option.libraryId)}>
           <DropdownMenuItemCopy title={option.name} description={option.description} />
         </DropdownMenuItem>
-      </div></Tooltip>)}</TooltipProvider>}
+      </div></Tooltip>)}</>}
     </DropdownMenuContent>
   </DropdownMenu>;
 }

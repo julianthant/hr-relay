@@ -1,5 +1,6 @@
 import { Pause } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
+import { Tooltip } from "./primitives-core.js";
 import { ShadcnBadge } from "./shadcn-badge.js";
 import { dsClip, dsIcon, dsRadius, dsText } from "../theme/tokens.js";
 import { DS_STATUS, dsStatusAccessibleName, type DsStatus, type DsStatusSpec } from "./status-model.js";
@@ -64,20 +65,21 @@ export function StatusPill({
   const showIcon = !hideIcon && (!spec.pillHideIcon || tones.compactAttention);
   const showAge = Boolean(age) && !AGELESS_STATUSES.includes(status);
   return (
-    <ShadcnBadge
-      title={meaning ?? spec.meaning}
-      className={cn("inline-flex w-fit shrink-0 items-center border", dsClip.token, dsRadius.sm, dsText.meta, dsText.flush, PILL_SIZE[size], tones.chip, tones.text, className)}
-    >
-      {showIcon && <Icon aria-hidden className={cn(dsIcon.sm, "shrink-0", tones.iconTone, spec.spin && "animate-spin motion-reduce:animate-none")} />}
-      <span className={cn(dsClip.text, label === undefined && spec.labelDecoration)}>
-        {label ?? spec.label}
-      </span>
-      {showAge && (
-        <span className={cn(dsText.nums, "shrink-0 opacity-80")} aria-label={`for ${age}`}>
-          · {age}
+    <Tooltip content={meaning ?? (status === "doneWarnings" ? spec.meaning : undefined)} variant="wrap">
+      <ShadcnBadge
+        className={cn("inline-flex w-fit shrink-0 items-center border", dsClip.token, dsRadius.sm, dsText.meta, dsText.flush, PILL_SIZE[size], tones.chip, tones.text, className)}
+      >
+        {showIcon && <Icon aria-hidden className={cn(dsIcon.sm, "shrink-0", tones.iconTone, spec.spin && "animate-spin motion-reduce:animate-none")} />}
+        <span className={cn(dsClip.text, label === undefined && spec.labelDecoration)}>
+          {label ?? spec.label}
         </span>
-      )}
-    </ShadcnBadge>
+        {showAge && (
+          <span className={cn(dsText.nums, "shrink-0 opacity-80")} aria-label={`for ${age}`}>
+            · {age}
+          </span>
+        )}
+      </ShadcnBadge>
+    </Tooltip>
   );
 }
 
@@ -99,7 +101,6 @@ export function StatusDot({
     <span
       role="img"
       aria-label={dsStatusAccessibleName(status)}
-      title={spec.label}
       className={cn("inline-block shrink-0 rounded-full", shape, className)}
     />
   );

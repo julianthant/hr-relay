@@ -8,7 +8,6 @@ export interface DsStep {
   state: DsStepState;
   detail?: string;
   trailing?: string;
-  trailingTitle?: string;
 }
 
 const STEP_DOT: Record<DsStepState, string> = {
@@ -34,7 +33,6 @@ function CompactSteps({ steps, label, className }: { steps: DsStep[]; label: str
     <div
       role="img"
       aria-label={`${label}: ${done} of ${steps.length} ${steps.length === 1 ? "step" : "steps"} done${current ? `, now ${current.label}` : ""}`}
-      title={steps.map((step) => step.label).join(" · ")}
       className={cn("flex min-w-0 items-center", className)}
     >
       {steps.map((step, index) => (
@@ -89,7 +87,6 @@ function FullStep({ step, last }: { step: DsStep; last: boolean }) {
         </span>
         {step.trailing !== undefined && (
           <span
-            title={step.trailingTitle}
             className={cn(dsText.meta, dsText.nums, "shrink-0 text-[color:var(--ds-fg-faint)]")}
           >
             {step.trailing}

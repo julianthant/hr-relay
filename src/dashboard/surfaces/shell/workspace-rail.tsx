@@ -3,7 +3,7 @@ import type { InboxWiring } from "../../state/inbox-wiring-adapter.js";
 import { memo, useState, type ComponentProps, type ReactNode } from "react";
 import { AppLockup } from "./app-lockup.js";
 import { PanelLeft, Settings, type LucideIcon } from "lucide-react";
-import { IconButton, Tooltip } from "../../ds/ui.js";
+import { IconButton } from "../../ds/ui.js";
 import type { NavbarData, NavbarSearchResult } from "./search/navbar-view-model.js";
 import type { PaletteAction } from "./search/search-palette-model.js";
 import { shortcutLabel, useShortcutPreferences } from "../settings/navigation/keyboard-preferences-model.js";
@@ -24,8 +24,8 @@ type WorkspaceRailProfile = Readonly<{
   onSettings: () => void; sessionControls: ReactNode;
 }>;
 
-function RailButton({ label, icon: Icon, side = "right", ...button }: { label: string; icon: LucideIcon; side?: "right" | "bottom" } & Omit<ComponentProps<typeof IconButton>, "label" | "icon">) {
-  return <Tooltip side={side} content={label}><IconButton {...button} variant="ghost" size="sm" label={label} title="" icon={<Icon aria-hidden className="size-4" />} /></Tooltip>;
+function RailButton({ label, icon: Icon, ...button }: { label: string; icon: LucideIcon } & Omit<ComponentProps<typeof IconButton>, "label" | "icon">) {
+  return <IconButton {...button} variant="ghost" size="sm" label={label} icon={<Icon aria-hidden className="size-4" />} />;
 }
 
 export const WorkspaceRail = memo(function WorkspaceRail({ rail, profile, settingsOpen, notificationScope, inbox, onOpenNotification, searchData, onSearch, onSearchAction }: {
@@ -49,7 +49,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({ rail, profile, settin
     <header className="workspace-rail-header">
       <h2><AppLockup /></h2>
       <div className="workspace-rail-actions">
-        <RailButton side={collapsed ? "right" : "bottom"} label={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)} icon={PanelLeft} />
+        <RailButton label={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)} icon={PanelLeft} />
         <NotificationsPopover state={notificationRail.state} notice={inbox.notice} openError={notificationRail.openError}
           view={{ open, onOpenChange: notificationRail.changeOpen, show, onShow: setShow }}
           actions={{ onReadAll: notificationRail.onReadAll, onClear: notificationRail.onClear, onClearAll: () => notificationRail.onClearAll(show), onOpen: notificationRail.onOpenItem,

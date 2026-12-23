@@ -1,9 +1,6 @@
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, ArrowUpRight, ChevronDown, ChevronRight } from "lucide-react";
-import {
-  Button, ChoicePicker, DateInput, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger, EmptyState,
-  FailureNotice, IconButton, KeyValueList, Popover, PopoverContent, PopoverTrigger, Spinner, StatusDot,
-} from "../../../ds/ui.js";
+import { Button, ChoicePicker, DateInput, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger, EmptyState, FailureNotice, IconButton, KeyValueList, Popover, PopoverContent, PopoverTrigger, Spinner, StatusDot, Tooltip } from "../../../ds/ui.js";
 import { dsFocus, dsIcon } from "../../../ds/theme/tokens.js";
 import { DAILY_RECORD_RESULT_LABELS, DailyRecordSchema, DAILY_RECORDS_PAGE_SIZE, type DailyRecord } from "../../../../models/dashboard/daily-records.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/queue-fields.js";
@@ -74,12 +71,12 @@ function ExportChoices({ model }: { model: DailyRecordsViewModel }) {
 function RecordExport({ model }: { model: DailyRecordsViewModel }) {
   const { snapshot: { exporting }, readOnly } = model;
   return <DropdownMenu>
-    <span className="inline-flex" title={readOnly === READ_ONLY_REASONS.sample ? undefined : readOnly}>
+    <Tooltip content={readOnly === READ_ONLY_REASONS.sample ? undefined : readOnly} variant="wrap"><span className="inline-flex">
       <DropdownMenuTrigger asChild>
         <Button className="ds-menu-trigger" disabled={exporting || readOnly !== undefined}
           iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button>
       </DropdownMenuTrigger>
-    </span>
+    </span></Tooltip>
     <DropdownMenuContent align="end" aria-label="Export records" className="min-w-[220px]"><ExportChoices model={model} /></DropdownMenuContent>
   </DropdownMenu>;
 }

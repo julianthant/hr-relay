@@ -38,7 +38,7 @@ export function DashboardApp({ workflowComposition = productWorkflowComposition,
         className="flex h-screen min-h-[var(--ds-h-desktop-min)] min-w-[var(--ds-w-desktop-min)] flex-col overflow-hidden bg-[color:var(--ds-surface-page)] text-[color:var(--ds-fg)]"
       >
         <AccountPorts owner={session.owner}>
-          <TooltipProvider delayDuration={200}>
+          <TooltipProvider>
             <ToastProvider>
               <DashboardScreen session={session} navigation={navigation} preferences={preferences} workflowComposition={workflowComposition}
                 appearance={{ theme, onToggleTheme: toggleTheme }} queueView={queueView} />

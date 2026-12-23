@@ -113,7 +113,7 @@ it("recovers through Continue after an initial read failure without restarting a
     await act(async () => { await port.signIn({ usePlan: true }); });
     assert.equal(starts, 1);
     await act(async () => { completion.resolve({ state: "completed", attemptId: started.attemptId, account }); });
-    assert.match(host.innerHTML, /title="Exact held operator exact@example\.com"/u);
+    assert.match(host.innerHTML, /data-hover-label="exact@example\.com"/u);
     assert.equal(host.textContent?.includes(message), false); assert.equal(reads, 3); assert.equal(starts, 1);
   } finally { port.dispose(); }
 });
@@ -219,13 +219,13 @@ describe("ChatGPT card states", () => {
   const connected = { state: "connected", name: "N".repeat(80), email: `${"e".repeat(80)}@example.com`, planUsage: "enabled" } as const;
   it("shows a long email in one line that cuts, with the full name and email in its title", () => {
     const html = renderToStaticMarkup(createElement(ChatGptAccountSettings, { port: controlledPort(connected) }));
-    assert.ok(html.includes(`class="min-w-0 truncate" title="${connected.name} ${connected.email}">${connected.email}<`));
+    assert.ok(html.includes(`data-hover-label="${connected.email}" class="min-w-0 truncate">${connected.email}<`));
     assert.match(html, /min-w-0 max-w-full items-center/u);
   });
 
   it("shows the name when the email is missing", () => {
     const html = renderToStaticMarkup(createElement(ChatGptAccountSettings, { port: controlledPort({ ...connected, name: "J", email: "" }) }));
-    assert.match(html, /class="min-w-0 truncate" title="J">J</u);
+    assert.match(html, /data-hover-label="J" class="min-w-0 truncate">J</u);
   });
 
   it("uses the disconnect sentence in the card for a failed disconnect and keeps Disconnect as the retry", async () => {
@@ -303,7 +303,7 @@ describe("Assistant connection row", () => {
 
   it("shows Subscription with the missing key file in its title instead of offering a choice", async () => {
     const mounted = await mountAccess({ mode: "subscription", apiKeyAvailable: false }, () => Promise.resolve());
-    assert.equal(mounted.querySelector('[title="No usable API key file."]')?.textContent, "Subscription");
+    assert.equal(mounted.querySelector('[data-hover-label="No usable API key file."]')?.textContent, "Subscription");
     assert.equal(mounted.querySelectorAll('input[type="radio"]').length, 0);
   });
 

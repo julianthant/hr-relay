@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { RerunValuesSnapshot } from "../../../models/dashboard/rerun-values.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
-import { Badge, Switch } from "../../ds/ui.js";
+import { Badge, Switch, Tooltip } from "../../ds/ui.js";
 import type * as launchDraft from "./run-launch-draft-model.js";
 import * as launchRows from "./run-launch-draft-rows.js";
 import { StepOmissionFactsForm } from "./run-start-kit.js";
@@ -76,7 +76,7 @@ function stepNote(row: StepRow, { included, retained, omittedNote, oneSubjectOnl
 function rowDescription(row: StepRow, note: string | undefined): ReactNode {
   const reason = row.lockReason === undefined ? undefined : LOCK_REASON[row.lockReason];
   if (reason === undefined || note !== row.note) return note;
-  return <span title={reason}>{note}<span className="sr-only">: {reason}</span></span>;
+  return <Tooltip content={reason} variant="wrap"><span>{note}<span className="sr-only">: {reason}</span></span></Tooltip>;
 }
 
 function rowSwitchDisabled(row: StepRow, facts: RowFacts, { view, sending }: StepsScope): boolean {

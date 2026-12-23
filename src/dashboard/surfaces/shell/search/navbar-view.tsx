@@ -10,7 +10,7 @@ import type { NavbarData, NavbarSearchResult } from "./navbar-view-model.js";
 import { SearchPalette } from "./search-palette.js";
 import type { PaletteAction, PaletteWorkflow } from "./search-palette-model.js";
 
-const iconButton = cn("inline-flex size-7.5 shrink-0 items-center justify-center rounded-md text-ui-secondary hover:bg-ui-hover hover:text-ui-primary disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent", dsFocus);
+const iconButton = cn("inline-flex size-7.5 shrink-0 items-center justify-center rounded-md text-ui-secondary hover:bg-ui-hover hover:text-ui-primary disabled:opacity-40 disabled:hover:bg-transparent", dsFocus);
 
 export function RailSearch({ data, workflows, startKey, onAction, onWorkflow, onResult }: {
   data: NavbarData; workflows: readonly PaletteWorkflow[]; startKey?: string;

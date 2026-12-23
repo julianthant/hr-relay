@@ -1,16 +1,71 @@
 import {
+  createContext,
   forwardRef,
+  useContext,
+  useRef,
   type AnchorHTMLAttributes,
   type ButtonHTMLAttributes,
   type ReactNode,
 } from "react";
+import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import { Root as RadixVisuallyHidden } from "@radix-ui/react-visually-hidden";
 import { type VariantProps } from "class-variance-authority";
 import { Loader2 } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
 import { ShadcnButton } from "./shadcn-button.js";
 import { buttonVariants, iconButtonVariants } from "./primitives-button-variants.js";
-import { dsIcon } from "../theme/tokens.js";
+import { dsIcon, dsLayer } from "../theme/tokens.js";
+import { isCutOff, useTooltipOpen } from "./overlay-model.js";
+
+const InTooltipProvider = createContext(false);
+
+export function TooltipProvider({ children }: { children?: ReactNode }) {
+  if (useContext(InTooltipProvider)) return <>{children}</>;
+  return (
+    <InTooltipProvider.Provider value>
+      <TooltipPrimitive.Provider delayDuration={500} skipDelayDuration={300}>{children}</TooltipPrimitive.Provider>
+    </InTooltipProvider.Provider>
+  );
+}
+
+export function Tooltip({ content, side = "bottom", align, collisionBoundary, open, whenCut = false, shortcut, variant, children }: {
+  content?: ReactNode;
+  variant?: "card" | "wrap";
+  shortcut?: ReactNode;
+  side?: "bottom" | "right";
+  align?: "start" | "center" | "end";
+  collisionBoundary?: Element | null;
+  open?: boolean;
+  whenCut?: boolean;
+  children: ReactNode;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [shown, setShown] = useTooltipOpen();
+  const empty = content === undefined || content === "";
+  return (
+    <TooltipProvider>
+      <TooltipPrimitive.Root open={!empty && (open ?? shown)} onOpenChange={next => setShown(next && (!whenCut || isCutOff(trigger.current)))}>
+        <TooltipPrimitive.Trigger ref={trigger} asChild data-hover-label={typeof content === "string" && !empty ? content : undefined}
+          onFocus={event => { if (!event.target.matches(":focus-visible")) event.preventDefault(); }}>
+          {children}
+        </TooltipPrimitive.Trigger>
+        <TooltipPrimitive.Portal>
+          <TooltipPrimitive.Content
+            side={side}
+            {...(align === undefined ? {} : { align })}
+            sideOffset={8}
+            collisionBoundary={collisionBoundary}
+            collisionPadding={8}
+            hideWhenDetached={open === true}
+            className={cn("ds-tooltip", variant === "card" && "ds-tooltip--card", variant === "wrap" && "ds-tooltip--wrap", dsLayer.tooltip)}
+          >
+            {content}{shortcut && <kbd className="ds-tooltip-key">{shortcut}</kbd>}
+          </TooltipPrimitive.Content>
+        </TooltipPrimitive.Portal>
+      </TooltipPrimitive.Root>
+    </TooltipProvider>
+  );
+}
 
 export type DsButtonVariant = NonNullable<
   VariantProps<typeof buttonVariants>["variant"]
@@ -93,12 +148,12 @@ export const IconButton = forwardRef<HTMLButtonElement, DsIconButtonProps>(
     { className, variant, size, label, icon, loading, disabled, title, ...props },
     ref,
   ) {
-    return (
+    const hint = title ?? label;
+    const button = (
       <ShadcnButton
         ref={ref}
         type={props.type ?? "button"}
         aria-label={label}
-        title={title ?? label}
         aria-busy={loading || undefined}
         disabled={disabled ?? loading}
         className={cn(iconButtonVariants({ variant, size }), className)}
@@ -111,6 +166,7 @@ export const IconButton = forwardRef<HTMLButtonElement, DsIconButtonProps>(
         )}
       </ShadcnButton>
     );
+    return hint === "" ? button : <Tooltip content={hint}>{button}</Tooltip>;
   },
 );
 

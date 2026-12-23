@@ -106,10 +106,10 @@ export function SyncStatus({ sheet }: { sheet: Sheet }) {
   const failed = sync.lastResult === 'failed', never = sync.lastFinishedAt === undefined;
   const text = never ? 'Not synced yet' : failed ? 'Sync failed' : `Synced ${stamp(sync.lastFinishedAt!)}`;
   const status = never ? 'never' : failed ? 'failed' : 'ok';
-  const line = <span data-sync={status} title={status === 'ok' ? text : undefined} tabIndex={failed ? 0 : undefined}
+  const line = <span data-sync={status} tabIndex={failed ? 0 : undefined}
     role={failed ? 'status' : undefined} aria-label={failed ? text : undefined} className={`inline-flex min-w-0 max-w-full items-center gap-1.5 ${failed ? `text-ui-danger ${dsRadius.xs} ${dsFocus}` : ''}`}>
     <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${failed ? 'bg-ui-danger' : never ? 'bg-ui-stroke' : 'bg-ui-positive'}`} /><span className="truncate">{text}</span></span>;
-  return failed ? <Tooltip content={`${syncFailureWhy(sheet)} (${stamp(sync.lastFinishedAt!)})`}>{line}</Tooltip> : line;
+  return failed ? <Tooltip content={`${syncFailureWhy(sheet)} (${stamp(sync.lastFinishedAt!)})`}>{line}</Tooltip> : <Tooltip content={text} whenCut>{line}</Tooltip>;
 }
 
 export type MenuAction = 'pin' | 'sync' | 'link' | 'clone' | 'rename' | 'delete';

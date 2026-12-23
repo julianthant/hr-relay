@@ -53,3 +53,21 @@ export function protectNestedPopupEscape(event: KeyboardEvent): void {
   const dialog = event.target instanceof Element ? event.target.closest('[role="dialog"]') : null;
   if (dialog?.querySelector('[data-slot="dropdown-menu-content"][data-open], [data-slot="dropdown-menu-sub-content"][data-open], [data-slot="select-content"][data-open]')) event.preventDefault();
 }
+
+export function useTooltipOpen(): readonly [boolean, (open: boolean) => void] {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    window.addEventListener("keydown", close, true);
+    return () => window.removeEventListener("keydown", close, true);
+  }, [open]);
+  return [open, setOpen];
+}
+
+export function isCutOff(element: Element | null): boolean {
+  if (element === null) return false;
+  return [element, ...element.querySelectorAll("*")].some(part => part.clientWidth > 1
+    && getComputedStyle(part).overflowX !== "visible"
+    && (part.scrollWidth > part.clientWidth || part.scrollHeight > part.clientHeight + 1));
+}
