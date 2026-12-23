@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { testWorkerLifetime } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { requestOathResolution, staleOathResolutionDescriptor } from "../../support/helpers/backend/oath-signature-recovery.js";
 import { afterEach, expect, it, vi } from "vitest";
 import * as buildId from "../../../src/backend/runtime/build-id.js";
@@ -352,11 +354,27 @@ it("changes nothing when an answer is repeated or arrives after Saved settled", 
   }
 });
 
-async function markFailedAfterUpdate(f: OathRun) {
+function markFailedAfterUpdate(f: OathRun) {
+  const { authority } = f.database;
+  const original = authority.writeIntents.get(parkedSave(f).writeIntentId);
+  const attempts = authority.writeAttempts.listByIntent(parkedSave(f).writeIntentId);
+  if (original?.status !== "parked") throw new Error("Expected a parked signer Save intent");
   expect(answerSave(f, "fail-read-back").state).toBe("applied");
-  await finishAnswer(f);
-  expect(f.database.authority.runs.get(f.runId)?.lifecycle).toMatchObject({ state: "terminal", outcome: "failed" });
-  expect(f.database.authority.writeIntents.get(parkedSave(f).writeIntentId)?.status).toBe("parked");
+  const queued = authority.runs.get(f.runId);
+  expect(queued?.lifecycle.state).toBe("queued");
+  const active = authority.runtimeConfig.get();
+  if (active === undefined) throw new Error("Expected an active runtime configuration");
+  const { generation, settingsRevision, settingsFingerprint, configFingerprint } = active;
+  expect(f.execution.lifecycle.claimNext({ commandId: randomUUID(), workflow: "oath-signature",
+    workerId: testWorkerLifetime(f.database, "oath-signature", 1).workerId,
+    runtimeConfig: { generation, settingsRevision, settingsFingerprint, configFingerprint } }))
+    .toEqual({ state: "refused", refusal: { reason: "none-eligible", cancellationSettled: true } });
+  expect(authority.runs.get(f.runId)?.lifecycle).toMatchObject({ state: "terminal", outcome: "failed" });
+  expect(authority.failures.listByRun(f.runId).map(failure => failure.code)).toContain("RUN_READ_BACK_FAILED");
+  expect(authority.writeIntents.get(original.writeIntentId)).toMatchObject({
+    status: "parked", generation: original.generation, currentAttemptId: original.currentAttemptId, bindingProofDigest: original.bindingProofDigest,
+  });
+  expect(authority.writeAttempts.listByIntent(original.writeIntentId)).toEqual(attempts);
 }
 
 it("keeps a Save from an earlier Relay build parked under Saved and lets Mark as failed end the run", async () => {
@@ -367,7 +385,7 @@ it("keeps a Save from an earlier Relay build parked under Saved and lets Mark as
   try {
     await finishAnswer(f);
     expectStillParked(f, "Saved cannot confirm a write parked by an earlier Relay build.");
-    await markFailedAfterUpdate(f);
+    markFailedAfterUpdate(f);
   } finally {
     updatedBuild.mockRestore();
   }
@@ -379,7 +397,7 @@ it("ends the run when Mark as failed is the first answer after a Relay update", 
   const before = f.events.length;
   const updatedBuild = vi.spyOn(buildId, "currentBuildId").mockReturnValue(FingerprintSchema.parse("b".repeat(64)));
   try {
-    await markFailedAfterUpdate(f);
+    markFailedAfterUpdate(f);
   } finally {
     updatedBuild.mockRestore();
   }
