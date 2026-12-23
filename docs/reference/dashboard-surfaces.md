@@ -733,7 +733,15 @@ with plan-use state separate from identity. An expired session reads `Session ex
 which signs the expired account out and then starts sign-in. Where the runtime refuses renewal (staging
 and development copies) it offers Disconnect instead, and the question says that this copy can't renew
 the session. A copy also shows the Connection row. Choosing Subscription there toasts that it lasts until
-Relay restarts. A failed check reads `ChatGPT unavailable` with Retry; unknown unavailable state never implies stored credentials. OCR diagnostics
+Relay restarts. Choosing API key replaces the ChatGPT row with an API key row. Without a key it has a private field and Save,
+and the connection switches when the key is saved. The field empties on Save and Relay never shows the key again: a saved key reads
+`Saved` with Replace and Remove. Remove asks once and returns to Subscription. A refused key reads `This key did not work`
+in small neutral text with a thin icon. When Relay cannot use the key file or its folder, the row says so with
+Remove only; if that fails, it says to delete the key in the API key file or check its folder. On Subscription a line under
+Connection names the problem without the instruction. A failure message leaves when the operator types.
+Text with white space inside is refused in the browser and not sent.
+Focus returns to the field, Replace, Remove or the chosen connection after each action, unless the operator clicked elsewhere.
+A failed check reads `ChatGPT unavailable` with Retry; unknown unavailable state never implies stored credentials. OCR diagnostics
 live in Preflight, outside the account panel. Sign-out requires acknowledgment. Usage links to
 `https://chatgpt.com/settings/usage`. OAuth, consent, eligibility, usage limits, and secure token
 persistence require the backend account adapter. A displayed preview identity never proves plan access.
