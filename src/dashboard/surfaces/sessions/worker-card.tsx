@@ -51,8 +51,10 @@ type WorkerCardProps = { worker: SessionWorker; countdown?: IdleSessionCountdown
 function WorkerStatus({ worker, countdown, removing, note }: { worker: SessionWorker; countdown?: IdleSessionCountdown; removing: boolean; note: string | undefined }) {
   const mark = removing ? <Loader2 aria-hidden className="size-3 animate-spin motion-reduce:animate-none" />
     : worker.state === "idle" && countdown ? <IdleRefreshRing countdown={countdown} /> : <span aria-hidden className="size-1.5 rounded-full bg-current" />;
-  const status = <span tabIndex={note === undefined ? undefined : 0} className={cn("inline-flex shrink-0 items-center gap-1.5 pt-0.5 text-caption", sessionStateColor(worker.state))}>
-    {mark}{removing ? "Removing" : SESSION_STATE_LABELS[worker.state]}{note !== undefined && <span className="sr-only">. {note}</span>}</span>;
+  const word = removing ? "Removing" : SESSION_STATE_LABELS[worker.state];
+  const status = <span {...(note === undefined ? {} : { tabIndex: 0, role: "group", "aria-label": `${word}. ${note}` })}
+    className={cn("inline-flex shrink-0 items-center gap-1.5 pt-0.5 text-caption", sessionStateColor(worker.state))}>
+    {mark}{word}</span>;
   return note === undefined ? status : <Tooltip content={note} variant="wrap">{status}</Tooltip>;
 }
 

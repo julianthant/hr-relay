@@ -87,7 +87,8 @@ export function LockedValue({
   className?: string;
 }) {
   const locked = (
-    <span tabIndex={reason === undefined ? undefined : 0} className={cn("flex min-w-0 items-start gap-[var(--ds-space-tight)]", className)}>
+    <span {...(reason === undefined ? {} : { tabIndex: 0, role: "group", "aria-label": reason })}
+      className={cn("flex min-w-0 items-start gap-[var(--ds-space-tight)]", className)}>
       <Lock aria-hidden className={cn(dsIcon.sm, "mt-[var(--ds-space-hair)] shrink-0 text-[color:var(--ds-fg-muted)]")} />
       <span
         className={cn(
