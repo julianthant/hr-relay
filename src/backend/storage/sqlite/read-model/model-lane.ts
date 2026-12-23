@@ -8,12 +8,27 @@ import { createModelReplica } from "./model-replica.js";
 import type { NotificationView, QueueView } from "./model-views.js";
 import { retainRunView } from "./run-views.js";
 
-const ModelLaneMessageSchema = z.union([RequestSchema, ModelRequestSchema]);
+const ModelLaneMessageSchema = z.union([RequestSchema, ModelRequestSchema, z.strictObject({ kind: z.literal("model-warm") })]);
 
-export function parseModelLaneMessage(message: unknown): Readonly<{ kind: "close" }> | ModelRequest {
+export function parseModelLaneMessage(message: unknown): Readonly<{ kind: "close" }> | Readonly<{ kind: "model-warm" }> | ModelRequest {
   const request = ModelLaneMessageSchema.parse(message);
   if (request.kind === "read" || request.kind === "cancel" || request.kind === "checkpoint") throw new Error("read-model-request-unexpected");
   return request;
+}
+
+function takeModelRequest(request: ModelRequest | Readonly<{ kind: "model-warm" }>, lane: {
+  runs: ReturnType<typeof retainRunView>;
+  queue: ReturnType<typeof deferredQueue>;
+  model: ReturnType<typeof createModelReplica>;
+  schedule: () => void;
+}) {
+  if (request.kind === "model-warm") {
+    lane.runs.warm();
+    return;
+  }
+  lane.queue.open(request);
+  lane.model.request(request);
+  if (request.kind !== "model-touch") lane.schedule();
 }
 
 export function provedModelStep(input: { readonly withProvedSource: <Result>(read: () => Result) => Result; readonly step: () => boolean;
@@ -60,10 +75,7 @@ export async function runModelLane(port: MessagePort, input: unknown, notificati
   const model = createModelReplica({ closing: () => modelCloseRequested(activity),
     activity: phase => noteLaneActivity(activity, `read model ${phase}`), runView: runs.view, database: native, history, notifications,
     queueView: queue.view, emit: frame => { outbox.push(frame); } });
-  const sendFrame = (frame: ModelFrame) => {
-    port.postMessage({ kind: "model", frame } satisfies LaneReply);
-    if (frame.state === "live") runs.warm();
-  };
+  const sendFrame = (frame: ModelFrame) => port.postMessage({ kind: "model", frame } satisfies LaneReply);
   const reading = laneGate.readingAt(laneGate.laneIndex("model"));
   let work: NodeJS.Immediate | undefined, closed = false, waiting = false;
   const leave = () => { Atomics.store(gate, reading, 0); Atomics.notify(gate, reading); };
@@ -95,9 +107,7 @@ export async function runModelLane(port: MessagePort, input: unknown, notificati
       noteLaneActivity(activity, "closed");
       return;
     }
-    queue.open(request);
-    model.request(request);
-    if (request.kind !== "model-touch") schedule();
+    takeModelRequest(request, { runs, queue, model, schedule });
   });
   port.postMessage({ kind: "ready" } satisfies LaneReply);
   schedule();

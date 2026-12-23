@@ -3,6 +3,10 @@ import { createReadModel } from "./read-model.js";
 import type { ModelFrame } from "./model-protocol.js";
 import { refusalCauseOf } from "./refusal-cause.js";
 
+export interface RunViewWarmer {
+  readonly warmRunViews: () => void;
+}
+
 export function createModelConnection() {
   let worker: Worker | undefined;
   const { readModel, publish, reopen, tick } = createReadModel(request => worker?.postMessage(request));
@@ -18,6 +22,7 @@ export function createModelConnection() {
       publish(state === "degraded" ? { state, cause: refusalCauseOf(failure) } : { state });
     },
     tick,
+    warmRunViews: () => { worker?.postMessage({ kind: "model-warm" }); },
     publish(frame: ModelFrame) { publish(frame); },
   };
 }

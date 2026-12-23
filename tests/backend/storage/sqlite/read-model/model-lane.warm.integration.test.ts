@@ -49,13 +49,21 @@ async function startLane(load: () => Promise<Factory>, order: string[]) {
 
 const views = (frames: readonly ModelFrame[]) => frames.flatMap(frame => frame.state === "live" ? frame.views : []);
 
-it("imports the run renderer once, after the first live frame, with no run open", async () => {
+async function live(order: readonly string[]) {
+  await vi.waitFor(() => expect(order).toContain("live"));
+}
+
+it("imports the run renderer once, on the warm message, with no run open", async () => {
   const order: string[] = [];
   const load = vi.fn(async () => {
     order.push("import");
     return factory;
   });
   const { database, port1 } = await startLane(load, order);
+  await live(order);
+  expect(load).not.toHaveBeenCalled();
+  port1.postMessage({ kind: "model-warm" });
+  port1.postMessage({ kind: "model-warm" });
   await vi.waitFor(() => expect(order).toEqual(["live", "import"]));
   database.authority.runs.enqueue(runRecordOf({ seed: 1 }));
   port1.postMessage({ kind: "model-tick", request: 1 });
@@ -63,16 +71,25 @@ it("imports the run renderer once, after the first live frame, with no run open"
   expect(load).toHaveBeenCalledTimes(1);
 });
 
-it("shares the import in flight with a run open and serves it", async () => {
+const warm = { kind: "model-warm" };
+const open = { kind: "model-open", key, request: 1 };
+
+it.each([
+  { label: "the warm message first", messages: [warm, open] },
+  { label: "a run open first", messages: [open, warm] },
+])("shares one import with $label and serves the open", async ({ messages }) => {
   const pending = Promise.withResolvers<Factory>();
   const load = vi.fn(() => pending.promise);
-  const { port1, port2, frames } = await startLane(load, []);
-  await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1));
-  const received = once(port2, "message");
-  port1.postMessage({ kind: "model-open", key, request: 1 });
-  await received;
-  await nextTurn();
-  expect(views(frames)).toEqual([]);
+  const order: string[] = [];
+  const { port1, port2, frames } = await startLane(load, order);
+  await live(order);
+  for (const message of messages) {
+    const received = once(port2, "message");
+    port1.postMessage(message);
+    await received;
+    await nextTurn();
+  }
+  expect(views(frames).map(view => view.key)).not.toContain(key);
   expect(load).toHaveBeenCalledTimes(1);
   pending.resolve(factory);
   await vi.waitFor(() => expect(views(frames)).toContainEqual(expect.objectContaining({ key, body: '{"served":true}' })));
@@ -84,6 +101,8 @@ it("changes nothing on a failed early import until a run is opened, then reports
   const load = vi.fn(async (): Promise<Factory> => { throw cause; });
   const order: string[] = [];
   const { database, port1, frames } = await startLane(load, order);
+  await live(order);
+  port1.postMessage({ kind: "model-warm" });
   await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1));
   await nextTurn();
   database.authority.runs.enqueue(runRecordOf({ seed: 1 }));
@@ -92,6 +111,7 @@ it("changes nothing on a failed early import until a run is opened, then reports
   expect(views(frames).map(view => view.key)).toContain("lifecycle");
   port1.postMessage({ kind: "model-open", key, request: 2 });
   await vi.waitFor(() => expect(order).toEqual(["live", "live", "rebuilding", "degraded"]));
-  expect(frames.at(-1)).toMatchObject({ cause: { detail: expect.stringContaining("caused by TypeError ERR_FIXTURE_IMPORT") } });
+  const last = frames.at(-1);
+  expect(last?.state === "degraded" ? last.cause?.detail : undefined).toContain("caused by TypeError ERR_FIXTURE_IMPORT");
   expect(load).toHaveBeenCalledTimes(1);
 });
