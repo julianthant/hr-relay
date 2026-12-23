@@ -392,6 +392,24 @@ it("keeps a Save from an earlier Relay build parked under Saved and lets Mark as
   expect(f.events.slice(before)).toEqual([]);
 });
 
+it("does not recommend Saved when Not saved is refused for a Save from an earlier Relay build", async () => {
+  const f = await world.run({ failSave: "after" });
+  const intent = parkedSave(f);
+  const before = f.events.length;
+  const updatedBuild = vi.spyOn(buildId, "currentBuildId").mockReturnValue(FingerprintSchema.parse("b".repeat(64)));
+  try {
+    const result = answerSave(f, "resolve-write-absent");
+    if (result.state !== "rejected") throw new Error("Oath absence resolution must be rejected");
+    expect(result.code).toBe("policy-refused");
+    expect(result.message).toBe("An empty Oath Signature row cannot prove that a previous Save failed. The write remains parked. "
+      + "Check UCPath, then choose Mark as failed.");
+  } finally {
+    updatedBuild.mockRestore();
+  }
+  expect(f.events.slice(before)).toEqual([]);
+  expect(f.database.authority.writeIntents.get(intent.writeIntentId)).toEqual(intent);
+});
+
 it("ends the run when Mark as failed is the first answer after a Relay update", async () => {
   const f = await world.run({ failSave: "after" });
   const before = f.events.length;
