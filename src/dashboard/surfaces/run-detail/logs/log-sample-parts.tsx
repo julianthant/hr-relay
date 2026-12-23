@@ -48,8 +48,11 @@ export function RunFeedback({ command, replay, state, snapshot }: {
   command?: Pick<NonNullable<RunResource["command"]>, "state" | "feedback">; replay?: RunResource["replay"];
   state: RunResource["state"]; snapshot?: Pick<NonNullable<RunResource["snapshot"]>, "unavailableEvidence">;
 }) {
-  if (command) return <><Badge tone="neutral" className={WRAPPED}>{command.state === "pending" ? "Pending" : command.feedback}</Badge>{replay && <Button size="sm" onClick={replay}>Replay exact decision</Button>}</>;
-  if (state === "failed" && snapshot !== undefined) return <Badge role="alert" tone="warning">Couldn't refresh logs</Badge>;
+  const refreshFailed = state === "failed" && snapshot !== undefined && <Badge role="alert" tone="warning">Couldn't refresh logs</Badge>;
+  if (command) return <>{refreshFailed}
+    <Badge tone="neutral" className={WRAPPED}>{command.state === "pending" ? "Pending" : command.feedback}</Badge>
+    {replay && <Button size="sm" onClick={replay}>Replay exact decision</Button>}</>;
+  if (refreshFailed) return refreshFailed;
   if (state === "loading" && snapshot) return <Badge tone="neutral">Refreshing</Badge>;
   return <>{snapshot?.unavailableEvidence.map(message => <Badge key={message} tone="neutral" className={WRAPPED}>{message}</Badge>)}</>;
 }
