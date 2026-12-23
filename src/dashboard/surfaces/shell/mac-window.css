@@ -1,6 +1,6 @@
 [data-mac-window] { --window-row: 46px; --window-lights: env(titlebar-area-x, 0px); }
 [data-mac-window] body::before { content: ""; position: fixed; inset: 0 0 auto; height: var(--window-row); pointer-events: none; -webkit-app-region: drag; }
-[data-mac-window] :is(button, a, input, select, textarea, [role="button"]), [data-mac-window] body > :not(#root), [data-mac-window] body > :not(#root) * { -webkit-app-region: no-drag; }
+[data-mac-window] :is(button, a, [role="button"]), [data-mac-window] body > :not(#root), [data-mac-window] body > :not(#root) * { -webkit-app-region: no-drag; }
 
 .window-row { position: absolute; inset: 0 0 auto; z-index: var(--ds-layer-rail); display: flex; height: var(--window-row); background: var(--ds-surface-1); color: var(--ui-primary); user-select: none; -webkit-app-region: drag; }
 .window-row-rail { box-sizing: border-box; display: flex; width: calc(var(--shell-rail-width) - 1px); flex-shrink: 0; align-items: center; padding: 0 8px 0 max(10px, var(--window-lights)); }
