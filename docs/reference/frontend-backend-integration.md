@@ -659,7 +659,8 @@ Snapshot/status reads remain the inbox authority. Read state does not resolve ur
 Keep loaded rows during reconnect and show connection authority separately. A new day/request
 cannot paint the previous request's result. Detail refresh follows the selected run's revision,
 not a remembered timestamp. `state/served-clock.ts` derives elapsed time from the server instant
-and monotonic browser time. Terminal durations stop at `endedAt`; missing timing remains explicit.
+and monotonic browser time, once a second or once a minute while the window is hidden. A pending
+pause, update or recovery is read every second in a visible window and at once on return. Terminal durations stop at `endedAt`; missing timing remains explicit.
 
 ## Acceptance
 
