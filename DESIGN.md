@@ -633,10 +633,13 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
 - Analytics refresh keeps the active refusal or the loaded Runs and Logs controls mounted during a same-authority reset. Actions that depend on the old result stay blocked until the current read settles.
 - The bell carries one blue dot while something is unread, and no number. It opens Notifications in its
   own popover and leaves the workflow rail in place. Storage
-  notices keep their details in Notifications. Items of the same kind and subject fold into one with a count
-  and the latest time. Every item names its workflow and run and shows a relative time. The unread dot
-  stands before the title and the count beside it; the read toggle and Clear take the time's place on
-  hover and focus.
+  notices keep their details in Notifications. A row says what happened on its first line, with a short time at
+  the right, and names who and where on the second. It has no icon, dot or colour: unread is a heavier
+  first line. The same event on one day is one row that names up to three people, or two and how many
+  more. A row with several people opens in place, and each person links to their own run. Read and
+  unread, live and dry run, and runs whose mode is unknown never share a row. Unclear saves, reviews
+  and sign-in stand first under Needs you. An unknown kind keeps its own title. Erase, a small bin,
+  takes the time's place on hover and focus and erases exactly the people the row shows.
 
 ### Motion
 

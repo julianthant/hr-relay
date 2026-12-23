@@ -532,9 +532,11 @@ completion time and receipt.
 ## Notifications
 
 The bell names loading, unavailable, or unread count and opens the inbox popover. A blue dot on it means something is unread.
-The inbox has All/Unread tabs, Mark all read, Clear all, individual read/unread controls, and exact destination actions.
-A row leads with the person or run (else the notice title) beside a status icon, with workflow and reason under it, and the age. Ages use whole elapsed days starting at 24 hours.
-The read/unread control and Clear, where a row can be cleared, take the place of the age on hover or focus. A cleared notice stays
+The inbox has All/Unread tabs, Mark all read, Clear all, Erase on each row, and exact destination actions.
+A row leads with what happened and a short age, with the people and their workflow under it. An unknown kind leads with its own title. Ages use whole elapsed days starting at 24 hours.
+Run events share a row when their kind, text, read state, day and mode match. The mode comes from the queue rows of the days opened in the session; a run whose mode is not known keeps its own row.
+A row with several people opens in place and lists each one with their own run and Erase. Up and Down move between rows and people, Right opens a row and Left closes it. Opening a run marks its notice read; opening the list does not.
+Erase, where a row can be cleared, takes the place of the age on hover or focus. It sends one command with the notices and revisions the row shows, so one that arrives later stays. An erased notice stays
 cleared after a reload until it repeats. Clearing a notice never changes its run, gate, write or storage state. Clear all skips notices
 still waiting on the operator. An unsettled recovery-command notice and read-only archive notices have no Clear.
 No notifications and no unread notifications are separate empty states.

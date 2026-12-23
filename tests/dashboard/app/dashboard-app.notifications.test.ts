@@ -20,7 +20,7 @@ import { CommandResultSchema, NotificationCommandRequestSchema, RunCommandReques
 import { CrossDateSearchPageSchema, type CrossDateSearchQueryInput } from "../../../src/models/dashboard/search.js";
 import { zeroMatchSearchPage } from "../../support/helpers/dashboard/search-page-fixtures.js";
 import { notificationTargetUnavailable } from "../../../src/dashboard/app/navigation/run-navigation.js";
-import { notificationMounts, rowAction } from "../../support/helpers/dashboard/notification-mounts.js";
+import { notificationMounts } from "../../support/helpers/dashboard/notification-mounts.js";
 
 let root: Root | undefined;
 function createHost() {
@@ -278,6 +278,7 @@ it("mounts served inbox controls and reports only the served search authority to
     const path = new URL(url).pathname;
     if (path === "/api/v1/notifications") return Response.json(rows);
     if (path.endsWith("/target")) return Response.json({ kind: "storage" });
+    if (path.endsWith("/collection")) return Response.json({ actorId: rows[0].actorId, members: [{ notificationId: "00000000-0000-4000-8000-000000000111", expectedVersion: 1 }], matchingCount: 1 });
     if (path === "/api/v1/commands") {
       const body = init?.body; if (typeof body !== "string") throw new Error("command body must be JSON text");
       const command = NotificationCommandRequestSchema.parse(JSON.parse(body)); writes.push(command);
@@ -297,8 +298,8 @@ it("mounts served inbox controls and reports only the served search authority to
   await act(async () => { root?.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, { workflowComposition: () => PRODUCT_WORKFLOW_COMPOSITION }) })); await new Promise(resolve => setTimeout(resolve, 20)); });
   const bell = host.querySelector<HTMLButtonElement>('button[aria-label="Notifications, 1 unread"]'); assert(bell);
   await act(async () => bell.click());
-  assert(document.body.textContent?.includes("Storage degraded")); assert.equal(document.body.textContent?.includes("Canonical history"), false);
-  const read = rowAction("Storage degraded", "Mark as read");
+  assert(document.body.textContent?.includes("Relay could not save everything")); assert.equal(document.body.textContent?.includes("Canonical history"), false);
+  const read = document.querySelector<HTMLButtonElement>('button[aria-label="Mark all read"]'); assert(read);
   await act(async () => { read.click(); await new Promise(resolve => setTimeout(resolve, 20)); });
   assert.equal(writes.length, 1); assert(host.querySelector('button[aria-label="Notifications, 0 unread"]'));
   assert.equal(queries.length, 0);
@@ -394,6 +395,8 @@ it("refreshes the destination inbox after a delayed cross-day mark-read settles"
   assert(days.length > before, "settlement must read current destination authority");
   const read = host.querySelector<HTMLButtonElement>('button[aria-label="Notifications, 0 unread"]'); assert(read, "the bell count follows the read");
   await act(async () => read.click());
-  assert(rowAction("Historical subject", "Mark as unread"));
+  const row = document.querySelector<HTMLElement>("li.notice-row"); assert(row);
+  assert.equal(row.dataset.unread, undefined);
+  assert(row.querySelector(".notice-detail")?.textContent?.startsWith("Historical subject in "));
   assert.equal(writes, 1);
 });
