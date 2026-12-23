@@ -154,7 +154,7 @@ function recordPresentation(line: Extract<QueueMemberLine, { kind: "record" }>, 
   const { title } = line.member;
   const shown = queueMemberStatus(line.member);
   return { key: line.key, title, status: shown.status, ...recordStatusPresentation(shown),
-    statusLabel: shown.label, statusAccessibleLabel: shown.label, paused: false, buttonTitle: title, warning: undefined,
+    statusLabel: shown.label, statusAccessibleLabel: shown.label, paused: false, detail: undefined, warning: undefined,
     accessibleName: accessibleName(title, workflowLabel, shown.label), native: undefined };
 }
 
@@ -165,7 +165,7 @@ function runPresentation(line: Extract<QueueMemberLine, { kind: "run" }>, select
   return { key: String(surface.runId), title, status: surface.status, paused: pause === "Paused",
     ...memberStatusPresentation(status, pause === "Paused"),
     statusLabel: pause ?? surface.outcome?.label ?? statusText(status), statusAccessibleLabel: pause ?? surface.outcome?.label ?? statusAccessibleName(status),
-    warning: queueWarningTitle(surface), buttonTitle: surface.subtitle.state === "present" ? surface.subtitle.value : surface.subtitle.reason,
+    warning: queueWarningTitle(surface), detail: surface.subtitle.state === "present" ? surface.subtitle.value : undefined,
     accessibleName: accessibleName(title, workflowLabel, pause ?? surface.outcome?.label ?? statusAccessibleName(status)),
     native: { surface, item } };
 }

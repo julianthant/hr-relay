@@ -100,10 +100,10 @@ it('renders the projected tag and line on the row', () => {
   const tags = host.querySelectorAll('[data-queue-labels]');
   assert.equal(tags.length, 1);
   assert.equal(tags[0]?.textContent, 'Dry run');
-  assert.equal(tags[0]?.getAttribute('title'), rowPresentation(headerSurface).tag?.title);
+  assert.equal(tags[0]?.getAttribute('data-hover-label'), rowPresentation(headerSurface).tag?.title);
   assert.ok(tags[0]?.querySelector('svg') === null);
   assert.equal(host.querySelector('[data-queue-line]')?.textContent, 'Person Lookup · 2 warnings: Check the record');
-  assert.equal(host.querySelector('[data-queue-line]')?.getAttribute('title'), '2 warnings: Check the record');
+  assert.equal(host.querySelector('[data-queue-line]')?.getAttribute('data-hover-label'), '2 warnings: Check the record');
 });
 
 it('names the delegated run each linked panel kind waits on', () => {
@@ -159,7 +159,7 @@ it('keeps the distinguishing end of long titles visible and the full title on ho
   const tails = drawn.map(host => host.querySelector('[data-queue-title-tail]')?.textContent);
   assert.notEqual(tails[0], tails[1]);
   assert.ok(tails[0]?.endsWith('-a.pdf'));
-  drawn.forEach((host, index) => assert.equal(host.querySelector('[data-demo-row-title]')?.getAttribute('title'), titles[index]));
+  drawn.forEach((host, index) => assert.equal(host.querySelector('[data-demo-row-title]')?.getAttribute('data-hover-label'), titles[index]));
   assert.ok(!draw(surfaceWith({ status: 'queued', displayName: absent, title: 'Short title' })).querySelector('[data-queue-title-tail]'));
 });
 

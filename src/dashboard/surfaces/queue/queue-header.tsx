@@ -28,7 +28,7 @@ function dayLabel(day: string, today: string): string {
 function OptionsTrigger({ changed }: Readonly<{ changed: number }>) {
   return <Tooltip side="bottom" content="Options">
     <DropdownMenuTrigger asChild>
-      <IconButton variant="ghost" size="sm" className="queue-options-trigger" label={changed > 0 ? `Options, ${String(changed)} changed` : "Options"} title=""
+      <IconButton variant="ghost" size="sm" label={changed > 0 ? `Options, ${String(changed)} changed` : "Options"} title=""
         icon={<span className="relative inline-flex"><ListFilter aria-hidden strokeWidth={1.5} />{changed > 0 && <span aria-hidden className="queue-options-badge">{changed}</span>}</span>} />
     </DropdownMenuTrigger>
   </Tooltip>;
@@ -93,15 +93,15 @@ export type QueueHeaderOptions = Readonly<{
   active: readonly StatusBucket[]; counts: readonly StatusCountWire[]; onFilter: (next: readonly StatusBucket[]) => void;
 }>;
 
-export function QueueHeader({ title, titleMenu, startId, onStartRun, dayMark, days: { day, today, onDay }, options: { sort, order: grouped, onSort, active, counts, onFilter } }: Readonly<{
-  title: string; titleMenu?: ReactNode; startId: string; onStartRun: () => void; dayMark?: ReactNode;
+export function QueueHeader({ title, startId, onStartRun, dayMark, days: { day, today, onDay }, options: { sort, order: grouped, onSort, active, counts, onFilter } }: Readonly<{
+  title: string; startId: string; onStartRun: () => void; dayMark?: ReactNode;
   days: QueueHeaderDays; options: QueueHeaderOptions;
 }>) {
   const order = sort === "attention" ? grouped : sort;
   const changed = nonDefaultOptionCount({ day, today, sort, order, active });
   const reset = () => { if (day !== today) onDay(today); onFilter(["all"]); onSort("attention", "newest"); };
   return <header aria-label="Queue header" className="queue-header">
-    <h2 className="queue-header-title" title={titleMenu === undefined ? title : undefined}>{titleMenu ?? title}</h2>
+    <Tooltip content={title} whenCut variant="wrap"><h2 className="queue-header-title">{title}</h2></Tooltip>
     {day !== today && <span className="queue-header-day">{dayLabel(day, today)}</span>}
     <div className="queue-header-actions">
       {dayMark}

@@ -1,5 +1,5 @@
 import { ArrowRight } from "lucide-react";
-import { BareButton } from "../../ds/ui.js";
+import { BareButton, Tooltip } from "../../ds/ui.js";
 import { dsFocus, dsIcon, dsMotion, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
@@ -30,18 +30,20 @@ function MemberLine({ line, groupWaits, workflowLabel, selectedRunId, selected, 
   const view = queueMemberPresentation(line, selectedRunId, workflowLabel);
   const word = memberWord(line, groupWaits, view.statusLabel);
   const record = recordOf(line);
+  const name = view.detail === undefined ? view.title : `${view.title} · ${view.detail}`;
   return <tr data-demo-row-id={view.key}
     data-queue-record-id={record?.record.recordId}
-    title={`${view.title} — ${view.statusAccessibleLabel.toLowerCase()}`}
     onClick={onSelect === undefined ? undefined : event => { event.stopPropagation(); onSelect(); }}
     className={cn(dsText.meta, dsMotion.fast, "group/member h-[var(--ds-h-member-line)] cursor-pointer hover:bg-[var(--ds-surface-3)]", selected && "bg-[var(--ds-surface-selected)]")}
   >
     <td className="max-w-0 px-[var(--ds-space-tight)] py-[var(--ds-space-hair)]">
       <div className="flex min-w-0 items-center gap-[var(--ds-space-snug)]">
-        <CutTitleButton type="button" fullTitle={view.title} title={view.buttonTitle} disabled={onSelect === undefined}
+        <CutTitleButton type="button" fullTitle={view.title} disabled={onSelect === undefined}
           aria-label={view.accessibleName} aria-pressed={selected} onClick={event => { event.stopPropagation(); onSelect?.(); }}
           className={cn("min-w-0 truncate text-left text-[color:var(--ds-sidebar-fg)]", dsFocus)}
-        >{view.title}</CutTitleButton>
+        ><Tooltip content={`${name} — ${view.statusAccessibleLabel.toLowerCase()}`} whenCut={view.detail === undefined} align="start" variant="wrap">
+          <span className="block truncate">{view.title}</span>
+        </Tooltip></CutTitleButton>
         {view.native !== undefined && view.native.item.attempts.length > 1 && <QueueAttemptSelector title={view.title}
           surface={view.native.surface} item={view.native.item} selectedRunId={String(view.native.surface.runId)} onSelect={onSelectRun} />}
       </div>
@@ -72,11 +74,12 @@ function MemberStatusCell({ view, word, selected, record, onOpenMember }: {
   const filing = record?.filing;
   const linked = record !== undefined && filing !== undefined && onOpenMember !== undefined;
   return <td className={cn(dsText.meta, "w-px whitespace-nowrap px-[var(--ds-space-tight)] py-[var(--ds-space-hair)] text-right", view.tone)}>
-    {(word !== undefined || linked) && <span data-queue-member-word={word === undefined ? undefined : ""} title={view.warning} className="inline-flex items-center justify-end gap-[var(--ds-space-tight)]">
+    {(word !== undefined || linked) && <Tooltip content={view.warning} variant="wrap"><span data-queue-member-word={word === undefined ? undefined : ""}
+      className="inline-flex items-center justify-end gap-[var(--ds-space-tight)]">
       {word !== undefined && <Icon aria-hidden className={view.iconClass} />}
       {linked ? <FilingStatus view={view} text={word ?? view.statusLabel} record={record} filing={filing} onOpenMember={onOpenMember}
         className={word === undefined && !selected ? QUIET_LINK : undefined} /> : word}
-    </span>}
+    </span></Tooltip>}
     {view.native?.surface.workflowUnavailable === true && <span className="ml-2">{UNAVAILABLE_WORKFLOW_LABEL}</span>}
   </td>;
 }
@@ -90,8 +93,8 @@ function FilingStatus({ view, text, record, filing, onOpenMember, className }: {
     onOpenMember({ ...record, target: filing.current });
   };
   const trouble = NEEDS_YOU_STATUSES.includes(view.status);
-  return <BareButton type="button" className={cn("relative underline-offset-2", trouble ? "underline" : "hover:underline", view.tone, dsFocus, className)}
-    title={destination} aria-label={`${text} for ${record.title}. ${destination}`} onClick={open}>{text}</BareButton>;
+  return <Tooltip content={destination}><BareButton type="button" className={cn("relative underline-offset-2", trouble ? "underline" : "hover:underline", view.tone, dsFocus, className)}
+    aria-label={`${text} for ${record.title}. ${destination}`} onClick={open}>{text}</BareButton></Tooltip>;
 }
 
 const disclosureLink = cn(

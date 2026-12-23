@@ -190,7 +190,7 @@ describe("Queue consumes the served day boundary", () => {
       const line = host.querySelector<HTMLTableRowElement>("tr[data-queue-record-id]");
       assert.ok(line);
       assert.match(line.lastElementChild?.textContent ?? "", /^Saved, OnBase failed$/u);
-      assert.equal(line.title, "Example, Avery — saved, onbase failed");
+      assert.equal(line.querySelector("td:first-child [data-hover-label]")?.getAttribute("data-hover-label"), "Example, Avery — saved, onbase failed");
       const filing = line.querySelector<HTMLButtonElement>('button[aria-label^="Saved, OnBase failed for Example, Avery"]');
       assert.ok(filing);
       assert.match(filing.className, /text-ui-danger/u);
@@ -325,7 +325,7 @@ describe("Queue consumes the served day boundary", () => {
       assert.equal(host.querySelectorAll("[data-demo-row-id]").length, 1);
       assert.equal(host.querySelector("[data-demo-row-id]")?.getAttribute("data-demo-row-id"), String(newest.runId));
       assert.equal(host.querySelector("[data-demo-row-id]")?.getAttribute("aria-label"), queueRowAccessibleName(newest, FIXTURE_NOW));
-      assert.equal(host.querySelector("button[title=\"Attempt 2\"]")?.textContent?.trim(), "#2");
+      assert.equal(host.querySelector("button[data-hover-label=\"Attempt 2\"]")?.textContent?.trim(), "#2");
       const trigger = host.querySelector<HTMLButtonElement>(`button[aria-label="Attempts for ${queueRowTitle(newest)}"]`);
       assert.ok(trigger);
       await act(async () => trigger.click());
@@ -343,7 +343,7 @@ describe("Queue consumes the served day boundary", () => {
         workflowLabelOf: () => "Person Lookup",
         panel: { panelLabel: "Person Lookup" },
       })));
-      assert.equal(host.querySelector("button[title=\"Attempt 1\"]")?.textContent?.trim(), "#1");
+      assert.equal(host.querySelector("button[data-hover-label=\"Attempt 1\"]")?.textContent?.trim(), "#1");
       assert.deepEqual(groupQueueAttempts([first, newest])[0]?.attempts.map((entry) => entry.runId), [newest.runId, first.runId]);
     } finally {
       await act(async () => root.unmount());

@@ -93,7 +93,7 @@
 .workflow-rail .workflow-rail-start:hover { background: var(--ds-surface-3); }
 .workflow-rail[data-collapsed] .workflow-rail .workflow-rail-start { display: none; }
 
-.queue-header { display: flex; flex-shrink: 0; align-items: center; gap: 8px; height: 44px; padding: 0 12px 0 16px; }
+.queue-header { display: flex; flex-shrink: 0; align-items: center; gap: 8px; height: 44px; margin-top: -1px; padding: 0 12px 0 16px; }
 .queue-header-title { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 500; }
 .queue-header-day { flex: none; color: var(--ui-muted); font-size: 12px; line-height: 16px; }
 .queue-header-actions { display: flex; flex-shrink: 0; margin-left: auto; align-items: center; gap: 6px; }

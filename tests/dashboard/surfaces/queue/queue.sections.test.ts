@@ -134,7 +134,7 @@ it("opens the group's own run from the row of its only person, and that person's
     workflowLabelOf: () => "I-9 Lookup", handlers: { onSelect: id => { opened.push(id); } },
   }));
   await act(async () => host.querySelector<HTMLButtonElement>("[data-queue-open]")?.click());
-  await act(async () => host.querySelector<HTMLButtonElement>('[data-queue-links] button[title="Open I-9 Lookup"]')?.click());
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-queue-links] button[data-hover-label="Open I-9 Lookup"]')?.click());
   assert.deepEqual(opened, [uuid(10), uuid(11)]);
 });
 

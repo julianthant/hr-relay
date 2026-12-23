@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ArrowUpRight, ChevronDown } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "../../ds/primitives/dropdown-menu.js";
 import { DropdownMenuRadioGroup, DropdownMenuRadioItem } from "../../ds/primitives/dropdown-menu-selection.js";
-import { BareButton } from "../../ds/ui.js";
+import { BareButton, Tooltip } from "../../ds/ui.js";
 import { dsClip, dsFocus, dsIcon, dsMotion, dsRadius, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { UNAVAILABLE_WORKFLOW_LABEL, type QueueMemberSelection } from "../../../models/dashboard/projection.js";
@@ -47,22 +47,23 @@ function PanelRedirectChip({
   onOpen: () => void;
 }) {
   return (
-    <BareButton
-      type="button"
-      data-demo-row-link
-      onClick={(event) => {
-        event.stopPropagation();
-        onOpen();
-      }}
-      title={title ?? (quiet ? name : undefined)}
-      aria-label={name ?? title}
-      className={quiet ? textLink : cn(linkChip, "min-w-max flex-1 justify-start")}
-    >
-      <span className={quiet ? "truncate" : "whitespace-nowrap"}>
-        {label} · {statusText(status).toLowerCase()}
-      </span>
-      <ArrowUpRight aria-hidden className="size-3 shrink-0" />
-    </BareButton>
+    <Tooltip content={title ?? name} whenCut={title === undefined} variant="wrap">
+      <BareButton
+        type="button"
+        data-demo-row-link
+        onClick={(event) => {
+          event.stopPropagation();
+          onOpen();
+        }}
+        aria-label={name ?? title}
+        className={quiet ? textLink : cn(linkChip, "min-w-max flex-1 justify-start")}
+      >
+        <span className={quiet ? "truncate" : "whitespace-nowrap"}>
+          {label} · {statusText(status).toLowerCase()}
+        </span>
+        <ArrowUpRight aria-hidden className="size-3 shrink-0" />
+      </BareButton>
+    </Tooltip>
   );
 }
 
@@ -85,13 +86,13 @@ export function ParentBackChip({
 }
 
 export function OpenRunChip({ title, onOpen }: { title: string; onOpen: () => void }) {
-  return <BareButton type="button" title={`Open ${title}`} onClick={event => {
+  return <Tooltip content={`Open ${title}`} whenCut variant="wrap"><BareButton type="button" onClick={event => {
     event.stopPropagation();
     onOpen();
   }} className={textLink}>
     <span className="truncate">{title}</span>
     <ArrowUpRight aria-hidden className={dsIcon.sm} />
-  </BareButton>;
+  </BareButton></Tooltip>;
 }
 
 export function LinkedRunChip({ view, quiet, onOpen }: { view: ReturnType<typeof linkedRunPresentation>; quiet?: boolean; onOpen: () => void }) {
@@ -115,12 +116,17 @@ export function QueueAttemptSelector({ title, surface, item, selectedRunId, onSe
     if (number === undefined) throw new Error(`queue run has no day number: ${runId}`);
     return number;
   };
-  if (attempts.length < 2) return <span title={`Attempt ${dayNumber(surface.runId)}`} className="inline-flex h-6 shrink-0 items-center px-1.5 text-caption text-ui-muted">#{dayNumber(surface.runId)}</span>;
+  const attemptLabel = `Attempt ${dayNumber(surface.runId)}`;
+  if (attempts.length < 2) {
+    return <Tooltip content={attemptLabel}>
+      <span className="inline-flex h-6 shrink-0 items-center px-1.5 text-caption text-ui-muted">#{dayNumber(surface.runId)}</span>
+    </Tooltip>;
+  }
   return <DropdownMenu open={open} onOpenChange={setOpen}>
-    <DropdownMenuTrigger asChild><BareButton type="button" aria-label={`Attempts for ${title}`} title={`Attempt ${dayNumber(surface.runId)}`} onClick={event => event.stopPropagation()}
+    <Tooltip content={attemptLabel}><DropdownMenuTrigger asChild><BareButton type="button" aria-label={`Attempts for ${title}`} onClick={event => event.stopPropagation()}
       className={cn("inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-caption text-ui-muted hover:bg-ui-hover hover:text-ui-primary", dsFocus)}>
       #{dayNumber(surface.runId)}<ChevronDown aria-hidden className="size-3" />
-    </BareButton></DropdownMenuTrigger>
+    </BareButton></DropdownMenuTrigger></Tooltip>
     <DropdownMenuContent side="bottom" align="start" aria-label={`Attempts for ${title}`} className="w-56 max-w-[calc(100vw-16px)]" onClick={event => event.stopPropagation()}>
       <DropdownMenuRadioGroup value={selectedRunId ?? String(surface.runId)} onValueChange={id => { onSelect(id); setOpen(false); }}>
         {[...attempts].reverse().map(attempt => <DropdownMenuRadioItem key={attempt.runId} value={String(attempt.runId)}>

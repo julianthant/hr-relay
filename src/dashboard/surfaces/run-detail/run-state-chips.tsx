@@ -2,7 +2,7 @@ import { StatusBadge } from "../shared/status/status.js";
 import { dsStatusOf } from "../shared/status/status-model.js";
 import { NEEDS_DUO_LABEL, NEEDS_DUO_MEANING, STARTING_LABEL, isNeedsDuo, isStarting, type QueueSurfaceWire } from "../queue/queue-model.js";
 import { useContext } from "react";
-import { OperatorLabelContext } from "../../state/operator-label.js";
+import { OperatorLabelContext, startedByText } from "../../state/operator-label.js";
 import { cn } from "../../lib/class-names.js";
 import { dsText } from "../../ds/theme/tokens.js";
 
@@ -14,8 +14,8 @@ function DryRunMark({ className, title = "Dry run: nothing is written." }: { cla
 
 export function StartedByLine({ surface, className, wrap = false }: { surface: Pick<QueueSurfaceWire, "startedBy">; className?: string; wrap?: boolean }) {
   const operator = useContext(OperatorLabelContext);
-  if (surface.startedBy === undefined) return null;
-  const text = `Started by the assistant for ${operator}${surface.startedBy.readOnly ? " · read only" : ""}`;
+  const text = startedByText(surface.startedBy, operator);
+  if (text === undefined) return null;
   return <span data-started-by title={text} className={cn(dsText.meta, "min-w-0 text-[color:var(--ds-fg-muted)]", wrap ? "block break-words" : "truncate", className)}>{text}</span>;
 }
 

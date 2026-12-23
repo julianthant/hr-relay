@@ -1,7 +1,7 @@
 import { ChevronRight } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
 import { formatTime } from "../../lib/date-format.js";
-import { BareButton } from "../../ds/ui.js";
+import { BareButton, Tooltip } from "../../ds/ui.js";
 import { dsFocus, dsText } from "../../ds/theme/tokens.js";
 import { RenameableTitle } from "../shared/rename/renameable-title.js";
 import { QueueMark } from "./queue-mark.js";
@@ -11,10 +11,10 @@ import { splitRowTitle, type RowTag } from "./queue-row-model.js";
 import type { QueueRowProps, RowDerived } from "./queue-row.js";
 
 function QueueTag({ tag }: { tag: RowTag }) {
-  return <span data-queue-labels title={tag.title}
+  return <Tooltip content={tag.title} variant="wrap"><span data-queue-labels
     className={cn(dsText.meta, "inline-flex h-5 shrink-0 items-center rounded-md border border-[color:var(--ds-border)] px-1.5 text-[color:var(--ds-fg-secondary)]")}>
     {tag.label}
-  </span>;
+  </span></Tooltip>;
 }
 
 function RowTitle({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
@@ -23,17 +23,17 @@ function RowTitle({ row, derived }: { row: QueueRowProps; derived: RowDerived })
   const parts = splitRowTitle(title);
   const renames = batch === undefined && solo === undefined && handlers.onRenameTitle !== undefined
     && surface.actions.some(action => action.kind === "command" && action.command === "rename");
-  return <RenameableTitle
+  const renamed = batch === undefined && solo === undefined ? queueRowTitleTooltip(surface) : undefined;
+  return <Tooltip content={renamed ?? title} whenCut={renamed === undefined} variant="wrap"><RenameableTitle
     data-demo-row-title
     name={title}
     {...(renames ? { onRename: (name: string) => handlers.onRenameTitle?.(surface.runId, name) } : {})}
     inputClassName={dsText.ui}
     className={cn(dsText.ui, "flex min-w-0 overflow-hidden font-medium text-[color:var(--ds-fg)]")}
-    title={(batch === undefined && solo === undefined ? queueRowTitleTooltip(surface) : undefined) ?? title}
   >
     <span data-queue-title-head className="min-w-[3ch] shrink-[999] truncate">{parts.head}</span>
     {parts.tail !== "" && <span data-queue-title-tail className="min-w-0 truncate whitespace-pre">{parts.tail}</span>}
-  </RenameableTitle>;
+  </RenameableTitle></Tooltip>;
 }
 
 function GroupChevron({ group, title, onToggle }: { group: NonNullable<RowDerived["group"]>; title: string; onToggle?: (key: string) => void }) {

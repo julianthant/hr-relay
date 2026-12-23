@@ -1,9 +1,11 @@
+import { useContext } from "react";
 import { cn } from "../../lib/class-names.js";
 import { useServedView } from "../../state/served-clock.js";
 import { dsText } from "../../ds/theme/tokens.js";
+import { Tooltip } from "../../ds/ui.js";
+import { OperatorLabelContext, startedByText } from "../../state/operator-label.js";
 import { isTerminalQueueStatus, UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import { OutcomeActionButton } from "../shared/actions/actions.js";
-import { StartedByLine } from "../run-detail/run-state-chips.js";
 import { runTiming } from "../shared/status/format.js";
 import { LinkedRunChip, OpenRunChip, ParentBackChip } from "./queue-chips.js";
 import { GroupMemberList, SoloFiling } from "./queue-members.js";
@@ -14,7 +16,9 @@ const OMIT_KEYS: Partial<Record<string, string[]>> = { failed: ["open-failure", 
 
 function RunTimingText({ surface, nowIso }: { surface: Parameters<typeof runTiming>[0]; nowIso: string }) {
   const text = useServedView(nowIso, now => runTiming(surface, now, isTerminalQueueStatus)?.text);
-  return <span data-queue-duration className="shrink-0 whitespace-nowrap tabular-nums" title={runTiming(surface, nowIso, isTerminalQueueStatus)?.title}>{text}</span>;
+  return <Tooltip content={runTiming(surface, nowIso, isTerminalQueueStatus)?.title} variant="wrap">
+    <span data-queue-duration className="shrink-0 whitespace-nowrap tabular-nums">{text}</span>
+  </Tooltip>;
 }
 
 function GateAgeText({ row }: { row: QueueRowProps }) {
@@ -61,23 +65,24 @@ function hasSelectedDetails({ surface, batch }: QueueRowProps, { solo }: RowDeri
 
 function StatusLine({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
   const { surface, handlers: { onAction, onOpenMember } } = row;
+  const operator = useContext(OperatorLabelContext);
   const facts = selectedFacts(row, derived);
   const lead = [elsewhereLabel(row, derived.workflowLabel), derived.line].filter(part => part !== undefined && part !== "");
   const { rollup, view: { linkedRuns } } = derived;
   const counts = rollup === undefined ? [] : [rollup.done, ...rollup.rest];
   const shown = [...lead, ...counts, ...facts];
-  const full = [derived.line, ...counts, ...facts].filter(part => part !== "").join(" · ");
+  const started = derived.selected && row.batch === undefined ? startedByText(surface.startedBy, operator) : undefined;
+  const full = [derived.line, ...counts, ...facts, started].filter(part => part !== undefined && part !== "").join(" · ");
   const time = duration(row);
   if (shown.length === 0 && time === null && linkedRuns.length === 0 && !hasSelectedDetails(row, derived)) return null;
-  const started = derived.selected && row.batch === undefined && surface.startedBy !== undefined;
   return <div data-queue-row-footer className={cn(dsText.meta, "flex min-h-4 min-w-0 items-center gap-[var(--ds-space-base)] text-[color:var(--ds-fg-muted)]")}>
     <SoloFiling line={derived.solo} onOpenMember={onOpenMember} />
-    <span data-queue-line className="min-w-0 flex-1 truncate" title={full === "" ? undefined : full}>
+    <Tooltip content={full} whenCut variant="wrap"><span data-queue-line className="min-w-0 flex-1 truncate">
       {rollup === undefined ? shown.join(" · ") : <>
         {lead.map(part => `${part} · `)}<span data-queue-member-count>{rollup.done}</span>{[...rollup.rest, ...facts].map(part => ` · ${part}`)}
       </>}
-      {started && <>{shown.length > 0 && " · "}<StartedByLine surface={surface} wrap className="inline" /></>}
-    </span>
+      {started !== undefined && <>{shown.length > 0 && " · "}<span data-started-by>{started}</span></>}
+    </span></Tooltip>
     <RowLinks row={row} derived={derived} />
     <OutcomeActionButton
       actions={derived.actions}

@@ -236,7 +236,7 @@ describe_m1("nondelegated Lookup batch presentation", () => {
     assert_m1.equal(group.getAttribute("aria-label"), "Person Lookup batch — done");
     assert_m1.equal(group.querySelector('[data-queue-member-count]')?.textContent, "1 of 2 done");
     assert_m1.match(group.querySelector(`tr[data-demo-row-id="${rows[1].runId}"]`)?.textContent ?? "", /Cancelled/u);
-    assert_m1.equal(group.querySelector('[title="Review the result"]') !== null, warning);
+    assert_m1.equal(group.querySelector('[data-hover-label="Review the result"]') !== null, warning);
     assert_m1.equal(document.querySelector('[data-queue-band="finished"]')?.textContent, band);
   });
 
@@ -348,7 +348,6 @@ describe_m1("nondelegated Lookup batch presentation", () => {
       await render(rows, handlers, row.runId);
       const footer = document.querySelector('[data-queue-member-actions]'); assert_m1.ok(footer);
       assert_m1.equal(footer.getAttribute("aria-label"), `Actions for ${row.title}, attempt ${row.attempt}`);
-      assert_m1.match(footer.getAttribute("title") ?? "", new RegExp(row.runId, "u"));
       const button = memberButton(); assert_m1.ok(button);
       await act_m1(async () => button.click());
       assert_m1.deepEqual(sent.at(-1), [row.actions[0], { runId: row.runId, expectedVersion: row.rowRevision }]);

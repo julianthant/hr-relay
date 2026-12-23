@@ -55,7 +55,7 @@ it("keeps the keyboard-reachable Start run inside the queue header and leaves no
   const header = document.querySelector('header[aria-label="Queue header"]');
   assert(header);
   assert.equal(header.querySelector("h2")?.textContent, "Person Lookup");
-  assert.equal(header.querySelector("h2")?.title, "Person Lookup", "a clipped title keeps its full name");
+  assert.equal(header.querySelector("h2")?.getAttribute("data-hover-label"), "Person Lookup", "a clipped title keeps its full name");
   assert.equal(header.querySelectorAll(".queue-header-actions > *").length, 2);
   const start = header.querySelector<HTMLButtonElement>("#test-start-run");
   assert(start);

@@ -151,7 +151,7 @@ describe_m1("approved mixed queue presentation", () => {
     assert_m1.ok(body.firstElementChild?.querySelector("[data-queue-mark] svg"));
     assert_m1.ok(body.querySelector("[data-queue-labels] svg.lucide-flask-conical") === null);
     assert_m1.ok(body.firstElementChild?.querySelector("[data-queue-labels]")?.textContent?.includes("Dry run"));
-    assert_m1.match(body.querySelector("[data-queue-labels]")?.getAttribute("title") ?? "", /test/iu);
+    assert_m1.match(body.querySelector("[data-queue-labels]")?.getAttribute("data-hover-label") ?? "", /test/iu);
     assert_m1.ok(host.textContent?.includes("Done"));
     assert_m1.equal(host.querySelector('[aria-label^="What is this row"]') === null, true);
     assert_m1.equal(body.querySelector('[aria-label^="Attempts for"]') === null, true);
