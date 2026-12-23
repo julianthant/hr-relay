@@ -102,10 +102,11 @@ export function EmptyState({
     <HeroEmptyState
       className={cn(
         "flex flex-col items-center justify-center gap-[var(--ds-space-base)] p-[var(--ds-space-section)] text-center",
+        "[&>svg]:size-6 [&>svg]:shrink-0 [&>svg]:text-[color:var(--ds-fg-faint)]",
         className,
       )}
     >
-      {icon && <span className="text-[color:var(--ds-fg-faint)] [&>svg]:size-6">{icon}</span>}
+      {icon}
       <span className={cn(dsText.ui, "font-medium text-[color:var(--ds-fg-secondary)]")}>{title}</span>
       {description && (
         <span className={cn(dsText.body, "max-w-[46ch] text-[color:var(--ds-fg-muted)]")}>
