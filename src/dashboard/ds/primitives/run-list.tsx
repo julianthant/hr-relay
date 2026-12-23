@@ -14,10 +14,12 @@ export function RunHeading({ title, description, aside }: { title: string; descr
   return <div className="flex flex-col gap-0.5"><div className="flex items-baseline justify-between gap-3"><h4 className="m-0 text-[14px] font-medium leading-5 text-[color:var(--ds-fg)]">{title}</h4>{aside && <span className="text-[13px] text-ui-muted">{aside}</span>}</div>{description && <p className="m-0 text-[12px] leading-4 text-[color:var(--ds-fg-muted)]">{description}</p>}</div>;
 }
 
-export function RunList({ title, label, description, aside, children }: { title?: string; label?: string; description?: ReactNode; aside?: ReactNode; children?: ReactNode }) {
+export function RunList({ title, label, description, aside, fullLines, children }: {
+  title?: string; label?: string; description?: ReactNode; aside?: ReactNode; fullLines?: boolean; children?: ReactNode;
+}) {
   return <DsBodyScope role="region" aria-label={label ?? title} className="flex min-w-0 flex-col gap-3" style={{ background: "transparent" }}>
     {title && <RunHeading title={title} description={description} aside={aside} />}
-    {children && <div className="overflow-hidden rounded-[var(--ds-row-radius)] border border-ui-stroke bg-ui-table px-[var(--ds-row-pad-x)]">{children}</div>}
+    {children && <div className={cn("overflow-hidden rounded-[var(--ds-row-radius)] border border-ui-stroke bg-ui-table", fullLines ? "[--ds-row-h-1:40px] [&_.ds-run-row]:px-[var(--ds-row-pad-x)]" : "px-[var(--ds-row-pad-x)]")}>{children}</div>}
   </DsBodyScope>;
 }
 
@@ -41,7 +43,7 @@ export function RunListRow({ title, description, wrapNote, check, locked, lead, 
       <div className="flex min-w-0 items-center gap-[var(--ds-space-base)]">
         {lead}
         <div className="min-w-0"><div className={TITLE}>{title}</div>
-          {description && <Tooltip content={description} whenCut variant="wrap"><div className={wrapNote ? NOTE_WRAP : NOTE}>{description}</div></Tooltip>}</div>
+          {description && <Tooltip content={typeof description === "string" ? description : undefined} whenCut variant="wrap"><div className={wrapNote ? NOTE_WRAP : NOTE}>{description}</div></Tooltip>}</div>
       </div>
       {(children || toggle) && <div className="flex shrink-0 items-center gap-3">{children}{toggle}</div>}
     </div>

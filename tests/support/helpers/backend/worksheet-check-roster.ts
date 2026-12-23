@@ -35,7 +35,7 @@ export function captured({ library, libraryId }: ReturnType<typeof fixtureRoster
 export async function openChat(door: ReturnType<typeof clientDoor>, conversationId: string = randomUUID()) {
   let expectedRevision = 1;
   await door.history({ operation: 'create', conversationId, title: 'Chat' });
-  return async (input: Readonly<{ message: string; worksheet?: AssistantWorksheetScope }>) => {
+  return async (input: Readonly<{ message: string; worksheet?: AssistantWorksheetScope; attachmentsLeftOut?: true }>) => {
     const envelope = AssistantM1RespondEnvelopeSchema.parse(await door.respond({ conversationId, expectedRevision, messageId: randomUUID(), ...input }));
     assert.ok(envelope.kind === 'result' && envelope.receipt !== undefined && envelope.result.state === 'answered');
     expectedRevision = envelope.receipt.revision;

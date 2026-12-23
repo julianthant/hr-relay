@@ -1,9 +1,9 @@
 import type { NoticeNavigation } from "../../state/inbox-control.js";
 import type { InboxWiring } from "../../state/inbox-wiring-adapter.js";
 import { memo, useState, type ComponentProps, type ReactNode } from "react";
-import { AppLockup } from "./app-lockup.js";
 import { PanelLeft, Settings, type LucideIcon } from "lucide-react";
 import { IconButton } from "../../ds/ui.js";
+import { dsText } from "../../ds/theme/tokens.js";
 import type { NavbarData, NavbarSearchResult } from "./search/navbar-view-model.js";
 import type { PaletteAction } from "./search/search-palette-model.js";
 import { shortcutLabel, useShortcutPreferences } from "../settings/navigation/keyboard-preferences-model.js";
@@ -47,7 +47,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({ rail, profile, settin
   const [collapsed, setCollapsed] = useRailCollapsed();
   return <aside aria-label="Workspace" className="workspace-rail ui-theme-scope" data-settings-open={settingsOpen} data-collapsed={collapsed || undefined}>
     <header className="workspace-rail-header">
-      <h2><AppLockup /></h2>
+      <h2 className={dsText.brand}>Relay</h2>
       <div className="workspace-rail-actions">
         <RailButton label={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)} icon={PanelLeft} />
         <NotificationsPopover state={notificationRail.state} notice={inbox.notice} openError={notificationRail.openError}

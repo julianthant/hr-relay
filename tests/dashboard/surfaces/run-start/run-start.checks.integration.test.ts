@@ -208,7 +208,7 @@ describe("the Run dialog's Checks section", () => {
     assert.ok(!/Node\.js|dependenc|configuration|data store|scope/iu.test(dialog.text()), "no developer words");
   });
 
-  it("shows one Checking row and a busy Start while checking", async () => {
+  it("shows a spinner on every check's line and a busy Start while checking", async () => {
     const pending = Promise.withResolvers<ReturnType<typeof h.readiness>>();
     const slow = await h.openDialog(h.stubClient({ readPreflight: () => pending.promise }));
     await slow.type(h.TYPED);
@@ -216,8 +216,8 @@ describe("the Run dialog's Checks section", () => {
     const section = document.body.querySelector('section[aria-label="Checks"]');
     const announcement = section?.querySelector('[role="status"]');
     assert.ok(announcement?.textContent?.includes("Checking"));
-    assert.equal(section?.querySelectorAll('[aria-label="Checking"]').length, 1);
-    assert.deepEqual(checkRows(), ["Checking"]);
+    assert.equal(section?.querySelectorAll('[role="img"][aria-label="Checking"]').length, 4);
+    assert.deepEqual(checkRows(), ["UCSD sign-in", "Browser tools", "Relay settings", "Other checks"]);
     assert.equal(passedMarks(), 0);
     assert.equal(h.buttons().find(button => h.buttonName(button) === "Start run")?.getAttribute("aria-busy"), "true");
     await act(async () => { pending.resolve(h.readiness([PASSING])); });

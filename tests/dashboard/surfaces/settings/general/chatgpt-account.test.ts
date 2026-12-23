@@ -113,7 +113,7 @@ it("recovers through Continue after an initial read failure without restarting a
     await act(async () => { await port.signIn({ usePlan: true }); });
     assert.equal(starts, 1);
     await act(async () => { completion.resolve({ state: "completed", attemptId: started.attemptId, account }); });
-    assert.match(host.innerHTML, /data-hover-label="exact@example\.com"/u);
+    assert.match(host.innerHTML, /data-hover-label="Exact held operator exact@example\.com"/u);
     assert.equal(host.textContent?.includes(message), false); assert.equal(reads, 3); assert.equal(starts, 1);
   } finally { port.dispose(); }
 });
@@ -219,7 +219,7 @@ describe("ChatGPT card states", () => {
   const connected = { state: "connected", name: "N".repeat(80), email: `${"e".repeat(80)}@example.com`, planUsage: "enabled" } as const;
   it("shows a long email in one line that cuts, with the full name and email in its title", () => {
     const html = renderToStaticMarkup(createElement(ChatGptAccountSettings, { port: controlledPort(connected) }));
-    assert.ok(html.includes(`data-hover-label="${connected.email}" class="min-w-0 truncate">${connected.email}<`));
+    assert.ok(html.includes(`data-hover-label="${connected.name} ${connected.email}" class="min-w-0 truncate">${connected.email}<`));
     assert.match(html, /min-w-0 max-w-full items-center/u);
   });
 
@@ -301,15 +301,15 @@ describe("Assistant connection row", () => {
     assert.doesNotMatch(document.body.textContent ?? "", /Saved Connection/u);
   });
 
-  it("shows Subscription with the missing key file in its title instead of offering a choice", async () => {
+  it("offers both choices with Subscription checked when no key is saved", async () => {
     const mounted = await mountAccess({ mode: "subscription", apiKeyAvailable: false }, () => Promise.resolve());
-    assert.equal(mounted.querySelector('[data-hover-label="No usable API key file."]')?.textContent, "Subscription");
-    assert.equal(mounted.querySelectorAll('input[type="radio"]').length, 0);
+    const choices = [...mounted.querySelectorAll<HTMLInputElement>('input[type="radio"]')].map(({ value, checked, disabled }) => ({ value, checked, disabled }));
+    assert.deepEqual(choices, [{ value: "subscription", checked: true, disabled: false }, { value: "api-key", checked: false, disabled: false }]);
   });
 
   it("says in the Disconnect question that this copy cannot renew the session", async () => {
     const refused = { state: "unavailable", code: "CHATGPT_RENEWAL_REFUSED", message: ERROR_CATALOG.CHATGPT_RENEWAL_REFUSED.text, account: { state: "expired" } } as const;
-    const mounted = await mountAccess({ mode: "api-key", apiKeyAvailable: true }, () => Promise.resolve(), refused);
+    const mounted = await mountAccess({ mode: "subscription", apiKeyAvailable: true }, () => Promise.resolve(), refused);
     assert.doesNotMatch(mounted.textContent ?? "", /copy/u);
     const disconnect = [...mounted.querySelectorAll("button")].find(node => node.textContent === "Disconnect");
     assert.ok(disconnect);
