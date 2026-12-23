@@ -290,16 +290,21 @@ sections through the dashboard client. Failed served reads retain their unavaila
 `LogPanel` receives selected-run header data, ordered `LogStep[]`, timeline stages, status,
 and decision callbacks. The header shows the row’s status, navigation, search and More.
 More offers log exports and, when available, opens Rerun or Records. Opening either dialog leaves the run unchanged.
-The header also holds member Pause and Stop and Retry. Nothing sits between the timeline strip and the log lines.
-An answer that is pending, unconfirmed or refused says so beside the buttons of its own decision card, with Replay
-exact decision for an unconfirmed one. The header says "Not confirmed" while that card is out of view, and holds a pending or
-unconfirmed answer whose card is gone. Every refusal is also a toast. A finished check says what it found,
+The header also holds member Pause and Stop and Retry. An answer that is pending or refused says so beside the buttons
+of its own decision card, and the header holds a pending answer whose card is gone. An unconfirmed answer says "Answer
+not confirmed yet" with the repeat icon "Send the same answer again" in the row between the timeline strip and the log
+lines, which stays in view while the lines scroll. While the replay is being sent, that row says "Pending" without a button. Every refusal is also a toast. A finished check says what it found,
 or "Checked. Still unclear." when it could not tell. A screenshot that cannot be read is said on its log line, and in the card
 of an identity review that offers no answers because of it.
 A run that cannot start says why under its title.
 Decision cards hold the actions for their steps. Opening a decision never approves it.
-The server sends a refused log panel again, so Logs has no Retry button. When a read fails after a good one,
-the loaded lines stay, decisions are off, and the header says "Couldn't refresh logs" until the next good read.
+The server reads a failed log panel again every 5 seconds, so Logs has no Retry button. When one read fails after a good one,
+the loaded lines stay with decisions off. When the next read fails too, or when the server will not read again by itself,
+`LogPanel` covers the timeline strip and the log lines, which come from the same read, and shows only "Could not load logs"
+under its icon, in the middle of the panel below the header. The covered `LogFeed` stays mounted, so the next good read brings back the reading
+position and every typed or chosen value. A run whose last two reads failed shows the message at once when it is opened again,
+also from another day, until a read works. Search and log exports are off while it is covered. An unconfirmed answer keeps its row.
+When no read has succeeded, the first failure shows the same words in the same place.
 
 `LogFeed` displays steps and chronological `fields`, `click`, `note`, and `decision` entries.
 A field has `id`, `time`, `kind` (`read`, `fill`, or `compute`), `label`, and `value`.
@@ -824,7 +829,7 @@ Origin-wide browser preferences are never read or adopted.
 
 ## Spreadsheets
 
-Spreadsheets opens References by default. References lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows a worksheet picker, searchable grid and a Columns panel. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
+Spreadsheets opens References by default. References lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows one row with the search and the worksheet picker above the grid, and a Columns panel beside it. A read-only workbook, including one with formulas or formatting Relay cannot edit, has Columns in that row instead of the panel. For formulas or formatting, the region around the grid describes the reason to screen readers. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
 Records is a separate read-only view in Spreadsheets. Choose a workflow and one day or range of up to
 31 Pacific days through today. The workflow choice includes declared workflows in every month. Each page
 groups rows by workflow and opaque person key, and leaves every row without a verified person on its own. The selection reports distinct identified people and
@@ -1149,8 +1154,8 @@ cancellation for active checks, skips later checks and returns the results alrea
 checks the exact assistant attribution. The launcher combines open proposal and run-watch attention counts.
 
 An Emergency Contact worksheet check (`src/backend/assistant/worksheet-check.ts`) reads up to 200 rows and needs a mapped
-Employee ID column. The operator selects cells, searches an open sheet or leaves the whole sheet displayed. Ask Relay beside
-Search this sheet opens the Assistant over the open sheet with focus in the composer, which names those
+Employee ID column. The operator selects cells, searches an open sheet or leaves the whole sheet displayed. The floating
+Assistant button opens the Assistant over the open sheet with focus in the composer, which names those
 rows and offers Remove. A later selection or search changes them. A new question uses the current
 capture and needs one. An answer to a pending source question, including the two full answers Relay
 suggests, uses the original capture. A repeat or short follow-up uses the current capture, or the

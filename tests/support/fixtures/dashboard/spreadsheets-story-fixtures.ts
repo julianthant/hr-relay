@@ -14,7 +14,7 @@ export type SheetsCatalogRead = "answer" | "never" | "fail" | "fail-once";
 export type SheetsOpenRead = "answer" | "never" | "fail";
 export type SheetsAction = "applied" | "refused" | "lost";
 export type SheetsSave = "applied" | "refused";
-export type SheetsSeed = "mixed" | "few" | "none" | "no-match";
+export type SheetsSeed = "mixed" | "few" | "none" | "no-match" | "formulas" | "many";
 
 export interface SheetsStoryServerOptions {
   readonly seed?: SheetsSeed;
@@ -40,6 +40,7 @@ interface Seed {
   readonly sharePoint?: boolean;
   readonly mapped?: boolean;
   readonly sheets?: number;
+  readonly formulas?: boolean;
   readonly contentRevision?: number;
   readonly rows?: number;
   readonly sync?: WorkbookLibrarySyncStatus;
@@ -53,9 +54,13 @@ const TYPE: WorkbookType = { id: "local", name: "Local", keyFieldId: null, field
 const WORKFLOWS: readonly WorkflowWorkbookRequirementInput[] = [{ id: "person-lookup", label: "Person Lookup", requiredWorkbookFields: ["eid"],
   workbookReference: { id: "roster", keyFieldId: "eid", mode: "keys", writableFields: [] } }];
 
+const LONG_WORKSHEET = 11;
+const worksheetName = (sheet: number): string => sheet === LONG_WORKSHEET ? "Fall quarter onboarding, Graduate Division" : `Sheet${sheet + 1}`;
+
 function workbookOf(seed: Seed, version: number): EditableWorkbookWire {
   const rows = seed.rows ?? 4;
-  return { name: seed.name, libraryId: seed.id, themes: [], hasFormulas: false, sheets: Array.from({ length: seed.sheets ?? 1 }, (_, sheet) => ({ id: `sheet-${sheet + 1}`, name: `Sheet${sheet + 1}`, width: HEADERS.length, hidden: [], headerRow: 1,
+  return { name: seed.name, libraryId: seed.id, themes: [], hasFormulas: seed.formulas === true,
+    sheets: Array.from({ length: seed.sheets ?? 1 }, (_, sheet) => ({ id: `sheet-${sheet + 1}`, name: worksheetName(sheet), width: HEADERS.length, hidden: [], headerRow: 1,
     columnBindings: HEADERS.map((sourceHeader, column) => { const mapped = seed.mapped !== false && sheet === 0 && FIELDS[column] !== null;
       return { id: `sheet-${sheet + 1}-column-${column}`, sourceColumn: column, sourceHeader, fieldId: mapped ? FIELDS[column] : null, basis: mapped ? "header" as const : "unmapped" as const }; }),
     rows: [{ id: "header", cells: HEADERS.map(value => ({ value })) },
@@ -87,6 +92,8 @@ const SEEDS: Readonly<Record<SheetsSeed, readonly Seed[]>> = {
   ],
   few: [{ id: "plain", name: "Onboarding list.xlsx" }],
   none: [],
+  formulas: [{ id: "plain", name: "Onboarding list.xlsx", sheets: 3, formulas: true }],
+  many: [{ id: "plain", name: "Onboarding list.xlsx", tags: ["HR", "Onboarding"], sheets: 20 }],
   "no-match": [{ id: "plain", name: "Onboarding list.xlsx" }],
 };
 

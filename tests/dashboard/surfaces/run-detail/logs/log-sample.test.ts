@@ -113,7 +113,7 @@ describe('compact run headers', () => {
     try {
       window.history.replaceState(null, '', '/?logPreview=selected');
       const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
-      assert.match(markup, /Couldn&#x27;t load logs\./);
+      assert.match(markup, />Could not load logs</);
       assert.doesNotMatch(markup, /served logs unavailable/);
       assert.equal(useRunWiring.mock.calls.length, 1);
     } finally { window.history.replaceState(null, '', locationBefore); }
@@ -124,7 +124,7 @@ describe('compact run headers', () => {
     const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
     const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
     assert.match(markup, /These logs don&#x27;t match this run\./);
-    assert.doesNotMatch(markup, /Couldn&#x27;t load logs/);
+    assert.doesNotMatch(markup, /Could not load logs/);
     assert.doesNotMatch(markup, /Retry/);
   });
   it('leaves a retryable streamed read to the server', () => {
@@ -132,7 +132,7 @@ describe('compact run headers', () => {
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
     const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
     const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
-    assert.match(markup, /Couldn&#x27;t load logs\./);
+    assert.match(markup, />Could not load logs</);
     assert.doesNotMatch(markup, /Retry/);
   });
 

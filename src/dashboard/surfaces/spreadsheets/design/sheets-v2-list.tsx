@@ -65,7 +65,7 @@ export function SheetTable({ title, heading = title, sheets, actions, fold }: { 
 export function SheetCatalogStatus({ error, loading, empty, retry, importMenu }: {
   error: string; loading: boolean; empty: boolean; retry: () => void; importMenu?: ReactNode;
 }) {
-  if (error) return <FailureNotice className={empty ? undefined : 'mb-5'} sentence="Couldn't load spreadsheets." action={{ label: 'Retry', onClick: retry }} />;
+  if (error) return <FailureNotice className={empty ? 'grid min-h-[60vh] place-content-center' : 'mb-5'} sentence="Couldn't load spreadsheets." action={{ label: 'Retry', onClick: retry }} />;
   if (loading) return <LoadingRegion label="Loading spreadsheets">{null}</LoadingRegion>;
   return empty ? <EmptyState title="No spreadsheets yet" description="Import a workbook or add a SharePoint link." action={importMenu} /> : null;
 }

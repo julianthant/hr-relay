@@ -61,8 +61,6 @@ typography:
     fontSize: 11px
     lineHeight: 16px
     fontWeight: 500
-  data:
-    fontFamily: SFMono-Regular, Consolas, "Liberation Mono", monospace
 rounded:
   xs: 3px
   sm: 4px
@@ -151,13 +149,14 @@ Dialog cards use `--ds-dialog-bg`: `#ffffff` light, `#202022` dark (`ds/theme/to
 - `dsText.brand` is the word Relay in the sidebar header, the loader and the setup title: the title face `--ds-font-title`,
   Instrument Sans SemiBold (SIL OFL 1.1) cut to the letters of that word in `ds/theme/relay-title.woff2`. Its licence
   ships as `public/licenses/instrument-sans.txt`. Page and panel titles keep the platform face.
-- `dsText.nums` sets tabular figures in the data face. `dsText.flush` collapses the line box of a
+- `dsText.nums` sets tabular figures and nothing else. `dsText.flush` collapses the line box of a
   one-line label beside an icon or taller control; compose it after the size class.
 - Weights are 400, 500 and 600 only; px sizes are 10, 11, 12, 13, 14, 16, 20 and 27 only
   (`tests/architecture/dashboard/helpers/design-rules.ts`).
-- `font-ui` is the platform UI sans; `font-data` is the fixed-width face. In Logs and the queue,
-  times, durations and ids use the body face with tabular figures, never `font-mono` or `font-data`
-  (`tests/architecture/dashboard/dashboard-design-rules.test.ts`).
+- The dashboard has one font, the platform UI sans (`font-ui`). Numbers, times, durations, ids, paths,
+  keys and code use it too; numbers that line up add tabular figures with `dsText.nums` or `tabular-nums`.
+  There is no fixed-width face (`tests/architecture/dashboard/dashboard-design-rules.test.ts`).
+  Only the word Relay has its own title face.
 - `DsBodyScope` (`ds/primitives/primitives-layout.tsx`) swaps type, row, control and radius values
   for product content pages through the `--ds-row-*` and body tokens such as `--ds-h-body-row`. Use the scoped
   primitives; do not copy shell measurements into a body page.
@@ -302,10 +301,13 @@ when it changes what the operator should do.
 - A failure of a list, page or panel is `FailureNotice`: a small triangle, one short sentence that says
   what failed and, without a button, one next step. The whole text shows and wraps, with no hover
   title. It can add one action and a dismiss X. A button replaces the step it repeats: Retry drops "Try
-  again." "Couldn't load logs." needs no step, because Relay retries by itself. "Couldn't load the
+  again." "Could not load logs" needs no step, because Relay retries by itself. "Couldn't load the
   review." has Retry, which only repeats the read; a final refusal has none. A warning, refusal or
   neutral fact is a `Banner`; only its icon carries the tone.
-- A failed refresh that keeps the loaded logs says "Couldn't refresh logs" under the run's title until the next good read.
+- Logs that cannot be read show only "Could not load logs" under its icon, in the middle of the panel below the header, whether or not an earlier read worked: no log line,
+  card, screenshot or timeline strip from that read. The run's header stays. The next good read brings the same place and every typed or chosen value back.
+  After a good read, one failed read shows nothing yet; the message comes when the next read fails too, about 5 seconds later.
+  Coming back to such a run shows the message at once, until a read works.
 - Show one notice for one cause. When a part of a page shows its own failure, the page shows none.
 - Nothing carries a read-only tag. A control that cannot be used is dimmed, and keeps its accessible
   reason where it has one.
@@ -399,7 +401,7 @@ Start run and Rerun Steps stage rows come only from the rows the backend serves 
 
 Each input section in Run and Rerun has a 14 px medium title and description on the left, one action on the right and a card of selected items below. PDF documents shows "One run for all files." and a dashed "Drop PDFs here" area with Choose PDFs while empty. References shows "None added" until the operator chooses a spreadsheet. A list of required fields wraps under the heading. Disabled menu items keep their explanations at full text contrast. A spreadsheet row shows its name and a worksheet chip whose menu searches that workbook's worksheets newest (last tab) first. Add spreadsheet lists spreadsheets only, and a new one lands on its newest worksheet. Every runnable workflow's Run and Rerun dialog shows the per-spreadsheet Reference rows below its input; the OnBase Document type row sits above the PDF documents section, and Report start and Report end sit under a `Report period` title.
 
-`PathControl` shows the current path in small monospace, in the width beside its label and middle-truncated past 64 characters (`/Users/example…`, then the last 48), then a `Change` button; Settings title and description sit on the left. The full path is never added to a title or label, and nothing new leaves the machine.
+`PathControl` shows the current path in small muted text, in the width beside its label and middle-truncated past 64 characters (`/Users/example…`, then the last 48), then a `Change` button; Settings title and description sit on the left. The full path is never added to a title or label, and nothing new leaves the machine.
 The ContextMenu primitive remains available, but Queue rows do not mount row context menus.
 
 ### Queue
@@ -481,7 +483,7 @@ Shared by every workflow's served Logs (`projectRunLogs`); display only, so evid
 - Show declared operator fields as aligned rows (label, eye or pencil icon, time, value). A value Relay failed to read reads "Couldn't read" in a muted danger tone.
 - Hide browser gestures whose label comes only from the UI registry; a gesture appears only through a declared operator label or field.
 - Hide task diagnostics: an info note with structured fields repeats the labelled rows. Warnings and errors still show.
-- Nothing sits between the timeline strip and the log lines. A notice about the run or its logs ("Couldn't refresh logs", "Decision details unavailable", why the run cannot start) is words on one line under the title, at every width. The Refreshing spinner takes no width, so no notice moves or shrinks a header control. A screenshot Relay cannot read is said where it would stand: "Screenshot unavailable." on its log line, and in the card of a review that offers no answers because of it.
+- One row between the timeline strip and the log lines holds an unconfirmed answer and stays while the lines scroll: "Answer not confirmed yet" in plain words at the left and, at the far right, a repeat icon named "Send the same answer again". While a replay is being sent the row stays and says "Pending" without a button. It also stays, under the header, while the logs cannot be read. Any other notice about the run ("Decision details unavailable", why the run cannot start) is words on one line under the title, at every width. The Refreshing spinner takes no width, so no notice moves or shrinks a header control. A screenshot Relay cannot read is said where it would stand: "Screenshot unavailable." on its log line, and in the card of a review that offers no answers because of it.
 - The timeline strip sits under the header: one equal-width bar per planned step, labelled below. It shows the moment a worker claims the run, with the first step's heading, before any step logs; a queued run keeps Queued.
 - Leave stage state to the timeline strip: no Pending, In progress, Done or Failed lines. Skipped keeps one line, "Skipped · Not needed for this run"; a wait or cancel keeps its line.
 - Never write a "<step> completed" line for a step with no rows.
@@ -491,7 +493,7 @@ Shared by every workflow's served Logs (`projectRunLogs`); display only, so evid
 
 #### Steps
 
-- One time per step, in the left column. Rows inside the step have no time.
+- One time per step, in the left column, on the baseline of the text beside it. Rows inside the step have no time.
 - A step reads in order: page cards, clicks, captures, then its outcome line, then any decision.
 - A page card shows the page name and its mode (Fill, Read) on the right. Its values sit in rows under it, or in one table when the page lists records.
 - A click is a plain line with the pointer icon: "Clicked Search". Never draw it as a button.
@@ -522,7 +524,7 @@ Every manual choice or input is one `DecisionCard` (`surfaces/run-detail/logs/de
 - An unconfirmed write (parked, or uncertain after a restart) asks "Did the <record> save in <system>?". The note says what did not confirm and where to check. The dropdown offers "Saved in <system>" (preselected; with a number input when that system issues one) and "Not saved, <what Relay does next>".
 - An Emergency Contact batch is one parent run for the PDF plus one member run per person, each with its own log. The queue row is titled with the PDF file name ("Scan_0412.pdf") and shows the standard member list with each person's status; there is no summary line. A failed member’s Logs body shows the failure and Retry. A rejected value adds the fix-and-retry input. The parent log reads the document, records the approval and lists the records handed to members.
 - A cancel in progress is one line with a loading icon. It has no actions.
-- A refused answer is one `FailureNotice` line under the buttons of its own card, brought into view once when it arrives, and always a toast with the same sentence. Pending and "Not confirmed yet." stand beside the buttons; the header says "Not confirmed", before every other notice, while that card is out of view. A question that is still open never says its answer is confirmed: a sent answer reads "Answer sent.", and a finished check says what it found in the neutral tone, or "Checked. Still unclear." when it could not tell. The transcript does not change.
+- A refused answer is one `FailureNotice` line under the buttons of its own card, brought into view once when it arrives, and always a toast with the same sentence. Pending stands beside the buttons, except for a replay. "Answer not confirmed yet" stands only in the row above the log lines, never at the card. A question that is still open never says its answer is confirmed: a sent answer reads "Answer sent.", and a finished check says what it found in the neutral tone, or "Checked. Still unclear." when it could not tell. The transcript does not change.
 - Buttons are standard size: Confirm, then Cancel run. Cancel run is secondary, never ghost text.
 - No left rails, tinted bands, status pills inside the step, icon plus bold title plus grey subtitle, or helper paragraphs.
 
@@ -620,12 +622,13 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
 - Spreadsheets opens References with a segmented choice for Records. The choice appears only on the main page, never inside a spreadsheet or an import draft. Neither view has a description.
 - Records has one toolbar row: workflow, dates, result and Export. Export is a menu that asks for a workflow first when none is chosen. Export items without matching records are disabled. One line counts records and people. When some records are not fully identified, one button beside the counts names each kind. State the retained dates when the selection reaches outside them. Person is the first column, at least 170px wide and broken between words. A person's name stands once beside all of that person's rows, and the lines between those rows start after it. Every record without a verified person keeps its own row label in grey. The column names and the person's name stay in view while the page scrolls down or the table scrolls sideways. A page change scrolls the section to its top and leaves the focus on the pager. A table wider than the page scrolls sideways in its own focusable region. There a thin line marks the right edge of the Person cells, and a focused control never stops under them. A row opens its evidence, Open Logs and Copy run ID. Show the attempt only after the first. Evidence times say Pacific. Each evidence button names the person, the job and the attempt. Export names the chosen result beside the dates and the workbook. An unreadable run alert shows the short ID and the workflow label when available, with Retry, or Refresh selection after an export. Explain future dates without a Retry action.
 - Spreadsheets: in the dark theme a workbook cell fill is drawn as an 18% tint with the normal text colour; the light theme draws it in full.
-- Spreadsheets Ask Relay: an open library sheet has one secondary Ask Relay button at the right end of the search row, after Copy when cells are selected. It opens the assistant in place and focuses the composer, which names the captured rows ("All 11 rows in", "3 selected rows in", "5 matching rows in", then the worksheet and workbook). Closing the assistant returns focus to the button that opened it, Ask Relay or the launcher. An import draft has no Ask Relay button. Sample and unavailable environments keep it, as they keep the launcher.
+- Spreadsheets toolbar: an open spreadsheet has one row above the grid, 32px high and as wide as the grid and its panel: the search takes the free width, then the worksheet choice (left out for one worksheet) and, on a read-only sheet, Columns with its matched count. Copy joins the search while cells are selected. Below 640px the search takes its own line, also while the sheet loads. The worksheet list is a `DropdownMenu` and the columns are a `Popover`: both open over the sheet, and nothing on the page moves when they open, filter or close. A worksheet row has the name, the matched count and the check on the chosen one. More than seven worksheets add a find field above the list, which takes the focus. A sheet with formulas or formatting Relay cannot edit opens read-only without a visible sentence; the region around the grid has the reason as its description for screen readers. An amber dot on the worksheet choice marks a worksheet with unmatched columns and has a text for screen readers.
+- Spreadsheets and the assistant: the floating Assistant button is the way in. The composer names the captured rows ("All 11 rows in", "3 selected rows in", "5 matching rows in", then the worksheet and workbook). Closing the assistant returns focus to that button.
 - Spreadsheets access: a sample shows no notice; an unavailable environment shows its one notice. Search, tag filters, worksheet selection and preview stay available. Import, edit controls and external links are absent. A failed catalog refresh keeps the last loaded list, search and actions visible beside Retry. Library changes require a fresh list.
 - Spreadsheets navigation: focus moves to the Spreadsheets link on open. It is the first control and the only way back in the page. Held Enter cannot activate it, activate Retry after a failed open or reopen a row. Failed opens announce the failure and focus Retry when focus is still with the workbook transition. It restores the focused row and list position.
 - Spreadsheets import: Import is a menu (From this computer, SharePoint link), never a dialog first. A picked file opens a draft page (name, tags, preview) with Discard and Add to library; the draft is not in the library until added. Discard and the Spreadsheets link drop an unchanged draft at once and ask first when its name, tags or columns changed. Cancel returns the focus to the control that asked. SharePoint import completion and feedback belong to the dialog that submitted the link and end when that dialog is dismissed.
 - Spreadsheets tags and pins: Add tag on the draft page and + on every list row open one tag menu: search the library's tags, check to add, type to create. A list row shows a slanted pin, filled when pinned. An unpinned row shows its outline on hover and focus only, and always on touch. Download lives in ⋯.
-- Spreadsheets mapping: a Columns side panel sits beside the grid. It has the same maximum height as the grid and scrolls inside. Its top control lists the worksheets with "matched of total" and a search; a fully matched worksheet shows no note. A read-only sheet has no side panel: one line above the full-width grid holds the worksheet choice and the matched count, and the count opens the mapped fields and the names of the rest. Otherwise every field shows its column and sample values; picking one marks and scrolls its column. "Use for all N worksheets" copies this worksheet's mapping to worksheets with the same headers.
+- Spreadsheets mapping: a Columns side panel sits beside the grid. It has the same maximum height as the grid and scrolls inside. The worksheet choice in the row above opens the worksheets there with "matched of total" and a search. A read-only sheet has no side panel: Columns in the row above the full-width grid opens the mapped fields and the names of the rest. Otherwise every field shows its column and sample values; picking one marks and scrolls its column. "Use for all N worksheets" copies this worksheet's mapping to worksheets with the same headers.
 - A saved worksheet with missing bindings keeps its preview and worksheet picker. The Columns
   panel explains that it needs setup and offers Set up column mapping when writes are available.
   Field pickers return after save readback confirms setup.
@@ -678,7 +681,7 @@ failure names what to use instead.
   `toLocaleString` elsewhere.
 - Don't add a `.btn`, `.hub-btn`, `.hub-modal` or `.hub-field` rule; use the ds `Button`, `Dialog`
   or `Input`.
-- Don't use `font-mono` or `font-data` in `surfaces/run-detail/logs` or `surfaces/queue`.
+- Don't use a second font: no `font-mono`, `font-data` or fixed-width family anywhere in the dashboard.
 - Don't leave a CSS class selector that no `.ts`, `.tsx` or `.html` names.
 - Don't put a click handler on a non-button in the Duo setup window
   (`surfaces/shell/onboarding-setup.tsx`, `surfaces/shell/onboarding.tsx`).
