@@ -1,5 +1,5 @@
 import { BrowserWindow, dialog } from "electron";
-import { unreadableSaveMessage } from "../src/models/runtime/dashboard-control.ts";
+import { UNREADABLE_SAVE_QUIT_EFFECT, unreadableSaveMessage } from "../src/models/runtime/dashboard-control.ts";
 
 const LIFECYCLE_TIMEOUT_MS = 5_000;
 
@@ -51,11 +51,12 @@ export async function countActiveRuns(window: BrowserWindow | undefined, origin:
 }
 
 export async function confirmQuit(window: BrowserWindow | undefined, runs: number | string | undefined): Promise<boolean> {
-  if (typeof runs === "string") {
-    if (window !== undefined && !window.isDestroyed()) await dialog.showMessageBox(window, { type: "warning", message: runs, buttons: ["Keep working"] });
-    return false;
-  }
   if (runs === 0 || window === undefined || window.isDestroyed()) return true;
+  if (typeof runs === "string") {
+    const { response } = await dialog.showMessageBox(window, { type: "warning", message: runs, detail: UNREADABLE_SAVE_QUIT_EFFECT,
+      buttons: ["Quit anyway", "Keep working"], defaultId: 1, cancelId: 1 });
+    return response === 0;
+  }
   const { response } = await dialog.showMessageBox(window, { type: "question", message: "Quit Relay?",
     detail: runs === undefined ? "Relay cannot tell if a run is in progress. If one is, it stops after its current step."
       : "A run is in progress. It stops after its current step.", buttons: ["Quit", "Cancel"], defaultId: 1, cancelId: 1 });

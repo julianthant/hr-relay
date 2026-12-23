@@ -528,9 +528,12 @@ until Resume; a run Relay paused for closing resumes at the next start only to c
 crash before the ending commits leaves the run queued with the ending recorded. Between the command and the
 claim, a clean close accepts the paused run only with this exact recorded ending, authenticated against the
 command, its audit, the run's transition and the original attempt. The ending completes after the next start.
-If the Mark as failed audit fails authentication, Relay refuses to open the store, and the start failure names
-the run. When the damage appears while the store is open, the close checks refuse shutdown, sign-out and account
-deletion. Quit and account deletion show the operator the run.
+If the Mark as failed audit fails authentication, Relay refuses to open the store. The start failure names the
+run only when the audit's request and its saved write name the same run. When the damage appears while the store
+is open, the close checks refuse shutdown, sign-out and account deletion. Quit, also with a Mac update waiting,
+and account deletion name the run if the audit still reads as an applied Mark as failed for that run and save.
+Other damage to the audit refuses the close without a run name. Quit anyway stops Relay, but the close is still
+refused, nothing is recorded as clean and the save stays as it is.
 Anything missing or different refuses the close, and so does a queued Saved or Not saved answer. Once the run has ended, a clean close accepts its
 unresolved intent only with this command, its audit and the matching failure record. Sign-out still
 requires settled writes, so the unresolved intent refuses it. A batch member that ends this way counts as

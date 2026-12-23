@@ -53,7 +53,7 @@ export function WorkspaceDialogs({ workspace, duoNotSetUp, duoKeys }: DialogsPro
   const { command, rename, setCommand, setRename } = confirmation;
   return <>
     <LaunchDialog workspace={workspace} duoNotSetUp={duoNotSetUp} duoKeys={duoKeys} />
-    <QuitDialog problem={application.quitProblem} requested={application.quitRequested} canQuit={application.canQuit} onDismiss={application.dismissQuit} onQuit={application.quit} />
+    <QuitDialog problem={application.quitProblem} effect={application.quitEffect} requested={application.quitRequested} canQuit={application.canQuit} onDismiss={application.dismissQuit} onQuit={application.quit} />
     <ConfirmCommandDialog pending={command} onCancel={() => setCommand(current => current === command ? null : current)}
       onConfirm={confirmation.confirmCommand} restoreFocus={restoreRunDialogFocus} />
     <Suspense fallback={null}><RenameRunDialog pending={rename} onCancel={() => setRename(current => current === rename ? null : current)}

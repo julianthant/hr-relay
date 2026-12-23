@@ -203,20 +203,32 @@ it.each([
   child.emit("exit", 1, null);
 });
 
-it("refuses to quit and names the run whose Mark as failed record is damaged", async () => {
+it.each([
+  { answer: "Keep working", response: 1, stops: 0 },
+  { answer: "Quit anyway", response: 0, stops: 1 },
+])("names the run whose Mark as failed record is damaged and follows $answer", async ({ response, stops }) => {
   const { app, child, question, fetch, onSendHeaders } = await shell();
   const runId = "00000000-0000-4000-8000-000000000001";
+  question.mockResolvedValue({ response });
   child.stdout.write("dashboard BFF listening on 127.0.0.1:3938\n");
   child.emit("message", { type: "hrauto-dashboard-ready" });
   onSendHeaders.mock.calls[0][0]({ url: "http://127.0.0.1:3938", requestHeaders: { "X-Relay-Session": "fixture-session" } });
-  fetch.mockResolvedValue({ ok: true, json: async () => ({ targets: [], unreadableWriteRunId: runId }) });
+  fetch.mockResolvedValue({ ok: true, json: async () => ({ unreadableWriteRunId: runId }) });
   app.emit("window-all-closed");
-  await vi.waitFor(() => { expect(question).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({
+  await vi.waitFor(() => { expect(question).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
     type: "warning", message: `Could not quit: the Mark as failed record for run ${runId} is damaged.`,
-  })); });
-  expect(child.send).not.toHaveBeenCalled();
+    detail: "If you quit, Relay cannot open this workspace again until the record is repaired.",
+    buttons: ["Quit anyway", "Keep working"], defaultId: 1, cancelId: 1,
+  }); });
+  await vi.waitFor(() => { expect(child.send).toHaveBeenCalledTimes(stops); });
   expect(app.exit).not.toHaveBeenCalled();
   child.emit("exit", 1, null);
+  expect(app.exit).not.toHaveBeenCalled();
+  await vi.waitFor(() => {
+    app.emit("window-all-closed");
+    expect(app.exit).toHaveBeenCalledExactlyOnceWith(0);
+  });
+  expect(question).toHaveBeenCalledOnce();
 });
 
 it("pauses the backend group only at the force deadline and reports an unavailable browser census", async () => {

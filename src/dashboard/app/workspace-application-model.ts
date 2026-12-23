@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { QuitCheck } from "../../models/dashboard/application-lifecycle.js";
-import { unreadableSaveMessage } from "../../models/runtime/dashboard-control.js";
+import { UNREADABLE_SAVE_QUIT_EFFECT, unreadableSaveMessage } from "../../models/runtime/dashboard-control.js";
 import { parseCommand } from "../../rules/commands/parse-command.js";
 import type { useApplicationLifecycle } from "../state/application-lifecycle-model.js";
 import { observeAsyncResource, type AsyncResource } from "../state/async-resource.js";
@@ -20,17 +20,18 @@ function quitHeld(attempt: RetainedCommandAttempt): boolean {
   return attempt.request.type === "pause-all-and-quit" && (attemptUnresolved(attempt) || attempt.outcome?.kind === "confirmed");
 }
 
-function quitCheckOutcome(check: AsyncResource<QuitCheck> | undefined): { passed: boolean; problem?: string } {
+function quitCheckOutcome(check: AsyncResource<QuitCheck> | undefined): { passed: boolean; problem?: string; effect?: string } {
   if (check?.state === "failed") return { passed: false, problem: "Could not check the saves." };
   if (check?.state !== "loaded") return { passed: false };
-  return "unreadableWriteRunId" in check.value ? { passed: false, problem: unreadableSaveMessage("quit", check.value.unreadableWriteRunId) } : { passed: true };
+  return "unreadableWriteRunId" in check.value ? { passed: true, effect: UNREADABLE_SAVE_QUIT_EFFECT,
+    problem: unreadableSaveMessage("quit", check.value.unreadableWriteRunId) } : { passed: true };
 }
 
 export function useWorkspaceApplication(lifecycle: ReturnType<typeof useApplicationLifecycle>, { executor, scope }: WorkspaceScope, execute: WorkspaceCommands["execute"], clock: WorkspaceDay["clock"]) {
   const [quitRequested, setQuitRequested] = useState(false);
   const [check, setCheck] = useState<AsyncResource<QuitCheck>>();
   const { readQuit } = lifecycle;
-  const { problem: quitProblem, passed } = quitCheckOutcome(check);
+  const { problem: quitProblem, effect: quitEffect, passed } = quitCheckOutcome(check);
   const application = lifecycle.resource.state === "loaded" ? lifecycle.resource.value : undefined;
   const attempts = executor.retainedAttempts().filter(attempt => changesApplication(attempt, scope));
   const quitting = attempts.some(quitHeld) || application?.state === "quitting";
@@ -57,6 +58,6 @@ export function useWorkspaceApplication(lifecycle: ReturnType<typeof useApplicat
     void execute(parseCommand({ ...envelope, family: "application", type: "pause-all-and-quit",
       target: { runtimeGeneration: quittable.runtimeGeneration }, payload: { targets, confirmed: true } }), "Quit requested").then(lifecycle.refresh);
   };
-  return { quitting, quitRequested, quitProblem, canQuit: quittable !== undefined && quittable.pause !== "pause-pending", quit, dismissQuit: () => setQuitRequested(false),
+  return { quitting, quitRequested, quitProblem, quitEffect, canQuit: quittable !== undefined && quittable.pause !== "pause-pending", quit, dismissQuit: () => setQuitRequested(false),
     lifecycleFailed: lifecycle.resource.state === "failed", runsActive: (application?.targets.length ?? 0) > 0 };
 }
