@@ -16,7 +16,7 @@ function commandScans(path: string, executed: readonly string[]): number {
   return executed.filter(sql => scanned.get(sql) === true).length;
 }
 
-async function scansDuringStop(waiting: number): Promise<number> {
+async function readsDuringStop(waiting: number) {
   const fixture = await openAuthorityHarness();
   const { database, clock, profile } = fixture;
   try {
@@ -34,7 +34,11 @@ async function scansDuringStop(waiting: number): Promise<number> {
       const executed = reads.flatMap(read => read.mock.contexts).filter(statement => statement instanceof StatementSync)
         .map(statement => statement.sourceSQL);
       assert.equal(database.authority.runs.listByPauseState("paused").length, waiting);
-      return commandScans(fixture.path, executed);
+      return {
+        scans: commandScans(fixture.path, executed),
+        bulkParents: executed.filter(sql => sql.includes("family = 'bulk-parent'")).length,
+        admissions: executed.filter(sql => sql.includes("'$.operation')='application-admission'")).length,
+      };
     } finally {
       for (const read of reads) read.mockRestore();
     }
@@ -42,7 +46,8 @@ async function scansDuringStop(waiting: number): Promise<number> {
 }
 
 it("scans the command history as often for nine waiting runs at shutdown as for three", async () => {
-  const few = await scansDuringStop(3);
-  assert.ok(few > 0);
-  assert.equal(await scansDuringStop(9), few);
+  const few = await readsDuringStop(3);
+  assert.ok(few.bulkParents > 0);
+  assert.ok(few.admissions > 0);
+  assert.deepEqual(await readsDuringStop(9), few);
 });

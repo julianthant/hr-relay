@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, it } from "vitest";
 import { deriveBulkChildCommand } from "../../../../../src/rules/commands/command-groups.js";
+import { BulkRunCommandRequestSchema } from "../../../../../src/rules/commands/commands.js";
 import { accountingRecords } from "../../../../support/helpers/backend/authority-accounting-records.js";
 import { openAuthorityHarness } from "../../../../support/helpers/phase1f-executor-harness.js";
 
 const { BULK_COMMAND_ACCEPTANCE } = accountingRecords();
-const CHILD = deriveBulkChildCommand(BULK_COMMAND_ACCEPTANCE.request, BULK_COMMAND_ACCEPTANCE.request.targets[0]);
+const REQUEST = BulkRunCommandRequestSchema.parse(BULK_COMMAND_ACCEPTANCE.request);
+const CHILD = deriveBulkChildCommand(REQUEST, REQUEST.targets[0]);
 const RESERVED = /command-group child identity requires its parent/u;
 let fixture: Awaited<ReturnType<typeof openAuthorityHarness>>;
 
