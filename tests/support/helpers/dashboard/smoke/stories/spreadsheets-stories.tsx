@@ -83,6 +83,7 @@ const OUTCOME = {
   synced: scene("A linked spreadsheet synced", { play: done(menu("Retry sync", "Hiring tracker.xlsx")), story: { ready: 'text="Synced Hiring tracker.xlsx"' } }),
 } satisfies Record<Outcome, Story>;
 
+const openWorksheets = async (page: Page): Promise<void> => page.getByRole("button", { name: "Worksheet", exact: true }).press("Enter");
 const OPEN = (play = then(loaded, openRow(SHEET))): Pick<Scene, "play"> => ({ play });
 type Detail = "grid" | "sample" | "formulas" | "columns" | "opening" | "open-failed" | "mapping-menu" | "mapping-saved" | "mapping-failed" | "worksheets" | "worksheets-many" | "worksheets-narrow" | "copied" | "back";
 const pickColumn = async (page: Page): Promise<void> => {
@@ -101,11 +102,11 @@ const DETAIL = {
   "mapping-menu": scene("A field's column list open beside the grid", { ...OPEN(then(loaded, openRow("Imported contacts.xlsx"), click(/column, not mapped/))), story: { ready: 'role=menu' } }),
   "mapping-saved": scene("A column mapping saved", { ...OPEN(then(loaded, openRow("Imported contacts.xlsx"), pickColumn)), story: { ready: mapped } }),
   "mapping-failed": scene("A column mapping that did not save", { server: { save: "refused" }, ...OPEN(then(loaded, openRow("Imported contacts.xlsx"), pickColumn)), story: { ready: "text=/Couldn't save the columns/" } }),
-  worksheets: scene("The worksheet list with matched counts", { ...OPEN(then(loaded, openRow(SHEET), click("Worksheet"))), story: { ready: "role=menu" } }),
-  "worksheets-many": scene("The worksheet list of a spreadsheet with 20 worksheets", { sample: true, server: { seed: "many" },
-    ...OPEN(then(loaded, openRow(SHEET), click("Worksheet"))), story: { ready: 'input[aria-label="Find a worksheet"]' } }),
+  worksheets: scene("The worksheet list with matched counts", { ...OPEN(then(loaded, openRow(SHEET), openWorksheets)), story: { ready: "role=menu" } }),
+  "worksheets-many": scene("A read-only spreadsheet with 20 worksheets", { sample: true, server: { seed: "many" },
+    ...OPEN(), story: { ready: 'button[aria-label="Worksheet"]' } }),
   "worksheets-narrow": scene("The worksheet list of a read-only spreadsheet open over a narrow page", { sample: true, narrow: true,
-    ...OPEN(then(loaded, openRow(SHEET), click("Worksheet"))), story: { ready: "role=menu" } }),
+    ...OPEN(then(loaded, openRow(SHEET), openWorksheets)), story: { ready: "role=menu" } }),
   copied: scene("One worksheet's columns used for all", { ...OPEN(then(loaded, openRow(SHEET), click("Use for all 3 worksheets"))), story: { ready: 'text="Columns copied"' } }),
   back: scene("Back to the library", { ...OPEN(then(loaded, openRow(SHEET), backToLibrary)), story: { ready: 'ul[aria-label="Spreadsheets"]' } }),
 } satisfies Record<Detail, Story>;

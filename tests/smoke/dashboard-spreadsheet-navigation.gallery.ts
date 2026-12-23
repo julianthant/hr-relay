@@ -112,6 +112,7 @@ async function findWorksheetByKeyboard({ page }: { page: Page }) {
   const list = page.getByRole("menu", { name: "Worksheets" });
   const find = page.getByRole("searchbox", { name: "Find a worksheet" });
   const rows = list.getByRole("menuitemradio");
+  await worksheet.press("Enter");
   await expect(find).toBeFocused();
   await expect(rows).toHaveCount(20);
   await page.keyboard.type("Sheet17");
@@ -176,6 +177,7 @@ async function keepSheetInPlace(page: Page, { story, role, opener }: typeof FLOA
   const popup = page.getByRole(role);
   const button = page.getByRole("button", { name: opener, exact: true });
   const places = () => placesOf(page);
+  if (story === "worksheets-many") await button.press("Enter");
   await expect(popup).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(popup).toHaveCount(0);

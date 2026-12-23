@@ -121,7 +121,7 @@ it('offers column setup only with installed access and keeps the selected previe
   assert.match(columns(), /0 of 1/u);
   assert.doesNotMatch(columns(), /Email/u);
   await click(host.querySelector('aside[aria-label="Columns"] h3 button'));
-  assert.match(columns(), /Not mapped: Email/u);
+  assert.match(document.body.querySelector('[role="dialog"][aria-label="Columns"]')?.textContent ?? '', /Not mapped: Email/u);
   assert.equal(button('Set up column mapping') === undefined, true);
   await render(undefined, 'unavailable');
   assert.equal(button('Set up column mapping') === undefined, true);
@@ -166,9 +166,10 @@ it('keeps a long worksheet list of a read-only spreadsheet in a short scrolling 
   await render(undefined, 'sample');
   await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
   await click(host.querySelector('aside[aria-label="Columns"] button[aria-label="Worksheet"]'));
-  const list = document.body.querySelector('[role="menu"][aria-label="Worksheets"] [role="group"]');
-  assert.equal(list?.querySelectorAll('[role="menuitemradio"]').length, 40);
-  assert.ok(list.classList.contains('max-h-[280px]'));
+  const rows = document.body.querySelectorAll('[role="menu"][aria-label="Worksheets"] [role="menuitemradio"]');
+  assert.equal(rows.length, 40);
+  const list = rows[0].closest('[role="group"]')?.parentElement;
+  assert.ok(list?.classList.contains('max-h-[280px]'));
   assert.ok(list.classList.contains('overflow-y-auto'));
 });
 
@@ -203,8 +204,9 @@ it.each([1, 40])('reserves existing mappings outside the workflow until explicit
   await click(panel.querySelector('h3 button'));
   for (const access of ['sample', 'unavailable', 'loading'] as const) {
     await render(undefined, access);
-    assert.match(panel.textContent ?? '', /NotesNotes/u);
-    assert.match(panel.textContent ?? '', /roster\.projectCodeProject code/u);
+    const names = document.body.querySelector('[role="dialog"][aria-label="Columns"]')?.textContent ?? '';
+    assert.match(names, /NotesNotes/u);
+    assert.match(names, /roster\.projectCodeProject code/u);
     assert.ok(panel.querySelector('button[data-mapping-field]') === null, `mapping controls should be absent with ${access} access`);
   }
   assert.equal(wiring.adapter.change.mock.calls.length, 0);

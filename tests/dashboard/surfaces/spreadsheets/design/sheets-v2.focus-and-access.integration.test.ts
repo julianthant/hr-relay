@@ -235,17 +235,17 @@ it.each([
   await vi.waitFor(() => assertElementIdentity(document.activeElement, worksheetButton()));
 });
 
-it('ignores a held Enter on the worksheet button', async () => {
+it.each(['Enter', ' '])('ignores a held key on the worksheet button ("%s")', async key => {
   await openWorksheets('installed', '');
-  const pressEnter = async (repeat: boolean) => {
-    const event = new KeyboardEvent('keydown', { key: 'Enter', repeat, bubbles: true, cancelable: true });
+  const press = async (repeat: boolean) => {
+    const event = new KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true });
     await act(async () => {
       worksheetButton()?.dispatchEvent(event);
     });
     return event.defaultPrevented;
   };
-  assert.equal(await pressEnter(false), false);
-  assert.equal(await pressEnter(true), true);
+  assert.equal(await press(false), false);
+  assert.equal(await press(true), true);
 });
 
 it.each([

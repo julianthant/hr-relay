@@ -157,7 +157,7 @@ export function WorksheetPicker({ items, current, onSelect, total }: WorksheetCo
     if (next) setQuery('');
   }}>
     <DropdownMenuTrigger render={<Picker ref={trigger} aria-label="Worksheet" aria-describedby={state} className="w-full"
-      onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}>
+      onKeyDown={event => { if (event.repeat && ['Enter', ' '].includes(event.key)) event.preventDefault(); }}>
       {partial && <span aria-hidden className="mr-1.5 inline-block size-1.5 rounded-full align-middle bg-[var(--warning)]" />}{current}</Picker>} />
     <span id={state} hidden>{partial ? `${current}, only ${partial.matched} of ${total} columns matched` : current}</span>
     <DropdownMenuContent ref={menu} align="end" aria-label="Worksheets" className="flex max-w-[min(480px,var(--available-width))] flex-col overflow-hidden"
@@ -165,13 +165,15 @@ export function WorksheetPicker({ items, current, onSelect, total }: WorksheetCo
       onKeyDownCapture={event => handleSearchMenuKey(event, search.current, () => setOpen(false))}>
       {items.length > FIND_ABOVE && <div className="mb-1 shrink-0" onKeyDown={event => { if (!['Escape', 'ArrowDown', 'ArrowUp'].includes(event.key)) event.stopPropagation(); }}>
         <SearchInput ref={search} aria-label="Find a worksheet" placeholder="Find a worksheet" {...searchProps(query, find)} /></div>}
-      <DropdownMenuRadioGroup value={current} onValueChange={choose} className={`-m-1 min-h-0 p-1 ${MENU}`}>
-        {shown.map(item => <DropdownMenuRadioItem key={item.name} closeOnClick value={item.name} label={item.name}>
-          <span className="min-w-0 flex-1 truncate">{item.name}</span>
-          <span className="shrink-0 ds-text-meta tabular-nums text-ui-muted">{item.matched} of {total}</span>
-        </DropdownMenuRadioItem>)}
-        {shown.length === 0 && <div className={`px-2 py-1.5 ${dsText.body} text-ui-muted`}>No worksheets match.</div>}
-      </DropdownMenuRadioGroup>
+      <div tabIndex={-1} className={`-m-1 min-h-0 p-1 ${MENU}`}>
+        <DropdownMenuRadioGroup value={current} onValueChange={choose}>
+          {shown.map(item => <DropdownMenuRadioItem key={item.name} closeOnClick value={item.name} label={item.name}>
+            <span className="min-w-0 flex-1 truncate">{item.name}</span>
+            <span className="shrink-0 ds-text-meta tabular-nums text-ui-muted">{item.matched} of {total}</span>
+          </DropdownMenuRadioItem>)}
+          {shown.length === 0 && <div className={`px-2 py-1.5 ${dsText.body} text-ui-muted`}>No worksheets match.</div>}
+        </DropdownMenuRadioGroup>
+      </div>
     </DropdownMenuContent>
   </DropdownMenu>;
 }
