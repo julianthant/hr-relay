@@ -114,7 +114,7 @@ export type ActivitySort = Readonly<{ column: 'name' | 'duration'; direction: 'a
 export type ActivityBrowse = Readonly<{ metric: 'completed' | 'outstanding' | 'failed' | 'timed'; workflow?: string; page: number; run?: string; sort?: ActivitySort; query?: string }>;
 export type ActivitySelectionHandler = (next: ActivityBrowse | null, mode?: 'push' | 'replace') => void;
 export const ACTIVITY_RUN_PAGE_SIZE = 20;
-const ACTIVITY_RUN_LABELS = { completed: 'Completed runs', outstanding: 'Outstanding runs', failed: 'Failed runs', timed: 'Timed completed runs' } as const;
+const ACTIVITY_RUN_LABELS = { completed: 'Done runs', outstanding: 'Outstanding runs', failed: 'Failed runs', timed: 'Runs with a recorded duration' } as const;
 
 export function activityDrilldownTitle(selection: ActivityBrowse, workflowLabel?: string): string {
   if (!workflowLabel) return ACTIVITY_RUN_LABELS[selection.metric];

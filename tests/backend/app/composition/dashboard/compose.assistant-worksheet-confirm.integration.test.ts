@@ -219,6 +219,20 @@ it('answers a yes locally after a restart ended the proposal', async () => {
   });
 });
 
+it('starts nothing for a yes whose attached file was left out, and shows the proposal closed', async () => {
+  await withServedAssistant(async fixture => {
+    const roster = oneRow(fixture), { seen } = scriptModel(fixture), conversationId = randomUUID();
+    const { door, service } = checkService(fixture, { workbooks: () => roster.library, filings: () => assert.fail('no filing read expected') }, async () => assert.fail());
+    const chat = await openChat(door, conversationId), worksheet = captured(roster, [1]);
+    assert.match(replyText(await chat({ message: FILED, worksheet })), /Reply yes to start\.$/u);
+    assert.equal(replyText(await chat({ message: 'yes', attachmentsLeftOut: true })), 'Noted.');
+    assert.equal(replyText(await chat({ message: 'yes' })), 'Noted.');
+    assert.deepEqual((await service().conversation(conversationId))?.proposals?.map(({ state }) => state), ['superseded']);
+    assert.equal(seen.checks, 0);
+    roster.unchanged();
+  });
+});
+
 it('marks the proposal open, then closed or answered, and never one Relay did not make', async () => {
   await withServedAssistant(async fixture => {
     const roster = oneRow(fixture), worksheet = captured(roster, [1]), conversationId = randomUUID();

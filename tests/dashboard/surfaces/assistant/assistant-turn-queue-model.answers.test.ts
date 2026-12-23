@@ -10,6 +10,7 @@ import { AssistantHistoryRefusal } from '../../../../src/backend/storage/sqlite/
 import type { AssistantQueries } from '../../../../src/dashboard/client/index.js';
 import { createAssistantController, useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import { historyFor } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-state.js';
+import { AssistantFilesRecalled } from '../../../../src/dashboard/surfaces/assistant/assistant-turn-queue-model.js';
 import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
 import { ASSISTANT_UNKNOWN_NOTICE } from '../../../../src/dashboard/surfaces/assistant/assistant-model.js';
 import {
@@ -197,6 +198,42 @@ it('refuses a duplicate worksheet check after autosave when the original send la
     await assert.rejects(() => controller.enqueue(message, 'ask', [], saved), { code: 'ASSISTANT_EARLIER_MESSAGE_RECEIVED' });
     assert.equal(sent.length, 1);
     assert.deepEqual(sent[0].request.worksheet, worksheet);
+  } finally {
+    controller.retire();
+    server.close();
+  }
+});
+
+it('refuses the message sent after its files were read again when the earlier one arrived in the meantime', async () => {
+  const server = assistantHistoryServer();
+  const { repository } = server;
+  const sent: Enqueue[] = [];
+  const served = answerClient(server, sent);
+  let lost = true;
+  const client = { ...served, async assistantChangeTurn(operation) {
+    if (!lost) return served.assistantChangeTurn(operation);
+    assert.ok(operation.operation === 'enqueue');
+    sent.push(operation);
+    throw new TypeError('lost request');
+  } } satisfies AssistantQueries;
+  const history = await createAssistantHistory(client, { getItem: () => null, removeItem() {} }, server.profileId, new AbortController().signal);
+  const id = history.chats.selectedId?.();
+  assert.ok(id);
+  const controller = createAssistantController(client, { authority: 'selected' }, historyFor(history, id));
+  const send = { revision: controller.displayedRevision(), spreadsheets: [], checked: {} };
+  try {
+    await assert.rejects(() => controller.enqueue('File this', 'ask', [], { ...send, attachmentsLeftOut: true }), { message: ASSISTANT_UNKNOWN_NOTICE });
+    lost = false;
+    await assert.rejects(() => controller.enqueue('File this', 'ask', [], { ...send, attachmentsLeftOut: true, filesRecalled: true }), AssistantFilesRecalled);
+    assert.equal(sent.length, 1);
+    const earlier = sent[0];
+    assert.ok(earlier);
+    repository.changeQueue(earlier, server.now(), { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT });
+    await controller.refreshQueue(new AbortController().signal);
+    assert.equal(controller.snapshot().turnQueue?.items.length, 1);
+    await assert.rejects(() => controller.enqueue('File this', 'ask', [], send), { message: ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE });
+    assert.equal(sent.length, 2);
+    assert.deepEqual(repository.queueView(id, server.now())?.items.map(({ messageId }) => messageId), [earlier.request.messageId]);
   } finally {
     controller.retire();
     server.close();

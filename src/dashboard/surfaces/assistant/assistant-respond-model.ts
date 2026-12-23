@@ -99,10 +99,11 @@ function settleAnswer(ctx: ControllerContext, { requestId, binding }: Outstandin
   if (hasSession(message)) void refreshSessions(ctx);
 }
 
-function turnContext({ staged, screen, subjectRef, worksheet }: SentTurn) {
+function turnContext({ staged, screen, subjectRef, worksheet, attachmentsLeftOut }: SentTurn) {
   return {
     ...(subjectRef === undefined ? {} : { subjectRef }), ...(screen === undefined ? {} : { screen }),
     ...(staged?.length ? { attachments: [...staged] } : {}), ...(worksheet === undefined ? {} : { worksheet }),
+    ...(attachmentsLeftOut && { attachmentsLeftOut }),
   };
 }
 
