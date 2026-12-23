@@ -1,3 +1,4 @@
+import { isTerminalQueueStatus } from "../../../models/dashboard/projection.js";
 import { dsStatusOf, type ProposedStatus } from "../shared/status/status-model.js";
 import type { MemberNeed } from "./queue-bands-model.js";
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
@@ -37,8 +38,8 @@ function failedMember(line: QueueMemberLine): boolean {
 
 export function shownMembers(lines: readonly QueueMemberLine[], fold: MembersFold, running: boolean, isSelected: (line: QueueMemberLine) => boolean): readonly QueueMemberLine[] {
   if (fold === "all" || (fold === "open" && lines.length <= MEMBER_WELL_LINES + 1)) return lines;
-  const always = (line: QueueMemberLine) => unclearSave(line) || isSelected(line);
-  const pool = fold === "open" ? lines : lines.filter(line => always(line) || waitsForOperator(line) || (running && failedMember(line)));
+  const always = (line: QueueMemberLine) => waitsForOperator(line) || isSelected(line);
+  const pool = fold === "open" ? lines : lines.filter(line => always(line) || (running && failedMember(line)));
   return pool.filter((line, index) => index < MEMBER_WELL_LINES || always(line));
 }
 
@@ -56,30 +57,50 @@ export function memberWord(line: QueueMemberLine, groupWaits: boolean, label: st
   return status === (groupWaits ? "queued" : "verifiedDone") ? undefined : label;
 }
 
-function openFiling(surface: OperationSurfaceWire, lines: readonly QueueMemberLine[]): MemberNeed | undefined {
-  if (!["verifiedDone", "doneWarnings"].includes(dsStatusOf(surface.status))) return undefined;
-  const filings = new Set(lines.filter(line => recordOf(line)?.filing !== undefined).map(line => dsStatusOf(memberLineStatus(line))));
-  const status = (["running", "queued", "failed"] as const).find(state => filings.has(state));
-  return status === undefined ? undefined : { count: 0, status };
+const PEOPLE_ORDER = ["parked", "waiting", "running", "queued", "failed", "interrupted"] as const;
+type PersonPhase = (typeof PEOPLE_ORDER)[number];
+
+function endedWithoutRun(surface: OperationSurfaceWire, line: QueueMemberLine): boolean {
+  return line.kind === "record" && recordOf(line)?.filing === undefined
+    && isTerminalQueueStatus(surface.status) && isTerminalQueueStatus(line.member.target.status);
 }
 
-const FOLLOWS_ONLY_PERSON: ReadonlySet<string> = new Set(["queued", "running", "verifiedDone", "doneWarnings"]);
+function personPhase(surface: OperationSurfaceWire, line: QueueMemberLine): PersonPhase | undefined {
+  if (waitsForOperator(line)) return unclearSave(line) ? "parked" : "waiting";
+  const status = dsStatusOf(memberLineStatus(line));
+  if (status === "failed" || status === "interrupted") return status;
+  if (status !== "queued" && status !== "running" && status !== "cancelling") return undefined;
+  if (endedWithoutRun(surface, line)) return undefined;
+  return status === "queued" ? "queued" : "running";
+}
 
-function personNeed(surface: OperationSurfaceWire, lines: readonly QueueMemberLine[], solo: QueueMemberLine | undefined): MemberNeed | undefined {
-  const own = dsStatusOf(surface.status);
-  const person = solo?.kind === "run" ? solo.item.representative : surface;
-  if (solo !== undefined && FOLLOWS_ONLY_PERSON.has(own) && surface.pauseControl?.state !== "paused") {
-    const status = dsStatusOf(memberLineStatus(solo));
-    if (status === "failed" || status === "interrupted") return { count: 0, status, person };
-  }
-  if (own !== "queued" || !lines.some(line => dsStatusOf(memberLineStatus(line)) === "running")) return undefined;
-  return { count: 0, status: "running", ...(solo === undefined ? {} : { person }) };
+export function openPersonStatuses(surface: QueueSurfaceWire): readonly QueueSurfaceWire["status"][] {
+  if (surface.surfaceKind !== "operation") return [];
+  return queueMemberLines(surface, []).filter(line => personPhase(surface, line) !== undefined).map(memberLineStatus);
+}
+
+function followsPeople(own: ProposedStatus, phase: PersonPhase, onlyPerson: boolean): boolean {
+  if (phase === "parked" || phase === "waiting" || own === "verifiedDone" || own === "doneWarnings") return true;
+  const works = phase === "running" || phase === "queued";
+  if (own === "failed" || own === "interrupted" || own === "cancelled") return works;
+  if (own === "queued" && phase === "running") return true;
+  return onlyPerson && !works && (own === "queued" || own === "running");
+}
+
+function shownPerson(surface: OperationSurfaceWire, phase: PersonPhase, solo: QueueMemberLine | undefined): QueueSurfaceWire | undefined {
+  if (solo === undefined || phase === "parked" || phase === "waiting") return undefined;
+  if (solo.kind === "run") return solo.item.representative;
+  const failed = phase === "failed" || phase === "interrupted";
+  return isTerminalQueueStatus(surface.status) && (!failed || recordOf(solo)?.filing !== undefined) ? undefined : surface;
 }
 
 export function memberNeed(surface: QueueSurfaceWire, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): MemberNeed | undefined {
   if (surface.surfaceKind !== "operation") return undefined;
   const lines = queueMemberLines(surface, members, membersOf);
-  const waiting = lines.filter(waitsForOperator);
-  if (waiting.length === 0) return openFiling(surface, lines) ?? personNeed(surface, lines, soloMember(surface, members, membersOf));
-  return { count: waiting.length, status: waiting.some(unclearSave) ? "parked" : "waiting" };
+  const phases = lines.length === 0 && surface.memberRollup.failed > 0 ? ["failed" as const] : lines.map(line => personPhase(surface, line));
+  const phase = PEOPLE_ORDER.find(state => phases.includes(state));
+  const solo = soloMember(surface, members, membersOf);
+  if (phase === undefined || !followsPeople(dsStatusOf(surface.status), phase, solo !== undefined && surface.pauseControl?.state !== "paused")) return undefined;
+  const person = shownPerson(surface, phase, solo);
+  return { count: phases.filter(state => state === "parked" || state === "waiting").length, status: phase, ...(person === undefined ? {} : { person }) };
 }

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { bandOf, queueDisplayGroups, sortQueueBand } from "../../../../src/dashboard/surfaces/queue/queue-bands-model.js";
-import { checkedByYouCount, filterQueueSurfaces, groupQueueAttempts, lookupBatchId, toggleCheckedByYou } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
+import { filterQueueSurfaces } from "../../../../src/dashboard/surfaces/queue/queue-filter-model.js";
+import { checkedByYouCount, groupQueueAttempts, lookupBatchId, toggleCheckedByYou } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
 import { attentionQueueKeys, visibleQueueKeys } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
 import { queueMemberPresentation } from "../../../../src/dashboard/surfaces/queue/queue-members-model.js";
 import { queueGateAge, queueRenameDraft, queueRowAccessibleName, type QueueSurfaceWire } from "../../../../src/dashboard/surfaces/queue/queue-model.js";

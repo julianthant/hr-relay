@@ -18,7 +18,7 @@ import assert_m1 from "node:assert/strict";
 import { act as act_m1,createElement as createElement_m1 } from "react";
 import { createRoot as createRoot_m1,type Root as Root_m1 } from "react-dom/client";
 import { afterEach as afterEach_m1,describe as describe_m1,it as it_m1 } from "vitest";
-import { filterQueueSurfaces } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
+import { filterQueueSurfaces } from "../../../../src/dashboard/surfaces/queue/queue-filter-model.js";
 import { queueMemberLines } from "../../../../src/dashboard/surfaces/queue/queue-members-model.js";
 import { attentionQueueKeys, visibleQueueKeys as visibleQueueKeys_m1 } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
 import { QueuePanel as QueuePanel_m1,type QueueViewState, type QueueHandlers as QueueHandlers_m1 } from "../../../../src/dashboard/surfaces/queue/queue.js";

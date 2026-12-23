@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { it } from "vitest";
+import { filterQueueSurfaces } from "../../../../src/dashboard/surfaces/queue/queue-filter-model.js";
 import { queueItemKey } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
 import { visibleQueueKeys } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
 import { QueuePanel } from "../../../../src/dashboard/surfaces/queue/queue.js";
@@ -312,6 +313,74 @@ it.each([
   await renderFiling(filingGroup("done", [{ title: "Ann", filing: "failed" }, { title: "Ben", filing }, { title: "Cy", filing: "filed" }]));
   assert.deepEqual(sections(), [`# ${band}`, "Contact form"]);
   assert.equal(host.querySelector("[data-queue-line]")?.textContent, "1 of 3 done · 1 failed");
+});
+
+it.each([
+  ["done", "failed", "failed", "1 of 2 done · 1 failed"],
+  ["done", "interrupted", "failed", "1 of 2 done · 1 interrupted"],
+  ["done", "running", "active", "1 of 2 done"],
+  ["done", "queued", "queued", "1 of 2 done"],
+  ["partial", "failed", "failed", "1 of 2 done · 1 failed"],
+  ["failed", "running", "active", "1 of 2 done"],
+  ["interrupted", "queued", "queued", "1 of 2 done"],
+  ["running", "failed", "active", "1 of 2 done · 1 failed"],
+  ["queued", "failed", "queued", "1 of 2 done · 1 failed"],
+  ["cancelled", "failed", "cancelled", "1 of 2 done · 1 failed"],
+])("places a %s group with a %s person by its people, with and without records", async (status, person, band, line) => {
+  await render(group(10, "Contact form", status, [["Ann", person], ["Ben", "done"]]));
+  assert.deepEqual(sections(), [`# ${band}`, "Contact form"]);
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, line);
+  await renderFiling(filingGroup(status, [{ title: "Ann", status: person, statusLabel: "Reading" }, { title: "Ben", filing: "filed" }]));
+  assert.deepEqual(sections(), [`# ${band}`, "Contact form"]);
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, line);
+});
+
+it("places a finished group whose people are not loaded by its count of failed people", async () => {
+  await render(group(10, "Contact form", "done", [["Ann", "failed"], ["Ben", "done"]]).slice(0, 1));
+  assert.deepEqual(sections(), ["# failed", "Contact form"]);
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "2 of 2 finished · 1 failed");
+});
+
+it.each([
+  ["retrying", "active"],
+  ["retry-queued", "queued"],
+])("keeps a failed group out of Failed while a filing is %s", async (filing, band) => {
+  await renderFiling(filingGroup("failed", [{ title: "Ann", status: "failed", statusLabel: "Failed" }, { title: "Ben", filing }]));
+  assert.deepEqual(sections(), [`# ${band}`, "Contact form"]);
+});
+
+it("leaves a failed group under Failed when a person it never started still says Looking up", async () => {
+  const surface = filingGroup("failed", [{ title: "Ann", status: "running", statusLabel: "Looking up" }, { title: "Ben" }]);
+  assert.ok(surface.surfaceKind === "operation" && surface.recordMembers);
+  const members = surface.recordMembers.members.map(member => ({ ...member, target: { ...member.target, status: "failed" } }));
+  await renderFiling(QueueSurfaceWireSchema.parse({ ...surface, recordMembers: { ...surface.recordMembers, members } }));
+  assert.deepEqual(sections(), ["# failed", "Contact form"]);
+});
+
+it.each([
+  ["review", ["needsYou", "awaiting-approval"], "attention"],
+  ["verification", ["needsYou", "blocked"], "attention"],
+  ["cancelled", ["needsYou", "blocked"], "attention"],
+  ["failed", ["needsYou", "failed"], "failed"],
+  ["retrying", ["running"], "active"],
+] as const)("finds a group whose filing is %s with every filter that names it", async (filing, filters, band) => {
+  const waiting = filingGroup("done", [{ title: "Ann", filing }, { title: "Ben", filing: "filed" }]);
+  const surfaces = [waiting, run(30, "Other", "done")];
+  for (const filter of filters) assert.deepEqual(filterQueueSurfaces(surfaces, filter), [waiting]);
+  assert.deepEqual(filterQueueSurfaces(surfaces, "queued"), []);
+  await render(filterQueueSurfaces(surfaces, filters[0]), { listing: { filter: { kind: "status", word: "matching" } } });
+  assert.deepEqual(sections(), [`# ${band}`, "Contact form"]);
+});
+
+it("shows every person who waits for the operator, folded and open, behind any number of failed people", async () => {
+  const failed = Array.from({ length: 6 }, (_, index) => ({ title: `Failed ${String(index)}`, status: "failed", statusLabel: "Failed" }));
+  const surface = filingGroup("running", [...failed, { title: "Ann", status: "awaiting-approval", statusLabel: "Needs review" }, { title: "Ben", filing: "verification" }]);
+  for (const wells of [[], [queueItemKey(surface)]]) {
+    await renderFiling(surface, wells);
+    assert.equal(sections()[0], "# attention");
+    assert.deepEqual(["Ann", "Ben"].map(wordOf), ["Needs you", "Saved, check OnBase"]);
+    assert.equal(people().filter(text => text?.startsWith("Failed")).length, 5);
+  }
 });
 
 it("keeps the reason and the warnings of a group beside its count", async () => {

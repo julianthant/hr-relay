@@ -221,7 +221,8 @@ person selected it exposes no run action; it never chooses a representative or c
 Pause/Resume, Rerun and Delete use their existing dialogs and command paths when
 served. An ended run whose external write is unresolved serves no Retry, Rerun or Delete.
 There is no grouping toggle. Queue section headings count drawn
-rows; status-filter controls, calendar and Analytics retain their run-based populations.
+rows; status-filter controls, calendar and Analytics retain their run-based populations. A status
+filter also lists a group when one of its record members has that status and still runs, waits or failed.
 
 An operation can carry record-member presentation separately from native member counts. Each record
 is identified by its review-owner run and stable record ID; child histories can serve several records.

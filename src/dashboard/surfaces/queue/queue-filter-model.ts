@@ -1,7 +1,11 @@
 import type { StatusBucket } from '../shell/shell-model.js';
+import { isQueueMember } from '../../../models/dashboard/queue-parent.js';
 import { DISPLAY_STATUS_LABELS } from '../../../models/dashboard/status-vocabulary.js';
-import { PROPOSED_STATUS, dsStatusOf } from '../shared/status/status-model.js';
+import { NEEDS_YOU_STATUSES, PROPOSED_STATUS, dsStatusOf } from '../shared/status/status-model.js';
 import { BAND_LABEL } from './queue-bands-model.js';
+import { groupQueueAttempts, lookupBatchId, queueItemKey } from './queue-items-model.js';
+import { openPersonStatuses } from './queue-members-fold-model.js';
+import type { QueueSurfaceWire } from './queue-model.js';
 
 export const QUEUE_STATUS_FILTER_GROUPS: readonly { label?: string; statuses: readonly StatusBucket[] }[] = [
   { statuses: ['all', 'needsYou'] },
@@ -44,4 +48,60 @@ export function nonDefaultOptionCount({ day, today, sort, order = 'newest', acti
 export function statusFilterValue(active: readonly StatusBucket[], label: (status: StatusBucket) => string): string {
   if (active.length === 0 || active.includes('all')) return 'All';
   return active.length === 1 ? label(active[0]) : `${String(active.length)} selected`;
+}
+
+type QueueStatusFilter = QueueSurfaceWire['status'] | 'needsYou' | 'all';
+
+function addChildren(surfaces: readonly QueueSurfaceWire[], includedItems: Set<string>): boolean {
+  let changed = false;
+  const includedParents = new Set(surfaces
+    .filter(surface => includedItems.has(queueItemKey(surface)) && surface.surfaceKind === 'operation')
+    .map(surface => String(surface.runId)));
+  for (const surface of surfaces) {
+    if (surface.parent === null || !includedParents.has(String(surface.parent.runId))) continue;
+    const key = queueItemKey(surface);
+    if (includedItems.has(key)) continue;
+    includedItems.add(key);
+    changed = true;
+  }
+  return changed;
+}
+
+function addParents(surfaces: readonly QueueSurfaceWire[], includedItems: Set<string>): boolean {
+  let changed = false;
+  for (const surface of surfaces) {
+    if (!includedItems.has(queueItemKey(surface)) || !isQueueMember(surface)) continue;
+    const parent = surfaces.find(candidate => candidate.runId === surface.parent?.runId);
+    if (parent === undefined || includedItems.has(queueItemKey(parent))) continue;
+    includedItems.add(queueItemKey(parent));
+    changed = true;
+  }
+  return changed;
+}
+
+export function filterQueueSurfaces(
+  surfaces: readonly QueueSurfaceWire[],
+  filter: QueueStatusFilter | readonly QueueStatusFilter[],
+): readonly QueueSurfaceWire[] {
+  const filters = typeof filter === 'string' ? [filter] : filter;
+  if (filters.length === 0 || filters.includes('all')) return surfaces;
+  const wanted = (status: QueueSurfaceWire['status']): boolean => filters.some(value => value === 'needsYou'
+    ? NEEDS_YOU_STATUSES.includes(status)
+    : status === value);
+  const matches = (surface: QueueSurfaceWire): boolean => wanted(surface.status) || openPersonStatuses(surface).some(wanted);
+  const includedItems = new Set(
+    groupQueueAttempts(surfaces.filter(matches)).map(group => group.key),
+  );
+  const batches = new Set(surfaces.filter(surface => includedItems.has(queueItemKey(surface)))
+    .map(lookupBatchId).filter(id => id !== undefined));
+  for (const surface of surfaces) {
+    const batchId = lookupBatchId(surface);
+    if (batchId !== undefined && batches.has(batchId)) includedItems.add(queueItemKey(surface));
+  }
+  let changed = true;
+  while (changed) {
+    const grew = addChildren(surfaces, includedItems);
+    changed = addParents(surfaces, includedItems) || grew;
+  }
+  return surfaces.filter(surface => includedItems.has(queueItemKey(surface)));
 }
