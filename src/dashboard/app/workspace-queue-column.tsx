@@ -4,7 +4,7 @@ import { FocusQueueHeader } from "../surfaces/queue/queue-focus.js";
 import { QueueHeader } from "../surfaces/queue/queue-header.js";
 import { QueuePanel } from "../surfaces/queue/queue.js";
 import { inMacWindow } from "../surfaces/shell/mac-window-model.js";
-import { WorkflowMenu } from "../surfaces/shell/workflow-menu.js";
+import { WorkflowMenu } from "../surfaces/shell/mac-window.js";
 import { QueueSkeleton } from "../surfaces/shared/loading/loading.js";
 import { RUN_START_DOOR_ID } from "./dashboard-app-model.js";
 import type { Workspace } from "./workspace-model.js";

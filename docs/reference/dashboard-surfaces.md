@@ -50,7 +50,7 @@ rail. The bell opens notifications in a popover anchored to it; the rail keeps t
 In the Mac app `surfaces/shell/mac-window.tsx` puts the sidebar toggle, Back and Forward beside the window buttons at the
 top of the rail. Back and Forward step through the window's own history. Page headers stay in their pages. Settings shows
 only the window buttons, above its section list. Collapsing hides the whole sidebar there: `useSidebarPeek` floats it from the
-window edge, the bell moves into the row, and `surfaces/shell/workflow-menu.tsx` opens the workflows from the Queue's title.
+window edge, the bell moves into the row, and `WorkflowMenu` opens the workflows from the Queue's title.
 The shell includes `StorageNotice` above the main content on dashboard and takeover views. It
 appears for unavailable authority and links to Settings rather than performing repair.
 

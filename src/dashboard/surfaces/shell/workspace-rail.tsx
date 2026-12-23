@@ -13,9 +13,8 @@ import type { WorkflowCountWire } from "./shell-model.js";
 import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
 import { WorkflowRail } from "./workflow-rail.js";
 import { useRailCollapsed } from "./workflow-rail-model.js";
-import { MacSidebar } from "./mac-window.js";
+import { MacSidebar, RailButton } from "./mac-window.js";
 import { inMacWindow } from "./mac-window-model.js";
-import { RailButton } from "./rail-button.js";
 import { SETTINGS_GEAR_ID } from "../settings/settings-model.js";
 
 type WorkspaceRailWorkflows = Readonly<{

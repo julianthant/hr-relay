@@ -8,9 +8,8 @@ import { createDashboardClient, type DashboardClient } from "../../../../src/das
 import { TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { createPersonPreferences } from "../../../../src/dashboard/state/person-preferences-model.js";
-import { MacSidebar } from "../../../../src/dashboard/surfaces/shell/mac-window.js";
+import { MacSidebar, WorkflowMenu } from "../../../../src/dashboard/surfaces/shell/mac-window.js";
 import { inMacWindow } from "../../../../src/dashboard/surfaces/shell/mac-window-model.js";
-import { WorkflowMenu } from "../../../../src/dashboard/surfaces/shell/workflow-menu.js";
 import type { WorkflowCatalogEntry } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
 import { WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { createFixtureBff } from "../../../support/helpers/dashboard/fixture-bff.js";
