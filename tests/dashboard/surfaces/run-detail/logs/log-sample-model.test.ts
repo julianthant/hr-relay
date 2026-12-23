@@ -24,3 +24,17 @@ it("keeps saying a refresh failed until the next good read of the same run", asy
   }
   assert.deepEqual(said, ["false", "true", "true", "false", "false", "true", "false", "false"]);
 });
+
+it("shows a newer read again while the run is still ahead of it", async () => {
+  const fresh = {} as NonNullable<Resource["snapshot"]>;
+  const seen: boolean[] = [];
+  function Fresh({ state, read }: { state: Resource["state"]; read: Resource["snapshot"] }) {
+    seen.push(useFailedRefresh("first", { state, snapshot: read }));
+    return null;
+  }
+  const root = await mount(createElement(Fresh, { state: "failed", read: snapshot }));
+  await act(async () => root.render(createElement(Fresh, { state: "loading", read: snapshot })));
+  assert.equal(seen.at(-1), true);
+  await act(async () => root.render(createElement(Fresh, { state: "loading", read: fresh })));
+  assert.equal(seen.at(-1), false);
+});

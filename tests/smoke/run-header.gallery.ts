@@ -2,7 +2,8 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 
 const WIDTHS = [1024, 1280, 1440] as const;
-const STATES = ["refreshing", "refresh-failed", "evidence-missing", "answer-in-view", "answer-out-of-view", "all-notices", "unconfirmed"] as const;
+const STATES = ["refreshing", "refresh-failed", "refresh-retrying", "evidence-missing", "unconfirmed", "replaying", "refresh-failed-unconfirmed", "all-notices"] as const;
+const NOTICES = [["refresh-failed-unconfirmed", "Could not load logs"], ["all-notices", "Decision details unavailable"], ["all-notices", "Answer not confirmed yet"]] as const;
 const CONTROLS = ["Back to Emergency Contact batch", "Pause Alex Morgan", "Stop Alex Morgan", "Search logs", "More actions"] as const;
 
 async function controlsAt(page: Page) {
@@ -26,25 +27,70 @@ for (const width of WIDTHS) {
     }
   });
 
-  test(`every header notice reads without hovering at ${width}`, async ({ mount, page }) => {
+  test(`every notice reads without hovering at ${width}`, async ({ mount, page }) => {
     await page.setViewportSize({ width, height: 720 });
-    await mount("run-panel/member/all-notices");
-    for (const words of ["Couldn't refresh logs", "Decision details unavailable", "Not confirmed"]) {
+    for (const [state, words] of NOTICES) {
+      await mount(`run-panel/member/${state}`);
       const notice = page.getByText(words, { exact: true });
       await expect(notice).toBeInViewport({ ratio: 1 });
       expect(await notice.evaluate(node => node.scrollWidth <= node.clientWidth || getComputedStyle(node).display === "inline"), words).toBe(true);
     }
   });
 
-  test(`the log lines hold still when an unconfirmed answer scrolls out of view at ${width}`, async ({ mount, page }) => {
+  test(`logs that could not load show one message and no line or step at ${width}`, async ({ mount, page }) => {
     await page.setViewportSize({ width, height: 720 });
-    await mount("run-panel/member/answer-in-view");
-    await expect(page.getByText("Not confirmed", { exact: true })).toBeHidden();
+    const lines = page.locator("[aria-label='Run logs']");
+    const steps = page.locator("nav[aria-label='Run timeline']");
+    const height = () => lines.evaluate(node => node.getBoundingClientRect().height);
+    const notice = page.getByRole("alert").filter({ hasText: "Could not load logs" });
+    await mount("run-panel/member/loaded");
+    const [header, panel, reading] = [page.locator("header", { has: page.getByRole("heading", { name: "Alex Morgan" }) }), await lines.boundingBox(), await height()];
+    await mount("run-panel/member/refresh-failed");
+    await expect(notice).toBeInViewport({ ratio: 1 });
+    await expect(lines).toBeHidden();
+    await expect(steps).toBeHidden();
+    await expect(page.getByRole("button", { name: "Jump to latest", exact: true })).toBeHidden();
+    expect((await header.boundingBox())?.height, "the header stays one line").toBeLessThanOrEqual(45);
+    const alone = await notice.boundingBox();
+    expect(Math.abs(alone!.x + alone!.width / 2 - panel!.x - panel!.width / 2), "centered in the log area").toBeLessThanOrEqual(1);
+    const [head, whole] = [await header.boundingBox(), await page.getByRole("region", { name: "Selected run logs", exact: true }).boundingBox()];
+    const middle = (head!.y + head!.height + whole!.y + whole!.height) / 2;
+    expect(Math.abs(alone!.y + alone!.height / 2 - middle), "in the middle between the header and the end of the panel").toBeLessThanOrEqual(1);
+    expect(await height(), "the hidden lines keep their size, so the reading position holds").toBe(reading);
+    await mount("run-panel/member/refresh-retrying");
+    expect(await notice.boundingBox(), "Relay reads the logs again").toEqual(alone);
+    await mount("run-panel/member/refresh-failed-unconfirmed");
+    const replay = page.getByRole("button", { name: "Send the same answer again", exact: true });
+    await expect(replay).toBeInViewport({ ratio: 1 });
+    await expect(lines).toBeHidden();
+    const [answer, below, line] = [await replay.boundingBox(), await notice.boundingBox(), await page.locator("[data-log-notices]").boundingBox()];
+    expect(Math.abs(line!.x + line!.width - 16 - answer!.x - answer!.width), "the repeat icon stands at the far right").toBeLessThanOrEqual(1);
+    expect(below!.y, "the message stands under the unconfirmed answer").toBeGreaterThanOrEqual(answer!.y + answer!.height);
+    await mount("run-panel/logs/load-failed");
+    const never = await notice.boundingBox();
+    await mount("run-panel/logs/refresh-failed");
+    expect(await notice.boundingBox(), "the same place as logs that never loaded").toEqual(never);
+  });
+
+  test(`the log lines hold still while a notice above them is already shown at ${width}`, async ({ mount, page }) => {
+    await page.setViewportSize({ width, height: 720 });
     const region = page.getByRole("region", { name: "Run logs", exact: true });
-    const before = await region.boundingBox();
-    await mount("run-panel/member/answer-out-of-view");
-    await expect(page.getByText("Not confirmed", { exact: true })).toBeVisible();
-    expect(await region.boundingBox()).toEqual(before);
+    await mount("run-panel/member/unconfirmed");
+    const row = page.locator("[data-log-notices]");
+    const latest = page.getByRole("button", { name: "Jump to latest", exact: true });
+    await expect(latest).toBeVisible();
+    const [shown, notice] = [await region.boundingBox(), await row.boundingBox()];
+    await region.evaluate(node => { node.scrollTop = 200; });
+    await expect(latest).toBeVisible();
+    expect([await region.boundingBox(), await row.boundingBox()], "the log scrolls").toEqual([shown, notice]);
+    await region.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    await expect(latest).toBeHidden();
+    await expect(page.getByText("Answer not confirmed yet", { exact: true })).toBeInViewport({ ratio: 1 });
+    expect(await row.boundingBox(), "the notice stays at the end of the log").toEqual(notice);
+    expect((await region.boundingBox())!.y, "the log lines start at the same place").toBe(shown!.y);
+    await mount("run-panel/member/replaying");
+    await expect(page.getByText("Pending", { exact: true })).toBeInViewport({ ratio: 1 });
+    expect([await region.boundingBox(), await row.boundingBox()], "a replay is being sent").toEqual([shown, notice]);
   });
 }
 
@@ -53,3 +99,24 @@ test("the reason a run cannot start is on screen when its recorded steps open at
   await page.getByRole("region", { name: "Run logs", exact: true }).evaluate(region => { region.scrollTop = region.scrollHeight; });
   await expect(page.getByText("Add your UCPath sign-in in Settings.")).toBeInViewport({ ratio: 1 });
 });
+
+for (const [story, title] of [["pick/one-candidate", "Search results"], ["decision/pick-row", "Matching rows"]] as const) {
+  test(`the time beside a pick card stands on the line of its title in ${story}`, async ({ mount, page }) => {
+    await mount(`run-panel/${story}`);
+    const heading = page.getByRole("heading", { name: title, exact: true });
+    await expect(heading).toBeVisible();
+    const apart = await heading.evaluate(node => {
+      const baselineOf = (holder: Element) => {
+        const line = document.createElement("span"), foot = document.createElement("span");
+        foot.style.display = "inline-block";
+        line.append(holder.lastChild ?? "", foot);
+        holder.append(line);
+        return foot.getBoundingClientRect().bottom;
+      };
+      const times = [...document.querySelectorAll("[aria-label='Run logs'] time")];
+      const time = times.find(item => item.nextElementSibling?.contains(node));
+      return time === undefined ? undefined : Math.abs(baselineOf(time) - baselineOf(node));
+    });
+    expect(apart).toBeLessThanOrEqual(0.5);
+  });
+}
