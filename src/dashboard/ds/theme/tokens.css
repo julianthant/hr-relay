@@ -3,6 +3,12 @@
 /* REBUILD DASHBOARD — DESIGN TOKENS
    The single source of every color, size, radius, shadow, focus ring and */
 
+@font-face {
+  font-family: "Relay Title";
+  font-weight: 600;
+  src: url("data:font/woff2;base64,d09GMgABAAAAAAREAA8AAAAACFAAAAPpAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGhYbgTgcKgZgP1NUQVRaAFQRCAqDDIJZATYCJAMYCw4ABCAFhXAHIBsIByMRZoPzEZK/SOANwz+VgZSs06ldLFgQmKtcvDxFiXt1i+0/+Hj4f//62ue8+6qrSw1gREaw0v9n5eLKzQwszDjsCYk3vX8KKnatWB8v0EsBTdTtvW6dOxHD0rV7A6AB/sVf9/h5PL6fv5zeXVMX4H1MaGtmN9Zr67/tZ1F+FGiAY4Kt6VkCWfb5gKEJCtlmQ0fsEyEM8XG4EJEYq8+zv06gB0gh1EKgY70d5cGHHn2ywWVnX3eFgQJNIxCXnn/NFdoIhCK1pY61Qk9BmCuESqibn6TdFRzseEVN83epm000v3b0I01jRvNz0zS9/1MoQqrUQqhUorKYb1FVL99o89hiRRZT8rA0q8kpneaoeeIMG2MbVBqE3yc/AW850c3Va9NSfRVnICD+z0+wWiWEtgrzVdha3njedRdFBjdeeNF1kSkuvu7sy6JQaplrpUDGfOchBDE7T0clZSwEAZLwanCi2L/a2wFnyU50tvNd5uYmOlnrsR7u3u4R5NFDNI1ZCC3QQxs34UlAAaQUQi4sixauK63SrfvTo5G7hsNOJ7rTk7h73OmU/gVd0D99ODpx9xudqQ8WdyaT7vSIux5bctbUOO6enGZy8nOvuevlOfeUp4ZnA/4QndSo4975vehvfvd4Xhte1Oi695d1h8Nu3S3BBhvflu4zWtMtDd8CxaC40dHSPDj9myhesceW9jqxuE3WeuUva4W7KIxZ7FCREv4Zzzxuq3MyuXvcBPxBp/2vBAnyUhVWeVs30NgzL4vVmwWPd6srL6myHik9Uy6z1sbQUzUTHe3jSmX72Hi7Wg6bmwblWcXLbszao962nobWfpNO22/sYtz+jpf0jOliOr7nvmPQ92U62JpZE7xm/Xz+uXn9QgC3CQR/PXTwypnZjb+1q+oH+L7z7x3YdILzVXWzU07nJ2hJELy0Vt7niCs9BIEWvG3fvNdeua3Ncy/LojgoS9QCLduE+fCljjtUoszEe1iUBt5D/VjrM3Zg1/g1I3o6uSXq6+XOaLbZeWMrFKCIGgopYr+PorT0dcDo5JDf6xshiAQiEUHvA4S+yPDI0GgYREYIOoQwQd0TMBDCcNuo9nxwyFNlhJ8aiQ7X8/levyvAUZSHwTA/iwPZ/BZ3uABmak/wYi+EDNWu+pOdbli2HXpGxl0sIEBIGxhoGOANRi2NU0NixSoIIO+TE1RREAnvlofQnKqRjWG/jyNDyBviQv2zlUIHkTHEH0LQEDTGVwUOMdto09j+I/WExRrD2DZxdIQTvGEIaYAAvJ5JqLrlN8HEVbyOYwIf5rQOhP3tMIQr26YwEuobQZ5raCEIKBIPktMEAAAA") format("woff2");
+}
+
 :root {
   --ds-sidebar-width: 232px; /* Settings sidebar and workflow rail: one width, never shrinks */
   --ds-layer-bar: 20;
@@ -201,6 +207,7 @@
    surfaces look like twenty products. These are the only sizes. */
   --ds-font-sans: var(--font-sans);
   --ds-font-mono: var(--font-data);
+  --ds-font-title: "Relay Title", var(--font-sans);
   --ds-font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 
   --ds-text-micro: 10px; /* count badges, kbd, uppercase group labels */
@@ -970,6 +977,10 @@ body[data-demo-theme="light"] {
   line-height: var(--ds-lh-body-page);
   letter-spacing: var(--ds-tracking-tight);
   font-weight: 400;
+}
+.ds-text-brand {
+  font-family: var(--ds-font-title);
+  font-weight: 600;
 }
 /* Sentence-case group label — group headers, table column heads, tile captions. */
 .ds-text-group-label {
