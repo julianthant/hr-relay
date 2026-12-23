@@ -155,12 +155,14 @@ const CONNECTION = {
   }),
   "key-removal": connection("Removing the saved API key", { mode: "api-key", apiKeyAvailable: true }, 'text="Remove API key?"',
     async page => { await page.getByRole("button", { name: "Remove", exact: true }).click(); }),
-  "key-file-refused": connection("A saved key file Relay cannot use", KEY_FILE_REFUSED, 'text="Relay cannot use the saved key file; remove it"'),
+  "key-file-refused": connection("A saved key file Relay cannot use", KEY_FILE_REFUSED, 'text="Relay cannot use the key file or its folder; remove the key"'),
+  "key-file-unused": connection("A key file Relay cannot use while on the subscription", { ...KEY_FILE_REFUSED, mode: "subscription" },
+    'text="Relay cannot use the key file or its folder; remove the key"'),
   "key-not-removed": connection("An API key Relay could not remove", KEY_FILE_REFUSED, 'text=/Could not remove the key/', async page => {
     await page.getByRole("button", { name: "Remove", exact: true }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Remove", exact: true }).click();
   }),
-} satisfies Record<AssistantAccessView["mode"] | "unconfirmed" | "key-entry" | "key-refused" | "key-removal" | "key-file-refused" | "key-not-removed", Story>;
+} satisfies Record<AssistantAccessView["mode"] | "unconfirmed" | "key-entry" | "key-refused" | "key-removal" | "key-file-refused" | "key-file-unused" | "key-not-removed", Story>;
 
 const plan = (title: string, planUsage: PlanUsage, ready: string): Story => chatGpt(title, { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage }, ready);
 const PLAN = {

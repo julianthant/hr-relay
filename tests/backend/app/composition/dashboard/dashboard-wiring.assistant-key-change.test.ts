@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -200,6 +200,36 @@ it("refuses key turns and saves when the saved file stops being private, and rem
   expect(await refused.json()).toMatchObject({ code: "CHATGPT_KEY_FILE_REFUSED" });
   expect(await (await remove()).json()).toEqual(NO_KEY);
   expect(existsSync(keyFile)).toBe(false);
+});
+
+it.each([["only the key", ""], ["other lines too", "OTHER=one\n"]])("never uses an exposed key again after a failed removal from a file with %s", async (_name, rest) => {
+  const fetchApi = provider(), text = `OPENAI_API_KEY=${first}\n${rest}`, { access, save, remove } = dashboard(fetchApi);
+  await save(first);
+  writeFileSync(keyFile, text);
+  chmodSync(keyFile, 0o644);
+  chmodSync(directory, 0o500);
+  try { expect(await (await remove()).json()).toMatchObject({ code: "CHATGPT_KEY_NOT_REMOVED" }); }
+  finally { chmodSync(directory, 0o700); }
+  expect(readFileSync(keyFile, "utf8")).toBe(text);
+  expect(statSync(keyFile).mode & 0o777).toBe(0o644);
+  expect(access.read()).toEqual({ mode: "api-key", ...FILE_REFUSED });
+  fetchApi.mockClear();
+  await expect(access.account.inferAssistant(inference)).rejects.toMatchObject({ code: "CHATGPT_AUTH_UNAVAILABLE" });
+  const restarted = dashboard(fetchApi).access;
+  expect(restarted.read()).toEqual({ mode: "subscription", ...FILE_REFUSED });
+  expect((await restarted.account.inferAssistant(inference)).responseId).toBe("subscription-reply");
+  expect(fetchApi).not.toHaveBeenCalled();
+});
+
+it("reports a linked folder without a key file and leaves its target alone", async () => {
+  const target = join(directory, "elsewhere");
+  mkdirSync(target, { mode: 0o700 });
+  symlinkSync(target, join(directory, "linked"));
+  keyFile = join(directory, "linked", "openai-api-key.env");
+  const { access, remove } = dashboard();
+  expect(access.read()).toEqual({ mode: "subscription", ...FILE_REFUSED });
+  expect(await (await remove()).json()).toMatchObject({ code: "CHATGPT_KEY_NOT_REMOVED" });
+  expect(existsSync(join(target, "openai-api-key.env"))).toBe(false);
 });
 
 it("tells a key file it cannot use or edit apart from no saved key", async () => {

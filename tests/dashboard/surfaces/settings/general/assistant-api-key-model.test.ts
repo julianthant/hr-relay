@@ -66,6 +66,14 @@ async function press(label: string, scope: ParentNode = host) {
   assert.ok(button, label);
   await act(async () => button.click());
 }
+const radio = (mode: string) => host.querySelector<HTMLInputElement>(`input[type="radio"][value="${mode}"]`);
+const button = (label: string) => [...host.querySelectorAll("button")].find(node => node.textContent === label);
+const focused = (node: Element | null | undefined) => node != null && document.activeElement === node;
+const dropFocusAsBrowsersDo = () => {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+};
+const settled = () => act(async () => { await new Promise(resolve => { setTimeout(resolve, 0); }); });
+const failure = (code: string) => new DashboardClientError({ kind: "http", message: "refused", status: 503, code });
 function question() {
   const dialog = document.querySelector('[role="dialog"]');
   assert.ok(dialog);
@@ -128,7 +136,7 @@ it.each([
   ["CHATGPT_KEY_REFUSED", "This key did not work"],
   ["CHATGPT_KEY_UNCHECKED", "Could not check the key, so it was not saved"],
   ["CHATGPT_KEY_UNSAVED", "Could not change the key"],
-  ["CHATGPT_KEY_FILE_REFUSED", "Relay cannot use the saved key file; remove it"],
+  ["CHATGPT_KEY_FILE_REFUSED", "Relay cannot use the key file or its folder; remove the key"],
   [undefined, "Could not confirm the change"],
 ])("says %s in one quiet line and never shows the key as saved", async (code, sentence) => {
   await mount(NO_KEY, () => Promise.reject(new DashboardClientError({ kind: "http", message: "refused", status: 422, ...(code === undefined ? {} : { code }) })));
@@ -172,8 +180,10 @@ it("removes the key only after the confirmation and returns to ChatGPT", async (
 
 it.each(["subscription", "api-key"] as const)("names an unusable key file on %s and offers only Remove", async mode => {
   const { changes } = await mount({ ...FILE_REFUSED, mode }, async () => NO_KEY);
+  assert.equal(labels().find(label => label.includes("cannot use"))?.startsWith(mode === "subscription" ? "Connection" : "API key"), true);
   await pick("api-key");
-  assert.equal(host.querySelector('[role="status"]')?.textContent, "Relay cannot use the saved key file; remove it");
+  assert.equal(labels().filter(label => label.includes("cannot use")).length, 1);
+  assert.equal(host.querySelector('[role="status"]')?.textContent, "Relay cannot use the key file or its folder; remove the key");
   assert.deepEqual(buttons(), ["Remove"]);
   assert.ok(field() === null);
   await press("Remove");
@@ -188,10 +198,91 @@ it("says where to delete a key that Relay could not remove", async () => {
   await pick("api-key");
   await press("Remove");
   await press("Remove", question());
-  assert.equal(alertText(), "Could not remove the key; delete it from ~/.config/relay/openai-api-key.env");
+  assert.equal(alertText(), "Could not remove the key; delete it in ~/.config/relay/openai-api-key.env or check the folder");
   assert.ok(document.querySelector('[role="dialog"]') === null);
   assert.ok(host.querySelector('[role="status"]') === null);
   assert.deepEqual(buttons(), ["Remove"]);
+});
+
+it("returns focus to the field after a refused save and to the connection after an accepted one", async () => {
+  const replies = [Promise.withResolvers<AssistantAccessView>(), Promise.withResolvers<AssistantAccessView>()], waiting = replies.values();
+  await mount(NO_KEY, () => waiting.next().value?.promise ?? Promise.reject(new Error("unexpected change")));
+  await pick("api-key");
+  type(key).focus();
+  await press("Save");
+  dropFocusAsBrowsersDo();
+  await act(async () => replies[0]?.reject(failure("CHATGPT_KEY_REFUSED")));
+  assert.ok(focused(field()));
+  type(key);
+  await press("Save");
+  dropFocusAsBrowsersDo();
+  await act(async () => replies[1]?.resolve(USING_KEY));
+  assert.ok(focused(radio("api-key")));
+});
+
+it("leaves focus alone when the operator moved on during the check", async () => {
+  const reply = Promise.withResolvers<AssistantAccessView>(), elsewhere = document.createElement("input");
+  host.before(elsewhere);
+  await mount(NO_KEY, () => reply.promise);
+  await pick("api-key");
+  type(key);
+  await press("Save");
+  elsewhere.focus();
+  await act(async () => reply.reject(failure("CHATGPT_KEY_REFUSED")));
+  assert.ok(focused(elsewhere));
+  elsewhere.remove();
+});
+
+it("returns focus to Replace after Cancel and to Remove after a cancelled or failed removal", async () => {
+  await mount(USING_KEY, () => Promise.reject(failure("CHATGPT_KEY_NOT_REMOVED")));
+  await press("Replace");
+  await press("Cancel");
+  assert.ok(focused(button("Replace")));
+  await press("Remove");
+  await press("Cancel", question());
+  await settled();
+  assert.ok(focused(button("Remove")));
+  dropFocusAsBrowsersDo();
+  await press("Remove");
+  await press("Remove", question());
+  await settled();
+  assert.ok(focused(button("Remove")));
+});
+
+it("moves focus to the connection after a removal", async () => {
+  await mount(USING_KEY, async () => NO_KEY);
+  await press("Remove");
+  await press("Remove", question());
+  await settled();
+  assert.ok(focused(radio("subscription")));
+});
+
+it("ties the message to the field, blames the key only when it was refused, and clears it on typing", async () => {
+  const codes = ["CHATGPT_KEY_REFUSED", "CHATGPT_KEY_UNCHECKED"].values();
+  await mount(NO_KEY, () => Promise.reject(failure(codes.next().value ?? "")));
+  await pick("api-key");
+  type(key);
+  await press("Save");
+  assert.equal(field()?.getAttribute("aria-invalid"), "true");
+  const described = document.getElementById(field()?.getAttribute("aria-describedby") ?? "");
+  assert.equal(described?.textContent, "This key did not work");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field(), key);
+    field()?.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  assert.equal(alertText(), undefined);
+  assert.equal(field()?.hasAttribute("aria-describedby"), false);
+  await press("Save");
+  assert.equal(alertText(), "Could not check the key, so it was not saved");
+  assert.equal(field()?.hasAttribute("aria-invalid"), false);
+});
+
+it("joins a key that was pasted over two lines", async () => {
+  const { changes } = await mount(NO_KEY, async () => USING_KEY);
+  await pick("api-key");
+  type(`${key.slice(0, 9)} ${key.slice(9)} `);
+  await press("Save");
+  assert.deepEqual(changes, [{ action: "save", key }]);
 });
 
 it("turns every control off on a sample dashboard", async () => {

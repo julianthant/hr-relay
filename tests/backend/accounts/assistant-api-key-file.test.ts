@@ -96,6 +96,14 @@ it.each([0o640, 0o644, 0o666])("removes the key from the person's own file with 
   expect(readdirSync(directory)).toEqual([NAME]);
 });
 
+it("makes an exposed file without a key private on removal", () => {
+  seed("OTHER=one\n");
+  chmodSync(keyFile, 0o644);
+  writeApiKey(keyFile, undefined);
+  expect(readFileSync(keyFile, "utf8")).toBe("OTHER=one\n");
+  expect(permissions(keyFile)).toBe(0o600);
+});
+
 it("refuses to remove a key from a file that has a second name", () => {
   seed(`OPENAI_API_KEY=${first}\n`);
   chmodSync(keyFile, 0o644);

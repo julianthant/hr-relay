@@ -1,4 +1,4 @@
-import { useContext, useRef, useState, type RefObject } from "react";
+import { useContext, useId, useRef, useState, type RefObject } from "react";
 import { ExternalLink, TriangleAlert } from "lucide-react";
 import { BodySection, Button, ButtonLink, ConfirmDialog, FormGroup, Input, ResultRow, SegmentedChoice, Skeleton } from "../../../ds/ui.js";
 import { useToasts } from "../../../ds/primitives/toast-model.js";
@@ -87,38 +87,38 @@ function accountRow(account: ChatGptAccountSnapshot, port: ChatGptAccountPort, a
     value={<div className="flex min-w-0 max-w-full items-center justify-end gap-3">{!erroring && accountStatus(displayed)}{recovery()}{session()}</div>} />;
 }
 
-function KeyField({ entry, disabled }: { entry: AssistantKeyEntry; disabled: boolean }) {
+function KeyField({ entry, disabled, notice }: { entry: AssistantKeyEntry; disabled: boolean; notice: string }) {
   const input = useRef<HTMLInputElement>(null);
   const submit = () => {
-    const field = input.current, key = field?.value.trim() ?? "";
+    const field = input.current, key = field?.value.replace(/\s+/gu, "") ?? "";
     if (field === null || key === "") return;
     field.value = "";
     entry.save(key);
   };
   return <>
     <div className="w-64 min-w-0">
-      <Input ref={input} type="password" aria-label="API key" aria-invalid={entry.error !== undefined || undefined} autoComplete="new-password" spellCheck={false}
-        autoFocus={entry.saved} disabled={disabled} onKeyDown={event => { if (event.key === "Enter") submit(); }} />
+      <Input ref={input} type="password" aria-label="API key" aria-invalid={entry.refused || undefined}
+        aria-describedby={entry.error === undefined ? undefined : notice} autoComplete="new-password" spellCheck={false}
+        autoFocus={entry.saved} disabled={disabled} onChange={entry.typed} onKeyDown={event => { if (event.key === "Enter") submit(); }} />
     </div>
     <Button variant="secondary" disabled={disabled} loading={entry.pending === "save"} onClick={submit}>Save</Button>
-    {entry.saved && <Button variant="secondary" disabled={disabled} onClick={() => entry.enter(false)}>Cancel</Button>}
+    {entry.saved && <Button variant="secondary" disabled={disabled} onClick={entry.cancel}>Cancel</Button>}
   </>;
 }
 
-function keyNotice({ error, problem }: AssistantKeyEntry) {
-  const sentence = error ?? problem, live = error === undefined ? "status" : "alert";
-  return sentence !== undefined && <span key={live} role={live} className="flex items-start gap-1.5">
+function keyNotice(sentence: string | undefined, live: "status" | "alert", id?: string) {
+  return sentence !== undefined && <span key={live} id={id} role={live} className="flex items-start gap-1.5">
     <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-ui-muted" />
     <span className="min-w-0 [overflow-wrap:anywhere]">{sentence}</span>
   </span>;
 }
 
 function AssistantKeyRow({ entry, readOnly }: { entry: AssistantKeyEntry; readOnly: boolean }) {
-  const disabled = readOnly || entry.pending !== undefined;
+  const disabled = readOnly || entry.pending !== undefined, notice = useId();
   return <>
-    <ResultRow label="API key" description={keyNotice(entry)}
+    <ResultRow label="API key" description={keyNotice(entry.error ?? entry.problem, entry.error === undefined ? "status" : "alert", notice)}
       value={<div className="flex min-w-0 max-w-full items-center justify-end gap-3">
-        {entry.editing ? <KeyField entry={entry} disabled={disabled} /> : <>
+        {entry.editing ? <KeyField entry={entry} disabled={disabled} notice={notice} /> : <>
           {entry.saved && <>
             <span className="shrink-0">Saved</span>
             <Button variant="secondary" disabled={disabled} onClick={() => entry.enter(true)}>Replace</Button>
@@ -127,7 +127,7 @@ function AssistantKeyRow({ entry, readOnly }: { entry: AssistantKeyEntry; readOn
         </>}
       </div>} />
     <ConfirmDialog open={!readOnly && entry.confirming} onOpenChange={entry.setConfirming} title="Remove API key?"
-      description="The Assistant goes back to Subscription." confirmLabel="Remove" destructive onConfirm={entry.remove} />
+      description="The Assistant goes back to Subscription." confirmLabel="Remove" destructive onConfirm={entry.remove} onCloseAutoFocus={entry.questionClosed} />
   </>;
 }
 
@@ -149,7 +149,8 @@ function AssistantAccessRow({ access, entry, port, mounted, readOnly }: {
       if (mounted.current) { setAccessError(true); void port.refresh?.(); }
     }).finally(() => { if (mounted.current) setAccessDraft(undefined); });
   };
-  return <ResultRow label="Connection" description={rowAlert(accessError ? "Couldn’t confirm the change." : undefined)}
+  const problem = entry.shown ? undefined : entry.problem;
+  return <ResultRow label="Connection" description={accessError ? rowAlert("Couldn’t confirm the change.") : keyNotice(problem, "status")}
     value={<SegmentedChoice hideLabel label="Connection" value={accessDraft ?? (entry.shown ? "api-key" : access.mode)}
       disabled={readOnly || accessDraft !== undefined || entry.pending !== undefined}
       options={[{ value: "subscription", label: "Subscription" }, { value: "api-key", label: "API key" }]} onChange={choose} />} />;
@@ -172,8 +173,9 @@ export function ChatGptAccountSettings({ port: override, grouped = false }: { po
     {access !== undefined && <div ref={entry.connection} className="settings-compact-row">
       <AssistantAccessRow access={access} entry={entry} port={port} mounted={mounted} readOnly={readOnly} />
     </div>}
-    {entry.shown ? <div data-settings-path="chatgpt.account" className="settings-compact-row"><AssistantKeyRow entry={entry} readOnly={readOnly} /></div>
-      : <div ref={region} data-settings-path="chatgpt.account" className="settings-compact-row" onFocusCapture={event => { if (event.target instanceof HTMLElement) actionFocus.current = event.target; }}>
+    {entry.shown ? <div ref={entry.row} data-settings-path="chatgpt.account" className="settings-compact-row"><AssistantKeyRow entry={entry} readOnly={readOnly} /></div>
+      : <div ref={region} data-settings-path="chatgpt.account" className="settings-compact-row"
+        onFocusCapture={event => { if (event.target instanceof HTMLElement) actionFocus.current = event.target; }}>
         {accountRow(account, port, actions, readOnly)}
       </div>}
   </>;

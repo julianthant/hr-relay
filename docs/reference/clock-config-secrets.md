@@ -241,10 +241,12 @@ an answer (`CHATGPT_KEY_UNCHECKED`) keep the earlier key. `CHATGPT_KEY_UNSAVED` 
 confirmed. The earlier key stays when the write fails before the rename. When the folder sync or the readback
 fails after it, the file already holds the change. A body that is not JSON or is over 8 KiB gets status 400.
 
-`apiKeyProblem: "CHATGPT_KEY_FILE_REFUSED"` in the choice means that a key file exists but Relay cannot use it, so it
-never looks like a missing key. A save then stops before the new key is checked. Removing works when the file is the
-operator's own regular file with one name: Relay sets a wider mode to `600`, then removes the key. When the key is
-still there after a failed removal, the reply is `CHATGPT_KEY_NOT_REMOVED` and the operator deletes the key by hand.
+`apiKeyProblem: "CHATGPT_KEY_FILE_REFUSED"` in the choice means that Relay cannot use the key file or its folder, so it
+never looks like a missing key. A linked or unsafe folder gives this code even when it holds no key file. A save then
+stops before the new key is checked. Removing works when the file is the operator's own regular file with one name,
+whatever its mode. Other lines move to a new file with mode `600`. A failed removal leaves the old file and its mode as
+they were, so Relay still refuses that key. The reply is then `CHATGPT_KEY_NOT_REMOVED`, and the operator deletes the key
+by hand or repairs the folder.
 
 The file is replaced in one rename and keeps its other lines. The key line keeps its `export` and loses a comment
 after the key. A save stops when another copy changed the key during
