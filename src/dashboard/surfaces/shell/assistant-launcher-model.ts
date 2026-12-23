@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from "react";
 import type { MarkState } from "./assistant-mark-model.js";
 
-let opened: boolean | undefined;
+const LAUNCHER = ".assistant-launcher", ASK_RELAY = "[data-assistant-launcher]:not(.assistant-launcher)";
+let opened: boolean | undefined, opener = LAUNCHER;
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 const emit = () => { for (const listener of listeners) listener(); };
@@ -20,7 +21,11 @@ export const assistantOpen = {
   init(initial: boolean) { if (opened === undefined) opened = initial; },
   get: () => opened ?? false,
   set(next: boolean) { opened = next; emit(); },
-  toggle() { opened = !(opened ?? false); emit(); },
+  toggle() {
+    opener = LAUNCHER;
+    opened = !(opened ?? false);
+    emit();
+  },
 };
 
 export function useAssistantOpen(): boolean {
@@ -43,6 +48,7 @@ export function focusAssistant(): void {
 }
 
 export function askAssistant(): void {
+  opener = ASK_RELAY;
   assistantOpen.set(true);
   focusAssistant();
 }
@@ -81,7 +87,7 @@ export function createAssistantPanelFocus() {
 }
 
 export function focusAssistantLauncher(): void {
-  document.querySelector<HTMLElement>("[data-assistant-launcher]")?.focus();
+  (document.querySelector<HTMLElement>(opener) ?? document.querySelector<HTMLElement>("[data-assistant-launcher]"))?.focus();
 }
 
 export type AssistantTurnPhase = "waiting" | "confirming" | "failed" | "settled";
