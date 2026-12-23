@@ -52,7 +52,7 @@ it.each([
   const directory = mkdtempSync(join(tmp(), STORE_PREFIX));
   try {
     await captureNode(["--import", "tsx", benchEntry("seeded-store.ts"), directory, JSON.stringify(size)],
-      { env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, timeoutMs: 120_000 });
+      { env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, timeoutMs: 120_000, maxBuffer: 1024 * 1024 });
     const archive = findFile(directory, "imported-history.sqlite");
     const state = findFile(directory, "state.db");
     expect(count(archive, "SELECT count(*) AS count FROM runs")).toBe(size.runs);
@@ -70,7 +70,7 @@ it("adds one finished OCR review and its page only to the checkpoint's native st
   const directory = mkdtempSync(join(tmp(), STORE_PREFIX));
   try {
     await captureNode(["--import", "tsx", benchEntry("seeded-store.ts"), directory, JSON.stringify(SIZE), "--checkpoint-ocr"],
-      { env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, timeoutMs: 120_000 });
+      { env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, timeoutMs: 120_000, maxBuffer: 1024 * 1024 });
     expect(existsSync(join(directory, ".relay-bench-signin"))).toBe(false);
     const state = findFile(directory, "state.db");
     expect(count(state, "SELECT count(*) AS count FROM runs")).toBe(SIZE.runs + 2);
