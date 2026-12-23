@@ -19,7 +19,7 @@ type SectionActions = {
   update: ComponentProps<typeof RunStartInput>["update"];
   setCustomizeSteps: (next: boolean) => void;
   fixCheck: (item: RunCheckRow) => void;
-  recheck: (() => void) | null;
+  recheck: ((check?: string) => void) | null;
   retrySource: (() => void) | null;
 };
 type Fact = { key: string; value: string };

@@ -19,7 +19,7 @@ export type Checks = ReturnType<typeof useRunChecks>;
 type SubmitRef = RefObject<(() => void) | null>;
 type RunStartRerun = Readonly<{ source: RerunLaunchSource; inputText?: string | undefined; oneClick?: boolean | undefined }>;
 
-const ENTER_SKIPS = 'a, button, select, input[type="radio"], input[type="checkbox"], [role="checkbox"], [role="switch"], [role="combobox"], [role="listbox"], [role="menu"], [role="option"]';
+const ENTER_SKIPS = 'a, button, select, input[type="radio"], input[type="checkbox"], [role="checkbox"], [role="switch"], [role="combobox"], [role="listbox"], [role="menu"], [role="option"], [data-run-check], [data-check-result]';
 
 function plainEnter(event: KeyboardEvent): boolean {
   return event.key === "Enter" && !event.repeat && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && !event.defaultPrevented && !event.isComposing;
@@ -111,7 +111,7 @@ export function useRunStartDialog(props: RunStartDialogProps) {
   const { duoNotSetUp, duoKeys } = props.settingsFix ?? {};
   const checks = useRunChecks(lifecycle.client, { workflowId: workflow?.workflowId, active: open && !hidden, duoNotSetUp, duoKeys,
     prepare: checksStage, open, requiresOcr: requiresOcrOf(lifecycle, typedOcr) });
-  const { fixCheck, releaseReviewFocus, settleReview } = useRunCheckNavigation(checks, props, lifecycle);
+  const { fixCheck, recheck, releaseReviewFocus, settleReview } = useRunCheckNavigation(checks, props, lifecycle);
   useEffect(settleReview);
   const typedInputRef = useRef<HTMLTextAreaElement>(null);
   const preview = useRunStartInputPreview(lifecycle, rerun?.source);
@@ -136,5 +136,5 @@ export function useRunStartDialog(props: RunStartDialogProps) {
   const refusable = canRefuseStart(options, explicit, checks, derived);
   autoStart.current = allowed && continuing.current ? submit : refusedStart(refusable && submit !== null, derived, send);
   useEnterToSubmit(lifecycle.drawn, derived.dialogView.onLastStage, submitRef);
-  return { lifecycle, checks, fixCheck, submit, ...derived };
+  return { lifecycle, checks, fixCheck, recheck, submit, ...derived };
 }

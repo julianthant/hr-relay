@@ -105,6 +105,25 @@ it("asks the dashboard for the current mode on each copy OCR operation and keeps
   } finally { await worker.close(); parent.router.close(); child.router.close(); }
 });
 
+it("reads a replaced key for the next copy OCR operation and stops when it is removed", async () => {
+  const { subscription, deps } = workerDependencies();
+  const seen: (string | null)[] = [];
+  const fetchApi = vi.fn<typeof fetch>(async (_input, init) => {
+    seen.push(new Headers(init?.headers).get("Authorization"));
+    return Response.json({}, { status: 401 });
+  });
+  const worker = composeWorkerOcr({ ...deps, profile: "development", readMode: async () => "api-key", keyOptions: { keyFile, fetch: fetchApi } });
+  try {
+    await worker.adapter.invoke(request, options());
+    writeFileSync(keyFile, "OPENAI_API_KEY=synthetic-replaced-ocr-bearer\n");
+    await worker.adapter.invoke(request, options());
+    rmSync(keyFile);
+    expect((await worker.adapter.invoke(request, options())).response.state).toBe("unavailable");
+    expect(seen).toEqual([`Bearer ${key}`, "Bearer synthetic-replaced-ocr-bearer"]);
+    expect(subscription.withOcrOperation).not.toHaveBeenCalled();
+  } finally { await worker.close(); }
+});
+
 it("refuses copy OCR on a lost IPC request before opening the key or using the subscription", async () => {
   const { subscription, deps } = workerDependencies();
   const child = endpoint();

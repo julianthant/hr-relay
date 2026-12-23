@@ -100,7 +100,7 @@ export function RunStartDialog(props: RunStartDialogProps) {
   const closeState = useRef({ hidden, focus: assistant?.focus, onCloseAutoFocus });
   closeState.current = { hidden, focus: assistant?.focus, onCloseAutoFocus };
   const closeFocus = (event: Event) => handleCloseFocus(event, closeState.current);
-  const { lifecycle, checks, fixCheck, submit, gates, dialogView, notice } = useRunStartDialog(props);
+  const { lifecycle, checks, fixCheck, recheck, submit, gates, dialogView, notice } = useRunStartDialog(props);
   const { isRerun, workflowId, sending, pickerQuery, setPickerQuery, pickWorkflow, drawn, draftKept, closeAndReset, update, setCustomizeSteps } = lifecycle;
   const launchRefusal = unavailableReason(catalog, workflowId);
   const reportRef = useRunDialogReportRef(assistant, drawn, launchRefusal === undefined && dialogView.showChecks);
@@ -124,7 +124,7 @@ export function RunStartDialog(props: RunStartDialogProps) {
               reportRef={reportRef}
               view={dialogView}
               actions={{
-                update, setCustomizeSteps, fixCheck, recheck: checks.recheck, retrySource: retrySourceOf(lifecycle),
+                update, setCustomizeSteps, fixCheck, recheck, retrySource: retrySourceOf(lifecycle),
               }}
             />
           </div>
