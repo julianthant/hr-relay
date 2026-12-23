@@ -5,7 +5,7 @@ import { Table, THead, TBody, TR, TH, TD, DateInput, Field, Input } from "../../
 import type { DecisionOptionWire, RunDecisionWire } from "../../../../models/dashboard/run-decision.js";
 import { routeToSearch } from "../../../app/navigation/url-state.js";
 import { formatTime } from "../../../lib/date-format.js";
-import { DecisionCard, DecisionChoice } from "./decision-card.js";
+import { DecisionCard, DecisionChoice, RunLink } from "./decision-card.js";
 import { answeredOutcome, decisionAnswerValid, TYPED_ROW, useServedDraft, type LogDecision, type LogDecisionAnswer } from "./log-decision-model.js";
 import { LogScreenshots } from "./log-screenshots.js";
 import { PickTable } from "./pick-table.js";
@@ -31,11 +31,17 @@ const compare = (rows: NonNullable<LogDecision["comparison"]>) => <Table label="
       <TD align="right" data-label="UCPath" className={row.expected === row.observed ? "tabular-nums" : "tabular-nums font-semibold text-ui-warning"}>{row.observed}{row.expected !== row.observed && <span className="sr-only"> (differs)</span>}</TD></TR>)}</TBody>
 </Table>;
 
+type RunTarget = NonNullable<RunDecisionWire["earlierRun"]>;
+
+const runHref = ({ day, runId }: RunTarget) => routeToSearch({ day, run: runId, section: "logs", start: false });
+
+const earlierRunLink = (earlier: RunTarget) => <p className="m-0 text-body"><RunLink href={runHref(earlier)} label="Open the earlier run" /></p>;
+
 const answeredLine = (decision: LogDecision & { answered: NonNullable<LogDecision["answered"]> }) => {
   const { at, actor, evidence } = decision.answered;
   return { ...answeredOutcome(decision), time: formatTime(at),
     by: actor.kind === "person" ? actor.name : actor.onBehalfOf.name === undefined ? "assistant" : `assistant on behalf of ${actor.onBehalfOf.name}`,
-    evidenceHref: evidence && routeToSearch({ day: evidence.day, run: evidence.runId, section: "logs", start: false }),
+    evidenceHref: evidence && runHref(evidence),
   };
 };
 
@@ -69,6 +75,7 @@ function ServedDecision({ decision, served, onAnswer, onCancel }: { decision: Lo
     <DecisionCard title={decision.title} context={decisionContext(decision, served)} state={decision.state} inline={option?.input?.kind === "candidate"}
       confirm={{ none: option === undefined && decision.state === "failed", label: confirmLabel(choices, option), disabled: disabled || !valid }}
       onConfirm={() => { if (option !== undefined && valid) onAnswer?.(option, answer); }} onCancel={onCancel}>
+      {served.earlierRun && earlierRunLink(served.earlierRun)}
       {decisionBody(decision)}
       {choices.length > 0 && (choices.length > 1 || option === undefined) && served.choiceLabel !== undefined && <DecisionChoice
         label={served.choiceLabel} value={option?.id} disabled={disabled} onChange={select}
