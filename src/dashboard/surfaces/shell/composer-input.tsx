@@ -1,7 +1,7 @@
 import { useId, useRef, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { ArrowUp, ChevronDown, Hand, Paperclip, Mic, Table, Plus, ShieldAlert, Square, X } from 'lucide-react';
-import { Button, FailureNotice, Skeleton, InputGroup, InputGroupTextarea, InputGroupAddon, InputGroupButton, DropdownMenu, DropdownMenuTrigger,
+import { FailureNotice, Skeleton, InputGroup, InputGroupTextarea, InputGroupAddon, InputGroupButton, DropdownMenu, DropdownMenuTrigger,
   DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuItem, DropdownMenuRadioGroup,
   DropdownMenuRadioItem, DropdownMenuSeparator } from '../../ds/ui.js';
 import { ASSISTANT_APPROVALS, ASSISTANT_MODEL, composerEnterAction, useAttachments, useComposer, usePickedModel, type ComposerMenu, type ComposerValue, type ComposerDraftPort } from './composer-model.js';
@@ -27,12 +27,10 @@ function handleEnter(event: KeyboardEvent<HTMLTextAreaElement>, sendShortcut: Pa
   field.setSelectionRange(start + 1, start + 1);
 }
 
-function attachmentRow({ id, name, stage }: AssistantFile, retry: (() => void) | undefined, attaching: boolean, remove: () => void) {
+function attachmentRow({ id, name, stage }: AssistantFile, remove: () => void) {
   return <div key={id} className="hub-attachment" data-stage={stage?.state}><Paperclip aria-hidden /><span>{name}</span>
-    {stage?.state === 'failed' && retry && <Button size="sm" variant="secondary" type="button" disabled={attaching} onClick={retry}>Retry</Button>}
     <button className="hub-icon" type="button" aria-label={`Remove attachment ${name}`} onClick={remove}><X aria-hidden /></button>
-    {stage?.state === 'spreadsheet' && <small className="hub-caption">Added to Spreadsheets only.</small>}
-    {stage?.state === 'failed' && <small className="hub-attachment-failure" role="alert">{stage.message}</small>}</div>;
+    {stage?.state === 'spreadsheet' && <small className="hub-caption">Added to Spreadsheets only.</small>}</div>;
 }
 
 export function CapturedRows({ preview }: { preview: boolean }) {
@@ -68,7 +66,7 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, previ
   const choice = useAssistantModelChoice();
   const [picked, setPicked] = usePickedModel(modelPreference);
   const focusOnClose = useRef(false);
-  const [error, attaching, sources, attach] = useAttachments(composer);
+  const [error, attaching, attach] = useAttachments(composer);
   const empty = !text.trim(), stop = onStop !== undefined && empty;
   const blocked = disabled || sendDisabled || attaching || picked !== undefined;
   const send = () => { if (!blocked && !empty) void composer.send(); };
@@ -131,11 +129,7 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, previ
       composer.setText('Check the current employment details for Alex Rivera.');
     }}><Mic aria-hidden />{optionCopy('Use sample transcript', 'Add a sample request to the composer')}</DropdownMenuItem>
   </>);
-  const attachment = (file: AssistantFile) => {
-    const source = sources.current.get(file.id);
-    const retry = source && onAttachFile ? () => void attach(() => onAttachFile(source), source, file.id) : undefined;
-    return attachmentRow(file, retry, attaching, () => composer.setFiles(current => current.filter(existing => existing.id !== file.id)));
-  };
+  const attachment = (file: AssistantFile) => attachmentRow(file, () => composer.setFiles(current => current.filter(existing => existing.id !== file.id)));
   const sendButton = () => <InputGroupButton type={stop ? "button" : "submit"} id="hub-send" data-stop-reply={stop || undefined} aria-label={stop ? "Stop reply" : "Send message"}
     disabled={stop ? sendDisabled : blocked} aria-disabled={!stop && empty || undefined} onClick={stop ? onStop : undefined}>
     {stop ? <Square aria-hidden fill="currentColor" /> : <ArrowUp aria-hidden />}
@@ -151,7 +145,7 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, previ
     </InputGroup>
     <input type="file" hidden ref={fileInput} onChange={event => {
       const file = event.target.files?.[0]; event.target.value = '';
-      if (file) void attach(() => onAttachFile ? onAttachFile(file) : readAssistantAttachment(file), file);
+      if (file) void attach(() => onAttachFile ? onAttachFile(file) : readAssistantAttachment(file));
     }} />
   </div>;
 }

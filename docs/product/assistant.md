@@ -74,11 +74,11 @@ screen identifier for those six travels with the send; Settings hides the Assist
 the identifier in their existing request metadata. An enqueue whose delivery outcome is unknown is
 verified by readback before any later send. If the earlier message was received and the text,
 attachments and spreadsheet files match, even after a run or approval change, a notice keeps the
-draft and asks the operator to send again only for a deliberate repeat. A deliberate repeat with
-uploaded message attachments is refused with
-"This file is no longer available. Attach it again.", because the earlier message holds those
-files. Spreadsheets are saved to the library and never become message attachments, so they
-are exempt from that refusal. A refused or unknown send keeps the draft and its file list.
+draft and asks the operator to send again only for a deliberate repeat. A deliberate repeat
+uploads its files again, because the earlier message holds the first copies. Spreadsheets are
+saved to the library and never become message attachments. Attaching a file checks only its type
+and size. Send uploads the files, then sends the message. When a file is gone or refused, one line
+names it and nothing is sent. A refused or unknown send keeps the draft and its file list.
 A successful queued send clears the unchanged sent draft, even when the chat is reopened before
 the send finishes. Any later edit to the text or files is preserved, including text changed back
 to its original value. Other chats retain their own drafts.

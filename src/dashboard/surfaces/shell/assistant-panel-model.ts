@@ -4,9 +4,10 @@ import { useEffect, useRef, useState } from 'react';
 import { importSpreadsheetInWorker } from '../spreadsheets/spreadsheet-import-client.js';
 import type { EditableWorkbook } from '../../../rules/spreadsheets/workbook-io.js';
 import type { ComposerValue } from './composer-model.js';
+import { catalogedError } from '../../../models/failures/cataloged-error.js';
 import { ASSISTANT_ATTACHMENT_TYPES, ASSISTANT_ATTACHMENTS_PER_SEND, ASSISTANT_FAILURES, type AssistantAttachmentMediaType } from '../../../models/dashboard/assistant.js';
 
-export type AssistantFileStage = { readonly state: 'staged' } | { readonly state: 'failed'; readonly message: string } | { readonly state: 'spreadsheet' };
+export type AssistantFileStage = { readonly state: 'ready'; readonly source: File } | { readonly state: 'spreadsheet' };
 export interface AssistantFile { readonly id: string; readonly name: string; readonly status: 'Attached' | 'Updated' | 'Generated'; readonly workbook?: EditableWorkbook; readonly stage?: AssistantFileStage }
 const SPREADSHEET_NAME = /\.(xlsx?|csv|tsv)$/i;
 function attachmentType(name: string): { mediaType: AssistantAttachmentMediaType; maxBytes: number } | undefined {
@@ -29,12 +30,13 @@ export async function readAssistantAttachment(file: File): Promise<AssistantFile
   return { id: crypto.randomUUID(), name: file.name, status: 'Attached', ...(workbook ? { workbook } : {}) };
 }
 type Served = ReturnType<typeof useAssistantController>;
+const uploads = new WeakMap<File, string>();
+const uploadSources = (files: readonly AssistantFile[]) => files.flatMap(({ stage }) => stage?.state === 'ready' ? [stage.source] : []);
 const SETUP_TEXT_ONLY = 'Assistant setup commands accept text only. Remove attachments before sending.';
 
 function attachmentRefusal(value: Pick<ComposerValue, 'text' | 'files'>): string | undefined {
   if (assistantSetupCommand(value.text) !== undefined && value.files.length > 0) return SETUP_TEXT_ONLY;
-  if (value.files.some(file => file.stage?.state === 'failed')) return 'An attachment did not upload. Retry or remove it before sending.';
-  if (value.files.filter(file => file.stage?.state === 'staged').length > ASSISTANT_ATTACHMENTS_PER_SEND) return `Attach at most ${ASSISTANT_ATTACHMENTS_PER_SEND} files to one message.`;
+  if (uploadSources(value.files).length > ASSISTANT_ATTACHMENTS_PER_SEND) return `Attach at most ${ASSISTANT_ATTACHMENTS_PER_SEND} files to one message.`;
   return undefined;
 }
 
@@ -45,13 +47,43 @@ function checkAttachmentType(file: File | undefined): void {
   if (file.size > type.maxBytes) throw new Error(ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_TOO_LARGE);
 }
 
-async function stageAttachment(file: File, attached: AssistantFile, served: Served): Promise<AssistantFile> {
-  if (SPREADSHEET_NAME.test(file.name)) return { ...attached, stage: { state: 'spreadsheet' } };
+function releaseUploads(files: readonly AssistantFile[]): void {
+  for (const source of uploadSources(files)) uploads.delete(source);
+}
+
+async function uploadAttachment(source: File, served: Served): Promise<string> {
+  const held = uploads.get(source);
+  if (held !== undefined) return held;
+  const { name } = source;
+  const type = attachmentType(name);
+  if (type === undefined) throw new Error(ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_UNSUPPORTED);
+  const bytes = await source.arrayBuffer().catch((cause: unknown) => {
+    throw new Error(`${name}: ${ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_UNAVAILABLE}`, { cause });
+  });
+  const result = await served.stageAttachment({ name, mediaType: type.mediaType, bytes: new Uint8Array(bytes) }).catch((cause: unknown) => {
+    throw new Error(`${name}: Could not attach the file. Try again.`, { cause });
+  });
+  if (result.state === 'refused') throw new Error(`${name}: ${ASSISTANT_FAILURES[result.code]}`);
+  uploads.set(source, result.attachment.id);
+  return result.attachment.id;
+}
+
+async function uploadAll(files: readonly AssistantFile[], served: Served): Promise<string[]> {
+  const staged: string[] = [];
+  for (const source of uploadSources(files)) staged.push(await uploadAttachment(source, served));
+  return staged;
+}
+
+const RELEASING_REFUSALS: ReadonlySet<string | undefined> = new Set(['ASSISTANT_ATTACHMENT_UNAVAILABLE', 'ASSISTANT_EARLIER_MESSAGE_RECEIVED']);
+
+async function enqueueWork(queue: NonNullable<Served['queue']>, value: ComposerValue, staged: string[], revision: number | undefined): Promise<void> {
+  const spreadsheets = value.files.filter(file => file.workbook !== undefined).map(file => file.id);
   try {
-    const result = await served.stageAttachment({ name: file.name, mediaType: attachmentType(file.name)!.mediaType, bytes: new Uint8Array(await file.arrayBuffer()) });
-    return result.state === 'staged' ? { ...attached, id: result.attachment.id, stage: { state: 'staged' } }
-      : { ...attached, stage: { state: 'failed', message: ASSISTANT_FAILURES[result.code] } };
-  } catch { return { ...attached, stage: { state: 'failed', message: 'Could not attach the file. Try again.' } }; }
+    await queue.enqueue(value.text, value.approvalMode, staged, { revision, spreadsheets, worksheet: value.worksheet });
+  } catch (error) {
+    if (RELEASING_REFUSALS.has(catalogedError(error)?.code)) releaseUploads(value.files);
+    throw error;
+  }
 }
 
 type SendRound = Readonly<{ value: ComposerValue; conversation: AssistantConversation; served: Served; ports: AssistantPorts; isCurrent: () => boolean; onDispatched: () => void }>;
@@ -60,18 +92,19 @@ async function sendWork({ value, conversation, served, ports, isCurrent, onDispa
   const revision = served.queue?.displayedRevision();
   const attachments = value.files.map(file => ({ id: file.id, name: file.name }));
   const next = { ...conversation, files: [...conversation.files, ...value.files] };
+  const staged = await uploadAll(value.files, served);
   for (const file of value.files) if (file.workbook) await ports.onRegisterSpreadsheet?.(file);
   if (!isCurrent()) return next;
-  const staged = value.files.filter(file => file.stage?.state === 'staged').map(file => file.id);
   if (served.queue !== undefined && assistantSetupCommand(value.text) === undefined) {
-    const spreadsheets = value.files.filter(file => file.workbook !== undefined).map(file => file.id);
-    await served.queue.enqueue(value.text, value.approvalMode, staged, { revision, spreadsheets, worksheet: value.worksheet });
+    await enqueueWork(served.queue, value, staged, revision);
+    releaseUploads(value.files);
     onDispatched();
     return next;
   }
   if (served.state.turnQueue?.activeId != null || (served.state.turnQueue?.items.length ?? 0) > 0) throw new Error(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_BUSY);
   served.onAction({ type: 'edit', value: value.text });
   served.onAction({ type: 'send', approvalMode: value.approvalMode, attachments, staged, ...(value.worksheet === undefined ? {} : { worksheet: value.worksheet }) });
+  releaseUploads(value.files);
   onDispatched();
   return next;
 }
@@ -109,7 +142,8 @@ export function useAssistantPanel({ conversationPort, ports, served }: { served:
     }
     checkAttachmentType(file);
     const attached = await ports.onAttachFile?.(file) ?? null;
-    return attached === null || file === undefined ? attached : stageAttachment(file, attached, served);
+    if (attached === null || file === undefined) return attached;
+    return { ...attached, stage: SPREADSHEET_NAME.test(file.name) ? { state: 'spreadsheet' } : { state: 'ready', source: file } };
   }
   async function send(value: ComposerValue) {
     if (refuseAttachments(value)) return false;
