@@ -22,7 +22,7 @@ function rowLabels({ outcome, surface, membersOf, state }: QueueRowProps, { view
           <AlertTriangle aria-hidden className={dsIcon.sm} />{chips.warning.count}
         </span>}
         <StatusBadge status={view.badge.status} presentation="queue" />
-        <span data-queue-member-count className={batchCount.className} title="People who completed on this day">
+        <span data-queue-member-count className={batchCount.className} title="People done on this day">
           {batchCount.text}
         </span>
       </> : <HeaderChips outcome={outcome} surface={surface} view={view} nowIso={state.nowIso}

@@ -220,8 +220,8 @@ describe_m1("nondelegated Lookup batch presentation", () => {
   afterEach_m1(_afterEachFixture0);
 
   it_m1.each([
-    { status: "done", digest: ["1 completed"], warning: false },
-    { status: "partial", digest: ["0 completed", "1 with warnings"], warning: true },
+    { status: "done", digest: ["1 done"], warning: false },
+    { status: "partial", digest: ["0 done", "1 with warnings"], warning: true },
   ] as const)("keeps the $status outcome when another person is cancelled", async ({ status, digest, warning }) => {
     const rows = [
       lookupRow(1, { status, ...(warning ? { warnings: { state: "present", count: 1, first: "Review the result" } } : {}) }),

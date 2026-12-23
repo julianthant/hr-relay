@@ -35,7 +35,8 @@ export function routeAssistantAccount(capture: () => AccessSelection, assertCurr
     },
     readAssistantModels: () => capture().account.readAssistantModels(),
     async inferAssistant(input, signal, check, view) {
-      const selection = (view === undefined ? undefined : issued.get(view)?.selection) ?? capture();
+      const selection = view === undefined ? capture() : issued.get(view)?.selection;
+      if (selection === undefined) throw new ChatGptAccountError("CHATGPT_AUTH_INVALID");
       return selection.account.inferAssistant(input, signal, recordedQuota => { check?.(recordedQuota); selection.assertCurrent(); });
     },
   });
