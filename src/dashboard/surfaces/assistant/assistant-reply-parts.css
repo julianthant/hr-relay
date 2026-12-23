@@ -14,14 +14,19 @@ ol.reply-bullets li::before{content:counter(list-item) ".";left:0;top:0;width:au
 #hub-panel-assistant :is(.reply-facts,.reply-table td) :is(strong,.reply-value,.reply-link){font-weight:400}
 .reply-rows{padding:0;list-style:none}
 .reply-rows li{padding:6px 0;border-top:1px solid var(--ui-stroke)}
-.reply-record-name,.reply-table tbody th{font-weight:500}
-.reply-record .reply-facts{gap:0 16px}
-.reply-table{width:100%;border-collapse:collapse;text-align:left;font-variant-numeric:tabular-nums}
-.reply-table :is(th,td){padding:6px 16px 6px 0;vertical-align:baseline}
+.reply-table{overflow:auto hidden;overscroll-behavior-x:contain;scroll-padding-left:160px;scrollbar-width:thin;scrollbar-color:transparent transparent;scroll-timeline:--reply-table inline;mask:linear-gradient(to left,transparent,#000 32px) 0 0/calc(100% + 32px) 100% no-repeat;animation:reply-table-end linear both;animation-timeline:scroll(self inline);animation-range:calc(100% - 32px) 100%}
+.reply-table:is(:hover,:focus-visible){scrollbar-color:var(--ui-muted) transparent}
+.reply-table:focus-visible{border-radius:4px;mask:none}
+.reply-table table{width:max-content;min-width:100%;border-collapse:separate;border-spacing:0;text-align:left;font-variant-numeric:tabular-nums}
+.reply-table :is(th,td){max-width:240px;padding:6px 16px 6px 0;vertical-align:baseline}
 .reply-table :is(th,td):last-child{padding-right:0}
+.reply-table tbody :is(th,td){border-top:1px solid var(--ui-stroke)}
 .reply-table thead th{padding-top:0;font-weight:400}
-.reply-table tr{border-top:1px solid var(--ui-stroke)}
-.reply-table thead tr{border-top:0}
+.reply-table tbody th{font-weight:500}
+.reply-table th:first-child{position:sticky;left:0;z-index:1;max-width:160px;background:var(--ui-panel)}
+.reply-table th:first-child::after{content:"";position:absolute;inset:0 auto 0 100%;width:16px;background:linear-gradient(to right,var(--ui-panel),transparent);opacity:0;pointer-events:none;animation:reply-table-start linear both;animation-timeline:--reply-table;animation-range:0 16px}
+@keyframes reply-table-end{from{mask-size:100% 100%}to{mask-size:calc(100% + 32px) 100%}}
+@keyframes reply-table-start{from{opacity:0}to{opacity:1}}
 .reply-refusal,.reply-proposal-confirm{display:flex;align-items:flex-start;gap:8px}
 .reply-refusal svg,.reply-proposal-confirm svg{width:14px;height:14px;flex:none;margin-top:3px}
 .reply-refusal svg{color:var(--ui-danger)}

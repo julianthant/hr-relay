@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { isHeading, proposalRow, proposalView, replyFacts, replyTable } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
+import { isHeading, proposalRow, proposalView, replyFacts, replyTable, replyText } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
 import type { AssistantInline } from "../../../../src/models/dashboard/assistant.js";
 
 const plain = (text: string): AssistantInline => ({ kind: "plain", text });
@@ -33,13 +33,12 @@ it("reads a table only when every row names the same columns", () => {
   assert.ok(table);
   assert.deepEqual(table.names, ["Person", "Step"]);
   assert.deepEqual(table.rows[1], [[plain("Vega, Morgan")], [plain("Verify")]]);
-  assert.equal(table.fits, true);
   assert.equal(replyFacts([row("Sample, Avery", "Submit"), row("Vega, Morgan", "Verify")]), undefined);
   assert.equal(replyTable([row("Sample, Avery", "Submit"), [plain("Person: Vega, Morgan · Reason: Not found")]]), undefined);
 });
 
-it("stacks a table whose columns are too wide for the panel", () => {
-  assert.equal(replyTable([row("Sample, Avery", "Submit the form and wait for the confirmation page to load")])?.fits, false);
+it("copies every cell of a table with its column name", () => {
+  assert.equal(replyText([{ kind: "bullets", items: [row("Sample, Avery", "Submit"), row("Vega, Morgan", "Verify")] }]), "Person: Sample, Avery · Step: Submit\nPerson: Vega, Morgan · Step: Verify");
 });
 
 it("names a proposal by its bold label and keeps the dry-run words", () => {

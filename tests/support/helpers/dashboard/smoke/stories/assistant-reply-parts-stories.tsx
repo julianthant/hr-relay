@@ -90,7 +90,7 @@ const MODEL = {
     say(plain("Next steps:")), { ...list([[plain("Open Logs")], [plain("Retry the step")]]), start: 1 }]),
   table: scene("A table the model wrote", [say(bold("Failed runs")),
     list([[plain("Person: Sample, Avery · Step: Submit · Reason: Page did not load")], [plain("Person: Vega, Morgan · Step: Verify · Reason: EID not found")]])]),
-  "table-stacked": scene("A table too wide for the panel", [say(bold("Failed runs")),
+  "table-wide": scene("A table too wide for the panel", [say(bold("Failed runs")),
     list([[plain("Person: Sample, Avery · Workflow: Emergency Contact · Step: Submit the form · Reason: The page did not load in time")],
       [plain("Person: Vega, Morgan · Workflow: Person Lookup · Step: Verify · Reason: Employee ID not found")]])]),
   facts: scene("One person's facts as label and value rows", [say(bold("Avery Sample"), plain(" is in UCPath as an active employee.")),

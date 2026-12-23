@@ -260,3 +260,15 @@ it('renders the running worksheet check session', async () => {
   await act(async () => root?.render(WORKSHEET_CHECK.loading.render()));
   assert.match(document.querySelector('.reply-session[data-state="running"]')?.textContent ?? '', /4 of 12 rows/u);
 });
+
+it("keeps a wide table one real table in its own named region that the keyboard can reach", async () => {
+  const cells = [["Sample, Avery", "Emergency Contact", "The page did not load in time and the form was never submitted"], ["Vega, Morgan", "Person Lookup", "Employee ID not found"]];
+  const { host } = await draw([{ kind: "bullets", items: cells.map(([person, workflow, reason]) => [{ kind: "plain", text: `Person: ${person} · Workflow: ${workflow} · Reason: ${reason}` }]) }]);
+  const region = host.querySelector<HTMLElement>('[role="region"]');
+  assert.equal(region?.getAttribute("aria-label"), "Table: Person, Workflow, Reason");
+  assert.equal(region?.tabIndex, 0);
+  assert.deepEqual([...host.querySelectorAll('thead th[scope="col"]')].map(name => name.textContent), ["Person", "Workflow", "Reason"]);
+  assert.deepEqual([...host.querySelectorAll("tbody tr")].map(line => [...line.children].map(cell => cell.textContent)), cells);
+  assert.equal(host.querySelectorAll('tbody th[scope="row"]').length, 2);
+  assert.equal(host.querySelectorAll("dl, li").length, 0);
+});

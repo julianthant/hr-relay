@@ -115,19 +115,14 @@ function cells(runs: Runs): Runs[] {
   return read;
 }
 
-const TABLE_WIDTH = 448;
-const COLUMN_GAP = 16;
-const CHARACTER_WIDTH = 7;
-export type ReplyTable = Readonly<{ names: readonly string[]; rows: readonly (readonly Runs[])[]; fits: boolean }>;
+export type ReplyTable = Readonly<{ names: readonly string[]; rows: readonly (readonly Runs[])[] }>;
 
 export function replyTable(items: readonly Runs[]): ReplyTable | undefined {
   const records = every(items.map(runs => every(cells(runs).map(labelled))), 1);
   const names = records?.[0].map(({ label }) => label);
   if (records === undefined || names === undefined) return undefined;
   if (records.some(record => record.length !== names.length || record.some(({ label }, column) => label !== names[column]))) return undefined;
-  const rows = records.map(record => record.map(({ value }) => value));
-  const characters = names.reduce((sum, name, column) => sum + Math.max(name.length, ...rows.map(row => lineText(row[column]).length)), 0);
-  return { names, rows, fits: characters * CHARACTER_WIDTH + (names.length - 1) * COLUMN_GAP <= TABLE_WIDTH };
+  return { names, rows: records.map(record => record.map(({ value }) => value)) };
 }
 
 function proposalTitle(part: SaidPart | undefined): { title: string; lead: string } | undefined {

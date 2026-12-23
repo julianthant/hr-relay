@@ -77,17 +77,13 @@ function Facts({ facts, onOpen }: { facts: readonly ReplyFact[]; onOpen: ReplyAc
   return <dl className="reply-facts">{facts.map(({ label, value }, row) => <Fragment key={row}><dt>{label}</dt><dd><Runs runs={value} onOpen={onOpen} /></dd></Fragment>)}</dl>;
 }
 
-function Table({ table: { names, rows, fits }, onOpen }: { table: ReplyTable; onOpen: ReplyActions["onOpen"] }) {
-  if (!fits) return <ul className="reply-rows">{rows.map(([first, ...others], row) => <li key={row} className="reply-record">
-    <div className="reply-record-name"><span className="sr-only">{names[0]}: </span><Runs runs={first} onOpen={onOpen} /></div>
-    <Facts facts={others.map((value, column) => ({ label: names[column + 1], value }))} onOpen={onOpen} />
-  </li>)}</ul>;
-  return <table className="reply-table">
+function Table({ table: { names, rows }, onOpen }: { table: ReplyTable; onOpen: ReplyActions["onOpen"] }) {
+  return <div className="reply-table" role="region" aria-label={`Table: ${names.join(", ")}`} tabIndex={0}><table>
     <thead><tr>{names.map((name, column) => <th key={column} scope="col">{name}</th>)}</tr></thead>
     <tbody>{rows.map(([first, ...others], row) => <tr key={row}>
       <th scope="row"><Runs runs={first} onOpen={onOpen} /></th>{others.map((value, column) => <td key={column}><Runs runs={value} onOpen={onOpen} /></td>)}
     </tr>)}</tbody>
-  </table>;
+  </table></div>;
 }
 
 function Bullets({ part: { items, start }, onOpen }: { part: Bullets; onOpen: ReplyActions["onOpen"] }) {
