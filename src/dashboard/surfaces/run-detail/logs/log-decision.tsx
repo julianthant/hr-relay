@@ -1,12 +1,13 @@
 import { SkeletonText } from "../../shared/loading/loading.js";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Check, ImageOff } from "lucide-react";
-import { Table, THead, TBody, TR, TH, TD, DateInput, Field, Input } from "../../../ds/ui.js";
+import { Banner, Button, FailureNotice, Table, THead, TBody, TR, TH, TD, DateInput, Field, Input, Spinner } from "../../../ds/ui.js";
 import type { DecisionOptionWire, RunDecisionWire } from "../../../../models/dashboard/run-decision.js";
 import { routeToSearch } from "../../../app/navigation/url-state.js";
 import { formatTime } from "../../../lib/date-format.js";
 import { DecisionCard, DecisionChoice, RunLink } from "./decision-card.js";
 import { answeredOutcome, decisionAnswerValid, TYPED_ROW, useServedDraft, type LogDecision, type LogDecisionAnswer } from "./log-decision-model.js";
+import type { LogDecisionCommand } from "./log-feed-model.js";
 import { LogScreenshots } from "./log-screenshots.js";
 import { PickTable } from "./pick-table.js";
 import "./log-presentation.css";
@@ -67,13 +68,32 @@ const frame = (decision: LogDecision, answeredKind: string | undefined, children
   {decision.state === "failed" && decision.screenshots && <LogScreenshots screenshots={decision.screenshots} />}
 </div>;
 
-function ServedDecision({ decision, served, onAnswer, onCancel }: { decision: LogDecision; served: RunDecisionWire; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
+export function CommandNote({ command: { state, feedback, replay }, className }: { command: LogDecisionCommand; className?: string }) {
+  if (state === "pending") return <Banner className={className} icon={<Spinner />} title="Pending" />;
+  if (state === "refused") return feedback === undefined ? null : <FailureNotice sentence={feedback} className={className} />;
+  if (state === "settled") return feedback === undefined ? null : <Banner title={feedback} className={className} />;
+  return <Banner tone="warning" title={feedback} className={className}
+    action={replay && <Button type="button" size="sm" variant="link" onClick={replay}>Replay exact decision</Button>} />;
+}
+
+const reveal = (node: HTMLDivElement | null): void => { node?.scrollIntoView({ block: "nearest" }); };
+
+function answerNote(command: LogDecisionCommand | undefined, openedRefused: boolean): ReactNode {
+  if (command === undefined) return undefined;
+  if (command.state !== "refused") return <div ref={command.watch} className="py-0.5"><CommandNote command={command} /></div>;
+  return <div ref={openedRefused ? undefined : reveal} className="scroll-mb-12 basis-full"><CommandNote command={command} /></div>;
+}
+
+function ServedDecision({ decision, served, command, onAnswer, onCancel }: {
+  decision: LogDecision; served: RunDecisionWire; command?: LogDecisionCommand; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
   const [choices, option, answer, select, setAnswer] = useServedDraft(served);
+  const [openedRefused] = useState(command?.state === "refused");
   const disabled = onAnswer === undefined;
   const valid = option !== undefined && decisionAnswerValid(option, answer);
   return frame(decision, undefined,
     <DecisionCard title={decision.title} context={decisionContext(decision, served)} state={decision.state} inline={option?.input?.kind === "candidate"}
-      confirm={{ none: option === undefined && decision.state === "failed", label: confirmLabel(choices, option), disabled: disabled || !valid }}
+      confirm={{ none: option === undefined && decision.state === "failed", label: confirmLabel(choices, option), disabled: disabled || !valid,
+        extra: answerNote(command, openedRefused) }}
       onConfirm={() => { if (option !== undefined && valid) onAnswer?.(option, answer); }} onCancel={onCancel}>
       {served.earlierRun && earlierRunLink(served.earlierRun)}
       {decisionBody(decision)}
@@ -101,8 +121,8 @@ function previewDecision(decision: LogDecision) {
     </DecisionCard>);
 }
 
-export function LogDecisionBlock({ decision, onAnswer, onCancel }: { decision: LogDecision; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
+export function LogDecisionBlock({ decision, command, onAnswer, onCancel }: { decision: LogDecision; command?: LogDecisionCommand; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
   if (decision.answered) return answeredDecision(decision, decision.answered);
-  if (decision.served) return <ServedDecision key={JSON.stringify(decision.served)} decision={decision} served={decision.served} onAnswer={onAnswer} onCancel={onCancel} />;
+  if (decision.served) return <ServedDecision key={JSON.stringify(decision.served)} decision={decision} served={decision.served} command={command} onAnswer={onAnswer} onCancel={onCancel} />;
   return previewDecision(decision);
 }

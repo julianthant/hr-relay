@@ -143,7 +143,9 @@ describe("served Logs wiring", () => {
     gateIndex = 1; resolved = false;
     await serve();
     await act(async () => root.render(panel({ ...selected, row: { ...selected.row, rowRevision: RowRevisionSchema.parse(5) } })));
-    assert.equal(approve().disabled, false); assert.equal(sent.length, 1); assert.doesNotMatch(document.body.textContent ?? "", /Decision confirmed/);
+    assert.equal(approve().disabled, false);
+    assert.equal(sent.length, 1);
+    assert.doesNotMatch(document.body.textContent ?? "", /Answer sent\./);
     await act(async () => approve().click());
     assert.equal(sent.length, 2); assert.equal(outcomes[1].kind, "confirmed"); assert.equal(refreshed, 0); assert.notEqual(sent[0].commandId, sent[1].commandId);
     for (const [index, envelope] of sent.entries()) { assert.equal(envelope.family, "gate"); if (envelope.family === "gate") assert.deepEqual(envelope.target,

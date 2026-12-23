@@ -1,6 +1,6 @@
+// @vitest-environment jsdom
 import { chatGptStatusFixture } from "../../../../support/helpers/chatgpt-status-fixture.js";
 import { IsoInstantSchema } from "../../../../../src/rules/identity/ids.js";
-// @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act,createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -8,8 +8,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach,beforeEach,describe,it,vi } from "vitest";
 import { createServedChatGptAccountPort,ChatGptAccountContext,type ChatGptAccountPort,type ChatGptAccountSnapshot } from "../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
 import type { ChatGptAccountQueries } from "../../../../../src/dashboard/client/queries/chatgpt-account-queries.js";
+import { ToastProvider } from "../../../../../src/dashboard/ds/ui.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
-import { ChatGptAccountStateSchema, ChatGptSignInStartSchema, type ChatGptSignInCompletion } from "../../../../../src/models/dashboard/chatgpt-account.js";
+import { ChatGptAccountStateSchema, ChatGptSignInStartSchema, type AssistantAccessView, type ChatGptSignInCompletion } from "../../../../../src/models/dashboard/chatgpt-account.js";
 import { ChatGptAccountSettings } from "../../../../../src/dashboard/surfaces/settings/general/chatgpt-account.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -28,7 +29,7 @@ describe("General ChatGPT account", () => {
     const port = controlledPort({ state: "connected", name: "Wired operator", email: "wired@example.com", planUsage: "disabled" });
     const html = renderToStaticMarkup(createElement(ChatGptAccountContext.Provider, { value: port, children: createElement(ChatGptAccountSettings) }));
     assert.match(html, /Wired operator.*wired@example\.com/u);
-    assert.match(html, /ChatGPT plan access not enabled/u);
+    assert.match(html, /No plan access/u);
     assert.doesNotMatch(html, /Preview|Jordan Lee/u);
   });
 
@@ -107,12 +108,12 @@ it("recovers through Continue after an initial read failure without restarting a
     const recovery = button("Connect"); assert.equal(recovery.disabled, false);
     await act(async () => { recovery.click(); recovery.click(); });
     assert.equal(starts, 1); assert.equal(button("Cancel").disabled, false);
-    assert.match(host.textContent ?? "", /Finish signing in to ChatGPT in your browser\./u);
+    assert.match(host.textContent ?? "", /Finish in your browser/u);
     assert.equal(host.textContent?.includes(message), false);
     await act(async () => { await port.signIn({ usePlan: true }); });
     assert.equal(starts, 1);
     await act(async () => { completion.resolve({ state: "completed", attemptId: started.attemptId, account }); });
-    assert.match(host.textContent ?? "", /Exact held operator.*exact@example.com/u);
+    assert.match(host.innerHTML, /title="Exact held operator exact@example\.com"/u);
     assert.equal(host.textContent?.includes(message), false); assert.equal(reads, 3); assert.equal(starts, 1);
   } finally { port.dispose(); }
 });
@@ -120,7 +121,7 @@ it("recovers through Continue after an initial read failure without restarting a
 
 for (const [code, status, action] of [
   ["CHATGPT_ACCOUNT_EXPIRED", "Session expired", "Reconnect"],
-  ["CHATGPT_RENEWAL_REFUSED", "Reconnect not allowed on this copy", "Disconnect"],
+  ["CHATGPT_RENEWAL_REFUSED", "Session expired", "Disconnect"],
   ["CHATGPT_AUTH_UNAVAILABLE", "ChatGPT unavailable", "Retry"],
 ] as const)
   it(`shows one status and only ${action} for ${code} on an expired account`, async () => {
@@ -164,7 +165,7 @@ it("keeps the expired sign-in text and its Sign in button", async () => {
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   await act(async () => root?.render(createElement(ChatGptAccountSettings, { port: controlledPort({ state: "sign-in-expired" }) })));
   const row = host.querySelector('[data-settings-path="chatgpt.account"]'); assert.ok(row);
-  assert.match(row.textContent ?? "", /Your sign-in attempt expired\. Sign in to try again\./u);
+  assert.match(row.textContent ?? "", /Sign-in expired/u);
   assert.deepEqual([...row.querySelectorAll("button")].map(button => button.textContent), ["Sign in"]);
 });
 
@@ -216,17 +217,15 @@ describe("Disconnecting the ChatGPT account", () => {
 
 describe("ChatGPT card states", () => {
   const connected = { state: "connected", name: "N".repeat(80), email: `${"e".repeat(80)}@example.com`, planUsage: "enabled" } as const;
-  it("truncates a long name and email with titles inside a width-bound control", () => {
+  it("shows a long email in one line that cuts, with the full name and email in its title", () => {
     const html = renderToStaticMarkup(createElement(ChatGptAccountSettings, { port: controlledPort(connected) }));
-    assert.ok(html.includes(`title="${connected.name}"`));
-    assert.ok(html.includes(`title="${connected.email}"`));
+    assert.ok(html.includes(`class="min-w-0 truncate" title="${connected.name} ${connected.email}">${connected.email}<`));
     assert.match(html, /min-w-0 max-w-full items-center/u);
   });
 
-  it("shows a one-letter name and a missing email without a gap", () => {
+  it("shows the name when the email is missing", () => {
     const html = renderToStaticMarkup(createElement(ChatGptAccountSettings, { port: controlledPort({ ...connected, name: "J", email: "" }) }));
-    assert.match(html, />J</u);
-    assert.doesNotMatch(html, /<span class="min-w-0 truncate/u);
+    assert.match(html, /class="min-w-0 truncate" title="J">J</u);
   });
 
   it("uses the disconnect sentence in the card for a failed disconnect and keeps Disconnect as the retry", async () => {
@@ -249,5 +248,72 @@ describe("ChatGPT card states", () => {
       act(() => { vi.advanceTimersByTime(2000); });
       assert.equal(host.querySelectorAll(".ds-result-row").length, 1);
     } finally { vi.useRealTimers(); }
+  });
+});
+
+describe("Assistant connection row", () => {
+  const connected = { state: "connected", name: "Operator", email: "operator@example.com", planUsage: "enabled" } as const;
+  async function mountAccess(access: AssistantAccessView, choose: (mode: AssistantAccessView["mode"]) => Promise<void>, snapshot: ChatGptAccountSnapshot = connected) {
+    const port: ChatGptAccountPort = { ...controlledPort(snapshot), getAssistantAccess: () => access, chooseAssistantAccess: choose };
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root?.render(createElement(ToastProvider, { children: createElement(ChatGptAccountSettings, { port }) })));
+    return host;
+  }
+  const pick = async (value: AssistantAccessView["mode"]) => {
+    const option = host?.querySelector<HTMLInputElement>(`input[type="radio"][value="${value}"]`);
+    assert.ok(option);
+    await act(async () => option.click());
+  };
+
+  it("makes each row its own child of the group, so every row gets the same line", async () => {
+    const mounted = await mountAccess({ mode: "api-key", apiKeyAvailable: true }, () => Promise.resolve());
+    const group = mounted.querySelector('[role="group"]');
+    assert.ok(group);
+    assert.deepEqual([...group.children].map(row => row.querySelectorAll(".ds-result-row").length), [1, 1]);
+    assert.equal(group.querySelectorAll(".ds-field-description").length, 0);
+  });
+
+  it.each([
+    ["subscription", "api-key", true],
+    ["api-key", "subscription", false],
+  ] as const)("saves %s and says that it ends at a restart only when it does", async (choice, before, ends) => {
+    const sent: string[] = [];
+    const mounted = await mountAccess({ mode: before, apiKeyAvailable: true }, async mode => { sent.push(mode); });
+    assert.doesNotMatch(mounted.textContent ?? "", /restart/u);
+    await pick(choice);
+    assert.deepEqual(sent, [choice]);
+    assert.match(document.body.textContent ?? "", /Saved Connection/u);
+    assert.equal(document.body.textContent?.includes("Until Relay restarts."), ends);
+  });
+
+  it("puts Disconnect last when the plan offers Connect too", async () => {
+    const mounted = await mountAccess({ mode: "subscription", apiKeyAvailable: true }, () => Promise.resolve(), { ...connected, planUsage: "disabled" });
+    assert.deepEqual([...mounted.querySelectorAll("button")].map(node => node.textContent), ["Connect", "Disconnect"]);
+  });
+
+  it("announces a choice it could not confirm and keeps the served one", async () => {
+    const mounted = await mountAccess({ mode: "subscription", apiKeyAvailable: true }, () => Promise.reject(new Error("synthetic lost answer")));
+    await pick("api-key");
+    assert.equal(mounted.querySelector('[role="alert"]')?.textContent, "Couldn’t confirm the change.");
+    assert.equal(mounted.querySelector<HTMLInputElement>('input[value="subscription"]')?.checked, true);
+    assert.doesNotMatch(document.body.textContent ?? "", /Saved Connection/u);
+  });
+
+  it("shows Subscription with the missing key file in its title instead of offering a choice", async () => {
+    const mounted = await mountAccess({ mode: "subscription", apiKeyAvailable: false }, () => Promise.resolve());
+    assert.equal(mounted.querySelector('[title="No usable API key file."]')?.textContent, "Subscription");
+    assert.equal(mounted.querySelectorAll('input[type="radio"]').length, 0);
+  });
+
+  it("says in the Disconnect question that this copy cannot renew the session", async () => {
+    const refused = { state: "unavailable", code: "CHATGPT_RENEWAL_REFUSED", message: ERROR_CATALOG.CHATGPT_RENEWAL_REFUSED.text, account: { state: "expired" } } as const;
+    const mounted = await mountAccess({ mode: "api-key", apiKeyAvailable: true }, () => Promise.resolve(), refused);
+    assert.doesNotMatch(mounted.textContent ?? "", /copy/u);
+    const disconnect = [...mounted.querySelectorAll("button")].find(node => node.textContent === "Disconnect");
+    assert.ok(disconnect);
+    await act(async () => disconnect.click());
+    assert.match(document.querySelector('[role="dialog"], [role="alertdialog"]')?.textContent ?? "", /This copy can’t renew the expired session\./u);
   });
 });

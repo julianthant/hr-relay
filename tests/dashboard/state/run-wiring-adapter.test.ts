@@ -29,7 +29,7 @@ const mount = mountRunWiring();
 const prepareGate = mountedGateHarness(mount);
 
 describe("served Logs wiring", () => {
-  it("keeps child Retry in its log body and locks it to the exact pending or uncertain command", async () => {
+  it("keeps child Retry in the header and locks it to the exact pending or uncertain command", async () => {
     const h = commandBindingFixture();
     let selected: LogSelection = { ...selection(), row: QueueSurfaceWireSchema.parse({ ...selection().row,
       parent: queueParentFixture(OTHER), status: "failed", endedAt: { state: "present", value: AT },
@@ -57,16 +57,16 @@ describe("served Logs wiring", () => {
       } }) }) });
     const root = await mount(render());
     const retry = document.querySelector<HTMLButtonElement>('button[aria-label="Retry child"]'); assert.ok(retry);
-    assert.ok(retry.closest("header") === null);
+    assert.ok(retry.closest("header"));
     assert.equal(retry.disabled, false);
     await act(async () => retry.click());
     assert.equal(sent.length, 1);
     await act(async () => root.render(render()));
     assert.equal(retry.disabled, true);
-    assert.match(document.querySelector('[aria-label="Run actions"]')?.textContent ?? "", /Pending/u);
+    assert.match(document.querySelector("header")?.textContent ?? "", /Pending/u);
     await act(async () => { assert.ok(release); release(); await pending; root.render(render()); });
-    const replay = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Run actions"] button')].find(button => button.textContent === "Replay exact decision"); assert.ok(replay);
-    assert.ok(replay.closest("header") === null);
+    const replay = [...document.querySelectorAll<HTMLButtonElement>("header button")].find(button => button.textContent === "Replay exact decision");
+    assert.ok(replay);
     assert.equal(retry.disabled, true);
     await act(async () => replay.click());
     assert.equal(sent.length, 2); assert.deepEqual(sent[1], sent[0]);
@@ -142,7 +142,7 @@ describe("served Logs wiring", () => {
     assert.match(document.body.textContent ?? "", /Searching UCPath directory for Morrow, Bea/);
     assert.doesNotMatch(document.body.textContent ?? "", /Capture availability not supplied/);
     assert.match(document.body.textContent ?? "", /Identity Approval/);
-    assert.doesNotMatch(document.body.textContent ?? "", /Identity decision join not supplied/);
+    assert.doesNotMatch(document.body.textContent ?? "", /Decision details unavailable/);
     assert.doesNotMatch(document.body.textContent ?? "", /Logs unavailable|Reading the employment record/);
     assert.ok(document.querySelectorAll('section[aria-labelledby]').length > 1);
   });
@@ -224,7 +224,7 @@ describe("served Logs wiring", () => {
       await serve();
       const root = await mountGate(panel(selected));
       assert.match(document.body.textContent ?? "", /Authoritative note 0/);
-      if (omitted === "node") assert.match(document.body.textContent ?? "", /Identity decision join not supplied/);
+      if (omitted === "node") assert.match(document.body.textContent ?? "", /Decision details unavailable/);
       assert.equal(document.querySelector('form[aria-label="Identity Approval"]')?.querySelectorAll("button").length, 0);
       assert.equal(submissions, 0);
       await act(async () => root.unmount()); document.body.replaceChildren();
@@ -281,7 +281,7 @@ describe("served Logs wiring", () => {
     assert.doesNotMatch(document.body.textContent ?? "", /Separation request verified/);
     await act(async () => root.render(panel(true)));
     assert.match(document.body.textContent ?? "", /Separation request verified/);
-    assert.doesNotMatch(document.body.textContent ?? "", /Could not load logs|Couldn't load logs|cross-source chronology unavailable/);
+    assert.doesNotMatch(document.body.textContent ?? "", /Couldn't (?:load|refresh) logs|cross-source chronology unavailable/);
     await act(async () => root.render(panel()));
     assert.match(document.body.textContent ?? "", /Couldn't load logs\./);
     assert.doesNotMatch(document.body.textContent ?? "", /Separation request verified/);

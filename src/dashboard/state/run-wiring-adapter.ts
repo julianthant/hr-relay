@@ -14,7 +14,7 @@ import { composeAnswer, type ComposeExtras, type RunWiringConfirm } from "./run-
 import { correctionLaunchesFor, type RunCommandAttempt, type RunCommandOwner } from "./run-command-model.js";
 import { decisionHeld, dispatchIfDecisionCurrent, sendRunCommand, type LiveRun, type RunCommandSession } from "./run-command-send.js";
 import { answerDecision } from "./run-decision-answer.js";
-import { commandBlocksDecision, runDecisionFacts, type RunDecisionFacts } from "./run-decision-match.js";
+import { commandBlocksDecision, decisionEntryId, runDecisionFacts, type RunDecisionFacts } from "./run-decision-match.js";
 import { keepRunLogs, keptRunLogsState, projectRunLogs, runPanelSnapshot, type RowIdentity, type RunLogAuthority, type RunLogSnapshot } from "./run-log-adapter.js";
 import { RunLogIdentityError } from "./run-log-identity.js";
 import { identityRefusalReason } from "./run-log-notes.js";
@@ -182,6 +182,7 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
   const { snapshot } = value, { corrections, live } = session;
   const loaded = value.state === "loaded", dayLoaded = binding?.authority.dayState.day.state === "loaded";
   const facts = useMemo(() => runDecisionFacts({ row, snapshot, loaded, corrections }), [row, snapshot, loaded, corrections]);
+  const placed = useMemo(() => loaded ? facts : runDecisionFacts({ row, snapshot, loaded: true, corrections }), [loaded, facts, row, snapshot, corrections]);
   const writable = binding?.scope.readOnlyReason === undefined;
   const answerable = writable && facts.workflowAvailable && loaded && facts.detail?.rowRevision.valueOf() === row.rowRevision.valueOf() && dayLoaded;
   live.current = { session, facts, answerable, command };
@@ -190,5 +191,6 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
   const replay = useReplay(session, facts, shown, dayLoaded);
   const open = answerable && (shown === undefined || !commandBlocksDecision(facts, shown));
   const offered: Partial<RunHandlers> = open ? offeredHandlers(facts, handlers) : {};
-  return { ...value, ...offered, command: shown, replay: writable ? replay : undefined, failure: facts.failure };
+  return { ...value, ...offered, command: shown,
+    commandEntryId: shown === undefined ? undefined : decisionEntryId(placed, shown.envelope), replay: writable ? replay : undefined, failure: facts.failure };
 }

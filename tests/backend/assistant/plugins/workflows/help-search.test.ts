@@ -112,7 +112,7 @@ it.each([
   ["Keyboard shortcuts", "settings/settings-model.ts", ["Keyboard", "Help"]],
   ["Keyboard shortcuts", "settings/navigation/settings-keyboard.tsx", ["Send shortcut"]],
   ["ChatGPT and model settings", "settings/settings-model.ts", ["General"]],
-  ["ChatGPT and model settings", "settings/general/chatgpt-account.tsx", ["Assistant access", "Subscription", "API key"]],
+  ["ChatGPT and model settings", "settings/general/chatgpt-account.tsx", ["Connection", "Subscription", "API key"]],
   ["Action approval", "settings/general/hub-preferences.tsx", ["Full access"]],
   ["Credentials", "settings/settings-model.ts", ["Account"]],
   ["Settings search", "settings/settings-model.ts", ["Workspace", "Data", "Help"]],

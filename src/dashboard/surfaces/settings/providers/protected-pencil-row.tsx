@@ -59,7 +59,7 @@ export function ProtectedPencilRow({ editor, name, label }: {
   const close = (): void => { credentials.reset(name); setOpen(false); };
   return <div data-settings-path={`protected.${name}`}>
     <ResultRow label={label} value={<span className="inline-flex items-center justify-end gap-3">
-      <span className="text-ui-primary">{shown}</span>
+      <span>{shown}</span>
       <IconButton ref={pencil} type="button" label={`Edit ${label}`} variant="ghost" size="sm" disabled={disabled} icon={<Pencil aria-hidden className={dsIcon.sm} />} onClick={() => setOpen(true)} />
     </span>} />
     <Dialog open={!readOnly && open} onOpenChange={next => { if (!next) close(); }}>

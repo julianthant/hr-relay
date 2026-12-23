@@ -186,7 +186,7 @@ and served outcome, including successful Inactive and Not found results. Its att
 prior attempts reachable at their exact Logs and timeline. Different starts stay separate even when
 they contain the same person. Single starts and other workflows keep their ordinary item rows.
 
-A failed Person Lookup batch member may serve one Retry icon in its own Logs body. It targets
+A failed Person Lookup batch member may serve one Retry icon in its own Logs header. It targets
 that native root run and revision through the existing command executor. Admission requires the
 current descriptor and runtime authority, open run admission, no reserved reset and no active attempt
 for that person. A source may retain older saved configuration when native root Retry can select the
@@ -289,9 +289,16 @@ sections through the dashboard client. Failed served reads retain their unavaila
 `LogPanel` receives selected-run header data, ordered `LogStep[]`, timeline stages, status,
 and decision callbacks. The header shows the row’s status, navigation, search and More.
 More offers log exports and, when available, opens Rerun or Records. Opening either dialog leaves the run unchanged.
-The Logs body holds member Pause and Stop, Retry, pending feedback and Replay exact decision.
+The header also holds member Pause and Stop and Retry. Nothing sits between the timeline strip and the log lines.
+An answer that is pending, unconfirmed or refused says so beside the buttons of its own decision card, with Replay
+exact decision for an unconfirmed one. The header says "Not confirmed" while that card is out of view, and holds a pending or
+unconfirmed answer whose card is gone. Every refusal is also a toast. A finished check says what it found,
+or "Checked. Still unclear." when it could not tell. A screenshot that cannot be read is said on its log line, and in the card
+of an identity review that offers no answers because of it.
+A run that cannot start says why under its title.
 Decision cards hold the actions for their steps. Opening a decision never approves it.
-The server sends a refused log panel again. The dashboard shows the refusal without a client Retry button.
+The server sends a refused log panel again, so Logs has no Retry button. When a read fails after a good one,
+the loaded lines stay, decisions are off, and the header says "Couldn't refresh logs" until the next good read.
 
 `LogFeed` displays steps and chronological `fields`, `click`, `note`, and `decision` entries.
 A field has `id`, `time`, `kind` (`read`, `fill`, or `compute`), `label`, and `value`.
@@ -716,8 +723,9 @@ with ChatGPT invokes `signIn` directly with plan use requested. There is no inte
 sign-in dialog. The model distinguishes loading, signed-out, expired, unavailable, and connected,
 with plan-use state separate from identity. An expired session reads `Session expired` with Reconnect,
 which signs the expired account out and then starts sign-in. Where the runtime refuses renewal (staging
-and development copies) it reads `Reconnect not allowed on this copy` with Disconnect. A failed check
-reads `ChatGPT unavailable` with Retry; unknown unavailable state never implies stored credentials. OCR diagnostics
+and development copies) it offers Disconnect instead, and the question says that this copy can't renew
+the session. A copy also shows the Connection row. Choosing Subscription there toasts that it lasts until
+Relay restarts. A failed check reads `ChatGPT unavailable` with Retry; unknown unavailable state never implies stored credentials. OCR diagnostics
 live in Preflight, outside the account panel. Sign-out requires acknowledgment. Usage links to
 `https://chatgpt.com/settings/usage`. OAuth, consent, eligibility, usage limits, and secure token
 persistence require the backend account adapter. A displayed preview identity never proves plan access.
@@ -793,7 +801,7 @@ Origin-wide browser preferences are never read or adopted.
 Spreadsheets opens References by default. References lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows a worksheet picker, searchable grid and a Columns panel. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
 Records is a separate read-only view in Spreadsheets. Choose a workflow and one day or range of up to
 31 Pacific days through today. The workflow choice includes declared workflows in every month. Each page
-groups rows by workflow and opaque person key. The selection reports distinct identified people and
+groups rows by workflow and opaque person key, and leaves every row without a verified person on its own. The selection reports distinct identified people and
 five exclusive counts that add up to the record total. Rows explain restricted, unidentified and
 unverified identities, older evidence, and identified people whose labels are unavailable. Expand
 a row for its evidence, copy the run ID or open Logs at the served run partition.
