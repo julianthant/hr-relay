@@ -26,8 +26,14 @@ function withOrigin(message: AssistantMessage, origin: AssistantOrigin | undefin
   return origin === undefined ? message : { ...message, origin };
 }
 
-type RowContext = Readonly<{ mark: AssistantProposalMark | undefined; framed: ReadonlySet<string>; origins: OriginMap | undefined }>;
-function rowMessage(row: Row, explained: ReadonlySet<string>, { mark, framed, origins }: RowContext): AssistantMessage {
+function watchedRun({ payload }: Row): string | undefined {
+  if (payload.recording.kind !== 'run-watch') return undefined;
+  const runs: Extract<AssistantReplyPart, { kind: 'text' }>['runs'] = payload.parts.flatMap(part => part.kind === 'text' ? part.runs : []);
+  return runs.flatMap(run => run.kind === 'link' && run.target.kind === 'run' ? [run.target.runId] : []).at(0);
+}
+
+type RowContext = Readonly<{ mark: AssistantProposalMark | undefined; framed: ReadonlySet<string>; origins: OriginMap | undefined; imported: boolean }>;
+function rowMessage(row: Row, explained: ReadonlySet<string>, { mark, framed, origins, imported }: RowContext): AssistantMessage {
   const saved: readonly AssistantReplyPart[] = row.payload.parts, text = replyText(saved);
   const onFrame = (part: AssistantReplyPart) => part.kind === 'answered' && part.attribution.kind === 'assistant' && framed.has(part.attribution.acceptedMessageId);
   const parts = saved.filter(part => !onFrame(part));
@@ -36,8 +42,10 @@ function rowMessage(row: Row, explained: ReadonlySet<string>, { mark, framed, or
   if (row.kind === 'proposal' && text === ASSISTANT_PROPOSAL_CAPTION) return withOrigin({ id: row.id, role: 'assistant', text: RESTORED_PROPOSAL }, origin);
   if (record.kind === 'reply' && explained.has(record.acceptedMessageId))
     return withOrigin({ id: `${record.acceptedMessageId}-refused`, role: 'assistant', text, code: 'ASSISTANT_USAGE_LIMIT' }, origin);
+  const run = watchedRun(row);
   return withOrigin({
-    id: row.id, role: row.role, text, ...(record.kind === 'reply' ? { parts } : {}),
+    id: row.id, role: row.role, text, ...(imported ? {} : { at: row.at }), ...(run === undefined ? {} : { watchedRun: run }),
+    ...(record.kind === 'reply' ? { parts } : {}),
     ...(mark === undefined ? {} : { proposal: { ...mark, from: mark.from - saved.slice(0, mark.from).filter(onFrame).length } }),
     ...(row.attachments.length === 0 ? {} : { attachments: row.attachments }),
   }, origin);
@@ -68,7 +76,7 @@ export function restoredState(view: AssistantM1ConversationWire, origins?: Origi
   const framed = new Set(view.proposals?.flatMap(mark => mark.state === 'answered' ? [mark.answer.messageId] : []));
   const messages: AssistantMessage[] = view.importTotal === 0 ? importNotice(view) : [];
   for (const row of view.messages) {
-    messages.push(rowMessage(row, explained, { mark: marks.get(row.id), framed, origins }), ...deliveryMessages(row, view, explained, origins));
+    messages.push(rowMessage(row, explained, { mark: marks.get(row.id), framed, origins, imported: row.ordinal <= view.importTotal }), ...deliveryMessages(row, view, explained, origins));
     if (row.ordinal === view.importTotal) messages.push(...importNotice(view));
   }
   if (messages.length === 0 && !view.draft && view.turnQueue === undefined) return undefined;

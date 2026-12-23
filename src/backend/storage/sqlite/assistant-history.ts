@@ -420,8 +420,8 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
         const record = owned(id, now);
         return record === undefined ? undefined : AssistantM1ConversationViewSchema.parse({ id: record.id, title: record.title, revision: record.revision, draft: record.draft, composer: record.composer,
           importTotal: record.importTotal, importNotice: record.importNotice,
-          messages: messages(id).map(row => ({ id: row.id, ordinal: row.ordinal, role: row.role, kind: row.kind, payload: row.payload, delivery: row.delivery, code: row.code, actionId: row.actionId,
-            attachments: row.kind === "turn" ? fileNames(row.id) : [] })) });
+          messages: messages(id).map(row => ({ id: row.id, ordinal: row.ordinal, at: row.createdAt, role: row.role, kind: row.kind, payload: row.payload, delivery: row.delivery, code: row.code,
+            actionId: row.actionId, attachments: row.kind === "turn" ? fileNames(row.id) : [] })) });
       });
     },
     appendRunWatch(event: AssistantRunWatchEvent, part: AssistantReplyPart, now: string): AppendRunWatchResult {

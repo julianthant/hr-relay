@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { IsoInstantSchema } from "../../../rules/identity/ids.js";
 import { AssistantTurnUsageSchema } from "../assistant-usage.js";
 import {
   AssistantAcceptedTurnSchema, AssistantDeliverySchema, AssistantMessageKindSchema,
@@ -58,7 +59,7 @@ export const AssistantM1MessageRecordSchema = z.strictObject({ ...M1MessageField
 });
 export type AssistantM1MessageRecord = z.infer<typeof AssistantM1MessageRecordSchema>;
 export const AssistantM1ConversationViewSchema = AssistantConversationViewSchema.extend({
-  messages: z.array(AssistantStoredMessageSchema.omit({ text: true }).extend({ payload: AssistantM1MessagePayloadSchema })).max(ASSISTANT_MESSAGES_MAX),
+  messages: z.array(AssistantStoredMessageSchema.omit({ text: true }).extend({ at: IsoInstantSchema, payload: AssistantM1MessagePayloadSchema })).max(ASSISTANT_MESSAGES_MAX),
 });
 
 const ChainPlain = z.strictObject({ kind: z.literal("plain"), text: ReplyTextSchema });

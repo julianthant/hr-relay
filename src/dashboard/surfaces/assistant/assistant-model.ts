@@ -26,6 +26,8 @@ export interface AssistantMessage {
   readonly id: string;
   readonly role: 'operator' | 'assistant';
   readonly text: string;
+  readonly at?: string;
+  readonly watchedRun?: string;
   readonly parts?: readonly AssistantReplyPart[];
   readonly proposal?: ReplyProposal;
   readonly sources?: readonly AssistantSource[];

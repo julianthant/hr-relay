@@ -48,3 +48,23 @@ it("says who said yes once: on the frame when there is one, otherwise above the 
   assert.equal(shown([answered, { messageId: result.id, from: 1, state: "open" }])?.proposal?.from, 0);
   storage.database.close();
 });
+
+it("carries the time of each stored message and the run a watch message is about, but no time for an imported message", () => {
+  const storage = assistantM1HistoryFixture({ now: T, acceptedAt: T }), chat = storage.create(), runId = randomUUID();
+  const accepted = storage.history.accept({ ...storage.input(chat), proposalAnswer: null });
+  if (accepted.state !== "accepted") assert.fail();
+  const said = { kind: "text" as const, runs: [{ kind: "plain" as const, text: "Said." }] };
+  assert.ok(storage.history.settle(accepted, { delivery: "answered", usage, reply: { id: randomUUID(), kind: "answer", parts: [said], modelText: "x" } }, T));
+  const stored = storage.history.conversation(chat, T) ?? assert.fail();
+  const target = { kind: "run", runId, day: "2026-11-09", section: "logs" };
+  const finished = { kind: "text", runs: [{ kind: "plain", text: "Finished: " }, { kind: "link", label: "Sample Dana", target }] };
+  const watch = { ...stored.messages[1], id: randomUUID(), ordinal: 3, payload: { parts: [finished], recording: { kind: "run-watch" } } };
+  const read = (importTotal: number) => {
+    const view = AssistantM1ConversationWireSchema.parse({ ...stored, importTotal, messages: [...stored.messages, watch], sessions: [] });
+    const served = new Set(view.messages.map(message => message.id));
+    return restoredState(view)?.messages.filter(message => served.has(message.id));
+  };
+  assert.deepEqual(read(0)?.map(({ at, watchedRun }) => [at, watchedRun]), [[T, undefined], [T, undefined], [T, runId]]);
+  assert.deepEqual(read(2)?.map(({ at }) => at), [undefined, undefined, T]);
+  storage.database.close();
+});
