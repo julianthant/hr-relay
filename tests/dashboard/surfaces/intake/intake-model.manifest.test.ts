@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
+import type { z } from "zod";
 import { rerunStage } from "../../../../src/dashboard/surfaces/intake/intake-rerun-model.js";
 import { rejectReasonText } from "../../../../src/dashboard/surfaces/intake/intake-model.js";
 import {
@@ -18,7 +19,7 @@ function checkedFixture() {
   return checked;
 }
 
-function afterChange(change: Partial<IntakeSessionWire>): IntakeSessionWire {
+function afterChange(change: Partial<z.input<typeof IntakeSessionWireSchema>>): IntakeSessionWire {
   return IntakeSessionWireSchema.parse({
     ...FIXTURE_INTAKE_VALIDATED, state: "mapping", validation: { state: "none" }, expectedVersion: FIXTURE_INTAKE_VALIDATED.expectedVersion + 1, ...change,
   });

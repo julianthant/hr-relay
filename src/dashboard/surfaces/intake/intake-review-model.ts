@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
 import { plural } from "../shared/status/format.js";
 
@@ -69,6 +70,19 @@ export function rejectionReviewEligibility(
     rejectedRows,
     reviewKey,
     reviewed: reviewedKey === reviewKey,
+  };
+}
+
+export function useIntakeChoices(session: IntakeSessionWire | undefined) {
+  const [reviewedKey, setReviewedKey] = useState<string>();
+  const [confirmedReview, setConfirmedReview] = useState<string>();
+  const [dryRun, setDryRun] = useState(false);
+  const review: RejectionReviewEligibility = session === undefined ? { kind: "not-required", rejectedRows: 0 } : rejectionReviewEligibility(session, reviewedKey);
+  const confirmKey = session?.reviewBinding === undefined ? undefined : `${session.reviewBinding}:${String(dryRun)}`;
+  return {
+    review, dryRun, setDryRun,
+    reviewed: { checked: review.kind === "required" && review.reviewed, onChange: (next: boolean) => setReviewedKey(next && review.kind === "required" ? review.reviewKey : undefined) },
+    confirmed: { checked: confirmKey !== undefined && confirmedReview === confirmKey, onChange: (next: boolean) => setConfirmedReview(next ? confirmKey : undefined) },
   };
 }
 

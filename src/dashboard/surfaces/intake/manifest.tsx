@@ -1,29 +1,8 @@
-import type { ReactNode } from "react";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
-import { Button, EmptyState, Switch } from "../../ds/ui.js";
-import { dsText } from "../../ds/theme/tokens.js";
+import { EmptyState, Switch } from "../../ds/ui.js";
 import { formatDayTime } from "../../lib/date-format.js";
-import { cn } from "../../lib/class-names.js";
-import type { IntakeListPageController } from "./intake-list-page-model.js";
-import { RerunComparison } from "./rerun.js";
-
-export function ListPager<T>({ label, page }: { label: string; page: IntakeListPageController<T> }) {
-  if (page.pageCount === 1) return null;
-  return <div className="flex shrink-0 items-center justify-between gap-[var(--ds-space-tight)]">
-    <span aria-live="polite" className={cn(dsText.body, "tabular-nums text-[color:var(--ds-fg-muted)]")}>
-      {`${String(page.firstItem)}–${String(page.lastItem)} of ${String(page.totalItems)}`}
-    </span>
-    <div role="group" aria-label={`${label} pages`} className="flex gap-[var(--ds-space-tight)]">
-      <Button size="sm" variant="secondary" disabled={page.pageIndex === 0} onClick={() => page.goToPage(page.pageIndex - 1)}>Previous</Button>
-      <Button size="sm" variant="secondary" disabled={page.pageIndex === page.pageCount - 1} onClick={() => page.goToPage(page.pageIndex + 1)}>Next</Button>
-    </div>
-  </div>;
-}
-
-export function PlanFact({ label, children }: { label: string; children: ReactNode }) {
-  return <RunListRow title={label}><span className={cn(dsText.body, "text-right tabular-nums text-[color:var(--ds-fg)]")}>{children}</span></RunListRow>;
-}
+import { PlanFact, RerunComparison } from "./rerun.js";
 
 function startedCounts({ manifest }: IntakeSessionWire) {
   return manifest === undefined ? undefined

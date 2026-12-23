@@ -5,7 +5,7 @@ import type { IntakeSessionWire } from "../../../models/intake/wire.js";
 import { rejectRawText, rejectReasonText } from "./intake-model.js";
 
 export type IntakeStep = "columns" | "rows" | "start";
-export type IntakeRowStatus = "Rejected" | "Corrected" | "Excluded" | "Ready" | "Started";
+type IntakeRowStatus = "Rejected" | "Corrected" | "Excluded" | "Ready" | "Started";
 export type CheckedSession = IntakeSessionWire & Readonly<{ validation: Extract<IntakeSessionWire["validation"], { state: "validated" }> }>;
 
 export type IntakeRowLine = Readonly<{
@@ -40,6 +40,13 @@ export function lastCheckedSession(session: IntakeSessionWire | undefined, previ
   if (session === undefined) return previous;
   if (isChecked(session)) return session;
   return previous?.intakeSessionId === session.intakeSessionId && layoutKey(previous) === layoutKey(session) ? previous : undefined;
+}
+
+export function useCheckedSession(session: IntakeSessionWire | undefined): CheckedSession | undefined {
+  const [previous, setPrevious] = useState<CheckedSession>();
+  const checked = lastCheckedSession(session, previous);
+  if (checked !== previous) setPrevious(checked);
+  return checked;
 }
 
 export function defaultIntakeStep(session: IntakeSessionWire, checked: CheckedSession | undefined): IntakeStep {
@@ -81,12 +88,12 @@ function rowFacts(session: IntakeSessionWire, checked: CheckedSession) {
   const settled = new Set(checked.corrections.map(row => JSON.stringify([row.sourceRow, row.field, row.correctedValue])));
   return {
     session,
-    unresolved: new Set(checked.validation.unresolvedRows),
+    unresolved: new Set<number>(checked.validation.unresolvedRows),
     rejects: group(checked.validation.rejected),
     corrections: group(session.corrections),
-    unchecked: new Set(session.corrections.filter(row => !settled.has(JSON.stringify([row.sourceRow, row.field, row.correctedValue]))).map(row => row.sourceRow)),
-    exclusions: new Map(session.exclusions.map(row => [row.sourceRow, row.reason])),
-    started: new Map((session.manifest?.validRows ?? []).map(row => [row.sourceRow, parsedValueText(session, row.parsedInput)])),
+    unchecked: new Set<number>(session.corrections.filter(row => !settled.has(JSON.stringify([row.sourceRow, row.field, row.correctedValue]))).map(row => row.sourceRow)),
+    exclusions: new Map<number, string>(session.exclusions.map(row => [row.sourceRow, row.reason])),
+    started: new Map<number, string>((session.manifest?.validRows ?? []).map(row => [row.sourceRow, parsedValueText(session, row.parsedInput)])),
     labels: new Map(session.targets.map(target => [String(target.targetFieldId), target.label])),
   };
 }

@@ -5,10 +5,22 @@ import { Button, EmptyState, Input, SegmentedChoice, Table, TBody, TD, TH, THead
 import { dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { formatTime } from "../../lib/date-format.js";
 import { cn } from "../../lib/class-names.js";
-import { ListPager } from "./manifest.js";
-import { useIntakeListPage } from "./intake-list-page-model.js";
+import { useIntakeListPage, type IntakeListPageController } from "./intake-list-page-model.js";
 import { intakeRowLines, rowEditKey, type CheckedSession, type IntakeRowLine, type RowDraft, type RowEditing } from "./intake-stage-model.js";
 import { correctionEditorLabel, exclusionEditorLabel, INTAKE_REVIEW_CONTROL_NAMES, INTAKE_REVIEW_COPY } from "./intake-review-model.js";
+
+export function ListPager<T>({ label, page }: { label: string; page: IntakeListPageController<T> }) {
+  if (page.pageCount === 1) return null;
+  return <div className="flex shrink-0 items-center justify-between gap-[var(--ds-space-tight)]">
+    <span aria-live="polite" className={cn(dsText.body, "tabular-nums text-[color:var(--ds-fg-muted)]")}>
+      {`${String(page.firstItem)}–${String(page.lastItem)} of ${String(page.totalItems)}`}
+    </span>
+    <div role="group" aria-label={`${label} pages`} className="flex gap-[var(--ds-space-tight)]">
+      <Button size="sm" variant="secondary" disabled={page.pageIndex === 0} onClick={() => page.goToPage(page.pageIndex - 1)}>Previous</Button>
+      <Button size="sm" variant="secondary" disabled={page.pageIndex === page.pageCount - 1} onClick={() => page.goToPage(page.pageIndex + 1)}>Next</Button>
+    </div>
+  </div>;
+}
 
 type RowCommands = Readonly<{
   onCorrect: (sourceRow: number, field: string, correctedValue: string) => void;
@@ -113,7 +125,7 @@ export function ValidationReview({ session, checked, draft, busy, canDraftCorrec
       <SegmentedChoice hideLabel label="Show rows" value={scope} onChange={setChosen}
         options={[{ value: "rejected", label: `Rejected ${String(rejected)}` }, { value: "all", label: `All ${String(session.rowCount)}` }]} />
       <span className={cn(dsText.body, "ml-auto text-[color:var(--ds-fg-muted)]")}>{readConfirmed && `Checked ${formatTime(checked.validation.validatedAt)}`}</span>
-      {recheck !== undefined && <Button size="sm" variant="secondary" loading={pending === "validate"} disabled={busy} onClick={recheck}>Check rows again</Button>}
+      {recheck !== undefined && <Button data-intake-check="" size="sm" variant="secondary" loading={pending === "validate"} disabled={busy} onClick={recheck}>Check rows again</Button>}
     </div>
     {lines.length === 0
       ? <EmptyState title={INTAKE_REVIEW_COPY.noRejections} />

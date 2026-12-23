@@ -7,8 +7,8 @@ import { IntakeSkeleton, LoadingRegion, SkeletonText } from "../shared/loading/l
 import { plural } from "../shared/status/format.js";
 import { useIntakeClient as useDashboardClient } from "./intake-client.js";
 import { sourceLabel } from "./intake-model.js";
-import { rejectionReviewEligibility, type RejectionReviewEligibility } from "./intake-review-model.js";
-import { defaultIntakeStep, intakeStep, lastCheckedSession, uncheckedChanges, useRowDraft, type CheckedSession, type IntakeStep, type RowDraft } from "./intake-stage-model.js";
+import { useIntakeChoices, type RejectionReviewEligibility } from "./intake-review-model.js";
+import { defaultIntakeStep, intakeStep, uncheckedChanges, useCheckedSession, useRowDraft, type CheckedSession, type IntakeStep, type RowDraft } from "./intake-stage-model.js";
 import { StartStepView } from "./manifest.js";
 import { MappingGrid } from "./mapping.js";
 import { IntakeCommandStatus, StepFooter } from "./outcome.js";
@@ -64,26 +64,6 @@ function SessionStatus({ wiring }: Readonly<{ wiring: Wiring }>) {
     <IntakeCommandStatus problem={problem} pending={pending} reloading={reloading || resource.state === "loading"} readFailed={resource.state === "failed"}
       checkPending={recovery?.waiting === true} onCheck={recovery?.retry} onReload={reload} />
   </>;
-}
-
-function useIntakeChoices(session: Session | undefined) {
-  const [reviewedKey, setReviewedKey] = useState<string>();
-  const [confirmedReview, setConfirmedReview] = useState<string>();
-  const [dryRun, setDryRun] = useState(false);
-  const review: RejectionReviewEligibility = session === undefined ? { kind: "not-required", rejectedRows: 0 } : rejectionReviewEligibility(session, reviewedKey);
-  const confirmKey = session?.reviewBinding === undefined ? undefined : `${session.reviewBinding}:${String(dryRun)}`;
-  return {
-    review, dryRun, setDryRun,
-    reviewed: { checked: review.kind === "required" && review.reviewed, onChange: (next: boolean) => setReviewedKey(next && review.kind === "required" ? review.reviewKey : undefined) },
-    confirmed: { checked: confirmKey !== undefined && confirmedReview === confirmKey, onChange: (next: boolean) => setConfirmedReview(next ? confirmKey : undefined) },
-  };
-}
-
-function useCheckedSession(session: Session | undefined): CheckedSession | undefined {
-  const [previous, setPrevious] = useState<CheckedSession>();
-  const checked = lastCheckedSession(session, previous);
-  if (checked !== previous) setPrevious(checked);
-  return checked;
 }
 
 type WorkspaceProps = Readonly<{

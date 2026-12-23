@@ -1,12 +1,19 @@
+import type { ReactNode } from "react";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
 import { Table, TBody, TD, TH, THead, TR } from "../../ds/ui.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
+import { dsText } from "../../ds/theme/tokens.js";
+import { cn } from "../../lib/class-names.js";
 import { formatDayTime } from "../../lib/date-format.js";
 import { useIntakeListPage } from "./intake-list-page-model.js";
 import { rerunStage, type RerunRowChange } from "./intake-rerun-model.js";
-import { ListPager, PlanFact } from "./manifest.js";
+import { ListPager } from "./validation.js";
 
 const CHANGES_LABEL = "Rows that differ from the earlier import";
+
+export function PlanFact({ label, children }: { label: string; children: ReactNode }) {
+  return <RunListRow title={label}><span className={cn(dsText.body, "text-right tabular-nums text-[color:var(--ds-fg)]")}>{children}</span></RunListRow>;
+}
 
 function ChangedFields({ fields }: { fields: RerunRowChange["fields"] }) {
   return <ul className="flex flex-col gap-1 [overflow-wrap:anywhere]">{fields.map(({ label, was, now }) => <li key={label}>

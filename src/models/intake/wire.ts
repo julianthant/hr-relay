@@ -47,7 +47,6 @@ export const IntakeRerunWireSchema = z.strictObject({
 });
 
 export const IntakeManifestWireSchema = IntakeManifestTerminalProjectionSchema;
-export type IntakeManifestWire = z.infer<typeof IntakeManifestWireSchema>;
 
 export const IntakeSessionWireSchema = z.strictObject({
   wireVersion: z.literal(1),
