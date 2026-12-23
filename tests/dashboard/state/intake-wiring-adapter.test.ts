@@ -9,7 +9,7 @@ import { useIntakeWiringAdapter } from "../../../src/dashboard/state/intake-wiri
 import { FixtureCommandBinding } from "../../support/helpers/dashboard/command-binding.js";
 import { FIXTURE_INTAKE_MANIFEST, FIXTURE_INTAKE_MAPPING, FIXTURE_INTAKE_VALIDATED } from "../../support/fixtures/dashboard/fixture-intake.js";
 import { createIntakeAuthority } from "../../support/fixtures/dashboard/fixture-intake-authority.js";
-import { intakeReadinessBlockers, rejectionReviewEligibility } from "../../../src/dashboard/surfaces/intake/intake-review-model.js";
+import { intakeReadinessBlockers } from "../../../src/dashboard/surfaces/intake/intake-review-model.js";
 import { IntakeSessionWireSchema, type IntakeSessionWire } from "../../../src/models/intake/wire.js";
 import { IntakeCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import type { IntakeCommand } from "../../../src/dashboard/surfaces/intake/intake-command-model.js";
@@ -46,7 +46,6 @@ it("preserves served sheets, canonical fields, exclusions and exact review autho
   assert.deepEqual(served.validation, wire.validation);
   assert.equal(served.reviewBinding, wire.reviewBinding); assert.equal(served.reservedManifestId, wire.reservedManifestId);
   assert.deepEqual(intakeReadinessBlockers(served), intakeReadinessBlockers(wire));
-  assert.deepEqual(rejectionReviewEligibility(served, undefined), rejectionReviewEligibility(wire, undefined));
   assert.equal(model.busy, false);
 });
 it("suppresses superseded reads and refuses commands using a displaced session object", async () => {

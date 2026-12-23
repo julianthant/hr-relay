@@ -143,6 +143,27 @@ describe("Intake renders each step through the workspace", () => {
     assert.match(host.textContent ?? "", /These rows already ran\. Starting repeats them\./u);
   });
 
+  it("start says that the rows were not compared, until runs start", async () => {
+    const host = await mountWorkspace({ ...FIXTURE_INTAKE_VALIDATED, reservedManifestId: FIXTURE_INTAKE_MANIFEST.intakeManifestId });
+    await openStage(host, "Start");
+    assert.equal((host.textContent ?? "").split("Not compared with earlier imports.").length, 2);
+    assert.doesNotMatch(host.textContent ?? "", /No earlier/u);
+  });
+
+  it.each([
+    ["Columns", "before the check", FIXTURE_INTAKE_MAPPING, "23 required fields have no matched column"],
+    ["Start", "before the check", FIXTURE_INTAKE_MAPPING, "23 required fields have no matched column. Match them in Columns."],
+    ["Start", "after the check", FIXTURE_INTAKE_VALIDATED, "24 things to fix in Columns and Rows"],
+  ] as const)("%s counts many blockers in one line %s", async (step, _when, before, line) => {
+    const [target] = before.targets;
+    assert.ok(target !== undefined);
+    const targets = Array.from({ length: 24 }, (_, index) => ({ ...target, required: true, targetFieldId: `field${String(index)}`, label: `Field ${String(index)}` }));
+    const bindings = before.bindings.slice(0, 1).map(binding => ({ ...binding, targetFieldId: "field0" }));
+    const host = await mountWorkspace(IntakeSessionWireSchema.parse({ ...before, reservedManifestId: FIXTURE_INTAKE_MANIFEST.intakeManifestId, targets, bindings, suggestions: [] }));
+    await openStage(host, step);
+    assert.equal(host.querySelector("footer > span")?.textContent, line);
+  });
+
   it("start says that a session without a reserved plan cannot start runs", async () => {
     const host = await mountWorkspace({ ...FIXTURE_INTAKE_VALIDATED, reservedManifestId: undefined });
     await openStage(host, "Start");

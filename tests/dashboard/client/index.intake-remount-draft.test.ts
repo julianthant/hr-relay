@@ -122,8 +122,8 @@ it("keeps editing and preparation locked below a recovered conflict version afte
   const { validation } = FIXTURE_INTAKE_VALIDATED;
   assert.ok(validation.state === "validated");
   const current = IntakeSessionWireSchema.parse({ ...FIXTURE_INTAKE_VALIDATED, reservedManifestId: FIXTURE_INTAKE_MANIFEST.intakeManifestId,
-    reviewBinding: "a".repeat(64), validation: { ...validation, unresolvedRows: [] } });
-  const before = IntakeSessionWireSchema.parse({ ...current, expectedVersion: 2 });
+    reviewBinding: "b".repeat(64), validation: { ...validation, unresolvedRows: [] } });
+  const before = IntakeSessionWireSchema.parse({ ...current, reviewBinding: "a".repeat(64), expectedVersion: 2 });
   const sessionUrl = `http://intake.test/api/v1/intake/${before.intakeSessionId}`;
   let served = before;
   let request: ReturnType<typeof IntakeCommandRequestSchema.parse> | undefined;
@@ -140,7 +140,6 @@ it("keeps editing and preparation locked below a recovered conflict version afte
         result: { state: "conflict", commandId: request.commandId, currentVersion: 3, message: "Synthetic start conflict." } });
     },
   });
-  await h.tick("I have read");
   await h.step("Start");
   await h.tick("I confirm");
   await flush(() => h.button("Start 3 runs").click());
@@ -156,6 +155,11 @@ it("keeps editing and preparation locked below a recovered conflict version afte
   await flush(() => h.button("Reload the session").click());
   assert.equal(h.button("Fix").disabled, false);
   assert.equal(h.button("Check rows again").disabled, false);
+  await h.step("Start");
+  assert.equal(h.button("Start 3 runs").disabled, true);
+  await h.tick("I confirm");
+  assert.equal(h.button("Start 3 runs").disabled, false);
+  await h.step("Rows");
 
   served = before;
   await h.render(false);

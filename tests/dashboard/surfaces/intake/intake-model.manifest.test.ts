@@ -116,9 +116,10 @@ describe("a rejection keeps the reason Relay served", () => {
 });
 
 describe("the earlier import is compared in plain words", () => {
-  it("is absent without an earlier import and after runs start", () => {
-    assert.deepEqual(rerunStage(FIXTURE_INTAKE_VALIDATED), { kind: "none" });
+  it("says when nothing was compared, and is absent after runs start", () => {
+    assert.deepEqual(rerunStage(FIXTURE_INTAKE_VALIDATED), { kind: "not-compared" });
     assert.deepEqual(rerunStage(FIXTURE_INTAKE_MANIFEST), { kind: "none" });
+    assert.deepEqual(rerunStage({ ...FIXTURE_INTAKE_VALIDATED, state: "discarded" }), { kind: "none" });
   });
 
   it("names counts, changed parts and rows without a hash or an ID", () => {

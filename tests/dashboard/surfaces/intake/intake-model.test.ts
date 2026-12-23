@@ -3,15 +3,13 @@ import { describe,it } from "vitest";
 import { headerCandidateOptionLabel, REJECT_KIND_LABEL } from "../../../../src/dashboard/surfaces/intake/intake-model.js";
 import {
   correctionEditorLabel, exclusionEditorLabel, INTAKE_REVIEW_CONTROL_NAMES, INTAKE_REVIEW_COPY,
-  rejectionReviewEligibility, rejectionReviewLabel, startRunsLabel,
+  startRunsLabel,
 } from "../../../../src/dashboard/surfaces/intake/intake-review-model.js";
 import { intakeListPage, intakeListPageForSelection } from "../../../../src/dashboard/surfaces/intake/intake-list-page-model.js";
 import { RowRejectSchema } from "../../../../src/models/intake/manifest.js";
-import { IntakeSessionWireSchema } from "../../../../src/models/intake/wire.js";
-import { FIXTURE_INTAKE_VALIDATED } from "../../../support/fixtures/dashboard/fixture-intake.js";
 
-describe("rejection review uses the demo's one vocabulary and one eligibility door", () => {
-  it("pins every visible label in the table, editors, review acknowledgement and Well summaries", () => {
+describe("rejection review uses the demo's one vocabulary", () => {
+  it("pins every visible label in the table, editors and Start button", () => {
     assert.deepEqual(INTAKE_REVIEW_COPY, {
       tableLabel: "Rows",
       columns: ["Row", "Status", "Field", "Value", "Reason"],
@@ -24,10 +22,7 @@ describe("rejection review uses the demo's one vocabulary and one eligibility do
       save: "Save",
       reason: "Reason",
       uncheckedBlocker: "rows not checked",
-      unresolvedBlocker: "rejected rows not read",
     });
-    assert.equal(rejectionReviewLabel(1), "I have read all 1 rejected row");
-    assert.equal(rejectionReviewLabel(4), "I have read all 4 rejected rows");
     assert.equal(startRunsLabel(1), "Start 1 run");
     assert.equal(startRunsLabel(3), "Start 3 runs");
     assert.equal(correctionEditorLabel(3, "Employee ID (EID)"), "Correct row 3 · Employee ID (EID)");
@@ -42,46 +37,6 @@ describe("rejection review uses the demo's one vocabulary and one eligibility do
     assert.throws(() => correctionEditorLabel(0, "Employee ID (EID)"), /positive source row/u);
     assert.throws(() => correctionEditorLabel(3, "  "), /non-empty target label/u);
     assert.throws(() => exclusionEditorLabel(1.5), /positive source row/u);
-  });
-
-  it("refuses the client-side Run offer until the exact served rejection set is acknowledged", () => {
-    const unreviewed = rejectionReviewEligibility(FIXTURE_INTAKE_VALIDATED, undefined);
-    assert.equal(unreviewed.kind, "required");
-    if (unreviewed.kind !== "required") return;
-    assert.equal(unreviewed.rejectedRows, 4);
-    assert.equal(unreviewed.reviewed, false);
-
-    const reviewed = rejectionReviewEligibility(FIXTURE_INTAKE_VALIDATED, unreviewed.reviewKey);
-    assert.equal(reviewed.kind, "required");
-    assert.equal(reviewed.kind === "required" ? reviewed.reviewed : false, true);
-  });
-
-  it("revokes an acknowledgement when authority serves a newer session version", () => {
-    const reviewed = rejectionReviewEligibility(FIXTURE_INTAKE_VALIDATED, undefined);
-    assert.equal(reviewed.kind, "required");
-    if (reviewed.kind !== "required") return;
-
-    const newer = IntakeSessionWireSchema.parse({
-      ...FIXTURE_INTAKE_VALIDATED,
-      expectedVersion: FIXTURE_INTAKE_VALIDATED.expectedVersion + 1,
-    });
-    const stale = rejectionReviewEligibility(newer, reviewed.reviewKey);
-    assert.equal(stale.kind, "required");
-    assert.equal(stale.kind === "required" ? stale.reviewed : true, false);
-  });
-
-  it("does not require a review when the validated session has no rejected rows", () => {
-    const clean = IntakeSessionWireSchema.parse({
-      ...FIXTURE_INTAKE_VALIDATED,
-      validation: {
-        ...FIXTURE_INTAKE_VALIDATED.validation,
-        rejected: [],
-      },
-    });
-    assert.deepEqual(rejectionReviewEligibility(clean, "stale acknowledgement"), {
-      kind: "not-required",
-      rejectedRows: 0,
-    });
   });
 });
 

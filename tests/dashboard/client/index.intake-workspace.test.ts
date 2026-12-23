@@ -17,19 +17,6 @@ afterEach(async () => {
   for (const authority of authorities.splice(0)) await authority.close();
 });
 
-it("asks for the rejected rows to be read before Start, even when every one is settled", async () => {
-  if (FIXTURE_INTAKE_VALIDATED.validation.state !== "validated") throw new Error("fixture validation absent");
-  const h = await mount({ ...readyWire(), validation: { ...FIXTURE_INTAKE_VALIDATED.validation, unresolvedRows: [] } });
-  assert.equal(h.button("Next").disabled, true);
-  await h.step("Start");
-  assert.match(h.host.textContent ?? "", /Rejected rows not read/u);
-  await h.step("Rows");
-  await h.tick("I have read");
-  await flush(() => h.button("Next").click());
-  assert.equal(h.button("Start 3 runs").disabled, true);
-  await h.tick("I confirm");
-  assert.equal(h.button("Start 3 runs").disabled, false);
-});
 it("zero valid rows stay blocked even without rejection history", async () => {
   if (FIXTURE_INTAKE_VALIDATED.validation.state !== "validated") throw new Error("fixture validation absent");
   const h = await mount({ ...readyWire(), validation: { ...FIXTURE_INTAKE_VALIDATED.validation, validRows: 0, unresolvedRows: [], rejected: [], excluded: [] } });
