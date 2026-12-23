@@ -80,6 +80,9 @@ const SETTLED_SAVE: Partial<Record<QueueRecordMember["statusLabel"], string>> = 
   Saved: "Saved", Previewed: "Previewed", Done: "Done", "Done outside Relay": "Done",
 };
 
+const ENDED_WORDS: Partial<Record<QueueSurfaceWire["status"], string>> = { cancelled: "stopped", failed: "failed", interrupted: "interrupted" };
+const OWN_STATUS_WINS: readonly QueueSurfaceWire["status"][] = ["cancelled", "failed", "interrupted", "blocked", "awaiting-approval"];
+
 function settledSave({ statusLabel, filing }: RecordMember): string | undefined {
   if (filing?.saveLabel === "Saved") return "Saved";
   if (filing?.saveLabel === "Save previewed") return "Previewed";
@@ -88,8 +91,10 @@ function settledSave({ statusLabel, filing }: RecordMember): string | undefined 
 
 function filedStatus({ status, statusLabel, filing }: RecordMember, save: string | undefined): MemberStatus {
   if (status === "done") return { status, label: filing?.saveLabel === undefined ? statusLabel : save ?? statusLabel };
-  if (save === undefined || status === "running") return { status, label: statusLabel };
-  return { status, label: `${save}, then ${status === "cancelled" ? "stopped" : statusLabel.toLowerCase()}` };
+  if (status === "running") return { status, label: statusLabel };
+  if (save !== undefined) return { status, label: `${save}, then ${ENDED_WORDS[status] ?? statusLabel.toLowerCase()}` };
+  const ended = filing?.state === "previewed" ? undefined : ENDED_WORDS[status];
+  return { status, label: ended === undefined ? statusLabel : `Filed, then ${ended}` };
 }
 
 export function queueMemberStatus(member: QueueRecordMember): MemberStatus {
@@ -100,7 +105,7 @@ export function queueMemberStatus(member: QueueRecordMember): MemberStatus {
   const stoppedBeforeSave = save === undefined && member.status === "cancelled";
   const progress = FILING_PROGRESS[state];
   if (progress !== undefined) {
-    if (stoppedBeforeSave) return own;
+    if (save === undefined && OWN_STATUS_WINS.includes(member.status)) return own;
     return save === "Previewed" || member.statusLabel === "Previewing" ? { status: "running", label: "Previewing" } : progress;
   }
   const trouble = FILING_TROUBLE[state];

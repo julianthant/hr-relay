@@ -76,6 +76,11 @@ describe("queue member status", () => {
     ["a filed person still settling", { status: "running", statusLabel: "Saving", saveLabel: "Saved", state: "filed" }, "Saving"],
     ["a filed person stopped before settling", { status: "cancelled", statusLabel: "Cancelled", saveLabel: "Saved", state: "filed-after-stop" }, "Saved, then stopped"],
     ["a filed person who then failed", { status: "failed", statusLabel: "Failed", saveLabel: "Saved", state: "filed" }, "Saved, then failed"],
+    ["a filed page without Save proof, then stopped", { status: "cancelled", statusLabel: "Cancelled", state: "filed-after-stop" }, "Filed, then stopped"],
+    ["a filed page without Save proof, then failed", { status: "failed", statusLabel: "Failed", state: "filed" }, "Filed, then failed"],
+    ["a filed page without Save proof, then interrupted", { status: "interrupted", statusLabel: "Interrupted", state: "filed" }, "Filed, then interrupted"],
+    ["a waiting filing for a failed person", { status: "failed", statusLabel: "Failed", state: "queued" }, "Failed"],
+    ["a retrying filing for a blocked person", { status: "blocked", statusLabel: "Blocked", state: "retrying" }, "Blocked"],
   ])("states %s", (_story, served, label) => {
     assert.equal(queueMemberStatus(person(served)).label, label);
   });
