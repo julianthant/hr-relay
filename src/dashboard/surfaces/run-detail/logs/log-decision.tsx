@@ -42,6 +42,16 @@ const compare = (rows: readonly ComparisonRow[]) => <Table label="Request and UC
   <TBody>{rows.map(compareRow)}</TBody>
 </Table>;
 
+type ServedStrip = NonNullable<RunDecisionWire["strip"]>;
+
+const compareStrip = ({ label, value, outcome }: ServedStrip) => <Table label={label} kind="compare" on="panel" density="tight">
+  <TBody><TR>
+    <TH scope="row">{label}</TH>
+    <TD data-label="">{value}</TD>
+    <TD data-label="" tone="attention">{outcome}</TD>
+  </TR></TBody>
+</Table>;
+
 type RunTarget = NonNullable<RunDecisionWire["earlierRun"]>;
 
 const runHref = ({ day, runId }: RunTarget) => routeToSearch({ day, run: runId, section: "logs", start: false });
@@ -59,11 +69,13 @@ const answeredLine = (decision: LogDecision & { answered: NonNullable<LogDecisio
 const decisionContext = (decision: LogDecision, served?: RunDecisionWire) => served?.context ?? ([decision.message, decision.caution ?? (decision.state === "failed" ? decision.footer : undefined)].filter(Boolean).join(" ") || undefined);
 
 function decisionBody(decision: LogDecision, fieldLabel?: string) {
-  const strip = decision.served?.strip ?? decision.field;
+  const strip = decision.served?.strip;
+  const field = strip ? undefined : decision.field;
   return <>
     {decision.attemptedAction && <p className="log-attempted">While trying to <strong>{decision.attemptedAction}</strong></p>}
     {decision.lastCompleted && <p className="log-last-completed"><Check aria-hidden className="size-3" />Last completed · {decision.lastCompleted}</p>}
-    {strip && <div className="log-failed-field"><span>{fieldLabel ?? strip.label}</span><strong>{strip.value}</strong><span>{strip.outcome}</span></div>}
+    {strip && compareStrip(fieldLabel === undefined ? strip : { ...strip, label: fieldLabel })}
+    {field && <div className="log-failed-field"><span>{fieldLabel ?? field.label}</span><strong>{field.value}</strong><span>{field.outcome}</span></div>}
     {decision.comparison && compare(decision.comparison)}
     {decision.unavailableCapture && <div className="log-capture-unavailable"><ImageOff aria-hidden className="size-4" />{decision.unavailableCapture}</div>}
   </>;
