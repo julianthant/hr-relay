@@ -44,8 +44,8 @@ const CHECK_BODY = "May or may not be saved. Check from the original session bef
 const PROBLEM_TEXT = {
   rejected: ["Relay refused this step", "Nothing was saved."],
   "confirmation-required": ["Relay asked for a confirmation", "Nothing was saved."],
-  conflict: ["The session changed elsewhere", "Nothing was saved. Reload the session to see the latest version, then repeat your step if it still applies."],
-  superseded: ["Saved, but the session changed again", "Your step was saved, then another change followed. Reload the session to see the latest version."],
+  conflict: ["The session changed elsewhere", "Nothing was saved."],
+  superseded: ["Saved, but the session changed again", "Reload to see the latest version."],
   "not-sent": ["This step was not sent", "Nothing was saved. You can do the step again."],
   "lost-reply": ["No answer arrived for this step", CHECK_BODY],
   unverified: ["Relay’s answer could not be confirmed", CHECK_BODY],

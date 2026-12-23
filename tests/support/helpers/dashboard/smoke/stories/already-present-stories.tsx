@@ -15,9 +15,9 @@ const uuid = (seed: number): string => `00000000-0000-4000-8000-${String(seed).p
 const link = { partitionDay: QUEUE_STORY_DAY, panelKind: "member", section: "logs" };
 
 const PEOPLE = [
-  { title: "Already in UCPath, Avery", filing: { state: "filed", saveLabel: "Already present" } },
-  { title: "Already filed in OnBase, Blake", filing: { state: "filed", saveLabel: "Saved" } },
-  { title: "UCPath satisfied, OnBase previews, Casey", filing: { state: "previewed", saveLabel: "Save previewed" } },
+  { title: "Example, Avery", filing: { state: "filed", saveLabel: "Already present" } },
+  { title: "Sample, Blake", filing: { state: "filed", saveLabel: "Saved" } },
+  { title: "Demo, Casey", filing: { state: "previewed", saveLabel: "Save previewed" } },
 ] as const;
 
 function members(): QueueSurfaceWire {

@@ -37,11 +37,11 @@ function NoticeRow({ item, handlers }: { item: NotificationItem; handlers: RowHa
   const { lead, parts } = notificationLead(item);
   const text = <>
     <span className="notice-head">
+      {!item.read && <><span aria-hidden className="notice-unread" /><span className="sr-only">Unread </span></>}
       <ToneIcon item={item} />
       {lead !== item.title && <span className="sr-only">{item.title}: </span>}
       <span className="notice-title">{lead}</span>
-      {item.count !== undefined && <span className="notice-count"><span className="sr-only">{item.count} times</span><span aria-hidden>{item.count > 999 ? "999+" : item.count}</span></span>}
-      {!item.read && <><span aria-hidden className="notice-unread" /><span className="sr-only">Unread</span></>}
+      {item.count !== undefined && <span className="notice-count"><span className="sr-only">{item.count} times</span><span aria-hidden>×{item.count > 999 ? "999+" : item.count}</span></span>}
       <Age item={item} />
     </span>
     <span className="notice-detail">{parts.join(" · ")}</span>

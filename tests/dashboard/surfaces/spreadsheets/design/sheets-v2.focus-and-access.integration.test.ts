@@ -136,7 +136,6 @@ it('keeps worksheet selection and reads across access changes without dispatchin
   const chosen = host.querySelector('button[aria-label="Worksheet"]')?.textContent;
   assert.equal(chosen, alternateName);
   await render(served, 'unavailable');
-  assert.match(host.textContent ?? '', /Dashboard environment is unavailable/u);
   assert.equal(host.querySelector('button[aria-label^="Actions for "]') === null, true);
   await render(served, 'sample');
   assert.equal(host.querySelector('button[aria-label="Worksheet"]')?.textContent, chosen);

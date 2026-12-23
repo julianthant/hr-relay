@@ -23,10 +23,7 @@ async function openSampleWorkbookByKeyboard({ page }: { page: Page }) {
   await row.press("Enter");
   await expect(page.getByRole("region", { name: "Preview" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button")).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(page.getByLabel("Read-only", { exact: true })).toBeFocused();
-  await page.keyboard.press("Shift+Tab");
-  await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button")).toBeFocused();
+  await expect(page.getByText("Read-only", { exact: true })).toHaveCount(0);
   await page.keyboard.press("Enter");
   await expect(row).toBeFocused();
   await expect(search).toHaveValue("Onboarding");

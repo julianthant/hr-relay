@@ -129,10 +129,11 @@ export function DeleteAccountControl({ presentation }: { presentation: DeleteAcc
   const feedback = useRef<HTMLSpanElement>(null);
   const deleting = presentation.state === "deleting";
   const failed = presentation.state === "refused" || presentation.state === "uncertain";
-  const note = failed ? presentation.message : deleting ? "Erasing Relay data…" : presentation.state === "unavailable" ? "Not available right now." : undefined;
+  const note = failed ? presentation.message : deleting ? "Erasing Relay data…" : undefined;
   return <BodySection title="Local data"><FormGroup label="Account">
     <ResultRow label="Runs, history and settings" description={note === undefined ? undefined : <span role={failed ? "alert" : deleting ? "status" : undefined} aria-atomic="true"><span ref={feedback} tabIndex={-1}>{note}</span></span>}
-      value={<Button ref={trigger} variant="danger" disabled={readOnly || presentation.state !== "ready"} onClick={() => setConfirming(true)}>{deleting ? "Erasing…" : "Erase Relay data"}</Button>}
+      value={<Button ref={trigger} variant="danger" aria-label={deleting ? undefined : "Erase Relay data"}
+        disabled={readOnly || presentation.state !== "ready"} onClick={() => setConfirming(true)}>{deleting ? "Erasing…" : "Erase"}</Button>}
       evidence={failed ? <Button variant="secondary" onClick={() => window.location.reload()}>Reload</Button> : undefined} />
     <Dialog open={!readOnly && confirming && presentation.state === "ready"} onOpenChange={setConfirming}>
       <DialogContent title="Erase Relay data" size="sm"

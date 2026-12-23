@@ -148,15 +148,15 @@ it("reads 99+ on the bell above 99 and keeps the exact count in its name", async
   assert.equal(view.host.querySelector(".notice-bell-count")?.textContent, "99+");
 });
 
-it("shows repeats as one row with a count badge, and a storage notice with its title leading and no workflow", async () => {
+it("shows repeats as one row with a count, and a storage notice with its title leading and no workflow", async () => {
   const view = await draw({ state: "ready", items: ITEMS, pinned: [] });
-  assert.equal(view.row(0).querySelector(".notice-count")?.textContent, "3 times3");
+  assert.equal(view.row(0).querySelector(".notice-count")?.textContent, "3 times×3");
   assert.equal(view.row(0).querySelector(".notice-title")?.textContent, "EID 10555001");
   assert.equal(view.row(0).querySelector(".notice-detail")?.textContent, "Person Lookup · CRM sign-in failed.");
   assert(view.row(0).textContent?.includes("Run failed: "), "the status icon's meaning is still read out");
   const storage = view.row(1);
   assert.equal(storage.querySelector(".notice-title")?.textContent, "Storage needs attention");
-  assert.equal(storage.querySelector(".notice-count")?.textContent, "213 times213");
+  assert.equal(storage.querySelector(".notice-count")?.textContent, "213 times×213");
   assert.equal(storage.querySelector(".notice-detail")?.textContent, "Relay could not save everything.");
 });
 

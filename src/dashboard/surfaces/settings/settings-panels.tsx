@@ -163,7 +163,7 @@ function AccountSection({ page, editor, requestExit }: { page: SettingsPageProps
     requestExit(() => resolve(present() ? openSetup(present) : undefined), () => resolve(undefined));
   }) } : accountPage;
   return <AccountSettings page={account} credentialsReady={credentialsReady(editor)} ucpath={<SettingsAuthoritySection editor={editor} sectionId="credentials" profileName={profileName} embedded />}
-    credentialsNotice={editor.editor.state === "failed" ? <FailureNotice sentence={CREDENTIALS_UNAVAILABLE} /> : undefined}
+    credentialsNotice={editor.editor.state === "failed" ? <FailureNotice sentence={CREDENTIALS_UNAVAILABLE} action={{ label: "Retry", onClick: editor.reload }} /> : undefined}
     deleteAccount={deleteAccount ?? <DeleteAccountControl presentation={{ state: "unavailable" }} />} />;
 }
 
@@ -191,7 +191,7 @@ export function SettingsBody({ page, editor, resolution, isDataSection, requestE
   page: SettingsPageProps; editor: Editor; resolution: SettingsSectionResolution; isDataSection: boolean; requestExit: SettingsExitGuard;
 }) {
   const active = resolution.state === "open" ? resolution.entry : undefined;
-  const failed = editor.editor.state === "failed" && !isDataSection && active?.id !== "spreadsheets";
+  const failed = editor.editor.state === "failed" && !isDataSection && active?.id !== "spreadsheets" && active?.id !== "account";
   return <>
     {failed && active !== undefined && EditableSettingsSectionIdSchema.safeParse(active.id).success && <PageHeading title={active.label} />}
     {failed && (

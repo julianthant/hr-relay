@@ -41,7 +41,7 @@ export function IntakeCommandStatus({ problem, pending, reloading, readFailed, c
       <span role="status" className={cn(dsText.body, "text-[color:var(--ds-fg-secondary)]")}>
         {announcement !== undefined && <span key={announcement} ref={holdStatusFocus}>{announcement}</span>}
       </span>
-      {readFailed && <Button size="sm" variant="secondary" disabled={pending !== null} onClick={onReload}>{INTAKE_STATUS_COPY.retry}</Button>}
+      {readFailed && <Button size="sm" variant="link" disabled={pending !== null} onClick={onReload}>{INTAKE_STATUS_COPY.retry}</Button>}
     </div>
     <ProblemNotice problem={problem} recovery={{ busy: statusPending !== null || reloading, waiting, onCheck, onReload }} />
   </div>;
