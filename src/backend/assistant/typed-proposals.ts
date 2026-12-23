@@ -102,7 +102,10 @@ function answerReply(ports: AssistantTypedProposalPorts, turn: AssistantAccepted
       lines.push(`${n}: not done (${result.code}).`);
       text("Not done: ", row, [{ kind: "plain", text: " — " }, { kind: "failure", code: result.code, text: "Failed" }, { kind: "plain", text: `: ${ERROR_CATALOG[result.code].text}` }]);
     } else if (result?.state === "not-started") { lines.push(`${n}: not done.`); text("Not done: ", row, []); }
-    else { lines.push(`${n}: unknown.`); text("Could not finish this: ", row, [{ kind: "plain", text: ". Check it before trying again." }]); }
+    else {
+      lines.push(`${n}: unknown.`);
+      text("Could not finish this: ", row, [{ kind: "plain", text: ". Check it before trying again." }]);
+    }
   });
   return { parts, modelText: `The operator replied yes to: ${snapshot.label}${snapshot.dryRun ? " (dry run)" : ""}. ${lines.join(" ")}` };
 }

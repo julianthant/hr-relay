@@ -165,7 +165,8 @@ function AccountSection({ page, editor, saveProblem, requestExit }: {
   const account = begin ? { ...accountPage, onDuoSetup: (present = () => true) => new Promise<string | undefined>(resolve => {
     requestExit(() => resolve(present() ? openSetup(present) : undefined), () => resolve(undefined));
   }) } : accountPage;
-  return <AccountSettings page={account} saveProblem={saveProblem} credentialsReady={credentialsReady(editor)} ucpath={<SettingsAuthoritySection editor={editor} sectionId="credentials" profileName={profileName} embedded />}
+  return <AccountSettings page={account} saveProblem={saveProblem} credentialsReady={credentialsReady(editor)}
+    ucpath={<SettingsAuthoritySection editor={editor} sectionId="credentials" profileName={profileName} embedded />}
     credentialsNotice={editor.editor.state === "failed" ? <FailureNotice sentence={CREDENTIALS_UNAVAILABLE} action={{ label: "Retry", onClick: editor.reload }} /> : undefined}
     deleteAccount={deleteAccount ?? <DeleteAccountControl presentation={{ state: "unavailable" }} />} />;
 }

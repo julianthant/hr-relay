@@ -223,7 +223,8 @@ it('says an uncertain change is not confirmed, not that it failed', async () => 
   assert.deepEqual(wiring.adapter.changeLibrary?.mock.calls.map(call => call[1] as unknown), [{ kind: 'remove' }]);
   assert.deepEqual(wiring.adapter.settleLibrary?.mock.calls, [['keys']]);
   const text = document.body.textContent ?? '';
-  assert.match(text, /Not confirmed yet/u); assert.doesNotMatch(text, /Could not save the change/u);
+  assert.match(text, /Not confirmed yet/u);
+  assert.doesNotMatch(text, /Could not save the change/u);
 });
 
 it('checks an uncertain change by itself and stays quiet once it is confirmed', async () => {

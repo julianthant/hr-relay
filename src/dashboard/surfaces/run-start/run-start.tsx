@@ -68,7 +68,10 @@ function dialogDescription({ isRerun, workflow }: Lifecycle, rerun: RunStartDial
 }
 
 function UnavailableWorkflow({ reason, onClose, reportRef }: { reason: string; onClose: () => void; reportRef: Ref<HTMLDivElement> }) {
-  return <><DialogBody ref={reportRef}><EmptyState icon={<TriangleAlert aria-hidden />} title="Workflow unavailable" description={reason} /></DialogBody><DialogFooter><Button onClick={onClose}>Close</Button></DialogFooter></>;
+  return <>
+    <DialogBody ref={reportRef}><EmptyState icon={<TriangleAlert aria-hidden />} title="Workflow unavailable" description={reason} /></DialogBody>
+    <DialogFooter><Button onClick={onClose}>Close</Button></DialogFooter>
+  </>;
 }
 
 function focusOpened(event: Event, isRerun: boolean, returning: boolean): void {

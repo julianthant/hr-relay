@@ -21,7 +21,7 @@ type ReportBodyProps = Readonly<{
   browsing?: ActivityBrowsing; onRetry?: () => void; refresh?: ComponentProps<typeof ActivityDrilldown>["refresh"];
 }>;
 
-function ReportPopulation({ data, range, workflow, held, blocked, browsing, refused, onRetry, retryAction, attachReport }: Omit<ReportBodyProps, "onRetry"> & {
+function ReportPopulation({ data, range, workflow, held, blocked, browsing, refused, onRetry, retryAction, attachReport }: Omit<ReportBodyProps, "onRetry" | "pending" | "refresh"> & {
   refused: boolean; attachReport: Ref<HTMLDivElement>; retryAction?: Ref<HTMLButtonElement>; onRetry?: MouseEventHandler<HTMLButtonElement>;
 }) {
   if (data.state === "loading") return <ActivitySkeleton />;
