@@ -104,7 +104,7 @@ function AssistantAccessRow({ access, port, mounted, readOnly }: { access: Assis
     value={access.apiKeyAvailable
       ? <SegmentedChoice hideLabel label="Connection" value={accessDraft ?? access.mode} disabled={readOnly || accessDraft !== undefined}
         options={[{ value: "subscription", label: "Subscription" }, { value: "api-key", label: "API key" }]} onChange={choose} />
-      : <span title={ASSISTANT_API_KEY_UNAVAILABLE}>No API key</span>} />;
+      : <span title={ASSISTANT_API_KEY_UNAVAILABLE}>Subscription</span>} />;
 }
 
 function disconnectEffect(account: ChatGptAccountSnapshot, access: AssistantAccessView | undefined) {

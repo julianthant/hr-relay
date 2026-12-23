@@ -301,9 +301,9 @@ describe("Assistant connection row", () => {
     assert.doesNotMatch(document.body.textContent ?? "", /Saved Connection/u);
   });
 
-  it("names the missing key file instead of offering a choice", async () => {
+  it("shows Subscription with the missing key file in its title instead of offering a choice", async () => {
     const mounted = await mountAccess({ mode: "subscription", apiKeyAvailable: false }, () => Promise.resolve());
-    assert.equal(mounted.querySelector('[title="No usable API key file."]')?.textContent, "No API key");
+    assert.equal(mounted.querySelector('[title="No usable API key file."]')?.textContent, "Subscription");
     assert.equal(mounted.querySelectorAll('input[type="radio"]').length, 0);
   });
 
