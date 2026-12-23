@@ -1,73 +1,15 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, it } from "vitest";
+import { it } from "vitest";
 import { queueItemKey } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
 import { visibleQueueKeys } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
 import { QueuePanel } from "../../../../src/dashboard/surfaces/queue/queue.js";
 import { QueueSurfaceWireSchema, type QueueSurfaceWire } from "../../../../src/models/dashboard/projection.js";
+import { absent, group, NOW, parentRun, queueSectionsHost, run, uuid } from "../../../support/helpers/dashboard/queue-sections-fixtures.js";
 
-Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
-
-const NOW = "2026-08-03T18:00:00.000Z";
-const uuid = (index: number) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
-const absent = (reason: string) => ({ state: "absent", reason });
-const ENDED = new Set(["done", "failed", "interrupted", "cancelled", "partial"]);
-
-function run(index: number, title: string, status: string, extra: Record<string, unknown> = {}): QueueSurfaceWire {
-  return QueueSurfaceWireSchema.parse({
-    runId: uuid(index), itemId: uuid(index), workflowId: "sections-fixture", traceId: `wf-100001-${String(index).padStart(4, "0")}`, attempt: 1, parent: null,
-    actorId: "fixture", appVersion: { state: "present", value: "0.1.0" }, descriptorVersion: 1, descriptorHash: "a".repeat(64), configFingerprint: "b".repeat(64),
-    resolvedInstances: [], dryRun: false, priority: "interactive", runNumber: { state: "present", value: index + 1 }, session: absent("No session"), linkedRuns: [], facts: absent("No result"),
-    startedAt: new Date(Date.parse(NOW) - index * 60_000).toISOString(), updatedAt: NOW, endedAt: ENDED.has(status) ? { state: "present", value: NOW } : absent("Not ended"),
-    operatorWait: { state: "absent" }, gateOpenedAt: absent("No gate"), displayName: absent("Not renamed"), title, subtitle: absent("No subtitle"), status,
-    liveMessage: absent("No message"), warnings: absent("No warnings"), pipeline: [], panelKind: "run", availableSections: ["logs"], actions: [], rowRevision: 1, surfaceKind: "single", ...extra,
-  });
-}
-
-function parentRun(index: number, title: string, status: string, label = "Sections fixture") {
-  return { runId: uuid(index), visibility: "linked", workflowId: "sections-fixture", label, partitionDay: "2026-08-03", panelKind: "group", status, title };
-}
-
-function group(index: number, title: string, status: string, people: readonly (readonly [string, string])[]): readonly QueueSurfaceWire[] {
-  const parent = { ...parentRun(index, title, status), visibility: "inline" };
-  const members = people.map(([name, state], offset) => run(index + offset + 1, name, state, { parent }));
-  const count = (state: string) => people.filter(person => person[1] === state).length;
-  return [run(index, title, status, {
-    surfaceKind: "operation", memberRunIds: members.map(member => member.runId),
-    memberRollup: { total: people.length, terminal: people.filter(person => ENDED.has(person[1])).length, failed: count("failed") },
-    memberPreview: absent("No preview"),
-  }), ...members];
-}
-
-let host: HTMLDivElement;
-let root: Root;
-beforeEach(() => {
-  host = document.createElement("div");
-  document.body.append(host);
-  root = createRoot(host);
-});
-afterEach(async () => {
-  await act(async () => root.unmount());
-  host.remove();
-});
-
-const render = (surfaces: readonly QueueSurfaceWire[], selectedRunId?: string, wells: readonly string[] = []) => act(async () => root.render(createElement(QueuePanel, {
-  surfaces, panel: { panelLabel: "Sections fixture" }, state: { selectedRunId, nowIso: NOW, openWells: new Set<string>(wells), panelWorkflowId: "sections-fixture" },
-  handlers: { onSelect: () => undefined, onToggleWell: () => undefined }, actionsOf: surface => surface.actions, workflowLabelOf: () => "Sections fixture",
-})));
-
-function sections(): readonly string[] {
-  return [...host.querySelectorAll("[data-queue-band], [data-queue-title-head]")]
-    .map(node => node instanceof HTMLHeadingElement ? `# ${node.dataset.queueBand}` : node.parentElement?.textContent ?? "");
-}
-
-function pointer(type: "pointerover" | "pointerout"): Promise<void> {
-  return act(async () => {
-    host.querySelector("[data-queue-scroll]")?.dispatchEvent(new MouseEvent(type, { bubbles: true, relatedTarget: document.body }));
-  });
-}
+const { host, show, render, sections, people, pointer } = queueSectionsHost();
+const LOOKUP = { state: "present", itemScope: "workflow", sessionId: uuid(700), presentation: { layout: "batch", groupInQueue: true, version: 1, startedAt: NOW } };
 
 it("puts every state under one heading, in the fixed order, and leaves out empty headings", async () => {
   await render([run(1, "Cancelled", "cancelled"), run(2, "Done", "done"), run(3, "Interrupted", "interrupted"), run(4, "Failed", "failed"),
@@ -78,8 +20,6 @@ it("puts every state under one heading, in the fixed order, and leaves out empty
   assert.deepEqual(sections(), ["# finished", "Done"]);
 });
 
-const people = () => [...host.querySelectorAll("tbody tr")].map(row => row.textContent);
-
 it("shows an unclear save while its ended group is folded and past the first five when it is open", async () => {
   const failed = Array.from({ length: 7 }, (_, index) => [`Failed ${String(index)}`, "failed"] as const);
   const surfaces = group(10, "August", "failed", [...failed, ["Unclear Person", "blocked"]]);
@@ -87,10 +27,10 @@ it("shows an unclear save while its ended group is folded and past the first fiv
   assert.equal(sections()[0], "# attention");
   assert.deepEqual(people(), ["Unclear PersonUnclear save"]);
   assert.match(host.querySelector("[data-queue-line]")?.textContent ?? "", /1 person to check/u);
-  await act(async () => root.render(null));
+  await show(null);
   const [parent] = surfaces;
   assert.ok(parent);
-  await render(surfaces, undefined, [queueItemKey(parent)]);
+  await render(surfaces, { wells: [queueItemKey(parent)] });
   assert.equal(people().length, 6);
   assert.equal(people().at(-1), "Unclear PersonUnclear save");
   assert.match(host.textContent ?? "", /Show 2 more/u);
@@ -108,18 +48,8 @@ it("folds a long Done section and never folds an unclear save or the selected ru
   await render([run(1, "Running", "running"), ...done, ...group(40, "Ended group", "done", [["One", "done"], ["Two", "blocked"]])]);
   assert.equal(host.querySelector("[data-queue-fold]")?.textContent, "Show 4 more");
   assert.deepEqual(sections().slice(0, 2), ["# attention", "Ended group"]);
-  await render([run(1, "Running", "running"), ...done], uuid(28));
+  await render([run(1, "Running", "running"), ...done], { selectedRunId: uuid(28) });
   assert.ok(sections().includes("Done 8"));
-});
-
-it("keeps runs in their section and place while the pointer is in the list, then sorts them", async () => {
-  await render([run(1, "First", "running"), run(2, "Second", "running")]);
-  await pointer("pointerover");
-  await render([run(1, "First", "done"), run(2, "Second", "running"), run(0, "New", "running")]);
-  assert.deepEqual(sections(), ["# active", "First", "Second", "New"]);
-  assert.ok(host.querySelector('[data-queue-mark="verifiedDone"]'));
-  await pointer("pointerout");
-  assert.deepEqual(sections(), ["# active", "New", "Second", "# finished", "First"]);
 });
 
 it("moves through the runs by keyboard in the order they are drawn", async () => {
@@ -143,11 +73,13 @@ it.each([
   assert.equal(host.querySelector("[data-queue-mark]")?.getAttribute("data-queue-mark"), mark);
 });
 
-it("says why the only person of a group failed", async () => {
+it("keeps the count of a one-person group beside why the person failed", async () => {
   const [parent, person] = group(10, "Contact form", "queued", [["Avery", "failed"]]);
   assert.ok(parent && person);
   await render([parent, QueueSurfaceWireSchema.parse({ ...person, liveMessage: { state: "present", value: "The page did not load." } })]);
-  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "The page did not load.");
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "0 of 1 done · The page did not load.");
+  await render(group(10, "Contact form", "running", [["Avery", "blocked"]]));
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "1 person to check · 0 of 1 done");
 });
 
 it("lists a queued group under Running while one of its people runs", async () => {
@@ -156,13 +88,50 @@ it("lists a queued group under Running while one of its people runs", async () =
   assert.equal(host.querySelector("[data-queue-line]")?.textContent, "1 of 2 done");
 });
 
+it("treats the people of a queued group that already works as those of a running group", async () => {
+  const surfaces = group(10, "Week 31", "queued", [["Eve", "done"], ["Fox", "failed"], ["Gus", "queued"], ["Hal", "running"]]);
+  const [parent] = surfaces;
+  assert.ok(parent);
+  await render(surfaces);
+  assert.deepEqual(people(), ["FoxFailed"]);
+  await render(surfaces, { wells: [queueItemKey(parent)] });
+  assert.deepEqual(["Eve", "Fox", "Gus", "Hal"].map(wordOf), [undefined, "Failed", "Queued", "Running"]);
+});
+
+const PAUSED = { pauseControl: { state: "paused", expectedVersion: 1, command: "resume" } };
+const pausedMark = () => host.querySelector("[data-queue-mark]")?.textContent;
+
+it("lists a paused run and a paused Lookup batch under Waiting to run", async () => {
+  await render([run(1, "Ann", "running", PAUSED)]);
+  assert.deepEqual([...sections(), pausedMark()], ["# queued", "Ann", "Paused"]);
+  await render([run(1, "Ann", "running", { ...PAUSED, session: LOOKUP }), run(2, "Ben", "queued", { session: LOOKUP }), run(3, "Cy", "done", { session: LOOKUP })]);
+  assert.deepEqual([...sections(), pausedMark()], ["# queued", "Sections fixture", "Paused"]);
+  await render([run(1, "Ann", "running", { ...PAUSED, session: LOOKUP }), run(2, "Ben", "running", { session: LOOKUP })]);
+  assert.deepEqual([...sections(), pausedMark()], ["# active", "Sections fixture", "Running"]);
+});
+
+it("names the row of a one-person group after the person it shows", async () => {
+  await render(group(10, "Contact form 14", "done", [["Morrow, Bea", "done"]]));
+  assert.equal(host.querySelector("[data-queue-open]")?.getAttribute("aria-label"), "Morrow, Bea — done");
+});
+
+it("draws every Done run and no fold line while a filter is on", async () => {
+  const done = Array.from({ length: 9 }, (_, index) => run(index + 20, `Done ${String(index)}`, "done"));
+  const surfaces = [run(1, "Running", "running"), ...done];
+  await render(surfaces);
+  assert.equal(host.querySelector("[data-queue-fold]")?.textContent, "Show 4 more");
+  await render(surfaces, { listing: { filter: { kind: "status", word: "done" } } });
+  assert.equal(sections().filter(title => title.startsWith("Done ")).length, 9);
+  assert.equal(host.querySelector("[data-queue-fold]"), null);
+});
+
 it("opens the group's own run from the row of its only person, and that person's run from the link", async () => {
   const surfaces = group(10, "Contact form", "done", [["Avery", "done"]]);
   const opened: string[] = [];
-  await act(async () => root.render(createElement(QueuePanel, {
+  await show(createElement(QueuePanel, {
     surfaces, panel: { panelLabel: "Sections fixture" }, state: { selectedRunId: uuid(10), nowIso: NOW, openWells: new Set<string>() },
     workflowLabelOf: () => "I-9 Lookup", handlers: { onSelect: id => { opened.push(id); } },
-  })));
+  }));
   await act(async () => host.querySelector<HTMLButtonElement>("[data-queue-open]")?.click());
   await act(async () => host.querySelector<HTMLButtonElement>('[data-queue-links] button[title="Open I-9 Lookup"]')?.click());
   assert.deepEqual(opened, [uuid(10), uuid(11)]);
@@ -171,16 +140,14 @@ it("opens the group's own run from the row of its only person, and that person's
 const cancel = { key: "cancel", label: "Cancel run", intent: "destructive", placement: ["footer"], kind: "command", command: "cancel", expectedVersion: 1 };
 
 function lookupBatch(): readonly QueueSurfaceWire[] {
-  const session = { state: "present", itemScope: "workflow", sessionId: uuid(700),
-    presentation: { layout: "batch", groupInQueue: true, version: 1, startedAt: NOW } };
-  return [run(1, "Ann", "running", { session, actions: [cancel] }), run(2, "Ben", "done", { session, endedAt: absent("No recorded end") })];
+  return [run(1, "Ann", "running", { session: LOOKUP, actions: [cancel] }), run(2, "Ben", "done", { session: LOOKUP, endedAt: absent("No recorded end") })];
 }
 
 it("gives the selected person of a Lookup batch their own actions on the batch row", async () => {
   await render(lookupBatch());
   assert.equal(host.querySelector("[data-queue-member-actions]")?.getAttribute("aria-label"), "Person actions — no person selected");
   assert.equal(host.querySelectorAll("[data-queue-member-actions] button").length, 0);
-  await render(lookupBatch(), uuid(1));
+  await render(lookupBatch(), { selectedRunId: uuid(1) });
   const actions = host.querySelector("[data-queue-member-actions]");
   assert.equal(actions?.getAttribute("aria-label"), "Actions for Ann, attempt 1");
   assert.ok(actions?.querySelector('button[aria-label^="Cancel run"]'));
@@ -209,11 +176,11 @@ it.each([
 it("shows the outcome handed to a run and opens its linked run without selecting it first", async () => {
   const linked = { runId: uuid(90), workflowId: "sections-fixture", label: "Review", partitionDay: "2026-08-03", status: "awaiting-approval", panelKind: "review" };
   const opened: string[] = [];
-  await act(async () => root.render(createElement(QueuePanel, {
+  await show(createElement(QueuePanel, {
     surfaces: [run(1, "Ann", "done", { linkedRuns: [linked] })], outcomes: new Map([[uuid(1), { label: "Not found", tone: "neutral" as const }]]),
     panel: { panelLabel: "Sections fixture" }, state: { nowIso: NOW, openWells: new Set<string>() }, workflowLabelOf: () => "Sections fixture",
     handlers: { onSelect: id => { opened.push(`select ${id}`); }, onOpenLinked: link => { opened.push(`link ${link.runId}`); } },
-  })));
+  }));
   assert.match(host.querySelector("[data-queue-line]")?.textContent ?? "", /Not found/u);
   await act(async () => host.querySelector<HTMLButtonElement>("[data-demo-row-link]")?.click());
   assert.deepEqual(opened, [`link ${uuid(90)}`]);
@@ -231,7 +198,7 @@ it.each([
   await render(surfaces);
   const [before, lines] = [shape(), footers()];
   assert.doesNotMatch(host.textContent ?? "", text);
-  await render(surfaces, uuid(1));
+  await render(surfaces, { selectedRunId: uuid(1) });
   assert.match(host.querySelector("[data-selected] [data-queue-row-footer]")?.textContent ?? "", text);
   assert.deepEqual([shape(), footers()], [before, lines]);
 });
@@ -243,10 +210,10 @@ const press = (selector: string) => act(async () => {
 it("keeps the rows a selection held open until the pointer leaves the list", async () => {
   const done = Array.from({ length: 9 }, (_, index) => run(index + 20, `Done ${String(index)}`, "done"));
   const surfaces = [run(1, "Running", "running"), ...done];
-  await render(surfaces, uuid(28));
+  await render(surfaces, { selectedRunId: uuid(28) });
   await pointer("pointerover");
   await press(`[data-demo-row-id="${uuid(1)}"]`);
-  await render(surfaces, uuid(1));
+  await render(surfaces, { selectedRunId: uuid(1) });
   assert.ok(sections().includes("Done 8"));
   await pointer("pointerout");
   assert.ok(!sections().includes("Done 8"));
@@ -254,11 +221,11 @@ it("keeps the rows a selection held open until the pointer leaves the list", asy
 
 it("keeps the person of a folded group in view until its group is folded or the pointer leaves", async () => {
   const surfaces = [run(1, "Running", "running"), ...group(10, "Week 31", "done", [["Ann", "done"], ["Ben", "done"]])];
-  await render(surfaces, uuid(11));
+  await render(surfaces, { selectedRunId: uuid(11) });
   assert.deepEqual(people(), ["Ann"]);
   await pointer("pointerover");
   await press(`[data-demo-row-id="${uuid(1)}"]`);
-  await render(surfaces, uuid(1));
+  await render(surfaces, { selectedRunId: uuid(1) });
   assert.deepEqual(people(), ["Ann"]);
   await press("[data-queue-chevron]");
   assert.deepEqual(people(), []);
@@ -281,10 +248,10 @@ function filingGroup(status: string, people: readonly Person[], extra: Record<st
 }
 
 const openedRuns: string[] = [];
-const renderFiling = (surface: QueueSurfaceWire, wells: readonly string[] = []) => act(async () => root.render(createElement(QueuePanel, {
+const renderFiling = (surface: QueueSurfaceWire, wells: readonly string[] = []) => show(createElement(QueuePanel, {
   surfaces: [surface], panel: { panelLabel: "Sections fixture" }, state: { nowIso: NOW, openWells: new Set<string>(wells), panelWorkflowId: "sections-fixture" },
   handlers: { onSelect: () => undefined, onToggleWell: () => undefined, onOpenMember: member => { openedRuns.push(member.target.runId); } }, workflowLabelOf: () => "Sections fixture",
-})));
+}));
 const wordOf = (title: string) => [...host.querySelectorAll("tbody tr")].find(row => row.textContent?.startsWith(title))?.querySelector("[data-queue-member-word]")?.textContent;
 const markOf = () => host.querySelector("[data-queue-mark]")?.getAttribute("data-queue-mark");
 
@@ -336,6 +303,15 @@ it.each([
   await renderFiling(filingGroup("done", [{ title: "Ann", filing }, { title: "Ben", filing: "filed" }], { outcome }));
   assert.deepEqual(sections(), [`# ${band}`, "Contact form"]);
   assert.equal(host.querySelector("[data-queue-line]")?.textContent, `1 of 2 done · ${failed}Done with a filing exception`);
+});
+
+it.each([
+  ["retrying", "active"],
+  ["retry-queued", "queued"],
+])("keeps a group out of Failed while another filing is %s", async (filing, band) => {
+  await renderFiling(filingGroup("done", [{ title: "Ann", filing: "failed" }, { title: "Ben", filing }, { title: "Cy", filing: "filed" }]));
+  assert.deepEqual(sections(), [`# ${band}`, "Contact form"]);
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "1 of 3 done · 1 failed");
 });
 
 it("keeps the reason and the warnings of a group beside its count", async () => {

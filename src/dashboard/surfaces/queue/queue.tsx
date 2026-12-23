@@ -12,7 +12,7 @@ import type { QueueOrder, QueueSortKey } from "./queue-bands-model.js";
 import { NO_ACTIONS, queueMemberKey, type QueueActionsOf } from "./queue-members-model.js";
 import { partition } from "./queue-items-model.js";
 import { queueItemLayout, type QueueBatch } from "./queue-batches-model.js";
-import { heldBands, keptSelection, queueBands, queueLines, queuePlaces, rowHolds, type KeptSelection, type QueuePlaces } from "./queue-lines-model.js";
+import { heldBands, keptSelection, queueBands, queueLines, rowHolds, useHeldPlaces, type KeptSelection } from "./queue-lines-model.js";
 import { QueueLineList, type QueueLineContext } from "./queue-lines.js";
 import type { LinkedRunWire, QueueSurfaceWire } from "./queue-model.js";
 
@@ -45,6 +45,7 @@ interface QueueListing {
   order?: QueueOrder;
   sortNowIso?: string;
   filter?: QueueFilterScope;
+  scope?: string;
 }
 
 interface QueuePanelDay {
@@ -75,7 +76,7 @@ export const QueuePanel = memo(function QueuePanel({
   handlers,
   actionsOf = NO_ACTIONS,
   workflowLabelOf,
-  listing: { sort = "attention", order, sortNowIso = state.nowIso, filter } = {},
+  listing: { sort = "attention", order, sortNowIso = state.nowIso, filter, scope } = {},
   panel: { panelLabel, onStartRun },
   renderBody,
 }: {
@@ -91,13 +92,13 @@ export const QueuePanel = memo(function QueuePanel({
 }) {
   const { top, membersOf } = useMemo(() => partition(surfaces), [surfaces]);
   const { displayTop, itemByRunId } = useMemo(() => queueItemLayout(top), [top]);
-  const [held, setHeld] = useState<QueuePlaces>();
+  const { held, hold, release } = useHeldPlaces(JSON.stringify([scope, sort, order, filter, state.panelWorkflowId]));
   const [kept, setKept] = useState<KeptSelection>();
   const [doneOpen, setDoneOpen] = useState(false);
   const { selectedRunId, selectedMember } = state;
   const selection = [...(selectedRunId === undefined ? [] : [selectedRunId]), ...(selectedMember === undefined ? [] : [queueMemberKey(selectedMember)])];
   const bands = heldBands(queueBands(displayTop, membersOf, { sort, ...(order === undefined ? {} : { order }), nowIso: sortNowIso }), held);
-  const lines = queueLines(bands, doneOpen || filter !== undefined, row => [...selection, ...(kept ?? [])].some(id => rowHolds(row, id, itemByRunId, membersOf)));
+  const lines = queueLines(bands, { open: doneOpen, folds: filter === undefined }, row => [...selection, ...(kept ?? [])].some(id => rowHolds(row, id, itemByRunId, membersOf)));
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const list = useRef<VirtuosoHandle>(null);
   useEffect(() => {
@@ -106,17 +107,17 @@ export const QueuePanel = memo(function QueuePanel({
     if (index >= 0) list.current?.scrollIntoView({ index, behavior: "auto" });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new selection scrolls; live reorders must not pull the view back
   }, [selectedRunId]);
-  const ctx: QueueLineContext = { grouped: displayTop.some(row => "kind" in row), onToggleDone: () => { setDoneOpen(open => !open); },
+  const ctx: QueueLineContext = { onToggleDone: () => { setDoneOpen(open => !open); },
     state: { ...state, ...(kept === undefined ? {} : { kept }) }, handlers, actionsOf, workflowLabelOf, outcomes, itemByRunId, membersOf };
   const body = (
     <div ref={setScroller} data-queue-scroll className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-3"
-      onPointerEnter={() => { setHeld(queuePlaces(bands)); }}
+      onPointerEnter={() => { hold(bands); }}
       onPointerDownCapture={event => {
         const folding = event.target instanceof Element && event.target.closest("[aria-expanded]:not([aria-haspopup])") !== null;
         setKept(before => keptSelection(before, selection, folding));
       }}
       onPointerLeave={() => {
-        setHeld(undefined);
+        release();
         setKept(undefined);
       }}>
       {top.length === 0 && queueEmpty(filter, panelLabel, onStartRun)}

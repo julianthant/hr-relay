@@ -1,6 +1,8 @@
+import { useState, useSyncExternalStore } from "react";
 import { dsStatusOf } from "../shared/status/status-model.js";
 import { placedGroups, queueDisplayGroups, rowBand, type QueueBandKey, type QueueOrder, type QueueSortKey } from "./queue-bands-model.js";
 import type { QueueBatch } from "./queue-batches-model.js";
+import { queueItemKey } from "./queue-items-model.js";
 import { memberNeed } from "./queue-members-fold-model.js";
 import { NO_MEMBERS } from "./queue-members-model.js";
 import type { QueueItemGroup, QueueSurfaceWire } from "./queue-model.js";
@@ -8,11 +10,11 @@ import type { QueueRowProps } from "./queue-row.js";
 
 type DisplayRow = QueueSurfaceWire | QueueBatch;
 type MembersOf = ReadonlyMap<string, readonly QueueSurfaceWire[]>;
-type QueueBandGroup = { key: QueueBandKey | null; label: string; rows: readonly DisplayRow[] };
+type QueueBandGroup = { key: QueueBandKey | null; label: string; rows: readonly DisplayRow[]; moved?: ReadonlySet<DisplayRow> };
 
 export type QueueLine = { kind: "band"; band: QueueBandGroup } | { kind: "row"; surface: DisplayRow } | { kind: "fold"; hidden: number };
 
-export type QueuePlaces = ReadonlyMap<string, Readonly<{ band: QueueBandKey | null; index: number }>>;
+type QueuePlaces = ReadonlyMap<string, Readonly<{ band: QueueBandKey | null; index: number }>>;
 
 const DONE_SHOWN = 5;
 
@@ -23,34 +25,62 @@ export function queueBands(
   return placedGroups(rows, order, nowIso, row => rowBand(row, "kind" in row ? undefined : memberNeed(row, membersOf.get(String(row.runId)) ?? NO_MEMBERS, membersOf)));
 }
 
-export function queueLines(bands: readonly QueueBandGroup[], doneOpen: boolean, isSelected: (row: DisplayRow) => boolean): QueueLine[] {
+export function queueLines(bands: readonly QueueBandGroup[], done: Readonly<{ open: boolean; folds: boolean }>, isSelected: (row: DisplayRow) => boolean): QueueLine[] {
   const hasOpenWork = bands.some(band => band.key !== "finished" && band.key !== "cancelled" && band.rows.length > 0);
   return bands.flatMap((band): QueueLine[] => {
     if (band.rows.length === 0) return [];
-    const foldable = band.key === "finished" && hasOpenWork && band.rows.length > DONE_SHOWN + 1;
-    const folded = foldable && !doneOpen && !band.rows.slice(DONE_SHOWN).some(isSelected);
-    const shown = folded ? band.rows.slice(0, DONE_SHOWN) : band.rows;
+    const foldable = done.folds && band.key === "finished" && hasOpenWork && band.rows.length > DONE_SHOWN + 1;
+    const folded = foldable && !done.open && !band.rows.slice(DONE_SHOWN).some(isSelected);
+    const shown = folded ? band.rows.filter((row, index) => index < DONE_SHOWN || band.moved?.has(row) === true) : band.rows;
+    const hidden = band.rows.length - shown.length;
     return [
       ...(band.key === null ? [] : [{ kind: "band" as const, band }]),
       ...shown.map(surface => ({ kind: "row" as const, surface })),
-      ...(folded || (foldable && doneOpen) ? [{ kind: "fold" as const, hidden: band.rows.length - shown.length }] : []),
+      ...(hidden > 0 || (foldable && done.open) ? [{ kind: "fold" as const, hidden }] : []),
     ];
   });
 }
 
 function placeKey(row: DisplayRow): string {
-  return "kind" in row ? row.key : String(row.itemId);
+  return "kind" in row ? row.key : queueItemKey(row);
 }
 
-export function queuePlaces(bands: readonly QueueBandGroup[]): QueuePlaces {
+function queuePlaces(bands: readonly QueueBandGroup[]): QueuePlaces {
   const placed = bands.flatMap(({ key, rows }) => rows.map(row => ({ band: key, row })));
   return new Map(placed.map(({ band, row }, index) => [placeKey(row), { band, index }] as const));
 }
 
 export function heldBands(bands: readonly QueueBandGroup[], held: QueuePlaces | undefined): readonly QueueBandGroup[] {
   if (held === undefined) return bands;
-  const placed = bands.flatMap(({ key, rows }) => rows.map(row => ({ band: key, index: Number.MAX_SAFE_INTEGER, ...held.get(placeKey(row)), row })));
-  return bands.map(band => ({ ...band, rows: placed.filter(entry => entry.band === band.key).sort((a, b) => a.index - b.index).map(entry => entry.row) }));
+  const placed = bands.flatMap(({ key, rows }) => rows.map(row => ({ own: key, band: key, index: Number.MAX_SAFE_INTEGER, ...held.get(placeKey(row)), row })));
+  return bands.map(band => {
+    const drawn = placed.filter(entry => entry.band === band.key).sort((a, b) => a.index - b.index);
+    return { ...band, rows: drawn.map(entry => entry.row), moved: new Set(drawn.filter(entry => entry.own !== band.key).map(entry => entry.row)) };
+  });
+}
+
+let windowBlurs = 0;
+
+function subscribeBlur(changed: () => void): () => void {
+  const blurred = () => {
+    windowBlurs += 1;
+    changed();
+  };
+  window.addEventListener("blur", blurred);
+  return () => { window.removeEventListener("blur", blurred); };
+}
+
+export function useHeldPlaces(listing: string) {
+  const blurs = useSyncExternalStore(subscribeBlur, () => windowBlurs, () => 0);
+  const scope = `${listing}:${String(blurs)}`;
+  const [held, setHeld] = useState<Readonly<{ scope: string; places: QueuePlaces }>>();
+  const current = held?.scope === scope;
+  if (held !== undefined && !current) setHeld(undefined);
+  return {
+    held: current ? held.places : undefined,
+    hold: (bands: readonly QueueBandGroup[]) => { setHeld({ scope, places: queuePlaces(bands) }); },
+    release: () => { setHeld(undefined); },
+  };
 }
 
 export type KeptSelection = ReadonlySet<string> | undefined;

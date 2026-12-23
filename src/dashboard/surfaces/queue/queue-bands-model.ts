@@ -4,7 +4,8 @@ import type { QueueSurfaceWire } from "./queue-model.js";
 export type QueueSortKey = "attention" | "newest" | "oldest" | "longest";
 export type QueueOrder = Exclude<QueueSortKey, "attention">;
 export type QueueBandKey = "attention" | "active" | "queued" | "failed" | "finished" | "cancelled";
-export type QueueSortRow = Pick<QueueSurfaceWire, "status" | "startedAt" | "endedAt"> & Partial<Pick<QueueSurfaceWire, "pauseControl">>;
+export type QueueSortRow = Pick<QueueSurfaceWire, "status" | "startedAt" | "endedAt"> & Partial<Pick<QueueSurfaceWire, "pauseControl">>
+  & Readonly<{ band?: QueueBandKey }>;
 
 export const QUEUE_SORTS: readonly { key: QueueSortKey; label: string; note: string }[] = [
   { key: "attention", label: "Attention first", note: "Needs-you runs stay on top." },
@@ -40,6 +41,7 @@ export function rowStatus(row: QueueSortRow, need?: MemberNeed): ProposedStatus 
 }
 
 export function rowBand(row: QueueSortRow, need?: MemberNeed): QueueBandKey {
+  if (row.band !== undefined) return row.band;
   const band = bandOf(rowStatus(row, need));
   return band === "active" && row.pauseControl?.state === "paused" ? "queued" : band;
 }

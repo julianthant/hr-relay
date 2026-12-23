@@ -59,11 +59,11 @@ function rehearsalChip(surface: QueueSurfaceWire, batch: QueueBatch | undefined)
 
 export type RowView = ReturnType<typeof rowPresentation>;
 
-function badgePresentation(surface: QueueSurfaceWire, status: ProposedStatus, starting: boolean) {
+function badgePresentation(surface: QueueSurfaceWire, status: ProposedStatus, starting: boolean, paused: boolean) {
   const needsDuo = isNeedsDuo(surface);
   return {
     status: needsDuo ? "waiting" as const : status,
-    paused: surface.pauseControl?.state === "paused",
+    paused,
     label: needsDuo ? NEEDS_DUO_LABEL : starting ? STARTING_LABEL : undefined,
     meaning: needsDuo ? NEEDS_DUO_MEANING : undefined,
   };
@@ -138,7 +138,8 @@ export function rowPresentation(surface: QueueSurfaceWire, {
   const status = batch === undefined ? rowStatus(bandStatus === undefined ? surface : { ...surface, status: bandStatus }, need) : dsStatusOf(batch.status);
   const starting = batch === undefined && isStarting(surface);
   return {
-    badge: badgePresentation(surface, status, starting),
+    badge: badgePresentation(surface, status, starting, (batch ?? surface).pauseControl?.state === "paused"),
+    status,
     memberStatus: need === undefined ? undefined : status,
     tag: rowTag(surface, batch),
     line: batch === undefined ? statusLine(surface, status, { actions, need, outcome }).filter(part => part !== undefined).join(" · ") : "",

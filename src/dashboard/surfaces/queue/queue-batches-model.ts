@@ -76,8 +76,9 @@ function buildBatch(id: string, rows: readonly QueueSurfaceWire[]): QueueBatch {
   const history = rows.filter(row => !latestIds.has(row.runId));
   const band = BAND_ORDER.find(key => members.some(row => rowBand(row) === key));
   if (band === undefined) throw new Error("batch has no queue band");
-  const statuses = members.filter(row => rowBand(row) === band).map(row => row.status);
-  const status = [...statuses].sort((a, b) => SORT_STATUS_RANK[dsStatusOf(a)] - SORT_STATUS_RANK[dsStatusOf(b)])[0];
+  const leading = members.filter(row => rowBand(row) === band);
+  const paused = band === "queued" ? leading.find(row => row.pauseControl?.state === "paused") : undefined;
+  const status = leading.map(row => row.status).sort((a, b) => SORT_STATUS_RANK[dsStatusOf(a)] - SORT_STATUS_RANK[dsStatusOf(b)])[0];
   if (status === undefined) throw new Error("batch has no status");
   const over = members.every(row => isTerminalQueueStatus(row.status));
   const absentEnd = { state: "absent" as const, reason: over
@@ -87,7 +88,8 @@ function buildBatch(id: string, rows: readonly QueueSurfaceWire[]): QueueBatch {
       && (latest.state === "absent" || Date.parse(row.endedAt.value) > Date.parse(latest.value)) ? row.endedAt : latest, absentEnd)
     : absentEnd;
   return { kind: "batch", key: `batch:${id}`, id, ...presentation, workflowId: first.workflowId, origin: first.session.origin,
-    representative: first, items, members, history, band, status, endedAt };
+    representative: first, items, members, history, band, status, endedAt,
+    ...(paused === undefined ? {} : { pauseControl: paused.pauseControl }) };
 }
 
 export function queueBatches(rows: readonly QueueSurfaceWire[]): readonly QueueBatch[] {

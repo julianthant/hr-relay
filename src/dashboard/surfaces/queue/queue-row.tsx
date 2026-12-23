@@ -60,11 +60,22 @@ function reasonedGroup({ surface, batch, outcome = surface.outcome }: QueueRowPr
   return REASONED.has(status) && (surface.liveMessage.state === "present" || surface.warnings.state === "present");
 }
 
+const COUNTED: ReadonlySet<ProposedStatus> = new Set(["failed", "interrupted", "parked"]);
+
+function soloLine({ surface, membersOf }: QueueRowProps, members: readonly QueueSurfaceWire[], solo: QueueMemberLine, view: RowView): Pick<RowDerived, "line" | "rollup"> {
+  const stated = view.memberStatus !== undefined && recordOf(solo)?.filing !== undefined && surface.warnings.state !== "present";
+  const line = stated ? "" : view.line;
+  if (surface.surfaceKind !== "operation" || !COUNTED.has(view.status)) return { line };
+  const { done } = rollupLine(queueMemberRollup(surface, members, membersOf));
+  if (view.status === "parked" || line === "") return { line, rollup: { done, rest: [] } };
+  return { line: "", rollup: { done, rest: [line] } };
+}
+
 function rowLine(row: QueueRowProps, members: readonly QueueSurfaceWire[], solo: QueueMemberLine | undefined, view: RowView): Pick<RowDerived, "line" | "rollup"> {
   const { surface, batch, membersOf } = row;
   const group = batch ?? (surface.surfaceKind === "operation" ? surface : undefined);
-  const stated = view.memberStatus !== undefined && recordOf(solo)?.filing !== undefined && surface.warnings.state !== "present";
-  if (group === undefined || solo !== undefined) return { line: stated ? "" : view.line };
+  if (solo !== undefined) return soloLine(row, members, solo, view);
+  if (group === undefined) return { line: view.line };
   const counts = queueMemberRollup(group, members, membersOf);
   if (counts.total === 0) return { line: view.line };
   const keeps = view.badge.status === "waiting" || view.badge.status === "parked" || view.badge.paused;
@@ -103,15 +114,15 @@ function openRow({ surface, handlers }: QueueRowProps, solo: QueueMemberLine | u
   else handlers.onSelect(surface.runId);
 }
 
-type RowName = Readonly<{ surface: QueueSurfaceWire; nowIso: string; status?: ProposedStatus }>;
+type RowName = Readonly<{ surface: QueueSurfaceWire; nowIso: string; status?: ProposedStatus; shownTitle: string }>;
 
-function QueueRowGroup({ surface, nowIso, status, ...props }: ComponentPropsWithoutRef<"div"> & RowName) {
-  const name = useQueueRowName(surface, nowIso, status);
+function QueueRowGroup({ surface, nowIso, status, shownTitle, ...props }: ComponentPropsWithoutRef<"div"> & RowName) {
+  const name = useQueueRowName(surface, nowIso, status, shownTitle);
   return <div aria-label={name} {...props} />;
 }
 
-function QueueRowOpen({ surface, nowIso, status, ...props }: ComponentPropsWithoutRef<typeof BareButton> & RowName) {
-  return <CutTitleButton {...props} fullTitle={queueRowTitle(surface)} aria-label={useQueueRowName(surface, nowIso, status)} />;
+function QueueRowOpen({ surface, nowIso, status, shownTitle, ...props }: ComponentPropsWithoutRef<typeof BareButton> & RowName) {
+  return <CutTitleButton {...props} fullTitle={shownTitle} aria-label={useQueueRowName(surface, nowIso, status, shownTitle)} />;
 }
 
 export function QueueRow(row: QueueRowProps) {
@@ -128,7 +139,7 @@ export function QueueRow(row: QueueRowProps) {
           else row.handlers.onToggleWell?.(derived.group?.key ?? batch.key);
         }}
         role="group"
-        surface={surface} nowIso={state.nowIso} status={derived.view.memberStatus}
+        surface={surface} nowIso={state.nowIso} status={derived.view.memberStatus} shownTitle={derived.title}
         {...(batch === undefined ? {} : { "aria-label": `${derived.title} batch — ${statusText(derived.view.badge.status).toLowerCase()}` })}
         data-demo-row-id={batch === undefined ? surface.runId : undefined}
         data-queue-batch-id={batch?.id}
@@ -143,7 +154,7 @@ export function QueueRow(row: QueueRowProps) {
         )}
       >
         {batch === undefined && <QueueRowOpen type="button" data-queue-open
-          surface={surface} nowIso={state.nowIso} status={derived.view.memberStatus}
+          surface={surface} nowIso={state.nowIso} status={derived.view.memberStatus} shownTitle={derived.title}
           aria-pressed={selected}
           onClick={event => {
             event.stopPropagation();

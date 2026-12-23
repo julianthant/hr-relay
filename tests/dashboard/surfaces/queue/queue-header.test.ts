@@ -77,13 +77,19 @@ it.each([
 it.each([
   ["another day", "2026-10-29", "Oct 29"],
   ["a day of another year", "2025-12-31", "Dec 31"],
-  ["today", TODAY, undefined],
-] as const)("names the day beside the title only when it is not today: %s", async (_name, day, label) => {
+] as const)("names the day beside the title when it is not today: %s", async (_name, day, label) => {
   await render(setup({ days: { day } }).element);
   assert.equal(document.querySelector("h2")?.textContent, "Person Lookup");
   assert.equal(document.querySelector(".queue-header-day")?.textContent, label);
   await openOptions();
-  assert.equal(menuItem("menuitem", "Date").querySelector(".queue-options-value")?.textContent, label ?? "Today");
+  assert.equal(menuItem("menuitem", "Date").querySelector(".queue-options-value")?.textContent, label);
+});
+
+it("shows no day beside the title on today", async () => {
+  await render(setup({ days: { day: TODAY } }).element);
+  assert.equal(document.querySelector(".queue-header-day"), null);
+  await openOptions();
+  assert.equal(menuItem("menuitem", "Date").querySelector(".queue-options-value")?.textContent, "Today");
 });
 
 it("routes Reset to defaults through the grouped day, sort and filter callbacks", async () => {

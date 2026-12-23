@@ -218,6 +218,7 @@ export async function failContact({ dashboard, seeded, page, failures }: TraceFi
   expect(run.position).toEqual({ at: "step", nodeId: "read-contacts" });
   expect(await run.fail()).toMatchObject({ at: "settled" });
   await expect(row.locator('[data-queue-mark="failed"]')).toBeVisible();
+  await expect(row).toContainText("0 of 1 done");
   await expect(row).toContainText("Failed");
   expect(seeded.scripted.writes()).toHaveLength(0);
 }
@@ -237,6 +238,7 @@ export async function parkContactSave({ dashboard, seeded, page, failures }: Tra
   expect(seeded.scripted.writes()).toEqual([{ runId: parked.outcome.runId, nodeId: "contact-preview", eid: "10800000" }]);
   await dashboard.reloadRun(runId);
   await expect(page.locator(`[data-demo-row-id="${runId}"]`)).toContainText("Write parked");
+  await expect(page.locator(`[data-demo-row-id="${runId}"]`)).toContainText("0 of 1 done");
   expect(seeded.scripted.writes()).toHaveLength(1);
 }
 

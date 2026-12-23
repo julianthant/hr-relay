@@ -11,7 +11,6 @@ import { QueueRow } from "./queue-row.js";
 import type { QueueHandlers, QueueViewState } from "./queue.js";
 
 export interface QueueLineContext {
-  readonly grouped: boolean;
   readonly onToggleDone: () => void;
   readonly state: QueueViewState;
   readonly handlers: QueueHandlers;
@@ -26,7 +25,7 @@ const QUEUE_WINDOW_FROM = 100;
 
 const MemoQueueRow = memo(QueueRow, queueRowPropsEqual);
 
-function bandLine(band: Extract<QueueLine, { kind: "band" }>["band"], grouped: boolean) {
+function bandLine(band: Extract<QueueLine, { kind: "band" }>["band"]) {
   const warned = band.key === "finished" ? warnedCount(band.rows) : 0;
   return <h3 data-queue-band={band.key}
     className={cn(
@@ -36,7 +35,7 @@ function bandLine(band: Extract<QueueLine, { kind: "band" }>["band"], grouped: b
     )}
   >
     {band.label}
-    <span title={grouped ? "Each Lookup batch counts once." : undefined} >{band.rows.length}</span>
+    <span>{band.rows.length}</span>
     {warned > 0 && <span>· {warned} with warnings</span>}
   </h3>;
 }
@@ -72,7 +71,7 @@ function rowLine(surface: Extract<QueueLine, { kind: "row" }>["surface"], ctx: Q
 
 function queueLineView(line: QueueLine, ctx: QueueLineContext) {
   if (line.kind === "fold") return foldLine(line.hidden, ctx.onToggleDone);
-  if (line.kind === "band") return bandLine(line.band, ctx.grouped);
+  if (line.kind === "band") return bandLine(line.band);
   return rowLine(line.surface, ctx);
 }
 

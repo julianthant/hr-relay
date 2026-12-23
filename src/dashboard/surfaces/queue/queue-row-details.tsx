@@ -97,6 +97,7 @@ export function RowDetails({ row, derived }: { row: QueueRowProps; derived: RowD
     <StatusLine row={row} derived={derived} />
     {memberSurface !== undefined && derived.group !== undefined && <GroupMemberList
       surface={memberSurface}
+      status={derived.view.status}
       group={derived.group}
       members={derived.members}
       membersOf={membersOf}

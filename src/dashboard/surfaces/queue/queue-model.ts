@@ -81,15 +81,15 @@ export function queuePauseLabel(surface: QueueSurfaceWire): "Paused" | "Pausing"
   return surface.pauseControl?.state === "paused" ? "Paused" : surface.pauseControl?.state === "pause-pending" ? "Pausing" : undefined;
 }
 
-export function queueRowAccessibleName(surface: QueueSurfaceWire, nowIso: string, shown: ProposedStatus = dsStatusOf(surface.status)): string {
+export function queueRowAccessibleName(surface: QueueSurfaceWire, nowIso: string, shown: ProposedStatus = dsStatusOf(surface.status), title = queueRowTitle(surface)): string {
   const label = isNeedsDuo(surface) ? NEEDS_DUO_LABEL : isStarting(surface) ? STARTING_LABEL : queuePauseLabel(surface);
   const age = queueGateAge(surface, nowIso);
   const status = label ?? statusAccessibleName(shown);
-  return `${queueRowTitle(surface)} — ${status.toLowerCase()}${age ? ` · ${age}` : ""}`;
+  return `${title} — ${status.toLowerCase()}${age ? ` · ${age}` : ""}`;
 }
 
-export function useQueueRowName(surface: QueueSurfaceWire, nowIso: string, status?: ProposedStatus): string {
-  return useServedView(nowIso, now => queueRowAccessibleName(surface, now, status));
+export function useQueueRowName(surface: QueueSurfaceWire, nowIso: string, status?: ProposedStatus, title?: string): string {
+  return useServedView(nowIso, now => queueRowAccessibleName(surface, now, status, title));
 }
 
 const ATTENTION_ANNOUNCE_MS = 900;

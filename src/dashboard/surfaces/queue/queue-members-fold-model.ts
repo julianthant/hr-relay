@@ -1,4 +1,4 @@
-import { dsStatusOf } from "../shared/status/status-model.js";
+import { dsStatusOf, type ProposedStatus } from "../shared/status/status-model.js";
 import type { MemberNeed } from "./queue-bands-model.js";
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
 import { memberLineStatus, queueMemberLines, queueMemberRollup, queueMemberStatus, type QueueMemberLine, type RecordMember } from "./queue-members-model.js";
@@ -42,6 +42,11 @@ export function shownMembers(lines: readonly QueueMemberLine[], fold: MembersFol
   return pool.filter((line, index) => index < MEMBER_WELL_LINES || always(line));
 }
 
+export function groupPhase(own: ProposedStatus, shown: ProposedStatus): Readonly<{ works: boolean; waits: boolean }> {
+  const begun = own === "queued" || own === "running" || own === "cancelling";
+  return { works: shown === "running" || shown === "cancelling" || (begun && (shown === "waiting" || shown === "parked")), waits: own === "queued" && shown === "queued" };
+}
+
 export function memberWord(line: QueueMemberLine, groupWaits: boolean, label: string): string | undefined {
   if (unclearSave(line)) return "Unclear save";
   if (waitsForOperator(line)) return recordOf(line)?.filing === undefined ? "Needs you" : label;
@@ -53,9 +58,9 @@ export function memberWord(line: QueueMemberLine, groupWaits: boolean, label: st
 
 function openFiling(surface: OperationSurfaceWire, lines: readonly QueueMemberLine[]): MemberNeed | undefined {
   if (!["verifiedDone", "doneWarnings"].includes(dsStatusOf(surface.status))) return undefined;
-  const worst = lines.find(line => recordOf(line)?.filing !== undefined);
-  const status = worst === undefined ? undefined : dsStatusOf(memberLineStatus(worst));
-  return status === "failed" || status === "running" || status === "queued" ? { count: 0, status } : undefined;
+  const filings = new Set(lines.filter(line => recordOf(line)?.filing !== undefined).map(line => dsStatusOf(memberLineStatus(line))));
+  const status = (["running", "queued", "failed"] as const).find(state => filings.has(state));
+  return status === undefined ? undefined : { count: 0, status };
 }
 
 const FOLLOWS_ONLY_PERSON: ReadonlySet<string> = new Set(["queued", "running", "verifiedDone", "doneWarnings"]);

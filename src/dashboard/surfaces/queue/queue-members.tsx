@@ -5,10 +5,10 @@ import { cn } from "../../lib/class-names.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import { StartedByLine } from "../run-detail/run-state-chips.js";
 import { plural } from "../shared/status/format.js";
-import { dsStatusOf, NEEDS_YOU_STATUSES } from "../shared/status/status-model.js";
+import { dsStatusOf, NEEDS_YOU_STATUSES, type ProposedStatus } from "../shared/status/status-model.js";
 import { CutTitleButton } from "./queue-focus.js";
 import { LinkedRunChip, QueueAttemptSelector } from "./queue-chips.js";
-import { allMembersKey, memberWord, recordOf, shownMembers, type MembersFold } from "./queue-members-fold-model.js";
+import { allMembersKey, groupPhase, memberWord, recordOf, shownMembers, type MembersFold } from "./queue-members-fold-model.js";
 import {
   canViewAllMembers, queueMemberKey, queueMemberLines, queueMemberPresentation, queueMemberRollup, type QueueMemberLine, type RecordMember,
 } from "./queue-members-model.js";
@@ -166,6 +166,7 @@ function memberSelected(line: QueueMemberLine, state: QueueViewState): boolean {
 
 export function GroupMemberList({
   surface,
+  status = dsStatusOf(surface.status),
   group,
   members,
   membersOf,
@@ -175,6 +176,7 @@ export function GroupMemberList({
 }: {
   workflowLabelOf: (workflowId: string) => string;
   surface: OperationSurfaceWire | QueueBatch;
+  status?: ProposedStatus;
   group: MemberGroup;
   members: readonly QueueSurfaceWire[];
   membersOf?: ReadonlyMap<string, readonly QueueSurfaceWire[]>;
@@ -184,8 +186,8 @@ export function GroupMemberList({
   const ordered = queueMemberLines(surface, members, membersOf);
   const rollup = queueMemberRollup(surface, members, membersOf);
   const batch = "kind" in surface;
-  const status = dsStatusOf(surface.status);
-  const shown = shownMembers(ordered, group.fold, status === "running" || status === "cancelling", line => memberSelected(line, state));
+  const { works, waits } = groupPhase(dsStatusOf(surface.status), status);
+  const shown = shownMembers(ordered, group.fold, works, line => memberSelected(line, state));
   if (group.fold === "folded" && shown.length === 0) return null;
   const title = batch ? "Person Lookup" : queueRowTitle(surface);
   const canOpenRoster = !batch && canViewAllMembers(rollup.total) && handlers.onOpenRoster !== undefined;
@@ -197,7 +199,7 @@ export function GroupMemberList({
       <table aria-label={`Members of ${title}`} className="w-full border-collapse text-left">
         <thead className="sr-only"><tr><th scope="col">Name</th><th scope="col">Status</th></tr></thead>
         <tbody>
-          <MemberRows ordered={shown} groupWaits={status === "queued"} workflowLabel={batch ? title : workflowLabelOf(surface.workflowId)} state={state} handlers={handlers} />
+          <MemberRows ordered={shown} groupWaits={waits} workflowLabel={batch ? title : workflowLabelOf(surface.workflowId)} state={state} handlers={handlers} />
         </tbody>
       </table>
     </div>
