@@ -5,6 +5,7 @@ import { serializeErrorCauses, serializeTokenedErrorCauses } from "../../../mode
 import { systemClock } from "../../../rules/time/clock.js";
 import { STORE_WITNESS_REASONS } from "../../storage/admission/store-witness-reasons.js";
 import { appendLocalDebug } from "../../storage/events/local-debug-log.js";
+import { ignoreClosedStandardOutputs } from "../host/closed-terminal.js";
 
 const buildRoot = new URL("../../../../", import.meta.url);
 const errorTypes = new Set(["TypeError", "RangeError", "ReferenceError", "SyntaxError", "AggregateError", "Error", "UnknownCause"]);
@@ -116,6 +117,7 @@ export function recordDashboardStopFailure(stateRoot: string, reason: string, er
 }
 
 export function installProcessCrashHandlers(input: { stateRoot: string; processKind: "dashboard" | "worker"; build?: string }): void {
+  ignoreClosedStandardOutputs();
   const build = input.build ?? processBuild();
   const fail = (reason: "uncaught-exception" | "unhandled-rejection", error: unknown): never => {
     try {
