@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
+import { authenticateDescendantHome } from "../../../../src/backend/storage/sqlite/delegation-authority.js";
+import { descendantPauseCommandId } from "../../../../src/rules/commands/lifecycle-command-id.js";
 import { reconcileExitedWorker } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { buildGateParkSection } from "../../../../src/backend/runs/queries/run-detail/gate-park.js";
 import type { RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail-types.js";
@@ -13,6 +16,7 @@ import { testAdmittedWorker, testWorkerLifetime } from "../../../support/fixture
 import { absentProbeEvidence, WRITE_FIXTURE_EID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { createWriteFixtureWorld, writeFixtureSessions } from "../../../support/fixtures/write-sequencer-fixtures.js";
 import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
+import { shiftAuditedVersion } from "../../../support/helpers/backend/stored-proof-edit.js";
 import { reachedHooks } from "../../../support/helpers/backend/reached-hooks.js";
 import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
 
@@ -269,3 +273,60 @@ it.each([["running", false], ["stopped", true]] as const)(
     assert.equal(f.clicks(), 1);
     assert.deepEqual(f.database.authority.runs.listChildren(f.runId), []);
   });
+
+async function damagedChild(stopped: boolean, beforeDamage?: (f: Awaited<ReturnType<typeof parkedSave>>) => void) {
+  const f = await parkedSave(childSaveAndFileBatch, stopped);
+  assert.equal(f.markFailed().state, "applied");
+  beforeDamage?.(f);
+  const child = f.current(f.runId);
+  const parent = f.current();
+  const { writeIntents, writeAttempts } = f.database.authority;
+  const intent = writeIntents.get(f.intent.writeIntentId);
+  assert.ok(intent?.status === "parked" && intent.recheck !== undefined);
+  const attempts = writeAttempts.listByIntent(intent.writeIntentId);
+  using raw = new DatabaseSync(f.path);
+  shiftAuditedVersion(raw, intent.recheck.commandId, -1);
+  const unchanged = () => {
+    assert.deepEqual(f.current(f.runId), child);
+    assert.deepEqual(writeIntents.get(intent.writeIntentId), intent);
+    assert.deepEqual(writeAttempts.listByIntent(intent.writeIntentId), attempts);
+    assert.equal(f.clicks(), 1);
+  };
+  return { f, child, parent, unchanged };
+}
+
+it.each([["running", false], ["stopped", true]] as const)(
+  "claims another batch past a damaged child of a %s batch", async (_name, stopped) => {
+    const { f, child, parent, unchanged } = await damagedChild(stopped);
+    const { database, descriptor } = f;
+    assert.equal(database.withAuthorityReadSnapshot(() => authenticateDescendantHome(database.authority, child, descriptor.id)), false,
+      "the damaged child must not ask for a worker");
+    assert.deepEqual(f.claimRoot(), { state: "refused", refusal: { reason: "none-eligible" } });
+    f.clock.advanceWall(1000);
+    const next = f.execution.start(descriptor, { emplId: "10812346", text: "Next filing", mode: "ok" }, { dryRun: false });
+    const result = f.claimRoot();
+    assert.ok(result.state === "applied" && "run" in result);
+    assert.equal(result.run.envelope.runId, next.envelope.runId);
+    assert.deepEqual(f.current(), parent);
+    unchanged();
+  });
+
+it("resumes a batch without its damaged child and refuses to resume that child by name", async () => {
+  const { f, unchanged } = await damagedChild(false, ({ execution, current, runId }) => {
+    const rootPauseId = randomUUID();
+    const root = current().envelope.runId;
+    for (const [id, commandId] of [[root, rootPauseId], [runId, descendantPauseCommandId(rootPauseId, runId)]] as const) {
+      assert.equal(execution.lifecycle.pause({ commandId, runId: id, expectedVersion: current(id).version }).state, "applied");
+    }
+  });
+  const resume = (id: string) => f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "resume", source: "dashboard",
+    requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(), target: { runId: id, expectedVersion: f.current(id).version } });
+  const resumed = resume(f.current().envelope.runId);
+  assert.equal(resumed.state, "applied", JSON.stringify(resumed));
+  assert.equal(f.current().pause, undefined);
+  unchanged();
+  const refused = resume(f.runId);
+  assert.ok(refused.state === "rejected");
+  assert.equal(refused.message, `Could not resume the run: the Mark as failed record for run ${f.runId} is damaged.`);
+  unchanged();
+});
