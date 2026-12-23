@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { PDFDocument } from "@cantoo/pdf-lib";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createAssistantReferenceTable } from "../../../src/backend/assistant/references.js";
-import { assistantProposalParts, createAssistantTypedProposals, type AssistantTypedProposalPorts } from "../../../src/backend/assistant/typed-proposals.js";
+import { assistantProposalParts, createAssistantTypedProposals, latestAssistantPdfBatch, type AssistantTypedProposalPorts } from "../../../src/backend/assistant/typed-proposals.js";
 import { AssistantAttachmentRecordSchema } from "../../../src/models/dashboard/assistant.js";
 import { OcrSourceUploadSchema } from "../../../src/models/ocr/review.js";
 import { assistantM1HistoryFixture } from "../../support/helpers/assistant-m1-history-fixture.js";
@@ -105,4 +105,35 @@ it("describes the selected OnBase filing option in a PDF dry run without promisi
   expect(f.plan.mock.calls.map(([request]) => request)).toEqual([
     expect.objectContaining({ dryRun: true }), expect.objectContaining({ dryRun: true }),
   ]);
+});
+
+it.each([
+  { name: "a stored message without a mark still uses the earlier PDF", kept: false, marked: false, batch: ["earlier.pdf"] },
+  { name: "a marked message without a PDF has none", kept: false, marked: true, batch: undefined },
+  { name: "a marked message uses only the PDF it kept", kept: true, marked: true, batch: ["kept.pdf"] },
+])("chooses the PDFs of a start: $name", ({ kept, marked, batch }) => {
+  const storage = assistantM1HistoryFixture({ now: at, acceptedAt: at });
+  onTestFinished(() => storage.database.close());
+  const conversationId = storage.create();
+  const send = (names: readonly string[], leftOut: boolean) => {
+    const attachments = names.map(name => {
+      const id = randomUUID();
+      storage.history.stage({ id, conversationId, mediaType: "application/pdf", name, bytes: new TextEncoder().encode(name), now: at });
+      return id;
+    });
+    const attempt = storage.history.accept({ ...storage.input(conversationId), attachments, ...(leftOut && { attachmentsLeftOut: true as const }) });
+    assert.ok(attempt.state === "accepted");
+    return () => storage.history.settle(attempt, { delivery: "answered", usage: { state: "measured", callCount: 1, inputTokens: 4, outputTokens: 2, totalTokens: 6 } }, at);
+  };
+  const batchNames = () => {
+    const messages = storage.history.conversation(conversationId, at)?.messages ?? [];
+    const names = new Map(messages.flatMap(message => message.attachments.map(file => [file.id, file.name] as const)));
+    return latestAssistantPdfBatch(messages)?.attachments.map(id => names.get(id));
+  };
+  send(["earlier.pdf"], false)();
+  const settle = send(kept ? ["kept.pdf"] : [], marked);
+  expect(batchNames()).toEqual(batch);
+  settle();
+  send([], false);
+  expect(batchNames()).toEqual(batch);
 });

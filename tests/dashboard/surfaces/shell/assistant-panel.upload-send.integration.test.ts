@@ -32,12 +32,15 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-async function mountPanel(upload: (name: string) => Promise<AssistantStageResult>, enqueue: () => Promise<void>, activeId: string | null = null) {
+type Enqueue = NonNullable<ReturnType<typeof useAssistantController>['queue']>['enqueue'];
+
+async function mountPanel(upload: (name: string) => Promise<AssistantStageResult>, enqueue: () => Promise<void>, activeId: string | null = null,
+  files: readonly AssistantFile[] = [ready('a.pdf'), ready('b.pdf')]) {
   const toast = vi.fn(() => 'toast');
   const stopTurn = vi.fn(async () => undefined);
   const uploaded: string[] = [];
-  const queued = vi.fn(enqueue);
-  const draft = { read: () => ({ text: 'Check these', files: [ready('a.pdf'), ready('b.pdf')] }), retain() {} };
+  const queued = vi.fn<Enqueue>(enqueue);
+  const draft = { read: () => ({ text: 'Check these', files }), retain() {} };
   function Harness() {
     const served = useAssistantController(client, 'profile', { shellMounted: false, toast });
     return createElement(AssistantPanel, { conversationPort, draft, served: {
@@ -103,17 +106,71 @@ it('does not claim an unsent message when the chat closes after the message left
   expect(panel.toast).not.toHaveBeenCalled();
 });
 
-it('asks for another Send when the uploaded copies expired, and uploads them again', async () => {
-  const expired = new CatalogedError('ASSISTANT_ATTACHMENT_UNAVAILABLE', { disposition: 'refused', retryable: false, wireText: 'catalog' });
+const expired = new CatalogedError('ASSISTANT_ATTACHMENT_UNAVAILABLE', { disposition: 'refused', retryable: false, wireText: 'catalog' });
+
+it('uploads expired copies again in the same Send', async () => {
   let refuse = true;
-  const panel = await mountPanel(async name => staged(name), async () => { if (refuse) throw expired; });
+  const panel = await mountPanel(async name => staged(name), async () => {
+    if (!refuse) return;
+    refuse = false;
+    throw expired;
+  });
   await panel.press('Send message');
-  expect(panel.host.textContent).toContain('Files expired. Send again.');
-  expect(panel.uploaded).toHaveLength(2);
-  refuse = false;
-  await panel.press('Send message');
+  await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(2));
+  expect(panel.host.textContent).not.toContain('Files expired. Send again.');
   expect(panel.uploaded).toEqual(['a.pdf', 'b.pdf', 'a.pdf', 'b.pdf']);
+  expect(panel.host.querySelector('.hub-attachment')).toBeNull();
+});
+
+it('uploads expired copies again only once for one Send', async () => {
+  const panel = await mountPanel(async name => staged(name), async () => { throw expired; });
+  await panel.press('Send message');
+  await vi.waitFor(() => expect(panel.host.textContent).toContain('Files expired. Send again.'));
   expect(panel.queued).toHaveBeenCalledTimes(2);
+  expect(panel.uploaded).toHaveLength(4);
+});
+
+it('leaves an expired file out when it is gone by the second upload', async () => {
+  let refuse = true;
+  const [first, second] = [ready('a.pdf'), ready('b.pdf')];
+  assert.ok(second.stage?.state === 'ready');
+  const read = vi.spyOn(second.stage.source, 'arrayBuffer');
+  const panel = await mountPanel(async name => staged(name), async () => {
+    if (!refuse) return;
+    refuse = false;
+    read.mockRejectedValue(new DOMException('The file could not be found.', 'NotFoundError'));
+    throw expired;
+  }, null, [first, second]);
+  await panel.press('Send message');
+  await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(2));
+  expect(panel.uploaded).toEqual(['a.pdf', 'b.pdf', 'a.pdf']);
+  expect(panel.queued.mock.calls.map(([, , ids, context]) => [ids.length, context?.attachmentsLeftOut])).toEqual([[2, undefined], [1, true]]);
+  expect(panel.host.querySelector('[role="alert"]')).toBeNull();
+  expect(panel.host.querySelector('.hub-attachment')).toBeNull();
+});
+
+it('does not send again when the delivery is unknown', async () => {
+  const panel = await mountPanel(async name => staged(name), async () => { throw new Error('Delivery unknown'); });
+  await panel.press('Send message');
+  await vi.waitFor(() => expect(panel.host.textContent).toContain('Delivery unknown'));
+  expect(panel.queued).toHaveBeenCalledTimes(1);
+  expect(panel.uploaded).toHaveLength(2);
+});
+
+it('says that the message was not sent when the chat closes while expired copies upload again', async () => {
+  const gate = Promise.withResolvers<void>();
+  let uploads = 0;
+  const panel = await mountPanel(async name => {
+    uploads++;
+    if (uploads > 2) await gate.promise;
+    return staged(name);
+  }, async () => { throw expired; });
+  await panel.press('Send message');
+  await vi.waitFor(() => expect(uploads).toBe(3));
+  await act(async () => root?.unmount());
+  await act(async () => { gate.resolve(); });
+  await vi.waitFor(() => expect(panel.toast).toHaveBeenCalledWith({ tone: 'warning', title: STOPPED }));
+  expect(panel.queued).toHaveBeenCalledTimes(1);
 });
 
 it('stops a running reply while files upload', async () => {

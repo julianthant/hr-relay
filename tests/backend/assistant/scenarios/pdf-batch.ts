@@ -36,9 +36,15 @@ function asksForOnbase(observation: Observation) {
   assert.equal(observation.proposalStarts, 0);
 }
 
+function asksForPdfs(observation: Observation) {
+  assert.deepEqual(parts(observation), [{ kind: "text", runs: [{ kind: "plain", text: "Attach the PDFs to start Emergency Contact." }] }]);
+  assert.equal(observation.proposalStarts, 0);
+  assert.equal(observation.sessionStarts, 0);
+  assert.doesNotMatch(JSON.stringify(observation.requests), /"input_file"/u);
+}
+
 const lookup = { tool: "propose_workflow_start", args: { workflow: "person-lookup", entries: ["[[E1.g1]]"], dryRun: false } };
 
-// GitHub Actions request sizes plus 10%, rounded up.
 export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   name: "A ten-PDF Emergency Contact batch starts once and an eleventh attachment is refused at send",
   budget: { largestRequest: 4894, total: 9645 },
@@ -210,5 +216,21 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
       assert.deepEqual(parts(observation), [{ kind: "text", runs: [{ kind: "plain", text: "Emergency Contact accepts PDF attachments only." }] }]);
       assert.equal(observation.proposalStarts, 0);
     },
+  }],
+}, {
+  name: "A message that lost its PDF never falls back to an earlier PDF, also with Full access",
+  budget: { largestRequest: 1800, total: 5400 },
+  pdfRoster: "saved",
+  turns: [{
+    message: "Keep this form for later.", uploads: [first], provider: ["I see the PDF."],
+    check(observation) {
+      assert.equal(observation.proposalStarts, 0);
+      assert.match(JSON.stringify(observation.requests), /"input_file"/u);
+    },
+  }, {
+    message: "File this as Emergency Contact. Skip OnBase.", attachmentsLeftOut: true, repeatSend: true, approvalMode: "full-access", fullAccess: true,
+    provider: [start(1)], check: asksForPdfs,
+  }, {
+    message: "File this as Emergency Contact. Skip OnBase.", approvalMode: "full-access", provider: [start(1)], check: asksForPdfs,
   }],
 }];
