@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { RunIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
+import { ParkedWriteAuditMismatchError } from "../../../rules/write-safety/parked-resolution.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { CatalogedError } from "../../../models/failures/cataloged-error.js";
 import { bindErrorOrigin } from "../../../models/failures/error-origins.js";
@@ -164,8 +165,15 @@ export class CredentialContextRequiredError extends CatalogedError<"CREDENTIAL_C
 }
 
 const storedRunFailures = new WeakMap<Error, { runId: string; workflow?: string }>();
+const unreadableWriteRuns = new WeakMap<Error, string>();
+const FailedReadBackAuditSchema = z.object({ request: z.object({ type: z.literal("fail-read-back"), target: z.object({ runId: RunIdSchema }) }) });
 
 export function markStoredRunFailure(error: Error, table: string, row: Record<string, unknown>): Error {
+  if (table === "command_audits" && error.cause instanceof ParkedWriteAuditMismatchError && typeof row.payload_json === "string") {
+    const audit = FailedReadBackAuditSchema.safeParse(JSON.parse(row.payload_json));
+    if (audit.success) unreadableWriteRuns.set(error, audit.data.request.target.runId);
+    return error;
+  }
   const runId = RunIdSchema.safeParse(table === "runs" ? row.id : row.run_id);
   const workflow = WorkflowIdSchema.safeParse(row.workflow);
   if (runId.success) storedRunFailures.set(error, { runId: runId.data, ...(workflow.success ? { workflow: workflow.data } : {}) });
@@ -179,6 +187,19 @@ function resolveStoredRunWorkflow(detail: { runId: string; workflow?: string }, 
   } catch {
     return detail;
   }
+}
+
+export function unreadableWriteRun(error: unknown): string | undefined {
+  const pending = new Set<unknown>([error]);
+  for (const cause of pending) {
+    if (!(cause instanceof Error)) continue;
+    const runId = unreadableWriteRuns.get(cause);
+    if (runId !== undefined) return runId;
+    pending.add(cause.cause);
+    if (!(cause instanceof AggregateError)) continue;
+    for (const member of cause.errors as readonly unknown[]) pending.add(member);
+  }
+  return undefined;
 }
 
 export function storedRunFailure(error: unknown, workflowOf?: (runId: string) => string | undefined) {

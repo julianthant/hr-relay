@@ -1,6 +1,7 @@
 import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
 import { readyPeopleSentence } from "../../../models/failures/error-catalog-profile.js";
 import type { PublicProfileState } from "../../../models/profiles/public-profile.js";
+import { unreadableSaveMessage } from "../../../models/runtime/dashboard-control.js";
 
 export const REOPEN_RELAY = "Quit Relay completely, then reopen it.";
 
@@ -38,6 +39,9 @@ export function startupFailureSentence(profile: PublicProfileState | undefined, 
   }
   if (profile?.state === "signed-out" && !profile.logoutIncomplete) {
     return startupProblem("PROFILE_AUTHORITY_UNAVAILABLE");
+  }
+  if ((profile?.state === "error" || profile?.state === "refused") && profile.unreadableWriteRunId !== undefined) {
+    return unreadableSaveMessage("open the workspace", profile.unreadableWriteRunId);
   }
   if (profile?.state === "error") return startupProblem(profile.code);
   if (refusal === undefined) return undefined;

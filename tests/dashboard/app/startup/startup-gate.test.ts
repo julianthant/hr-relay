@@ -114,6 +114,18 @@ it.each([
   } finally { await app.stop(); }
 });
 
+it.each([
+  { state: "refused", code: "STORAGE_AUTOMATIC_REPAIR_REFUSED" },
+  { state: "error", code: "PROFILE_RUNTIME_START_FAILED" },
+])("names the run whose damaged record stops the start for $code", async reply => {
+  const runId = "00000000-0000-4000-8000-000000000001";
+  const app = await start({ "/api/v1/profile/state": () => Response.json({ ...reply, unreadableWriteRunId: runId }) });
+  try {
+    assert.equal(app.host.querySelector('[role="alert"] [data-start-failure-cause]')?.textContent,
+      `Could not open the workspace: the Mark as failed record for run ${runId} is damaged.`);
+  } finally { await app.stop(); }
+});
+
 it("shows the existing failure state, not an endless loader, when the session read fails", async () => {
   const app = await start({ "/api/v1/profile/state": () => { throw new TypeError("synthetic read failure"); } });
   try {

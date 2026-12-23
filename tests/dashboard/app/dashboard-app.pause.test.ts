@@ -6,7 +6,7 @@ import { it } from "vitest";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
-import { ApplicationLifecycleSchema } from "../../../src/models/dashboard/application-lifecycle.js";
+import { ApplicationLifecycleSchema, QuitCheckSchema, type QuitCheck } from "../../../src/models/dashboard/application-lifecycle.js";
 import { CommandRequestSchema, CommandResultSchema, type CommandRequest, type CommandResult } from "../../../src/rules/commands/commands.js";
 import { MOCK_WORKFLOW_COMPOSITION } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
 import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
@@ -18,7 +18,7 @@ Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} di
 
 const PAUSED_AT = "2026-08-03T00:00:00.000Z";
 
-async function mount(pause: "running" | "pause-pending" | "paused" = "running", day: typeof FIXTURE_DAY_WIRE = FIXTURE_DAY_WIRE) {
+async function mount(pause: "running" | "pause-pending" | "paused" = "running", day: typeof FIXTURE_DAY_WIRE = FIXTURE_DAY_WIRE, check?: QuitCheck) {
   const { app } = createFixtureBff();
   const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
   let lifecycle = ApplicationLifecycleSchema.parse({ runtimeGeneration: 17, state: "ready", pause, update: "installer-unavailable",
@@ -27,7 +27,7 @@ async function mount(pause: "running" | "pause-pending" | "paused" = "running", 
         pause: { origin: "operator", state: "paused", requestedAt: PAUSED_AT, pausedAt: PAUSED_AT, commandId: "00000000-0000-4000-8000-0000000000aa" } }) });
   const reply = Promise.withResolvers<CommandResult>();
   const sent: CommandRequest[] = [];
-  const client = { ...transport, applicationLifecycle: async () => lifecycle,
+  const client = { ...transport, applicationLifecycle: async () => lifecycle, quitCheck: async () => check ?? lifecycle,
     subscribeDay(input: Parameters<typeof transport.subscribeDay>[0]) {
       input.onDay(day); input.onState({ state: "live" }); return { select() {}, close() {} };
     },
@@ -121,5 +121,18 @@ it("quit stays disabled while a pause is pending", async () => {
   try {
     await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "q", metaKey: true, cancelable: true })));
     assert.equal(f.button("Quit").disabled, true);
+  } finally { await f.close(); }
+});
+
+it("quit names the run whose Mark as failed record is damaged and sends nothing", async () => {
+  const runId = "00000000-0000-4000-8000-000000000099";
+  const f = await mount("running", FIXTURE_DAY_WIRE, QuitCheckSchema.parse({ unreadableWriteRunId: runId }));
+  try {
+    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "q", metaKey: true, cancelable: true })));
+    assert.equal(document.querySelector('[role="dialog"] [role="alert"]')?.textContent,
+      `Could not quit: the Mark as failed record for run ${runId} is damaged.`);
+    assert.equal(f.button("Quit").disabled, true);
+    await act(async () => f.button("Quit").click());
+    assert.equal(f.sent.length, 0);
   } finally { await f.close(); }
 });

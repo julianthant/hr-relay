@@ -18,6 +18,7 @@ import { requireRuntimeAdmission } from "../../../storage/admission/admission-id
 import { PROFILE_ONBOARDING_BROWSER_DIRECTORY } from "../../../storage/browser-root-contract.js";
 import { createBrowserRoots } from "../../../storage/browser-roots.js";
 import { ensureChildDirectory } from "../../../storage/configuration/credential-safe-file.js";
+import { unreadableWriteRun } from "../../../storage/sqlite/authority-errors.js";
 import { failureStatus } from "../../../transports/http/routes/failure-status.js";
 import { probePrimaryDisplay } from "../../host/primary-display.js";
 import { runtimeBranch } from "../../config/launch-workspace.js";
@@ -115,10 +116,12 @@ function profileFailures({ machine, clock, repoRoot }: Environment) {
       appendEmergencyFault({ stateRoot: machine.stateRoot, build: appVersion, code: cause.code, cause,
         area: "profile-request", reason: cause.token ?? "profile-request-cause", now: clock.now() });
     }
+    const unreadableWriteRunId = custodyUnproved ? undefined : unreadableWriteRun(error);
     if (error instanceof ProfileSessionRefusedError) return { status: 409 as const,
-      body: PublicProfileStateSchema.parse({ state: "refused", code: error.code, busyCounts: error.busyCounts }) };
+      body: PublicProfileStateSchema.parse({ state: "refused", code: error.code, busyCounts: error.busyCounts,
+        unreadableWriteRunId: error.unreadableWriteRunId ?? unreadableWriteRunId }) };
     const busyCounts = error instanceof RuntimeCustodyUncertainError && error.cause instanceof ProfileSessionRefusedError ? error.cause.busyCounts : undefined;
-    return { status: mapped.status, body: PublicProfileStateSchema.parse({ state: "error",
+    return { status: mapped.status, body: PublicProfileStateSchema.parse({ state: "error", unreadableWriteRunId,
       code: custodyUnproved ? "RUNTIME_CUSTODY_UNCERTAIN" : mapped.body.code, busyCounts }) };
   };
   return { debugEvents, retainedCustodyFailures, publicFailure, appVersion };

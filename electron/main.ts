@@ -166,7 +166,7 @@ function stopTrial(): void {
   else if (!stopping) stopBackend(backend);
 }
 
-async function activeRuns(): Promise<number | undefined> {
+async function activeRuns(): Promise<number | string | undefined> {
   if (sessionCredential === undefined) return undefined;
   return await countActiveRuns(window, origin, sessionCredential);
 }

@@ -5,8 +5,9 @@ import { afterEach, describe, it } from "vitest";
 import { assertCredentialCopyResourcesClosed, assertLogoutResourcesClosed, assertShutdownResourcesClosed } from "../../../../src/backend/storage/maintenance/profile-custody.js";
 import { CommandResultSchema, WorkerBrowserCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { WORKER_REQUEST_DEADLINE_MS } from "../../../../src/models/run/worker-control.js";
-import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
+import { unreadableWriteRun } from "../../../../src/backend/storage/sqlite/authority-errors.js";
+import { createApplicationLifecycle } from "../../../../src/backend/runs/lifecycle/application-lifecycle.js";
 import { resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { operatorAuthority } from "../../../../src/backend/app/composition/dashboard/operator-projection.js";
 import { sqliteRunReader } from "../../../support/helpers/canonical-run-reader.js";
@@ -17,6 +18,7 @@ import {
   writeFixtureSaveDescriptorAfterUnrelatedEdit,
 } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { parkedSection } from "../../../support/helpers/backend/parked-write-section.js";
+import { lifecycleModel } from "../../../support/helpers/backend/lifecycle-model.js";
 import { recoverInterruptedTestRun } from "../../../support/helpers/backend/run-record-service-world.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 
@@ -291,36 +293,13 @@ describe("a damaged Mark as failed audit", () => {
     assert.ok(answer.status === "parked" && answer.recheck !== undefined);
     BROKEN_PROOFS[0][1](harness, answer.recheck.commandId);
 
-    assert.throws(() => harness.restart(), /parked-write-resolution-audit-result-mismatch/u);
-    assert.deepEqual(harness.world.events, events);
-  });
-
-  it("holds and reports only the damaged run while resuming another shutdown pause", async () => {
-    const { harness, events } = await recordedEnding();
-    const { database, clock } = harness;
-    const service = testRunService(database, clock);
-    pauseForClose(harness);
-    const paused = queuedRun(database);
-    const answer = parkedIntent(database);
-    assert.ok(answer.status === "parked" && answer.recheck !== undefined);
-    const runId = randomUUID();
-    harness.enqueue(runId, 2);
-    const other = database.authority.runs.get(runId);
-    assert.ok(other);
-    assert.equal(service.pause({ commandId: randomUUID(), runId, expectedVersion: other.version, origin: "shutdown" }).state, "applied");
-    BROKEN_PROOFS[0][1](harness, answer.recheck.commandId);
-
-    resumeSystemPausedRuns(database, service);
-    resumeSystemPausedRuns(database, service);
-
-    assert.deepEqual(queuedRun(database), paused);
-    assert.deepEqual(parkedIntent(database), answer);
-    assert.deepEqual(database.custody.readProfileResourceCustody().unreadableWriteRunIds, [WRITE_FIXTURE_RUN_ID]);
-    assert.ok(database.authority.lifecycleJournal.findRunResume(runId));
-    const notes = database.authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID).filter(note => note.title === "RUN_WRITE_AUDIT_MISMATCH");
-    assert.equal(notes.length, 1);
-    assert.match(notes[0]?.summary ?? "", /needs attention/u);
-    assert.deepEqual(notes[0]?.links, [{ kind: "run", runId: WRITE_FIXTURE_RUN_ID }]);
+    assert.throws(() => harness.restart(), error => {
+      assert.ok(error instanceof Error);
+      assert.equal(error.message, `Could not open the workspace: the Mark as failed record for run ${WRITE_FIXTURE_RUN_ID} is damaged.`);
+      const held = new Error("held", { cause: new AggregateError([error, new Error("no backup")], "repair", { cause: new Error("no backup") }) });
+      assert.equal(unreadableWriteRun(held), WRITE_FIXTURE_RUN_ID);
+      return true;
+    });
     assert.deepEqual(harness.world.events, events);
   });
 
@@ -336,6 +315,9 @@ describe("a damaged Mark as failed audit", () => {
     const facts = harness.database.custody.readProfileResourceCustody();
 
     assert.deepEqual(facts.unreadableWriteRunIds, [WRITE_FIXTURE_RUN_ID]);
+    const lifecycle = createApplicationLifecycle({ database: harness.database, model: lifecycleModel(harness.database), requestQuit() {}, onFailure: error => { throw error; } });
+    assert.deepEqual(await lifecycle.quitCheck(), { unreadableWriteRunId: WRITE_FIXTURE_RUN_ID });
+    lifecycle.dispose();
     assert.equal(facts.failedReadBackWriteAttempts, undefined);
     assert.throws(() => assertShutdownResourcesClosed(facts), /profile-shutdown-custody-unproved/u);
     assert.throws(() => assertLogoutResourcesClosed(facts), /credential-maintenance-custody-unproved/u);

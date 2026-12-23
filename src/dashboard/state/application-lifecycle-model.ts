@@ -41,5 +41,6 @@ export function useApplicationLifecycle(client: DashboardClient, authority: obje
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [refresh]);
-  return { resource: result?.request === request ? result.value : LOADING, refresh };
+  const readQuit = useCallback(() => client.quitCheck(), [client]);
+  return { resource: result?.request === request ? result.value : LOADING, refresh, readQuit };
 }

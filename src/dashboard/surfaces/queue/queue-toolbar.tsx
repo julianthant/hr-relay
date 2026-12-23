@@ -108,8 +108,18 @@ export function BulkCommandFeedback({ bulkOutcome, reviewing: open, onReviewed, 
   </>;
 }
 
-export function QuitDialog({ requested, canQuit, onDismiss, onQuit }: { requested: boolean; canQuit: boolean; onDismiss: () => void; onQuit: () => void }) {
-  return <Dialog open={requested} onOpenChange={open => { if (!open) onDismiss(); }}><DialogContent size="sm" title="Quit Relay?" description={QUIT_EFFECT} onCloseAutoFocus={event => { event.preventDefault(); document.getElementById("dashboard-main-region")?.focus(); }}>
-    <DialogFooter><Button variant="secondary" autoFocus onClick={onDismiss}>Keep working</Button><Button disabled={!canQuit} onClick={() => { onDismiss(); onQuit(); }}>Quit</Button></DialogFooter>
+export function QuitDialog({ requested, canQuit, onDismiss, onQuit, problem }: {
+  requested: boolean; canQuit: boolean; onDismiss: () => void; onQuit: () => void; problem?: string | undefined;
+}) {
+  return <Dialog open={requested} onOpenChange={open => { if (!open) onDismiss(); }}><DialogContent size="sm" title="Quit Relay?" description={problem === undefined ? QUIT_EFFECT : undefined}
+    onCloseAutoFocus={event => {
+      event.preventDefault();
+      document.getElementById("dashboard-main-region")?.focus();
+    }}>
+    {problem !== undefined && <DialogBody><FailureNotice sentence={problem} /></DialogBody>}
+    <DialogFooter><Button variant="secondary" autoFocus onClick={onDismiss}>Keep working</Button><Button disabled={!canQuit} onClick={() => {
+      onDismiss();
+      onQuit();
+    }}>Quit</Button></DialogFooter>
   </DialogContent></Dialog>;
 }

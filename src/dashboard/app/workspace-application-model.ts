@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
+import type { QuitCheck } from "../../models/dashboard/application-lifecycle.js";
+import { unreadableSaveMessage } from "../../models/runtime/dashboard-control.js";
 import { parseCommand } from "../../rules/commands/parse-command.js";
 import type { useApplicationLifecycle } from "../state/application-lifecycle-model.js";
+import { observeAsyncResource, type AsyncResource } from "../state/async-resource.js";
 import type { CommandExecutionScope, RetainedCommandAttempt } from "./commands/command-executor.js";
 import { attemptUnresolved } from "./commands/command-outcome.js";
 import type { WorkspaceScope } from "./workspace-command-scope-model.js";
@@ -19,6 +22,11 @@ function quitHeld(attempt: RetainedCommandAttempt): boolean {
 
 export function useWorkspaceApplication(lifecycle: ReturnType<typeof useApplicationLifecycle>, { executor, scope }: WorkspaceScope, execute: WorkspaceCommands["execute"], clock: WorkspaceDay["clock"]) {
   const [quitRequested, setQuitRequested] = useState(false);
+  const [check, setCheck] = useState<AsyncResource<QuitCheck>>();
+  const { readQuit } = lifecycle;
+  const unreadable = check?.state === "loaded" && "unreadableWriteRunId" in check.value ? check.value.unreadableWriteRunId : undefined;
+  const quitProblem = unreadable !== undefined ? unreadableSaveMessage("quit", unreadable)
+    : check?.state === "failed" ? "Could not check the saves." : undefined;
   const application = lifecycle.resource.state === "loaded" ? lifecycle.resource.value : undefined;
   const attempts = executor.retainedAttempts().filter(attempt => changesApplication(attempt, scope));
   const quitting = attempts.some(quitHeld) || application?.state === "quitting";
@@ -27,13 +35,17 @@ export function useWorkspaceApplication(lifecycle: ReturnType<typeof useApplicat
     const requestQuit = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "q") {
         event.preventDefault();
-        if (idle) setQuitRequested(true);
+        if (!idle) return;
+        setCheck(undefined);
+        setQuitRequested(true);
+        observeAsyncResource(readQuit, setCheck);
       }
     };
     window.addEventListener("keydown", requestQuit);
     return () => window.removeEventListener("keydown", requestQuit);
-  }, [idle]);
-  const quittable = idle && application?.state === "ready" && application.quitUnavailable !== true ? application : undefined;
+  }, [idle, readQuit]);
+  const quittable = idle && check?.state === "loaded" && quitProblem === undefined && application?.state === "ready"
+    && application.quitUnavailable !== true ? application : undefined;
   const quit = (): void => {
     if (quittable === undefined) return;
     const envelope = { commandId: crypto.randomUUID(), requestedAt: clock.now(), requestedBy: scope.actorId, source: "dashboard" };
@@ -41,6 +53,6 @@ export function useWorkspaceApplication(lifecycle: ReturnType<typeof useApplicat
     void execute(parseCommand({ ...envelope, family: "application", type: "pause-all-and-quit",
       target: { runtimeGeneration: quittable.runtimeGeneration }, payload: { targets, confirmed: true } }), "Quit requested").then(lifecycle.refresh);
   };
-  return { quitting, quitRequested, canQuit: quittable !== undefined && quittable.pause !== "pause-pending", quit, dismissQuit: () => setQuitRequested(false),
+  return { quitting, quitRequested, quitProblem, canQuit: quittable !== undefined && quittable.pause !== "pause-pending", quit, dismissQuit: () => setQuitRequested(false),
     lifecycleFailed: lifecycle.resource.state === "failed", runsActive: (application?.targets.length ?? 0) > 0 };
 }

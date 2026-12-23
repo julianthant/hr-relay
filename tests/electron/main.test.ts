@@ -196,8 +196,24 @@ it.each([
   fetch.mockResolvedValue({ ok: true, json: async () => ({ targets }) });
   app.emit("window-all-closed");
   await vi.waitFor(() => { expect(child.send).toHaveBeenCalledOnce(); });
-  expect(fetch).toHaveBeenCalledWith(origin + "/api/v1/application-lifecycle", { headers: { "x-relay-session": "fixture-session" } });
+  expect(fetch).toHaveBeenCalledWith(origin + "/api/v1/application-lifecycle?quit=1", { headers: { "x-relay-session": "fixture-session" } });
   if (detail === undefined) expect(question).not.toHaveBeenCalled();
   else expect(question).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ detail }));
+  child.emit("exit", 1, null);
+});
+
+it("refuses to quit and names the run whose Mark as failed record is damaged", async () => {
+  const { app, child, question, fetch, onSendHeaders } = await shell();
+  const runId = "00000000-0000-4000-8000-000000000001";
+  child.stdout.write("dashboard BFF listening on 127.0.0.1:3938\n");
+  child.emit("message", { type: "hrauto-dashboard-ready" });
+  onSendHeaders.mock.calls[0][0]({ url: "http://127.0.0.1:3938", requestHeaders: { "X-Relay-Session": "fixture-session" } });
+  fetch.mockResolvedValue({ ok: true, json: async () => ({ targets: [], unreadableWriteRunId: runId }) });
+  app.emit("window-all-closed");
+  await vi.waitFor(() => { expect(question).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({
+    type: "warning", message: `Could not quit: the Mark as failed record for run ${runId} is damaged.`,
+  })); });
+  expect(child.send).not.toHaveBeenCalled();
+  expect(app.exit).not.toHaveBeenCalled();
   child.emit("exit", 1, null);
 });

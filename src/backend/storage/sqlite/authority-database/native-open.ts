@@ -13,8 +13,9 @@ import { privatePathRejects } from "../../private-path.js";
 import { retainAuthoritySourceClosure } from "../../source-closure.js";
 import { changeLogBaseline } from "../authority-change-admission.js";
 import { CHANGE_LOG_SCHEMA_VERSION } from "../authority-change-log.js";
+import { unreadableSaveMessage } from "../../../../models/runtime/dashboard-control.js";
 import { AuthorityDatabaseOptionsSchema, configureWritableConnection, errorMessage, existingDatabaseLocation, readIntPragma } from "../authority-connection.js";
-import { AuthorityFormatUnsupportedError, AuthoritySchemaVersionError } from "../authority-errors.js";
+import { AuthorityFormatUnsupportedError, AuthoritySchemaVersionError, unreadableWriteRun } from "../authority-errors.js";
 import { assertReadLaneDatabase, checkInspectionPragmas, inspectOpenDatabase } from "../authority-inspection.js";
 import { auditMigrationTableCoverage } from "../migrations.js";
 import { requireDatabaseSourcePath } from "../recovery-admission.js";
@@ -214,6 +215,8 @@ function closeAfter({ database, admission }: NativeHandle, error: unknown): void
 function closeRefusedOpen(handle: NativeHandle, error: unknown): never {
   closeAfter(handle, error);
   if (error instanceof AuthoritySchemaVersionError || error instanceof AuthorityFormatUnsupportedError) throw error;
+  const runId = unreadableWriteRun(error);
+  if (runId !== undefined) throw new Error(unreadableSaveMessage("open the workspace", runId), { cause: error });
   throw new Error(`failed to open authority database ${handle.options.path}: ${errorMessage(error)}`, { cause: error });
 }
 
