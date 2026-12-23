@@ -139,3 +139,33 @@ it("accepts shutdown custody for a save proved absent only for its exact ended o
     assert.throws(() => assertShutdownResourcesClosed({ ...facts, ...overrides }), /profile-shutdown-custody-unproved/u, condition);
   }
 });
+
+it("accepts shutdown custody for a recorded ending only on its exact paused run", () => {
+  const intent = WriteIntentRecordSchema.parse({ ...WRITE_INTENT_ATTEMPTING, status: "parked", parkedCode: "unknown", message: "Synthetic lost answer",
+    authorityReason: deriveWriteAuthorityReason("post-click-verifier-unknown", "probe", "Synthetic lost answer"),
+    recheck: { nodeId: "termination", commandId: UUID_1, auditId: UUID_6, expectedRunVersion: 1, requestedAt: NOW } });
+  assert.ok(intent.status === "parked");
+  const { recheck: _recheck, ...unanswered } = intent;
+  const envelope = { ...queued.envelope, workflow: intent.workflowId, itemId: intent.itemId, runId: intent.runId, attempt: intent.runAttempt };
+  const owner = (fields: object) => RunRecordSchema.parse({ ...paused, envelope: { ...envelope, ...fields } });
+  const facts = { ...empty, runs: [owner({})], writeIntents: [intent], recordedEndingWriteAttempts: [intent.currentAttemptId] };
+  assert.doesNotThrow(() => assertShutdownResourcesClosed(facts));
+  assert.throws(() => assertCredentialCopyResourcesClosed(facts), /credential-maintenance-custody-unproved/u);
+  assert.throws(() => assertLogoutResourcesClosed(facts), /credential-maintenance-custody-unproved/u);
+
+  for (const [condition, overrides] of Object.entries({
+    "missing proof": { recordedEndingWriteAttempts: [] },
+    "proof of a different attempt": { recordedEndingWriteAttempts: [WriteAttemptIdSchema.parse(UUID_6)] },
+    "proof of the other kind": { recordedEndingWriteAttempts: [], failedReadBackWriteAttempts: [intent.currentAttemptId] },
+    "queued run": { runs: [RunRecordSchema.parse({ ...queued, envelope })] },
+    "missing run": { runs: [] },
+    "different run ID": { runs: [owner({ runId: UUID_6 })] },
+    "different workflow": { runs: [owner({ workflow: "other-workflow" })] },
+    "different item": { runs: [owner({ itemId: UUID_6 })] },
+    "different run attempt": { runs: [owner({ attempt: intent.runAttempt + 1 })] },
+    "unanswered save": { writeIntents: [WriteIntentRecordSchema.parse(unanswered)] },
+    "submitting save": { writeIntents: [WriteIntentRecordSchema.parse(WRITE_INTENT_ATTEMPTING)] },
+  })) {
+    assert.throws(() => assertShutdownResourcesClosed({ ...facts, ...overrides }), /profile-shutdown-custody-unproved/u, condition);
+  }
+});

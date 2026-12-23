@@ -529,7 +529,8 @@ pause on every nonterminal run except parked UNKNOWN writes. Active callbacks, i
 submit, settle before claim release and worker drainage. Queued, gate and delegation holds retain
 their exact state. Shutdown closure proves stopped resources and unchanged browser and credential
 membership while retaining paused runs and their exact parked write intents. A run ended by Mark as failed
-keeps its parked intent, and the proof accepts it only with the recorded command. An ended run can also keep a
+keeps its parked intent, and the proof accepts it only with the recorded command. A paused run whose
+[Mark as failed ending](write-safety.md#41-parked-write-resolution) is recorded but not complete is accepted with the same proof its next claim requires. An ended run can also keep a
 save proved absent, and the proof accepts it only with the [stored evidence](write-safety.md#4-crash-recovery-and-unknown-refusal). A failed profile
 activation closes the same way. Credential-copy closure requires settled writes and terminal runs;
 logout closure requires settled writes and accepts paused runs. Settings saves cannot advance
