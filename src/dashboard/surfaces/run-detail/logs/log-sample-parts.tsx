@@ -1,7 +1,7 @@
-import { ArrowLeft, Info, RotateCcw } from "lucide-react";
+import type { ReactNode } from "react";
+import { ArrowLeft, CircleAlert, Info, RotateCcw } from "lucide-react";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/projection.js";
-import { Badge, DelayedSpinner, FailureNotice, IconButton, Notice, Tooltip } from "../../../ds/ui.js";
-import { dsFocus } from "../../../ds/theme/tokens.js";
+import { Banner, FailureNotice, IconButton, Notice } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
 import { formatDuration } from "../../../lib/date-format.js";
 import { useServedView } from "../../../state/served-clock.js";
@@ -14,11 +14,9 @@ import { CommandNote } from "./log-decision.js";
 import type { LogDecisionCommand } from "./log-feed-model.js";
 import { FilingAttemptLinks, MemberRunControls } from "./log-member-controls.js";
 import type { LogSelection } from "./log-selection-model.js";
-import type { RunCommands, RunDetail, RunResource } from "./log-sample-model.js";
+import type { AnswerMark, RunCommands, RunDetail, RunResource } from "./log-sample-model.js";
 
 type Row = LogSelection["row"];
-
-const PARENT_TEXT_YIELDS = "group-[:not([data-measuring]):has([data-refresh-failed])]/head:hidden";
 
 type RetryControls = Readonly<{
   action?: Readonly<{ label: string }>;
@@ -43,27 +41,25 @@ export function RunToolbar({ runId, parentRun, onOpenLinked, filingAttempts }: {
   return <>{parentRun !== null && onOpenLinked !== undefined && <LogActionButton variant="ghost" label={`Back to ${parentRun.title}`}
     aria-label={`Back to ${parentRun.title}`} title={`Back to ${parentRun.title}`}
     className="max-w-48" icon={<ArrowLeft aria-hidden className="size-4 shrink-0" />}
-    text={<span className={cn("min-w-0 truncate", PARENT_TEXT_YIELDS)}>{parentRun.title}</span>} onClick={() => onOpenLinked(parentRun)} />}
+    text={<span className="min-w-0 truncate">{parentRun.title}</span>} onClick={() => onOpenLinked(parentRun)} />}
     {filingAttempts !== undefined && <FilingAttemptLinks history={filingAttempts} runId={runId} />}</>;
 }
 
-export function RunMarks({ answerUnseen = false, state, evidence }: { answerUnseen?: boolean; state: RunResource["state"]; evidence: readonly string[] | undefined }) {
-  const missing = evidence?.join(" · ");
-  return <>
-    {missing && <Tooltip side="bottom" content={missing}>
-      <span tabIndex={0} className={cn("inline-flex size-6 shrink-0 items-center justify-center rounded text-ui-muted", dsFocus)}><Info aria-hidden className="size-3.5" /><span className="sr-only">{missing}</span></span>
-    </Tooltip>}
-    {answerUnseen && <Badge tone="warning">Not confirmed</Badge>}
-    {evidence !== undefined && <span data-logs-stale className="inline-flex min-w-4 shrink-0 items-center justify-center">
-      {state === "loading" && <DelayedSpinner />}
-      {state === "failed" && <span data-refresh-failed><FailureNotice sentence="Couldn't refresh logs" className="whitespace-nowrap text-ui-secondary" /></span>}
-    </span>}
-  </>;
+function RunFact({ icon, className, children }: { icon: ReactNode; className?: string; children: ReactNode }) {
+  return <span className={cn("flex min-w-0 items-center gap-2 text-[13px] leading-6 text-ui-secondary [&>svg]:size-3.5 [&>svg]:shrink-0", className)}>{icon}{children}</span>;
 }
 
-export function RunNote({ command }: { command?: LogDecisionCommand }) {
-  if (command === undefined || command.state === "refused") return null;
-  return <CommandNote command={command} className={command.state === "settled" ? "sr-only" : "mt-0.5 text-ui-secondary"} />;
+export function RunNotices({ setupProblem, refreshFailed = false, evidence = [], answerMark, command }: {
+  setupProblem?: string; refreshFailed?: boolean; evidence?: readonly string[]; answerMark?: AnswerMark; command?: LogDecisionCommand;
+}) {
+  const answer = command === undefined || command.state === "refused" ? undefined : command;
+  return <div data-run-notices className="flex flex-wrap items-center gap-x-4 empty:hidden">
+    {setupProblem !== undefined && <Banner tone="warning" title={setupProblem} className="basis-full" />}
+    {answer && <CommandNote command={answer} className={answer.state === "settled" ? "sr-only" : "basis-full text-ui-secondary"} />}
+    {refreshFailed && <FailureNotice sentence="Couldn't refresh logs" className="text-ui-secondary" />}
+    {evidence.length > 0 && <RunFact icon={<Info aria-hidden className="text-ui-muted" />}>{evidence.join(" · ")}</RunFact>}
+    {answerMark && <RunFact icon={<CircleAlert aria-hidden className="text-[color:var(--ds-status-waiting-fg)]" />} className={answerMark === "in-view" ? "invisible" : undefined}>Not confirmed</RunFact>}
+  </div>;
 }
 
 export function RunActionControls({ selection, onAction, filingAttempts, detail, retry }: {

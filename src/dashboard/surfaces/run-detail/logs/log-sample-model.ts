@@ -105,12 +105,27 @@ function placeCommand(steps: readonly LogStep[], entryId: string | undefined, co
   return placed ? { steps: marked, loose: undefined } : { steps, loose: command };
 }
 
+export type AnswerMark = "in-view" | "out-of-view";
+
+function answerMarkOf(command: RunResource["command"], placed: boolean, seen: boolean): AnswerMark | undefined {
+  if (command?.state !== "uncertain" || !placed) return undefined;
+  return seen ? "in-view" : "out-of-view";
+}
+
+export function useFailedRefresh(runId: string, { state, snapshot }: Pick<RunResource, "state" | "snapshot">): boolean {
+  const [failedRun, setFailedRun] = useState<string>();
+  const kept = state === "loading" && failedRun === runId;
+  const next = state === "failed" || kept ? runId : undefined;
+  if (next !== failedRun) setFailedRun(next);
+  return next !== undefined && snapshot !== undefined;
+}
+
 function useWatchedNote() {
   const [seen, setSeen] = useState(false);
   const watch = useCallback((node: HTMLElement | null) => {
     if (node === null) return undefined;
     setSeen(true);
-    const observer = new IntersectionObserver(([entry]) => setSeen(entry.isIntersecting));
+    const observer = new IntersectionObserver(entries => setSeen(entries.at(-1)?.isIntersecting === true));
     observer.observe(node);
     return () => {
       observer.disconnect();
@@ -154,7 +169,7 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
     if (retry !== undefined) void onAction?.(retry, { runId: row.runId, expectedVersion: row.rowRevision });
   }, [retry, onAction, row.runId, row.rowRevision]);
   return {
-    decide, navigationDecision: !writable && rerun !== undefined, steps: shown.steps, looseCommand: shown.loose, answerUnseen: command?.state === "uncertain" && shown.loose === undefined && !seen,
+    decide, navigationDecision: !writable && rerun !== undefined, steps: shown.steps, looseCommand: shown.loose, answerMark: answerMarkOf(command, shown.loose === undefined, seen),
     retry, retryRun, batchRetry, retryEnabled: writable && retryEnabledOf(resource, binding, onAction),
     cancelRun: writable && cancel !== undefined && onAction !== undefined ? () => onAction(withoutConfirm(cancel), target) : undefined,
   };

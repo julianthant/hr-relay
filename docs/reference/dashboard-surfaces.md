@@ -288,8 +288,9 @@ and decision callbacks. The header shows the row’s status, navigation, search 
 More offers log exports and, when available, opens Rerun or Records. Opening either dialog leaves the run unchanged.
 The header also holds member Pause and Stop and Retry. Nothing sits between the timeline strip and the log lines.
 An answer that is pending, unconfirmed or refused says so beside the buttons of its own decision card, with Replay
-exact decision for an unconfirmed one. Without that card, a pending or unconfirmed answer stands in the header and a refusal is a toast.
-A refusal that reloads the question, such as a version conflict, is always a toast.
+exact decision for an unconfirmed one. The header says "Not confirmed" while that card is out of view, and holds a pending or
+unconfirmed answer whose card is gone. Every refusal is also a toast. A check that settles nothing says "Checked. Still unclear."
+A run that cannot start says why under its title.
 Decision cards hold the actions for their steps. Opening a decision never approves it.
 The server sends a refused log panel again, so Logs has no Retry button. When a read fails after a good one,
 the loaded lines stay, decisions are off, and the header says "Couldn't refresh logs" until the next good read.

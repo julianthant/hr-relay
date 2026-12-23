@@ -1,6 +1,5 @@
 import type { Page } from "@playwright/test";
 import { ArrowLeft, Pause, Square } from "lucide-react";
-import type { ReactNode } from "react";
 import type { z } from "zod";
 import { WriteStateSchema } from "../../../../../../src/models/trust/failure.js";
 import { projectFailureDisplay } from "../../../../../../src/models/dashboard/failure-display.js";
@@ -8,13 +7,13 @@ import type { RunDecisionType } from "../../../../../../src/models/dashboard/run
 import { QueueMemberTargetSchema, type QueueStatusSchema } from "../../../../../../src/models/dashboard/projection.js";
 import { ERROR_CATALOG } from "../../../../../../src/models/failures/error-catalog.js";
 import { ErrorCodeSchema, IsoInstantSchema, StableRecordIdSchema } from "../../../../../../src/rules/identity/ids.js";
-import { Banner, Button, FailureNotice, Notice } from "../../../../../../src/dashboard/ds/ui.js";
+import { Button, FailureNotice, Notice } from "../../../../../../src/dashboard/ds/ui.js";
 import { LogActionButton, LogHeaderButton } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-action-button.js";
 import { RunStateChips, StartedByLine } from "../../../../../../src/dashboard/surfaces/run-detail/run-state-chips.js";
 import { LogFeedPadding, LogSkeleton } from "../../../../../../src/dashboard/surfaces/shared/loading/loading.js";
 import { FullDryRunPreview } from "../../../../../../src/dashboard/surfaces/run-detail/logs/full-dry-run-preview.js";
 import type { DryRunPreviewStage } from "../../../../../../src/dashboard/surfaces/run-detail/logs/dry-run-preview-model.js";
-import { RunMarks, RunNote } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-sample-parts.js";
+import { RunNotices } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-sample-parts.js";
 import type { AnsweredKind, LogDecision } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
 import type { LogDecisionCommand, LogEntry, LogScreenshot, LogStep } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import { claimedLogView } from "../../../../../../src/dashboard/surfaces/run-detail/logs/duo-wait-model.js";
@@ -194,17 +193,15 @@ const ENTRY = {
   decision: DECISION["failed-retryable"],
 } satisfies Record<LogEntry["kind"], Story>;
 
-const marks = (state: "loading" | "failed" | "loaded", unavailableEvidence: readonly string[] = []): ReactNode =>
-  <RunMarks state={state} evidence={unavailableEvidence} />;
 const duoWaitView = claimedLogView({ steps: [], timeline: logTimelineSample("empty") }, { time: "09:31:00", duoSystem: "UCPath" });
 const LOGS = {
   loading: { ...panel("Logs still loading", { steps: [], timeline: [], content: <LogFeedPadding><LogSkeleton /></LogFeedPadding> }), slowFetch: { region: READY } },
-  refreshing: panel("Logs refreshing", { steps: readingSteps, timeline: reading, marks: marks("loading") }),
-  "refresh-failed": panel("Logs that could not refresh", { steps: readingSteps, timeline: reading, marks: marks("failed") }),
-  "captures-missing": panel("Logs whose screenshots could not be read", { steps: readingSteps, timeline: reading, marks: marks("loaded", ["Captures unavailable"]) }),
-  "not-starting": panel("A run that cannot start", { steps: separationLogs, timeline: logTimelineSample("empty"), leadingContent: <Banner tone="warning" title="Add your UCPath sign-in in Settings." /> }),
+  refreshing: panel("Logs refreshing", { steps: readingSteps, timeline: reading, refreshing: true }),
+  "refresh-failed": panel("Logs that could not refresh", { steps: readingSteps, timeline: reading, notices: <RunNotices refreshFailed /> }),
+  "captures-missing": panel("Logs whose screenshots could not be read", { steps: readingSteps, timeline: reading, notices: <RunNotices evidence={["Captures unavailable"]} /> }),
+  "not-starting": panel("A run that cannot start", { steps: separationLogs, timeline: logTimelineSample("empty"), notices: <RunNotices setupProblem="Add your UCPath sign-in in Settings." /> }),
   "answer-unclear": panel("Logs of a run whose answer may not have arrived", { steps: readingSteps, timeline: reading,
-    note: <RunNote command={{ state: "uncertain", feedback: "Not confirmed yet.", replay: noop }} /> }),
+    notices: <RunNotices command={{ state: "uncertain", feedback: "Not confirmed yet.", replay: noop }} /> }),
   "load-failed": panel("Logs that could not load", { steps: [], timeline: [], content: <div className="p-[var(--ds-space-section)]"><FailureNotice sentence={ERROR_CATALOG.LOGS_READ_FAILED_TITLE.text} /></div> }),
   unavailable: panel("Logs for a step that is gone", { steps: [], timeline: [], content: <div className="p-[var(--ds-space-section)]"><FailureNotice sentence="This run or step no longer exists." /></div> }),
   empty: panel("A run that has logged nothing yet", { steps: [], timeline: logTimelineSample("empty") }),

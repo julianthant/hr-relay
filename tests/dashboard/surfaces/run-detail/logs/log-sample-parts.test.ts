@@ -1,59 +1,46 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { createElement, type ComponentProps, type ReactNode } from "react";
+import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, it } from "vitest";
 import { TooltipProvider } from "../../../../../src/dashboard/ds/ui.js";
-import { RunMarks, RunNote } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-sample-parts.js";
-import { spokenText } from "../../../../support/helpers/dashboard/spoken-text.js";
+import { RunNotices } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-sample-parts.js";
 
-type Marks = ComponentProps<typeof RunMarks>;
-
-function render(element: ReactNode): HTMLElement {
+function draw(notices: ComponentProps<typeof RunNotices>): HTMLElement {
   const host = document.createElement("div");
-  host.innerHTML = renderToStaticMarkup(createElement(TooltipProvider, null, element));
+  host.innerHTML = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(RunNotices, notices)));
   return host;
 }
 
-const draw = (marks: Partial<Marks>) => render(createElement(RunMarks, { state: "loaded", evidence: [], ...marks }));
-
-describe("RunMarks", () => {
-  it("keeps an empty slot for the refresh mark after a good read", () => {
-    const host = draw({});
-    assert.equal(spokenText(host), "");
-    assert.equal(host.querySelectorAll("[data-logs-stale]").length, 1);
-  });
-
-  it("names the refresh once", () => {
-    assert.equal(spokenText(draw({ state: "loading" })), "Refreshing");
+describe("RunNotices", () => {
+  it("takes no room after a good read", () => {
+    const host = draw({ evidence: [] });
+    assert.equal(host.textContent, "");
+    assert.match(host.firstElementChild?.className ?? "", /\bempty:hidden\b/u);
   });
 
   it("announces a failed refresh while the loaded logs stay", () => {
-    assert.equal(draw({ state: "failed" }).querySelector('[role="alert"]')?.textContent, "Couldn't refresh logs");
+    assert.equal(draw({ refreshFailed: true }).querySelector('[role="alert"]')?.textContent, "Couldn't refresh logs");
   });
 
-  it("leaves a failed first read to the panel body", () => {
-    assert.equal(draw({ state: "failed", evidence: undefined }).innerHTML, "");
+  it("says missing evidence in words, without announcing it again", () => {
+    const host = draw({ evidence: ["Captures unavailable", "Decision details unavailable"] });
+    assert.equal(host.textContent, "Captures unavailable · Decision details unavailable");
+    assert.equal(host.querySelector('[role="alert"], [role="status"]'), null);
   });
 
-  it.each(["loaded", "loading", "failed"] as const)("keeps missing evidence in reach of the keyboard, without an alert, while %s", state => {
-    const mark = draw({ state, evidence: ["Captures unavailable"] }).querySelector('[tabindex="0"]');
-    assert.equal(mark?.textContent, "Captures unavailable");
-    assert.equal(mark?.closest('[role="alert"], [role="status"]') === null, true);
+  it.each([["out-of-view", false], ["in-view", true]] as const)("keeps the line of an unconfirmed answer whose question is %s", (answerMark, hidden) => {
+    const mark = draw({ answerMark }).firstElementChild?.firstElementChild;
+    assert.equal(mark?.textContent, "Not confirmed");
+    assert.equal(mark?.classList.contains("invisible"), hidden);
   });
 
-  it("marks an unconfirmed answer whose question is out of view", () => {
-    assert.equal(draw({ answerUnseen: true }).textContent, "Not confirmed");
-  });
-});
-
-describe("RunNote", () => {
   it("offers the replay of an unconfirmed answer whose question is gone", () => {
-    const host = render(createElement(RunNote, { command: { state: "uncertain", feedback: "Not confirmed yet.", replay: () => undefined } }));
+    const host = draw({ command: { state: "uncertain", feedback: "Not confirmed yet.", replay: () => undefined } });
     assert.equal(host.querySelector('[role="status"]')?.textContent, "Not confirmed yet.Replay exact decision");
   });
 
   it("leaves a refusal whose question is gone to its toast", () => {
-    assert.equal(render(createElement(RunNote, { command: { state: "refused", feedback: "Refused." } })).innerHTML, "");
+    assert.equal(draw({ command: { state: "refused", feedback: "Refused." } }).textContent, "");
   });
 });

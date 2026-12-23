@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
-import { describe, it } from "vitest";
+import { describe, it, vi } from "vitest";
 import type { DashboardCommandBinding } from "../../../src/dashboard/app/dashboard-app-model.js";
 import type { DashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../src/dashboard/state/client-context.js";
@@ -271,6 +271,27 @@ describe("logs kept after a failed refresh", () => {
     assert.deepEqual(answered(), [[], true, replays]);
     await act(() => serveRows(binding.authority.dayState.rows, client, RUN, readFailure()));
     assert.deepEqual(answered(), [["Couldn't refresh logs"], true, replays]);
+  });
+  it("marks an unclear answer in the header while its question is out of view", async () => {
+    let report: ((entries: { isIntersecting: boolean }[]) => void) | undefined;
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(callback: typeof report) { report = callback; }
+      observe() {}
+      disconnect() {}
+    });
+    const { gate, selected, bind } = prepareGate("ONE_CLICK");
+    const { serve, panel } = bind({ executeCommand: () => Promise.reject(new Error("reply lost")) });
+    const mark = () => [...document.querySelectorAll("header [data-run-notices] > span")].filter(span => span.textContent === "Not confirmed" && !span.classList.contains("invisible")).length;
+    await serve();
+    await mount(panel(selected));
+    const approve = [...document.querySelectorAll("button")].find(control => control.textContent === gate.decision!.options[0].label);
+    assert.ok(approve);
+    await act(async () => approve.click());
+    assert.equal(mark(), 0);
+    await act(async () => report?.([{ isIntersecting: false }]));
+    assert.equal(mark(), 1);
+    await act(async () => report?.([{ isIntersecting: true }]));
+    assert.equal(mark(), 0);
   });
   it("reports a linked step as gone only from loaded logs, never from old ones", async () => {
     const h = commandBindingFixture();
