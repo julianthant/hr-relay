@@ -122,7 +122,7 @@ function rejectLine(facts: RowFacts, reject: RowReject): LineFacts {
   };
 }
 
-function correctedLines(facts: RowFacts, corrections: IntakeSessionWire["corrections"] = []): readonly LineFacts[] {
+function correctedLines(facts: RowFacts, corrections: readonly IntakeSessionWire["corrections"][number][] = []): readonly LineFacts[] {
   return corrections.map(row => ({
     key: row.field, status: "Corrected", field: facts.labels.get(row.field) ?? row.field,
     value: row.correctedValue, present: row.correctedValue, fix: row.field,
