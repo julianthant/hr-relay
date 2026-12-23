@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { parseRoute, routeAdvancesHistory, routeToSearch, type AppRouteState } from "./url-state.js";
-import { routeWithoutLaunch, type RouteSetter } from "./view-route-model.js";
+import { routeWithoutLaunch, routeWithWorkflow, type RouteSetter } from "./view-route-model.js";
 
 export interface RouteHistoryTarget {
   readonly route: AppRouteState;
@@ -67,6 +67,7 @@ class RouteHistory {
       return;
     }
     const scheduled = this.pendingWrite !== undefined;
+    if (mode === "push" && this.pendingWrite?.mode === "replace") this.writeHistory(this.pendingWrite);
     this.pendingWrite = { route, mode: this.pendingWrite?.mode === "push" ? "push" : mode };
     if (!scheduled) queueMicrotask(() => {
       const write = this.pendingWrite;
@@ -114,7 +115,8 @@ class RouteHistory {
   }
 
   private poppedRoute(cursor: number): AppRouteState {
-    const route = parseRoute(window.location.search);
+    const popped = parseRoute(window.location.search), route = routeWithWorkflow(popped, this.accepted.view?.workflow);
+    if (route !== popped) window.history.replaceState(window.history.state, "", `${window.location.pathname}${routeToSearch(route)}`);
     const owner = launchOwnerOf(window.history.state), sameEra = launchEraOf(window.history.state) === this.launchEra;
     if (sameEra && owner === this.launchOwner) return route;
     if (sameEra && owner === undefined) {

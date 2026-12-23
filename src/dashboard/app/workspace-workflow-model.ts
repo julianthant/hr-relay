@@ -6,7 +6,7 @@ import { PROPOSED_STATUS, dsStatusOf } from "../surfaces/shared/status/status-mo
 import type { QueueFilterScope } from "../surfaces/queue/queue.js";
 import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
 import { workflowStatusCounts, type StatusBucket } from "../surfaces/shell/shell-model.js";
-import type { RouteSetter } from "./navigation/view-route-model.js";
+import { routeWithWorkflow, type RouteSetter } from "./navigation/view-route-model.js";
 import { readWorkflowSource, servesWorkflowRuns } from "./workflow-sources.js";
 import type { WorkspaceCatalog } from "./workspace-catalog-model.js";
 import type { WorkspaceDay } from "./workspace-day-model.js";
@@ -46,10 +46,13 @@ export function useWorkspaceWorkflow({ catalog, dayView, rows, setRoute, toast }
   const labels = useMemo(() => workflowLabels(servedWorkflowCatalog, runRows ?? []), [servedWorkflowCatalog, runRows]);
   const labelOf = useCallback((workflowId: string): string => labels.get(workflowId) ?? workflowId, [labels]);
   const activate = useCallback((id: string): boolean => {
-    if (chooseWorkflow(id) || dayNamesWorkflow(served, id)) return true;
+    if (chooseWorkflow(id) || dayNamesWorkflow(served, id)) {
+      if (id !== activeWorkflowId) setRoute(current => routeWithWorkflow(current, activeWorkflowId), "replace");
+      return true;
+    }
     toast({ tone: "danger", title: "Workflow unavailable", description: workflowUnavailableText() });
     return false;
-  }, [chooseWorkflow, toast, served]);
+  }, [chooseWorkflow, activeWorkflowId, setRoute, toast, served]);
   const select = useCallback((next: string): boolean => {
     if (next === activeWorkflowId) return true;
     if (!activate(next)) return false;

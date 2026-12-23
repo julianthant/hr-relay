@@ -122,7 +122,8 @@ old instant and is tried again when the window next becomes visible or gets the 
 `day`, `run`, `section`, `start`, `intake`, `explore`, `activity`, and `settings`. `view` serializes
 bounded `ViewRouteSchema` coordinates for filters, chosen workflow, selected run and Records, launcher
 stages, notification filters, Settings search, Explorer choices, and spreadsheet pages/disclosures.
-Search typing replaces history; selection, pages, and stages push history. Native Back/Forward
+Search typing replaces history; selection, pages, and stages push history. Choosing another workflow first
+names the current one in the entry that is left, so Back returns to it. An entry without a workflow keeps the one on screen. Native Back/Forward
 and breadcrumbs use the same owner.
 
 Private input values, document bytes, OCR edits, credentials, read state, pending commands, and
