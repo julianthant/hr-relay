@@ -31,8 +31,10 @@ import {
   requireParkedWriteCheckTarget,
   evaluateWriteResolutionBinding,
   type TransactionRuntimeNode,
+  type WriteBindingCheck,
   type WriteBindingRepositories,
   type WriteResolutionArm,
+  type WriteResolutionBinding,
 } from "./write-resolution-binding.js";
 
 export { requireParkedWriteCheckTarget };
@@ -149,6 +151,21 @@ export interface WriteResolutionDependencies {
   readonly hooks?: WriteSequencerHooks;
 }
 
+const CHANGED_WORKFLOW_CHECKS: readonly WriteBindingCheck[] = ["descriptor-version", "transaction-node", "canonical-input"];
+
+function refuseMovedTarget({ command, intent }: WriteResolutionContext, binding: Extract<WriteResolutionBinding, { state: "incompatible" }>): never {
+  const nextStep = `The write remains parked. Check ${savedRecordSystem(intent.taskId)}, then choose ${MARK_READ_BACK_FAILED.label}.`;
+  if (binding.checks.some(check => check.rederiveFailure?.unprovedGate !== undefined)) {
+    return rejectCommandRequest(command, "invalid-state",
+      `Relay cannot prove what the review step of this run decided, so it cannot use this answer. ${nextStep}`);
+  }
+  if (binding.storedContractFingerprint !== binding.currentContractFingerprint && CHANGED_WORKFLOW_CHECKS.includes(binding.moved)) {
+    return rejectCommandRequest(command, "invalid-state",
+      `This workflow changed in a Relay update after the save, so Relay cannot use this answer. ${nextStep}`);
+  }
+  throw new Error(binding.message);
+}
+
 function requireResolutionTarget(
   deps: WriteResolutionDependencies,
   repositories: WriteBindingRepositories,
@@ -167,11 +184,7 @@ function requireResolutionTarget(
     repositories,
   });
   const { command } = context;
-  if (binding.state === "incompatible") {
-    if (!binding.checks.some(check => check.rederiveFailure?.unprovedGate !== undefined)) throw new Error(binding.message);
-    return rejectCommandRequest(command, "invalid-state", "Relay cannot prove what the review step of this run decided, so it cannot use this answer. "
-      + `The write remains parked. Check ${savedRecordSystem(context.intent.taskId)}, then choose ${MARK_READ_BACK_FAILED.label}.`);
-  }
+  if (binding.state === "incompatible") return refuseMovedTarget(context, binding);
   const { node } = binding;
   if (command.type === "recheck-write") {
     const completion = node.commit.uses.writeSafety.completion;
