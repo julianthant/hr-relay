@@ -132,7 +132,7 @@ export function DeleteAccountControl({ presentation }: { presentation: DeleteAcc
   const note = failed ? presentation.message : deleting ? "Erasing Relay data…" : undefined;
   return <BodySection title="Local data"><FormGroup label="Account">
     <ResultRow label="Runs, history and settings" description={note === undefined ? undefined : <span role={failed ? "alert" : deleting ? "status" : undefined} aria-atomic="true"><span ref={feedback} tabIndex={-1}>{note}</span></span>}
-      value={<Button ref={trigger} variant="danger" aria-label={deleting ? undefined : "Erase Relay data"}
+      value={<Button ref={trigger} variant="danger" aria-label={deleting ? "Erasing Relay data" : "Erase Relay data"}
         disabled={readOnly || presentation.state !== "ready"} onClick={() => setConfirming(true)}>{deleting ? "Erasing…" : "Erase"}</Button>}
       evidence={failed ? <Button variant="secondary" onClick={() => window.location.reload()}>Reload</Button> : undefined} />
     <Dialog open={!readOnly && confirming && presentation.state === "ready"} onOpenChange={setConfirming}>

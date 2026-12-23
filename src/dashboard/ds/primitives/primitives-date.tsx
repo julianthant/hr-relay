@@ -26,8 +26,14 @@ function useFocusRestore(target: RefObject<HTMLElement | null>): (restore: boole
   };
 }
 
+function leaveOnEnter({ key, target }: { key: string; target: EventTarget }) {
+  if (key !== "Enter" || !(target instanceof HTMLElement) || target.getAttribute("role") !== "spinbutton") return;
+  target.blur();
+  target.focus();
+}
+
 function DateSegments() {
-  return <DateField.Input>{segment => <DateField.Segment segment={segment} />}</DateField.Input>;
+  return <DateField.Input className="ds-date-segments">{segment => <DateField.Segment segment={segment} />}</DateField.Input>;
 }
 
 function DateSuffixTrigger(props: ComponentProps<typeof HeroDatePicker.Trigger>) {
@@ -43,31 +49,49 @@ function DateTextInput({ name, label, value, onChange, textDateFormat, required,
     required={required} disabled={disabled} value={value} onChange={event => onChange(event.target.value)} className="ds-date-text-input" />;
 }
 
-type DateEntryOptions = { value: string; onChange: (value: string) => void; formats: { text: TextDateFormat; value: DateValueFormat }; onOpenChange: ((open: boolean) => void) | undefined };
+type DateEntryOptions = {
+  value: string; onChange: (value: string) => void; onCommit: ((value: string) => void) | undefined;
+  formats: { text: TextDateFormat; value: DateValueFormat }; onOpenChange: ((open: boolean) => void) | undefined;
+};
 
-function useDateEntry({ value, onChange, formats, onOpenChange }: DateEntryOptions) {
+function useDateEntry({ value, onChange, onCommit, formats, onOpenChange }: DateEntryOptions) {
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [partial, setPartial] = useState<PartialYear | null>(null);
   const calendarTrigger = useRef<HTMLButtonElement | null>(null);
+  const live = useRef<{ open: boolean; published: { bases: string[]; next: string } | null }>({ open: false, published: null });
   const restoreFocus = useFocusRestore(calendarTrigger);
   const selected = useMemo(() => formats.value === "us" ? textDateValue(value) : dateValue(value), [value, formats.value]);
   const pendingYear = partial !== null && (value === partial.base || value === partial.text) ? partial.date : null;
   const setOpen = (open: boolean) => {
+    live.current.open = open;
     restoreFocus(!open);
     setCalendarOpen(open);
     onOpenChange?.(open);
   };
   const setDate = (date: CalendarDate | null) => {
     if (date !== null && date.year < 1000) {
-      setPartial({ date, base: pendingYear !== null && partial !== null ? partial.base : value, text: formatDate(date, String(date.year), formats) });
+      setPartial({ date, base: value, text: formatDate(date, String(date.year), formats) });
       return;
     }
     setPartial(null);
-    onChange(date === null ? "" : formats.value === "us" ? formatDate(date, String(date.year), formats) : date.toString());
-    if (calendarOpen) setOpen(false);
+    const next = date === null ? "" : formats.value === "us" ? formatDate(date, String(date.year), formats) : date.toString();
+    live.current.published = { bases: [live.current.published?.bases[0] ?? value, value], next };
+    onChange(next);
+    if (!live.current.open) return;
+    setOpen(false);
+    live.current.published = null;
+    onCommit?.(next);
   };
-  const leaveIncompleteYear = () => { if (pendingYear !== null && partial !== null && value !== partial.text) onChange(partial.text); };
-  return { calendarOpen, calendarTrigger, selected, pendingYear, setOpen, setDate, leaveIncompleteYear };
+  const finish = (field: Element) => {
+    if (live.current.open || !document.hasFocus()) return;
+    const { published } = live.current;
+    live.current.published = null;
+    const held = pendingYear !== null && partial !== null && value !== partial.text ? partial.text : undefined;
+    if (held !== undefined) onChange(held);
+    const unfilled = field.querySelector('[role="spinbutton"][data-placeholder="true"]') !== null;
+    onCommit?.(unfilled ? "" : held ?? (published?.bases.includes(value) ? published.next : value));
+  };
+  return { calendarOpen, calendarTrigger, selected, pendingYear, setOpen, setDate, finish };
 }
 
 export function DateInput({ name, label, value, onChange, range, text = {}, calendar = {}, className, disabled = false, required = false }: {
@@ -78,16 +102,16 @@ export function DateInput({ name, label, value, onChange, range, text = {}, cale
   const { triggerLabel, footer, onOpenChange } = calendar;
   const { minimum, maximum } = boundValues(range);
   const id = useId();
-  const entry = useDateEntry({ value, onChange, formats: { text: textDateFormat, value: valueFormat }, onOpenChange });
+  const entry = useDateEntry({ value, onChange, onCommit: text.onCommit, formats: { text: textDateFormat, value: valueFormat }, onOpenChange });
   const { calendarOpen, selected, setOpen, setDate } = entry;
   const pickerLabel = pickerTriggerLabel(labelText, triggerLabel, textEntry);
   const view = dateInputView({ textEntry, hideLabel, inline, className, name, controls: calendarOpen ? id : undefined });
   return <I18nProvider locale="en-US"><Popover open={calendarOpen} onOpenChange={setOpen}><PopoverAnchor asChild><HeroDatePicker isOpen={calendarOpen} onOpenChange={setOpen}
-    shouldForceLeadingZeros name={view.pickerName} value={entry.pendingYear ?? selected} onChange={setDate} onBlur={entry.leaveIncompleteYear} minValue={minimum} maxValue={maximum}
+    shouldForceLeadingZeros name={view.pickerName} value={entry.pendingYear ?? selected} onChange={setDate} onBlur={event => entry.finish(event.currentTarget)} minValue={minimum} maxValue={maximum}
     isInvalid={(value !== "" && selected === null) || undefined} isDisabled={disabled} isRequired={required}
     className={view.pickerClass}>
     <Label className={view.labelClass}>{labelText}</Label>
-    <DateField.Group fullWidth className={view.groupClass}>
+    <DateField.Group fullWidth className={view.groupClass} onKeyDownCapture={leaveOnEnter}>
       {textEntry
         ? <DateTextInput name={name} label={labelText} value={value} onChange={onChange} textDateFormat={textDateFormat} required={required} disabled={disabled} errorId={errorId} />
         : <DateSegments />}

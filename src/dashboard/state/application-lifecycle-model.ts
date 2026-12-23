@@ -30,7 +30,7 @@ export function useApplicationLifecycle(client: DashboardClient, authority: obje
           shown.current = { request, value };
           setResult(shown.current);
         }
-        if (value.state === "loaded" && changePending(value.value)) timer = setTimeout(poll, 1000);
+        if (value.state === "loaded" && changePending(value.value)) timer = setTimeout(() => { if (document.visibilityState !== "hidden") poll(); }, 1000);
       });
     };
     poll();

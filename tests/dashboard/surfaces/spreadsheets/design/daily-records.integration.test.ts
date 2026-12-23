@@ -14,24 +14,18 @@ import type { DailyRecordsExportRequest } from '../../../../../src/dashboard/cli
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../../src/models/dashboard/queue-fields.js";
 import { DashboardClientError } from "../../../../../src/dashboard/client/errors.js";
 import {
-  dailyRecordsFixture, RECORDS_FUTURE, RECORD_DIGEST, RECORD_RUN, RECORD_WORKFLOW, RECORDS_STALE, RECORDS_UNREADABLE, RECORDS_UNREADABLE_RUN,
+  dailyRecordsFixture, RECORD_DIGEST, RECORD_RUN, RECORD_WORKFLOW, RECORDS_STALE, RECORDS_UNREADABLE, RECORDS_UNREADABLE_RUN,
 } from '../../../../support/fixtures/dashboard/daily-records-fixture.js';
 import { SheetsV2 } from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2.js';
 import { sheetsStoryServer } from '../../../../support/fixtures/dashboard/spreadsheets-story-fixtures.js';
+import { chooseRecordDates, chooseRecordFieldDay } from '../../../../support/helpers/dashboard/records-dates.js';
+import { alertText, datesStatus, stubRecordsDom, withServerDay } from '../../../../support/helpers/dashboard/records-server-day.js';
 
 const scrolled = vi.fn<(label: string | null, options?: boolean | ScrollIntoViewOptions) => void>();
 
 function setupRecordsDom() {
   scrolled.mockReset();
-  Element.prototype.scrollIntoView = function scrollIntoView(options) {
-    if (this.matches('section')) scrolled(this.getAttribute('aria-label'), options);
-  };
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('ResizeObserver', class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  });
+  stubRecordsDom(scrolled);
 }
 
 async function exportItems(host: HTMLElement): Promise<HTMLElement[]> {
@@ -110,8 +104,8 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
   }
 
   async function choosePreset(label: string) {
-    await click(host.querySelector('[aria-label^="Dates:"]'));
-    await click([...document.querySelectorAll('button')].find(element => element.textContent === label));
+    await click(host.querySelector('button[aria-label$=" Dates"]'));
+    await click(document.querySelector(`[role="menuitemradio"][aria-label="${label}"]`));
   }
 
   async function verifyWorkbookExports() {
@@ -196,7 +190,7 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
   try {
     const served = { ...client, dailyRecords, exportDailyRecords };
     const clock = createServedClock('2026-12-21T20:00:00Z');
-    const render = (access: 'installed' | 'sample') => act(async () => root.render(createElement(DashboardClientProvider, { client: served,
+    const render = (access: 'installed' | 'sample' | 'unavailable') => act(async () => root.render(createElement(DashboardClientProvider, { client: served,
       children: createElement(ServedClockContext.Provider, { value: clock },
         createElement(DashboardAccessContext.Provider, { value: access },
           createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(DailyRecords, { onOpenRun }))))),
@@ -238,8 +232,11 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     assert.equal(downloads.mock.calls.length, 4);
     assert.equal((await exportItems(host)).length, 0);
     assert.ok(button('Export')?.disabled);
-    assert.equal(button('Export')?.title, 'Sample dashboard is read-only.');
+    assert.equal(button('Export')?.closest('[title]') === null, true);
     assert.equal(exportDailyRecords.mock.calls.length, 5);
+    await render('unavailable');
+    assert.ok(button('Export')?.disabled);
+    assert.equal(button('Export')?.closest<HTMLElement>('[title]')?.title, 'Dashboard environment is unavailable.');
 
     await verifyWorksheetFailureAndRetry();
   } finally {
@@ -253,7 +250,7 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
 type RecordsCase = "loading" | "empty" | "no-match" | "unreadable" | "unreadable-run" | "paged" | "stale-page" | "stale-export" | "export-error" | "unreadable-export";
 const shortRun = runDisplayId(RECORD_RUN, "");
 const recordsCases: Record<RecordsCase, RegExp> = {
-  loading: /All workflows/u,
+  loading: /Loading records…/u,
   empty: /No retained records yet/u,
   "no-match": /No records match this selection/u,
   unreadable: new RegExp(`run ${shortRun} \\(Person Lookup\\).*Open that run’s Logs`, "u"),
@@ -433,60 +430,6 @@ it("uses the unavailable label for a row whose workflow is missing from the serv
   }
 });
 
-async function openDates(host: HTMLElement) {
-  const trigger = host.querySelector<HTMLElement>('[aria-label^="Dates:"]');
-  assert.ok(trigger);
-  if (trigger.getAttribute("aria-expanded") !== "true") await act(async () => trigger.click());
-}
-
-const dayCell = (day: number) => {
-  const cell = document.querySelector<HTMLElement>(`[role="button"][aria-label*="December ${day}, 2026"]`);
-  assert.ok(cell);
-  return cell;
-};
-
-const chooseDay = (day: number) => act(async () => dayCell(day).click());
-
-async function withServerDay(clockDay: string, firstServerDay: string, run: (page: {
-  host: HTMLElement; reads: () => string[]; server: (day: string, broken?: boolean) => void; press: () => Promise<void>;
-}) => Promise<void>) {
-  const host = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(host);
-  const { client } = sheetsStoryServer();
-  let serverDay = firstServerDay;
-  let failing = false;
-  const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => {
-    if (query.to > serverDay) throw RECORDS_FUTURE;
-    if (failing && query.to === serverDay) throw new Error("read failed");
-    return { ...dailyRecordsFixture(query), today: serverDay };
-  });
-  const clock = createServedClock(`${clockDay}T20:00:00Z`);
-  setupRecordsDom();
-  try {
-    await act(async () => root.render(createElement(DashboardClientProvider, { client: { ...client, dailyRecords },
-      children: createElement(ServedClockContext.Provider, { value: clock }, createElement(TooltipProvider, null, createElement(DailyRecords))),
-    })));
-    await run({
-      host,
-      reads: () => dailyRecords.mock.calls.map(([query]) => `${query.from}..${query.to}`),
-      server: (day, broken = false) => {
-        serverDay = day;
-        failing = broken;
-      },
-      press: async () => {
-        await openDates(host);
-        await act(async () => [...document.querySelectorAll<HTMLElement>("button:not([aria-label])")].find(button => button.textContent === "Today")?.click());
-      },
-    });
-  } finally {
-    await act(async () => root.unmount());
-    host.remove();
-    vi.unstubAllGlobals();
-  }
-}
-
-const alertText = (host: HTMLElement) => host.querySelector('[role="alert"]')?.textContent;
-
 it.each(["2026-12-20", "2026-12-19"])("reaches the server's day in one press when the clock stopped on %s", clockDay =>
   withServerDay(clockDay, clockDay, async ({ host, reads, server, press }) => {
     server("2026-12-21");
@@ -520,42 +463,68 @@ it("shows the normal failure when the follow-up read fails", () =>
     assert.match(alertText(host) ?? "", /^Couldn't load records\./u);
   }));
 
-it("opens five shortcuts beside one month bounded by the first covered day and today", () =>
+it("offers the shortcuts and Custom date as plain rows with a check on the present one", () =>
   withServerDay("2026-12-21", "2026-12-21", async ({ host }) => {
-    await openDates(host);
-    const menu = document.querySelector('[role="dialog"]');
-    const shortcuts = [...menu?.querySelectorAll<HTMLButtonElement>("ul button") ?? []];
-    assert.deepEqual(shortcuts.map(shortcut => shortcut.textContent), ["Today", "Yesterday", "Last 7 days", "This month", "Last month"]);
-    assert.deepEqual(shortcuts.filter(shortcut => shortcut.getAttribute("aria-pressed") === "true").map(shortcut => shortcut.textContent), ["Today"]);
-    assert.deepEqual(shortcuts.filter(shortcut => shortcut.disabled).map(shortcut => shortcut.textContent), ["Last month"]);
-    assert.equal(menu?.querySelectorAll('[role="grid"]').length, 1);
-    assert.equal(menu?.querySelectorAll('[role="spinbutton"]').length, 0);
-    assert.doesNotMatch(menu?.textContent ?? "", /Records cover|Pacific/u);
-    assert.deepEqual([1, 21, 22].map(day => dayCell(day).getAttribute("aria-disabled")), [null, null, "true"]);
+    await act(async () => host.querySelector<HTMLElement>('button[aria-label$=" Dates"]')?.click());
+    const rows = [...document.querySelectorAll<HTMLElement>('[role="menu"][aria-label="Dates"] [role="menuitemradio"]')];
+    assert.deepEqual(rows.map(row => row.getAttribute("aria-label")), ["Today", "Yesterday", "Last 7 days", "Last 30 days", "This month", "Custom date"]);
+    assert.deepEqual(rows.filter(row => row.getAttribute("aria-checked") === "true").map(row => row.getAttribute("aria-label")), ["Today"]);
+    assert.equal(document.querySelectorAll('[role="grid"]').length, 0);
+    assert.ok(host.querySelector('[role="group"][aria-label="Custom dates"]') === null);
   }));
 
-it("reads a range from two days and a single day from one", () =>
+it("opens Start and End on the shown range and reads again when a day changes", () =>
   withServerDay("2026-12-21", "2026-12-21", async ({ host, reads }) => {
-    await openDates(host);
-    await chooseDay(14);
-    await chooseDay(16);
-    await openDates(host);
-    await chooseDay(9);
-    await chooseDay(9);
-    await openDates(host);
-    await chooseDay(11);
-    assert.equal(reads().length, 3);
-    await act(async () => host.querySelector<HTMLElement>('[aria-label^="Dates:"]')?.click());
-    assert.deepEqual(reads().slice(1), ["2026-12-14..2026-12-16", "2026-12-09..2026-12-09", "2026-12-11..2026-12-11"]);
-    assert.equal(host.querySelector('[aria-label^="Dates:"]')?.textContent, "Dec 11, 2026");
+    await chooseRecordDates(host, "Last 7 days");
+    await chooseRecordDates(host, "Custom date");
+    assert.deepEqual(reads().slice(1), ["2026-12-15..2026-12-21"]);
+    assert.equal(host.querySelector('button[aria-label$=" Dates"]')?.textContent, "Custom date");
+    const fields = host.querySelector('[role="group"][aria-label="Custom dates"]');
+    assert.deepEqual([...fields?.querySelectorAll(".ds-date-label") ?? []].map(label => label.textContent), ["Start", "End"]);
+    assert.equal(fields?.querySelectorAll('[role="spinbutton"]').length, 6);
+    await chooseRecordFieldDay(host, "from", "December 14");
+    assert.equal(document.querySelectorAll('[role="grid"]').length, 0);
+    assert.deepEqual(reads().slice(2), ["2026-12-14..2026-12-21"]);
+    assert.equal(datesStatus(host), undefined);
   }));
 
-it("keeps the old dates when Escape follows the first day", () =>
+it("keeps the last result and names its dates when End is before Start", () =>
   withServerDay("2026-12-21", "2026-12-21", async ({ host, reads }) => {
-    await openDates(host);
-    await chooseDay(9);
-    await act(async () => dayCell(9).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
-    assert.equal(host.querySelector('[aria-label^="Dates:"]')?.getAttribute("aria-expanded"), "false");
+    await chooseRecordDates(host, "Last 7 days");
+    await chooseRecordDates(host, "Custom date");
+    await chooseRecordFieldDay(host, "to", "December 10");
+    assert.equal(reads().length, 2);
+    assert.equal(datesStatus(host), "Select up to 31 consecutive days in order. Showing Dec 15 – 21, 2026.");
+    await chooseRecordFieldDay(host, "to", "December 18");
+    assert.deepEqual(reads().slice(2), ["2026-12-15..2026-12-18"]);
+    assert.equal(datesStatus(host), undefined);
+  }));
+
+it("turns off the days after the server's day in a field's month", () =>
+  withServerDay("2026-12-22", "2026-12-21", async ({ host }) => {
+    await chooseRecordDates(host, "Custom date");
+    await act(async () => host.querySelector<HTMLElement>('[role="group"][aria-label="Custom dates"] button')?.click());
+    const off = (day: number) => document.querySelector(`[role="button"][aria-label*="December ${day}, 2026"]`)?.getAttribute("aria-disabled");
+    assert.deepEqual([1, 21, 22].map(off), [null, null, "true"]);
+    assert.deepEqual([...document.querySelectorAll('[role="grid"] thead th')].map(cell => cell.textContent), ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]);
+  }));
+
+it("keeps the last result under one line when a custom range is longer than 31 days", () =>
+  withServerDay("2026-12-21", "2026-12-21", async ({ host, reads }) => {
+    await chooseRecordDates(host, "Custom date");
+    await act(async () => host.querySelector<HTMLElement>('[role="group"][aria-label="Custom dates"] button')?.click());
+    await act(async () => document.querySelector<HTMLElement>('button[aria-label="Previous month"]')?.click());
+    await act(async () => document.querySelector<HTMLElement>('[role="button"][aria-label*="November 10, 2026"]')?.click());
+    assert.equal(datesStatus(host), "Select up to 31 consecutive days in order. Showing Dec 21, 2026.");
     assert.deepEqual(reads(), ["2026-12-21..2026-12-21"]);
-    assert.equal(host.querySelector('[aria-label^="Dates:"]')?.textContent, "Today");
+  }));
+
+it("accepts a Start before the first record and lets End change after Last 30 days", () =>
+  withServerDay("2026-12-21", "2026-12-21", async ({ host, reads }) => {
+    await chooseRecordDates(host, "Last 30 days");
+    await chooseRecordDates(host, "Custom date");
+    assert.equal(datesStatus(host), undefined);
+    await chooseRecordFieldDay(host, "to", "December 20");
+    assert.deepEqual(reads().slice(2), ["2026-11-22..2026-12-20"]);
+    assert.equal(datesStatus(host), undefined);
   }));
