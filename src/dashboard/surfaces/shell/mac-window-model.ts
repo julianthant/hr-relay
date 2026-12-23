@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 
 export function inMacWindow(agent = window.navigator.userAgent): boolean {
   return /\bMacintosh\b.*\bElectron\//u.test(agent);
@@ -17,4 +17,26 @@ export function useHistorySteps() {
   const goBack = useCallback(() => window.history.back(), []);
   const goForward = useCallback(() => window.history.forward(), []);
   return { back, forward, goBack, goForward };
+}
+
+function createSidebarPeek() {
+  const state = { open: false, notify: (): void => undefined };
+  const set = (open: boolean) => {
+    state.open = open;
+    state.notify();
+  };
+  const onKey = (event: KeyboardEvent) => {
+    if (state.open && event.key === "Escape" && !event.defaultPrevented) set(false);
+  };
+  const subscribe = (notify: () => void) => {
+    state.notify = notify;
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  };
+  return { subscribe, isOpen: () => state.open, set };
+}
+
+export function useSidebarPeek(): readonly [boolean, (open: boolean) => void] {
+  const [peek] = useState(createSidebarPeek);
+  return [useSyncExternalStore(peek.subscribe, peek.isOpen), peek.set];
 }
