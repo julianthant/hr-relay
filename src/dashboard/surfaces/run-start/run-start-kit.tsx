@@ -78,9 +78,16 @@ export function RunSpreadsheets({ reference, check, busy: reading, locked = fals
   const title = "References";
   const optional = reference === undefined;
   const description = referenceDescription(reference);
-  if (catalogError) return <div className="flex min-w-0 flex-col gap-3"><RunSection title={title} description={description} optional={optional}><RetryNotice sentence="Could not load spreadsheets" onRetry={locked ? undefined : onRefresh} /></RunSection></div>;
+  if (catalogError) {
+    return <div className="flex min-w-0 flex-col gap-3">
+      <RunSection title={title} description={description} optional={optional}>
+        <RetryNotice sentence="Could not load spreadsheets" onRetry={locked ? undefined : onRefresh} />
+      </RunSection>
+    </div>;
+  }
   return <div className="flex min-w-0 flex-col gap-3">
-    <SpreadsheetSection title={title} description={description} optional={optional} picker={inspectWorksheets ? null : <ReferencePicker reference={reference} check={check} chosen={chosen} busy={busy} />}>
+    <SpreadsheetSection title={title} description={description} optional={optional}
+      picker={inspectWorksheets ? null : <ReferencePicker reference={reference} check={check} chosen={chosen} busy={busy} />}>
       {rowsShown(reference, chosen, check) && <>
       {reference !== undefined && chosen && <ChosenReferenceRow reference={reference} name={chosen.name} reading={reading} locked={locked} inspectWorksheets={inspectWorksheets} />}
       {check !== undefined && <CheckPickedRows busy={busy} locked={locked} {...check} />}
