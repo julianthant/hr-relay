@@ -11,8 +11,7 @@ const TAKEOVER_PAGES: Readonly<Partial<Record<ActiveTakeover, string>>> = Object
 
 export const runLaunchHost = preloadable(() => import("../surfaces/run-start/run-launch.js").then(module => module.RunLaunchHost));
 export const renameRunDialog = preloadable(() => import("../surfaces/run-detail/identity/run-identity.js").then(module => module.RenameRunDialog));
-export const signInPage = preloadable(() => import("../surfaces/shell/setup-screens.js").then(module => module.Onboarding));
-export const duoSetupPage = preloadable(() => import("../surfaces/shell/setup-screens.js").then(module => module.OnboardingSetup));
+export const setupScreen = preloadable(() => import("../surfaces/shell/onboarding.js").then(module => module.SetupScreen));
 
 export function pageName(takeover: ActiveTakeover, route: AppRouteState, workflowLabel: string | undefined): string {
   if (takeover === "settings") {
@@ -28,7 +27,7 @@ export function pageName(takeover: ActiveTakeover, route: AppRouteState, workflo
 export function useDialogPreload(revealed: boolean): void {
   useEffect(() => {
     if (!revealed) return;
-    for (const screen of [runLaunchHost, renameRunDialog, signInPage, duoSetupPage]) screen.preload().catch((error: unknown) => { window.reportError(error); });
+    for (const screen of [runLaunchHost, renameRunDialog, setupScreen]) screen.preload().catch((error: unknown) => { window.reportError(error); });
   }, [revealed]);
 }
 

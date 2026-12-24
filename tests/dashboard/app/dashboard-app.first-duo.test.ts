@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { act } from "react";
 import { it, vi } from "vitest";
-import { duoSetupPage } from "../../../src/dashboard/app/workspace-signals-model.js";
+import { setupScreen } from "../../../src/dashboard/app/workspace-signals-model.js";
 import { firstDuoIdle, firstDuoReplies } from "../../support/fixtures/dashboard/first-duo-ceremony.js";
 import { settingsStoryServer, type SettingsCredentials } from "../../support/fixtures/dashboard/settings-story-fixtures.js";
 import { active, dashboardServer, start } from "./startup/startup-harness.js";
@@ -39,7 +39,7 @@ async function mount(credentials: SettingsCredentials, outcome = "commit", at = 
     if (path.includes("/duo/reenrol/")) return duo.reenrol(path, init);
     return fallback(url, init);
   }, at);
-  await act(async () => duoSetupPage.preload());
+  await act(async () => setupScreen.preload());
   return { ...app, calls: duo.calls, story, late: duo.late, reveal };
 }
 it.each(["cancel", "commit", "cancel-back"])("keeps the launch workspace mounted during first Duo %s", async outcome => {

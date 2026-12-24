@@ -15,10 +15,9 @@ import { LoadedApp } from "./loaded-app.js";
 import { ViewNavigationProvider } from "./navigation/view-navigation.js";
 import { STARTUP_READ_DEADLINE_MS } from "./startup/first-screen.js";
 import type { WorkspaceInput } from "./workspace-input.js";
-import { duoSetupPage, signInPage } from "./workspace-signals-model.js";
+import { setupScreen } from "./workspace-signals-model.js";
 
-const Onboarding = signInPage.Component;
-const OnboardingSetup = duoSetupPage.Component;
+const SetupScreen = setupScreen.Component;
 
 const UNSERVED_START_FAILURE = "Relay did not say why. Wait a minute, then reload.";
 
@@ -110,7 +109,7 @@ export function DashboardScreen({ session, ...workspace }: DashboardScreenProps)
   const keepLaunch = screen === "duo-reenrol" && keepRunForDuo(session, route);
   const port = duoReenrol.port ?? publicProfile.port;
   const draft = port.onboarding;
-  const duoSetup = <SetupPage><OnboardingSetup key={draft && `${draft.profileId}:${draft.operationId}`} page="fast" port={port} /></SetupPage>;
+  const duoSetup = <SetupPage><SetupScreen key={draft && `${draft.profileId}:${draft.operationId}`} port={port} /></SetupPage>;
   switch (keepLaunch ? "workspace" : screen) {
     case "invalid-link":
       return <EmptyState title="Invalid navigation link" description="This link is not valid." action={<Button onClick={openDashboard}>Open dashboard</Button>} />;
@@ -119,9 +118,8 @@ export function DashboardScreen({ session, ...workspace }: DashboardScreenProps)
     case "startup":
       return <StartupLoading />;
     case "profile-onboarding":
-      return <SetupPage><Onboarding step={onboardingStep(session)} port={publicProfile.port}
-        {...signInProblems(session.profile, publicProfile.failure, publicProfile.signInRefusal)}
-        onCancelled={openDashboard} onDashboard={openDashboard} /></SetupPage>;
+      return <SetupPage><SetupScreen port={publicProfile.port} signIn={{ step: onboardingStep(session), onCancelled: openDashboard, onDashboard: openDashboard,
+        ...signInProblems(session.profile, publicProfile.failure, publicProfile.signInRefusal) }} /></SetupPage>;
     case "boot-failure":
       return <BootFailure session={session} />;
     case "workspace":

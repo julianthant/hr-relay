@@ -9,7 +9,7 @@ export async function loadLazyPages(): Promise<void> {
       import("../../../../src/dashboard/surfaces/shell/assistant-panel.js"),
       import("../../../../src/dashboard/surfaces/run-start/run-launch.js"),
       import("../../../../src/dashboard/surfaces/run-detail/identity/run-identity.js"),
-      import("../../../../src/dashboard/surfaces/shell/onboarding-setup.js"),
+      import("../../../../src/dashboard/surfaces/shell/onboarding.js"),
     ]);
     await new Promise(resolve => setTimeout(resolve, 0));
   });
