@@ -1,3 +1,4 @@
+import { canCancelWaitingSave } from "../../storage/sqlite/cancelled-save.js";
 import type { z } from "zod";
 import { runTransitionViolation, type RunRecord } from "../../../models/run/record.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
@@ -43,6 +44,7 @@ export function cascadeMembers(repositories: AuthorityRepositories, root: RunRec
 export function transitionRefusal(repositories: AuthorityRepositories, request: StateChange, run: RunRecord) {
   const isWriteResolution = "writeResolution" in request;
   if (request.lifecycle.state === "terminal" && request.lifecycle.outcome === "cancelled"
+    && !("cancellationSource" in request && request.cancellationSource?.rootRunId === request.runId && canCancelWaitingSave(repositories, run))
     && repositories.writeIntents.listByRun(request.runId).some(intent => intent.status === "parked" || intent.status === "attempting")) {
     return refused({ reason: "policy-refused" });
   }

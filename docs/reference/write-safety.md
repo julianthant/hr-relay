@@ -19,7 +19,7 @@ Relay refuses uncertain writes and reports completion only from validated extern
 | Crash recovery and typed operator resolution | `src/backend/runtime/writes/write-recovery.ts` |
 | Durable recovery activity, action notes and required read captures | `src/backend/runtime/writes/recovery-activity.ts`, `src/models/run/recovery-activity.ts` |
 | Resolution target identity | `src/backend/runtime/writes/write-resolution-binding.ts` |
-| No generic retry or cancellation over an unresolved write | `src/backend/runs/commands/run-lifecycle-commands.ts` |
+| Cancel a waiting run without resolving its save or authorizing Retry | `src/backend/runs/commands/run-lifecycle-commands.ts` |
 | Immutable terminal evidence receipt | `src/backend/runs/provenance/evidence-receipt.ts`, `src/backend/runs/trust/receipt-service.ts` |
 | Confirmed transaction history | `src/models/events/confirmed-operation.ts`, `src/backend/storage/sqlite/transaction-history.ts` |
 | Separation identity authority | `src/rules/separations/identity-approval.ts`, `src/workflows/separations/workflow.ts` |
@@ -417,12 +417,28 @@ transaction. An `independent` delegation below the stopped run ends the cascade,
 still be filed again. The operator's Retry of a finished filing is a new authorization and still files. If sign-out stops a recheck before the read settles,
 Relay returns the save to its waiting state for another answer.
 
-Relay refuses Stop on a run while its save is parked, with one exception: a worker holds the run and
-is acting on **Not saved** for exactly that save. Relay then accepts Stop until the new save starts.
-It reads the Stop inside the fence transaction, before it stores the absence, so it submits nothing
+**Cancel run** ends a run waiting on a parked save. The original attempt and intent stay
+unchanged. Logs show **Run cancelled** and **Save unclear**. **Mark as failed** ends the run
+with a permanent hold. Only Cancelled runs keep the save question after they end.
+
+A worker checks one answer against the original run version, command, audit, attempt, node and
+generation. It can only read. **Saved** requires the operator's confirmation and a fresh matching
+read. **Not saved** requires the same absence proof as on an open run. It makes the intent
+retryable without starting a submission. A lost worker or an inconclusive read leaves the question
+open. **Check again** alone cannot settle the save. The recovery event records the settlement
+in the transaction that changes the intent. Logs show the answer and its time. The original
+receipt keeps its warning. Relay verifies it against the original attempt and the authenticated
+settlement, checking every retained generation if another run has since acquired the intent.
+
+If two runs of the same item have parked saves, answer each one separately. Even after a proved
+absence, the other save still blocks submission. An older build's absence cannot release a hold.
+Check the system by hand and choose **Mark as failed** on the waiting run.
+
+While a worker acts on **Not saved**, Relay accepts Stop until the new save starts.
+It checks for Stop inside the fence transaction before storing the absence. It submits nothing
 and stores no absence. The save waits again with "The run stopped before saving again. Answer again
-to check it." and the run does not end. Any later answer supersedes that Stop. **Saved**,
-**Check again**, a save without an answer and an answered run that no worker holds refuse Stop.
+to check it." A later answer supersedes that Stop. A queued answer or a worker acting on **Saved**
+or **Check again** still blocks Stop.
 
 A Stop of a batch follows the same rule for each member. A member that is acting on **Not saved**
 waits again and needs one more answer before the batch can end. **Not saved** then stores the
@@ -611,7 +627,9 @@ A lost or crashed recheck claim returns claimed, validating, or running executio
 
 `requireWriteResolutionBinding` checks the consumed semantic surface. Exact contract-closure identity is sufficient. When the closure changes, the module checks workflow identity, descriptor version, transaction node, canonical-input schema, re-derived permanent key, and retained binding identity. Missing evidence, schema failure, and key drift remain distinct refusal categories. There is no force or waiver arm. Settling an intent does not re-plan its run onto a changed descriptor.
 
-`run-lifecycle-commands.ts` refuses generic retry for parked writes and rejects cancellation over any `parked` intent except [one on which a worker is acting on **Not saved**](#attempt-attribution), or any `attempting` intent whose run holds no live claim, in the entire cancellation cascade. Otherwise, resolution must precede cancellation. A run Cancel (Stop) over a claimed `attempting` intent only marks the cascade cancel-requested: that write finishes and settles once, then its run ends cancelled at its next boundary and the cascade settles after it; the settled write is never repeated.
+`run-lifecycle-commands.ts` refuses generic retry for parked writes. Direct Cancel can end the run
+waiting on its own save. A parked save still blocks a cascade unless [a worker is acting on **Not saved**](#attempt-attribution).
+An `attempting` intent without a live claim blocks cancellation. A run Cancel (Stop) over a claimed `attempting` intent only marks the cascade cancel-requested: that write finishes and settles once, then its run ends cancelled at its next boundary and the cascade settles after it; the settled write is never repeated.
 
 Emergency Contact permits versioned Retry on the current OnBase filing after both the member and the
 batch have finished or settled after an operator Stop. Admission authenticates the approved record,

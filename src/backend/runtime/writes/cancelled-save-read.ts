@@ -24,7 +24,7 @@ import type { IdFactory } from "../../../rules/identity/identifiers.js";
 type Pending = NonNullable<ReturnType<typeof liveAnswer>>;
 type Read = Pick<RecoveryReadInput, "probe" | "sessions" | "signal" | "configureRun"> & {
   database: AuthorityDatabase;
-  gateSources: GateSourceRuntime;
+  gateSources?: GateSourceRuntime;
   descriptor: AnyWorkflowDescriptor;
   workerId: NonNullable<RecoveryActivity["cancelledSave"]>["workerId"];
   ids: IdFactory;
@@ -130,7 +130,7 @@ async function checkAnswer(input: Read, answer: Pending) {
   if (repositories.timelineEvents.get(answerActivityId(command.commandId)) !== undefined) return;
   await executeRecoveryRead({ operation: "parked-write-check", answer: claim, repositories, run, intent, descriptor, node, commitInput,
     signal, probe, sessions, configureRun }, async (deps, options) => {
-    if (bound.absent) await verifyCancelledInputs({ database, descriptor, run, intent, node, signal, gateSources: input.gateSources }, deps);
+    if (bound.absent) await verifyCancelledInputs({ database, descriptor, run, intent, node, signal, ...input.gateSources === undefined ? {} : { gateSources: input.gateSources } }, deps);
     return await executeIdempotencyProbe(deps, { ...options, commitContract, commitInput,
       parkedRecheck: command.type === "recheck-write", ...(recheck.transactionId === undefined ? {} : { transactionId: recheck.transactionId }) });
   }, (activity, verdict) => settle(input, bound, activity, verdict));

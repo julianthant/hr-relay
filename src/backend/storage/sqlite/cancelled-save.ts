@@ -16,9 +16,19 @@ export const answerEndId = (id: string) => deriveStableUuid("recovery-activity-e
 export function cancelledSave(repositories: Pick<Readers, "writeIntents" | "writeAttempts">, run: RunRecord) {
   const { envelope, lifecycle } = run;
   if (lifecycle.state !== "terminal" || lifecycle.outcome !== "cancelled" || envelope.dryRun) return;
-  const parked = repositories.writeIntents.listByRun(envelope.runId).filter(intent => intent.status === "parked");
+  return waitingSave(repositories, run);
+}
+
+export function canCancelWaitingSave(repositories: Pick<Readers, "writeIntents" | "writeAttempts">, run: RunRecord) {
+  if (run.lifecycle.state !== "parked-write" || run.envelope.dryRun) return false;
+  const saved = waitingSave(repositories, run);
+  return saved?.intent.writeIntentId === run.lifecycle.writeIntentId && saved.intent.generation === run.lifecycle.intentGeneration;
+}
+
+function waitingSave(repositories: Pick<Readers, "writeIntents" | "writeAttempts">, { envelope }: RunRecord) {
+  const parked = repositories.writeIntents.listByRun(envelope.runId).filter(intent => intent.status === "parked" || intent.status === "attempting");
   const [intent] = parked;
-  if (intent === undefined || intent.recheck !== undefined) return;
+  if (intent?.status !== "parked" || intent.recheck !== undefined) return;
   const attempt = repositories.writeAttempts.get(intent.currentAttemptId);
   if (parked.length !== 1 || intent.workflowId !== envelope.workflow || intent.itemId !== envelope.itemId
     || intent.runId !== envelope.runId || intent.runAttempt !== envelope.attempt || attempt?.outcome.state !== "parked"

@@ -1,3 +1,4 @@
+import { canCancelWaitingSave } from "../../storage/sqlite/cancelled-save.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { isTerminalRunState, runClaim, type RunRecord } from "../../../models/run/record.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
@@ -148,6 +149,7 @@ function refuseCancelOverUnresolvedWrite(
 ): void {
   for (const target of targets) {
     const runId = target.run.envelope.runId;
+    if (request.type === "cancel" && request.target.runId === runId && canCancelWaitingSave(repositories, target.run)) continue;
     for (const intent of repositories.writeIntents.listByRun(runId)) {
       if (intent.status !== "attempting" && intent.status !== "parked") continue;
       if (finishFencedWrite && intent.status === "attempting" && runClaim(target.run) !== undefined) continue;

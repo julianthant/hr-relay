@@ -13,7 +13,7 @@ import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.
 
 type Inputs = Pick<RecoveryReadInput, "descriptor" | "run" | "node" | "signal"> & {
   database: AuthorityDatabase;
-  gateSources: GateSourceRuntime;
+  gateSources?: GateSourceRuntime;
   intent: Extract<RecoveryReadInput["intent"], { status: "parked" }>;
 };
 type Task = Extract<RuntimeFlowNode, { kind: "task" }>;
@@ -27,7 +27,7 @@ function original(input: Inputs, node: RuntimeFlowNode) {
 function authenticateSettled(input: Inputs, node: RuntimeFlowNode, scope: RuntimeScope) {
   const { database, run, intent, gateSources } = input;
   const { envelope } = run;
-  const deps = { authority: database, gateSources };
+  const deps = { authority: database, ...(gateSources === undefined ? {} : { gateSources }) };
   if (node.kind === "gate") {
     const gate = envelope.continuation === undefined ? database.authority.gateResults.get(`${envelope.runId}:${node.id}`)
       : readContinuationGate(database.authority, envelope, node.id);

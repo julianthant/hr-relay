@@ -177,8 +177,9 @@ observed present. Other interrupted runs record a structured crash failure, or s
 cancellation when write state permits it.
 
 Startup returns a stopped queued save to waiting for an answer when its intent, attempt and
-command journals prove that the run queued an answer and has not claimed it. An unproved queued
-answer or a cancelled run with an unresolved save raises `RUN_STOPPED_WRITE_RECOVERY_UNPROVED`
+command journals prove that the run queued an answer and has not claimed it. A run cancelled directly while waiting for an answer stays
+cancelled. Its parked save remains answerable in Logs. An unproved queued answer or a stopped
+recheck without matching evidence raises `RUN_STOPPED_WRITE_RECOVERY_UNPROVED`
 with a link to the affected run.
 
 Startup also releases held session leases and cancels pristine, unpaused, never-claimed queued
