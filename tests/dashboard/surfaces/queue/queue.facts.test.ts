@@ -97,7 +97,7 @@ it("shows the full sentence and every fact in the label on keyboard focus", asyn
   const button = open();
   assert.ok(button);
   const matches = button.matches.bind(button);
-  button.matches = (selector: string) => selector === ":focus-visible" || matches(selector);
+  Object.defineProperty(button, "matches", { value: (selector: string) => selector === ":focus-visible" || matches(selector) });
   await act(async () => button.focus());
   const label = document.querySelector(".ds-tooltip");
   for (const text of ["Ann", SENTENCE, "EID: 10000001 · HR status: Active"]) assert.ok(label?.textContent?.includes(text), text);

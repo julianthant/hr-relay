@@ -34,7 +34,7 @@ export type CardRollup = Readonly<{ done: string; rest: readonly string[] }>;
 export type CardSentence = Readonly<{ lead: readonly string[]; rollup?: CardRollup; text: string; full: string }>;
 
 export function cardSentence({ lead, line, full, rollup }: Readonly<{ lead: readonly (string | undefined)[]; line: string; full: string; rollup?: CardRollup }>): CardSentence {
-  const before = lead.filter(part => part !== undefined && part !== "");
+  const before = lead.filter(part => part !== undefined).filter(part => part !== "");
   const parts = [...before, ...(rollup === undefined ? [] : [rollup.done, ...rollup.rest])];
   return { lead: before, ...(rollup === undefined ? {} : { rollup }), text: parts.join(" · "), full: parts.map(part => part === line ? full : part).join(" · ") };
 }
