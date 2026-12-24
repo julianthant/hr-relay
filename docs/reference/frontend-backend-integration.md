@@ -234,6 +234,10 @@ backend paths are connected to that preview.
 
 ### Daily records
 
+`POST /api/v1/records/daily/search` accepts same-origin loopback JSON with the same selection and a `search` of at most
+200 characters, and answers like the read below. `GET` refuses `search`, so employee data never enters an address. The server
+filters the rows it has already read, so a search adds no query per record, and binds the text into the selection digest.
+
 `GET /api/v1/records/daily` accepts a worksheet `month` and inclusive Pacific `from` and
 `to` dates spanning up to 31 days. Optional `workflow` and `outcome` filters apply to the
 record selection. The navigation field `workflows` includes every declared Records workbook with
@@ -471,7 +475,7 @@ Catalogue actions check both the catalogue and content revisions. The immutable 
 supports a read-only result check after a lost response. Removing a spreadsheet preserves captured run evidence.
 
 Mapping Save and Use for all worksheets check the expected content version and share a held intent.
-For an unconfirmed write, Reload saved columns
+For an unconfirmed write, Reload columns
 reads the workbook and checks its library ID and creation timestamp. The expected next version
 with an exact pending-content match confirms the save. A version above the original expected
 version prevents the earlier save from applying there. Exact confirmation of an earlier write
@@ -642,7 +646,10 @@ order. A full queue still resets the connection if the next entry cannot replace
 A `run:<runId>` topic adds that run's `run-panel` row: the run detail, the
 whole log as one page, and the available captures, identity-gate, parked-write, failure and
 workbook-writes sections, read by the same queries the run routes serve, or `refused` with the wire
-error the route would have answered. The row rides every envelope that carries the run's queue row,
+error the route would have answered. Both the stream and the panel batch require `logs.rows`
+and reject a separate `logs.notes` array. Each note travels in its row. The browser derives the
+note list from those rows when it builds the Logs snapshot. Paged sections retain their note
+list and `run-notes` still carries committed notes. The row rides every envelope that carries the run's queue row,
 the handoff, and a rows-only `change` when the projection folds records that still need a full panel
 refresh. Rows are never retained or replayed. The hub reads each run's panel one read at a
 time in envelope order, and each connection's outbox hands envelopes out in cursor order once its

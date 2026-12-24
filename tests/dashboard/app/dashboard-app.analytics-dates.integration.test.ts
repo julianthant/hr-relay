@@ -115,10 +115,10 @@ it("drops a typed date that was never read when Back changes the period", () => 
   await readFrom18(page);
   await typeRecordDate(page.host, END_DAY, ["2", "5"]);
   expect(page.shown()).toMatchObject({ to: "2026-12-25", period: analyticsPeriodLabel({ from: "2026-12-18", to: "2026-12-21" }) });
-  expect(page.host.textContent).toContain("End is after today.");
+  expect(page.host.textContent).toContain("End is after today");
   await page.travel("back");
   await vi.waitFor(() => expect(page.shown()).toEqual(lastSevenDays()));
-  expect(page.host.textContent).not.toContain("End is after today.");
+  expect(page.host.textContent).not.toContain("End is after today");
 }));
 
 it("returns to Last 7 days when Analytics is chosen again", () => withAnalytics(async page => {

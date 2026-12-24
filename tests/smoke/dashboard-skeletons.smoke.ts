@@ -126,10 +126,11 @@ function rangeChange() {
 }
 
 function sheetReads() {
-  test("a held catalog read uses no guessed-height skeleton", async ({ page }) => {
+  test("a held catalog read keeps its placeholders in the waiting region", async ({ page }) => {
     const open = await dataPageLink(page, "Spreadsheets");
     const hold = await holdDashboardSkeletonRead(page, { pathname: "/api/v1/workbooks/catalog" });
-    await measure(page, open, { act: () => open.click(), settled: () => expect(page.getByText("No spreadsheets yet", { exact: true })).toBeVisible(), hold });
+    await measure(page, open, { act: () => open.click(), settled: () => expect(page.getByText("No spreadsheets yet", { exact: true })).toBeVisible(),
+      scene: { pendingRegion: '[aria-label="Loading spreadsheets"]' }, hold });
   });
 
   test("a held large sheet read reserves the grid and keeps the sheet heading mounted", async ({ dashboard, page, seeded }) => {

@@ -243,7 +243,7 @@ it("uses the run footer ID and workflow label on an unreadable first read", asyn
     expect.soft(picker()).toBeTruthy();
     await act(async () => response.reject(RECORDS_UNREADABLE));
     const short = runDisplayId(RECORD_RUN, "pl");
-    await vi.waitFor(() => expect(alert()).toContain(`run ${short} (Person Lookup)`));
+    await vi.waitFor(() => expect(alert()).toContain(`run ${short} in Person Lookup`));
     expect(alert()).not.toContain(RECORD_RUN);
     expect(picker()).toBeTruthy();
   } finally {
@@ -287,7 +287,7 @@ it("keeps a pending download, the second page and a date draft when Settings sea
     await editInput(search, "date");
     expect(view()?.settingsQuery).toBe("date");
     expect(to?.value).toBe("2026-11-18");
-    expect(host.textContent).toContain("Select up to 31 consecutive days in order.");
+    expect(host.textContent).toContain("Select up to 31 consecutive days in order. Showing ");
     expect(dailyRecords).toHaveBeenCalledTimes(2);
   } finally {
     await act(async () => root.unmount());
@@ -324,7 +324,7 @@ it.each(["linked", "chosen"] as const)("explains a %s future Records date withou
       await chooseRecordFieldDay(host, "to", "December 22");
     }
     const alert = () => host.querySelector('[aria-label="Daily records"] [role="alert"]');
-    await vi.waitFor(() => expect(alert()?.textContent).toBe("Choose dates through today (Pacific)."));
+    await vi.waitFor(() => expect(alert()?.textContent).toBe("Choose dates through today (Pacific)"));
     expect(alert()?.querySelector("button")).toBeNull();
     expect(dailyRecords).toHaveBeenCalledTimes(input === "linked" ? 1 : 2);
     await chooseRecordDates(host, "Today");

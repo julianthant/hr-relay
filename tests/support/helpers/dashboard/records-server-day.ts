@@ -12,7 +12,7 @@ import { chooseRecordDates } from "./records-dates.js";
 
 export const recordDateValue = (host: HTMLElement, field: "from" | "to") => host.querySelector<HTMLInputElement>(`input[name="${field}"]`)?.value;
 
-export const datesStatus = (host: HTMLElement) => host.querySelector('.ds-toolbar-row > [role="status"]:not(.sr-only)')?.textContent;
+export const datesStatus = (host: HTMLElement) => host.querySelector('[data-records-line] > [role="status"]:not(.sr-only)')?.textContent;
 
 export const alertText = (host: HTMLElement) => host.querySelector('[role="alert"]')?.textContent;
 

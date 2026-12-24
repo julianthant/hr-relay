@@ -4,15 +4,24 @@ import "./date-range-choice.css";
 
 type DateRangeChoiceModel = ReturnType<typeof useDateRangeChoice>;
 
-export function DateRangeChoice({ dates: { draft, range, value, options, choose, edit, finish } }: { dates: DateRangeChoiceModel }) {
+export function DateRangePicker({ dates: { value, options, choose } }: { dates: Pick<DateRangeChoiceModel, "value" | "options" | "choose"> }) {
+  return <ChoicePicker hideLabel label="Dates" className="min-w-[136px]" value={value} options={options} onChange={choose} />;
+}
+
+export function DateRangeFields({ dates: { draft, range, edit, finish }, inline = false }: { dates: DateRangeChoiceModel; inline?: boolean }) {
+  if (!draft) return null;
+  return <div role="group" aria-label="Custom dates" className={`${inline ? "date-range-line" : "date-range-fields"} flex gap-2`}>
+    <DateInput name="from" label={{ text: "Start", inline }} value={draft.from} range={range}
+      onChange={from => edit({ ...draft, from })} text={{ onCommit: from => finish({ ...draft, from }) }} />
+    <DateInput name="to" label={{ text: "End", inline }} value={draft.to} range={range}
+      onChange={to => edit({ ...draft, to })} text={{ onCommit: to => finish({ ...draft, to }) }} />
+  </div>;
+}
+
+export function DateRangeChoice({ dates }: { dates: DateRangeChoiceModel }) {
   return <div className="flex flex-wrap items-end gap-x-2 gap-y-6">
-    <ChoicePicker hideLabel label="Dates" className="min-w-[136px]" value={value} options={options} onChange={choose} />
-    {draft && <div role="group" aria-label="Custom dates" className="date-range-fields flex gap-2">
-      <DateInput name="from" label={{ text: "Start" }} value={draft.from} range={range}
-        onChange={from => edit({ ...draft, from })} text={{ onCommit: from => finish({ ...draft, from }) }} />
-      <DateInput name="to" label={{ text: "End" }} value={draft.to} range={range}
-        onChange={to => edit({ ...draft, to })} text={{ onCommit: to => finish({ ...draft, to }) }} />
-    </div>}
+    <DateRangePicker dates={dates} />
+    <DateRangeFields dates={dates} />
   </div>;
 }
 

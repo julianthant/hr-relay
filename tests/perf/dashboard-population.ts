@@ -19,6 +19,7 @@ export const PERF_FIXTURE_PROFILE = Object.freeze({
   }),
 
   receiptRunCount: 175,
+  factRunCount: 350,
 
   notesPerRun: 13,
   noteBearingRunCount: 1600,
@@ -83,6 +84,11 @@ export function seedClaimedRuns(context: SeedContext, tally: SeedTally): void {
     taskSpan(context, run, "searching", "done");
     taskSpan(context, run, "cross-verify", "done");
     taskSpan(context, run, "active-status", "done");
+    const { runId, traceId, attempt, enqueuedAt } = run.envelope;
+    context.database.authority.runStateFacts.step(runId, claimOf(run), {
+      kind: "step-finished", attempt, execution: `${traceId}/active-status#1`, at: enqueuedAt, outcome: "done", notRunReason: null,
+      queueFacts: index % 2 === 0 ? [{ key: "hr-status", value: "Active" }] : [],
+    });
     terminalizeDone(context, run);
     tally.doneRunIds.push(run.envelope.runId);
     remember(tally, run, day);

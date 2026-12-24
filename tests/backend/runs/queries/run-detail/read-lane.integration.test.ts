@@ -110,7 +110,7 @@ it("opens Run Detail using scoped timeline pages without listing all runs", asyn
     const panel = served.parse(JSON.parse(host.readModel.body(`run-panel:${runId}`)?.body ?? "null"));
     const refreshed = LanePanelSchema.parse(JSON.parse(panel.body));
     assert.equal(refreshed.logsPosition, timeline.highWaterMark());
-    assert.ok(refreshed.logs.notes.some(note => note.message === "Validation started"));
+    assert.ok(refreshed.logs.rows.some(row => row.kind === "note" && row.note.message === "Validation started"));
   } finally {
     listing.mockRestore();
     for (const source of sources) source.close();

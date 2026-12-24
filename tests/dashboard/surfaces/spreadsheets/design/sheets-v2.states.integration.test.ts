@@ -52,12 +52,15 @@ const render = (client?: DashboardClient, access: 'installed' | 'sample' | 'unav
 });
 const click = (element: Element | null | undefined) => { assert.ok(element); return act(async () => { (element as HTMLElement).click(); }); };
 
-it('draws nothing while the list is first read: a busy region, no guessed search bar, table or rows', async () => {
+it('keeps the toolbar in place while the list is first read, with hidden placeholders and no guessed spreadsheet', async () => {
   wiring.loading = true; await render();
   const frame = host.querySelector('[role="status"][aria-busy="true"][aria-label="Loading spreadsheets"]');
   assert.ok(frame);
-  assert.equal(frame.childElementCount, 0);
-  assert.equal(host.querySelector('[data-slot="skeleton"], .sv2-list, .sv2-row') === null, true);
+  assert.ok(frame.classList.contains('invisible'), 'placeholders wait for the short delay');
+  assert.ok(host.querySelector('input[aria-label="Search spreadsheets"]'));
+  assert.ok(host.querySelector('button[aria-label="Filter by tag"]'));
+  assert.ok(button('Import'));
+  assert.equal(host.querySelector('li[data-sheet]') === null, true);
 });
 
 it('shows an opening sheet\'s heading at once and a loading frame only where its grid will be', async () => {
@@ -122,13 +125,12 @@ it('offers column setup only with installed access and keeps the selected previe
   assert.doesNotMatch(columns(), /Email/u);
   await click(host.querySelector('aside[aria-label="Columns"] h3 button'));
   assert.match(document.body.querySelector('[role="dialog"][aria-label="Columns"]')?.textContent ?? '', /Not mapped: Email/u);
-  assert.equal(button('Set up column mapping') === undefined, true);
+  assert.equal(button('Set up columns') === undefined, true);
   await render(undefined, 'unavailable');
-  assert.equal(button('Set up column mapping') === undefined, true);
+  assert.equal(button('Set up columns') === undefined, true);
   await render();
-  assert.match(host.textContent ?? '', /Column mapping has not been set up/u);
   assert.equal(host.querySelector('button[aria-label="Email column, not mapped"]') === null, true);
-  await click(button('Set up column mapping'));
+  await click(button('Set up columns'));
   assert.equal(wiring.adapter.change.mock.calls.length, 1);
   const cell = host.querySelector('tbody td:last-child');
   assert.ok(cell);
@@ -390,22 +392,22 @@ it('shows competing and blank headers separately from ordinary unmapped columns'
   await render();
   await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
   const headers = () => [...host.querySelectorAll('th[scope="col"]')];
-  assert.deepEqual(headers().map(header => header.textContent?.includes('Competing field match')), [true, true, false]);
+  assert.deepEqual(headers().map(header => header.textContent?.includes('Several matches')), [true, true, false]);
   assert.equal(headers()[0]?.firstElementChild?.textContent, ' Employee ID ');
   const field = host.querySelector('button[aria-label="Employee ID column, not mapped"]');
   await click(field);
   const options = [...document.body.querySelectorAll('[role="menuitemradio"]')];
-  const competing = options.filter(option => option.textContent?.includes('Competing field match'));
+  const competing = options.filter(option => option.textContent?.includes('Several matches'));
   assert.equal(competing.length, 2);
   assert.ok(competing[0].textContent?.startsWith('Employee ID'));
   assert.ok(competing[1].textContent?.startsWith('UCPath ID'));
   const ordinary = options.find(option => option.textContent?.startsWith('Other'));
   assert.ok(ordinary);
-  assert.doesNotMatch(ordinary.textContent ?? '', /Competing field match/u);
+  assert.doesNotMatch(ordinary.textContent ?? '', /Several matches/u);
 
   await render(undefined, 'sample');
   assert.equal(host.contains(field), false);
-  assert.match(headers()[1]?.textContent ?? '', /Competing field match/u);
+  assert.match(headers()[1]?.textContent ?? '', /Several matches/u);
   await click(host.querySelector('button[aria-label="Worksheet"]'));
   await click([...document.body.querySelectorAll('[role="menu"][aria-label="Worksheets"] [role="menuitemradio"]')].find(item => item.textContent?.startsWith('Blank')));
   assert.equal(host.querySelector('section[aria-label="Preview"] [role="status"]')?.textContent, 'Invalid header row. All header cells are blank.');
