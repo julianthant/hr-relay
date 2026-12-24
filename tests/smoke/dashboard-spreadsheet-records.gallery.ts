@@ -93,7 +93,9 @@ test("keeps the filters, Export and the table in place when Custom date opens", 
   const [button, table] = before;
   const label = await start.boundingBox();
   if (!button || !table || !label) throw new Error("the Records page is missing a control");
-  expect(Math.round(button.x + button.width)).toBe(Math.round(table.x + table.width));
+  const overhang = await frame.evaluate(element => -Number.parseFloat(getComputedStyle(element).marginRight));
+  expect(overhang).toBe(8);
+  expect(Math.round(button.x + button.width)).toBe(Math.round(table.x + table.width - overhang));
   expect(label.y + label.height).toBeLessThanOrEqual(button.y);
 });
 

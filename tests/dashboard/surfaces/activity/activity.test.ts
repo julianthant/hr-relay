@@ -64,7 +64,8 @@ afterEach_m0(_afterEachFixture1);
     } finally { await act_m0(async () => root.unmount()); host.remove(); }
   });
   it_m0('reads the days a dates choice names and opens Start and End for Custom date', async () => {
-    const host = document.createElement('div'); document.body.append(host);
+    const host = document.createElement('div');
+    document.body.append(host);
     const root = createRoot_m0(host);
     const ranges: string[] = [];
     try {
@@ -75,7 +76,10 @@ afterEach_m0(_afterEachFixture1);
       await chooseRecordDates(host, 'Custom date');
       assert_m0.equal(host.querySelectorAll('[role="group"][aria-label="Custom dates"] .ds-date-picker').length, 2);
       assert_m0.equal(ranges.length, 2);
-    } finally { await act_m0(async () => root.unmount()); host.remove(); }
+    } finally {
+      await act_m0(async () => root.unmount());
+      host.remove();
+    }
   });
 });
 }
