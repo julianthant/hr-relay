@@ -157,6 +157,24 @@ identity disclosure, and available actions. The row and its open button announce
 Starting when the badge shows that state. The focus toolbar sorts and filters the same row
 population. In Options, the Status menu lists Interrupted under Needs you with its own count.
 Focus mode and expanded wells are view coordinates; the queue has no bulk selection.
+A Queue row can carry up to three [workflow facts](workflow-model.md):
+
+| Workflow | Facts in order |
+| --- | --- |
+| Person Lookup | EID, HR status, Department |
+| Separations | EID, Separation date, Transaction status |
+| Onboarding | EID, Start date, Transaction status |
+| I-9 Lookup | I-9 Status, Authorized Official Signer |
+| I-9 Check person | EID, Retention action, Separation date |
+| I-9 Check batch | People |
+| Oath Signature, Work-Study | EID |
+| CRM document download | People, PDF documents |
+
+A Person Lookup in Match mode shows only the EID, and only when UCPath confirmed exactly one person, because Match reads no HR status or department.
+HR status is left out when the operator typed the employment status. Emergency Contact people declare none, because the evidence rules drop the employee ID UCPath shows there.
+Work-Study leaves out its effective date, because the operator types it. Other workflows declare none, because their status or outcome badge already gives the answer. Facts appear
+as steps finish and stay after a failure. The Assistant and notifications do not receive them.
+
 Confirmed person titles read `Last, First · EID #`, including operation members. The title resolver
 joins only a declared same-checkpoint identity or verified same-run result fields; unresolved searches
 keep their known input title. Operator names remain separate from the system subject.
@@ -1207,7 +1225,7 @@ strictly later generation, so an old token returns "reference expired" instead o
 
 Inference runs under the selected profile's account and current model preference. The account operation rechecks currentness before the Responses request and during streaming.
 
-`src/backend/assistant/typed-proposals.ts` prepares workflow starts, reruns, run actions and spreadsheet proposals. Relay binds a typed answer to the rendered message and digest only when the operator sends no files and none were left out. Relay checks the queue before each row claim. Each claimed row is rechecked against current authority and settled independently. Unproved effects stay unknown. `src/backend/assistant/chains.ts` runs ordered operations through the same owners, stops on failure and checks eligibility before accepting a retry.
+`src/backend/assistant/typed-proposals.ts` prepares workflow starts, reruns, run actions and spreadsheet proposals. It stores the values a proposal shows, such as Saves, Browser and Screenshots, with the proposal. Relay binds a typed answer to the rendered message and digest only when the operator sends no files and none were left out. Relay checks the queue before each row claim. Each claimed row is rechecked against current authority and settled independently. Unproved effects stay unknown. `src/backend/assistant/chains.ts` runs ordered operations through the same owners, stops on failure and checks eligibility before accepting a retry.
 
 Before each approved saving step Relay checks the same chat’s queue in the transaction that records the
 step start. It checks again immediately before claiming each row, including rows outside a plan.

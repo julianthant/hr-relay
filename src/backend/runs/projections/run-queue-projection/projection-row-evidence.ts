@@ -1,12 +1,12 @@
 import { TERMINAL_QUEUE_STATUSES, type QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
-import { titleCasePersonName } from "../../../../models/fields/cell-coercion.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { OperatorReceiptProjection } from "../../../../models/trust/evidence.js";
-import { deriveEvidenceEntryId, evidenceEntryRef } from "../../../../models/trust/evidence-identity.js";
-import { EidSchema } from "../../../../rules/identity/ids.js";
-import { workflowPlanning, type AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
+import { deriveEvidenceEntryId } from "../../../../models/trust/evidence-identity.js";
+import { EidSchema, LocalDateSchema } from "../../../../rules/identity/ids.js";
+import { workStudyUsDate } from "../../../../rules/work-study/plan.js";
+import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
 import { ProjectionDegradedError } from "../../commands/refusals.js";
-import { displayScalar } from "../../queries/data.js";
+import type { StoredQueueFact } from "../../../storage/sqlite/run-state-facts.js";
 import { UNAVAILABLE_NOTIFICATION_SUMMARY } from "../../queries/stored-notification.js";
 import { allowsSubjectIdentity, verifiedResultDisplayValue } from "../run-subject-title.js";
 import { runCanaryValueTest } from "../served-run-projection.js";
@@ -25,7 +25,6 @@ export function receiptWarningVerdict(
   if (receipt === undefined) return { kind: "unread" };
   const first = receipt.value.warnings[0];
   if (first === undefined) return { kind: "none" };
-  // A retired workflow's warning prose can quote stored sample values.
   return { kind: "present", count: receipt.value.warnings.length, first: retired ? UNAVAILABLE_NOTIFICATION_SUMMARY : first.summary };
 }
 
@@ -81,84 +80,33 @@ export function projectResultOutcome(
   return { label: outcome.label, tone: outcome.tone };
 }
 
-type FactSource = Readonly<{ nodeId: string; fieldPath: string }> | Readonly<{ kind: "result"; fieldPath: string }>;
-
-function verifiedDetailValue(value: ReceiptValue, source: FactSource) {
-  const node = "nodeId" in source;
-  const obligation = node ? `node.${source.nodeId}` : "completion.terminal-result";
-  const verification = value.verification.find(entry => entry.id === deriveEvidenceEntryId(value.receiptId, "verification", obligation));
-  const factId = deriveEvidenceEntryId(value.receiptId, node ? "observation" : "output", node ? `${source.nodeId}.${source.fieldPath}` : source.fieldPath);
-  const fact = (node ? value.observations : value.output).find(entry => entry.id === factId);
-  if (verification?.obligation !== obligation || verification.verdict !== "verified" || !verification.evidence.includes(evidenceEntryRef(factId))
-    || fact?.state !== "satisfied" || fact.value.state !== "allowed") return undefined;
-  return fact.value.rawValue === undefined ? fact.value.value : fact.value.rawValue;
-}
-
-function detailInputValue(descriptor: AnyWorkflowDescriptor, run: RunRecord, path: string): unknown {
-  let current: unknown = descriptor.canonicalInput.parse(run.input.parsed.value);
-  for (const segment of path.split(".")) {
-    if (typeof current !== "object" || current === null || Array.isArray(current) || !Object.hasOwn(current, segment)) {
-      throw new ProjectionDegradedError("detail-input-condition-path-unavailable");
-    }
-    current = Reflect.get(current, segment);
-  }
-  return current;
-}
-
 type Detail = AnyWorkflowDescriptor["details"][number];
-type PresentDetailValue = string | NonNullable<ReturnType<typeof verifiedDetailValue>>;
 
-function detailValue(
-  detail: Detail, descriptor: AnyWorkflowDescriptor, run: RunRecord, receipt: ReceiptValue,
-): { state: "skip" } | { state: "missing"; reason: string } | { state: "present"; value: PresentDetailValue } {
-  if (detail.display === "badge") return { state: "skip" };
-  if (detail.when !== undefined) {
-    const condition = detail.when.source.kind === "input" ? detailInputValue(descriptor, run, detail.when.source.fieldPath)
-      : verifiedDetailValue(receipt, { kind: "result", fieldPath: detail.when.source.fieldPath });
-    if (condition === undefined) return { state: "missing", reason: `detail ${detail.key} has no verified condition value` };
-    if (condition !== detail.when.equals) return { state: "skip" };
+function factText(detail: Detail, value: string): string | undefined {
+  const words = detail.queue?.words;
+  if (detail.display === "date") {
+    const iso = LocalDateSchema.safeParse(value);
+    return iso.success ? workStudyUsDate(iso.data) : value;
   }
-  const source = detail.source;
-  const resolved = "kind" in source && source.kind === "input-title"
-    ? workflowPlanning(descriptor).title(run.input.parsed.value) : verifiedDetailValue(receipt, source);
-  if (resolved === undefined) return { state: "missing", reason: `detail ${detail.key} has no verified value` };
-  if (resolved === null || typeof resolved === "string" && resolved.trim() === "") return { state: "skip" };
-  return { state: "present", value: resolved };
+  return words === undefined ? value : Object.hasOwn(words, value) ? words[value] : undefined;
 }
 
-function formatDetail(detail: Detail, value: PresentDetailValue, privateValue: (value: unknown) => boolean): string {
-  if (privateValue(value)) return "Redacted";
-  if (detail.display === "person-name") {
-    if (typeof value !== "string") throw new ProjectionDegradedError("detail-person-name-invalid");
-    return titleCasePersonName(value);
-  }
-  return typeof value === "object" ? JSON.stringify(value) : displayScalar(value);
-}
-
-export function projectDetailFacts(input: Readonly<{
+export function projectQueueFacts({ run, descriptor, stored, lookup }: Readonly<{
   run: RunRecord;
   descriptor: AnyWorkflowDescriptor | undefined;
-  status: QueueSurfaceWire["status"];
-  receipt: OperatorReceiptProjection | undefined;
+  stored: readonly StoredQueueFact[];
   lookup: (runId: string) => RunRecord | undefined;
 }>): QueueSurfaceWire["facts"] {
-  const { run, descriptor, status, receipt, lookup } = input;
-  if (!TERMINAL_QUEUE_STATUSES.has(status)) return { state: "absent", reason: `run is ${status} and has not produced a terminal result` };
-  if (receipt === undefined) return { state: "absent", reason: "no evidence receipt has been derived for this run, so its outputs are unknown" };
-  if (descriptor === undefined || descriptor.details.length === 0) {
-    if (receipt.value.output.length === 0) return { state: "absent", reason: "this run's evidence receipt records no output fact" };
-    return { state: "absent", reason: descriptor === undefined
-      ? "this workflow's detail declaration is unavailable" : "this workflow declares no detail fields" };
-  }
-  const value = receipt.value;
-  assertReceiptIdentity(value, run.envelope, "detail-receipt-identity-mismatch");
-  const chips: { label: string; value: string }[] = [];
+  if (descriptor === undefined) return { state: "absent", reason: "this workflow is no longer registered, so it declares no key facts" };
+  if (stored.length === 0) return { state: "absent", reason: "no finished step of this run has recorded a key fact" };
   const privateValue = runCanaryValueTest(run, lookup);
-  for (const detail of descriptor.details) {
-    const result = detailValue(detail, descriptor, run, value);
-    if (result.state === "missing") return { state: "absent", reason: result.reason };
-    if (result.state === "skip") continue;
-    chips.push({ label: detail.label, value: formatDetail(detail, result.value, privateValue) });
-  }
-  return chips.length === 0 ? { state: "absent", reason: "this run has no applicable detail values" } : { state: "present", value: chips };
+  const facts = descriptor.details
+    .flatMap(detail => detail.queue === undefined ? [] : [{ detail, queue: detail.queue }])
+    .sort((left, right) => left.queue.order - right.queue.order)
+    .flatMap(({ detail, queue }) => {
+      const value = stored.find(fact => fact.key === detail.key)?.value;
+      const text = value === undefined || privateValue(value) ? undefined : factText(detail, value);
+      return text === undefined ? [] : [{ label: detail.label, value: text, ...(queue.groupable === true ? { groupable: true as const } : {}) }];
+    });
+  return facts.length === 0 ? { state: "absent", reason: "this run has no key fact the Queue may show" } : { state: "present", value: facts };
 }
