@@ -78,9 +78,12 @@ function inboxNotice(served: InboxRows, enabled: boolean, notices: readonly (str
   return [pending, enabled ? statusNotice(served) : "", ...notices].filter(Boolean).join(" ");
 }
 
-function inboxState({ list, rows }: InboxRows, { authority }: DashboardCommandBinding, { groups, modes }: InboxGroups, gone?: ReadonlySet<string>): NotificationsState {
-  if (rows !== undefined) return inboxProjection(groups, authority.now(), { gone, modes }).state;
-  return authority.dayState.day.state === "failed" || list?.unavailable === true ? { state: "unavailable", reason: inboxMessage("DASHBOARD_READ_FAILED") } : { state: "loading" };
+function useInboxState({ list, rows }: InboxRows, { authority: { now, dayState } }: DashboardCommandBinding, { groups, modes }: InboxGroups, gone?: ReadonlySet<string>): NotificationsState {
+  const loaded = rows !== undefined, failed = dayState.day.state === "failed" || list?.unavailable === true;
+  return useMemo<NotificationsState>(() => {
+    if (loaded) return inboxProjection(groups, now(), { gone, modes }).state;
+    return failed ? { state: "unavailable", reason: inboxMessage("DASHBOARD_READ_FAILED") } : { state: "loading" };
+  }, [loaded, failed, groups, modes, gone, now]);
 }
 
 type DayView = DashboardCommandBinding["authority"]["dayState"]["day"];
@@ -97,8 +100,7 @@ function useRunModes(day: DayView): RunModes {
 
 function useInboxGroups(rows: readonly NotificationWire[] | undefined, cleared: ClearedRows | undefined, day: DayView) {
   const modes = useRunModes(day);
-  const groups = useMemo(() => foldRows(shownRows(rows ?? NO_UPSERTS, cleared), modes), [rows, cleared, modes]);
-  return { groups, modes };
+  return useMemo(() => ({ groups: foldRows(shownRows(rows ?? NO_UPSERTS, cleared), modes), modes }), [rows, cleared, modes]);
 }
 
 type InboxGroups = ReturnType<typeof useInboxGroups>;
@@ -119,13 +121,25 @@ function useArrivals(request: InboxRequest, live: InboxSession["live"], subscrib
       if (!notificationTargetMatches(row, target)) updateNotice(() => inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE"));
     });
   }, [request, live, subscribePublications, updateNotice]);
-  const onPublication = (listener: (arrival: InboxArrival) => void) => {
+  const onPublication = useCallback((listener: (arrival: InboxArrival) => void) => {
     listeners.current.add(listener);
     return () => {
       listeners.current.delete(listener);
     };
-  };
+  }, []);
   return { notice, onPublication };
+}
+
+function useInboxActions(session: InboxSession, { state, notice, usable, clearsNow, onPublication }: Pick<InboxWiring, "state" | "notice" | "onPublication"> & Pick<InboxLive, "usable" | "clearsNow">): InboxWiring {
+  return useMemo<InboxWiring>(() => ({
+    state, notice, onPublication,
+    canAct: () => usable,
+    canClear: () => clearsNow,
+    clear: (...ids) => clearNotice(session, ids),
+    clearAll: show => clearAllNotices(session, show),
+    readAll: () => readAllNotices(session),
+    open: (item, navigation) => openNotice(session, item, navigation),
+  }), [session, state, notice, usable, clearsNow, onPublication]);
 }
 
 export function useInboxWiring({ client, enabled, binding }: { client: DashboardClient; enabled: boolean; binding: DashboardCommandBinding }): InboxWiring {
@@ -143,18 +157,10 @@ export function useInboxWiring({ client, enabled, binding }: { client: Dashboard
   live.current = state;
 
   const arrivals = useArrivals(request, live, dayState.subscribePublications);
-  const session: InboxSession = { request, live, ...grouped, refresh: () => dayState.refresh(),
-    notify: text => updateCommandNotice(() => text), overlay: served.overlay, setCleared: next => updateCleared(() => next),
-    markGone: id => updateGone(previous => new Set([...(previous ?? []), id])) };
-  return {
-    state: inboxState(served, binding, grouped, gone),
-    notice: inboxNotice(served, enabled, [commandNotice, arrivals.notice]),
-    canAct: () => usable,
-    canClear: () => clearsNow,
-    clear: (...ids) => clearNotice(session, ids),
-    clearAll: show => clearAllNotices(session, show),
-    onPublication: arrivals.onPublication,
-    readAll: () => readAllNotices(session),
-    open: (item, navigation) => openNotice(session, item, navigation),
-  };
+  const { overlay } = served;
+  const session = useMemo<InboxSession>(() => ({ request, live, ...grouped, refresh: () => live.current.binding.authority.dayState.refresh(),
+    notify: text => updateCommandNotice(() => text), overlay, setCleared: next => updateCleared(() => next),
+    markGone: id => updateGone(previous => new Set([...(previous ?? []), id])) }), [request, grouped, overlay, updateCommandNotice, updateCleared, updateGone]);
+  return useInboxActions(session, { state: useInboxState(served, binding, grouped, gone), usable, clearsNow,
+    notice: inboxNotice(served, enabled, [commandNotice, arrivals.notice]), onPublication: arrivals.onPublication });
 }

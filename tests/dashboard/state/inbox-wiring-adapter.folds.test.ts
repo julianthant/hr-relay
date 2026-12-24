@@ -48,11 +48,13 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("does not group the notices again when only the status of a run changes", async () => {
+it("hands on the same inbox and does not group the notices again when only the status of a run changes", async () => {
   const h = await twoRuns();
   expect(shown(h)).toEqual([["live", undefined], ["dry-run", undefined]]);
+  const { value } = h;
   folds.mockClear();
   await h.render(true, dayBinding(h, [surface(LIVE, false), surface(DRY, true)]));
+  expect(h.value).toBe(value);
   expect(folds).not.toHaveBeenCalled();
   expect(shown(h)).toEqual([["live", undefined], ["dry-run", undefined]]);
 });
