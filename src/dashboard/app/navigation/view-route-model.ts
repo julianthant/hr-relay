@@ -10,7 +10,7 @@ import { AssistantQueueFilterSchema } from "../../../models/dashboard/assistant.
 
 const identity = z.string().max(200);
 const stage = z.enum(["Input", "Steps", "Start"]);
-const retiredViewKeys = ["bumpScope", "bumpSelection", "bumpReview", "preflightScope", "capabilitiesQuery"];
+const retiredViewKeys = ["bumpScope", "bumpSelection", "bumpReview", "preflightScope", "capabilitiesQuery", "spreadsheetsView"];
 export const ViewRouteCoordinatesSchema = z.object({
   queueMember: QueueMemberSelectionSchema.optional(),
   logFailure: z.strictObject({ runId: RunIdSchema, failureId: FailureIdSchema }).optional(),
@@ -26,7 +26,7 @@ export const ViewRouteCoordinatesSchema = z.object({
   spreadsheetImport: z.boolean().optional(), spreadsheetMapping: identity.optional(), spreadsheetImportView: z.enum(["mapping", "preview", "columns"]).optional(), spreadsheetType: identity.nullable().optional(),
   spreadsheetImportSheet: identity.optional(), spreadsheetImportColumnPage: z.number().int().min(0).max(100000).optional(),
   spreadsheetTab: z.enum(["registered", "types"]).optional(), spreadsheetQuery: z.string().max(500).optional(), spreadsheet: identity.nullable().optional(),
-  spreadsheetsView: z.enum(["references", "records"]).optional(), dailyRecords: DailyRecordsViewSchema.optional(),
+  dailyRecords: DailyRecordsViewSchema.optional(),
   spreadsheetSheet: identity.optional(), spreadsheetPage: z.number().int().min(0).max(100000).optional(), spreadsheetRowsQuery: z.string().max(500).optional(), spreadsheetColumnPage: z.number().int().min(0).max(100000).optional(),
   explorerSource: z.object({ field: identity, step: z.number().int().min(1).max(10000), form: identity.optional() }).optional(), explorerWorkflow: identity.optional(), explorerOpen: z.record(z.string().max(200), z.boolean()).refine(value => Object.keys(value).length <= 200).optional(),
   keyboardQuery: z.string().max(500).optional(),

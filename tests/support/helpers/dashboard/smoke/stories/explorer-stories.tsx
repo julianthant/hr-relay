@@ -69,7 +69,8 @@ const CARD = {
 } satisfies Record<CardMode, Story>;
 
 const DECISION = {
-  continues: scene("A decision that lets the run go on", { play: reveal("Read and validate hire data"), story: { ready: 'text="Waits for you to resolve it in Logs, then continues."' } }),
+  continues: scene("A decision that lets the run go on", { play: reveal("Read and validate hire data"),
+    story: { ready: '[role="combobox"][aria-description="Waits for you to resolve it in Logs, then continues."]' } }),
   stops: scene("A decision that ends the run", { play: choose("Choose roster row", "Cancel run"), story: { ready: 'text="Cancels this run before the next step."' } }),
 } satisfies Record<DecisionResult, Story>;
 

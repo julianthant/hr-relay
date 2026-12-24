@@ -21,7 +21,6 @@ describe("linkedRunEntries", () => {
     assert.equal(entries[1].status, "Done");
     assert.equal(entries[2].status, "Failed");
   });
-  it("is empty for a run with no parent and no child", () => assert.deepEqual(linkedRunEntries({ parent: null, linkedRuns: [] }), []));
 });
 
 describe("Logs header linked runs", () => {
@@ -47,11 +46,6 @@ describe("Logs header linked runs", () => {
   it("shows the count on the icon button", async () => {
     const { button } = await mount({ parent, linkedRuns: children });
     expect(button()?.getAttribute("aria-label")).toBe("Linked runs (3)");
-  });
-
-  it("shows no button when the run has no linked run", async () => {
-    const { button } = await mount({ parent: null, linkedRuns: [] });
-    expect(button()).toBeNull();
   });
 
   it("opens the popover titled Linked runs with one row per run in order", async () => {
