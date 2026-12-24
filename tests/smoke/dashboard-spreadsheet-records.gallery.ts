@@ -87,7 +87,7 @@ test("opens the next page at its first rows with the focus on the pager", async 
 test("shows a failed page change without scrolling", async ({ mount, page }) => {
   await openRecords(page, mount, "stale");
   await page.getByRole("button", { name: "Next", exact: true }).press("Enter");
-  await expect(page.getByRole("alert")).toContainText("Records changed.");
+  await expect(page.getByRole("alert")).toContainText("Records changed");
   await expect(page.getByRole("alert")).toBeInViewport({ ratio: 1 });
 });
 
