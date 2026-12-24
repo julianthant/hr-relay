@@ -77,8 +77,8 @@ and the aggregate failure names the systems that could not close.
 
 ## 3. Worker loop and lease lifecycle
 
-`composeWorkerRuntime` in `src/backend/app/composition/worker-compose.ts` admits the worker slot,
-binds its process custody, serves a cancelled run’s save read, then runs `runWorkerLoop`. The dashboard launches
+`composeWorkerRuntime` in `src/backend/app/composition/worker-compose.ts` admits the worker slot, binds its process custody,
+serves a cancelled run’s save read, then runs `runWorkerLoop`. The dashboard launches
 `worker <workflow-id> --pool-index <positive-int>` over parent IPC. A standalone
 command without launch IPC refuses before claiming a run. `--drain` exits
 at the first idle claim result. Launches also carry `--worker-id`, `--ordinal`,
@@ -165,8 +165,8 @@ source custody.
 ### 3.0 Startup claim recovery
 
 The controller holds the exclusive runtime lifetime listener before selecting a profile. Workers
-hold duplicated handles until exit. `src/backend/runs/lifecycle/startup-crash-recovery.ts` owns
-startup reconciliation, the separate path for one exited worker, and closure of an interrupted cancelled-save answer.
+hold duplicated handles until exit. `src/backend/runs/lifecycle/startup-crash-recovery.ts` owns startup reconciliation and closes an interrupted cancelled-save answer.
+The separate path for one exited worker uses the same recovery.
 
 The `recover-crash` lifecycle operation checks run version, worker and claim generation under
 controller custody. A crashed run with an unresolved submission retains its intent and attempt
@@ -406,8 +406,8 @@ nonfinite delays and runs overdue deadlines asynchronously.
 
 `src/backend/runtime/execution/run-executor.ts` validates the injected `taskDeadlineMs` before
 execution. `src/backend/runtime/execution/run-execution-task.ts` races task invocations against the
-monotonic scheduler. `src/backend/runtime/writes/write-sequencer.ts`
-owns the corresponding transaction invocation deadline and exports the cancelled-save proof services. Both propagate cancellation and preserve
+monotonic scheduler. `src/backend/runtime/writes/write-sequencer.ts` owns the corresponding transaction invocation deadline
+and exports the cancelled-save proof services. Both propagate cancellation and preserve
 failure evidence. The transaction resource remains owned after the fence until its callback
 settles, even when the task deadline has expired.
 
@@ -415,8 +415,8 @@ settles, even when the task deadline has expired.
 
 ### 6.1 Page and subject isolation
 
-`src/backend/runtime/writes/write-sequencer.ts` freshly observes the staged subject before a write
-fence and requires an exact normalized match. Mismatch or unknown prevents commit. This
+`src/backend/runtime/writes/write-sequencer.ts` freshly observes the staged subject before a write fence
+and requires an exact normalized match. Mismatch or unknown prevents commit. This
 transaction check is separate from authentication and browser reuse. The cancelled-save read uses the recovery owner’s driver.
 
 ### 6.2 Observed closure

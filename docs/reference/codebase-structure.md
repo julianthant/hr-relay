@@ -91,8 +91,8 @@ For a cancelled run, `src/backend/runtime/writes/cancelled-save-read.ts` checks 
 `src/backend/storage/sqlite/authority-database/cancelled-save-settlement.ts` records the answer.
 `src/backend/runs/trust/cancelled-save-receipt.ts` verifies the original receipt after settlement.
 
-`src/backend/storage/sqlite/write-answer-authority.ts` distinguishes an audit mismatch from other read errors and authenticates a parked write answer against its
-run, attempt and command journals for cascade admission, Stop admission, Retry replacements, startup repair, a recorded Mark as failed, and Cancel of a waiting save, which the clean-close proof also reads.
+`src/backend/storage/sqlite/write-answer-authority.ts` distinguishes an audit mismatch from other read errors and authenticates a parked write answer, including Cancel of a waiting save, against its
+run, attempt and command journals for cascade admission, Stop admission, Retry replacements, startup repair and a recorded Mark as failed, which the clean-close proof also reads.
 `src/backend/runs/lifecycle/queued-cancellation.ts` settles queued Stops and recorded Mark as failed endings when a worker claims.
 `authenticateDescendantHome` in `src/backend/storage/sqlite/delegation-authority.ts` keeps a run whose recorded ending fails authentication out of claims and worker demand.
 
@@ -739,8 +739,8 @@ contracts use their task-ID suffix modules under `src/models/systems/ucpath/`, w
 `src/backend/systems/ucpath/tasks/`, one file per task ID. `contact-verdict.ts` owns the shared protected
 probe fold. Preparation can demote one uniquely bound primary and add the declared primary contact.
 The production adapter supplies the contact Save port; the shared driver consumes the retained
-prepared plan under mutation-capability checks. [Write safety](write-safety.md) describes its Save
-and persisted-read path, including a cancelled run’s later answer.
+prepared plan under mutation-capability checks. [Write safety](write-safety.md) describes its Save, including a cancelled run’s later answer,
+and persisted-read path.
 Check in UCPath also uses `contact-other-phones.ts` to read the additional phone grid after the
 shared contact expansion. Its fixture-backed selectors are pending live read-only verification.
 `tests/architecture/systems/fixtures/selector-evidence-bindings.json` owns selector-binding inputs.

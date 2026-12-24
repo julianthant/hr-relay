@@ -449,8 +449,8 @@ problem, including when two worksheets share a row label, and the remaining vali
 The final Start stage repeats the skipped count with each skipped row's label and reason after the plan notices.
 The Start request attaches each physical row to its owning worksheet. `typedInput.initialMode: null` leaves the mode unchosen
 until the operator selects one. Fresh Onboarding uses saved rows and one common **New hire** or **Rehire**
-choice, with no fresh text-entry alternative. [Run reference planning](frontend-backend-integration.md#run-reference-and-output-plans)
-owns entry admission, partial refusals and independent run creation. A cancelled run’s save answer does not start a new run.
+choice, with no fresh text-entry alternative. [Run reference planning](frontend-backend-integration.md#run-reference-and-output-plans) owns
+entry admission, partial refusals and independent run creation. A cancelled run’s save answer does not start a new run.
 
 The Start run text editor links a refusal to the field and marks it invalid until the entry is
 corrected or removed. Employee ID and Kuali document number guidance comes from the declared
@@ -1161,8 +1161,8 @@ operator service surface.
 
 The mounted component set and the approved mock define presentation. Wiring changes producers,
 view-model inputs, ports, hooks, and callbacks while keeping the rendered mock case identical.
-[The wiring contract](frontend-backend-integration.md#current-frontend-wiring-checklist) names each
-surface's required identity, persistence, transitions, and acceptance checks. Logs keep a cancelled run’s save question. Shared
+[The wiring contract](frontend-backend-integration.md#current-frontend-wiring-checklist) names each surface's required identity, persistence, transitions, and acceptance checks.
+Logs keep a cancelled run’s save question. Shared
 [design rules](../../DESIGN.md) and [state gallery](../../src/dashboard/MOCKS.md)
 own composition and visual checks.
 

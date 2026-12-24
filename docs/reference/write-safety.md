@@ -661,8 +661,8 @@ When a run settles a committed write as already present, its checkpoint output d
 An omitted transaction step produces no transaction outcome or write evidence. An operator-asserted transaction number remains an assertion. It cannot be promoted into a claim that this automation submitted it.
 
 `saved-effect-verification.ts` delivers the optional saved-effect callback after verification.
-`write-sequencer.ts` delivers the optional durable-commit callback after settlement with the intent,
-confirmation time, and proof digest. The cancelled-save read uses its proof services. A delivery failure cannot undo durable write completion.
+`write-sequencer.ts` delivers the optional durable-commit callback after settlement with the intent, confirmation time,
+and proof digest, and exports the cancelled-save proof services. A delivery failure cannot undo durable write completion.
 
 ## Separation write protections
 
