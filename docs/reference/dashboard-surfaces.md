@@ -867,6 +867,12 @@ and settings command executor. The strict shared model rejects reserved keys and
 Search defaults to `/` and Start run to `r`. Open assistant defaults to Command-J when that chord is
 free. Edit or remove it in Keyboard settings. The Assistant launcher shows the assigned key in its
 tooltip.
+
+Each command row has one pencil. Its dialog has one field and one bin for each key. A key press fills
+the focused field; Tab moves on and Escape closes the dialog. The bin empties its field, and Save drops
+empty fields and applies all changes together. A command without keys reads Unassigned. A refused key
+is reported in the dialog, which stays open. Closing the dialog returns focus to the pencil.
+
 Theme, animations, workflow panel mode, selected workflow and shortcuts share one renderer owner
 per person/session epoch. Switching people clears that owner and its settings read cache; superseded
 reads and command settlements cannot publish into the next person. Signed-out presentation uses

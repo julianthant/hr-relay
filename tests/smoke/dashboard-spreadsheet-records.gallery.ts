@@ -139,3 +139,20 @@ test("shows the pin of an unpinned spreadsheet on hover and focus only", async (
   await pin.focus();
   await expect(pin).toHaveCSS("opacity", "1");
 });
+
+test("keeps a tag visible on the row under the pointer", async ({ mount, page }) => {
+  await mount("spreadsheets/table/Spreadsheets");
+  const row = page.locator('li[aria-label="Onboarding list.xlsx"]');
+  await row.hover();
+  const fill = (element: Element) => getComputedStyle(element).backgroundColor;
+  const tag = row.locator(".sv2-tag").filter({ visible: true }).first();
+  await expect.poll(() => row.evaluate(fill)).not.toBe("rgba(0, 0, 0, 0)");
+  expect(await tag.evaluate(fill)).not.toBe(await row.evaluate(fill));
+});
+
+test("draws the line under a person's last record without a gap", async ({ mount, page }) => {
+  await openRecords(page, mount, "loaded");
+  await page.mouse.move(1, 1);
+  const last = page.locator(".records-frame tbody tr:last-child:not(:first-child) > .ds-table-cell:first-child").first();
+  await expect(last).toHaveCSS("border-bottom-left-radius", "0px");
+});
