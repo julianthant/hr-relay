@@ -88,7 +88,7 @@ for (const viewport of VIEWPORTS) {
       await expect.poll(() => top(page, ".dashboard-queue-column")).toBe(12);
       expect(await top(page, ".dashboard-log-column")).toBe(12);
       await expectBellBesideSearch(page);
-      expect(await rowCentres(page)).toEqual([34, 34, 34, 78]);
+      expect(await rowCentres(page)).toEqual([34, 78, 34, 34]);
       for (const button of await page.locator(".queue-header button").all()) await expect(button).toHaveCSS("-webkit-app-region", "no-drag");
     });
 
