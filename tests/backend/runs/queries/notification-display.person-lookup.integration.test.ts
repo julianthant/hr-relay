@@ -122,7 +122,7 @@ it.each(["failed", "verified-done"] as const)("keeps resolved-person display out
   assert.equal(wire.summary, record.summary);
 });
 
-it("serves one opaque person key for one EID and none for protected input", async () => {
+it("serves one person key for one EID and none for protected input", async () => {
   const f = await scenario(), key = notificationPersonKey(f.record, f.deps.read);
   assert.ok(key);
   assert.match(key, /^eid:[0-9a-f]{64}$/u);

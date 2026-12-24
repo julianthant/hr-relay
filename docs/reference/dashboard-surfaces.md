@@ -594,7 +594,7 @@ health observation. During that interval the server refuses Clear and any Clear 
 If the health write fails, the warning remains protected until a saved observation covers it. The operator can then dismiss it
 without opening Settings. Clear all skips the warning while the condition is still active.
 
-People with one displayed name count as different people when the server's opaque `personKey` differs. It is a hash of the run's EID or email, absent for protected input, and never shown.
+People with one displayed name count as different people when the server's `personKey` differs. It is a hash of the run's EID or email, absent for protected input, and never shown.
 Repeats fold into one row with a count: a failure folds across runs for the
 same workflow, person and failure text, with its repeating notice; every other event folds per run. Unread failures and waits, and every notice still waiting on the operator, sit under
 Needs you; read-only archive notices list under History; everything else, read ones included, lists under Earlier. Escape or a click outside closes the popover and returns focus to the bell. A ping uses
