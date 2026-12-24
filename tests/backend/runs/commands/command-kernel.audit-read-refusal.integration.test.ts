@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterAll, afterEach, it } from "vitest";
 import { z } from "zod";
 import { createIntakeCommandResultQuery } from "../../../../src/backend/runs/queries/intake-command-result.js";
+import { createStartCommandResultQuery } from "../../../../src/backend/runs/queries/start-command-result.js";
 import { createWorkerCommandResultQuery } from "../../../../src/backend/runs/queries/worker-command-result.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { readDelegationCancellation } from "../../../../src/backend/storage/sqlite/delegation-authority.js";
@@ -59,7 +60,7 @@ function foreignResult(audit: CommandAuditRecord) {
 }
 
 async function withRejectedCommand(
-  command: Pick<z.input<typeof CommandRequestSchema>, "family" | "type" | "target">,
+  command: Pick<z.input<typeof CommandRequestSchema>, "family" | "type" | "target"> & { payload?: unknown },
   check: (fixture: Pick<CommandAuditRecord, "request" | "result"> & { db: AuthorityDatabase; changeActor: () => void }) => void,
 ) {
   const f = await foundationFixture();
@@ -105,6 +106,21 @@ it("refuses the worker-browser receipt whose audit request names another actor",
 
     changeActor();
     assert.throws(read, { message: "worker-command-result-request-mismatch" });
+  });
+});
+
+it("refuses the start receipt whose audit request names another actor", async () => {
+  const hash = "a".repeat(64);
+  await withRejectedCommand({
+    family: "start", type: "start-run", target: { workflowId: "person-lookup", startPlanId: randomUUID(), expectedVersion: 1 },
+    payload: { descriptorFingerprint: hash, configFingerprint: hash, ingressSchemaHash: hash, canonicalInputSchemaHash: hash, inputFingerprint: hash },
+  }, ({ db, request, result, changeActor }) => {
+    const start = createStartCommandResultQuery(db, { resolve: id => id === "person-lookup" ? true : undefined }, () => undefined);
+    const read = () => start(request.commandId);
+    assert.deepEqual(read(), { state: "recorded", request, result });
+
+    changeActor();
+    assert.throws(read, { message: "start-command-result-request-mismatch" });
   });
 });
 

@@ -4,7 +4,6 @@ import type { AssistantQueries, RowStore } from '../../client/index.js';
 import type { AssistantRunWatchEvent, AssistantModelCatalog } from '../../../models/dashboard/assistant.js';
 import { readWithDeadline } from '../../client/read-deadline.js';
 import { createChatReads, createListReads } from './assistant-chat-reads-model.js';
-import { sessionRunIds } from './assistant-model.js';
 import { originFor } from './assistant-origin-model.js';
 import type { AssistantHistory } from './assistant-history-model.js';
 import { historyFor, type AssistantControllerHistory, type Binding } from './assistant-controller-state.js';
@@ -74,11 +73,11 @@ function useListReads(history: AssistantHistory | undefined, toast: Binding["toa
   }, [history, toast, start, open, rows]);
 }
 
-function useChatReads(controller: Controller, chatId: string, served: Readonly<{ reads: boolean; queue: boolean; open: boolean; rows: RowStore | undefined }>): void {
-  const { reads, queue, open, rows } = served;
+function useChatReads(controller: Controller, chatId: string, served: Readonly<{ reads: boolean; open: boolean; rows: RowStore | undefined }>): void {
+  const { reads, open, rows } = served;
   const start = useMemo(() => createChatReads({ chatId, snapshot: controller.snapshot, subscribe: controller.subscribe, timer: chatTimer,
-    read: signal => queue ? readWithDeadline(current => controller.followQueue(current), 'DASHBOARD_READ_FAILED', undefined, signal) : controller.refreshSessions(signal),
-  }), [controller, chatId, queue]);
+    read: signal => readWithDeadline(current => controller.followQueue(current), 'DASHBOARD_READ_FAILED', undefined, signal),
+  }), [controller, chatId]);
   useEffect(() => reads ? start(open, rows) : undefined, [start, reads, open, rows]);
 }
 
@@ -104,7 +103,6 @@ type AssistantControllerOptions = Readonly<Pick<Binding, "subjectRef" | "view" |
   shellMounted?: boolean; chatId?: string; commands?: DashboardCommandBinding; history?: AssistantHistory; readModels?: boolean; panelOpen?: boolean;
 }>;
 
-const hasChatToRead = (state: ReturnType<Controller["snapshot"]>, servedQueue: boolean) => servedQueue || sessionRunIds(state) !== '';
 const opensChat = ({ readModels = true, panelOpen = true }: AssistantControllerOptions) => readModels && panelOpen;
 const servedRows = (commands: DashboardCommandBinding | undefined) => commands?.authority.dayState.rows;
 
@@ -127,9 +125,8 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   useListReads(liveHistory, toast, opensChat(options), servedRows(commands));
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
   const servedQueue = hasServedQueue(client, state, writable);
-  const canRead = liveHistory !== undefined && client.assistantConversation !== undefined;
-  useChatReads(controller, chatId, { reads: canRead && hasChatToRead(state, servedQueue), queue: servedQueue,
-    open: servedQueue && opensChat(options), rows: servedRows(commands) });
+  useChatReads(controller, chatId, { reads: servedQueue && liveHistory !== undefined && client.assistantConversation !== undefined,
+    open: opensChat(options), rows: servedRows(commands) });
   const queue: Omit<ReturnType<typeof createTurnQueue>, 'refreshQueue' | 'followQueue'> | undefined = servedQueue ? controller : undefined;
   const account = accountPresentation(access);
   const models = useModelCatalog(servedClient, readModels, account.accountAvailable, access);

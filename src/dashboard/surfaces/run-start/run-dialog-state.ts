@@ -1,13 +1,12 @@
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
 import type { RerunWarningWire } from "../../../models/dashboard/rerun-warning.js";
-import type { DetachedRequest, LaunchActivity, LaunchRecovery, LaunchSource, RunDialogEffect, RunDialogState, RunDialogStep } from "./run-dialog-model.js";
+import type { DetachedRequest, LaunchActivity, LaunchSource, RunDialogEffect, RunDialogState, RunDialogStep } from "./run-dialog-model.js";
 
 export const IDLE: LaunchActivity = { kind: "idle" };
-export const NONE: LaunchRecovery = { state: "none" };
 export const catalogText = (code: "DASHBOARD_AUTHORITY_REPLACED" | "COMMAND_DISPATCH_FAILED" | "BOUNDARY_VALIDATION_FAILED") =>
   formatErrorCatalogFailure(createErrorCatalogFailure(code, code === "BOUNDARY_VALIDATION_FAILED" ? { source: "http-response" } : {})).text;
 export const REFERENCES_UNAVAILABLE = "Reference data is unavailable. Refresh it first.";
-export const initialRunDialogState: RunDialogState = { nextRequest: 1, stage: "Input", source: { kind: "start" }, recovery: NONE, detached: [], activity: IDLE };
+export const initialRunDialogState: RunDialogState = { nextRequest: 1, stage: "Input", source: { kind: "start" }, detached: [], activity: IDLE };
 
 const requests = (state: RunDialogState): readonly DetachedRequest[] =>
   state.activity.kind === "idle" ? state.detached : [state.activity, ...state.detached];
@@ -16,12 +15,15 @@ const sending = (request: DetachedRequest) => request.kind === "submitting" || r
 
 export const sendingExists = (state: RunDialogState) => requests(state).some(sending);
 
+export const stillSubmitting = (state: RunDialogState, request: number) =>
+  requests(state).some(entry => entry.kind === "submitting" && entry.request === request);
+
+export const startUnanswered = (state: RunDialogState) =>
+  requests(state).some(entry => entry.kind === "submitting" && entry.unanswered === true);
+
 export function heldFingerprint(state: RunDialogState, fingerprint: string): string {
   return requests(state).find(sending)?.for ?? fingerprint;
 }
-
-export const withoutAnswer = (recovery: LaunchRecovery): LaunchRecovery =>
-  recovery.state === "retained" && recovery.answer !== undefined ? { state: "retained", command: recovery.command } : recovery;
 
 export function shownRepeatWarning(state: RunDialogState, fingerprint: string): RerunWarningWire | undefined {
   if (state.source.kind !== "rerun" || state.source.load.state !== "ready") return undefined;
@@ -31,10 +33,15 @@ export function shownRepeatWarning(state: RunDialogState, fingerprint: string): 
 
 export function step(next: RunDialogState, effects: readonly RunDialogEffect[] = []): RunDialogStep { return { next, effects }; }
 
-export function cleared(state: RunDialogState, keys: readonly ("shown" | "problem" | "prepared" | "unattended")[]): RunDialogState {
+export function cleared(state: RunDialogState, keys: readonly ("shown" | "problem" | "prepared" | "sent" | "unattended")[]): RunDialogState {
   const next: { -readonly [K in keyof RunDialogState]: RunDialogState[K] } = { ...state };
   for (const key of keys) delete next[key];
   return next;
+}
+
+export function answered(state: RunDialogState, commandId: string): RunDialogState {
+  const next = cleared(state, ["shown", "prepared"]);
+  return next.sent === undefined ? next : { ...next, sent: next.sent.filter(({ command }) => command.commandId !== commandId) };
 }
 
 export function withWarning(source: LaunchSource, warning: RerunWarningWire, warningFor: string, acknowledgment?: string): LaunchSource {
@@ -42,17 +49,10 @@ export function withWarning(source: LaunchSource, warning: RerunWarningWire, war
   return { ...source, load: { ...source.load, warning, warningFor, ...(acknowledgment === undefined ? {} : { acknowledgment }) } };
 }
 
-export function closeState(state: RunDialogState): { next: RunDialogState; effects: RunDialogEffect[] } {
-  const answered = state.recovery.state === "retained" && state.recovery.answer !== undefined;
-  const base = { ...cleared(state, answered ? ["shown", "problem", "prepared", "unattended"] : ["shown", "problem", "unattended"]),
-    stage: "Input" as const, activity: IDLE, detached: [] };
-  if (answered && state.recovery.state === "retained") return { next: { ...base, recovery: NONE }, effects: [{ kind: "dismiss-recovery", command: state.recovery.command }] };
-  return { next: { ...base, recovery: withoutAnswer(state.recovery) }, effects: [] };
+export function closeState(state: RunDialogState): RunDialogState {
+  return { ...cleared(state, ["shown", "problem", "prepared", "sent", "unattended"]), stage: "Input", activity: IDLE, detached: [] };
 }
 
 export function visibleRunDialog(state: RunDialogState, fingerprint: string): RunDialogState {
-  const staleShown = state.shown !== undefined && state.shown.for !== fingerprint;
-  const staleAnswer = state.recovery.state === "retained" && state.recovery.answer !== undefined && state.recovery.answer.for !== fingerprint;
-  if (!staleShown && !staleAnswer) return state;
-  return { ...(staleShown ? cleared(state, ["shown"]) : state), recovery: staleAnswer ? withoutAnswer(state.recovery) : state.recovery };
+  return state.shown !== undefined && state.shown.for !== fingerprint ? cleared(state, ["shown"]) : state;
 }

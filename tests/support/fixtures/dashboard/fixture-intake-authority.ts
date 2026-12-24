@@ -129,6 +129,7 @@ function intakeApp(state: IntakeState, current: () => ReturnType<typeof compose>
     executeBulk: forbidden,
     completeConsumed: forbidden,
     publish: forbidden,
+    heldStart: forbidden,
   };
   registerCommandsRoutes(app, { clock, commands, resolveWriteCommand: request => resolveWriteCommandTarget(request,
     state.database.authority), commandJournal: { get: id => state.database.authority.commands.get(id) },

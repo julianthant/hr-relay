@@ -76,7 +76,7 @@ function chainFlow(state: ChainState, id: string, attempt: AssistantM1Attempt, {
   const answer = (drafts: Drafts = [], notice = true) => ({
     chainId: id,
     modelText: chain.state === "waiting-for-yes" ? "Prepared chain steps for typed yes."
-      : chain.state === "done" ? "Chain finished." : "Chain stopped.",
+      : chain.state === "done" ? "Chain done." : "Chain stopped.",
     parts: [...render(chain, notice), ...draftParts],
     ...(drafts.length === 0 ? {} : { drafts }),
   });

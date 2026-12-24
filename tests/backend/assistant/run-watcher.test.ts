@@ -44,7 +44,7 @@ it("delivers a retained park and completion once each even when the chat and wat
   const link = { kind: "link", label: "View run", target: { kind: "run", runId, day: at.slice(0, 10), section: "logs" } };
   assert.deepEqual(lines, [
     { kind: "text", runs: [{ kind: "plain", text: "Person Lookup needs you. " }, link] },
-    { kind: "text", runs: [{ kind: "plain", text: "Person Lookup finished. " }, link] },
+    { kind: "text", runs: [{ kind: "plain", text: "Person Lookup done. " }, link] },
   ]);
 });
 

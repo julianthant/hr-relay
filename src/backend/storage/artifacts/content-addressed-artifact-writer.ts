@@ -104,7 +104,7 @@ export function reclaimDiagnosticStages(admission: RuntimeAdmission, referenced:
   catch (error) { if (error instanceof Error && "code" in error && error.code === "ENOENT") return 0; throw error; }
   if (admission.readInstallationContext() === undefined) throw new Error("diagnostic-stage-cleanup-installation-required");
   const stages = names.filter(name => name.endsWith(".diagnostic.tmp"))
-    .map(name => inspectDiagnosticStage(admission, join(admission.artifactRoot, name)));
+    .map(name => inspectDiagnosticStage(admission, join(admission.artifactRoot, name), "stage"));
   const pinnedDigests = new Set(stages.filter(stage => stage.retention === "pinned").map(stage => stage.ref.sha256));
   const inventory = stages.map(stage => {
     const finalPath = join(admission.artifactRoot, `${stage.ref.sha256}.artifact`);
