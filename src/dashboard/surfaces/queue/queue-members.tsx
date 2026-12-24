@@ -84,16 +84,14 @@ function MemberStatusCell({ view, word, surface, actions, onAction }: {
 }
 
 const disclosureLink = cn(
-  dsText.meta,
-  "inline-flex cursor-pointer items-center gap-[var(--ds-space-tight)]",
-  dsFocus,
-  dsMotion.fast,
-  "text-[color:var(--ds-fg-muted)] hover:text-[color:var(--ds-fg)]",
+  dsText.meta, dsFocus, dsMotion.fast,
+  "inline-flex cursor-pointer items-center gap-[var(--ds-space-tight)] text-[color:var(--ds-fg-muted)] hover:text-[color:var(--ds-fg)]",
 );
 
 type ItemLine = Exclude<QueueMemberLine, { kind: "record" }>;
 type RecordLine = Extract<QueueMemberLine, { kind: "record" }>;
-type RowsProps = Readonly<{ runs: ReadonlyMap<string, QueueSurfaceWire>; actionsOf: QueueActionsOf; factColumn: boolean; groupWaits: boolean; workflowLabel: string; state: QueueViewState; handlers: QueueHandlers }>;
+type RowsProps = Readonly<{ runs: ReadonlyMap<string, QueueSurfaceWire>; actionsOf: QueueActionsOf; factColumn: boolean;
+  groupWaits: boolean; workflowLabel: string; state: QueueViewState; handlers: QueueHandlers }>;
 
 function RecordMemberLine({ line, runs, actionsOf, factColumn, groupWaits, workflowLabel, state, handlers }: RowsProps & Readonly<{ line: RecordLine }>) {
   const selected = state.selectedMember !== undefined && queueMemberKey(state.selectedMember) === line.key;
@@ -177,11 +175,13 @@ export function GroupMemberList({
   const ordered = queueMemberLines(surface, members, membersOf);
   const rollup = queueMemberRollup(surface, members, membersOf);
   const batch = "kind" in surface;
-  const { works, waits } = groupPhase(dsStatusOf(surface.status), status), shown = shownMembers(ordered, group.fold, works, line => memberSelected(line, state));
+  const { works, waits } = groupPhase(dsStatusOf(surface.status), status);
+  const shown = shownMembers(ordered, group.fold, works, line => memberSelected(line, state));
   if (group.fold === "folded" && shown.length === 0) return null;
   const runs = new Map([members, ...membersOf?.values() ?? []].flat().map(row => [String(row.runId), row] as const));
   const factLabel = memberFactLabel(shown, runs, state.selectedRunId);
   const title = batch ? "Person Lookup" : queueRowTitle(surface);
+  const rows = { runs, actionsOf, factColumn: factLabel !== undefined, groupWaits: waits, workflowLabel: batch ? title : workflowLabelOf(surface.workflowId), state, handlers };
   const canOpenRoster = !batch && canViewAllMembers(rollup.total) && handlers.onOpenRoster !== undefined;
   return <div data-queue-members={group.fold} className="-mx-[var(--ds-space-cozy)] -mb-1.5 flex min-w-0 flex-col">
     {group.fold !== "folded" && ordered.length > 0 && ordered.length < rollup.total && <span className={cn(dsText.meta, "pl-9 pr-[var(--ds-space-cozy)] text-[color:var(--ds-fg-muted)]")}>
@@ -191,7 +191,7 @@ export function GroupMemberList({
       <table aria-label={`Members of ${title}`} className="w-full border-collapse text-left">
         <thead className="sr-only"><tr><th scope="col">Name</th>{factLabel !== undefined && <th scope="col">{factLabel}</th>}<th scope="col">Status</th></tr></thead>
         <tbody>
-          <MemberRows ordered={shown} runs={runs} actionsOf={actionsOf} factColumn={factLabel !== undefined} groupWaits={waits} workflowLabel={batch ? title : workflowLabelOf(surface.workflowId)} state={state} handlers={handlers} />
+          <MemberRows ordered={shown} {...rows} />
         </tbody>
       </table>
     </div>

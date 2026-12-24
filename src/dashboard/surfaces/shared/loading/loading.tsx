@@ -33,7 +33,11 @@ function QueueBandSkeleton() {
 function QueueRowSkeleton({ subline }: { subline: boolean }) {
   return <div className={cn("mx-[var(--ds-space-cozy)] mb-[var(--ds-space-base)] border", dsRadius.lg, dsBorder.base)}>
     <div className="flex flex-col gap-[var(--ds-space-tight)] px-[var(--ds-space-cozy)] py-2.5">
-      <div className="flex min-h-5 items-center gap-[var(--ds-space-base)]"><Skeleton className="size-3.5 rounded-full" /><SkeletonText className={cn(dsText.title, "w-1/2 flex-none")} /><SkeletonText className={cn(dsText.meta, "ml-auto w-12 flex-none")} /></div>
+      <div className="flex min-h-5 items-center gap-[var(--ds-space-base)]">
+        <Skeleton className="size-3.5 rounded-full" />
+        <SkeletonText className={cn(dsText.title, "w-1/2 flex-none")} />
+        <SkeletonText className={cn(dsText.meta, "ml-auto w-12 flex-none")} />
+      </div>
       {subline && <SkeletonText className={cn(dsText.meta, "ml-6 w-3/5")} />}
     </div>
   </div>;
