@@ -193,7 +193,10 @@ it("an interrupted run says so on a plain log line and is rerun from the Queue r
   const f = await mountApp(`/?day=${day.day}&run=${row.runId}&section=logs`, servedLogsComposition, true, { day, interrupted: true });
   const log = await vi.waitFor(() => {
     const found = f.host.querySelector<HTMLElement>('[role="region"][aria-label="Run logs"]');
-    assert.match(found?.lastElementChild?.previousElementSibling?.textContent ?? "", /\d{1,2}:\d{2}:\d{2} [AP]MRun interrupted$/u);
+    const ending = [...found?.querySelectorAll("section") ?? []].at(-1);
+    assert.equal(ending?.querySelector("h3")?.textContent, "Run interrupted");
+    assert.equal(ending?.querySelector("h3")?.parentElement?.nextElementSibling?.textContent, "Run interrupted");
+    assert.deepEqual([...ending?.querySelectorAll("time") ?? []].map(time => /^\d{1,2}:\d{2}:\d{2}\s[AP]M$/u.test(time.textContent ?? "")), [true]);
     return found!;
   });
   assert.ok(log.querySelector("form, button") === null, "the log asks nothing");
