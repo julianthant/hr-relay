@@ -47,8 +47,8 @@ function WorksheetRows({ rows, preview, worksheetName }: { rows: readonly Workbo
   </>;
 }
 
-function ReferenceLoading({ description }: { description?: string }) {
-  return <RunList title="References" description={description}>
+function ReferenceLoading({ optional }: { optional?: boolean }) {
+  return <RunList title="References" optional={optional}>
     <div className="flex min-h-[var(--ds-row-h-1)] items-center justify-center"><Spinner label="Loading reference data" /></div>
   </RunList>;
 }
@@ -108,7 +108,7 @@ function ReferenceControls({ scope, types, withCheck }: { scope: InputScope; typ
   const check = withCheck && workbookCheck !== undefined ? checkControls(scope) : undefined;
   if (types.length === 0) {
     if (check === undefined) return null;
-    if (library.catalogLoading) return <ReferenceLoading description="Optional." />;
+    if (library.catalogLoading) return <ReferenceLoading optional />;
     return <RunSpreadsheets check={check} {...libraryProps(scope)} />;
   }
   if (library.catalogLoading) return <ReferenceLoading />;

@@ -139,3 +139,14 @@ it("opens a fill value's source and returns focus to its arrow when Escape close
   assert.equal(document.querySelector('[role="dialog"]') === null, true);
   assert.equal(document.activeElement === arrow, true);
 });
+
+it("colours only the cell that warns in an example table", async () => {
+  const onboarding = FIXTURE_EXPLORER_WIRE.workflows.find(workflow => workflow.id === "onboarding");
+  assert.ok(onboarding);
+  const { steps, ...rest } = onboarding.reviewSpec;
+  const shown = steps.map(step => ({ ...step, blocks: step.blocks.filter(block => block.kind === "pick").map(block => ({ ...block, when: undefined })) }));
+  const host = await mount({ ...rest, steps: shown });
+  const table = host.querySelector('[role="radiogroup"][aria-label="UCPath matches"]');
+  assert.ok(table);
+  assert.deepEqual([...table.querySelectorAll('td[data-tone="attention"]')].map(cell => cell.textContent), ["Name needs your confirmation"]);
+});

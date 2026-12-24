@@ -33,6 +33,14 @@ function firstGraph(entry: string): ReadonlySet<string> {
   return seen;
 }
 
+it("starts with only the storage notice and theme switch of the Settings pages", () => {
+  const settings = [...firstGraph("src/dashboard/app/boot.tsx")].filter(path => path.startsWith("src/dashboard/surfaces/settings/") && path.endsWith(".tsx"));
+  expect(settings.sort()).toEqual([
+    "src/dashboard/surfaces/settings/general/appearance-settings.tsx",
+    "src/dashboard/surfaces/settings/storage/storage-settings.tsx",
+  ]);
+});
+
 it("starts without the code and styles of the sign-in and Duo setup screens", () => {
   const graph = firstGraph("src/dashboard/app/boot.tsx");
   expect([...graph]).toEqual(expect.arrayContaining(["src/dashboard/app/dashboard-screen.tsx", "src/dashboard/app/loaded-app.tsx"]));
