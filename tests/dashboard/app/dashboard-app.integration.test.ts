@@ -212,7 +212,7 @@ afterEach_m1(_afterEachFixture0);
     const before = window.location.search;
     const preference = shellPreferences.snapshot().value.selectedWorkflowId;
     await click(link);
-    assert_m1.match(document.body.textContent ?? "", /Workflow unavailable/);
+    assert_m1.match(document.body.textContent ?? "", /This workflow is not available/);
     assert_m1.equal(window.location.search, before);
     assert_m1.equal(shellPreferences.snapshot().value.selectedWorkflowId, preference);
     assert_m1.equal(workflowButton("Person Lookup").getAttribute("aria-current"), "page");
@@ -315,7 +315,7 @@ afterEach_m1(_afterEachFixture0);
   });
   it_m1("reports detail failure and never calls it an empty selection", async () => {
     await mount(`?day=${FIXTURE_DAY_WIRE_m1.day}&run=missing-run`);
-    assert_m1.match(document.body.textContent ?? "", /Run unavailable/);
+    assert_m1.match(document.body.textContent ?? "", /Could not open this run/);
     assert_m1.doesNotMatch(document.body.textContent ?? "", /No run open/);
   });
   it_m1("joins a deep-linked run to its served workflow even when it is not the first workflow", async () => {
@@ -556,7 +556,7 @@ try {
   const {DashboardClientError}=await import("../../../src/dashboard/client/index.js");
   await mount(`?day=${FIXTURE_DAY_WIRE_m1.day}`,{subscribeDay(input){input.onState({state:"stopped",error:new DashboardClientError({kind:"network",message:"Queue transport failed"})});return { select() {}, close(){} };}});
   assert_m1.equal((document.body.textContent??"").split("Could not load the queue").length-1,1,"one queue failure notice");
-  assert_m1.doesNotMatch(document.body.textContent??"",/Run unavailable/);
+  assert_m1.doesNotMatch(document.body.textContent??"",/Could not open this run/);
   assert_m1.ok([...document.querySelectorAll("button")].some(button => button.textContent?.trim()==="Retry"),"the queue notice offers Retry");
   assert_m1.doesNotMatch(document.body.textContent ?? "", /Queue transport failed/);
   assert_m1.equal(document.querySelector('[aria-label="Filter the queue by status"]') === null, true, "failed authority must not expose zero-count status controls");

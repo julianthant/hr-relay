@@ -110,7 +110,7 @@ async function settleLateCommit(view: SetupView, probe: ReplyProbe, fixture: Rep
 
 async function assertReconciledAndReopened(view: SetupView, probe: ReplyProbe, fixture: ReplyFixture, { lost, committedLate }: { lost: boolean; committedLate: boolean }) {
   const { initial, open, save, proof } = fixture;
-  assert.match(pageText(), lost ? /Column save confirmed/u : /The earlier save remains unconfirmed/u);
+  assert.match(pageText(), lost ? /Column save confirmed/u : /Earlier column save not confirmed/u);
   hidden(probe.reload(), 'Reload saved columns after reconciliation');
   assert.equal(save.mock.calls.length, 1);
   assert.deepEqual(proof.mock.calls, lost ? [] : [[initial.libraryId]]);
@@ -201,7 +201,7 @@ async function refuseDeletion(view: SetupView) {
   await view.click(view.host.querySelector(`button[aria-label="Actions for ${onboarding}"]`));
   await view.click(menuItem('menuitem', 'Delete'));
   await view.click(view.button('Delete spreadsheet'));
-  assert.match(pageText(), /Save or close the open draft before changing this spreadsheet/u);
+  assert.match(pageText(), /Save or close the open draft first/u);
 }
 
 function assertSingleDroppedPost(posts: readonly Post[], initial: OpenedWorkbook) {

@@ -53,7 +53,7 @@ function applyProven(deps: PreviewDeps, request: SessionPreviewRequest, proven: 
     return;
   }
   deps.drop(request);
-  deps.onRefused.current?.(proven === undefined || request.action === "retry" ? FAILED[request.action] : proven.message);
+  deps.onRefused.current?.(proven === undefined || proven.code === "COMMAND_REFUSED" || request.action === "retry" ? FAILED[request.action] : proven.message);
 }
 
 async function settleOperation(deps: PreviewDeps, request: SessionPreviewRequest, sent: SessionPreviewResult | undefined, { attemptEpoch, snapshot }: Origin): Promise<void> {

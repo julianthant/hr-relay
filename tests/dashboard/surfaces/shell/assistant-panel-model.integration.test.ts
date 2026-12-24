@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { toastSentence } from '../../../../src/dashboard/ds/primitives/toast-model.js';
 import assert from 'node:assert/strict';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import {
@@ -26,7 +27,7 @@ const file: AssistantFile = { id: 'people', name: 'People.csv', status: 'Attache
   { id: 'one', cells: [{ value: 'Morgan Vega' }, { value: '2026-10-19' }] },
 ] }] } };
 const conversationPort = { initial: () => ({ id: 'chat', title: 'New chat', files: [] }) };
-const notSent = (description?: string) => ({ tone: 'warning', title: 'Message not sent', description });
+const notSent = (description?: string) => ({ tone: 'warning', title: toastSentence(description ?? '', '') || 'Message not sent' });
 afterEach(async () => { await act(async () => { root?.unmount(); }); host?.remove(); root = undefined; });
 
 it('blocks every setup attachment before panel registration and both local file ports', async () => {

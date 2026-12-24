@@ -324,7 +324,7 @@ it.each([false, true])("keeps each workbook's dirty columns until its own Back w
   const mounted = await mount(navigation, SPREADSHEETS, beforeSave);
   const sheets = () => mounted.host.querySelector('section[aria-label="Spreadsheets"]');
   const heading = () => sheets()?.querySelector("h1")?.textContent;
-  const warning = /Column changes aren't saved/u;
+  const warning = /Discard unsaved column edits/u;
   const back = () => clickElement(sheets()?.querySelector<HTMLButtonElement>('nav[aria-label="Breadcrumb"] button'));
   const changeColumns = async () => {
     const column = (name: string) => sheets()?.querySelector<HTMLButtonElement>(`aside[aria-label="Columns"] button[aria-label="Employee ID column, ${name}"]`);

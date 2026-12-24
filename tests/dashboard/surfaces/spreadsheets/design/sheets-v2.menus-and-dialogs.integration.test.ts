@@ -223,7 +223,7 @@ it('says an uncertain change is not confirmed, not that it failed', async () => 
   assert.deepEqual(wiring.adapter.changeLibrary?.mock.calls.map(call => call[1] as unknown), [{ kind: 'remove' }]);
   assert.deepEqual(wiring.adapter.settleLibrary?.mock.calls, [['keys']]);
   const text = document.body.textContent ?? '';
-  assert.match(text, /Not confirmed yet/u);
+  assert.match(text, /is not confirmed yet/u);
   assert.doesNotMatch(text, /Could not save the change/u);
 });
 
@@ -537,7 +537,7 @@ it('shows only the failure after a failed post-write refresh, keeps an open rena
   await act(async () => { pending.reject(new DashboardClientError({ kind: 'http', status: 503, message: 'synthetic catalog failure' })); });
   await vi.waitFor(() => {
     assert.match(host.textContent ?? '', /Could not load spreadsheets/u);
-    assert.match(document.body.textContent ?? '', /Not confirmed yet/u);
+    assert.match(document.body.textContent ?? '', /is not confirmed yet/u);
     assert.equal(status.mock.calls.length, 1);
   });
   assert.equal(search() === null, true);

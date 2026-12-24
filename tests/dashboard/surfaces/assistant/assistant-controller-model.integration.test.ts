@@ -272,7 +272,7 @@ it('refuses setup attachments before send callbacks, file readers and registrati
   for (const text of [ASSISTANT_MODEL_COMMAND, ASSISTANT_MODEL_COMMAND + ' fixture-selected ' + ASSISTANT_DEFAULT_EFFORT]) {
     const account = setupAccount(); let requests = 0, sends = 0, registrations = 0, reads = 0, attachments = 0;
     let current!: ReturnType<typeof useAssistantController>;
-    const toast = vi.fn<(input: { description?: string | undefined }) => string>(() => 'toast');
+    const toast = vi.fn<(input: { title: string }) => string>(() => 'toast');
     const file: AssistantFile = { id: 'fixture-file', name: 'fixture.txt', status: "Attached" };
     Object.defineProperty(file, 'workbook', { get() { reads++; throw new Error('unexpected-file-read'); } });
     let retained: ComposerDraft = { text, files: [file] };
@@ -296,7 +296,7 @@ it('refuses setup attachments before send callbacks, file readers and registrati
       const send = host.querySelector<HTMLButtonElement>('button[type="submit"]'); assert.ok(send); assert.equal(send.disabled, false);
       await act(async () => { send.click(); await Promise.resolve(); });
       assert.equal(sends, 0); assert.equal(registrations, 0); assert.equal(requests, 0); assert.equal(reads, 0); assert.equal(attachments, 0);
-      assert.deepEqual(toast.mock.calls.map(([{ description }]) => description), ['Assistant setup commands accept text only. Remove attachments before sending.']);
+      assert.deepEqual(toast.mock.calls.map(([{ title }]) => title), ['Assistant setup commands accept text only']);
     } finally { await act(async () => root?.unmount()); root = undefined; host.remove(); account.port.dispose(); }
   }
 });

@@ -375,8 +375,14 @@ when it changes what the operator should do.
   still loading, controls are locked and no notice shows. Every reason comes from `READ_ONLY_REASONS` (`state/dashboard-access-model.ts`).
 - Never give `Banner` or `Notice` a danger tone, and keep their tone a literal
   (`tests/architecture/dashboard/dashboard-consistency.test.ts`).
-- Warnings and one-off results are toasts through `useToasts` or `Notice`: a title and at most one
-  short description. They sit top centre, 12px from the top and 320px wide; at most three show.
+- Warnings and one-off results are toasts through `useToasts` or `Notice`. A toast is one line: an icon and
+  one short sentence without a full stop, at most 45 characters without a file or person name. A reason that
+  helps is the sentence ("Hiring tracker.xlsx is not a supported workbook"); without one it says what failed
+  ("Could not sync Hiring tracker.xlsx"). A success takes two or three words. `name` marks the part that is
+  shortened in its middle; the whole sentence is the hover label and what a screen reader reads. Codes and ids
+  stay in diagnostics. What the operator needs later (an unclear save, a possible second submission, a refused
+  start) is a row on its page or in its dialog, never a second line.
+  Toasts sit top centre, 12px from the top and 400px wide, never wider than the window; at most three show.
   A toast dismisses itself after 3s, a danger toast after 12s and a `Notice` after 6s; `sticky`
   keeps it until closed. A new toast with the same `key` (the title by default) replaces the
   earlier one (`ds/primitives/primitives-overlay.tsx`, `ds/primitives/base-toast.tsx`).
@@ -535,7 +541,7 @@ Browser captures stay inline as their own screenshot rows, with equal cards and 
 
 `FailureNotice` is for surface-level failures (a list, page or panel that did not load) and keeps 8px above the assistant chat bar. A failure that belongs to one card or control shows inside that card instead: a small triangle and a short status in the card's own description, and the card's own Retry button in its button spot (the Settings ChatGPT card); no separate notice above or below it. Settings changes are optimistic: the new value shows at once, nothing greys out and no "Saving" text shows; an acknowledged save toasts success, and a failure reverts the value and shows one row at the top of the page.
 
-A one-off result (an action failed or was refused) dismisses itself. A state the operator must act on (unavailable storage, unread settings, a pending check) is `sticky`, stays until closed, and shows again whenever its surface mounts while the state still holds. A toast only notifies: a title and at most one short line under it, wrapped so the whole sentence reads, never a button or an X; clicking it (or Enter) dismisses it. The open Sessions panel's top always ends 8px below the stack (expanded or at rest), its cards scrolling in what is left; It names only a page or control that exists, in plain words ("Fix it under Checks in the Start run dialog."); the control lives on that surface. These stay inline: field validation beside its input, anything inside a dialog or drawer (toasts are inert while one is open; a terminal Run/Rerun Start refusal closes the dialog and shows one 6000 ms “Run not started” toast with its catalog sentence), confirmations that need two choices, empty states, and a failed step's decision in Logs.
+A one-off result (an action failed or was refused) dismisses itself. A state the operator must act on (unavailable storage, unread settings, a pending check) is `sticky`, stays until closed, and shows again whenever its surface mounts while the state still holds. A toast only notifies: one sentence on one line, never a button or an X; clicking it (or Enter) dismisses it. The open Sessions panel's top always ends 8px below the stack (expanded or at rest), its cards scrolling in what is left; It names only a page or control that exists, in plain words ("Fix it under Checks in the Start run dialog."); the control lives on that surface. These stay inline: field validation beside its input, anything inside a dialog or drawer (toasts are inert while one is open; a refused Run/Rerun Start keeps the dialog open with its reason as a row and everything typed, and the next Start needs a new plan), confirmations that need two choices, empty states, and a failed step's decision in Logs.
 A text field (the searches, a dialog input, a secret input) shows focus as the caret plus its thin border in the one blue; it has no second ring. A dialog's own surface is a script focus target (`tabindex="-1"`), not a Tab stop, and the focus rule does not count it as a control.
 Required browser slots without an observed session read “Not opened”; observed health failures stay “Unavailable”.
 
@@ -678,7 +684,7 @@ Everything in the panel is conversation: sentences and bullets. Links in text ar
 - **A stopped run** is the reason in one sentence (the failure word red), then a question ("Want me to retry from Read timecard?"); the operator replies yes.
 - **A failure** is "Failed: <what>. Nothing was saved." followed by a question ("Want me to try again?"), never a link.
 - **A choice** lists the options as bullets and asks for a reply ("Reply with its number."); ids may link to the record they name.
-- **Refusals and blocks** are one sentence: what was not done, the real reason and one link ("Not started: T00042871 is already pending, filed today 09:33. Open log"). A message that surely did not reach Relay is a toast "Message not sent"; its text and files stay in the composer. A second line stands there only when Send again is not enough ("This chat is too long. Start a new chat."). When that is unknown, a notice says so until Relay has checked what it received.
+- **Refusals and blocks** are one sentence: what was not done, the real reason and one link ("Not started: T00042871 is already pending, filed today 09:33. Open log"). A message that surely did not reach Relay is a toast "Message not sent"; its text and files stay in the composer. When Send again is not enough, the reason is the toast ("This chat is too long"). When that is unknown, a notice says so until Relay has checked what it received.
 - **Several matches for a navigation** ("Open today's EC failures"): Relay filters the Queue to them and opens the first in Logs, and the chat lists each one as a bullet link.
 
 - **A notice about the chat itself** (account, usage limit, model, not saved, outcome unknown) is one line about 40px high, 8px above the composer, with the fill and radius of the queue card: a thin icon, the text, and at most one action at the far right. Retry is an icon; any other action is a short text button. One shows at a time, the most important first. In a narrow panel the text is cut and stays on one line.

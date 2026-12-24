@@ -131,7 +131,7 @@ it('shows the day-loading failure for a selected run instead of calling the run 
   const text = panel.textContent ?? '';
   assert.ok(text.includes('No run open'), text);
   assert.equal(text.includes('Select a run'), false);
-  assert.equal(text.includes('Run unavailable'), false);
+  assert.equal(text.includes('Could not open this run'), false);
   assert.ok((host.textContent ?? '').includes("Could not load the queue"), 'the queue column says the day failed');
   assert.equal(text.includes('is not in the queue'), false);
 });

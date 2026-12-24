@@ -19,7 +19,7 @@ function reportChange({ added, failed, unclear }: SheetToasts & { unclear: (id: 
   }
   if (result.state === 'refused') failed(failure, { name, key: failure });
   else if (result.state === 'uncertain') unclear(id);
-  else added('Change recorded, but the library changed again', { key: 'sheets-recorded' });
+  else added('Change recorded, then the library changed', { key: 'sheets-recorded' });
   return false;
 }
 

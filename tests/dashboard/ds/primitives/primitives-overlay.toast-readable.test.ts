@@ -9,17 +9,18 @@ import { useToasts } from "../../../../src/dashboard/ds/primitives/toast-model.j
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 class MeasurementFreeResizeObserver { observe(): void {} unobserve(): void {} disconnect(): void {} }
 
-const SENTENCE = "UCPath did not confirm the read-back, so nothing was filed. Run it again in Settings > Preflight.";
+const NAME = "Hiring tracker 2027-28 for College Ten.xlsx";
+const SENTENCE = `${NAME} is not a supported workbook`;
 
-it("shows the whole sentence, dismisses a plain failure after reading time, and replaces a toast for the same action", async () => {
+it("draws one line that keeps the end of a file name and names the whole sentence, dismisses a plain failure after reading time, and replaces a toast for the same action", async () => {
   vi.useFakeTimers();
   vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
   function Producer() {
     const { toast } = useToasts();
     return createElement("div", {},
-      createElement("button", { onClick: () => toast({ tone: "danger", title: "Write parked", description: SENTENCE }) }, "Fail"),
-      createElement("button", { onClick: () => toast({ tone: "danger", title: "Sync failed", description: "Try again.", key: "sync" }) }, "SyncFail"),
-      createElement("button", { onClick: () => toast({ tone: "success", title: "Sync done", key: "sync" }) }, "SyncOk"),
+      createElement("button", { onClick: () => toast({ tone: "danger", title: SENTENCE, name: NAME }) }, "Fail"),
+      createElement("button", { onClick: () => toast({ tone: "danger", title: "Could not sync the tracker", key: "sync" }) }, "SyncFail"),
+      createElement("button", { onClick: () => toast({ tone: "success", title: "Synced the tracker", key: "sync" }) }, "SyncOk"),
     );
   }
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
@@ -30,11 +31,13 @@ it("shows the whole sentence, dismisses a plain failure after reading time, and 
 
     await press("Fail");
     const title = document.querySelector('[data-slot="toast-title"]');
-    const description = document.querySelector('[data-slot="toast-description"]');
-    assert.equal(title?.textContent, "Write parked");
-    assert.equal(description?.textContent, SENTENCE, "the description is its own line under the title");
-    assert.equal(title?.classList.contains("truncate"), false);
-    assert.equal(description?.classList.contains("truncate"), false);
+    assert.equal(title?.textContent, SENTENCE);
+    assert.equal(title?.getAttribute("aria-label"), SENTENCE, "a screen reader reads the whole sentence");
+    assert.equal(title?.getAttribute("data-hover-label"), SENTENCE, "the whole sentence is the hover label");
+    const [, shrinks, end] = [...title?.children ?? []];
+    assert.equal(shrinks?.classList.contains("text-ellipsis"), true, "only the middle of the name gives way");
+    assert.equal(end?.textContent, `${NAME.slice(-10)} is not a supported workbook`);
+    assert.equal(document.querySelectorAll('[data-slot="toast"] [data-slot]').length, 3, "content, icon and one sentence");
 
     await press("Fail"); await press("Fail");
     assert.equal(cards().length, 1);
@@ -46,6 +49,6 @@ it("shows the whole sentence, dismisses a plain failure after reading time, and 
     assert.equal(cards().length, 1);
     await press("SyncOk");
     assert.equal(cards().length, 1);
-    assert.match(cards()[0]?.textContent ?? "", /Sync done/);
+    assert.match(cards()[0]?.textContent ?? "", /Synced the tracker/);
   } finally { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); }
 });

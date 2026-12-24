@@ -195,7 +195,7 @@ describe('compact run headers', () => {
     projectRunLogs.mockReturnValue({ steps: [], timeline: [] });
     const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'OCR' } }));
     assert.match(markup, /Earlier review changes no longer apply/);
-    assert.match(markup, /Review the new values/);
+    assert.match(markup, /Earlier review changes no longer apply/);
   });
 
   it('opens Review records as a dialog over the Logs panel and closes back to Logs', async () => {

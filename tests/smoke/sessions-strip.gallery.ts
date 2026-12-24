@@ -60,7 +60,7 @@ test("a 340px-high window (680px at 200% zoom) keeps the open panel's worker con
 });
 
 // Title only, title and one line, and a line that wraps: the panel's top follows whatever the expanded stack's bottom is.
-for (const [id, retry] of [["sessions/toast/stack", false], ["sessions/toast/stack-described", true], ["sessions/toast/stack-wrapped", true]] as const) {
+for (const [id, retry] of [["sessions/toast/stack", false], ["sessions/toast/stack-named", true]] as const) {
   test(`at 340px high the expanded three-toast stack and the open panel do not cover each other: ${id}`, async ({ mount, page, diagnostics }) => {
     await page.setViewportSize({ width: 1280, height: 340 });
     const entry = CATALOGUE.find(item => item.id === id);

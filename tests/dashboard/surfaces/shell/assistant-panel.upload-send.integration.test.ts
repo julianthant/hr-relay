@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { toastSentence } from '../../../../src/dashboard/ds/primitives/toast-model.js';
 import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -16,7 +17,7 @@ import { MeasurementFreeResizeObserver } from '../../../support/helpers/settings
 Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 
 const ACTIVE = '5b7f1f0e-6a3c-4a55-9a0e-0c1f6f1f2a10';
-const notSent = (description?: string) => ({ tone: 'warning', title: 'Message not sent', description });
+const notSent = (description?: string) => ({ tone: 'warning', title: toastSentence(description ?? '', '') || 'Message not sent' });
 const conversationPort = { initial: () => ({ id: 'chat', title: 'New chat', files: [] }) };
 const client = resultClient({ async assistantRespond(): Promise<ScriptedReply> { throw new Error('unexpected direct send'); } });
 const unexpected = async () => { throw new Error('unexpected queue change'); };
@@ -100,7 +101,7 @@ it('says that the message was not sent when the chat closes during the upload', 
   await act(async () => root?.unmount());
   await release();
   await vi.waitFor(() => expect(panel.toast).toHaveBeenCalledTimes(1));
-  expect(panel.toast).toHaveBeenCalledWith(notSent('Open the chat and send it again.'));
+  expect(panel.toast).toHaveBeenCalledWith(notSent('Open the chat to send your message again'));
   expect(panel.queued).not.toHaveBeenCalled();
 });
 
@@ -213,7 +214,7 @@ it('says that the message was not sent when the chat closes while expired copies
   await vi.waitFor(() => expect(uploads).toBe(3));
   await act(async () => root?.unmount());
   await act(async () => { gate.resolve(); });
-  await vi.waitFor(() => expect(panel.toast).toHaveBeenCalledWith(notSent('Open the chat and send it again.')));
+  await vi.waitFor(() => expect(panel.toast).toHaveBeenCalledWith(notSent('Open the chat to send your message again')));
   expect(panel.queued).toHaveBeenCalledTimes(1);
 });
 
