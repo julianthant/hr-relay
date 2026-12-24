@@ -123,7 +123,8 @@ export interface RunExecutionContext {
   readonly transitionTo: (lifecycle: RunLifecycle, step?: PendingTaskStep) => Promise<RunRecord>;
   readonly retainTaskStep: (step: PendingTaskStep) => void;
   readonly taskStepPending: () => boolean;
-  readonly finishTaskStep: (outcome: TaskStepOutcome) => void;
+  readonly finishTaskStep: (outcome: TaskStepOutcome, delivery?: "after-commit" | "before-run-end",
+    queueEid?: Extract<RunStepFact, { kind: "step-finished" }>["queueEid"]) => void;
   readonly recordSteps: (...facts: readonly RunStepFact[]) => void;
   readonly runningLifecycle: (currentNodeId?: NodeId) => RunLifecycle;
   readonly runSpanIdentity: Readonly<{

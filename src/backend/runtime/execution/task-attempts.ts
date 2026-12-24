@@ -4,6 +4,8 @@ import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuati
 import { commitGeneratedCheckpoint, generatedUpdateId, pendingGeneratedUpdateIds } from "../../logs/generated-artifact-projection.js";
 import { CURRENT_DIAGNOSTIC_SAFETY_VERSION } from "../../../models/trust/failure.js";
 import type { AnyTask } from "../../../workflow-kit/task.js";
+import { EidSchema } from "../../../rules/identity/ids.js";
+import { referenceFieldsAt } from "../../../workflow-kit/reference-check.js";
 import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import type { SessionNeed } from "../../../models/sessions/session.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
@@ -107,6 +109,18 @@ async function project(env: TaskEnvironment, attempt: Attempt, record: RunCheckp
   if (taskStepPending()) throw new Error("artifact-step-completion-unsettled");
 }
 
+function confirmedQueueEid({ descriptor, initial }: TaskEnvironment["context"], record: RunCheckpointRecord) {
+  if (record.assertion !== undefined || initial.input.parsed.protectedBindings.some(binding => binding.inputPath !== "timekeeperName")) return undefined;
+  if (initial.envelope.stepOmissions?.some(entry => entry.step === "searching" || entry.step === "cross-verify")) return undefined;
+  const detail = descriptor.details.find(field => field.queueOrder !== undefined && field.display === "eid");
+  if (detail === undefined) return undefined;
+  const source = "nodeId" in detail.source && detail.source.nodeId === record.nodeId ? detail.source
+    : detail.queueEidFrom?.find(candidate => candidate.nodeId === record.nodeId);
+  if (source === undefined) return undefined;
+  const [field] = referenceFieldsAt({ eid: source.fieldPath }, record.output.value);
+  return field === undefined ? undefined : EidSchema.parse(field.value);
+}
+
 async function commitTask(env: TaskEnvironment, attempt: Attempt, record: RunCheckpointRecord) {
   const { deps, pauseAtBoundary, finishTaskStep } = env.context;
   const { accounting, assertAccounting, outputs, checkpointRecords } = env.state;
@@ -127,7 +141,7 @@ async function commitTask(env: TaskEnvironment, attempt: Attempt, record: RunChe
       }
       repositories.runCheckpoints.insert(record);
       deps.publishCheckpoint?.(repositories, record);
-      finishTaskStep("done");
+      finishTaskStep("done", "after-commit", confirmedQueueEid(env.context, record));
     });
   } else {
     await project(env, attempt, record);

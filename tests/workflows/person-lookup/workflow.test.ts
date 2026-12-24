@@ -254,8 +254,17 @@ describe("workflow definition public equivalence characterization", () => {
           "kind": "result",
           "fieldPath": "activeStatus.details.eid"
         },
-        "display": "text"
-      }
+        "display": "eid",
+        "queueOrder": 1,
+        "queueEidFrom": [
+          { "nodeId": "searching", "fieldPath": "selection.selected.emplId" },
+          { "nodeId": "search-identity", "fieldPath": "selected.emplId" },
+          { "nodeId": "crm-identity", "fieldPath": "crmIdentity.emplId" },
+          { "nodeId": "active-status", "fieldPath": "details.eid" }
+        ]
+      },
+      { key: "hr-status", label: "HR status", source: { kind: "result", fieldPath: "activeStatus.details.hrStatus" }, display: "text", queueOrder: 2 },
+      { key: "department", label: "Department", source: { kind: "result", fieldPath: "activeStatus.details.department" }, display: "text", queueOrder: 3 }
     ],
     "timelineDeclared": true,
     ...personLookupWorkflowPresentation

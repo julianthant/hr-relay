@@ -108,6 +108,13 @@ export function createRunJourneyWorld() {
         const run = await waitFor(() => dashboard.stored.runs().find(stored => stored.runId === runId && stored.state === "terminal"), `run ${runId} to end`);
         assert.equal(run.outcome, outcome, diagnostics());
       },
+      async queueRow(runId: string) {
+        assert.ok(shown);
+        const day = await shown.client.dashboardDay(systemClock.todayLocal());
+        const row = day.queueSurfaces.find(candidate => candidate.runId === runId);
+        assert.ok(row);
+        return row;
+      },
       async show(runId: string) {
         await screen.dispose();
         window.history.replaceState(null, "", `/?day=${systemClock.todayLocal()}&run=${runId}`);

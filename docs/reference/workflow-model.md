@@ -249,10 +249,17 @@ dry-run support, and graph coverage points.
 `details` declares the ordered operator fields. A source names a node output (`nodeId`,
 `fieldPath`), a terminal result (`kind: "result"`, `fieldPath`), or the canonical input's safe
 presentation (`kind: "input-title"`). Optional equality conditions name a validated canonical-input
-or terminal-result path. Queue text details require exact receipt identity and their source's
-verified evidence entry; null, blank and inapplicable values are omitted. Badge details remain
-separate from text facts. Input-title details use the factory's canonical-input presentation and
-never read retained search tuples.
+or terminal-result path. Explorer keeps all declared node fields in declaration order.
+
+Set `queueOrder` to a unique position from 1 through 3 on the fields the Queue should show.
+The compiler checks the position and source path. Badges and input titles cannot supply facts.
+Each fact requires a matching receipt and verified evidence for that exact field. A missing,
+blank, masked or inapplicable value leaves the other facts in place.
+
+An `eid` field can also name the steps that confirm it in `queueEidFrom`. A node source on
+the field already counts. The executor records the confirmed ID with the finished step for
+the current attempt. Queue can then show it before the result arrives or after a later
+failure. It never opens another checkpoint to fill an older row.
 
 `titleProjection` optionally names a verified terminal-result person name. Until a verified name
 exists, its canonical input presentation supplies the name or employee ID typed. Names and detail fields declared with `display: "person-name"` use the

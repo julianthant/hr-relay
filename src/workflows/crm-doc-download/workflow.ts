@@ -28,8 +28,8 @@ export const crmDocDownloadWorkflow = defineWorkflow({
     examples: [{ key: "email-batch", label: "Two people", text: "fixture@example.test; second@example.test", note: "Starts one batch for both people" }] } },
   details: [
     { key: "worksheets", label: "Worksheet archives", source: { nodeId: "worksheet-archives", fieldPath: "worksheetCount" }, display: "text" },
-    { key: "people", label: "People", source: { nodeId: "worksheet-archives", fieldPath: "personCount" }, display: "text" },
-    { key: "documents", label: "PDF documents", source: { nodeId: "worksheet-archives", fieldPath: "documentCount" }, display: "text" },
+    { queueOrder: 1, key: "people", label: "People", source: { nodeId: "worksheet-archives", fieldPath: "personCount" }, display: "text" },
+    { queueOrder: 2, key: "documents", label: "PDF documents", source: { nodeId: "worksheet-archives", fieldPath: "documentCount" }, display: "text" },
   ], verdicts: [],
   artifactProjections: [{ id: "worksheet-archives", source: { nodeId: "worksheet-archives", fieldPath: "collection" },
     keyFields: ["collection.artifact.sha256"], sink: "documents-file", blocking: true }],

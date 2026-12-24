@@ -70,12 +70,13 @@ function taskSteps(base: ReturnType<typeof claimControl>, recordSteps: RunExecut
     if (taskStepPending()) throw new Error("run-task-step-already-started");
     activeTaskStep = step;
   };
-  const finishTaskStep = (outcome: Parameters<RunExecutionContext["finishTaskStep"]>[0], delivery: "after-commit" | "before-run-end" = "after-commit"): void => {
+  const finishTaskStep: RunExecutionContext["finishTaskStep"] = (outcome, delivery = "after-commit", queueEid) => {
     const active = activeTaskStep;
     if (active === undefined) return;
     const { fact: started, deliver } = active;
     const at = instant();
-    recordSteps({ kind: "step-finished", attempt: started.attempt, execution: started.execution, at, outcome, notRunReason: null });
+    recordSteps({ kind: "step-finished", attempt: started.attempt, execution: started.execution, at, outcome, notRunReason: null,
+      ...(queueEid === undefined ? {} : { queueEid }) });
     deps.authority.afterAuthorityCommit(() => { activeTaskStep = undefined; });
     if (deliver === undefined) return;
     const emitStepEnd = () => deliverSettlementDiagnostic(() => deliver(outcome, at), deps.log);

@@ -22,6 +22,7 @@ export interface StepPresentation {
 
 export function runStatePresentation(run: RunRecord, source: Pick<ReturnType<typeof createRunStateFacts>, "list">) {
   let admission: RunAdmissionFact | undefined;
+  let queueEid: string | undefined;
   const steps: StepPresentation[] = [];
   const open = new Map<string, StepPresentation[]>();
   const rows = source.list(run.envelope.runId);
@@ -47,11 +48,12 @@ export function runStatePresentation(run: RunRecord, source: Pick<ReturnType<typ
         step = { attempt: fact.attempt, spanPath: fact.execution, name: nodeIdOfTaskSpanPath(fact.execution) ?? fact.execution };
         steps.push(step);
       }
+      if (fact.attempt === run.envelope.attempt && fact.outcome === "done" && fact.queueEid !== undefined) queueEid = fact.queueEid;
       step.endedAt = fact.at;
       step.outcome = fact.outcome;
     }
   }
-  return { admission, steps, revision: rows.length };
+  return { admission, steps, revision: rows.length, queueEid };
 }
 
 export interface ReplayEvidenceSource {

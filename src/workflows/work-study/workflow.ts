@@ -19,8 +19,10 @@ export const workStudyWorkflow = defineWorkflow({
   identity: { matchKey: input => `${input.emplId}:${input.effectiveDate}` },
   presentation: { title: input => input.emplId, subtitle: () => "PayPath work-study transaction" },
   details: [
+    { key: "employee-id", label: "EID", source: { kind: "result", fieldPath: "plan.emplId" }, display: "eid", queueOrder: 1,
+      queueEidFrom: [{ nodeId: "paypath-position", fieldPath: "emplId" }] },
     { key: "employee", label: "Employee", source: { kind: "result", fieldPath: "plan.name" }, display: "text" },
-    { key: "effective-date", label: "Effective date", source: { kind: "result", fieldPath: "plan.effectiveDate" }, display: "text" },
+    { queueOrder: 2, key: "effective-date", label: "Effective date", source: { kind: "result", fieldPath: "plan.effectiveDate" }, display: "text" },
   ],
   verdicts: [],
   rows: [

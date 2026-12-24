@@ -18,6 +18,8 @@ export const DetailProjectionSpecRuntimeSchema = z.strictObject({
     z.strictObject({ kind: z.literal("input-title") }),
   ]),
   display: DetailDisplayKindSchema,
+  queueOrder: z.number().int().min(1).max(3).optional(),
+  queueEidFrom: z.array(z.strictObject({ nodeId: NodeIdSchema, fieldPath: ContractFieldPathSchema })).min(1).readonly().optional(),
   when: DetailConditionSchema.optional(),
 });
 

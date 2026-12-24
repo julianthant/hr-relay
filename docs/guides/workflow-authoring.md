@@ -184,6 +184,16 @@ timeline group a `description` and `operatorFields` with fictional examples, and
 - For spreadsheet intake, use `defineIntakeProjection` with canonical fields from
   `src/models/fields/registry.ts`; reuse their schema objects.
 
+Choose up to three [Queue facts](../reference/workflow-model.md) in `details`. Put
+`queueOrder: 1` on the first answer an operator needs, then use 2 and 3 as needed. Reuse
+the field label and source. Leave the marker off names, internal codes, failure messages
+and fields without a single answer. Leave every marker off a batch with no shared result.
+
+For a confirmed employee ID, use `label: "EID"` and `display: "eid"`. If an earlier step
+proves the ID, list its `nodeId` and `fieldPath` in `queueEidFrom`. Choose a unique match
+or a verified read. A typed ID, a candidate list and an operator assertion are insufficient.
+Check the card before the read, after success and after a later failure.
+
 ### 4.2 Entries and binds
 
 `steps` receives a `WorkflowAuthor` and composes step-module build results. Return `{ steps, result }`, where `steps` is an ordered array

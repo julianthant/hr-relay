@@ -1,10 +1,9 @@
 import { TERMINAL_QUEUE_STATUSES, type QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
-import { titleCasePersonName } from "../../../../models/fields/cell-coercion.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { OperatorReceiptProjection } from "../../../../models/trust/evidence.js";
 import { deriveEvidenceEntryId, evidenceEntryRef } from "../../../../models/trust/evidence-identity.js";
 import { EidSchema } from "../../../../rules/identity/ids.js";
-import { workflowPlanning, type AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
+import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
 import { ProjectionDegradedError } from "../../commands/refusals.js";
 import { displayScalar } from "../../queries/data.js";
 import { UNAVAILABLE_NOTIFICATION_SUMMARY } from "../../queries/stored-notification.js";
@@ -25,7 +24,6 @@ export function receiptWarningVerdict(
   if (receipt === undefined) return { kind: "unread" };
   const first = receipt.value.warnings[0];
   if (first === undefined) return { kind: "none" };
-  // A retired workflow's warning prose can quote stored sample values.
   return { kind: "present", count: receipt.value.warnings.length, first: retired ? UNAVAILABLE_NOTIFICATION_SUMMARY : first.summary };
 }
 
@@ -90,8 +88,8 @@ function verifiedDetailValue(value: ReceiptValue, source: FactSource) {
   const factId = deriveEvidenceEntryId(value.receiptId, node ? "observation" : "output", node ? `${source.nodeId}.${source.fieldPath}` : source.fieldPath);
   const fact = (node ? value.observations : value.output).find(entry => entry.id === factId);
   if (verification?.obligation !== obligation || verification.verdict !== "verified" || !verification.evidence.includes(evidenceEntryRef(factId))
-    || fact?.state !== "satisfied" || fact.value.state !== "allowed") return undefined;
-  return fact.value.rawValue === undefined ? fact.value.value : fact.value.rawValue;
+    || fact?.state !== "satisfied" || fact.source.kind === "operator-assertion" || fact.value.state !== "allowed") return undefined;
+  return fact.value.value;
 }
 
 function detailInputValue(descriptor: AnyWorkflowDescriptor, run: RunRecord, path: string): unknown {
@@ -112,6 +110,8 @@ function detailValue(
   detail: Detail, descriptor: AnyWorkflowDescriptor, run: RunRecord, receipt: ReceiptValue,
 ): { state: "skip" } | { state: "missing"; reason: string } | { state: "present"; value: PresentDetailValue } {
   if (detail.display === "badge") return { state: "skip" };
+  if (detail.display === "eid" && (!allowsSubjectIdentity(run, descriptor)
+    || run.envelope.stepOmissions?.some(entry => entry.step === "searching" || entry.step === "cross-verify"))) return { state: "skip" };
   if (detail.when !== undefined) {
     const condition = detail.when.source.kind === "input" ? detailInputValue(descriptor, run, detail.when.source.fieldPath)
       : verifiedDetailValue(receipt, { kind: "result", fieldPath: detail.when.source.fieldPath });
@@ -119,32 +119,50 @@ function detailValue(
     if (condition !== detail.when.equals) return { state: "skip" };
   }
   const source = detail.source;
-  const resolved = "kind" in source && source.kind === "input-title"
-    ? workflowPlanning(descriptor).title(run.input.parsed.value) : verifiedDetailValue(receipt, source);
+  if ("kind" in source && source.kind === "input-title") return { state: "skip" };
+  const resolved = verifiedDetailValue(receipt, source);
   if (resolved === undefined) return { state: "missing", reason: `detail ${detail.key} has no verified value` };
   if (resolved === null || typeof resolved === "string" && resolved.trim() === "") return { state: "skip" };
   return { state: "present", value: resolved };
 }
 
-function formatDetail(detail: Detail, value: PresentDetailValue, privateValue: (value: unknown) => boolean): string {
-  if (privateValue(value)) return "Redacted";
-  if (detail.display === "person-name") {
-    if (typeof value !== "string") throw new ProjectionDegradedError("detail-person-name-invalid");
-    return titleCasePersonName(value);
-  }
-  return typeof value === "object" ? JSON.stringify(value) : displayScalar(value);
+const words = new Map([
+  ["signed", "Signed"], ["unsigned", "Unsigned"], ["historical", "Historical"], ["not-found", "Not found"], ["unable-to-access", "Unable to access"],
+  ["committed", "Saved"], ["already-present", "Already saved"], ["skipped", "Skipped"], ["omitted", "Omitted"], ["preview", "Preview"],
+  ["exact-page", "Exact page"], ["document-presence", "Document presence"],
+]);
+const employment = new Map([["active", "Active"], ["inactive", "Inactive"], ["on leave", "On leave"], ["leave of absence", "On leave"]]);
+
+function formatDetail(detail: Detail, value: PresentDetailValue, descriptor: AnyWorkflowDescriptor): string | undefined {
+  if (typeof value === "object") return undefined;
+  if (detail.display === "eid") return EidSchema.parse(value);
+  const text = displayScalar(value).trim();
+  if (detail.key === "hr-status") return employment.get(text.toLowerCase());
+  if (detail.key === "hire-result") return descriptor.outcomeProjection?.cases.find(entry => entry.value === text)?.label;
+  if (["i9-status", "result", "disposition", "comparison-mode"].includes(detail.key)) return words.get(text);
+  return text;
 }
 
-export function projectDetailFacts(input: Readonly<{
+type Projection = Readonly<{
   run: RunRecord;
   descriptor: AnyWorkflowDescriptor | undefined;
   status: QueueSurfaceWire["status"];
   receipt: OperatorReceiptProjection | undefined;
+  queueEid: string | undefined;
   lookup: (runId: string) => RunRecord | undefined;
-}>): QueueSurfaceWire["facts"] {
-  const { run, descriptor, status, receipt, lookup } = input;
-  if (!TERMINAL_QUEUE_STATUSES.has(status)) return { state: "absent", reason: `run is ${status} and has not produced a terminal result` };
-  if (receipt === undefined) return { state: "absent", reason: "no evidence receipt has been derived for this run, so its outputs are unknown" };
+}>;
+
+function stepIdentity({ descriptor, queueEid, run, lookup }: Projection): QueueSurfaceWire["facts"] | undefined {
+  if (queueEid === undefined || descriptor === undefined || !allowsSubjectIdentity(run, descriptor)) return undefined;
+  const detail = descriptor.details.find(field => field.queueOrder !== undefined && field.display === "eid");
+  if (detail === undefined || runCanaryValueTest(run, lookup)(queueEid)) return undefined;
+  return { state: "present", value: [{ label: detail.label, value: queueEid }] };
+}
+
+export function projectDetailFacts(input: Projection): QueueSurfaceWire["facts"] {
+  const { run, descriptor, status, receipt } = input;
+  if (!TERMINAL_QUEUE_STATUSES.has(status)) return stepIdentity(input) ?? { state: "absent", reason: `run is ${status} and has not produced a terminal result` };
+  if (receipt === undefined) return stepIdentity(input) ?? { state: "absent", reason: "no evidence receipt has been derived for this run, so its outputs are unknown" };
   if (descriptor === undefined || descriptor.details.length === 0) {
     if (receipt.value.output.length === 0) return { state: "absent", reason: "this run's evidence receipt records no output fact" };
     return { state: "absent", reason: descriptor === undefined
@@ -152,13 +170,42 @@ export function projectDetailFacts(input: Readonly<{
   }
   const value = receipt.value;
   assertReceiptIdentity(value, run.envelope, "detail-receipt-identity-mismatch");
+  return receiptFacts(input, descriptor, value);
+}
+
+function priorIdentity(input: Projection, detail: Detail, receipt: ReceiptValue): string | undefined {
+  const source = detail.source;
+  if ("kind" in source && source.kind === "input-title") return undefined;
+  const id = "nodeId" in source ? deriveEvidenceEntryId(receipt.receiptId, "observation", `${source.nodeId}.${source.fieldPath}`)
+    : deriveEvidenceEntryId(receipt.receiptId, "output", source.fieldPath);
+  if (("nodeId" in source ? receipt.observations : receipt.output).some(fact => fact.id === id)) return undefined;
+  for (const step of detail.queueEidFrom ?? []) {
+    const eid = verifiedDetailValue(receipt, step);
+    if (eid != null && eid !== "") return EidSchema.parse(eid);
+  }
+  return input.queueEid;
+}
+
+function receiptFacts(input: Projection, descriptor: AnyWorkflowDescriptor, value: ReceiptValue): QueueSurfaceWire["facts"] {
+  const { run, lookup } = input;
   const chips: { label: string; value: string }[] = [];
   const privateValue = runCanaryValueTest(run, lookup);
+  let missing: string | undefined;
   for (const detail of descriptor.details) {
+    if (detail.queueOrder === undefined) continue;
     const result = detailValue(detail, descriptor, run, value);
-    if (result.state === "missing") return { state: "absent", reason: result.reason };
-    if (result.state === "skip") continue;
-    chips.push({ label: detail.label, value: formatDetail(detail, result.value, privateValue) });
+    if (result.state === "missing") {
+      missing ??= result.reason;
+      if (detail.display === "eid") {
+        const eid = priorIdentity(input, detail, value);
+        if (eid !== undefined && !privateValue(eid)) chips[detail.queueOrder - 1] = { label: detail.label, value: eid };
+      }
+      continue;
+    }
+    if (result.state === "skip" || privateValue(result.value)) continue;
+    const text = formatDetail(detail, result.value, descriptor);
+    if (text !== undefined) chips[detail.queueOrder - 1] = { label: detail.label, value: text };
   }
-  return chips.length === 0 ? { state: "absent", reason: "this run has no applicable detail values" } : { state: "present", value: chips };
+  if (chips.length > 0) return { state: "present", value: chips.filter(Boolean) };
+  return { state: "absent", reason: missing ?? "this run has no applicable detail values" };
 }

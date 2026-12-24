@@ -283,7 +283,7 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
     displayName,
     subtitle: rowSubtitle(run, row),
     outcome: filingException ? { label: "Done with a filing exception", tone: "warning" } : projectResultOutcome(run, receipt, descriptor?.outcomeProjection),
-    facts: projectDetailFacts({ run, descriptor, status, receipt, lookup: id => read.findRun(id) }),
+    facts: projectDetailFacts({ run, descriptor, status, receipt, queueEid: row.state.queueEid, lookup: id => read.findRun(id) }),
     status,
     operatorWait,
     ...(row.notStarting === undefined ? {} : { notStarting: row.notStarting }),

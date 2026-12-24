@@ -45,6 +45,10 @@ it.each(["active", "not-found"] as const)("uses the same declared Person Lookup 
   const projected = notificationWireOf(f.record, f.w.clock.nowMs(), { context: display });
   assert.ok(projected && "context" in projected);
   assert.deepEqual(projected.context, display);
+  if (state === "active") {
+    assert.ok(row.facts.state === "present" && row.facts.value.some(fact => fact.value === FICTIONAL_PERSON.department));
+    assert.equal(JSON.stringify(projected).includes(FICTIONAL_PERSON.department), false);
+  }
 });
 
 it("keeps canonical input-title behavior when a receipt is absent or unverified without reading a subject checkpoint", async () => {

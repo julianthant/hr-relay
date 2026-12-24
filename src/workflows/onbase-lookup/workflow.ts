@@ -30,7 +30,7 @@ export const onbaseLookupWorkflow = defineWorkflow({
   identity: { matchKey: input => input.pageSha256 === undefined ? `${input.emplId}:presence` : `${input.emplId}:${input.pageSha256}` },
   presentation: { title: input => input.emplId },
   capabilities: { review: false, editData: false },
-  details: [{ key: "comparison-mode", label: "Comparison mode", source: { kind: "result", fieldPath: "comparisonMode" }, display: "text" }],
+  details: [{ queueOrder: 1, key: "comparison-mode", label: "Comparison mode", source: { kind: "result", fieldPath: "comparisonMode" }, display: "text" }],
   verdicts: [],
   outcomeProjection: { fieldPath: "state", cases: [
     { value: "present", label: "Documents present", tone: "success" },

@@ -47,6 +47,10 @@ export const onboardingWorkflow = defineWorkflow({
   outcomeProjection: { fieldPath: "state", cases: [{ value: "filed", label: "Hire filed", tone: "success" }, { value: "master-review-required", label: "Master needs review", tone: "warning" },
     { value: "completed-with-manual-steps", label: "Completed with manual steps", tone: "warning" }] },
   details: [
+    { key: "employee-id", label: "EID", source: { nodeId: "hire-receipt", fieldPath: "emplId" }, display: "eid", queueOrder: 1,
+      queueEidFrom: [{ nodeId: "hire-subject", fieldPath: "person.emplId" }, { nodeId: "concurrent-hire-receipt", fieldPath: "emplId" }] },
+    { key: "start-date", label: "Start date", source: { kind: "result", fieldPath: "plan.employee.effectiveDate" }, display: "date", queueOrder: 2 },
+    { key: "hire-result", label: "Hire result", source: { kind: "result", fieldPath: "state" }, display: "text", queueOrder: 3 },
     { key: "hire-write", label: "Hire submission", source: { kind: "result", fieldPath: "hireWrite.state" }, display: "badge" },
     { key: "subject", label: "UCPath match", source: { kind: "result", fieldPath: "subject.state" }, display: "badge" },
     { key: "i9-plan", label: "I-9 record", source: { kind: "result", fieldPath: "i9.state" }, display: "badge" },

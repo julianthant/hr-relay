@@ -40,10 +40,12 @@ export const i9CheckWorkflow = defineWorkflow({
   role: defineWorkflowRole({ kind: "composition" }),
   scenarios: ["i9-check/person", "i9-check/reference-check"],
   details: [
+    { key: "employee-id", label: "EID", source: { kind: "result", fieldPath: "row.ucpathEmplId" }, display: "eid", queueOrder: 1,
+      queueEidFrom: [{ nodeId: "match-outcome", fieldPath: "identity.eid" }, { nodeId: "retention-row", fieldPath: "identity.eid" }] },
     { key: "outcome", label: "UCPath", source: { kind: "result", fieldPath: "row.foundInUcpath" }, display: "text" },
-    { key: "action", label: "Retention action", source: { kind: "result", fieldPath: "row.action" }, display: "text" },
+    { queueOrder: 2, key: "action", label: "Retention action", source: { kind: "result", fieldPath: "row.action" }, display: "text" },
     { key: "pps", label: "PPS ID", source: { kind: "result", fieldPath: "row.ppsEid" }, display: "text" },
-    { key: "separation", label: "Separation date", source: { kind: "result", fieldPath: "row.separationDate" }, display: "text" },
+    { queueOrder: 3, key: "separation", label: "Separation date", source: { kind: "result", fieldPath: "row.separationDate" }, display: "text" },
   ],
   nodePurposes: I9_CHECK_NODE_PURPOSES,
   steps: author => {
