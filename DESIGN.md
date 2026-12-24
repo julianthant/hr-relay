@@ -101,9 +101,10 @@ development checkout, run `npm run web` and open `/kit.html` at the Vite address
 - The palette is the `--ui-*` values in `ds/theme/dashboard-theme.css`, once per theme. They are also
   Tailwind utilities (`bg-ui-panel`, `text-ui-secondary`, `border-ui-stroke`). The other theme files
   hold no colour of their own beyond the two sheet inks in `ds/theme/tokens.css`.
-- There are five surfaces. The page is `ui-canvas`; a panel, card, table or list is `ui-panel`; a dialog,
-  menu, popover, hover label or toast is `ui-raised`; a field, soft button, table head, well or hovered
+- There are five surfaces. The page is `ui-canvas`; a panel, card or list is `ui-panel`; a dialog,
+  menu, popover, hover label or toast is `ui-raised`; a field, soft button, well or hovered
   row is `ui-fill`; the chosen row or segment, and a hovered filled control, is `ui-selected`.
+- A table and its head have no surface of their own. They stand on the page, panel or card that holds them.
 - There are two lines: `ui-stroke` for every hairline and `ui-stroke-control` for the edge of a field.
 - `ui-info` is the one blue: the main button, a switch that is on, links, focus and Fill values.
 - A tag or status mark is its hue on a light tint of that hue, never a solid fill, so a run's state
@@ -122,9 +123,9 @@ is a cut: `data-demo-theme-switching` zeroes every duration for the swap (`ds/th
 | Token | Use it for | Light | Dark |
 | --- | --- | --- | --- |
 | `ui-canvas` | The page behind everything | `#f5f5f7` | `#0f0f11` |
-| `ui-panel` | Panels, cards, tables and lists | `#ffffff` | `#18181b` |
+| `ui-panel` | Panels, cards and lists | `#ffffff` | `#18181b` |
 | `ui-raised` | Dialogs, menus, popovers, hover labels and toasts | `#ffffff` | `#212125` |
-| `ui-fill` | Fields, soft buttons, table heads, wells and row hover | `#efeff2` | `#212125` |
+| `ui-fill` | Fields, soft buttons, wells and row hover | `#efeff2` | `#212125` |
 | `ui-selected` | The chosen row or segment, and hover on a filled control | `#e6e6ea` | `#2a2a2f` |
 | `ui-stroke` | Every hairline | `#e1e1e5` | `#2a2a2f` |
 | `ui-stroke-control` | The edge of a field and a switch that is off | `#86868c` | `#74747d` |
@@ -218,7 +219,7 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
 - Depth is a surface step plus a hairline. Elevation 0 is the default and only floating
   things take a shadow: `dsElev.low` for a card on a busy background, `dsElev.mid` for menus,
   popovers and tooltips, `dsElev.high` for dialogs and drawers (`ds/theme/tokens.ts`).
-- `dsSurface.recess` is `ui-fill`, for a well or a table head on a panel.
+- `dsSurface.recess` is `ui-fill`, for a well on a panel.
 - Border widths are `--ds-border-w` 1px for structure, `--ds-border-w-emphasis` 2px for selection
   and the active tab, and `--ds-border-w-rail` 3px for the left marker on nav and attention rows.
 - A status label has a fill and no frame.
@@ -247,12 +248,12 @@ Compose the primitives exported by `ds/ui.tsx`. Change a shared variant at its o
 | Commands and short facts | `Button`, `BareButton`, `ButtonLink`, `IconButton`, `Badge`, `CountBadge`, `Chip`, `Kbd`, `Spinner`, `DelayedSpinner`, `Skeleton`, `Separator`, `VisuallyHidden`, `NavRow` |
 | Status | `StatusPill`, `StatusDot`, `DS_STATUS`, `DS_STATUS_ORDER`, `DS_ATTENTION_STATUSES` |
 | Frames | `Panel`, `PanelHeader`, `PanelToolbar`, `PanelBody`, `PanelBase`, `PanelFooter`, `CompareGrid`, `CompareCard`, `TakeoverFrame`, `FloatingSurface`. Use `variant="card"` on `Panel`, `PanelHeader`, `PanelBody` and `PanelFooter` for cards. |
-| Product bodies | `DsBodyScope`, `PageHeading`, `PageHeader`, `PageBreadcrumbs`, `BodySection`, `TableList`, `TableToolbar`, `FormGroup`, `ResultRow`, `SectionLabel`, `ActionBar`, `ActionBarRow` |
+| Product bodies | `DsBodyScope`, `PageHeading`, `PageHeader`, `PageBreadcrumbs`, `BodySection`, `FormGroup`, `ResultRow`, `SectionLabel`, `ActionBar`, `ActionBarRow` |
 | State and disclosure | `FailureNotice`, `Banner`, `EmptyState`, `Disclosure`, `Well`, `MetaLine`, `ChipRow`, `BulletList`, `Collapsible`, `Tabs`, `TabList`, `Tab`, `TabPanel` |
 | Forms | `Field`, `Input`, `PathControl`, `Textarea`, `Select`, `Checkbox`, `RadioGroup`, `Switch`, `SearchInput`, `UnitField`, `SecretField`, `ValueField`, `LockedValue`, `Dropzone`, `InputGroup` |
 | Dates and choices | `Calendar`, `DateInput` (also exported as `DatePicker`), `DateRangeInput`, `RangeCalendar`, `ChoicePicker`, `SegmentedChoice`, `ToggleGroup` |
 | Overlays | `Dialog`, `ConfirmDialog`, `Drawer`, `Popover`, `ContextMenu`, `DropdownMenu`, `Tooltip`, `ToastProvider`, `useToasts`, `Notice` |
-| Data | `Table`, `THead`, `TBody`, `TR`, `TH`, `TD`, `ProgressBar`, `TimelineSteps`, `KeyValueList`, `RankedList` |
+| Data | `Table` (`list` or `compare`), `THead`, `TBody`, `TR`, `TH`, `TD`, `TableStatus`, `TableMark`, `TableDiffers`, `TableScroll`, `TableSkeleton`, `ProgressBar`, `TimelineSteps`, `KeyValueList`, `RankedList` |
 
 ### Which part goes where
 
@@ -262,8 +263,8 @@ One job has one part. Use it before drawing anything new.
 | --- | --- | --- |
 | Page, panel and its header | `Panel`, `PanelHeader`, `PageHeading` | `ui-panel` on `ui-canvas`; the header has no band |
 | Question or form over the page | `Dialog`, `ConfirmDialog` | `ui-raised`, header and footer included |
-| Runs, people and records in a list | `ResultRow` in `TableList` | `ui-panel`; hover `ui-fill`, chosen `ui-selected` |
-| Columns of values | `Table` | `ui-panel` with a `ui-fill` head |
+| Runs, people and records in a list | `ResultRow` | `ui-panel`; hover `ui-fill`, chosen `ui-selected` |
+| Columns of values | `Table` | No frame or head fill; `ui-stroke` hairlines, hover `ui-fill`, chosen `ui-selected` |
 | Search, filters and commands above a list | `SearchInput`, `Select`, `Button` in one row | The panel, no band |
 | Typing or picking a value | `Field` with `Input`, `Select`, `DateInput` | `ui-fill` with the `ui-stroke-control` edge |
 | Choices behind a button | `DropdownMenu` | `ui-raised` |
@@ -582,7 +583,7 @@ Every manual choice or input is one `DecisionCard` (`surfaces/run-detail/logs/de
 - Picking one of several records has no card box. The step's own page card that lists them ("Search results") switches to mode Pick:
   - The icon column becomes the selection mark (an empty circle; a checked circle in the info colour when chosen), and the chosen row takes the selected surface.
   - Columns wrap between words. Department takes the spare width. When the words still do not fit, only Department, heading and cells, breaks inside a word, so names and employee IDs stay whole and the HR status stays in view at 1024 px. No value is cut off (operator decision on #795). A table that still does not fit scrolls sideways.
-  - A status that needs attention (On leave) takes the warning colour.
+  - A status that needs attention (On leave) takes the warning colour. The column that can warn (HR status, UCPath check) comes directly after the name.
   - Under the card come Confirm (primary) and Cancel run, the same buttons as every decision, with no line between. The question names the form for screen readers. Only the hire review keeps one quiet line there, because its unconfirmed matches are shown nowhere else. Confirm stays disabled until a row is chosen.
 - The last row of every pick is a fill row for the operator's own value. There is no "None of these" row: typing a value selects the fill row and clears any picked row, and picking a row clears the typed value. Confirm stays disabled until a typed value is valid. A typed employee ID is asked for only here, when Relay cannot find the person. A typed employee ID is never matched against the rows: Relay looks that ID up in a run that replaces this one, and the operator confirms the person it finds.
 - A match to approve shows a Request and UCPath table: no filled header, quiet column names, muted labels that start under the title, and the two values side by side in equal columns, at most 640px wide with full-width hairlines. A different value has a ≠ sign before it, is semibold in the warning colour and has a "differs" name for screen readers. A narrow log stacks the two values under their label.

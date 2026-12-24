@@ -2,16 +2,22 @@ import { LoadingRegion, SettingsRowsSkeleton } from "../shared/loading/loading.j
 import { dsStatusOf } from "../shared/status/status-model.js";
 import { useLayoutEffect, useMemo, type MouseEventHandler, type Ref, type ReactNode } from 'react';
 import { ArrowDownUp } from 'lucide-react';
-import { Button, ButtonLink, FailureNotice, PageBreadcrumbs, SearchInput, Select, TBody, TD, TH, THead, TR, Table } from '../../ds/ui.js';
+import { Button, ButtonLink, FailureNotice, PageBreadcrumbs, SearchInput, Select, TBody, TD, TH, THead, TR, Table, TableStatus, Tooltip } from '../../ds/ui.js';
+import { DS_STATUS, statusExplanation } from '../../ds/primitives/status-model.js';
 import { dsFocus, dsIcon, dsText } from '../../ds/theme/tokens.js';
 import { LogPanel } from '../run-detail/log-panel.js';
-import { StatusBadge } from '../shared/status/status.js';
 import { activityDuration, type ActivitySummary } from './activity-view-model.js';
 import { activityDrilldown, activityDrilldownTitle, activityOrderValue, setActivityOrder, useActivityRunsRetry,
   ACTIVITY_RUN_ORDERS, ACTIVITY_RUN_PAGE_SIZE, type ActivityDrilldownData, type ActivityBrowse, type ActivityRefresh, type ActivityRunRecord, type ActivitySelectionHandler } from './activity-drilldown-model.js';
 
+function displayedStatus({ status, readback }: ActivityRunRecord) {
+  if (status === 'completed') return readback === true ? 'verifiedDone' : 'doneWarnings';
+  return status === 'waiting' ? 'waiting' : dsStatusOf(status);
+}
+
 function RunStatus({ run }: { run: ActivityRunRecord }) {
-  return <StatusBadge presentation="queue" status={(run.status === 'completed' ? run.readback === true ? 'verifiedDone' : 'doneWarnings' : run.status === 'waiting' ? 'waiting' : dsStatusOf(run.status))} />;
+  const status = displayedStatus(run);
+  return <TableStatus status={status}><Tooltip content={statusExplanation(status)} variant="wrap"><span>{DS_STATUS[status].label}</span></Tooltip></TableStatus>;
 }
 
 export function ActivityBreadcrumbs({ report, selection, onSelection, browse }: {
@@ -31,14 +37,14 @@ type RunsTableProps = Readonly<{ result: LoadedDrilldown; selection: ActivityBro
 
 function RunName({ run, selection, onSelection, locked }: Readonly<{ run: ActivityRunRecord; selection: ActivityBrowse; onSelection: ActivitySelectionHandler; locked: boolean }>) {
   return <ButtonLink href="#" variant="ghost" aria-label={`Open logs for ${run.subject}, ${run.displayId}`} aria-disabled={locked || undefined}
-    className="!h-auto max-w-full !justify-start !p-0 text-left text-ui-info hover:underline"
+    className="!h-auto max-w-full !justify-start !p-0 text-left text-ui-primary hover:underline"
     onClick={event => {
       event.preventDefault();
       if (!locked) onSelection({ ...selection, run: run.id });
     }}>
     <span className="flex min-w-0 flex-col">
-      <span className="text-control">{run.subject}</span>
-      <span className="text-caption tabular-nums text-ui-muted">{run.displayId}</span>
+      <span className="text-control font-medium">{run.subject}</span>
+      <span className="text-body font-normal tabular-nums text-ui-muted">{run.displayId}</span>
     </span>
   </ButtonLink>;
 }
@@ -46,7 +52,7 @@ function RunName({ run, selection, onSelection, locked }: Readonly<{ run: Activi
 function RunsTable({ result, selection, onSelection, title, locked }: RunsTableProps) {
   const showWorkflow = !selection.workflow;
   const showStatus = selection.metric === 'outstanding';
-  return <Table label={title} layout="fixed">
+  return <Table label={title} on="page" layout="fixed">
     <colgroup><col />{showWorkflow && <col className="w-[27%]" />}{showStatus && <col className="w-[20%]" />}<col className="w-[18%]" /></colgroup>
     <THead><TR>{['Name', ...(showWorkflow ? ['Workflow'] : []), ...(showStatus ? ['Status'] : []), 'Duration'].map(label => <TH key={label} align={label === 'Duration' ? 'right' : 'left'}>{label}</TH>)}</TR></THead>
     <TBody>{result.rows.map(run => <TR key={run.id}>
@@ -71,10 +77,10 @@ function RunsList({ result, selection, onSelection, title, locked }: RunsTablePr
         {ACTIVITY_RUN_ORDERS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
       </Select>
     </div>
-    <div className="overflow-hidden rounded-[var(--ds-radius-body-group)] border border-ui-stroke bg-ui-panel">
+    <div>
       <RunsTable result={result} selection={selection} onSelection={onSelection} title={title} locked={locked} />
-      {!result.rows.length && <p className="m-0 px-4 py-6 text-center text-body text-ui-secondary">{searching ? 'No runs match your search.' : 'No matching runs in this period.'}</p>}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ui-stroke px-4 py-2 text-caption text-ui-muted">
+      {!result.rows.length && <p className="m-0 py-6 text-center text-body text-ui-secondary">{searching ? 'No runs match your search.' : 'No matching runs in this period.'}</p>}
+      <div className="flex flex-wrap items-center justify-between gap-2 py-2 text-body text-ui-muted">
         <span>{result.totalMatches ? `${result.start + 1}–${Math.min(result.totalMatches, result.start + ACTIVITY_RUN_PAGE_SIZE)} of ${result.totalMatches}` : '0 runs'}</span>
         <span className="flex gap-2">
           <Button size="sm" variant="ghost" aria-disabled={locked || undefined} disabled={selection.page === 0} onClick={() => page(-1)}>Previous</Button>
