@@ -4,13 +4,13 @@ import type { ActionDescriptorWire } from "../../../../models/dashboard/actions.
 import { batchMemberRetryAction } from "../../../app/commands/command-dispatch.js";
 import { formatTimeWithSeconds } from "../../../lib/date-format.js";
 import { useDashboardClient, useDashboardCommandBinding } from "../../../state/client-context-model.js";
-import { projectRunLogs, useRunWiring, type RunWiringConfirm } from "../../../state/run-wiring-adapter.js";
-import type { RunLogSnapshot } from "../../../state/run-log-adapter.js";
+import { useRunWiring, type RunWiringConfirm } from "../../../state/run-wiring-adapter.js";
+import type { RunLogProjection, RunLogSnapshot } from "../../../state/run-log-adapter.js";
 import type { DashboardActionHandler } from "../../shared/actions/actions.js";
 import { SYSTEM_NAME } from "../../../../models/dashboard/status-vocabulary.js";
 import { linkedRunEntries } from "../linked-runs-model.js";
 import { withoutRepeatedFacts, type LogDecisionCommand, type LogStep, type UnconfirmedAnswer } from "./log-feed-model.js";
-import type { LogDecisionHandler } from "./log-feed.js";
+import type { LogDecisionHandler } from "./log-feed-entry.js";
 import { isCancelOption } from "./log-decision-model.js";
 import { claimedLogView, type ClaimedLogView } from "./duo-wait-model.js";
 import { rerunAction, type LogSelection } from "./log-selection-model.js";
@@ -21,7 +21,6 @@ export type RunDetail = RunLogSnapshot["detail"];
 export type DryRunPreview = NonNullable<RunLogSnapshot["logs"]["dryRunPreview"]>;
 type Row = LogSelection["row"];
 type Binding = ReturnType<typeof useDashboardCommandBinding>;
-type Client = ReturnType<typeof useDashboardClient>;
 
 export const dryRunPreviewShown = (preview: DryRunPreview | undefined): preview is DryRunPreview =>
   preview?.state === "available" || preview?.state === "unavailable" && preview.reason !== "preview-not-completed";
@@ -34,9 +33,8 @@ function withoutConfirm(action: ActionDescriptorWire): ActionDescriptorWire {
   return direct;
 }
 
-function projectRun(snapshot: RunLogSnapshot | undefined, client: Client, row: Row): ReturnType<typeof projectRunLogs> {
-  if (snapshot === undefined) return { steps: [], timeline: [] };
-  const logs = projectRunLogs(snapshot, client);
+function shownRun({ snapshot, projection: logs }: Pick<RunResource, "snapshot" | "projection">, row: Row): RunLogProjection {
+  if (snapshot === undefined || logs === undefined) return { steps: [], timeline: [] };
   const { pauseControl, interrupt, status } = row;
   return { ...logs, steps: withoutRepeatedFacts(logs.steps), timeline: runStatusTimeline(pauseTimeline(logs.timeline, pauseControl?.state, interrupt), status, snapshot.detail.decision?.type) };
 }
@@ -57,14 +55,15 @@ export function useRunLogData(selection: LogSelection, confirm: RunWiringConfirm
   const searchNotes = useMemo(() => client.searchRunLogs?.bind(client, row.runId), [client, row.runId]);
   const binding = useDashboardCommandBinding();
   const resource = useRunWiring(client, selection, binding, confirm);
-  const projection = useMemo(() => projectRun(resource.snapshot, client, row), [resource.snapshot, client, row]);
+  const { snapshot, projection: logs } = resource;
+  const projection = useMemo(() => shownRun({ snapshot, projection: logs }, row), [snapshot, logs, row]);
   const setupProblem = setupProblemOf(row);
   const duoWait = setupProblem === undefined && row.operatorWait.state === "present" ? row.operatorWait : undefined;
   const claimed = row.status === "running" || row.status === "awaiting-approval";
-  const shown = useMemo((): ClaimedLogView => resource.snapshot === undefined || !claimed && duoWait === undefined
+  const shown = useMemo((): ClaimedLogView => snapshot === undefined || !claimed && duoWait === undefined
     ? projection
     : claimedView(projection, { updatedAt: row.updatedAt, status: row.status }, duoWait),
-    [resource.snapshot, claimed, duoWait, projection, row.updatedAt, row.status]);
+    [snapshot, claimed, duoWait, projection, row.updatedAt, row.status]);
   const failureMissing = resource.missing === true
     || resource.state === "loaded" && initialStepId !== undefined && !projection.steps.some(step => step.id === initialStepId);
   return { binding, resource, searchNotes, projection, shown, setupProblem, duoWait, failureMissing };

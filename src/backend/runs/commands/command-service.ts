@@ -111,6 +111,7 @@ const CAPACITY_AFTER_COMMIT = {
   "notification-snooze-all": "none",
   "notification-unsnooze-all": "none",
   "notification-clear": "none",
+  "notification-read-listed": "none",
 } as const satisfies Record<CommandRequest["type"], "submit" | "publish" | "worker" | "none">;
 
 function publishProjection(update: () => void, reportFailure: DashboardCommandServiceDeps["reportProjectionFailure"]): void {

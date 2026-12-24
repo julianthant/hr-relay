@@ -66,3 +66,10 @@ it("keeps the run modes of an earlier day and takes a changed mode", async () =>
   await h.render(true, dayBinding(h, [surface(DRY, false)]));
   expect(shown(h)).toEqual([["live", 2]]);
 });
+
+it("keeps the same failure of two people with one displayed name as two items", () => {
+  const failed = (notificationId: string, digit: string) => row("run-failed", { notificationId, title: "Run failed", summary: "UCPath could not be reached.",
+    link: { kind: "failure", runId: notificationId, failureId }, personKey: `eid:${digit.repeat(64)}` });
+  const first = failed("00000000-0000-4000-8000-0000000000f1", "a"), other = failed("00000000-0000-4000-8000-0000000000f2", "b"), again = failed("00000000-0000-4000-8000-0000000000f3", "a");
+  assert.deepEqual(inboxRows.foldRows([first, other, again]).map(group => group.map(entry => entry.notificationId.slice(-2))), [["f1", "f3"], ["f2"]]);
+});
