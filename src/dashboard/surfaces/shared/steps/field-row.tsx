@@ -27,5 +27,6 @@ function FieldValueCell({ value, mark, className }: { value: string; mark?: stri
 }
 
 function FieldValue({ value }: { value: string }) {
-  return <>{fieldValueParts(value).map((part, index) => /^[A-Z]{2,}[A-Za-z\d]*-[A-Za-z\d-]+$/u.test(part) && part.length < 80 ? <span key={index} className="whitespace-nowrap">{part}</span> : part)}</>;
+  return <>{fieldValueParts(value).map((part, index) =>
+    /^[A-Z]{2,}[A-Za-z\d]*-[A-Za-z\d-]+$/u.test(part) && part.length < 80 ? <span key={index} className="whitespace-nowrap">{part}</span> : part)}</>;
 }

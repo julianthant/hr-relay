@@ -30,7 +30,8 @@ const surfaces = rows.map(row => ({ ...row, itemId: ItemIdSchema.parse(row.runId
 const parts = Number(params.get('steps') ?? count);
 if (!Number.isInteger(parts) || parts < 1 || parts > count) throw new Error('PERFORMANCE_FIXTURE_STEPS_INVALID');
 const steps: readonly LogStep[] = Array.from({ length: parts }, (_, index) => ({ id: `step-${index}`, time: '10:00 AM', title: `Synthetic step ${index}`,
-  entries: Array.from({ length: Math.ceil((count - index) / parts) }, (_entry, entry) => ({ kind: 'note', id: `entry-${index}-${entry}`, time: '10:00 AM', message: `Synthetic action ${index * 10_000 + entry}` })) }));
+  entries: Array.from({ length: Math.ceil((count - index) / parts) }, (_entry, entry) => (
+    { kind: 'note', id: `entry-${index}-${entry}`, time: '10:00 AM', message: `Synthetic action ${index * 10_000 + entry}` })) }));
 
 function Fixture() {
   const [selected, setSelected] = useState<string>();

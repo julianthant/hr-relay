@@ -17,7 +17,8 @@ const served = RunDecisionWireSchema.parse({ type: "correct-value", title: "Ente
 
 function entryOf(step: number, index: number): LogEntry {
   const id = `${step}-${index}`;
-  if (index % 5 === 1) return { kind: "fields", id, title: "Job data", result: "Found", fields: [{ id: `${id}:0`, time, kind: "read", label: "Marker plan", value: "HR-1042 marker 09/01", mark: "new" }],
+  if (index % 5 === 1) return { kind: "fields", id, title: "Job data", result: "Found",
+    fields: [{ id: `${id}:0`, time, kind: "read", label: "Marker plan", value: "HR-1042 marker 09/01", mark: "new" }],
     screenshots: [{ src: `/shot/${id}`, alt: "Form", time, width: 10, height: 10, kind: "form", label: "Marker form" }] };
   if (index % 5 === 2) return { kind: "click", id, time, label: "Save marker" };
   return { kind: "note", id, time, message: `Entry ${step} ${index} marker` };
