@@ -1,5 +1,10 @@
 import { createRunQueueProjectionTestWorld } from "../../../support/helpers/backend/run-queue-projection-world.js";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
+import { ErrorCatalogCodeSchema } from "../../../../src/models/failures/error-catalog.js";
+import { operatorFailureLabel } from "../../../../src/models/failures/failure-labels.js";
+import { QueueSurfaceWireSchema } from "../../../../src/models/dashboard/projection.js";
+import { READABLE_WORKFLOW_MODULES } from "../../../../src/backend/app/registries/workflow-bindings.js";
+import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { claimEventOf, DAY, failureRecordOf, instantOffsetOf, receiptWithWarningsOf, taskEventsOf, traceOf, uuidOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
@@ -52,7 +57,7 @@ describe("the queue row's served facts", () => {
     assert.notEqual(rowOf(w, 4).liveMessage, { state: "present", value: failure.summary });
   });
 
-  it("a failed row carries the failure's short title only when it has one", async () => {
+  it("a failed row carries the failure's short title or points to Logs", async () => {
     const w = await world();
     seedFailed(w, 4);
     seedFailed(w, 5);
@@ -62,7 +67,7 @@ describe("the queue row's served facts", () => {
     w.authority.failures.set(String(unnamed.failureId), unnamed);
     assert.equal(rowOf(w, 4).cardLine, "Employee not found");
     assert.equal(rowOf(w, 4).liveMessage.state, "present");
-    assert.equal(rowOf(w, 5).cardLine, undefined);
+    assert.equal(rowOf(w, 5).cardLine, "Open Logs for the cause");
   });
 
   it("a waiting row names what to do by the kind of question", async () => {
@@ -75,7 +80,10 @@ describe("the queue row's served facts", () => {
       { lifecycle: gate("identity-approval"), line: "Pick a person" },
       { lifecycle: gate("roster-choice"), line: "Pick a person" },
       { lifecycle: { state: "parked-write", writeIntentId: uuidOf(700), intentGeneration: 1, parkedAt, code: "unknown", message: "The save did not confirm." }, line: "Confirm the save" },
-      { lifecycle: gate("some-other-question"), line: undefined },
+      { lifecycle: gate("worksheet-row-choice"), line: "Pick the rows" },
+      { lifecycle: gate("document-row-choice"), line: "Pick the rows" },
+      { lifecycle: gate("reference-field-review-document"), line: "Check the record" },
+      { lifecycle: gate("some-other-question"), line: "Answer in Logs" },
       { lifecycle: { state: "queued" }, line: undefined },
     ];
     for (const [index, { lifecycle }] of waits.entries()) {
@@ -83,6 +91,29 @@ describe("the queue row's served facts", () => {
       w.authority.put(runRecordOf({ seed: index + 1, lifecycle, version: 2 }));
     }
     assert.deepEqual(waits.map((_wait, index) => rowOf(w, index + 1).cardLine), waits.map(({ line }) => line));
+  });
+
+  it("every failure and every registered question serves one short line", async () => {
+    const w = await world();
+    seedFailed(w);
+    queuedEventOf(w, { seed: 1 });
+    const served = (seed: number) => {
+      const row = w.projection.queueSurface(uuidOf(seed));
+      assert.ok(row);
+      return QueueSurfaceWireSchema.parse(row).cardLine;
+    };
+    for (const code of ErrorCatalogCodeSchema.options) {
+      const failure = failureRecordOf({ seed: 4, code });
+      w.authority.failures.set(String(failure.failureId), failure);
+      assert.equal(served(4), operatorFailureLabel(code) ?? "Open Logs for the cause", code);
+    }
+    const gates = READABLE_WORKFLOW_MODULES.flatMap(({ descriptor }) => descriptorRuntimeNodes(descriptor))
+      .flatMap(node => node.kind === "gate" ? [String(node.id)] : []);
+    assert.ok(gates.length > 0);
+    for (const gateId of new Set(gates)) {
+      w.authority.put(runRecordOf({ seed: 1, lifecycle: { state: "parked-gate", gateId, parkedAt: "2026-08-03T17:05:00.000Z", resumeAt: "cross-verify" }, version: 2 }));
+      assert.match(served(1) ?? "", /^(Check the record|Pick a person|Pick the rows)$/u, gateId);
+    }
   });
 
   it("a failure record authority does not hold is NAMED, never replaced by a guess", async () => {

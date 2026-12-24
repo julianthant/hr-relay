@@ -24,6 +24,7 @@ describe("declared detail sources", () => {
     assert.throws(compile({ ...detail, queue: { order: 1 } }), /names no step that proves it/u);
     assert.throws(compile({ ...selected, display: "eid", queue: { ...selected.queue, groupable: true } }), /cannot group people/u);
     assert.throws(compile({ ...selected, queue: { order: 1, from: [{ ...proven, fieldPath: "details.missing" }] } }), /Queue fact/u);
+    assert.throws(compile({ ...selected, queue: { order: 1, from: [{ ...proven, provenWhen: { fieldPath: "missing", equals: "resolved" } }] } }), /Queue fact/u);
   });
   it("retains node source path validation", () => {
     assert.throws(() => compileWorkflow({ ...personLookupWorkflow, details: [{ ...detail, source: { nodeId: "active-status", fieldPath: "missing" } }] }), /detail/u);

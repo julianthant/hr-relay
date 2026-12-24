@@ -20,14 +20,15 @@ export const DetailProjectionSpecRuntimeSchema = z.strictObject({
   display: DetailDisplayKindSchema,
   queue: z.strictObject({
     order: z.number().int().min(1).max(3),
-    from: z.array(z.strictObject({ nodeId: NodeIdSchema, fieldPath: ContractFieldPathSchema })).min(1).readonly().optional(),
+    from: z.array(z.strictObject({ nodeId: NodeIdSchema, fieldPath: ContractFieldPathSchema,
+      provenWhen: z.strictObject({ fieldPath: ContractFieldPathSchema, equals: z.string().min(1) }).optional() })).min(1).readonly().optional(),
     words: z.record(z.string().min(1), z.string().min(1)).optional(),
     groupable: z.literal(true).optional(),
   }).optional(),
   when: DetailConditionSchema.optional(),
 });
 
-type QueueSource = Readonly<{ nodeId: string; fieldPath: string }>;
+type QueueSource = Readonly<{ nodeId: string; fieldPath: string; provenWhen?: Readonly<{ fieldPath: string; equals: string }> }>;
 export function queueSourcesOf({ source, queue }: Readonly<{
   source: QueueSource | Readonly<{ kind: "result" | "input-title" }>;
   queue?: Readonly<{ from?: readonly QueueSource[] }>;

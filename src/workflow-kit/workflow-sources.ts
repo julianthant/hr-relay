@@ -94,7 +94,9 @@ function assertQueueFact<I extends z.ZodType>(graph: Graph, detail: Declaration<
   if (queueSourcesOf(detail).length === 0) throw new Error(`${id}: Queue fact "${key}" names no step that proves it`);
   if (when !== undefined || display === "badge" || display === "person-name") throw new Error(`${id}: Queue fact "${key}" must be a plain value`);
   if (queue.groupable === true && (display === "eid" || display === "date")) throw new Error(`${id}: Queue fact "${key}" cannot group people`);
-  for (const source of queue.from ?? []) assertNodeFieldPath(graph, [source.nodeId, source.fieldPath], `Queue fact "${key}"`, "offers");
+  for (const { nodeId, fieldPath, provenWhen } of queue.from ?? []) {
+    for (const path of provenWhen === undefined ? [fieldPath] : [fieldPath, provenWhen.fieldPath]) assertNodeFieldPath(graph, [nodeId, path], `Queue fact "${key}"`, "offers");
+  }
 }
 
 function assertDetails<I extends z.ZodType>(graph: Graph, spec: Declaration<I>): void {

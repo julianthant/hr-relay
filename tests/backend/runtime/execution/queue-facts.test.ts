@@ -4,6 +4,9 @@ import { createQueueFactRecorder } from "../../../../src/backend/runtime/executi
 import { RunStateFactSchema, type RunStepFact } from "../../../../src/backend/storage/sqlite/run-state-facts.js";
 import { keepsEvidenceLeaf } from "../../../../src/models/trust/evidence-classification.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
+import { PersonLookupInput } from "../../../../src/models/workflows/person-lookup/input.js";
+import { EidSchema } from "../../../../src/rules/identity/ids.js";
+import { derivePersonLookupOutcome, resolvePersonLookupIdentity } from "../../../../src/rules/matching/person-lookup.js";
 import { queueSourcesOf } from "../../../../src/models/workflow/presentation-projections.js";
 import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
 import { instantOffsetOf, runRecordOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
@@ -37,21 +40,46 @@ function recorded(records: readonly ReturnType<typeof checkpoint>[], protectedIn
 }
 
 const found = checkpoint("search-identity", { selected: { emplId: "10000001" } });
+const conflicted = checkpoint("active-status", { ucpathSelection: "ambiguous", details: { eid: null, hrStatus: null, department: null } });
 const details = { eid: "10000001", hrStatus: "Active", department: "Dining" };
+const status = checkpoint("active-status", { ucpathSelection: "resolved", details });
+const searched = checkpoint("search-identity", { selected: { emplId: "10000001", hrStatus: "Active", department: "Dining" } });
+const proven = [{ key: "detail-eid", value: "10000001" }, { key: "hr-status", value: "Active" }, { key: "department", value: "Dining" }];
 
 describe("Queue facts on a finished step", () => {
   it.each([
     ["the identity a step proved", [found], [{ key: "detail-eid", value: "10000001" }]],
-    ["every fact the last step proved", [found, checkpoint("active-status", { details })],
+    ["every fact the last step proved", [found, status],
       [{ key: "detail-eid", value: "10000001" }, { key: "hr-status", value: "Active" }, { key: "department", value: "Dining" }]],
-    ["no identity after a later step withdrew it", [found, checkpoint("active-status", { details: { eid: null, hrStatus: null, department: null } })], undefined],
+    ["no identity after a later step withdrew it", [found, conflicted], undefined],
     ["nothing for a malformed ID", [checkpoint("search-identity", { selected: { emplId: "not-an-id" } })], undefined],
-    ["the other facts beside an oversized value", [checkpoint("active-status", { details: { ...details, department: "D".repeat(201) } })],
+    ["the other facts beside an oversized value", [checkpoint("active-status", { ucpathSelection: "resolved", details: { ...details, department: "D".repeat(201) } })],
       [{ key: "detail-eid", value: "10000001" }, { key: "hr-status", value: "Active" }]],
-    ["nothing for a structured or blank value", [checkpoint("active-status", { details: { eid: {}, hrStatus: " ", department: [] } })], undefined],
+    ["nothing for a structured or blank value", [checkpoint("active-status", { ucpathSelection: "resolved", details: { eid: {}, hrStatus: " ", department: [] } })], undefined],
     ["nothing typed by the operator", [checkpoint("search-identity", { selected: { emplId: "10000001" } }, true)], undefined],
+    ["nothing worked out from a value the operator typed", [checkpoint("search-identity", { selected: { emplId: "10000001" } }, true), status], undefined],
+    ["the UCPath search answer after the operator typed the CRM name",
+      [searched, checkpoint("crm-identity", { crmIdentity: { emplId: "10000001" } }, true), status], proven],
+    ["the UCPath search answer after the operator typed the status",
+      [searched, checkpoint("active-status", { ucpathSelection: "resolved", details: { ...details, hrStatus: "Inactive" } }, true)], proven],
+    ["the person a UCPath Match confirmed", [checkpoint("search-identity", { selected: null }),
+      checkpoint("active-status", { ucpathSelection: "resolved", details: { eid: "10000002", hrStatus: null, department: null } })], [{ key: "detail-eid", value: "10000002" }]],
+    ["no employee ID that only CRM confirmed", [checkpoint("search-identity", { selected: null }), checkpoint("crm-identity", { crmIdentity: { emplId: "10000001" } }),
+      checkpoint("active-status", { ucpathSelection: "not-found", details: { ...details, hrStatus: null } })], [{ key: "department", value: "Dining" }]],
   ])("stores %s", (_name, records, expected) => {
     expect(recorded(records)).toEqual(expected);
+  });
+
+  it("stores no EID typed for a person only CRM holds", () => {
+    const input = PersonLookupInput.parse({ emplId: "10000003" });
+    const record = { recordId: "crm-1", recordUrl: "https://crm.example.invalid/1", dateSigned: "", emplId: EidSchema.parse("10000003"),
+      name: "QUILLAN, PETRA A.", department: "Dining", firstDayOfService: "3/14/2031" };
+    const crm = { state: "checked" as const, records: [record] };
+    const person = { results: [], selection: { status: "not-found" as const, selected: null, candidateEids: [], searchName: "10000003" } };
+    const identity = resolvePersonLookupIdentity({ input, person, crm });
+    const outcome = derivePersonLookupOutcome({ input, identity });
+    expect(outcome.details.eid).toBe("10000003");
+    expect(recorded([checkpoint("crm-identity", identity), checkpoint("active-status", outcome)])?.some(({ key }) => key === "detail-eid")).toBe(false);
   });
 
   it("stores nothing for a protected test subject", () => {

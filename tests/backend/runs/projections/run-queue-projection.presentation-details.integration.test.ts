@@ -1,5 +1,6 @@
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import assert from "node:assert/strict";
+import { StatementSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
 import { createRunQueueProjectionTestWorld } from "../../../support/helpers/backend/run-queue-projection-world.js";
 import { recordQueueFacts } from "../../../support/helpers/backend/queue-facts.js";
@@ -31,6 +32,62 @@ it.each([
   ] });
   expect(list).toHaveBeenCalledTimes(1);
   expect(checkpoints).not.toHaveBeenCalled();
+});
+
+it("reads the same queries for 28 rows with facts as for 28 rows without them", async () => {
+  async function readsOf(withFacts: boolean) {
+    const w = await lookupWorld();
+    const rows = Array.from({ length: 28 }, (_row, index) => seedPersonLookupPresentation(w, { seed: 100 + index }));
+    if (withFacts) for (const { run } of rows) recordQueueFacts(w, run.envelope.runId, [EID, DEPARTMENT]);
+    const all = vi.spyOn(StatementSync.prototype, "all");
+    const get = vi.spyOn(StatementSync.prototype, "get");
+    const list = vi.spyOn(w.authority.runStateFacts, "list");
+    const receipts = vi.spyOn(w.authority, "getReceipt");
+    const checkpoints = vi.spyOn(w.authority, "latestCheckpoint");
+    const surfaces = w.projection.buildDashboardDayWire("2026-08-03").queueSurfaces;
+    const counts = { queries: all.mock.calls.length + get.mock.calls.length, facts: list.mock.calls.length,
+      receipts: receipts.mock.calls.length, checkpoints: checkpoints.mock.calls.length };
+    vi.restoreAllMocks();
+    assert.equal(surfaces.filter(({ facts }) => facts.state === "present").length, withFacts ? 28 : 0);
+    return counts;
+  }
+  const bare = await readsOf(false);
+  assert.ok(bare.queries > 0);
+  assert.deepEqual(await readsOf(true), bare);
+  assert.deepEqual([bare.facts, bare.receipts, bare.checkpoints], [28, 28, 0]);
+});
+
+it.each([
+  ["active", "Active", "success"],
+  ["inactive", "Inactive", "neutral"],
+  ["found", "Found", "success"],
+] as const)("shows the %s Outcome badge beside the stored EID", async (state, label, tone) => {
+  const w = await lookupWorld();
+  const input = state === "found" ? PersonLookupInput.parse({ mode: "match", lastName: "quillan", firstName: "petra", dob: "2/19/2030", crmCheck: true }) : undefined;
+  const { row, run } = seedPersonLookupPresentation(w, { state, input });
+  recordQueueFacts(w, run.envelope.runId, [EID]);
+  assert.deepEqual(row()?.outcome, { label, tone });
+  assert.deepEqual(row()?.facts, { state: "present", value: [{ label: "EID", value: FICTIONAL_PERSON.eid }] });
+});
+
+it("serves the row with its facts when a result field is empty", async () => {
+  const w = await lookupWorld();
+  const { row, run } = seedPersonLookupPresentation(w);
+  recordQueueFacts(w, run.envelope.runId, [EID]);
+  const reason = w.authority.receipts.get(run.envelope.runId)?.output.find(({ field }) => field === "reason");
+  assert.ok(reason?.state === "satisfied" && reason.value.state === "allowed");
+  assert.equal(reason.value.value, "");
+  assert.deepEqual(row()?.facts, { state: "present", value: [{ label: "EID", value: FICTIONAL_PERSON.eid }] });
+});
+
+it("refuses a foreign receipt even when the row has stored facts", async () => {
+  const w = await lookupWorld();
+  const { row, run } = seedPersonLookupPresentation(w);
+  recordQueueFacts(w, run.envelope.runId, [EID]);
+  const receipt = w.authority.receipts.get(run.envelope.runId);
+  assert.ok(receipt);
+  receipt.configFingerprint = run.envelope.contractFingerprint;
+  assert.throws(row, /receipt-identity-mismatch/u);
 });
 
 it("leaves out a status without words and a value no declaration names", async () => {

@@ -3,6 +3,7 @@ import {
   QUEUE_NOT_STARTING_NO_WORKER, QueueSurfaceWireSchema, TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_ID, type QueueSurfaceWire,
 } from "../../../../models/dashboard/projection.js";
 import { ERROR_CATALOG, operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
+import { referenceComparisonForGate } from "../../../../models/processing/workbooks/reference-fields.js";
 import { operatorFailureLabel } from "../../../../models/failures/failure-labels.js";
 import { runClaim, type RunRecord } from "../../../../models/run/record.js";
 import type { WorkerSlotRecord } from "../../../../models/run/worker-slot.js";
@@ -42,6 +43,8 @@ const GATE_CARD_LINES: ReadonlyMap<string, string> = new Map([
   ["hire-review", "Check the record"],
   ["identity-approval", "Pick a person"],
   ["roster-choice", "Pick a person"],
+  ["worksheet-row-choice", "Pick the rows"],
+  ["document-row-choice", "Pick the rows"],
 ]);
 
 function descriptorIsReadOnly(descriptor: AnyWorkflowDescriptor | undefined): boolean {
@@ -268,8 +271,11 @@ function rowMessage(input: QueueRowInput, row: PreparedRow): QueueSurfaceWire["l
 
 function cardLine({ lifecycle }: RunRecord, { failure }: PreparedRow): string | undefined {
   if (lifecycle.state === "parked-write") return "Confirm the save";
-  if (lifecycle.state === "parked-gate") return GATE_CARD_LINES.get(lifecycle.gateId);
-  return failure === undefined ? undefined : operatorFailureLabel(failure.code);
+  if (lifecycle.state === "parked-gate") {
+    return GATE_CARD_LINES.get(lifecycle.gateId) ?? (referenceComparisonForGate(lifecycle.gateId) === undefined ? "Answer in Logs" : "Check the record");
+  }
+  if (lifecycle.state !== "terminal" || lifecycle.outcome !== "failed") return undefined;
+  return (failure === undefined ? undefined : operatorFailureLabel(failure.code)) ?? "Open Logs for the cause";
 }
 
 function rowChecklist({ run, deps }: QueueRowInput, { state, delegationWait, warningVerdict }: PreparedRow) {

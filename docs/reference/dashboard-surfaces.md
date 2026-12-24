@@ -167,12 +167,11 @@ A Queue row can carry up to three [workflow facts](workflow-model.md):
 | I-9 Lookup | I-9 Status, Authorized Official Signer |
 | I-9 Check person | EID, Retention action, Separation date |
 | I-9 Check batch | People |
-| Oath Signature | EID |
-| Work-Study | EID, Effective date |
+| Oath Signature, Work-Study | EID |
 | CRM document download | People, PDF documents |
 
 Emergency Contact people declare none, because the evidence rules drop the employee ID UCPath shows there.
-Other workflows declare none, because their status or outcome badge already gives the answer. Facts appear
+Work-Study leaves out its effective date, because the operator types it. Other workflows declare none, because their status or outcome badge already gives the answer. Facts appear
 as steps finish and stay after a failure. The Assistant and notifications do not receive them.
 
 Confirmed person titles read `Last, First · EID #`, including operation members. The title resolver

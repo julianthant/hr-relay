@@ -8,6 +8,7 @@ import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { StoredQueueFactSchema, type RunStepFact, type StoredQueueFact } from "../../storage/sqlite/run-state-facts.js";
 
 type Records = ReadonlyMap<string, RunCheckpointRecord>;
+type Tasks = ReadonlyMap<string, Extract<RuntimeFlowNode, { kind: "task" }>>;
 type Detail = AnyWorkflowDescriptor["details"][number];
 
 function valueAt(output: unknown, fieldPath: string): string | null | undefined {
@@ -19,22 +20,29 @@ function valueAt(output: unknown, fieldPath: string): string | null | undefined 
   return typeof value === "string" || typeof value === "number" ? String(value) : null;
 }
 
-function provenValue(detail: Detail, records: Records, taskIds: ReadonlyMap<string, string>): string | undefined {
-  const sources = queueSourcesOf(detail);
-  if (sources.some(({ nodeId }) => records.get(String(nodeId))?.assertion !== undefined)) return undefined;
-  for (const { nodeId, fieldPath } of sources) {
-    const value = valueAt(records.get(String(nodeId))?.output.value, fieldPath);
-    if (value === undefined) continue;
-    const taskId = taskIds.get(String(nodeId));
-    return value === null || taskId === undefined || !keepsEvidenceLeaf(taskId, fieldPath) ? undefined : value;
+function restsOnTypedValue(nodeId: string, records: Records, tasks: Tasks): boolean {
+  if (records.get(nodeId)?.assertion !== undefined) return true;
+  const task = tasks.get(nodeId);
+  return task?.uses.provenance.default === "derived" && task.dependsOn.some(source => restsOnTypedValue(String(source), records, tasks));
+}
+
+function provenValue(detail: Detail, records: Records, tasks: Tasks): string | undefined {
+  for (const { nodeId, fieldPath, provenWhen } of queueSourcesOf(detail)) {
+    const id = String(nodeId);
+    const output = records.get(id)?.output.value;
+    const value = valueAt(output, fieldPath);
+    if (value === undefined || restsOnTypedValue(id, records, tasks)) continue;
+    if (value === null || provenWhen !== undefined && valueAt(output, provenWhen.fieldPath) !== provenWhen.equals) return undefined;
+    const task = tasks.get(id);
+    return task === undefined || !keepsEvidenceLeaf(String(task.uses.id), fieldPath) ? undefined : value;
   }
   return undefined;
 }
 
-function queueFacts(descriptor: AnyWorkflowDescriptor, records: Records, taskIds: ReadonlyMap<string, string>): StoredQueueFact[] {
+function queueFacts(descriptor: AnyWorkflowDescriptor, records: Records, tasks: Tasks): StoredQueueFact[] {
   return descriptor.details.flatMap(detail => {
     if (detail.queue === undefined) return [];
-    const value = provenValue(detail, records, taskIds);
+    const value = provenValue(detail, records, tasks);
     if (detail.display === "eid" && !EidSchema.safeParse(value).success) return [];
     const fact = StoredQueueFactSchema.safeParse({ key: detail.key, value });
     return fact.success ? [fact.data] : [];
@@ -48,7 +56,7 @@ export function createQueueFactRecorder({ descriptor, initial, nodes, afterCommi
   afterCommit: (publish: () => void) => void;
 }>) {
   const withheld = initial.input.parsed.protectedBindings.some(binding => binding.inputPath !== "timekeeperName");
-  const taskIds = new Map(nodes.flatMap(node => node.kind === "task" ? [[String(node.id), String(node.uses.id)] as const] : []));
+  const tasks: Tasks = new Map(nodes.flatMap(node => node.kind === "task" ? [[String(node.id), node] as const] : []));
   let records: Records = new Map();
   let finishing: RunCheckpointRecord | undefined;
   let recorded = "[]";
@@ -62,7 +70,7 @@ export function createQueueFactRecorder({ descriptor, initial, nodes, afterCommi
     withQueueFacts: (fact: RunStepFact): RunStepFact => {
       if (fact.kind !== "step-finished" || withheld) return fact;
       const proven = finishing === undefined ? records : new Map(records).set(String(finishing.nodeId), finishing);
-      const facts = queueFacts(descriptor, proven, taskIds);
+      const facts = queueFacts(descriptor, proven, tasks);
       const next = JSON.stringify(facts);
       if (next === recorded) return fact;
       afterCommit(() => { recorded = next; });

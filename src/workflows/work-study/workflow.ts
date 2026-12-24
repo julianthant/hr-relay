@@ -4,7 +4,6 @@ import { defineWorkflowRole } from "../../workflow-kit/validation/module-role.js
 import { defineWorkflow } from "../../workflow-kit/workflow-definition.js";
 import { defineReferenceCheck } from "../../workflow-kit/reference-check.js";
 import { workStudyTransactionDefinition } from "./steps/transaction/step.js";
-import { TRANSACTION_PLAN_NODE } from "./tasks/read-transaction-plan.js";
 import { workStudyUcpathAuthDefinition } from "./steps/ucpath-auth/step.js";
 
 export const workStudyWorkflow = defineWorkflow({
@@ -23,8 +22,7 @@ export const workStudyWorkflow = defineWorkflow({
     { key: "employee-id", label: "EID", source: { kind: "result", fieldPath: "plan.emplId" }, display: "eid", queue: { order: 1,
       from: [{ nodeId: "paypath-position", fieldPath: "emplId" }] } },
     { key: "employee", label: "Employee", source: { kind: "result", fieldPath: "plan.name" }, display: "text" },
-    { key: "effective-date", label: "Effective date", source: { kind: "result", fieldPath: "plan.effectiveDate" }, display: "date",
-      queue: { order: 2, from: [{ nodeId: TRANSACTION_PLAN_NODE, fieldPath: "effectiveDate" }] } },
+    { key: "effective-date", label: "Effective date", source: { kind: "result", fieldPath: "plan.effectiveDate" }, display: "date" },
   ],
   verdicts: [],
   rows: [
