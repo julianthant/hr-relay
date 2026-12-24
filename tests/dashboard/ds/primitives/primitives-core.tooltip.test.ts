@@ -98,7 +98,7 @@ describe("the hover label", () => {
   it("stays away while opening a surface puts the focus on a control, so the first Escape closes the surface", async () => {
     await draw();
     await act(async () => focusOpened(button("Settings")));
-    assert.equal(document.activeElement, button("Settings"));
+    assert.ok(document.activeElement === button("Settings"));
     assert.equal(label(), undefined);
     const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
     await act(async () => { button("Settings").dispatchEvent(escape); });
