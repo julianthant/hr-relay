@@ -194,7 +194,7 @@ const shape = () => [...host.querySelectorAll("[data-queue-body]")].map(body => 
 const footers = () => host.querySelectorAll("[data-queue-text]").length;
 
 it.each([
-  ["its result", { facts: { state: "present", value: [{ label: "EID", value: "10234567" }] } }, /EID 10234567/u],
+  ["its result", { facts: { state: "present", value: [{ label: "EID", value: "10000001" }] } }, /EID 10000001/u],
   ["who started it", { startedBy: { kind: "assistant", readOnly: true } }, /Started by the assistant/u],
 ] as const)("shows %s on the card, and selecting the run changes no line of it", async (_name, extra, text) => {
   const surfaces = [run(1, "Ann", "queued", extra), run(2, "Ben", "running")];

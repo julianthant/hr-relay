@@ -65,7 +65,7 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     expect((name?.x ?? 0) + (name?.width ?? 0), "a long name ends before the buttons").toBeLessThanOrEqual(buttons?.x ?? 0);
     const icon = await row(RUNNING).locator("[data-demo-row-link]").boundingBox();
     expect((icon?.x ?? 0) + (icon?.width ?? 0), "the link beside the name ends before the buttons").toBeLessThanOrEqual(buttons?.x ?? 0);
-    expect(await shownFacts(row(RUNNING)), "a fact that does not fit whole is left out").toEqual(["EID 10234722", " · HR status: Leave with pay"]);
+    expect(await shownFacts(row(RUNNING)), "a fact that does not fit whole is left out").toEqual(["EID 10000002", " · HR status: Leave with pay"]);
     await saveStateFrame(page, STORY, viewport.width);
 
     await row("Gray Novak").hover();

@@ -38,7 +38,7 @@ const OCR_RUN = { runId: "00000000-0000-4000-8000-000000000990", partitionDay: "
 const BUTTON_ROWS = [
   queueStoryRow("running", 21, {
     title: "Alexandria Montgomery-Rivera, rehire eligibility", actions: [PAUSE, CANCEL], linkedRuns: [OCR_RUN],
-    facts: { state: "present", value: [{ label: "EID", value: "10234722" }, { label: "HR status", value: "Leave with pay" }, { label: "Department", value: "Housing, Dining and Hospitality" }] },
+    facts: { state: "present", value: [{ label: "EID", value: "10000002" }, { label: "HR status", value: "Leave with pay" }, { label: "Department", value: "Housing, Dining and Hospitality" }] },
   }),
   queueStoryRow("failed", 22, { title: "Gray Novak" }),
   queueStoryRow("blocked", 23, { title: "Blake Moreno" }),
