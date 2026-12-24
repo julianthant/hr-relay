@@ -5,11 +5,8 @@ import { RunDecisionTypeSchema, RunDecisionWireSchema } from "../../../../src/mo
 import { DECISION_CATALOG } from "../../../../src/backend/runs/decisions/decision-catalog.js";
 import { projectDecision } from "../../../../src/backend/runs/decisions/project-decision.js";
 import { rowPickDecision } from "../../../../src/backend/runs/workbooks.js";
-import { identityGateDecision } from "../../../../src/backend/runs/queries/run-detail/gate-park.js";
 
-const approve = ActionDescriptorWireSchema.parse({ key: "resolve-gate-approved", label: "Approve", intent: "primary", placement: ["review"], kind: "command", command: "resolve-gate", expectedVersion: 3, resolution: "approved" });
-const rowAction = approve;
-const option = (eid: string) => ({ ref: `00000000-0000-4000-8000-${eid.padStart(12, "0")}`, displayName: `Person ${eid}`, maskedEid: `••••${eid.slice(-4)}`, origin: "found by name" });
+const rowAction = ActionDescriptorWireSchema.parse({ key: "resolve-gate-approved", label: "Approve", intent: "primary", placement: ["review"], kind: "command", command: "resolve-gate", expectedVersion: 3, resolution: "approved" });
 
 describe("decision instance text", () => {
   it("declares the dropdown label for every decision that offers more than one choice", () => {
@@ -34,12 +31,6 @@ describe("decision instance text", () => {
     const decision = projectDecision("write-parked", [{ id: "saved", send: { via: "action", actionKey: "recheck-write" }, label: "Saved in UCPath" }, { id: "not-saved", send: { via: "action", actionKey: "resolve-write-absent" }, label: "Not saved, file it again" }]);
     const { choiceLabel: _removed, ...unlabelled } = decision;
     assert.throws(() => RunDecisionWireSchema.parse(unlabelled), /choiceLabel/u);
-  });
-
-  it("asks the person pick as a question naming the document's person and counting the candidates", () => {
-    const decision = identityGateDecision([option("10000001"), option("10000042")], [approve], [], { rowActions: undefined, subject: { documentName: "Bea Morrow" } });
-    assert.equal(decision.title, "Which Bea Morrow is this run about?");
-    assert.equal(decision.context, "2 UCPath name matches");
   });
 
   it("asks the row pick as a question counting the candidate rows", () => {

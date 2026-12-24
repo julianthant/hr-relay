@@ -81,7 +81,7 @@ function decisionBody(decision: LogDecision, fieldLabel?: string) {
   </>;
 }
 
-const SELF_EXPLAINED_PICKS: ReadonlySet<RunDecisionWire["type"]> = new Set(["pick-person", "pick-row", "workbook-row"]);
+const SELF_EXPLAINED_PICKS: ReadonlySet<RunDecisionWire["type"]> = new Set(["pick-row", "workbook-row"]);
 const openContext = (decision: LogDecision, served: RunDecisionWire, inline: boolean) => inline && SELF_EXPLAINED_PICKS.has(served.type) ? undefined : decisionContext(decision, served);
 
 const confirmLabel = (choices: readonly DecisionOptionWire[], option: DecisionOptionWire | undefined) =>

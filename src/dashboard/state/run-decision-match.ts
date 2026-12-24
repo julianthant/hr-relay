@@ -1,8 +1,7 @@
 import type { FailureDetailWire, ParkedWriteDetailWire, RunDetailWire, RunWorkbookWritesWire } from "../../models/dashboard/run-detail.js";
 import type { DashboardCommandRequest } from "../../rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
-import { batchMemberRetryAction, batchMemberRetrySourceMatches, childRetrySourceMatches, composeCommandRequest, type CommandAction, type CommandContext } from "../app/commands/command-dispatch.js";
-import type { IdentityGateAvailable } from "../surfaces/run-detail/identity/identity-ceremony.js";
+import { batchMemberRetryAction, batchMemberRetrySourceMatches, childRetrySourceMatches, composeCommandRequest, type CommandAction, type CommandContext, type IdentityGatePayload } from "../app/commands/command-dispatch.js";
 import type { LogSelection } from "../surfaces/run-detail/logs/log-selection-model.js";
 import { workbookReferenceChoiceId, workbookReferenceMatchesReplay, workbookWriteMatchesReplay,
   type WorkbookReferenceChoice, type WorkbookWrite } from "../surfaces/run-detail/logs/workbook-write-model.js";
@@ -16,7 +15,7 @@ export interface RunDecisionFacts {
   readonly detail: RunDetailWire | undefined;
   readonly workflowAvailable: boolean;
   readonly batchRetry: CommandAction | undefined;
-  readonly gate: IdentityGateAvailable | undefined;
+  readonly gate: Extract<IdentityGatePayload, { state: "available" }> | undefined;
   readonly parked: ParkedWriteDetailWire | undefined;
   readonly failure: FailureDetailWire | undefined;
   readonly workbook: RunWorkbookWritesWire | undefined;
@@ -117,11 +116,10 @@ function matchesResolution({ row, failure }: RunDecisionFacts, envelope: FamilyR
     && failure.decision?.options.some(({ send }) => send.via === "command" && send.family === envelope.family && send.type === envelope.type) === true;
 }
 
-function matchesCorrection({ row, failure, gate, corrections }: RunDecisionFacts, envelope: FamilyRequest<"start">): boolean {
+function matchesCorrection({ row, failure, corrections }: RunDecisionFacts, envelope: FamilyRequest<"start">): boolean {
   const prepared = corrections?.get(row.runId);
   if (prepared === undefined || prepared.sourceVersion !== row.rowRevision) return false;
-  const source = failure?.recovery !== undefined ? failure.failureId
-    : gate?.value.correction?.expectedVersion === row.rowRevision ? gate.value.gateRef : undefined;
+  const source = failure?.recovery === undefined ? undefined : failure.failureId;
   return prepared.source === source && canonicalJsonStringify(prepared.envelope) === canonicalJsonStringify(envelope);
 }
 
