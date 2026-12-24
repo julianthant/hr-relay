@@ -5,6 +5,7 @@ import { buildRunLogsSection, buildRunLogsWhole, createRunNoteScanCache } from "
 import * as logRows from "../../../../src/backend/runs/queries/run-log-rows.js";
 import * as previews from "../../../../src/backend/runs/queries/run-logs-dry-run.js";
 import { LogRowWireSchema, ObservedLogRowWireSchema } from "../../../../src/models/dashboard/run-detail.js";
+import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { createRunQueueProjectionTestWorld } from "../../../support/helpers/backend/run-queue-projection-world.js";
 import { uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupModule } from "../../../support/helpers/registered-workflows.js";
@@ -94,7 +95,7 @@ it("refreshes page summaries when the run or its task fold advances", async () =
   const first = buildRunLogsSection(deps, runId, row, { authority: f.run });
   assert.ok(first.section === "logs" && first.payload.nextCursor.state === "present");
   const cursorInput = first.payload.nextCursor.value;
-  const authority = { ...f.run, version: f.run.version + 1 };
+  const authority = RunRecordSchema.parse({ ...f.run, version: f.run.version + 1 });
   buildRunLogsSection(deps, runId, row, { authority, cursorInput });
   assert.equal(unread.mock.calls.length, 2);
   assert.equal(preview.mock.calls.length, 2);
