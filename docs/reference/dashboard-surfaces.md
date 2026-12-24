@@ -884,6 +884,7 @@ selection digest before saving. OCR Records remains in run review.
 
 A saved worksheet without column bindings keeps its preview and picker. Set up column mapping is
 available with write access. Field pickers return after readback confirms the saved setup.
+When column edits did not save, Back asks before it discards them.
 If a mapping save or copy remains unconfirmed, Back and the Spreadsheets breadcrumb return to the
 library and restore focus to the workbook row. Other workbooks remain readable. Reopening the
 pending workbook in the same dashboard session restores its draft and read-only mapping preview.
@@ -943,12 +944,14 @@ Opening a field picker scrolls to its mapped column when it has one. Choosing a 
 that column. Compatibility refresh settling preserves the grid scroll position, selected cells and
 current focus.
 
-A tag change shows at once and saves in order. If it is refused or stays unconfirmed, the served
-tags return and a toast says why. The page checks an unconfirmed library change by reading its
-result, without sending it again, and checks it again before the next change to that spreadsheet.
+A tag change shows at once and saves in order. If it is refused, the served tags return and a toast says so.
+A library change that stays unconfirmed shows as a row at the top of the page until a read settles it.
+Retry in that row reads the result without sending the change again. The page also checks it before the
+next change to that spreadsheet.
 
 Add to library saves a local workbook with its prepared columns and draft tags in one request.
-If the result is unconfirmed, choosing Add to library again retries the original request with
+The import page counts the rows without a usable employee ID before the workbook is added.
+If the result is unconfirmed, the import page says so in a row, and choosing Add to library again retries the original request with
 the same import ID so the workbook appears only once.
 
 The SharePoint import dialog handles completion and feedback only while the submitting dialog is open.

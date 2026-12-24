@@ -23,7 +23,7 @@ function cancelCommand(n: number, runId = RUN_ID, expectedVersion = 7) {
   });
 }
 
-function executionHarness() {
+function executionHarness({ loseReply = false } = {}) {
   const sent: string[] = [];
   const persisted = new Map<string, { runId: string; version: number; cancelled: boolean }>();
   const client = createSharedCommands(createDashboardTransport({
@@ -39,6 +39,7 @@ function executionHarness() {
         version: request.target.expectedVersion + 1,
         cancelled: true,
       });
+      if (loseReply) throw new TypeError("Failed to fetch");
       return Response.json({
         state: "applied",
         commandId: request.commandId,
@@ -95,6 +96,15 @@ describe("CommandExecutor settlement and publication guards", () => {
     const blocked = await h.executor.execute(cancelCommand(2, RUN_ID, 8), h.options());
     assert.deepEqual({ kind: blocked.kind, reason: blocked.kind === "refused" ? blocked.reason : undefined }, { kind: "refused", reason: "locked" });
     assert.equal(h.sent.length, 1, "the uncertain target cannot dispatch a fresh command");
+  });
+
+  it("keeps a command uncertain when its reply is lost, and never says that nothing was sent", async () => {
+    const h = executionHarness({ loseReply: true });
+    const outcome = await h.executor.execute(cancelCommand(4), h.options());
+    if (outcome.kind !== "uncertain") assert.fail("expected an uncertain outcome");
+    assert.equal(outcome.feedback.text, "Not confirmed yet.");
+    assert.equal(h.sent.length, 1);
+    assert.equal(h.executor.retainedAttempts()[0]?.outcome, outcome);
   });
 
   it("resolves a matched applied result with the publication error attached", async () => {

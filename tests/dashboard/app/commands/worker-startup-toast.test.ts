@@ -115,5 +115,6 @@ describe("stopped worker toast", () => {
       workerAuthority: { ...FIXTURE_DAY_WIRE.workerAuthority, state: "present", members: FIXTURE_DAY_WIRE.workerAuthority.members.filter(member => member.workflow !== "person-lookup") } });
     assert.deepEqual(stoppedWorkerToasts(none, label), []);
     assert.deepEqual(stoppedWorkerToasts(day("crashed", children), label), []);
+    assert.deepEqual(stoppedWorkerToasts(day("operator", children), label), []);
   });
 });

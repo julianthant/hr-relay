@@ -39,6 +39,7 @@ describe("settleCommandResult", () => {
     assert.equal(settlement.reason, "conflict");
     assert.match(settlement.problem, /the run moved while this was open\./u);
     assert.match(settlement.problem, /version 7/u);
+    assert.match(settlement.problem, /reopen the run to see what changed/u);
     assert.doesNotMatch(settlement.problem, /try again/iu);
   });
 
@@ -97,8 +98,7 @@ describe("settleCommandResult", () => {
     assert.equal(rejected.kind === "refused" ? rejected.reason : undefined, "rejected");
   });
 
-  it("answers `refused` for BOTH refusal arms and `applied` for neither", () => {
-
+  it("answers `refused` for every refusal arm and `applied` for none of them", () => {
     assert.deepEqual(
       [
         settle({ state: "applied", commandId: COMMAND_ID, affectedTargets: [{ family: "run", runId: RUN_ID }] }).kind,
@@ -109,8 +109,9 @@ describe("settleCommandResult", () => {
         }).kind,
         conflictOf(3).kind,
         rejectedOf("target-not-found").kind,
+        settle({ state: "confirmation-required", commandId: COMMAND_ID, warningDigest: "d".repeat(64), message: "Confirm the warnings." }).kind,
       ],
-      ["applied", "applied", "refused", "refused"],
+      ["applied", "applied", "refused", "refused", "refused"],
     );
   });
 });
