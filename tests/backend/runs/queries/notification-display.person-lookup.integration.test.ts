@@ -2,7 +2,7 @@ import { recordQueueFacts } from "../../../support/helpers/backend/queue-facts.j
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
-import { notificationDisplayContext } from "../../../../src/backend/runs/queries/notification-display.js";
+import { notificationDisplayContext, notificationPersonKey } from "../../../../src/backend/runs/queries/notification-display.js";
 import { notificationWireOf } from "../../../../src/models/dashboard/notification-wire.js";
 import { NotificationRecordSchema } from "../../../../src/models/notifications/notifications.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
@@ -124,4 +124,20 @@ it.each(["failed", "verified-done"] as const)("keeps resolved-person display out
   assert.throws(() => NotificationRecordSchema.parse({ ...record, context: display }));
   assert.equal(wire.channel, record.channel);
   assert.equal(wire.summary, record.summary);
+});
+
+it("serves one person key for one EID and none for protected input", async () => {
+  const f = await scenario(), key = notificationPersonKey(f.record, f.deps.read);
+  assert.ok(key);
+  assert.match(key, /^eid:[0-9a-f]{64}$/u);
+  assert.equal(key.includes(FICTIONAL_PERSON.eid), false);
+  assert.equal(notificationPersonKey(f.record, f.deps.read), key);
+  const value = f.run.input.parsed.value;
+  assert.ok(value !== null && typeof value === "object" && !Array.isArray(value));
+  const put = (parsed: object) => f.w.authority.put(RunRecordSchema.parse({ ...f.run, input: { ...f.run.input, parsed: { ...f.run.input.parsed, ...parsed } } }));
+  put({ value: { ...value, emplId: "10999999" } });
+  assert.notEqual(notificationPersonKey(f.record, f.deps.read), key);
+  put({ value: { ...value, documentNumber: f.run.envelope.runId },
+    protectedBindings: [{ kind: "test-data-local", inputPath: "documentNumber", name: "separationsKualiFinalizationCanaryDocumentNumber", sourceId: f.run.envelope.runId }] });
+  assert.equal(notificationPersonKey(f.record, f.deps.read), undefined);
 });

@@ -2,7 +2,8 @@ import { memo, useCallback, useLayoutEffect, useRef, useState, type ReactNode, t
 import { dsFocus } from "../../ds/theme/tokens.js";
 import { DelayedSpinner, Tooltip } from "../../ds/ui.js";
 import { DASHBOARD_LOGS_REGION_ID } from "../settings/settings-model.js";
-import { LogFeed, type LogDecisionHandler, type LogTools } from "./logs/log-feed.js";
+import { LogFeed, type LogTools } from "./logs/log-feed.js";
+import type { LogDecisionHandler } from "./logs/log-feed-entry.js";
 import type { SearchLogNotes } from "./logs/log-feed-search.js";
 import type { LogStep } from "./logs/log-feed-model.js";
 import { LogActionsMenu, type LogMenuRecords, type LogMenuRerun } from "./logs/log-actions-menu.js";

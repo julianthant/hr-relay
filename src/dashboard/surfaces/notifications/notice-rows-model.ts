@@ -22,17 +22,31 @@ function listed(names: readonly string[]): string {
   return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
+function namedPeople(items: readonly NotificationItem[]): readonly string[] {
+  const byName = new Map<string, Map<string, Set<string>>>();
+  for (const item of items) {
+    const name = personName(item);
+    if (name === "") continue;
+    const kinds = byName.get(name) ?? new Map<string, Set<string>>();
+    byName.set(name, kinds);
+    if (item.personKey === undefined) continue;
+    const [kind] = item.personKey.split(":");
+    kinds.set(kind, (kinds.get(kind) ?? new Set<string>()).add(item.personKey));
+  }
+  return [...byName].flatMap(([name, kinds]) => Array<string>(Math.max(1, ...[...kinds.values()].map(keys => keys.size))).fill(name));
+}
+
 function people(items: readonly NotificationItem[]): string {
-  const named = items.map(personName).filter(name => name !== ""), names = [...new Set(named)];
-  const total = names.length + items.length - named.length;
+  const names = namedPeople(items), total = names.length + items.filter(item => personName(item) === "").length;
   if (names.length === 0) return items.length > 1 ? `${items.length} runs` : "";
   const shown = total > 3 ? names.slice(0, 2) : names;
   return shown.length === total ? listed(shown) : `${shown.join(", ")} and ${total - shown.length} more`;
 }
 
 function occurrences(items: readonly NotificationItem[]): string {
-  const total = items.reduce((sum, item) => sum + (item.count ?? 1), 0);
-  return total > 1 && new Set(items.map(personName)).size === 1 && (items.length === 1 || personName(items[0]) !== "") ? `${total} times` : "";
+  const total = items.reduce((sum, item) => sum + (item.count ?? 1), 0), unnamed = items.filter(item => personName(item) === "").length;
+  const onePerson = unnamed === 0 ? namedPeople(items).length === 1 : items.length === 1;
+  return total > 1 && onePerson ? `${total} times` : "";
 }
 
 export function personDetail(item: NotificationItem, mixed: boolean): string {

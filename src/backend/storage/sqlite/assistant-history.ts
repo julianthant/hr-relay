@@ -408,7 +408,7 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
     },
     list(now: string): AssistantHistoryView {
       return ports.read(() => {
-        const chats = database.prepare("SELECT * FROM assistant_conversations WHERE profile_id=? AND expires_at>? ORDER BY created_at DESC, id")
+        const chats = database.prepare("SELECT * FROM assistant_conversations WHERE profile_id=? AND expires_at>? ORDER BY created_at DESC, rowid DESC")
           .all(profileId, now).map(assistantConversationFromRow);
         const selected = [...chats].sort((left, right) => (right.selectedAt ?? "").localeCompare(left.selectedAt ?? ""))[0];
         return { chats: chats.map(chat => ({ id: chat.id, title: chat.title, revision: chat.revision, createdAt: chat.createdAt, expiresAt: chat.expiresAt })),

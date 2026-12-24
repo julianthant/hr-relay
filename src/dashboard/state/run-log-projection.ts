@@ -68,15 +68,17 @@ function groupSteps(placed: readonly PlacedStep[], categoryOf: CategoryOf): read
   const systemOf = new Map(ordered.flatMap(({ step, nodeId }) => step.system === undefined || nodeId === undefined ? [] : [[nodeId, step.system] as const]));
   const grouped: PlacedStep[] = [];
   let previousKey: string | undefined;
+  let entries: LogEntry[] = [];
   for (const current of ordered) {
     const { step, nodeId } = current;
     const category = categoryOf(nodeId);
     const system = step.system ?? category?.system ?? (nodeId === undefined ? undefined : systemOf.get(nodeId));
     const key = JSON.stringify([category?.key ?? step.id, system]);
-    const previous = grouped.at(-1);
-    if (previous?.groupable === true && current.groupable === true && key === previousKey) {
-      grouped[grouped.length - 1] = { ...previous, step: { ...previous.step, entries: [...previous.step.entries, ...step.entries] } };
-    } else grouped.push({ ...current, step: { ...step, title: category === undefined ? step.title : plainStepLabel(category.label), ...(system === undefined ? {} : { system }) } });
+    if (grouped.at(-1)?.groupable === true && current.groupable === true && key === previousKey) entries.push(...step.entries);
+    else {
+      entries = [...step.entries];
+      grouped.push({ ...current, step: { ...step, entries, title: category === undefined ? step.title : plainStepLabel(category.label), ...(system === undefined ? {} : { system }) } });
+    }
     previousKey = key;
   }
   return grouped;
@@ -133,9 +135,9 @@ function ucpathFindingsOf({ sections }: RunLogSnapshot): UcpathFindings | undefi
   return undefined;
 }
 
-export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardClient, "artifactUrl">): Readonly<{
-  steps: readonly LogStep[]; timeline: readonly LogTimelineStage[]; ucpathFindings?: UcpathFindings;
-}> {
+export type RunLogProjection = Readonly<{ steps: readonly LogStep[]; timeline: readonly LogTimelineStage[]; ucpathFindings?: UcpathFindings }>;
+
+export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardClient, "artifactUrl">): RunLogProjection {
   const { categories, categoryOf } = validateRunLogSnapshot(snapshot);
   const { detail, sections } = snapshot;
   const grouped = groupSteps([...rowSteps(snapshot, client), ...decisionSteps(detail, sections), ...eventSteps(snapshot)], categoryOf);

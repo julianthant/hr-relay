@@ -57,6 +57,7 @@ export const CommandActionSchema = z.enum([
   ...SingleNotificationCommandKindSchema.options,
   ...CollectionNotificationCommandKindSchema.options,
   "notification-clear",
+  "notification-read-listed",
 ]);
 
 export const COMMAND_ACTIONS_BY_FAMILY = deepFreeze({
@@ -71,5 +72,5 @@ export const COMMAND_ACTIONS_BY_FAMILY = deepFreeze({
   settings: ["apply-settings", "apply-protected-settings"],
   run: ["retry", "recover-run", "pause", "resume", "cancel", "bump", "rename", "delete", "recheck-write", "resolve-write-absent", "fail-read-back", "resolve-workbook-row", "resolve-workbook-reference-row"],
   gate: ["resolve-gate"],
-  notification: ["notification-read", "notification-unread", "notification-snooze", "notification-unsnooze", "notification-read-all", "notification-unread-all", "notification-snooze-all", "notification-unsnooze-all", "notification-clear"],
+  notification: ["notification-read", "notification-unread", "notification-snooze", "notification-unsnooze", "notification-read-all", "notification-unread-all", "notification-snooze-all", "notification-unsnooze-all", "notification-clear", "notification-read-listed"],
 } as const satisfies Record<z.infer<typeof CommandFamilySchema>, readonly z.infer<typeof CommandActionSchema>[]>);
